@@ -24,6 +24,7 @@ import {
 import { PROXY_DYNAMIC_NAME_RE } from "./dto";
 import { PROXY_NAME } from "../deploy/deploy-script";
 import { PROXYNET_MARK, buildProxyNetworkMigrateScript } from "../deploy/proxy-network";
+import { originLockFilesFor } from "../applications/origin-lock-guard";
 
 /** What the operator-started proxy network move did (see proxy-network.ts). */
 export type ProxyNetworkMigrateResult = "already" | "done";
@@ -96,6 +97,8 @@ export class ProxyOpsService {
         panel: cfg.panel,
         accessLog: cfg.accessLog,
         force: true,
+        // the Cloudflare lock's files, as every deploy writes them (a rebuilt proxy reads them from the host dir)
+        originLock: await originLockFilesFor(this.prisma, serverId),
       }),
       "deploy",
       PROXY_TIMEOUT_MS,

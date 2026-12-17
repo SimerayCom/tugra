@@ -1203,10 +1203,17 @@ describe("Applications / deploy (e2e)", () => {
     await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
     await sleep(200);
     const sent = commands.join("\n");
-    expect(sent).toContain("ipallowlist.sourcerange=173.245.48.0/20,");
-    expect(sent).toContain(",203.0.113.7");
-    expect(sent).toContain("headers.customrequestheaders.True-Client-IP=");
-    expect(sent).toContain("headers.customrequestheaders.CF_Connecting_IP=");
+    // the labels name the proxy's file middlewares (this app's own allowlist: it also admits an operator address); the ranges and the
+    // header removal are in the files the proxy reconcile wrote before the deploy
+    expect(sent).toContain(`tugra-origin-${appId}-ip@file,tugra-cloudflare-headers@file`);
+    expect(sent).not.toContain("ipallowlist.sourcerange=173.245.48.0/20");
+    const fileBody = (name: string) => Buffer.from(new RegExp(`printf %s '([A-Za-z0-9+/=]+)' \\| base64 -d > /etc/tugra/proxy-dynamic/\\.${name.replace(/\./g, "\\.")}\\.tmp`).exec(sent)![1], "base64").toString();
+    const own = fileBody(`tugra-origin-${appId}.yml`);
+    expect(own).toContain('- "173.245.48.0/20"');
+    expect(own).toContain('- "203.0.113.7"');
+    const shared = fileBody("tugra-cloudflare.yml");
+    expect(shared).toContain('"True-Client-IP": ""');
+    expect(shared).toContain('"CF_Connecting_IP": ""');
     expect(sent).toContain("-p 127.0.0.1:19090:9090 -p 19091:9091/udp");
   });
 
@@ -1286,7 +1293,7 @@ describe("Applications / deploy (e2e)", () => {
     expect((await get()).originLockOutdated).toBe(true);
   });
 
-  it("origin-lock refresh: a changed ranges tag only flags the app as outdated (no restart); Apply now is a normal deploy that clears it", async () => {
+  it("origin-lock refresh: new Cloudflare ranges are written into the server's proxy file in place (no deploy, no restart); a deploy writes them too", async () => {
     const refresh = app.get(OriginLockRefreshService);
     const appRes = await request(app.getHttpServer())
       .post("/apps")
@@ -1312,28 +1319,42 @@ describe("Applications / deploy (e2e)", () => {
     const rows = () => prisma.deployment.count({ where: { appId } });
     const before = { rows: await rows(), commands: commands.length };
 
+    // the locked app's labels name the proxy's file middlewares; the ranges are not in them
+    const deployCmds = commands.join("\n");
+    expect(deployCmds).toContain("tugra-cloudflare-ip@file,tugra-cloudflare-headers@file");
+    expect(deployCmds).toContain("/etc/tugra/proxy-dynamic/tugra-cloudflare.yml");
+    expect(deployCmds).not.toContain(`tugra_${appId}-ip.ipallowlist`);
+
     // 1. the ranges did not change: nothing is sent, nothing is written, no warning
-    expect(await refresh.runOnce()).toEqual({ stale: 0 });
+    expect(await refresh.runOnce()).toEqual({ stale: 0, refreshed: 0, failedServers: 0 });
     expect((await get()).originLockOutdated).toBe(false);
     expect(await rows()).toBe(before.rows);
     expect(commands.length).toBe(before.commands);
 
-    // 2. a release with other ranges: the app is flagged, and NOTHING restarts (no deployment row, no command to the agent)
+    // 2. a release with other ranges: ONE command rewrites the server's file in place; no deployment row, no container or proxy touched
     await prisma.application.update({ where: { id: appId }, data: { originLockRanges: "00000000" } });
-    expect(await refresh.runOnce()).toEqual({ stale: 1 });
-    expect(await refresh.runOnce()).toEqual({ stale: 1 });
     expect((await get()).originLockOutdated).toBe(true);
+    expect(await refresh.runOnce()).toEqual({ stale: 1, refreshed: 1, failedServers: 0 });
+    const sent = commands.slice(before.commands);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("/etc/tugra/proxy-dynamic/tugra-cloudflare.yml");
+    expect(Buffer.from(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/proxy-dynamic\/\.tugra-cloudflare\.yml\.tmp/.exec(sent[0])![1], "base64").toString()).toContain('- "173.245.48.0/20"');
+    expect(sent[0]).not.toMatch(/docker (run|rm|restart|stop)/);
     expect(await rows()).toBe(before.rows);
-    expect(commands.length).toBe(before.commands);
     expect((await prisma.application.findUnique({ where: { id: appId } }))!.status).toBe("RUNNING");
-
-    // 3. Apply now = the normal deploy: the lock is rendered with today's ranges and the warning goes
-    await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await settle();
-    expect(commands.slice(before.commands).join("\n")).toContain("173.245.48.0/20");
     expect((await prisma.application.findUnique({ where: { id: appId } }))!.originLockRanges).toBe(CLOUDFLARE_RANGES_TAG);
     expect((await get()).originLockOutdated).toBe(false);
-    expect(await refresh.runOnce()).toEqual({ stale: 0 });
+    expect(await refresh.runOnce()).toEqual({ stale: 0, refreshed: 0, failedServers: 0 }); // done: nothing more is sent
+    expect(commands.length).toBe(before.commands + 1);
+
+    // 3. Apply now = the normal deploy: its proxy reconcile writes the same file before the app starts
+    await prisma.application.update({ where: { id: appId }, data: { originLockRanges: "00000000" } });
+    await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
+    await settle();
+    expect(commands.slice(before.commands + 1).join("\n")).toContain("/etc/tugra/proxy-dynamic/tugra-cloudflare.yml");
+    expect((await prisma.application.findUnique({ where: { id: appId } }))!.originLockRanges).toBe(CLOUDFLARE_RANGES_TAG);
+    expect((await get()).originLockOutdated).toBe(false);
+    expect(await refresh.runOnce()).toEqual({ stale: 0, refreshed: 0, failedServers: 0 });
   });
 
   it("never lets a locked app reach a topology where the lock would refuse everyone, and drops it from a clone onto such a server", async () => {

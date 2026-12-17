@@ -3,6 +3,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { ProxyConfigService } from "../proxy-config/proxy-config.service";
 import { buildProxySetupScript } from "../deploy/deploy-script";
+import { CLOUDFLARE_RANGES_TAG } from "@tugra/shared";
+import { originLockFilesFor, originLockStaleWhere } from "./origin-lock-guard";
 
 interface Deferred {
   promise: Promise<void>;
@@ -121,6 +123,9 @@ export class ProxyService {
     // running proxy already carries this exact config hash, and only recreates on a real proxy-level change or
     // to self-heal an absent/unhealthy container.
     const cfg = await this.proxyConfig.resolveFor(serverId);
+    // The Cloudflare lock's files are (re)written by every reconcile, in place and only when changed: a deploy of a locked app finds
+    // them current, and a release with new ranges reaches the server's other locked apps without restarting anything.
+    const originLock = await originLockFilesFor(this.prisma, serverId);
     const r = await this.agentWs.sendCommand(
       serverId,
       buildProxySetupScript({
@@ -131,6 +136,7 @@ export class ProxyService {
         panel: cfg.panel,
         accessLog: cfg.accessLog,
         force,
+        originLock,
       }),
       "deploy",
       60_000,
@@ -141,6 +147,8 @@ export class ProxyService {
     if (r.exitCode !== 0) {
       throw new BadRequestException(`reverse-proxy (Traefik) setup failed on this server: ${r.output.trim().slice(-500)}`);
     }
+    // The files now hold this release's ranges: the locked apps here admit them (best-effort record; the panel reads it).
+    await this.prisma.application.updateMany({ where: originLockStaleWhere(serverId), data: { originLockRanges: CLOUDFLARE_RANGES_TAG } }).catch(() => undefined);
   }
 }
 

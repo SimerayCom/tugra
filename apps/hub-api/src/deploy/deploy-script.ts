@@ -20,7 +20,7 @@ import { BUILD_KEY_RE } from "../common/env-key";
 import { assertScriptFits, mlEnvFlags, mlPrefix, mlPrelude, planEnv } from "./env-render";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "./network-names";
 import { customLabelArgs } from "./custom-labels";
-import { ipGateLabels, rateLimitSourceLabels } from "./origin-lock-labels";
+import { ORIGIN_LOCK_APP_FILE_PREFIX, ORIGIN_LOCK_SHARED_FILE, ipGateLabels, rateLimitSourceLabels, type OriginLockFiles } from "./origin-lock-labels";
 import { extraPortPublish, type ExtraPort } from "../applications/extra-ports";
 import { runCarryArgs } from "./run-carry";
 import { registryRepoOf, type PushAlias } from "./push-ref";
@@ -979,9 +979,10 @@ export function traefikLabels(app: TraefikLabelInput, opts: { router?: string; e
     mw.unshift(`${r}-rl`);
   }
   // Traefik v3: ipallowlist admits only these source ranges (the `cloudflare` entry = Cloudflare's edge, plus the
-  // removal of the client-address headers Cloudflare passes through; see origin-lock-labels.ts). Unshifted LAST so
-  // the gate sits at the FRONT of the chain — a disallowed client is rejected before forward-auth/security-headers run.
-  const ipGate = ipGateLabels(r, app.ipAllowlist);
+  // removal of the client-address headers Cloudflare passes through, both in the proxy's file provider; see
+  // origin-lock-labels.ts). Unshifted LAST so the gate sits at the FRONT of the chain — a disallowed client is rejected
+  // before forward-auth/security-headers run.
+  const ipGate = ipGateLabels(r, app.ipAllowlist, app.id);
   labels.push(...ipGate.labels);
   mw.unshift(...ipGate.middlewares);
   // Strip the path prefix before forwarding to the backend (app sees "/" not "/prefix"), unless opted out.
@@ -2776,6 +2777,9 @@ export interface ProxySetupOpts {
   // gate and ALWAYS rm+run, regardless of the on-host hash. The ordinary domained-deploy path leaves this false,
   // so an unchanged proxy is a zero-drop no-op. `force` is NOT a hashed input — it never changes the label.
   force?: boolean;
+  // The Cloudflare lock's files for this server (origin-lock-labels.ts): written in place before the gate, only when their content
+  // differs, so a change of Cloudflare's ranges never recreates the proxy. undefined = leave them as they are. Not hashed.
+  originLock?: OriginLockFiles;
 }
 
 /** Normalize the proxy opts to EXACTLY the values the script renders — shared by {@link buildProxySetupScript}
@@ -2999,6 +3003,9 @@ export function buildProxySetupScript(opts: ProxySetupOpts = {}): string {
     // Idempotent + harmless whether or not we recreate, so it can sit before the gate. A missing network is created on the fixed
     // subnet; an existing one is never touched (proxy-network.ts).
     ...proxyNetworkEnsureLines(),
+    // The Cloudflare lock's files: in place and only when changed, before the gate, so they are current whether or not the proxy is
+    // recreated (a locked app's router names them; without them it is not served).
+    ...(opts.originLock ? originLockWriteSteps(opts.originLock) : []),
     ...gate,
     ...recreate,
   ].join("\n");
@@ -3008,6 +3015,30 @@ export function buildProxySetupScript(opts: ProxySetupOpts = {}): string {
 function writeIfChanged(dest: string, body: string, umask: string): string {
   const tmp = `${dest.replace(/[^/]+$/, ".$&")}.tmp`;
   return `( umask ${umask}; printf %s ${shq(b64(body))} | base64 -d > ${tmp} && { cmp -s ${tmp} ${dest} && rm -f ${tmp} || mv ${tmp} ${dest}; } )`;
+}
+
+/** A per-app origin-lock file name the steps below may write or keep (the hub renders them from cuid app ids; anything else is skipped). */
+const ORIGIN_LOCK_APP_FILE_RE = new RegExp(`^${ORIGIN_LOCK_APP_FILE_PREFIX}[A-Za-z0-9_-]+\\.yml$`);
+
+/**
+ * Writes the Cloudflare lock's files into the proxy's /dynamic in place (the file provider watches it, so the new ranges apply at once
+ * and nothing restarts), each only when its content differs, and removes the per-app files no locked app on this server needs any
+ * more (a lock switched off, an app moved away). The proxy may be up or not: the directory is the host's.
+ */
+export function originLockWriteSteps(files: OriginLockFiles): string[] {
+  const apps = files.apps.filter((f) => ORIGIN_LOCK_APP_FILE_RE.test(f.name));
+  const keep = [...new Set([...apps.map((f) => f.name), ...(files.keep ?? [])])].filter((n) => ORIGIN_LOCK_APP_FILE_RE.test(n));
+  return [
+    `mkdir -p ${PROXY_DYNAMIC_DIR}`,
+    writeIfChanged(`${PROXY_DYNAMIC_DIR}/${ORIGIN_LOCK_SHARED_FILE}`, files.shared, "022"),
+    ...apps.map((f) => writeIfChanged(`${PROXY_DYNAMIC_DIR}/${f.name}`, f.body, "022")),
+    `for f in ${PROXY_DYNAMIC_DIR}/${ORIGIN_LOCK_APP_FILE_PREFIX}*.yml; do [ -e "$f" ] || continue; case "\${f##*/}" in ${[...keep, "''"].join("|")}) ;; *) rm -f "$f" ;; esac; done`,
+  ];
+}
+
+/** The origin-lock files alone, for a refresh that must not touch the proxy container (a release with new Cloudflare ranges). */
+export function buildOriginLockFilesScript(files: OriginLockFiles): string {
+  return ["set -e", ...originLockWriteSteps(files)].join("\n");
 }
 
 /** The in-place (no recreate) refresh of the panel's dynamic files, run when the proxy is already up to date. */

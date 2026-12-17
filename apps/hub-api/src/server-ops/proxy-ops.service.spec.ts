@@ -28,7 +28,7 @@ const ALL_PERMS = [
 ];
 
 function make(role: Role | null, send: jest.Mock, cfg: ResolvedProxyConfig = { acmeEmail: "me@x.com", bind: "public" }) {
-  const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) } } as unknown as PrismaService;
+  const prisma = { application: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) }, server: { findUnique: jest.fn().mockResolvedValue(server) } } as unknown as PrismaService;
   // OWNER/ADMIN hold every granular permission; VIEWER holds none.
   const perms = new Set(role === Role.OWNER || role === Role.ADMIN ? ALL_PERMS : []);
   const access = {
@@ -114,7 +114,7 @@ describe("ProxyOpsService", () => {
       .fn()
       .mockResolvedValueOnce({ exitCode: 0, output: "" })
       .mockResolvedValueOnce({ exitCode: 0, output: "running\n" });
-    const opsPrisma = { server: { findUnique: jest.fn().mockResolvedValue(server) } } as unknown as PrismaService;
+    const opsPrisma = { application: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) }, server: { findUnique: jest.fn().mockResolvedValue(server) } } as unknown as PrismaService;
     const opsAccess = {
       teamRole: jest.fn().mockResolvedValue(Role.OWNER),
       requirePermission: jest.fn().mockResolvedValue(undefined),
@@ -123,7 +123,7 @@ describe("ProxyOpsService", () => {
     await ops.start("u1", "s1");
 
     const appSend = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
-    const appPrisma = { cluster: { count: jest.fn().mockResolvedValue(0) } } as unknown as PrismaService;
+    const appPrisma = { cluster: { count: jest.fn().mockResolvedValue(0) }, application: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) } } as unknown as PrismaService;
     const app = new ProxyService({ sendCommand: appSend } as unknown as AgentWsServer, appPrisma, proxyConfig);
     await app.ensureProxy("s1");
 
@@ -175,6 +175,7 @@ describe("ProxyOpsService dynamic configs", () => {
 
   function makeDyn(role: Role | null, send: jest.Mock, pdc: Record<string, jest.Mock> = {}) {
     const prisma = {
+      application: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       server: { findUnique: jest.fn().mockResolvedValue(server) },
       proxyDynamicConfig: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -256,7 +257,7 @@ describe("ProxyOpsService.setTrafficAnalytics", () => {
     cfg: ResolvedProxyConfig = { acmeEmail: "me@x.com", bind: "public", accessLog: true },
   ) {
     const update = jest.fn().mockResolvedValue({});
-    const prisma = { server: { findUnique: jest.fn().mockResolvedValue(srv), update } } as unknown as PrismaService;
+    const prisma = { application: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) }, server: { findUnique: jest.fn().mockResolvedValue(srv), update } } as unknown as PrismaService;
     const perms = new Set(role === Role.OWNER || role === Role.ADMIN ? ALL_PERMS : []);
     const access = {
       teamRole: jest.fn().mockResolvedValue(role),

@@ -17,6 +17,7 @@ function make(
   } as unknown as AgentWsServer;
   const prisma = {
     cluster: { count: jest.fn().mockResolvedValue(swarmManaged) },
+    application: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   } as unknown as PrismaService;
   const proxyConfig = { resolveFor: jest.fn().mockResolvedValue(cfg) } as unknown as ProxyConfigService;
   const svc = new ProxyService(agentWs, prisma, proxyConfig);
@@ -99,7 +100,7 @@ function harness(args: { configs?: ResolvedProxyConfig[]; swarmManaged?: number 
     resolveForCount++;
     return Promise.resolve(cfg);
   });
-  const prisma = { cluster: { count: jest.fn().mockResolvedValue(args.swarmManaged ?? 0) } } as unknown as PrismaService;
+  const prisma = { cluster: { count: jest.fn().mockResolvedValue(args.swarmManaged ?? 0) }, application: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) } } as unknown as PrismaService;
   const proxyConfig = { resolveFor } as unknown as ProxyConfigService;
   const svc = new ProxyService(agentWs, prisma, proxyConfig);
   const settle = (i: number, r: Res = { exitCode: 0, output: "" }) => pending[i].resolve(r);

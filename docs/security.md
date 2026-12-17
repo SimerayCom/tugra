@@ -101,12 +101,16 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
     403 for everyone: putting a locked app on a cluster, moving it to a server whose proxy is not public, changing the
     server's proxy bind away from public, starting a Coolify takeover on the server (in place, or a swap-proxy run onto
     it). A clone onto a server whose proxy is not public gets the allowlist without the lock and says so.
-  - *When Cloudflare's ranges change.* The ranges are baked into the app's proxy labels at deploy. Each release vendors
-    the current list (a weekly check fails when Cloudflare's published lists no longer match), and the hub records which
-    list every locked app's running container admits (compared as a set: the order of the ranges does not matter). Nothing
-    restarts by itself. Until the app is deployed again the old gate keeps refusing addresses outside the old list
-    (fail-closed), the panel marks the lock outdated and offers **Apply now**, which runs the app's normal deploy
-    (zero-downtime rolling when the app is eligible), and the hub logs the count shortly after a start and every 6 hours.
+  - *When Cloudflare's ranges change.* The ranges are not in the app's proxy labels: they live in one file per server in
+    the proxy's watched dynamic-config directory (`/etc/tugra/proxy-dynamic/tugra-cloudflare.yml`, plus
+    `tugra-origin-<app id>.yml` for a locked app that also admits its own addresses, since one allowlist must hold both),
+    and the labels name those middlewares. Each release vendors the current list (a weekly check fails when Cloudflare's
+    published lists no longer match). Shortly after the hub starts, and then every 6 hours, it rewrites the files on each
+    server whose locked apps still admit an older list (and every deploy of a domain-routed app rewrites them on its
+    server); the proxy picks the new list up at once, and no app or proxy is restarted. A server the hub cannot reach keeps
+    the old list (fail-closed: addresses outside it are refused) and the panel marks its apps' lock outdated until it is
+    reached; **Apply now** runs the app's normal deploy, which writes the files as well. A locked app whose file is
+    missing is not served at all.
   - *Two limits.* Ports an app publishes on the host (extra ports, a domainless app's host port) are reached directly,
     not through the proxy, so neither the allowlist nor the lock applies to them (publish them on `127.0.0.1` with
     **This server only** when nothing outside needs them, API `PUT /apps/:id/extra-ports` with `"bind": "loopback"` and

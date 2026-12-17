@@ -90,7 +90,7 @@ describe("DomainOptionsCard: Only through Cloudflare", () => {
     const deploy = vi.spyOn(api, "deployApp").mockResolvedValue({} as never);
     wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} originLockOutdated />);
     const note = screen.getByRole("status").textContent ?? "";
-    expect(note).toMatch(/does not have this lock yet, or still admits older Cloudflare addresses/);
+    expect(note).toMatch(/does not have this lock yet, or its server has not received Cloudflare's current addresses/);
     expect(note).toMatch(/deploy/i);
     expect(note).toMatch(/Nothing restarts by itself/);
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));

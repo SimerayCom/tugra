@@ -1,19 +1,23 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
-import { CLOUDFLARE_ALLOWLIST_ENTRY, CLOUDFLARE_RANGES_TAG } from "@tugra/shared";
+import { CLOUDFLARE_RANGES_TAG } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { TickSchedulerService } from "../scheduler/tick-scheduler.service";
+import { AgentWsServer } from "../agent-gateway/agent-ws.server";
+import { buildOriginLockFilesScript } from "../deploy/deploy-script";
+import { originLockFilesFor, originLockStaleWhere } from "./origin-lock-guard";
 
-/** How often the refresh looks for locked apps rendered with other Cloudflare ranges (the ranges change only with a hub release). */
+/** How often the refresh looks for locked apps still admitting other Cloudflare ranges (the ranges change only with a hub release). */
 export const ORIGIN_LOCK_REFRESH_MS = 6 * 3600 * 1000;
 /** After a start (a hub upgrade is a restart): long enough for the agents to reconnect, short enough that a release's new ranges apply soon. */
 export const ORIGIN_LOCK_BOOT_DELAY_MS = 3 * 60 * 1000;
 
 /**
- * The ranges are baked into an app's proxy labels when it is deployed, so a release that refreshes cloudflare-ips.ts leaves locked apps
- * admitting the old ranges until their next deploy. This never restarts anything: the lock stays fail-closed, the panel shows the app's lock
- * as outdated (AppView.originLockOutdated, derived from the stored ranges tag, which does not depend on the order of the ranges) with an
- * "Apply now" button that runs a normal deploy (rolling when the app is eligible). Shortly after every start and then every 6 hours this
- * counts the stale apps and says so in the log. Disabled in tests (house convention); specs drive runOnce.
+ * A locked app's proxy labels name the Cloudflare lock's file middlewares (origin-lock-labels.ts); the ranges themselves live in one file
+ * per server, which the proxy watches. A release that refreshes cloudflare-ips.ts therefore applies by rewriting that file: shortly after
+ * every start and then every 6 hours this writes the current files to each server that still has a locked app on other ranges and records
+ * the new tag on those apps. Nothing is restarted or redeployed, and the proxy container is not touched. A server that cannot be reached
+ * keeps the old ranges (fail-closed; the panel shows its apps' lock as outdated) and is tried again on the next pass. Disabled in tests
+ * (house convention); specs drive runOnce.
  */
 @Injectable()
 export class OriginLockRefreshService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -23,6 +27,7 @@ export class OriginLockRefreshService implements OnApplicationBootstrap, OnModul
   constructor(
     private readonly prisma: PrismaService,
     private readonly ticks: TickSchedulerService,
+    private readonly agentWs: AgentWsServer,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -36,19 +41,26 @@ export class OriginLockRefreshService implements OnApplicationBootstrap, OnModul
     if (this.bootTimer) clearTimeout(this.bootTimer);
   }
 
-  /** One pass: how many single-server locked apps still run with other Cloudflare ranges. Reads only. */
-  async runOnce(): Promise<{ stale: number }> {
+  /** One pass: rewrite the origin-lock files of every server with a serving locked app on other ranges. Never restarts an app. */
+  async runOnce(): Promise<{ stale: number; refreshed: number; failedServers: number }> {
     const stale = await this.prisma.application.findMany({
-      where: {
-        ipAllowlist: { has: CLOUDFLARE_ALLOWLIST_ENTRY },
-        clusterId: null,
-        servingDeploymentId: { not: null },
-        AND: [{ originLockRanges: { not: null } }, { originLockRanges: { not: CLOUDFLARE_RANGES_TAG } }],
-      },
-      select: { id: true, name: true },
+      where: { ...originLockStaleWhere(), servingDeploymentId: { not: null } },
+      select: { id: true, name: true, serverId: true },
       orderBy: { id: "asc" },
     });
-    if (stale.length) this.logger.warn(`${stale.length} app(s) are locked to Cloudflare with older ranges (marked outdated in the panel; a deploy applies the current ones): ${stale.slice(0, 10).map((a) => a.name).join(", ")}${stale.length > 10 ? ", ..." : ""}`);
-    return { stale: stale.length };
+    let refreshed = 0;
+    let failedServers = 0;
+    for (const serverId of [...new Set(stale.map((a) => a.serverId))]) {
+      try {
+        const r = await this.agentWs.sendCommand(serverId, buildOriginLockFilesScript(await originLockFilesFor(this.prisma, serverId)), "deploy", 60_000);
+        if (r.exitCode !== 0) throw new Error(r.output.trim().slice(-300) || `exit ${r.exitCode}`);
+        refreshed += (await this.prisma.application.updateMany({ where: originLockStaleWhere(serverId), data: { originLockRanges: CLOUDFLARE_RANGES_TAG } })).count;
+      } catch (e) {
+        failedServers++;
+        this.logger.warn(`origin-lock files of server ${serverId} could not be refreshed (its locked apps keep the previous ranges): ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    if (stale.length) this.logger.log(`origin-lock refresh: ${refreshed} of ${stale.length} locked app(s) now admit the current Cloudflare ranges`);
+    return { stale: stale.length, refreshed, failedServers };
   }
 }

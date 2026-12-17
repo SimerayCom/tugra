@@ -1,4 +1,6 @@
 import { CLOUDFLARE_ALLOWLIST_ENTRY, CLOUDFLARE_RANGES_TAG, hasCloudflareLock } from "@tugra/shared";
+import { originLockFiles, type OriginLockFiles } from "../deploy/origin-lock-labels";
+import type { PrismaService } from "../prisma/prisma.service";
 
 /**
  * The Cloudflare lock ("Only through Cloudflare") admits a request only when the hop that connects to the server's proxy is a
@@ -52,4 +54,30 @@ export function originLockRecordAfter(app: { clusterId: string | null; originLoc
  */
 export function originLockOutdated(app: { clusterId: string | null; ipAllowlist?: readonly string[] | null; originLockRanges?: string | null; servingDeploymentId?: string | null }): boolean {
   return !app.clusterId && !!app.servingDeploymentId && hasCloudflareLock(app.ipAllowlist) && app.originLockRanges !== CLOUDFLARE_RANGES_TAG;
+}
+
+/**
+ * The Cloudflare lock's files for one server (origin-lock-labels.ts): the shared file, the per-app files of its locked single-server apps
+ * that also admit operator addresses, and the per-app file names of such apps on other servers (kept, never removed from here).
+ */
+export async function originLockFilesFor(prisma: Pick<PrismaService, "application">, serverId: string): Promise<OriginLockFiles> {
+  const locked = await prisma.application.findMany({
+    where: { clusterId: null, ipAllowlist: { has: CLOUDFLARE_ALLOWLIST_ENTRY } },
+    select: { id: true, serverId: true, ipAllowlist: true },
+  });
+  return { ...originLockFiles(locked.filter((a) => a.serverId === serverId)), keep: originLockFiles(locked).apps.map((f) => f.name) };
+}
+
+/**
+ * Once a server's origin-lock files hold the current ranges, every locked app there whose labels already name them (it was deployed with
+ * the lock: a recorded tag) admits the current ranges: the `where` of the apps whose record says otherwise. An app deployed without the
+ * lock (no tag) still needs a deploy and stays outdated.
+ */
+export function originLockStaleWhere(serverId?: string) {
+  return {
+    ...(serverId ? { serverId } : {}),
+    clusterId: null,
+    ipAllowlist: { has: CLOUDFLARE_ALLOWLIST_ENTRY },
+    AND: [{ originLockRanges: { not: null } }, { originLockRanges: { not: CLOUDFLARE_RANGES_TAG } }],
+  };
 }
