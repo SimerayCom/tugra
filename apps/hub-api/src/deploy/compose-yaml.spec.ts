@@ -77,8 +77,9 @@ describe("parseComposeYaml", () => {
     const small = widest(MAX_RENDERED_COMPOSE_BYTES / 8);
     check(small)(); // warm up, so that the small stack is not the one that pays for the compiler
     // eight times the size: about 8 times the work when it is linear, towards 64 times when every key is compared with all earlier ones
-    const smallMs = Math.min(...[1, 2, 3].map(() => cpuMs(check(small))));
-    expect(cpuMs(check(large)) / smallMs).toBeLessThan(20);
+    // the best of three on both sides: one garbage collection in a worker that has run many files must not decide the result
+    const best = (yaml: string) => Math.min(...[1, 2, 3].map(() => cpuMs(check(yaml))));
+    expect(best(large) / best(small)).toBeLessThan(20);
   }, 240_000);
 
   it("is the only YAML reader of the deploy code", () => {
