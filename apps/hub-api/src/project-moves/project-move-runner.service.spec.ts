@@ -652,8 +652,9 @@ describe("ProjectMoveRunnerService: measured downtime (matrix row 98)", () => {
     expect(plan.downtime?.freezeEndedAt).toBe(iso(12));
   });
 
+  // the freeze deadline is judged on the real clock, so it is not set on the test's own: a fixed date would make this test fail once it has passed
   it("the stored timestamps survive a restart: an app already stopped keeps its first stop, and a served one is not stamped again", async () => {
-    const { svc, w } = timed({ plan: { frozen: ["a1"], freezeUntil: iso(21_600), downtime: { freezeStartedAt: iso(-100), apps: { a1: { stoppedAt: iso(-90) } } } } }, { appMove: 30_000, deploy: 12_000 });
+    const { svc, w } = timed({ plan: { frozen: ["a1"], freezeUntil: new Date(Date.now() + 21_600_000).toISOString(), downtime: { freezeStartedAt: iso(-100), apps: { a1: { stoppedAt: iso(-90) } } } } }, { appMove: 30_000, deploy: 12_000 });
     w.apps.get("a1")!.status = "STOPPED";
     await svc.run("pm1");
     expect(planOf(w).downtime?.apps.a1).toEqual({ stoppedAt: iso(-90), servedAt: iso(42) });
