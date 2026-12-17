@@ -58,6 +58,11 @@ export const ORIGIN_LOCK_REMOVED_HEADERS: readonly string[] = [
   // a client-written `CF_Connecting_IP` would land on the same variable as the trusted header.
   "CF_Connecting_IP",
   "True_Client_IP",
+  "CF_Pseudo_IPv4",
+  // Written by older application server plugins and still read by common client-address helpers.
+  "Proxy-Client-IP",
+  "WL-Proxy-Client-IP",
+  "HTTP_CLIENT_IP",
 ];
 
 /** True when the allowlist holds the Cloudflare entry. */

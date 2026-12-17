@@ -82,8 +82,9 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
   403 to any hop outside Cloudflare's published edge ranges (the vendored list above), removes the client-address headers
   Cloudflare passes through from the client (`True-Client-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `Fastly-Client-IP`,
   `Forwarded`, `X-Original-Forwarded-For`, `Client-IP`, `X-Originating-IP`, `X-Remote-IP`, `X-Remote-Addr`,
-  `X-ProxyUser-Ip`, `X-Original-Client-IP`, `Forwarded-For`, `X-Forwarded`, `CF-Pseudo-IPv4`, `CF-Connecting-IPv6`, and
-  the underscore spellings `CF_Connecting_IP` and `True_Client_IP` that a CGI/WSGI/PHP layer would read as the trusted
+  `X-ProxyUser-Ip`, `X-Original-Client-IP`, `Forwarded-For`, `X-Forwarded`, `CF-Pseudo-IPv4`, `CF-Connecting-IPv6`,
+  `Proxy-Client-IP`, `WL-Proxy-Client-IP`, `HTTP_CLIENT_IP`, and the underscore spellings `CF_Connecting_IP`,
+  `True_Client_IP` and `CF_Pseudo_IPv4` that a CGI/WSGI/PHP layer would read as the trusted
   header; with Cloudflare's Pseudo IPv4 on, its two headers are removed as well), and keys the app's rate limit on
   `CF-Connecting-IP`. The app reads the visitor from `CF-Connecting-IP`; `X-Forwarded-For` carries the Cloudflare edge
   address. Other lines of the allowlist stay admitted next to Cloudflare (and can send any header); requests from them
