@@ -1034,6 +1034,10 @@ model Monitor {
   failCount      Int                 @default(0) // consecutive failures (for retry → DOWN)
   downCount      Int                 @default(0) // consecutive down beats (for resend)
   recoverCount   Int                 @default(0) // consecutive good checks while DOWN (for recoveryChecks)
+  // An alert of the current state that was not yet handed to every channel: { status: "UP"|"DOWN", channels: string[] | null, at }.
+  // Written with the state change itself (channels null = none confirmed yet), narrowed to the channels that failed after the fire,
+  // cleared once every channel took it. The next check retries it while the state is unchanged (runner.service.ts).
+  alertPending   Json?
   enabled        Boolean             @default(true)
   // Auto-created uptime monitor for an app's domain (auto=true, appId set).
   appId          String?
@@ -1133,9 +1137,15 @@ model NotificationDelivery {
   lastError String?
   createdAt DateTime                   @default(now())
   sentAt    DateTime?
+  // A worker's claim on one send (set before the provider call, cleared when it fails or is recorded SENT): a second worker running the
+  // same job meanwhile waits instead of sending again. A claim older than a minute is from a stopped worker and is taken over.
+  sendingAt DateTime?
+  // The alert this row delivers (a monitor alert's id): which channels an alert really reached, read back after a hub restart.
+  alertKey  String?
 
   @@index([channelId, createdAt])
   @@index([status])
+  @@index([alertKey])
 }
 
 model MonitorChannel {
@@ -2322,6 +2332,7 @@ model HubDeadmanConfig {
   lastError       String?
   failStreak      Int       @default(0)
   alertedAt       DateTime? // an outage alert was sent for the current streak
+  alertRetry      String[]  @default([]) // channels that could not take that alert: tried again (only them) at the next due check-in
   updatedAt       DateTime  @updatedAt
 }
 
@@ -2594,6 +2605,7 @@ model RolloutTarget {
   deploymentId         String? // the Deployment this rollout dispatched (attempt N)
   rollbackDeploymentId String? // the ROLLBACK Deployment a fleet rollback dispatched for this target
   rollbackAttempt      Int                 @default(0) // fleet-rollback dispatch attempts (0 = not yet dispatched)
+  unsureDispatches     Int                 @default(0) // tries in a row whose answer could not be read (W04/W05); bounded, reset on resume
   outcome              String? // passed | rejected_safe | failed | interrupted | cancelled | halted | offline | app_gone | …
   detail               String?
   active               Boolean             @default(true) // true while the rollout is live → one live rollout per app
