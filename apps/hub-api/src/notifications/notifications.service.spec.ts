@@ -229,6 +229,19 @@ describe("NotificationsService", () => {
     expect(await oneLost.fireForEventAccepted("t1", "deploy_failed", {})).toBe(false);
   });
 
+  it("fireForEventFailed names the channels that could not take the alert, and a retry with `only` reaches just those", async () => {
+    const chA = { id: "cA", teamId: "t1", type: "webhook", eventTypes: ["deploy_failed"], configEnc: `enc(${JSON.stringify({ url: "https://a" })})` };
+    const chB = { id: "cB", teamId: "t1", type: "webhook", eventTypes: ["deploy_failed"], configEnc: `enc(${JSON.stringify({ url: "https://b" })})` };
+    const create = jest.fn().mockRejectedValueOnce(new Error("P2003")).mockResolvedValue({ id: "d2" }); // cA's row cannot be stored
+    const svc = make({ notificationChannel: { findMany: jest.fn().mockResolvedValue([chA, chB]), findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => (where.id === "cA" ? chA : chB)) }, notificationDelivery: { create, updateMany: jest.fn().mockResolvedValue({ count: 1 }) } } as unknown as PrismaService, {});
+    expect(await svc.fireForEventFailed("t1", "deploy_failed", {})).toEqual(["cA"]);
+    expect(mockSend).toHaveBeenCalledTimes(1); // cB
+    mockSend.mockClear();
+    expect(await svc.fireForEventFailed("t1", "deploy_failed", {}, { only: ["cA"] })).toEqual([]);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend.mock.calls[0][0]).toBe("https://a");
+  });
+
   it("fireForEvent isolates a per-channel enqueue failure — the remaining channels still fire", async () => {
     const chA = { id: "cA", teamId: "t1", type: "webhook", eventTypes: ["deploy_failed"], configEnc: `enc(${JSON.stringify({ url: "https://a" })})` };
     const chB = { id: "cB", teamId: "t1", type: "webhook", eventTypes: ["deploy_failed"], configEnc: `enc(${JSON.stringify({ url: "https://b" })})` };
@@ -282,6 +295,42 @@ describe("NotificationsService", () => {
     const body = JSON.parse(mockSend.mock.calls[0][1]);
     expect(body.event).toBe("monitor_down");
     expect(body.level).toBe("failure");
+  });
+
+  it("fireForMonitorAccepted names the channels the alert could not be handed to, and honours only/except", async () => {
+    const links = [
+      { channelId: "c1", channel: { enabled: true, type: "webhook", configEnc: "enc({})" } },
+      { channelId: "c2", channel: { enabled: true, type: "webhook", configEnc: "enc({})" } },
+    ];
+    const svc = make({ monitorChannel: { findMany: jest.fn().mockResolvedValue(links) } } as unknown as PrismaService, {});
+    const q = (svc as unknown as { queue: { enqueueAccepted: jest.Mock } }).queue;
+    const asked: string[] = [];
+    jest.spyOn(q, "enqueueAccepted").mockImplementation(async (id: string) => { asked.push(id); return id !== "c2"; });
+    await expect(svc.fireForMonitorAccepted("m1", { status: "DOWN", teamId: "t1" })).resolves.toEqual(["c2"]);
+    asked.length = 0;
+    await expect(svc.fireForMonitorAccepted("m1", { status: "DOWN", teamId: "t1" }, { only: ["c2"] })).resolves.toEqual(["c2"]);
+    expect(asked).toEqual(["c2"]);
+    asked.length = 0;
+    await expect(svc.fireForMonitorAccepted("m1", { status: "UP", teamId: "t1" }, { except: ["c2"] })).resolves.toEqual([]);
+    expect(asked).toEqual(["c1"]);
+  });
+
+  it("T7: fireForMonitorAccepted stamps the alert's key on each delivery and reports each channel it was handed to, as it goes", async () => {
+    const links = [
+      { channelId: "c1", channel: { enabled: true, type: "webhook", configEnc: "enc({})" } },
+      { channelId: "c2", channel: { enabled: true, type: "webhook", configEnc: "enc({})" } },
+      { channelId: "c3", channel: { enabled: true, type: "webhook", configEnc: "enc({})" } },
+    ];
+    const svc = make({ monitorChannel: { findMany: jest.fn().mockResolvedValue(links) } } as unknown as PrismaService, {});
+    const q = (svc as unknown as { queue: { enqueueAccepted: jest.Mock } }).queue;
+    const order: string[] = [];
+    const spy = jest.spyOn(q, "enqueueAccepted").mockImplementation(async (id: string) => { order.push(`enqueue ${id}`); return id !== "c2"; });
+    const onHanded = jest.fn(async (c: string) => { order.push(`handed ${c}`); });
+    await expect(svc.fireForMonitorAccepted("m1", { status: "DOWN", teamId: "t1" }, undefined, { alertKey: "a1", onHanded })).resolves.toEqual(["c2"]);
+    expect(spy.mock.calls.map((c) => (c[2] as { alertKey?: string }).alertKey)).toEqual(["a1", "a1", "a1"]);
+    expect(order).toEqual(["enqueue c1", "handed c1", "enqueue c2", "enqueue c3", "handed c3"]); // recorded right after each hand-over
+    onHanded.mockRejectedValueOnce(new Error("db down"));
+    await expect(svc.fireForMonitorAccepted("m1", { status: "DOWN", teamId: "t1" }, { only: ["c1"] }, { alertKey: "a2", onHanded })).resolves.toEqual([]); // a record that fails does not fail the fire
   });
 
   it("fireForMonitor early-outs when no linked channel is enabled", async () => {
@@ -400,8 +449,8 @@ describe("NotificationsService", () => {
         ]),
       };
       const sent: string[] = [];
-      const q = (svc as unknown as { queue: { enqueue: jest.Mock } }).queue;
-      jest.spyOn(q, "enqueue").mockImplementation(async (id: string) => { sent.push(id); });
+      const q = (svc as unknown as { queue: { enqueueAccepted: jest.Mock } }).queue;
+      jest.spyOn(q, "enqueueAccepted").mockImplementation(async (id: string) => { sent.push(id); return true; });
       await svc.fireForMonitor("m1", { status: "UP", teamId: "t1" });
       expect(sent).toEqual(["cLegacy", "cUptime"]); // recovery (info) dropped for cDownOnly
       sent.length = 0;

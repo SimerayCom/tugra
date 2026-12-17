@@ -347,23 +347,46 @@ export class NotificationsService {
    * from ctx.status purely to select the template. Each channel is enqueued for durable delivery.
    */
   async fireForMonitor(monitorId: string, ctx: Record<string, unknown> = {}): Promise<void> {
+    await this.fireForMonitorAccepted(monitorId, ctx);
+  }
+
+  /**
+   * {@link fireForMonitor}, saying which channels could NOT be handed the alert (its delivery row or job could not be stored): the
+   * runner keeps those for a retry at the next check. `only` limits the fire to those channels (a retry), `except` leaves channels
+   * out (a recovery is not sent where the outage itself never went out). A channel the routing rule declines is not a failure.
+   * `track.alertKey` is stamped on every delivery row of this alert (the durable record of where it went, T7); `track.onHanded` is told
+   * each channel right after it was handed the alert, so a hub that stops mid-fire leaves a record of how far it got.
+   */
+  async fireForMonitorAccepted(
+    monitorId: string,
+    ctx: Record<string, unknown> = {},
+    opts: { only?: readonly string[]; except?: readonly string[] } = {},
+    track?: { alertKey?: string; onHanded?: (channelId: string) => Promise<void> },
+  ): Promise<string[]> {
     const links = await this.prisma.monitorChannel.findMany({
       where: { monitorId },
       include: { channel: true },
     });
-    const enabled = links.filter((l) => l.channel.enabled);
-    if (!enabled.length) return;
+    const enabled = links.filter((l) => l.channel.enabled && (!opts.only || opts.only.includes(l.channelId)) && !opts.except?.includes(l.channelId));
+    if (!enabled.length) return [];
     const type = String(ctx.status).toUpperCase() === "UP" ? "monitor_up" : "monitor_down";
     const teamId = String(ctx.teamId ?? "");
     // The link is the recipient list; the channel's routing rule can still narrow it (uptime category,
     // minimum severity). A legacy channel (no rule) passes everything, as before.
     const severity = eventSeverity({ type, teamId, ctx });
+    const failed: string[] = [];
     for (const l of enabled) {
       if (!channelWantsMonitorEvent(l.channel, severity)) continue;
       // Per-channel locale → the notification renders in each channel's configured language.
       const event: NotificationEvent = { type, teamId, locale: l.channel.locale, ctx };
-      await this.queue.enqueue(l.channelId, event, { channel: { type: l.channel.type, policy: l.channel.policy } });
+      const handed = await this.queue.enqueueAccepted(l.channelId, event, {
+        channel: { type: l.channel.type, policy: l.channel.policy },
+        ...(track?.alertKey ? { alertKey: track.alertKey } : {}),
+      });
+      if (!handed) failed.push(l.channelId);
+      else await track?.onHanded?.(l.channelId).catch(() => undefined);
     }
+    return failed;
   }
 
   /** Fire all enabled team channels subscribed to a global event (deploy/server/backup/ssl). */
@@ -373,6 +396,14 @@ export class NotificationsService {
 
   /** {@link fireForEvent}, saying whether every channel's alert was handed to the queue (true also when nothing is subscribed). */
   async fireForEventAccepted(teamId: string, eventType: string, ctx: Record<string, unknown> = {}): Promise<boolean> {
+    return (await this.fireForEventFailed(teamId, eventType, ctx)).length === 0;
+  }
+
+  /**
+   * {@link fireForEvent}, saying which channels could NOT be handed the alert (its delivery row or job could not be stored), so a caller
+   * that tries again sends it only to those (`only`), never a second time to the channels that took it.
+   */
+  async fireForEventFailed(teamId: string, eventType: string, ctx: Record<string, unknown> = {}, opts: { only?: readonly string[] } = {}): Promise<string[]> {
     // Subscribed by event id (legacy/fine-grained) or by the event's category (routing rule).
     const category = categoryOfEvent(eventType);
     const candidates = await this.prisma.notificationChannel.findMany({
@@ -382,14 +413,13 @@ export class NotificationsService {
         OR: [{ eventTypes: { has: eventType } }, ...(category ? [{ categories: { has: category } }] : [])],
       },
     });
-    if (!candidates.length) return true;
     const severity: NotificationSeverity = eventSeverity({ type: eventType, teamId, ctx });
-    const channels = candidates.filter((ch) => channelWantsEvent(ch, eventType, severity));
-    let accepted = true;
+    const channels = candidates.filter((ch) => (!opts.only || opts.only.includes(ch.id)) && channelWantsEvent(ch, eventType, severity));
+    const failed: string[] = [];
     for (const ch of channels) {
       const event: NotificationEvent = { type: eventType, teamId, locale: ch.locale, ctx };
-      if (!(await this.queue.enqueueAccepted(ch.id, event, { channel: { type: ch.type, policy: ch.policy } }))) accepted = false;
+      if (!(await this.queue.enqueueAccepted(ch.id, event, { channel: { type: ch.type, policy: ch.policy } }))) failed.push(ch.id);
     }
-    return accepted;
+    return failed;
   }
 }

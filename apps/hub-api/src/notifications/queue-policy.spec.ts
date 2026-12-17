@@ -52,6 +52,10 @@ function fakeRedis() {
       totals.delete(key);
       return out;
     }),
+    ledgerRestore: jest.fn(async (key: string, total: number, entries: string[]) => {
+      ledgers.set(key, [...entries, ...(ledgers.get(key) ?? [])]);
+      totals.set(key, (totals.get(key) ?? 0) + total);
+    }),
   } as unknown as RedisService;
   return { svc, ledgers, advance: (s: number) => { clock.now += s; } };
 }
@@ -216,6 +220,54 @@ describe("fail-open", () => {
   it("a malformed stored policy is ignored", async () => {
     const prisma = prismaMock({ policy: { quietHours: "nope", rateLimitPerMin: "lots" } });
     await make(prisma, fakeRedis().svc).enqueue("c1", OK);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a held alert is never lost on the way to its summary (Q08, Q09, Q5/Q10)", () => {
+  const quiet = { quietHours: { from: "22:00", to: "07:00", tz: "UTC", allowCritical: false } };
+
+  it("Q08: when the hold cannot be stored (ledger write fails) the alert is sent now instead of dropped", async () => {
+    jest.useFakeTimers({ now: new Date("2026-11-24T02:00:00Z") });
+    const r = fakeRedis();
+    (r.svc.ledgerAdd as jest.Mock).mockRejectedValueOnce(new Error("redis down"));
+    const prisma = prismaMock({ policy: quiet });
+    await expect(make(prisma, r.svc).enqueueAccepted("c1", OK)).resolves.toBe(true);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(created(prisma)).toHaveLength(1);
+  });
+
+  it("Q09: when the summary job cannot be scheduled the alert is delivered now (its delivery job is queued)", async () => {
+    jest.useFakeTimers({ now: new Date("2026-11-24T02:00:00Z") });
+    const prisma = prismaMock({ policy: quiet });
+    const q = make(prisma, fakeRedis().svc);
+    const add = jest.fn(async (name: string) => {
+      if (name === "flush") throw new Error("queue down");
+      return {};
+    });
+    (q as unknown as { queue: unknown }).queue = { add };
+    await expect(q.enqueueAccepted("c1", OK)).resolves.toBe(true);
+    expect(add.mock.calls.map((c) => c[0])).toEqual(["flush", "deliver"]);
+  });
+
+  it("Q5/Q10: a summary whose delivery row cannot be stored puts the held alerts back and fails the job; the retry sends one summary with them", async () => {
+    jest.useFakeTimers({ now: new Date("2026-11-24T02:00:00Z") });
+    const r = fakeRedis();
+    const prisma = prismaMock({ policy: quiet });
+    const q = make(prisma, r.svc);
+    await q.enqueue("c1", OK);
+    await q.enqueue("c1", OK);
+    const key = "notifsup:c1:quiet:all";
+    expect(r.ledgers.get(key)).toHaveLength(2);
+    const job = { channelId: "c1", reason: "quiet" as const, key, teamId: "t1", windowSec: 0 };
+    (prisma.notificationDelivery.create as jest.Mock).mockRejectedValueOnce(new Error("db hiccup"));
+    await expect(q.flush(job)).rejects.toThrow(/put back/);
+    expect(r.ledgers.get(key)).toHaveLength(2); // nothing lost
+    expect(mockSend).not.toHaveBeenCalled();
+    await q.flush(job);
+    expect(mockSend).toHaveBeenCalledTimes(1); // one summary
+    expect(r.ledgers.get(key)).toBeUndefined();
+    await q.flush(job); // an extra run finds nothing and sends nothing
     expect(mockSend).toHaveBeenCalledTimes(1);
   });
 });

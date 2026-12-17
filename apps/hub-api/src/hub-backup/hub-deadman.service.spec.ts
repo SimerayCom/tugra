@@ -8,17 +8,22 @@ const min = (n: number) => new Date(NOW.getTime() - n * 60_000);
 function make(cfg: Record<string, unknown> | null) {
   const state = { row: cfg };
   const update = jest.fn(async ({ data }: { data: Record<string, unknown> }) => { state.row = { ...state.row, ...data }; return state.row; });
+  const updateMany = jest.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+    if ("alertedAt" in where && (state.row as Record<string, unknown> | null)?.alertedAt !== where.alertedAt) return { count: 0 };
+    state.row = { ...state.row, ...data };
+    return { count: 1 };
+  });
   const upsert = jest.fn(async ({ create, update: u }: { create: Record<string, unknown>; update: Record<string, unknown> }) => { state.row = { ...(state.row ?? create), ...u }; return state.row; });
   const prisma = {
-    hubDeadmanConfig: { findUnique: jest.fn(async () => state.row), update, upsert },
+    hubDeadmanConfig: { findUnique: jest.fn(async () => state.row), update, updateMany, upsert },
     server: { findFirst: jest.fn().mockResolvedValue({ teamId: "t1" }) },
   };
   const crypto = { encrypt: (v: string) => `enc(${v})`, decrypt: (v: string) => v.replace(/^enc\((.*)\)$/, "$1") };
-  const notifications = { fireForEvent: jest.fn().mockResolvedValue(undefined) };
+  const notifications = { fireForEvent: jest.fn().mockResolvedValue(undefined), fireForEventFailed: jest.fn().mockResolvedValue([]) };
   const svc = new HubDeadmanService(prisma as never, { log: jest.fn() } as never, crypto as never, notifications as never);
   const ping = jest.fn().mockResolvedValue({ ok: true, status: 200, error: null });
   svc.ping = ping;
-  return { svc, update, upsert, notifications, ping, state };
+  return { svc, update, updateMany, upsert, notifications, ping, state, prisma };
 }
 
 const base = { id: "singleton", enabled: true, urlEnc: "enc(https://hc.example.com/ping/secret-token)", intervalMinutes: 5, lastTickAt: min(1), lastPingAt: min(6), lastOkAt: min(6), lastError: null, failStreak: 0, alertedAt: null };
@@ -57,16 +62,65 @@ describe("HubDeadmanService.tick", () => {
     const t = make({ ...base, failStreak: FAIL_ALERT_STREAK - 1 });
     t.ping.mockResolvedValue({ ok: false, status: null, error: "unreachable" });
     await t.svc.tick(NOW);
-    expect(t.notifications.fireForEvent).toHaveBeenCalledWith("t1", "hub_outage", { kind: "failing", failures: String(FAIL_ALERT_STREAK) });
-    expect(t.update.mock.calls[0][0].data).toMatchObject({ failStreak: FAIL_ALERT_STREAK, lastError: "unreachable", alertedAt: NOW });
+    expect(t.notifications.fireForEventFailed).toHaveBeenCalledWith("t1", "hub_outage", { kind: "failing", failures: String(FAIL_ALERT_STREAK) }, {});
+    expect(t.update.mock.calls[0][0].data).toMatchObject({ failStreak: FAIL_ALERT_STREAK, lastError: "unreachable" });
+    expect(t.state.row).toMatchObject({ alertedAt: NOW }); // recorded once the notice was handed over
     // the next failed tick does not repeat the alert
-    t.notifications.fireForEvent.mockClear();
+    t.notifications.fireForEventFailed.mockClear();
     await t.svc.tick(new Date(NOW.getTime() + 6 * 60_000));
-    expect(t.notifications.fireForEvent).not.toHaveBeenCalled();
+    expect(t.notifications.fireForEventFailed).not.toHaveBeenCalled();
     // recovery resets the streak and re-arms the alert
     t.ping.mockResolvedValue({ ok: true, status: 200, error: null });
     await t.svc.tick(new Date(NOW.getTime() + 12 * 60_000));
     expect(t.state.row).toMatchObject({ failStreak: 0, alertedAt: null });
+  });
+});
+
+describe("HubDeadmanService.tick — the failing notice is recorded only when it was handed over (H04/H05)", () => {
+  it("H04: a notice whose fire failed as a whole is tried again (everywhere) at the next due check-in, then recorded once", async () => {
+    const t = make({ ...base, failStreak: FAIL_ALERT_STREAK - 1 });
+    t.ping.mockResolvedValue({ ok: false, status: null, error: "unreachable" });
+    t.notifications.fireForEventFailed.mockRejectedValueOnce(new Error("db down"));
+    await t.svc.tick(NOW);
+    expect(t.state.row).toMatchObject({ alertedAt: null });
+    await t.svc.tick(new Date(NOW.getTime() + 6 * 60_000));
+    expect(t.notifications.fireForEventFailed).toHaveBeenCalledTimes(2);
+    expect(t.notifications.fireForEventFailed.mock.calls[1][3]).toEqual({}); // every channel
+    expect(t.state.row).toMatchObject({ alertedAt: new Date(NOW.getTime() + 6 * 60_000), alertRetry: [] });
+    await t.svc.tick(new Date(NOW.getTime() + 12 * 60_000));
+    expect(t.notifications.fireForEventFailed).toHaveBeenCalledTimes(2);
+  });
+
+  it("a channel that could not take the notice gets it at the next due check-in; the channels that took it are not sent it again", async () => {
+    const t = make({ ...base, failStreak: FAIL_ALERT_STREAK - 1 });
+    t.ping.mockResolvedValue({ ok: false, status: null, error: "unreachable" });
+    t.notifications.fireForEventFailed.mockResolvedValueOnce(["c2"]); // c1 took it, c2 could not
+    await t.svc.tick(NOW);
+    expect(t.state.row).toMatchObject({ alertedAt: NOW, alertRetry: ["c2"] });
+    t.notifications.fireForEventFailed.mockResolvedValueOnce(["c2"]); // still not
+    await t.svc.tick(new Date(NOW.getTime() + 6 * 60_000));
+    expect(t.notifications.fireForEventFailed.mock.calls[1][3]).toEqual({ only: ["c2"] });
+    expect(t.state.row).toMatchObject({ alertedAt: NOW, alertRetry: ["c2"] });
+    await t.svc.tick(new Date(NOW.getTime() + 12 * 60_000)); // c2 takes it now
+    expect(t.notifications.fireForEventFailed.mock.calls[2][3]).toEqual({ only: ["c2"] });
+    expect(t.state.row).toMatchObject({ alertedAt: NOW, alertRetry: [] });
+    await t.svc.tick(new Date(NOW.getTime() + 18 * 60_000));
+    expect(t.notifications.fireForEventFailed).toHaveBeenCalledTimes(3);
+    t.ping.mockResolvedValue({ ok: true, status: 200, error: null }); // recovery re-arms everything
+    await t.svc.tick(new Date(NOW.getTime() + 24 * 60_000));
+    expect(t.state.row).toMatchObject({ alertedAt: null, alertRetry: [] });
+  });
+
+  it("H05: with no team to tell, nothing is recorded as alerted; the notice goes out once a team is there", async () => {
+    const t = make({ ...base, failStreak: FAIL_ALERT_STREAK - 1 });
+    t.ping.mockResolvedValue({ ok: false, status: null, error: "unreachable" });
+    t.prisma.server.findFirst.mockResolvedValueOnce(null);
+    await t.svc.tick(NOW);
+    expect(t.notifications.fireForEventFailed).not.toHaveBeenCalled();
+    expect(t.state.row).toMatchObject({ alertedAt: null });
+    await t.svc.tick(new Date(NOW.getTime() + 6 * 60_000));
+    expect(t.notifications.fireForEventFailed).toHaveBeenCalledTimes(1);
+    expect(t.state.row).toMatchObject({ alertedAt: new Date(NOW.getTime() + 6 * 60_000) });
   });
 });
 

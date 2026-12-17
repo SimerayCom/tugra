@@ -93,7 +93,7 @@ export class HubDeadmanService {
       enabled: input.enabled,
       intervalMinutes: input.intervalMinutes,
       urlEnc,
-      ...(input.url !== undefined ? { failStreak: 0, alertedAt: null, lastError: null } : {}),
+      ...(input.url !== undefined ? { failStreak: 0, alertedAt: null, alertRetry: [], lastError: null } : {}),
       ...(turnedOn ? { lastTickAt: null, lastPingAt: null } : {}),
     };
     await this.prisma.hubDeadmanConfig.upsert({ where: { id: "singleton" }, create: { id: "singleton", ...data }, update: data });
@@ -134,21 +134,33 @@ export class HubDeadmanService {
     if (url) result = await this.ping(url);
     const failStreak = result.ok ? 0 : c.failStreak + 1;
     const alertNow = !result.ok && failStreak >= FAIL_ALERT_STREAK && !c.alertedAt;
+    // The failing notice went out but some channels could not take it: they (only they) get it at the next due check-in.
+    const retryTo = !result.ok && c.alertedAt && c.alertRetry?.length ? c.alertRetry : null;
     await this.prisma.hubDeadmanConfig.update({
       where: { id: "singleton" },
       data: {
         lastTickAt: now,
         lastPingAt: now,
-        ...(result.ok ? { lastOkAt: now, lastError: null, alertedAt: null } : { lastError: result.error ?? "failed", ...(alertNow ? { alertedAt: now } : {}) }),
+        ...(result.ok ? { lastOkAt: now, lastError: null, alertedAt: null, alertRetry: [] } : { lastError: result.error ?? "failed" }),
         failStreak,
       },
     });
-    if (!teamId) return;
+    if (!teamId) return; // nobody to tell yet: alertedAt stays empty, so the failing notice goes out once a team is there
     if (gapOutage) {
       await this.notifications.fireForEvent(teamId, "hub_outage", { kind: "gap", minutes: String(Math.round(gapMs / 60_000)) }).catch((e) => this.logger.warn(`hub outage notice failed: ${e instanceof Error ? e.message : e}`));
     }
-    if (alertNow) {
-      await this.notifications.fireForEvent(teamId, "hub_outage", { kind: "failing", failures: String(failStreak) }).catch((e) => this.logger.warn(`hub outage notice failed: ${e instanceof Error ? e.message : e}`));
+    if (alertNow || retryTo) {
+      // "Alerted" is recorded once the notice was handed over to at least the channels that could take it; the ones that could not
+      // are kept and tried again (only them) at the next due check-in. A fire that failed as a whole records nothing: the next due
+      // check-in sends it again everywhere.
+      const failed = await this.notifications
+        .fireForEventFailed(teamId, "hub_outage", { kind: "failing", failures: String(failStreak) }, retryTo ? { only: retryTo } : {})
+        .catch((e) => {
+          this.logger.warn(`hub outage notice failed: ${e instanceof Error ? e.message : e}`);
+          return null;
+        });
+      if (failed && alertNow) await this.prisma.hubDeadmanConfig.updateMany({ where: { id: "singleton", alertedAt: null }, data: { alertedAt: now, alertRetry: failed } });
+      else if (failed && retryTo) await this.prisma.hubDeadmanConfig.updateMany({ where: { id: "singleton", alertedAt: c.alertedAt }, data: { alertRetry: failed } });
     }
   }
 }
