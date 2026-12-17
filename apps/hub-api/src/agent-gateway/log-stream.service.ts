@@ -18,7 +18,11 @@ export const MAX_CHUNK_CHARS = 64 * 1024;
 
 export function capChunk(chunk: unknown): string {
   const s = typeof chunk === "string" ? chunk : "";
-  return s.length > MAX_CHUNK_CHARS ? `${s.slice(0, MAX_CHUNK_CHARS)} ...[line truncated by the hub]\n` : s;
+  if (s.length <= MAX_CHUNK_CHARS) return s;
+  // never between the two halves of one character (a lone surrogate becomes U+FFFD on the way out as UTF-8)
+  const c = s.charCodeAt(MAX_CHUNK_CHARS - 1);
+  const end = c >= 0xd800 && c <= 0xdbff ? MAX_CHUNK_CHARS - 1 : MAX_CHUNK_CHARS;
+  return `${s.slice(0, end)} ...[line truncated by the hub]\n`;
 }
 
 /**

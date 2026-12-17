@@ -5,13 +5,16 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentDisconnectedException } from "../agent-gateway/agent-offline.exception";
 import { DeployLogHub } from "../agent-gateway/deploy-log.hub";
-import { ApplicationsService } from "./applications.service";
+import { ApplicationsService, type InterruptedGuard } from "./applications.service";
 import { DeployLeaseService } from "./deploy-lease.service";
 import { isDispatchPlan } from "./deploy-outcome";
 
 const TICK_MS = 15_000;
 /** Rows whose deadline passed before any agent answered are settled regardless of agent state. */
 const MIN_ADOPT_WINDOW_MS = 10_000;
+
+/** The row as a settler read it: settleInterrupted fails it only while it is still exactly this (owner, command, phase, lease stamp). */
+const seenAs = (row: Deployment): InterruptedGuard => ({ ownerId: row.ownerId, agentReqId: row.agentReqId, phase: row.phase, heartbeatAt: row.heartbeatAt });
 
 /**
  * "Lose the hub without losing the deploy": adopts RUNNING deploys whose durable main command was dispatched by a
@@ -85,7 +88,8 @@ export class DeployRecoveryService implements OnModuleInit, OnApplicationBootstr
         const askable = !!row.agentServerId && this.agentWs.isOnline(row.agentServerId) && this.agentWs.agentSupports(row.agentServerId, AGENT_FEATURE_CMD_JOURNAL);
         if (askable) return this.adoptOne(row);
         if (row.deadlineAt && row.deadlineAt.getTime() <= now) {
-          await this.apps.settleInterrupted(row, "the recovery deadline passed before the agent reconnected to report the outcome");
+          // guarded by what this sweep read: an adopter that claimed the row since (the agent came back) keeps it
+          await this.apps.settleInterrupted(row, "the recovery deadline passed before the agent reconnected to report the outcome", seenAs(row));
         }
       }),
     );
@@ -108,7 +112,7 @@ export class DeployRecoveryService implements OnModuleInit, OnApplicationBootstr
     if (!this.agentWs.isOnline(row.agentServerId)) return;
     if (!this.agentWs.agentSupports(row.agentServerId, AGENT_FEATURE_CMD_JOURNAL)) {
       // The agent came back WITHOUT a journal (downgraded / replaced): nothing can be asked → the honest shape.
-      await this.apps.settleInterrupted(row, "the agent that reconnected does not keep a command journal");
+      await this.apps.settleInterrupted(row, "the agent that reconnected does not keep a command journal", seenAs(row));
       return;
     }
     const { count } = await this.prisma.deployment.updateMany({
@@ -124,6 +128,9 @@ export class DeployRecoveryService implements OnModuleInit, OnApplicationBootstr
       this.deployLogs.push(row.appId, "TUGRA: re-adopting this deploy from the agent's command journal\n");
       const adopted = await this.agentWs.adoptCommand(row.agentServerId, row.agentReqId, (chunk) => this.deployLogs.push(row.appId, chunk), remaining);
       const fresh = (await this.prisma.deployment.findUnique({ where: { id: row.id } })) ?? row;
+      // Our claim is the authority for the verdict below: settle only while WE still own this exact command. A late answer
+      // after another adopter took the row over (or took it and released it again) must not fail the row under that owner.
+      const ours: InterruptedGuard = { ownerId: this.lease.bootId, agentReqId: row.agentReqId };
       switch (adopted.kind) {
         case "result":
           this.logger.log(`deploy ${row.id}: adopted from agent ${row.agentServerId} (exit ${adopted.exitCode}${adopted.killed ? ", killed" : ""})`);
@@ -131,13 +138,13 @@ export class DeployRecoveryService implements OnModuleInit, OnApplicationBootstr
           return;
         case "interrupted":
           if (adopted.output) this.deployLogs.push(row.appId, adopted.output);
-          await this.apps.settleInterrupted(fresh, "the agent restarted while the deploy command was running");
+          await this.apps.settleInterrupted(fresh, "the agent restarted while the deploy command was running", ours);
           return;
         case "unknown":
-          await this.apps.settleInterrupted(fresh, "the agent has no record of this deploy command");
+          await this.apps.settleInterrupted(fresh, "the agent has no record of this deploy command", ours);
           return;
         case "no_reply":
-          await this.apps.settleInterrupted(fresh, "the agent did not report the outcome before the recovery deadline");
+          await this.apps.settleInterrupted(fresh, "the agent did not report the outcome before the recovery deadline", ours);
           return;
       }
     } catch (e) {

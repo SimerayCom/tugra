@@ -1,5 +1,5 @@
 import { ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
-import { LogStreamService, MAX_CHUNK_CHARS, type LogStreamEvent } from "./log-stream.service";
+import { LogStreamService, MAX_CHUNK_CHARS, capChunk, type LogStreamEvent } from "./log-stream.service";
 import type { LogListener } from "./agent-ws.server";
 
 const flush = () => new Promise((r) => setImmediate(r));
@@ -86,5 +86,16 @@ describe("LogStreamService", () => {
     svc.stream("s2", "c", { tail: 1, follow: true }).subscribe({ error: () => (otherOk = false) }).unsubscribe();
     expect(otherOk).toBe(true);
     subs.forEach((s) => s.unsubscribe()); // clear the (unref'd) duration timers
+  });
+});
+
+describe("capChunk (L4)", () => {
+  it("cuts a long line at the cap without splitting a two-unit character, and leaves short lines alone", () => {
+    const line = "a".repeat(MAX_CHUNK_CHARS - 1) + "🌱" + "b".repeat(10);
+    const out = capChunk(line);
+    expect(out.startsWith("a".repeat(MAX_CHUNK_CHARS - 1) + " ...[line truncated")).toBe(true);
+    expect(Buffer.from(out, "utf8").toString("utf8")).toBe(out);
+    expect(capChunk("short")).toBe("short");
+    expect(capChunk("c".repeat(MAX_CHUNK_CHARS + 5)).startsWith("c".repeat(MAX_CHUNK_CHARS) + " ...")).toBe(true);
   });
 });

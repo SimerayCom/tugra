@@ -1,4 +1,4 @@
-import { parse } from "yaml";
+import { parseComposeYaml } from "./compose-yaml";
 
 /** One port a compose service publishes on every address of the host (what the panel warns about). */
 export interface ComposeOpenPort {
@@ -27,7 +27,7 @@ export function composeOpenPorts(composeFile: string | null | undefined): Compos
   if (!composeFile) return [];
   let doc: unknown;
   try {
-    doc = parse(composeFile);
+    doc = parseComposeYaml(composeFile);
   } catch {
     return [];
   }

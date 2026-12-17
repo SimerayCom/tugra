@@ -82,7 +82,7 @@ describe("DeployRecoveryService", () => {
       const m = make([row()], { adopt: jest.fn().mockResolvedValue({ kind, output: "p" }) });
       await m.svc.adoptForServer("s1");
       expect(m.apps.finalizeAdopted).not.toHaveBeenCalled();
-      expect(m.apps.settleInterrupted).toHaveBeenCalledWith(expect.objectContaining({ id: "d1" }), expect.stringMatching(detail));
+      expect(m.apps.settleInterrupted).toHaveBeenCalledWith(expect.objectContaining({ id: "d1" }), expect.stringMatching(detail), { ownerId: BOOT, agentReqId: "dep-d1" });
     }
   });
 
@@ -106,7 +106,7 @@ describe("DeployRecoveryService", () => {
     const legacy = make([row()], { features: [] });
     await legacy.svc.adoptForServer("s1");
     expect(legacy.agentWs.adoptCommand).not.toHaveBeenCalled();
-    expect(legacy.apps.settleInterrupted).toHaveBeenCalledWith(expect.objectContaining({ id: "d1" }), expect.stringMatching(/does not keep a command journal/));
+    expect(legacy.apps.settleInterrupted).toHaveBeenCalledWith(expect.objectContaining({ id: "d1" }), expect.stringMatching(/does not keep a command journal/), expect.objectContaining({ ownerId: "boot-old", agentReqId: "dep-d1", phase: "DISPATCHED" }));
   });
 
   it("journal first: a row past its deadline whose agent is ONLINE is still asked (the journal keeps the real result); only an OFFLINE agent past the deadline is settled as interrupted", async () => {
@@ -116,7 +116,7 @@ describe("DeployRecoveryService", () => {
     expect(m.agentWs.adoptCommand).toHaveBeenCalledWith("s1", "dep-d1", expect.any(Function), 10_000);
     expect(m.apps.finalizeAdopted).toHaveBeenCalledWith(expect.objectContaining({ id: "d1" }), expect.anything());
     expect(m.apps.settleInterrupted).toHaveBeenCalledTimes(1); // d2: offline + past deadline
-    expect(m.apps.settleInterrupted).toHaveBeenCalledWith(expect.objectContaining({ id: "d2" }), expect.stringMatching(/deadline passed/));
+    expect(m.apps.settleInterrupted).toHaveBeenCalledWith(expect.objectContaining({ id: "d2" }), expect.stringMatching(/deadline passed/), expect.objectContaining({ ownerId: "boot-old", agentReqId: "dep-d1", phase: "DISPATCHED" }));
     expect(m.rows[2]).toMatchObject({ status: "RUNNING", phase: "DISPATCHED" }); // d3: offline, still in time → wait
   });
 
@@ -133,7 +133,7 @@ describe("DeployRecoveryService", () => {
     expect(returned).toBe(false);
     release();
     await p;
-    expect(m.apps.settleInterrupted).toHaveBeenCalledWith(expect.objectContaining({ id: "slow" }), expect.any(String));
+    expect(m.apps.settleInterrupted).toHaveBeenCalledWith(expect.objectContaining({ id: "slow" }), expect.any(String), { ownerId: BOOT, agentReqId: "dep-slow" });
   });
 
   it("the remaining window handed to adoptCommand is bounded by deadlineAt (with a floor)", async () => {
@@ -154,5 +154,14 @@ describe("DeployRecoveryService", () => {
     m.svc.onApplicationBootstrap();
     expect((m.svc as unknown as { timer?: unknown }).timer).toBeUndefined();
     m.svc.onModuleDestroy();
+  });
+  it("A4: a sweep settles only the row it read — an adopter that claimed it in between (and even released it again) keeps it", async () => {
+    // The sweep reads a released row past its deadline with its agent offline; the guard it hands to settleInterrupted is that
+    // exact view (owner, command, phase, lease stamp), so the database write misses once an adopter restamped the row.
+    const stamp = new Date(NOW - 60_000);
+    const m = make([row({ ownerId: null, phase: "RECOVERING", heartbeatAt: stamp, deadlineAt: new Date(NOW - 1) } as Partial<Row>)], { online: [] });
+    await m.svc.sweep();
+    expect(m.apps.settleInterrupted).toHaveBeenCalledTimes(1);
+    expect(m.apps.settleInterrupted).toHaveBeenCalledWith(expect.objectContaining({ id: "d1" }), expect.stringMatching(/deadline passed/), { ownerId: null, agentReqId: "dep-d1", phase: "RECOVERING", heartbeatAt: stamp });
   });
 });

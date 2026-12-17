@@ -26,8 +26,8 @@ import { APP_MOVE_TERMINAL, assertNoActiveMove, findActiveMove } from "../common
 import { AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
 import { DeployLeaseService } from "./deploy-lease.service";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
-import { decideDeployOutcome, isDispatchPlan, isSwarmDispatch, type DispatchPlan } from "./deploy-outcome";
-import { classifyActor, classifyNote, finishedAtOf, predatesMove, toDeploymentRow, type ArchivedDeploymentRow } from "./deployment-view";
+import { appendHookOutput, decideDeployOutcome, isDispatchPlan, isSwarmDispatch, withKeptUnhealthyNote, type DispatchPlan } from "./deploy-outcome";
+import { classifyActor, classifyNote, finishedAtOf, parseRolloutState, predatesMove, rollbackSourceKind, toDeploymentRow, type ArchivedDeploymentRow } from "./deployment-view";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
 import { TeamAccessService, canAccessResource } from "../common/team-access.service";
@@ -560,6 +560,11 @@ const CANCEL_SETTLE_TEXT: Record<string, string> = {
   restored_previous: "the previous version was put back and started",
   nothing: "no container of the app was running",
 };
+
+/** What a caller saw when it judged a dispatched deploy interrupted (see ApplicationsService.settleInterrupted). phase and heartbeatAt
+ *  are compared only when given; heartbeatAt is restamped by every adoption claim, so it also tells a row that was claimed and
+ *  released again since it was read. */
+export type InterruptedGuard = { ownerId: string | null; agentReqId: string | null; phase?: string | null; heartbeatAt?: Date | null };
 
 @Injectable()
 export class ApplicationsService {
@@ -2116,43 +2121,80 @@ export class ApplicationsService {
     // Normalize: a blank/whitespace/non-string header behaves as absent (keyless fail-open), never throws.
     const key = typeof idempotencyKey === "string" && idempotencyKey.trim() ? idempotencyKey.trim() : null;
 
-    // Fast idempotent pre-check: a retry of an ALREADY-enqueued keyed deploy returns the existing row even when
-    // the queue is at cap, so a legitimate retry never trips the "queue full" guard. Not the authority — the
-    // unique index + the P2002 branch below is, because of the TOCTOU window between this read and the insert.
-    if (key) {
-      const prior = await this.prisma.deployment.findUnique({
-        where: { appId_idempotencyKey: { appId: app.id, idempotencyKey: key } },
-      });
-      if (prior) return prior;
-    }
-
     // A move's own deploys (`move:<id>`, `move:<id>:rb`: at most two per move, minted only by the move runner because
     // deploy() rejects client keys with that prefix) bypass the cap. While a move is live every other deploy queues but
     // claimNext holds it back, so the cap can be full exactly when the cutover or the rollback needs to enqueue.
     const isMoveDeploy = key !== null && key.startsWith("move:");
-    if (!isMoveDeploy && (await this.prisma.deployment.count({ where: { appId: app.id, status: "QUEUED" } })) >= QUEUE_CAP) {
-      throw new ConflictException("deploy queue is full — wait for queued deploys to run");
-    }
+    // a key replays its first deploy only for the SAME request. The same key with another request
+    // (another actor or origin, another no-cache choice, another pinned commit) is refused with 422 instead of answering with a deploy
+    // the caller did not ask for. A move's own keys are minted by the runner for one request and are not compared.
+    const replayOf = (prior: Deployment): Deployment => {
+      // (a move's keys are the runner's own; a rollout's keys are judged by deployDetached, which refuses a foreign row with 409)
+      if (isMoveDeploy || trigger === "rollout") return prior;
+      const same =
+        (prior.requestedBy ?? null) === actor &&
+        (prior.trigger ?? null) === trigger &&
+        prior.noCache === noCache &&
+        (!opts.pin || prior.commitSha === opts.pin.sha);
+      if (!same) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          code: "idempotency_key_reused",
+          message: "this Idempotency-Key was already used for a different deploy request; use a new key for a new request",
+        });
+      }
+      return prior;
+    };
+    // A webhook/preview submit supersedes the older still-QUEUED rows of its own trigger (a newer push wins; manual rows are kept).
+    const supersedes = trigger === "webhook" || trigger === "preview";
 
-    // Durable at-most-once ENQUEUE. Two concurrent duplicate submits resolve to exactly one row: the loser
-    // catches P2002 on the idempotencyKey index and returns the winner's row (an idempotent 200, never a 500).
-    // The P2002 branch is gated on `key`, so a keyless insert takes the exact original path with one extra
-    // always-null column — no behavior change. The bounded loop (<=3 attempts) handles the only null-after-P2002
-    // case: the conflicting row was deleted (cancel+prune) between our insert and the re-read, freeing the key.
+    // Admission runs as ONE transaction under the app's row lock (the lock claimNext takes): the idempotency re-check, the cap
+    // count, the insert and the supersede are one step, so two concurrent submits can neither both pass a cap of 9 + 1 (they
+    // would leave 11 QUEUED rows) nor cancel each other's fresh row (two concurrent pushes would leave none). A row a later
+    // submit inserts waits for our commit, so `id <> ours` here only ever reaches rows that were queued before us.
+    // Durable at-most-once ENQUEUE: under the lock a duplicate keyed submit finds the first row; the (appId, idempotencyKey)
+    // unique index + the P2002 branch stay the backstop. The bounded loop (<=3 attempts) handles the only null-after-P2002 case:
+    // the conflicting row was deleted (cancel+prune) between our insert and the re-read, freeing the key.
     let dep: Deployment;
     for (let attempt = 0; ; attempt++) {
       try {
-        dep = await this.prisma.deployment.create({
-          data: {
-            appId: app.id,
-            status: "QUEUED",
-            trigger,
-            requestedBy: actor,
-            noCache,
-            idempotencyKey: key,
-            ...(opts.pin ? { commitSha: opts.pin.sha, commitMessage: opts.pin.message } : {}),
-          },
+        const admitted = await this.underAppLock(app.id, async (tx) => {
+          // Idempotent replay first: a retry of an ALREADY-enqueued keyed deploy returns the existing row even when the queue is
+          // at cap, so a legitimate retry never trips the "queue full" guard.
+          if (key) {
+            const prior = await tx.deployment.findUnique({ where: { appId_idempotencyKey: { appId: app.id, idempotencyKey: key } } });
+            if (prior) return { row: replayOf(prior), replay: true };
+          }
+          // A move's own deploys (`move:<id>`, `move:<id>:rb`: at most two per move, minted only by the move runner because
+          // deploy() rejects client keys with that prefix) bypass the cap. While a move is live every other deploy queues but
+          // claimNext holds it back, so the cap can be full exactly when the cutover or the rollback needs to enqueue.
+          // A superseding submit frees the rows it replaces in the same step, so they do not count against the cap.
+          if (!isMoveDeploy) {
+            const queued = await tx.deployment.count({ where: { appId: app.id, status: "QUEUED" } });
+            const replaced = supersedes && queued >= QUEUE_CAP ? await tx.deployment.count({ where: { appId: app.id, status: "QUEUED", trigger } }) : 0;
+            if (queued - replaced >= QUEUE_CAP) throw new ConflictException("deploy queue is full — wait for queued deploys to run");
+          }
+          const row = await tx.deployment.create({
+            data: {
+              appId: app.id,
+              status: "QUEUED",
+              trigger,
+              requestedBy: actor,
+              noCache,
+              idempotencyKey: key,
+              ...(opts.pin ? { commitSha: opts.pin.sha, commitMessage: opts.pin.message } : {}),
+            },
+          });
+          if (supersedes) {
+            await tx.deployment.updateMany({
+              where: { appId: app.id, status: "QUEUED", trigger, id: { not: row.id } },
+              data: { status: "CANCELLED", exitCode: -1, logs: "Superseded by a newer push" },
+            });
+          }
+          return { row, replay: false };
         });
+        if (admitted.replay) return admitted.row; // idempotent response — the durable at-most-once win
+        dep = admitted.row;
         break;
       } catch (e) {
         if (
@@ -2164,17 +2206,11 @@ export class ApplicationsService {
           const existing = await this.prisma.deployment.findUnique({
             where: { appId_idempotencyKey: { appId: app.id, idempotencyKey: key } },
           });
-          if (existing) return existing; // idempotent response — the durable at-most-once win
+          if (existing) return replayOf(existing); // idempotent response — the durable at-most-once win
           if (attempt < 2) continue; // RACE: conflicting row deleted in the gap → key free again → re-insert
         }
         throw e;
       }
-    }
-    if (trigger === "webhook" || trigger === "preview") {
-      await this.prisma.deployment.updateMany({
-        where: { appId: app.id, status: "QUEUED", trigger, id: { not: dep.id } },
-        data: { status: "CANCELLED", exitCode: -1, logs: "Superseded by a newer push" },
-      });
     }
     const claimed = await this.claimNext(app.id);
     // We own the claim only if OUR row was promoted to RUNNING — run it inline + await so the idle-path
@@ -2189,6 +2225,10 @@ export class ApplicationsService {
       }
       return this.executeDeploy(claimed, app, actor, noCache);
     }
+    // claimNext promoted an OLDER queued row (one that waited for a build slot, an agent or a move) to RUNNING: nobody else
+    // will start it (drain only claims QUEUED rows), so start it here exactly as drain would — its own actor, options and a
+    // fresh app — and report our own row, which stays QUEUED behind it.
+    if (claimed) await this.startClaimed(claimed).catch(() => undefined);
     return this.prisma.deployment.findUnique({ where: { id: dep.id } });
   }
 
@@ -2432,7 +2472,7 @@ export class ApplicationsService {
   /** The newest SUCCESS deployment whose artifact is still rollbackable (same predicate as deployments()) — the
    *  baseline a rollout records before it touches the app. Null when none. */
   async rolloutBaseline(appId: string): Promise<string | null> {
-    const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { source: true, serverId: true } });
+    const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { source: true, serverId: true, registryId: true, teamId: true } });
     if (!app) return null;
     const isCompose = app.source === "COMPOSE";
     const rows = await this.prisma.deployment.findMany({
@@ -2441,8 +2481,18 @@ export class ApplicationsService {
       take: 20,
       select: { id: true, imageTag: true, registryImage: true, imageDigest: true, configSnapshot: true, runServerId: true },
     });
+    // The same source rule the rollback applies (resolveRollbackSource): a row whose only artifact is a registry image counts only while
+    // the app still has its registry, so the rollout never picks a baseline its own revert would refuse.
+    let registryReady = false;
+    if (!isCompose && app.registryId) {
+      try {
+        registryReady = !!(await this.prisma.registry.findFirst({ where: { id: app.registryId, teamId: app.teamId }, select: { id: true } }));
+      } catch {
+        registryReady = false; // unreadable: a registry-only row is not a baseline this time
+      }
+    }
     const hit = rows.find((d) =>
-      isCompose ? !!(d.configSnapshot as ConfigSnapshot | null)?.composeFile : !!(d.imageTag || d.registryImage || d.imageDigest) && !predatesMove(d, app.serverId),
+      isCompose ? !!(d.configSnapshot as ConfigSnapshot | null)?.composeFile : rollbackSourceKind(d, app.serverId, registryReady) !== null,
     );
     return hit?.id ?? null;
   }
@@ -2567,6 +2617,11 @@ export class ApplicationsService {
     return { reason: live?.failureReason ?? parsed.reason, evidence: live?.failureEvidence ?? parsed.evidence };
   }
 
+  /** The deploy script's last `TUGRA_ROLLOUT:` state: from the live stream (it has the end of a long output), else from the output. */
+  private rolloutStateOf(appId: string, output: string): string | null {
+    return this.deployLogs.marks?.(appId)?.rolloutState ?? parseRolloutState(output);
+  }
+
   /** The build guard's measurements of this deploy as row data: from the live stream, else from the (head of the) output. */
   private buildMarksData(appId: string, output: string): { buildPeakBytes?: number; imageBytes?: number } {
     const live = this.deployLogs.marks?.(appId) ?? { buildPeakBytes: null, imageBytes: null };
@@ -2665,9 +2720,15 @@ export class ApplicationsService {
   private async drain(appId: string): Promise<void> {
     const next = await this.claimNext(appId).catch(() => null);
     if (!next) return;
-    const app = await this.prisma.application.findUnique({ where: { id: next.appId } });
+    await this.startClaimed(next);
+  }
+
+  /** Start a row claimNext just promoted to RUNNING with the inputs it was queued with (its actor, its no-cache choice) and the
+   *  app as it is now. Fire-and-forget: executeDeploy records its own terminal status and chains the next drain. */
+  private async startClaimed(claimed: Deployment): Promise<void> {
+    const app = await this.prisma.application.findUnique({ where: { id: claimed.appId } });
     if (!app) return; // app deleted while queued — its deployments cascade away, nothing to run
-    void this.executeDeploy(next, app, next.requestedBy ?? "system", next.noCache).catch(() => undefined);
+    void this.executeDeploy(claimed, app, claimed.requestedBy ?? "system", claimed.noCache).catch(() => undefined);
   }
 
   /**
@@ -3189,7 +3250,7 @@ export class ApplicationsService {
       // DB re-derivation needed (that is exactly why the code is distinct from the pre-cutover exit 3, whose
       // old container was merely left untouched). Rolling-only; a compose/hard-cutover build never emits it.
       // decideDeployOutcome is the ONE exit-code contract, shared with the hub-restart adoption path.
-      const { ok, rolledBack } = decideDeployOutcome(code, { rolling, recreate, isCompose, hadPrev });
+      const { ok, rolledBack, keptUnhealthy } = decideDeployOutcome(code, { rolling, recreate, isCompose, hadPrev }, this.rolloutStateOf(app.id, r.output));
       // The IMAGE prep steps echo the digest marker; for a build-server deploy those steps run on the
       // BUILD server (buildLog), not the deploy server (r.output), so parse the COMBINED output.
       const combinedOutput = buildLog ? `${buildLog}\n${r.output}` : r.output;
@@ -3206,7 +3267,7 @@ export class ApplicationsService {
           status: ok ? "SUCCESS" : "FAILED",
           kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
           // Prepend the build-server phase output so the persisted record has the full log.
-          logs: withFailureNote(combinedOutput.slice(0, 65536), failure, markNonce),
+          logs: withKeptUnhealthyNote(withFailureNote(combinedOutput.slice(0, 65536), failure, markNonce), keptUnhealthy),
           exitCode: code,
           failureReason: failure.reason,
           failureEvidence: failure.reason ? null : failure.evidence,
@@ -3232,10 +3293,11 @@ export class ApplicationsService {
       await tx.application.update({
         where: { id: app.id },
         // A rolled-back deploy keeps the previous container running → app is still RUNNING.
-        data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED, ...(ok ? { ...this.carryRecordAfter(app, dep, spec), ...originLockRecordAfter(app, spec) } : {}) },
+        // A version kept running after a failed watch (keptUnhealthy) is still what serves: the app stays RUNNING, no recorded spec describes it.
+        data: { status: ok || rolledBack || keptUnhealthy ? AppStatus.RUNNING : AppStatus.FAILED, ...(ok ? { ...this.carryRecordAfter(app, dep, spec), ...originLockRecordAfter(app, spec) } : {}) },
       });
         if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // serving from now on
-          else if (rolledBack) await this.clearServingFingerprint(tx, app.id); // the previous version runs again, with today's settings: no recorded spec describes it
+          else if (rolledBack || keptUnhealthy) await this.clearServingFingerprint(tx, app.id); // the previous version runs again, with today's settings: no recorded spec describes it
       });
       // Post-deploy hook (classic path only): run the user command inside the now-live container. Issued as a
       // separate best-effort command so the delicate health-gate exit logic is untouched; failure never rolls back.
@@ -3247,7 +3309,7 @@ export class ApplicationsService {
         // is post-success, so it never changes the SUCCESS status or triggers a rollback).
         if (pr?.output) {
           await this.prisma.deployment
-            .update({ where: { id: dep.id }, data: { logs: `${combinedOutput}\n${pr.output}`.slice(0, 65536) } })
+            .update({ where: { id: dep.id }, data: { logs: appendHookOutput(combinedOutput, pr.output) } })
             .catch(() => undefined);
         }
       }
@@ -3265,7 +3327,8 @@ export class ApplicationsService {
         // Detached + self-contained (its own per-row try/catch): a slow agent or a prisma hiccup inside the
         // prune must never delay the deploy result/drain or flip this already-SUCCESS deploy to FAILED.
         void this.pruneImages(app).catch(() => undefined);
-      } else if (!isCompose) {
+      } else if (!isCompose && !keptUnhealthy) {
+        // (A version kept running after a failed watch is live: its image is never reaped here.)
         // A failed/rolled-back deploy built tugra_<id>:<depId> (and maybe pushed the registry ref) but it
         // never went live → reap BOTH local tags so repeated failed push-enabled deploys don't leak a full
         // image each (the row records neither tag, so no later prune can find them).
@@ -3369,7 +3432,7 @@ export class ApplicationsService {
     if (!app) return;
     const plan = isDispatchPlan(dep.dispatchPlan) ? dep.dispatchPlan : null;
     if (!plan) {
-      await this.settleInterrupted(dep, "the dispatch plan recorded for this deploy is unreadable");
+      await this.settleInterrupted(dep, "the dispatch plan recorded for this deploy is unreadable", { ownerId: this.lease.bootId, agentReqId: dep.agentReqId });
       return;
     }
     // A build-server deploy's commit marker + build log live in the build phase (buildLogHead), as on the live path.
@@ -3396,7 +3459,7 @@ export class ApplicationsService {
       void this.drainAfter(app.id);
       return;
     }
-    const { ok, rolledBack } = decideDeployOutcome(result.exitCode, plan);
+    const { ok, rolledBack, keptUnhealthy } = decideDeployOutcome(result.exitCode, plan, this.rolloutStateOf(app.id, result.output));
     const cc = plan.gitSourced ? parseCommit(output) : null;
     const failure = this.failureOf(app.id, ok, fullOutput, plan.markNonce); // read from the whole output, before it is cut for display
     // One transaction under the app's lock: the CAS on the row, the app's status and the serving pointer change together.
@@ -3406,7 +3469,7 @@ export class ApplicationsService {
       data: {
         status: ok ? "SUCCESS" : "FAILED",
         kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-        logs: withFailureNote(output, failure, plan.markNonce),
+        logs: withKeptUnhealthyNote(withFailureNote(output, failure, plan.markNonce), keptUnhealthy),
         exitCode: result.exitCode,
         failureReason: failure.reason,
         failureEvidence: failure.reason ? null : failure.evidence,
@@ -3425,9 +3488,9 @@ export class ApplicationsService {
       if (count !== 1) return false;
     // The main command always ran on the live server (swapAttempted), so — exactly like the live path — the app
     // reflects the verdict: ok or rolled back → RUNNING, else FAILED.
-      await tx.application.update({ where: { id: app.id }, data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED } });
+      await tx.application.update({ where: { id: app.id }, data: { status: ok || rolledBack || keptUnhealthy ? AppStatus.RUNNING : AppStatus.FAILED } });
       if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...(plan.originLockRanges !== undefined ? { originLockRanges: plan.originLockRanges } : {}) } });
-      else if (rolledBack) await this.clearServingFingerprint(tx, app.id);
+      else if (rolledBack || keptUnhealthy) await this.clearServingFingerprint(tx, app.id);
       return true;
     });
     if (!settled) return;
@@ -3437,12 +3500,12 @@ export class ApplicationsService {
       const pr = await this.agentWs
         .sendCommand(app.serverId, buildPostDeployScript(this.toSpec(app)), "deploy", this.deployTimeoutMs(app), (chunk) => this.deployLogs.push(app.id, chunk))
         .catch((e) => ({ output: e instanceof Error ? e.message : "post-deploy hook failed to run", exitCode: -1 }));
-      if (pr?.output) await this.prisma.deployment.update({ where: { id: dep.id }, data: { logs: `${output}\n${pr.output}`.slice(0, 65536) } }).catch(() => undefined);
+      if (pr?.output) await this.prisma.deployment.update({ where: { id: dep.id }, data: { logs: appendHookOutput(output, pr.output) } }).catch(() => undefined);
     }
     this.deployLogs.finish(app.id, { status: ok ? "SUCCESS" : "FAILED", exitCode: result.exitCode, deploymentId: dep.id });
     this.notifyDeploy(app, dep, ok ? "deploy_success" : rolledBack ? "deploy_rolled_back" : "deploy_failed").catch(() => {});
     if (ok && !plan.isCompose && !plan.swarm) void this.pruneImages(app).catch(() => undefined);
-    else if (tagsToReap.length) await this.agentWs.sendCommand(app.serverId, buildImageRemoveScriptForTags(app.id, tagsToReap, await this.ownedVersionsFor(app, tagsToReap)), "cleanup").catch(() => undefined);
+    else if (tagsToReap.length && !keptUnhealthy) await this.agentWs.sendCommand(app.serverId, buildImageRemoveScriptForTags(app.id, tagsToReap, await this.ownedVersionsFor(app, tagsToReap)), "cleanup").catch(() => undefined);
     await this.audit.log({ actor: dep.requestedBy ?? "system", action: "app.deploy", target: app.id });
     void this.drainAfter(app.id);
   }
@@ -3454,9 +3517,19 @@ export class ApplicationsService {
    * keeps working. Application.status is deliberately NOT written — the live state is unknown and a serving app
    * must never be flipped to FAILED on hub-side uncertainty. Drains the app's queue so later QUEUED rows proceed.
    */
-  async settleInterrupted(dep: { id: string; appId: string }, detail: string): Promise<boolean> {
+  async settleInterrupted(dep: { id: string; appId: string }, detail: string, seen: InterruptedGuard): Promise<boolean> {
+    // The write lands only while the row is still exactly what the caller judged: the same owner and dispatched command and,
+    // when given, the same phase and lease stamp. A row another adopter claimed (or claimed and released again — every claim
+    // restamps heartbeatAt) after the caller read it is not this caller's to fail: count 0, no finish event, no drain.
     const { count } = await this.prisma.deployment.updateMany({
-      where: { id: dep.id, status: "RUNNING" },
+      where: {
+        id: dep.id,
+        status: "RUNNING",
+        ownerId: seen.ownerId,
+        agentReqId: seen.agentReqId,
+        ...(seen.phase !== undefined ? { phase: seen.phase } : {}),
+        ...(seen.heartbeatAt !== undefined ? { heartbeatAt: seen.heartbeatAt } : {}),
+      },
       data: { status: "FAILED", exitCode: -1, logs: `${INTERRUPTED_DEPLOY_NOTE}\n${detail}`, ownerId: null, phase: null },
     });
     if (count !== 1) return false;
@@ -3552,15 +3625,17 @@ export class ApplicationsService {
       if (predatesMove(target, app.serverId)) {
         throw new ConflictException({ statusCode: 409, message: "that deployment ran on the app's previous server and only exists there as a local image — it can no longer be rolled back to", code: "rollback_predates_move" });
       }
-      // Prefer the retained LOCAL tag (fast, no network); pull from the registry only when the local
-      // image is gone. If neither is usable, 404 up front.
-      if (!target.imageTag && target.registryImage && app.registryId) {
+      // Prefer the retained LOCAL tag (fast, no network) — only a tag of a deploy that ran on THIS server is local here; pull from the
+      // registry only when no local tag is here. If neither is usable, 404 up front.
+      const localHere = rollbackSourceKind(target, app.serverId, false) === "local";
+      if (!localHere && target.registryImage && app.registryId) {
         const reg = await this.prisma.registry.findFirst({ where: { id: app.registryId, teamId: app.teamId } });
         if (reg) {
           const auth: RegistryAuth = { url: reg.url ?? undefined, user: reg.username, token: this.crypto.decrypt(reg.passwordEnc) };
           registryPull = { auth, ref: target.registryImage };
         }
       }
+      // (A tag of another server with no other source is left to the rollback script, which refuses with exit 7 and changes nothing.)
       if (!registryPull && !target.imageTag && !target.imageDigest) {
         throw new NotFoundException("the image for this deployment is no longer available locally and cannot be pulled from a registry");
       }
@@ -3612,7 +3687,7 @@ export class ApplicationsService {
         if (registryPull) spec.registryPull = registryPull;
         // IMAGE app whose local tag was pruned + no registry push: reconstruct byte-exact by pulling
         // the recorded upstream digest (spec.registryAuth carries any private-registry credentials).
-        else if (!target.imageTag && target.imageDigest) {
+        else if (rollbackSourceKind(target, app.serverId, false) !== "local" && target.imageDigest) {
           spec.registryPull = { auth: spec.registryAuth, ref: target.imageDigest };
         }
         if (app.source === "GIT") spec.sourceCommit = target.commitSha ?? null; // no clone in this script: hub-injected, hex-validated at emission

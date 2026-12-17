@@ -1004,7 +1004,7 @@ describe("deploy-script", () => {
       // status line still byte-for-byte the status-only form (the body check is a second curl)
       expect(joined).toContain(`code=$(docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -s -o /dev/null -w '%{http_code}' --max-time 5 'http://tugra_abc:80/' 2>/dev/null || echo 000)`);
       // second curl fetches the body and greps for the literal needle, ANDed onto the status pass
-      expect(joined).toContain(`&& docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -s --max-time 5 'http://tugra_abc:80/' 2>/dev/null | grep -qF -- 'OK healthy'`);
+      expect(joined).toContain(`&& body=$(docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -s --max-time 5 'http://tugra_abc:80/' 2>/dev/null) && printf '%s' "$body" | grep -qF -- 'OK healthy'`);
     });
 
     it("no responseText → no body-grep second curl (status-only, unchanged)", () => {
@@ -1021,7 +1021,7 @@ describe("deploy-script", () => {
       // HEAD status: status capture uses -I, but the body probe is a GET (no -I) so it reads a real body.
       const head = buildHealthGateFragment("tugra_abc", { kind: "httpExternal", port: 80, path: "/", method: "HEAD", responseText: "ok" }, gate).join("\n");
       expect(head).toContain(`-I -s -o /dev/null -w '%{http_code}'`); // status still HEAD
-      expect(head).toContain(`&& docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -s --max-time 5 'http://tugra_abc:80/' 2>/dev/null | grep -qF -- 'ok'`); // body probe is GET
+      expect(head).toContain(`&& body=$(docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -s --max-time 5 'http://tugra_abc:80/' 2>/dev/null) && printf '%s' "$body" | grep -qF -- 'ok'`); // body probe is GET
       // POST status: body probe does NOT repeat the POST.
       const post = buildHealthGateFragment("tugra_abc", { kind: "httpExternal", port: 80, path: "/", method: "POST", responseText: "ok" }, gate).join("\n");
       expect(post).toContain(`-X POST -s -o /dev/null -w '%{http_code}'`); // status still POST
@@ -1029,7 +1029,7 @@ describe("deploy-script", () => {
       expect(bodyLine).not.toContain("-X POST"); // body probe is a GET, not a second POST
       // https is still honoured on the body probe.
       const https = buildHealthGateFragment("tugra_abc", { kind: "httpExternal", port: 8443, path: "/", scheme: "https", responseText: "ok" }, gate).join("\n");
-      expect(https).toContain(`&& docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -k -s --max-time 5 'https://tugra_abc:8443/' 2>/dev/null | grep -qF -- 'ok'`);
+      expect(https).toContain(`&& body=$(docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -k -s --max-time 5 'https://tugra_abc:8443/' 2>/dev/null) && printf '%s' "$body" | grep -qF -- 'ok'`);
     });
 
     it("resolveHealthGate uses rolling defaults, overridden per app", () => {

@@ -86,6 +86,24 @@ export function predatesMove(
 }
 
 /**
+ * Where a rollback to `row` takes its image from on the app's CURRENT server, or null when nowhere: the retained local tag only when the
+ * row ran on this server (a tag left on the previous server of a moved app is not here), else the recorded upstream digest, else the
+ * pushed registry image when the app still has a registry to pull it with. The rollout's baseline pick and the rollback itself both ask
+ * this, so a baseline is never a row the rollback would then refuse (B5) and a moved app's digest is used instead of a foreign tag (V03).
+ */
+export function rollbackSourceKind(
+  row: Pick<Deployment, "imageTag" | "registryImage" | "imageDigest"> & { runServerId?: string | null },
+  currentServerId: string | null | undefined,
+  registryReady: boolean,
+): "local" | "digest" | "registry" | null {
+  const ranHere = row.runServerId == null || !currentServerId || row.runServerId === currentServerId;
+  if (row.imageTag && ranHere) return "local";
+  if (row.imageDigest) return "digest";
+  if (row.registryImage && registryReady) return "registry";
+  return null;
+}
+
+/**
  * The deployment columns the API may return: an ALLOWLIST, so a column added to the table later (a lease field, a dispatch plan, a nonce, a
  * fingerprint, a serving timestamp) stays inside the hub until someone puts it here on purpose. Everything else on a row is internal
  * bookkeeping: the lease and recovery columns (`ownerId`, `heartbeatAt`, `phase`, `agentReqId`, `agentServerId`, `deadlineAt`), the frozen

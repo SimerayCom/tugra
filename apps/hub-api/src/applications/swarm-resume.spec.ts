@@ -151,7 +151,7 @@ describe("swarm deploy hub-restart lifecycle", () => {
     const apps = { setLeaseReleasedHook: jest.fn(), finalizeAdopted: jest.fn(), settleInterrupted: jest.fn().mockResolvedValue(true) };
     const rec = new DeployRecoveryService(table(rows) as never, agentWs as never, apps as never, { bootId: "boot-new" } as never, { begin: jest.fn(), push: jest.fn() } as never);
     await rec.sweep();
-    expect(apps.settleInterrupted).toHaveBeenCalledWith(expect.objectContaining({ id: "r1" }), expect.stringContaining("deadline"));
+    expect(apps.settleInterrupted).toHaveBeenCalledWith(expect.objectContaining({ id: "r1" }), expect.stringContaining("deadline"), expect.objectContaining({ ownerId: null, agentReqId: "dep-r1", phase: "RECOVERING" }));
     expect(agentWs.adoptCommand).not.toHaveBeenCalled();
   });
 });

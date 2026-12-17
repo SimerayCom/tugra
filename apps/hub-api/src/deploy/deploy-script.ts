@@ -2316,8 +2316,10 @@ function buildProbeStep(target: string, probe: HealthProbe): ProbeStep {
     // (its `-I` would make curl print headers, so a needle could match a header or a body string could never
     // match), and a non-idempotent status method (POST/PUT/…) must not be fired a second time just to read
     // the body. Scheme is kept (-k for https).
+    // The body is captured first and matched only when the fetch itself succeeded: in a plain `curl | grep` pipeline the exit status is
+    // grep's, so a transfer cut off after the needle arrived (curl 18/28/56) would still pass. A partial body is not a healthy answer.
     const bodyMatch = probe.responseText
-      ? ` && docker run --rm --network ${net} ${HEALTH_PROBE_IMAGE} ${insecure}-s --max-time ${maxTime} ${url} 2>/dev/null | grep -qF -- ${shq(probe.responseText)}`
+      ? ` && body=$(docker run --rm --network ${net} ${HEALTH_PROBE_IMAGE} ${insecure}-s --max-time ${maxTime} ${url} 2>/dev/null) && printf '%s' "$body" | grep -qF -- ${shq(probe.responseText)}`
       : "";
     return {
       capture: [`code=$(docker run --rm --network ${net} ${HEALTH_PROBE_IMAGE} ${methodArg}${insecure}-s -o /dev/null -w '%{http_code}' --max-time ${maxTime} ${url} 2>/dev/null || echo 000)`],

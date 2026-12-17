@@ -1,6 +1,6 @@
 import type { Deployment } from "@prisma/client";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
-import { classifyActor, classifyNote, finishedAtOf, isRollbackable, parseRolloutState, predatesMove, toDeploymentRow, DeploymentDetailSchema, DeploymentRowSchema } from "./deployment-view";
+import { classifyActor, classifyNote, finishedAtOf, isRollbackable, parseRolloutState, predatesMove, rollbackSourceKind, toDeploymentRow, DeploymentDetailSchema, DeploymentRowSchema } from "./deployment-view";
 
 const base = (over: Partial<Deployment> = {}): Deployment =>
   ({
@@ -95,3 +95,20 @@ describe("app move: deployments that predate a move", () => {
     expect(toDeploymentRow(onOld({ status: "FAILED" }), { isCompose: false, prevSnapshot: null, currentServerId: "s2" }).rollbackPredatesMove).toBe(false);
   });
 });
+
+describe("rollbackSourceKind (B5 / V03): where a rollback takes its image from on the current server", () => {
+  const row = (o: Record<string, unknown>) => ({ imageTag: null, registryImage: null, imageDigest: null, runServerId: null, ...o }) as never;
+  it("a local tag counts only when the deploy ran on this server; legacy rows (no runServerId) count as here", () => {
+    expect(rollbackSourceKind(row({ imageTag: "t", runServerId: "s1" }), "s1", false)).toBe("local");
+    expect(rollbackSourceKind(row({ imageTag: "t" }), "s1", false)).toBe("local");
+    expect(rollbackSourceKind(row({ imageTag: "t", runServerId: "s0" }), "s1", false)).toBeNull();
+  });
+  it("V03: a moved app's foreign tag with a digest uses the digest", () => {
+    expect(rollbackSourceKind(row({ imageTag: "t", imageDigest: "nginx@sha256:a", runServerId: "s0" }), "s1", false)).toBe("digest");
+  });
+  it("B5: a registry-only row is a source only while the app still has its registry", () => {
+    expect(rollbackSourceKind(row({ registryImage: "r/x:1" }), "s1", false)).toBeNull();
+    expect(rollbackSourceKind(row({ registryImage: "r/x:1" }), "s1", true)).toBe("registry");
+  });
+});
+

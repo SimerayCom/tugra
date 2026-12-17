@@ -40,8 +40,14 @@ export interface DeployBuildMarks {
   failureReason?: FailureReason | null;
   /** What the host observed during a failed build without proving it is why it failed (same nonce rule). */
   failureEvidence?: FailureEvidence | null;
+  /** The LAST `TUGRA_ROLLOUT: <state>` line of the live stream (the agent's own result keeps only the head of a long output). */
+  rolloutState?: string | null;
 }
 
+const TRUNCATED_NOTE = "\n…(truncated)";
+const isHighSurrogate = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
+
+const ROLLOUT_RE = /^TUGRA_ROLLOUT:\s*([a-z_]{1,32})\s*$/;
 const MARK_RE = /^TUGRA_(BUILD_PEAK|IMAGE_BYTES)=(\d{1,15})\s*$/;
 const FAILURE_RE = /^TUGRA_(FAILURE|EVIDENCE)=([a-z_]{1,32}):([0-9a-f]{16,64})\s*$/;
 const TAIL_MAX = 256;
@@ -92,6 +98,11 @@ export class DeployLogHub {
         }
         continue;
       }
+      const ro = ROLLOUT_RE.exec(clean);
+      if (ro) {
+        s.marks.rolloutState = ro[1];
+        continue;
+      }
       const m = MARK_RE.exec(clean);
       if (!m) continue;
       const n = Number(m[2]);
@@ -106,18 +117,24 @@ export class DeployLogHub {
     const s = this.streams.get(appId);
     if (!s || s.done) return;
     this.tap(s, chunk);
+    // The cap counts UTF-16 units. A chunk that does not fit is cut at the cap (never between the two halves of one character) and
+    // the cut is marked AT ONCE: a late subscriber of a deploy whose LAST chunk overflowed must still see that the replay is incomplete.
     if (s.bufferBytes < MAX_BUFFER) {
       const room = MAX_BUFFER - s.bufferBytes;
       if (chunk.length <= room) {
         s.buffer.push(chunk);
         s.bufferBytes += chunk.length;
       } else {
-        s.buffer.push(chunk.slice(0, room));
+        let end = room;
+        if (end > 0 && isHighSurrogate(chunk.charCodeAt(end - 1))) end -= 1;
+        if (end > 0) s.buffer.push(chunk.slice(0, end));
         s.bufferBytes = MAX_BUFFER;
+        s.capped = true;
+        s.buffer.push(TRUNCATED_NOTE);
       }
     } else if (!s.capped) {
       s.capped = true;
-      s.buffer.push("\n…(truncated)");
+      s.buffer.push(TRUNCATED_NOTE);
     }
     s.subject.next({ type: "chunk", data: chunk });
   }
@@ -146,9 +163,28 @@ export class DeployLogHub {
   ): { replay: DeployLogEvent[]; live: Observable<DeployLogEvent> } | null {
     const s = this.streams.get(appId);
     if (!s) return null;
+    const seen = s.buffer.length;
     const replay: DeployLogEvent[] = s.buffer.map((data) => ({ type: "chunk", data }));
+    const doneSeen = !!s.doneEvent;
     if (s.doneEvent) replay.push(s.doneEvent);
-    return { replay, live: s.subject.asObservable() };
+    // The caller subscribes to `live` only after it has sent `replay` (often after an await): whatever was buffered in between, and
+    // the end of the deploy when it came in between, is handed over first, so the two halves join without a gap. (Past the buffer cap
+    // only the truncation note is kept, as for any late subscriber.)
+    const live = new Observable<DeployLogEvent>((sink) => {
+      if (doneSeen) {
+        sink.complete();
+        return;
+      }
+      for (const data of s.buffer.slice(seen)) sink.next({ type: "chunk", data });
+      if (s.doneEvent) {
+        sink.next(s.doneEvent);
+        sink.complete();
+        return;
+      }
+      const sub = s.subject.subscribe(sink);
+      return () => sub.unsubscribe();
+    });
+    return { replay, live };
   }
 
   private dispose(appId: string): void {

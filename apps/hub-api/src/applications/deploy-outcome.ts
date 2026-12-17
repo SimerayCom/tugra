@@ -28,15 +28,23 @@ export interface DeployOutcomePlan {
 export interface DeployOutcome {
   ok: boolean;
   rolledBack: boolean;
+  /** The rolling script's post-cutover watch failed and there was no previous version to go back to
+   *  (`TUGRA_ROLLOUT: soak_failed_no_prev`, exit 0): the new version is left running as before, but the deploy is NOT a success
+   *  (no SUCCESS row, no post-deploy hook, a failure notice). */
+  keptUnhealthy: boolean;
 }
 
-export function decideDeployOutcome(exitCode: number, plan: DeployOutcomePlan): DeployOutcome {
+/** The rolling script's own marker for "watch failed, nothing to revert to, new version kept running". */
+export const SOAK_FAILED_NO_PREV = "soak_failed_no_prev";
+
+export function decideDeployOutcome(exitCode: number, plan: DeployOutcomePlan, rolloutState: string | null = null): DeployOutcome {
   const ok = exitCode === 0;
-  if (plan.swarm) return { ok, rolledBack: exitCode === 3 };
+  if (plan.swarm) return { ok, rolledBack: exitCode === 3, keptUnhealthy: false };
+  if (ok && plan.rolling && !plan.isCompose && rolloutState === SOAK_FAILED_NO_PREV) return { ok: false, rolledBack: false, keptUnhealthy: true };
   let rolledBack = false;
   if (exitCode === 3 && !plan.isCompose && (plan.recreate || plan.rolling)) rolledBack = plan.hadPrev;
   if (exitCode === 4 && plan.rolling && !plan.isCompose) rolledBack = true;
-  return { ok, rolledBack };
+  return { ok, rolledBack, keptUnhealthy: false };
 }
 
 /**
@@ -77,3 +85,34 @@ export function isDispatchPlan(v: unknown): v is DispatchPlan {
 export function isSwarmDispatch(row: { dispatchPlan?: unknown }): boolean {
   return isDispatchPlan(row.dispatchPlan) && row.dispatchPlan.swarm === true;
 }
+
+/** The stored deployment log is capped at this many UTF-16 units. */
+export const DEPLOY_LOG_MAX = 65536;
+/** How much of a post-deploy hook's output is always kept (its tail carries the TUGRA_POSTDEPLOY verdict). */
+const HOOK_TAIL_KEEP = 8192;
+const LOG_CUT_NOTE = "\n…(deploy output truncated to keep the post-deploy result)\n";
+
+/**
+ * The deployment log with a post-deploy hook's output appended, within DEPLOY_LOG_MAX. When both do not fit, the deploy output is cut
+ * (with a note) rather than the hook's: the hook's own verdict is the last thing it prints and would otherwise be lost exactly when the
+ * deploy output already filled the record (P24).
+ */
+export function appendHookOutput(log: string, hook: string, max = DEPLOY_LOG_MAX): string {
+  const joined = `${log}\n${hook}`;
+  if (joined.length <= max) return joined;
+  const tail = hook.length > HOOK_TAIL_KEEP ? hook.slice(hook.length - HOOK_TAIL_KEEP) : hook;
+  const room = Math.max(0, max - tail.length - LOG_CUT_NOTE.length);
+  let head = log.slice(0, room);
+  const last = head.charCodeAt(head.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) head = head.slice(0, -1); // never half a character
+  return `${head}${LOG_CUT_NOTE}${tail}`.slice(0, max);
+}
+
+/** The log line a deploy kept running after a failed watch carries, so the record says why it is FAILED while still serving. */
+export const KEPT_UNHEALTHY_NOTE =
+  "TUGRA: the new version failed its post-cutover health watch and there was no previous version to go back to. It was left running so the app is not down, but this deploy did not succeed: check the app and deploy a fix.";
+
+export function withKeptUnhealthyNote(logs: string, kept: boolean): string {
+  return kept ? `${logs.slice(0, DEPLOY_LOG_MAX - KEPT_UNHEALTHY_NOTE.length - 1)}\n${KEPT_UNHEALTHY_NOTE}` : logs;
+}
+

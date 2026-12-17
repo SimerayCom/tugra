@@ -159,6 +159,15 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return { total: Number(res?.[0]?.[1] ?? 0), entries: ((res?.[1]?.[1] as string[] | undefined) ?? []) };
   }
 
+  /** Put drained entries back at the head of a ledger (oldest first, before anything added since) and add their count back, so a
+   *  summary that could not be stored is summarised again. The cap keeps the newest entries, as ledgerAdd does. */
+  async ledgerRestore(key: string, total: number, entries: string[], cap: number, ttlSeconds: number): Promise<void> {
+    const m = this.redis.multi();
+    if (total > 0) m.incrby(`${key}:n`, total);
+    if (entries.length) m.lpush(key, ...[...entries].reverse()).ltrim(key, -cap, -1);
+    await m.expire(key, ttlSeconds).expire(`${key}:n`, ttlSeconds).exec();
+  }
+
   async expire(key: string, ttlSeconds: number): Promise<void> {
     await this.redis.expire(key, ttlSeconds);
   }

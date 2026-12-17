@@ -6856,7 +6856,7 @@ describe("ApplicationsService / deploy idempotency (durable DB backstop)", () =>
   });
 
   it("P2002 on insert (TOCTOU: a concurrent winner slipped in after the pre-check) returns the EXISTING row, not a 500", async () => {
-    const existing = { id: "winner", appId: "app1", status: "QUEUED", idempotencyKey: "toctou" };
+    const existing = { id: "winner", appId: "app1", status: "QUEUED", idempotencyKey: "toctou", requestedBy: "u1", trigger: "manual", noCache: false };
     let findCalls = 0;
     const deployment = {
       // pre-check misses (null) the first time; the post-P2002 re-fetch finds the winner.
@@ -6912,6 +6912,20 @@ describe("ApplicationsService / deploy idempotency (durable DB backstop)", () =>
     expect(deployment.create).toHaveBeenCalledTimes(2); // exactly one retry (bounded, not unbounded)
   });
 
+  it("the same key for a DIFFERENT request is a 422 idempotency_key_reused; the same request replays the first row even after it failed", async () => {
+    const store = keyedStore();
+    const svc = buildSvc(store as unknown as Record<string, jest.Mock>);
+    const first = (await svc.deploy("u1", "app1", undefined, "k-21")) as { id: string };
+    // K02: the no-cache choice changed
+    await expect(svc.deploy("u1", "app1", { noCache: true }, "k-21")).rejects.toMatchObject({ status: 422, response: expect.objectContaining({ code: "idempotency_key_reused" }) });
+    // K03: another user with the same key
+    await expect(svc.deploy("u2", "app1", undefined, "k-21")).rejects.toMatchObject({ status: 422 });
+    expect(store.create).toHaveBeenCalledTimes(1);
+    // K05: the first deploy failed meanwhile; the same request still replays it (a new attempt needs a new key)
+    (store.byId.get(first.id) as Record<string, unknown>).status = "FAILED";
+    await expect(svc.deploy("u1", "app1", undefined, "k-21")).resolves.toMatchObject({ id: first.id });
+  });
+
   it("(fail-open) NO Idempotency-Key => null key => two independent deploys are both allowed (today's behavior)", async () => {
     const store = keyedStore();
     const svc = buildSvc(store as unknown as Record<string, jest.Mock>);
@@ -6957,7 +6971,7 @@ describe("ApplicationsService / deploy idempotency (durable DB backstop)", () =>
   });
 
   it("queue-full retry: a retry carrying an already-enqueued key returns the existing row (not a 'queue full' 409)", async () => {
-    const existing = { id: "enqueued", appId: "app1", status: "QUEUED", idempotencyKey: "cap-K" };
+    const existing = { id: "enqueued", appId: "app1", status: "QUEUED", idempotencyKey: "cap-K", requestedBy: "u1", trigger: "manual", noCache: false };
     const deployment = {
       findUnique: jest.fn(async ({ where }: { where: { appId_idempotencyKey?: { idempotencyKey: string } } }) =>
         where.appId_idempotencyKey?.idempotencyKey === "cap-K" ? existing : null,
@@ -7090,6 +7104,26 @@ describe("ApplicationsService — rollout seams", () => {
     expect(updateMany.mock.calls[0][0]).toMatchObject({ where: { id: "dep1", status: "QUEUED" }, data: { status: "CANCELLED", exitCode: -1 } });
     expect(await svc.cancelQueuedDeploymentSystem("dep1", "x")).toBe(false);
     expect(await svc.rolloutBaseline("app1")).toBe("old");
+  });
+
+  it("B5: a newer SUCCESS whose only artifact is a registry image is not the baseline once the app has no registry; it is while it has one", async () => {
+    const { access } = deps();
+    const rows = [
+      { id: "reg-only", imageTag: null, registryImage: "registry.example.com/app:1", imageDigest: null, configSnapshot: null, runServerId: null },
+      { id: "local", imageTag: "tugra_app1:local", registryImage: null, imageDigest: null, configSnapshot: null, runServerId: null },
+    ];
+    const findFirst = jest.fn().mockResolvedValue(null);
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "GIT", registryId: null }) },
+      deployment: { findMany: jest.fn().mockResolvedValue(rows) },
+      registry: { findFirst },
+    } as unknown as PrismaService;
+    const svc = make(prisma, access, {} as AgentWsServer);
+    expect(await svc.rolloutBaseline("app1")).toBe("local");
+    (prisma.application.findUnique as jest.Mock).mockResolvedValue({ ...app, source: "GIT", registryId: "r1" });
+    expect(await svc.rolloutBaseline("app1")).toBe("local"); // a registry id whose registry is gone
+    findFirst.mockResolvedValue({ id: "r1" });
+    expect(await svc.rolloutBaseline("app1")).toBe("reg-only");
   });
 });
 
@@ -7406,12 +7440,32 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       expect(h.updateMany).not.toHaveBeenCalled();
     });
 
+    it("R25/P27: an adopted rolling deploy whose watch failed with nothing to revert to is FAILED, the app stays RUNNING, no post-deploy hook, a failure notice", async () => {
+      const f = fx();
+      const notify = jest.spyOn(f.svc as unknown as { notifyDeploy: (...a: unknown[]) => Promise<void> }, "notifyDeploy").mockResolvedValue(undefined);
+      await f.svc.finalizeAdopted(row({ dispatchPlan: { ...plan, rolling: true, recreate: false, hadPrev: false, postDeploy: true } }), { exitCode: 0, output: "built\nTUGRA_ROLLOUT: soak_failed_no_prev\n", killed: false });
+      expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", kind: "DEPLOY", imageTag: null, logs: expect.stringContaining("no previous version to go back to") }) }));
+      expect(f.appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { status: "RUNNING" } });
+      expect(f.sendCommand.mock.calls.some((c) => String(c[1]).includes("TUGRA_POSTDEPLOY"))).toBe(false);
+      expect(f.sendCommand.mock.calls.some((c) => c[2] === "cleanup")).toBe(false); // the running image is not reaped
+      expect(notify).toHaveBeenCalledWith(expect.anything(), expect.anything(), "deploy_failed");
+    });
+
     it("settleInterrupted writes the legacy boot-reap shape (FAILED, -1, note + detail), clears the lease, never touches the app, and drains", async () => {
       const f = fx();
-      await expect(f.svc.settleInterrupted({ id: "d1", appId: "app1" }, "the agent restarted")).resolves.toBe(true);
-      expect(f.updateMany).toHaveBeenCalledWith({ where: { id: "d1", status: "RUNNING" }, data: { status: "FAILED", exitCode: -1, logs: expect.stringMatching(/^Deployment interrupted:.*\nthe agent restarted$/s), ownerId: null, phase: null } });
+      await expect(f.svc.settleInterrupted({ id: "d1", appId: "app1" }, "the agent restarted", { ownerId: TEST_BOOT_ID, agentReqId: "dep-d1" })).resolves.toBe(true);
+      expect(f.updateMany).toHaveBeenCalledWith({ where: { id: "d1", status: "RUNNING", ownerId: TEST_BOOT_ID, agentReqId: "dep-d1" }, data: { status: "FAILED", exitCode: -1, logs: expect.stringMatching(/^Deployment interrupted:.*\nthe agent restarted$/s), ownerId: null, phase: null } });
       expect(f.appUpdate).not.toHaveBeenCalled();
       expect(f.deployLogs.finish).toHaveBeenCalledWith("app1", { status: "FAILED", exitCode: -1, deploymentId: "d1" });
+    });
+
+    it("settleInterrupted is a CAS on what the caller saw: phase and lease stamp join the guard when given; a miss finishes nothing and drains nothing", async () => {
+      const at = new Date(1_700_000_000_000);
+      const f = fx(0); // the row moved on (another adopter claimed it) → the conditional write matches nothing
+      await expect(f.svc.settleInterrupted({ id: "d1", appId: "app1" }, "deadline", { ownerId: null, agentReqId: "dep-d1", phase: "RECOVERING", heartbeatAt: at })).resolves.toBe(false);
+      expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "d1", status: "RUNNING", ownerId: null, agentReqId: "dep-d1", phase: "RECOVERING", heartbeatAt: at } }));
+      expect(f.deployLogs.finish).not.toHaveBeenCalled();
+      expect(f.updateMany).toHaveBeenCalledTimes(1); // no drain claim followed
     });
   });
 
@@ -9760,7 +9814,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
   });
 
   describe("executeDeploy / cleanup with a custom name", () => {
-    const deployFixture = (row: Record<string, unknown>, opts: { exitCode?: number; deploymentRows?: { id: string }[] } = {}) => {
+    const deployFixture = (row: Record<string, unknown>, opts: { exitCode?: number; output?: string; deploymentRows?: { id: string }[] } = {}) => {
       const depUpdate = jest.fn().mockResolvedValue({});
       const findMany = jest.fn().mockResolvedValue(opts.deploymentRows ?? [{ id: "d1" }]);
       const prisma = {
@@ -9779,7 +9833,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       const agentWs = {
         sendCommand: jest.fn().mockImplementation((_s: string, cmd: string, cap: string) => {
           sent.push({ cap, cmd });
-          return Promise.resolve({ exitCode: cap === "deploy" ? opts.exitCode ?? 0 : 0, output: "" });
+          return Promise.resolve({ exitCode: cap === "deploy" ? opts.exitCode ?? 0 : 0, output: cap === "deploy" ? opts.output ?? "" : "" });
         }),
       } as unknown as AgentWsServer;
       return { svc: make(prisma, access, agentWs), sent, depUpdate, findMany };
@@ -9819,6 +9873,18 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       await plain.svc.deploy("u1", "app1");
       expect(plain.findMany).not.toHaveBeenCalled(); // no extra query for an app without a custom name
       expect(plain.sent.find((s) => s.cap === "cleanup")!.cmd).toContain("docker rmi 'ghcr.io/org/tugra_app1:d1'");
+    });
+
+    it("R25/P27 (M26): a live rolling deploy whose watch failed with nothing to revert to keeps its image; a plain failed deploy's image is reaped", async () => {
+      const rolling = { domain: "web.example.com", deployStrategy: "ROLLING", rollbackOnFailure: true, extraPorts: [], volumes: [], gpus: null, dockerOptions: null };
+      const kept = deployFixture(rolling, { exitCode: 0, output: "built\nTUGRA_ROLLOUT: soak_failed_no_prev\n" });
+      await kept.svc.deploy("u1", "app1");
+      expect(kept.sent.some((s) => s.cap === "deploy")).toBe(true);
+      expect(kept.depUpdate.mock.calls.some((c) => c[0].data.status === "FAILED")).toBe(true);
+      expect(kept.sent.filter((s) => s.cap === "cleanup")).toHaveLength(0); // the version left running is never reaped
+      const failed = deployFixture(rolling, { exitCode: 1 });
+      await failed.svc.deploy("u1", "app1");
+      expect(failed.sent.find((s) => s.cap === "cleanup")!.cmd).toContain("docker rmi 'ghcr.io/org/tugra_app1:d1'");
     });
 
     it("pruneImages passes the owned ids (custom repo tags are removed) and never touches a non-owned version", async () => {

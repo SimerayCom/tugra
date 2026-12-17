@@ -71,6 +71,65 @@ describe("DeployLogHub", () => {
     expect(buffered).toContain("…(truncated)");
   });
 
+  it("L1: a LAST chunk that overflows the cap is marked as cut at once (a late subscriber sees the replay is incomplete)", () => {
+    const hub = new DeployLogHub();
+    hub.begin("a");
+    hub.push("a", "x".repeat(64 * 1024 + 1));
+    hub.finish("a", { status: "SUCCESS", exitCode: 0, deploymentId: "d1" });
+    const text = hub.subscribe("a")!.replay.map((e) => (e.type === "chunk" ? e.data : "")).join("");
+    expect(text.endsWith("…(truncated)")).toBe(true);
+    // exactly at the cap nothing was cut and nothing is marked
+    const exact = new DeployLogHub();
+    exact.begin("a");
+    exact.push("a", "x".repeat(64 * 1024));
+    exact.finish("a", { status: "SUCCESS", exitCode: 0, deploymentId: "d1" });
+    expect(exact.subscribe("a")!.replay.map((e) => (e.type === "chunk" ? e.data : "")).join("")).not.toContain("truncated");
+  });
+
+  it("L4: the cut never splits a character made of two UTF-16 units", () => {
+    const hub = new DeployLogHub();
+    hub.begin("a");
+    hub.push("a", "x".repeat(64 * 1024 - 1) + "🌱tail");
+    const text = hub.subscribe("a")!.replay.map((e) => (e.type === "chunk" ? e.data : "")).join("");
+    expect(text).toBe("x".repeat(64 * 1024 - 1) + "\n…(truncated)");
+    expect(Buffer.from(text, "utf8").toString("utf8")).toBe(text); // no lone surrogate (would not survive UTF-8)
+  });
+
+  it("S04/S06: what arrives between taking the replay and subscribing to live is not lost, and the end is seen once", async () => {
+    const hub = new DeployLogHub();
+    hub.begin("a");
+    hub.push("a", "A");
+    const sub = hub.subscribe("a")!; // the controller sends the replay, then subscribes to live later
+    hub.push("a", "B");
+    hub.finish("a", { status: "SUCCESS", exitCode: 0, deploymentId: "d1" });
+    const live = await firstValueFrom(sub.live.pipe(toArray()));
+    expect([...sub.replay, ...live]).toEqual<DeployLogEvent[]>([
+      { type: "chunk", data: "A" },
+      { type: "chunk", data: "B" },
+      { type: "done", status: "SUCCESS", exitCode: 0, deploymentId: "d1" },
+    ]);
+    // still running at subscribe time: the gap chunk first, then the live ones, in order
+    const hub2 = new DeployLogHub();
+    hub2.begin("a");
+    hub2.push("a", "A");
+    const sub2 = hub2.subscribe("a")!;
+    hub2.push("a", "B");
+    const got = firstValueFrom(sub2.live.pipe(toArray()));
+    hub2.push("a", "C");
+    hub2.finish("a", { status: "FAILED", exitCode: 1, deploymentId: "d2" });
+    expect((await got).map((e) => (e.type === "chunk" ? e.data : e.type))).toEqual(["B", "C", "done"]);
+  });
+
+  it("remembers the LAST rollout state line of the live stream, split across chunks", () => {
+    const hub = new DeployLogHub();
+    hub.begin("a");
+    hub.push("a", "TUGRA_ROLLOUT: soak_failed_no_prev\nbuild noise\nTUGRA_ROLL");
+    hub.push("a", "OUT: healthy\n");
+    expect(hub.marks("a").rolloutState).toBe("healthy");
+    hub.push("a", "TUGRA_ROLLOUT: soak_failed_no_prev\n");
+    expect(hub.marks("a").rolloutState).toBe("soak_failed_no_prev");
+  });
+
   it("cleans up the stream entry a while after finish", () => {
     jest.useFakeTimers();
     const hub = new DeployLogHub();
