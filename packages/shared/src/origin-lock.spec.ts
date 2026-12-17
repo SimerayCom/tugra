@@ -49,9 +49,14 @@ describe("origin lock allowlist entry", () => {
       "x-forwarded",
       "cf-pseudo-ipv4",
       "cf-connecting-ipv6",
-      // A CGI/WSGI/PHP layer maps "-" to "_", so these two would land on the same variable as the trusted header.
+      // A CGI/WSGI/PHP layer maps "-" to "_", so these would land on the same variable as the header Cloudflare writes.
       "cf_connecting_ip",
       "true_client_ip",
+      "cf_pseudo_ipv4",
+      // Read by common client-address helpers (older application server plugins wrote them).
+      "proxy-client-ip",
+      "wl-proxy-client-ip",
+      "http_client_ip",
     ])
       expect(lower).toContain(h);
     // Each name is listed once (two spellings that differ only in case would be one header to the proxy).

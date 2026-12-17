@@ -81,7 +81,7 @@ describe("origin-lock files on the server (real sh)", () => {
   function run(script: string, dir: string, labels: string[] | null = []) {
     const bin = mkdtempSync(join(tmpdir(), "olk-bin-"));
     writeFileSync(join(bin, "labels"), (labels ?? []).map((l) => `${l}\n`).join(""));
-    writeFileSync(join(bin, "docker"), `#!/bin/sh\n[ "$1 $2" = "ps -a" ] || exit 9\n${labels ? `cat "${join(bin, "labels")}"` : "echo partial; exit 1"}\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "docker"), `#!/bin/sh\n[ "$*" = "ps -a --no-trunc --format {{.Labels}}" ] || exit 9\n${labels ? `cat "${join(bin, "labels")}"` : "echo partial; exit 1"}\n`, { mode: 0o755 });
     execFileSync("sh", ["-c", script.split("/etc/tugra/proxy-dynamic").join(dir)], { stdio: "pipe", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
   }
 

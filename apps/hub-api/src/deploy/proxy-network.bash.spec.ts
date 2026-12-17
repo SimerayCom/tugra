@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PROXY_FIXED_IP, PROXY_NET_SUBNET, asksFixedAddress, buildProxyNetworkMigrateScript, proxyIpArgLines, proxyNetworkEnsureLines } from "./proxy-network";
+import { PROXY_FIXED_IP, PROXY_NET_GATEWAY, PROXY_NET_IP_RANGE, PROXY_NET_SUBNET, asksFixedAddress, buildProxyNetworkMigrateScript, proxyIpArgLines, proxyNetworkEnsureLines } from "./proxy-network";
 import { buildProxySetupScript, PROXY_NAME } from "./deploy-script";
 import { buildTunnelSetupScript } from "./tunnel-script";
 
@@ -45,6 +45,27 @@ const setNet = (v: "absent" | "old" | "fixed") => writeFileSync(join(tmp, "state
 const net = () => readFileSync(join(tmp, "state", "net"), "utf8").trim();
 const run = (script: string, env: Record<string, string> = {}) => spawnSync("/bin/bash", ["-c", script], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: tmp, ...env }, encoding: "utf8" });
 const calls = () => (existsSync(join(tmp, "calls")) ? readFileSync(join(tmp, "calls"), "utf8") : "");
+
+describe("proxy network addresses", () => {
+  const num = (ip: string): number => ip.split(".").reduce((n, o) => n * 256 + Number(o), 0);
+  const range = (cidr: string): [number, number] => {
+    const [ip, bits] = cidr.split("/");
+    return [num(ip), num(ip) + 2 ** (32 - Number(bits)) - 1];
+  };
+
+  it("Docker can never hand out the proxy's or the gateway's address, and there is room for about a thousand containers", () => {
+    const [from, to] = range(PROXY_NET_SUBNET);
+    const [first, last] = range(PROXY_NET_IP_RANGE);
+    expect(first).toBeGreaterThan(from);
+    expect(last).toBeLessThanOrEqual(to);
+    for (const ip of [PROXY_FIXED_IP, PROXY_NET_GATEWAY]) {
+      expect(num(ip)).toBeGreaterThan(from);
+      expect(num(ip)).toBeLessThan(first);
+    }
+    expect(PROXY_FIXED_IP).not.toBe(PROXY_NET_GATEWAY);
+    expect(last - first + 1).toBeGreaterThanOrEqual(1000);
+  });
+});
 
 describe("proxy network: created fixed when missing, never touched when present", () => {
   const ensure = proxyNetworkEnsureLines().join("\n");
