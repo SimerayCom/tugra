@@ -9,6 +9,8 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { preflightApp, RolloutConfigSchema } from "./rollout-plan";
 import { decide, rollbackKey, rolloutKey, type Action, type DeploymentFacts, type HaltReason, type RolloutSnap, type TargetSnap } from "./rollout-decide";
 
+/** W04/W05: tries in a row whose answer could not be read before a target is failed (~1 min at the 5 s active tick). */
+export const MAX_UNSURE_DISPATCHES = 12;
 /** A settle only ever lands on an OPEN target of the matching phase (a late result never overwrites a terminal one,
  *  and a deploy verdict can never land on a REVERTING target or vice versa). */
 const OPEN_DEPLOY_FILTER: Prisma.RolloutTargetWhereInput = { status: { in: ["PENDING", "DEPLOYING"] } };
@@ -428,21 +430,41 @@ export class RolloutEngineService {
       return true;
     }
     if (!t.baselineDeploymentId) {
-      const baseline = await this.apps.rolloutBaseline(t.resourceId).catch(() => null);
+      // No baseline (a first deploy) and an unreadable one are different answers (W05): deploying while the previous version could
+      // not be read would leave a failed target with nothing to revert to. Put the target back and try again on the next tick.
+      let baseline: string | null;
+      try {
+        baseline = await this.apps.rolloutBaseline(t.resourceId);
+      } catch {
+        await this.putBackUnsure(t, attempt, "baseline_unreadable", "the app's previous version could not be read; nothing was deployed");
+        return true;
+      }
       if (baseline) await this.prisma.rolloutTarget.update({ where: { id: t.id }, data: { baselineDeploymentId: baseline } });
     }
     const key = rolloutKey(rollout.id, t.resourceId, attempt);
     try {
       const dep = await this.apps.deployDetached(live.createdBy, t.resourceId, { key, noCache: cfg.noCache });
-      await this.prisma.rolloutTarget.updateMany({ where: { id: t.id, status: "DEPLOYING" }, data: { deploymentId: dep.id } });
+      // A pinned deploy is a sure answer: the unsure streak (W04/W05, counted in a row) starts over.
+      await this.prisma.rolloutTarget.updateMany({ where: { id: t.id, status: "DEPLOYING" }, data: { deploymentId: dep.id, unsureDispatches: 0 } });
     } catch (e) {
       // Whatever threw, the deploy row may already exist (the enqueue succeeded and a later step failed): pin it
       // by its key so the target is judged by the real deploy instead of being written off.
+      let lookupFailed = false;
       const existing = await this.prisma.deployment
         .findUnique({ where: { appId_idempotencyKey: { appId: t.resourceId, idempotencyKey: key } }, select: { id: true } })
-        .catch(() => null);
+        .catch(() => {
+          lookupFailed = true;
+          return null;
+        });
       if (existing) {
-        await this.prisma.rolloutTarget.updateMany({ where: { id: t.id, status: "DEPLOYING" }, data: { deploymentId: existing.id } });
+        await this.prisma.rolloutTarget.updateMany({ where: { id: t.id, status: "DEPLOYING" }, data: { deploymentId: existing.id, unsureDispatches: 0 } });
+        return true;
+      }
+      if (lookupFailed) {
+        // W04: whether the deploy was enqueued is unknown (the answer and the key lookup both failed). Never written off as
+        // enqueue_failed: back to PENDING with the SAME attempt, so the next dispatch re-sends the same key and the queue's
+        // at-most-once key returns the existing deploy if there is one.
+        await this.putBackUnsure(t, attempt, "dispatch_unknown", "whether the deploy was started could not be confirmed; check the app's deployments before resuming");
         return true;
       }
       if (e instanceof AgentOfflineException) {
@@ -468,6 +490,24 @@ export class RolloutEngineService {
       await this.settle(t.id, "FAILED", "enqueue_failed");
     }
     return true;
+  }
+
+  /**
+   * W04/W05: an answer that could not be read (the previous version, or whether the deploy was enqueued) puts the claimed target back to
+   * PENDING with the same attempt, so the next tick tries again with the same key. Bounded: after MAX_UNSURE_DISPATCHES such tries in a
+   * row the target fails with its own outcome and a detail that says what to check, instead of being retried forever.
+   */
+  private async putBackUnsure(t: RolloutTarget, attempt: number, outcome: "baseline_unreadable" | "dispatch_unknown", detail: string): Promise<void> {
+    const tries = (t.unsureDispatches ?? 0) + 1;
+    if (tries >= MAX_UNSURE_DISPATCHES) {
+      this.logger.warn(`rollout ${t.rolloutId}: target ${t.id} gave up after ${tries} unsure dispatches (${outcome})`);
+      await this.settle(t.id, "FAILED", outcome, `${detail} (${tries} tries)`);
+      return;
+    }
+    await this.prisma.rolloutTarget.updateMany({
+      where: { id: t.id, status: "DEPLOYING" },
+      data: { status: "PENDING", dispatchedAt: null, attempt: attempt - 1, unsureDispatches: tries },
+    });
   }
 
   /**

@@ -1,5 +1,5 @@
 import { ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
-import { RolloutEngineService } from "./rollout-engine.service";
+import { MAX_UNSURE_DISPATCHES, RolloutEngineService } from "./rollout-engine.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
@@ -159,7 +159,7 @@ function make(opts: {
   (svc as unknown as { now: () => number }).now = () => NOW;
   (svc as unknown as { bootAt: number }).bootAt = NOW - 3_600_000;
   const status = (id: string) => targets.rows.find((t) => t.id === id)!;
-  return { svc, rolloutRow, targets, deployments, deploy, cancelQueued, audit, status, online, rollbackDetached, fireForEvent };
+  return { svc, rolloutRow, targets, deployments, deploy, cancelQueued, audit, status, online, rollbackDetached, fireForEvent, appsSvc: appsSvc as unknown as { rolloutBaseline: jest.Mock } };
 }
 
 describe("RolloutEngineService — dispatch", () => {
@@ -170,6 +170,66 @@ describe("RolloutEngineService — dispatch", () => {
     expect(m.deploy).toHaveBeenCalledWith("u1", "app1", { key: "rollout:r1:app1:1", noCache: false });
     expect(m.status("a")).toMatchObject({ status: "DEPLOYING", attempt: 1, deploymentId: "d1", baselineDeploymentId: "base1" });
     expect(m.status("b")).toMatchObject({ status: "PENDING" }); // next wave untouched
+  });
+
+  it("W05: an UNREADABLE baseline is not 'no baseline': the target goes back to PENDING (attempt unchanged) and nothing is deployed; a first deploy (null) still goes", async () => {
+    const m = make({ targets: [{ id: "a", resourceId: "app1" }] });
+    m.appsSvc.rolloutBaseline.mockRejectedValueOnce(new Error("db hiccup"));
+    await m.svc.advance("r1");
+    expect(m.deploy).not.toHaveBeenCalled();
+    expect(m.status("a")).toMatchObject({ status: "PENDING", attempt: 0, dispatchedAt: null, baselineDeploymentId: null });
+    await m.svc.advance("r1");
+    expect(m.deploy).toHaveBeenCalledWith("u1", "app1", { key: "rollout:r1:app1:1", noCache: false });
+    expect(m.status("a")).toMatchObject({ status: "DEPLOYING", attempt: 1, baselineDeploymentId: "base1" });
+    const first = make({ targets: [{ id: "a", resourceId: "app1" }] });
+    first.appsSvc.rolloutBaseline.mockResolvedValueOnce(null);
+    await first.svc.advance("r1");
+    expect(first.deploy).toHaveBeenCalledTimes(1);
+  });
+
+  it("W04: the deploy answer AND the key lookup fail → unknown, not enqueue_failed: back to PENDING with the same attempt; the re-send uses the same key", async () => {
+    const deploy = jest.fn().mockRejectedValueOnce(new Error("socket hang up")).mockImplementation(async (_u: string, appId: string, o: { key: string }) => ({ id: "dX", appId, idempotencyKey: o.key }));
+    const m = make({ targets: [{ id: "a", resourceId: "app1" }], deploy });
+    const lookup = jest.spyOn((m.svc as unknown as { prisma: { deployment: { findUnique: (...a: unknown[]) => Promise<unknown> } } }).prisma.deployment, "findUnique").mockRejectedValueOnce(new Error("db down"));
+    await m.svc.advance("r1");
+    expect(lookup).toHaveBeenCalled();
+    expect(m.status("a")).toMatchObject({ status: "PENDING", attempt: 0 });
+    await m.svc.advance("r1");
+    expect(deploy.mock.calls.map((c) => (c[2] as { key: string }).key)).toEqual(["rollout:r1:app1:1", "rollout:r1:app1:1"]);
+    expect(m.status("a")).toMatchObject({ status: "DEPLOYING", deploymentId: "dX" });
+  });
+
+  it("W04/W05: unsure dispatches are bounded — after MAX_UNSURE_DISPATCHES in a row the target fails with its own outcome and says what to check", async () => {
+    const m = make({ targets: [{ id: "a", resourceId: "app1" }] });
+    m.appsSvc.rolloutBaseline.mockRejectedValue(new Error("db hiccup"));
+    for (let i = 1; i < MAX_UNSURE_DISPATCHES; i++) {
+      await m.svc.advance("r1");
+      expect(m.status("a")).toMatchObject({ status: "PENDING", attempt: 0, unsureDispatches: i });
+    }
+    await m.svc.advance("r1");
+    expect(m.status("a")).toMatchObject({ status: "FAILED", outcome: "baseline_unreadable", detail: expect.stringContaining(`${MAX_UNSURE_DISPATCHES} tries`) });
+    expect(m.deploy).not.toHaveBeenCalled();
+
+    const deploy = jest.fn().mockRejectedValue(new Error("socket hang up"));
+    const w4 = make({ targets: [{ id: "a", resourceId: "app1", unsureDispatches: MAX_UNSURE_DISPATCHES - 1 }], deploy });
+    jest.spyOn((w4.svc as unknown as { prisma: { deployment: { findUnique: (...a: unknown[]) => Promise<unknown> } } }).prisma.deployment, "findUnique").mockRejectedValue(new Error("db down"));
+    await w4.svc.advance("r1");
+    expect(w4.status("a")).toMatchObject({ status: "FAILED", outcome: "dispatch_unknown", detail: expect.stringContaining("check the app's deployments") });
+  });
+
+  it("W04/W05: unsureDispatches counts unsure tries IN A ROW: a dispatch whose deploy is pinned (sent, or found by its key) starts it over", async () => {
+    const deploy = jest.fn().mockRejectedValueOnce(new Error("socket hang up")).mockImplementation(async (_u: string, appId: string, o: { key: string }) => ({ id: "dX", appId, idempotencyKey: o.key }));
+    const m = make({ targets: [{ id: "a", resourceId: "app1", unsureDispatches: 5 }], deploy });
+    jest.spyOn((m.svc as unknown as { prisma: { deployment: { findUnique: (...a: unknown[]) => Promise<unknown> } } }).prisma.deployment, "findUnique").mockRejectedValueOnce(new Error("db down"));
+    await m.svc.advance("r1");
+    expect(m.status("a")).toMatchObject({ status: "PENDING", unsureDispatches: 6 });
+    await m.svc.advance("r1");
+    expect(m.status("a")).toMatchObject({ status: "DEPLOYING", deploymentId: "dX", unsureDispatches: 0 });
+
+    const found = make({ targets: [{ id: "a", resourceId: "app1", unsureDispatches: 5 }], deploy: jest.fn().mockRejectedValue(new Error("socket hang up")) });
+    jest.spyOn((found.svc as unknown as { prisma: { deployment: { findUnique: (...a: unknown[]) => Promise<unknown> } } }).prisma.deployment, "findUnique").mockResolvedValue({ id: "dY" });
+    await found.svc.advance("r1");
+    expect(found.status("a")).toMatchObject({ status: "DEPLOYING", deploymentId: "dY", unsureDispatches: 0 });
   });
 
   it("respects concurrency within a wave and never dispatches to an offline agent", async () => {

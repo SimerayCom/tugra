@@ -317,7 +317,7 @@ export class RolloutsService {
             wave: r.currentWave,
             OR: [{ status: { in: ["FAILED", "CANCELLED"] } }, { status: "SKIPPED", outcome: "offline" }],
           },
-          data: { status: "PENDING", deploymentId: null, outcome: null, detail: null, dispatchedAt: null, finishedAt: null },
+          data: { status: "PENDING", deploymentId: null, outcome: null, detail: null, dispatchedAt: null, finishedAt: null, unsureDispatches: 0 },
         });
       }
       const { count } = await tx.rollout.updateMany({
