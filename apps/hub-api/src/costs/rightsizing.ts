@@ -123,10 +123,10 @@ export function advise(usage: UsageStats | null, current: CurrentSize, candidate
       } else if (c.diskGb < current.diskGb) return false;
       const better = c.cores > current.cores || c.memoryGb * GIB * OS_RAM_FACTOR > current.memBytes || (needDisk && c.diskGb > current.diskGb);
       if (!better) return false;
-      // CPU / memory reasons must really be relieved; a disk-only reason needs no CPU/RAM check.
-      const cpuOk = !reasons.includes("cpu") || c.cores * CPU_TARGET >= (usage.cpuP95Pct / 100) * current.cores;
-      const memOk = !reasons.includes("memory") || c.memoryGb * GIB * OS_RAM_FACTOR * MEM_TARGET >= usage.memP95Bytes;
-      return cpuOk && memOk;
+      // The plan must hold the WHOLE observed load, not only the resource that raised the flag: a move that relieves the
+      // CPU but cannot hold the memory (or grows the disk onto too few cores) trades one limit for another. Same headroom
+      // rules as a downsize (p95 and busiest minute for CPU and memory).
+      return fits(usage, c, current.cores);
     });
     const target = cheapest(bigger);
     return { kind: "near_limit", reasons, target, savingsCents: target ? delta(target) : null, upgradeDisk: !!target && needDisk && target.diskGb > current.diskGb, diskBlocked: false };

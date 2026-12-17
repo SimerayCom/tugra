@@ -99,6 +99,36 @@ describe("advise", () => {
     expect(a.upgradeDisk).toBe(true);
   });
 
+  it("Y07: near the limit on one resource, the suggested plan must still hold every other resource (CPU-bound, memory not)", () => {
+    // 4 cores at 86 % p95, memory p95 4 GiB / peak 6 GiB on an 8 GB plan: 8 cores with 2 GB is cheaper and relieves the CPU, but
+    // would not hold the memory; 8 cores with 32 GB does.
+    const cur: CurrentSize = { cores: 4, memBytes: 8 * GIB * 0.94, diskGb: 80, arch: "x86", comparableMonthlyCents: 900, currency: "EUR", planSlug: "mid" };
+    const a = advise(usage({ cpuP95Pct: 86, cpuPeakPct: 95, memP95Pct: 50, memP95Bytes: 4 * GIB, memPeakBytes: 6 * GIB }), cur, [cand("c8m2", 8, 2, 80, 1000), cand("c8m32", 8, 32, 160, 2400)]);
+    expect(a.kind).toBe("near_limit");
+    expect(a.reasons).toEqual(["cpu"]);
+    expect(a.target?.slug).toBe("c8m32");
+  });
+
+  it("Y08: a disk-only reason never moves to a plan with too few cores for the load the server already has", () => {
+    // 2 cores busy at 80 % p95 = 1.6 cores of work (under the CPU flag), disk at 95 %: one core cannot carry it.
+    const cur: CurrentSize = { cores: 2, memBytes: 4 * GIB * 0.94, diskGb: 40, arch: "x86", comparableMonthlyCents: 600, currency: "EUR", planSlug: "small" };
+    const u = usage({ cpuP95Pct: 80, cpuPeakPct: 84, diskUsedPct: 95, diskUsedBytes: 37 * GIB, memP95Bytes: 1 * GIB, memPeakBytes: 1.5 * GIB });
+    const a = advise(u, cur, [cand("c1d160", 1, 4, 160, 700), cand("c4d160", 4, 8, 160, 1200)]);
+    expect(a.reasons).toEqual(["disk"]);
+    expect(a.target?.slug).toBe("c4d160");
+    expect(a.upgradeDisk).toBe(true);
+  });
+
+  it("Y09: when no plan holds the whole load no plan is suggested (disk relieved but CPU and memory short)", () => {
+    const cur: CurrentSize = { cores: 4, memBytes: 8 * GIB * 0.94, diskGb: 80, arch: "x86", comparableMonthlyCents: 900, currency: "EUR", planSlug: "mid" };
+    const u = usage({ cpuP95Pct: 70, cpuPeakPct: 80, memP95Bytes: 5 * GIB, memPeakBytes: 6 * GIB, diskUsedPct: 95, diskUsedBytes: 75 * GIB });
+    const a = advise(u, cur, [cand("tiny-big-disk", 2, 4, 320, 1100)]);
+    expect(a.kind).toBe("near_limit");
+    expect(a.reasons).toEqual(["disk"]);
+    expect(a.target).toBeNull();
+    expect(a.upgradeDisk).toBe(false);
+  });
+
   it("near the limit with no bigger plan known still says so, without a target", () => {
     const a = advise(usage({ cpuP95Pct: 95, cpuPeakPct: 100 }), CURRENT, [cand("only", 2, 4, 40, 600)]);
     expect(a.kind).toBe("near_limit");

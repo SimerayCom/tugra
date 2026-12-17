@@ -99,6 +99,15 @@ export class RescaleService implements OnApplicationBootstrap, OnModuleDestroy {
     if (target.slug === current.plan.slug) throw unavailable("the server already has this size", "rescale_same_plan");
     if (target.architecture !== current.plan.architecture) throw unavailable("a server cannot move between processor architectures", "rescale_arch_mismatch");
     if (!body.upgradeDisk && target.diskGb < current.plan.diskGb) throw unavailable("disks do not shrink: pick a size with at least the current disk", "rescale_disk_shrink");
+    // F10: "grow the disk" toward a SMALLER disk is a contradiction, refused here before anything is shut
+    // down, never left to the provider.
+    if (body.upgradeDisk && target.diskGb < current.plan.diskGb) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: `growing the disk needs a size with at least the current disk (${current.plan.diskGb} GB); this size has ${target.diskGb} GB`,
+        code: "rescale_disk_shrink",
+      });
+    }
     if (await this.prisma.serverRescale.findFirst({ where: { serverId, phase: { notIn: TERMINAL } }, select: { id: true } })) {
       throw new ConflictException({ statusCode: 409, message: "a rescale is already running for this server", code: "rescale_active" });
     }

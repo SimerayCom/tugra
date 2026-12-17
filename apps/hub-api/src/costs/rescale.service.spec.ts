@@ -121,10 +121,12 @@ describe("RescaleService.start", () => {
     expect(c.prisma.serverRescale.create).not.toHaveBeenCalled();
   });
 
-  it("asking to grow the disk skips the local shrink pre-check (the provider decides what it allows)", async () => {
+  // F10: this used to be left to the provider (after the shutdown); a smaller disk is now refused up front.
+  it("asking to grow the disk toward a SMALLER disk is a 400 before anything is shut down", async () => {
     const c = make();
-    const v = await c.svc.start("u1", "s1", { planSlug: "cx33", confirmName: "web-1", upgradeDisk: true });
-    expect(v.toPlan).toBe("cx33");
+    await expect(c.svc.start("u1", "s1", { planSlug: "cx33", confirmName: "web-1", upgradeDisk: true })).rejects.toMatchObject({ status: 400, response: expect.objectContaining({ code: "rescale_disk_shrink" }) });
+    expect(c.oob.power).not.toHaveBeenCalled();
+    expect(c.prisma.serverRescale.create).not.toHaveBeenCalled();
   });
 
   it("writes the audit entry BEFORE the shutdown, then shuts down gracefully", async () => {
