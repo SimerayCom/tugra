@@ -13,7 +13,7 @@ import { api } from "../../../../lib/api";
 import { copyText } from "../../../../lib/clipboard";
 import { basicAuthSaveRemovesAll, canSaveBasicAuth, completeBasicAuthRows, hasIncompleteBasicAuthRow } from "../../../../lib/basic-auth";
 import { envField } from "./app-detail-shared";
-import { CLOUDFLARE_ALLOWLIST_ENTRY, hasCloudflareLock } from "@tugra/shared";
+import { CLOUDFLARE_ALLOWLIST_ENTRY, hasCloudflareLock } from "@tugra/shared/dist/origin-lock";
 import { allowlistToSave } from "../../../../lib/ip-allowlist";
 import { formatDate } from "../../../../lib/format-time";
 

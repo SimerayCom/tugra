@@ -1,4 +1,4 @@
-import { CLOUDFLARE_ALLOWLIST_ENTRY } from "@tugra/shared";
+import { CLOUDFLARE_ALLOWLIST_ENTRY } from "@tugra/shared/dist/origin-lock";
 
 /**
  * The IP allowlist the domain options form saves: the Cloudflare entry first when the lock is on, then the typed
