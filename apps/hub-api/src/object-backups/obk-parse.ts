@@ -118,6 +118,27 @@ export interface ObkStatus {
   progress: { bucket: string; done: number; total: number; bytes: number } | null;
 }
 
+/**
+ * The verdict of a finished RESTORE run from its one result line. Only a result that accounts for itself is trusted: it must name
+ * the bucket that was asked for, its counts must add up (restored + skipped + failed = total, all whole and non-negative) and the
+ * helper must have exited 0 after its final marker. Anything else is never a success ("result-inconsistent"); a run whose every
+ * item was deliberately skipped is a success (nothing needed writing), a run with failures is PARTIAL or FAILED.
+ * The verdict says what the helper reported; it is not a read-back of the restored objects.
+ */
+export function restoreVerdict(expectedBucket: string | null, st: Pick<ObkStatus, "done" | "exitCode" | "restore" | "error">): { status: "SUCCESS" | "PARTIAL" | "FAILED"; error: string | null } {
+  if (st.error) return { status: "FAILED", error: st.error };
+  const r = st.restore;
+  if (!st.done || !r) return { status: "FAILED", error: st.exitCode === 0 ? "no-result" : `helper-exit-${st.exitCode}` };
+  if (st.exitCode !== 0) return { status: "FAILED", error: `helper-exit-${st.exitCode}` };
+  const counts = [r.total, r.restored, r.skipped, r.failed];
+  const whole = counts.every((n) => Number.isSafeInteger(n) && n >= 0);
+  if ((expectedBucket !== null && r.bucket !== expectedBucket) || !whole || r.restored + r.skipped + r.failed !== r.total) {
+    return { status: "FAILED", error: "result-inconsistent" };
+  }
+  if (r.failed === 0) return { status: "SUCCESS", error: null };
+  return { status: r.restored > 0 ? "PARTIAL" : "FAILED", error: null };
+}
+
 export function parseObkStatus(output: string): ObkStatus {
   const st: ObkStatus = { complete: hasLine(output, "TUGRA_OBK_STATUS_END"), state: "unknown", exitCode: 0, buckets: [], restore: null, lifecycle: null, noBuckets: false, error: null, done: false, progress: null };
   const byBucket = new Map<string, ObkBucketStat>();

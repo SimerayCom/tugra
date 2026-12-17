@@ -239,6 +239,22 @@ describe("PitrRestoreService.start — replay", () => {
     expect(fireForEvent).toHaveBeenCalledWith("t1", "backup_restore_failed", expect.objectContaining({ dbId: "db1" }));
   });
 
+  it("W31: a stage reply with the right COUNT but a repeated name (exit 0) stops at the stage step; the seed never runs", async () => {
+    const { svc, restoreUpdateMany, sendCommand } = make();
+    const real = sendCommand.getMockImplementation()!;
+    sendCommand.mockImplementation((server: string, script: string) => {
+      if (phaseOf(script) !== "stage") return real(server, script);
+      // exactly as many lines as names asked, but the first name repeated: the count matches, the set does not
+      const names = [...new Set([...script.matchAll(/TUGRA_WAL_STAGED (\S+)"/g)].map((m) => m[1]))];
+      return Promise.resolve({ exitCode: 0, output: names.map(() => `TUGRA_WAL_STAGED ${names[0]}`).join("\n") });
+    });
+    await (await svc.start("u1", "db1", { targetTime: T })).done;
+    const w = lastRestoreWrite(restoreUpdateMany);
+    expect(w.data.status).toBe("FAILED");
+    expect(String(w.data.errorTail)).toMatch(/^stage: /);
+    expect(sendCommand.mock.calls.some((c) => phaseOf(String(c[1])) === "seed")).toBe(false);
+  });
+
   it("when the host cleanup could not be confirmed (or apps are linked) the FAILED tail says exactly what to do", async () => {
     const a = make({ reap: { cleaned: false, reason: "agent" }, results: { seed: { exitCode: 20, output: "not empty" } } });
     await (await a.svc.start("u1", "db1", { targetTime: T })).done;

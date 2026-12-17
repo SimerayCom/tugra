@@ -49,6 +49,20 @@ function make(over: { policy?: Record<string, unknown>; app?: Record<string, unk
     },
     backupDestination: { findUnique: jest.fn(async () => destRow) },
   };
+  // An interactive transaction with rollback: a throw inside restores the rows the callback changed.
+  const $transaction = jest.fn(async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => {
+    const saved = { policy: { ...policy }, runs: new Map([...runs].map(([k, v]) => [k, { ...v }])) };
+    try {
+      return await fn(prisma);
+    } catch (e) {
+      for (const k of Object.keys(policy)) delete (policy as Record<string, unknown>)[k];
+      Object.assign(policy, saved.policy);
+      runs.clear();
+      for (const [k, v] of saved.runs) runs.set(k, v);
+      throw e;
+    }
+  });
+  Object.assign(prisma, { $transaction });
   const scripts: string[] = [];
   let statusReply: string | Error = statusOut([]);
   const sendCommand = jest.fn(async (_s: string, script: string) => {
@@ -261,6 +275,47 @@ describe("ObjectBackupRunnerService.tick: the state machine", () => {
     await t.svc.tick(run.id);
     expect(t.runs.get(run.id)).toMatchObject({ kind: "RESTORE", status: "PARTIAL" });
     expect(t.notifications.fireForEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("RESTORE verdict: only a result that accounts for itself is a success (B04-B09)", () => {
+  const restoreRun = async (lines: string[], exit = 0) => {
+    const t = make();
+    const run = await t.svc.start(t.policy.id as string, "manual", "u1", { bucket: "data", targetBucket: "data-restored", prefix: "", overwrite: false });
+    t.setStatus(statusOut(lines, `exited ${exit}`));
+    await t.svc.tick(run.id);
+    return t.runs.get(run.id) as { status: string; error: string | null };
+  };
+  it("B04/B05: two asked, one or three reported as restored with nothing skipped or failed is not a success", async () => {
+    expect(await restoreRun(["TUGRA_OBK RESTORED data total=2 restored=1 skipped=0 failed=0 bytes=1", "TUGRA_OBK DONE restore"])).toMatchObject({ status: "FAILED", error: "result-inconsistent" });
+    expect(await restoreRun(["TUGRA_OBK RESTORED data total=2 restored=3 skipped=0 failed=0 bytes=1", "TUGRA_OBK DONE restore"])).toMatchObject({ status: "FAILED", error: "result-inconsistent" });
+  });
+  it("B06: a result for another bucket than the one asked is not a success", async () => {
+    expect(await restoreRun(["TUGRA_OBK RESTORED other total=1 restored=1 skipped=0 failed=0 bytes=1", "TUGRA_OBK DONE restore"])).toMatchObject({ status: "FAILED", error: "result-inconsistent" });
+  });
+  it("B07: the final marker with a non-zero helper exit is a failure with the exit code", async () => {
+    expect(await restoreRun(["TUGRA_OBK RESTORED data total=1 restored=1 skipped=0 failed=0 bytes=1", "TUGRA_OBK DONE restore"], 3)).toMatchObject({ status: "FAILED", error: "helper-exit-3" });
+  });
+  it("B09: items deliberately skipped (they already existed) still make a consistent success", async () => {
+    expect(await restoreRun(["TUGRA_OBK RESTORED data total=3 restored=1 skipped=2 failed=0 bytes=1", "TUGRA_OBK DONE restore"])).toMatchObject({ status: "SUCCESS", error: null });
+  });
+});
+
+describe("settle is one step (B10)", () => {
+  it("a policy write that fails after the verdict leaves the run RUNNING; the next poll settles it once, with one cleanup and one audit", async () => {
+    const t = make();
+    const run = await t.svc.start(t.policy.id as string, "manual", "u1", { bucket: "data", targetBucket: "data-restored", prefix: "", overwrite: false });
+    t.setStatus(statusOut(["TUGRA_OBK RESTORED data total=1 restored=1 skipped=0 failed=0 bytes=1", "TUGRA_OBK DONE restore"]));
+    t.prisma.objectBackupPolicy.update.mockRejectedValueOnce(new Error("db hiccup"));
+    await expect(t.svc.tick(run.id)).rejects.toThrow("db hiccup");
+    expect(t.runs.get(run.id)).toMatchObject({ status: "RUNNING" });
+    const cleanups = () => t.scripts.filter((x) => x.includes("TUGRA_OBK_CLEAN_END")).length;
+    expect(cleanups()).toBe(0);
+    expect(t.audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "object_backup.restore" }));
+    await t.svc.tick(run.id);
+    expect(t.runs.get(run.id)).toMatchObject({ status: "SUCCESS" });
+    expect(cleanups()).toBe(1);
+    expect(t.audit.log.mock.calls.filter((c) => c[0].action === "object_backup.restore")).toHaveLength(1);
   });
 });
 

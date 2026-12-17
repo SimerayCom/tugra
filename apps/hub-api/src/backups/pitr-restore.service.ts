@@ -40,6 +40,7 @@ import {
   parseWalStaged,
   pickBase,
   pitrRestoreExitHint,
+  stagedBatchConfirmed,
   recoverableWindow,
   WAL_STAGE_BATCH,
   type BasePick,
@@ -346,7 +347,7 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
           }
         }
         const parsed = parseWalStaged(r.output);
-        if (r.exitCode !== 0 || parsed.failed || parsed.staged.length !== batch.length) {
+        if (r.exitCode !== 0 || parsed.failed || !stagedBatchConfirmed(batch, parsed.staged)) {
           return this.fail(ctx, "stage", r.exitCode, `${parsed.failed ? `segment ${parsed.failed}: ` : ""}${r.output}`);
         }
       }

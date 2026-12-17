@@ -294,6 +294,16 @@ export function buildWalStageScript(srcId: string, newId: string, names: Readonl
   return lines.join("\n");
 }
 
+/** True when a stage reply confirms EXACTLY the asked batch: every asked name once, nothing else. A matching count is not enough
+ *  (a repeated or foreign name with the right count would let a missing segment through to the replay). */
+export function stagedBatchConfirmed(asked: readonly string[], staged: readonly string[]): boolean {
+  if (staged.length !== asked.length) return false;
+  const pending = new Set(asked);
+  if (pending.size !== asked.length) return false;
+  for (const name of staged) if (!pending.delete(name)) return false;
+  return pending.size === 0;
+}
+
 export function parseWalStaged(output: string): { staged: string[]; failed: string | null } {
   const staged: string[] = [];
   let failed: string | null = null;

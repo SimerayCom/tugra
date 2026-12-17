@@ -9,7 +9,7 @@ import { BackupAlertsService } from "../backups/backup-alerts.service";
 import { resolveDestinationSpec } from "../backups/destination-resolver";
 import { DestinationKeyError } from "../backups/destination-key-error";
 import { buildObkCleanupScript, buildObkProbeScript, buildObkStartScript, buildObkStatusScript, type ObkDest, type ObkSource } from "./obk-scripts";
-import { parseObkProbe, parseObkStarted, parseObkStatus, type ObkStatus } from "./obk-parse";
+import { parseObkProbe, parseObkStarted, parseObkStatus, restoreVerdict, type ObkStatus } from "./obk-parse";
 import { minioCredentials, minioTargetOf, readAppEnv } from "./minio-source";
 import type { ObkBucketStat, ObkRunStats, ObkRunStatus, ObkSourceBuckets } from "./dto";
 
@@ -70,6 +70,12 @@ export function failureSummary(stats: ObkRunStats, error: string | null): string
  * helper is a DETACHED container, so a hub restart or agent reconnect never loses a run: the poll loop re-attaches by `docker inspect`
  * and re-issues a vanished helper (a run resumes from its manifest checkpoints). Nothing is marked successful without its markers.
  */
+/** The source bucket a RESTORE run was asked to restore (its params), or null when the row does not say. */
+function restoreBucketOf(params: unknown): string | null {
+  const b = params && typeof params === "object" ? (params as { bucket?: unknown }).bucket : null;
+  return typeof b === "string" && b ? b : null;
+}
+
 @Injectable()
 export class ObjectBackupRunnerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ObjectBackupRunnerService.name);
@@ -271,12 +277,9 @@ export class ObjectBackupRunnerService implements OnModuleInit, OnModuleDestroy 
     const expected = run.kind === "BACKUP" ? policy.buckets : [];
     if (st.state === "exited") {
       if (run.kind === "RESTORE") {
-        const r = st.restore;
-        const stats: ObkRunStats = { ...EMPTY_STATS, restore: r };
-        if (st.error) return void (await this.settle(policy, run, "FAILED", stats, st.error));
-        if (!st.done || !r) return void (await this.settle(policy, run, "FAILED", stats, st.exitCode === 0 ? "no-result" : `helper-exit-${st.exitCode}`));
-        const status: ObkRunStatus = r.failed === 0 ? "SUCCESS" : r.restored > 0 ? "PARTIAL" : "FAILED";
-        return void (await this.settle(policy, run, status, stats, null));
+        const stats: ObkRunStats = { ...EMPTY_STATS, restore: st.restore };
+        const v = restoreVerdict(restoreBucketOf(run.params), st);
+        return void (await this.settle(policy, run, v.status, stats, v.error));
       }
       if (!st.done && !st.error) {
         // The helper stopped without its final marker (OOM kill, docker stop, crash): never a success. What it reported so far is kept.
@@ -302,8 +305,14 @@ export class ObjectBackupRunnerService implements OnModuleInit, OnModuleDestroy 
   /** Persist the verdict, update the policy, remove the helper, raise or clear the alert, audit. */
   private async settle(policy: PolicyWithApp, run: ObjectBackupRun, status: ObkRunStatus, stats: ObkRunStats, error: string | null): Promise<ObjectBackupRun> {
     const finishedAt = new Date();
-    const row = await this.prisma.objectBackupRun.update({ where: { id: run.id }, data: { status, stats: stats as unknown as Prisma.InputJsonValue, error, finishedAt } });
-    await this.prisma.objectBackupPolicy.update({ where: { id: policy.id }, data: { lastRunAt: run.startedAt, lastStatus: status } });
+    // The run's verdict and the policy's last status are one step: if either write fails neither lands, the run stays RUNNING and the
+    // next poll settles it again from the helper's (unchanged) final status. A half-settled run (verdict written, policy not) would
+    // never be polled again, so its helper would never be removed and its audit entry and alert never written.
+    const row = await this.prisma.$transaction(async (tx) => {
+      const r = await tx.objectBackupRun.update({ where: { id: run.id }, data: { status, stats: stats as unknown as Prisma.InputJsonValue, error, finishedAt } });
+      await tx.objectBackupPolicy.update({ where: { id: policy.id }, data: { lastRunAt: run.startedAt, lastStatus: status } });
+      return r;
+    });
     this.reissues.delete(run.id);
     const t = this.timers.get(run.id);
     if (t) {

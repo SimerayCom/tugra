@@ -21,6 +21,7 @@ import {
   parseSegmentName,
   parseWalObjects,
   parseWalStaged,
+  stagedBatchConfirmed,
   pickBase,
   pitrRestoreExitHint,
   recoverableWindow,
@@ -188,6 +189,15 @@ describe("pitr-restore-script — prepare / stage", () => {
 
   it("parses staged markers", () => {
     expect(parseWalStaged("TUGRA_WAL_STAGED a\nTUGRA_WAL_STAGED b\nTUGRA_WAL_STAGE_FAIL c")).toEqual({ staged: ["a", "b"], failed: "c" });
+  });
+
+  it("W29-W32: a stage reply confirms the batch only by its names, each exactly once (a right count of wrong names is not a confirmation)", () => {
+    expect(stagedBatchConfirmed(["A", "B"], ["B", "A"])).toBe(true); // W29: any order
+    expect(stagedBatchConfirmed(["A", "B"], ["A"])).toBe(false); // W30: missing one
+    expect(stagedBatchConfirmed(["A", "B"], ["A", "A"])).toBe(false); // W31: one name twice
+    expect(stagedBatchConfirmed(["A", "B"], ["A", "C"])).toBe(false); // W32: a foreign name
+    expect(stagedBatchConfirmed(["A", "B"], ["A", "B", "C"])).toBe(false);
+    expect(stagedBatchConfirmed([], [])).toBe(true);
   });
 
   it("the staging dir is reclaimable (after a successful promote and on the failure reap)", () => {
