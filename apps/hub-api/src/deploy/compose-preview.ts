@@ -7,14 +7,16 @@
  */
 
 import { UnprocessableEntityException } from "@nestjs/common";
-import { parse, stringify } from "yaml";
+import { stringify } from "yaml";
+import { parseComposeYaml } from "./compose-yaml";
 import { posix } from "node:path";
 import { z } from "zod";
 import { gitCloneSteps, shq, type AppSpec } from "./deploy-script";
 import { assertScriptFits } from "./env-render";
 import { composeEnv } from "./compose-env";
 import { renderGuardSteps } from "./compose-render-guard";
-import { COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER, RENDER_IMAGE_PRELUDE, renderInContainerExpr, symlinkGuardSteps } from "./compose-git";
+import { RENDER_IMAGE_PRELUDE, renderInContainerExpr, symlinkGuardSteps } from "./compose-git";
+import { renderedPayloadSteps } from "./compose-render";
 import { composeProject, isGitCompose } from "./compose-script";
 
 /** The endpoint response. `resolvedCompose` is the REDACTED text; variables are shown unresolved. */
@@ -83,8 +85,7 @@ export function buildComposePreviewScript(app: AppSpec): string {
     );
   }
   lines.push(
-    `printf '%s%s\\n' "${COMPOSE_RENDERED_MARKER}" "$(printf %s "$TUGRA_R" | base64 | tr -d '\\n')"`,
-    `printf '%s%s\\n' "${COMPOSE_SHA_MARKER}" "$(printf %s "$TUGRA_R" | sha256sum | cut -d' ' -f1)"`,
+    ...renderedPayloadSteps("TUGRA_R", (message) => `{ echo "${message}" >"$PV/err"; ${fail}; }`),
   );
   const script = lines.join("\n");
   assertScriptFits(script);
@@ -110,6 +111,8 @@ export function parsePreviewError(output: string): string | null {
 export function classifyPreviewError(raw: string): string {
   // A refusal of the static pre-render check: fixed text from compose-render-guard.ts (the path, when echoed, is
   // sanitized to a safe charset and is the repo's own text).
+  const large = /^TUGRA: (the rendered compose is \d{1,12} bytes, above the limit of \d{1,12} bytes)$/m.exec(raw);
+  if (large) return large[1]!;
   const g = /TUGRA_GUARD: ([^\n]{1,200})/.exec(raw);
   if (g) return `the compose was refused before rendering: ${g[1]}`;
   if (/env[_ -]?file|dotenv|failed to read|no such file|permission denied|unexpected character|\.env\b/i.test(raw)) {
@@ -179,7 +182,7 @@ function scrub(node: unknown, known: string[], c: Counter): unknown {
 export function redactResolvedCompose(yamlText: string, knownValues: string[]): { yaml: string; redactions: number } {
   let doc: unknown;
   try {
-    doc = parse(yamlText, { merge: true });
+    doc = parseComposeYaml(yamlText);
   } catch {
     throw new UnprocessableEntityException("the resolved compose could not be parsed");
   }

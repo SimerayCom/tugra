@@ -15,7 +15,8 @@
 
 import { createHash } from "node:crypto";
 import { BadRequestException } from "@nestjs/common";
-import { parse, stringify } from "yaml";
+import { stringify } from "yaml";
+import { parseComposeYaml } from "./compose-yaml";
 import { assertSafeCompose, evaluateComposePolicy, type SafeComposeOpts } from "./compose-safety";
 import { decideViolations, formatBlocking, type ComposePolicyStance, type Violation } from "./compose-policy-rules";
 
@@ -131,7 +132,7 @@ function mapStrings(node: unknown, f: (s: string) => string): unknown {
 export function effectiveComposeModel(composeYaml: string, env: Readonly<Record<string, string>>, used?: Used): Record<string, unknown> {
   let doc: unknown;
   try {
-    doc = parse(composeYaml, { merge: true });
+    doc = parseComposeYaml(composeYaml);
   } catch {
     throw new BadRequestException("compose file is not valid YAML");
   }

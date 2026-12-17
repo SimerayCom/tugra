@@ -6252,7 +6252,7 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
   };
   /** The render script's marker block for a given rendered compose (+ a deployed-commit marker). */
   const renderOutput = (compose: string) =>
-    `Cloning into src...\nTUGRA_COMMIT=${"a".repeat(40)}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_COMPOSE_RENDERED_B64=${b64(compose)}\nTUGRA_COMPOSE_SHA=${createHash("sha256").update(compose, "utf8").digest("hex")}\n`;
+    `Cloning into src...\nTUGRA_COMMIT=${"a".repeat(40)}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_COMPOSE_RENDERED_BYTES=${Buffer.byteLength(compose)}\nTUGRA_COMPOSE_RENDERED_B64=${b64(compose)}\nTUGRA_COMPOSE_SHA=${createHash("sha256").update(compose, "utf8").digest("hex")}\n`;
 
   function deployDeps(renderCompose: string, row: Record<string, unknown> = gitComposeApp, policy: { grace?: Date | null; exceptions?: { rules: string[] }[] } = {}) {
     const depUpdate = jest.fn().mockResolvedValue({});
@@ -6304,12 +6304,23 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
   });
 
   it("never streams the render output to the deployment log (it carries every interpolated value); the up is streamed as before", async () => {
-    const d = deployDeps("services:\n  web:\n    image: nginx\n    environment:\n      TOKEN: hunter2-secret-value\n");
-    await make(d.prisma, d.access, d.agentWs).deploy("u1", "app1");
+    const compose = "services:\n  web:\n    image: nginx\n    environment:\n      TOKEN: hunter2-secret-value\n";
+    const d = deployDeps(compose);
+    const inner = (d.agentWs.sendCommand as jest.Mock).getMockImplementation()!;
+    (d.agentWs.sendCommand as jest.Mock).mockImplementation((...args: unknown[]) => {
+      const onChunk = args[4] as ((c: string) => void) | undefined;
+      onChunk?.(String(args[1]).includes(COMPOSE_RENDERED_MARKER) ? renderOutput(compose) : "pulling nginx\n");
+      return inner(...args);
+    });
+    const logs = makeDeployLogs();
+    await make(d.prisma, d.access, d.agentWs, logs).deploy("u1", "app1");
     await flushMicrotasks();
-    const deployCalls = d.calls.filter((c) => c.cap === "deploy");
-    expect(deployCalls[0].streamed).toBe(false); // render
-    expect(deployCalls[1].streamed).toBe(true); // up
+    expect(d.calls.filter((c) => c.cap === "deploy")).toHaveLength(2);
+    const live = JSON.stringify((logs.push as jest.Mock).mock.calls);
+    expect(live).toContain("pulling nginx"); // the up
+    expect(live).not.toContain("hunter2-secret-value");
+    expect(live).not.toContain(b64(compose).slice(0, 24));
+    expect(live).not.toContain("TUGRA_COMPOSE_RENDERED_B64");
     // no stored log line holds the rendered text either
     expect(JSON.stringify(d.depUpdate.mock.calls)).not.toContain("hunter2-secret-value");
     expect(JSON.stringify(d.depUpdate.mock.calls)).not.toContain(Buffer.from("hunter2-secret-value").toString("base64").slice(0, 12));
@@ -6392,6 +6403,42 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
       const d = await run(pasted({ policyLegacy: false }), { exceptions: [{ rules: ["dangerous-cap"] }] });
       expect(logsOf(d.depUpdate)).toContain("dangerous-cap");
       expect(d.calls.filter((c) => c.cap === "deploy")).toHaveLength(0);
+    });
+  });
+
+  describe("a rendered stack larger than the agent's finished output (64 KiB)", () => {
+    const big = `services:\n${Array.from({ length: 900 }, (_, i) => `  svc${i}:\n    image: registry.example/team/service-${i}:1.0\n    environment:\n      TOKEN: hidden-value-${i}\n`).join("")}`;
+    const cut = (out: string) => `${out.slice(0, 64 * 1024)}\n…(truncated)`;
+    const deployWith = async (chunks: (out: string) => string[]) => {
+      const d = deployDeps(big);
+      const inner = (d.agentWs.sendCommand as jest.Mock).getMockImplementation()!;
+      (d.agentWs.sendCommand as jest.Mock).mockImplementation(async (...args: unknown[]) => {
+        const r = (await inner(...args)) as { exitCode: number; output: string };
+        if (!String(args[1]).includes(COMPOSE_RENDERED_MARKER)) return r;
+        for (const c of chunks(r.output)) (args[4] as ((c: string) => void) | undefined)?.(c);
+        return { ...r, output: cut(r.output) };
+      });
+      await make(d.prisma, d.access, d.agentWs).deploy("u1", "app1");
+      await flushMicrotasks();
+      return { ...d, up: d.calls.filter((c) => c.cap === "deploy").slice(1), stored: JSON.stringify(d.depUpdate.mock.calls) };
+    };
+    const inPieces = (out: string) => out.match(/[\s\S]{1,30000}/g)!;
+
+    it("deploys, locked to the digest of the whole stack", async () => {
+      expect(Buffer.byteLength(big)).toBeGreaterThan(64 * 1024);
+      const d = await deployWith(inPieces);
+      expect(d.up).toHaveLength(1);
+      expect(d.up[0].cmd).toContain(`[ "$TUGRA_SHA" = '${createHash("sha256").update(big, "utf8").digest("hex")}' ]`);
+      expect(d.depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS" }) }));
+    });
+
+    it("fails with the reason, without its content, when part of it was lost on the way; nothing is started", async () => {
+      const d = await deployWith((out) => inPieces(out).slice(0, 2));
+      expect(d.up).toHaveLength(0);
+      expect(d.stored).toContain("FAILED");
+      expect(d.stored).toContain("of it arrived from the server");
+      expect(d.stored).not.toContain("hidden-value");
+      expect(d.stored).not.toContain(b64(big).slice(0, 24));
     });
   });
 
@@ -10070,7 +10117,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
 
   describe("previewCompose", () => {
     const YAML = "services:\n  web:\n    image: nginx\n    environment:\n      A: ${A}\n";
-    const render = (text: string) => `${COMPOSE_RENDERED_MARKER}${Buffer.from(text).toString("base64")}\n${COMPOSE_SHA_MARKER}${createHash("sha256").update(text).digest("hex")}\n`;
+    const render = (text: string) => `TUGRA_COMPOSE_RENDERED_BYTES=${Buffer.byteLength(text)}\n${COMPOSE_RENDERED_MARKER}${Buffer.from(text).toString("base64")}\n${COMPOSE_SHA_MARKER}${createHash("sha256").update(text).digest("hex")}\n`;
     const mk = (row: Record<string, unknown>, send: jest.Mock, sharedRows: { key: string; valueEnc: string }[] = []) => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", composeFile: YAML, composePath: null, env: {}, ...row }) },
@@ -10090,7 +10137,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       expect(r.resolvedCompose).toContain("${A}");
       expect(r.redactions).toBe(2);
       expect(r.sha256).toBe(createHash("sha256").update(r.resolvedCompose).digest("hex"));
-      expect(send).toHaveBeenCalledWith("s1", expect.stringContaining("config --no-interpolate"), "deploy", 120_000, undefined, undefined, { sensitive: true });
+      expect(send).toHaveBeenCalledWith("s1", expect.stringContaining("config --no-interpolate"), "deploy", 120_000, expect.any(Function), undefined, { sensitive: true });
       expect(lastAudit()).toMatchObject({ action: "app.compose.preview", target: "app1", meta: { bytes: Buffer.byteLength(r.resolvedCompose) } });
       expect(JSON.stringify(auditLog.mock.calls)).not.toContain("nginx");
     });

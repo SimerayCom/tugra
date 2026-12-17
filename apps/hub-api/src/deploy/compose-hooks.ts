@@ -18,7 +18,7 @@
  */
 
 import { BadRequestException } from "@nestjs/common";
-import { parse } from "yaml";
+import { parseComposeYaml } from "./compose-yaml";
 import { composeEnv } from "./compose-env";
 import { shq, type AppSpec } from "./deploy-script";
 import { DB_NET } from "../databases/database-script";
@@ -33,7 +33,7 @@ export interface ComposeHookPlan {
 function servicesOf(composeYaml: string): Record<string, unknown> {
   let doc: unknown;
   try {
-    doc = parse(composeYaml, { merge: true });
+    doc = parseComposeYaml(composeYaml);
   } catch {
     return {};
   }

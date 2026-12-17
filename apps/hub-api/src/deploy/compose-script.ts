@@ -7,7 +7,7 @@
 
 import { composeNetRawDropServices, NET_RAW } from "./net-raw";
 import { composeDbNetworkSteps } from "./compose-db-network";
-import { parse } from "yaml";
+import { parseComposeYaml } from "./compose-yaml";
 import { isLocalExactRef } from "../importer/exact-image";
 import { carryOf, type ComposeCarry } from "./compose-carry";
 import { createHash } from "node:crypto";
@@ -58,7 +58,7 @@ export function composeVolumes(app: { id: string; composeFile?: string | null })
   if (!app.composeFile) return [];
   let doc: unknown;
   try {
-    doc = parse(app.composeFile, { merge: true });
+    doc = parseComposeYaml(app.composeFile);
   } catch {
     return [];
   }
@@ -103,7 +103,7 @@ export function composeServiceNames(composeFile: string | null | undefined): str
   if (!composeFile) return [];
   let doc: unknown;
   try {
-    doc = parse(composeFile, { merge: true });
+    doc = parseComposeYaml(composeFile);
   } catch {
     return [];
   }
@@ -307,7 +307,7 @@ export function effectiveComposeCarry(carry: ComposeCarry | undefined, composeYa
   if (!carry || !composeYaml) return out;
   let services: Record<string, unknown> = {};
   try {
-    const doc = parse(composeYaml, { merge: true }) as { services?: unknown } | null;
+    const doc = parseComposeYaml(composeYaml) as { services?: unknown } | null;
     if (doc && typeof doc === "object" && doc.services && typeof doc.services === "object" && !Array.isArray(doc.services)) services = doc.services as Record<string, unknown>;
   } catch {
     return out;

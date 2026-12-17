@@ -18,7 +18,6 @@
 import { composeNetRawDropServices } from "./net-raw";
 import { composeDbNetworkSteps } from "./compose-db-network";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
-import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import {
   gitCloneSteps,
@@ -34,14 +33,14 @@ import { publishArtifactSteps } from "./lifecycle-script";
 import { composeRestartServices } from "./compose-restart";
 import { composeEnv, trustedDotenv } from "./compose-env";
 import { renderGuardSteps } from "./compose-render-guard";
+import { COMPOSE_RENDERED_MARKER, renderedPayloadSteps } from "./compose-render";
 import { composeHookDbNetworkOverride, composeHookPostSteps, composeHookPreSteps, type ComposeHookPlan } from "./compose-hooks";
 
 // Re-export the shared path helpers (defined in compose-script.ts so the lifecycle builders there can reuse
 // them without a circular import) for this module's callers and tests.
 export { composeGitDir, composeGitCloneDir } from "./compose-script";
 
-export const COMPOSE_RENDERED_MARKER = "TUGRA_COMPOSE_RENDERED_B64=";
-export const COMPOSE_SHA_MARKER = "TUGRA_COMPOSE_SHA=";
+export { COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER, parseRenderedCompose } from "./compose-render";
 
 function shq(v: string): string {
   return `'${v.replaceAll("'", "'\\''")}'`;
@@ -132,8 +131,7 @@ export function buildComposeGitRenderScript(app: AppSpec): string {
     ...RENDER_IMAGE_PRELUDE,
     `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone: composeGitCloneDir(app), file: composeFileArg(app) })})`,
     `[ -n "$TUGRA_RENDERED" ] || { echo "TUGRA: docker compose could not render ${shq(composeFileArg(app))} — check the compose path and the file's validity"; exit 1; }`,
-    `printf '%s%s\\n' "${COMPOSE_RENDERED_MARKER}" "$(printf %s "$TUGRA_RENDERED" | base64 | tr -d '\\n')"`,
-    `printf '%s%s\\n' "${COMPOSE_SHA_MARKER}" "$(printf %s "$TUGRA_RENDERED" | sha256sum | cut -d' ' -f1)"`,
+    ...renderedPayloadSteps("TUGRA_RENDERED", (message) => `{ echo "${message}"; exit 1; }`),
   );
   const script = lines.join("\n");
   if (fits) assertScriptFits(script);
@@ -208,34 +206,4 @@ export function buildComposeGitUpScript(
   const script = lines.join("\n");
   if (fits || hooks) assertScriptFits(script);
   return script;
-}
-
-/** Parse the render script's markers out of the agent output: the rendered compose YAML (decoded) and its
- *  sha256. Returns null if either marker is missing/malformed (fail-closed — the caller refuses to deploy). */
-export function parseRenderedCompose(output: string): { compose: string; sha: string } | null {
-  const b64Line = firstMarker(output, COMPOSE_RENDERED_MARKER);
-  const shaLine = firstMarker(output, COMPOSE_SHA_MARKER);
-  if (!b64Line || !shaLine) return null;
-  if (!/^[0-9a-f]{64}$/.test(shaLine)) return null;
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64Line)) return null;
-  let compose: string;
-  try {
-    compose = Buffer.from(b64Line, "base64").toString("utf8");
-  } catch {
-    return null;
-  }
-  if (!compose) return null;
-  // Defense-in-depth: the sha the hub locks on MUST be the digest of the exact bytes it validated, so verify
-  // the decoded YAML hashes to the reported sha (a tampered/truncated transport is then caught here).
-  if (createHash("sha256").update(compose, "utf8").digest("hex") !== shaLine) return null;
-  return { compose, sha: shaLine };
-}
-
-/** The value of the first `MARKER=...` line in the output (anchored at a line start). */
-function firstMarker(output: string, marker: string): string | null {
-  for (const line of output.split("\n")) {
-    const t = line.trim();
-    if (t.startsWith(marker)) return t.slice(marker.length).trim();
-  }
-  return null;
 }

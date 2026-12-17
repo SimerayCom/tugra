@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { BadRequestException } from "@nestjs/common";
-import { parse } from "yaml";
+import { parseComposeYaml } from "./compose-yaml";
 import { reservedLabelNamespace } from "./label-namespaces";
 import { classifyViolation, type Violation } from "./compose-policy-rules";
 import { appIdOfProject, foreignOwnedImage } from "./owned-image";
@@ -195,7 +195,7 @@ function checkEnvFile(v: unknown, dataRoot?: string | null): void {
 export function assertSafeEnvFiles(compose: string): void {
   let doc: unknown;
   try {
-    doc = parse(compose, { merge: true });
+    doc = parseComposeYaml(compose);
   } catch {
     return;
   }
@@ -591,7 +591,7 @@ export function assertAllowedComposeKeys(compose: string, opts: SafeComposeOpts 
   const gitCloneRoot = opts.gitCloneRoot ?? null;
   let doc: unknown;
   try {
-    doc = parse(compose, { merge: true });
+    doc = parseComposeYaml(compose);
   } catch {
     throw new BadRequestException("compose override is not valid YAML");
   }
@@ -658,7 +658,7 @@ export function assertSafeCompose(compose: string, opts: SafeComposeOpts = {}): 
     // `merge: true` resolves YAML merge keys (`<<: *anchor`) the way docker-compose does, so a merged-in
     // `privileged`/etc. is visible to the structural check instead of hiding under a literal `<<` key.
     // maxAliasCount (yaml default 100) caps alias expansion → no billion-laughs DoS on hostile input.
-    doc = parse(compose, { merge: true });
+    doc = parseComposeYaml(compose);
   } catch {
     throw new BadRequestException("compose override is not valid YAML");
   }

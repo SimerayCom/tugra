@@ -170,9 +170,9 @@ import {
   buildComposeGitRenderScript,
   stripRenderedMarkers,
   buildComposeGitUpScript,
-  parseRenderedCompose,
   composeGitCloneDir,
 } from "../deploy/compose-git";
+import { RenderedComposeReader } from "../deploy/compose-render";
 import { PortAllocatorService } from "./port-allocator.service";
 import { domainSsl, probeSsl } from "./ssl-probe";
 import { AiService } from "./ai.service";
@@ -3015,12 +3015,13 @@ export class ApplicationsService {
         this.deployLogs.push(app.id, "Validating compose from the repository...\n");
         // The render output is NOT streamed to the deployment log: it carries the rendered compose (every interpolated value,
         // and anything the render read) before the hub has validated it. Only a pass / fail line and the policy reason are logged.
-        const rr = await this.agentWs.sendCommand(app.serverId, buildComposeGitRenderScript(spec), "deploy", this.deployTimeoutMs(app), undefined, undefined, {
+        const reader = new RenderedComposeReader();
+        const rr = await this.agentWs.sendCommand(app.serverId, buildComposeGitRenderScript(spec), "deploy", this.deployTimeoutMs(app), reader.onChunk, undefined, {
           sensitive: true, // clones with the app's git credential
         });
         if (rr.exitCode !== 0) throw new Error(`could not clone/render the compose from the repository\n${stripRenderedMarkers(rr.output)}`);
-        const rendered = parseRenderedCompose(rr.output);
-        if (!rendered) throw new Error("could not read the rendered compose from the repository — check the compose path and that the file is valid");
+        const rendered = reader.read(rr.output);
+        if (rendered.problem !== undefined) throw new Error(`could not read the rendered compose from the repository: ${rendered.problem}`);
         // Throws BadRequestException (→ FAILED) if the rendered stack would escape the host; the clone dir is
         // the allowed root for build contexts and bind sources.
         // The rendered stack is judged under the app's stance: a new app against the whole policy, an existing one with its
@@ -5221,7 +5222,8 @@ export class ApplicationsService {
         throw e;
       }
       // Offline / disconnected agents surface as the same typed 503/504 as every other agent-bound call.
-      const r = await this.agentWs.sendCommand(app.serverId, script, "deploy", 120_000, undefined, undefined, { sensitive: true }); // clones with the app's git credential and interpolates its environment
+      const reader = new RenderedComposeReader();
+      const r = await this.agentWs.sendCommand(app.serverId, script, "deploy", 120_000, reader.onChunk, undefined, { sensitive: true }); // clones with the app's git credential and interpolates its environment
       if (r.exitCode === 2 && r.output.includes(PREVIEW_UNSUPPORTED_MARKER)) {
         throw new UnprocessableEntityException("update Docker Compose on the agent (it does not support `config --no-interpolate`)");
       }
@@ -5229,8 +5231,8 @@ export class ApplicationsService {
         const why = parsePreviewError(r.output);
         throw new UnprocessableEntityException(why ? `the compose could not be rendered: ${classifyPreviewError(why)}` : `the compose preview failed (exit ${r.exitCode})`);
       }
-      const rendered = parseRenderedCompose(r.output);
-      if (!rendered) throw new UnprocessableEntityException("the resolved compose could not be read (it may be too large to preview)");
+      const rendered = reader.read(r.output);
+      if (rendered.problem !== undefined) throw new UnprocessableEntityException(`the resolved compose could not be read: ${rendered.problem}`);
       const warnings: string[] = [];
       if (gitCompose) {
         // Display-only: the real assertSafeCompose still gates the deploy. A `${VAR}` bind can show a false warning.

@@ -10,7 +10,7 @@
  * bind may sit inside another bind of the same app (the policy refuses it), so a container cannot swap the source of a sibling
  * bind. It does not make containers of different teams on one Docker host separate machines.
  */
-import { parse } from "yaml";
+import { parseComposeYaml } from "./compose-yaml";
 import { posix } from "node:path";
 
 function shq(v: string): string {
@@ -26,7 +26,7 @@ function toArray(v: unknown): unknown[] {
 export function guardPathsOf(effectiveYaml: string, dataRoot: string): string[] {
   let doc: unknown;
   try {
-    doc = parse(effectiveYaml, { merge: true });
+    doc = parseComposeYaml(effectiveYaml);
   } catch {
     return [];
   }

@@ -14,7 +14,7 @@
  *    (it is designed to exit; a restart policy would loop it), or is a compose job (`deploy.mode: *-job`).
  */
 
-import { parse } from "yaml";
+import { parseComposeYaml } from "./compose-yaml";
 
 /** The policy injected into a member that sets none. */
 export const DEFAULT_COMPOSE_RESTART = "unless-stopped";
@@ -76,7 +76,7 @@ export function composeRestartServices(composeYaml: string | null | undefined): 
   if (!composeYaml) return [];
   let doc: unknown;
   try {
-    doc = parse(composeYaml, { merge: true });
+    doc = parseComposeYaml(composeYaml);
   } catch {
     return [];
   }

@@ -1,4 +1,4 @@
-import { parse } from "yaml";
+import { parseComposeYaml } from "./compose-yaml";
 
 /**
  * NET_RAW: the Linux capability that lets a container open raw sockets: forge the source address of a packet and send ARP replies. Docker
@@ -56,7 +56,7 @@ export function composeNetRawDropServices(composeYaml: string | null | undefined
   if (!composeYaml || keepsNetRaw(app)) return [];
   let doc: unknown;
   try {
-    doc = parse(composeYaml, { merge: true });
+    doc = parseComposeYaml(composeYaml);
   } catch {
     return [];
   }
