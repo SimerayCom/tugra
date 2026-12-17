@@ -110,6 +110,10 @@ export const APP_MOVE_BLOCKER_CODES = [
   "git_unverified",
   "dns01_unavailable",
   "cloudflare_lock_proxy",
+  // The app asks for GPUs and the target's GPU report is older than its TTL (or dated in the future): detect again before judging it.
+  "gpu_report_stale",
+  // The running image's or the target's CPU architecture is still unknown and the app cannot be built on the target (fail-closed).
+  "arch_unknown",
   ...(Object.keys(APP_MOVE_ACK_BLOCKERS) as (keyof typeof APP_MOVE_ACK_BLOCKERS)[]),
 ] as const;
 export type AppMoveBlockerCode = (typeof APP_MOVE_BLOCKER_CODES)[number];

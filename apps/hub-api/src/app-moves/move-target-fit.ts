@@ -2,7 +2,7 @@
  * "Does this app's host-bound config fit the target server?" — the pure predicates shared by the app clone
  * (cross-server clone) and the app move preflight, so the two can never disagree about what is host-specific.
  */
-import { classifyReadiness, parseStoredInventory } from "../server-ops/gpu-inventory";
+import { classifyReadiness, isGpuStale, parseStoredInventory } from "../server-ops/gpu-inventory";
 import { cpusetMax } from "../applications/dto";
 
 /** A CPU pinning names a core the target does not have. Unknown core count (null) never counts as a misfit. */
@@ -23,6 +23,13 @@ export function gpusUnavailableOnTarget(app: { gpus?: string | null; clusterId?:
 export function gpuNotReadyOnTarget(app: { gpus?: string | null; clusterId?: string | null }, targetGpuInventory: unknown): boolean {
   if (!app.gpus || app.clusterId) return false;
   return classifyReadiness(parseStoredInventory(targetGpuInventory as never)) !== "ready";
+}
+
+/** A GPU request judged against a target report that is too old (or future-dated) to say what the target has NOW. A never-probed
+ *  target is not "stale" (it is unknown, handled by {@link gpuNotReadyOnTarget}); swarm apps are scheduled by the cluster. */
+export function gpuReportStaleOnTarget(app: { gpus?: string | null; clusterId?: string | null }, targetGpuCheckedAt: Date | null | undefined, now: Date, ttlMs?: number): boolean {
+  if (!app.gpus || app.clusterId || !targetGpuCheckedAt) return false;
+  return isGpuStale(targetGpuCheckedAt, now, ttlMs);
 }
 
 /** Host bind mounts point at paths on the SOURCE machine. */

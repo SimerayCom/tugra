@@ -211,6 +211,8 @@ export function parseGpuProbe(output: string): GpuInventory | { busy: true } | n
         const drvRaw = f[f.length - 1];
         const driver = DRIVER_VERSION_RE.test(drvRaw) ? drvRaw : null;
         const name = cleanName(f.slice(2, f.length - 2).join(", ")) || "NVIDIA GPU";
+        // One device is one row: a repeated line (same index, same UUID) is not a second GPU.
+        if (smiRows.some((r) => r.index === index && r.uuid === uuid)) break;
         smiRows.push({ index, uuid, name, vendor: "nvidia", kind: "gpu", memoryMb, driver, pci: null, source: "nvidia-smi" });
         break;
       }
@@ -281,8 +283,14 @@ export function classifyReadiness(inv: GpuInventory | null): GpuReadiness {
   return "none";
 }
 
-/** True once the snapshot is older than the TTL. A never-probed server is unknown, not stale. */
+/** How far in the future a snapshot's time may be (clock skew) before it is not trusted as fresh. */
+const GPU_FUTURE_SKEW_MS = 60_000;
+
+/** True once the snapshot is older than the TTL, or dated in the future beyond a small skew (a clock that moved back: its age is
+ *  unknown, so it is not fresh). A never-probed server is unknown, not stale. */
 export function isGpuStale(checkedAt: Date | null, now: Date, ttlMs = 600_000): boolean {
   if (!checkedAt) return false;
-  return now.getTime() - checkedAt.getTime() > ttlMs;
+  const age = now.getTime() - checkedAt.getTime();
+  if (!Number.isFinite(age)) return true;
+  return age > ttlMs || age < -GPU_FUTURE_SKEW_MS;
 }

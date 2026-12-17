@@ -298,6 +298,21 @@ describe("isGpuStale", () => {
     expect(isGpuStale(new Date(now.getTime() - 5_000), now)).toBe(false);
     expect(isGpuStale(new Date(now.getTime() - 5_000), now, 1_000)).toBe(true);
   });
+  it("Q07: a report dated in the future beyond a minute of skew is not fresh (its age is unknown)", () => {
+    expect(isGpuStale(new Date(now.getTime() + 30_000), now)).toBe(false); // ordinary skew
+    expect(isGpuStale(new Date(now.getTime() + 60_001), now)).toBe(true);
+    expect(isGpuStale(new Date(Number.NaN), now)).toBe(true);
+  });
+});
+
+describe("parseGpuProbe — one device, one row (Q09)", () => {
+  it("a repeated nvidia-smi line (same index and UUID) is one GPU, not two", () => {
+    const line = "TUGRA_NVSMI 0, GPU-12345678-aaaa-bbbb-cccc-1234567890ab, NVIDIA GeForce RTX 4090, 24564, 550.54.15";
+    const inv = parse(probe(RT_NVIDIA, NVRM, line, line));
+    expect(inv.gpus).toHaveLength(1);
+    const two = parse(probe(RT_NVIDIA, NVRM, line, "TUGRA_NVSMI 1, GPU-87654321-aaaa-bbbb-cccc-1234567890ab, NVIDIA GeForce RTX 4090, 24564, 550.54.15"));
+    expect(two.gpus).toHaveLength(2);
+  });
 });
 
 describe("parseStoredInventory", () => {

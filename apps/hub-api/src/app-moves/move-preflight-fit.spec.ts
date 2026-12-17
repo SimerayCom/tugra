@@ -241,8 +241,20 @@ describe("decideImageStrategy: the one image decision (the preflight reports it,
     expect(decideImageStrategy(input({ running: undefined })).why).toBe("not_running");
   });
 
-  it("an architecture nobody could read never blocks a carry (the daemon and the recorded one both unknown)", () => {
-    expect(decideImageStrategy(input({ sourceArch: null, targetArch: null, running: run({ arch: null }) })).mode).toBe("carry");
+  // fail-closed. This used to carry the image when nobody could read an architecture; a carried
+  // image of the wrong platform only fails once the app starts on the target, after the source stopped. Now it is built on the target.
+  it("an architecture nobody could read never lets the image travel: it is built on the target (fail-closed)", () => {
+    expect(decideImageStrategy(input({ sourceArch: null, targetArch: null, running: run({ arch: null }) }))).toEqual({ mode: "build", buildHost: "target", why: "platform_unknown", sizeBytes: null });
+    expect(decideImageStrategy(input({ targetArch: null })).mode).toBe("build"); // the image is known, the target is not
+    expect(decideImageStrategy(input({ running: run({ arch: null }) })).buildHost).toBe("target"); // the target is known, the image is not
+  });
+
+  it("when the unknown-platform image cannot be built again either, the move is refused with arch_unknown", () => {
+    const f = facts({ probe: { source: probe({ running: running({ arch: null }) }), target: probe() }, git: { state: "read", check: { branch: "gone", commit: "na" } } });
+    const r = evaluateFit(gitApp(), f);
+    expect(r.findings.find((x) => x.code === "arch_unknown")).toMatchObject({ kind: "blocker", details: { imageArch: "unknown", targetArch: "amd64" } });
+    const ok = evaluateFit(gitApp(), facts({ probe: { source: probe({ running: running({ arch: null }) }), target: probe() }, git: { state: "read", check: { branch: "ok", commit: "ok" } } }));
+    expect(ok.findings[0]).toMatchObject({ code: "image_will_be_built", details: { reason: "platform_unknown", buildHost: "target" } });
   });
 
   it("image and compose apps are pulled by the target; a Git app built elsewhere is left to its deploy", () => {

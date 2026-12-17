@@ -495,7 +495,8 @@ export class FakeWorld {
         return { exitCode: 0, output: names.map((n) => `TUGRA_VX_VOL ${n} removed`).join("\n") + "\nTUGRA_VX_CLEANUP_DONE\n" };
       }
       case "temp-probe": return { exitCode: 0, output: "TUGRA_TEMP_PROBE 200 0\nTUGRA_TEMP_PROBE_CONTROL differs\n" };
-      default: return { exitCode: 0, output: "" };
+      // A real agent always names its CPU (docker version, else uname): the same one on both fake hosts unless a test says otherwise.
+      default: return script.includes('echo "TUGRA_ARCH') ? { exitCode: 0, output: "TUGRA_ARCH amd64\n" } : { exitCode: 0, output: "" };
     }
   }
 

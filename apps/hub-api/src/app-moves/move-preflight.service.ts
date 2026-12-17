@@ -444,6 +444,7 @@ export class MovePreflightService {
       proxyBind: s.proxyBind,
       cpuCores: s.cpuCores,
       gpuInventory: s.gpuInventory,
+      gpuCheckedAt: s.gpuCheckedAt,
       swarmRole: s.swarmRole,
       online: this.agentWs.isOnline(s.id),
       supportsOriginEnv: this.agentWs.agentSupports(s.id, AGENT_FEATURE_HUB_ORIGIN_ENV),

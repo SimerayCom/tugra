@@ -96,6 +96,7 @@ const MESSAGES: Record<string, string> = {
   target_unreachable: "The target server cannot reach a service the move needs.",
   image_not_pullable: "A registry no longer serves an image the app needs.",
   arch_mismatch: "An image cannot run on the target server's CPU architecture.",
+  arch_unknown: "The CPU architecture of the running image or of the target server could not be read, and the app cannot be built again on the target.",
   registry_unverified: "Could not check whether a registry still serves an image.",
   image_too_large: "The image the app runs is larger than a move carries, and the app cannot be built again.",
   git_branch_missing: "The app's branch no longer exists in its repository.",
@@ -148,12 +149,16 @@ export function hostArch(probe: FitProbe | null, server: FitServer): string | nu
 }
 
 /** Why the image the app runs cannot travel, or null when it can. Exported so the service knows whether the build source needs asking. */
-export function carryBlock(running: FitProbe["running"] | undefined, targetArch: string | null, maxImageBytes: number): "not_running" | "unreadable" | "too_large" | "arch" | null {
+export function carryBlock(running: FitProbe["running"] | undefined, targetArch: string | null, maxImageBytes: number): "not_running" | "unreadable" | "too_large" | "arch" | "platform_unknown" | null {
   if (!running || running.state === "none") return "not_running";
   if (running.state === "unknown") return "unreadable";
   if (running.sizeBytes != null && running.sizeBytes > maxImageBytes) return "too_large";
   const a = normArch(running.arch);
   if (a && targetArch && a !== targetArch) return "arch";
+  // fail-closed. The image's platform comes from `docker image inspect` and the target's from its
+  // daemon (else the recorded arch); when either is still unknown the image does NOT travel: a loaded image of the wrong platform
+  // "works" until the app starts after the source stopped. It is built on the target instead, or the move is refused.
+  if (!a || !targetArch) return "platform_unknown";
   return null;
 }
 
@@ -203,7 +208,7 @@ export interface ImageStrategy {
   /** Where a `build` happens. Never the source when its CPU differs from the target's: an image built there cannot run on the target. */
   buildHost: "source" | "target" | null;
   /** Why the running image does not travel (only for `build`). */
-  why: "not_running" | "unreadable" | "too_large" | "arch" | null;
+  why: "not_running" | "unreadable" | "too_large" | "arch" | "platform_unknown" | null;
   /** The size that travels (only for `carry`). */
   sizeBytes: number | null;
 }
@@ -222,7 +227,9 @@ export function decideImageStrategy(i: ImageStrategyInput): ImageStrategy {
   const sa = normArch(i.sourceArch);
   const ta = normArch(i.targetArch);
   const differs = !!sa && !!ta && sa !== ta;
-  return { mode: "build", buildHost: differs ? "target" : moveBuildHost(i.sourceMemBytes, i.targetMemBytes), why: why ?? "unreadable", sizeBytes: null };
+  // When the two CPUs differ, or cannot both be named, only the target builds an image it can surely run.
+  const onTarget = differs || why === "platform_unknown" || !sa || !ta;
+  return { mode: "build", buildHost: onTarget ? "target" : moveBuildHost(i.sourceMemBytes, i.targetMemBytes), why: why ?? "unreadable", sizeBytes: null };
 }
 
 /** The one check that needs no agent (database facts only), so a never-deployed app is judged too. */
@@ -356,6 +363,7 @@ export function evaluateFit(app: FitApp, f: FitFacts): FitResult {
       } else {
         if (strategy.why === "too_large" && run) blocker("image_too_large", { sizeBytes: run.sizeBytes ?? 0, maxBytes: f.maxImageBytes });
         if (strategy.why === "arch" && run) blocker("arch_mismatch", { image: "running", imageArch: normArch(run.arch) ?? "unknown", targetArch: targetArch ?? "unknown", reason: "running" });
+        if (strategy.why === "platform_unknown" && run) blocker("arch_unknown", { imageArch: normArch(run.arch) ?? "unknown", targetArch: targetArch ?? "unknown" });
       }
     }
   }

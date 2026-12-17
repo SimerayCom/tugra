@@ -18,7 +18,7 @@ import {
   probeHostPathKey,
   type MoveProbe,
 } from "./app-move-scripts";
-import { cpusetExceedsTarget, gpuNotReadyOnTarget, hasHostMounts, hasPrivilegedGrant } from "./move-target-fit";
+import { cpusetExceedsTarget, gpuNotReadyOnTarget, gpuReportStaleOnTarget, hasHostMounts, hasPrivilegedGrant } from "./move-target-fit";
 import { rebaseSelfUrls } from "./rebase-self-urls";
 import { dns01Finding, evaluateFit, type FitApp, type FitFacts, type FitResult } from "./move-preflight-fit";
 import { DEFAULT_PART_MIB, MAX_PART_MIB, MIN_PART_MIB, clampPartMib } from "./part-size";
@@ -91,6 +91,8 @@ export interface MoveServerFacts {
   proxyBind: string;
   cpuCores: number | null;
   gpuInventory: unknown;
+  /** When gpuInventory was written (null = never probed). Optional for callers that judge no GPU request. */
+  gpuCheckedAt?: Date | null;
   swarmRole: string | null;
   online: boolean;
   supportsOriginEnv: boolean;
@@ -376,7 +378,10 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
     if (!f.callerIsOwner) hard("privileged_not_owner", "Only the instance owner can move an app that holds the host-privileged docker options grant.");
     else needAck("privileged_options", "The host-privileged docker options grant and the stored docker options are cleared on the target.");
   }
-  if (gpuNotReadyOnTarget(app, target.gpuInventory)) needAck("gpus_unavailable", "The target is not ready for the app's GPU request; the GPU request is dropped.");
+  // An old report can say "ready" for a card that is gone (or "none" for one that came back): judge the GPU request only on a fresh
+  // one, and never drop the request on the strength of a stale report either.
+  if (gpuReportStaleOnTarget(app, target.gpuCheckedAt, new Date())) hard("gpu_report_stale", "The target's GPU report is out of date; detect its GPUs again, then re-check.");
+  else if (gpuNotReadyOnTarget(app, target.gpuInventory)) needAck("gpus_unavailable", "The target is not ready for the app's GPU request; the GPU request is dropped.");
   if (cpusetExceedsTarget(app.cpusetCpus, target.cpuCores)) needAck("cpuset_exceeds", "The app's CPU pinning names a core the target does not have; it is reset.");
 
   // ── ports (DB-known reservations always; the live listening ports only when probed) ──

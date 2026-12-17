@@ -274,6 +274,20 @@ describe("assemblePreflight — acknowledgement blockers", () => {
     expect(codes(assemblePreflight(facts({ app: { gpus: "all" }, target: { gpuInventory: inv } })))).toEqual([]);
   });
 
+  it("Q01: a GPU request is judged only on a fresh report — an old 'ready' (or a future-dated one) is a hard stop, not a pass and not a drop", () => {
+    const inv = { v: 1, gpus: [{ index: 0, uuid: null, name: "A", vendor: "nvidia", kind: "gpu", memoryMb: 1, driver: "550.1", pci: null, source: "nvidia-smi" }], runtimes: [], defaultRuntime: null, nvidiaRuntime: true, nvidiaDriverLoaded: true, nvidiaModuleVersion: null, error: null };
+    const old = assemblePreflight(facts({ app: { gpus: "all" }, target: { gpuInventory: inv, gpuCheckedAt: new Date(Date.now() - 12 * 60_000) } }));
+    expect(codes(old)).toEqual(["gpu_report_stale"]);
+    expect(old.blockers.find((b) => b.code === "gpu_report_stale")?.ack).toBeUndefined();
+    expect(old.requiredAcks).not.toContain("dropGpus");
+    const future = assemblePreflight(facts({ app: { gpus: "all" }, target: { gpuInventory: inv, gpuCheckedAt: new Date(Date.now() + 5 * 60_000) } }));
+    expect(codes(future)).toEqual(["gpu_report_stale"]);
+    const fresh = assemblePreflight(facts({ app: { gpus: "all" }, target: { gpuInventory: inv, gpuCheckedAt: new Date(Date.now() - 60_000) } }));
+    expect(codes(fresh)).toEqual([]);
+    // no GPU request: the age of the target's report does not matter
+    expect(codes(assemblePreflight(facts({ target: { gpuInventory: inv, gpuCheckedAt: new Date(Date.now() - 12 * 60_000) } })))).toEqual([]);
+  });
+
   it("two reasons for domainChanges raise ONE blocker", () => {
     const r = assemblePreflight(facts({ app: { domain: "blog-ab12cd.1-2-3-4.sslip.io", domainKind: "magic", hasCustomDomains: true } }));
     expect(r.blockers.filter((b) => b.code === "domain_changes")).toHaveLength(1);

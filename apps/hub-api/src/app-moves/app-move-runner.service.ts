@@ -548,9 +548,12 @@ export class AppMoveRunnerService implements OnModuleDestroy {
           // never carry - the target builds
           sourceArch && targetArch && sourceArch !== targetArch
           ? { mode: "build", buildHost: "target", why: "arch", sizeBytes: null }
-          : null;
+          : !sourceArch || !targetArch
+            ? { mode: "build", buildHost: "target", why: "platform_unknown", sizeBytes: null } // fail-closed: a CPU nobody could name never carries
+            : null;
       if (strategy?.mode === "build" && strategy.why === "arch") this.note(run, "the image the app runs is built for another CPU than the target's: building it on the target instead of carrying it");
       if (strategy?.mode === "build" && strategy.why === "too_large") this.note(run, "the image the app runs is over the carry limit: building it instead");
+      if (strategy?.mode === "build" && strategy.why === "platform_unknown") this.note(run, "the CPU architecture of the image the app runs or of the target could not be read: building it on the target instead of carrying it");
     }
     // What runs today travels as it is (its exact image id): nothing is rebuilt, and a commit the branch no longer has does not matter.
     // A build is only the fallback, when no container of the app runs on the source or its image cannot (or must not) be carried.
