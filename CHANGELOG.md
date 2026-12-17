@@ -7,6 +7,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Added: lock an app to Cloudflare.** "Only through Cloudflare" in an app's domain options makes the proxy refuse every request that does not come from Cloudflare's published ranges and removes the client-address headers a visitor could forge. The ranges live in a file the proxy watches, so a new list applies without restarting an app or the proxy. What the lock does not stop is written in `docs/security.md`.
+- **Added: publish a port on the server itself only.** An app's host port and extra ports can be bound to `127.0.0.1`. The app page also names the ports a compose file opens on every address, since those are reached without passing the proxy.
+- **Changed: a rolling deploy whose watch fails with no earlier version to return to is now marked failed.** It was recorded as a success. The container keeps running, the post-deploy hook does not run and the failure notice is sent.
+- **Changed: an `Idempotency-Key` used again for a different deploy request is refused** with 422 `idempotency_key_reused`. The same request still returns its first deployment.
+- **Changed: an app is no longer moved with an image whose CPU architecture cannot be read.** It is built again on the target; when it cannot be, the move is refused and says what to do. A move that needs a GPU is refused when the target's GPU report is older than ten minutes, with a button to detect again.
+- **Fixed: deploys that arrive at the same moment.** Two webhooks could cancel each other's new deployment or exceed the queue limit, and a deployment taken over by another hub process could be marked failed.
+- **Fixed: lost and repeated alerts.** An alert that could not be handed to a channel is tried again for that channel only, a recovery goes only where its outage alert was delivered, two workers no longer send the same delivery twice, and a channel that was switched off gets nothing more from the queue. A temperature sensor that stops reporting no longer closes its alert.
+- Fixed: a rollout whose start could not be confirmed is tried again with the same key and a limit, and a baseline that could not be read is no longer taken as "none".
+- Fixed: an object restore counts as done only when its result names the requested bucket and its counts agree; a point-in-time restore checks file names, not only their number.
+- Fixed: a rightsizing suggestion must carry the whole measured load, and a smaller disk is refused before the server is shut down.
+- Seven additive database columns and one index are added; no existing row is rewritten.
+
 ## [0.1.0-beta.97] - 2026-12-17
 
 - **Security: raw sockets (`NET_RAW`) are dropped from every container that runs app code.** Docker gives containers the capability by default, and on a network shared with other apps and the ingress proxy it lets a process forge a source address or send ARP replies, so an app could pose as the proxy or as a neighbour's app. Classic apps and their deploy hooks, every compose service (and the hook run), swarm services and managed databases now run without it. Nothing is restarted by the upgrade: an app loses the capability on its next deploy, and every compose app gets a small Tugra override file then. Only the instance owner can give it back, per app, with the owner-only *Allow privileged host options and raw sockets* switch (`cap_add: [NET_RAW]` and `--cap-add NET_RAW` are refused for everybody else). A compose stack still adopted from Coolify is not rewritten, so it keeps `NET_RAW` until it is taken over. See [Containers of tenant apps](docs/security.md#containers-of-tenant-apps).
