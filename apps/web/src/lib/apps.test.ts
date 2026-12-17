@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { appColor, appStatusDisplay, deleteCleanupOptions, appSourceSummary, appUrl, deploymentColor, shortDigest, webhookUrl, previewBadgeKey, previewRefLabelKey, imageUpdateChip, imageUpdateErrorKey, quickRollbackTarget } from "./apps";
+import { appColor, appStatusDisplay, deleteCleanupOptions, appSourceSummary, appUrl, deploymentColor, shortDigest, webhookUrl, previewBadgeKey, previewRefLabelKey, imageUpdateChip, imageUpdateErrorKey, quickRollbackTarget, deployErrorKey } from "./apps";
+import appsEn from "../i18n/locales/en/apps.json";
 
 describe("app helpers", () => {
   it("maps app status to a color", () => {
@@ -124,5 +125,15 @@ describe("quickRollbackTarget", () => {
     expect(quickRollbackTarget([d("a", "SUCCESS")])).toBeNull();
     expect(quickRollbackTarget([d("x", "FAILED"), d("y", "RUNNING")])).toBeNull();
     expect(quickRollbackTarget([])).toBeNull();
+  });
+});
+
+describe("deployErrorKey", () => {
+  it("names an EN string for idempotency_key_reused and leaves other codes to the hub's message", () => {
+    const key = deployErrorKey("idempotency_key_reused");
+    expect(key).toBe("apps.deployErr_idempotency_key_reused");
+    expect((appsEn as Record<string, unknown>)[key!.replace(/^apps\./, "")]).toEqual(expect.stringContaining("new key"));
+    expect(deployErrorKey("queue_full")).toBeNull();
+    expect(deployErrorKey(undefined)).toBeNull();
   });
 });

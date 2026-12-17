@@ -45,6 +45,8 @@
   "outcome_queue_full": "The app's deploy queue is full",
   "outcome_forbidden": "Initiator lost deploy access",
   "outcome_enqueue_failed": "Could not start the deploy",
+  "outcome_dispatch_unknown": "Could not confirm whether the deploy started — check the app's deployments",
+  "outcome_baseline_unreadable": "The app's previous version could not be read — nothing was deployed",
   "outcome_deployment_gone": "Deployment record disappeared",
   "outcome_preflight": "No longer eligible (moved to a swarm or lost its health-gate rollback)",
   "outcome_reverted": "Reverted to the previous version",

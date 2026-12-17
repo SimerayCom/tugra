@@ -71,6 +71,12 @@ export function MoveAppModal({
       setStep("review");
     },
   });
+  // A stale GPU report on the target (gpu_report_stale): the operator may re-detect it from here, by hand only, then the check runs
+  // again. Nothing detects GPUs by itself; an operator without host operations keeps the guidance to do it on the server's page.
+  const redetect = useMutation({
+    mutationFn: () => api.refreshServerGpus(targetId),
+    onSuccess: () => check.mutate(false),
+  });
   const start = useMutation({
     mutationFn: () =>
       api.startAppMove(appId, { targetServerId: targetId, acknowledge: ackPayload(result, acks), repointDns, archiveRetainDays: retain, confirmName: typed, shortOutage }),
@@ -103,6 +109,7 @@ export function MoveAppModal({
   };
 
   const target = choices.find((c) => c.value === targetId);
+  const canRedetect = !!servers.find((s) => s.id === targetId)?.canOps;
   const split = result ? splitBlockers(result) : undefined;
   const ready = canContinue(result, acks as never);
   const stepIdx = STEPS.indexOf(step);
@@ -161,9 +168,19 @@ export function MoveAppModal({
               <div style={sectionTitle}>{t("apps.moveBlockers")}</div>
               <ul aria-label={t("apps.moveBlockers")} style={{ margin: 0, paddingLeft: 18, color: "var(--c-r)", fontSize: 13, lineHeight: 1.5 }}>
                 {split.hard.map((b, i) => (
-                  <li key={`${b.code}-${i}`}>{codeText(t, "Blocker", b.code, b.message, detailVars(b.details))}</li>
+                  <li key={`${b.code}-${i}`}>
+                    {codeText(t, "Blocker", b.code, b.message, detailVars(b.details))}
+                    {b.code === "gpu_report_stale" && canRedetect && (
+                      <div style={{ marginTop: 6 }}>
+                        <Btn variant="ghost" onClick={() => redetect.mutate()} loading={redetect.isPending || check.isPending}>
+                          {redetect.isPending ? t("apps.moveGpuRedetecting") : t("apps.moveGpuRedetect")}
+                        </Btn>
+                      </div>
+                    )}
+                  </li>
                 ))}
               </ul>
+              {redetect.isError && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12, marginTop: 6 }}>{(redetect.error as Error).message}</div>}
             </>
           )}
 

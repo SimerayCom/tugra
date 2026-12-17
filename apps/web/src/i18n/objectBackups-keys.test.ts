@@ -30,7 +30,7 @@ describe("objectBackups i18n coverage", () => {
     const hubErrors = [
       "no-agent-image", "minio-not-found", "minio-not-running", "bad-network", "bad-address", "run-failed", "src-unreachable", "dst-unreachable", "target-bucket", "versioning", "no-passphrase", "no-gpg", "no-jq", "no-mc",
       "manifest-missing", "manifest-corrupt", "source-app-missing", "env-unreadable", "no-credentials", "destination-key-unavailable", "destination-not-s3", "destination-not-encrypted", "target-not-separate",
-      "agent-offline", "dispatch-failed", "timeout", "helper-missing", "no-result", "no-buckets", "policy-missing", "probe-incomplete", "no-tools",
+      "agent-offline", "dispatch-failed", "timeout", "helper-missing", "no-result", "result-inconsistent", "no-buckets", "policy-missing", "probe-incomplete", "no-tools",
     ];
     for (const c of hubErrors) expect(has(errorKey(c).key) && errorKey(c).key !== "objectBackups.error.unknown", c).toBe(true);
     expect(has(errorKey("helper-exit-9").key)).toBe(true);

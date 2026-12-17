@@ -117,7 +117,8 @@
       "keyword": "The keyword is missing.",
       "dns_type": "This record type isn't supported.",
       "group": "Groups aren't monitors.",
-      "incomplete": "Required settings are missing."
+      "incomplete": "Required settings are missing.",
+      "duplicate_id": "Another monitor in this backup has the same id; only the first one is imported."
     },
     "warning": {
       "retry_interval": "Kuma retried every {seconds}s. Tugra retries on the normal interval.",

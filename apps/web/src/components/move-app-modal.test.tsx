@@ -266,6 +266,40 @@ describe("MoveAppModal", () => {
     expect(screen.queryByLabelText("Target server")).toBeNull();
   });
 
+  it("a stale GPU report on the target: an operator who may re-detect does it from the review and the check runs again; nothing runs by itself", async () => {
+    vi.spyOn(api, "listServers").mockResolvedValue(SERVERS.map((sv) => ({ ...sv, canOps: sv.id === "s2" })) as ServerView[]);
+    const stale = result({ ok: false, blockers: [{ code: "gpu_report_stale", message: "out of date" }] } as Partial<MovePreflightResult>);
+    preview.mockResolvedValueOnce(stale).mockResolvedValueOnce(result());
+    const refresh = vi.spyOn(api, "refreshServerGpus").mockResolvedValue({} as never);
+    show();
+    await pickTargetAndContinue("s2");
+    await screen.findByText(/GPU report is out of date/);
+    expect(refresh).not.toHaveBeenCalled(); // no detection without the operator asking for it
+    fireEvent.click(screen.getByRole("button", { name: "Detect the GPUs now and check again" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledWith("s2"));
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+    expect(preview.mock.calls[1]).toEqual(["a1", { targetServerId: "s2", probeLink: false }]);
+    await waitFor(() => expect(screen.queryByText(/GPU report is out of date/)).toBeNull());
+  });
+
+  it("a stale GPU report for an operator without host operations: only the guidance, no button; a failed detection is shown", async () => {
+    vi.spyOn(api, "listServers").mockResolvedValue(SERVERS.map((sv) => ({ ...sv, canOps: false })) as ServerView[]);
+    preview.mockResolvedValue(result({ ok: false, blockers: [{ code: "gpu_report_stale", message: "out of date" }] } as Partial<MovePreflightResult>));
+    show();
+    await pickTargetAndContinue("s2");
+    await screen.findByText(/GPU report is out of date/);
+    expect(screen.queryByRole("button", { name: "Detect the GPUs now and check again" })).toBeNull();
+    cleanup();
+
+    vi.spyOn(api, "listServers").mockResolvedValue(SERVERS.map((sv) => ({ ...sv, canOps: true })) as ServerView[]);
+    vi.spyOn(api, "refreshServerGpus").mockRejectedValue(new ApiError(502, "agent offline"));
+    show();
+    await pickTargetAndContinue("s2");
+    fireEvent.click(await screen.findByRole("button", { name: "Detect the GPUs now and check again" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/agent offline/);
+    expect(preview).toHaveBeenCalledTimes(2); // one per dialog: the failed detection does not re-run the check
+  });
+
   it("lists targets that cannot receive the app as disabled, with the reason in the label", async () => {
     vi.spyOn(api, "listServers").mockResolvedValue([
       { ...SERVERS[0], canWrite: true, capabilities: ["deploy", "backup"] },

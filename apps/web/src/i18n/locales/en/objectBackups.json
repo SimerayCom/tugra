@@ -191,6 +191,7 @@
     "helper-missing": "The helper container disappeared repeatedly.",
     "helper-exit": "The helper stopped unexpectedly (exit code {code}).",
     "no-result": "The helper stopped without a final result.",
+    "result-inconsistent": "The helper's result does not add up (another bucket, or counts that do not match), so the run is not counted as a success.",
     "no-buckets": "The source has no buckets to back up.",
     "policy-missing": "The policy was deleted.",
     "probe-incomplete": "The server did not answer completely.",

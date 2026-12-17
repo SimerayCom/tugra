@@ -4,8 +4,8 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { TruncatedValue } from "../../../../components/truncated-value";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../../../../lib/api";
-import { appStatusDisplay, appSourceSummary, deleteCleanupOptions, quickRollbackTarget, webhookUrl } from "../../../../lib/apps";
+import { api, ApiError } from "../../../../lib/api";
+import { appStatusDisplay, appSourceSummary, deleteCleanupOptions, deployErrorKey, quickRollbackTarget, webhookUrl } from "../../../../lib/apps";
 import { statusLabel } from "../../../../lib/status";
 import { linkServices } from "../../../../lib/log-container";
 import { useDeployLogStream } from "../../../../hooks/useDeployLogStream";
@@ -113,7 +113,11 @@ export default function AppDetailPage() {
   const deploy = useMutation({
     mutationFn: (opts?: { noCache?: boolean }) => api.deployApp(id, opts),
     onSuccess: invalidate,
-    onError: (e) => { setOptimisticDeploy(false); toast(errMsg(e), "error"); },
+    onError: (e) => {
+      setOptimisticDeploy(false);
+      const key = e instanceof ApiError ? deployErrorKey(e.code) : null;
+      toast(key ? t(key) : errMsg(e), "error");
+    },
   });
   // The lifecycle calls return only once the agent has done the work, and a restart leaves the status at
   // RUNNING, so without a toast the click looks like it did nothing. Name the app: the toast outlives the page.

@@ -90,6 +90,7 @@ const ERROR_KEYS: Record<string, string> = {
   timeout: "objectBackups.error.timeout",
   "helper-missing": "objectBackups.error.helper-missing",
   "no-result": "objectBackups.error.no-result",
+  "result-inconsistent": "objectBackups.error.result-inconsistent",
   "no-buckets": "objectBackups.error.no-buckets",
   "policy-missing": "objectBackups.error.policy-missing",
   "probe-incomplete": "objectBackups.error.probe-incomplete",

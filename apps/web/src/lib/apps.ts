@@ -69,6 +69,11 @@ export function imageUpdateErrorKey(code: ImageUpdateError | string | null | und
   return code === "auth" || code === "notfound" || code === "unsupported" || code === "timeout" ? `apps.iuErr_${code}` : "apps.iuErr_failed";
 }
 
+/** i18n key for a deploy request the hub refused with a known code, or null: the hub's own message is shown. */
+export function deployErrorKey(code: string | null | undefined): string | null {
+  return code === "idempotency_key_reused" ? "apps.deployErr_idempotency_key_reused" : null;
+}
+
 /** The public webhook URL a user pastes into GitHub/GitLab for auto-deploy. This is called by an
  *  external service directly against the hub, so it must be the hub's absolute public URL — not the
  *  SPA's same-origin "/api" proxy path. */
