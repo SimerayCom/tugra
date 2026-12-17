@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 - **Added: lock an app to Cloudflare.** "Only through Cloudflare" in an app's domain options makes the proxy refuse every request that does not come from Cloudflare's published ranges and removes the client-address headers a visitor could forge. The ranges live in a file the proxy watches, so a new list applies without restarting an app or the proxy. What the lock does not stop is written in `docs/security.md`.
+- **Added: a fixed network and address for the ingress proxy on new servers.** The proxy's network gets a fixed subnet (`10.231.0.0/21`, the proxy at `10.231.0.2`) with room for about 1,000 routed containers, so an app can tell the proxy from its neighbours. An existing server keeps its network until the operator moves it with `POST /servers/:id/proxy/network/migrate`, which interrupts its routed apps for a few seconds. An app with a domain may no longer choose its own address on a Tugra network (`--ip`, or `ipv4_address` in a compose file); such a deploy is refused with the reason.
 - **Added: publish a port on the server itself only.** An app's host port and extra ports can be bound to `127.0.0.1`. The app page also names the ports a compose file opens on every address, since those are reached without passing the proxy.
 - **Changed: a rolling deploy whose watch fails with no earlier version to return to is now marked failed.** It was recorded as a success. The container keeps running, the post-deploy hook does not run and the failure notice is sent.
 - **Changed: an `Idempotency-Key` used again for a different deploy request is refused** with 422 `idempotency_key_reused`. The same request still returns its first deployment.
@@ -17,7 +18,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Fixed: a rollout whose start could not be confirmed is tried again with the same key and a limit, and a baseline that could not be read is no longer taken as "none".
 - Fixed: an object restore counts as done only when its result names the requested bucket and its counts agree; a point-in-time restore checks file names, not only their number.
 - Fixed: a rightsizing suggestion must carry the whole measured load, and a smaller disk is refused before the server is shut down.
-- Seven additive database columns and one index are added; no existing row is rewritten.
+- Fixed: a health check that looks for a text in the response no longer passes when the transfer broke off.
+- **Upgrade notes.** Seven additive database columns and one index are added; no existing row is rewritten. Going back to beta.97 works, but that release does not know the Cloudflare lock: turn the lock off first, or a locked app stops answering at its next deploy there.
 
 ## [0.1.0-beta.97] - 2026-12-17
 
