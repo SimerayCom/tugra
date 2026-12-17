@@ -82,10 +82,14 @@ describe("parseComposeYaml", () => {
     expect(best(large) / best(small)).toBeLessThan(20);
   }, 240_000);
 
+  it("keeps the limit that bounds how long one deploy can hold the hub", () => {
+    expect(MAX_RENDERED_COMPOSE_BYTES).toBe(512 * 1024);
+  });
+
   it("is the only YAML reader of the deploy code", () => {
     const readers = readdirSync(__dirname)
       .filter((f) => f.endsWith(".ts") && !f.endsWith(".spec.ts") && f !== "compose-yaml.ts")
-      .filter((f) => /import[^;]*\bparse\w*\b[^;]*from "yaml"/.test(readFileSync(join(__dirname, f), "utf8")));
+      .filter((f) => /import[^;]*(\bparse\w*\b|\*)[^;]*from ["']yaml["']|import\s+\w+[^;]*from ["']yaml["']|(require|import)\(["']yaml["']\)/.test(readFileSync(join(__dirname, f), "utf8")));
     expect(readers).toEqual([]);
   });
 });
