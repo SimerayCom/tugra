@@ -24,6 +24,17 @@ describe("buildPlan", () => {
     expect(view.monitors.find((m) => m.ref === "10")!.action).toBe("create");
   });
 
+  it("K05: a second row with the same Kuma id (other name and address) is never imported in the first one's place", () => {
+    const d = dump();
+    const first = d.monitors.find((m) => m.id === "10")!;
+    d.monitors.push({ ...first, id: "10", name: "Other site", url: "https://other.example.org" });
+    const { view, drafts } = buildPlan(d, [], []);
+    const rows = view.monitors.filter((m) => m.ref === "10");
+    expect(rows.map((r) => r.action)).toEqual(["create", "unsupported"]);
+    expect(rows[1].reason).toBe("duplicate_id");
+    expect(drafts.get("10")!.draft.name).toBe(first.name); // the slot keeps the FIRST row's draft
+  });
+
   it("reuses a channel of the same type and name, creates the rest, and counts usage by importable monitors only", () => {
     const { view, channels } = buildPlan(dump(), [], [{ id: "c1", name: "ops chat", type: "telegram" }]);
     const ch = (ref: string) => view.channels.find((c) => c.ref === ref)!;

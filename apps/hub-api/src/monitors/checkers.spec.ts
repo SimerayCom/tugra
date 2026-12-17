@@ -331,3 +331,37 @@ describe("metricCheckResult — absolute kinds (load, temperature, bandwidth)", 
     expect(r.up).toBe(false);
   });
 });
+
+describe("metricCheckResult — a sensor that was measured and then stopped", () => {
+  const now = Date.now();
+  const fresh = { ts: new Date(now - 5_000), now, maxAgeMs: 90_000 };
+  const noTemp = { cpu: 1, memUsed: 1, memTotal: 10, diskUsed: 1, diskTotal: 10, temp: null };
+  it("a sensor never measured stays 'not reported' (no alarm)", () => {
+    const r = metricCheckResult("TEMP", noTemp, 85, { ...fresh, lastValid: null });
+    expect(r.up).toBe(true);
+    expect(r.msg).toContain("not reported");
+  });
+  it("a sensor measured before and missing now is 'data lost': a FAILED check that names the last value and when", () => {
+    const at = new Date(now - 600_000);
+    const r = metricCheckResult("TEMP", noTemp, 85, { ...fresh, lastValid: { value: 91.5, ts: at } });
+    expect(r.up).toBe(false);
+    expect(r.msg).toBe(`TEMP data lost: last 91.5°C at ${at.toISOString()}`);
+  });
+  it("memory and disk with a zero total after real totals are data lost too; never measured stays as before", () => {
+    const zero = { cpu: 1, memUsed: 0, memTotal: 0, diskUsed: 0, diskTotal: 0 };
+    expect(metricCheckResult("MEM", zero, 90, { ...fresh, lastValid: { value: 42, ts: new Date(now - 60_000) } })).toMatchObject({ up: false, msg: expect.stringMatching(/^MEM data lost: last 42%/) });
+    expect(metricCheckResult("DISK", zero, 90, { ...fresh, lastValid: null }).up).toBe(true);
+  });
+  it("memory or disk never measured (zero total, nothing earlier) says 'not reported', never 0%", () => {
+    const zero = { cpu: 1, memUsed: 0, memTotal: 0, diskUsed: 0, diskTotal: 0 };
+    for (const kind of ["MEM", "DISK"] as const) {
+      expect(metricCheckResult(kind, zero, 90, { ...fresh, lastValid: null })).toEqual({ up: true, ms: 0, msg: `${kind} not reported` });
+    }
+    expect(metricCheckResult("MEM", { ...zero, memUsed: 5 }, 90, { ...fresh, lastValid: null }).msg).not.toMatch(/0%/);
+  });
+  it("an alarming monitor with no earlier value left in retention still treats the gap as lost, never as a recovery", () => {
+    const r = metricCheckResult("TEMP", noTemp, 85, { ...fresh, lastValid: null, wasDown: true });
+    expect(r).toMatchObject({ up: false, msg: "TEMP data lost" });
+  });
+});
+

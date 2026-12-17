@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import request from "supertest";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
+import { CryptoService } from "../src/crypto/crypto.service";
 
 describe("Monitors + Channels (e2e)", () => {
   let app: INestApplication;
@@ -114,6 +115,56 @@ describe("Monitors + Channels (e2e)", () => {
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
     expect(res.body.some((c: { name: string }) => c.name === "hook")).toBe(true);
+  });
+
+  it("T7 (real PostgreSQL): a recovery after a hub that stopped mid-fire goes only where the outage was SENT, and the queued one follows once it is", async () => {
+    // The channels point at a loopback address: the SSRF guard refuses the send before any connection, so nothing leaves the test.
+    const crypto = app.get(CryptoService);
+    const mon = await request(app.getHttpServer())
+      .post("/monitors")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "t7", type: "HTTP", target: `http://127.0.0.1:${port}/health`, teamId })
+      .expect(201);
+    const id = mon.body.id as string;
+    const ch: string[] = [];
+    for (const n of ["t7-a", "t7-b", "t7-c"]) {
+      const c = await prisma.notificationChannel.create({ data: { name: n, type: "webhook", teamId, configEnc: crypto.encrypt(JSON.stringify({ url: "http://127.0.0.1:9/hook" })) } });
+      await prisma.monitorChannel.create({ data: { monitorId: id, channelId: c.id } });
+      ch.push(c.id);
+    }
+    const outageKey = `o-${id}`;
+    // The stopped hub had written the outage, handed it to a (SENT) and b (still queued), never reached c, and its claim ran out.
+    await prisma.notificationDelivery.createMany({
+      data: [
+        { channelId: ch[0], event: "monitor_down", level: "failure", title: "down", summary: "down", status: "SENT", attempts: 1, alertKey: outageKey },
+        { channelId: ch[1], event: "monitor_down", level: "failure", title: "down", summary: "down", status: "PENDING", attempts: 0, alertKey: outageKey },
+      ],
+    });
+    await prisma.monitor.update({
+      where: { id },
+      data: {
+        status: "DOWN", failCount: 1, downCount: 1, recoveryChecks: 1,
+        alertPending: { status: "DOWN", channels: null, at: new Date(Date.now() - 120_000).toISOString(), id: outageKey, owner: "stopped", until: new Date(Date.now() - 1000).toISOString() },
+      },
+    });
+    const ups = async () => (await prisma.notificationDelivery.findMany({ where: { channelId: { in: ch }, event: "monitor_up" } })).map((d) => d.channelId).sort();
+
+    const first = await request(app.getHttpServer()).post(`/monitors/${id}/check`).set("Authorization", `Bearer ${token}`).expect(200);
+    expect(first.body.status).toBe("UP");
+    expect(await ups()).toEqual([ch[0]]);
+    const waiting = (await prisma.monitor.findUnique({ where: { id } }))!.alertPending as { status: string; channels: string[]; waiting: string[]; handed?: string[] };
+    expect(waiting).toMatchObject({ status: "UP", channels: [], waiting: [ch[1]] });
+    expect(waiting.handed).toEqual([ch[0]]); // the hand-over record was written with a jsonb compare-and-set
+
+    await request(app.getHttpServer()).post(`/monitors/${id}/check`).set("Authorization", `Bearer ${token}`).expect(200); // b still queued
+    expect(await ups()).toEqual([ch[0]]);
+
+    await prisma.notificationDelivery.updateMany({ where: { alertKey: outageKey, channelId: ch[1] }, data: { status: "SENT" } });
+    await request(app.getHttpServer()).post(`/monitors/${id}/check`).set("Authorization", `Bearer ${token}`).expect(200);
+    expect(await ups()).toEqual([ch[0], ch[1]].sort());
+    expect((await prisma.monitor.findUnique({ where: { id } }))!.alertPending).toBeNull();
+    const recoveryRows = await prisma.notificationDelivery.findMany({ where: { channelId: { in: ch }, event: "monitor_up" } });
+    expect(new Set(recoveryRows.map((r) => r.alertKey)).size).toBe(1); // one recovery alert: the follow-up to b carries the same key
   });
 
   it("rejects an unsupported channel type", async () => {

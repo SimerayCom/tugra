@@ -32,7 +32,7 @@ export interface PlanMonitorView {
   /** The URL / host to check (shown without any user:password@ part). */
   target: string | null;
   action: MonitorAction;
-  /** Why it cannot be imported (type | target | keyword | dns_type | group). */
+  /** Why it cannot be imported (type | target | keyword | dns_type | group | duplicate_id). */
   reason?: string;
   warnings: KumaWarning[];
   channelRefs: string[];
@@ -85,7 +85,15 @@ export function buildPlan(dump: KumaDump, existingMonitors: ExistingMonitor[], e
   const drafts: InternalPlan["drafts"] = new Map();
   const monitors: PlanMonitorView[] = [];
 
+  const refs = new Set<string>();
   for (const k of dump.monitors) {
+    // One Kuma id is one monitor (K05): a second row with the same id (1 and "1" are the same id once read) would share the first
+    // one's draft slot and be created twice in its place. The later row is shown and never imported.
+    if (refs.has(k.id)) {
+      monitors.push({ ref: k.id, name: k.name, kumaType: k.type, type: null, target: null, action: "unsupported", reason: "duplicate_id", warnings: [], channelRefs: [] });
+      continue;
+    }
+    refs.add(k.id);
     const mapped: MonitorMapping = mapKumaMonitor(k);
     if (!mapped.ok) {
       monitors.push({

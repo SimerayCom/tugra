@@ -1,4 +1,5 @@
-import { MonitorRunnerService } from "./runner.service";
+import { Prisma } from "@prisma/client";
+import { MonitorRunnerService, RECOVERY_WAIT_MS } from "./runner.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { CryptoService } from "../crypto/crypto.service";
@@ -19,7 +20,7 @@ function make(monitor: Record<string, unknown>, latestMetric: Record<string, unk
     metric: { findFirst: jest.fn().mockResolvedValue(latestMetric) },
     heartbeat: { create: jest.fn().mockResolvedValue({}) },
   }) as unknown as PrismaService;
-  const notifications = { fireForMonitor: fire } as unknown as NotificationsService;
+  const notifications = { fireForMonitor: fire, fireForMonitorAccepted: fire } as unknown as NotificationsService;
   const crypto = { decrypt: (v: string) => v.replace(/^enc:/, "") } as unknown as CryptoService;
   return { svc: new MonitorRunnerService(prisma, notifications, crypto), fire };
 }
@@ -149,7 +150,7 @@ describe("MonitorRunnerService — HTTP options", () => {
     const out = await svc.runCheck("m2");
     expect(out?.status).toBe("DOWN");
     expect(out?.cause).toBeNull();
-    expect(fire).toHaveBeenCalledWith("m2", expect.objectContaining({ status: "DOWN" }));
+    expect(fire).toHaveBeenCalledWith("m2", expect.objectContaining({ status: "DOWN" }), undefined, expect.objectContaining({ alertKey: expect.any(String) }));
   });
 
   it("a paused monitor is neither checked nor alerted by the scheduler, but a manual check still runs", async () => {
@@ -172,7 +173,8 @@ describe("MonitorRunnerService - status page email updates", () => {
       monitor: { findUnique: jest.fn().mockResolvedValue(monitor), update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       heartbeat: { create: jest.fn().mockResolvedValue({}) },
     }) as unknown as PrismaService;
-    const notifications = { fireForMonitor: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService;
+    const fireAny = jest.fn().mockResolvedValue(undefined);
+    const notifications = { fireForMonitor: fireAny, fireForMonitorAccepted: fireAny } as unknown as NotificationsService;
     const crypto = { decrypt: (v: string) => v } as unknown as CryptoService;
     const status = { notifyMonitor: jest.fn().mockResolvedValue(undefined) };
     return { svc: new MonitorRunnerService(prisma, notifications, crypto, status as never), status };
@@ -188,6 +190,66 @@ describe("MonitorRunnerService - status page email updates", () => {
   });
 });
 
+describe("MonitorRunnerService — a temperature sensor that stops reporting", () => {
+  const tempMonitor = (over: Record<string, unknown> = {}) =>
+    metricMonitor({ metric: "TEMP", target: "TEMP", thresholdPct: null, thresholdValue: 85, recoveryChecks: 2, createdAt: new Date(Date.now() - 86_400_000), ...over });
+  function world(monitor: Record<string, unknown>, history: Array<Record<string, unknown>>) {
+    const row = { ...monitor };
+    const fire = jest.fn().mockResolvedValue([]);
+    const prisma = withTx({
+      monitor: {
+        findUnique: jest.fn(async () => ({ ...row })),
+        updateMany: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(row, data);
+          return { count: 1 };
+        }),
+      },
+      metric: {
+        // the newest row first; a `temp: { not: null }` filter (the last valid reading) skips rows without it
+        findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
+          const wantsTemp = !!(where.temp as { not?: unknown } | undefined) && (where.temp as { not?: unknown }).not === null;
+          return history.find((h) => !wantsTemp || h.temp != null) ?? null;
+        }),
+      },
+      heartbeat: { create: jest.fn().mockResolvedValue({}) },
+    }) as unknown as PrismaService;
+    const svc = new MonitorRunnerService(prisma, { fireForMonitor: fire, fireForMonitorAccepted: fire } as unknown as NotificationsService, { decrypt: (v: string) => v } as unknown as CryptoService);
+    return { svc, row, fire, history };
+  }
+  const sample = (temp: number | null, ageMs = 5_000) => ({ cpu: 1, memUsed: 1, memTotal: 10, diskUsed: 1, diskTotal: 10, netRx: 0, netTx: 0, temp, ts: new Date(Date.now() - ageMs) });
+
+  it("I1: an open 90 °C alarm is NOT closed by new rows without a temperature; the gap is reported with the last value", async () => {
+    const w = world(tempMonitor({ status: "DOWN", failCount: 1, downCount: 1 }), []);
+    w.history.unshift(sample(90, 120_000));
+    w.history.unshift(sample(null));
+    const a = await w.svc.runCheck("m1");
+    w.history.unshift(sample(null, 1_000));
+    const b = await w.svc.runCheck("m1");
+    expect([a?.status, b?.status]).toEqual(["DOWN", "DOWN"]);
+    expect(b?.msg).toMatch(/^TEMP data lost: last 90°C at /);
+    expect(w.fire.mock.calls.filter((c) => c[1].status === "UP")).toHaveLength(0);
+  });
+
+  it("a host that never had a temperature sensor stays quiet (not reported, no alarm)", async () => {
+    const w = world(tempMonitor({ status: "UP" }), [sample(null)]);
+    const out = await w.svc.runCheck("m1");
+    expect(out).toMatchObject({ status: "UP", msg: expect.stringContaining("not reported") });
+    expect(w.fire).not.toHaveBeenCalled();
+  });
+
+  it("a sensor that was fine and then stops reporting alarms through the normal retries", async () => {
+    const w = world(tempMonitor({ status: "UP", retries: 1 }), [sample(null), sample(60, 300_000)]);
+    const first = await w.svc.runCheck("m1"); // first failure: retry
+    const second = await w.svc.runCheck("m1"); // second: DOWN, alerted
+    expect([first?.status, second?.status]).toEqual(["PENDING", "DOWN"]);
+    expect(w.fire).toHaveBeenCalledWith("m1", expect.objectContaining({ status: "DOWN", resultMsg: expect.stringMatching(/^TEMP data lost: last 60°C/) }), undefined, expect.objectContaining({ alertKey: expect.any(String) }));
+  });
+});
+
+/** JSON with object keys sorted: how jsonb compares two values. */
+const canon = (v: unknown): string =>
+  JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
+
 describe("MonitorRunnerService — recovery hysteresis (persisted across checks)", () => {
   const GOOD = { cpu: 1, memUsed: 1, memTotal: 10, diskUsed: 10, diskTotal: 100 };
   const BAD = { cpu: 1, memUsed: 1, memTotal: 10, diskUsed: 95, diskTotal: 100 };
@@ -197,14 +259,21 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
     if (!cond()) throw new Error("condition never became true");
   };
 
-  /** A stateful fake: every `update` is written back, so the next `runCheck` reads what the last one stored. */
+  /**
+   * A stateful fake: every `update` is written back, so the next `runCheck` reads what the last one stored. The monitor is linked to
+   * c1..c3; a fire that resolves writes one delivery row per channel it handed the alert to (status `deliverAs`, stamped with the
+   * alert's key) and reports each to `onHanded`, like the real notifications service; a fire that rejects writes nothing.
+   */
   function stateful(initial: Record<string, unknown>) {
     const row = { ...initial };
+    const links = ["c1", "c2", "c3"];
+    const deliveries: Array<{ alertKey?: string; channelId: string; status: string; attempts: number }> = [];
+    const opts = { deliverAs: "SENT" };
     let sample: Record<string, unknown> = GOOD;
-    const fire = jest.fn().mockResolvedValue(undefined);
+    const fire = jest.fn().mockResolvedValue([]); // fireForMonitorAccepted: the channels that could not take the alert
     const notifyMonitor = jest.fn().mockResolvedValue(undefined);
     /** When set, every metric read waits for the test to release it (a probe that is "in flight"). */
-    const inflight: Array<{ kind: "u" | "d"; release: () => void }> = [];
+    const inflight: Array<{ kind: "u" | "d" | Record<string, unknown>; release: () => void }> = [];
     let hold = false;
     const prisma = withTx({
       monitor: {
@@ -213,7 +282,15 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
         // Compare-and-set: only writes when the row still has the status and counters the caller read.
         updateMany: jest.fn().mockImplementation(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
           const { id: _id, ...expected } = where;
-          if (Object.entries(expected).some(([k, v]) => row[k] !== v)) return { count: 0 };
+          // Prisma where semantics the runner relies on: an undefined key filters nothing, `{ equals }` compares a list or a JSON value
+          // (jsonb equality: key order does not matter), and a column the fixture leaves out holds its schema default (enabled = true,
+          // lists = [], everything else null).
+          const holds = (k: string, v: unknown) =>
+            v === undefined ||
+            (v !== null && typeof v === "object" && "equals" in (v as object)
+              ? canon(row[k] ?? []) === canon((v as { equals: unknown }).equals)
+              : (row[k] ?? (k === "enabled" ? true : null)) === v);
+          if (Object.entries(expected).some(([k, v]) => !holds(k, v))) return { count: 0 };
           Object.assign(row, data);
           return { count: 1 };
         }),
@@ -223,24 +300,50 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
           if (!hold) return { ...sample, ts: new Date() };
           const kind = plan.shift() ?? "u";
           return new Promise((resolve) =>
-            inflight.push({ kind, release: () => resolve({ ...(kind === "u" ? GOOD : BAD), ts: new Date() }) }),
+            inflight.push({ kind, release: () => resolve({ ...(kind === "u" ? GOOD : kind === "d" ? BAD : kind), ts: new Date() }) }),
           );
         }),
       },
       heartbeat: { create: jest.fn().mockResolvedValue({}) },
+      monitorChannel: { findMany: jest.fn(async () => links.map((channelId) => ({ channelId }))) },
+      notificationDelivery: {
+        findMany: jest.fn(async ({ where }: { where: { alertKey: string } }) => deliveries.filter((d) => d.alertKey === where.alertKey)),
+      },
     }) as unknown as PrismaService;
-    const plan: Array<"u" | "d"> = []; // result of each held probe, in the order the checks were begun
+    const fireAccepted = async (
+      id: string,
+      ctx: Record<string, unknown>,
+      to: { only?: string[]; except?: string[] } | undefined,
+      track?: { alertKey?: string; onHanded?: (c: string) => Promise<void> },
+    ) => {
+      const failed = ((await fire(id, ctx, to, track)) as string[] | undefined) ?? [];
+      for (const c of links.filter((c) => (!to?.only || to.only.includes(c)) && !to?.except?.includes(c) && !failed.includes(c))) {
+        deliveries.push({ alertKey: track?.alertKey, channelId: c, status: opts.deliverAs, attempts: opts.deliverAs === "PENDING" ? 0 : 1 });
+        await track?.onHanded?.(c);
+      }
+      return failed;
+    };
+    const plan: Array<"u" | "d" | Record<string, unknown>> = []; // result of each held probe (or its exact sample), in the order the checks were begun
     let begun = 0;
     const crypto = { decrypt: (v: string) => v } as unknown as CryptoService;
-    const svc = new MonitorRunnerService(prisma, { fireForMonitor: fire } as unknown as NotificationsService, crypto, { notifyMonitor } as never);
+    const svc = new MonitorRunnerService(prisma, { fireForMonitor: fire, fireForMonitorAccepted: fireAccepted } as unknown as NotificationsService, crypto, { notifyMonitor } as never);
     return {
       row,
       fire,
+      deliveries,
+      opts,
       notifyMonitor,
       prisma: prisma as unknown as { monitor: { updateMany: unknown }; heartbeat: { create: unknown } },
       svc,
       /** Starts a check whose probe stays in flight until `release()`; resolves when the check has finished. */
-      begin(kind: "u" | "d", opts: { manual?: boolean } = {}) {
+      /** How many probes are being held right now (a check whose metric read is in flight). */
+      inFlight: () => inflight.length,
+      /** Stop holding probes: every later metric read answers at once with `next`. */
+      unhold(next: Record<string, unknown>) {
+        hold = false;
+        sample = next;
+      },
+      begin(kind: "u" | "d" | Record<string, unknown>, opts: { manual?: boolean } = {}) {
         hold = true;
         plan.push(kind);
         const index = begun++;
@@ -275,7 +378,7 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
     const t = stateful(monitor());
     expect(await t.feed("dud")).toEqual(["DOWN", "DOWN", "DOWN"]);
     expect(t.fire).toHaveBeenCalledTimes(1);
-    expect(t.fire).toHaveBeenCalledWith("m1", expect.objectContaining({ status: "DOWN" }));
+    expect(t.fire).toHaveBeenCalledWith("m1", expect.objectContaining({ status: "DOWN" }), undefined, expect.objectContaining({ alertKey: expect.any(String) }));
     expect(t.notifyMonitor).toHaveBeenCalledTimes(1); // status-page subscribers get the DOWN edge only
   });
 
@@ -354,13 +457,241 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
       expect(t.fire).not.toHaveBeenCalled();
     });
 
+    it("R11: an outage alert a channel could not take is kept with the state and sent again by the next check, to that channel only", async () => {
+      const t = stateful(monitor({ status: "UP", recoveryChecks: 1 }));
+      t.fire.mockResolvedValueOnce(["c1"]); // the first DOWN reached every channel but c1
+      expect(await t.feed("d")).toEqual(["DOWN"]);
+      expect(t.row.alertPending).toMatchObject({ status: "DOWN", channels: ["c1"] });
+      t.fire.mockResolvedValueOnce([]); // the next check: c1 takes it now
+      expect(await t.feed("d")).toEqual(["DOWN"]);
+      expect(t.fire).toHaveBeenCalledTimes(2);
+      expect(t.fire.mock.calls[1][2]).toEqual({ only: ["c1"] });
+      expect(t.fire.mock.calls[1][1]).toMatchObject({ status: "DOWN" });
+      expect(t.row.alertPending).toBe(Prisma.DbNull); // cleared
+      await t.feed("d");
+      expect(t.fire).toHaveBeenCalledTimes(2); // nothing left to resend
+    });
+
+    it("R11: when the fire itself fails the whole alert is retried by the next check; a channel that never got the outage gets no recovery", async () => {
+      const t = stateful(monitor({ status: "UP", recoveryChecks: 1 }));
+      t.fire.mockRejectedValueOnce(new Error("db down"));
+      await t.feed("d");
+      expect(t.row.alertPending).toMatchObject({ status: "DOWN", channels: null });
+      t.fire.mockResolvedValueOnce(["c2"]); // retry to all: c2 still cannot take it
+      await t.feed("d");
+      expect(t.fire.mock.calls[1][2]).toEqual({ only: ["c1", "c2", "c3"] }); // every linked channel: none has it
+      expect(t.row.alertPending).toMatchObject({ status: "DOWN", channels: ["c2"] });
+      t.fire.mockResolvedValueOnce([]);
+      expect(await t.feed("u")).toEqual(["UP"]);
+      expect(t.fire.mock.calls[2][1]).toMatchObject({ status: "UP" });
+      expect(t.fire.mock.calls[2][2]).toEqual({ only: ["c1", "c3"] }); // every channel but c2, which never got the outage
+    });
+
+    it("an outage alert that reached no channel at all is closed without a recovery (and the marker is cleared)", async () => {
+      const t = stateful(monitor({ status: "UP", recoveryChecks: 1 }));
+      t.fire.mockRejectedValueOnce(new Error("db down")); // the outage fire fails: nobody was told
+      await t.feed("d");
+      expect(t.row.alertPending).toMatchObject({ status: "DOWN", channels: null });
+      expect((t.row.alertPending as { owner?: string }).owner).toBeUndefined(); // released for the next check, not held
+      expect(await t.feed("u")).toEqual(["UP"]);
+      expect(t.fire.mock.calls.filter((c) => c[1].status === "UP")).toHaveLength(0);
+      expect(t.row.alertPending).toBe(Prisma.DbNull);
+      expect(t.notifyMonitor.mock.calls.map((c) => c[1])).toEqual(["DOWN", "UP"]); // status-page subscribers are a separate path
+    });
+
+    it("R11: a check overlapping the one still handing the outage alert over does not send it a second time", async () => {
+      const t = stateful(monitor({ status: "UP", recoveryChecks: 2 }));
+      let handOver: (failed: string[]) => void = () => undefined;
+      t.fire.mockImplementationOnce(() => new Promise<string[]>((r) => (handOver = r)));
+      t.unhold(BAD);
+      const first = t.svc.runCheck("m1");
+      await until(() => t.fire.mock.calls.length === 1);
+      expect(t.row.alertPending).toMatchObject({ status: "DOWN", channels: null, owner: expect.any(String), until: expect.any(String) });
+      await t.svc.runCheck("m1"); // "check now" while the first fire is in flight
+      expect(t.fire).toHaveBeenCalledTimes(1);
+      handOver([]);
+      await first;
+      expect(t.fire.mock.calls.filter((c) => c[1].status === "DOWN")).toHaveLength(1);
+      expect(t.row.alertPending).toBe(Prisma.DbNull);
+    });
+
+    it("R11 (M15): two checks retrying the same pending alert at once send it once: the claim decides", async () => {
+      const pending = { status: "DOWN", channels: ["c1"], at: "2026-12-14T00:00:00.000Z" };
+      const t = stateful(monitor({ status: "DOWN", failCount: 1, downCount: 1, alertPending: pending }));
+      const retry = (t.svc as unknown as { retryPending(id: string, p: unknown, s: string, ctx: unknown): Promise<void> }).retryPending.bind(t.svc);
+      await Promise.all([retry("m1", { ...pending }, "DOWN", { status: "DOWN" }), retry("m1", { ...pending }, "DOWN", { status: "DOWN" })]);
+      expect(t.fire).toHaveBeenCalledTimes(1);
+      expect(t.fire.mock.calls[0][2]).toEqual({ only: ["c1"] });
+      expect(t.row.alertPending).toBe(Prisma.DbNull);
+    });
+
+    it("R11: a claim that ran out (the hub stopped mid-fire) is taken over by the next check; a live claim is left alone", async () => {
+      const at = "2026-12-14T00:00:00.000Z";
+      const live = stateful(monitor({ status: "DOWN", failCount: 1, downCount: 1, alertPending: { status: "DOWN", channels: null, at, owner: "other", until: new Date(Date.now() + 60_000).toISOString() } }));
+      live.unhold(BAD);
+      await live.svc.runCheck("m1");
+      expect(live.fire).not.toHaveBeenCalled();
+      expect(live.row.alertPending).toMatchObject({ owner: "other" });
+      const dead = stateful(monitor({ status: "DOWN", failCount: 1, downCount: 1, alertPending: { status: "DOWN", channels: null, at, owner: "gone", until: new Date(Date.now() - 1000).toISOString() } }));
+      dead.unhold(BAD);
+      await dead.svc.runCheck("m1");
+      expect(dead.fire).toHaveBeenCalledTimes(1);
+      expect(dead.fire.mock.calls[0][2]).toBeUndefined(); // every channel: none confirmed (a marker without an alert id)
+      expect(dead.row.alertPending).toBe(Prisma.DbNull);
+    });
+
+    it("R11: a recovery whose fire failed is retried without the channels its outage never reached", async () => {
+      const t = stateful(monitor({ status: "UP", recoveryChecks: 1 }));
+      t.fire.mockResolvedValueOnce(["c2"]); // the outage reached every channel but c2
+      await t.feed("d");
+      t.fire.mockResolvedValueOnce(["c2"]); // the retry: c2 still cannot take it
+      await t.feed("d");
+      t.fire.mockRejectedValueOnce(new Error("db down")); // the recovery fire fails as a whole
+      expect(await t.feed("u")).toEqual(["UP"]);
+      expect(t.row.alertPending).toMatchObject({ status: "UP", channels: ["c1", "c3"] });
+      t.fire.mockResolvedValueOnce([]);
+      await t.feed("u");
+      expect(t.fire.mock.calls[3][1]).toMatchObject({ status: "UP" });
+      expect(t.fire.mock.calls[3][2]).toEqual({ only: ["c1", "c3"] });
+      expect(t.row.alertPending).toBe(Prisma.DbNull);
+    });
+
+    describe("T7: where the outage alert really went is read from its delivery rows", () => {
+      const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+      const ahead = (ms: number) => new Date(Date.now() + ms).toISOString();
+      const ups = (t: { fire: jest.Mock }) => t.fire.mock.calls.filter((c) => c[1].status === "UP");
+      const outage = (over: Record<string, unknown>) => ({ status: "DOWN", channels: null, at: ago(60_000), id: "o1", ...over });
+      const down = (alertPending: Record<string, unknown>) => monitor({ status: "DOWN", failCount: 1, downCount: 1, recoveryChecks: 1, alertPending });
+
+      it("the hub stopped right after writing the outage (its claim still holds, no row yet): the recovery waits, then closes silently when nothing was sent", async () => {
+        const t = stateful(down(outage({ owner: "stopped-hub", until: ahead(4 * 60_000) })));
+        expect(await t.feed("u")).toEqual(["UP"]);
+        expect(ups(t)).toHaveLength(0); // not to every channel: nobody is known to have the outage
+        expect(t.row.alertPending).toMatchObject({ status: "UP", channels: [], waiting: ["c1", "c2", "c3"], after: { id: "o1" } });
+        (t.row.alertPending as { after: { until: string } }).after.until = ago(1000); // the stopped hub's claim runs out, no row was written
+        await t.feed("u");
+        expect(ups(t)).toHaveLength(0);
+        expect(t.row.alertPending).toBe(Prisma.DbNull);
+      });
+
+      it("a hub that stopped mid-fire: the recovery goes where the outage was SENT, waits for the queued one and skips the one it never reached", async () => {
+        const t = stateful(down(outage({ owner: "stopped-hub", until: ago(1000) })));
+        t.deliveries.push({ alertKey: "o1", channelId: "c1", status: "SENT", attempts: 1 }, { alertKey: "o1", channelId: "c2", status: "PENDING", attempts: 0 });
+        expect(await t.feed("u")).toEqual(["UP"]);
+        expect(ups(t).map((c) => c[2])).toEqual([{ only: ["c1"] }]);
+        expect(t.row.alertPending).toMatchObject({ status: "UP", channels: [], waiting: ["c2"] });
+        await t.feed("u"); // c2's outage still queued: nothing to send, nothing rewritten
+        expect(ups(t)).toHaveLength(1);
+        t.deliveries[1].status = "SENT"; // the queue delivers c2's outage
+        await t.feed("u");
+        expect(ups(t).map((c) => c[2])).toEqual([{ only: ["c1"] }, { only: ["c2"] }]);
+        expect(t.row.alertPending).toBe(Prisma.DbNull);
+      });
+
+      it("a queued outage the queue gave up on (DEAD) gets no recovery; one never queued (FAILED, no attempt) neither", async () => {
+        const t = stateful(down(outage({ channels: ["c3"] })));
+        t.deliveries.push({ alertKey: "o1", channelId: "c1", status: "FAILED", attempts: 2 }, { alertKey: "o1", channelId: "c2", status: "SENT", attempts: 1 }, { alertKey: "o1", channelId: "c3", status: "FAILED", attempts: 0 });
+        await t.feed("u");
+        expect(ups(t).map((c) => c[2])).toEqual([{ only: ["c2"] }]);
+        expect(t.row.alertPending).toMatchObject({ waiting: ["c1"] });
+        t.deliveries[0].status = "DEAD";
+        await t.feed("u");
+        expect(ups(t)).toHaveLength(1);
+        expect(t.row.alertPending).toBe(Prisma.DbNull);
+      });
+
+      it("a check still handing the outage over (live claim): the recovery goes now only where it was SENT; the rest follow once their outage is", async () => {
+        const t = stateful(down(outage({ owner: "live-check", until: ahead(60_000) })));
+        t.deliveries.push({ alertKey: "o1", channelId: "c1", status: "SENT", attempts: 1 });
+        await t.feed("u");
+        expect(ups(t).map((c) => c[2])).toEqual([{ only: ["c1"] }]);
+        expect(t.row.alertPending).toMatchObject({ waiting: ["c2", "c3"] });
+        t.deliveries.push({ alertKey: "o1", channelId: "c2", status: "SENT", attempts: 1 }); // the live check reached c2, then finished
+        (t.row.alertPending as { after: { until: string } }).after.until = ago(1000);
+        await t.feed("u");
+        expect(ups(t).map((c) => c[2])).toEqual([{ only: ["c1"] }, { only: ["c2"] }]);
+        expect(t.row.alertPending).toBe(Prisma.DbNull);
+      });
+
+      it("an outage still unknown after RECOVERY_WAIT_MS is counted as not reached: its recovery is dropped", async () => {
+        const t = stateful(monitor({ status: "UP", alertPending: { status: "UP", channels: [], at: ago(RECOVERY_WAIT_MS + 1000), id: "r1", after: { id: "o1" }, waiting: ["c2"] } }));
+        t.deliveries.push({ alertKey: "o1", channelId: "c2", status: "PENDING", attempts: 0 });
+        await t.feed("u");
+        expect(ups(t)).toHaveLength(0);
+        expect(t.row.alertPending).toBe(Prisma.DbNull);
+      });
+
+      it("each channel handed the outage is recorded on the marker as it goes; a channel handed without a row (held for a summary) gets the recovery", async () => {
+        const t = stateful(monitor({ status: "UP", recoveryChecks: 1 }));
+        t.fire.mockImplementationOnce(async (_id: string, _ctx: unknown, _to: unknown, track: { alertKey: string; onHanded(c: string): Promise<void> }) => {
+          await track.onHanded("c1"); // held by c1's quiet hours: no delivery row
+          return new Promise(() => undefined); // the hub stops here
+        });
+        t.unhold(BAD);
+        void t.svc.runCheck("m1");
+        await until(() => !!(t.row.alertPending as { handed?: string[] } | undefined)?.handed);
+        const marker = t.row.alertPending as { id: string; handed: string[]; until: string };
+        expect(marker.handed).toEqual(["c1"]);
+        expect(t.fire.mock.calls[0][3]).toMatchObject({ alertKey: marker.id }); // the rows of this alert carry its id
+        marker.until = ago(1000); // the stopped hub's claim runs out
+        expect(await t.feed("u")).toEqual(["UP"]);
+        expect(ups(t).map((c) => c[2])).toEqual([{ only: ["c1"] }]);
+      });
+
+      it("an outage retried after the hub stopped mid-fire goes only to the channels that do not have it yet", async () => {
+        const t = stateful(down(outage({ owner: "stopped-hub", until: ago(1000), handed: ["c1"] })));
+        t.deliveries.push({ alertKey: "o1", channelId: "c2", status: "SENT", attempts: 1 });
+        await t.feed("d");
+        expect(t.fire.mock.calls.map((c) => [c[1].status, c[2]])).toEqual([["DOWN", { only: ["c3"] }]]);
+        expect(t.fire.mock.calls[0][3]).toMatchObject({ alertKey: "o1" }); // the same alert: its new row joins the old ones
+        expect(t.row.alertPending).toBe(Prisma.DbNull);
+      });
+    });
+
+    it("R10: a scheduled probe of a monitor paused while the probe was in flight records nothing and alerts nobody", async () => {
+      const t = stateful(monitor({ status: "UP" }));
+      const check = t.begin("d");
+      await until(() => t.inFlight() > 0);
+      t.row.enabled = false; // paused while the probe reads the metric
+      const out = await check.release();
+      expect(out).toBeNull();
+      expect(t.row).toMatchObject({ status: "UP", failCount: 0 });
+      expect(t.prisma.heartbeat.create).not.toHaveBeenCalled();
+      expect(t.fire).not.toHaveBeenCalled();
+      expect(t.notifyMonitor).not.toHaveBeenCalled();
+    });
+
+    it("R10: a manual check of a paused monitor is still recorded (the explicit check-now path is kept)", async () => {
+      const t = stateful(monitor({ status: "UP", enabled: false }));
+      const check = t.begin("d", { manual: true });
+      const out = await check.release();
+      expect(out?.status).toBe("DOWN");
+      expect(t.prisma.heartbeat.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("M02/M03: a limit edited while the probe was in flight discards that verdict and judges once more against the new limit", async () => {
+      // 85 % disk: DOWN against the old 80 % limit, healthy against the new 90 % one.
+      const at85 = { cpu: 1, memUsed: 1, memTotal: 10, diskUsed: 85, diskTotal: 100 };
+      const t = stateful(monitor({ status: "UP", thresholdPct: 80 }));
+      const check = t.begin(at85);
+      await until(() => t.inFlight() > 0); // the probe has read the monitor (80 %) and its metric read is in flight
+      t.row.thresholdPct = 90; // the edit lands between the probe's read of the monitor and its write
+      t.unhold(at85); // the re-run's own read answers at once, still 85 %
+      const out = await check.release();
+      expect(out?.status).toBe("UP");
+      expect(t.row).toMatchObject({ status: "UP", thresholdPct: 90 });
+      expect(t.fire).not.toHaveBeenCalled();
+      expect(t.notifyMonitor).not.toHaveBeenCalled();
+    });
+
     it("re-reads and recomputes when the compare-and-set loses, and gives up (writing nothing) after 5 attempts", async () => {
       const t = stateful(monitor({ status: "DOWN", failCount: 1, downCount: 1, recoverCount: 1 }));
       const cas = t.prisma.monitor.updateMany as jest.Mock;
       cas.mockImplementationOnce(async () => ({ count: 0 })).mockImplementationOnce(async () => ({ count: 0 }));
       const out = await t.svc.runCheck("m1");
       expect(out?.status).toBe("UP"); // third attempt wins
-      expect(cas).toHaveBeenCalledTimes(3);
+      // the state compare-and-set ran three times (the alert bookkeeping that follows is a separate write)
+      expect(cas.mock.calls.filter((c) => (c[0] as { data: { status?: string } }).data.status !== undefined)).toHaveLength(3);
       expect(t.fire).toHaveBeenCalledTimes(1);
 
       const lost = stateful(monitor({ status: "DOWN", failCount: 1, downCount: 1, recoverCount: 1 }));

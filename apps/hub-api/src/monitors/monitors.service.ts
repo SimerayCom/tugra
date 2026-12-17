@@ -157,9 +157,18 @@ export class MonitorsService implements OnApplicationBootstrap {
         skipDuplicates: true,
       });
     }
+    // A monitor created paused (e.g. a paused Uptime Kuma monitor) must not get a repeatable job. An enabled one exists only with its
+    // job: when the job cannot be scheduled the row is removed again and the error surfaces (K07), so a retry (or the same import
+    // applied again) creates and schedules it, instead of finding an "existing" monitor that never runs until the next restart.
+    if (m.enabled) {
+      try {
+        await this.scheduler.schedule(m.id, m.intervalSec);
+      } catch (e) {
+        await this.prisma.monitor.delete({ where: { id: m.id } }).catch(() => undefined);
+        throw e;
+      }
+    }
     await this.audit.log({ actor: userId, action: "monitor.create", target: m.id });
-    // A monitor created paused (e.g. a paused Uptime Kuma monitor) must not get a repeatable job.
-    if (m.enabled) await this.scheduler.schedule(m.id, m.intervalSec);
     return this.view(m, Role.OWNER, true);
   }
 

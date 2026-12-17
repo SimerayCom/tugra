@@ -1,12 +1,168 @@
+import { randomUUID } from "node:crypto";
 import { Injectable, Optional } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { CryptoService } from "../crypto/crypto.service";
-import { applyUpsideDown, checkers, isPctMetric, metricCheckResult, type HttpOptions, type MetricKind } from "./checkers";
-import type { MonitorStatus } from "@prisma/client";
+import { applyUpsideDown, checkers, isPctMetric, lastValidReadingWhere, metricCheckResult, readingMissing, readingOf, type HttpOptions, type MetricKind } from "./checkers";
+import { Prisma, type Monitor, type MonitorStatus } from "@prisma/client";
 import { DEFAULT_RECOVERY_CHECKS, nextState, type Transition } from "./transition";
 
 const MAX_COMMIT_ATTEMPTS = 5;
+
+/**
+ * The columns a probe's verdict depends on (what is checked, against which limit, how). A result is recorded only while the
+ * monitor still has exactly these values: one measured against a limit, target or option that was edited while the probe
+ * was in flight is not a verdict on the monitor as it is now. Its own state columns, its name, channels and cadence of
+ * notifications (retries / resendEvery / recoveryChecks are read fresh at commit) are not part of it.
+ */
+function probeBasis(m: Monitor): Prisma.MonitorWhereInput {
+  return {
+    type: m.type,
+    target: m.target,
+    serverId: m.serverId,
+    metric: m.metric,
+    thresholdPct: m.thresholdPct,
+    thresholdValue: m.thresholdValue,
+    intervalSec: m.intervalSec,
+    timeoutMs: m.timeoutMs,
+    method: m.method,
+    keyword: m.keyword,
+    keywordInvert: m.keywordInvert,
+    acceptedStatus: { equals: m.acceptedStatus ?? [] },
+    httpOptionsEnc: m.httpOptionsEnc,
+    ignoreTls: m.ignoreTls,
+    maxRedirects: m.maxRedirects,
+    upsideDown: m.upsideDown,
+    dnsRecordType: m.dnsRecordType,
+    dnsServer: m.dnsServer,
+    dnsExpect: m.dnsExpect,
+  };
+}
+
+/**
+ * An alert of the current state not yet handed to every channel (Monitor.alertPending).
+ * `channels`: the channels still to be handed it; null = every linked channel that does not have it yet.
+ * `id`: the alert's own id, stamped on each of its delivery rows (NotificationDelivery.alertKey): the durable record of which channel
+ * it really reached, which survives a hub that stops mid-fire.
+ * `handed`: the channels the firing check handed it to so far (row and job stored, or held for a later summary).
+ * `owner` + `until`: the check that is handing it over right now, and until when that claim holds. While it holds no other check
+ * touches the marker (an overlapping check must not send the same alert again); a claim left by a hub that stopped mid-fire
+ * runs out and the next check takes the alert over.
+ */
+interface AlertPending {
+  status: string;
+  channels: string[] | null;
+  at: string;
+  id?: string;
+  handed?: string[];
+  /** A recovery: the outage alert it follows (its id, the claim it had and the channels it had been handed to). */
+  after?: OutageRef;
+  /** A recovery: channels whose outage alert has an unknown outcome (still queued, or still being handed over); they wait for it. */
+  waiting?: string[];
+  /** A marker written before alerts had an id: channels its outage alert never reached (no recovery for them). */
+  except?: string[];
+  owner?: string;
+  until?: string;
+}
+
+interface OutageRef {
+  id: string;
+  until?: string;
+  handed?: string[];
+}
+
+/** How long a check may take to hand one alert to its channels before another check may take it over. */
+export const ALERT_CLAIM_MS = 5 * 60_000;
+/**
+ * How long a recovery waits for an outage alert whose outcome is unknown (its delivery still queued or retried). A delivery the queue
+ * has not settled by then is orphaned (its job is gone): it is counted as not reached and the recovery for that channel is dropped,
+ * never sent to a channel that most likely never had the outage.
+ */
+export const RECOVERY_WAIT_MS = 30 * 60_000;
+
+const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((c) => typeof c === "string");
+
+function parsePending(v: unknown): AlertPending | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const p = v as Record<string, unknown>;
+  if (typeof p.status !== "string" || typeof p.at !== "string") return null;
+  if (p.channels !== null && !strings(p.channels)) return null;
+  const out: AlertPending = { status: p.status, channels: p.channels as string[] | null, at: p.at };
+  if (typeof p.id === "string") out.id = p.id;
+  if (strings(p.handed) && p.handed.length) out.handed = p.handed;
+  const a = p.after as Record<string, unknown> | undefined;
+  if (a && typeof a === "object" && typeof a.id === "string") {
+    out.after = { id: a.id, ...(typeof a.until === "string" ? { until: a.until } : {}), ...(strings(a.handed) && a.handed.length ? { handed: a.handed } : {}) };
+  }
+  if (strings(p.waiting) && p.waiting.length) out.waiting = p.waiting;
+  if (strings(p.except) && p.except.length) out.except = p.except;
+  if (typeof p.owner === "string" && typeof p.until === "string") {
+    out.owner = p.owner;
+    out.until = p.until;
+  }
+  return out;
+}
+
+/** The marker as nobody's (what a finished or failed hand-over leaves for the next check), optionally with new channels / waiting. */
+function released(p: AlertPending, channels: string[] | null = p.channels, waiting: string[] | undefined = p.waiting): AlertPending {
+  const { owner: _owner, until: _until, waiting: _waiting, ...rest } = p;
+  return { ...rest, channels, ...(waiting?.length ? { waiting } : {}) };
+}
+
+/** Which channels a (re)send of `p` goes to: an explicit list, every channel but those a legacy outage never reached, or every channel. */
+function audience(p: AlertPending): { only: string[] } | { except: string[] } | undefined {
+  if (p.channels) return { only: p.channels };
+  return p.except ? { except: p.except } : undefined;
+}
+
+/** The marker claimed by `owner` until `now + ALERT_CLAIM_MS`. */
+function claimedBy(p: AlertPending, owner: string, now: number): AlertPending {
+  return { ...released(p), owner, until: new Date(now + ALERT_CLAIM_MS).toISOString() };
+}
+
+/** Another check is handing this alert over right now (its claim has not run out). */
+function inFlight(p: AlertPending, now: number): boolean {
+  return !!p.owner && !!p.until && Date.parse(p.until) > now;
+}
+
+/** The outage a recovery follows, as the recovery remembers it. */
+function outageRef(p: AlertPending & { id: string }): OutageRef {
+  return { id: p.id, ...(p.until ? { until: p.until } : {}), ...(p.handed?.length ? { handed: p.handed } : {}) };
+}
+
+type Reach = "reached" | "failed" | "unknown" | "none";
+interface DeliveryFact {
+  channelId: string;
+  status: string;
+  attempts: number;
+}
+
+/**
+ * T7: where an alert went, per channel, from its durable delivery rows (alertKey = the alert's id):
+ * - reached: a row was SENT, or the alert was handed over without a row (held for the channel's later summary);
+ * - unknown: a row the queue is still working on (PENDING, or FAILED after a real attempt), or no row yet while the check handing it
+ *   over still holds its claim (it may still reach this channel);
+ * - failed: only rows the queue gave up on (DEAD), or that never got a job (FAILED with no attempt: the queue refused it);
+ * - none: no row, never handed over, and nobody is handing it over any more (the hub stopped before this channel).
+ */
+function reachOf(channelId: string, rows: DeliveryFact[], ref: OutageRef, now: number): Reach {
+  const mine = rows.filter((r) => r.channelId === channelId);
+  if (mine.some((r) => r.status === "SENT")) return "reached";
+  if (mine.some((r) => r.status === "PENDING" || (r.status === "FAILED" && r.attempts > 0))) return "unknown";
+  if (mine.length) return "failed";
+  if (ref.handed?.includes(channelId)) return "reached";
+  if (ref.until && Date.parse(ref.until) > now) return "unknown";
+  return "none";
+}
+
+const asJson = (p: AlertPending): Prisma.InputJsonValue => p as unknown as Prisma.InputJsonValue;
+
+/** probeBasis as a plain comparison, for the row read inside the commit transaction. */
+function sameBasis(a: Monitor, b: Monitor): boolean {
+  const x = probeBasis(a) as Record<string, unknown>;
+  const y = probeBasis(b) as Record<string, unknown>;
+  return Object.keys(x).every((k) => JSON.stringify(x[k] ?? null) === JSON.stringify(y[k] ?? null));
+}
 import { StatusSubscribersService } from "../status-page/status-subscribers.service";
 
 export interface CheckOutcome {
@@ -39,7 +195,7 @@ export class MonitorRunnerService {
   ) {}
 
   /** `manual` = an explicit "check now" from a user, which is allowed on a paused monitor; the scheduler is not. */
-  async runCheck(monitorId: string, opts: { manual?: boolean } = {}): Promise<CheckOutcome | null> {
+  async runCheck(monitorId: string, opts: { manual?: boolean; rerun?: boolean } = {}): Promise<CheckOutcome | null> {
     const m = await this.prisma.monitor.findUnique({ where: { id: monitorId } });
     if (!m) return null;
     if (m.enabled === false && !opts.manual) return null; // paused: never check or alert
@@ -81,11 +237,37 @@ export class MonitorRunnerService {
       const kind = (m.metric as MetricKind) ?? "DISK";
       // Percent kinds read thresholdPct; load / temperature / bandwidth read thresholdValue.
       const limit = isPctMetric(kind) ? (m.thresholdPct ?? 90) : (m.thresholdValue ?? m.thresholdPct ?? 90);
+      // when the newest sample lacks this metric, find out whether the server ever reported it (the newest earlier valid
+      // reading within retention): measured before = lost data (a failed check), never measured = not reported.
+      let lastValid: { value: number; ts: Date } | null = null;
+      const lostWhere = sample && m.serverId && readingMissing(kind, sample) ? lastValidReadingWhere(kind) : null;
+      if (lostWhere && m.serverId) {
+        const prev = await this.prisma.metric
+          .findFirst({ where: { serverId: m.serverId, ts: { lte: new Date(now + 60_000) }, ...lostWhere }, orderBy: { ts: "desc" } })
+          .catch(() => null);
+        if (prev) {
+          const v = readingOf(kind, {
+            cpu: prev.cpu,
+            memUsed: Number(prev.memUsed),
+            memTotal: Number(prev.memTotal),
+            diskUsed: Number(prev.diskUsed),
+            diskTotal: Number(prev.diskTotal),
+            load1: prev.load1,
+            load5: prev.load5,
+            load15: prev.load15,
+            temp: prev.temp,
+            netBps: Number(prev.netRx) + Number(prev.netTx),
+          });
+          if (v != null && Number.isFinite(v)) lastValid = { value: v, ts: prev.ts };
+        }
+      }
       r = metricCheckResult(kind, sample, limit, {
         ts: row?.ts,
         now,
         maxAgeMs,
         noDataIsDown: m.status === "DOWN" || established,
+        lastValid,
+        wasDown: m.status === "DOWN",
       });
     } else {
       const checker = checkers[m.type];
@@ -94,31 +276,182 @@ export class MonitorRunnerService {
         : { up: false, ms: 0, msg: `unsupported monitor type ${m.type}` };
       if (m.upsideDown) r = applyUpsideDown(r);
     }
-    const committed = await this.commit(m.id, r);
+    const committed = await this.commit(m, r, opts.manual === true);
+    if (committed === "stale") {
+      // Paused, or its limit / target / options edited while the probe ran: nothing recorded, nothing sent. Probe once more
+      // against the monitor as it is now (a paused one stops there unless the check was asked for by hand).
+      return opts.rerun ? null : this.runCheck(monitorId, { ...opts, rerun: true });
+    }
     if (!committed) return null; // the monitor was deleted while the probe was in flight
-    const { t, prevStatus } = committed;
+    const { t, prevStatus, pendingBefore, marker, silent } = committed;
+    // The service derives monitor_up/monitor_down from ctx.status to select the template.
+    const ctx = {
+      status: t.status,
+      monitorId: m.id,
+      monitorName: m.name,
+      target: m.target,
+      monitorType: m.type,
+      resultMsg: r.msg,
+      cause: r.cause ?? undefined,
+      responseMs: r.ms,
+      teamId: m.teamId,
+    };
 
-    if (t.important) {
-      // The service derives monitor_up/monitor_down from ctx.status to select the template.
-      await this.notifications.fireForMonitor(m.id, {
-        status: t.status,
-        monitorId: m.id,
-        monitorName: m.name,
-        target: m.target,
-        monitorType: m.type,
-        resultMsg: r.msg,
-        cause: r.cause ?? undefined,
-        responseMs: r.ms,
-        teamId: m.teamId,
-      });
+    if (t.important && (marker || silent)) {
+      // a recovery goes only where its outage alert really went (see commit); `silent` = the outage alert reached no
+      // channel at all, so the outage is closed without a recovery.
+      if (marker) {
+        const track = this.tracker(m.id, marker);
+        // null = the fire itself failed: the marker is released (nobody's) so the next check sends it again where it is still missing
+        const failed = await this.fire(m.id, ctx, marker, track);
+        await this.settlePending(m.id, track.current(), failed); // the marker as the hand-over left it (its `handed` list grew)
+      }
       // Only the real edges (first DOWN, recovery) — a long DOWN's resend beats must not re-email subscribers.
       // Compared with the status this commit actually replaced, not the one read before the probe.
       if ((t.status === "UP" || t.status === "DOWN") && t.status !== prevStatus) {
         void this.statusSubscribers?.notifyMonitor(m.id, t.status).catch(() => undefined);
       }
+    } else if (pendingBefore) {
+      await this.retryPending(m.id, pendingBefore, t.status, ctx);
     }
 
     return { status: t.status, ms: r.ms, msg: r.msg, important: t.important, cause: r.cause ?? null };
+  }
+
+  /**
+   * After a hand-over by the check that claimed `claimed`: clear the marker when every channel took the alert and no channel is waiting,
+   * keep only the channels that could not (failed list) and those still waiting, or, when the fire itself failed (null), release it
+   * unchanged so the next check tries again. A marker another check replaced meanwhile (a newer state change) is left alone: the
+   * write is a compare-and-set on the claimed marker (as this check last wrote it).
+   */
+  private async settlePending(monitorId: string, claimed: AlertPending, failed: string[] | null): Promise<void> {
+    const next =
+      failed === null ? asJson(released(claimed)) : failed.length || claimed.waiting?.length ? asJson(released(claimed, failed)) : Prisma.DbNull;
+    await this.prisma.monitor
+      .updateMany({ where: { id: monitorId, alertPending: { equals: asJson(claimed) } }, data: { alertPending: next } })
+      .catch(() => undefined);
+  }
+
+  /**
+   * R11: an alert of the CURRENT state that did not reach every channel (its delivery row or job could not be stored, or the hub
+   * stopped between the state change and the fire) is sent again by the next check, to the channels still missing it. A marker that
+   * another check is handing over right now is not touched; otherwise the check claims it first (compare-and-set to itself with a
+   * time limit), so two overlapping checks never both resend. A marker of a state that has since changed is dropped (the new state
+   * has its own alert). T7: a recovery waiting for its outage's outcome goes out to each waiting channel once that outage is SENT.
+   */
+  private async retryPending(monitorId: string, pending: AlertPending, status: string, ctx: Record<string, unknown>): Promise<void> {
+    const now = Date.now();
+    if (inFlight(pending, now)) return;
+    if (pending.status !== status) {
+      await this.prisma.monitor
+        .updateMany({ where: { id: monitorId, alertPending: { equals: asJson(pending) } }, data: { alertPending: Prisma.DbNull } })
+        .catch(() => undefined);
+      return;
+    }
+    const work = await this.stillOwed(monitorId, pending, now);
+    if (work === "unchanged") return; // only waiting channels, none settled yet: nothing to write, nothing to send
+    if (!work) {
+      await this.prisma.monitor
+        .updateMany({ where: { id: monitorId, alertPending: { equals: asJson(pending) } }, data: { alertPending: Prisma.DbNull } })
+        .catch(() => undefined);
+      return;
+    }
+    const mine = claimedBy(work, randomUUID(), now);
+    const claimed = await this.prisma.monitor
+      .updateMany({ where: { id: monitorId, alertPending: { equals: asJson(pending) } }, data: { alertPending: asJson(mine) } })
+      .then((x) => x.count === 1, () => false);
+    if (!claimed) return;
+    const track = this.tracker(monitorId, mine);
+    const failed = await this.fire(monitorId, ctx, mine, track);
+    await this.settlePending(monitorId, track.current(), failed);
+  }
+
+  /**
+   * What a released marker still owes, read from its delivery rows: null = nothing (clear it), "unchanged" = nothing to send yet and
+   * nothing to rewrite. An alert with no confirmed list (its fire failed, or the hub stopped mid-fire) goes only to the linked channels
+   * that have no SENT row and were not handed it. A recovery's waiting channels are judged against their outage's rows: SENT → owed
+   * now, DEAD / never queued / never handed → dropped, still unknown → kept waiting (until RECOVERY_WAIT_MS, then dropped).
+   */
+  private async stillOwed(monitorId: string, p: AlertPending, now: number): Promise<AlertPending | null | "unchanged"> {
+    if (p.after && p.waiting?.length) {
+      const { reached, unknown } = await this.reach(monitorId, p.after, now, p.waiting);
+      let still = unknown;
+      if (still.length && now - Date.parse(p.at) > RECOVERY_WAIT_MS) still = [];
+      const channels = [...new Set([...(p.channels ?? []), ...reached])];
+      if (!channels.length && !still.length) return null;
+      if (!reached.length && still.length === p.waiting.length && !p.channels?.length) return "unchanged";
+      return released(p, channels, still);
+    }
+    if (p.channels === null && p.id && !p.except) {
+      const [links, rows] = await this.facts(monitorId, p.id);
+      const left = links.filter((c) => !rows.some((r) => r.channelId === c && r.status === "SENT") && !p.handed?.includes(c));
+      return left.length ? released(p, left) : null;
+    }
+    if (p.channels && !p.channels.length) return null;
+    return p;
+  }
+
+  /** The monitor's linked channels and the delivery rows of one alert. */
+  private async facts(monitorId: string, alertKey: string, db: Pick<PrismaService, "monitorChannel" | "notificationDelivery"> = this.prisma): Promise<[string[], DeliveryFact[]]> {
+    const [links, rows] = await Promise.all([
+      db.monitorChannel.findMany({ where: { monitorId }, select: { channelId: true } }),
+      db.notificationDelivery.findMany({ where: { alertKey }, select: { channelId: true, status: true, attempts: true } }),
+    ]);
+    return [links.map((l) => l.channelId), rows];
+  }
+
+  /** The linked channels (or only `among`) an outage alert reached, and those whose outcome is not known yet (see reachOf). */
+  private async reach(
+    monitorId: string,
+    ref: OutageRef,
+    now: number,
+    among?: string[],
+    db?: Pick<PrismaService, "monitorChannel" | "notificationDelivery">,
+  ): Promise<{ reached: string[]; unknown: string[] }> {
+    const [links, rows] = await this.facts(monitorId, ref.id, db);
+    const reached: string[] = [];
+    const unknown: string[] = [];
+    for (const c of links) {
+      if (among && !among.includes(c)) continue;
+      const r = reachOf(c, rows, ref, now);
+      if (r === "reached") reached.push(c);
+      else if (r === "unknown") unknown.push(c);
+    }
+    return { reached, unknown };
+  }
+
+  /**
+   * Keeps the claimed marker's `handed` list current while its alert is handed over, so a hub that stops mid-fire leaves a record of
+   * the channels that already have it. A compare-and-set on the version this check wrote last; once another check replaced the
+   * marker it stops (that check owns it now). A write that fails for another reason is skipped (the delivery rows still tell).
+   */
+  private tracker(monitorId: string, claimed: AlertPending) {
+    let cur = claimed;
+    let lost = false;
+    return {
+      alertKey: claimed.id,
+      current: () => cur,
+      onHanded: async (channelId: string): Promise<void> => {
+        if (lost) return;
+        const next: AlertPending = { ...cur, handed: [...new Set([...(cur.handed ?? []), channelId])] };
+        const count = await this.prisma.monitor
+          .updateMany({ where: { id: monitorId, alertPending: { equals: asJson(cur) } }, data: { alertPending: asJson(next) } })
+          .then((x) => x.count, () => -1);
+        if (count === 1) cur = next;
+        else if (count === 0) lost = true;
+      },
+    };
+  }
+
+  /** Hands the alert to its channels: the channels that could not take it, or null when the fire itself failed. */
+  private fire(monitorId: string, ctx: Record<string, unknown>, p: AlertPending, track?: { alertKey?: string; onHanded: (c: string) => Promise<void> }): Promise<string[] | null> {
+    const to = audience(p);
+    if (to && "only" in to && !to.only.length) return Promise.resolve([]); // nobody to send to now (only waiting channels left)
+    const t = track ? { ...(track.alertKey ? { alertKey: track.alertKey } : {}), onHanded: track.onHanded } : undefined;
+    return this.notifications.fireForMonitorAccepted(monitorId, ctx, to, t).then(
+      (failed) => failed ?? [],
+      () => null,
+    );
   }
 
   /**
@@ -129,30 +462,61 @@ export class MonitorRunnerService {
    * Notifications are fired by the caller, after this transaction has committed.
    */
   private async commit(
-    monitorId: string,
+    probed: Monitor,
     r: { up: boolean; ms: number; msg: string; cause?: string | null },
-  ): Promise<{ t: Transition; prevStatus: MonitorStatus } | null> {
+    manual: boolean,
+  ): Promise<{ t: Transition; prevStatus: MonitorStatus; pendingBefore: AlertPending | null; marker: AlertPending | null; silent: boolean } | "stale" | null> {
+    const monitorId = probed.id;
     for (let attempt = 0; attempt < MAX_COMMIT_ATTEMPTS; attempt++) {
       const done = await this.prisma.$transaction(async (tx) => {
         const cur = await tx.monitor.findUnique({ where: { id: monitorId } });
         if (!cur) return "gone" as const;
+        // A scheduled probe of a monitor paused meanwhile, or of one whose check was edited meanwhile, records nothing.
+        if ((!manual && cur.enabled === false) || !sameBasis(probed, cur)) return "stale" as const;
         const prev = { status: cur.status, failCount: cur.failCount, downCount: cur.downCount, recoverCount: cur.recoverCount ?? 0 };
         const t = nextState(prev, r.up, {
           retries: cur.retries,
           resendEvery: cur.resendEvery,
           recoveryChecks: cur.recoveryChecks ?? DEFAULT_RECOVERY_CHECKS,
         });
+        // An important result's alert is marked pending in the same write as the state change, so a hub that stops before the
+        // fire still has it to send (the next check retries it); the fire narrows or clears it. The marker is claimed by this check
+        // from the start: an overlapping check leaves it alone while this one fires.
+        // T7: a recovery goes only where the outage alert really went, read from that alert's delivery rows (reachOf): channels it
+        // reached get the recovery now, channels whose outcome is not known yet (still queued, or still being handed over by a
+        // check that holds its claim) wait for it, and channels it never reached get none. An outage alert that reached nobody
+        // and is not pending anywhere is closed without a recovery (`silent`).
+        const before = parsePending(cur.alertPending);
+        const now = Date.now();
+        const at = new Date(now).toISOString();
+        const outage = t.important && t.status === "UP" && before?.status === "DOWN" ? before : null;
+        let marker: AlertPending | null = null;
+        let silent = false;
+        if (outage?.id) {
+          const ref = outageRef(outage as AlertPending & { id: string });
+          const { reached, unknown } = await this.reach(monitorId, ref, now, undefined, tx);
+          silent = !reached.length && !unknown.length;
+          if (!silent) marker = claimedBy({ status: t.status, channels: reached, at, id: randomUUID(), after: ref, ...(unknown.length ? { waiting: unknown } : {}) }, randomUUID(), now);
+        } else if (outage && !inFlight(outage, now)) {
+          // A marker written before alerts had an id: what it recorded is all there is (no rows to read).
+          silent = outage.channels === null;
+          if (!silent) marker = claimedBy({ status: t.status, channels: null, at, id: randomUUID(), ...(outage.channels?.length ? { except: outage.channels } : {}) }, randomUUID(), now);
+        } else if (t.important) {
+          marker = claimedBy({ status: t.status, channels: null, at, id: randomUUID() }, randomUUID(), now);
+        }
         const won = await tx.monitor.updateMany({
-          where: { id: monitorId, status: cur.status, failCount: cur.failCount, downCount: cur.downCount, recoverCount: cur.recoverCount },
-          data: { status: t.status, failCount: t.failCount, downCount: t.downCount, recoverCount: t.recoverCount },
+          // The same row we judged, also for a pause or an edit committed between that read and this write.
+          where: { id: monitorId, status: cur.status, failCount: cur.failCount, downCount: cur.downCount, recoverCount: cur.recoverCount, ...(manual ? {} : { enabled: true }), ...probeBasis(probed) },
+          data: { status: t.status, failCount: t.failCount, downCount: t.downCount, recoverCount: t.recoverCount, ...(marker ? { alertPending: asJson(marker) } : silent ? { alertPending: Prisma.DbNull } : {}) },
         });
         if (won.count === 0) return null;
         await tx.heartbeat.create({
           data: { monitorId, status: t.status, ms: r.ms, msg: r.msg, cause: r.cause ?? null, important: t.important },
         });
-        return { t, prevStatus: cur.status };
+        return { t, prevStatus: cur.status, pendingBefore: before, marker, silent };
       });
       if (done === "gone") return null;
+      if (done === "stale") return "stale";
       if (done) return done;
     }
     throw new Error(`monitor ${monitorId}: state changed concurrently ${MAX_COMMIT_ATTEMPTS} times, result not recorded`);

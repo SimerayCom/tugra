@@ -314,8 +314,26 @@ export function metricCheckResult(
   kind: MetricKind,
   sample: MetricSampleLite | null,
   thresholdPct: number,
-  freshness?: { ts?: number | Date | null; now?: number; maxAgeMs?: number; noDataIsDown?: boolean },
+  freshness?: {
+    ts?: number | Date | null;
+    now?: number;
+    maxAgeMs?: number;
+    noDataIsDown?: boolean;
+    /** the newest earlier VALID reading of this metric on the server, when the current sample
+     *  lacks it. Present = the sensor was measured before, so its absence now is "data lost" (a failed check), not "not reported". */
+    lastValid?: { value: number; ts: Date } | null;
+    /** The monitor is alarming now: a gap with no earlier value left in retention is still lost data, never a recovery. */
+    wasDown?: boolean;
+  },
 ): CheckResult {
+  const lost = (unit: string): CheckResult | null => {
+    const lv = freshness?.lastValid;
+    if (lv && Number.isFinite(lv.value)) {
+      const shown = Math.round(lv.value * 100) / 100;
+      return { up: false, ms: 0, msg: `${kind} data lost: last ${shown}${unit} at ${lv.ts.toISOString()}` };
+    }
+    return freshness?.wasDown ? { up: false, ms: 0, msg: `${kind} data lost` } : null;
+  };
   if (!sample) {
     // No sample row. A monitor that is already alarming must NOT "recover" from the ABSENCE of data (e.g. after
     // the retention purge deletes a silent agent's rows). Only a monitor that has never seen a sample stays UP
@@ -336,11 +354,16 @@ export function metricCheckResult(
   }
   if (!isPctMetric(kind)) {
     const reading = absoluteReading(kind, sample);
-    // A sensor the host never reports (temperature on a cloud VM, load on an old agent) cannot alarm.
-    if (reading == null || !Number.isFinite(reading)) return { up: true, ms: 0, msg: `${kind} not reported` };
-    const shown = Math.round(reading * 100) / 100;
     const unit = kind === "TEMP" ? "°C" : kind === "NET" ? " MB/s" : "";
+    // A sensor the host never reports (temperature on a cloud VM, load on an old agent) cannot alarm; one that WAS measured and is
+    // missing now is lost data: a failed check (the monitor's retries and recovery rules apply), never a quiet "not reported".
+    if (reading == null || !Number.isFinite(reading)) return lost(unit) ?? { up: true, ms: 0, msg: `${kind} not reported` };
+    const shown = Math.round(reading * 100) / 100;
     return { up: reading < thresholdPct, ms: 0, msg: `${kind} ${shown}${unit} (limit ${thresholdPct}${unit})` };
+  }
+  if ((kind === "MEM" && !(sample.memTotal > 0)) || (kind === "DISK" && !(sample.diskTotal > 0))) {
+    // Measured before = lost data (above); never measured = not reported, like any other sensor — never a made-up 0%.
+    return lost("%") ?? { up: true, ms: 0, msg: `${kind} not reported` };
   }
   let pct: number;
   if (kind === "CPU") pct = sample.cpu;
@@ -371,3 +394,44 @@ export function absoluteReading(kind: MetricKind, sample: MetricSampleLite): num
       return null;
   }
 }
+
+/**
+ * the filter that finds the newest earlier VALID reading of `kind` on a server, or null for a kind every sample carries (CPU,
+ * network). Used only when the current sample lacks the reading, to tell "measured before, missing now" from "never measured".
+ */
+export function lastValidReadingWhere(kind: MetricKind): Record<string, unknown> | null {
+  switch (kind) {
+    case "TEMP":
+      return { temp: { not: null } };
+    case "LOAD1":
+      return { load1: { not: null } };
+    case "LOAD5":
+      return { load5: { not: null } };
+    case "LOAD15":
+      return { load15: { not: null } };
+    case "MEM":
+      return { memTotal: { gt: 0 } };
+    case "DISK":
+      return { diskTotal: { gt: 0 } };
+    default:
+      return null;
+  }
+}
+
+/** Whether `sample` lacks the reading `kind` is judged on (see lastValidReadingWhere). */
+export function readingMissing(kind: MetricKind, sample: MetricSampleLite): boolean {
+  if (kind === "MEM") return !(sample.memTotal > 0);
+  if (kind === "DISK") return !(sample.diskTotal > 0);
+  if (isPctMetric(kind)) return false;
+  const r = absoluteReading(kind, sample);
+  return r == null || !Number.isFinite(r);
+}
+
+/** The value of `kind` in a stored metric row, as metricCheckResult compares it (percent for MEM/DISK). */
+export function readingOf(kind: MetricKind, row: MetricSampleLite): number | null {
+  if (kind === "MEM") return row.memTotal > 0 ? (row.memUsed / row.memTotal) * 100 : null;
+  if (kind === "DISK") return row.diskTotal > 0 ? (row.diskUsed / row.diskTotal) * 100 : null;
+  if (kind === "CPU") return row.cpu;
+  return absoluteReading(kind, row);
+}
+

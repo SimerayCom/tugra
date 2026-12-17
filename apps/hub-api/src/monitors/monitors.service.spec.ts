@@ -195,6 +195,23 @@ describe("MonitorsService.create authz (cross-team targets)", () => {
   });
 });
 
+describe("MonitorsService.create — an enabled monitor exists only with its job (K07)", () => {
+  it("a job that cannot be scheduled removes the new row again and surfaces the error; nothing is audited as created", async () => {
+    const row = { id: "mNew", teamId: "t1", name: "x", type: "HTTP", target: "https://x.com", enabled: true, intervalSec: 60 };
+    const del = jest.fn().mockResolvedValue(row);
+    const prisma = { monitor: { create: jest.fn().mockResolvedValue(row), delete: del } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    (audit.log as jest.Mock).mockClear();
+    await expect(
+      make(prisma, access, { schedule: jest.fn().mockRejectedValue(new Error("redis down")) }).create("u1", {
+        teamId: "t1", name: "x", type: "HTTP", target: "https://x.com",
+      } as unknown as Parameters<MonitorsService["create"]>[1]),
+    ).rejects.toThrow("redis down");
+    expect(del).toHaveBeenCalledWith({ where: { id: "mNew" } });
+    expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "monitor.create" }));
+  });
+});
+
 describe("MonitorsService.setChannelsBulk (fleet alert)", () => {
   it("applies same-team channels to writable monitors, skipping the rest", async () => {
     const $transaction = jest.fn().mockResolvedValue([]);
