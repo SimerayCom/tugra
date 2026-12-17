@@ -82,6 +82,19 @@ describe("parseComposeYaml", () => {
     expect(best(large) / best(small)).toBeLessThan(20);
   }, 240_000);
 
+  it("does not let the library compare every key with all earlier ones", () => {
+    const seen = jest.spyOn(Array.prototype, "some");
+    try {
+      parseComposeYaml("a: 1\nb: 2\n");
+      const own = seen.mock.contexts.filter((c) => Array.isArray(c) && c.some((x) => x && typeof x === "object" && "key" in x)).length;
+      expect(own).toBe(0);
+      parse("a: 1\nb: 2\n", { merge: true }); // what the check above looks for, seen in the library's own parse
+      expect(seen.mock.contexts.filter((c) => Array.isArray(c) && c.some((x) => x && typeof x === "object" && "key" in x)).length).toBeGreaterThan(0);
+    } finally {
+      seen.mockRestore();
+    }
+  });
+
   it("keeps the limit that bounds how long one deploy can hold the hub", () => {
     expect(MAX_RENDERED_COMPOSE_BYTES).toBe(512 * 1024);
   });
