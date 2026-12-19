@@ -1682,6 +1682,9 @@ model Application {
   // Volume names this compose app keeps from before Tugra held its file (a stack converted from one adopted in place): the compose policy
   // accepts exactly these explicit `name:`s on local volumes. Written by the hub's conversion only; empty for every other app.
   composeKeptVolumes           String[]             @default([])
+  // The adopted-in-place registration a conversion replaced (the old `composeAdopt`): "Undo the conversion" puts it back and starts the
+  // project from its own files again. null = never converted, or the conversion was undone.
+  composeAdoptPrev             Json?
   healthCmd                    String?
   healthCheckType              String? // null = auto | "NONE" | "HTTP" | "CMD" — deploy-gate health policy
   healthCheckPath              String? // HTTP check path (default "/")

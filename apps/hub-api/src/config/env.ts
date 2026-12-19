@@ -227,6 +227,9 @@ export const envSchema = z
   MOVE_MAX_CONCURRENT_RELAYS: z.coerce.number().int().min(1).max(16).default(2),
   // Migration volume stream v2 (Coolify/Dokploy -> Tugra volume data, streamed through the memory relay in parts).
   // Kill switch: false = the vx routes 404 and /targets advertises no `kind:"volume"` rows.
+  // Converting a compose stack adopted in place into a Tugra compose app (POST /apps/:id/adopt-conversion): off until it has passed its
+  // acceptance run with real data; the read-only preview is always available.
+  ADOPT_CONVERT_ENABLED: z.string().regex(/^(true|false|1|0|on|off|yes|no)$/i, "expected true/false").default("false"),
   MIGRATION_VX_ENABLED: z.string().regex(/^(true|false|1|0|on|off|yes|no)$/i, "expected true/false").default("true"),
   // Raw (tar) MiB per part, clamped 32..512; the migrator's --part-mib must equal it.
   MIGRATION_VX_PART_MIB: z.coerce.number().int().min(32).max(512).default(128),

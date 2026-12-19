@@ -40,7 +40,7 @@ function make(o: { app?: Record<string, unknown> | null; denied?: boolean; outpu
       return { exitCode: o.exitCode ?? 0, output };
     }),
   };
-  const svc = new AdoptConversionService(prisma as never, access as never, audit as never, agentWs as never);
+  const svc = new AdoptConversionService(prisma as never, access as never, audit as never, agentWs as never, {} as never);
   return { svc, agentWs, access, audits };
 }
 
