@@ -540,6 +540,8 @@ model Server {
 
   @@index([clusterId])
   @@index([dnsCredentialId])
+  cleanupCacheKeepGb   Int? // the server's own build cache limit for a cleanup (GB); null = 10
+  cleanupJournalKeepMb Int? // the server's own systemd journal limit for a cleanup (MB); null = 500
   bulkProtected Boolean @default(false) // fleet-wide operations (bulk commands, OS updates, scheduled cleanup, agent rollouts) leave this server alone
 }
 

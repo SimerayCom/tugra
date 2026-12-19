@@ -1129,12 +1129,17 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
   const [cron, setCron] = useState("");
   const [threshold, setThreshold] = useState("");
   const [volumes, setVolumes] = useState(false);
+  // the server's own limits; blank = the defaults (10 GB of build cache, 500 MB of journal)
+  const [cacheGb, setCacheGb] = useState("");
+  const [journalMb, setJournalMb] = useState("");
   useEffect(() => {
     setEnabled(server.cleanupEnabled);
     setIntervalH(String(server.cleanupIntervalHours ?? 24));
     setCron(server.cleanupCron ?? "");
     setThreshold(server.cleanupThresholdPct != null ? String(server.cleanupThresholdPct) : "");
     setVolumes(server.cleanupVolumes);
+    setCacheGb(server.cleanupCacheKeepGb != null ? String(server.cleanupCacheKeepGb) : "");
+    setJournalMb(server.cleanupJournalKeepMb != null ? String(server.cleanupJournalKeepMb) : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [server.id]);
 
@@ -1156,7 +1161,7 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
   const save = useMutation({
     // A cron expression (when given) overrides the plain interval server-side; blank clears it. thresholdPct
     // (when set) is an extra trigger: a cleanup also runs when disk usage reaches it; blank clears it.
-    mutationFn: () => api.setCleanupConfig(id, { enabled, intervalHours: Number(interval) || 24, cron: cron.trim() || null, thresholdPct: threshold.trim() ? Math.min(100, Math.max(1, Number(threshold) || 0)) : null, volumes }),
+    mutationFn: () => api.setCleanupConfig(id, { enabled, intervalHours: Number(interval) || 24, cron: cron.trim() || null, thresholdPct: threshold.trim() ? Math.min(100, Math.max(1, Number(threshold) || 0)) : null, volumes, cacheKeepGb: cacheGb.trim() ? Math.min(500, Math.max(1, Math.trunc(Number(cacheGb) || 0))) : null, journalKeepMb: journalMb.trim() ? Math.min(20000, Math.max(50, Math.trunc(Number(journalMb) || 0))) : null }),
     onSuccess: invalidate,
   });
 
@@ -1169,7 +1174,7 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
   const diskPart = server.cleanupThresholdPct != null ? t("servers.cleanupRunsAtDisk", { pct: server.cleanupThresholdPct }) : t("servers.cleanupRunsNoDisk");
 
   return (
-    <Card style={{ padding: 16, marginTop: 20 }}>
+    <Card id="cleanup-card" style={{ padding: 16, marginTop: 20 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
         <div style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{t("servers.cleanup")}</div>
         <Btn onClick={runClean} disabled={clean.isPending}>
@@ -1232,6 +1237,14 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
         <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", alignItems: "center", gap: 6 }}>
           {t("servers.cleanupThreshold")}
           <input style={cleanupField} type="number" min={1} max={100} placeholder="80" value={threshold} onChange={(e) => setThreshold(e.target.value)} aria-label={t("servers.cleanupThreshold")} />
+        </label>
+        <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", alignItems: "center", gap: 6 }}>
+          {t("servers.cleanupCacheKeep")}
+          <input style={cleanupField} type="number" min={1} max={500} placeholder="10" value={cacheGb} onChange={(e) => setCacheGb(e.target.value)} aria-label={t("servers.cleanupCacheKeep")} />
+        </label>
+        <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", alignItems: "center", gap: 6 }}>
+          {t("servers.cleanupJournalKeep")}
+          <input style={cleanupField} type="number" min={50} max={20000} placeholder="500" value={journalMb} onChange={(e) => setJournalMb(e.target.value)} aria-label={t("servers.cleanupJournalKeep")} />
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
           <input type="checkbox" checked={volumes} onChange={(e) => setVolumes(e.target.checked)} />

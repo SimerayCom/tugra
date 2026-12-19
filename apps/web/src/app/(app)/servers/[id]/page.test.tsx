@@ -621,6 +621,23 @@ describe("docker cleanup card (default-on, what it does and does not delete)", (
     expect(text).toContain("Not run yet");
   });
 
+  it("a server's own build cache and journal limits are shown and saved; blank means the defaults", async () => {
+    nav.tab = "maintenance";
+    stubs.fns.getServer = async () => server({ canWrite: true, cleanupEnabled: true, cleanupCron: "0 3 * * *", cleanupCacheKeepGb: 30, cleanupJournalKeepMb: null });
+    const set = vi.fn(async () => ({ ok: true }));
+    stubs.fns.setCleanupConfig = set;
+    mount();
+    const cache = (await screen.findByLabelText("Build cache kept (GB)")) as HTMLInputElement;
+    const journal = screen.getByLabelText("Journal kept (MB)") as HTMLInputElement;
+    await waitFor(() => expect(cache.value).toBe("30"));
+    expect(journal.value).toBe("");
+    expect(journal.placeholder).toBe("500");
+    fireEvent.change(journal, { target: { value: "2000" } });
+    fireEvent.change(cache, { target: { value: "" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" }).find((b) => b.closest("#cleanup-card"))!);
+    await waitFor(() => expect(set).toHaveBeenCalledWith("s1", expect.objectContaining({ cacheKeepGb: null, journalKeepMb: 2000 })));
+  });
+
   it("an interval-only schedule and a missing threshold are described honestly", async () => {
     nav.tab = "maintenance";
     stubs.fns.getServer = async () => server({ cleanupEnabled: true, cleanupIntervalHours: 6, cleanupThresholdPct: null });

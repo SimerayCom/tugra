@@ -65,3 +65,14 @@ describe("buildJournalVacuumScript", () => {
     expect(s.startsWith("command -v journalctl")).toBe(true);
   });
 });
+
+describe("a server's own limits", () => {
+  it("keeps the build cache and the journal it is given, within sane bounds, and the defaults otherwise", () => {
+    expect(buildCleanupScript({ volumes: false, cacheKeepGb: 25 })).toContain("docker builder prune -af --keep-storage 25GB");
+    expect(buildCleanupScript({ volumes: false })).toContain("--keep-storage 10GB");
+    expect(buildCleanupScript({ volumes: false, cacheKeepGb: 0 })).toContain("--keep-storage 1GB"); // never 0: that empties the cache
+    expect(buildCleanupScript({ volumes: false, cacheKeepGb: 99999 })).toContain("--keep-storage 500GB");
+    expect(buildJournalVacuumScript(2000)).toContain("--vacuum-size=2000M");
+    expect(buildJournalVacuumScript()).toContain("--vacuum-size=500M");
+  });
+});

@@ -1317,7 +1317,7 @@ export const api = {
   upgradePhased(id: string, pkg: string) {
     return apiFetch<{ output: string; exitCode: number }>(`/servers/${id}/updates/apply/${pkg}/phased`, { method: "POST" });
   },
-  setCleanupConfig(id: string, cfg: { enabled: boolean; intervalHours?: number; cron?: string | null; thresholdPct?: number | null; volumes?: boolean }) {
+  setCleanupConfig(id: string, cfg: { enabled: boolean; intervalHours?: number; cron?: string | null; thresholdPct?: number | null; volumes?: boolean; cacheKeepGb?: number | null; journalKeepMb?: number | null }) {
     return apiFetch<{ ok: true }>(`/servers/${id}/cleanup-config`, {
       method: "PUT",
       body: JSON.stringify(cfg),

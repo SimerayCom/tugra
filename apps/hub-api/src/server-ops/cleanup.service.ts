@@ -106,6 +106,8 @@ export class CleanupService {
         ...(cfg.cron !== undefined ? { cleanupCron: cfg.cron } : {}),
         ...(cfg.thresholdPct !== undefined ? { cleanupThresholdPct: cfg.thresholdPct } : {}),
         ...(cfg.volumes !== undefined ? { cleanupVolumes: cfg.volumes } : {}),
+        ...(cfg.cacheKeepGb !== undefined ? { cleanupCacheKeepGb: cfg.cacheKeepGb } : {}),
+        ...(cfg.journalKeepMb !== undefined ? { cleanupJournalKeepMb: cfg.journalKeepMb } : {}),
       },
     });
     if (server.cleanupEnabled && !server.cleanupCron && !server.cleanupIntervalHours) {

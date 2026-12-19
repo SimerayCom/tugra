@@ -76,6 +76,18 @@ describe("CleanupService", () => {
     expect(scheduler.unschedule).toHaveBeenCalledWith("s1");
   });
 
+  it("stores a server's own build cache and journal limits, and clears them back to the defaults with null", async () => {
+    const update = jest.fn().mockResolvedValue({ ...server, cleanupEnabled: true, cleanupCron: "0 3 * * *" });
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const scheduler = { schedule: jest.fn(), scheduleCron: jest.fn(), unschedule: jest.fn() } as unknown as CleanupSchedulerService;
+    await make(prisma, access, {}, scheduler).setConfig("u1", "s1", { enabled: true, cacheKeepGb: 30, journalKeepMb: 1000 });
+    expect(update.mock.calls[0][0].data).toMatchObject({ cleanupCacheKeepGb: 30, cleanupJournalKeepMb: 1000 });
+    await make(prisma, access, {}, scheduler).setConfig("u1", "s1", { enabled: true, cacheKeepGb: null });
+    expect(update.mock.calls.at(-1)![0].data).toMatchObject({ cleanupCacheKeepGb: null });
+    expect("cleanupJournalKeepMb" in update.mock.calls.at(-1)![0].data).toBe(false); // not sent: kept
+  });
+
   it("schedules when enabled, unschedules otherwise", async () => {
     const update = jest.fn().mockResolvedValue({ ...server, cleanupEnabled: true, cleanupIntervalHours: 12 });
     const prisma = {

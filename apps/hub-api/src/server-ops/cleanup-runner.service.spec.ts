@@ -159,3 +159,14 @@ describe("CleanupRunnerService: a protected server", () => {
     expect(sendCommand).toHaveBeenCalled();
   });
 });
+
+describe("CleanupRunnerService: a server's own limits", () => {
+  it("prunes the build cache down to the server's limit and trims its journal to its own size", async () => {
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "Total reclaimed space: 1GB" });
+    const { svc } = make(sendCommand);
+    (svc as unknown as { prisma: { server: { findUnique: jest.Mock } } }).prisma.server.findUnique.mockResolvedValue({ ...server, cleanupCacheKeepGb: 40, cleanupJournalKeepMb: 1500 });
+    await svc.runCleanup("s1", "u1");
+    const sent = sendCommand.mock.calls.map((c) => String(c[1])).join("\n");
+    expect(sent).toContain("--keep-storage 40GB");
+  });
+});

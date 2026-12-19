@@ -111,6 +111,9 @@ export const ServerViewSchema = z.object({
   cleanupVolumes: z.boolean(),
   /** Fleet-wide operations (bulk commands, fleet OS updates, automatic cleanup, agent rollouts) leave this server alone. */
   bulkProtected: z.boolean(),
+  /** The server's own cleanup limits; null = the defaults (10 GB of build cache, 500 MB of journal). */
+  cleanupCacheKeepGb: z.number().int().nullable(),
+  cleanupJournalKeepMb: z.number().int().nullable(),
   maxConcurrentBuilds: z.number().int().nullable(), // the operator's upper limit of builds at once (null = automatic, by free memory)
   description: z.string().nullable(),
   timezone: z.string().nullable(),
@@ -1184,6 +1187,8 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       cleanupThresholdPct?: number | null;
       cleanupVolumes?: boolean;
       bulkProtected?: boolean;
+      cleanupCacheKeepGb?: number | null;
+      cleanupJournalKeepMb?: number | null;
       maxConcurrentBuilds?: number | null;
       description?: string | null;
       timezone?: string | null;
@@ -1243,6 +1248,8 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       cleanupThresholdPct: s.cleanupThresholdPct ?? null,
       cleanupVolumes: s.cleanupVolumes ?? false,
       bulkProtected: s.bulkProtected ?? false,
+      cleanupCacheKeepGb: s.cleanupCacheKeepGb ?? null,
+      cleanupJournalKeepMb: s.cleanupJournalKeepMb ?? null,
       maxConcurrentBuilds: s.maxConcurrentBuilds ?? null,
       description: s.description ?? null,
       timezone: s.timezone ?? null,

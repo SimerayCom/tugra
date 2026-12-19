@@ -560,6 +560,8 @@ export interface ServerView {
   maxConcurrentBuilds: number | null;
   /** Fleet-wide operations (bulk commands, fleet OS updates, automatic cleanup, agent rollouts) leave this server alone. */
   bulkProtected?: boolean;
+  cleanupCacheKeepGb?: number | null; // the server's own build cache limit for a cleanup (GB); null = 10
+  cleanupJournalKeepMb?: number | null; // the server's own journal limit (MB); null = 500
   cleanupVolumes: boolean;
   description: string | null;
   timezone: string | null;

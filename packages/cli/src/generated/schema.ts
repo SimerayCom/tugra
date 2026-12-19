@@ -13019,6 +13019,8 @@ export interface operations {
                         cleanupThresholdPct: number | null;
                         cleanupVolumes: boolean;
                         bulkProtected: boolean;
+                        cleanupCacheKeepGb: number | null;
+                        cleanupJournalKeepMb: number | null;
                         maxConcurrentBuilds: number | null;
                         description: string | null;
                         timezone: string | null;
@@ -13202,6 +13204,8 @@ export interface operations {
                         cleanupThresholdPct: number | null;
                         cleanupVolumes: boolean;
                         bulkProtected: boolean;
+                        cleanupCacheKeepGb: number | null;
+                        cleanupJournalKeepMb: number | null;
                         maxConcurrentBuilds: number | null;
                         description: string | null;
                         timezone: string | null;
@@ -48758,6 +48762,8 @@ export interface operations {
                     cron?: string | null;
                     thresholdPct?: number | null;
                     volumes?: boolean;
+                    cacheKeepGb?: number | null;
+                    journalKeepMb?: number | null;
                 };
             };
         };
@@ -49079,6 +49085,8 @@ export interface operations {
                     cron?: string | null;
                     thresholdPct?: number | null;
                     volumes?: boolean;
+                    cacheKeepGb?: number | null;
+                    journalKeepMb?: number | null;
                     serverIds: string[];
                 };
             };

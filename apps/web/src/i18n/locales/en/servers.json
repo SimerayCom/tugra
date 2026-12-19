@@ -227,6 +227,8 @@
   "timezoneHint": "IANA timezone, e.g. Europe/Istanbul. Used for the cleanup cron schedule; applies on the next cleanup save or hub restart.",
   "saved": "Saved",
   "cleanupThreshold": "Also at disk %",
+  "cleanupCacheKeep": "Build cache kept (GB)",
+  "cleanupJournalKeep": "Journal kept (MB)",
   "cleanupThresholdHint": "On top of the schedule, a cleanup also runs when this server's disk usage reaches this percentage (checked every few minutes, at most once an hour). Leave empty for the schedule only.",
   "cleanupVolumes": "Also unused volumes",
   "lastCleanup": "Last",

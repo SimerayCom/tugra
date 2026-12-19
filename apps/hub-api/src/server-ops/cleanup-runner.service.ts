@@ -71,7 +71,7 @@ export class CleanupRunnerService {
     try {
       const r = await this.agentWs.sendCommand(
         serverId,
-        buildCleanupScript({ volumes: server.cleanupVolumes }),
+        buildCleanupScript({ volumes: server.cleanupVolumes, cacheKeepGb: server.cleanupCacheKeepGb }),
         "cleanup",
         CLEANUP_TIMEOUT_MS,
       );
@@ -83,7 +83,7 @@ export class CleanupRunnerService {
       // the journal lives on the host: trimmed there, best effort (a failure never fails the cleanup; its line is not docker's
       // reclaimed figure, so it is counted after the parse)
       try {
-        await this.agentWs.sendCommand(serverId, onHostNamespaces(buildJournalVacuumScript(), { deadlineSec: 55 }), "cleanup", 60_000);
+        await this.agentWs.sendCommand(serverId, onHostNamespaces(buildJournalVacuumScript(server.cleanupJournalKeepMb), { deadlineSec: 55 }), "cleanup", 60_000);
       } catch {
         /* the journal waits for the next run */
       }

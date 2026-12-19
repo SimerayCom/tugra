@@ -5007,6 +5007,14 @@
                       "bulkProtected": {
                         "type": "boolean"
                       },
+                      "cleanupCacheKeepGb": {
+                        "nullable": true,
+                        "type": "integer"
+                      },
+                      "cleanupJournalKeepMb": {
+                        "nullable": true,
+                        "type": "integer"
+                      },
                       "maxConcurrentBuilds": {
                         "nullable": true,
                         "type": "integer"
@@ -5116,6 +5124,8 @@
                       "cleanupThresholdPct",
                       "cleanupVolumes",
                       "bulkProtected",
+                      "cleanupCacheKeepGb",
+                      "cleanupJournalKeepMb",
                       "maxConcurrentBuilds",
                       "description",
                       "timezone",
@@ -5435,6 +5445,14 @@
                     "bulkProtected": {
                       "type": "boolean"
                     },
+                    "cleanupCacheKeepGb": {
+                      "nullable": true,
+                      "type": "integer"
+                    },
+                    "cleanupJournalKeepMb": {
+                      "nullable": true,
+                      "type": "integer"
+                    },
                     "maxConcurrentBuilds": {
                       "nullable": true,
                       "type": "integer"
@@ -5544,6 +5562,8 @@
                     "cleanupThresholdPct",
                     "cleanupVolumes",
                     "bulkProtected",
+                    "cleanupCacheKeepGb",
+                    "cleanupJournalKeepMb",
                     "maxConcurrentBuilds",
                     "description",
                     "timezone",
@@ -72406,6 +72426,18 @@
                   },
                   "volumes": {
                     "type": "boolean"
+                  },
+                  "cacheKeepGb": {
+                    "nullable": true,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 500
+                  },
+                  "journalKeepMb": {
+                    "nullable": true,
+                    "type": "integer",
+                    "minimum": 50,
+                    "maximum": 20000
                   }
                 },
                 "required": [
@@ -73062,6 +73094,18 @@
                   },
                   "volumes": {
                     "type": "boolean"
+                  },
+                  "cacheKeepGb": {
+                    "nullable": true,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 500
+                  },
+                  "journalKeepMb": {
+                    "nullable": true,
+                    "type": "integer",
+                    "minimum": 50,
+                    "maximum": 20000
                   },
                   "serverIds": {
                     "minItems": 1,

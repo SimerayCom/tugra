@@ -31,8 +31,8 @@ export const JOURNAL_KEEP_MB = 500;
  * Host-side journal trim (runs in the host namespaces: the agent container has no journalctl). Rotating first matters: vacuum
  * only drops archived files, so without it the active journal (often all of it) is never touched. Best effort.
  */
-export function buildJournalVacuumScript(keepMb = JOURNAL_KEEP_MB): string {
-  const mb = Math.max(50, Math.floor(keepMb));
+export function buildJournalVacuumScript(keepMb: number | null = JOURNAL_KEEP_MB): string {
+  const mb = keepMb == null || !Number.isFinite(keepMb) ? JOURNAL_KEEP_MB : Math.min(JOURNAL_KEEP_MB_MAX, Math.max(JOURNAL_KEEP_MB_MIN, Math.floor(keepMb)));
   return `command -v journalctl >/dev/null 2>&1 || exit 0; journalctl --rotate >/dev/null 2>&1; journalctl --vacuum-size=${mb}M 2>&1 | tail -1`;
 }
 
@@ -47,13 +47,24 @@ export const RETAG_RUNNING_IMAGES =
   "case \"$ref\" in tugra_*:*) ;; *) continue;; esac; docker image inspect \"$ref\" >/dev/null 2>&1 && continue; " +
   "id=$(docker inspect -f '{{.Image}}' \"$c\") && docker tag \"$id\" \"$ref\" && echo \"TUGRA_RETAGGED $ref\"; done; true";
 
+/** The bounds a server's own build cache limit is held to (GB). 0 would empty the cache on every run. */
+export const BUILD_CACHE_KEEP_GB_MIN = 1;
+export const BUILD_CACHE_KEEP_GB_MAX = 500;
+/** The bounds a server's own journal limit is held to (MB). */
+export const JOURNAL_KEEP_MB_MIN = 50;
+export const JOURNAL_KEEP_MB_MAX = 20_000;
+
 export function buildCleanupScript({
   volumes,
   retentionHours = DEFAULT_RETENTION_HOURS,
+  cacheKeepGb,
 }: {
   volumes: boolean;
   retentionHours?: number;
+  /** The server's own build cache limit (GB); null or absent = {@link BUILD_CACHE_KEEP_GB}. */
+  cacheKeepGb?: number | null;
 }): string {
+  const keepGb = cacheKeepGb == null || !Number.isFinite(cacheKeepGb) ? BUILD_CACHE_KEEP_GB : Math.min(BUILD_CACHE_KEEP_GB_MAX, Math.max(BUILD_CACHE_KEEP_GB_MIN, Math.floor(cacheKeepGb)));
   const hours = Number.isFinite(retentionHours)
     ? Math.min(MAX_RETENTION_HOURS, Math.max(1, Math.floor(retentionHours)))
     : DEFAULT_RETENTION_HOURS;
@@ -63,7 +74,7 @@ export function buildCleanupScript({
     `docker builder prune -af --filter until=${hours}h`,
     // A size cap on top of the age filter: a server that builds every day never has cache older than the window, so the age
     // filter alone let it grow to 40-70 GB (4 Dec 2026). The newest cache up to the cap stays (fast rebuilds), the rest goes.
-    `docker builder prune -af --keep-storage ${BUILD_CACHE_KEEP_GB}GB`,
+    `docker builder prune -af --keep-storage ${keepGb}GB`,
   ];
   if (volumes) steps.push("docker volume prune -f");
   return `rc=0; ${steps.map((s) => `${s} || rc=1`).join("; ")}; exit $rc`;
