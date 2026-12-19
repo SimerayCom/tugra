@@ -11,6 +11,7 @@ import { sessionGone } from "../../lib/import-recovery";
 import { loadLaunchHandoff, type LaunchHandoff } from "../../lib/launch-handoff";
 import { scopedPlan } from "../../lib/import-scope";
 import { GuidedLaunchForm } from "./guided-launch-form";
+import { RunStatusPill } from "./badges";
 
 /** The guided move's launch page, `/import/guided/new?s=<session>`. What the owner chose on the preview comes from the handoff the preview
  *  saved; the plan is read again here, so a reload keeps the page and a changed source is said before anything is created. */
@@ -37,6 +38,25 @@ function LaunchPageBody() {
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
+  // moves this plan has already started (the page was left while one was being created, or opened again from history)
+  const startedQ = useQuery({ queryKey: ["launch-started", sid], queryFn: () => api.listMigrationRuns({ sessionId: sid, limit: 10 }), enabled: !!sid, retry: false });
+  const started = (startedQ.data ?? []).filter((r) => r.status !== "ABORTING" && r.status !== "ABORTED");
+  const startedNote =
+    started.length > 0 ? (
+      <div role="status" data-testid="launch-started" style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "10px 12px", marginBottom: 14, display: "grid", gap: 6 }}>
+        <span style={{ fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t("migrationRun.launch.page.started")}</span>
+        <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+          {started.map((r) => (
+            <li key={r.id} style={{ fontSize: 13 }}>
+              <Link href={`/import/runs/${r.id}`} className="tg-link">
+                {r.campaign ?? r.sourceHost ?? r.id}
+              </Link>{" "}
+              <RunStatusPill status={r.status} />
+            </li>
+          ))}
+        </ul>
+      </div>
+    ) : null;
   const writable = useMemo(() => servers.filter((s) => s.canWrite).map((s) => ({ id: s.id, name: s.name, teamId: s.teamId, status: s.status, capabilities: s.capabilities, canWrite: s.canWrite })), [servers]);
 
   const shell = (children: React.ReactNode) => <div style={{ padding: "24px 20px", maxWidth: 760, margin: "0 auto" }}>{children}</div>;
@@ -50,6 +70,7 @@ function LaunchPageBody() {
   if (!mine) {
     return shell(
       <SectionCard title={t("migrationRun.launch.page.gone.title")}>
+        {startedNote}
         <p data-testid="launch-gone" style={{ fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5, margin: "0 0 12px" }}>{t("migrationRun.launch.page.gone.body")}</p>
         {back}
       </SectionCard>,
@@ -79,7 +100,10 @@ function LaunchPageBody() {
   }
   const plan = mine.scope ? scopedPlan(full, mine.scope.inScope) : full;
   return shell(
-    <GuidedLaunchForm plan={plan} kind={mine.kind} sessionId={sid} servers={writable} teams={teams} extras={mine.extras} scope={mine.scope} onChangeScope={() => router.push("/import")} onRecheck={() => router.push("/import")} backHref="/import" />,
+    <>
+      {startedNote}
+      <GuidedLaunchForm plan={plan} kind={mine.kind} sessionId={sid} servers={writable} teams={teams} extras={mine.extras} scope={mine.scope} onChangeScope={() => router.push("/import")} onRecheck={() => router.push("/import")} backHref="/import" />
+    </>,
   );
 }
 

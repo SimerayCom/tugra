@@ -115,6 +115,7 @@ export class PrismaRunStore implements RunStore {
         ...(f.status ? { status: f.status } : {}),
         ...(f.live ? { status: { in: [...LIVE_RUN_STATUSES] } } : {}),
         ...(f.campaign ? { campaign: f.campaign } : {}),
+        ...(f.sessionId ? { sessionId: f.sessionId } : {}),
       },
       orderBy: { createdAt: "desc" },
       take: f.limit,

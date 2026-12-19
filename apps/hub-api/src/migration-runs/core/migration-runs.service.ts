@@ -717,6 +717,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       ...(query.status ? { status: query.status } : {}),
       ...(query.active === "true" ? { live: true } : {}),
       ...(query.campaign ? { campaign: query.campaign } : {}),
+      ...(query.sessionId ? { sessionId: query.sessionId } : {}),
       limit: query.active === "false" ? 200 : query.limit,
     });
     const kept = query.active === "false" ? rows.filter((r) => !OPEN_OR_LIVE.has(r.status as RunStatus)).slice(0, query.limit) : rows;

@@ -583,6 +583,8 @@ export const ListMigrationRunsQuerySchema = z.object({
   active: z.enum(["true", "false"]).optional(),
   /** Only the runs of this campaign label. */
   campaign: CampaignSchema.optional(),
+  /** Only the runs created from this import session (the plan the launch page was opened for). */
+  sessionId: Id.optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 export type ListMigrationRunsQuery = z.infer<typeof ListMigrationRunsQuerySchema>;

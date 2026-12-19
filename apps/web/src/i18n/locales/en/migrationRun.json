@@ -626,6 +626,7 @@
     },
     "page": {
       "back": "Back to the review",
+      "started": "This plan has already started a move. Follow it there rather than starting another:",
       "title": "Start the guided move",
       "titleInPlace": "Take over your servers in place",
       "leadInPlace": "Nothing is copied: each server keeps its own machine. Tugra starts what Coolify built, tests it next to Coolify, and takes the ports only after you approve the check.",

@@ -65,6 +65,26 @@ describe("the guided launch page", () => {
     expect(screen.getByText("Take over your servers in place")).toBeTruthy();
   });
 
+  it("shows the move this plan already started, on the form and when the choices from the review are gone", async () => {
+    const list = vi.spyOn(api, "listMigrationRuns").mockResolvedValue([
+      { id: "run1", status: "RUNNING", campaign: "move-23", sourceHost: "coolify.example.com" },
+      { id: "run0", status: "ABORTED", campaign: "move-22", sourceHost: null },
+    ] as never);
+    mount();
+    const note = await screen.findByTestId("launch-started");
+    expect(list).toHaveBeenCalledWith({ sessionId: "session-abc12345", limit: 10 });
+    expect(note.textContent).toMatch(/already started a move/);
+    expect(screen.getByRole("link", { name: "move-23" }).getAttribute("href")).toBe("/import/runs/run1");
+    expect(note.textContent).toContain("Running");
+    expect(screen.queryByRole("link", { name: "move-22" })).toBeNull(); // undone at create: not a move to follow
+    cleanup();
+    saveLaunchHandoff({ kind: "coolify", sessionId: "session-abc12345", planHash: plan.planHash, extras: {}, scope });
+    vi.spyOn(api, "importPlan").mockResolvedValue(plan);
+    mount();
+    expect(await screen.findByTestId("launch-started")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Start the takeover" })).toBeTruthy();
+  });
+
   it("ignores a handoff of another session", async () => {
     saveLaunchHandoff({ kind: "coolify", sessionId: "session-other9999", planHash: plan.planHash, extras: {}, scope });
     const read = vi.spyOn(api, "importPlan").mockResolvedValue(plan);

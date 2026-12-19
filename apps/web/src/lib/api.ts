@@ -3102,12 +3102,13 @@ export const api = {
   },
 
   // ── P7 guided migration runs (Coolify -> Tugra orchestrator; secret-free views, codes + params only) ──
-  listMigrationRuns(filter: { teamId?: string | null; status?: MigrationRunStatus; active?: boolean; campaign?: string; limit?: number } = {}) {
+  listMigrationRuns(filter: { teamId?: string | null; status?: MigrationRunStatus; active?: boolean; campaign?: string; sessionId?: string; limit?: number } = {}) {
     const p = new URLSearchParams();
     if (filter.teamId) p.set("teamId", filter.teamId);
     if (filter.status) p.set("status", filter.status);
     if (filter.active !== undefined) p.set("active", String(filter.active));
     if (filter.campaign) p.set("campaign", filter.campaign);
+    if (filter.sessionId) p.set("sessionId", filter.sessionId);
     if (filter.limit) p.set("limit", String(filter.limit));
     const q = p.toString();
     return apiFetch<MigrationRunSummary[]>(`/migration-runs${q ? `?${q}` : ""}`);

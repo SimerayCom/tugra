@@ -136,6 +136,14 @@ describe("PrismaRunStore", () => {
       await store.list({ actorId: "u1", teamIds: ["t1"], campaign: "wave-1", limit: 5 });
       expect(run.findMany.mock.calls[0][0].where).toMatchObject({ campaign: "wave-1" });
     });
+    it("list filters by the import session a run was created from", async () => {
+      const { store, run } = fake();
+      run.findMany.mockResolvedValue([]);
+      await store.list({ actorId: "u1", teamIds: ["t1"], sessionId: "sess1", limit: 5 });
+      expect(run.findMany.mock.calls[0][0].where).toMatchObject({ actorId: "u1", sessionId: "sess1" });
+      await store.list({ actorId: "u1", teamIds: ["t1"], limit: 5 });
+      expect(run.findMany.mock.calls[1][0].where).not.toHaveProperty("sessionId");
+    });
     it("the migration backfills a lock row for every live run so the rule survives the upgrade", () => {
       const dir = readdirSync(join(__dirname, "../../../prisma/migrations")).find((d) => d.endsWith("_migration_run_multi_host"))!;
       const sql = readFileSync(join(__dirname, "../../../prisma/migrations", dir, "migration.sql"), "utf8");

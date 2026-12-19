@@ -148,6 +148,8 @@ export interface ListRunsFilter {
   status?: RunStatus;
   live?: boolean;
   campaign?: string;
+  /** Only the runs created from this import session (the launch page shows the move a plan already started). */
+  sessionId?: string;
   limit: number;
 }
 
