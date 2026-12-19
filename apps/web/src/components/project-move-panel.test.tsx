@@ -807,3 +807,34 @@ describe("ProjectMovePanel: a database's dump and restore show their bytes", () 
     expect(screen.getByText("No answer")).toBeTruthy();
   });
 });
+
+describe("ProjectMovePanel: earlier moves", () => {
+  it("lists every earlier move of the project with its date, the servers, how it ended and its report", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([
+      move({ id: "m3", phase: "COMPLETED", createdAt: "2026-12-10T09:00:00Z", finishedAt: "2026-12-10T09:20:00Z", sourceServerId: "s2", targetServerId: "s1" }),
+      move({ id: "m2", phase: "ROLLED_BACK", failureCode: "db_restore_failed", createdAt: "2026-12-05T08:00:00Z", finishedAt: "2026-12-05T08:10:00Z" }),
+      move({ id: "m1", phase: "COMPLETED", createdAt: "2026-11-26T00:00:00Z", finishedAt: "2026-11-26T00:30:00Z" }),
+    ]);
+    show();
+    const list = await screen.findByRole("list", { name: "Earlier moves" });
+    const rows = Array.from(list.querySelectorAll(":scope > li")) as HTMLElement[];
+    expect(rows).toHaveLength(2); // the newest is the card above, not repeated
+    expect(rows[0].textContent).toContain("2026-12-05");
+    await waitFor(() => expect(rows[0].textContent).toContain("old-box → new-box"));
+    expect(within(rows[0]).getAllByText("Rolled back").length).toBeGreaterThan(0);
+    expect(rows[1].textContent).toContain("2026-11-26");
+    // the report of an earlier move opens in place
+    const details = rows[0].querySelector("details")!;
+    expect(details.open).toBe(false);
+    fireEvent.click(within(rows[0]).getByText("Show report"));
+    expect(details.open).toBe(true);
+    expect(within(details).getByText("main-db")).toBeTruthy();
+  });
+
+  it("shows no earlier list for a project moved once or never", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED" })]);
+    show();
+    await screen.findByTestId("project-move-progress");
+    expect(screen.queryByRole("list", { name: "Earlier moves" })).toBeNull();
+  });
+});

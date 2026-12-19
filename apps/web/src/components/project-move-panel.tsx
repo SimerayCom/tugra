@@ -78,6 +78,31 @@ function consistencyLine(t: ReturnType<typeof useT>, c: NonNullable<ProjectMoveC
   return t("projectMove.report.consistencyMixed", { objects: c.objects, exact: c.exactObjects, rows: c.rows, estimated: c.estimatedObjects }) + spaces;
 }
 
+/** Every earlier move of the project, newest first: when it ran, from which server to which, how it ended, and its report on demand. */
+function EarlierMoves({ moves, serverName }: { moves: ProjectMoveView[]; serverName: (id: string) => string }) {
+  const t = useT();
+  return (
+    <div style={{ marginTop: 16 }}>
+      <h4 style={{ fontSize: 12.5, fontWeight: 600, margin: "0 0 6px" }}>{t("projectMove.earlier")}</h4>
+      <ul aria-label={t("projectMove.earlier")} style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {moves.map((m) => (
+          <li key={m.id} style={{ borderTop: "1px solid var(--c-bd)", padding: "8px 0" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12.5 }}>
+              <span className="mono" style={dim}>{m.createdAt.slice(0, 10)}</span>
+              <span>{t("projectMove.earlierRoute", { from: serverName(m.sourceServerId), to: serverName(m.targetServerId) })}</span>
+              <Badge tone={PHASE_TONE[m.phase]}>{t(`projectMove.phase.${m.phase}`)}</Badge>
+            </div>
+            <details style={{ marginTop: 4 }}>
+              <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--c-tx2)" }}>{t("projectMove.earlierReport")}</summary>
+              <Progress move={m} />
+            </details>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Progress({ move }: { move: ProjectMoveView }) {
   const t = useT();
   const warnings = move.report?.warnings ?? [];
@@ -182,12 +207,14 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
     });
   };
 
-  const servers = useQuery({ queryKey: ["servers", "team", teamId], queryFn: () => api.listServers({ teamId }), enabled: open });
   const moves = useQuery({
     queryKey: ["project-moves", projectId],
     queryFn: () => api.projectMoveList(projectId),
     refetchInterval: (q) => (moveIsActive(q.state.data?.[0]) ? 3000 : false),
   });
+  const earlier = moves.data?.slice(1) ?? [];
+  // the server names: for the form, and for the earlier moves' from → to
+  const servers = useQuery({ queryKey: ["servers", "team", teamId], queryFn: () => api.listServers({ teamId }), enabled: open || earlier.length > 0 });
   const last = moves.data?.[0] ?? null;
   const chosenPorts = Object.fromEntries(Object.entries(dbPorts).filter((e): e is [string, ProjectMoveDbPortChoice] => !!e[1]));
   const portsBody = Object.keys(chosenPorts).length ? { dbPorts: chosenPorts } : {};
@@ -347,6 +374,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
         </div>
       )}
       {err && <p role="alert" style={note("var(--c-r)")}>{t(moveErrorKey(err))}</p>}
+      {earlier.length > 0 && <EarlierMoves moves={earlier} serverName={(id) => (servers.data ?? []).find((x) => x.id === id)?.name ?? id} />}
     </SectionCard>
   );
 }

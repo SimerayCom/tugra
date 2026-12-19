@@ -1,6 +1,9 @@
 {
   "title": "Move a project",
   "subtitle": "Move a project and everything under it to another server.",
+  "earlier": "Earlier moves",
+  "earlierRoute": "{from} → {to}",
+  "earlierReport": "Show report",
   "phase": {
     "QUEUED": "Waiting",
     "PRECHECK": "Checking",
