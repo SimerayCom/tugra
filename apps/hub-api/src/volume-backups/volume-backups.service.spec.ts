@@ -60,6 +60,15 @@ describe("VolumeBackupsService.importFromUrl", () => {
     expect(t.agentWs.sendCommand).not.toHaveBeenCalled();
   });
 
+  it("a compose app imports into one of its own named volumes (its real docker name), never an external one", async () => {
+    const compose = "services:\n  db:\n    image: postgres:16\n    volumes: [\"pgdata:/data\"]\nvolumes:\n  pgdata: {}\n  shared:\n    external: true\n";
+    const t = make({ app: { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", source: "COMPOSE", composeFile: compose, volumes: [] } });
+    await t.service.importFromUrl("u1", "a1", { ...input, volumeName: "pgdata" });
+    expect(String((t.agentWs.sendCommand as jest.Mock).mock.calls[0][1])).toContain("tugra_a1_pgdata");
+    await expect(t.service.importFromUrl("u1", "a1", { ...input, volumeName: "shared" })).rejects.toBeInstanceOf(BadRequestException);
+    expect(t.agentWs.sendCommand).toHaveBeenCalledTimes(1);
+  });
+
   it("dispatches the import for the app's docker volume under the 'backup' capability + audits", async () => {
     const t = make();
     await t.service.importFromUrl("u1", "a1", { ...input });
@@ -92,9 +101,9 @@ describe("VolumeBackupsService.importFromUrl", () => {
 describe("VolumeBackupsService.restore", () => {
   type Send = { exitCode: number; output: string };
   function setup(
-    opts: { send?: Send; sendImpl?: () => Promise<Send>; backup?: Record<string, unknown> | null; requirePermThrows?: boolean } = {},
+    opts: { send?: Send; sendImpl?: () => Promise<Send>; backup?: Record<string, unknown> | null; requirePermThrows?: boolean; app?: Record<string, unknown> } = {},
   ) {
-    const app = { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", volumes: [{ name: "data", path: "/data" }] };
+    const app = opts.app ?? { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", volumes: [{ name: "data", path: "/data" }] };
     const backup = opts.backup === undefined ? { id: "vb1", appId: "a1", volumeName: "data", filename: "20260101.tar.gz", destinationId: null } : opts.backup;
     const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
     const prisma = {
@@ -113,6 +122,20 @@ describe("VolumeBackupsService.restore", () => {
     const service = new VolumeBackupsService(prisma, access, audit, agentWs, runner, {} as unknown as VolumeBackupSchedulerService, fakeAlerts);
     return { service, agentWs, audit };
   }
+
+  it("a compose app's backup goes back into the stack's own volume (its real docker name), never a plain app's name", async () => {
+    const compose = "services:\n  db:\n    image: postgres:16\n    volumes: [\"pgdata:/var/lib/postgresql/data\"]\nvolumes:\n  pgdata: {}\n  shared:\n    external: true\n";
+    const app = { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", source: "COMPOSE", composeFile: compose, volumes: [] };
+    const t = setup({ app, backup: { id: "vb1", appId: "a1", volumeName: "pgdata", filename: "20260101.tar.gz", destinationId: null } });
+    await t.service.restore("u1", "a1", "vb1");
+    const script = String((t.agentWs.sendCommand as jest.Mock).mock.calls[0][1]);
+    expect(script).toContain("tugra_a1_pgdata");
+    expect(script).not.toContain("tugra_appv_a1_pgdata");
+    // a backup of a volume the app no longer has (or an external one) is not restored anywhere
+    const gone = setup({ app, backup: { id: "vb2", appId: "a1", volumeName: "shared", filename: "x.tar.gz", destinationId: null } });
+    await expect(gone.service.restore("u1", "a1", "vb2")).rejects.toBeInstanceOf(NotFoundException);
+    expect(gone.agentWs.sendCommand).not.toHaveBeenCalled();
+  });
 
   it("requires the backups permission — nothing is dispatched", async () => {
     const t = setup({ requirePermThrows: true });

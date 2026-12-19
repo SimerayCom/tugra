@@ -5,7 +5,7 @@ import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
-import { appVolumeName, type AppVolume } from "../deploy/deploy-script";
+import { backupVolumesOf, type BackupVolume } from "./backup-volumes";
 import { LOCAL_DEST, objectKey, type DestinationSpec } from "../backups/destination";
 import { resolveDestinationSpec } from "../backups/destination-resolver";
 import { gpgMissingTail, scrubRunOutput } from "../backups/backup-script";
@@ -37,8 +37,9 @@ export class VolumeBackupRunnerService {
     private readonly alerts: BackupAlertsService,
   ) {}
 
-  volumesOf(app: Application): AppVolume[] {
-    return Array.isArray(app.volumes) ? (app.volumes as unknown as AppVolume[]) : [];
+  /** The volumes this app's backups cover (a compose app's named volumes included): see backupVolumesOf. */
+  volumesOf(app: Application): BackupVolume[] {
+    return backupVolumesOf(app);
   }
 
   async destinationSpec(app: Application): Promise<DestinationSpec> {
@@ -122,7 +123,7 @@ export class VolumeBackupRunnerService {
         if (destError) throw new Error(destError);
         const r = await this.agentWs.sendCommand(
           app.serverId,
-          buildVolumeBackupScript(app.id, v.name, appVolumeName(app, v.name), filename, dest, sizeNonce),
+          buildVolumeBackupScript(app.id, v.name, v.dockerName, filename, dest, sizeNonce),
           "backup",
           BACKUP_TIMEOUT_MS,
         );

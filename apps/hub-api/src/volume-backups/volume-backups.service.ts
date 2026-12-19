@@ -10,6 +10,7 @@ import { loadProjectCtx } from "../common/resource-project";
 import { assertNoActiveMove } from "../common/app-move-guard";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { appVolumeName } from "../deploy/deploy-script";
+import { backupVolumesOf } from "./backup-volumes";
 import { buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
 import { VolumeBackupRunnerService } from "./volume-backup-runner.service";
 import { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
@@ -137,6 +138,11 @@ export class VolumeBackupsService {
     if (!backup) throw new NotFoundException("backup not found");
     // One restore per (app, volume) at a time — two concurrent wipe+extracts into the same volume corrupt
     // each other.
+    // The volume the data goes back into: a compose app's own named volume (its real docker name) and nothing else; a plain app's
+    // declared volume, named as before (also one it no longer declares, as before).
+    const target =
+      backupVolumesOf(app).find((v) => v.name === backup.volumeName)?.dockerName ?? (app.source === "COMPOSE" ? null : appVolumeName(app, backup.volumeName));
+    if (!target) throw new NotFoundException("this backup's volume is not one of the app's volumes any more");
     const lockKey = `${appId}:${backup.volumeName}`;
     if (this.restoreInFlight.has(lockKey)) throw new ConflictException("a restore is already running for this volume");
     this.restoreInFlight.add(lockKey);
@@ -158,7 +164,7 @@ export class VolumeBackupsService {
       try {
         r = await this.agentWs.sendCommand(
           app.serverId,
-          buildVolumeRestoreScript(app.id, backup.volumeName, appVolumeName(app, backup.volumeName), backup.filename, dest, restoreId),
+          buildVolumeRestoreScript(app.id, backup.volumeName, target, backup.filename, dest, restoreId),
           "backup",
           timeoutMs,
         );
@@ -244,13 +250,12 @@ export class VolumeBackupsService {
   ): Promise<{ ok: boolean; exitCode: number; tail: string }> {
     const app = await this.requireWrite(userId, appId);
     await assertNoActiveMove(this.prisma, appId); // the import overwrites a volume a move may be copying
-    const declared =
-      Array.isArray(app.volumes) &&
-      (app.volumes as Array<{ name?: string }>).some((v) => v?.name === input.volumeName);
-    if (!declared) throw new BadRequestException("unknown volume for this app");
+    // only one of the app's own volumes (a compose app's named volumes included, never an external one): no arbitrary-volume write
+    const target = backupVolumesOf(app).find((v) => v.name === input.volumeName);
+    if (!target) throw new BadRequestException("unknown volume for this app");
     const r = await this.agentWs.sendCommand(
       app.serverId,
-      buildVolumeImportScript(appVolumeName(app, input.volumeName), input.url, randomUUID().replace(/-/g, ""), {
+      buildVolumeImportScript(target.dockerName, input.url, randomUUID().replace(/-/g, ""), {
         encrypted: input.encrypted,
         key: input.encryptionKey ?? "",
         gzip: input.gzip,

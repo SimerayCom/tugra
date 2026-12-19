@@ -1,3 +1,4 @@
+import { backupVolumesOf } from "../volume-backups/backup-volumes";
 import { isReservedName } from "../deploy/reserved-names";
 import { sourceUsableBy } from "../git-sources/source-scope";
 import type { PrProvider } from "../webhooks/pr-events";
@@ -339,6 +340,8 @@ export const AppViewSchema = z.object({
     z.object({
       key: z.string(),
       browsable: z.boolean(),
+      // Whether the app's volume backups cover it (every named volume the stack owns; never an external one).
+      backedUp: z.boolean(),
       mounts: z.array(z.object({ service: z.string(), path: z.string() })),
     }),
   ),
@@ -6752,9 +6755,10 @@ export class ApplicationsService {
 
   /** The named volumes a COMPOSE app declares, for the Files tab (empty for non-compose). The real
    *  docker name stays server-side; only the key, mount points and a browsable flag are exposed. */
-  private composeVolumesView(app: Application): { key: string; browsable: boolean; mounts: { service: string; path: string }[] }[] {
+  private composeVolumesView(app: Application): { key: string; browsable: boolean; backedUp: boolean; mounts: { service: string; path: string }[] }[] {
     if (app.source !== "COMPOSE") return [];
-    return composeVolumes(app).map((v) => ({ key: v.key, browsable: v.browsable, mounts: v.mounts }));
+    const backed = new Set(backupVolumesOf(app).map((v) => v.name));
+    return composeVolumes(app).map((v) => ({ key: v.key, browsable: v.browsable, backedUp: backed.has(v.key), mounts: v.mounts }));
   }
 
   private appConfigMounts(app: Application): AppConfigMount[] {

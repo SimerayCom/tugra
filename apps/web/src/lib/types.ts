@@ -2314,7 +2314,7 @@ export interface Application {
   volumes: AppVolume[];
   hostMounts: HostMount[];
   // Named volumes a COMPOSE app declares (empty for non-compose); browsable=false → external/custom.
-  composeVolumes: { key: string; browsable: boolean; mounts: { service: string; path: string }[] }[];
+  composeVolumes: { key: string; browsable: boolean; backedUp?: boolean; mounts: { service: string; path: string }[] }[];
   hasConfigMounts: boolean;
   hasGitToken: boolean;
   hasGitSshKey: boolean;

@@ -19867,6 +19867,7 @@ export interface operations {
                         composeVolumes: {
                             key: string;
                             browsable: boolean;
+                            backedUp: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -20257,6 +20258,7 @@ export interface operations {
                         composeVolumes: {
                             key: string;
                             browsable: boolean;
+                            backedUp: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -20748,6 +20750,7 @@ export interface operations {
                         composeVolumes: {
                             key: string;
                             browsable: boolean;
+                            backedUp: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -21194,6 +21197,7 @@ export interface operations {
                         composeVolumes: {
                             key: string;
                             browsable: boolean;
+                            backedUp: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -28635,6 +28639,7 @@ export interface operations {
                             composeVolumes: {
                                 key: string;
                                 browsable: boolean;
+                                backedUp: boolean;
                                 mounts: {
                                     service: string;
                                     path: string;
@@ -29010,6 +29015,7 @@ export interface operations {
                         composeVolumes: {
                             key: string;
                             browsable: boolean;
+                            backedUp: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -29454,6 +29460,7 @@ export interface operations {
                         composeVolumes: {
                             key: string;
                             browsable: boolean;
+                            backedUp: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -29956,6 +29963,7 @@ export interface operations {
                         composeVolumes: {
                             key: string;
                             browsable: boolean;
+                            backedUp: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -32216,6 +32224,7 @@ export interface operations {
                         composeVolumes: {
                             key: string;
                             browsable: boolean;
+                            backedUp: boolean;
                             mounts: {
                                 service: string;
                                 path: string;

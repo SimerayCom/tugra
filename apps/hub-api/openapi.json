@@ -16122,6 +16122,9 @@
                             "browsable": {
                               "type": "boolean"
                             },
+                            "backedUp": {
+                              "type": "boolean"
+                            },
                             "mounts": {
                               "type": "array",
                               "items": {
@@ -16145,6 +16148,7 @@
                           "required": [
                             "key",
                             "browsable",
+                            "backedUp",
                             "mounts"
                           ],
                           "additionalProperties": false
@@ -17700,6 +17704,9 @@
                           "browsable": {
                             "type": "boolean"
                           },
+                          "backedUp": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -17723,6 +17730,7 @@
                         "required": [
                           "key",
                           "browsable",
+                          "backedUp",
                           "mounts"
                         ],
                         "additionalProperties": false
@@ -19317,6 +19325,9 @@
                           "browsable": {
                             "type": "boolean"
                           },
+                          "backedUp": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -19340,6 +19351,7 @@
                         "required": [
                           "key",
                           "browsable",
+                          "backedUp",
                           "mounts"
                         ],
                         "additionalProperties": false
@@ -20939,6 +20951,9 @@
                           "browsable": {
                             "type": "boolean"
                           },
+                          "backedUp": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -20962,6 +20977,7 @@
                         "required": [
                           "key",
                           "browsable",
+                          "backedUp",
                           "mounts"
                         ],
                         "additionalProperties": false
@@ -33334,6 +33350,9 @@
                               "browsable": {
                                 "type": "boolean"
                               },
+                              "backedUp": {
+                                "type": "boolean"
+                              },
                               "mounts": {
                                 "type": "array",
                                 "items": {
@@ -33357,6 +33376,7 @@
                             "required": [
                               "key",
                               "browsable",
+                              "backedUp",
                               "mounts"
                             ],
                             "additionalProperties": false
@@ -34814,6 +34834,9 @@
                           "browsable": {
                             "type": "boolean"
                           },
+                          "backedUp": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -34837,6 +34860,7 @@
                         "required": [
                           "key",
                           "browsable",
+                          "backedUp",
                           "mounts"
                         ],
                         "additionalProperties": false
@@ -36364,6 +36388,9 @@
                             "browsable": {
                               "type": "boolean"
                             },
+                            "backedUp": {
+                              "type": "boolean"
+                            },
                             "mounts": {
                               "type": "array",
                               "items": {
@@ -36387,6 +36414,7 @@
                           "required": [
                             "key",
                             "browsable",
+                            "backedUp",
                             "mounts"
                           ],
                           "additionalProperties": false
@@ -37999,6 +38027,9 @@
                           "browsable": {
                             "type": "boolean"
                           },
+                          "backedUp": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -38022,6 +38053,7 @@
                         "required": [
                           "key",
                           "browsable",
+                          "backedUp",
                           "mounts"
                         ],
                         "additionalProperties": false
@@ -42604,6 +42636,9 @@
                           "browsable": {
                             "type": "boolean"
                           },
+                          "backedUp": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -42627,6 +42662,7 @@
                         "required": [
                           "key",
                           "browsable",
+                          "backedUp",
                           "mounts"
                         ],
                         "additionalProperties": false

@@ -50,7 +50,7 @@ import { ContainerLabelsCard } from "../../../../components/container-labels-car
 import { DomainCard } from "../../../../components/domain-card";
 import { Tabs } from "../../../../components/tabs-nav";
 import { ConfigLayout } from "../../../../components/config-layout";
-import { CONFIG_GROUP_KEYS, visibleConfigGroups, type ConfigCardId } from "../../../../lib/config-groups";
+import { CONFIG_GROUP_KEYS, backupVolumes, visibleConfigGroups, type ConfigCardId } from "../../../../lib/config-groups";
 import { resolveTab } from "../../../../lib/tab-param";
 import { LayoutDashboard, Settings2, Rocket, Activity, BarChart3, ScrollText, FolderOpen, Hammer, RotateCw, Play, Square, Terminal, CloudDownload, CloudUpload, Pencil, Trash2, Copy } from "lucide-react";
 import { CONFIG_GROUP_ICONS, actionGroup, actionGroupSep } from "./app-detail-shared";
@@ -351,7 +351,7 @@ export default function AppDetailPage() {
     volumes: () => <VolumesCard id={id} volumes={appData.volumes} />,
     hostMounts: () => <HostMountsCard id={id} hostMounts={appData.hostMounts} />,
     volumeBackups: () => (
-      <VolumeBackupsCard id={id} volumes={appData.volumes} teamId={appData.teamId} />
+      <VolumeBackupsCard id={id} volumes={backupVolumes(appData)} teamId={appData.teamId} />
     ),
     configMounts: () => <ConfigMountsCard id={id} onDeploy={() => onDeploy()} />,
     healthCheck: () => (

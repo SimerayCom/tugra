@@ -78,6 +78,8 @@ export interface ConfigGatingFacts {
   domain: string | null;
   domainKind: string | null;
   volumes: readonly unknown[];
+  /** A COMPOSE app's named volumes; `backedUp` = its volume backups cover it (the hub decides: never an external volume). */
+  composeVolumes?: ReadonlyArray<{ key: string; backedUp?: boolean; mounts: ReadonlyArray<{ service: string; path: string }> }>;
   hasConfigMounts: boolean;
   composePath: string | null; // set → a COMPOSE app sourced from git (editable source), vs a pasted compose
   /** Set → a compose stack still adopted from Coolify (its files and networks stay as they are): no database link until it is taken over. */
@@ -85,6 +87,13 @@ export interface ConfigGatingFacts {
 }
 
 const notCompose = (a: ConfigGatingFacts) => a.source !== "COMPOSE";
+
+/** The volumes an app's volume backups cover, as the backup card lists them: a plain app's declared volumes; a compose app's named
+ *  volumes the hub backs up (at the first path a service mounts them). */
+export function backupVolumes(a: Pick<ConfigGatingFacts, "source" | "volumes" | "composeVolumes">): { name: string; path: string }[] {
+  if (a.source === "COMPOSE") return (a.composeVolumes ?? []).filter((v) => v.backedUp).map((v) => ({ name: v.key, path: v.mounts[0]?.path ?? "" }));
+  return (a.volumes as ReadonlyArray<{ name: string; path: string }>).map((v) => ({ name: v.name, path: v.path }));
+}
 /** A COMPOSE app sourced from git edits its repo/branch/path like a GIT app (vs a pasted compose). */
 const isGitCompose = (a: ConfigGatingFacts) => a.source === "COMPOSE" && !!a.composePath;
 
@@ -157,7 +166,8 @@ export const CONFIG_CARDS: { id: ConfigCardId; group: ConfigGroupKey; visible: (
   { id: "volumes", group: "storage", visible: notCompose },
   // Host folder bind-mounts (e.g. a media library) — docker-run apps only; a COMPOSE stack declares its own.
   { id: "hostMounts", group: "storage", visible: notCompose },
-  { id: "volumeBackups", group: "storage", visible: (a) => notCompose(a) && a.volumes.length > 0 },
+  // Volume backups: a plain app's declared volumes, or the named volumes of a compose stack (the hub never takes an external one).
+  { id: "volumeBackups", group: "storage", visible: (a) => backupVolumes(a).length > 0 },
   { id: "configMounts", group: "storage", visible: (a) => a.source === "COMPOSE" && a.canWrite && a.hasConfigMounts },
   // Health & Resources
   { id: "healthCheck", group: "health-resources", visible: notCompose },

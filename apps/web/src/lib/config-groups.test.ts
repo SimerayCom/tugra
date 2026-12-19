@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  backupVolumes,
   CONFIG_CARDS,
   CONFIG_GROUPS,
   CONFIG_GROUP_KEYS,
@@ -121,6 +122,17 @@ describe("visibleConfigGroups", () => {
     expect(group(facts({ domain: null }), "domains")?.cardIds ?? []).not.toContain("customCert");
     expect(group(facts({ isPreview: true }), "domains")?.cardIds ?? []).not.toContain("customCert");
     expect(group(facts({ canWrite: false }), "domains")?.cardIds ?? []).not.toContain("customCert");
+  });
+
+  it("volumeBackups appears for a compose app whose named volumes are backed up, and its card is offered exactly those", () => {
+    const compose = facts({ source: "COMPOSE", volumes: [], composeVolumes: [
+      { key: "pgdata", backedUp: true, mounts: [{ service: "db", path: "/var/lib/postgresql/data" }] },
+      { key: "shared", backedUp: false, mounts: [{ service: "web", path: "/shared" }] },
+    ] });
+    expect(group(compose, "storage")!.cardIds).toContain("volumeBackups");
+    expect(backupVolumes(compose)).toEqual([{ name: "pgdata", path: "/var/lib/postgresql/data" }]);
+    expect(group(facts({ source: "COMPOSE", volumes: [], composeVolumes: [{ key: "shared", backedUp: false, mounts: [] }] }), "storage")?.cardIds ?? []).not.toContain("volumeBackups");
+    expect(backupVolumes(facts())).toEqual([{ name: "data", path: "/data" }]);
   });
 
   it("volumeBackups appears only when there is at least one volume", () => {
