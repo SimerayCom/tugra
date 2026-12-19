@@ -58,6 +58,7 @@ describe("instance update status (e2e)", () => {
         updateAvailable: false, // report-only, never a downgrade
         changelogUrl: null,
         autoUpdate: expect.any(Boolean),
+        agentAutoUpdate: null, // the agents follow the hub's choice until the owner sets theirs
         notice: null, // no signed check has run in test
         checksEnabled: false, // hard-off in test
         checkIntervalMin: 60,
