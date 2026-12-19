@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -127,7 +128,7 @@ func TestLegacyFrameAfterV2IsIgnored(t *testing.T) {
 func TestLegacyFrameIsSanitised(t *testing.T) {
 	e := newDFEnv(t)
 	e.df.handleLegacy(context.Background(), protocol.ServerMsg{Type: "log_drains", Drains: []protocol.DrainCfg{
-		{ID: "ok", Type: "loki", Endpoint: "https://l", Token: "t", Scope: "app", Match: &protocol.DrainMatch{Names: []string{"x"}}, Egress: "any", Host: "h"},
+		{ID: "ok", Type: "loki", Endpoint: "https://l", Token: "t", Scope: "app", Match: &protocol.DrainMatch{Names: []string{"x"}}, Egress: "any", Host: "h", Adopted: []protocol.DrainAdopt{{Project: "p", Store: "s"}}},
 		{ID: "legacy-upper", Type: "HTTP", Endpoint: "https://h"},
 		{ID: "empty-type", Endpoint: "https://e"},
 		{ID: "syslog", Type: "syslog", Endpoint: "h:514", Options: &protocol.DrainOptions{Proto: "udp"}},
@@ -138,7 +139,8 @@ func TestLegacyFrameIsSanitised(t *testing.T) {
 		t.Fatalf("NET types must be dropped from a legacy frame: %+v", got)
 	}
 	// only the four legacy fields survive: no scope/match/egress/host/options can ride an unsigned frame
-	if got[0] != (protocol.DrainCfg{ID: "ok", Type: "loki", Endpoint: "https://l", Token: "t"}) {
+	// (DeepEqual: the config holds a list, the adopted stacks, which an unsigned frame can never carry either)
+	if !reflect.DeepEqual(got[0], protocol.DrainCfg{ID: "ok", Type: "loki", Endpoint: "https://l", Token: "t"}) {
 		t.Fatalf("legacy drain not stripped: %+v", got[0])
 	}
 }
