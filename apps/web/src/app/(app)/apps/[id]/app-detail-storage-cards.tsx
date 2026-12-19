@@ -126,6 +126,8 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
   const [schedule, setSchedule] = useState<ScheduleValue>(scheduleFromFields(null, null));
   const [retention, setRetention] = useState<RetentionValue>(retentionFromFields(null, null, null));
   const [dest, setDest] = useState("");
+  // stop the containers that mount a volume while it is copied (a consistent copy; the app is down meanwhile)
+  const [quiesce, setQuiesce] = useState(false);
   // Hydrate the form ONCE per app. A later refetch (window focus, or a per-volume policy save invalidating this
   // query) must not overwrite the operator's unsaved schedule/retention/destination edits; the card's own save
   // leaves the form already holding the saved values.
@@ -137,6 +139,7 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
     setSchedule(scheduleFromFields(cfg.intervalHours, cfg.cron));
     setRetention(retentionFromFields(cfg.retention, cfg.retentionDays, cfg.maxSizeGb));
     setDest(cfg.destinationId ?? "");
+    setQuiesce(cfg.quiesce === "stop");
   }, [cfg, id]);
   const invalidate = () => qc.invalidateQueries({ queryKey: ["volBackups", id] });
   // The backup call returns once the run has finished, so the toast reports the outcome (a FAILED run is not an HTTP error).
@@ -175,7 +178,7 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
   const save = useMutation({
     mutationFn: () => {
       const r = retentionToFields(retention);
-      return api.setVolumeBackupConfig(id, { enabled: sched, ...scheduleToFields(schedule), retention: r.retention ?? 7, retentionDays: r.retentionDays, maxSizeGb: r.maxSizeGb, destinationId: dest || null });
+      return api.setVolumeBackupConfig(id, { enabled: sched, ...scheduleToFields(schedule), retention: r.retention ?? 7, retentionDays: r.retentionDays, maxSizeGb: r.maxSizeGb, destinationId: dest || null, quiesce: quiesce ? "stop" : "none" });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["app", id] }); qc.invalidateQueries({ queryKey: ["volBackupConfig", id] }); },
     meta: { successMessage: t("apps.saved") },
@@ -272,6 +275,13 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
         saving={save.isPending}
         error={save.isError ? (save.error as Error).message : null}
       >
+        <div style={{ display: "grid", gap: 2 }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", minHeight: 32 }}>
+            <input type="checkbox" checked={quiesce} onChange={(e) => setQuiesce(e.target.checked)} />
+            {t("apps.volBackupQuiesce")}
+          </label>
+          <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("apps.volBackupQuiesceDesc")}</span>
+        </div>
         <VolumePolicyTable appId={id} volumes={volumes} policies={cfg?.policies ?? []} />
       </BackupPolicyCard>
 

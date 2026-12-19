@@ -94,6 +94,23 @@ describe("VolumeBackupRunnerService.runBackup — aggregated notification", () =
     expect(typeof ctx.sizeBytes).toBe("string"); // BigInt would throw when the queue serializes
   });
 
+  it("stops the containers for the copy only when the app asks for it (quiesce: stop)", async () => {
+    const send = jest.fn(sized(1048576));
+    const { svc } = make(send);
+    await svc.runBackup("app1", "u1");
+    expect(send.mock.calls.every((c) => !String(c[1]).includes("TUGRA_QUIESCE"))).toBe(true);
+    Object.assign(app, { volumeBackupQuiesce: "stop" });
+    try {
+      const send2 = jest.fn(sized(1048576));
+      const b = make(send2);
+      await b.svc.runBackup("app1", "u1");
+      expect(send2.mock.calls.length).toBeGreaterThan(0);
+      expect(send2.mock.calls.every((c) => String(c[1]).includes("docker stop -t 30"))).toBe(true);
+    } finally {
+      delete (app as Record<string, unknown>).volumeBackupQuiesce;
+    }
+  });
+
   it("fires volume_backup_failed listing the failed volumes when any volume fails (size dropped)", async () => {
     // first volume OK, second exits non-zero → the run is reported as failed
     const send = jest

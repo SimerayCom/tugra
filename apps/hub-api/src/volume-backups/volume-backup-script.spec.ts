@@ -385,3 +385,51 @@ describe("a compose service's database dump", () => {
     expect(dumpBackupFilename("2026", ENC)).toBe("2026.dump.gz.gpg");
   });
 });
+
+describe("volume backup: stop-copy-start (quiesce: stop)", () => {
+  const { quiesceLines } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
+  const fs = jest.requireActual("node:fs") as typeof import("node:fs");
+  const os = jest.requireActual("node:os") as typeof import("node:os");
+  const path = jest.requireActual("node:path") as typeof import("node:path");
+  /** Runs the lines then the copy (`ok` or a failing one) with a docker that lists `running` and logs what it is asked. */
+  const run = (running: string, copyOk: boolean): { log: string; out: string; code: number } => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbq-"));
+    fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1" = ps ] && printf '%s' "${running}"\nexit 0\n`, { mode: 0o755 });
+    const script = ["set -e", ...quiesceLines("shop_data"), copyOk ? "echo copied" : "false"].join("\n");
+    let out = "";
+    let code = 0;
+    try {
+      out = execFileSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin` }, encoding: "utf8" });
+    } catch (e) {
+      out = String((e as { stdout?: string }).stdout ?? "");
+      code = (e as { status?: number }).status ?? 1;
+    }
+    const log = fs.existsSync(path.join(dir, "log")) ? fs.readFileSync(path.join(dir, "log"), "utf8") : "";
+    return { log, out, code };
+  };
+
+  it("stops the running containers that mount the volume, copies, and starts the same ones again", () => {
+    const r = run("c1\nc2\n", true);
+    expect(r.code).toBe(0);
+    expect(r.log.split("\n").filter(Boolean)).toEqual(["ps -q --filter volume=shop_data", "stop -t 30 c1 c2", "start c1 c2"]);
+    expect(r.out).toContain("TUGRA_QUIESCE stopped=2");
+    expect(r.out).toContain("TUGRA_QUIESCE started=2");
+  });
+
+  it("starts them again when the copy fails (the backup fails, the app does not stay down)", () => {
+    const r = run("c1\n", false);
+    expect(r.code).not.toBe(0);
+    expect(r.log).toContain("start c1");
+  });
+
+  it("with nothing running, stops and starts nothing", () => {
+    const r = run("", true);
+    expect(r.log.split("\n").filter(Boolean)).toEqual(["ps -q --filter volume=shop_data"]);
+    expect(r.out).toContain("TUGRA_QUIESCE stopped=0");
+  });
+
+  it("is off unless asked: the default script stops nothing", () => {
+    expect(buildVolumeBackupScript("a1", "data", "shop_data", "f.tar.gz", LOCAL)).not.toContain("TUGRA_QUIESCE");
+    expect(buildVolumeBackupScript("a1", "data", "shop_data", "f.tar.gz", LOCAL, undefined, "stop")).toContain("docker stop -t 30");
+  });
+});

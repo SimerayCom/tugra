@@ -49,7 +49,25 @@ describe("VolumeBackupsCard (rebuilt on the shared policy components)", () => {
     fireEvent.change(screen.getByLabelText("Max total size (GB)"), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(set).toHaveBeenCalled());
-    expect(set).toHaveBeenCalledWith("a1", { enabled: true, intervalHours: null, cron: "0 3 * * *", retention: 7, retentionDays: 30, maxSizeGb: 20, destinationId: null });
+    expect(set).toHaveBeenCalledWith("a1", { enabled: true, intervalHours: null, cron: "0 3 * * *", retention: 7, retentionDays: 30, maxSizeGb: 20, destinationId: null, quiesce: "none" });
+  });
+
+  it("saves 'stop the app while a volume is copied', and reads it back checked", async () => {
+    const set = vi.spyOn(api, "setVolumeBackupConfig").mockResolvedValue({} as never);
+    show();
+    await waitFor(() => expect((screen.getByLabelText("Every (hours)") as HTMLInputElement).value).toBe("12"));
+    const box = screen.getByLabelText("Stop the app while a volume is copied") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByText(/started again right after, even when the copy fails/)).toBeTruthy();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", expect.objectContaining({ quiesce: "stop" })));
+  });
+
+  it("a stored stop-copy-start setting loads checked", async () => {
+    (api.getVolumeBackupConfig as ReturnType<typeof vi.fn>).mockResolvedValue(cfg({ quiesce: "stop" }));
+    show();
+    await waitFor(() => expect((screen.getByLabelText("Stop the app while a volume is copied") as HTMLInputElement).checked).toBe(true));
   });
 
   it("a config refetch (e.g. after a per-volume policy save) does NOT overwrite unsaved app-wide edits", async () => {

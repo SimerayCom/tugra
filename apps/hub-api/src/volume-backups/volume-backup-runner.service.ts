@@ -128,7 +128,7 @@ export class VolumeBackupRunnerService {
           app.serverId,
           v.dump
             ? buildComposeDumpScript(app.id, v.name, composeProject(app), v.dump, filename, dest, sizeNonce)
-            : buildVolumeBackupScript(app.id, v.name, v.dockerName, filename, dest, sizeNonce),
+            : buildVolumeBackupScript(app.id, v.name, v.dockerName, filename, dest, sizeNonce, app.volumeBackupQuiesce === "stop" ? "stop" : "none"),
           "backup",
           BACKUP_TIMEOUT_MS,
         );

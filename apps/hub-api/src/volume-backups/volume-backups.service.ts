@@ -64,6 +64,8 @@ export const VolumeBackupConfigViewSchema = z.object({
   retention: z.number(),
   retentionDays: z.number().nullable(),
   maxSizeGb: z.number().nullable(),
+  /** "stop": the containers that mount a volume are stopped while it is copied (consistent; the app is down meanwhile). */
+  quiesce: z.enum(["none", "stop"]),
   destinationId: z.string().nullable(),
   // null = the implicit server-disk path (unencrypted); else whether the chosen destination encrypts.
   destinationEncrypted: z.boolean().nullable(),
@@ -316,6 +318,7 @@ export class VolumeBackupsService {
         ...(cfg.retentionDays !== undefined ? { volumeBackupRetentionDays: cfg.retentionDays } : {}),
         ...(cfg.maxSizeGb !== undefined ? { volumeBackupMaxSizeGb: cfg.maxSizeGb } : {}),
         ...(cfg.destinationId !== undefined ? { volumeBackupDestinationId: cfg.destinationId || null } : {}),
+        ...(cfg.quiesce !== undefined ? { volumeBackupQuiesce: cfg.quiesce } : {}),
       },
     });
     if (app.volumeBackupEnabled && app.volumeBackupCron) {
@@ -376,6 +379,7 @@ export class VolumeBackupsService {
       retention: app.volumeBackupRetention,
       retentionDays: app.volumeBackupRetentionDays,
       maxSizeGb: app.volumeBackupMaxSizeGb,
+      quiesce: app.volumeBackupQuiesce === "stop" ? ("stop" as const) : ("none" as const),
       destinationId: app.volumeBackupDestinationId,
       destinationEncrypted,
       policies: policies.map((p) => this.policyView(p)),

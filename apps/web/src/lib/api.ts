@@ -2112,7 +2112,7 @@ export const api = {
   // cron / retentionDays / maxSizeGb: omitted leaves the stored value, null clears it.
   setVolumeBackupConfig(
     appId: string,
-    cfg: { enabled: boolean; intervalHours?: number | null; cron?: string | null; retention?: number; retentionDays?: number | null; maxSizeGb?: number | null; destinationId?: string | null },
+    cfg: { enabled: boolean; intervalHours?: number | null; cron?: string | null; retention?: number; retentionDays?: number | null; maxSizeGb?: number | null; destinationId?: string | null; quiesce?: "none" | "stop" },
   ) {
     return apiFetch<Application>(`/apps/${appId}/volume-backups/config`, { method: "PUT", body: JSON.stringify(cfg) });
   },

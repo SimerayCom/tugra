@@ -56,8 +56,29 @@ export function buildVolumeBackupScript(
   dest: DestinationSpec,
   // the run's size nonce (see backups/backup-size.ts): the size is printed as one record carrying it, the last thing the run says
   sizeNonce?: string,
+  // "stop": the containers that mount the volume are stopped for the copy (a consistent copy, at the cost of the app's downtime for it)
+  quiesce: VolumeBackupQuiesce = "none",
 ): string {
-  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, [], sizeNonce);
+  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, quiesce === "stop" ? quiesceLines(dockerVolume) : [], sizeNonce);
+}
+
+/** How a volume backup treats the app while it copies: "none" copies the live volume (a crash-consistent copy at best), "stop" stops it. */
+export const VOLUME_BACKUP_QUIESCE = ["none", "stop"] as const;
+export type VolumeBackupQuiesce = (typeof VOLUME_BACKUP_QUIESCE)[number];
+
+/**
+ * Stop-copy-start: the running containers that mount the volume are stopped before the copy and started again when the script ends,
+ * whatever happened (the EXIT trap runs on success, on a failed copy and on `set -e`), so a failed backup never leaves the app down.
+ * Only the containers that were running are started again. Printed: `TUGRA_QUIESCE stopped=<n>` and `TUGRA_QUIESCE started=<n>`.
+ */
+export function quiesceLines(dockerVolume: string): string[] {
+  return [
+    `TUGRA_Q=$(docker ps -q --filter volume=${shq(dockerVolume)} | tr '\\n' ' ')`,
+    `tugra_quiesce_back() { [ -n "$TUGRA_Q" ] && docker start $TUGRA_Q >/dev/null 2>&1; echo "TUGRA_QUIESCE started=$(echo $TUGRA_Q | wc -w | tr -d ' ')"; }`,
+    "trap tugra_quiesce_back EXIT",
+    `if [ -n "$TUGRA_Q" ]; then docker stop -t 30 $TUGRA_Q >/dev/null; fi`,
+    `echo "TUGRA_QUIESCE stopped=$(echo $TUGRA_Q | wc -w | tr -d ' ')"`,
+  ];
 }
 
 /**

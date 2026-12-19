@@ -60312,6 +60312,13 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "quiesce": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "stop"
+                      ]
+                    },
                     "destinationId": {
                       "nullable": true,
                       "type": "string"
@@ -60445,6 +60452,7 @@
                     "retention",
                     "retentionDays",
                     "maxSizeGb",
+                    "quiesce",
                     "destinationId",
                     "destinationEncrypted",
                     "policies",
@@ -60570,6 +60578,13 @@
                   "destinationId": {
                     "nullable": true,
                     "type": "string"
+                  },
+                  "quiesce": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "stop"
+                    ]
                   }
                 },
                 "required": [

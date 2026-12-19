@@ -2733,6 +2733,8 @@ export interface VolumeBackupConfig {
   retention: number;
   retentionDays: number | null;
   maxSizeGb: number | null;
+  /** "stop": the containers that mount a volume are stopped while it is copied. */
+  quiesce?: "none" | "stop";
   destinationId: string | null;
   destinationEncrypted: boolean | null;
   policies: VolumeBackupPolicy[];

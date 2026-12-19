@@ -1859,6 +1859,9 @@ model Application {
   volumeBackupCron             String?
   volumeBackupRetentionDays    Int?
   volumeBackupMaxSizeGb        Int?
+  // How a volume backup treats the app while it copies: "none" copies the live volume; "stop" stops the containers that mount it for the
+  // copy and starts them again (consistent data at the cost of downtime). A database dump is not affected.
+  volumeBackupQuiesce          String               @default("none")
   // A COMPOSE app's database dumps, taken with its volume backups: [{ service, dump, restore }] (volume-backups/compose-dumps.ts).
   composeDumps                 Json?
   volumeBackups                VolumeBackup[]

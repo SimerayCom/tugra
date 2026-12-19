@@ -1,5 +1,6 @@
 import { isInternalHost } from "../common/internal-host";
 import { z } from "zod";
+import { VOLUME_BACKUP_QUIESCE } from "./volume-backup-script";
 import { CRON } from "../backups/dto";
 import { minCronGapMs } from "../common/cron";
 
@@ -21,6 +22,8 @@ export const VolumeBackupConfigSchema = z.object({
   retentionDays: RETENTION_DAYS,
   maxSizeGb: MAX_SIZE_GB,
   destinationId: z.string().nullable().optional(),
+  // "stop": the containers that mount a volume are stopped while it is copied (a consistent copy; the app is down meanwhile). Absent keeps it.
+  quiesce: z.enum(VOLUME_BACKUP_QUIESCE).optional(),
 });
 export type VolumeBackupConfigInput = z.infer<typeof VolumeBackupConfigSchema>;
 

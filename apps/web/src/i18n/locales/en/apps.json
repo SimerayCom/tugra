@@ -244,6 +244,8 @@
   "adoptConvertCarried": "Carried",
   "adoptConvertCarriedValue": "{variables} variable(s), {files} env file(s)",
   "adoptConvertFile": "The resolved compose file (values redacted)",
+  "volBackupQuiesce": "Stop the app while a volume is copied",
+  "volBackupQuiesceDesc": "A copy of a running app's volume can catch a file half-written (a database in the middle of a write). With this on, the containers that use the volume are stopped for the copy and started again right after, even when the copy fails: the copy is consistent, and the app does not answer meanwhile. Database dumps are not affected.",
   "adoptedHint": "Tugra runs this project from the files above, as they are. Edit them on the server. Environment variables, domains, mounts and networks set in Tugra do not apply, and the stack can't be moved to another server.",
   "deleteConfirmCompose": "Delete this compose app? Its containers AND its named volumes (all data) are removed. This cannot be undone — back up volumes first.",
   "keepVolumes": "Keep volumes (don't delete this app's data)",
