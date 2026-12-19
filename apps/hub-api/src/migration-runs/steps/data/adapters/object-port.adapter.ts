@@ -19,7 +19,7 @@ export class ObjectMigrationPort implements ObjectPort {
         phase: v.phase,
         cancelRequested: v.cancelRequested,
         blockers: v.warnings.filter((w) => w.level === "blocker").length,
-        buckets: v.buckets.map((b) => ({ srcBucket: b.srcBucket, selected: b.selected, status: b.status, diffMissing: b.diffMissing, diffDiffer: b.diffDiffer, diffExtra: b.diffExtra })),
+        buckets: v.buckets.map((b) => ({ srcBucket: b.srcBucket, selected: b.selected, status: b.status, diffMissing: b.diffMissing, diffDiffer: b.diffDiffer, diffExtra: b.diffExtra, sampleMismatched: b.sampleMismatched })),
       };
     } catch {
       return null; // gone, or the actor can no longer read it: the gate reports it

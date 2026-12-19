@@ -287,16 +287,25 @@ export interface DiffCounts {
 }
 
 /** `TUGRA_OBJ_DIFF <bucket> <missing> <differ> <extra> <errors> <rc>` per bucket; complete only with the END marker. */
-export function parseDiff(output: string): { rows: Map<string, DiffCounts>; complete: boolean; du: Map<string, { src: ReturnType<typeof parseDu>; dst: ReturnType<typeof parseDu> }> } {
+export function parseDiff(output: string): {
+  rows: Map<string, DiffCounts>;
+  complete: boolean;
+  du: Map<string, { src: ReturnType<typeof parseDu>; dst: ReturnType<typeof parseDu> }>;
+  /** The content check per bucket: `TUGRA_OBJ_SAMPLE <bucket> <checked> <mismatched> <errors>`. */
+  samples: Map<string, { checked: number; mismatched: number; errors: number }>;
+} {
   const rows = new Map<string, DiffCounts>();
+  const samples = new Map<string, { checked: number; mismatched: number; errors: number }>();
   for (const l of lines(output)) {
     const m = /^TUGRA_OBJ_DIFF (\S+) (\d+) (\d+) (\d+) (\d+) (\d+)$/.exec(l.trim());
     if (m && BUCKET.test(m[1])) rows.set(m[1], { bucket: m[1], missing: Number(m[2]), differ: Number(m[3]), extra: Number(m[4]), errors: Number(m[5]), rc: Number(m[6]) });
+    const smp = /^TUGRA_OBJ_SAMPLE (\S+) (\d+) (\d+) (\d+)$/.exec(l.trim());
+    if (smp && BUCKET.test(smp[1])) samples.set(smp[1], { checked: Number(smp[2]), mismatched: Number(smp[3]), errors: Number(smp[4]) });
   }
   const outs = decodeOutputs(output);
   const du = new Map<string, { src: ReturnType<typeof parseDu>; dst: ReturnType<typeof parseDu> }>();
   for (const b of rows.keys()) du.set(b, { src: parseDu(outs.get(`du_src_${b}`) ?? ""), dst: parseDu(outs.get(`du_dst_${b}`) ?? "") });
-  return { rows, complete: hasMarker(output, "TUGRA_OBJ_DIFF_END"), du };
+  return { rows, complete: hasMarker(output, "TUGRA_OBJ_DIFF_END"), du, samples };
 }
 
 /** `TUGRA_OBJ_CFG <bucket> <policy|ilm|tag> <ok|fail>`; complete only with the END marker. */

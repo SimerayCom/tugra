@@ -170,7 +170,8 @@ export interface ObjectView {
   id: string;
   status: string;
   phase: "seed" | "final" | null;
-  buckets: Array<{ srcBucket: string; selected: boolean; status: string; diffMissing: number | null; diffDiffer: number | null; diffExtra: number | null }>;
+  /** `sampleMismatched`: objects read on both sides whose content hashed differently (the content check after the key diff). */
+  buckets: Array<{ srcBucket: string; selected: boolean; status: string; diffMissing: number | null; diffDiffer: number | null; diffExtra: number | null; sampleMismatched?: number | null }>;
   blockers: number;
   cancelRequested: boolean;
 }

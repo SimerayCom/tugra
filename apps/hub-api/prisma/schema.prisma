@@ -2807,6 +2807,9 @@ model ObjectMigrationBucket {
   diffMissing  Int?
   diffDiffer   Int?
   diffExtra    Int?
+  // The content check after the key diff: how many sampled objects were read on both sides, and how many hashed differently.
+  sampleChecked    Int?
+  sampleMismatched Int?
   versioning   String? // informational; versions are NOT carried
   config       Json? // exported anonymous policy / ilm / tags, each <=64 KiB, secret-free
   configStatus String? // NONE|EXPORTED|APPLIED|FAILED

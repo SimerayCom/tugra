@@ -102,7 +102,7 @@ export function objectFinalChecks(views: readonly ObjectView[]): GateCheck[] {
       const subject = `${o.id}/${b.srcBucket}`;
       if (b.status === "VERIFIED") checks.push({ id: checkKey("bucket", subject), status: "pass", code: DATA_CODES.finalObjectsNotVerified, subject, evidence: "hub-verified" });
       else if (b.status === "DIFFERS")
-        checks.push({ id: checkKey("bucket", subject), status: "fail", code: DATA_CODES.finalObjectDiffers, subject, params: { missing: b.diffMissing ?? 0, differ: b.diffDiffer ?? 0, extra: b.diffExtra ?? 0 }, evidence: "hub-verified" });
+        checks.push({ id: checkKey("bucket", subject), status: "fail", code: DATA_CODES.finalObjectDiffers, subject, params: { missing: b.diffMissing ?? 0, differ: (b.diffDiffer ?? 0) + (b.sampleMismatched ?? 0), extra: b.diffExtra ?? 0 }, evidence: "hub-verified" });
       else checks.push({ id: checkKey("bucket", subject), status: objectIsActive(o) ? "unknown" : "fail", code: DATA_CODES.finalObjectsNotVerified, subject, params: { status: b.status }, evidence: "hub-verified" });
     }
   }

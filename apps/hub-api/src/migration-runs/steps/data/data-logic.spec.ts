@@ -131,6 +131,9 @@ describe("object checks", () => {
     expect(objectFinalChecks([view("DONE", "VERIFIED")]).map((c) => c.status)).toEqual(["pass"]);
     const d = objectFinalChecks([view("FINAL", "DIFFERS", { buckets: [{ srcBucket: "m", selected: true, status: "DIFFERS", diffMissing: 3, diffDiffer: 1, diffExtra: 0 }] })])[0];
     expect(d).toMatchObject({ status: "fail", code: DATA_CODES.finalObjectDiffers, params: { missing: 3, differ: 1, extra: 0 } });
+    // objects whose content differs (the sample read on both sides) count among the different ones: never "0 different" on a fail
+    const c = objectFinalChecks([view("FINAL", "DIFFERS", { buckets: [{ srcBucket: "m", selected: true, status: "DIFFERS", diffMissing: 0, diffDiffer: 0, diffExtra: 0, sampleMismatched: 2 }] })])[0];
+    expect(c).toMatchObject({ status: "fail", params: { missing: 0, differ: 2, extra: 0 } });
     expect(objectFinalChecks([view("FINAL", "FINAL")]).map((c) => c.status)).toEqual(["fail"]);
     expect(objectFinalChecks([view("FINALIZING", "FINALIZING")]).map((c) => c.status)).toEqual(["unknown"]);
     expect(objectFinalChecks([view("DONE", "VERIFIED", { buckets: [{ srcBucket: "x", selected: false, status: "PENDING", diffMissing: null, diffDiffer: null, diffExtra: null }] })])).toEqual([]);

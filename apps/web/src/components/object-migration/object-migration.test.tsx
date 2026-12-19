@@ -17,7 +17,7 @@ const wrap = (ui: React.ReactNode) => render(<QueryClientProvider client={new Qu
 
 const b = (over: Partial<ObjectBucketView> = {}): ObjectBucketView => ({
   idx: 0, srcBucket: "bk", dstBucket: "bk", exclude: [], selected: false, status: "PENDING", srcObjects: null, srcBytes: null, dstObjects: null, dstBytes: null, doneObjects: null, doneBytes: null,
-  diffMissing: null, diffDiffer: null, diffExtra: null, versioning: null, configSummary: null, configStatus: null, lastError: null, startedAt: null, finishedAt: null, ...over,
+  diffMissing: null, diffDiffer: null, diffExtra: null, sampleChecked: null, sampleMismatched: null, versioning: null, configSummary: null, configStatus: null, lastError: null, startedAt: null, finishedAt: null, ...over,
 });
 const m = (over: Partial<ObjectMigrationView> = {}, buckets: ObjectBucketView[] = []): ObjectMigrationView => ({
   id: "m1", name: "m", teamId: "t", targetServerId: "s", status: "PREFLIGHTED", phase: null, srcEndpoint: "https://a", dstEndpoint: "https://b", preserve: true, removeExtraneous: false, mergeIntoExisting: false,
@@ -104,8 +104,18 @@ describe("PhasePanel", () => {
     expect(bar.getAttribute("aria-valuenow")).toBe("25");
     expect(screen.getByText("Access denied by one of the endpoints.")).toBeTruthy();
     expect(screen.getByText(/Missing on the destination: 2 - Different: 1 - Extra on the destination: 4/)).toBeTruthy();
-    expect(screen.getByText("Compares keys and sizes (mc diff). It is not a content-hash check.")).toBeTruthy();
-    expect(screen.queryByText(/checksum/i)).toBeNull(); // never claims a checksum verification
+    expect(screen.getByText("Compares keys and sizes (mc diff), then reads a sample of up to 20 objects on both sides and compares their content. Objects outside the sample are compared by key and size only.")).toBeTruthy();
+    expect(screen.queryByText(/checksum/i)).toBeNull(); // never claims a full checksum verification
+  });
+
+  it("shows each bucket's content check: how many objects were read on both sides, and how many differ", () => {
+    const mig = m({ status: "FINAL", phase: "final" }, [
+      b({ idx: 0, srcBucket: "ok-bucket", selected: true, status: "VERIFIED", diffMissing: 0, diffDiffer: 0, diffExtra: 0, sampleChecked: 20, sampleMismatched: 0 }),
+      b({ idx: 1, srcBucket: "bad-bucket", selected: true, status: "DIFFERS", diffMissing: 0, diffDiffer: 0, diffExtra: 0, sampleChecked: 20, sampleMismatched: 2 }),
+    ]);
+    wrap(<PhasePanel m={mig} h={h()} />);
+    expect(screen.getByText("Content: 20 objects read on both sides match")).toBeTruthy();
+    expect(screen.getByText("Content: 2 of 20 objects read on both sides differ")).toBeTruthy();
   });
 
   it("buttons follow the state machine: seeding => only Cancel; preflighted + selection => Start seed", () => {

@@ -92,7 +92,9 @@
   },
   "verify": {
     "title": "Verification",
-    "keysSizesOnly": "Compares keys and sizes (mc diff). It is not a content-hash check.",
+    "keysSizesOnly": "Compares keys and sizes (mc diff), then reads a sample of up to 20 objects on both sides and compares their content. Objects outside the sample are compared by key and size only.",
+    "contentOk": "Content: {n} objects read on both sides match",
+    "contentDiffer": "Content: {bad} of {n} objects read on both sides differ",
     "missing": "Missing on the destination: {n}",
     "differ": "Different: {n}",
     "extra": "Extra on the destination: {n}",

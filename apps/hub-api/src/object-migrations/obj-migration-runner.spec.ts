@@ -30,7 +30,7 @@ function makeAgent() {
     statusMissingEnd: false,
     diff: (script: string) => {
       const names = [...script.matchAll(/mcr diff --json 'src\/([a-z0-9.-]+)'/g)].map((m) => m[1]);
-      return [...names.flatMap((n) => [`TUGRA_OBJ_DIFF ${n} 0 0 1 0 0`, out(`du_src_${n}`, MC_DU_JSON), out(`du_dst_${n}`, MC_DU_JSON)]), "TUGRA_OBJ_DIFF_END"].join("\n");
+      return [...names.flatMap((n) => [`TUGRA_OBJ_DIFF ${n} 0 0 1 0 0`, `TUGRA_OBJ_SAMPLE ${n} 5 0 0`, out(`du_src_${n}`, MC_DU_JSON), out(`du_dst_${n}`, MC_DU_JSON)]), "TUGRA_OBJ_DIFF_END"].join("\n");
     },
     cfg: (script: string) => {
       const marks = [...script.matchAll(/echo 'TUGRA_OBJ_CFG ([a-z0-9.-]+) (policy|ilm|tag) ok'/g)].map((m) => `TUGRA_OBJ_CFG ${m[1]} ${m[2]} ok`);
@@ -447,18 +447,36 @@ describe("verify gating (DONE only after a clean verify of a FINAL pass)", () =>
   });
   it("FINAL + missing/differing keys => DIFFERS (not done)", async () => {
     const h = setup();
-    h.agent.state.diff = () => "TUGRA_OBJ_DIFF bk1 2 1 0 0 0\nTUGRA_OBJ_DIFF_END";
+    h.agent.state.diff = () => "TUGRA_OBJ_DIFF bk1 2 1 0 0 0\nTUGRA_OBJ_SAMPLE bk1 5 0 0\nTUGRA_OBJ_DIFF_END";
     const m = await finalState(h, "FINAL");
     await h.runner.verify(m.id);
     const r = await h.reload(m.id);
     expect(r.buckets[0]).toMatchObject({ status: "DIFFERS", diffMissing: 2, diffDiffer: 1 });
     expect(r.status).toBe("FINAL");
   });
+  it("FINAL + a clean key diff but a sampled object whose content differs => DIFFERS, with the sample counts recorded", async () => {
+    const h = setup();
+    h.agent.state.diff = () => "TUGRA_OBJ_DIFF bk1 0 0 0 0 0\nTUGRA_OBJ_SAMPLE bk1 20 1 0\nTUGRA_OBJ_DIFF_END";
+    const m = await finalState(h, "FINAL");
+    await h.runner.verify(m.id);
+    const r = await h.reload(m.id);
+    expect(r.buckets[0]).toMatchObject({ status: "DIFFERS", diffMissing: 0, diffDiffer: 0, sampleChecked: 20, sampleMismatched: 1 });
+  });
+  it("FINAL + a clean diff and a clean sample => VERIFIED, with the sample counts recorded", async () => {
+    const h = setup();
+    h.agent.state.diff = () => "TUGRA_OBJ_DIFF bk1 0 0 0 0 0\nTUGRA_OBJ_SAMPLE bk1 20 0 0\nTUGRA_OBJ_DIFF_END";
+    const m = await finalState(h, "FINAL");
+    await h.runner.verify(m.id);
+    const r = await h.reload(m.id);
+    expect(r.buckets[0]).toMatchObject({ status: "VERIFIED", sampleChecked: 20, sampleMismatched: 0 });
+  });
   it.each([
     ["a missing END marker", "TUGRA_OBJ_DIFF bk1 0 0 0 0 0"],
     ["a non-zero mc exit", "TUGRA_OBJ_DIFF bk1 0 0 0 0 1\nTUGRA_OBJ_DIFF_END"],
     ["error lines", "TUGRA_OBJ_DIFF bk1 0 0 0 2 0\nTUGRA_OBJ_DIFF_END"],
     ["no row for the bucket", "TUGRA_OBJ_DIFF_END"],
+    ["no content sample for the bucket", "TUGRA_OBJ_DIFF bk1 0 0 0 0 0\nTUGRA_OBJ_DIFF_END"],
+    ["a sampled object that could not be read", "TUGRA_OBJ_DIFF bk1 0 0 0 0 0\nTUGRA_OBJ_SAMPLE bk1 20 0 2\nTUGRA_OBJ_DIFF_END"],
   ])("%s => verify-failed, NEVER 'no differences'", async (_n, output) => {
     const h = setup();
     h.agent.state.diff = () => output;

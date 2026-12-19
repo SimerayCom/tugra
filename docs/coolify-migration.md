@@ -636,8 +636,11 @@ A Coolify import does not copy object data. Use **Object migration** (Import pag
 4. Stop the writers to the bucket on the old side (Tugra cannot stop Coolify apps), then run the **final pass**: it copies the
    changes and overwrites objects that differ. Deleting extra destination objects (`mc --remove`) is a separate, off-by-default
    acknowledgement.
-5. **Verify** runs `mc diff` per selected bucket and compares **keys and sizes**; it is not a content-hash check. The
-   migration is **Done** only when every selected bucket verified clean after a final pass.
+5. **Verify** runs `mc diff` per selected bucket and compares **keys and sizes**, then reads a random sample of up to 20
+   objects (each at most 256 MiB) on both sides and compares their sha256. Objects outside the sample are compared by key
+   and size only. A sampled object whose content differs marks the bucket as differing; one that cannot be read on either
+   side means the bucket is not verified. The migration is **Done** only when every selected bucket verified clean after a
+   final pass.
 6. Optionally **apply the exported bucket settings** (policy, lifecycle, tags) to the destination.
 7. Set the new endpoint in the apps (the env-remap preview lists values that still point at the old service) and start them.
 

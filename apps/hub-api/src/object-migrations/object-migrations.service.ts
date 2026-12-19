@@ -40,6 +40,8 @@ export function toObjectMigrationView(m: Row, canWrite: boolean): ObjectMigratio
       doneObjects: num(b.doneObjects),
       doneBytes: num(b.doneBytes),
       diffMissing: b.diffMissing,
+      sampleChecked: b.sampleChecked,
+      sampleMismatched: b.sampleMismatched,
       diffDiffer: b.diffDiffer,
       diffExtra: b.diffExtra,
       versioning: b.versioning,

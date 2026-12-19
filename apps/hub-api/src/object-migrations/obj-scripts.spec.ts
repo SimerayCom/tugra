@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   HELPER_FLAGS,
+  SAMPLE_INNER,
   buildObjCleanupScript,
   buildObjConfigApplyScript,
   buildObjDiffScript,
@@ -347,5 +348,54 @@ describe("the probe's free-space line measures the HOST's docker root (the agent
   });
   it("a helper that fails is `-` (unknown), never a wrong number", () => {
     expect(runDf('case "$1" in info) echo /var/lib/docker;; *) exit 1;; esac')).toBe("TUGRA_OBJ_DF -");
+  });
+});
+
+describe("the content check (run for real with a fake mc; jq and shuf as the agent image has them)", () => {
+  const has = (t: string) => spawnSync("sh", ["-c", `command -v ${t}`]).status === 0;
+  const maybe = has("jq") && has("shuf") ? it : it.skip;
+
+  /** A fake mc: `ls` lists the source objects as mc's JSON lines; `cat` prints an object (exit 1 when absent). */
+  function fakeMc(src: Record<string, string>, dst: Record<string, string>, sizes: Record<string, number> = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "objsample-"));
+    writeFileSync(join(dir, "objects.json"), JSON.stringify({ src, dst, sizes }));
+    writeFileSync(
+      join(dir, "mc"),
+      [
+        "#!/usr/bin/env node",
+        `const { src, dst, sizes } = require(${JSON.stringify(join(dir, "objects.json"))});`,
+        "const [cmd, ...rest] = process.argv.slice(2);",
+        'if (cmd === "ls") { for (const k of Object.keys(src)) process.stdout.write(JSON.stringify({ status: "success", type: "file", key: k, size: sizes[k] ?? src[k].length }) + "\\n"); process.exit(0); }',
+        'if (cmd === "cat") { const p = rest[0]; const side = p.startsWith("src/") ? src : dst; const key = p.split("/").slice(2).join("/"); if (!(key in side)) process.exit(1); process.stdout.write(side[key]); process.exit(0); }',
+        "process.exit(2);",
+        "",
+      ].join("\n"),
+    );
+    chmodSync(join(dir, "mc"), 0o755);
+    return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  }
+  // /tmp/keys is where the helper keeps its list (its own tmpfs): the test runs the script with /tmp mapped to the fixture
+  const sample = (dir: string, max = 1000) => {
+    const script = SAMPLE_INNER.replaceAll("/tmp/keys", `${dir}/keys`);
+    const r = spawnSync("bash", ["-c", script, "sample", "bk", "bk2", "20", String(max)], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: "utf8" });
+    return r.stdout.trim();
+  };
+
+  maybe("reads every sampled object on both sides, keys with spaces and newlines included, and counts a changed one", () => {
+    const f = fakeMc({ "a.txt": "one", "dir/b c.txt": "two", "odd\nname": "three" }, { "a.txt": "one", "dir/b c.txt": "TWO", "odd\nname": "three" });
+    try {
+      expect(sample(f.dir)).toBe("3 1 0");
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  maybe("an object missing on the destination is an error, never a match; objects over the size cap are not read", () => {
+    const f = fakeMc({ "a.txt": "one", "big.bin": "x" }, { "big.bin": "x" }, { "big.bin": 5000 });
+    try {
+      expect(sample(f.dir, 1000)).toBe("0 0 1");
+    } finally {
+      f.cleanup();
+    }
   });
 });

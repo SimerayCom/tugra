@@ -370,12 +370,17 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
         const parsed = parseDiff(r.output);
         for (const b of group) {
           const row = parsed.complete ? parsed.rows.get(b.srcBucket) : undefined;
-          if (!row || row.rc !== 0 || row.errors > 0) {
-            await this.prisma.objectMigrationBucket.update({ where: { id: b.id }, data: { lastError: "verify-failed", diffMissing: null, diffDiffer: null, diffExtra: null } });
+          // the content check must have run and read every object it picked: without it nothing is ever called clean
+          const sample = parsed.complete ? parsed.samples.get(b.srcBucket) : undefined;
+          if (!row || row.rc !== 0 || row.errors > 0 || !sample || sample.errors > 0) {
+            await this.prisma.objectMigrationBucket.update({
+              where: { id: b.id },
+              data: { lastError: "verify-failed", diffMissing: null, diffDiffer: null, diffExtra: null, sampleChecked: null, sampleMismatched: null },
+            });
             continue;
           }
           const du = parsed.du.get(b.srcBucket);
-          const clean = row.missing === 0 && row.differ === 0;
+          const clean = row.missing === 0 && row.differ === 0 && sample.mismatched === 0;
           const afterFinal = b.status !== "SEEDED";
           await this.prisma.objectMigrationBucket.update({
             where: { id: b.id },
@@ -383,6 +388,8 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
               diffMissing: row.missing,
               diffDiffer: row.differ,
               diffExtra: row.extra,
+              sampleChecked: sample.checked,
+              sampleMismatched: sample.mismatched,
               lastError: null,
               ...(du?.src ? { srcObjects: big(du.src.objects), srcBytes: big(du.src.bytes) } : {}),
               ...(du?.dst ? { dstObjects: big(du.dst.objects), dstBytes: big(du.dst.bytes) } : {}),

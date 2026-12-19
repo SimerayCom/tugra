@@ -119,7 +119,7 @@ export function buildVerifySuite(i: SuiteInputs): SuiteCheck[] {
   for (const o of i.objects) {
     for (const b of o.buckets.filter((x) => x.selected)) {
       const subject = `${o.id}/${b.srcBucket}`;
-      out.push(mk("bucket", subject, { status: b.status === "VERIFIED" ? "pass" : "fail", code: DATA_CODES.verifyObjects, params: { status: b.status, missing: b.diffMissing ?? 0, differ: b.diffDiffer ?? 0 }, evidence: "hub-verified" }));
+      out.push(mk("bucket", subject, { status: b.status === "VERIFIED" ? "pass" : "fail", code: DATA_CODES.verifyObjects, params: { status: b.status, missing: b.diffMissing ?? 0, differ: (b.diffDiffer ?? 0) + (b.sampleMismatched ?? 0) }, evidence: "hub-verified" }));
     }
   }
 

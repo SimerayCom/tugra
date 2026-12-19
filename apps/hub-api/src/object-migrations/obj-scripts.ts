@@ -183,6 +183,27 @@ export function buildObjStatusScript(opts: { id: string; idxs: number[] }): stri
   return lines.join("\n");
 }
 
+/** How many objects the content check reads per bucket, and the largest one it reads (each is streamed twice: source and destination). */
+export const SAMPLE_COUNT = 20;
+export const SAMPLE_MAX_BYTES = 256 * 1024 * 1024;
+/**
+ * The content check, run as `bash -c` inside one helper: $1 source bucket, $2 destination bucket, $3 count, $4 size cap. Prints
+ * `<checked> <mismatched> <errors>`. A listing that fails, or an object that cannot be read on either side, is an error (the
+ * verdict is then "verify-failed", never clean).
+ */
+export const SAMPLE_INNER = [
+  "set -o pipefail",
+  "n=0; bad=0; err=0",
+  'if ! mc ls --recursive --json "src/$1" 2>/dev/null | jq -r --argjson max "$4" \'select(.type == "file" and (.size // 0) <= $max) | .key | @base64\' | shuf -n "$3" > /tmp/keys; then echo "0 0 1"; exit 0; fi',
+  "while IFS= read -r b; do",
+  '  k=$(printf %s "$b" | base64 -d) || { err=$((err+1)); continue; }',
+  '  a=$(mc cat "src/$1/$k" 2>/dev/null | sha256sum) || { err=$((err+1)); continue; }',
+  '  z=$(mc cat "dst/$2/$k" 2>/dev/null | sha256sum) || { err=$((err+1)); continue; }',
+  '  n=$((n+1)); [ "$a" = "$z" ] || bad=$((bad+1))',
+  "done < /tmp/keys",
+  'echo "$n $bad $err"',
+].join("\n");
+
 /** 5. Verify (`mc diff`): counts are tallied IN the script, so no object key ever leaves the host and a huge diff can
  *  never be truncated into a false "ok". Non-JSON lines and `"status":"error"` lines count as errors; the exit code of mc
  *  itself is reported too. */
@@ -200,6 +221,10 @@ export function buildObjDiffScript(sides: ObjSides, buckets: Array<{ src: string
         `next} NF {x++} ` +
         `END{printf "%d %d %d %d", m+0, f+0, e+0, x+0}'; echo " \${PIPESTATUS[0]}")`,
       `echo ${shq(`TUGRA_OBJ_DIFF ${s}`)} "$RES"`,
+      // the content check: up to SAMPLE_COUNT random objects (each at most SAMPLE_MAX_BYTES) read on both sides and hashed, in
+      // one helper. Keys go from jq to the loop base64-encoded (no key is ever parsed by the shell or printed); counts only.
+      `SMP=$(timeout 900 docker run --rm -i $HELPER_FLAGS --entrypoint bash "$IMG" -c ${shq(SAMPLE_INNER)} sample ${shq(s)} ${shq(d)} ${SAMPLE_COUNT} ${SAMPLE_MAX_BYTES} 2>/dev/null) || SMP="0 0 1"`,
+      `echo ${shq(`TUGRA_OBJ_SAMPLE ${s}`)} "$SMP"`,
       `MCT=240 mcr du --json ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`du_src_${s}`)}`,
       `MCT=240 mcr du --json ${shq(`dst/${d}`)} 2>/dev/null | out ${shq(`du_dst_${s}`)}`,
     );

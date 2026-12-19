@@ -80,6 +80,9 @@ export interface ObjectBucketView {
   diffMissing: number | null;
   diffDiffer: number | null;
   diffExtra: number | null;
+  /** The content check: objects read on both sides and hashed, and how many hashed differently (null until verified). */
+  sampleChecked: number | null;
+  sampleMismatched: number | null;
   versioning: string | null;
   /** What was exported from the source (presence only; the documents themselves are not returned). */
   configSummary: { policy: boolean; lifecycle: boolean; tags: boolean } | null;
