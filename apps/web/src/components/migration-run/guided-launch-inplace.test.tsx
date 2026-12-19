@@ -146,7 +146,7 @@ describe("the launch page of a same-machine takeover shows only what applies", (
     fireEvent.click(submit);
     await waitFor(() => expect(createCampaign).toHaveBeenCalledTimes(1));
     expect(createCampaign.mock.calls[0][0].label).toMatch(/^campaign-\d{8}-\d{4}-[a-z0-9]{4}$/);
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/import/runs/campaign?id=c9"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/import/runs/campaign/c9"));
   });
 
   it("creates the campaign with the filled email and opens the campaign page by its id; the hub starts it, never the browser", async () => {
@@ -164,7 +164,7 @@ describe("the launch page of a same-machine takeover shows only what applies", (
     const body = createCampaign.mock.calls[0][0];
     expect(body).toMatchObject({ label: "Moving off Coolify - test", dryRun: false, confirm: 3, inputs: { acmeEmail: "ops@example.com" } });
     // creating and starting are one request to the hub: nothing is left for the browser to do between them
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/import/runs/campaign?id=c1"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/import/runs/campaign/c1"));
     expect(api.startMigrationRun).not.toHaveBeenCalled();
     expect(body).not.toHaveProperty("start");
   });
@@ -200,7 +200,7 @@ describe("the launch page of a same-machine takeover shows only what applies", (
     const submit = await within(f).findByRole("button", { name: "Create 3 runs and start" });
     await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(submit);
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/import/runs/campaign?id=c1"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/import/runs/campaign/c1"));
     expect(api.startMigrationRun).not.toHaveBeenCalled();
     expect(api.listMigrationRuns).not.toHaveBeenCalledWith(expect.objectContaining({ campaign: "Mine" }));
   });
@@ -271,7 +271,7 @@ describe("a launch that stops partway does not leave the owner guessing", () => 
     campaignRuns([{ id: "r1", targetServerId: "srv1", inPlace: true, status: "QUEUED", createdAt: "2026-11-28T07:48:01Z", campaign: "Mine" }]);
     mount();
     await pressStart();
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/import/runs/campaign?id=c1"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/import/runs/campaign/c1"));
     expect(window.sessionStorage.getItem(LAUNCH_HANDOFF_KEY)).toBeNull();
   });
 

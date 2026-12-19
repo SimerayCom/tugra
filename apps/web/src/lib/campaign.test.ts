@@ -41,8 +41,9 @@ describe("several campaigns from one create", () => {
     expect(campaignsOf({ ...a, campaigns: [] }).map((c) => c.id)).toEqual(["c1"]);
   });
   it("opens the page of the campaign by its id, never by its label (the label is free text in any language)", () => {
-    expect(campaignOpenHref(view({ id: "c 1", label: "28 Kas 14:05" }))).toBe("/import/runs/campaign?id=c%201");
-    expect(campaignHref("abc")).toBe("/import/runs/campaign?id=abc");
+    expect(campaignOpenHref(view({ id: "c 1", label: "28 Kas 14:05" }))).toBe("/import/runs/campaign/c%201");
+    expect(campaignHref("abc")).toBe("/import/runs/campaign/abc");
+    expect(campaignHref("a b/c")).toBe("/import/runs/campaign/a%20b%2Fc");
   });
   it("groups the campaigns of one label into one line: runs added, teams counted, the state that needs the owner first, newest first", () => {
     const rows = groupCampaigns([

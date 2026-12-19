@@ -315,8 +315,8 @@ describe("CampaignReportList", () => {
     expect(within(wave).getByText("Moving")).toBeTruthy();
     expect(within(wave).getByText("2 runs")).toBeTruthy();
     // the whole row is the link, and it goes by the campaign's id, not its label
-    expect(within(wave).getByRole("link").getAttribute("href")).toBe("/import/runs/campaign?id=c1");
-    expect(within(ab).getByRole("link").getAttribute("href")).toBe("/import/runs/campaign?id=c2");
+    expect(within(wave).getByRole("link").getAttribute("href")).toBe("/import/runs/campaign/c1");
+    expect(within(ab).getByRole("link").getAttribute("href")).toBe("/import/runs/campaign/c2");
   });
 
   it("the campaigns of several teams under one label are one line: runs added up, the teams counted, the state that needs the owner first", async () => {
@@ -331,7 +331,7 @@ describe("CampaignReportList", () => {
     expect(within(items[0]).getByText("Waiting for you")).toBeTruthy();
     expect(within(items[0]).getByText("3 runs")).toBeTruthy();
     expect(within(items[0]).getByText("2 teams")).toBeTruthy();
-    expect(within(items[0]).getByRole("link").getAttribute("href")).toBe("/import/runs/campaign?id=c1");
+    expect(within(items[0]).getByRole("link").getAttribute("href")).toBe("/import/runs/campaign/c1");
   });
 
   it("a team that refuses the list adds nothing; the page team's own failure is the error", async () => {

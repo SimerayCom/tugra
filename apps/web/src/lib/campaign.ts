@@ -155,7 +155,7 @@ export const campaignsOf = (created: CampaignCreated): CampaignView[] => (create
  * The campaign page, by the campaign's id (never by its label: a label is free text with spaces and any language's month names). A move onto servers
  * of several teams is one campaign per team under one label; the page opened by the first id also lists the others of its label.
  */
-export const campaignHref = (id: string): string => `/import/runs/campaign?id=${encodeURIComponent(id)}`;
+export const campaignHref = (id: string): string => `/import/runs/campaign/${encodeURIComponent(id)}`;
 
 /** Where the owner lands after a create: the page of the campaign (the first one when there are several; it lists its label's others). */
 export const campaignOpenHref = (created: CampaignCreated): string => campaignHref(created.id);

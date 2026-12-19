@@ -67,7 +67,7 @@ describe("RunList campaign roll-up", () => {
     vi.spyOn(api, "listCampaigns").mockResolvedValue([{ id: "camp-7", teamId: "t1", label: "wave-1", sessionId: null, status: "running", plan: [], runIds: ["a"], createdAt: "2026-11-16T10:00:00Z" }]);
     wrap();
     const chip = (await screen.findByText(/5 runs:/)).closest("a");
-    await waitFor(() => expect(chip?.getAttribute("href")).toBe("/import/runs/campaign?id=camp-7"));
+    await waitFor(() => expect(chip?.getAttribute("href")).toBe("/import/runs/campaign/camp-7"));
   });
 
   it("falls back to the label's own address when the campaign cannot be read", async () => {

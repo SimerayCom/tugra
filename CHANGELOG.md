@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Changed: a migration campaign's page has its own address, `/import/runs/campaign/<id>`. Links in the older form (`?id=` and `?c=`) still open it.
 - Added: a server whose agent is offline says so at the top of its page, with when the agent was last seen and that what needs the agent waits until it is back. When it has not been seen for a week, the note links to the Maintenance tab's "Delete server" card (for those who may change the server).
 - Fixed: a monitor's recovery went to every channel when its outage alert had already been handed to all of them, so a channel the queue later gave up on, or one linked during the outage, was told about a recovery from an outage it never heard of. The monitor now remembers that outage alert, and its recovery goes only where that alert's delivery records say it arrived.
 - **Added: the commit and branch in deploy notifications.** A deploy from git now names its branch and its commit (the short id and the first line of the message) in the success, failure and rollback notifications.

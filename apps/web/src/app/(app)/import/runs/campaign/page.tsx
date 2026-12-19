@@ -6,7 +6,7 @@ import { CampaignReport } from "../../../../../components/migration-run/campaign
 import { CampaignById } from "../../../../../components/migration-run/campaign-by-id";
 import { Spinner } from "../../../../../components/ui";
 
-/** `/import/runs/campaign?id=<campaign id>`. A link made before ids existed (`?c=<label>`) still opens the same report. */
+/** The older `/import/runs/campaign?id=<campaign id>` links (the page is now `campaign/<id>`), and `?c=<label>` from before ids existed, still open the same report. */
 function CampaignReportPage() {
   const params = useSearchParams();
   const id = params.get("id") ?? "";

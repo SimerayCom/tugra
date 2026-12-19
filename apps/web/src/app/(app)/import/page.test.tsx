@@ -26,7 +26,7 @@ describe("Import page entry points", () => {
   it("lists the campaign reports under the wizard, each row a link to the campaign by its id", async () => {
     show();
     const list = await screen.findByTestId("campaign-list");
-    expect(list.querySelector("a")?.getAttribute("href")).toBe("/import/runs/campaign?id=c1");
+    expect(list.querySelector("a")?.getAttribute("href")).toBe("/import/runs/campaign/c1");
     await waitFor(() => expect(api.listCampaigns).toHaveBeenCalledWith("t1"));
   });
 });

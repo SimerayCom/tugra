@@ -35,7 +35,7 @@ describe("CampaignReportList", () => {
     vi.spyOn(api, "listCampaigns").mockResolvedValue([c("c1", "28 Kas 14:05", "paused")]);
     show();
     const link = (await screen.findByText("28 Kas 14:05")).closest("a");
-    expect(link?.getAttribute("href")).toBe("/import/runs/campaign?id=c1");
+    expect(link?.getAttribute("href")).toBe("/import/runs/campaign/c1");
     expect(screen.getByText("Waiting for you")).toBeTruthy();
   });
 
