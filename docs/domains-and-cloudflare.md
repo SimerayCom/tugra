@@ -66,4 +66,11 @@ Setting a domain changes only Tugra's own proxy routes and, if you use one-click
 
 **Can I use a wildcard domain?** Yes, with DNS-01 on a supported DNS provider. See the troubleshooting page.
 
+**Which proxy should my app trust?** Requests reach your app through the server's proxy (Traefik, the `tugra-proxy` container). It sets `X-Forwarded-For` and `X-Real-Ip` from the address that connected to it and drops what a client sent in those two. Tell your app to trust forwarded headers from that proxy only, never from `*`: an app that trusts everyone believes any address and scheme a caller writes, and a caller who reaches a published host port directly can write anything.
+
+- On a server whose proxy network is on the fixed subnet, the proxy is always `10.231.0.2` (network `10.231.0.0/21`). Check with `docker network inspect -f '{{index .Labels "io.tugra.proxy-net"}}' tugra-proxy`: `fixed-v1` means fixed. Trust `10.231.0.2`.
+- An older server's proxy network has no fixed address. Trust the private ranges instead (`10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`), as Tugra's templates do, or move the network to the fixed subnet first. The move is `POST /servers/{id}/proxy/network/migrate` with `{"confirm": "<server name>"}`: every routed app on the server stops answering for a few seconds while the containers are attached again, and nothing changes when the fixed subnet is already used on that server.
+- Examples: Laravel and other PHP apps that read it, `TRUSTED_PROXIES=10.231.0.2`. Express, `app.set("trust proxy", "10.231.0.2")`.
+- With **Only through Cloudflare** on, `X-Forwarded-For` carries Cloudflare's edge address: read the visitor from `CF-Connecting-IP` instead (see [Security](security.md)).
+
 **My server has only a private IP.** Magic domains need a public IP. Set the real one in the server's network settings.
