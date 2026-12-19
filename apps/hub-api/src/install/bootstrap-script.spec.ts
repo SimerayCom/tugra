@@ -1,11 +1,21 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const BOOTSTRAP = join(__dirname, "..", "..", "..", "..", "scripts", "bootstrap.sh");
 const source = readFileSync(BOOTSTRAP, "utf8");
+
+// The release check verifies ed25519 with openssl (OpenSSL >= 3; macOS' stock LibreSSL cannot): where it cannot, the
+// fixture turns the check off for the tests that are about something else, and the check's own tests skip.
+function opensslVerifiesEd25519(): boolean {
+  const r = spawnSync("sh", ["-c", "openssl genpkey -algorithm ed25519 >/dev/null 2>&1 && echo x | openssl pkeyutl -help 2>&1 | grep -q rawin"], { encoding: "utf8" });
+  return r.status === 0;
+}
+const CAN_VERIFY = opensslVerifiesEd25519();
+const RELEASE_KEYS = generateKeyPairSync("ed25519");
+const RELEASE_PUB = RELEASE_KEYS.publicKey.export({ format: "der", type: "spki" }).toString("base64");
 
 describe("scripts/bootstrap.sh", () => {
   it("is valid POSIX sh syntax (sh -n)", () => {
@@ -54,7 +64,20 @@ describe("scripts/bootstrap.sh", () => {
       commit("main");
       git(upstream, "tag", "v0.1.0-beta.10"); // numerically newer than beta.9 (a plain string sort would pick beta.9)
       mainInstallSha256 = createHash("sha256").update(readFileSync(join(upstream, "scripts", "install.sh"))).digest("hex");
+      for (const tag of ["v0.1.0-beta.9", "v0.1.0-beta.10"]) signList(tag);
     });
+
+    // host/<version>/HOSTFILES(.sig) for a release tag: the sha256 of its install.sh, signed with the test release key
+    const hostBase = join(root, "host");
+    const signList = (tag: string, edit: (list: string) => string = (l) => l): void => {
+      const ver = tag.slice(1);
+      const body = execFileSync("git", ["show", `${tag}:scripts/install.sh`], { cwd: upstream });
+      const list = edit(`tugra-host-files v1\nversion ${ver}\n${createHash("sha256").update(body).digest("hex")}  scripts/install.sh\n`);
+      mkdirSync(join(hostBase, ver), { recursive: true });
+      writeFileSync(join(hostBase, ver, "HOSTFILES"), list);
+      writeFileSync(join(hostBase, ver, "HOSTFILES.sig"), sign(null, Buffer.from(list), RELEASE_KEYS.privateKey).toString("base64") + "\n");
+    };
+    const releaseEnv: Record<string, string> = CAN_VERIFY ? { TUGRA_HOSTFILES_URL: `file://${join(root, "host")}`, TUGRA_PUBLISHER_KEY: RELEASE_PUB } : { TUGRA_RELEASE_CHECK: "0" };
 
     let n = 0;
     const boot = (env: Record<string, string>, args: string[] = [], opts: { cwd?: string; premake?: boolean } = {}) => {
@@ -68,7 +91,7 @@ describe("scripts/bootstrap.sh", () => {
       const r = spawnSync("sh", [BOOTSTRAP, ...args], {
         cwd,
         encoding: "utf8",
-        env: { PATH: process.env.PATH, HOME: root, TUGRA_REPO_URL: `file://${upstream}`, TUGRA_DIR: "tugra", ...env } as NodeJS.ProcessEnv,
+        env: { PATH: process.env.PATH, HOME: root, TUGRA_REPO_URL: `file://${upstream}`, TUGRA_DIR: "tugra", ...releaseEnv, ...env } as NodeJS.ProcessEnv,
       });
       return { cwd, code: r.status, out: `${r.stdout}${r.stderr}` };
     };
@@ -78,6 +101,54 @@ describe("scripts/bootstrap.sh", () => {
       expect(r.code).toBe(0);
       expect(r.out).toContain("Latest release: v0.1.0-beta.10");
       expect(r.out).toContain("INSTALLED:main args:--domain x.example.com ver:0.1.0-beta.10");
+    });
+
+    (CAN_VERIFY ? describe : describe.skip)("a release tag is checked against its signed file list before its installer runs", () => {
+      afterEach(() => {
+        for (const tag of ["v0.1.0-beta.9", "v0.1.0-beta.10"]) signList(tag);
+      });
+
+      it("a matching list lets the installer run, and says how many files it checked", () => {
+        const r = boot({});
+        expect(r.code).toBe(0);
+        expect(r.out).toContain("Release v0.1.0-beta.10: 1 files match its signed list");
+        expect(r.out).toContain("INSTALLED:main");
+      });
+
+      it("a list signed by another key stops the install: the installer never runs", () => {
+        const other = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).toString("base64");
+        const r = boot({ TUGRA_PUBLISHER_KEY: other });
+        expect(r.code).not.toBe(0);
+        expect(r.out).toContain("does not carry a valid signature");
+        expect(r.out).not.toContain("INSTALLED:");
+      });
+
+      it("a file that is not what the release signed stops the install, and names the file", () => {
+        signList("v0.1.0-beta.10", (l) => l.replace(/^[0-9a-f]{64}/m, "0".repeat(64)));
+        const r = boot({});
+        expect(r.code).not.toBe(0);
+        expect(r.out).toContain("does not match the files release v0.1.0-beta.10 signed: scripts/install.sh");
+        expect(r.out).not.toContain("INSTALLED:");
+      });
+
+      it("a list for another version, or no list at all, stops the install", () => {
+        signList("v0.1.0-beta.10", (l) => l.replace("version 0.1.0-beta.10", "version 0.1.0-beta.9"));
+        expect(boot({}).out).toContain("the list is for another version");
+        rmSync(join(hostBase, "0.1.0-beta.10"), { recursive: true, force: true });
+        const r = boot({});
+        expect(r.code).not.toBe(0);
+        expect(r.out).toContain("could not download the signed file list of v0.1.0-beta.10");
+        expect(r.out).not.toContain("INSTALLED:");
+      });
+
+      it("TUGRA_RELEASE_CHECK=0 skips it and says so; a branch or a non-release tag is not checked", () => {
+        rmSync(join(hostBase, "0.1.0-beta.10"), { recursive: true, force: true });
+        const off = boot({ TUGRA_RELEASE_CHECK: "0" });
+        expect(off.code).toBe(0);
+        expect(off.out).toContain("are NOT checked against its signed list");
+        expect(boot({ TUGRA_REF: "main" }).code).toBe(0);
+        expect(boot({ TUGRA_REF: "v1.0" }).code).toBe(0);
+      });
     });
 
     describe("--doctor is read-only", () => {
@@ -129,6 +200,7 @@ describe("scripts/bootstrap.sh", () => {
 
     it("a STABLE release wins over newer-looking pre-releases", () => {
       git(upstream, "tag", "v0.1.0", firstSha);
+      signList("v0.1.0"); // a release publishes its signed file list
       try {
         const r = boot({});
         expect(r.code).toBe(0);

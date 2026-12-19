@@ -19,6 +19,10 @@
 # development branch), and TUGRA_SHA256=<hex> additionally verifies scripts/install.sh before it is executed:
 #   curl -fsSL https://tugra.io/install | TUGRA_REF=v0.1.0 TUGRA_SHA256=<hex> sh
 #
+# A release (the default, or TUGRA_REF=vX.Y.Z) is checked before its installer runs: its compose file and scripts must match the
+# list the release signed (host/<version>/HOSTFILES, ed25519). A mismatch, a bad signature or a missing list stops the install.
+# A branch or a commit is not checked (it has no signed list); TUGRA_RELEASE_CHECK=0 turns the check off.
+#
 # Prefer to read before you run (recommended for any root-level installer)? Clone first:
 #   git clone https://github.com/SimerayCom/tugra.git && cd tugra && less scripts/install.sh && ./scripts/install.sh
 set -eu
@@ -172,6 +176,69 @@ else
   else
     git -C "$DIR" checkout -q FETCH_HEAD >/dev/null 2>&1 \
       || fresh_die "could not check out TUGRA_REF=$REPO_REF in ./$DIR"
+  fi
+fi
+
+# --- a release: every file it signed must be in the checkout exactly as signed (BEFORE the installer runs as root) ---
+# A release publishes, next to versions.json, host/<version>/HOSTFILES: the sha256 of its compose file and every scripts/*.sh and
+# scripts/lib/*.sh, signed (ed25519) with the release key below. A release tag fetched here is checked against it: the signature,
+# the version it names, and each file's digest. Anything missing or different stops the install. A mirror or a fork with its own
+# signed list sets TUGRA_HOSTFILES_URL (the host/ base, https) and TUGRA_PUBLISHER_KEY; TUGRA_RELEASE_CHECK=0 turns the check off.
+TUGRA_OFFICIAL_PUBLISHER_KEY="MCowBQYDK2VwAyEA4+vvlIQS9SWHEKc0Fo1UD2ZW+DSl0AJA9hOK5NeiXBE="
+rc_sha256() {
+  if   command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  elif command -v shasum    >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+  else return 1
+  fi
+}
+rc_fetch() { # <url> <dest> <max bytes>: https (or file://, a local copy) only
+  case "$1" in
+    https://*) if command -v curl >/dev/null 2>&1; then curl -fsSL --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize "$3" -o "$2" "$1" 2>/dev/null
+               elif command -v wget >/dev/null 2>&1; then wget -q -T 60 -O "$2" "$1"
+               else return 1; fi ;;
+    file://*) cp "${1#file://}" "$2" 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+rc_verify_sig() { # <file> <sig (base64)> <key (base64 SubjectPublicKeyInfo)> <work dir>
+  { printf -- '-----BEGIN PUBLIC KEY-----\n'; printf '%s' "$3" | tr -d '[:space:]' | fold -w 64; printf '\n-----END PUBLIC KEY-----\n'; } > "$4/key.pem"
+  tr -d '[:space:]' < "$2" | openssl base64 -d -A > "$4/sig.bin" 2>/dev/null || return 1
+  [ "$(wc -c < "$4/sig.bin" | tr -d '[:space:]')" = "64" ] || return 1
+  openssl pkeyutl -verify -pubin -inkey "$4/key.pem" -rawin -in "$1" -sigfile "$4/sig.bin" >/dev/null 2>&1
+}
+verify_release_files() {
+  _ver="${REPO_REF#v}"
+  _base="${TUGRA_HOSTFILES_URL:-https://simeraycom.github.io/tugra/host}"
+  _key="${TUGRA_PUBLISHER_KEY:-$TUGRA_OFFICIAL_PUBLISHER_KEY}"
+  command -v openssl >/dev/null 2>&1 || die "openssl is needed to check the release's signature — install it, then re-run (or set TUGRA_RELEASE_CHECK=0)"
+  _w="$(mktemp -d "${TMPDIR:-/tmp}/tugra-release.XXXXXX")" || die "could not create a temporary directory"
+  rc_fetch "$_base/$_ver/HOSTFILES" "$_w/HOSTFILES" 262144 && rc_fetch "$_base/$_ver/HOSTFILES.sig" "$_w/HOSTFILES.sig" 512 \
+    || { rm -rf "$_w"; die "could not download the signed file list of $REPO_REF from $_base/$_ver — refusing to install files nobody can vouch for (TUGRA_RELEASE_CHECK=0 skips this check)"; }
+  rc_verify_sig "$_w/HOSTFILES" "$_w/HOSTFILES.sig" "$_key" "$_w" \
+    || { rm -rf "$_w"; die "the signed file list of $REPO_REF does not carry a valid signature — refusing to run its installer"; }
+  _n=0; _bad=""; _seen=0
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    _n=$((_n + 1))
+    if [ "$_n" -eq 1 ]; then [ "$_line" = "tugra-host-files v1" ] || _bad="$_bad (header)"; continue; fi
+    if [ "$_n" -eq 2 ]; then [ "$_line" = "version $_ver" ] || _bad="$_bad (the list is for another version)"; continue; fi
+    _sha="${_line%%  *}"; _path="${_line#*  }"
+    case "$_sha" in *[!0-9a-f]*|"") _bad="$_bad (line $_n)"; continue ;; esac
+    [ "${#_sha}" -eq 64 ] || { _bad="$_bad (line $_n)"; continue; }
+    case "$_path" in *..*|/*|"") _bad="$_bad (line $_n)"; continue ;; deploy/docker-compose.yml|scripts/*.sh|scripts/lib/*.sh) ;; *) _bad="$_bad (line $_n)"; continue ;; esac
+    _got="$( [ -f "$DIR/$_path" ] && rc_sha256 "$DIR/$_path" || true)"
+    [ "$_got" = "$_sha" ] || _bad="$_bad $_path"
+    _seen=$((_seen + 1))
+  done < "$_w/HOSTFILES"
+  rm -rf "$_w"
+  [ "$_seen" -ge 1 ] || _bad="$_bad (no files listed)"
+  [ -z "$_bad" ] || die "./$DIR does not match the files release $REPO_REF signed:$_bad — refusing to run its installer"
+  say "Release $REPO_REF: $_seen files match its signed list"
+}
+if printf '%s\n' "$REPO_REF" | grep -Eq '^v[0-9]+[.][0-9]+[.][0-9]+(-(alpha|beta|rc)[.][0-9]+)?$'; then
+  if [ "${TUGRA_RELEASE_CHECK:-1}" = "0" ]; then
+    say "TUGRA_RELEASE_CHECK=0: the files of $REPO_REF are NOT checked against its signed list"
+  else
+    verify_release_files
   fi
 fi
 

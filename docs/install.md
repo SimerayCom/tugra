@@ -39,6 +39,12 @@ git clone https://github.com/SimerayCom/tugra.git && cd tugra && ./scripts/insta
 It prompts once to share anonymous usage stats (`[Y/n]`, default yes; opt out with `--no-stats`).
 Run `./scripts/install.sh --help` for all flags (`--domain`, `--raw-ports`, `--home`, `--no-stats`, `--public-ip`, …).
 
+Installing a release (the default of `curl -fsSL https://tugra.io/install | sh`, or `TUGRA_REF=vX.Y.Z`) first checks the
+fetched compose file and scripts against the list that release signed (`host/<version>/HOSTFILES` next to `versions.json`,
+ed25519): a file that differs, a bad signature or a missing list stops it before anything runs as root. A branch or a commit
+has no signed list and is not checked. A mirror or a fork with its own signed list sets `TUGRA_HOSTFILES_URL` and
+`TUGRA_PUBLISHER_KEY`; `TUGRA_RELEASE_CHECK=0` turns the check off.
+
 The installer:
 
 0. Installs Docker when the host has none. On Ubuntu 22.04, 24.04 and 26.04 and Debian 12 and 13 it takes it from
