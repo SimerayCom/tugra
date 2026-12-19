@@ -46,3 +46,23 @@ export function sizeText(n: number | null): string {
   }
   return `${i === 0 ? v : v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
 }
+
+/**
+ * Whether a server's "Clean up Coolify" card is shown: only where Coolify left a trace (it runs or manages something there, the server is the
+ * Coolify host, a scan sees Coolify's containers, or a cleanup is on record). Nothing while that is still being found out; the card when it
+ * cannot be found out (no team to ask, the status call failed), so a server that needs it never loses it.
+ */
+export function cleanupCardShown(s: {
+  teamKnown: boolean;
+  pending: boolean;
+  record: boolean;
+  moveFailed: boolean;
+  row?: { coolify: boolean; isCoolifyHub: boolean };
+  scanCoolify: number;
+}): boolean {
+  if (!s.teamKnown) return true;
+  if (s.record) return true;
+  if (s.pending) return false;
+  if (s.moveFailed) return true;
+  return !!s.row?.coolify || !!s.row?.isCoolifyHub || s.scanCoolify > 0;
+}

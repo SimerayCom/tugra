@@ -7,11 +7,13 @@ import { useT } from "../i18n/provider";
 import { cleanupGuard } from "../lib/launch-guards";
 import { MOVE_OFF_HREF, connectHref, readFirstHref } from "../lib/coolify-move";
 import Link from "next/link";
-import { canOfferConfirm, cleanupErrorKey, cleanupNeedsRead, cleanupFailureKey, rowNeedsAttention, sizeText, splitRemnants } from "../lib/coolify-cleanup";
+import { canOfferConfirm, cleanupCardShown, cleanupErrorKey, cleanupNeedsRead, cleanupFailureKey, rowNeedsAttention, sizeText, splitRemnants } from "../lib/coolify-cleanup";
 import { Badge, Btn, SectionCard } from "./ui";
 import { useConfirm } from "./confirm";
 import { useToast } from "./toast";
 import { CoolifyRetireSection } from "./coolify-retire-section";
+import { scanQueryKey } from "./server-scan-card";
+import { scanSteps } from "../lib/scan-steps";
 
 const STATUS_TONE = { CHECKING: "muted", INCOMPLETE: "warn", READY: "ok", CLEANING: "lapis", CLEANED: "ok", FAILED: "danger" } as const;
 const RESULT_TONE = { ok: "ok", absent: "muted", in_use: "warn", running: "warn", mounted: "warn", refused: "muted", failed: "danger" } as const;
@@ -95,6 +97,22 @@ export function CoolifyCleanupCard({ serverId, serverName, online, teamId }: { s
   const needsRead = v?.status === "FAILED" && cleanupNeedsRead(v.failureCode);
   const errNeedsRead = err instanceof ApiError && cleanupNeedsRead(err.code) ? err.code : null;
   const busy = check.isPending || remove.isPending || v?.status === "CHECKING" || v?.status === "CLEANING";
+  // the scan the server page already loads (same cache): Coolify's containers there are a trace even before any Coolify read
+  const scan = useQuery({ queryKey: scanQueryKey(serverId), queryFn: () => api.getServerScan(serverId), enabled: !!teamId, retry: false });
+  const scanCoolify = (() => {
+    const report = scan.data?.report;
+    if (!report) return 0;
+    const st = scanSteps(report);
+    return st.platformApps.coolify + st.platformInfra.coolify;
+  })();
+  const shown = cleanupCardShown({
+    teamKnown: !!teamId,
+    pending: latest.isPending || move.isPending || (scan.isPending && !move.data?.servers.some((x) => x.serverId === serverId && (x.coolify || x.isCoolifyHub))),
+    record: !!v,
+    moveFailed: move.isError,
+    row: move.data?.servers.find((x) => x.serverId === serverId),
+    scanCoolify,
+  });
 
   const onRemove = async () => {
     if (!canOfferConfirm(v)) return;
@@ -108,6 +126,7 @@ export function CoolifyCleanupCard({ serverId, serverName, online, teamId }: { s
     if (ok) remove.mutate({ id: v.id, listHash: v.listHash });
   };
 
+  if (!shown) return null;
   return (
     <SectionCard title={t("coolifyCleanup.title")} desc={t("coolifyCleanup.subtitle")} right={v ? needsRead ? <Badge tone="muted">{t("coolifyCleanup.needsRead")}</Badge> : <Badge tone={STATUS_TONE[v.status]}>{t(`coolifyCleanup.status.${v.status}`)}</Badge> : undefined}>
       <p style={{ ...dim, margin: "0 0 10px" }}>{t("coolifyCleanup.intro")}</p>

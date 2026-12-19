@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Changed: the "Clean up Coolify" card on a server's page shows only where Coolify left a trace: Coolify runs or manages something there, the server is the Coolify host, the server scan sees Coolify's containers, or a cleanup is already on record. A server Coolify never touched no longer offers it.
 - Fixed: after an in-place takeover of a Coolify service, every member was reported as running differently from Coolify's container because of the variables Coolify's deploy adds to each container itself (`COOLIFY_*`, `SERVICE_FQDN_*`, `SERVICE_URL_*`), which Tugra does not carry by design. Those are no longer named when only Coolify's container has them; a variable the compose file names, or one both containers set to different values, still is.
 - Fixed: the MCP tool `fleet_health_rollup` left out every server that is in no cluster. It now has a `standalone` block (the servers' online, offline and pending counts and the apps on them), and the fleet totals include it.
 - **Added: an image's journey in a project move.** While a project move carries an app's or a database's own image to the new server, its line shows the percentage (from the parts sent), the parts and bytes so far, the rate and about how long is left; once every part has arrived it says the image is being loaded on the target. The project move's item gains `progress.step: "image"` with `parts` and `startedAt`.

@@ -3,7 +3,7 @@ import type { CleanupView } from "@tugra/shared";
 import { COMPLETENESS_KINDS } from "@tugra/shared";
 import { ApiError } from "./api";
 import cleanupLocale from "../i18n/locales/en/coolifyCleanup.json";
-import { canOfferConfirm, cleanupErrorKey, cleanupFailureKey, rowNeedsAttention, sizeText, splitRemnants } from "./coolify-cleanup";
+import { canOfferConfirm, cleanupCardShown, cleanupErrorKey, cleanupFailureKey, rowNeedsAttention, sizeText, splitRemnants } from "./coolify-cleanup";
 
 const view = (over: Partial<CleanupView> = {}): CleanupView => ({
   id: "c1", serverId: "s1", status: "READY", completeness: [], remnants: [{ kind: "container", name: "coolify-proxy", sizeBytes: null }], listHash: "a".repeat(64), results: [], complete: true, failureCode: null, confirmedAt: null, cleanedAt: null, createdAt: "2026-11-26T00:00:00Z", ...over,
@@ -67,5 +67,24 @@ describe("locale coverage for what the hub can now say", () => {
     for (const k of COMPLETENESS_KINDS) expect(Object.keys(cleanupLocale.kind)).toContain(k);
     expect(Object.keys(cleanupLocale.failure)).toEqual(expect.arrayContaining(["read_stale", "recheck", "partial"]));
     expect(Object.keys(cleanupLocale.error)).toContain("read_stale");
+  });
+});
+
+describe("cleanupCardShown: the card only where Coolify left a trace", () => {
+  const base = { teamKnown: true, pending: false, record: false, moveFailed: false, row: { coolify: false, isCoolifyHub: false }, scanCoolify: 0 };
+  it("is hidden on a server Coolify never touched", () => {
+    expect(cleanupCardShown(base)).toBe(false);
+    expect(cleanupCardShown({ ...base, row: undefined })).toBe(false);
+  });
+  it("is shown where Coolify runs something, is the Coolify host, a scan sees Coolify's containers, or a cleanup is on record", () => {
+    expect(cleanupCardShown({ ...base, row: { coolify: true, isCoolifyHub: false } })).toBe(true);
+    expect(cleanupCardShown({ ...base, row: { coolify: false, isCoolifyHub: true } })).toBe(true);
+    expect(cleanupCardShown({ ...base, scanCoolify: 2 })).toBe(true);
+    expect(cleanupCardShown({ ...base, record: true })).toBe(true);
+  });
+  it("shows nothing while it is still being found out, and the card when it cannot be found out", () => {
+    expect(cleanupCardShown({ ...base, pending: true })).toBe(false);
+    expect(cleanupCardShown({ ...base, moveFailed: true })).toBe(true);
+    expect(cleanupCardShown({ ...base, teamKnown: false })).toBe(true);
   });
 });

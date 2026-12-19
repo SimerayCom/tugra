@@ -51,6 +51,37 @@ const show = (props: Partial<React.ComponentProps<typeof CoolifyCleanupCard>> = 
     </QueryClientProvider>,
   );
 
+describe("CoolifyCleanupCard: only where Coolify left a trace", () => {
+  const status = (coolify: boolean) => ({ hub: { serverId: "hub1", readAt: new Date().toISOString() }, servers: [{ serverId: "s1", name: "edge-box", agentOnline: true, coolify, isCoolifyHub: false, takeover: "none" }] });
+  const scan = (managedBy: string | null) => ({ report: { containers: managedBy ? [{ name: "web-abc", managedBy }] : [] } });
+
+  it("a server Coolify never touched has no cleanup card", async () => {
+    vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(null);
+    vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue(status(false) as never);
+    const sc = vi.spyOn(api, "getServerScan").mockResolvedValue(scan(null) as never);
+    const { container } = show({ teamId: "t1" });
+    await waitFor(() => expect(sc).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).toBe("");
+  });
+
+  it("a server whose scan sees Coolify's containers has it, even before any Coolify read", async () => {
+    vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(null);
+    vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue(status(false) as never);
+    vi.spyOn(api, "getServerScan").mockResolvedValue(scan("coolify") as never);
+    show({ teamId: "t1" });
+    await screen.findByRole("button", { name: "Check this server" });
+  });
+
+  it("a server Coolify manages has it", async () => {
+    vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(null);
+    vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue(status(true) as never);
+    vi.spyOn(api, "getServerScan").mockResolvedValue(scan(null) as never);
+    show({ teamId: "t1" });
+    await screen.findByRole("button", { name: "Check this server" });
+  });
+});
+
 describe("CoolifyCleanupCard", () => {
   it("before any check it offers the check and nothing that removes", async () => {
     vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(null);
@@ -211,6 +242,8 @@ describe("what the hub would refuse is said before the check", () => {
   it("a server no Coolify read knows points at the move-off page", async () => {
     vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(null as never);
     vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue(status({ servers: [{ serverId: "s1", name: "edge-box", agentOnline: true, coolify: false, isCoolifyHub: false, takeover: "none", cleanup: "none", stage: "not_coolify" }] }));
+    // the card is there because the scan sees Coolify's containers; no read knows the server yet
+    vi.spyOn(api, "getServerScan").mockResolvedValue({ report: { containers: [{ name: "web-abc", managedBy: "coolify" }] } } as never);
     show({ teamId: "t1" });
     const note = await screen.findByTestId("cleanup-guard");
     expect(within(note).getByRole("link", { name: "Open Move off Coolify" }).getAttribute("href")).toBe("/import/move-off-coolify");
@@ -231,6 +264,8 @@ describe("what the hub would refuse is said before the check", () => {
     const m = vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue(status());
     show({ teamId: "t1" });
     await waitFor(() => expect(m).toHaveBeenCalled());
+    // the card is drawn once the status has said Coolify runs something here
+    await screen.findByRole("button", { name: /Check/ });
     expect(screen.queryByTestId("cleanup-guard")).toBeNull();
     expect(checkBtn().disabled).toBe(false);
   });
