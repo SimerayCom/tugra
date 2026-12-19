@@ -1,3 +1,8 @@
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -257,11 +262,51 @@ describe("marker parsers and scripts", () => {
     expect(parseAcmeReadOutput("TUGRA_ACME_SIZE=900000\nTUGRA_ACME_TOOBIG")).toMatchObject({ tooBig: true });
     expect(parseAcmeReadOutput("TUGRA_ACME_SIZE=0")).toEqual({ size: 0, b64: null, tooBig: false });
     expect(parseAcmeReadOutput("nothing")).toBeNull();
-    expect(() => buildAcmeWriteScript("not base64!", 1)).toThrow();
-    const w = buildAcmeWriteScript("aGVsbG8=", 2);
+    const HELLO_SHA = createHash("sha256").update("hello").digest("hex");
+    expect(() => buildAcmeWriteScript("not base64!", 1, HELLO_SHA)).toThrow();
+    expect(() => buildAcmeWriteScript("aGVsbG8=", 1, "nope")).toThrow();
+    const w = buildAcmeWriteScript("aGVsbG8=", 2, HELLO_SHA);
     expect(w).toContain("chmod 600");
-    expect(w).toContain("mv /etc/tugra/letsencrypt/acme.json.tmp /etc/tugra/letsencrypt/acme.json");
+    expect(w).toContain("mv '/etc/tugra/letsencrypt/acme.json.tmp' '/etc/tugra/letsencrypt/acme.json'");
     expect(parseAcmeSeedOutput(w.split("\n").pop()!.replace(/^echo "|"$/g, ""))).toBe(2);
+  });
+
+  describe("writing acme.json on the server (run in bash)", () => {
+    const run = (dir: string, b64: string, sha: string) => spawnSync("bash", ["-c", buildAcmeWriteScript(b64, 1, sha, dir)], { encoding: "utf8" });
+    const HELLO_SHA = createHash("sha256").update("hello").digest("hex");
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "acme-"));
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+    it("swaps the new store in only after its digest checks out, and keeps the one it replaces as acme.json.prev", () => {
+      writeFileSync(join(dir, "acme.json"), "old-store");
+      const r = run(dir, "aGVsbG8=", HELLO_SHA);
+      expect(r.status).toBe(0);
+      expect(parseAcmeSeedOutput(r.stdout)).toBe(1);
+      expect(readFileSync(join(dir, "acme.json"), "utf8")).toBe("hello");
+      expect(readFileSync(join(dir, "acme.json.prev"), "utf8")).toBe("old-store");
+      expect(statSync(join(dir, "acme.json.prev")).mode & 0o777).toBe(0o600);
+      expect(statSync(join(dir, "acme.json")).mode & 0o777).toBe(0o600);
+      expect(existsSync(join(dir, "acme.json.tmp"))).toBe(false);
+    });
+
+    it("a payload that did not arrive whole leaves the store as it was and says so", () => {
+      writeFileSync(join(dir, "acme.json"), "old-store");
+      const r = run(dir, "aGVsbA==", HELLO_SHA); // "hell": another digest
+      expect(r.status).not.toBe(0);
+      expect(parseAcmeSeedOutput(r.stdout)).toBeNull();
+      expect(r.stdout).toContain("TUGRA_ACME_SEED bad-digest");
+      expect(readFileSync(join(dir, "acme.json"), "utf8")).toBe("old-store");
+      expect(existsSync(join(dir, "acme.json.prev"))).toBe(false);
+      expect(existsSync(join(dir, "acme.json.tmp"))).toBe(false);
+    });
+
+    it("an empty or missing store is not kept as a previous one", () => {
+      expect(run(dir, "aGVsbG8=", HELLO_SHA).status).toBe(0);
+      expect(existsSync(join(dir, "acme.json.prev"))).toBe(false);
+    });
   });
   it("acme read fails closed on a truncated, short or unchecked output", () => {
     // the agent cut the output: BEGIN without END, with its truncation marker

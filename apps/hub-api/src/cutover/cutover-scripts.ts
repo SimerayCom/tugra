@@ -132,14 +132,24 @@ export function parseAcmeChunkOutput(out: string): Buffer | null {
 }
 
 /** Atomically replace acme.json (tmp + chmod 600 + mv, the certPrelude precedent). b64 is shq()-quoted. */
-export function buildAcmeWriteScript(b64: string, count: number): string {
+/**
+ * Write a merged acme.json (the proxy is stopped). The payload is decoded next to the store and swapped in only when its sha256 is the
+ * one the hub computed; a payload that did not arrive whole leaves the store as it was (`TUGRA_ACME_SEED bad-digest`, exit 3). The store
+ * it replaces, when it held anything, is kept as `acme.json.prev` (mode 600) so a bad merge can be put back by hand. `dir` is for tests.
+ */
+export function buildAcmeWriteScript(b64: string, count: number, sha256: string, dir: string = ACME_DIR): string {
   if (!/^[A-Za-z0-9+/=]*$/.test(b64)) throw new Error("acme payload is not base64");
+  if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error("acme payload digest is not a sha256");
+  const file = `${dir}/acme.json`;
   return [
     "set -eu",
-    `mkdir -p ${ACME_DIR}`,
-    `printf %s ${shq(b64)} | base64 -d > ${ACME_FILE}.tmp`,
-    `chmod 600 ${ACME_FILE}.tmp`,
-    `mv ${ACME_FILE}.tmp ${ACME_FILE}`,
+    "umask 077",
+    `mkdir -p ${shq(dir)}`,
+    `printf %s ${shq(b64)} | base64 -d > ${shq(`${file}.tmp`)}`,
+    `if [ "$(sha256sum ${shq(`${file}.tmp`)} | cut -d' ' -f1)" != ${shq(sha256)} ]; then rm -f ${shq(`${file}.tmp`)}; echo "TUGRA_ACME_SEED bad-digest"; exit 3; fi`,
+    `chmod 600 ${shq(`${file}.tmp`)}`,
+    `if [ -s ${shq(file)} ]; then cp -p ${shq(file)} ${shq(`${file}.prev`)}; chmod 600 ${shq(`${file}.prev`)}; fi`,
+    `mv ${shq(`${file}.tmp`)} ${shq(file)}`,
     `echo "TUGRA_ACME_SEED ok n=${Math.max(0, Math.floor(count))}"`,
   ].join("\n");
 }

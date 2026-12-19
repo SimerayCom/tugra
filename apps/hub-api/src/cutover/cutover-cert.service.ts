@@ -200,8 +200,10 @@ export class CutoverCertService {
         try {
           const existing = await this.readTargetAcme(sid);
           const merged = mergeAcmeStore(existing, seeds, "le");
-          const b64 = Buffer.from(merged.json, "utf8").toString("base64");
-          const w = await this.agentWs.sendCommand(sid, buildAcmeWriteScript(b64, merged.added), "deploy", 30_000, undefined, undefined, { sensitive: true }); // the TLS private keys
+          const bytes = Buffer.from(merged.json, "utf8");
+          const b64 = bytes.toString("base64");
+          const digest = createHash("sha256").update(bytes).digest("hex");
+          const w = await this.agentWs.sendCommand(sid, buildAcmeWriteScript(b64, merged.added, digest), "deploy", 30_000, undefined, undefined, { sensitive: true }); // the TLS private keys
           if (w.exitCode !== 0 || parseAcmeSeedOutput(w.output) === null) throw new ConflictException("writing acme.json on the target failed");
           for (const c of mine) appliedCertIds.add(c.id);
         } finally {
