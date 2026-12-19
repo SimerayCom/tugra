@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { MonitorType, Role } from "@prisma/client";
-import { MonitorsService } from "./monitors.service";
+import { MonitorsService, appMonitorTarget } from "./monitors.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
@@ -488,5 +488,112 @@ describe("MonitorsService portal redaction", () => {
       isPortalMember: jest.fn().mockResolvedValue(false),
     } as unknown as TeamAccessService;
     expect((await make(prisma, access, {}).get("u1", "m1")).target).toBe(row.target);
+  });
+});
+
+describe("the auto monitor of an app follows its domain and its health path", () => {
+  const app = { id: "app1", name: "api", teamId: "t1", domain: "x.com", https: true, isPreview: false };
+
+  it("appMonitorTarget: the HTTP health path when there is one, the site root otherwise", () => {
+    expect(appMonitorTarget(app)).toEqual({ target: "https://x.com", acceptedStatus: [] });
+    expect(appMonitorTarget({ ...app, healthCheckPath: "/health" })).toEqual({ target: "https://x.com/health", acceptedStatus: ["200-399"] });
+    expect(appMonitorTarget({ ...app, healthCheckType: "HTTP", healthCheckPath: "/up?full=1" })).toEqual({ target: "https://x.com/up?full=1", acceptedStatus: ["200-399"] });
+    expect(appMonitorTarget({ ...app, healthCheckPath: "/health", healthExpectedStatus: 204 })).toEqual({ target: "https://x.com/health", acceptedStatus: ["204"] });
+    expect(appMonitorTarget({ ...app, https: false, healthCheckPath: "/" })).toEqual({ target: "http://x.com", acceptedStatus: [] });
+    // a CMD or NONE health check has no HTTP path; a value that is not a plain path never reaches the URL
+    expect(appMonitorTarget({ ...app, healthCheckType: "CMD", healthCheckPath: "/health" }).target).toBe("https://x.com");
+    expect(appMonitorTarget({ ...app, healthCheckType: "NONE", healthCheckPath: "/health" }).target).toBe("https://x.com");
+    for (const bad of ["health", "//evil.com/x", "/a b", "/a\nb", "@evil.com", " "]) {
+      expect(appMonitorTarget({ ...app, healthCheckPath: bad }).target).toBe("https://x.com");
+    }
+  });
+
+  it("createForApp aims a new monitor at the health path and asks for a 2xx or 3xx there", async () => {
+    const create = jest.fn().mockResolvedValue({ ...monitor, id: "auto1", auto: true, appId: "app1", intervalSec: 30 });
+    const prisma = { monitor: { create } } as unknown as PrismaService;
+    await make(prisma, {} as TeamAccessService, { schedule: jest.fn() }).createForApp({ ...app, healthCheckPath: "/health" });
+    expect(create.mock.calls[0][0].data).toMatchObject({ target: "https://x.com/health", acceptedStatus: ["200-399"], auto: true });
+  });
+
+  it("syncForApp changes the target in place, so the owner's channels and settings stay", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const deleteMany = jest.fn();
+    const create = jest.fn();
+    const prisma = {
+      monitor: { findMany: jest.fn().mockResolvedValue([{ id: "auto1", type: "HTTP", target: "https://x.com", acceptedStatus: [] }]), update, deleteMany, create },
+    } as unknown as PrismaService;
+    await make(prisma, {} as TeamAccessService, { schedule: jest.fn(), unschedule: jest.fn() }).syncForApp({ ...app, healthCheckPath: "/health" });
+    expect(update).toHaveBeenCalledWith({ where: { id: "auto1" }, data: { target: "https://x.com/health", acceptedStatus: ["200-399"] } });
+    expect(deleteMany).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("syncForApp keeps a status rule the owner set, and drops the 2xx/3xx rule only when the health path goes away", async () => {
+    const run = async (row: { target: string; acceptedStatus: string[] }, a: Parameters<MonitorsService["syncForApp"]>[0]) => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = { monitor: { findMany: jest.fn().mockResolvedValue([{ id: "auto1", type: "HTTP", ...row }]), update } } as unknown as PrismaService;
+      await make(prisma, {} as TeamAccessService, {}).syncForApp(a);
+      return update.mock.calls[0]?.[0]?.data ?? null;
+    };
+    expect(await run({ target: "https://x.com", acceptedStatus: ["200-299", "401"] }, { ...app, healthCheckPath: "/health" })).toEqual({ target: "https://x.com/health" });
+    expect(await run({ target: "https://x.com/health", acceptedStatus: ["200-399"] }, app)).toEqual({ target: "https://x.com", acceptedStatus: [] });
+    expect(await run({ target: "https://x.com/health", acceptedStatus: ["200-299", "401"] }, app)).toEqual({ target: "https://x.com" });
+    expect(await run({ target: "https://x.com", acceptedStatus: ["200-399"] }, app)).toBeNull(); // the owner's own rule at the root
+    expect(await run({ target: "https://x.com/health", acceptedStatus: ["200-399"] }, { ...app, healthCheckPath: "/health" })).toBeNull();
+  });
+
+  it("syncForApp creates the monitor when there is none, and removes it when the domain is gone", async () => {
+    const create = jest.fn().mockResolvedValue({ ...monitor, id: "auto1", auto: true, appId: "app1", intervalSec: 30 });
+    const findMany = jest.fn().mockResolvedValue([]);
+    await make({ monitor: { findMany, create } } as unknown as PrismaService, {} as TeamAccessService, { schedule: jest.fn() }).syncForApp(app);
+    expect(create).toHaveBeenCalled();
+
+    const deleteMany = jest.fn().mockResolvedValue({});
+    const prisma = { monitor: { findMany: jest.fn().mockResolvedValue([{ id: "auto1", type: "HTTP", target: "https://x.com", acceptedStatus: [] }]), deleteMany } } as unknown as PrismaService;
+    await make(prisma, {} as TeamAccessService, { unschedule: jest.fn() }).syncForApp({ ...app, domain: null });
+    expect(deleteMany).toHaveBeenCalledWith({ where: { appId: "app1", auto: true } });
+  });
+
+  it("reconcileAppMonitorTargets moves the monitors made before the health path was followed", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = {
+      monitor: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: "a", appId: "app1", type: "HTTP", target: "https://x.com", acceptedStatus: [] },
+          { id: "b", appId: "app2", type: "HTTP", target: "https://y.com", acceptedStatus: [] },
+          { id: "c", appId: "gone", type: "HTTP", target: "https://z.com", acceptedStatus: [] },
+        ]),
+        update,
+      },
+      application: {
+        findMany: jest.fn().mockResolvedValue([
+          { ...app, healthCheckType: null, healthCheckPath: "/health", healthExpectedStatus: null },
+          { ...app, id: "app2", domain: "y.com", healthCheckType: null, healthCheckPath: null, healthExpectedStatus: null },
+        ]),
+      },
+    } as unknown as PrismaService;
+    expect(await make(prisma, {} as TeamAccessService, {}).reconcileAppMonitorTargets()).toBe(1);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith({ where: { id: "a" }, data: { target: "https://x.com/health", acceptedStatus: ["200-399"] } });
+  });
+});
+
+describe("MonitorsService.update target", () => {
+  const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue(Role.OWNER) } as unknown as TeamAccessService;
+  const run = async (row: Record<string, unknown>, dto: Record<string, unknown>) => {
+    const update = jest.fn().mockImplementation(({ data }) => Promise.resolve({ ...monitor, ...row, ...data }));
+    const prisma = { monitor: { findUnique: jest.fn().mockResolvedValue({ ...monitor, ...row }), update } } as unknown as PrismaService;
+    const out = await make(prisma, access, { schedule: jest.fn(), unschedule: jest.fn() }).update("u1", "m1", dto as never);
+    return { out, data: update.mock.calls[0]?.[0]?.data };
+  };
+
+  it("changes the address of a monitor the owner made", async () => {
+    const { data } = await run({}, { target: "https://x.com/healthz" });
+    expect(data.target).toBe("https://x.com/healthz");
+  });
+
+  it("refuses it for the app's own monitor (it follows the app) and for a metric monitor", async () => {
+    await expect(run({ auto: true, appId: "app1" }, { target: "https://x.com/healthz" })).rejects.toThrow(/health check/);
+    await expect(run({ type: "METRIC", metric: "DISK", serverId: "s1" }, { target: "x" })).rejects.toBeInstanceOf(BadRequestException);
   });
 });

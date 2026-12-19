@@ -130,3 +130,33 @@ describe("MonitorDetailPage — Cloudflare origin failures", () => {
     await waitFor(() => expect(toasts.some((x) => x.includes("SSL mode") || x.includes("secure handshake"))).toBe(true));
   });
 });
+
+describe("MonitorDetailPage — address", () => {
+  it("lets the owner change the address of a monitor they made, and sends it only when it changed", async () => {
+    const update = vi.spyOn(api, "updateMonitor").mockResolvedValue(MON);
+    show();
+    const input = (await screen.findByLabelText("Address")) as HTMLInputElement;
+    expect(input.value).toBe("https://example.com");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect("target" in update.mock.calls[0][1]).toBe(false);
+    fireEvent.change(input, { target: { value: " https://example.com/healthz " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    expect(update.mock.calls[1][1]).toMatchObject({ target: "https://example.com/healthz" });
+  });
+
+  it("shows the app's own monitor follows the app instead of an address field", async () => {
+    vi.mocked(api.getMonitor).mockResolvedValue({ ...MON, type: "HTTP", auto: true, appId: "app1" } as Monitor);
+    show();
+    expect(await screen.findByText(/follows the app's domain and its HTTP health check path/)).toBeTruthy();
+    expect(screen.queryByLabelText("Address")).toBeNull();
+  });
+
+  it("has no address field for a metric monitor", async () => {
+    vi.mocked(api.getMonitor).mockResolvedValue({ ...MON, type: "METRIC", metric: "DISK", thresholdPct: 90 } as unknown as Monitor);
+    show();
+    await screen.findByLabelText("Recovery checks");
+    expect(screen.queryByLabelText("Address")).toBeNull();
+  });
+});

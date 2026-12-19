@@ -84,6 +84,8 @@ export type CreateMonitorInput = z.infer<typeof CreateMonitorSchema>;
 
 export const UpdateMonitorSchema = z.object({
   name: z.string().min(1).optional(),
+  /** New address of an HTTP/TCP/KEYWORD/PING/DNS monitor. Not for a metric monitor or the monitor Tugra made for an app. */
+  target: z.string().min(1).max(2048).optional(),
   intervalSec: z.number().int().min(10).optional(),
   retries: z.number().int().min(0).optional(),
   recoveryChecks: z.number().int().min(1).max(10).optional(),

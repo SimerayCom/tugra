@@ -134,6 +134,10 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
   const [limit, setLimit] = useState(lim ? String(lim.value) : "");
   const [enabled, setEnabled] = useState(monitor.enabled);
   const [channelIds, setChannelIds] = useState<string[]>(monitor.channelIds);
+  // the app's own monitor follows the app; a metric monitor watches its server and has no address
+  const followsApp = monitor.auto && !!monitor.appId;
+  const addressEditable = monitor.type !== "METRIC" && !followsApp;
+  const [target, setTarget] = useState(monitor.target);
 
   const save = useMutation({
     mutationFn: () =>
@@ -145,6 +149,7 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
         ...(lim && limit.trim() ? limitFields(lim.metric, limit) : {}),
         enabled,
         channelIds,
+        ...(addressEditable && target.trim() && target.trim() !== monitor.target ? { target: target.trim() } : {}),
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["monitor", monitor.id] }),
     meta: { successMessage: t("monitors.saved") },
@@ -155,6 +160,14 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
   return (
     <Card style={{ padding: 16, marginTop: 16 }}>
       <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 12 }}>{t("monitors.settings")}</div>
+      {addressEditable && (
+        <div style={{ marginBottom: 12 }}>
+          <Field label={t("monitors.address")}>
+            <TextInput value={target} onChange={(e) => setTarget(e.target.value)} />
+          </Field>
+        </div>
+      )}
+      {followsApp && <div style={{ fontSize: 13, color: "var(--c-tx2)", marginBottom: 12 }}>{t("monitors.addressFollowsApp")}</div>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12 }}>
         <Field label={t("monitors.intervalSec")}>
           <TextInput type="number" min={10} value={intervalSec} onChange={(e) => setIntervalSec(e.target.value)} />

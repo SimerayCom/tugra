@@ -56,10 +56,10 @@ function makeDeployLogs(): DeployLogHub {
   } as unknown as DeployLogHub;
 }
 
-type MonitorsMock = { createForApp: jest.Mock; removeForApp: jest.Mock; repointForApp: jest.Mock };
+type MonitorsMock = { createForApp: jest.Mock; removeForApp: jest.Mock; repointForApp: jest.Mock; syncForApp: jest.Mock };
 
 function makeMonitors(): MonitorsMock {
-  return { createForApp: jest.fn().mockResolvedValue(undefined), removeForApp: jest.fn().mockResolvedValue(undefined), repointForApp: jest.fn().mockResolvedValue(0) };
+  return { createForApp: jest.fn().mockResolvedValue(undefined), removeForApp: jest.fn().mockResolvedValue(undefined), repointForApp: jest.fn().mockResolvedValue(0), syncForApp: jest.fn().mockResolvedValue(undefined) };
 }
 
 // Permissive per-resource-scoping defaults so tests that don't exercise scoping stay green;
@@ -3203,6 +3203,18 @@ describe("ApplicationsService", () => {
     );
     const data = update.mock.calls[0][0].data;
     expect("healthCmd" in data).toBe(false);
+  });
+
+  it("a health check change points the app's own uptime monitor at the new path, in place", async () => {
+    const monitors = makeMonitors();
+    const saved = { ...app, domain: "x.com", healthCheckPath: "/healthz" };
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue(saved), update: jest.fn().mockResolvedValue({}) },
+    } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    await make(prisma, access, {} as AgentWsServer, makeDeployLogs(), monitors).setHealthCheck("u1", "app1", { type: "HTTP", path: "/healthz" });
+    expect(monitors.syncForApp).toHaveBeenCalledWith(expect.objectContaining({ id: "app1", healthCheckPath: "/healthz" }));
+    expect(monitors.removeForApp).not.toHaveBeenCalled();
   });
 
   it("a CMD health-check writes healthCmd from the command", async () => {
@@ -10781,7 +10793,7 @@ describe("ApplicationsService — app move guards", () => {
     it("syncAfterMove re-pushes log drains to BOTH servers, resyncs the tunnel only when exposed, and reports failed steps", async () => {
       const pushForServers = jest.fn().mockResolvedValue(undefined);
       const monitors = makeMonitors();
-      monitors.removeForApp.mockRejectedValue(new Error("monitor down"));
+      monitors.syncForApp.mockRejectedValue(new Error("monitor down"));
       const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...movingApp, tunnelExposed: false }) }, server: { findMany: jest.fn().mockResolvedValue([]) }, appMove: { findFirst: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService;
       const svc = make(prisma, okAccess(), {} as AgentWsServer, makeDeployLogs(), monitors, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { pushForServers });
       expect(await svc.syncAfterMove("app1", ["s1", "s2", "s1"])).toEqual(["monitor"]);

@@ -11244,6 +11244,11 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "target": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048
+                  },
                   "intervalSec": {
                     "type": "integer",
                     "minimum": 10

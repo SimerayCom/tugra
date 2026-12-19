@@ -20,6 +20,8 @@
   "needServer": "Metric monitors need a server.",
   "addServer": "Add a server →",
   "settings": "Settings",
+  "address": "Address",
+  "addressFollowsApp": "This monitor follows the app's domain and its HTTP health check path. Change the app's health check to move it.",
   "save": "Save",
   "enabled": "Enabled",
   "channels": "Notify via",

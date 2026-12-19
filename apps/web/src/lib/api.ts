@@ -1580,6 +1580,7 @@ export const api = {
     id: string,
     input: {
       name?: string;
+      target?: string;
       intervalSec?: number;
       retries?: number;
       recoveryChecks?: number;

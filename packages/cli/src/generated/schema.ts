@@ -16624,6 +16624,7 @@ export interface operations {
             content: {
                 "application/json": {
                     name?: string;
+                    target?: string;
                     intervalSec?: number;
                     retries?: number;
                     recoveryChecks?: number;

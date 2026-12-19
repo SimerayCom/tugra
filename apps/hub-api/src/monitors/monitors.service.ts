@@ -81,6 +81,9 @@ export class MonitorsService implements OnApplicationBootstrap {
     await this.reconcileServerDiskMonitors().catch((e) =>
       this.logger.warn(`disk monitor backfill skipped: ${e instanceof Error ? e.message : e}`),
     );
+    await this.reconcileAppMonitorTargets().catch((e) =>
+      this.logger.warn(`app monitor health path backfill skipped: ${e instanceof Error ? e.message : e}`),
+    );
   }
 
   /**
@@ -280,11 +283,18 @@ export class MonitorsService implements OnApplicationBootstrap {
       if (dto.thresholdPct !== undefined && !isPctMetric(m.metric)) throw new BadRequestException("this metric uses thresholdValue");
       if (dto.thresholdValue !== undefined && isPctMetric(m.metric)) throw new BadRequestException("this metric uses thresholdPct");
     }
+    if (dto.target !== undefined) {
+      if (m.type === "METRIC") throw new BadRequestException("a metric monitor has no address; it watches its server");
+      if (m.auto && m.appId) {
+        throw new BadRequestException("this monitor follows its app's domain and HTTP health check path; change the app's health check instead");
+      }
+    }
 
     const updated = await this.prisma.monitor.update({
       where: { id },
       data: {
         name: dto.name ?? undefined,
+        target: dto.target ?? undefined,
         intervalSec: dto.intervalSec ?? undefined,
         retries: dto.retries ?? undefined,
         recoveryChecks: dto.recoveryChecks ?? undefined,
@@ -366,21 +376,16 @@ export class MonitorsService implements OnApplicationBootstrap {
     return { applied, skipped };
   }
 
-  /** Auto-create an uptime monitor for an app's domain (system; no RBAC). */
-  async createForApp(app: {
-    id: string;
-    name: string;
-    teamId: string;
-    domain: string | null;
-    https: boolean;
-    isPreview: boolean;
-  }): Promise<void> {
+  /** Auto-create an uptime monitor for an app's domain (system; no RBAC). It asks the app's HTTP health path when there is one. */
+  async createForApp(app: AppMonitorFacts): Promise<void> {
     if (!app.domain || app.isPreview) return;
+    const { target, acceptedStatus } = appMonitorTarget(app);
     const m = await this.prisma.monitor.create({
       data: {
         name: app.name,
         type: MonitorType.HTTP,
-        target: `${app.https ? "https" : "http"}://${app.domain}`,
+        target,
+        acceptedStatus,
         teamId: app.teamId,
         appId: app.id,
         auto: true,
@@ -388,6 +393,55 @@ export class MonitorsService implements OnApplicationBootstrap {
     });
     await this.audit.log({ actor: "system", action: "monitor.auto.create", target: m.id });
     await this.scheduler.schedule(m.id, m.intervalSec);
+  }
+
+  /**
+   * Keep an app's auto monitor in step with the app (system; no RBAC): created when the app gained a domain, removed when it lost it,
+   * and otherwise only its address changed IN PLACE, so the owner's channels, cadence and settings on it stay.
+   */
+  async syncForApp(app: AppMonitorFacts): Promise<void> {
+    if (!app.domain || app.isPreview) return this.removeForApp(app.id);
+    const rows = await this.prisma.monitor.findMany({
+      where: { appId: app.id, auto: true, type: MonitorType.HTTP },
+      select: { id: true, target: true, acceptedStatus: true },
+    });
+    if (rows.length === 0) return this.createForApp(app);
+    for (const row of rows) {
+      const data = appMonitorChange(row, app);
+      if (data) await this.prisma.monitor.update({ where: { id: row.id }, data });
+    }
+  }
+
+  /**
+   * At boot: point the auto monitors made before they followed the health path (they all ask the site root) at it. Only the address
+   * and the 2xx/3xx rule that goes with it change; best-effort. Returns how many changed.
+   */
+  async reconcileAppMonitorTargets(): Promise<number> {
+    const rows = await this.prisma.monitor.findMany({
+      where: { auto: true, type: MonitorType.HTTP, appId: { not: null } },
+      select: { id: true, appId: true, target: true, acceptedStatus: true },
+    });
+    if (rows.length === 0) return 0;
+    const apps = await this.prisma.application.findMany({
+      where: { id: { in: [...new Set(rows.map((r) => r.appId!))] } },
+      select: { id: true, domain: true, https: true, isPreview: true, healthCheckType: true, healthCheckPath: true, healthExpectedStatus: true },
+    });
+    const byId = new Map(apps.map((a) => [a.id, a]));
+    let changed = 0;
+    for (const row of rows) {
+      const app = byId.get(row.appId!);
+      if (!app?.domain || app.isPreview) continue;
+      const data = appMonitorChange(row, app);
+      if (!data) continue;
+      try {
+        await this.prisma.monitor.update({ where: { id: row.id }, data });
+        changed++;
+      } catch (e) {
+        this.logger.warn(`auto monitor ${row.id} not moved to the health path: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+    if (changed) this.logger.log(`pointed ${changed} app monitor(s) at their health path`);
+    return changed;
   }
 
   /**
@@ -557,4 +611,66 @@ export class MonitorsService implements OnApplicationBootstrap {
       createdAt: m.createdAt,
     };
   }
+}
+
+/** What an app's auto monitor is derived from (an Application row carries all of it). */
+export interface AppMonitorFacts {
+  id: string;
+  name: string;
+  teamId: string;
+  domain: string | null;
+  https: boolean;
+  isPreview: boolean;
+  healthCheckType?: string | null;
+  healthCheckPath?: string | null;
+  healthExpectedStatus?: number | null;
+}
+
+/** A health path that is safe to append to the app's own origin: absolute, not protocol-relative, no space or control character. */
+const PLAIN_PATH = /^\/(?!\/)[\x21-\x7e]*$/;
+
+/**
+ * Where the auto monitor of an app looks. With an HTTP health path (deploy-gate type auto or HTTP) it asks that path and wants a
+ * 2xx/3xx there (or the app's expected status): a 404 on the health path is a broken app. Without one it asks the site root with
+ * no status rule, where the checker counts any answer of the app below 500 as up (an API with no page at `/` answers 404).
+ */
+export function appMonitorTarget(app: Pick<AppMonitorFacts, "domain" | "https" | "healthCheckType" | "healthCheckPath" | "healthExpectedStatus">): {
+  target: string;
+  acceptedStatus: string[];
+} {
+  const origin = `${app.https ? "https" : "http"}://${app.domain}`;
+  const type = app.healthCheckType ?? null;
+  const path = (app.healthCheckPath ?? "").trim();
+  if ((type === null || type === "HTTP") && path !== "/" && PLAIN_PATH.test(path)) {
+    const expected = app.healthExpectedStatus;
+    return { target: origin + path, acceptedStatus: expected && expected >= 100 && expected <= 599 ? [String(expected)] : ["200-399"] };
+  }
+  return { target: origin, acceptedStatus: [] };
+}
+
+/**
+ * The columns to change on an existing auto monitor, or null when it already matches. The status rule is written only when Tugra
+ * owns it: set where the monitor had none, and cleared again only when the health path goes away and the rule is the one Tugra set.
+ * A rule the owner chose stays.
+ */
+function appMonitorChange(
+  row: { target: string; acceptedStatus: string[] },
+  app: Pick<AppMonitorFacts, "domain" | "https" | "healthCheckType" | "healthCheckPath" | "healthExpectedStatus">,
+): { target?: string; acceptedStatus?: string[] } | null {
+  const want = appMonitorTarget(app);
+  if (row.target === want.target) return null;
+  const data: { target: string; acceptedStatus?: string[] } = { target: want.target };
+  const had = row.acceptedStatus ?? [];
+  if (want.acceptedStatus.length > 0 && had.length === 0) data.acceptedStatus = want.acceptedStatus;
+  if (want.acceptedStatus.length === 0 && had.length > 0) {
+    let fromPath = false;
+    try {
+      fromPath = new URL(row.target).pathname !== "/";
+    } catch {
+      fromPath = false;
+    }
+    const tugraRule = (had.length === 1 && had[0] === "200-399") || (had.length === 1 && /^\d{3}$/.test(had[0]) && had[0] === String(app.healthExpectedStatus ?? ""));
+    if (fromPath && tugraRule) data.acceptedStatus = [];
+  }
+  return data;
 }

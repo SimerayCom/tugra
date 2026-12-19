@@ -785,14 +785,13 @@ export class ApplicationsService {
   }
 
   /**
-   * Re-sync the auto uptime monitor after an app's domain changes. There is no
-   * updateForApp, so remove then recreate — createForApp no-ops for domainless or
-   * preview apps, making this self-correcting.
+   * Re-sync the auto uptime monitor after the app's domain or health check changed. Changed in place (the owner's channels and
+   * settings on it stay); created or removed when the app gained or lost its domain.
    */
   private async syncMonitor(appId: string): Promise<void> {
-    await this.monitors.removeForApp(appId);
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
-    if (app) await this.monitors.createForApp(app);
+    if (app) await this.monitors.syncForApp(app);
+    else await this.monitors.removeForApp(appId);
   }
 
   async create(userId: string, dto: CreateAppInput): Promise<AppView> {
@@ -5712,6 +5711,7 @@ export class ApplicationsService {
       },
     });
     await this.audit.log({ actor: userId, action: "app.healthcheck.update", target: id });
+    await this.syncMonitor(id).catch(() => undefined); // the app's own uptime monitor asks the health path
   }
 
   /** Replace an app's HOST bind-mounts (e.g. a media library). Validated now against the sensitive-path
