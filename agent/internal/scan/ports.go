@@ -2,6 +2,8 @@ package scan
 
 import (
 	"bufio"
+	"encoding/hex"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,10 +47,7 @@ func collectPorts(fs rootFS, proc string, errs *[]string) []Port {
 			if err != nil || p == 0 || p > 65535 {
 				continue
 			}
-			scope := "public"
-			if isLoopbackHex(addr, v6) {
-				scope = "local"
-			}
+			scope := scopeOfHex(addr, v6)
 			user := ""
 			if len(fields) > 7 {
 				if uid, err := strconv.Atoi(fields[7]); err == nil {
@@ -56,7 +55,7 @@ func collectPorts(fs rootFS, proc string, errs *[]string) []Port {
 				}
 			}
 			prev, seen := byPort[int(p)]
-			if !seen || (prev.Scope == "local" && scope == "public") {
+			if !seen || scopeRank[scope] > scopeRank[prev.Scope] {
 				byPort[int(p)] = Port{Port: int(p), Proto: "tcp", Scope: scope, User: user}
 			} else if prev.User == "" && user != "" && prev.Scope == scope {
 				prev.User = user
@@ -75,6 +74,43 @@ func collectPorts(fs rootFS, proc string, errs *[]string) []Port {
 		out = out[:maxPorts]
 	}
 	return out
+}
+
+// scopeRank orders the scopes of one port's listeners: the widest one is what the port is.
+var scopeRank = map[string]int{"local": 0, "private": 1, "public": 2}
+
+// cgnat is 100.64.0.0/10, the shared address space Tailscale (and carrier NAT) hands out: not reachable from the internet.
+var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+
+// scopeOfHex says who can reach a listener by its address: "local" for loopback, "private" for one bound to a private, Tailscale
+// (100.64/10, fd7a:115c:a1e0::/48 is inside fc00::/7) or link-local address, "public" for every address (0.0.0.0, ::) or a public one.
+func scopeOfHex(addr string, v6 bool) string {
+	if isLoopbackHex(addr, v6) {
+		return "local"
+	}
+	ip := ipOfHex(addr, v6)
+	if ip == nil || ip.IsUnspecified() {
+		return "public"
+	}
+	if ip.IsPrivate() || ip.IsLinkLocalUnicast() || cgnat.Contains(ip) {
+		return "private"
+	}
+	return "public"
+}
+
+// ipOfHex decodes /proc's address: 4 bytes (IPv4) or 16 (IPv6), each 32-bit word little-endian. nil when it is not one.
+func ipOfHex(addr string, v6 bool) net.IP {
+	b, err := hex.DecodeString(addr)
+	if err != nil || (!v6 && len(b) != 4) || (v6 && len(b) != 16) {
+		return nil
+	}
+	for i := 0; i+4 <= len(b); i += 4 {
+		b[i], b[i+1], b[i+2], b[i+3] = b[i+3], b[i+2], b[i+1], b[i]
+	}
+	if v6 {
+		return net.IP(b)
+	}
+	return net.IPv4(b[0], b[1], b[2], b[3])
 }
 
 // isLoopbackHex: /proc prints an IPv4 address as one little-endian 32-bit hex word and an IPv6 address as four of them.

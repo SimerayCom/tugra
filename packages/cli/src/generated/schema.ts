@@ -48487,7 +48487,7 @@ export interface operations {
                             ports: {
                                 port: number;
                                 /** @enum {string} */
-                                scope: "public" | "local";
+                                scope: "public" | "private" | "local";
                                 owner: string | null;
                             }[];
                             /** @default [] */
@@ -48665,7 +48665,7 @@ export interface operations {
                             ports: {
                                 port: number;
                                 /** @enum {string} */
-                                scope: "public" | "local";
+                                scope: "public" | "private" | "local";
                                 owner: string | null;
                             }[];
                             /** @default [] */

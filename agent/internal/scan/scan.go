@@ -95,7 +95,8 @@ type Service struct {
 	WorkDir string `json:"workDir,omitempty"` // app units
 }
 
-// Port is one listening TCP port. Scope is "local" for loopback-only listeners.
+// Port is one listening TCP port. Scope is "local" for loopback-only listeners, "private" for one bound to a private, Tailscale or
+// link-local address only, "public" for every address or a public one (the widest of a port's listeners).
 type Port struct {
 	Port  int    `json:"port"`
 	Proto string `json:"proto"`

@@ -132,7 +132,7 @@ const HostServiceSchema = z.object({
   exec: text(40).optional(),
   workDir: text(200).optional(),
 });
-const HostPortSchema = z.object({ port, proto: z.literal("tcp"), scope: z.enum(["public", "local"]), user: z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/).optional() });
+const HostPortSchema = z.object({ port, proto: z.literal("tcp"), scope: z.enum(["public", "private", "local"]), user: z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/).optional() });
 
 /** Keep the items that validate, drop the rest (one malformed row must not discard the whole section). */
 function lenient<S extends z.ZodTypeAny>(schema: S, max: number) {
@@ -231,7 +231,7 @@ export const ScanReportSchema = z.object({
   pm2: z.array(Pm2UserOut).max(50),
   sites: z.array(HostSiteSchema).max(150),
   services: z.array(HostServiceSchema).max(60),
-  ports: z.array(z.object({ port, scope: z.enum(["public", "local"]), owner: z.string().max(128).nullable() })).max(150),
+  ports: z.array(z.object({ port, scope: z.enum(["public", "private", "local"]), owner: z.string().max(128).nullable() })).max(150),
   /** Public ports owned by a database / cache / queue / admin UI / Docker API. Computed at scan time; absent in reports stored before it existed. */
   exposed: z.array(ExposedServiceSchema).max(60).default([]),
 });

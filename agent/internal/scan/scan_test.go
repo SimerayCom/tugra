@@ -448,3 +448,25 @@ func TestPortsReportTheOwningAccount(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestPortsOnAPrivateAddressAreNotPublic(t *testing.T) {
+	tcp := tcpHeader +
+		"   0: 67666564:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1 0000\n" + // 100.101.102.103:22 (Tailscale)
+		"   1: 0500000A:1538 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 2 1 0000\n" + // 10.0.0.5:5432
+		"   2: 077100CB:20FB 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 3 1 0000\n" + // 203.0.113.7:8443 (a public address)
+		"   3: 0500000A:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 4 1 0000\n" + // 10.0.0.5:80 ...
+		"   4: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5 1 0000\n" // ... and 0.0.0.0:80: public wins
+	tcp6 := tcpHeader +
+		"   0: 5C117AFD0000E0A10000000001000000:0CEA 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 6 1 0000\n" // [fd7a:115c:a1e0::1]:3306
+	proc := fakeProc(t, nil, tcp, tcp6)
+	got := collectPorts(newRootFS(t.TempDir()), proc, new([]string))
+	want := []Port{{22, "tcp", "private", ""}, {80, "tcp", "public", ""}, {3306, "tcp", "private", ""}, {5432, "tcp", "private", ""}, {8443, "tcp", "public", ""}}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %+v want %+v", got, want)
+		}
+	}
+}

@@ -105,6 +105,15 @@ describe("ServerScanCard", () => {
     expect(off.getAttribute("title")).toBe("The server is offline");
   });
 
+  it("names a port on a private or Tailscale address as reachable from that network only", async () => {
+    vi.spyOn(api, "getServerScan").mockResolvedValue({ report: report({ ports: [{ port: 22, scope: "private", owner: "SSH" }, { port: 80, scope: "public", owner: null }, { port: 3000, scope: "local", owner: null }] }) });
+    show();
+    await screen.findByText("Listening ports");
+    expect(screen.getByText(/· Private network only \(such as Tailscale\)/)).toBeTruthy();
+    expect(screen.getByText(/· Listening on all interfaces/)).toBeTruthy();
+    expect(screen.getByText(/· This server only/)).toBeTruthy();
+  });
+
   it("renders the software strip with counts and the sections", async () => {
     vi.spyOn(api, "getServerScan").mockResolvedValue({ report: report() });
     show();

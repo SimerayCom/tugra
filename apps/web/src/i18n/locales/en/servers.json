@@ -355,6 +355,7 @@
     "serviceEnabled": "Enabled",
     "ports": "Listening ports",
     "portPublic": "Listening on all interfaces",
+    "portPrivate": "Private network only (such as Tailscale)",
     "portLocal": "This server only",
     "exposedTitle": "{n} services listen on all interfaces",
     "exposedTitleOne": "1 service listens on all interfaces",

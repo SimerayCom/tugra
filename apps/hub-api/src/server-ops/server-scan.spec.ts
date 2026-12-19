@@ -124,6 +124,16 @@ describe("parseHostScan", () => {
     expect(r.data.pm2[0].procs.map((p) => p.name)).toEqual(["api"]);
     expect(r.data.services.map((s) => s.unit)).toEqual(["nginx"]);
   });
+
+  it("keeps a port bound to a private or Tailscale address apart: it is neither public nor flagged as exposed", () => {
+    const r = parseHostScan(hostOut(hostJson({ ports: [{ port: 22, proto: "tcp", scope: "private" }, { port: 5432, proto: "tcp", scope: "private" }, { port: 80, proto: "tcp", scope: "public" }] })));
+    expect(r.status).toBe("ok");
+    if (r.status !== "ok") return;
+    expect(r.data.ports).toEqual([{ port: 22, proto: "tcp", scope: "private" }, { port: 5432, proto: "tcp", scope: "private" }, { port: 80, proto: "tcp", scope: "public" }]);
+    const report = buildScanReport({ docker: dockerAvail([]), host: r, now: NOW });
+    expect(report.ports.find((p) => p.port === 5432)?.scope).toBe("private");
+    expect(report.exposed.map((e) => e.port)).not.toContain(5432);
+  });
   it("never carries unknown fields (an env map smuggled into a pm2 row is dropped)", () => {
     const r = parseHostScan(hostOut(hostJson({ pm2: [{ user: "root", daemon: false, procs: [{ name: "api", status: "online", env: { SECRET: "hunter2" }, envCount: 1 }] }] })));
     expect(JSON.stringify(r)).not.toContain("hunter2");

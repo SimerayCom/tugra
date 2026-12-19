@@ -446,15 +446,18 @@ function ScanResult({
         <>
           <h4 style={subHead}>{t("servers.serverScan.ports")}</h4>
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {report.ports.map((p) => (
-              <li key={p.port} title={p.scope === "public" ? t("servers.serverScan.portPublic") : t("servers.serverScan.portLocal")} style={{ opacity: p.scope === "public" ? 1 : 0.7 }}>
-                <Badge>
-                  <span className="mono">{p.port}</span>
-                  {p.owner ? ` ${p.owner}` : ""}
-                  <span className="sr-only"> · {p.scope === "public" ? t("servers.serverScan.portPublic") : t("servers.serverScan.portLocal")}</span>
-                </Badge>
-              </li>
-            ))}
+            {report.ports.map((p) => {
+              const where = t(p.scope === "public" ? "servers.serverScan.portPublic" : p.scope === "private" ? "servers.serverScan.portPrivate" : "servers.serverScan.portLocal");
+              return (
+                <li key={p.port} title={where} style={{ opacity: p.scope === "public" ? 1 : 0.7 }}>
+                  <Badge>
+                    <span className="mono">{p.port}</span>
+                    {p.owner ? ` ${p.owner}` : ""}
+                    <span className="sr-only"> · {where}</span>
+                  </Badge>
+                </li>
+              );
+            })}
           </ul>
         </>
       )}

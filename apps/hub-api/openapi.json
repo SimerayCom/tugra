@@ -71527,6 +71527,7 @@
                                 "type": "string",
                                 "enum": [
                                   "public",
+                                  "private",
                                   "local"
                                 ]
                               },
@@ -72156,6 +72157,7 @@
                                 "type": "string",
                                 "enum": [
                                   "public",
+                                  "private",
                                   "local"
                                 ]
                               },

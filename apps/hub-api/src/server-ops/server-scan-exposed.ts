@@ -138,7 +138,7 @@ const SEVERITY_RANK: Record<ExposedSeverity, number> = { critical: 0, high: 1, m
  * The exposed services of one host. `ports` are the host scan's listening sockets (only `public` ones count; `local`
  * means bound to loopback / a private interface), `publishedBy` maps a host port to the container that publishes it.
  */
-export function computeExposed(ports: { port: number; scope: "public" | "local"; user?: string }[], publishedBy: ReadonlyMap<number, ExposureOwner>): ExposedService[] {
+export function computeExposed(ports: { port: number; scope: "public" | "private" | "local"; user?: string }[], publishedBy: ReadonlyMap<number, ExposureOwner>): ExposedService[] {
   const out: ExposedService[] = [];
   const seen = new Set<number>();
   for (const p of ports) {
