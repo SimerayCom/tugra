@@ -38,6 +38,9 @@ import { campaignBody, campaignOpenHref, campaignsOf, needsCampaign, newCampaign
 import { LaunchProgress } from "./launch-progress";
 import { clearLaunchHandoff } from "../../lib/launch-handoff";
 import { HelpLink } from "../help-link";
+import { useUnsavedChanges, type LeaveTexts } from "../../hooks/useUnsavedChanges";
+
+const LAUNCH_LEAVE: LeaveTexts = { title: "migrationRun.launch.leaveTitle", body: "migrationRun.launch.leaveBody", confirm: "migrationRun.launch.leaveConfirm" };
 import { hostOfItemRef, scopePayload, type ImportScope, inPlaceCount, overallPlacement, involvedHosts } from "../../lib/import-scope";
 import type { ImportApplyExtras, ImportPlan, ImportRemoteKind, MigrationRunMode, MigrationRunServerMap, MigrationRunTopology } from "../../lib/types";
 
@@ -305,6 +308,8 @@ export function GuidedLaunchForm({ plan, kind, sessionId, servers, teams, extras
     },
   });
   const working = create.isPending || create.isSuccess;
+  // leaving while the hub creates the move does not stop it, but the page would no longer show how it goes: asked first
+  useUnsavedChanges(create.isPending, LAUNCH_LEAVE);
   const blocked = !!partial || issues.length > 0 || emailMissing || servers.length === 0 || blockedUsed.length > 0 || guarded || !!campaignRefused || (!dryRun && agentGaps.length > 0);
   const startText = campaign
     ? dryRun

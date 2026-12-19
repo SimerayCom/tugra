@@ -50,6 +50,24 @@ describe("GuidedLaunchForm", () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith("/import/runs/newrun"));
   });
 
+  it("asks before the page is left while the move is still being created, and no longer once it is made", async () => {
+    let finish: (v: unknown) => void = () => undefined;
+    vi.spyOn(api, "createMigrationRun").mockImplementation(() => new Promise((r) => { finish = r; }) as never);
+    mount();
+    const dialog = await screen.findByTestId("guided-launch-form");
+    const leaving = () => {
+      const e = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(leaving()).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start a dry run" }));
+    await waitFor(() => expect(leaving()).toBe(true));
+    finish(mkRun({ id: "made" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/import/runs/made"));
+    await waitFor(() => expect(leaving()).toBe(false));
+  });
+
   it("says it is checking the plan and the target server until both answers are in", async () => {
     let finishRuns: (v: never) => void = () => undefined;
     let finishPlan: (v: never) => void = () => undefined;

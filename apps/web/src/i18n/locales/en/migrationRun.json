@@ -497,6 +497,9 @@
     "bypass": "Read-only view of the operation's own panel. Changes are made through the run's steps and approvals, so its gates cannot be bypassed from here."
   },
   "launch": {
+    "leaveTitle": "The move is still being created",
+    "leaveBody": "The hub keeps creating it if you leave, but this page will not show how it goes. You will find it under Guided migrations.",
+    "leaveConfirm": "Leave",
     "title": "Run guided migration",
     "desc": "Let the hub drive the whole move, with approvals along the way. The manual apply above stays available.",
     "button": "Run guided migration",

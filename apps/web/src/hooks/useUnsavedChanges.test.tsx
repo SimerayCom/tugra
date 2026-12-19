@@ -88,6 +88,25 @@ describe("useUnsavedChanges: in-app navigation", () => {
     await waitFor(() => expect(clicked).toHaveBeenCalledTimes(1)); // the click is replayed once
   });
 
+  it("asks with a guard's own texts when it is about something other than unsaved edits (a start in flight)", async () => {
+    const clicked = vi.fn();
+    function Launch() {
+      useUnsavedChanges(true, { title: "migrationRun.launch.leaveTitle", body: "migrationRun.launch.leaveBody", confirm: "migrationRun.launch.leaveConfirm" });
+      return null;
+    }
+    wrap(
+      <>
+        <Launch />
+        <a href="/elsewhere" onClick={(e) => { e.preventDefault(); clicked(); }}>go</a>
+      </>,
+    );
+    fireEvent.click(link());
+    expect(await screen.findByText(/The hub keeps creating it if you leave/)).toBeTruthy();
+    expect(screen.queryByText(/unsaved changes/)).toBeNull();
+    fireEvent.click(screen.getByText("Leave"));
+    await waitFor(() => expect(clicked).toHaveBeenCalledTimes(1));
+  });
+
   it("stays put when the user cancels", async () => {
     const clicked = vi.fn();
     wrap(

@@ -81,28 +81,38 @@ function uninstall() {
 }
 
 /** Ask the user whether to leave; uses the app confirm dialog when mounted, `window.confirm` otherwise. */
-function useAskLeave(): () => Promise<boolean> {
+/** Locale keys of the leave prompt, for a guard that is about something other than unsaved edits (a start still in flight). */
+export interface LeaveTexts {
+  title: string;
+  body: string;
+  confirm: string;
+}
+
+function useAskLeave(texts?: LeaveTexts): () => Promise<boolean> {
   const t = useT();
   const confirm = useOptionalConfirm();
+  const title = texts?.title ?? "common.leaveUnsavedTitle";
+  const bodyKey = texts?.body ?? "common.leaveUnsavedBody";
+  const confirmKey = texts?.confirm ?? "common.leaveUnsavedConfirm";
   return useCallback(async () => {
-    const body = t("common.leaveUnsavedBody");
+    const body = t(bodyKey);
     if (confirm) {
       return confirm({
-        title: t("common.leaveUnsavedTitle"),
+        title: t(title),
         body,
-        confirmLabel: t("common.leaveUnsavedConfirm"),
+        confirmLabel: t(confirmKey),
         cancelLabel: t("common.leaveUnsavedStay"),
         danger: true,
       });
     }
     return typeof window !== "undefined" ? window.confirm(body) : true;
-  }, [t, confirm]);
+  }, [t, confirm, title, bodyKey, confirmKey]);
 }
 
-/** Register a card's dirty flag. Pass `dirty && !saving`; a clean card never prompts. */
-export function useUnsavedChanges(dirty: boolean): void {
+/** Register a card's dirty flag. Pass `dirty && !saving`; a clean card never prompts. `texts` replaces the "unsaved changes" wording. */
+export function useUnsavedChanges(dirty: boolean, texts?: LeaveTexts): void {
   const id = useId();
-  const ask = useAskLeave();
+  const ask = useAskLeave(texts);
   const askRef = useRef(ask);
   askRef.current = ask;
 
