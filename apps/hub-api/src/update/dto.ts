@@ -24,6 +24,8 @@ export const UpdateStatusViewSchema = z.object({
   updateAvailable: z.boolean(),
   changelogUrl: z.string().nullable(),
   autoUpdate: z.boolean(),
+  /** The agents' own switch for the automatic rollout; null = they follow autoUpdate. */
+  agentAutoUpdate: z.boolean().nullable(),
   notice: UpdateNoticeViewSchema.nullable(),
   // false when TUGRA_UPDATE_CHECKS=0 or the manifest URL/key pair is unconfigured.
   checksEnabled: z.boolean(),

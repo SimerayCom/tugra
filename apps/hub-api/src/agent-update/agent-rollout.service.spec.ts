@@ -22,6 +22,7 @@ interface Req {
 
 function make(opts: {
   autoUpdate?: boolean;
+  agentAutoUpdate?: boolean | null;
   rows: Row[];
   verified?: unknown;
   applyStatus?: "sent" | "offline" | "skipped";
@@ -44,7 +45,7 @@ function make(opts: {
       ),
     },
   } as unknown as PrismaService;
-  const settings = { get: jest.fn(async () => ({ autoUpdate: opts.autoUpdate ?? true })) } as unknown as InstanceSettingsService;
+  const settings = { get: jest.fn(async () => ({ autoUpdate: opts.autoUpdate ?? true, agentAutoUpdate: opts.agentAutoUpdate ?? null })) } as unknown as InstanceSettingsService;
   const update = {
     verifyLatestEntry: jest.fn(async () => opts.verified ?? ENTRY),
     getStatus: jest.fn(async () => ({ updateAvailable: opts.hubBehind ?? false })),
@@ -95,6 +96,16 @@ describe("AgentRolloutService", () => {
     expect(await svc.tick()).toEqual({ action: "idle" });
     expect(update.verifyLatestEntry).not.toHaveBeenCalled();
     expect(applyAuto).not.toHaveBeenCalled();
+  });
+
+  it("the agents have a switch of their own: off keeps them as they are while the hub updates itself, on rolls them out without it", async () => {
+    const agentsOff = make({ autoUpdate: true, agentAutoUpdate: false, rows: [row("a", "0.1.0")] });
+    expect(await agentsOff.svc.tick()).toEqual({ action: "off" });
+    expect(agentsOff.applyAuto).not.toHaveBeenCalled();
+    const agentsOn = make({ autoUpdate: false, agentAutoUpdate: true, rows: [row("a", "0.1.0")] });
+    expect(await agentsOn.svc.tick()).toEqual({ action: "sent", serverId: "a" });
+    const follows = make({ autoUpdate: false, agentAutoUpdate: null, rows: [row("a", "0.1.0")] });
+    expect(await follows.svc.tick()).toEqual({ action: "off" }); // unset: the agents follow the hub's switch, as before
   });
 
   it("updates one agent per pass and waits for it to come back before starting the next", async () => {

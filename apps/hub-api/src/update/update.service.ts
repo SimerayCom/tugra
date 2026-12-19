@@ -203,6 +203,7 @@ export class UpdateService {
       updateAvailable: this.available(latest, current),
       changelogUrl: this.config.get<string>("UPDATE_CHANGELOG_URL") ?? null,
       autoUpdate: s.autoUpdate,
+      agentAutoUpdate: s.agentAutoUpdate ?? null,
       notice: this.liveNotice(s.cachedNotice),
       checksEnabled: this.isConfigured(),
       checkIntervalMin: this.config.get<number>("UPDATE_CHECK_INTERVAL_MIN") ?? DEFAULT_CHECK_INTERVAL_MIN,

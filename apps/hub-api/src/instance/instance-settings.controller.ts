@@ -167,8 +167,9 @@ export class InstanceSettingsController {
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(UpdateInstanceUpdateSchema)) body: UpdateInstanceUpdateInput,
   ) {
-    const patch: { autoUpdate?: boolean; updateChannel?: string } = {};
+    const patch: { autoUpdate?: boolean; agentAutoUpdate?: boolean | null; updateChannel?: string } = {};
     if (body.autoUpdate !== undefined) patch.autoUpdate = body.autoUpdate;
+    if (body.agentAutoUpdate !== undefined) patch.agentAutoUpdate = body.agentAutoUpdate;
     // null on the wire = "follow the build"; stored as the "auto" sentinel (the column stays non-null so an
     // older hub image can still read the row after a rollback).
     if (body.updateChannel !== undefined) patch.updateChannel = body.updateChannel ?? AUTO_UPDATE_CHANNEL;

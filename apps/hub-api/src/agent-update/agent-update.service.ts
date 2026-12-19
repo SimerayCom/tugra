@@ -208,7 +208,8 @@ export class AgentUpdateService {
    * manifest fetch, so the panel can poll it freely. Servers of teams the caller cannot manage are never counted.
    */
   async fleetStatus(userId: string): Promise<AgentFleetStatus> {
-    const { current, autoUpdate, updateAvailable } = await this.update.getStatus();
+    const { current, autoUpdate: hubAuto, agentAutoUpdate, updateAvailable } = await this.update.getStatus();
+    const autoUpdate = agentAutoUpdate ?? hubAuto; // what the agent rollout follows
     const servers = await this.managedAgents(userId);
     const outdated = outdatedAgents(servers, current);
     const busy = InFlightService.byServer(await this.inFlight.list(), servers.map((s) => s.id));

@@ -10498,6 +10498,7 @@ export interface operations {
                         updateAvailable: boolean;
                         changelogUrl: string | null;
                         autoUpdate: boolean;
+                        agentAutoUpdate: boolean | null;
                         notice: {
                             id: string;
                             message: string;
@@ -10698,6 +10699,7 @@ export interface operations {
             content: {
                 "application/json": {
                     autoUpdate?: boolean;
+                    agentAutoUpdate?: boolean | null;
                     /** @enum {string|null} */
                     updateChannel?: "stable" | "beta" | null;
                 };
@@ -10718,6 +10720,7 @@ export interface operations {
                         updateAvailable: boolean;
                         changelogUrl: string | null;
                         autoUpdate: boolean;
+                        agentAutoUpdate: boolean | null;
                         notice: {
                             id: string;
                             message: string;
@@ -10845,6 +10848,7 @@ export interface operations {
                         updateAvailable: boolean;
                         changelogUrl: string | null;
                         autoUpdate: boolean;
+                        agentAutoUpdate: boolean | null;
                         notice: {
                             id: string;
                             message: string;

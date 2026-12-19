@@ -22,6 +22,7 @@ const STATUS: InstanceUpdateStatus = {
   updateAvailable: true,
   changelogUrl: "https://get.tugra.io/changelog",
   autoUpdate: false,
+  agentAutoUpdate: null,
   notice: null,
   checksEnabled: true,
   checkIntervalMin: 60,
@@ -253,6 +254,22 @@ describe("UpdatesCard", () => {
     await waitFor(() =>
       expect(api.updateInstanceUpdate).toHaveBeenCalledWith({ autoUpdate: true, updateChannel: null }),
     );
+  });
+
+  it("the agents have their own choice: follow the hub (unchanged, not sent), always, or never", async () => {
+    h.user = { isInstanceOwner: true };
+    wrap();
+    await screen.findByText("Updates");
+    const follow = (await screen.findByRole("radio", { name: /Follow the setting above/ })) as HTMLInputElement;
+    expect(follow.checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.updateInstanceUpdate).toHaveBeenCalledWith({ autoUpdate: false, updateChannel: null }));
+    fireEvent.click(screen.getByRole("radio", { name: /Keep the agents as they are/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.updateInstanceUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ agentAutoUpdate: false })));
+    fireEvent.click(screen.getByRole("radio", { name: /Update the agents automatically/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.updateInstanceUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ agentAutoUpdate: true })));
   });
 
   it("selecting Stable sends updateChannel 'stable'", async () => {

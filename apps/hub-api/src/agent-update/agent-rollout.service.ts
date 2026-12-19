@@ -10,6 +10,11 @@ import type { InFlightItem } from "../in-flight/in-flight.dto";
 import { AuditService } from "../audit/audit.service";
 import { NotificationsService } from "../notifications/notifications.service";
 
+/** Whether the hub rolls agents out by itself: the agents' own switch when the owner set one, else the hub's. */
+export function agentAutoUpdateOf(s: { autoUpdate: boolean; agentAutoUpdate?: boolean | null }): boolean {
+  return s.agentAutoUpdate ?? s.autoUpdate;
+}
+
 /** The audit action that records that the automatic rollout stopped at a server (once per server and release). */
 export const AGENT_ROLLOUT_HALTED_ACTION = "agent.rollout.halted";
 
@@ -92,7 +97,7 @@ export class AgentRolloutService implements OnApplicationBootstrap, OnModuleDest
   async tick(now: number = Date.now()): Promise<RolloutOutcome> {
     let autoUpdate = false;
     try {
-      autoUpdate = (await this.settings.get()).autoUpdate;
+      autoUpdate = agentAutoUpdateOf(await this.settings.get());
     } catch {
       return { action: "off" }; // a transient DB error just skips this round
     }

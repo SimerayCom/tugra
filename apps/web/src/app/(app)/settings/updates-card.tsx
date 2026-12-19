@@ -302,6 +302,9 @@ export function UpdatesCard() {
 
   const [channel, setChannel] = useState("auto");
   const [autoUpdate, setAutoUpdate] = useState(false);
+  // the agents' own rollout switch: "follow" (null on the hub) the hub's setting, "on" or "off"
+  const [agentAuto, setAgentAuto] = useState<"follow" | "on" | "off">("follow");
+  const loadedAgentAuto = useRef<"follow" | "on" | "off">("follow");
   // Seed the form ONCE from the first load. A "Check for updates" invalidates + refetches this query, so
   // re-seeding on every `data` change would silently discard the owner's unsaved channel/toggle edits.
   // The displayed status (current/latest/badge) reads from `data` directly, so it still refreshes live.
@@ -311,6 +314,9 @@ export function UpdatesCard() {
       seeded.current = true;
       setChannel(data.channelSource === "auto" ? "auto" : data.channel);
       setAutoUpdate(data.autoUpdate);
+      const a = data.agentAutoUpdate == null ? "follow" : data.agentAutoUpdate ? "on" : "off";
+      setAgentAuto(a);
+      loadedAgentAuto.current = a;
     }
   }, [data]);
 
@@ -332,10 +338,19 @@ export function UpdatesCard() {
 
   const save = useMutation({
     ...saveFeedback,
-    mutationFn: () => api.updateInstanceUpdate({ autoUpdate, updateChannel: channel === "auto" ? null : channel === "beta" ? "beta" : "stable" }),
+    mutationFn: () =>
+      api.updateInstanceUpdate({
+        autoUpdate,
+        updateChannel: channel === "auto" ? null : channel === "beta" ? "beta" : "stable",
+        // sent only when the owner changed it, so a save of the other settings never touches it
+        ...(agentAuto !== loadedAgentAuto.current ? { agentAutoUpdate: agentAuto === "follow" ? null : agentAuto === "on" } : {}),
+      }),
     onSuccess: (res) => {
       setChannel(res.channelSource === "auto" ? "auto" : res.channel);
       setAutoUpdate(res.autoUpdate);
+      const a = res.agentAutoUpdate == null ? "follow" : res.agentAutoUpdate ? "on" : "off";
+      setAgentAuto(a);
+      loadedAgentAuto.current = a;
       qc.invalidateQueries({ queryKey: ["instanceUpdate"] });
       // A changed channel means the cached "latest" is for the old channel — refresh it.
       if (data && res.channel !== data.channel) check.mutate(true);
@@ -483,6 +498,17 @@ export function UpdatesCard() {
           {data && <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)", marginTop: 2 }}>{t("settings.updateChecksEvery", { minutes: data.checkIntervalMin })}</span>}
         </span>
       </label>
+
+      <fieldset style={{ border: "none", padding: 0, margin: "0 0 14px" }}>
+        <legend style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>{t("settings.agentAutoTitle")}</legend>
+        {(["follow", "on", "off"] as const).map((v) => (
+          <label key={v} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, minHeight: 32, cursor: "pointer" }}>
+            <input type="radio" name="agent-auto-update" checked={agentAuto === v} onChange={() => setAgentAuto(v)} style={{ accentColor: "var(--c-a)" }} />
+            {t(v === "follow" ? "settings.agentAutoFollow" : v === "on" ? "settings.agentAutoOn" : "settings.agentAutoOff")}
+          </label>
+        ))}
+        <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("settings.agentAutoHint")}</span>
+      </fieldset>
 
       {save.isError && (
         <div style={{ color: "var(--c-r)", fontSize: 12, marginBottom: 8 }}>

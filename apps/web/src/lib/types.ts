@@ -332,6 +332,7 @@ export interface InstanceUpdateStatus {
   changelogUrl: string | null;
   /** Whether patch releases are applied automatically (the updater is not yet available). */
   autoUpdate: boolean;
+  agentAutoUpdate?: boolean | null; // the agents' own rollout switch; null = they follow autoUpdate
   /** Signed remote operator notice for the tracked channel, or null. */
   notice: InstanceUpdateNotice | null;
   /** False when update checks are switched off (TUGRA_UPDATE_CHECKS=0) or the manifest is unconfigured. */

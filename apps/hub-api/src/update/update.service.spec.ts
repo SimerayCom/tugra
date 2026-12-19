@@ -174,6 +174,7 @@ describe("UpdateService", () => {
       updateAvailable: true,
       changelogUrl: "https://get.tugra.io/changelog",
       autoUpdate: false,
+      agentAutoUpdate: null,
       notice: null,
       checksEnabled: true,
       checkIntervalMin: 60,

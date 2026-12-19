@@ -35,6 +35,8 @@ export type UpdateInstanceSettingsInput = z.infer<typeof UpdateInstanceSettingsS
  */
 export const UpdateInstanceUpdateSchema = z.object({
   autoUpdate: z.boolean().optional(),
+  // The agents' own automatic rollout: null = follow autoUpdate; absent = leave unchanged.
+  agentAutoUpdate: z.boolean().nullable().optional(),
   // null = automatic (follow the running build); absent = leave unchanged.
   updateChannel: z.enum(["stable", "beta"]).nullable().optional(),
 });
