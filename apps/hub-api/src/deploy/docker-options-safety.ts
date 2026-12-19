@@ -179,6 +179,9 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
 
   for (const { name, val } of walkFlags(tokens)) {
     if (name.startsWith("--") && name !== "--" && !LONG_FLAG_NAME.test(name)) throw disallowed(`"${showName(name)}" is not a Docker flag name`);
+    // The container name is Tugra's whatever value follows: said before any name rule judges the value (a value written after a space
+    // would otherwise read as an empty name).
+    if (name === "--name") throw disallowed("--name (the container name is managed by Tugra)");
     // EVERY flag that carries a name goes through the one parser (docker-run-names.ts) and the one grammar (reserved-names.ts), whatever
     // the owner allowed: a tenant answering as the ingress proxy is an impersonation, not a host privilege.
     let use: { answers: string[]; plain: string[] } | null;

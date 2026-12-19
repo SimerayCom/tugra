@@ -252,3 +252,11 @@ describe("dockerOptionLabels", () => {
     expect(() => dockerOptionLabels('--label "x=')).toThrow(/unterminated/);
   });
 });
+
+describe("--name in Docker options", () => {
+  it("is refused with its real reason in every form Docker accepts", () => {
+    for (const raw of ["--name foo", "--name=foo", "--name 'my app'", "-d --name foo"]) {
+      expect(() => assertSafeDockerOptions(raw)).toThrow("--name (the container name is managed by Tugra)");
+    }
+  });
+});
