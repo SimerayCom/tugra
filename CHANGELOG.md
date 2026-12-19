@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Fixed: an agent update that fails on the server is no longer silent.** The agent pulls the new image a second time when the first pull fails, writes the reason to its own log, and the hub records it: the update stops counting as running at once (it held the server for ten minutes), the automatic rollout moves on to the next agent, and the server page says at which step it failed and what Docker said.
 - Fixed: the server scan called a port listening only on a private or Tailscale address (10.x, 172.16-31.x, 192.168.x, 100.64.x, fd00::/8) "listening on all interfaces". It is now shown as "Private network only" and is not counted as exposed. This needs the updated agent; a hub update goes first.
 - Fixed: seeding certificates into a server's `acme.json` now checks the decoded file against the hub's digest before it replaces the store, and keeps the store it replaces as `acme.json.prev`. A payload that did not arrive whole leaves the store untouched.
+- Changed: a compose deploy now says in its log which ports the file publishes on every address of the server, with the `127.0.0.1:` form that keeps each on the server. The deploy runs as before.
 - Fixed: the 2FAuth and Firefly III templates trusted forwarded headers from any peer. Both publish their port on the server, so a visitor reaching that port directly could set their own address and scheme. They now trust only the private ranges Docker networks use. Apps already installed keep their settings.
 
 ## [0.1.0-beta.98] - 2026-12-18

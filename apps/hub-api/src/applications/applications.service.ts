@@ -2617,6 +2617,21 @@ export class ApplicationsService {
     return { reason: live?.failureReason ?? parsed.reason, evidence: live?.failureEvidence ?? parsed.evidence };
   }
 
+  /**
+   * Say in the deploy log which ports a compose file publishes on every address of the server: they are reached directly, not through the
+   * proxy (its IP allowlist, Cloudflare lock and auth do not apply), and Docker opens them past the host firewall. Never refuses.
+   */
+  private warnOpenComposePorts(appId: string, composeText: string | null | undefined): void {
+    for (const p of composeOpenPorts(composeText)) {
+      const host = p.published || "a port Docker picks";
+      const local = p.published ? `127.0.0.1:${p.published}:${p.target}` : `127.0.0.1::${p.target}`;
+      this.deployLogs.push(
+        appId,
+        `TUGRA: warning: service ${p.service} publishes ${host} on every address of the server; it is reached without the proxy and past the host firewall. To keep it on the server, publish it as "${local}".\n`,
+      );
+    }
+  }
+
   /** The deploy script's last `TUGRA_ROLLOUT:` state: from the live stream (it has the end of a long output), else from the output. */
   private rolloutStateOf(appId: string, output: string): string | null {
     return this.deployLogs.marks?.(appId)?.rolloutState ?? parseRolloutState(output);
@@ -2945,6 +2960,8 @@ export class ApplicationsService {
       const movePull = !app.buildServerId && !(app.pushToRegistry && app.registryId) ? await this.moveImageRef(dep, app) : null;
       const spec = await this.buildDeploySpec(app, dep.id, { dispatch: true, markNonce, moveBuild: this.moveBuildOverride(dep, app), movePull, serviceDomains });
       if (isCompose) spec.composeCarry = (await this.moveComposeCarry(dep, app)) ?? this.durableComposeCarry(app); // carried images run from the move's own refs, pulling nothing over them
+      // A stored compose file that publishes a port on every address: said in the deploy log (the panel shows it too); the deploy runs.
+      if (isCompose && !isGitCompose) this.warnOpenComposePorts(app.id, spec.composeFile ?? app.composeFile);
       // The fingerprint of the exact spec this deploy dispatches (deploy/input-fingerprint.ts), recorded on its SUCCESS row and compared by a later push
       // (pushMatchesRunning). An app move's deploy builds a pinned commit with its own overrides and a preview is its own app: never a skip target (null).
       const inputFingerprint = dep.trigger === "move" || app.isPreview ? null : dispatchedSpecHash(app as unknown as Record<string, unknown>, spec, dep.id, serviceDomains).fingerprint;
@@ -3132,6 +3149,7 @@ export class ApplicationsService {
           if (decision.blocking.length > 0) throw new BadRequestException(formatBlocking(decision.blocking, stance));
         }
         this.deployLogs.push(app.id, "Compose validated.\n");
+        this.warnOpenComposePorts(app.id, rendered.compose);
         // Route only services that actually exist in the rendered stack; drop (and note) any stale rows.
         if (spec.serviceDomains?.length) {
           const present = new Set(composeServiceNames(rendered.compose));

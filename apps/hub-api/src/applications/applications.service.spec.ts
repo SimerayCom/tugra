@@ -10128,6 +10128,23 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       expect(cmds[0].indexOf("TUGRA_PREDEPLOY: running")).toBeLessThan(cmds[0].indexOf(" up -d "));
     });
 
+    it("a compose file that publishes a port on every address says so in the deploy log (the deploy still runs)", async () => {
+      const yml = "services:\n  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n      - \"127.0.0.1:9000:9000\"\n";
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", composeFile: yml, composePath: null, env: {} }), update: jest.fn().mockResolvedValue({}) },
+        deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "SUCCESS" }), findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const logs = makeDeployLogs();
+      const send = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+      await make(prisma, access, { sendCommand: send } as unknown as AgentWsServer, logs).deploy("u1", "app1");
+      const pushed = (logs.push as jest.Mock).mock.calls.map((c) => String(c[1])).join("");
+      expect(pushed).toContain("TUGRA: warning: service web publishes 8080 on every address of the server");
+      expect(pushed).toContain("127.0.0.1:8080:80");
+      expect(pushed).not.toContain("publishes 9000");
+      expect(send).toHaveBeenCalled();
+    });
+
     it("a hook service missing from the stored compose fails the deploy pre-swap (nothing runs on the agent)", async () => {
       const depUpdate = jest.fn().mockResolvedValue({});
       const prisma = {
