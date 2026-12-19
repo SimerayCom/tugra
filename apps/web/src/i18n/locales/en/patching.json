@@ -28,6 +28,15 @@
   "agentRestarting": "Restarting…",
   "agentRestartingHint": "The agent is restarting on the new version. This card updates when it reconnects.",
   "agentUpdated": "Agent updated to {version}",
+  "agentUpdateFailed": "The update to {version} failed {step}. The agent keeps running {current}.",
+  "agentUpdateFailedStep": {
+    "validate": "while checking the image",
+    "pull": "while pulling the image",
+    "resolve": "while reading the running agent",
+    "helper": "while starting the new agent",
+    "other": "on the server"
+  },
+  "agentUpdateFailedHint": "Try again. If it fails again, the reason below is what Docker said on the server.",
   "applied": "Updates applied",
   "appliedOne": "{pkg} updated",
   "applyFailed": "The update did not finish cleanly — see the log below.",

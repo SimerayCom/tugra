@@ -27,6 +27,7 @@ function make(over: {
   hub?: { current: string; autoUpdate: boolean; updateAvailable?: boolean };
   inFlight?: InFlightItem[];
   roles?: Map<string, Role>;
+  audit?: { action: string; target: string; createdAt: Date; meta: unknown }[];
 }) {
   const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
   const requirePermission = jest.fn().mockResolvedValue(undefined);
@@ -50,6 +51,7 @@ function make(over: {
       findUnique: jest.fn().mockResolvedValue(over.server ?? null),
       findMany: jest.fn().mockResolvedValue(over.servers ?? []),
     },
+    auditLog: { findMany: jest.fn().mockResolvedValue(over.audit ?? []) },
   } as unknown as PrismaService;
   const config = { get: jest.fn().mockReturnValue(over.agentImage) } as unknown as ConfigService;
   const list = jest.fn().mockResolvedValue(over.inFlight ?? []);
@@ -182,7 +184,28 @@ describe("AgentUpdateService.fleetStatus (the '3/24 agents' notice)", () => {
       autoUpdate: true,
       held: [],
       hubBehind: false,
+      failed: [],
     });
+  });
+
+  it("names the agents whose last update failed, with the step and the agent's reason, until a newer try or the new version", async () => {
+    const perms = new Map([["t1", new Set(["servers:manage"])]]);
+    const at = new Date("2026-12-19T10:00:00Z");
+    const audit = [
+      { action: "agent.update.request", target: "s1", createdAt: new Date(at.getTime() - 60_000), meta: { to: "0.2.0" } },
+      { action: "agent.update.failed", target: "s1", createdAt: at, meta: { to: "0.2.0", phase: "pull", error: "docker pull: failed to cleanup extract" } },
+      // s3 failed, then was sent again: the newer try is what counts
+      { action: "agent.update.failed", target: "s3", createdAt: at, meta: { to: "0.2.0", phase: "pull", error: "x" } },
+      { action: "agent.update.request", target: "s3", createdAt: new Date(at.getTime() + 1000), meta: { to: "0.2.0" } },
+      // s2 is on the version now
+      { action: "agent.update.failed", target: "s2", createdAt: at, meta: { to: "0.2.0", phase: "pull", error: "x" } },
+    ];
+    const { svc, prisma } = make({ servers: rows, perms, hub: { current: "0.2.0", autoUpdate: false }, audit });
+    expect((await svc.fleetStatus("u1")).failed).toEqual([
+      { serverId: "s1", to: "0.2.0", phase: "pull", error: "docker pull: failed to cleanup extract", at: at.toISOString() },
+    ]);
+    const w = (prisma as unknown as { auditLog: { findMany: jest.Mock } }).auditLog.findMany.mock.calls[0][0].where;
+    expect(w.target).toEqual({ in: ["s1", "s2", "s3"] });
   });
 
   it("flags a hub that is behind the published release so the notice does not claim agents are updating", async () => {

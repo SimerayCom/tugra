@@ -896,6 +896,14 @@ export interface AgentFleetStatus {
   autoUpdate: boolean; // "Apply updates automatically" is on: the hub rolls them out one by one by itself
   hubBehind: boolean; // a newer release is published than the hub runs: the hub updates first, agents follow
   held: { serverId: string; inFlight: InFlightItem[] }[]; // servers with work in flight: no agent update starts on them until it ends
+  failed?: AgentUpdateFailure[]; // agents whose last update failed before it handed over (the agent's own report)
+}
+export interface AgentUpdateFailure {
+  serverId: string;
+  to: string; // the version the update was for
+  phase: string; // validate | pull | resolve | helper
+  error: string; // the agent's own reason
+  at: string;
 }
 export interface AgentUpdateResponse {
   status: "ok" | "unconfigured" | "error" | "hub-behind"; // unconfigured = no signed manifest; error = couldn't verify it; hub-behind = a newer release is published: update the hub first

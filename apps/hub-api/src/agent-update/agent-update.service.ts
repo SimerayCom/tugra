@@ -9,7 +9,7 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { UpdateService } from "../update/update.service";
 import type { ChannelEntry } from "../update/update-manifest";
 import { planTargets } from "../bulk/bulk.service";
-import { InFlightService } from "../in-flight/in-flight.service";
+import { AGENT_UPDATE_ACTION, AGENT_UPDATE_FAILED_ACTION, InFlightService } from "../in-flight/in-flight.service";
 import type { InFlightItem } from "../in-flight/in-flight.dto";
 
 /** One server's outcome. `sent` = signed agent_update dispatched; the new version becomes visible when
@@ -55,6 +55,43 @@ export interface AgentFleetStatus {
   held: { serverId: string; inFlight: InFlightItem[] }[];
   /** A newer release is published than the one this hub runs: the hub goes first, agents follow afterwards. */
   hubBehind: boolean;
+  /** Agents whose last update failed before it handed over (the agent's own report): the step and its reason. */
+  failed: AgentUpdateFailure[];
+}
+
+export interface AgentUpdateFailure {
+  serverId: string;
+  /** The version the update was for. */
+  to: string;
+  /** Where it stopped: validate, pull, resolve or helper. */
+  phase: string;
+  error: string;
+  at: string;
+}
+
+/** How far back a reported failure is shown (the rollout counts tries over the same day). */
+const FAILURE_WINDOW_MS = 24 * 60 * 60_000;
+
+/**
+ * The newest reported failure per server, while it is still the latest word: no update was sent after it, and the agent is not on
+ * that version now.
+ */
+export function lastFailures(
+  rows: readonly { action: string; target: string | null; createdAt: Date; meta: unknown }[],
+  versionOf: ReadonlyMap<string, string | null>,
+): AgentUpdateFailure[] {
+  const out: AgentUpdateFailure[] = [];
+  const byServer = new Map<string, typeof rows[number][]>();
+  for (const r of rows) if (r.target) byServer.set(r.target, [...(byServer.get(r.target) ?? []), r]);
+  for (const [serverId, list] of byServer) {
+    const newest = [...list].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    if (newest.action !== AGENT_UPDATE_FAILED_ACTION) continue;
+    const m = (newest.meta ?? {}) as { to?: unknown; phase?: unknown; error?: unknown };
+    const to = typeof m.to === "string" ? m.to : "";
+    if (!to || versionOf.get(serverId) === to) continue;
+    out.push({ serverId, to, phase: typeof m.phase === "string" ? m.phase : "", error: typeof m.error === "string" ? m.error : "", at: newest.createdAt.toISOString() });
+  }
+  return out.sort((a, b) => a.serverId.localeCompare(b.serverId));
 }
 
 type FleetRow = { id: string; teamId: string; arch: string | null; agentVersion: string | null };
@@ -174,7 +211,18 @@ export class AgentUpdateService {
     const outdated = outdatedAgents(servers, current);
     const busy = InFlightService.byServer(await this.inFlight.list(), servers.map((s) => s.id));
     const held = [...busy].map(([serverId, inFlight]) => ({ serverId, inFlight }));
-    return { current, total: servers.length, outdated: outdated.length, outdatedServerIds: outdated.map((s) => s.id), autoUpdate, held, hubBehind: updateAvailable === true };
+    const rows = servers.length
+      ? await this.prisma.auditLog.findMany({
+          where: {
+            action: { in: [AGENT_UPDATE_ACTION, AGENT_UPDATE_FAILED_ACTION] },
+            target: { in: servers.map((s) => s.id) },
+            createdAt: { gte: new Date(Date.now() - FAILURE_WINDOW_MS) },
+          },
+          select: { action: true, target: true, createdAt: true, meta: true },
+        })
+      : [];
+    const failed = lastFailures(rows, new Map(servers.map((s) => [s.id, s.agentVersion])));
+    return { current, total: servers.length, outdated: outdated.length, outdatedServerIds: outdated.map((s) => s.id), autoUpdate, held, hubBehind: updateAvailable === true, failed };
   }
 
   /** One click: update every outdated agent the caller manages to the hub's release (same signed, digest-pinned path

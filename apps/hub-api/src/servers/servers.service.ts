@@ -210,6 +210,32 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     private readonly access: TeamAccessService,
   ) {}
 
+  /**
+   * The agent reported that an update the hub sent failed before it handed over (system; the gateway calls it). Recorded once per
+   * request, and only for a request the hub really sent to this server for that version in the last day, so an agent cannot fill the
+   * audit trail. The reason is the agent's own text (a docker error line), cut to 500 characters. Returns whether a row was written.
+   */
+  async recordAgentUpdateFailure(serverId: string, r: { to: string; phase: string; error: string }, now: number = Date.now()): Promise<boolean> {
+    const to = String(r.to ?? "").slice(0, 64);
+    if (!to) return false;
+    const rows = await this.prisma.auditLog.findMany({
+      where: { target: serverId, action: { in: ["agent.update.request", "agent.update.failed"] }, createdAt: { gte: new Date(now - 24 * 3_600_000) } },
+      select: { action: true, createdAt: true, meta: true },
+      orderBy: { createdAt: "desc" },
+    });
+    const toOf = (meta: unknown) => (meta as { to?: string } | null)?.to;
+    const request = rows.filter((x) => x.action === "agent.update.request" && toOf(x.meta) === to).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    if (!request) return false;
+    if (rows.some((x) => x.action === "agent.update.failed" && toOf(x.meta) === to && x.createdAt.getTime() >= request.createdAt.getTime())) return false;
+    await this.audit.log({
+      actor: "agent",
+      action: "agent.update.failed",
+      target: serverId,
+      meta: { to, phase: String(r.phase ?? "").slice(0, 32), error: String(r.error ?? "").slice(0, 500) },
+    });
+    return true;
+  }
+
   // ---- REST (operator-facing) ---------------------------------------------
 
   async createServer(

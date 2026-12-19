@@ -38,6 +38,19 @@ export const REBOOT_ACTIVE = ["STARTING", "REBOOTING", "WAITING_AGENT", "VERIFYI
 /** Swarm statuses the swarm service uses as a busy marker while it forms, joins a node, removes a node or tears the swarm down. */
 export const SWARM_BUSY = ["FORMING", "JOINING", "DISSOLVING"] as const;
 export const AGENT_UPDATE_ACTION = "agent.update.request";
+/** The agent reported that an update the hub sent failed before it handed over (pull, check or helper): that request is over. */
+export const AGENT_UPDATE_FAILED_ACTION = "agent.update.failed";
+
+type AgentUpdateRow = { action?: string | null; target: string | null; createdAt: Date; meta: unknown };
+const toOf = (meta: unknown): string | undefined => (meta as { to?: string } | null)?.to;
+
+/** True when the agent reported a failure of this request: the same server and version, at or after it was sent. */
+export function failedAfter(request: AgentUpdateRow, rows: readonly AgentUpdateRow[]): boolean {
+  const to = toOf(request.meta);
+  return rows.some(
+    (r) => r.action === AGENT_UPDATE_FAILED_ACTION && r.target === request.target && toOf(r.meta) === to && r.createdAt.getTime() >= request.createdAt.getTime(),
+  );
+}
 
 /**
  * Rows that say RUNNING but are older than this are leftovers of a crash (the runners' own reapers use the same idea, 2x their timeouts):
@@ -112,7 +125,7 @@ export class InFlightService {
       p.migrationVolumeTransfer.findMany({ where: { state: { in: VOLUME_TRANSFER_ACTIVE } }, select: { id: true, opId: true, itemRef: true, targetServerId: true, startedAt: true, createdAt: true } }),
       p.objectMigration.findMany({ where: { status: { in: OBJECT_MIGRATION_ACTIVE } }, select: { id: true, teamId: true, name: true, targetServerId: true, createdAt: true } }),
     ]);
-    const [imports, deployments, dbBackups, baseBackups, volBackups, hubBackups, restores, drills, rollouts, agentRequests, clusters, reboots, bulkOps] = await Promise.all([
+    const [imports, deployments, dbBackups, baseBackups, volBackups, hubBackups, restores, drills, rollouts, agentRows, clusters, reboots, bulkOps] = await Promise.all([
       p.bulkOperation.findMany({
         where: { kind: "import", createdAt: { gt: ago(now, ORPHAN_MS.import) }, tasks: { some: { status: { in: [...IMPORT_TASK_ACTIVE] } } } },
         select: { id: true, meta: true, createdAt: true, tasks: { where: { status: { in: [...IMPORT_TASK_ACTIVE] } }, select: { serverId: true } } },
@@ -134,7 +147,10 @@ export class InFlightService {
         where: { status: { in: [...ROLLOUT_ACTIVE] } },
         select: { id: true, teamId: true, name: true, createdAt: true, targets: { where: { active: true, status: { in: [...ROLLOUT_TARGET_ACTIVE] } }, select: { serverId: true } } },
       }),
-      p.auditLog.findMany({ where: { action: AGENT_UPDATE_ACTION, createdAt: { gt: ago(now, ORPHAN_MS.agentUpdate) } }, select: { id: true, target: true, createdAt: true, meta: true } }),
+      p.auditLog.findMany({
+        where: { action: { in: [AGENT_UPDATE_ACTION, AGENT_UPDATE_FAILED_ACTION] }, createdAt: { gt: ago(now, ORPHAN_MS.agentUpdate) } },
+        select: { id: true, action: true, target: true, createdAt: true, meta: true },
+      }),
       p.cluster.findMany({ where: { swarmStatus: { in: [...SWARM_BUSY] }, updatedAt: { gt: ago(now, ORPHAN_MS.swarm) } }, select: { id: true, name: true, teamId: true, updatedAt: true, servers: { select: { id: true } } } }),
       p.serverReboot.findMany({ where: { state: { in: REBOOT_ACTIVE }, createdAt: { gt: ago(now, ORPHAN_MS.reboot) } }, select: { id: true, serverId: true, startedAt: true, createdAt: true } }),
       p.bulkOperation.findMany({
@@ -172,6 +188,8 @@ export class InFlightService {
       : [];
 
     // An agent update the hub sent counts until the agent reports the version it was sent.
+    // A request the agent reported as failed is over at once (the panel says why) instead of holding the server for ten minutes.
+    const agentRequests = agentRows.filter((r) => (r.action ?? AGENT_UPDATE_ACTION) === AGENT_UPDATE_ACTION && !failedAfter(r, agentRows));
     const agentTargets = uniq(agentRequests.map((r) => r.target));
     const agentServers = agentTargets.length ? await p.server.findMany({ where: { id: { in: agentTargets } }, select: { id: true, agentVersion: true } }) : [];
     const agentVersionOf = new Map(agentServers.map((s) => [s.id, s.agentVersion]));

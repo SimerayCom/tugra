@@ -516,18 +516,26 @@ function AgentUpdateCard({ id, version }: { id: string; version: string | null }
   const toast = useToast();
   const [restartingFrom, setRestartingFrom] = useState<{ version: string | null } | null>(null);
   const restarting = restartingFrom !== null;
+  /** The failure on record when the update was sent: only a new one ends the restarting state (no clock is compared). */
+  const failureAtSend = useRef("");
   // Work running on this server (a migration, takeover, deploy, backup, ...): the hub holds the update and says what it is.
   const [heldNow, setHeldNow] = useState<InFlightItem[] | null>(null);
   const [askForce, setAskForce] = useState(false);
   const { data: fleet } = useQuery({ queryKey: ["agentFleetStatus"], queryFn: () => api.getAgentFleetStatus(), refetchInterval: 15_000, retry: false });
   const heldKnown = heldNow ?? fleet?.held.find((h) => h.serverId === id)?.inFlight ?? null;
+  // the agent said the update failed before it handed over: say where and why, and stop waiting for a restart
+  const failure = fleet?.failed?.find((f) => f.serverId === id && f.to !== version) ?? null;
+  const failureStep = failure ? (["validate", "pull", "resolve", "helper"].includes(failure.phase) ? failure.phase : "other") : null;
   const update = useMutation({
     mutationFn: (force: boolean) => api.updateAgent(id, force),
     onSuccess: (r) => {
       setMsg(buildMsg(r));
       setHeldNow(null);
       setAskForce(false);
-      if (r.status === "ok" && r.results[0]?.status === "sent") setRestartingFrom({ version });
+      if (r.status === "ok" && r.results[0]?.status === "sent") {
+        failureAtSend.current = failure?.at ?? "";
+        setRestartingFrom({ version });
+      }
       qc.invalidateQueries({ queryKey: ["server", id] });
       qc.invalidateQueries({ queryKey: ["agentFleetStatus"] });
     },
@@ -549,6 +557,9 @@ function AgentUpdateCard({ id, version }: { id: string; version: string | null }
       setRestartingFrom(null);
     }
   }, [version, restartingFrom, toast, t]);
+  useEffect(() => {
+    if (restartingFrom && failure && failure.at !== failureAtSend.current) setRestartingFrom(null);
+  }, [failure, restartingFrom]);
   // Safety net: a dispatch that never changes the version (e.g. the pull failed) must not spin forever.
   useEffect(() => {
     if (!restartingFrom) return;
@@ -588,6 +599,13 @@ function AgentUpdateCard({ id, version }: { id: string; version: string | null }
       )}
       {askForce && heldNow && (
         <UpdateAnywayDialog scope="agent" items={heldNow} loading={update.isPending} onCancel={() => setAskForce(false)} onConfirm={() => update.mutate(true)} />
+      )}
+      {failure && failureStep && !restarting && (
+        <div role="alert" data-testid="agent-update-failed" style={{ fontSize: 13, color: "var(--c-r)" }}>
+          {t("patching.agentUpdateFailed", { version: failure.to, step: t(`patching.agentUpdateFailedStep.${failureStep}`), current: version ?? "—" })}
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 2 }}>{t("patching.agentUpdateFailedHint")}</div>
+          {failure.error && <div className="mono" style={{ fontSize: 11, color: "var(--c-tx2)", marginTop: 4, wordBreak: "break-word" }}>{failure.error}</div>}
+        </div>
       )}
       {msg && <div style={{ fontSize: 13, color: toneColor }}>{msg.text}</div>}
       {restarting && <div role="status" style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 6 }}>{t("patching.agentRestartingHint")}</div>}

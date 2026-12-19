@@ -587,6 +587,12 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
             this.logger.warn(
               `agent ${st.serverId} self-update to ${msg.targetVersion} failed at ${msg.phase}: ${msg.error ?? ""}`,
             );
+            // Recorded so the update stops counting as in flight and the panel says why (only for an update the hub sent).
+            if (st.authed && st.serverId && msg.phase !== "noop") {
+              void this.servers
+                .recordAgentUpdateFailure(st.serverId, { to: msg.targetVersion, phase: msg.phase, error: msg.error ?? "" })
+                .catch((e) => this.logger.warn(`could not record the failed agent update of ${st.serverId}: ${e instanceof Error ? e.message : e}`));
+            }
           }
           return;
         }

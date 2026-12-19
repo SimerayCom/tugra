@@ -621,6 +621,9 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 						if ok && phase == "applying" {
 							handedOff = true // helper launched; we'll be recreated shortly
 						}
+						if !ok {
+							fmt.Fprintln(os.Stderr, selfupdate.FailureLine(targetVersion, phase, errMsg)) // in `docker logs`, not only at the hub
+						}
 						_ = send(protocol.AgentUpdateResult{
 							Type: "agent_update_result", ReqID: reqID, TargetVersion: targetVersion, OK: ok, Phase: phase, Error: errMsg,
 						})

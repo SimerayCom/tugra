@@ -5,7 +5,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 import { UpdateService } from "../update/update.service";
 import { AgentUpdateService, outdatedAgents } from "./agent-update.service";
-import { InFlightService } from "../in-flight/in-flight.service";
+import { AGENT_UPDATE_ACTION, AGENT_UPDATE_FAILED_ACTION, InFlightService, failedAfter } from "../in-flight/in-flight.service";
 import type { InFlightItem } from "../in-flight/in-flight.dto";
 
 /** How often the rollout looks at the fleet. */
@@ -106,16 +106,18 @@ export class AgentRolloutService implements OnApplicationBootstrap, OnModuleDest
     this.logHeld(busy);
 
     // What was already sent, from the audit trail (survives a hub restart and also counts manual updates).
-    const requests = await this.prisma.auditLog.findMany({
+    const rows = await this.prisma.auditLog.findMany({
       where: {
-        action: "agent.update.request",
+        action: { in: [AGENT_UPDATE_ACTION, AGENT_UPDATE_FAILED_ACTION] },
         target: { in: behind.map((s) => s.id) },
         createdAt: { gte: new Date(now - ATTEMPT_WINDOW_MS) },
       },
-      select: { target: true, createdAt: true, meta: true },
+      select: { action: true, target: true, createdAt: true, meta: true },
     });
-    // One at a time: wait for an agent that was sent an update a moment ago and has not come back on the new version.
-    const inFlight = requests.find((r) => r.target && now - r.createdAt.getTime() < SETTLE_MS);
+    const requests = rows.filter((r) => r.action === AGENT_UPDATE_ACTION);
+    // One at a time: wait for an agent that was sent an update a moment ago and has not come back on the new version, unless it
+    // already said the update failed (that try counts, and the next agent goes).
+    const inFlight = requests.find((r) => r.target && now - r.createdAt.getTime() < SETTLE_MS && !failedAfter(r, rows));
     if (inFlight?.target) return { action: "waiting-agent", serverId: inFlight.target };
 
     // Agents never run ahead of the hub: while the published release (cached, no network) is newer, the hub goes first.

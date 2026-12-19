@@ -14,7 +14,8 @@ const row = (id: string, agentVersion: string | null, status: Row["status"] = "O
 interface Req {
   target: string;
   createdAt: Date;
-  meta: { to: string };
+  meta: { to: string; phase?: string };
+  action?: string;
 }
 
 function make(opts: {
@@ -33,8 +34,11 @@ function make(opts: {
   const prisma = {
     server: { findMany: jest.fn(async () => rows) },
     auditLog: {
-      findMany: jest.fn(async (args: { where: { target: { in: string[] }; createdAt: { gte: Date } } }) =>
-        requests.filter((r) => args.where.target.in.includes(r.target) && r.createdAt >= args.where.createdAt.gte),
+      findMany: jest.fn(async (args: { where: { action: string | { in: string[] }; target: { in: string[] }; createdAt: { gte: Date } } }) =>
+        requests
+          .map((r) => ({ action: "agent.update.request", ...r }))
+          .filter((r) => (typeof args.where.action === "string" ? args.where.action === r.action : args.where.action.in.includes(r.action)))
+          .filter((r) => args.where.target.in.includes(r.target) && r.createdAt >= args.where.createdAt.gte),
       ),
     },
   } as unknown as PrismaService;
@@ -101,6 +105,15 @@ describe("AgentRolloutService", () => {
     rows[2].agentVersion = "0.2.0";
     expect(await tick(t0 + 240_000)).toEqual({ action: "idle" });
     expect(applyAuto.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("an agent that reports its update failed does not hold the fleet for the settle time", async () => {
+    const { requests, tick } = make({ rows: [row("a", "0.1.0"), row("b", "0.1.0")] });
+    const t0 = 2_000_000;
+    expect(await tick(t0)).toEqual({ action: "sent", serverId: "a" });
+    expect(await tick(t0 + 60_000)).toEqual({ action: "waiting-agent", serverId: "a" });
+    requests.push({ action: "agent.update.failed", target: "a", createdAt: new Date(t0 + 90_000), meta: { to: "0.2.0", phase: "pull" } });
+    expect(await tick(t0 + 120_000)).toEqual({ action: "sent", serverId: "b" }); // a's failure is counted as its try
   });
 
   it("an agent that never comes back does not stall the fleet: after the settle time the next one goes first", async () => {

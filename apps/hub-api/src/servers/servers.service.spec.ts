@@ -1610,3 +1610,38 @@ describe("ServersService liveness writes (batched lastSeenAt, heal skip)", () =>
     expect(view.lastSeenAt.getTime()).toBeGreaterThan(Date.now() - 5000);
   });
 });
+
+describe("ServersService.recordAgentUpdateFailure (the agent said its update failed)", () => {
+  const T = new Date("2026-12-19T10:00:00Z");
+  const run = async (rows: { action: string; createdAt: Date; meta: unknown }[], error = "docker pull: boom") => {
+    const log = jest.fn().mockResolvedValue(undefined);
+    (audit as unknown as { log: jest.Mock }).log = log;
+    const prisma = { auditLog: { findMany: jest.fn().mockResolvedValue(rows) } } as unknown as PrismaService;
+    const recorded = await svcWith(prisma).recordAgentUpdateFailure("s1", { to: "0.2.0", phase: "pull", error }, T.getTime());
+    return { recorded, log, prisma };
+  };
+
+  it("records the failure of an update the hub sent, once, with the step and a bounded reason", async () => {
+    const { recorded, log } = await run([{ action: "agent.update.request", createdAt: new Date(T.getTime() - 30_000), meta: { to: "0.2.0" } }], "e".repeat(2000));
+    expect(recorded).toBe(true);
+    expect(log).toHaveBeenCalledWith({ actor: "agent", action: "agent.update.failed", target: "s1", meta: { to: "0.2.0", phase: "pull", error: "e".repeat(500) } });
+  });
+
+  it("ignores a result for an update the hub did not send, or one it already recorded (an agent cannot fill the audit trail)", async () => {
+    expect((await run([])).recorded).toBe(false);
+    expect((await run([{ action: "agent.update.request", createdAt: new Date(T.getTime() - 30_000), meta: { to: "0.1.9" } }])).recorded).toBe(false);
+    const twice = await run([
+      { action: "agent.update.request", createdAt: new Date(T.getTime() - 30_000), meta: { to: "0.2.0" } },
+      { action: "agent.update.failed", createdAt: new Date(T.getTime() - 10_000), meta: { to: "0.2.0", phase: "pull" } },
+    ]);
+    expect(twice.recorded).toBe(false);
+    expect(twice.log).not.toHaveBeenCalled();
+  });
+
+  it("reads only this server's update rows of the last day", async () => {
+    const { prisma } = await run([]);
+    const w = (prisma as unknown as { auditLog: { findMany: jest.Mock } }).auditLog.findMany.mock.calls[0][0].where;
+    expect(w).toMatchObject({ target: "s1", action: { in: ["agent.update.request", "agent.update.failed"] } });
+    expect(T.getTime() - (w.createdAt.gte as Date).getTime()).toBe(24 * 3_600_000);
+  });
+});

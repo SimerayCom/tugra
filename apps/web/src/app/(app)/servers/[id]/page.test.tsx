@@ -196,6 +196,24 @@ describe("server detail feedback", () => {
     expect(await screen.findByRole("button", { name: "Update agent" })).toBeEnabled();
   });
 
+  it("an agent update that failed on the server says where and why, and the card stops waiting", async () => {
+    nav.tab = "updates";
+    let failed: unknown[] = [];
+    stubs.fns.getServer = async () => server({ agentVersion: "0.1.0" });
+    stubs.fns.getAgentFleetStatus = async () => ({ current: "0.2.0", total: 1, outdated: 1, outdatedServerIds: ["s1"], autoUpdate: false, hubBehind: false, held: [], failed });
+    stubs.fns.updateAgent = async () => ({ status: "ok", total: 1, sent: 1, offline: 0, skipped: 0, results: [{ serverId: "s1", status: "sent" }] });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Update agent" }));
+    await confirmDialog();
+    expect(await screen.findByRole("button", { name: "Restarting…" })).toBeTruthy();
+    failed = [{ serverId: "s1", to: "0.2.0", phase: "pull", error: "docker pull: failed to cleanup extract", at: "2026-12-19T10:00:00.000Z" }];
+    await act(async () => { await qc.invalidateQueries({ queryKey: ["agentFleetStatus"] }); });
+    const alert = await screen.findByTestId("agent-update-failed");
+    expect(alert).toHaveTextContent("The update to 0.2.0 failed while pulling the image");
+    expect(alert).toHaveTextContent("docker pull: failed to cleanup extract");
+    expect(await screen.findByRole("button", { name: "Update agent" })).toBeEnabled();
+  });
+
   const pkgInfo = (o: Record<string, unknown> = {}) => ({
     supported: true, manager: "apt", checkFailed: false, rebootRequired: false, count: 1, dpkgInterrupted: null, applyRunning: false,
     packages: [{ name: "openssl", current: "1", candidate: "2" }], ...o,

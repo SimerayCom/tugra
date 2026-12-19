@@ -455,12 +455,26 @@ describe("InFlightService: wider sources (the hub is idle only when none of thes
       back.prisma.server.findMany.mockImplementation(async () => [{ id: "s1", agentVersion: "0.2.0" }]);
       expect(await back.svc.list()).toEqual([]);
     });
+    it("an agent update the agent reported as failed no longer holds the server", async () => {
+      const req = { id: "a1", action: "agent.update.request", target: "s1", createdAt: T0, meta: { to: "0.2.0" } };
+      const failed = { id: "f1", action: "agent.update.failed", target: "s1", createdAt: new Date(T0.getTime() + 5000), meta: { to: "0.2.0", phase: "pull" } };
+      const setup = (rows: unknown[]) => {
+        const m = make({ audit: rows as never, server: [{ id: "s1", name: "edge-1", teamId: "t1" }] });
+        m.prisma.server.findMany.mockImplementation(async (a: { select: Record<string, boolean> }) => (a.select.agentVersion ? [{ id: "s1", agentVersion: "0.1.0" }] : [{ id: "s1", name: "edge-1", teamId: "t1" }]));
+        return m;
+      };
+      expect(await setup([req, failed]).svc.list()).toEqual([]);
+      // a failure of an earlier request, or for another version, or of another server, does not settle this one
+      expect(await setup([req, { ...failed, createdAt: new Date(T0.getTime() - 1) }]).svc.list()).toHaveLength(1);
+      expect(await setup([req, { ...failed, meta: { to: "0.1.9", phase: "pull" } }]).svc.list()).toHaveLength(1);
+      expect(await setup([req, { ...failed, target: "s2" }]).svc.list()).toHaveLength(1);
+    });
     it("only looks at agent updates sent in the last ten minutes", async () => {
       const { svc, prisma } = make({});
       const before = Date.now();
       await svc.list();
       const w = prisma.auditLog.findMany.mock.calls[0][0].where;
-      expect(w.action).toBe("agent.update.request");
+      expect(w.action).toEqual({ in: ["agent.update.request", "agent.update.failed"] });
       expect(before - (w.createdAt.gt as Date).getTime()).toBeGreaterThanOrEqual(ORPHAN_MS.agentUpdate - 50);
     });
   });

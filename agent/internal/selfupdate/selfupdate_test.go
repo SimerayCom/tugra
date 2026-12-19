@@ -1,11 +1,15 @@
 package selfupdate
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateImageRef(t *testing.T) {
@@ -340,5 +344,50 @@ func TestBuildRecreateInvocationKeepsComposeLabels(t *testing.T) {
 	}
 	if len(argv) <= len(plainArgv) {
 		t.Fatalf("argv did not grow")
+	}
+}
+
+func TestPullWithRetryTriesOnceMore(t *testing.T) {
+	oldPull, oldDelay := pullImage, pullRetryDelay
+	defer func() { pullImage, pullRetryDelay = oldPull, oldDelay }()
+	pullRetryDelay = 0
+
+	calls := 0
+	pullImage = func(_ context.Context, ref string) error {
+		calls++
+		if calls == 1 {
+			return errors.New("docker pull: exit status 1: failed to cleanup extract")
+		}
+		return nil
+	}
+	if err := pullWithRetry(context.Background(), "a/b@sha256:x"); err != nil || calls != 2 {
+		t.Fatalf("a pull that fails once must be tried again and succeed: err=%v calls=%d", err, calls)
+	}
+
+	calls = 0
+	pullImage = func(_ context.Context, ref string) error { calls++; return fmt.Errorf("try %d failed", calls) }
+	err := pullWithRetry(context.Background(), "a/b@sha256:x")
+	if err == nil || calls != 2 {
+		t.Fatalf("two failures must be reported after exactly two tries: err=%v calls=%d", err, calls)
+	}
+	if !strings.Contains(err.Error(), "try 2 failed") || !strings.Contains(err.Error(), "try 1 failed") {
+		t.Fatalf("the report must carry both reasons, got %q", err)
+	}
+
+	calls = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	pullRetryDelay = time.Hour
+	pullImage = func(_ context.Context, ref string) error { calls++; return errors.New("boom") }
+	if err := pullWithRetry(ctx, "a/b@sha256:x"); err == nil || calls != 1 {
+		t.Fatalf("a cancelled update must not wait for a second try: err=%v calls=%d", err, calls)
+	}
+}
+
+func TestFailureLine(t *testing.T) {
+	got := FailureLine("0.2.0", "pull", "docker pull: boom\nsecond line")
+	want := "agent update to 0.2.0 failed at pull: docker pull: boom second line"
+	if got != want {
+		t.Fatalf("FailureLine = %q, want %q", got, want)
 	}
 }

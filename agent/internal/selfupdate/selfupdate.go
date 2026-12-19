@@ -297,7 +297,7 @@ func Apply(ctx context.Context, hubURL, hubPin, image, sha256 string, report fun
 		return
 	}
 	pinned := image + "@sha256:" + sha256
-	if err := dockerPull(ctx, pinned); err != nil {
+	if err := pullWithRetry(ctx, pinned); err != nil {
 		report(false, "pull", err.Error()) // agent stays on the old version — pull is before any handoff
 		return
 	}
@@ -320,6 +320,37 @@ func Apply(ctx context.Context, hubURL, hubPin, image, sha256 string, report fun
 	}
 	// Helper launched; it will `docker rm -f` this agent shortly and start the new one.
 	report(true, "applying", "")
+}
+
+// pullImage pulls one image; a variable so a test can stand in for docker.
+var pullImage = dockerPull
+
+// pullRetryDelay is the pause before the one extra try.
+var pullRetryDelay = 3 * time.Second
+
+// pullWithRetry pulls the image and, when that fails, tries once more after a short pause: a pull can fail once for a reason that
+// does not repeat (seen on Docker 29 with the containerd snapshotter: "failed to cleanup extract ... not found"). Both reasons are
+// reported when the second try fails too. A cancelled update does not wait for the second try.
+func pullWithRetry(ctx context.Context, ref string) error {
+	first := pullImage(ctx, ref)
+	if first == nil {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		return first
+	case <-time.After(pullRetryDelay):
+	}
+	if second := pullImage(ctx, ref); second != nil {
+		return fmt.Errorf("%v (tried twice; the first try said: %v)", second, first)
+	}
+	return nil
+}
+
+// FailureLine is the line the agent writes to its own log when an update fails before it hands over, so `docker logs` shows it and
+// not only the hub. One line: the reason's line breaks become spaces.
+func FailureLine(targetVersion, phase, errMsg string) string {
+	return fmt.Sprintf("agent update to %s failed at %s: %s", targetVersion, phase, strings.Join(strings.Fields(errMsg), " "))
 }
 
 func dockerPull(ctx context.Context, ref string) error {

@@ -26,7 +26,7 @@ function harness() {
   (server as any).sockets.set("s1", socket);
   const lastSent = () => JSON.parse(socket.send.mock.calls.at(-1)![0]);
   const deliver = (msg: object) => (server as any).onMessage(socket, JSON.stringify(msg));
-  return { server, socket, lastSent, deliver, metrics, containerMetrics };
+  return { server, socket, lastSent, deliver, metrics, containerMetrics, servers };
 }
 
 describe("AgentWsServer command streaming", () => {
@@ -1745,5 +1745,27 @@ describe("AgentWsServer coolify_ssh_req (install the agent over Coolify's SSH ke
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe("AgentWsServer agent_update_result", () => {
+  it("records a failed update so it stops counting as in flight; a success or a no-op records nothing", async () => {
+    const { servers, deliver } = harness();
+    servers.recordAgentUpdateFailure = jest.fn().mockResolvedValue(true);
+    await deliver({ type: "agent_update_result", reqId: "r1", targetVersion: "0.2.0", ok: false, phase: "pull", error: "docker pull: failed to cleanup extract" });
+    await flush();
+    expect(servers.recordAgentUpdateFailure).toHaveBeenCalledWith("s1", { to: "0.2.0", phase: "pull", error: "docker pull: failed to cleanup extract" });
+    await deliver({ type: "agent_update_result", reqId: "r2", targetVersion: "0.2.0", ok: true, phase: "applying" });
+    await deliver({ type: "agent_update_result", reqId: "r3", targetVersion: "0.2.0", ok: false, phase: "noop", error: "target not newer than current" });
+    await flush();
+    expect(servers.recordAgentUpdateFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("a recording that fails does not break the socket", async () => {
+    const { servers, deliver } = harness();
+    servers.recordAgentUpdateFailure = jest.fn().mockRejectedValue(new Error("db down"));
+    await expect(deliver({ type: "agent_update_result", reqId: "r1", targetVersion: "0.2.0", ok: false, phase: "pull", error: "x" })).resolves.not.toThrow;
+    await flush();
+    expect(servers.recordAgentUpdateFailure).toHaveBeenCalled();
   });
 });
