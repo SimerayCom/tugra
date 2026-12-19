@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
+import { ServerScanService } from "../server-ops/server-scan.service";
 import { Prisma, Role, type CoolifyCleanup, type Server } from "@prisma/client";
 import type { CleanupRemnant, CleanupResult, CleanupStatus, CleanupView, CompletenessRow } from "@tugra/shared";
 import { isWaivable } from "@tugra/shared";
@@ -70,6 +71,8 @@ export class CoolifyCleanupService {
     private readonly crypto: CryptoService,
     private readonly dns: DnsLookupService,
     private readonly net: NetProbe,
+    // the server's stored scan is refreshed once Coolify's leftovers are gone (it would still list them)
+    @Optional() private readonly scans?: ServerScanService,
   ) {}
 
   // ───────────────────────────── authorization ─────────────────────────────
@@ -243,6 +246,7 @@ export class CoolifyCleanupService {
     // that finished is closed here: one that started on the server while this ran is not touched.
     if (done) await this.prisma.coolifyTakeover.updateMany({ where: { serverId, giveBackAvailable: true, status: "VERIFIED" }, data: { giveBackAvailable: false } });
     await this.audit.log({ actor: userId, action: "coolify.cleanup.done", target: serverId, meta: { cleanupId: id, ok: done, code: failureCode } });
+    if (done) void this.scans?.refresh(serverId, "cleanup");
   }
 
   // ───────────────────────────── internals ─────────────────────────────

@@ -19,6 +19,9 @@ import {
 
 /** A scan within this window of the last one returns the stored report (no agent traffic). */
 export const SCAN_MIN_INTERVAL_SEC = 10;
+/** A stored report older than this is refreshed by the hub (ServerScanSchedulerService); a few servers per pass. */
+export const SCAN_REFRESH_HOURS = 6;
+const SCAN_REFRESH_BATCH = 10;
 const DOCKER_TIMEOUT_MS = 30_000;
 const HOST_TIMEOUT_MS = 60_000;
 
@@ -66,7 +69,39 @@ export class ServerScanService {
     }
   }
 
-  private async scan(userId: string, serverId: string): Promise<ScanView> {
+  /**
+   * The hub's own refresh of a server's stored scan (system actor, no member's permission): after a Coolify cleanup or retire
+   * changed what runs there, and every SCAN_REFRESH_HOURS for a server that has a report. Single-flight with a member's scan;
+   * a failure (agent away, the bulk capability revoked) is logged and reported as false, never thrown.
+   */
+  async refresh(serverId: string, reason: "schedule" | "cleanup" | "retire"): Promise<boolean> {
+    const running = this.inflight.get(serverId);
+    if (running) return running.then(() => true, () => false);
+    const p = this.scan("system", serverId, reason);
+    this.inflight.set(serverId, p);
+    try {
+      await p;
+      return true;
+    } catch (e) {
+      this.logger.warn(`server scan refresh ${serverId} (${reason}) skipped: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    } finally {
+      this.inflight.delete(serverId);
+    }
+  }
+
+  /** Refresh the online servers whose stored report is older than SCAN_REFRESH_HOURS (a few per pass; never one never scanned). */
+  async refreshStale(now = Date.now()): Promise<void> {
+    const stale = await this.prisma.server.findMany({
+      where: { status: "ONLINE", scannedAt: { not: null, lt: new Date(now - SCAN_REFRESH_HOURS * 3_600_000) } },
+      select: { id: true },
+      orderBy: { scannedAt: "asc" },
+      take: SCAN_REFRESH_BATCH,
+    });
+    for (const s of stale) await this.refresh(s.id, "schedule");
+  }
+
+  private async scan(userId: string, serverId: string, reason?: "schedule" | "cleanup" | "retire"): Promise<ScanView> {
     // Capability "bulk" (revocable per server): no new capability. A revoked grant is a 403 before anything is signed.
     const [dockerRes, hostRes] = await Promise.allSettled([
       this.agentWs.sendCommand(serverId, buildDockerScanScript(), "bulk", DOCKER_TIMEOUT_MS),
@@ -100,7 +135,7 @@ export class ServerScanService {
         actor: userId,
         action: "server.scan",
         target: serverId,
-        meta: { containers: report.containers.length, software: report.software.length, host: report.host.status },
+        meta: { containers: report.containers.length, software: report.software.length, host: report.host.status, ...(reason ? { reason } : {}) },
       });
       return { report };
     } catch (e) {

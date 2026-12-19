@@ -138,8 +138,9 @@ function make(o: Opts = {}) {
   const crypto = { decrypt: jest.fn(() => JSON.stringify({ A: CANARY, B: CANARY })) };
   const dns = { resolve4: jest.fn(async () => o.dnsA ?? ["203.0.113.10"]), resolve6: jest.fn(async () => [] as string[]) };
   const net = { sslAt: jest.fn(async () => ({ ok: o.ssl !== false })) };
-  const svc = new CoolifyCleanupService(prisma as never, access as never, audit as never, agentWs as never, servers as never, crypto as never, dns as never, net as never);
-  return { svc, prisma, access, audit, audits, agentWs, servers, caps, sent, calls, rows, crypto, dns, net, pinLooks, pinScripts };
+  const scans = { refresh: jest.fn().mockResolvedValue(true) };
+  const svc = new CoolifyCleanupService(prisma as never, access as never, audit as never, agentWs as never, servers as never, crypto as never, dns as never, net as never, scans as never);
+  return { svc, prisma, access, audit, audits, agentWs, servers, caps, sent, calls, rows, crypto, dns, net, pinLooks, pinScripts, scans };
 }
 
 /** Scans return the same list until the removal script has run; after it, the scan returns `after`. */
@@ -459,6 +460,8 @@ describe("CoolifyCleanupService.confirm", () => {
     expect(t.caps[t.caps.length - 1]).toBe(false);
     expect(t.audits.map((a) => a.action)).toEqual(["coolify.cleanup.confirm", "coolify.cleanup.remove", "coolify.cleanup.remove", "coolify.cleanup.done"]);
     expect(t.audits[1].meta).toMatchObject({ kind: "container", name: "coolify-proxy", code: "ok" });
+    // what runs on the server changed: its stored scan is refreshed (it would still list Coolify's containers)
+    expect(t.scans.refresh).toHaveBeenCalledWith("s1", "cleanup");
   });
 
   // Tugra runs on an alias of Coolify's volume (an in-place takeover): removing Coolify's last container would leave the volume unused, so Coolify's

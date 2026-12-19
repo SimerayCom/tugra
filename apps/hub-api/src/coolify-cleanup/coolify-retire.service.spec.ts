@@ -112,8 +112,9 @@ function make(o: Opts = {}) {
   };
   const servers = { setRunCapability: jest.fn(async (id: string, _c: string, on: boolean) => (caps.push([id, on]), true)) };
   const crypto = { decrypt: jest.fn(() => SECRET) };
-  const svc = new CoolifyRetireService(prisma as never, access as never, audit as never, agentWs as never, servers as never, crypto as never);
-  return { svc, rows, sent, audits, caps, prisma };
+  const scans = { refresh: jest.fn().mockResolvedValue(true) };
+  const svc = new CoolifyRetireService(prisma as never, access as never, audit as never, agentWs as never, servers as never, crypto as never, scans as never);
+  return { svc, rows, sent, audits, caps, prisma, scans };
 }
 
 const start = (m: ReturnType<typeof make>, confirm = SERVER.name) => m.svc.start("u1", SERVER.id, { confirm, destinationId: "d1" });
@@ -126,6 +127,7 @@ describe("CoolifyRetireService", () => {
     await m.svc.settled(v.id);
     const done = await m.svc.get("u1", v.id);
     expect(done.status).toBe("RETIRED");
+    expect(m.scans.refresh).toHaveBeenCalledWith(SERVER.id, "retire"); // the server's stored scan is refreshed
     expect(done.undoable).toBe(true);
     expect(done.backup.map((f) => f.verified)).toEqual([true, true]);
     expect(done.hostCopy).toMatch(/^\/root\/tugra-backups\/coolify-retire\/\d{8}T\d{6}Z$/);

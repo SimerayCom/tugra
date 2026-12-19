@@ -1,3 +1,4 @@
+import { ServerOpsModule } from "../server-ops/server-ops.module";
 import { Module } from "@nestjs/common";
 import { AgentGatewayModule } from "../agent-gateway/agent-gateway.module";
 import { CryptoModule } from "../crypto/crypto.module";
@@ -11,7 +12,7 @@ import { CoolifyRetireService } from "./coolify-retire.service";
 
 // PrismaService, TeamAccessService and AuditService come from @Global modules.
 @Module({
-  imports: [AgentGatewayModule, CryptoModule, ServersModule],
+  imports: [AgentGatewayModule, CryptoModule, ServersModule, ServerOpsModule],
   controllers: [CoolifyCleanupController, CoolifyRetireController],
   providers: [CoolifyCleanupService, CoolifyRetireService, DnsLookupService, NetProbe],
   exports: [CoolifyCleanupService, CoolifyRetireService],

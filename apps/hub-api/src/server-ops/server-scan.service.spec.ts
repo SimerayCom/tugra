@@ -166,3 +166,50 @@ describe("ServerOpsController scan routes", () => {
     expect(meta(proto.runScan, REQUIRE_SCOPES)).toEqual(["deploy"]);
   });
 });
+
+describe("ServerScanService: the hub keeps a stored scan current by itself", () => {
+  const H = 3_600_000;
+  function fleet(servers: Array<Record<string, unknown>>, send?: jest.Mock) {
+    const update = jest.fn().mockResolvedValue({});
+    const findMany = jest.fn(async ({ where }: { where: { status: string; scannedAt: { not: null; lt: Date } } }) =>
+      servers.filter((s) => s.status === where.status && s.scannedAt && (s.scannedAt as Date) < where.scannedAt.lt),
+    );
+    const prisma = {
+      server: { findUnique: jest.fn(async ({ where }: { where: { id: string } }) => servers.find((s) => s.id === where.id) ?? null), findMany, update },
+    } as unknown as PrismaService;
+    const access = { teamRole: jest.fn(), requirePermission: jest.fn() } as unknown as TeamAccessService;
+    const audit = { log: jest.fn() } as unknown as AuditService;
+    const sendCommand =
+      send ?? jest.fn().mockImplementation(async (_id: string, script: string) => ({ exitCode: 0, output: script === buildDockerScanScript() ? DOCKER_OUT : HOST_OUT }));
+    return { svc: new ServerScanService(prisma, access, audit, { sendCommand } as unknown as AgentWsServer), update, sendCommand, audit, access, findMany };
+  }
+
+  it("rescans an online server whose stored report is over 6 hours old; never one that was never scanned, a fresh one or an offline one", async () => {
+    const now = Date.now();
+    const t = fleet([
+      { id: "old", teamId: "t1", status: "ONLINE", scannedAt: new Date(now - 7 * H) },
+      { id: "fresh", teamId: "t1", status: "ONLINE", scannedAt: new Date(now - 1 * H) },
+      { id: "never", teamId: "t1", status: "ONLINE", scannedAt: null },
+      { id: "away", teamId: "t1", status: "OFFLINE", scannedAt: new Date(now - 9 * H) },
+    ]);
+    await t.svc.refreshStale(now);
+    expect([...new Set(t.sendCommand.mock.calls.map((c) => c[0]))]).toEqual(["old"]);
+    expect(t.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "old" } }));
+    // a refresh by the hub is the system's, needs no member's permission, and is audited as such
+    expect(t.access.requirePermission).not.toHaveBeenCalled();
+    expect((t.audit.log as jest.Mock).mock.calls[0][0]).toMatchObject({ actor: "system", action: "server.scan", target: "old", meta: expect.objectContaining({ reason: "schedule" }) });
+  });
+
+  it("a refresh that fails (agent away, capability revoked) is logged and never thrown", async () => {
+    const t = fleet([{ id: "old", teamId: "t1", status: "ONLINE", scannedAt: new Date(Date.now() - 7 * H) }], jest.fn().mockRejectedValue(new AgentOfflineException("s")));
+    await expect(t.svc.refresh("old", "cleanup")).resolves.toBe(false);
+    await expect(t.svc.refreshStale(Date.now())).resolves.toBeUndefined();
+    expect(t.update).not.toHaveBeenCalled();
+  });
+
+  it("refresh(reason) after a cleanup or a retire scans at once and says why", async () => {
+    const t = fleet([{ id: "s9", teamId: "t1", status: "ONLINE", scannedAt: new Date() }]);
+    await expect(t.svc.refresh("s9", "cleanup")).resolves.toBe(true);
+    expect((t.audit.log as jest.Mock).mock.calls[0][0].meta).toMatchObject({ reason: "cleanup" });
+  });
+});

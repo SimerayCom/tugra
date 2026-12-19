@@ -1,4 +1,5 @@
-import { ConflictException, ForbiddenException, BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, BadRequestException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
+import { ServerScanService } from "../server-ops/server-scan.service";
 import { Prisma, Role, type CoolifyRetire, type Server } from "@prisma/client";
 import type { RetireBackupFileView, RetireFailureCode, RetireKeyView, RetireStatus, RetireView } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
@@ -83,6 +84,8 @@ export class CoolifyRetireService {
     private readonly agentWs: AgentWsServer,
     private readonly servers: ServersService,
     private readonly crypto: CryptoService,
+    // the server's stored scan is refreshed once Coolify no longer manages it
+    @Optional() private readonly scans?: ServerScanService,
   ) {}
 
   private async requireOwner(userId: string, teamId: string): Promise<void> {
@@ -238,6 +241,7 @@ export class CoolifyRetireService {
       });
       await this.prisma.coolifyRetire.update({ where: { id }, data: { status: "RETIRED", retiredAt: new Date(), failureCode: null } });
       await this.audit.log({ actor: userId, action: "coolify.retire.done", target: server.id, meta: { retireId: id, ok: true } });
+      void this.scans?.refresh(server.id, "retire");
     } catch (e) {
       const code: RetireFailureCode = e instanceof StepFailed ? e.code : e instanceof AgentOfflineException ? "agent_offline" : "agent_error";
       if (!(e instanceof StepFailed)) this.log.warn(`retire step failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);

@@ -194,6 +194,16 @@ describe("ServerScanCard", () => {
     expect(onReviewAdopt).toHaveBeenCalledTimes(1);
   });
 
+  it("a server whose Coolify cleanup is done is not offered a Coolify read or move any more", async () => {
+    vi.spyOn(api, "getServerScan").mockResolvedValue({ report: report() });
+    vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue({ status: "CLEANED" } as never);
+    show();
+    expect(await screen.findByText("2 containers can be adopted as Tugra apps.")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Read this Coolify" })).toBeNull());
+    expect(screen.queryByText(/This server runs Coolify itself\./)).toBeNull();
+    expect(screen.queryByTestId("platform-move-coolify")).toBeNull();
+  });
+
   it("apps a platform deployed say what is needed and open the import with the platform", async () => {
     const rep = report({
       containers: [

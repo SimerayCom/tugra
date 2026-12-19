@@ -233,11 +233,15 @@ function ScanResult({
   const showPorts = !active && report.ports.length > 0;
 
   const steps = scanSteps(report);
+  const cleanup = useQuery({ queryKey: ["coolify-cleanup", serverId], queryFn: () => api.coolifyCleanupLatest(serverId), retry: false });
   const adoptCount = steps.standalone + steps.stacks.length;
   const hasPm2 = report.pm2.some((u) => u.procs.length > 0);
   const hasSites = report.sites.length > 0;
-  const platformsWithApps = (["coolify", "dokploy"] as const).filter((p) => steps.platformApps[p] > 0);
-  const platformsItself = (["coolify", "dokploy"] as const).filter((p) => steps.platformInfra[p] > 0);
+  // A server whose Coolify cleanup is done is no longer offered a Coolify read or move (what the scan still lists as Coolify's
+  // are the apps it kept, now Tugra's to adopt). The query is the cleanup card's own (same key, one fetch).
+  const coolifyCleaned = cleanup.data?.status === "CLEANED";
+  const platformsWithApps = (["coolify", "dokploy"] as const).filter((p) => steps.platformApps[p] > 0 && !(p === "coolify" && coolifyCleaned));
+  const platformsItself = (["coolify", "dokploy"] as const).filter((p) => steps.platformInfra[p] > 0 && !(p === "coolify" && coolifyCleaned));
   // Review opens the adopt flow, which scans the host with the deploy capability: say why it is off before the click, not after.
   const reviewBlock: CtaBlock | null = serverBlock({ status: online ? "ONLINE" : "OFFLINE", canWrite, capabilities: capabilities ?? ["deploy"] }, ["deploy"]);
   const hasSteps = adoptCount > 0 || steps.swarm > 0 || platformsWithApps.length > 0 || platformsItself.length > 0 || hasPm2 || hasSites;
