@@ -376,3 +376,69 @@ describe("a CMD-SHELL check of more than one string (Coolify's redis: [CMD-SHELL
     }
   });
 });
+
+describe("a MariaDB 11 container taken over in place", () => {
+  // MariaDB 11 images ship `mariadb`/`mariadb-admin` (no `mysql*` names) and a `healthcheck.sh` the compose files of Coolify use
+  const MARIA_ENV_IMAGE = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "GOSU_VERSION=1.17", "MARIADB_VERSION=1:11.4.4+maria~ubu2404"];
+  const mariaCtr = {
+    Image: "mariadb:11.4",
+    Entrypoint: ["docker-entrypoint.sh"],
+    Cmd: ["mariadbd", "--character-set-server=utf8mb4", "--max-connections=500"],
+    Env: [...MARIA_ENV_IMAGE, "MARIADB_ROOT_PASSWORD=root-pw", "MARIADB_USER=app", "MARIADB_PASSWORD=app-pw", "MARIADB_DATABASE=shop"],
+    User: "",
+    WorkingDir: "",
+    Healthcheck: { Test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"], Interval: 10e9, Timeout: 5e9, Retries: 3 },
+  };
+  const mariaImg = { Entrypoint: ["docker-entrypoint.sh"], Cmd: ["mariadbd"], Env: MARIA_ENV_IMAGE, User: "", WorkingDir: "", Healthcheck: null };
+  const mounts = [
+    { type: "volume", name: "coolify-mariadb-data", source: "/var/lib/docker/volumes/m", destination: "/var/lib/mysql", rw: true },
+    { type: "bind", name: "", source: "/data/coolify/databases/m/custom.cnf", destination: "/etc/mysql/conf.d/custom.cnf", rw: false },
+  ];
+  const spec = (() => {
+    const r = specFromRead(read(mariaCtr, mariaImg, mounts));
+    if (!r.ok) throw new Error("not a spec");
+    return r.spec;
+  })();
+
+  it("records the server flags, the login the container was given, its own health check and the config file, not the data directory", () => {
+    expect(spec).toMatchObject({
+      image: "mariadb:11.4",
+      exec: { entrypoint: ["docker-entrypoint.sh"], cmd: ["mariadbd", "--character-set-server=utf8mb4", "--max-connections=500"] },
+      env: ["MARIADB_ROOT_PASSWORD=root-pw", "MARIADB_USER=app", "MARIADB_PASSWORD=app-pw", "MARIADB_DATABASE=shop"],
+      health: { test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"], interval: 10e9, timeout: 5e9, retries: 3 },
+      mounts: [{ type: "bind", source: "/data/coolify/databases/m/custom.cnf", destination: "/etc/mysql/conf.d/custom.cnf" }],
+    });
+    expect(validRunSpec(spec)).toBe(true);
+  });
+
+  it("the container Tugra creates runs mariadbd with the same flags and checks its health with the image's own healthcheck.sh", () => {
+    const script = buildDatabaseRunScript({
+      id: "db1",
+      engine: "MARIADB",
+      image: "mariadb:11.4@sha256:" + "e".repeat(64),
+      port: 3306,
+      credentials: { username: "app", password: "app-pw", database: "shop", rootPassword: "root-pw" },
+      runSpec: spec,
+    });
+    const run = script.split("\n").find((l) => l.startsWith("docker run"))!;
+    expect(run).toContain("'mariadbd' '--character-set-server=utf8mb4' '--max-connections=500'");
+    const health = /--health-cmd (.+?) --health-interval/.exec(run)?.[1] ?? "";
+    expect(health).toContain("healthcheck.sh");
+    expect(health).toContain("--innodb_initialized");
+    expect(run).toContain("--health-retries=3");
+    expect(run).toContain("-e 'MARIADB_ROOT_PASSWORD=root-pw'");
+    expect(run).toContain("/etc/mysql/conf.d/custom.cnf");
+    // the data directory is Tugra's volume at the image's own path
+    expect(run).toMatch(/:\/var\/lib\/mysql/);
+    // never the old `mysql*` client names a MariaDB 11 image no longer has
+    expect(run).not.toMatch(/\bmysqladmin\b/);
+  });
+
+  it("a Tugra container that lost a server flag or the health check is named, never with its value", () => {
+    const tugra: DbRunSpec = { ...spec, exec: { entrypoint: ["docker-entrypoint.sh"], cmd: ["mariadbd", "--character-set-server=utf8mb4"] }, health: undefined };
+    const diff = liveDiff(spec, tugra);
+    expect(diff).toEqual(expect.arrayContaining(["--max-connections", "healthcheck"]));
+    expect(diff.join(" ")).not.toMatch(/500|root-pw|app-pw/);
+    expect(liveDiff(spec, spec)).toEqual([]);
+  });
+});
