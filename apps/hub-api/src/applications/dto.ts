@@ -9,6 +9,7 @@ import { LABEL_KEY_RE, LABEL_VALUE_RE } from "../clusters/dto";
 import { BUILD_KEY_RE, isValidUserEnvKey, isSafeEnvValue } from "../common/env-key";
 import { normalizeFlags, validateEnvFlags } from "../common/env-flags";
 import { isUserNetworkNameAllowed } from "../deploy/network-names";
+import { EXTRA_PORT_RANGE_MAX, extraPortHostPorts, isBindableHostIp, isValidRangeEnd } from "./extra-ports";
 import { CUSTOM_LABEL_KEY_RE, CUSTOM_LABEL_LIMITS } from "../deploy/label-namespaces";
 import { PUSH_NAME_MAX, PUSH_NAME_RE, PUSH_TAG_TPL_MAX, PUSH_TAG_TPL_RE } from "../deploy/push-ref";
 
@@ -803,10 +804,26 @@ export const SetExtraPortsSchema = z.object({
         // 127.0.0.1 only, so the port is reachable from the server itself (an SSH tunnel, a local agent) and not from outside.
         // A public port bypasses the proxy (IP allowlist, Cloudflare lock, auth) and Docker opens it past the host firewall.
         bind: z.enum(["public", "loopback"]).optional(),
-      }).strict(),
+        // Published on this one host address only (a private, VPN or Tailscale address): reachable there and nowhere else. A literal
+        // IPv4/IPv6 address, never the unspecified one (that is "public"), and never together with "loopback".
+        hostIp: z.string().max(45).refine(isBindableHostIp, { message: "hostIp must be a literal IPv4 or IPv6 address other than 0.0.0.0 / ::" }).optional(),
+        // A range: host ports hostPort..hostPortEnd to container ports containerPort.. (at most 1000 ports).
+        hostPortEnd: z.number().int().min(2).max(65535).optional(),
+      }).strict()
+        .refine((p) => !(p.hostIp !== undefined && p.bind === "loopback"), { message: "a port is either loopback or bound to hostIp, not both" })
+        .refine((p) => p.hostPortEnd === undefined || isValidRangeEnd(p.hostPort, p.hostPortEnd, p.containerPort), { message: `hostPortEnd must follow hostPort, span at most ${EXTRA_PORT_RANGE_MAX} ports, and keep the container range within 65535` }),
     )
     .max(20)
-    .refine((ps) => new Set(ps.map((p) => `${p.hostPort}/${p.protocol}`)).size === ps.length, { message: "a host port + protocol can't repeat" }),
+    // two entries of one protocol may not share a host port, a range counted port by port
+    .refine((ps) => {
+      const seen = new Set<string>();
+      for (const p of ps) for (const port of extraPortHostPorts(p)) {
+        const k = `${port}/${p.protocol}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+      }
+      return true;
+    }, { message: "a host port + protocol can't repeat (ranges included)" }),
 }).strict();
 export type SetExtraPortsInput = z.infer<typeof SetExtraPortsSchema>;
 

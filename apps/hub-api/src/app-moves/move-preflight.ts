@@ -188,7 +188,12 @@ export function hostMountPaths(hostMounts: unknown): string[] {
 
 /** The `{ hostPort }` entries of an app's `extraPorts` JSON column (anything else in the array is ignored). */
 export function parseExtraPorts(raw: unknown): { hostPort: number }[] {
-  return (Array.isArray(raw) ? (raw as { hostPort?: unknown }[]) : []).filter((p) => p && typeof p.hostPort === "number") as { hostPort: number }[];
+  // one entry per host port: a range (`hostPortEnd`) counts each of its ports
+  return (Array.isArray(raw) ? (raw as { hostPort?: unknown; hostPortEnd?: unknown }[]) : []).flatMap((p) => {
+    if (!p || typeof p.hostPort !== "number") return [];
+    const end = typeof p.hostPortEnd === "number" && p.hostPortEnd > p.hostPort && p.hostPortEnd - p.hostPort < 1000 ? p.hostPortEnd : p.hostPort;
+    return Array.from({ length: end - p.hostPort + 1 }, (_, i) => ({ hostPort: (p.hostPort as number) + i }));
+  });
 }
 
 /** Host ports other apps (hostPort, portMappings, extraPorts) and managed databases already reserve on a server. */
@@ -198,8 +203,13 @@ export function collectReservedPorts(
   excludeAppId: string,
 ): Set<number> {
   const reserved = new Set<number>();
+  // every host port an entry takes: one, or each port of an extra port's range (`hostPortEnd`)
   const portsOf = (raw: unknown): number[] =>
-    (Array.isArray(raw) ? (raw as { hostPort?: unknown }[]) : []).map((m) => m?.hostPort).filter((p): p is number => typeof p === "number");
+    (Array.isArray(raw) ? (raw as { hostPort?: unknown; hostPortEnd?: unknown }[]) : []).flatMap((m) => {
+      if (typeof m?.hostPort !== "number") return [];
+      const end = typeof m.hostPortEnd === "number" && m.hostPortEnd > m.hostPort && m.hostPortEnd - m.hostPort < 1000 ? m.hostPortEnd : m.hostPort;
+      return Array.from({ length: end - m.hostPort + 1 }, (_, i) => (m.hostPort as number) + i);
+    });
   for (const a of apps) {
     if (a.id === excludeAppId) continue;
     if (typeof a.hostPort === "number") reserved.add(a.hostPort);

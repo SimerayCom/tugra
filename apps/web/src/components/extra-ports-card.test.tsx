@@ -112,4 +112,33 @@ describe("ExtraPortsCard", () => {
     expect(screen.queryByRole("note")).toBeNull();
     expect(saveBtn()).toHaveProperty("disabled", true);
   });
+
+  it("publishes a range on one host address, and no public warning for a port bound to an address", async () => {
+    const set = vi.spyOn(api, "setAppExtraPorts").mockResolvedValue({ ok: true });
+    wrap(<ExtraPortsCard id="a1" ports={[{ hostPort: 7000, containerPort: 7000, protocol: "udp" }]} />);
+    fireEvent.change(screen.getByLabelText("To host port (range)"), { target: { value: "7009" } });
+    fireEvent.change(screen.getByLabelText("Host address (optional)"), { target: { value: " 100.64.0.7 " } });
+    expect(screen.queryByRole("note")).toBeNull();
+    fireEvent.click(saveBtn());
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", [{ hostPort: 7000, hostPortEnd: 7009, containerPort: 7000, protocol: "udp", hostIp: "100.64.0.7" }]));
+  });
+
+  it("refuses a bad address, a range that ends before it starts, and ranges that overlap", () => {
+    wrap(<ExtraPortsCard id="a1" ports={[{ hostPort: 7000, containerPort: 7000, protocol: "tcp" }, { hostPort: 7005, containerPort: 80, protocol: "tcp" }]} />);
+    fireEvent.change(screen.getAllByLabelText("Host address (optional)")[0], { target: { value: "0.0.0.0" } });
+    expect(screen.getByText(/Enter an IPv4 or IPv6 address/)).toBeTruthy();
+    fireEvent.change(screen.getAllByLabelText("Host address (optional)")[0], { target: { value: "" } });
+    fireEvent.change(screen.getAllByLabelText("To host port (range)")[0], { target: { value: "6990" } });
+    expect(screen.getByText(/The range must end after the first port/)).toBeTruthy();
+    fireEvent.change(screen.getAllByLabelText("To host port (range)")[0], { target: { value: "7010" } });
+    expect(screen.getAllByText(/Host port 7005 is already mapped for TCP/).length).toBeGreaterThan(0);
+    expect(saveBtn()).toHaveProperty("disabled", true);
+  });
+
+  it("reads a stored range and address back unchanged (pristine)", () => {
+    wrap(<ExtraPortsCard id="a1" ports={[{ hostPort: 7000, hostPortEnd: 7009, containerPort: 7000, protocol: "tcp", hostIp: "fd00::7" }]} />);
+    expect((screen.getByLabelText("To host port (range)") as HTMLInputElement).value).toBe("7009");
+    expect((screen.getByLabelText("Host address (optional)") as HTMLInputElement).value).toBe("fd00::7");
+    expect(saveBtn()).toHaveProperty("disabled", true);
+  });
 });

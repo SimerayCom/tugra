@@ -28423,6 +28423,15 @@
                             "public",
                             "loopback"
                           ]
+                        },
+                        "hostIp": {
+                          "type": "string",
+                          "maxLength": 45
+                        },
+                        "hostPortEnd": {
+                          "type": "integer",
+                          "minimum": 2,
+                          "maximum": 65535
                         }
                       },
                       "required": [

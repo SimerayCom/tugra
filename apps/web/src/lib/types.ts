@@ -2254,7 +2254,7 @@ export interface Application {
   composeOpenPorts?: { service: string; published: string; target: string }[];
   /** Where the main host port is published: every interface, or 127.0.0.1 only ("loopback"). */
   hostPortBind?: "public" | "loopback";
-  extraPorts: { hostPort: number; containerPort: number; protocol: "tcp" | "udp"; bind?: "public" | "loopback" }[];
+  extraPorts: { hostPort: number; hostPortEnd?: number; containerPort: number; protocol: "tcp" | "udp"; bind?: "public" | "loopback"; hostIp?: string }[];
   networkAliases: string[];
   stopGracePeriodSec: number | null; // graceful-stop window; null = Docker's default (10s)
   drainSec: number | null; // rolling deploys: seconds both versions serve before the old one stops

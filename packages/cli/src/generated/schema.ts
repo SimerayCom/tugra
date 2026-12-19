@@ -25638,6 +25638,8 @@ export interface operations {
                         protocol?: "tcp" | "udp";
                         /** @enum {string} */
                         bind?: "public" | "loopback";
+                        hostIp?: string;
+                        hostPortEnd?: number;
                     }[];
                 };
             };
