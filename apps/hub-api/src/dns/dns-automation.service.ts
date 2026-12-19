@@ -184,10 +184,17 @@ export class DnsAutomationService {
     // Side-effect-free: a live public-DNS lookup that RETURNS the status, with no DB write and no audit entry, so it
     // is an honest read (safe for a read-scope token / looping agent to call without mutating or flooding anything).
     try {
-      const [a, aaaa] = await Promise.all([this.lookup.resolve4(domain.hostname), this.lookup.resolve6(domain.hostname)]);
-      const v4ok = expected.v4.length > 0 && expected.v4.every((ip) => a.includes(ip));
-      const v6ok = expected.v6.length === 0 || expected.v6.every((ip) => aaaa.includes(ip));
-      const status = v4ok && v6ok ? "active" : "pending";
+      // A family the app has no address in may well have no record at all: the resolver answers that with an error (ENODATA), which
+      // is no failure here. A family the app expects still fails the check when it cannot be read.
+      const noRecords = (e: unknown) => (e as { code?: string })?.code === "ENODATA" || (e as { code?: string })?.code === "ENOTFOUND";
+      const [a, aaaa] = await Promise.all([
+        expected.v4.length ? this.lookup.resolve4(domain.hostname) : this.lookup.resolve4(domain.hostname).catch((e): Promise<string[]> => (noRecords(e) ? Promise.resolve([]) : Promise.reject(e))),
+        this.lookup.resolve6(domain.hostname).catch((e): Promise<string[]> => (expected.v6.length === 0 && noRecords(e) ? Promise.resolve([]) : Promise.reject(e))),
+      ]);
+      const any = expected.v4.length + expected.v6.length > 0;
+      const v4ok = expected.v4.every((ip) => a.includes(ip));
+      const v6ok = expected.v6.every((ip) => aaaa.includes(ip));
+      const status = any && v4ok && v6ok ? "active" : "pending";
       return { hostname: domain.hostname, status, expected: { a: expected.v4, aaaa: expected.v6 }, resolved: { a, aaaa }, lastError: null };
     } catch (e) {
       const lastError = e instanceof Error ? e.message : "dns lookup failed";
@@ -205,8 +212,8 @@ export class DnsAutomationService {
     const app = await this.resolveApp(userId, appId, "apps:config");
     const hostname = this.normalizeHostname(input.domain);
     const targetIps = await this.resolveTargetIps(app);
-    if (targetIps.v4.length === 0) {
-      throw new BadRequestException("the app's server/cluster has no public IPv4 address to point DNS at");
+    if (targetIps.v4.length === 0 && targetIps.v6.length === 0) {
+      throw new BadRequestException("the app's server/cluster has no public IPv4 or IPv6 address to point DNS at");
     }
     const records: Array<{ type: string; name: string; content: string }> = [];
     for (const ip of targetIps.v4) records.push({ type: "A", name: hostname, content: ip });
@@ -560,8 +567,8 @@ export class DnsAutomationService {
     const hostname = this.normalizeHostname(input.domain);
     const cred = await this.resolveCredential(userId, app, input.credentialId);
     const targetIps = await this.resolveTargetIps(app);
-    if (targetIps.v4.length === 0) {
-      throw new BadRequestException("the app's server/cluster has no public IPv4 address to point DNS at");
+    if (targetIps.v4.length === 0 && targetIps.v6.length === 0) {
+      throw new BadRequestException("the app's server/cluster has no public IPv4 or IPv6 address to point DNS at");
     }
     const { zoneId, zoneName } = await this.cf.findZoneForHostname(cred.token, hostname, cred.cfAccountId);
     const apex = hostname === zoneName;
@@ -570,7 +577,8 @@ export class DnsAutomationService {
 
     // Desired records grouped by NAME (one provider list call per name — a name can hold A + AAAA).
     const byName: Array<{ name: string; desired: Array<{ type: string; contents: string[] }> }> = [
-      { name: hostname, desired: [{ type: "A", contents: targetIps.v4 }, ...(targetIps.v6.length ? [{ type: "AAAA", contents: targetIps.v6 }] : [])] },
+      // an IPv6-only server gets AAAA records only (its existing A records, if any, are left as they are)
+      { name: hostname, desired: [...(targetIps.v4.length ? [{ type: "A", contents: targetIps.v4 }] : []), ...(targetIps.v6.length ? [{ type: "AAAA", contents: targetIps.v6 }] : [])] },
     ];
     // www only makes sense (and only avoids a cert/404) for an apex domain; a subdomain gets just its own A/AAAA.
     if (apex && (input.includeWww ?? true)) byName.push({ name: `www.${hostname}`, desired: [{ type: "CNAME", contents: [hostname] }] });

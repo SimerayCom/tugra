@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Fixed: the server scan called a port listening only on a private or Tailscale address (10.x, 172.16-31.x, 192.168.x, 100.64.x, fd00::/8) "listening on all interfaces". It is now shown as "Private network only" and is not counted as exposed. This needs the updated agent; a hub update goes first.
 - Fixed: seeding certificates into a server's `acme.json` now checks the decoded file against the hub's digest before it replaces the store, and keeps the store it replaces as `acme.json.prev`. A payload that did not arrive whole leaves the store untouched.
 - Changed: a compose deploy now says in its log which ports the file publishes on every address of the server, with the `127.0.0.1:` form that keeps each on the server. The deploy runs as before.
+- Fixed: automatic DNS setup refused a server with no public IPv4 address. An IPv6-only server now gets AAAA records only (its existing A records are left alone), the records to create by hand are AAAA only, and the check says active once the AAAA records resolve.
 - Fixed: the 2FAuth and Firefly III templates trusted forwarded headers from any peer. Both publish their port on the server, so a visitor reaching that port directly could set their own address and scheme. They now trust only the private ranges Docker networks use. Apps already installed keep their settings.
 
 ## [0.1.0-beta.98] - 2026-12-18

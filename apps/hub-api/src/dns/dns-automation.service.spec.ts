@@ -108,9 +108,15 @@ describe("DnsAutomationService.previewRecords", () => {
     expect(on.records).toEqual([{ type: "A", name: "example.com", content: "203.0.113.7", proxied: false, action: "update", existingId: "r-foreign" }]);
   });
 
-  it("rejects when the server has no public IPv4 (private/CGNAT filtered out)", async () => {
+  it("rejects when the server has no public address at all (private/CGNAT filtered out)", async () => {
     const { svc } = make({ server: { publicIp: "10.0.0.5", publicIpv6: null } });
-    await expect(svc.previewRecords("u1", "a1", { domain: "example.com" })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.previewRecords("u1", "a1", { domain: "example.com" })).rejects.toThrow(/no public IPv4 or IPv6 address/);
+  });
+
+  it("an IPv6-only server gets AAAA records only (no IPv4 needed)", async () => {
+    const { svc } = make({ server: { publicIp: null, publicIpv6: "2001:db8::1" } });
+    const plan = await svc.previewRecords("u1", "a1", { domain: "example.com", includeWww: false });
+    expect(plan.records).toEqual([{ type: "AAAA", name: "example.com", content: "2001:db8::1", proxied: false, action: "create", existingId: null }]);
   });
 
   it("rejects an invalid / wildcard hostname before touching the provider", async () => {
@@ -257,9 +263,15 @@ describe("DnsAutomationService.manualRecords", () => {
     ]);
   });
 
-  it("rejects when the server has no public IPv4", async () => {
+  it("rejects when the server has no public address at all", async () => {
     const { svc } = make({ server: { publicIp: "10.0.0.5", publicIpv6: null } });
     await expect(svc.manualRecords("u1", "a1", { domain: "example.com" })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it("an IPv6-only server's records to create by hand are AAAA only", async () => {
+    const { svc } = make({ server: { publicIp: null, publicIpv6: "2001:db8::1" } });
+    const r = await svc.manualRecords("u1", "a1", { domain: "example.com", includeWww: false });
+    expect(r.records).toEqual([{ type: "AAAA", name: "example.com", content: "2001:db8::1" }]);
   });
 });
 
@@ -322,6 +334,13 @@ describe("DnsAutomationService.verify", () => {
     (prisma.domain.findUnique as jest.Mock).mockResolvedValueOnce({ id: "d2", hostname: "example.com" });
     await svc.verify("u1", "a1", "example.com");
     expect((prisma.domain.findUnique as jest.Mock).mock.calls.at(-1)![0].where).toEqual({ applicationId_hostname: { applicationId: "a1", hostname: "example.com" } });
+  });
+
+  it("an IPv6-only app is active when its AAAA resolves, even though the name has no A record (the resolver says so with an error)", async () => {
+    const { svc } = make({ server: { publicIp: null, publicIpv6: "2001:db8::1" }, resolve4Throws: Object.assign(new Error("queryA ENODATA example.com"), { code: "ENODATA" }), resolve6: ["2001:db8::1"] });
+    const res = await svc.verify("u1", "a1");
+    expect(res.status).toBe("active");
+    expect(res.expected).toEqual({ a: [], aaaa: ["2001:db8::1"] });
   });
 
   it("stays pending while DNS has not propagated", async () => {
