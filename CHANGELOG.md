@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Changed: the agent is built with Go 1.26 (Go 1.25 is past its support window); `agent/go.mod`, CI and the agent image's build stage move together.
 - **Added: third-party notices in every image.** The hub, web and agent images now carry `/usr/share/doc/tugra-<image>/THIRD_PARTY_NOTICES.md` (made at build time from the packages that image ships: 239, 31 and 6 Go modules at the time of writing), next to Tugra's LICENSE and NOTICE.
 - Added: `scripts/third-party-notices.mjs` writes the third-party notices of one image from what that image ships (its production npm packages as `pnpm licenses list --prod --json` reports them, and the agent's Go modules): each package with its version, declared license and homepage, then every license and notice text the packages carry, each distinct text once. A package that declares no license and carries no license text stops it.
 - **Added: a Source code link in the panel (AGPL-3.0 §13).** The sidebar footer links to the source tree of the running version (its tag), and the sign-in and public pages link to the repository next to "Powered by Tugra". Both go with that attribution when a white-labelled instance hides it.
