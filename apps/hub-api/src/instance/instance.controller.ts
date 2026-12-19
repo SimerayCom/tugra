@@ -1,3 +1,4 @@
+import { setupCodeExpired } from "../auth/setup-code";
 import { Controller, Get, UseGuards } from "@nestjs/common";
 import { ApiTags } from "@nestjs/swagger";
 import { ConfigService } from "@nestjs/config";
@@ -71,6 +72,8 @@ export class InstanceController {
       // Whether the welcome form must ask for the first-run setup code: a code is configured AND the
       // owner has not been claimed yet. Exposes ONLY the boolean — never the code itself.
       setupCodeRequired: !!this.config.get<string>("SETUP_CODE") && s.initializedAt == null,
+      // The code is past SETUP_CODE_NOT_AFTER (the welcome form says to make a new one): a boolean only, never the code or its time.
+      setupCodeExpired: !!this.config.get<string>("SETUP_CODE") && s.initializedAt == null && setupCodeExpired(this.config.get<string>("SETUP_CODE_NOT_AFTER"), Date.now()),
       // Public origin of the hub (empty string when HUB_PUBLIC_URL is unset) — a URL, not a secret.
       hubPublicUrl: (this.config.get<string>("HUB_PUBLIC_URL") ?? "").replace(/\/$/, ""),
       // Which SSO providers are CONFIGURED (booleans only — never IDs or secrets).

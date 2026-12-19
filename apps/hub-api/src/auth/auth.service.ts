@@ -1,3 +1,4 @@
+import { setupCodeExpired } from "./setup-code";
 import {
   BadRequestException,
   ConflictException,
@@ -208,6 +209,10 @@ export class AuthService {
     if (s.initializedAt != null) return; // already bootstrapped → code no longer applies
     if (!canSupplyCode) {
       throw new ForbiddenException("this instance needs first-run setup — create the owner account with the setup code first");
+    }
+    // a code past its time claims nothing, even when it matches (checked first: an expired code is never compared)
+    if (setupCodeExpired(this.config.get<string>("SETUP_CODE_NOT_AFTER"), Date.now())) {
+      throw new UnauthorizedException("the setup code has expired: set a new one on the server and restart the hub");
     }
     if (!provided || !setupCodeMatches(provided, expected)) {
       throw new UnauthorizedException("invalid setup code");

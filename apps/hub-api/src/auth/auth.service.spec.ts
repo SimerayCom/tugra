@@ -741,10 +741,10 @@ describe("AuthService — first-run setup code (SETUP_CODE)", () => {
     } as unknown as PrismaService;
     return { prisma, userCreate, updateMany };
   }
-  function svcWith(code: string | undefined, initializedAt: Date | null, allowRegistration: boolean, prisma: PrismaService): AuthService {
+  function svcWith(code: string | undefined, initializedAt: Date | null, allowRegistration: boolean, prisma: PrismaService, notAfter?: string): AuthService {
     const cfg = {
       get: (k: string) =>
-        k === "SETUP_CODE" ? code : k === "JWT_ACCESS_SECRET" ? "access-secret-aaaaaaaaaaaa" : k === "JWT_REFRESH_SECRET" ? "refresh-secret-bbbbbbbbbbbb" : undefined,
+        k === "SETUP_CODE" ? code : k === "SETUP_CODE_NOT_AFTER" ? notAfter : k === "JWT_ACCESS_SECRET" ? "access-secret-aaaaaaaaaaaa" : k === "JWT_REFRESH_SECRET" ? "refresh-secret-bbbbbbbbbbbb" : undefined,
     } as unknown as ConfigService;
     const instanceSettings = { get: jest.fn().mockResolvedValue({ initializedAt, allowRegistration }), update: jest.fn() } as unknown as InstanceSettingsService;
     const svc = new AuthService(
@@ -790,6 +790,29 @@ describe("AuthService — first-run setup code (SETUP_CODE)", () => {
     const svc = svcWith("abcd1234", null, false, prisma);
     await svc.register("a@x.io", "password123", undefined, "abcd1234");
     expect(userCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ isInstanceOwner: true }) });
+  });
+
+  it("SETUP_CODE_NOT_AFTER: a code past its time is refused, even when it matches, and nothing is written", async () => {
+    const { prisma } = prismaFresh();
+    const svc = svcWith("abcd1234", null, false, prisma, new Date(Date.now() - 60_000).toISOString());
+    await expect(svc.register("a@x.io", "password123", undefined, "abcd1234")).rejects.toThrow(/setup code has expired/i);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("SETUP_CODE_NOT_AFTER: a code still within its time claims the owner as before", async () => {
+    const { prisma, userCreate } = prismaFresh();
+    const svc = svcWith("abcd1234", null, false, prisma, new Date(Date.now() + 3_600_000).toISOString());
+    await svc.register("a@x.io", "password123", undefined, "abcd1234");
+    expect(userCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ isInstanceOwner: true }) });
+  });
+
+  it("SETUP_CODE_NOT_AFTER is irrelevant once the owner is claimed, and an unreadable time fails closed", async () => {
+    const later = prismaFresh();
+    later.updateMany.mockResolvedValue({ count: 0 });
+    await svcWith("abcd1234", new Date(), true, later.prisma, new Date(Date.now() - 60_000).toISOString()).register("later@x.io", "password123");
+    expect(later.userCreate).toHaveBeenCalled();
+    const bad = prismaFresh();
+    await expect(svcWith("abcd1234", null, false, bad.prisma, "not-a-time").register("a@x.io", "password123", undefined, "abcd1234")).rejects.toThrow(/setup code has expired/i);
   });
 
   it("is a no-op when no SETUP_CODE is configured (default/dev behavior unchanged)", async () => {

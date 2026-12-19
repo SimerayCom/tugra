@@ -94,6 +94,9 @@ export const envSchema = z
   // a random visitor can't claim the owner account before you do. Irrelevant once initialized; unset = off
   // (dev/e2e/existing installs behave exactly as before). Generated + printed by scripts/install.sh.
   SETUP_CODE: z.string().min(1).optional(),
+  // Optional end of the setup code's life (ISO-8601 with an offset, e.g. 2026-12-20T18:00:00Z). Past it, the code no longer claims the
+  // owner: a new code (and a new time) is set on the server. Unset = the code does not expire (existing installs unchanged).
+  SETUP_CODE_NOT_AFTER: z.string().datetime({ offset: true }).optional(),
   // Turnkey single-box install only: the enroll token the bundled local agent uses. When set, the first
   // owner registration auto-provisions the local box as the "This machine" server so no
   // agent command is pasted. Unset everywhere else (manual/remote enrollment unchanged). FAIL CLOSED on a

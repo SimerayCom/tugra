@@ -35,6 +35,8 @@ Nothing outside the server Tugra runs on. The installer adds Docker (if missing)
 
 **I lost the setup code.** `grep SETUP_CODE .env` in the install directory prints it.
 
+**The setup code has expired.** When `.env` sets `SETUP_CODE_NOT_AFTER`, the code stops working after that time. Put a new `SETUP_CODE` and a later `SETUP_CODE_NOT_AFTER` in `.env`, restart the hub (`docker compose up -d hub-api` in the install directory) and use the new code.
+
 **The panel does not open from my laptop.** Open ports 80 and 443 in the server's firewall (many providers have a separate cloud firewall). See [Install, Troubleshooting](install.md#troubleshooting).
 
 **Do I need a domain?** No. Tugra works on the server's IP address. A domain gives you HTTPS: see [Domains and Cloudflare](domains-and-cloudflare.md).

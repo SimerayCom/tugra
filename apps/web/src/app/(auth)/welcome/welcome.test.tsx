@@ -101,6 +101,14 @@ describe("WelcomePage wizard", () => {
     await waitFor(() => expect(reg).toHaveBeenCalledWith("owner@x.co", "supersecret1", undefined, "abcd1234"));
   });
 
+  it("create-admin: a setup code past its time says so before anything is typed", async () => {
+    h.auth = { user: null, loading: false, initialized: false, reload: vi.fn() };
+    h.search = "step=create-admin";
+    vi.spyOn(api, "getInstanceStatus").mockResolvedValue({ initialized: false, allowRegistration: false, edition: "community", ssoEnabled: false, setupCodeRequired: true, setupCodeExpired: true });
+    wrap();
+    expect((await screen.findByTestId("setup-code-expired")).textContent).toMatch(/This setup code has expired/);
+  });
+
   it("redirects to /login once initialized and logged out", () => {
     h.auth = { user: null, loading: false, initialized: true, reload: vi.fn() };
     wrap();

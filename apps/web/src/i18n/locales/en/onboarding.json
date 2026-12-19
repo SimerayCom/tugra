@@ -12,6 +12,7 @@
   "adminHeading": "Create the owner account",
   "adminBody": "The first account on this instance becomes the owner.",
   "setupCode": "Setup code",
+  "setupCodeExpired": "This setup code has expired. On your server, set a new SETUP_CODE and SETUP_CODE_NOT_AFTER in .env and restart the hub, then use the new code here.",
   "setupCodeHint": "Shown by the installer in your terminal. Closed it? On your server run: grep SETUP_CODE .env — it proves you set up this box.",
   "email": "Email",
   "password": "Password",

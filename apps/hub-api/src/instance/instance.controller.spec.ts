@@ -19,8 +19,8 @@ const fullStatus = {
 };
 const refreshIfStale = jest.fn();
 
-function controllerWith(settings: Record<string, unknown>, setupCode?: string, mailConfigured = false): InstanceController {
-  const config = { get: (k: string) => (k === "SETUP_CODE" ? setupCode : undefined) } as unknown as ConfigService;
+function controllerWith(settings: Record<string, unknown>, setupCode?: string, mailConfigured = false, notAfter?: string): InstanceController {
+  const config = { get: (k: string) => (k === "SETUP_CODE" ? setupCode : k === "SETUP_CODE_NOT_AFTER" ? notAfter : undefined) } as unknown as ConfigService;
   const update = { getStatus: jest.fn().mockResolvedValue(fullStatus), refreshIfStale } as unknown as UpdateService;
   return new InstanceController({ get: jest.fn().mockResolvedValue(settings) } as unknown as InstanceSettingsService, config, { isConfigured: () => mailConfigured } as unknown as MailService, update);
 }
@@ -36,14 +36,14 @@ describe("InstanceController", () => {
   it("reports initialized=false and the env edition before the first user is claimed", async () => {
     delete process.env.TUGRA_EDITION; // → community
     const res = await controllerWith({ initializedAt: null, allowRegistration: false }).status();
-    expect(res).toEqual({ initialized: false, allowRegistration: false, edition: "community", ssoEnabled: false, setupCodeRequired: false, hubPublicUrl: "", authProviders: { github: false, oidc: false }, mailConfigured: false });
+    expect(res).toEqual({ initialized: false, allowRegistration: false, edition: "community", ssoEnabled: false, setupCodeRequired: false, setupCodeExpired: false, hubPublicUrl: "", authProviders: { github: false, oidc: false }, mailConfigured: false });
   });
 
   it("reports initialized=true and the env edition (ignoring the inert DB column)", async () => {
     process.env.TUGRA_EDITION = "pro";
     // Even if the DB row said community, the env is authoritative:
     const res = await controllerWith({ initializedAt: new Date(), allowRegistration: true, edition: "community" }).status();
-    expect(res).toEqual({ initialized: true, allowRegistration: true, edition: "pro", ssoEnabled: false, setupCodeRequired: false, hubPublicUrl: "", authProviders: { github: false, oidc: false }, mailConfigured: false });
+    expect(res).toEqual({ initialized: true, allowRegistration: true, edition: "pro", ssoEnabled: false, setupCodeRequired: false, setupCodeExpired: false, hubPublicUrl: "", authProviders: { github: false, oidc: false }, mailConfigured: false });
   });
 
   it("does not leak any other settings fields (only the public set)", async () => {
@@ -55,7 +55,16 @@ describe("InstanceController", () => {
       publicUrl: "https://internal",
       oidcClientSecretEnc: "ENC(shh)",
     }).status();
-    expect(Object.keys(res).sort()).toEqual(["allowRegistration", "authProviders", "edition", "hubPublicUrl", "initialized", "mailConfigured", "setupCodeRequired", "ssoEnabled"]);
+    expect(Object.keys(res).sort()).toEqual(["allowRegistration", "authProviders", "edition", "hubPublicUrl", "initialized", "mailConfigured", "setupCodeExpired", "setupCodeRequired", "ssoEnabled"]);
+  });
+
+  it("setupCodeExpired says the code is past SETUP_CODE_NOT_AFTER, only while the owner is still to be claimed (never the code or the time)", async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const future = new Date(Date.now() + 60_000).toISOString();
+    expect((await controllerWith({ initializedAt: null, allowRegistration: false }, "abcd1234", false, past).status()).setupCodeExpired).toBe(true);
+    expect((await controllerWith({ initializedAt: null, allowRegistration: false }, "abcd1234", false, future).status()).setupCodeExpired).toBe(false);
+    expect((await controllerWith({ initializedAt: null, allowRegistration: false }, "abcd1234").status()).setupCodeExpired).toBe(false);
+    expect((await controllerWith({ initializedAt: new Date(), allowRegistration: false }, "abcd1234", false, past).status()).setupCodeExpired).toBe(false);
   });
 
   it("setupCodeRequired is true only when a SETUP_CODE is configured AND the instance is not yet initialized", async () => {

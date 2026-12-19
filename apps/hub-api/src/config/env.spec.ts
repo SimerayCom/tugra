@@ -374,6 +374,18 @@ describe("validateEnv — default-on signed update checks", () => {
   });
 });
 
+describe("validateEnv — SETUP_CODE_NOT_AFTER", () => {
+  const dev = { ...base, NODE_ENV: "development" as const };
+  it("takes an ISO-8601 time with an offset, and a blank value is unset", () => {
+    expect(validateEnv({ ...dev, SETUP_CODE_NOT_AFTER: "2026-12-20T18:00:00Z" }).SETUP_CODE_NOT_AFTER).toBe("2026-12-20T18:00:00Z");
+    expect(validateEnv({ ...dev, SETUP_CODE_NOT_AFTER: "2026-12-20T18:00:00+03:00" }).SETUP_CODE_NOT_AFTER).toBe("2026-12-20T18:00:00+03:00");
+    expect(validateEnv({ ...dev, SETUP_CODE_NOT_AFTER: "" }).SETUP_CODE_NOT_AFTER).toBeUndefined();
+  });
+  it("refuses anything else at boot", () => {
+    for (const v of ["tomorrow", "2026-12-20", "1734710400"]) expect(() => validateEnv({ ...dev, SETUP_CODE_NOT_AFTER: v })).toThrow(/SETUP_CODE_NOT_AFTER/);
+  });
+});
+
 describe("validateEnv — IMPORT_EGRESS_IP", () => {
   const dev = { ...base, NODE_ENV: "development" as const };
   it("accepts one IPv4 or IPv6 address and an empty value", () => {

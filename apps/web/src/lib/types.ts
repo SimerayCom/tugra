@@ -223,6 +223,8 @@ export interface InstanceStatus {
   /** The instance was installed with a first-run setup code and no owner has claimed it yet → the welcome
    *  form must ask for the code. Only the boolean is exposed, never the code. */
   setupCodeRequired?: boolean;
+  /** The setup code is past its time (SETUP_CODE_NOT_AFTER): a new one has to be set on the server. */
+  setupCodeExpired?: boolean;
   /** The hub's public origin (HUB_PUBLIC_URL); empty when unset. Used for the terminal WS + webhook URLs. */
   hubPublicUrl?: string;
   /** Which SSO providers are CONFIGURED (booleans only, never secrets) — hide unconfigured buttons. */

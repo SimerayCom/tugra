@@ -205,6 +205,9 @@ function CreateAdminStep({ t, onDone }: { t: Tr; onDone: () => void }) {
     <>
       <p style={{ fontSize: 14, color: "var(--c-tx2)", margin: "0 0 16px" }}>{t("onboarding.adminBody")}</p>
       <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {needsCode && status?.setupCodeExpired && (
+          <div role="alert" data-testid="setup-code-expired" style={errStyle}>{t("onboarding.setupCodeExpired")}</div>
+        )}
         {needsCode && (
           <Field label={t("onboarding.setupCode")} htmlFor="ob-setup-code" hint={t("onboarding.setupCodeHint")}>
             <TextInput id="ob-setup-code" value={setupCode} onChange={(e) => setSetupCode(e.target.value)} required autoFocus />
