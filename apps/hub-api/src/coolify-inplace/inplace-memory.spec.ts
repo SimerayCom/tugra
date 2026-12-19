@@ -15,7 +15,7 @@ describe("in-place memory check: the script on a real sh", () => {
     // a docker that answers `stats` for the one container asked about, and logs its arguments
     writeFileSync(join(dir, "docker"), `#!/bin/sh\necho "$@" >> "${dir}/args"\n[ "$1" = stats ] && [ "$5" = "${id}" ] && printf '%s\\n' ${JSON.stringify(stats)}\nexit 0\n`);
     chmodSync(join(dir, "docker"), 0o755);
-    return execFileSync("sh", ["-c", buildMemoryReadScript(id, mi)], { env: { PATH: `${dir}:/usr/bin:/bin` }, encoding: "utf8" });
+    return execFileSync("sh", ["-c", buildMemoryReadScript(id.split(","), mi)], { env: { PATH: `${dir}:/usr/bin:/bin` }, encoding: "utf8" });
   };
 
   it("reads MemAvailable, MemTotal and the container's use", () => {
@@ -26,6 +26,17 @@ describe("in-place memory check: the script on a real sh", () => {
   it("a container docker cannot read leaves the use unknown; a box without meminfo is unreadable", () => {
     expect(parseMemoryRead(run("MemTotal: 4000000 kB\nMemAvailable: 1000000 kB\n", ""))?.use).toBeNull();
     expect(parseMemoryRead(run(null, "10MiB / 1GiB"))).toBeNull();
+  });
+
+  it("sums the use of every container of a service; one that cannot be read makes the use unknown", () => {
+    const mi = "MemTotal: 4000000 kB\nMemAvailable: 1000000 kB\n";
+    const dir = mkdtempSync(join(tmpdir(), "ip-mem-"));
+    writeFileSync(join(dir, "meminfo"), mi);
+    writeFileSync(join(dir, "docker"), `#!/bin/sh\ncase "$5" in a) echo "100MiB / 4GiB";; b) echo "1.5GiB / 4GiB";; esac\nexit 0\n`);
+    chmodSync(join(dir, "docker"), 0o755);
+    const sh = (ids: string[]) => execFileSync("sh", ["-c", buildMemoryReadScript(ids, join(dir, "meminfo"))], { env: { PATH: `${dir}:/usr/bin:/bin` }, encoding: "utf8" });
+    expect(parseMemoryRead(sh(["a", "b"]))?.use).toBe(100 * MiB + 1.5 * GiB);
+    expect(parseMemoryRead(sh(["a", "gone"]))?.use).toBeNull();
   });
 
   it("passes the container id quoted, whatever it holds", () => {

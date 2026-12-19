@@ -508,6 +508,23 @@ describe("swap: in dependency order, with readiness", () => {
     await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
     expect(t.box.netRows.get("appstl")).toEqual([{ network: "private-net", service: "web", aliases: ["w"] }]);
   });
+  it("a stateless service is started next to Coolify's only when the box has the memory for all its containers again; otherwise it is switched", async () => {
+    const MiB = 1024 ** 2;
+    const use = new Map([[H("7"), 300 * MiB], [H("9"), 300 * MiB]]);
+    const short = build({ services: [statelessRedis()] });
+    short.box.memory = { avail: 800 * MiB, total: 4096 * MiB, use }; // 800 - (300 + 300) leaves under 256 MiB
+    const p = await plan(short);
+    const v = await short.svc.test(ACTOR, p.id);
+    expect(v.items[0]).toMatchObject({ afterSwitch: true, switchReason: "memory" });
+    expect(short.box.tugraSvcRunning.size).toBe(0);
+    expect((await short.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).status).toBe("SWAPPED");
+    const room = build({ services: [statelessRedis()] });
+    room.box.memory = { avail: 2048 * MiB, total: 4096 * MiB, use };
+    const q = await plan(room);
+    const w = await room.svc.test(ACTOR, q.id);
+    expect(w.items[0].switchReason).toBeUndefined();
+    expect(room.box.tugraSvcRunning.size).toBe(1);
+  });
   it("a stateless service with a database-like member is checked at the switch and reaches VERIFIED", async () => {
     const t = build({ services: [statelessRedis()] });
     const p = await plan(t);

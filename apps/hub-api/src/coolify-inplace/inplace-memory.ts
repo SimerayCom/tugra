@@ -14,17 +14,16 @@ export interface MemoryRead {
   /** MemAvailable and MemTotal of the box, in bytes. */
   avail: number;
   total: number;
-  /** What Coolify's container uses now, in bytes; null when it cannot be read. */
+  /** What Coolify's container(s) use now, in bytes (summed); null when any of them cannot be read. */
   use: number | null;
 }
 
-/** Reads the box's free memory and the current memory use of one container (by id). `meminfo` is only for tests. */
-export function buildMemoryReadScript(containerId: string, meminfo = "/proc/meminfo"): string {
+/** Reads the box's free memory and the current memory use of each container (by id; a service has several). `meminfo` is only for tests. */
+export function buildMemoryReadScript(containerIds: readonly string[], meminfo = "/proc/meminfo"): string {
   return [
     "set -u",
     `awk '/^MemAvailable:/{a=$2*1024} /^MemTotal:/{t=$2*1024} END{if(a>0&&t>0)printf "TUGRA_MEM %.0f %.0f\\n",a,t}' ${shq(meminfo)} 2>/dev/null`,
-    `u=$(docker stats --no-stream --format '{{.MemUsage}}' ${shq(containerId)} 2>/dev/null | head -n 1)`,
-    `printf 'TUGRA_MEMUSE %s\\n' "\${u%% /*}"`,
+    ...containerIds.map((id) => `u=$(docker stats --no-stream --format '{{.MemUsage}}' ${shq(id)} 2>/dev/null | head -n 1); printf 'TUGRA_MEMUSE %s\\n' "\${u%% /*}"`),
     "",
   ].join("\n");
 }
@@ -42,8 +41,9 @@ export function parseDockerSize(s: string): number | null {
 export function parseMemoryRead(out: string): MemoryRead | null {
   const mem = /^TUGRA_MEM (\d+) (\d+)$/m.exec(out);
   if (!mem) return null;
-  const use = /^TUGRA_MEMUSE (.*)$/m.exec(out);
-  return { avail: Number(mem[1]), total: Number(mem[2]), use: use ? parseDockerSize(use[1]) : null };
+  const uses = [...out.matchAll(/^TUGRA_MEMUSE (.*)$/gm)].map((m) => parseDockerSize(m[1]));
+  const use = uses.length > 0 && uses.every((u) => u !== null) ? (uses as number[]).reduce((a, b) => a + b, 0) : null;
+  return { avail: Number(mem[1]), total: Number(mem[2]), use };
 }
 
 /** Does a copy that uses what Coolify's container uses now fit beside it? null = cannot tell (the box or the container could not be read). */
