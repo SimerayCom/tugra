@@ -33468,6 +33468,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         replicas: number;
+                        clientIp?: boolean;
                         nodes: {
                             id: string;
                             name: string;
@@ -33536,6 +33537,7 @@ export interface operations {
             content: {
                 "application/json": {
                     replicas: number;
+                    clientIp?: boolean;
                 };
             };
         };
@@ -33547,6 +33549,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         replicas: number;
+                        clientIp?: boolean;
                         nodes: {
                             id: string;
                             name: string;

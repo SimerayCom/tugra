@@ -111,7 +111,7 @@ describe("ClustersController", () => {
     await ctrl.getIngress(USER, "c1");
     expect(swarm.getIngress).toHaveBeenCalledWith("u1", "c1");
     await ctrl.setIngress(USER, "c1", { replicas: 2 });
-    expect(swarm.setIngressReplicas).toHaveBeenCalledWith("u1", "c1", 2);
+    expect(swarm.setIngressReplicas).toHaveBeenCalledWith("u1", "c1", 2, undefined);
   });
 
   it("PATCH ingress requires the elevated 'deploy' scope; GET ingress inherits read (no scope override)", () => {

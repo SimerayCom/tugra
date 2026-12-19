@@ -84,6 +84,13 @@
   "ingressHint": "How many Traefik replicas front this cluster's domains. 2+ survive a node failure (routing mesh) — they require DNS-01 (le-dns) on the manager.",
   "ingressReplicas": "Replicas",
   "ingressReplicasHint": "Capped at 3 (Let's Encrypt duplicate-certificate limit).",
+  "ingressClientIp": "Keep the visitor's IP address",
+  "ingressClientIpHint": "Runs one ingress on every ingress node with :80/:443 on the node itself, so apps see the visitor's address instead of the swarm's. Point DNS only at the ingress nodes listed below.",
+  "ingressClientIpTitle": "Change how the ingress takes traffic?",
+  "ingressClientIpOnBody": "This restarts the ingress: every app on this cluster stops answering for a few seconds. Afterwards only the ingress nodes listed below answer on :80/:443, each with the visitor's real address.",
+  "ingressClientIpOffBody": "This restarts the ingress: every app on this cluster stops answering for a few seconds. Afterwards every swarm node answers again, and apps see the swarm's address instead of the visitor's.",
+  "ingressClientIpOn": "Keep the IP address",
+  "ingressClientIpOff": "Use the routing mesh",
   "ingressNodes": "Ingress nodes",
   "ingressDnsHint": "For failover, point one DNS A record at EACH node IP below (round-robin). Any listed node can serve every domain.",
   "ingressUpdateFailed": "Couldn't update ingress replicas."

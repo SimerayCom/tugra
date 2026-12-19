@@ -27,6 +27,7 @@ interface ManagerRow {
   dnsProvider: string | null;
   dnsCredsEnc: string | null;
   ingressReplicas: number;
+  ingressClientIp: boolean;
   trafficAnalytics: boolean;
 }
 
@@ -63,7 +64,7 @@ export class SwarmProxyService {
   private async primary(clusterId: string): Promise<ManagerRow> {
     const cluster = await this.prisma.cluster.findUnique({
       where: { id: clusterId },
-      select: { swarmStatus: true, swarmManagerId: true, ingressReplicas: true },
+      select: { swarmStatus: true, swarmManagerId: true, ingressReplicas: true, ingressClientIp: true },
     });
     if (!cluster) throw new BadRequestException("cluster not found");
     if (cluster.swarmStatus !== "ACTIVE" && cluster.swarmStatus !== "DEGRADED") {
@@ -85,6 +86,7 @@ export class SwarmProxyService {
       dnsProvider: mgr.dnsProvider,
       dnsCredsEnc: mgr.dnsCredsEnc,
       ingressReplicas: cluster.ingressReplicas,
+      ingressClientIp: cluster.ingressClientIp === true,
       trafficAnalytics: mgr.trafficAnalytics,
     };
   }
@@ -113,8 +115,8 @@ export class SwarmProxyService {
   /** Read-only view of the resolved ingress pool for the UI: how many replicas + which nodes/IPs an operator
    *  should point DNS at for failover. */
   async ingressInfo(clusterId: string): Promise<IngressView> {
-    const { pool } = await this.resolveIngressPool(clusterId);
-    return { replicas: pool.length, nodes: pool.map((p) => ({ id: p.id, name: p.name, ip: p.publicIp })) };
+    const { mgr, pool } = await this.resolveIngressPool(clusterId);
+    return { replicas: pool.length, clientIp: mgr.ingressClientIp === true, nodes: pool.map((p) => ({ id: p.id, name: p.name, ip: p.publicIp })) };
   }
 
   /** Traffic Analytics is ONE cluster ingress service: logging is on when ANY ingress-pool node has the flag.
@@ -215,7 +217,9 @@ export class SwarmProxyService {
     // — only when ON, so every pre-existing ingress keeps its hash and is NOT needlessly recreated on upgrade —
     // so a toggle forces the rm+recreate branch; without it the running service would never pick the flag up.
     const accessLog = pool.some((p) => p.trafficAnalytics);
-    const alKey = accessLog ? "|accesslog" : "";
+    // The visitor's address (host-mode ingress): folded in only when on, like the access log, so a cluster without it keeps its hash.
+    const clientIp = mgr.ingressClientIp === true;
+    const alKey = (accessLog ? "|accesslog" : "") + (clientIp ? "|clientip" : "");
     let dns: SwarmProxyDns | null = null;
     let confighash: string;
     if (dnsCfg) {
@@ -240,7 +244,7 @@ export class SwarmProxyService {
     );
     await this.agentWs.sendCommand(
       mgr.id,
-      buildSwarmProxyEnsureScript({ nodeIds, unlabelNodeIds, replicas: pool.length, acmeEmail: email, confighash, secretPrefix, dns, accessLog }),
+      buildSwarmProxyEnsureScript({ nodeIds, unlabelNodeIds, replicas: pool.length, acmeEmail: email, confighash, secretPrefix, dns, accessLog, clientIp }),
       "swarm",
       60_000,
     );

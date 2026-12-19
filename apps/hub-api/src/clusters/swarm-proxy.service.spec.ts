@@ -7,6 +7,7 @@ import { ConfigService } from "@nestjs/config";
 
 interface OtherMember { id: string; name: string; status: string; swarmNodeId: string | null; publicIp?: string | null; trafficAnalytics?: boolean }
 function make(opts: {
+  clientIp?: boolean;
   swarmStatus?: string;
   swarmManagerId?: string | null;
   managerStatus?: string;
@@ -30,7 +31,7 @@ function make(opts: {
   const swarmNodeId = opts.swarmNodeId ?? "node_1";
   const managerName = opts.managerName ?? "mgr-host";
   const others = opts.otherMembers ?? [];
-  const cluster = { swarmStatus: opts.swarmStatus ?? "ACTIVE", swarmManagerId: opts.swarmManagerId ?? "mgr", ingressReplicas: opts.ingressReplicas ?? 1 };
+  const cluster = { swarmStatus: opts.swarmStatus ?? "ACTIVE", swarmManagerId: opts.swarmManagerId ?? "mgr", ingressReplicas: opts.ingressReplicas ?? 1, ingressClientIp: (opts as { clientIp?: boolean }).clientIp ?? false };
   const prisma = {
     cluster: { findUnique: jest.fn().mockResolvedValue(cluster) },
     server: {
@@ -258,6 +259,19 @@ describe("SwarmProxyService ingress HA", () => {
     expect(ensureScript(off.send)).not.toContain("proxy-logs");
   });
 
+  it("keeping the client's address recreates the ingress in host mode; off keeps the hash it always had", async () => {
+    const off = make({ certMode: "http" });
+    await off.svc.ensure("c1");
+    const on = make({ certMode: "http", clientIp: true });
+    await on.svc.ensure("c1");
+    expect(confighashFromSend(on.send)).not.toBe(confighashFromSend(off.send));
+    expect(ensureScript(on.send)).toContain("--mode global");
+    expect(ensureScript(on.send)).toContain("--publish mode=host,target=443,published=443");
+    expect(ensureScript(off.send)).toContain("--publish mode=ingress,target=443,published=443");
+    const { createHash } = await import("node:crypto");
+    expect(confighashFromSend(off.send)).toBe(createHash("sha256").update("ops@x.io|http|1|node_1").digest("hex").slice(0, 12));
+  });
+
   it("Traffic Analytics OFF keeps the pre-existing confighash (no needless ingress recreate on upgrade)", async () => {
     const { createHash } = await import("node:crypto");
     const { svc, send } = make({ trafficAnalytics: false, certMode: "http" });
@@ -306,7 +320,7 @@ describe("SwarmProxyService ingress HA", () => {
   it("ingressInfo() with replicas=1 returns just the manager", async () => {
     const { svc } = make({ ingressReplicas: 1, otherMembers: [member()] });
     const info = await svc.ingressInfo("c1");
-    expect(info).toEqual({ replicas: 1, nodes: [{ id: "mgr", name: "mgr-host", ip: "1.1.1.1" }] });
+    expect(info).toEqual({ replicas: 1, clientIp: false, nodes: [{ id: "mgr", name: "mgr-host", ip: "1.1.1.1" }] });
   });
 
   it("scale-down cleanup: a joined member NOT in the pool gets its tugra.proxy label stripped (F3)", async () => {

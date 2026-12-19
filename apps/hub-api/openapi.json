@@ -44904,6 +44904,9 @@
                     "replicas": {
                       "type": "integer"
                     },
+                    "clientIp": {
+                      "type": "boolean"
+                    },
                     "nodes": {
                       "type": "array",
                       "items": {
@@ -45021,6 +45024,9 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "clientIp": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -45041,6 +45047,9 @@
                   "properties": {
                     "replicas": {
                       "type": "integer"
+                    },
+                    "clientIp": {
+                      "type": "boolean"
                     },
                     "nodes": {
                       "type": "array",

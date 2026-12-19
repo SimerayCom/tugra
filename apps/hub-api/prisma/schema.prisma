@@ -586,6 +586,8 @@ model Cluster {
   // and is capped at 3 to stay under Let's Encrypt's duplicate-certificate rate limit. The actual pool is
   // re-derived live on every ensure() (manager first, then online joined members), never snapshotted.
   ingressReplicas Int           @default(1)
+  // Keep the visitor's address: the swarm ingress runs one task per ingress node with :80/:443 published on the node (no routing mesh).
+  ingressClientIp Boolean @default(false)
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 

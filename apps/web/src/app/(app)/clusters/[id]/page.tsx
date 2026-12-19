@@ -112,6 +112,14 @@ export default function ClusterDetailPage() {
     queryFn: () => api.getIngress(id),
     enabled: swarmFormedForIngress,
   });
+  const setClientIp = useMutation({
+    mutationFn: (on: boolean) => api.setIngressReplicas(id, ingress?.replicas ?? 1, on),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["ingress", id] }),
+    onError: (e) => toast(e instanceof Error ? e.message : t("clusters.ingressUpdateFailed"), "error"),
+  });
+  const toggleClientIp = async (on: boolean) => {
+    if (await confirm({ title: t("clusters.ingressClientIpTitle"), body: t(on ? "clusters.ingressClientIpOnBody" : "clusters.ingressClientIpOffBody"), confirmLabel: t(on ? "clusters.ingressClientIpOn" : "clusters.ingressClientIpOff") })) setClientIp.mutate(on);
+  };
   const setIngress = useMutation({
     mutationFn: (replicas: number) => api.setIngressReplicas(id, replicas),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["ingress", id] }),
@@ -352,6 +360,15 @@ export default function ClusterDetailPage() {
             )}
           </div>
           <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 10 }}>{t("clusters.ingressReplicasHint")}</div>
+          {cluster.canWrite && ingress && (
+            <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, marginBottom: 10, cursor: "pointer" }}>
+              <input type="checkbox" checked={ingress.clientIp === true} disabled={setClientIp.isPending} onChange={(e) => void toggleClientIp(e.target.checked)} style={{ marginTop: 2 }} />
+              <span>
+                {t("clusters.ingressClientIp")}
+                <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("clusters.ingressClientIpHint")}</span>
+              </span>
+            </label>
+          )}
           {ingress && ingress.nodes.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <div style={{ fontSize: 12, fontWeight: 600 }}>{t("clusters.ingressNodes")}</div>

@@ -172,3 +172,22 @@ describe("swarm proxy certificates", () => {
     expect(s).toContain("--certificatesresolvers.le-dns.acme.keytype=EC384");
   });
 });
+
+describe("the swarm proxy that keeps the client's address", () => {
+  it("with clientIp: one task on every ingress node, ports published on the node itself (no routing mesh)", () => {
+    const s = ensure({ nodeIds: ["n1", "n2"], replicas: 2, clientIp: true });
+    expect(s).toContain("--mode global");
+    expect(s).not.toContain("--replicas");
+    expect(s).toContain("--publish mode=host,target=80,published=80");
+    expect(s).toContain("--publish mode=host,target=443,published=443");
+    expect(s).not.toContain("mode=ingress");
+  });
+
+  it("without it, or with no pool to pin to, nothing changes", () => {
+    const plain = ensure({ nodeIds: ["n1"], replicas: 1 });
+    expect(plain).toContain("--replicas 1");
+    expect(plain).toContain("--publish mode=ingress,target=80,published=80");
+    const noPool = ensure({ nodeIds: [], replicas: 1, clientIp: true });
+    expect(noPool).toContain("mode=ingress"); // the manager-only fallback keeps the mesh
+  });
+});

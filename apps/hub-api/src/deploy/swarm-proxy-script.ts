@@ -97,6 +97,10 @@ export function buildSwarmProxyEnsureScript(opts: {
   /** Traffic Analytics: emit the JSON access log to PROXY_ACCESSLOG_DIR on each ingress node. Callers MUST fold
    *  this into `confighash` (swarm-proxy.service does) or a toggle would never recreate the running service. */
   accessLog?: boolean;
+  /** Keep the client's address: one task on every ingress node (`--mode global`) with :80/:443 published on the node itself
+   *  (`mode=host`), so Traefik sees the visitor's IP instead of the routing mesh's. Only with a labelled pool; callers MUST fold it into
+   *  `confighash` (swarm-proxy.service does, only when on). */
+  clientIp?: boolean;
 }): string {
   const email = opts.acmeEmail || "admin@example.com";
   const ids = opts.nodeIds ?? [];
@@ -108,6 +112,8 @@ export function buildSwarmProxyEnsureScript(opts: {
   const replicas = pinByLabel ? Math.max(1, opts.replicas) : 1;
   const dns = opts.dns ?? null;
   const accessLog = opts.accessLog === true;
+  const hostMode = opts.clientIp === true && pinByLabel;
+  const publishMode = hostMode ? "host" : "ingress";
 
   // Flags passed to Traefik as argv (after `traefik` in the wrapper) — static ones bare, user values shq'd.
   const traefikFlags = [
@@ -138,10 +144,10 @@ export function buildSwarmProxyEnsureScript(opts: {
 
   const createArgs = [
     `docker service create --detach --name ${SWARM_PROXY_NAME}`,
-    `--replicas ${replicas}`,
+    hostMode ? `--mode global` : `--replicas ${replicas}`,
     `--constraint ${shq(constraint)}`,
-    `--publish mode=ingress,target=80,published=80`,
-    `--publish mode=ingress,target=443,published=443`,
+    `--publish mode=${publishMode},target=80,published=80`,
+    `--publish mode=${publishMode},target=443,published=443`,
     `--network ${shq(SWARM_OVERLAY)}`,
     `--mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock,ro`,
     `--mount type=bind,src=${SWARM_PROXY_CERT_DIR},dst=/letsencrypt`,

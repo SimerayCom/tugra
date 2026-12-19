@@ -233,6 +233,20 @@ describe("ClusterDetailPage", () => {
     await waitFor(() => expect(setSpy).toHaveBeenCalledWith("c1", 2));
   });
 
+  it("keeping the visitor's address asks first (the ingress restarts), then sends it with the current replicas", async () => {
+    vi.spyOn(api, "getSwarmStatus").mockResolvedValue(ACTIVE_SWARM(oneManager()));
+    vi.spyOn(api, "getIngress").mockResolvedValue({ replicas: 1, clientIp: false, nodes: [{ id: "s1", name: "node-a", ip: "1.1.1.1" }] } as never);
+    const setSpy = vi.spyOn(api, "setIngressReplicas").mockResolvedValue({ replicas: 1, clientIp: true, nodes: [] } as never);
+    wrap(<ClusterDetailPage />);
+    const box = (await screen.findByRole("checkbox", { name: /Keep the visitor's IP address/ })) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(await screen.findByText(/restarts the ingress/)).toBeTruthy();
+    expect(setSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep the IP address" }));
+    await waitFor(() => expect(setSpy).toHaveBeenCalledWith("c1", 1, true));
+  });
+
   it("surfaces the DNS-01-required error when raising replicas is refused", async () => {
     vi.spyOn(api, "getSwarmStatus").mockResolvedValue(ACTIVE_SWARM(oneManager()));
     vi.spyOn(api, "getIngress").mockResolvedValue({ replicas: 1, nodes: [{ id: "s1", name: "node-a", ip: "1.1.1.1" }] } as never);

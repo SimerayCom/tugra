@@ -208,6 +208,7 @@ export interface IngressNode {
 }
 export interface IngressView {
   replicas: number;
+  clientIp?: boolean; // the ingress keeps the visitor's address (one task per node, ports on the node)
   nodes: IngressNode[];
 }
 

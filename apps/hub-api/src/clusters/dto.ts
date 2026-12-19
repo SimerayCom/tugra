@@ -51,6 +51,8 @@ export type AddManagerInput = z.infer<typeof AddManagerSchema>;
  *  duplicate-certificate rate limit (each replica keeps its own DNS-01 ACME store). 1 = today's single node. */
 export const SetIngressReplicasSchema = z.object({
   replicas: z.number().int().min(1).max(3),
+  /** Keep the visitor's address: one ingress task per node, published on the node (no routing mesh). Absent = unchanged. */
+  clientIp: z.boolean().optional(),
 });
 export type SetIngressReplicasInput = z.infer<typeof SetIngressReplicasSchema>;
 
@@ -63,6 +65,8 @@ export const IngressNodeViewSchema = z.object({
 });
 export const IngressViewSchema = z.object({
   replicas: z.number().int(),
+  /** The ingress keeps the visitor's address (host-mode publish, one task per ingress node). */
+  clientIp: z.boolean().optional(),
   nodes: z.array(IngressNodeViewSchema),
 });
 export type IngressNodeView = z.infer<typeof IngressNodeViewSchema>;

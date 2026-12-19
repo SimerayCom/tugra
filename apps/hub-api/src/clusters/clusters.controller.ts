@@ -195,6 +195,6 @@ export class ClustersController {
     @Param("id") id: string,
     @Body(new ZodValidationPipe(SetIngressReplicasSchema)) body: SetIngressReplicasInput,
   ) {
-    return this.swarm.setIngressReplicas(user.userId, id, body.replicas);
+    return this.swarm.setIngressReplicas(user.userId, id, body.replicas, body.clientIp);
   }
 }

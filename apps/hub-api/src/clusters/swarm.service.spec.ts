@@ -1007,6 +1007,17 @@ describe("SwarmService ingress HA", () => {
     expect((r2.swarmProxy.ensure as unknown as jest.Mock)).not.toHaveBeenCalled();
   });
 
+  it("setIngressReplicas with clientIp stores it with the replicas, says so in the audit and puts both back when ensure() fails", async () => {
+    const r = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [member({ id: "mgr", swarmRole: "MANAGER" })] });
+    await r.svc.setIngressReplicas("u1", "c1", 1, true);
+    expect(r.clusterUpdate).toHaveBeenCalledWith({ where: { id: "c1" }, data: { ingressReplicas: 1, ingressClientIp: true } });
+    expect(r.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "cluster.swarm.ingress_replicas", meta: { replicas: 1, clientIp: true } }));
+    const f = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [member({ id: "mgr", swarmRole: "MANAGER" })] });
+    (f.swarmProxy.ensure as unknown as jest.Mock).mockRejectedValue(new Error("swarm proxy did not become ready"));
+    await expect(f.svc.setIngressReplicas("u1", "c1", 1, true)).rejects.toThrow(/did not become ready/);
+    expect(f.clusterUpdate).toHaveBeenLastCalledWith({ where: { id: "c1" }, data: { ingressReplicas: 1, ingressClientIp: false } });
+  });
+
   it("setIngressReplicas: an ensure() failure REVERTS the persisted value and rethrows (no misleading success)", async () => {
     const r = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [member({ id: "mgr", swarmRole: "MANAGER" })] });
     (r.swarmProxy.ensure as unknown as jest.Mock).mockRejectedValue(new Error("ingress HA (2+ replicas) requires DNS-01"));
