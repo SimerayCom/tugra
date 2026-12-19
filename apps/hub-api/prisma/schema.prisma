@@ -540,6 +540,7 @@ model Server {
 
   @@index([clusterId])
   @@index([dnsCredentialId])
+  bulkProtected Boolean @default(false) // fleet-wide operations (bulk commands, OS updates, scheduled cleanup, agent rollouts) leave this server alone
 }
 
 // Operator-authored Traefik dynamic-config files (Coolify "Proxy > Dynamic Configurations" parity). Each row

@@ -1645,3 +1645,27 @@ describe("ServersService.recordAgentUpdateFailure (the agent said its update fai
     expect(T.getTime() - (w.createdAt.gte as Date).getTime()).toBe(24 * 3_600_000);
   });
 });
+
+describe("ServersService.setBulkProtected (protect a server from fleet-wide operations)", () => {
+  it("needs servers:manage, stores the flag and audits the change", async () => {
+    const log = jest.fn().mockResolvedValue(undefined);
+    (audit as unknown as { log: jest.Mock }).log = log;
+    const update = jest.fn().mockResolvedValue({});
+    const requirePermission = jest.fn().mockResolvedValue(undefined);
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", bulkProtected: false }), update } } as unknown as PrismaService;
+    const svc = new ServersService(prisma, audit, notifications, moduleRef, crypto, { requirePermission } as unknown as TeamAccessService);
+    await svc.setBulkProtected("u1", "s1", true);
+    expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "servers:manage");
+    expect(update).toHaveBeenCalledWith({ where: { id: "s1" }, data: { bulkProtected: true } });
+    expect(log).toHaveBeenCalledWith({ actor: "u1", action: "server.protection.update", target: "s1", meta: { bulkProtected: true } });
+  });
+
+  it("refuses an unknown server and a caller without servers:manage", async () => {
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue(null), update: jest.fn() } } as unknown as PrismaService;
+    await expect(new ServersService(prisma, audit, notifications, moduleRef, crypto, { requirePermission: jest.fn() } as unknown as TeamAccessService).setBulkProtected("u1", "x", true)).rejects.toThrow(/not found/);
+    const p2 = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }), update: jest.fn() } } as unknown as PrismaService;
+    const denied = { requirePermission: jest.fn().mockRejectedValue(new Error("forbidden")) } as unknown as TeamAccessService;
+    await expect(new ServersService(p2, audit, notifications, moduleRef, crypto, denied).setBulkProtected("u1", "s1", true)).rejects.toThrow(/forbidden/);
+    expect((p2 as unknown as { server: { update: jest.Mock } }).server.update).not.toHaveBeenCalled();
+  });
+});

@@ -20,6 +20,7 @@
   "agentCurrent": "Up to date",
   "agentNoDigest": "No image for arch",
   "agentCapability": "Deploy not granted",
+  "agentProtected": "Protected: update it from its page",
   "agentNotPermitted": "Skipped (read-only)",
   "agentSkipped": "Skipped",
   "agentUnconfigured": "Agent updates aren't configured on this hub (no signed release manifest).",

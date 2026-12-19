@@ -109,6 +109,8 @@ export const ServerViewSchema = z.object({
   cleanupCron: z.string().nullable(),
   cleanupThresholdPct: z.number().nullable(),
   cleanupVolumes: z.boolean(),
+  /** Fleet-wide operations (bulk commands, fleet OS updates, automatic cleanup, agent rollouts) leave this server alone. */
+  bulkProtected: z.boolean(),
   maxConcurrentBuilds: z.number().int().nullable(), // the operator's upper limit of builds at once (null = automatic, by free memory)
   description: z.string().nullable(),
   timezone: z.string().nullable(),
@@ -587,6 +589,16 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     await this.access.requirePermission(userId, server.teamId, "servers:manage");
     await this.prisma.server.update({ where: { id }, data: { maxConcurrentBuilds } });
     await this.audit.log({ actor: userId, action: "server.builds.update", target: id, meta: { maxConcurrentBuilds } });
+  }
+
+  /** Protect a server from fleet-wide operations (bulk commands, fleet OS updates, scheduled and disk-triggered cleanup, agent rollouts)
+   *  or lift the protection. Actions on the server's own page still run. */
+  async setBulkProtected(userId: string, id: string, bulkProtected: boolean): Promise<void> {
+    const server = await this.prisma.server.findUnique({ where: { id } });
+    if (!server) throw new NotFoundException("server not found");
+    await this.access.requirePermission(userId, server.teamId, "servers:manage");
+    await this.prisma.server.update({ where: { id }, data: { bulkProtected } });
+    await this.audit.log({ actor: userId, action: "server.protection.update", target: id, meta: { bulkProtected } });
   }
 
   /** The set of agent capabilities the hub is allowed to sign commands for on this server.
@@ -1171,6 +1183,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       cleanupCron?: string | null;
       cleanupThresholdPct?: number | null;
       cleanupVolumes?: boolean;
+      bulkProtected?: boolean;
       maxConcurrentBuilds?: number | null;
       description?: string | null;
       timezone?: string | null;
@@ -1229,6 +1242,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       cleanupCron: s.cleanupCron ?? null,
       cleanupThresholdPct: s.cleanupThresholdPct ?? null,
       cleanupVolumes: s.cleanupVolumes ?? false,
+      bulkProtected: s.bulkProtected ?? false,
       maxConcurrentBuilds: s.maxConcurrentBuilds ?? null,
       description: s.description ?? null,
       timezone: s.timezone ?? null,

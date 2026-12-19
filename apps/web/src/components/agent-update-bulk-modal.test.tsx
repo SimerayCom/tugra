@@ -75,3 +75,14 @@ describe("AgentUpdateBulkModal with work in flight", () => {
     expect(screen.queryByRole("button", { name: "Update held servers anyway" })).toBeNull();
   });
 });
+
+describe("AgentUpdateBulkModal with a protected server", () => {
+  it("names a protected server as left out on purpose", async () => {
+    vi.spyOn(api, "bulkUpdateAgent").mockResolvedValue(
+      res({ sent: 1, skipped: 1, results: [{ serverId: "a", status: "skipped", reason: "protected" }, { serverId: "b", status: "sent" }] }),
+    );
+    renderIt();
+    fireEvent.click(screen.getByRole("button", { name: "Update agent" }));
+    expect(await screen.findByText("Protected: update it from its page")).toBeTruthy();
+  });
+});

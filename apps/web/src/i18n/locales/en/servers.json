@@ -825,5 +825,8 @@
   "buildsInForce": "At most {n} at once",
   "buildsLabel": "Builds at once",
   "goneLabel": "The machine is already gone (deleted at the provider or unreachable for good)",
-  "goneHint": "Copies it kept of moved apps are forgotten with it. Apps on other servers are not touched."
+  "goneHint": "Copies it kept of moved apps are forgotten with it. Apps on other servers are not touched.",
+  "protectionTitle": "Protection",
+  "protectionLabel": "Protect this server from fleet-wide operations",
+  "protectionHint": "A protected server is left out of bulk commands, fleet OS updates, automatic cleanup and automatic agent updates. What you start on this page still runs."
 }

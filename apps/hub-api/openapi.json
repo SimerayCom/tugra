@@ -4985,6 +4985,9 @@
                       "cleanupVolumes": {
                         "type": "boolean"
                       },
+                      "bulkProtected": {
+                        "type": "boolean"
+                      },
                       "maxConcurrentBuilds": {
                         "nullable": true,
                         "type": "integer"
@@ -5093,6 +5096,7 @@
                       "cleanupCron",
                       "cleanupThresholdPct",
                       "cleanupVolumes",
+                      "bulkProtected",
                       "maxConcurrentBuilds",
                       "description",
                       "timezone",
@@ -5409,6 +5413,9 @@
                     "cleanupVolumes": {
                       "type": "boolean"
                     },
+                    "bulkProtected": {
+                      "type": "boolean"
+                    },
                     "maxConcurrentBuilds": {
                       "nullable": true,
                       "type": "integer"
@@ -5517,6 +5524,7 @@
                     "cleanupCron",
                     "cleanupThresholdPct",
                     "cleanupVolumes",
+                    "bulkProtected",
                     "maxConcurrentBuilds",
                     "description",
                     "timezone",
@@ -7083,6 +7091,113 @@
                 },
                 "required": [
                   "maxConcurrentBuilds"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/protection": {
+      "put": {
+        "operationId": "ServersController_setProtection",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "bulkProtected": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "bulkProtected"
                 ],
                 "additionalProperties": false
               }

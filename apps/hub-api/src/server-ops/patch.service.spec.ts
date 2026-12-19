@@ -212,6 +212,23 @@ describe("PatchService", () => {
   });
 });
 
+describe("PatchService fleet updates leave a protected server alone", () => {
+  it("upgradeAllBulk skips a protected server (a single update of it still works)", async () => {
+    const prisma = {
+      server: { findMany: jest.fn().mockResolvedValue([{ id: "s1", teamId: "t1", bulkProtected: true }, { id: "s2", teamId: "t1", bulkProtected: false }]) },
+    } as unknown as PrismaService;
+    const access = { permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(["servers:ops"])]])) } as unknown as TeamAccessService;
+    const agentWs = {
+      isOnline: jest.fn().mockReturnValue(true),
+      sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "TUGRA_HOST_ENTERED\nTUGRA_PATCH_MODE=unit\nTUGRA_PATCH_BEGIN\ndone\n\nTUGRA_PATCH_RC=0\n" }),
+    } as unknown as AgentWsServer;
+    const { results, skipped } = await make(prisma, access, agentWs).upgradeAllBulk("u1", ["s1", "s2"]);
+    expect(skipped).toEqual(["s1"]);
+    expect(results.map((r) => r.serverId)).toEqual(["s2"]);
+    expect((agentWs.sendCommand as jest.Mock).mock.calls.every((c) => c[0] === "s2")).toBe(true);
+  });
+});
+
 // ── apply: host-side unit, re-attach across an engine restart ───────────────────────────────────────────────────
 describe("PatchService apply (host-side unit)", () => {
   const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) } } as unknown as PrismaService;

@@ -416,9 +416,10 @@ export class PatchService {
 
   /** Resolve which of the requested servers the caller may operate on (servers:ops per team). */
   private async planFleet(userId: string, serverIds: string[]): Promise<{ targets: string[]; skipped: string[] }> {
-    const servers = await this.prisma.server.findMany({ where: { id: { in: serverIds } }, select: { id: true, teamId: true } });
+    const servers = await this.prisma.server.findMany({ where: { id: { in: serverIds } }, select: { id: true, teamId: true, bulkProtected: true } });
     const permsByTeam = await this.access.permissionsByTeam(userId);
-    const plan = planTargets(serverIds, servers, permsByTeam, "servers:ops");
+    // a protected server is checked and updated only from its own page
+    const plan = planTargets(serverIds, servers, permsByTeam, "servers:ops", { skipProtected: true });
     return {
       targets: plan.filter((p) => p.run).map((p) => p.serverId),
       skipped: plan.filter((p) => !p.run).map((p) => p.serverId),

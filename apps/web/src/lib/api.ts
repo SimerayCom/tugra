@@ -2399,6 +2399,10 @@ export const api = {
     return apiFetch<{ ok: true }>(`/servers/${id}/details`, { method: "PUT", body: JSON.stringify(body) });
   },
   /** How many image builds the server runs at once (null = automatic, by RAM). */
+  /** Protect a server from fleet-wide operations, or lift it. */
+  setServerProtection(id: string, bulkProtected: boolean) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/protection`, { method: "PUT", body: JSON.stringify({ bulkProtected }) });
+  },
   setServerBuildSlots(id: string, maxConcurrentBuilds: number | null) {
     return apiFetch<{ ok: true }>(`/servers/${id}/builds`, { method: "PUT", body: JSON.stringify({ maxConcurrentBuilds }) });
   },

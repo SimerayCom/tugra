@@ -151,6 +151,23 @@ describe("AgentUpdateService.updateFleet", () => {
   });
 });
 
+describe("AgentUpdateService: protected servers sit out fleet-wide agent updates", () => {
+  it("updateFleet and updateOutdated skip a protected server with the reason; updating it alone still works", async () => {
+    const perms = new Map([["t1", new Set(["servers:manage"])]]);
+    const servers = [
+      { id: "s1", teamId: "t1", arch: "x86_64", agentVersion: "0.1.0", bulkProtected: true },
+      { id: "s2", teamId: "t1", arch: "x86_64", agentVersion: "0.1.0", bulkProtected: false },
+    ];
+    const fleet = make({ servers, perms, hub: { current: "0.2.0", autoUpdate: false } });
+    const r = await fleet.svc.updateFleet("u1", ["s1", "s2"]);
+    expect(r.results).toEqual(expect.arrayContaining([{ serverId: "s1", status: "skipped", reason: "protected" }, { serverId: "s2", status: "sent" }]));
+    const out = make({ servers, perms, hub: { current: "0.2.0", autoUpdate: false } });
+    const o = await out.svc.updateOutdated("u1");
+    expect(o.results).toEqual(expect.arrayContaining([{ serverId: "s1", status: "skipped", reason: "protected" }]));
+    expect(out.sendAgentUpdate.mock.calls.map((c) => c[0])).toEqual(["s2"]);
+  });
+});
+
 describe("outdatedAgents", () => {
   it("counts only agents provably older than the hub; unknown/garbage versions are never guessed", () => {
     const rows = [

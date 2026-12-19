@@ -90,9 +90,10 @@ export class AgentRolloutService implements OnApplicationBootstrap, OnModuleDest
     const hub = appVersion();
     const servers = await this.prisma.server.findMany({
       where: { isLocal: false, status: { not: ServerStatus.PENDING } },
-      select: { id: true, teamId: true, arch: true, agentVersion: true, status: true },
+      select: { id: true, teamId: true, arch: true, agentVersion: true, status: true, bulkProtected: true },
     });
-    const behind = outdatedAgents(servers, hub);
+    // a protected server's agent is updated only from its own page
+    const behind = outdatedAgents(servers.filter((s) => !s.bulkProtected), hub);
     if (behind.length === 0) return { action: "idle" };
 
     // Never restart an agent in the middle of a migration, takeover, cutover, move or transfer on its server: those servers sit out

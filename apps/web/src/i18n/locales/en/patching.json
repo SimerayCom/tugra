@@ -20,6 +20,7 @@
   "agentCurrentAlready": "Already on the latest version.",
   "agentNoDigest": "No signed image is available for this server's architecture.",
   "agentCapability": "The deploy capability isn't granted to this server's agent.",
+  "agentProtected": "This server is protected from fleet-wide operations; it was left out.",
   "agentNotPermitted": "You don't have permission to update this server's agent.",
   "agentSkipped": "Skipped.",
   "agentUnconfigured": "Agent updates aren't configured on this hub (no signed release manifest).",

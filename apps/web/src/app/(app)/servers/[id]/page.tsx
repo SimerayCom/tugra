@@ -348,6 +348,7 @@ export default function ServerDetailPage() {
           {server.canWrite && <ServerDetailsCard id={id} server={server} />}
           {server.canWrite && <ServerTeamCard id={id} server={server} />}
           {server.canWrite && <BuildSlotsCard id={id} server={server} />}
+          {server.canWrite && <ProtectionCard id={id} server={server} />}
           {server.canWrite && <CleanupCard id={id} server={server} />}
           {server.canWrite && <div id="server-discover" style={{ scrollMarginTop: 72 }}><DiscoverAdoptCard id={id} autoScan={adoptScan} teamId={server.teamId} server={server} /></div>}
           {server.canWrite && <DeleteServerCard id={id} server={server} />}
@@ -507,6 +508,7 @@ function AgentUpdateCard({ id, version }: { id: string; version: string | null }
       "already-current": "patching.agentCurrentAlready",
       "no-digest-for-arch": "patching.agentNoDigest",
       "capability-not-granted": "patching.agentCapability",
+      protected: "patching.agentProtected",
       "not-permitted": "patching.agentNotPermitted",
     };
     return { tone: "warn", text: t(reasons[item.reason ?? ""] ?? "patching.agentSkipped") };
@@ -1065,6 +1067,26 @@ function ServerDetailsCard({ id, server }: { id: string; server: ServerView }) {
         <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("servers.save")}</Btn>
       </div>
       <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.timezoneHint")}</p>
+    </SectionCard>
+  );
+}
+
+function ProtectionCard({ id, server }: { id: string; server: ServerView }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const save = useMutation({
+    mutationFn: (on: boolean) => api.setServerProtection(id, on),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["server", id] }),
+    meta: { successMessage: t("servers.saved") },
+  });
+  const on = save.isPending ? save.variables === true : server.bulkProtected === true;
+  return (
+    <SectionCard title={t("servers.protectionTitle")}>
+      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, minHeight: 44 }}>
+        <input type="checkbox" checked={on} disabled={save.isPending} onChange={(e) => save.mutate(e.target.checked)} />
+        {t("servers.protectionLabel")}
+      </label>
+      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.protectionHint")}</p>
     </SectionCard>
   );
 }

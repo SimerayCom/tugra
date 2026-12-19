@@ -69,6 +69,7 @@ const SetServerDetailsSchema = z
 
 /** The upper limit of image builds this server runs at once (1..8), or null for automatic (by free memory and each build's measured need). */
 const SetBuildSlotsSchema = z.object({ maxConcurrentBuilds: z.number().int().min(1).max(BUILD_SLOTS_MAX).nullable() });
+const SetProtectionSchema = z.object({ bulkProtected: z.boolean() });
 
 @ApiTags("servers")
 @ApiSecurity("pat")
@@ -288,6 +289,19 @@ export class ServersController {
     @Body(new ZodValidationPipe(SetBuildSlotsSchema)) body: z.infer<typeof SetBuildSlotsSchema>,
   ) {
     await this.servers.setBuildSlots(user.userId, id, body.maxConcurrentBuilds);
+    return { ok: true };
+  }
+
+  /** Protect the server from fleet-wide operations (bulk commands, fleet OS updates, automatic cleanup, agent rollouts), or lift it. */
+  @Put(":id/protection")
+  @HttpCode(200)
+  @ApiZodBody(SetProtectionSchema)
+  async setProtection(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(SetProtectionSchema)) body: z.infer<typeof SetProtectionSchema>,
+  ) {
+    await this.servers.setBulkProtected(user.userId, id, body.bulkProtected);
     return { ok: true };
   }
 

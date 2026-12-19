@@ -14,21 +14,30 @@ const CONCURRENCY = 10;
 
 export interface PlannedTarget {
   serverId: string;
-  run: boolean; // false → SKIPPED (unknown server or not writable)
+  run: boolean; // false → SKIPPED (unknown server, not writable, or protected)
+  /** Skipped because the server is protected from fleet-wide operations (only with `skipProtected`). */
+  protected?: true;
 }
+
+/** Why a protected server was left out, in the words a task row and a result show. */
+export const PROTECTED_SKIP = "skipped: this server is protected from fleet-wide operations";
 
 /** Decide which selected targets the user may act on — needs the domain permission the bulk op
  *  requires (shared across bulk-run, backup/monitor/cleanup bulk config). Pure → unit-tested. */
 export function planTargets(
   serverIds: string[],
-  servers: { id: string; teamId: string }[],
+  servers: { id: string; teamId: string; bulkProtected?: boolean | null }[],
   permsByTeam: Map<string, Set<string>>,
   permission: string,
+  opts: { skipProtected?: boolean } = {},
 ): PlannedTarget[] {
   return serverIds.map((id) => {
     const s = servers.find((x) => x.id === id);
     const perms = s ? permsByTeam.get(s.teamId) : undefined;
-    return { serverId: id, run: !!s && (perms?.has(permission) ?? false) };
+    const allowed = !!s && (perms?.has(permission) ?? false);
+    // A protected server sits out operations over many servers; one aimed at it alone does not pass skipProtected.
+    if (allowed && opts.skipProtected && s?.bulkProtected) return { serverId: id, run: false, protected: true };
+    return { serverId: id, run: allowed };
   });
 }
 
@@ -49,10 +58,10 @@ export class BulkService {
   ): Promise<{ opId: string }> {
     const servers = await this.prisma.server.findMany({
       where: { id: { in: serverIds } },
-      select: { id: true, teamId: true },
+      select: { id: true, teamId: true, bulkProtected: true },
     });
     const permsByTeam = await this.access.permissionsByTeam(userId);
-    const targets = planTargets(serverIds, servers, permsByTeam, "bulk");
+    const targets = planTargets(serverIds, servers, permsByTeam, "bulk", { skipProtected: true });
 
     const op = await this.prisma.bulkOperation.create({
       data: { actorId: userId, command },
@@ -64,6 +73,7 @@ export class BulkService {
           opId: op.id,
           serverId: tgt.serverId,
           status: tgt.run ? "PENDING" : "SKIPPED",
+          ...(tgt.protected ? { output: PROTECTED_SKIP } : {}),
         },
       });
       if (tgt.run) runnable.push(task.id);
@@ -72,7 +82,7 @@ export class BulkService {
       actor: userId,
       action: "bulk.run",
       target: op.id,
-      meta: { command, total: serverIds.length, run: runnable.length },
+      meta: { command, total: serverIds.length, run: runnable.length, ...(targets.some((t) => t.protected) ? { protected: targets.filter((t) => t.protected).length } : {}) },
     });
 
     void this.fanout(runnable, command); // don't block the response

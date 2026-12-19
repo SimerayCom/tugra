@@ -65,6 +65,7 @@ export function AgentUpdateBulkModal({
       "no-digest-for-arch": "bulk.agentNoDigest",
       "capability-not-granted": "bulk.agentCapability",
       "not-permitted": "bulk.agentNotPermitted",
+      protected: "bulk.agentProtected",
     };
     return t(reasons[r.reason ?? ""] ?? "bulk.agentSkipped");
   };

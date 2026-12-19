@@ -38,8 +38,10 @@ export interface AgentUpdateResponse {
 export const MIGRATION_ACTIVE = "migration-active";
 /** A forced update was asked for by someone who is not an owner or admin of the server's team: the hold stands. */
 export const FORCE_NOT_PERMITTED = "force-not-permitted";
+/** The `skipped` reason of a server protected from fleet-wide operations (updated only from its own page). */
+export const PROTECTED = "protected";
 
-type ServerRow = { id: string; teamId: string; arch: string | null; agentVersion: string | null };
+type ServerRow = { id: string; teamId: string; arch: string | null; agentVersion: string | null; bulkProtected?: boolean | null };
 
 /** The agents the hub has not caught up with: how many of the team-managed remote agents run an older version than the hub. */
 export interface AgentFleetStatus {
@@ -94,7 +96,7 @@ export function lastFailures(
   return out.sort((a, b) => a.serverId.localeCompare(b.serverId));
 }
 
-type FleetRow = { id: string; teamId: string; arch: string | null; agentVersion: string | null };
+type FleetRow = { id: string; teamId: string; arch: string | null; agentVersion: string | null; bulkProtected?: boolean | null };
 
 /** Which agents run an older version than `hubVersion`. Unknown/unparseable agent versions are never counted (we
  *  cannot tell they are behind, and a guess must not trigger an update). Pure. */
@@ -167,10 +169,10 @@ export class AgentUpdateService {
   async updateFleet(userId: string, serverIds: string[], force = false): Promise<AgentUpdateResponse> {
     const servers = (await this.prisma.server.findMany({
       where: { id: { in: serverIds } },
-      select: { id: true, teamId: true, arch: true, agentVersion: true },
+      select: { id: true, teamId: true, arch: true, agentVersion: true, bulkProtected: true },
     })) as ServerRow[];
     const permsByTeam = await this.access.permissionsByTeam(userId);
-    const planned = planTargets(serverIds, servers, permsByTeam, "servers:manage");
+    const planned = planTargets(serverIds, servers, permsByTeam, "servers:manage", { skipProtected: true });
 
     const verified = await this.update.verifyLatestEntry();
     if (verified.status !== "ok") return { status: verified.status, ...EMPTY };
@@ -183,7 +185,7 @@ export class AgentUpdateService {
     for (const p of planned) {
       const server = byId.get(p.serverId);
       if (!p.run || !server) {
-        results.push({ serverId: p.serverId, status: "skipped", reason: "not-permitted" });
+        results.push({ serverId: p.serverId, status: "skipped", reason: p.protected ? PROTECTED : "not-permitted" });
         continue;
       }
       const held = busy.get(server.id);
@@ -240,6 +242,10 @@ export class AgentUpdateService {
     const results: AgentUpdateItem[] = [];
     const overridden = new Map<string, InFlightItem[]>();
     for (const s of outdated) {
+      if (s.bulkProtected) {
+        results.push({ serverId: s.id, status: "skipped", reason: PROTECTED });
+        continue;
+      }
       const held = busy.get(s.id);
       if (held) {
         if (!(force && adminOf.has(s.teamId))) {
@@ -261,7 +267,7 @@ export class AgentUpdateService {
     if (teamIds.length === 0) return [];
     return (await this.prisma.server.findMany({
       where: { teamId: { in: teamIds }, isLocal: false, status: { not: ServerStatus.PENDING } },
-      select: { id: true, teamId: true, arch: true, agentVersion: true },
+      select: { id: true, teamId: true, arch: true, agentVersion: true, bulkProtected: true },
     })) as FleetRow[];
   }
 

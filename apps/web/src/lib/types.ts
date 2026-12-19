@@ -557,6 +557,8 @@ export interface ServerView {
   cleanupCron: string | null;
   cleanupThresholdPct: number | null;
   maxConcurrentBuilds: number | null;
+  /** Fleet-wide operations (bulk commands, fleet OS updates, automatic cleanup, agent rollouts) leave this server alone. */
+  bulkProtected?: boolean;
   cleanupVolumes: boolean;
   description: string | null;
   timezone: string | null;

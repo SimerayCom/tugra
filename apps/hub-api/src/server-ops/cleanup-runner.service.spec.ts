@@ -145,3 +145,17 @@ describe("CleanupRunnerService.runCleanup", () => {
     expect(send).toHaveBeenCalled();
   });
 });
+
+describe("CleanupRunnerService: a protected server", () => {
+  it("is not cleaned by the scheduler, but a manual Clean now still runs", async () => {
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "Total reclaimed space: 1GB" });
+    const { svc } = make(sendCommand);
+    (svc as unknown as { prisma: { server: { findUnique: jest.Mock } } }).prisma.server.findUnique.mockResolvedValue({ ...server, bulkProtected: true });
+    const auto = await svc.runCleanup("s1");
+    expect(auto).toMatchObject({ ok: true, output: "skipped: this server is protected from automatic cleanup" });
+    expect(await svc.runCleanup("s1", "threshold")).toMatchObject({ output: "skipped: this server is protected from automatic cleanup" });
+    expect(sendCommand).not.toHaveBeenCalled();
+    await svc.runCleanup("s1", "u1");
+    expect(sendCommand).toHaveBeenCalled();
+  });
+});

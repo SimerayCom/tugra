@@ -214,6 +214,19 @@ describe("server detail feedback", () => {
     expect(await screen.findByRole("button", { name: "Update agent" })).toBeEnabled();
   });
 
+  it("the protection switch says what a protected server is kept out of and saves it", async () => {
+    nav.tab = "maintenance";
+    stubs.fns.getServer = async () => server({ canWrite: true, bulkProtected: false });
+    const set = vi.fn(async () => ({ ok: true }));
+    stubs.fns.setServerProtection = set;
+    mount();
+    const box = (await screen.findByRole("checkbox", { name: "Protect this server from fleet-wide operations" })) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByText(/bulk commands, fleet OS updates, automatic cleanup and automatic agent updates/)).toBeTruthy();
+    fireEvent.click(box);
+    await waitFor(() => expect(set).toHaveBeenCalledWith("s1", true));
+  });
+
   const pkgInfo = (o: Record<string, unknown> = {}) => ({
     supported: true, manager: "apt", checkFailed: false, rebootRequired: false, count: 1, dpkgInterrupted: null, applyRunning: false,
     packages: [{ name: "openssl", current: "1", candidate: "2" }], ...o,

@@ -45,6 +45,8 @@ export class CleanupRunnerService {
   ): Promise<{ ok: boolean; reclaimed: string; output: string }> {
     const server = await this.prisma.server.findUnique({ where: { id: serverId } });
     if (!server) throw new Error("server not found");
+    // A protected server is cleaned only when someone asks for it on its page.
+    if ((actor === "scheduler" || actor === "threshold") && server.bulkProtected) return { ok: true, reclaimed: "", output: "skipped: this server is protected from automatic cleanup" };
     if (opts.respectThreshold && server.cleanupThresholdPct != null) {
       const pct = await this.currentDiskPct(serverId);
       if (pct != null && pct < server.cleanupThresholdPct) {

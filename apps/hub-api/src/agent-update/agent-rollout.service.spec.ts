@@ -8,7 +8,7 @@ import type { InFlightItem } from "../in-flight/in-flight.dto";
 
 const ENTRY = { status: "ok" as const, channel: "stable", entry: { version: "0.2.0", agentSha256: { amd64: "aaa" } } };
 
-type Row = { id: string; teamId: string; arch: string; agentVersion: string | null; status: "ONLINE" | "OFFLINE" };
+type Row = { id: string; teamId: string; arch: string; agentVersion: string | null; status: "ONLINE" | "OFFLINE"; bulkProtected?: boolean };
 const row = (id: string, agentVersion: string | null, status: Row["status"] = "ONLINE"): Row => ({ id, teamId: "t1", arch: "x86_64", agentVersion, status });
 
 interface Req {
@@ -114,6 +114,12 @@ describe("AgentRolloutService", () => {
     expect(await tick(t0 + 60_000)).toEqual({ action: "waiting-agent", serverId: "a" });
     requests.push({ action: "agent.update.failed", target: "a", createdAt: new Date(t0 + 90_000), meta: { to: "0.2.0", phase: "pull" } });
     expect(await tick(t0 + 120_000)).toEqual({ action: "sent", serverId: "b" }); // a's failure is counted as its try
+  });
+
+  it("never updates a protected server by itself", async () => {
+    const { applyAuto, tick } = make({ rows: [{ ...row("a", "0.1.0"), bulkProtected: true } as Row, row("b", "0.1.0")] });
+    expect(await tick(3_000_000)).toEqual({ action: "sent", serverId: "b" });
+    expect(applyAuto.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(["b"]);
   });
 
   it("an agent that never comes back does not stall the fleet: after the settle time the next one goes first", async () => {
