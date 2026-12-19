@@ -31,6 +31,7 @@ const REVIEWED: Record<string, Reviewed> = {
   "server-ops/patch-script.ts": { how: "host-namespaces", why: "wrapHostExec: the package manager runs on the host through nsenter" },
   "server-ops/reboot-script.ts": { how: "helper", why: "its own --network host helper container of the agent image, then systemd-run on the host" },
   "server-ops/reboot.service.ts": { how: "inside", why: "message text only" },
+  "applications/applications.service.ts": { how: "inside", why: "message text only: the open compose port warning suggests a `127.0.0.1:` binding in the deploy log; nothing is run with it" },
   "server-ops/patch.service.ts": { how: "host-namespaces", why: "the guarded-service listing and restart (systemctl) go through wrapHostExec" },
   "server-ops/cleanup-script.ts": { how: "host-namespaces", via: ["server-ops/cleanup-runner.service.ts"], why: "buildJournalVacuumScript (journalctl) is sent through onHostNamespaces by the cleanup runner; the docker prune steps need only the socket" },
   "server-ops/proxy-ops.service.ts": { how: "inside", why: "docker commands and /etc/tugra (the agent's own mount)" },
