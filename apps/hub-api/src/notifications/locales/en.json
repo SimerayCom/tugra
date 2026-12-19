@@ -6,7 +6,7 @@
       "summary": "New version of {app} failed its health check; the previous version is still live."
     },
     "succeeded": { "title": "Deploy succeeded — {app}", "summary": "{app} deployed successfully." },
-    "field": { "project": "Project", "environment": "Environment", "duration": "Duration" },
+    "field": { "project": "Project", "environment": "Environment", "duration": "Duration", "branch": "Branch", "commit": "Commit" },
     "link": { "openApp": "Open app", "viewInTugra": "View in Tugra" }
   },
   "rollout": {

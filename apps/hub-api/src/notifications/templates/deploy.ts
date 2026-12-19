@@ -1,6 +1,13 @@
 import { base, fields, fmtDuration, num, s, type EventTemplate } from "../event";
 import type { MsgLevel } from "../rendered-message";
 
+/** A git deploy's commit on one short line: the short id, then the first line of its message (cut). Empty when there is no commit id. */
+function commitText(sha: string, message: string): string {
+  if (!/^[0-9a-f]{7,64}$/i.test(sha)) return "";
+  const first = (message.split(/\r?\n/)[0] ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  return first ? `${sha.slice(0, 7)} ${first}` : sha.slice(0, 7);
+}
+
 /** deploy_success | deploy_rolled_back | deploy_failed — one template, branches on ev.type. */
 export const deployTemplate: EventTemplate = {
   render(ev, env) {
@@ -26,6 +33,8 @@ export const deployTemplate: EventTemplate = {
         { label: env.t("deploy.field.project"), value: s(c, "projectName"), inline: true },
         { label: env.t("deploy.field.environment"), value: s(c, "environmentName"), inline: true },
         { label: env.t("deploy.field.duration"), value: fmtDuration(num(c, "durationMs")), inline: true },
+        { label: env.t("deploy.field.branch"), value: s(c, "branch"), inline: true },
+        { label: env.t("deploy.field.commit"), value: commitText(s(c, "commitSha"), s(c, "commitMessage")) },
       ]),
       links,
     });

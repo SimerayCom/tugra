@@ -7308,12 +7308,16 @@ export class ApplicationsService {
     dep: { id: string; createdAt?: Date | string | null; startedAt?: Date | string | null },
     event: string,
   ): Promise<void> {
-    const [pctx, serverIp] = await Promise.all([
+    const [pctx, serverIp, commit] = await Promise.all([
       // Enrichment is best-effort — a transient lookup failure must not drop the notification.
       loadProjectCtx(this.prisma, app.environmentId).catch(
         (): ResourceProjectCtx => ({ projectId: null, projectName: null, environmentName: null }),
       ),
       this.serverIp(app.serverId),
+      // the commit a git deploy ran (recorded on the deployment while it ran): its id and first line, never more
+      app.source === "GIT"
+        ? this.prisma.deployment.findUnique({ where: { id: dep.id }, select: { commitSha: true, commitMessage: true } }).catch(() => null)
+        : Promise.resolve(null),
     ]);
     const url = appUrl(
       {
@@ -7338,6 +7342,8 @@ export class ApplicationsService {
       // Measure from when the deploy started (startedAt), falling back to createdAt; never let a missing
       // timestamp throw and drop the whole notification.
       durationMs: this.finishStamp(dep).durationMs,
+      ...(app.source === "GIT" && app.gitBranch ? { branch: app.gitBranch } : {}),
+      ...(commit?.commitSha ? { commitSha: commit.commitSha, ...(commit.commitMessage ? { commitMessage: commit.commitMessage } : {}) } : {}),
     });
   }
 

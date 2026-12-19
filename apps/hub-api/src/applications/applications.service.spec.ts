@@ -265,6 +265,30 @@ const app = {
 /** Drain the microtask queue so a fire-and-forget notification (awaited internally) has run. */
 const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
+describe("ApplicationsService: a deploy notification names the commit and the branch of a git deploy", () => {
+  const notify = async (appRow: Record<string, unknown>, depRow: Record<string, unknown> | null) => {
+    const prisma = {
+      deployment: { findUnique: jest.fn().mockResolvedValue(depRow) },
+      server: { findUnique: jest.fn().mockResolvedValue({ publicIp: null, publicIpv6: null }) },
+    } as unknown as PrismaService;
+    const svc = make(prisma, { requirePermission: jest.fn() } as unknown as TeamAccessService, {} as AgentWsServer);
+    await (svc as unknown as { notifyDeploy: (a: unknown, d: unknown, e: string) => Promise<void> }).notifyDeploy({ ...app, environmentId: "env1", ...appRow }, { id: "d1" }, "deploy_success");
+    return ((svc as unknown as { notifications: { fireForEvent: jest.Mock } }).notifications.fireForEvent.mock.calls[0] ?? [])[2] as Record<string, unknown>;
+  };
+
+  it("a git app's deploy carries the deployment's commit and the app's branch", async () => {
+    const ctx = await notify({ source: "GIT", gitBranch: "release" }, { commitSha: "0123456789abcdef0123456789abcdef01234567", commitMessage: "fix: login" });
+    expect(ctx).toMatchObject({ commitSha: "0123456789abcdef0123456789abcdef01234567", commitMessage: "fix: login", branch: "release" });
+  });
+
+  it("an image app's deploy has neither, and a failed lookup still sends the notification", async () => {
+    const ctx = await notify({ source: "IMAGE", gitBranch: "main" }, null);
+    expect(ctx).toMatchObject({ appName: "web" });
+    expect(ctx.commitSha).toBeUndefined();
+    expect(ctx.branch).toBeUndefined();
+  });
+});
+
 describe("ApplicationsService", () => {
   it("forbids creating an app for a team the user can't write to", async () => {
     const prisma = {

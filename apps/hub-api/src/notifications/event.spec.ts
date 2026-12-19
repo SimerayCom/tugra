@@ -59,6 +59,22 @@ describe("renderEvent — typed per-event templates", () => {
     }
   });
 
+  it("deploy: the commit (short id and its first line) and the branch, when the deploy came from git", () => {
+    const m = render("deploy_success", { appName: "blog", appId: "app1", commitSha: "0123456789abcdef0123456789abcdef01234567", commitMessage: "fix: the login form", branch: "main" });
+    expect(fieldVal(m, "Commit")).toBe("0123456 fix: the login form");
+    expect(fieldVal(m, "Branch")).toBe("main");
+    // a deploy that is not from git has neither
+    const img = render("deploy_success", { appName: "blog", appId: "app1" });
+    expect(fieldVal(img, "Commit")).toBeUndefined();
+    expect(fieldVal(img, "Branch")).toBeUndefined();
+    // a sha alone, and a message that is long, multi-line or not a string, stay short and on one line
+    expect(fieldVal(render("deploy_failed", { appName: "a", commitSha: "abcdef1234" }), "Commit")).toBe("abcdef1");
+    const long = fieldVal(render("deploy_failed", { appName: "a", commitSha: "abcdef1234", commitMessage: `${"x".repeat(300)}\nsecond line` }), "Commit")!;
+    expect(long.length).toBeLessThanOrEqual(8 + 120);
+    expect(long).not.toContain("second line");
+    expect(fieldVal(render("deploy_failed", { appName: "a", commitSha: "not a sha!" }), "Commit")).toBeUndefined();
+  });
+
   it("deploy: 3m 20s duration formatting; Duration dropped when 0", () => {
     expect(fieldVal(render("deploy_success", { appName: "a", durationMs: 200_000 }), "Duration")).toBe("3m 20s");
     expect(fieldVal(render("deploy_success", { appName: "a" }), "Duration")).toBeUndefined();
