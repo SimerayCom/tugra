@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, UseGuards } from "@nestjs/common";
 import { ApiSecurity, ApiTags } from "@nestjs/swagger";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
@@ -8,7 +8,7 @@ import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ApiZodBody } from "../openapi/openapi";
 import { ProjectMovesService } from "./project-moves.service";
-import { PreviewProjectMoveSchema, RollbackProjectMoveSchema, StartProjectMoveSchema, type PreviewProjectMoveInput, type RollbackProjectMoveInput, type StartProjectMoveInput } from "./dto";
+import { AnnotateProjectMoveSchema, type AnnotateProjectMoveInput, PreviewProjectMoveSchema, RollbackProjectMoveSchema, StartProjectMoveSchema, type PreviewProjectMoveInput, type RollbackProjectMoveInput, type StartProjectMoveInput } from "./dto";
 
 /**
  * Move a project and everything under it to another server. Team OWNER only for everything that changes something; members who can see
@@ -46,6 +46,14 @@ export class ProjectMovesController {
   @Get(":id")
   get(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.moves.get(user.userId, id);
+  }
+
+  /** The owner's note on a move and the "dealt with" mark of a finished move (the project's move history). */
+  @Patch(":id")
+  @RequireScopes("write")
+  @ApiZodBody(AnnotateProjectMoveSchema)
+  annotate(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(AnnotateProjectMoveSchema)) body: AnnotateProjectMoveInput) {
+    return this.moves.annotate(user.userId, id, body);
   }
 
   /** Before any app has moved; the move then rolls back by itself. */

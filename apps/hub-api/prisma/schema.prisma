@@ -3475,6 +3475,9 @@ model ProjectMove {
   startedAt       DateTime?
   finishedAt      DateTime?
   reminderAt      DateTime? // the "safety copy expires soon" notification was claimed (atomic: set once, by whoever sends it)
+  note            String? // the owner's own note on this move (what was checked, what is left), shown with it in the project's move history
+  completedAt     DateTime? // the owner marked this finished move as dealt with (checked, nothing left); null = not marked
+  completedBy     String? // who marked it (loose user ref)
   createdAt       DateTime  @default(now())
 
   @@index([projectId, createdAt(sort: Desc)])

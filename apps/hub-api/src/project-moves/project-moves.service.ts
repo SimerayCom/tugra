@@ -21,10 +21,12 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { overlayDomains } from "./project-move-report";
 import { downtimeOf } from "./project-move-downtime";
 import { parseReport } from "../app-moves/move-domain-plan";
-import type { PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMoveInput } from "./dto";
+import type { AnnotateProjectMoveInput, PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMoveInput } from "./dto";
 
 const NON_TERMINAL = ["QUEUED", "PRECHECK", "MOVING", "VERIFYING", "CUTOVER", "ROLLING_BACK"];
 const CANCELLABLE = ["QUEUED", "PRECHECK", "MOVING"];
+/** A move that has stopped for good: the owner may mark it as dealt with. */
+const FINISHED_PHASES = ["COMPLETED", "ROLLED_BACK", "FAILED"];
 const PREFLIGHT_CONCURRENCY = 3;
 /** What an app's own preflight says that the project preview passes on without it stopping the move. */
 const APP_NOTICE_CODES: readonly string[] = ["running_image_carried", "image_will_be_built", "image_carried", "registry_unverified", "docker_version_skew"];
@@ -384,6 +386,29 @@ export class ProjectMovesService {
   // ───────────────────────────── cancel and purge ─────────────────────────────
 
   /** Before any app has moved the move can be stopped (it rolls back by itself); afterwards it rolls forward or fails. */
+  /**
+   * The owner's record on a move in the project's history: a note (what was checked, what is left) and a "dealt with" mark. The mark is
+   * for a finished move only (completed, rolled back or failed); a note may be written at any time. Nothing about the move itself changes.
+   */
+  async annotate(userId: string, id: string, input: AnnotateProjectMoveInput): Promise<ProjectMoveView> {
+    const row = await this.loadRow(id);
+    await this.requireOwner(userId, row.teamId, row.projectId);
+    if (input.complete === true && !FINISHED_PHASES.includes(row.phase)) throw conflict("move_not_finished", "a move can be marked as dealt with only once it has finished");
+    const data: Prisma.ProjectMoveUpdateInput = {};
+    if (input.note !== undefined) data.note = input.note === null || input.note.trim() === "" ? null : input.note.trim();
+    if (input.complete === true && !row.completedAt) {
+      data.completedAt = new Date();
+      data.completedBy = userId;
+    }
+    if (input.complete === false) {
+      data.completedAt = null;
+      data.completedBy = null;
+    }
+    const next = await this.prisma.projectMove.update({ where: { id }, data });
+    await this.audit.log({ actor: userId, action: "project.move.annotate", target: row.projectId, meta: { moveId: id, ...(input.note !== undefined ? { note: data.note === null ? "cleared" : "set" } : {}), ...(input.complete !== undefined ? { complete: input.complete } : {}) } });
+    return this.withLiveDomains(this.toView(next), next);
+  }
+
   async cancel(userId: string, id: string): Promise<void> {
     const row = await this.loadRow(id);
     await this.requireOwner(userId, row.teamId, row.projectId);
@@ -544,6 +569,8 @@ export class ProjectMovesService {
       report,
       rollbackAvailable: row.phase === "FAILED" && !plan.safetyPurged && hasUndoable(plan),
       rollback: row.phase === "FAILED" || row.phase === "ROLLING_BACK" ? rollbackReport(plan.rollbackRemaining ?? []) : null,
+      note: row.note ?? null,
+      completedAt: row.completedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       finishedAt: row.finishedAt?.toISOString() ?? null,
     };

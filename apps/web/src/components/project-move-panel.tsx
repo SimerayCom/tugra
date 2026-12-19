@@ -96,9 +96,59 @@ function EarlierMoves({ moves, serverName }: { moves: ProjectMoveView[]; serverN
               <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--c-tx2)" }}>{t("projectMove.earlierReport")}</summary>
               <Progress move={m} />
             </details>
+            <MoveRecord move={m} />
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** A move that has stopped for good: the owner may mark it as dealt with. */
+const FINISHED: ReadonlySet<string> = new Set(["COMPLETED", "ROLLED_BACK", "FAILED"]);
+
+/**
+ * The owner's own record on a move in the history: whether it was dealt with (checked, nothing left) and a note. Saved with the move; only
+ * a team owner may change it (the hub says so otherwise).
+ */
+function MoveRecord({ move }: { move: ProjectMoveView }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const [note, setNote] = useState(move.note ?? "");
+  const [done, setDone] = useState(!!move.completedAt);
+  const finished = FINISHED.has(move.phase);
+  const save = useMutation({
+    mutationFn: () => api.projectMoveAnnotate(move.id, { note: note.trim() || null, ...(finished ? { complete: done } : {}) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["project-moves", move.projectId] }),
+    meta: { successMessage: t("projectMove.record.saved") },
+  });
+  return (
+    <div data-testid="project-move-record" style={{ marginTop: 4, display: "grid", gap: 4 }}>
+      {(move.completedAt || move.note) && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 12 }}>
+          {move.completedAt && <Badge tone="ok">{t("projectMove.record.doneOn", { date: move.completedAt.slice(0, 10) })}</Badge>}
+          {move.note && <span style={{ color: "var(--c-tx2)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{move.note}</span>}
+        </div>
+      )}
+      <details>
+        <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--c-tx2)" }}>{t("projectMove.record.edit")}</summary>
+        <div style={{ display: "grid", gap: 8, marginTop: 6 }}>
+          <textarea
+            value={note}
+            maxLength={2000}
+            onChange={(e) => setNote(e.target.value)}
+            aria-label={t("projectMove.record.note")}
+            placeholder={t("projectMove.record.notePlaceholder")}
+            style={{ width: "100%", minHeight: 60, resize: "vertical", fontSize: 12.5, lineHeight: 1.5, color: "var(--c-tx)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 8, boxSizing: "border-box" }}
+          />
+          {finished && <Checkbox checked={done} onChange={setDone} label={t("projectMove.record.done")} />}
+          <div>
+            <Btn onClick={() => save.mutate()} loading={save.isPending} disabled={save.isPending} style={{ minHeight: 44 }}>
+              {t("projectMove.record.save")}
+            </Btn>
+          </div>
+        </div>
+      </details>
     </div>
   );
 }

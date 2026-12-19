@@ -1097,6 +1097,9 @@ export interface ProjectMoveView {
   rollbackAvailable?: boolean;
   /** What an undo that did not finish (or a partial move) leaves to be done, and the owner's step-by-step instructions; null when nothing is left. */
   rollback?: RollbackReport | null;
+  /** The owner's own note on this move, and when they marked it as dealt with (a finished move only); null when not. */
+  note?: string | null;
+  completedAt?: string | null;
   createdAt: string;
   finishedAt: string | null;
 }

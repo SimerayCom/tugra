@@ -848,6 +848,35 @@ describe("ProjectMovePanel: earlier moves", () => {
     expect(within(details).getByText("main-db")).toBeTruthy();
   });
 
+  it("shows the owner's note and 'dealt with' mark on an earlier move, and saves them", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([
+      move({ id: "m3", phase: "COMPLETED" }),
+      move({ id: "m2", phase: "ROLLED_BACK", note: "shop checked by hand", completedAt: "2026-12-06T10:00:00Z" }),
+      move({ id: "m1", phase: "COMPLETED" }),
+    ]);
+    const annotate = vi.spyOn(api, "projectMoveAnnotate").mockResolvedValue(move({ id: "m1" }));
+    show();
+    const list = await screen.findByRole("list", { name: "Earlier moves" });
+    const rows = Array.from(list.querySelectorAll(":scope > li")) as HTMLElement[];
+    expect(within(rows[0]).getByText("Dealt with 2026-12-06")).toBeTruthy();
+    expect(within(rows[0]).getByText("shop checked by hand", { selector: "span" })).toBeTruthy();
+    expect(within(rows[1]).queryByText(/Dealt with 20/)).toBeNull();
+    fireEvent.click(within(rows[1]).getByText("Note and status"));
+    fireEvent.change(within(rows[1]).getByLabelText("Note on this move"), { target: { value: "  all apps answer  " } });
+    fireEvent.click(within(rows[1]).getByLabelText("Dealt with: checked, nothing left to do"));
+    fireEvent.click(within(rows[1]).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(annotate).toHaveBeenCalledWith("m1", { note: "all apps answer", complete: true }));
+  });
+
+  it("offers no 'dealt with' mark on a move that has not finished", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ id: "m3", phase: "COMPLETED" }), move({ id: "m2", phase: "MOVING" })]);
+    show();
+    const list = await screen.findByRole("list", { name: "Earlier moves" });
+    fireEvent.click(within(list).getByText("Note and status"));
+    expect(within(list).getByLabelText("Note on this move")).toBeTruthy();
+    expect(within(list).queryByLabelText(/Dealt with/)).toBeNull();
+  });
+
   it("shows no earlier list for a project moved once or never", async () => {
     vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED" })]);
     show();

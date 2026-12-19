@@ -74,7 +74,7 @@ function make(o: Opts = {}) {
         created.push(row);
         return row;
       }),
-      update: jest.fn(async ({ data }: { data: Row }) => void Object.assign(move ?? {}, data)),
+      update: jest.fn(async ({ data }: { data: Row }) => ({ ...Object.assign(move ?? {}, data) })),
       updateMany: jest.fn(async (_a?: unknown) => ({ count: 1 })),
     },
     $queryRaw: jest.fn(async () => []),
@@ -292,6 +292,36 @@ describe("ProjectMovesService.cancel", () => {
     const t = make({ move: { phase: "MOVING" } });
     t.prisma.projectMove.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(t.svc.cancel("u1", "pm1")).rejects.toBeInstanceOf(ConflictException);
+  });
+});
+
+describe("ProjectMovesService.annotate (the owner's note and 'dealt with' mark in the move history)", () => {
+  it("owner only; a note may be written on any move, the mark only on a finished one", async () => {
+    await expect(make({ role: "ADMIN", move: { phase: "COMPLETED" } }).svc.annotate("u1", "pm1", { note: "x" })).rejects.toBeInstanceOf(ForbiddenException);
+    const moving = make({ move: { phase: "MOVING" } });
+    expect((await moving.svc.annotate("u1", "pm1", { note: "  waiting for DNS  " })).note).toBe("waiting for DNS");
+    for (const phase of ["QUEUED", "MOVING", "CUTOVER", "ROLLING_BACK"]) {
+      const t = make({ move: { phase } });
+      await expect(t.svc.annotate("u1", "pm1", { complete: true })).rejects.toMatchObject({ response: expect.objectContaining({ code: "move_not_finished" }) });
+      expect(t.prisma.projectMove.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it("marks a finished move once (the first mark's time is kept), clears the mark and the note, and says so in the audit", async () => {
+    for (const phase of ["COMPLETED", "ROLLED_BACK", "FAILED"]) {
+      const t = make({ move: { phase } });
+      const v = await t.svc.annotate("u1", "pm1", { complete: true, note: "checked the shop" });
+      expect(v).toMatchObject({ note: "checked the shop", completedAt: expect.any(String) });
+      const first = v.completedAt;
+      expect((await t.svc.annotate("u1", "pm1", { complete: true })).completedAt).toBe(first);
+      const cleared = await t.svc.annotate("u1", "pm1", { complete: false, note: "" });
+      expect(cleared).toMatchObject({ note: null, completedAt: null });
+      expect(t.audits.filter((a) => a.action === "project.move.annotate").map((a) => a.meta)).toEqual([
+        { moveId: "pm1", note: "set", complete: true },
+        { moveId: "pm1", complete: true },
+        { moveId: "pm1", note: "cleared", complete: false },
+      ]);
+    }
   });
 });
 

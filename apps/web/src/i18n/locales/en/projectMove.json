@@ -4,6 +4,15 @@
   "earlier": "Earlier moves",
   "earlierRoute": "{from} → {to}",
   "earlierReport": "Show report",
+  "record": {
+    "edit": "Note and status",
+    "note": "Note on this move",
+    "notePlaceholder": "What was checked, what is left",
+    "done": "Dealt with: checked, nothing left to do",
+    "doneOn": "Dealt with {date}",
+    "save": "Save",
+    "saved": "Saved."
+  },
   "phase": {
     "QUEUED": "Waiting",
     "PRECHECK": "Checking",

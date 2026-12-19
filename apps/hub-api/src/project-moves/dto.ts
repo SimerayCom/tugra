@@ -35,3 +35,13 @@ export type StartProjectMoveInput = z.infer<typeof StartProjectMoveSchema>;
 /** The owner's undo of a failed move: the project's exact name, as for starting one. */
 export const RollbackProjectMoveSchema = z.object({ confirmName: z.string().min(1).max(128) }).strict();
 export type RollbackProjectMoveInput = z.infer<typeof RollbackProjectMoveSchema>;
+
+/** The owner's note on a move (empty or null clears it) and the "dealt with" mark (a finished move only). */
+export const AnnotateProjectMoveSchema = z
+  .object({
+    note: z.string().max(2000).nullable().optional(),
+    complete: z.boolean().optional(),
+  })
+  .strict()
+  .refine((d) => d.note !== undefined || d.complete !== undefined, { message: "provide note and/or complete" });
+export type AnnotateProjectMoveInput = z.infer<typeof AnnotateProjectMoveSchema>;

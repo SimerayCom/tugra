@@ -1708,6 +1708,10 @@ export const api = {
   projectMoveRollback(id: string, confirmName: string) {
     return apiFetch<{ moveId: string; phase: string }>(`/project-moves/${id}/rollback`, { method: "POST", body: JSON.stringify({ confirmName }) });
   },
+  /** The owner's note on a move and its "dealt with" mark (a finished move only). */
+  projectMoveAnnotate(id: string, body: { note?: string | null; complete?: boolean }) {
+    return apiFetch<ProjectMoveView>(`/project-moves/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+  },
   projectMovePurge(id: string) {
     return apiFetch<{ removed: number; kept: number }>(`/project-moves/${id}/purge-safety-copy`, { method: "POST" });
   },
