@@ -96,6 +96,8 @@ export function maxScopesForPermissions(perms: ReadonlySet<string>): Scope[] {
   const out: Scope[] = ["read"];
   if (CONFIG_PERMISSIONS.some((p) => perms.has(p))) out.push("write");
   if (perms.has("apps:deploy")) out.push("deploy");
+  // an app's logs are read with apps:config (ApplicationsService.appLogs): the masked-logs scope goes with exactly that permission
+  if (perms.has("apps:config")) out.push("read:logs");
   if (TEAM_PERMISSIONS.every((p) => perms.has(p))) out.push("read:secrets", "admin");
   return out;
 }

@@ -82,9 +82,15 @@ describe("scopes", () => {
     expect(maxScopesForPermissions(new Set(["apps:deploy"]))).toEqual(["read", "deploy"]);
     expect(clampScopes(["write", "deploy", "admin"], new Set(["apps:deploy"]))).toEqual(["deploy"]);
   });
+  it("read:logs comes with apps:config, the permission an app's logs are read with; never without it", () => {
+    expect(maxScopesForPermissions(new Set(["apps:config"]))).toEqual(["read", "write", "read:logs"]);
+    expect(maxScopesForPermissions(new Set(["monitors"]))).not.toContain("read:logs");
+    expect(clampScopes(["read:logs"], new Set(["apps:config"]))).toEqual(["read:logs"]);
+    expect(clampScopes(["read:logs"], new Set(["apps:deploy"]))).toEqual(["read"]);
+  });
   it("secrets and admin only come with the full permission set", () => {
     const all = new Set<string>(TEAM_PERMISSIONS);
-    expect(maxScopesForPermissions(all)).toEqual(["read", "write", "deploy", "read:secrets", "admin"]);
+    expect(maxScopesForPermissions(all)).toEqual(["read", "write", "deploy", "read:logs", "read:secrets", "admin"]);
     const almost = new Set(all);
     almost.delete("terminal");
     expect(maxScopesForPermissions(almost)).not.toContain("admin");
