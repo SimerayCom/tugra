@@ -26,6 +26,11 @@ RUN pnpm --filter @tugra/hub-api deploy --legacy --prod /out \
  && rm -rf src test /root/.cache /root/.npm \
  && find node_modules/.pnpm -path '*/@prisma/client/runtime/*' \
       \( -name '*mysql*' -o -name '*sqlite*' -o -name '*sqlserver*' -o -name '*cockroachdb*' \) -delete
+# The third-party notices of what this image ships (scripts/third-party-notices.mjs), with Tugra's own LICENSE and NOTICE.
+RUN mkdir -p /notices \
+ && pnpm --filter @tugra/hub-api licenses list --prod --json > /tmp/licenses.json \
+ && node scripts/third-party-notices.mjs --title "tugra-hub" --pnpm-json /tmp/licenses.json --out /notices/THIRD_PARTY_NOTICES.md \
+ && cp LICENSE NOTICE /notices/
 
 # node:22-slim: glibc (argon2 + Prisma engines ship glibc prebuilds). openssl = Prisma engine runtime,
 # curl = the compose healthcheck, ca-certificates = outbound TLS (registries, webhooks, SMTP, ACME).
@@ -44,6 +49,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log /var/log/alternatives.log
 WORKDIR /app/apps/hub-api
 COPY --from=build /out/ ./
+COPY --from=build /notices/ /usr/share/doc/tugra-hub/
 ENV PATH="/app/apps/hub-api/node_modules/.bin:${PATH}"
 
 # Build metadata baked into the running process (GET /version + /health read these). Unset → the app

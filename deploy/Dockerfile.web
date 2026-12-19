@@ -44,6 +44,11 @@ RUN mkdir /out \
  && mkdir -p /out/apps/web/node_modules/@tugra/shared \
  && cp -r packages/shared/package.json packages/shared/dist /out/apps/web/node_modules/@tugra/shared/ \
  && rm -rf /out/node_modules/.pnpm/@img+sharp-*linuxmusl*
+# The third-party notices of the web's production packages (scripts/third-party-notices.mjs), with Tugra's LICENSE and NOTICE.
+RUN mkdir -p /notices \
+ && pnpm --filter @tugra/web licenses list --prod --json > /tmp/licenses.json \
+ && node scripts/third-party-notices.mjs --title "tugra-web" --pnpm-json /tmp/licenses.json --out /notices/THIRD_PARTY_NOTICES.md \
+ && cp LICENSE NOTICE /notices/
 
 FROM node:22-slim
 
@@ -57,6 +62,7 @@ LABEL org.opencontainers.image.source="https://github.com/SimerayCom/tugra" \
 
 WORKDIR /app
 COPY --from=build /out/ ./
+COPY --from=build /notices/ /usr/share/doc/tugra-web/
 # No phone-home: Next.js collects anonymous telemetry unless this is set.
 ENV NEXT_TELEMETRY_DISABLED=1
 # Run Next in production mode at runtime (no error message/stack in rendered HTML). server.mjs also defaults this.

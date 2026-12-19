@@ -14,6 +14,22 @@ ARG TARGETARCH
 ARG TUGRA_VERSION
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
     go build -ldflags "-X main.Version=${TUGRA_VERSION:-0.0.0-dev}" -o /tugra-agent .
+# The license files of every Go module the agent links for this platform, for the notices stage below (Go has no node here).
+RUN mkdir -p /notices-src \
+ && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
+    go list -deps -f '{{with .Module}}{{.Path}} {{.Version}} {{.Dir}}{{end}}' ./... | sort -u | while read -r p v d; do \
+      [ -n "$v" ] && [ -n "$d" ] || continue; \
+      t="/notices-src/$p@$v"; mkdir -p "$t"; \
+      for f in "$d"/*; do case "$(basename "$f" | tr 'A-Z' 'a-z')" in licen[cs]e*|copying*|notice*) [ -f "$f" ] && cp "$f" "$t/" ;; esac; done; \
+      echo "$p $v $t"; \
+    done > /notices-src/modules.txt
+
+# The agent's third-party notices from those modules (scripts/third-party-notices.mjs).
+FROM --platform=$BUILDPLATFORM node:22-slim AS notices
+COPY --from=build /notices-src/ /notices-src/
+COPY scripts/third-party-notices.mjs /third-party-notices.mjs
+COPY LICENSE NOTICE /notices/
+RUN node /third-party-notices.mjs --title "tugra-agent" --go-modules /notices-src/modules.txt --out /notices/THIRD_PARTY_NOTICES.md
 
 FROM docker:27-cli AS dockercli
 
@@ -105,6 +121,8 @@ COPY --from=mc /out/mc /usr/local/bin/mc
 # mc is AGPL-3.0-or-later: its license, notices and the directions to its corresponding source ship next to it, and
 # mc.spdx.json declares its license so the image SBOM carries it (the SBOM scanner reads embedded SPDX documents).
 COPY NOTICE /usr/share/doc/tugra-agent/NOTICE
+COPY --from=notices /notices/THIRD_PARTY_NOTICES.md /notices/LICENSE /usr/share/doc/tugra-agent/
+COPY agent/LICENSE /usr/share/doc/tugra-agent/LICENSE.agent
 COPY deploy/third-party/mc/ /usr/share/doc/tugra-agent/third-party/mc/
 # Baked DB-IP Lite Country database (may be absent if the build-time download failed; copying the directory
 # contents never fails on an empty source). Path must match traffic.BakedGeoIPPath.
