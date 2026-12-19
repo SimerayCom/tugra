@@ -62,25 +62,33 @@ export interface AdoptConversionPlan {
 }
 
 /**
- * The compose file a conversion would store: the resolved file, minus the names compose derives on its own from the kept project name (the
- * project's `name:` and every `<project>_<key>`), so the stored file names nothing explicitly and still reaches the very same volumes and
- * networks. A name the project chose itself stays (and the policy says what it thinks of it).
+ * The compose file a conversion would store, and the volume names it keeps. The converted app runs under Tugra's own project name
+ * (`tugra_<id>`), so every local volume names the docker volume it always used explicitly (`<old project>_<key>`, or the name the
+ * project gave it): the data stays where it is, and those names are recorded on the app as the only explicit names the compose
+ * policy accepts for it (keptVolumeNames). Networks hold no data: their names are dropped, and Tugra's project makes its own.
+ * An env_file's values are carried into the app's environment at conversion, so the stored file no longer points at the host file.
  */
-export function convertedCompose(resolvedYaml: string, project: string): string {
+export function convertedCompose(resolvedYaml: string, project: string): { file: string; keptVolumes: string[] } {
   const doc = obj(parseComposeYaml(resolvedYaml)) ?? {};
   delete doc.name;
-  // an env_file's values are carried into the app's environment at conversion: the stored file no longer points at the host file
   for (const raw of Object.values(obj(doc.services) ?? {})) delete (obj(raw) ?? {}).env_file;
-  for (const kind of ["volumes", "networks"] as const) {
-    for (const [key, raw] of Object.entries(obj(doc[kind]) ?? {})) {
-      const entry = obj(raw);
-      if (entry && entry.name === `${project}_${key}`) delete entry.name;
-      // the implicit default network, once its derived name is gone, is compose's own: no need to declare it
-      if (kind === "networks" && key === "default" && entry && Object.keys(entry).length === 0) delete (doc[kind] as Record<string, unknown>)[key];
-    }
-    if (obj(doc[kind]) && Object.keys(doc[kind] as object).length === 0) delete doc[kind];
+  const keptVolumes: string[] = [];
+  for (const [key, raw] of Object.entries(obj(doc.volumes) ?? {})) {
+    const entry = obj(raw) ?? {};
+    const external = entry.external === true || !!obj(entry.external);
+    if (external) continue; // judged by the policy as it is
+    const name = typeof entry.name === "string" ? entry.name : `${project}_${key}`;
+    (doc.volumes as Record<string, unknown>)[key] = { ...entry, name };
+    keptVolumes.push(name);
   }
-  return stringify(doc, { aliasDuplicateObjects: false });
+  for (const [key, raw] of Object.entries(obj(doc.networks) ?? {})) {
+    const entry = obj(raw);
+    if (!entry || entry.external === true || obj(entry.external)) continue;
+    if (entry.name === `${project}_${key}`) delete entry.name;
+    if (key === "default" && Object.keys(entry).length === 0) delete (doc.networks as Record<string, unknown>)[key];
+  }
+  if (obj(doc.networks) && Object.keys(doc.networks as object).length === 0) delete doc.networks;
+  return { file: stringify(doc, { aliasDuplicateObjects: false }), keptVolumes: [...new Set(keptVolumes)].sort() };
 }
 
 const VAR_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:[:?-][^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
@@ -137,6 +145,7 @@ export function planAdoptConversion(resolvedYaml: string, project: string): Adop
   collectVars(doc, vars);
   plan.variables = [...vars].sort();
   plan.binds.sort((a, b) => a.service.localeCompare(b.service) || a.target.localeCompare(b.target));
-  plan.policy = evaluateComposePolicy(convertedCompose(resolvedYaml, project), { project }).map((v) => ({ rule: v.rule, severity: v.severity, message: v.message }));
+  const converted = convertedCompose(resolvedYaml, project);
+  plan.policy = evaluateComposePolicy(converted.file, { keptVolumeNames: converted.keptVolumes }).map((v) => ({ rule: v.rule, severity: v.severity, message: v.message }));
   return plan;
 }

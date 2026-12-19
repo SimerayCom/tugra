@@ -82,15 +82,17 @@ describe("converting an adopted compose project: what its files resolve to", () 
     expect(plan.blockers).toEqual([]);
   });
 
-  it("the file it would store names nothing compose derives from the kept project name; the policy names what it would refuse", () => {
-    const file = convertedCompose(RESOLVED, "myproj");
-    expect(file).not.toContain("myproj_");
+  it("the file it would store keeps every volume by its real name (recorded as kept), drops derived network names and the env file", () => {
+    const { file, keptVolumes } = convertedCompose(RESOLVED, "myproj");
+    expect(keptVolumes).toEqual(["custom-pg", "myproj_data"]);
+    expect(file).toContain("name: myproj_data");
+    expect(file).toContain("name: custom-pg");
+    expect(file).not.toContain("myproj_back");
+    expect(file).not.toContain("myproj_default");
     expect(file).not.toMatch(/^name:/m);
-    expect(file).toContain("name: custom-pg"); // the project's own choice stays, and is judged
-    expect(plan.policy.map((p) => p.message).join("\n")).toMatch(/explicit name "custom-pg"/);
-    expect(plan.policy.map((p) => p.message).join("\n")).not.toMatch(/myproj_data/);
     expect(file).not.toContain("env_file"); // carried into the app's environment
-    expect(plan.policy.map((p) => p.rule)).toEqual(["host-bind", "foreign-volume"]);
+    // the kept names pass the policy; what is left is the host bind outside the app's folder
+    expect(plan.policy.map((p) => p.rule)).toEqual(["host-bind"]);
   });
 
   it("a service built from a directory on the host blocks the conversion; an external volume keeps its own name", () => {
