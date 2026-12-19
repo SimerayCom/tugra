@@ -16582,6 +16582,9 @@
                           "type": "string"
                         }
                       },
+                      "cloudflareAop": {
+                        "type": "boolean"
+                      },
                       "originLockOutdated": {
                         "type": "boolean"
                       },
@@ -16956,6 +16959,7 @@
                       "gzip",
                       "forwardAuth",
                       "ipAllowlist",
+                      "cloudflareAop",
                       "originLockOutdated",
                       "basicAuthUsers",
                       "pathPrefix",
@@ -18164,6 +18168,9 @@
                         "type": "string"
                       }
                     },
+                    "cloudflareAop": {
+                      "type": "boolean"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -18538,6 +18545,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "cloudflareAop",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
@@ -19785,6 +19793,9 @@
                         "type": "string"
                       }
                     },
+                    "cloudflareAop": {
+                      "type": "boolean"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -20159,6 +20170,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "cloudflareAop",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
@@ -21411,6 +21423,9 @@
                         "type": "string"
                       }
                     },
+                    "cloudflareAop": {
+                      "type": "boolean"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -21785,6 +21800,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "cloudflareAop",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
@@ -31961,6 +31977,9 @@
                       ]
                     }
                   },
+                  "cloudflareAop": {
+                    "type": "boolean"
+                  },
                   "pathPrefix": {
                     "nullable": true,
                     "type": "string",
@@ -33810,6 +33829,9 @@
                             "type": "string"
                           }
                         },
+                        "cloudflareAop": {
+                          "type": "boolean"
+                        },
                         "originLockOutdated": {
                           "type": "boolean"
                         },
@@ -34184,6 +34206,7 @@
                         "gzip",
                         "forwardAuth",
                         "ipAllowlist",
+                        "cloudflareAop",
                         "originLockOutdated",
                         "basicAuthUsers",
                         "pathPrefix",
@@ -35294,6 +35317,9 @@
                         "type": "string"
                       }
                     },
+                    "cloudflareAop": {
+                      "type": "boolean"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -35668,6 +35694,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "cloudflareAop",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
@@ -36848,6 +36875,9 @@
                           "type": "string"
                         }
                       },
+                      "cloudflareAop": {
+                        "type": "boolean"
+                      },
                       "originLockOutdated": {
                         "type": "boolean"
                       },
@@ -37222,6 +37252,7 @@
                       "gzip",
                       "forwardAuth",
                       "ipAllowlist",
+                      "cloudflareAop",
                       "originLockOutdated",
                       "basicAuthUsers",
                       "pathPrefix",
@@ -38487,6 +38518,9 @@
                         "type": "string"
                       }
                     },
+                    "cloudflareAop": {
+                      "type": "boolean"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -38861,6 +38895,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "cloudflareAop",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
@@ -43096,6 +43131,9 @@
                         "type": "string"
                       }
                     },
+                    "cloudflareAop": {
+                      "type": "boolean"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -43470,6 +43508,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "cloudflareAop",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",

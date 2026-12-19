@@ -97,6 +97,31 @@ describe("DomainOptionsCard: Only through Cloudflare", () => {
     await waitFor(() => expect(deploy).toHaveBeenCalledWith("a1"));
   });
 
+  it("offers Authenticated Origin Pulls only with the lock, says the zone needs it on, and saves it with the lock", async () => {
+    const saveOpts = vi.spyOn(api, "setAppDomainOptions").mockResolvedValue({} as never);
+    const { unmount } = wrap(<DomainOptionsCard {...props} ipAllowlist={[]} />);
+    expect(screen.queryByLabelText(/Require Cloudflare's certificate/)).toBeNull();
+    unmount();
+    wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} />);
+    const box = screen.getByLabelText(/Require Cloudflare's certificate/) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByText(/Authenticated Origin Pulls/)).toBeTruthy();
+    expect(screen.getByText(/turn it on for the zone first/)).toBeTruthy();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveOpts).toHaveBeenCalledWith("a1", expect.objectContaining({ ipAllowlist: ["cloudflare"], cloudflareAop: true })));
+  });
+
+  it("sends Authenticated Origin Pulls off when the lock is turned off", async () => {
+    const saveOpts = vi.spyOn(api, "setAppDomainOptions").mockResolvedValue({} as never);
+    wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} cloudflareAop />);
+    expect((screen.getByLabelText(/Require Cloudflare's certificate/) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByLabelText("Only through Cloudflare"));
+    expect(screen.queryByLabelText(/Require Cloudflare's certificate/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveOpts).toHaveBeenCalledWith("a1", expect.objectContaining({ ipAllowlist: [], cloudflareAop: false })));
+  });
+
   it("offers no Apply now button when the lock is current", () => {
     wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} />);
     expect(screen.queryByRole("button", { name: "Apply now" })).toBeNull();

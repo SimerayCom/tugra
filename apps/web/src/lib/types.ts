@@ -2359,6 +2359,8 @@ export interface Application {
   ipAllowlist: string[];
   /** The Cloudflare lock is on but the running container does not admit what it asks for yet (turned on since the last deploy, or older Cloudflare ranges). */
   originLockOutdated?: boolean;
+  /** Authenticated Origin Pulls on top of the Cloudflare lock. */
+  cloudflareAop?: boolean;
   basicAuthUsers: string[]; // usernames only (password hashes never returned)
   pathPrefix: string | null;
   stripPrefix: boolean;

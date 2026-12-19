@@ -1776,6 +1776,9 @@ model Application {
   // IP allowlist (CIDRs/addresses) → a Traefik ipallowlist middleware admitting only these source ranges.
   // Empty = open to all (the default). Applies on the next deploy.
   ipAllowlist                  String[]             @default([])
+  // Authenticated Origin Pulls on top of the Cloudflare lock: the HTTPS routers also require Cloudflare's origin-pull client certificate
+  // (the zone must have "Authenticated Origin Pulls" on). Ignored without the lock. Applies on the next deploy.
+  cloudflareAop                Boolean              @default(false)
   // The tag of the Cloudflare edge ranges (@tugra/shared CLOUDFLARE_RANGES_TAG) the serving container's "Only through Cloudflare" lock was
   // rendered with; null = the serving container is not locked (or predates this record). Written by the deploy/rollback that goes live; a
   // release with refreshed ranges re-applies the locked apps whose tag differs (origin-lock-refresh). Bookkeeping, not deploy config.

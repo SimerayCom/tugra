@@ -313,6 +313,7 @@ export function DomainOptionsCard({
   serverId,
   dnsChallenge = false,
   originLockOutdated = false,
+  cloudflareAop = false,
 }: {
   id: string;
   domain: string;
@@ -330,6 +331,8 @@ export function DomainOptionsCard({
   rateLimit: { average: number; burst: number; period: "1s" | "1m" | "1h" } | null;
   /** The running container does not admit what the saved lock asks for yet (hub AppView.originLockOutdated). */
   originLockOutdated?: boolean;
+  /** Authenticated Origin Pulls on top of the lock (the proxy requires Cloudflare's client certificate). */
+  cloudflareAop?: boolean;
 }) {
   const t = useT();
   const qc = useQueryClient();
@@ -339,6 +342,7 @@ export function DomainOptionsCard({
   const [fa, setFa] = useState(forwardAuth ?? "");
   // The Cloudflare entry is shown as its own switch, not as a line of the address list.
   const [cfLock, setCfLock] = useState(hasCloudflareLock(ipAllowlist));
+  const [aop, setAop] = useState(cloudflareAop);
   const [ips, setIps] = useState(ipAllowlist.filter((e) => e !== CLOUDFLARE_ALLOWLIST_ENTRY).join("\n"));
   const [pfx, setPfx] = useState(pathPrefix ?? "");
   const [strip, setStrip] = useState(stripPrefix);
@@ -354,6 +358,8 @@ export function DomainOptionsCard({
         gzip: gz,
         forwardAuth: fa.trim() || null,
         ipAllowlist: allowlistToSave(cfLock, ips),
+        // the hub refuses it without the lock, and turns it off with the lock
+        cloudflareAop: cfLock && aop,
         pathPrefix: pfx.trim() || null,
         stripPrefix: strip,
         rateLimit: rlOn ? { average: Math.max(1, Number(rlAvg) || 0), burst: Math.max(1, Number(rlBurst) || 0), period: rlPeriod } : null,
@@ -420,6 +426,15 @@ export function DomainOptionsCard({
         </label>
         <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t(cfLock ? "apps.cloudflareLockOnDesc" : "apps.cloudflareLockDesc")}</p>
         {cfLock && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareLockShared")}</p>}
+        {cfLock && (
+          <>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)", marginTop: 8 }}>
+              <input type="checkbox" checked={aop} onChange={(e) => setAop(e.target.checked)} />
+              {t("apps.cloudflareAop")}
+            </label>
+            <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareAopDesc")}</p>
+          </>
+        )}
         {cfLock && originLockOutdated && (
           <div role="status" style={{ fontSize: 12, color: "var(--c-y, var(--c-tx2))", margin: "6px 0 0", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <span>{t("apps.cloudflareLockOutdated")}</span>

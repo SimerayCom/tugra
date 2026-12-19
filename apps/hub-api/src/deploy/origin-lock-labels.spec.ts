@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildOriginLockFilesScript, buildProxySetupScript, buildRunScript, originLockWriteSteps, proxyConfigHash, traefikLabels, type AppSpec } from "./deploy-script";
 import { composeTugraLabels } from "./compose-script";
-import { ipGateLabels, originLockFiles, rateLimitSourceLabels } from "./origin-lock-labels";
+import { CLOUDFLARE_AOP_TLS_OPTION, ipGateLabels, originLockFiles, rateLimitSourceLabels } from "./origin-lock-labels";
+import { CLOUDFLARE_ORIGIN_PULL_CA, CLOUDFLARE_ORIGIN_PULL_CA_SHA256 } from "./cloudflare-origin-pull-ca";
+import { X509Certificate } from "node:crypto";
 
 const base: AppSpec = { id: "abc", image: "nginx:1.27", env: {}, hostPort: null, containerPort: 80 };
 const R = "tugra_abc";
@@ -195,5 +197,30 @@ describe("traefikLabels with the Cloudflare lock", () => {
     expect(withList.join("\n")).not.toContain("-cfh");
     expect(withList).toContain(`traefik.http.middlewares.${R}-ip.ipallowlist.sourcerange=10.0.0.0/8`);
     expect(chainOf(withList)).toEqual([`${R}-ip`, `${R}-rl`]);
+  });
+});
+
+describe("Authenticated Origin Pulls: only Cloudflare's own TLS client certificate gets through", () => {
+  it("the CA is Cloudflare's origin-pull certificate, pinned by its fingerprint", () => {
+    const c = new X509Certificate(CLOUDFLARE_ORIGIN_PULL_CA);
+    expect(c.fingerprint256).toBe(CLOUDFLARE_ORIGIN_PULL_CA_SHA256);
+    expect(c.subject).toContain("CN=origin-pull.cloudflare.net");
+  });
+
+  it("the shared file defines the TLS option: a client certificate is required and verified against that CA", () => {
+    const { shared } = originLockFiles([]);
+    expect(shared).toContain(`tls:\n  options:\n    ${CLOUDFLARE_AOP_TLS_OPTION}:\n      clientAuth:\n        clientAuthType: RequireAndVerifyClientCert\n        caFiles:\n          - |\n            -----BEGIN CERTIFICATE-----`);
+    // the whole certificate, each line indented under the YAML block scalar
+    for (const line of CLOUDFLARE_ORIGIN_PULL_CA.trim().split("\n")) expect(shared).toContain(`            ${line}\n`);
+  });
+
+  it("an app with the lock and the option puts it on its HTTPS router and every alias; without the lock, or without the option, nothing", () => {
+    const opt = `tls.options=${CLOUDFLARE_AOP_TLS_OPTION}@file`;
+    const on = traefikLabels({ ...base, domain: "x.com", extraDomains: ["y.com"], ipAllowlist: ["cloudflare"], cloudflareAop: true });
+    const withOpt = on.filter((l) => l.endsWith(opt));
+    expect(withOpt).toHaveLength(2);
+    expect(withOpt[0]).toBe(`traefik.http.routers.${R}.${opt}`);
+    expect(traefikLabels({ ...base, domain: "x.com", ipAllowlist: ["10.0.0.0/8"], cloudflareAop: true }).join("\n")).not.toContain("tls.options");
+    expect(traefikLabels({ ...base, domain: "x.com", ipAllowlist: ["cloudflare"] }).join("\n")).not.toContain("tls.options");
   });
 });

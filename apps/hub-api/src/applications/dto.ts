@@ -549,6 +549,9 @@ export const SetDomainOptionsSchema = z
     // IP allowlist (CIDRs/addresses, and `cloudflare` for Cloudflare's edge only); empty array clears it (open to
     // all). Capped at 50 entries.
     ipAllowlist: z.array(IP_ALLOWLIST_ENTRY).max(50).optional(),
+    // Authenticated Origin Pulls on top of the Cloudflare lock (`cloudflare` in ipAllowlist): the HTTPS routers also require
+    // Cloudflare's origin-pull client certificate. Turning it on is refused without the lock; removing the lock turns it off.
+    cloudflareAop: z.boolean().optional(),
     // Path-prefix routing: must start with "/", only URL-path characters (it is interpolated into a Traefik
     // rule, so no whitespace/backtick/control chars). null/"" clears it (serve at host root).
     pathPrefix: z
@@ -578,11 +581,12 @@ export const SetDomainOptionsSchema = z
       d.gzip !== undefined ||
       d.forwardAuth !== undefined ||
       d.ipAllowlist !== undefined ||
+      d.cloudflareAop !== undefined ||
       d.pathPrefix !== undefined ||
       d.stripPrefix !== undefined ||
       d.dnsChallenge !== undefined ||
       d.rateLimit !== undefined,
-    { message: "provide domainRedirect, securityHeaders, gzip, forwardAuth, ipAllowlist, pathPrefix, stripPrefix, dnsChallenge and/or rateLimit" },
+    { message: "provide domainRedirect, securityHeaders, gzip, forwardAuth, ipAllowlist, cloudflareAop, pathPrefix, stripPrefix, dnsChallenge and/or rateLimit" },
   );
 export type SetDomainOptionsInput = z.infer<typeof SetDomainOptionsSchema>;
 

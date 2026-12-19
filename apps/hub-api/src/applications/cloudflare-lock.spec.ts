@@ -67,6 +67,40 @@ describe("ApplicationsService.setDomainOptions: Cloudflare lock", () => {
   });
 });
 
+describe("ApplicationsService.setDomainOptions: Authenticated Origin Pulls", () => {
+  it("is stored on a locked app, and with the lock turned on in the same save", async () => {
+    const t = svc({ ipAllowlist: ["cloudflare"] });
+    await t.s.setDomainOptions("u1", "a1", { cloudflareAop: true });
+    expect(t.update).toHaveBeenLastCalledWith({ where: { id: "a1" }, data: { cloudflareAop: true } });
+    const u = svc({});
+    await u.s.setDomainOptions("u1", "a1", { ipAllowlist: ["cloudflare"], cloudflareAop: true });
+    expect(u.update).toHaveBeenLastCalledWith({ where: { id: "a1" }, data: { ipAllowlist: ["cloudflare"], cloudflareAop: true } });
+  });
+
+  it("is refused without the lock (it would check nothing the allowlist does not), and nothing is written", async () => {
+    for (const app of [{}, { ipAllowlist: ["203.0.113.7"] }]) {
+      const t = svc(app);
+      await expect(t.s.setDomainOptions("u1", "a1", { cloudflareAop: true })).rejects.toBeInstanceOf(BadRequestException);
+      expect(t.update).not.toHaveBeenCalled();
+    }
+    const t = svc({ ipAllowlist: ["cloudflare"] });
+    await expect(t.s.setDomainOptions("u1", "a1", { ipAllowlist: [], cloudflareAop: true })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it("is turned off with the lock, and turning it off is never refused", async () => {
+    const t = svc({ ipAllowlist: ["cloudflare"], cloudflareAop: true });
+    await t.s.setDomainOptions("u1", "a1", { ipAllowlist: ["203.0.113.7"] });
+    expect(t.update).toHaveBeenLastCalledWith({ where: { id: "a1" }, data: { ipAllowlist: ["203.0.113.7"], cloudflareAop: false } });
+    const u = svc({});
+    await u.s.setDomainOptions("u1", "a1", { cloudflareAop: false });
+    expect(u.update).toHaveBeenLastCalledWith({ where: { id: "a1" }, data: { cloudflareAop: false } });
+    // an app without it is left as it is when the lock goes
+    const v = svc({ ipAllowlist: ["cloudflare"] });
+    await v.s.setDomainOptions("u1", "a1", { ipAllowlist: [] });
+    expect(v.update).toHaveBeenLastCalledWith({ where: { id: "a1" }, data: { ipAllowlist: [] } });
+  });
+});
+
 describe("ApplicationsService.setClusterConfig: Cloudflare lock", () => {
   function clusterSvc(app: Row) {
     const clusterFind = jest.fn().mockResolvedValue(null); // "cluster not found": proves the lock check let the app through

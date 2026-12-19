@@ -402,6 +402,8 @@ export const AppViewSchema = z.object({
   gzip: z.boolean(),
   forwardAuth: z.string().nullable(),
   ipAllowlist: z.array(z.string()),
+  // Authenticated Origin Pulls on top of the Cloudflare lock (the HTTPS routers require Cloudflare's client certificate)
+  cloudflareAop: z.boolean(),
   // The allowlist holds the Cloudflare lock but the serving container does not admit what it asks for (rendered before the lock was turned on,
   // or with older Cloudflare ranges): the panel says so until a deploy, or the hub's refresh, applies it.
   originLockOutdated: z.boolean(),
@@ -4963,6 +4965,7 @@ export class ApplicationsService {
         gzip: app.gzip,
         forwardAuth: app.forwardAuth,
         ipAllowlist: app.ipAllowlist ?? [],
+        cloudflareAop: app.cloudflareAop,
         basicAuthUsers: parseBasicAuthUsers(app.basicAuthUsers),
         rateLimit: parseRateLimit(app.rateLimit),
         redirects: parseRedirects(app.redirects),
@@ -6404,7 +6407,7 @@ export class ApplicationsService {
   async setDomainOptions(
     userId: string,
     id: string,
-    opts: { domainRedirect?: "www" | "root" | "both" | null; securityHeaders?: boolean; gzip?: boolean; forwardAuth?: string | null; ipAllowlist?: string[]; pathPrefix?: string | null; stripPrefix?: boolean; dnsChallenge?: boolean; rateLimit?: { average: number; burst: number; period: "1s" | "1m" | "1h" } | null },
+    opts: { domainRedirect?: "www" | "root" | "both" | null; securityHeaders?: boolean; gzip?: boolean; forwardAuth?: string | null; ipAllowlist?: string[]; cloudflareAop?: boolean; pathPrefix?: string | null; stripPrefix?: boolean; dnsChallenge?: boolean; rateLimit?: { average: number; burst: number; period: "1s" | "1m" | "1h" } | null },
   ): Promise<void> {
     const app = await this.requireMutate(userId, id);
     this.assertNotAdopted(app, "domain options");
@@ -6419,6 +6422,11 @@ export class ApplicationsService {
       if (hasCloudflareLock(opts.ipAllowlist) && !hasCloudflareLock(app.ipAllowlist)) await this.assertCanLockToCloudflare(app);
       data.ipAllowlist = opts.ipAllowlist;
     }
+    // Authenticated Origin Pulls sits on the Cloudflare lock: it is refused without it, and removing the lock turns it off
+    const lockedAfter = hasCloudflareLock(opts.ipAllowlist !== undefined ? opts.ipAllowlist : app.ipAllowlist);
+    if (opts.cloudflareAop === true && !lockedAfter) throw new BadRequestException("Authenticated Origin Pulls needs the Cloudflare lock: add \"cloudflare\" to the IP allowlist first");
+    if (opts.cloudflareAop !== undefined) data.cloudflareAop = opts.cloudflareAop;
+    else if (!lockedAfter && app.cloudflareAop) data.cloudflareAop = false;
     if (opts.pathPrefix !== undefined) data.pathPrefix = opts.pathPrefix;
     if (opts.stripPrefix !== undefined) data.stripPrefix = opts.stripPrefix;
     if (opts.rateLimit !== undefined) data.rateLimit = opts.rateLimit === null ? Prisma.JsonNull : (opts.rateLimit as unknown as Prisma.InputJsonValue);
@@ -7180,6 +7188,7 @@ export class ApplicationsService {
       gzip: app.gzip,
       forwardAuth: app.forwardAuth,
       ipAllowlist: app.ipAllowlist ?? [],
+      cloudflareAop: app.cloudflareAop,
       basicAuthUsers: parseBasicAuthUsers(app.basicAuthUsers),
       pathPrefix: app.pathPrefix ?? null,
       stripPrefix: app.stripPrefix ?? true,
@@ -7634,6 +7643,7 @@ export class ApplicationsService {
       gzip: app.gzip,
       forwardAuth: app.forwardAuth,
       ipAllowlist: app.ipAllowlist ?? [],
+      cloudflareAop: app.cloudflareAop ?? false,
       originLockOutdated: originLockOutdated(app),
       ...(extras?.composeOpenPorts ? { composeOpenPorts: extras.composeOpenPorts } : {}),
       basicAuthUsers: (parseBasicAuthUsers(app.basicAuthUsers) ?? []).map((u) => u.user),

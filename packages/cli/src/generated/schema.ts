@@ -20000,6 +20000,7 @@ export interface operations {
                         gzip: boolean;
                         forwardAuth: string | null;
                         ipAllowlist: string[];
+                        cloudflareAop: boolean;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -20391,6 +20392,7 @@ export interface operations {
                         gzip: boolean;
                         forwardAuth: string | null;
                         ipAllowlist: string[];
+                        cloudflareAop: boolean;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -20883,6 +20885,7 @@ export interface operations {
                         gzip: boolean;
                         forwardAuth: string | null;
                         ipAllowlist: string[];
+                        cloudflareAop: boolean;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -21330,6 +21333,7 @@ export interface operations {
                         gzip: boolean;
                         forwardAuth: string | null;
                         ipAllowlist: string[];
+                        cloudflareAop: boolean;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -27920,6 +27924,7 @@ export interface operations {
                     /** Format: uri */
                     forwardAuth?: string | null;
                     ipAllowlist?: ("cloudflare" | string)[];
+                    cloudflareAop?: boolean;
                     pathPrefix?: string | null;
                     stripPrefix?: boolean;
                     dnsChallenge?: boolean;
@@ -28772,6 +28777,7 @@ export interface operations {
                             gzip: boolean;
                             forwardAuth: string | null;
                             ipAllowlist: string[];
+                            cloudflareAop: boolean;
                             originLockOutdated: boolean;
                             composeOpenPorts?: {
                                 service: string;
@@ -29148,6 +29154,7 @@ export interface operations {
                         gzip: boolean;
                         forwardAuth: string | null;
                         ipAllowlist: string[];
+                        cloudflareAop: boolean;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -29593,6 +29600,7 @@ export interface operations {
                         gzip: boolean;
                         forwardAuth: string | null;
                         ipAllowlist: string[];
+                        cloudflareAop: boolean;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -30096,6 +30104,7 @@ export interface operations {
                         gzip: boolean;
                         forwardAuth: string | null;
                         ipAllowlist: string[];
+                        cloudflareAop: boolean;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -32357,6 +32366,7 @@ export interface operations {
                         gzip: boolean;
                         forwardAuth: string | null;
                         ipAllowlist: string[];
+                        cloudflareAop: boolean;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;

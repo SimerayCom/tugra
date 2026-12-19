@@ -1,3 +1,4 @@
+import { CLOUDFLARE_ORIGIN_PULL_CA } from "./cloudflare-origin-pull-ca";
 import { CLOUDFLARE_ALLOWLIST_ENTRY, CLOUDFLARE_IP_RANGES, ORIGIN_LOCK_REMOVED_HEADERS, expandIpAllowlist, hasCloudflareLock } from "@tugra/shared";
 
 /**
@@ -12,6 +13,17 @@ import { CLOUDFLARE_ALLOWLIST_ENTRY, CLOUDFLARE_IP_RANGES, ORIGIN_LOCK_REMOVED_H
 export const ORIGIN_LOCK_SHARED_FILE = "tugra-cloudflare.yml";
 export const CLOUDFLARE_IP_MIDDLEWARE = "tugra-cloudflare-ip";
 export const CLOUDFLARE_HEADERS_MIDDLEWARE = "tugra-cloudflare-headers";
+/**
+ * Authenticated Origin Pulls: the TLS option (in the shared file) that requires a client certificate signed by Cloudflare's origin-pull CA.
+ * A router of a locked app that asks for it names this option: a TLS connection that does not come from Cloudflare (with "Authenticated
+ * Origin Pulls" on for the zone) is refused before any HTTP is read, a stronger check than the address allowlist alone.
+ */
+export const CLOUDFLARE_AOP_TLS_OPTION = "tugra-cloudflare-aop";
+
+/** The router label that applies it, or none: only for an app with the Cloudflare lock that asks for it. */
+export function aopTlsLabels(router: string, ipAllowlist: readonly string[] | null | undefined, cloudflareAop: boolean | null | undefined): string[] {
+  return cloudflareAop && hasCloudflareLock(ipAllowlist) ? [`traefik.http.routers.${router}.tls.options=${CLOUDFLARE_AOP_TLS_OPTION}@file`] : [];
+}
 /** File name prefix of the per-app files; the reconcile removes any of them that no setting asks for and no container names any more. */
 export const ORIGIN_LOCK_APP_FILE_PREFIX = "tugra-origin-";
 export const originLockAppFile = (appId: string): string => `${ORIGIN_LOCK_APP_FILE_PREFIX}${appId}.yml`;
@@ -82,6 +94,15 @@ export function originLockFiles(apps: ReadonlyArray<{ id: string; ipAllowlist: r
     "        customRequestHeaders:",
     // An empty value removes the header.
     ...ORIGIN_LOCK_REMOVED_HEADERS.map((h) => `          ${q(h)}: ""`),
+    // Authenticated Origin Pulls (see CLOUDFLARE_AOP_TLS_OPTION): defined here for every server, used only by the routers that name it
+    "tls:",
+    "  options:",
+    `    ${CLOUDFLARE_AOP_TLS_OPTION}:`,
+    "      clientAuth:",
+    "        clientAuthType: RequireAndVerifyClientCert",
+    "        caFiles:",
+    "          - |",
+    ...CLOUDFLARE_ORIGIN_PULL_CA.trim().split("\n").map((l) => `            ${l}`),
     "",
   ].join("\n");
   const out: OriginLockFiles["apps"] = [];

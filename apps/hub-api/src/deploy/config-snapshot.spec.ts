@@ -398,4 +398,13 @@ describe("config snapshot: the Cloudflare lock", () => {
     expect(diffSnapshots({ ...locked, originLock: "00000000" }, locked)).toEqual([{ field: "originLock", kind: "changed", before: "00000000", after: CLOUDFLARE_RANGES_TAG }]);
     expect(diffSnapshots(locked, buildConfigSnapshot(spec({ ipAllowlist: ["cloudflare"] })))).toEqual([]);
   });
+
+  it("records Authenticated Origin Pulls only when it is on and the lock is there, so turning it on is a change to deploy", () => {
+    const locked = buildConfigSnapshot(spec({ ipAllowlist: ["cloudflare"] }));
+    expect(locked).not.toHaveProperty("originPull");
+    expect(buildConfigSnapshot(spec({ ipAllowlist: ["10.0.0.0/8"], cloudflareAop: true }))).not.toHaveProperty("originPull");
+    const pulled = buildConfigSnapshot(spec({ ipAllowlist: ["cloudflare"], cloudflareAop: true }));
+    expect(pulled.originPull).toBe(true);
+    expect(diffSnapshots(locked, pulled)).toEqual([{ field: "originPull", kind: "changed", before: "—", after: "true" }]);
+  });
 });

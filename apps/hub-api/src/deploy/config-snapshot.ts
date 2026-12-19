@@ -84,6 +84,8 @@ export interface ConfigSnapshot {
   /** Tag of the Cloudflare ranges the "Only through Cloudflare" lock admitted (@tugra/shared CLOUDFLARE_RANGES_TAG). Emitted only for a locked
    *  app, so every other snapshot is unchanged; a diff shows the lock turned on or off and a release that refreshed the ranges. */
   originLock?: string;
+  /** Authenticated Origin Pulls on top of the lock (Cloudflare's client certificate required); emitted only when on. */
+  originPull?: boolean;
   preDeployHook?: string;
   postDeployHook?: string;
   /** config mount target → 12-hex fingerprint of its (placeholder) content — never stored verbatim. */
@@ -165,6 +167,7 @@ const SCALAR_FIELDS = [
   "preDeployHook",
   "postDeployHook",
   "originLock",
+  "originPull",
 ] as const;
 
 /** Defaults of the git/build toggles: a snapshot taken before they existed (undefined) must not diff as a change
@@ -254,6 +257,7 @@ export function buildConfigSnapshot(spec: AppSpec): ConfigSnapshot {
     ...(spec.source === "COMPOSE" && spec.preDeployCommand?.trim() ? { preDeployHook: `${spec.preDeployCommand.trim().length}:${fingerprint(spec.preDeployCommand.trim())}` } : {}),
     ...(spec.source === "COMPOSE" && spec.postDeployCommand?.trim() ? { postDeployHook: `${spec.postDeployCommand.trim().length}:${fingerprint(spec.postDeployCommand.trim())}` } : {}),
     ...(hasCloudflareLock(spec.ipAllowlist) ? { originLock: CLOUDFLARE_RANGES_TAG } : {}),
+    ...(spec.cloudflareAop && hasCloudflareLock(spec.ipAllowlist) ? { originPull: true } : {}),
     ...(spec.networks && spec.networks.length ? { networks: [...spec.networks].sort() } : {}),
     ...(spec.extraDomains && spec.extraDomains.length ? { extraDomains: [...spec.extraDomains].sort() } : {}),
     ...(spec.serviceDomains && spec.serviceDomains.length

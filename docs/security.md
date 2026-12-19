@@ -93,9 +93,17 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
   - *What the lock does not stop.* Cloudflare's edge addresses are shared by all its customers: someone with their own
     Cloudflare account can point a zone at the server and reach the app through Cloudflare. They cannot fake the
     visitor's address (Cloudflare writes `CF-Connecting-IP`), but the owner's Cloudflare rules (WAF, rate limiting,
-    access policies) do not apply to them. Authenticated Origin Pulls closes that only when the origin requires
-    Cloudflare's client certificate, which Tugra's proxy does not do yet. For complete protection route the app through
-    the server's Cloudflare Tunnel (the tunnel carries only the owner's traffic; the lock itself is refused there).
+    access policies) do not apply to them. For complete protection route the app through the server's Cloudflare Tunnel
+    (the tunnel carries only the owner's traffic; the lock itself is refused there).
+  - *Authenticated Origin Pulls.* With the lock on, **Require Cloudflare's certificate** (API `"cloudflareAop": true`)
+    makes the app's HTTPS routers (its aliases and compose service domains included) require the TLS client certificate
+    Cloudflare presents to origins, verified against Cloudflare's origin-pull CA (`origin-pull.cloudflare.net`, valid
+    until 2029-11-01, pinned by its SHA-256 fingerprint in the source). A connection without it is refused during the
+    TLS handshake, before any HTTP is read, so the gate no longer rests on addresses alone. Turn on Authenticated Origin
+    Pulls for the zone in Cloudflare (SSL/TLS > Origin Server) first: with it off there, every visitor gets a TLS error.
+    It is Cloudflare's zone-level certificate, the same for every Cloudflare customer: it proves the connection comes
+    from Cloudflare, not from the owner's account, so the note above still applies. It is refused without the lock and
+    turned off with it; it applies on the next deploy.
   - *Where it applies.* The lock is refused for clustered apps (the swarm routing mesh replaces the address),
     tunnel-exposed apps (`cloudflared` connects from inside the server) and servers whose proxy does not take the public
     ports itself. The other direction is refused too, with the locked apps named, so a lock never turns into a silent
