@@ -16,6 +16,7 @@ const MAX_BUFFER = 64 * 1024;
 const CLEANUP_MS = 30_000;
 
 interface DeployStream {
+  appId: string;
   buffer: string[];
   bufferBytes: number;
   capped: boolean;
@@ -40,6 +41,8 @@ export interface DeployBuildMarks {
   failureReason?: FailureReason | null;
   /** What the host observed during a failed build without proving it is why it failed (same nonce rule). */
   failureEvidence?: FailureEvidence | null;
+  /** The deploy's image build is over (`TUGRA_BUILD_DONE=<nonce>`): it no longer holds its host's build slot. */
+  buildDone?: boolean;
   /** The LAST `TUGRA_ROLLOUT: <state>` line of the live stream (the agent's own result keeps only the head of a long output). */
   rolloutState?: string | null;
 }
@@ -49,6 +52,7 @@ const isHighSurrogate = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
 
 const ROLLOUT_RE = /^TUGRA_ROLLOUT:\s*([a-z_]{1,32})\s*$/;
 const MARK_RE = /^TUGRA_(BUILD_PEAK|IMAGE_BYTES)=(\d{1,15})\s*$/;
+const BUILD_DONE_RE = /^TUGRA_BUILD_DONE=([0-9a-f]{16,64})\s*$/;
 const FAILURE_RE = /^TUGRA_(FAILURE|EVIDENCE)=([a-z_]{1,32}):([0-9a-f]{16,64})\s*$/;
 const TAIL_MAX = 256;
 
@@ -62,11 +66,18 @@ const TAIL_MAX = 256;
 @Injectable()
 export class DeployLogHub {
   private readonly streams = new Map<string, DeployStream>();
+  private readonly buildDoneListeners: ((appId: string) => void)[] = [];
+
+  /** Be told when a deploy's image build is over (the deploy's own nonce-signed marker), once per deploy. */
+  onBuildDone(listener: (appId: string) => void): void {
+    this.buildDoneListeners.push(listener);
+  }
 
   /** Start (or restart) a stream for an app's deploy. `nonce` is the deploy's marker nonce (without one no failure reason is read). */
   begin(appId: string, nonce?: string | null): void {
     this.dispose(appId);
     this.streams.set(appId, {
+      appId,
       buffer: [],
       bufferBytes: 0,
       capped: false,
@@ -95,6 +106,20 @@ export class DeployLogHub {
         if (s.nonce !== null && f[3] === s.nonce) {
           if (f[1] === "FAILURE" && (FAILURE_REASONS as readonly string[]).includes(f[2])) s.marks.failureReason = f[2] as FailureReason;
           if (f[1] === "EVIDENCE" && (FAILURE_EVIDENCE as readonly string[]).includes(f[2])) s.marks.failureEvidence = f[2] as FailureEvidence;
+        }
+        continue;
+      }
+      const done = BUILD_DONE_RE.exec(clean);
+      if (done) {
+        if (s.nonce !== null && done[1] === s.nonce && !s.marks.buildDone) {
+          s.marks.buildDone = true;
+          for (const l of this.buildDoneListeners) {
+            try {
+              l(s.appId);
+            } catch {
+              /* a listener never breaks the stream */
+            }
+          }
         }
         continue;
       }

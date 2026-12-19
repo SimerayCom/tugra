@@ -97,4 +97,8 @@ describe("build admission", () => {
     expect(w.kind).toBe("DEPLOY");
     expect(w.application.AND).toContainEqual({ OR: [{ buildServerId: "s1" }, { buildServerId: null, serverId: "s1" }] });
   });
+
+  it("a deploy whose build is over no longer holds a slot while it cuts over, soaks and checks health", () => {
+    expect((runningBuildsWhere("s1") as { buildFinishedAt?: unknown }).buildFinishedAt).toBeNull();
+  });
 });

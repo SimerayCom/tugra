@@ -2180,6 +2180,24 @@ describe("ApplicationsService", () => {
     expect(r.containers).toEqual([{ name: "tugra_app1", state: "running" }]);
   });
 
+  it("when a deploy's build is over: its row records it and the queued builds on that host are re-checked", async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const prisma = {
+      deployment: { updateMany, findMany: jest.fn().mockResolvedValue([]) },
+      application: { findUnique: jest.fn().mockResolvedValue({ source: "GIT", gitUrl: "https://x", serverId: "s1", buildServerId: null, clusterId: null }) },
+    } as unknown as PrismaService;
+    const svc = make(prisma, {} as TeamAccessService, {} as AgentWsServer);
+    await svc.onBuildFinished("app1");
+    expect(updateMany).toHaveBeenCalledWith({ where: { appId: "app1", status: "RUNNING", kind: "DEPLOY", buildFinishedAt: null }, data: { buildFinishedAt: expect.any(Date) } });
+    // the host's waiting deploys are looked at (oldest first)
+    expect((prisma as unknown as { deployment: { findMany: jest.Mock } }).deployment.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "QUEUED" }) }));
+    // nothing changed (no running deploy, or already recorded): nothing to re-check
+    updateMany.mockResolvedValue({ count: 0 });
+    (prisma as unknown as { deployment: { findMany: jest.Mock } }).deployment.findMany.mockClear();
+    await svc.onBuildFinished("app1");
+    expect((prisma as unknown as { deployment: { findMany: jest.Mock } }).deployment.findMany).not.toHaveBeenCalled();
+  });
+
   it("appLogs runs docker logs via the agent for a writer", async () => {
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(app) },

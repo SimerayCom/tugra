@@ -233,12 +233,17 @@ export function buildGuardSteps(version: string, diskNeedBytes: number = DEFAULT
   ];
 }
 
-/** The deploy-script lines AFTER a successful `docker build` of `tag`: print the build's peak memory and the image size as markers. */
-export function buildMeasureSteps(tag: string): string[] {
+/**
+ * The deploy-script lines AFTER a successful `docker build` of `tag`: print the build's peak memory and the image size as markers, then
+ * (with the deploy's nonce, which build output cannot know) that the build is over, so the hub frees the host's build slot while the deploy
+ * goes on to cut over, soak and check health.
+ */
+export function buildMeasureSteps(tag: string, nonce?: string): string[] {
   return [
     `if [ -n "$TUGRA_CGP" ]; then TUGRA_PK=$(printf %s '${helperB64(buildPeakHostScript(null))}' | base64 -d | bash 2>&1 | sed -n 's/^TUGRA_PEAK \\([0-9]*\\)$/\\1/p' | head -n 1) || true; [ -z "$TUGRA_PK" ] || echo "TUGRA_BUILD_PEAK=$TUGRA_PK"; fi`,
     `TUGRA_IB=$(docker image inspect -f '{{.Size}}' ${tag} 2>/dev/null || true); case "$TUGRA_IB" in ''|*[!0-9]*) ;; *) echo "TUGRA_IMAGE_BYTES=$TUGRA_IB" ;; esac`,
     "exec 8>&-", // the app's slot is free for its next build: the rest of the deploy builds nothing
+    ...(isMarkNonce(nonce) ? [`echo "TUGRA_BUILD_DONE=${nonce}"`] : []),
   ];
 }
 

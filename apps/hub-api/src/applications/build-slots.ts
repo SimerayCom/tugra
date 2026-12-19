@@ -106,11 +106,13 @@ export function takesBuildSlot(dep: { kind?: string | null; idempotencyKey?: str
   return !(dep.idempotencyKey ?? "").startsWith("move:");
 }
 
-/** The RUNNING deploys that count as builds on `host` (the same rules as {@link buildHostOf} and {@link takesBuildSlot}). */
+/** The RUNNING deploys that count as builds on `host` (the same rules as {@link buildHostOf} and {@link takesBuildSlot}). A deploy whose
+ *  build is over (the deploy script's nonce-signed marker) does not: the rest of it, cut-over, soak and health check, builds nothing. */
 export function runningBuildsWhere(host: string): Prisma.DeploymentWhereInput {
   return {
     status: "RUNNING",
     kind: "DEPLOY",
+    buildFinishedAt: null,
     OR: [{ idempotencyKey: null }, { NOT: { idempotencyKey: { startsWith: "move:" } } }],
     application: {
       clusterId: null,

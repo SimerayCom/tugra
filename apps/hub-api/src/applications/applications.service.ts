@@ -2659,6 +2659,22 @@ export class ApplicationsService {
   }
 
   /**
+   * The image build of `appId`'s running deploy is over (the deploy script said so with the deploy's nonce): record it on the row, so the
+   * host's build slot is free for the next queued build while this deploy cuts over, soaks and checks health, and re-check the builds
+   * that wait on that host now.
+   */
+  async onBuildFinished(appId: string): Promise<void> {
+    const r = await this.prisma.deployment.updateMany({
+      where: { appId, status: "RUNNING", kind: "DEPLOY", buildFinishedAt: null },
+      data: { buildFinishedAt: new Date() },
+    });
+    if (r.count === 0) return;
+    const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { source: true, gitUrl: true, serverId: true, buildServerId: true, clusterId: true } });
+    const host = app ? buildHostOf(app) : null;
+    if (host) await this.redriveBuildHost(host, appId);
+  }
+
+  /**
    * After a deploy of `appId` ends: start the app's own next queued deploy, then, when the app builds, the queued deploys of the
    * OTHER apps that build on the same host (oldest first), since the slot this one held is free now. Each drain is a no-op when the
    * host is still full, so this never starts more builds than the host has slots. Only called where a deploy reaches a terminal

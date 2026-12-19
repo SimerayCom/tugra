@@ -1472,7 +1472,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `${buildKit || (hasHidden ? "DOCKER_BUILDKIT=1 " : "")}docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}${hasHidden ? SECRET_ARG_FLAGS : ""}-t ${tag} -f ${dfFlag} ${base}${inlineFail}`,
       );
       if (tidy) steps.push(`rm -f ${tidy}`);
-      steps.push(...buildMeasureSteps(tag));
+      steps.push(...buildMeasureSteps(tag, app.markNonce ?? undefined));
       // The secret files are needed only by the build: shred them at once rather than at script exit (the rest of
       // the deploy — push, health gate, soak — can run for minutes). The EXIT trap remains the backstop.
       if (secretKeys.length) steps.push('rm -f "$sd"/bs_*');
@@ -1489,7 +1489,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${base}/tugra-nginx.conf`,
         ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
         `docker build $TUGRA_CGP${nc}${buildArgFlags}-t ${tag} -f ${base}/Dockerfile.tugra ${base}${buildFailedTail()}`,
-        ...buildMeasureSteps(tag),
+        ...buildMeasureSteps(tag, app.markNonce ?? undefined),
       );
     } else if (app.buildType === "RAILPACK") {
       // Railpack (Railway's modern builder) — builds an OCI image via BuildKit.

@@ -90,6 +90,15 @@ d("build guard (real bash + stub docker)", () => {
     expect(parseImageBytes(r.out)).toBe(734003200);
   });
 
+  it("says the build is over, with the deploy's nonce, once the image is built (and not without a nonce)", () => {
+    const NONCE = "0123456789abcdef0123456789abcdef";
+    const r = run({ DRUNS: `${ok(50 * GIB)};TUGRA_PEAK 2147483648`, IMGSIZE: "734003200" }, 5 * GIB, buildMeasureSteps("tugra_a:v1", NONCE));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`TUGRA_BUILD_DONE=${NONCE}`);
+    expect(buildMeasureSteps("tugra_a:v1").join("\n")).not.toContain("TUGRA_BUILD_DONE");
+    expect(buildMeasureSteps("tugra_a:v1", "not-a-nonce").join("\n")).not.toContain("TUGRA_BUILD_DONE");
+  });
+
   it("reads only the LAST marker (a build cannot pre-empt the real one) and ignores garbage", () => {
     expect(parseBuildPeak("TUGRA_BUILD_PEAK=1\nnoise\nTUGRA_BUILD_PEAK=900\n")).toBe(900);
     expect(parseBuildPeak("TUGRA_BUILD_PEAK=abc\n")).toBeNull();

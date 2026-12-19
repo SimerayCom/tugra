@@ -2022,6 +2022,7 @@ model Deployment {
   appId          String
   status         DeploymentStatus @default(RUNNING)
   kind           String           @default("DEPLOY") // "DEPLOY" | "ROLLBACK" | "AUTO_ROLLBACK"
+  buildFinishedAt DateTime? // the image build of this deploy is over: it no longer holds its host's build slot while it cuts over and soaks
   logs           String?
   exitCode       Int?
   imageTag       String?

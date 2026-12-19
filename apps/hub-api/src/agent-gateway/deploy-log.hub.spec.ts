@@ -197,4 +197,21 @@ describe("DeployLogHub", () => {
     hub.push("c", `TUGRA_FAILURE=build_oom:${NONCE}\n`);
     expect(hub.marks("c").failureReason ?? null).toBeNull();
   });
+
+  it("tells its listeners once that the build of a deploy is over, only with the deploy's nonce", () => {
+    const NONCE = "0123456789abcdef0123456789abcdef";
+    const hub = new DeployLogHub();
+    const seen: string[] = [];
+    hub.onBuildDone((appId) => seen.push(appId));
+    hub.begin("a", NONCE);
+    hub.push("a", `echo TUGRA_BUILD_DONE=${NONCE}\nTUGRA_BUILD_DONE=${"f".repeat(32)}\nTUGRA_BUILD_DONE\n`); // a build printing it, another nonce, none
+    expect(seen).toEqual([]);
+    hub.push("a", `TUGRA_BUILD_DO`);
+    hub.push("a", `NE=${NONCE}\r\nTUGRA_BUILD_DONE=${NONCE}\n`);
+    expect(seen).toEqual(["a"]); // once, even when repeated
+    expect(hub.marks("a").buildDone).toBe(true);
+    hub.begin("b"); // a stream with no nonce never says so
+    hub.push("b", `TUGRA_BUILD_DONE=${NONCE}\n`);
+    expect(seen).toEqual(["a"]);
+  });
 });

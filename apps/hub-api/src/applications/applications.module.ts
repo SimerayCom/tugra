@@ -1,5 +1,6 @@
 import { Module, type OnModuleInit } from "@nestjs/common";
 import { AgentGatewayModule } from "../agent-gateway/agent-gateway.module";
+import { DeployLogHub } from "../agent-gateway/deploy-log.hub";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { MetricsModule } from "../metrics/metrics.module";
 import { CryptoModule } from "../crypto/crypto.module";
@@ -74,6 +75,7 @@ export class ApplicationsModule implements OnModuleInit {
     private readonly agentWs: AgentWsServer,
     private readonly apps: ApplicationsService,
     private readonly recovery: DeployRecoveryService,
+    private readonly deployLogs: DeployLogHub,
   ) {}
 
   onModuleInit(): void {
@@ -84,6 +86,8 @@ export class ApplicationsModule implements OnModuleInit {
     // adoption may wait minutes for a live result and must not hold other apps' queues hostage; a still-RUNNING
     // recoverable row is never mistaken for a free slot because drain/claimNext skip an app with a RUNNING row
     // (one RUNNING per app, partial unique index). Mirrors ServerOpsModule's log-drain on-online piggyback.
+    // A deploy whose image build is over frees its host's build slot at once (not only when the whole deploy ends).
+    this.deployLogs.onBuildDone((appId) => void this.apps.onBuildFinished(appId).catch(() => undefined));
     this.agentWs.setDeployReDriveProvider((serverId) => {
       void this.recovery.adoptForServer(serverId).catch(() => undefined);
       void this.apps.redriveQueuedForServer(serverId).catch(() => undefined);
