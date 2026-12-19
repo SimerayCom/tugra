@@ -156,6 +156,23 @@ describe("hand-written template catalog", () => {
     }
   });
 
+  it("never trusts forwarded client headers from any peer: a published host port must not let a caller forge its address", () => {
+    // Every hand-written template publishes its port on the server, so a "trust every proxy" value lets anyone who reaches that
+    // port directly write X-Forwarded-For / X-Forwarded-Proto. Trust is limited to the private ranges Docker bridges (and the
+    // proxy) live on.
+    const PRIVATE = new Set(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]);
+    const seen: string[] = [];
+    for (const spec of EXTRA_SPECS) {
+      for (const [key, value] of Object.entries(spec.env ?? {})) {
+        if (!/^TRUSTED_PROX(Y|IES)$/.test(key)) continue;
+        seen.push(spec.slug);
+        const entries = value.split(",").map((s) => s.trim());
+        expect(`${spec.slug}:${entries.every((e) => PRIVATE.has(e))}`).toBe(`${spec.slug}:true`);
+      }
+    }
+    expect(seen.sort()).toEqual(["firefly-iii", "twofauth"]);
+  });
+
   it("maps cleanly to the install manifest", () => {
     for (const [slug, tpl] of Object.entries(EXTRA_TEMPLATES)) {
       const m = toManifest(tpl);

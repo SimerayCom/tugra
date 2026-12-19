@@ -12,6 +12,14 @@
 import type { SecretSpec, TemplateCategory, TemplateDef } from "./catalog";
 import type { ExposePort } from "./template-manifest";
 
+/**
+ * The peers an app may take X-Forwarded-For / X-Forwarded-Proto from: the private ranges Docker bridges, and so the proxy, live on.
+ * Never "*": every template publishes its port on the server, and a "trust everyone" value lets a caller who reaches that port
+ * directly forge its own address and scheme. (The proxy's own address is not fixed on servers whose `tugra-proxy` network predates
+ * the fixed subnet, so a single address would break those apps behind HTTPS.)
+ */
+export const PRIVATE_PROXY_RANGES = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
+
 /** First host port handed to a hand-written template (generated templates use 20000+, curated < 20000). */
 export const EXTRA_PORT_BASE = 21000;
 
@@ -742,7 +750,7 @@ export const EXTRA_SPECS: ExtraSpec[] = [
       APP_KEY: "${TWOFAUTH_APP_KEY}",
       APP_URL: "{{URL}}",
       SITE_OWNER: "admin@example.com",
-      TRUSTED_PROXIES: "*",
+      TRUSTED_PROXIES: PRIVATE_PROXY_RANGES,
     },
   },
 
@@ -774,7 +782,7 @@ export const EXTRA_SPECS: ExtraSpec[] = [
       APP_URL: "{{URL}}",
       SITE_OWNER: "admin@example.com",
       TZ: "UTC",
-      TRUSTED_PROXIES: "**",
+      TRUSTED_PROXIES: PRIVATE_PROXY_RANGES,
       STATIC_CRON_TOKEN: "${STATIC_CRON_TOKEN}",
       DB_CONNECTION: "mysql",
       DB_HOST: "db",
