@@ -3,7 +3,8 @@
 import { useT } from "../../i18n/provider";
 import { Checkbox, Field, Select } from "../form";
 import { SERVER_MAP_MAX, UNKNOWN_SOURCE_HOST, defaultPlacement, placementTargetCount, type SourceServerRow } from "../../lib/migration-run";
-import type { MigrationRunServerMap } from "../../lib/types";
+import type { ImportPlanItem, MigrationRunServerMap } from "../../lib/types";
+import { PlanAppRows } from "../plan-app-rows";
 
 /**
  * Multi-host placement of a guided run (R12): the plan's source hosts, each with the Tugra server it lands on. Off by default
@@ -18,6 +19,7 @@ export function PlacementFields({
   value,
   onChange,
   invalid,
+  appsOf,
 }: {
   rows: SourceServerRow[];
   servers: Array<{ id: string; name: string }>;
@@ -26,6 +28,8 @@ export function PlacementFields({
   value: MigrationRunServerMap | null;
   onChange: (next: MigrationRunServerMap | null) => void;
   invalid: boolean;
+  /** The apps of a source host as the plan has them, listed under its row with their icon and domain. */
+  appsOf?: (ref: string) => ReadonlyArray<Pick<ImportPlanItem, "itemRef" | "name" | "proposed">>;
 }) {
   const t = useT();
   if (rows.length === 0 || servers.length < 2) return null;
@@ -53,6 +57,7 @@ export function PlacementFields({
                   hint={t("migrationRun.launch.placement.counts", { apps: r.apps, databases: r.databases, services: r.services, volumes: r.volumes })}
                 >
                   <Select value={value?.[r.ref] ?? defaultId} onChange={(id) => set(r.ref, id)} options={options} ariaLabel={r.name ? t("migrationRun.launch.placement.targetNamed", { name: r.name }) : t("migrationRun.launch.placement.target", { ref: shown })} style={{ minHeight: 44 }} />
+                  {appsOf && <PlanAppRows apps={appsOf(r.ref)} />}
                 </Field>
               );
             })}

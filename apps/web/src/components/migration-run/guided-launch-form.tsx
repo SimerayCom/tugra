@@ -38,7 +38,7 @@ import { campaignBody, campaignOpenHref, campaignsOf, needsCampaign, newCampaign
 import { LaunchProgress } from "./launch-progress";
 import { clearLaunchHandoff } from "../../lib/launch-handoff";
 import { HelpLink } from "../help-link";
-import { scopePayload, type ImportScope, inPlaceCount, overallPlacement, involvedHosts } from "../../lib/import-scope";
+import { hostOfItemRef, scopePayload, type ImportScope, inPlaceCount, overallPlacement, involvedHosts } from "../../lib/import-scope";
 import type { ImportApplyExtras, ImportPlan, ImportRemoteKind, MigrationRunMode, MigrationRunServerMap, MigrationRunTopology } from "../../lib/types";
 
 /** A server the run may land on: what the launcher needs to say, before the click, that one cannot take it. */
@@ -168,6 +168,9 @@ export function GuidedLaunchForm({ plan, kind, sessionId, servers, teams, extras
   }, [plan.items, scope]);
   const targetNames = [...new Set([targetServerId, ...Object.values(placement ?? {})].map((id) => servers.find((s) => s.id === id)?.name).filter(Boolean))] as string[];
   const sourceRows = useMemo(() => sourceServersOf(plan.items ?? [], plan.preflight?.hosts), [plan.items, plan.preflight?.hosts]);
+  // the apps of each source host (in scope), shown under its placement row with their icon and domain
+  const appsOfHost = (ref: string) =>
+    (plan.items ?? []).filter((it) => it.kind === "app" && (!scope || scope.inScope.has(it.itemRef)) && hostOfItemRef(it.itemRef) === ref).map((it) => ({ itemRef: it.itemRef, name: it.name, proposed: it.proposed ?? {} }));
   // A move needs an agent on both ends: the source servers it takes something from that have none (Coolify; the hub refuses a real run too).
   const agentGaps = useMemo(() => {
     if (kind !== "coolify") return [];
@@ -422,7 +425,7 @@ export function GuidedLaunchForm({ plan, kind, sessionId, servers, teams, extras
             {campaign ? (
               <CampaignPreviewCard inPlaceOnly={onlyInPlace} preview={preview.data ?? null} loading={preview.isLoading} failed={preview.isError} rows={sourceRows} servers={servers} items={plan.items} inScope={scope?.inScope} rebuild={rebuild} onRebuild={setRebuild} disabled={create.isPending} teams={teams} />
             ) : (
-              <PlacementFields rows={sourceRows} servers={placeableOptions} defaultId={targetServerId} value={placement} onChange={setPlacement} invalid={issues.includes("placement")} />
+              <PlacementFields rows={sourceRows} servers={placeableOptions} defaultId={targetServerId} value={placement} onChange={setPlacement} invalid={issues.includes("placement")} appsOf={appsOfHost} />
             )}
           </SectionCard>
 
