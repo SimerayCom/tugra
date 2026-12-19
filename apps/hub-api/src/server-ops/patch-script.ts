@@ -565,6 +565,8 @@ export interface UpgradablePackage {
   group: PackageGroup;
   current: string; // "" when the manager's check doesn't report the installed version (dnf/yum)
   candidate: string;
+  /** apt only: the candidate comes from a security pocket (`<release>-security`). */
+  security?: true;
 }
 
 /** A package dpkg left unfinished by an interrupted run, and how. */
@@ -589,6 +591,8 @@ export interface PatchInfo {
   packages: UpgradablePackage[];
   /** `packages.length` — phased packages are not counted. */
   count: number;
+  /** apt only: how many of {@link packages} are security updates; null where the manager's check does not say (dnf, yum, apk). */
+  securityCount: number | null;
   /** apt only: upgradable packages Ubuntu is still rolling out gradually; a normal update defers them until this
    *  server's turn. Empty on every other manager. */
   phased: UpgradablePackage[];
@@ -599,7 +603,7 @@ export interface PatchInfo {
 }
 
 // apt: "docker-ce/noble 5:29.6.0-1~noble amd64 [upgradable from: 5:29.5.0-1~noble]"
-const APT_RE = /^([a-z0-9][a-z0-9.+-]*)\/\S+\s+(\S+)\s+\S+\s+\[upgradable from:\s*([^\]]+)\]/i;
+const APT_RE = /^([a-z0-9][a-z0-9.+-]*)\/(\S+)\s+(\S+)\s+\S+\s+\[upgradable from:\s*([^\]]+)\]/i;
 // dnf/yum -q check-update: "curl.x86_64   7.76.1-26.el9_3.2   baseos" (exactly 3 columns)
 const RPM_RE = /^([a-zA-Z0-9][a-zA-Z0-9._+-]*)\s+(\S+)\s+(\S+)\s*$/;
 // apk version -l '<': "zlib-1.2.13-r0 < 1.2.13-r1" (name-installed < available)
@@ -610,7 +614,7 @@ function readManager(output: string): PkgManager | null {
   return m ? (m[1] as PkgManager) : null;
 }
 
-const UNSUPPORTED: PatchInfo = { supported: false, manager: null, checkFailed: false, rebootRequired: false, packages: [], count: 0, phased: [], dpkgInterrupted: null, applyRunning: false };
+const UNSUPPORTED: PatchInfo = { supported: false, manager: null, checkFailed: false, rebootRequired: false, packages: [], count: 0, securityCount: null, phased: [], dpkgInterrupted: null, applyRunning: false };
 
 const BROKEN_STATES = new Set<string>(["half-configured", "unpacked", "half-installed", "triggers-pending"]);
 
@@ -664,7 +668,8 @@ export function parseUpgradable(output: string): PatchInfo {
     if (!line || line.startsWith("TUGRA_") || line.startsWith("Listing")) continue;
     if (manager === "apt") {
       const m = APT_RE.exec(line);
-      if (m) packages.push({ name: m[1], group: packageGroup(m[1]), candidate: m[2], current: m[3].trim() });
+      // the pockets the candidate is in, comma-separated ("noble-updates,noble-security")
+      if (m) packages.push({ name: m[1], group: packageGroup(m[1]), candidate: m[3], current: m[4].trim(), ...(m[2].split(",").some((p) => p.endsWith("-security")) ? { security: true as const } : {}) });
     } else if (manager === "apk") {
       const m = APK_RE.exec(line);
       if (m) packages.push({ name: m[1], group: packageGroup(m[1]), current: m[2], candidate: m[3] });
@@ -693,6 +698,7 @@ export function parseUpgradable(output: string): PatchInfo {
     rebootRequired,
     packages: ready,
     count: ready.length,
+    securityCount: manager === "apt" ? ready.filter((p) => p.security).length : null,
     phased,
     dpkgInterrupted: manager === "apt" ? readInterrupted(output) : null,
     applyRunning: /^TUGRA_PATCH_RUNNING$/m.test(output),

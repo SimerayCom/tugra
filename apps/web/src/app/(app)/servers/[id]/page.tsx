@@ -913,6 +913,7 @@ function PatchCard({ id, onOpenReboot }: { id: string; onOpenReboot: () => void 
             <>
               <PatchActions
                 count={list.count}
+                securityCount={list.securityCount ?? null}
                 hasEngine={groups.engine.length > 0}
                 keepBlocked={!!list.dpkgInterrupted?.containerEngine}
                 running={phase === "applying" && applyTarget === null ? applyScope : null}
@@ -992,6 +993,7 @@ function PatchCard({ id, onOpenReboot }: { id: string; onOpenReboot: () => void 
  *  between the check and the run cannot restart anything. */
 function PatchActions({
   count,
+  securityCount = null,
   hasEngine,
   keepBlocked,
   running,
@@ -1000,6 +1002,7 @@ function PatchActions({
   onAll,
 }: {
   count: number;
+  securityCount?: number | null;
   hasEngine: boolean;
   keepBlocked: boolean;
   running: PatchScope | null;
@@ -1012,7 +1015,10 @@ function PatchActions({
   return (
     <div style={{ marginBottom: 10 }}>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
-        <span style={{ fontSize: 13, fontWeight: 600, flex: "1 1 160px" }}>{t("patching.count", { n: count })}</span>
+        <span style={{ fontSize: 13, fontWeight: 600, flex: "1 1 160px" }}>
+          {t("patching.count", { n: count })}
+          {securityCount ? <span style={{ display: "block", fontSize: 12, fontWeight: 400, color: "var(--c-am)" }}>{t("patching.securityCount", { n: securityCount })}</span> : null}
+        </span>
         {hasEngine ? (
           <>
             <Btn onClick={onKeep} loading={running === "except-engine"} disabled={disabled || keepBlocked} title={t("patching.updateKeepHint")}>

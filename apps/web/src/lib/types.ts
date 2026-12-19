@@ -765,6 +765,8 @@ export interface PatchInfo {
   packages: UpgradablePackage[];
   /** `packages.length`: phased packages are not counted. */
   count: number;
+  /** apt only: how many of `packages` are security updates; null/absent where the manager does not say. */
+  securityCount?: number | null;
   /** apt only: upgradable packages Ubuntu is still rolling out gradually; a normal update defers them until this
    *  server's turn. Absent from a hub older than this field (treat as none). */
   phased?: UpgradablePackage[];

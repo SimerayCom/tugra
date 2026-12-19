@@ -236,6 +236,14 @@ describe("server detail feedback", () => {
   const err = (status: number, message: string) => Object.assign(new Error(message), { status });
   const clickCheck = async () => fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
 
+  it("says how many of the updates are security updates when the server's package manager tells", async () => {
+    nav.tab = "updates";
+    stubs.fns.checkUpdates = async () => pkgInfo({ count: 3, securityCount: 2, packages: [...pkgs("openssl", "libssl3"), ...pkgs("vim")] });
+    mount();
+    await clickCheck();
+    expect(await screen.findByText("2 of them are security updates")).toBeTruthy();
+  });
+
   it("update all re-checks by itself, clears the applied rows and toasts what changed", async () => {
     nav.tab = "updates";
     let calls = 0;

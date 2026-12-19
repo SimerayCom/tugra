@@ -563,3 +563,21 @@ describe("package groups", () => {
     expect(parseUpgradable(out).packages.map((p) => [p.name, p.group])).toEqual([["docker-ce", "engine"], ["linux-image-6.8.0-50-generic", "kernel"], ["curl", "other"]]);
   });
 });
+
+describe("security updates are counted apart (apt)", () => {
+  it("a package from a -security pocket is a security update; the rest are not; other managers do not say", () => {
+    const out = [
+      "TUGRA_MGR=apt",
+      "TUGRA_UPGRADABLE",
+      "Listing...",
+      "openssl/noble-updates,noble-security 3.0.13-0ubuntu3.5 amd64 [upgradable from: 3.0.13-0ubuntu3.4]",
+      "libssl3t64/noble-security 3.0.13-0ubuntu3.5 amd64 [upgradable from: 3.0.13-0ubuntu3.4]",
+      "vim/noble-updates 2:9.1.0016-1ubuntu7.16 amd64 [upgradable from: 2:9.1.0016-1ubuntu7.15]",
+      "",
+    ].join("\n");
+    const info = parseUpgradable(out);
+    expect(info.securityCount).toBe(2);
+    expect(info.packages.filter((p) => p.security).map((p) => p.name)).toEqual(["openssl", "libssl3t64"]);
+    expect(parseUpgradable("TUGRA_MGR=dnf\nTUGRA_UPGRADABLE\ncurl.x86_64   7.76.1-26.el9_3.2   baseos\n").securityCount).toBeNull();
+  });
+});

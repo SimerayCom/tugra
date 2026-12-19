@@ -29,6 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Fixed: the stored logs of a compose project adopted in place were empty.** Its containers keep their own names, so the log store skipped them. The hub now tells the server's log store which projects are adopted, and the agent keeps their lines under the app (one log name per service), so the app's log history and search show them. Needs the updated agent.
 - Changed: the proxy asks Let's Encrypt for EC384 keys (both the HTTP-01 and the DNS-01 resolver, single servers and swarms). A running proxy is not restarted for this: it keeps its current keys until it is recreated for another reason, and a new server starts with EC384.
 - Fixed: `--name foo` in an app's Docker options was refused with a misleading "value \"\" is not a plain name". Every form of `--name` is now refused with its real reason: the container name is managed by Tugra.
+- Added: an OS update check on an apt server now says how many of the upgradable packages are security updates (from a `-security` pocket); `securityCount` in the check result, null on dnf, yum and apk.
 - Fixed: the 2FAuth and Firefly III templates trusted forwarded headers from any peer. Both publish their port on the server, so a visitor reaching that port directly could set their own address and scheme. They now trust only the private ranges Docker networks use. Apps already installed keep their settings.
 
 ## [0.1.0-beta.98] - 2026-12-18

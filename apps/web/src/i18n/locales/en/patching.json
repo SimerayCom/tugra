@@ -10,6 +10,7 @@
   "unsupported": "Automatic patching needs one of apt, dnf, yum or apk on the server.",
   "rebootRequired": "A reboot is required to finish applying updates.",
   "count": "{n} package(s) can be upgraded",
+  "securityCount": "{n} of them are security updates",
   "agentTitle": "Tugra agent",
   "agentDesc": "Update the Tugra agent to the latest signed release. The hub picks a digest-pinned image from its verified release manifest; the agent reconnects on the new version.",
   "agentUpdate": "Update agent",
