@@ -407,4 +407,15 @@ describe("config snapshot: the Cloudflare lock", () => {
     expect(pulled.originPull).toBe(true);
     expect(diffSnapshots(locked, pulled)).toEqual([{ field: "originPull", kind: "changed", before: "—", after: "true" }]);
   });
+
+  it("records the owner's own certificate by fingerprint, so changing it is a change to deploy", () => {
+    const shared = buildConfigSnapshot(spec({ ipAllowlist: ["cloudflare"], cloudflareAop: true }));
+    expect(shared).not.toHaveProperty("originPullCa");
+    const own = buildConfigSnapshot(spec({ ipAllowlist: ["cloudflare"], cloudflareAop: true, cloudflareAopCa: "PEM-A" }));
+    const other = buildConfigSnapshot(spec({ ipAllowlist: ["cloudflare"], cloudflareAop: true, cloudflareAopCa: "PEM-B" }));
+    expect(own.originPullCa).toMatch(/^[0-9a-f]{12}$/);
+    expect(JSON.stringify(own)).not.toContain("PEM-A");
+    expect(diffSnapshots(own, other)).toHaveLength(1);
+    expect(buildConfigSnapshot(spec({ ipAllowlist: ["cloudflare"], cloudflareAopCa: "PEM-A" }))).not.toHaveProperty("originPullCa");
+  });
 });

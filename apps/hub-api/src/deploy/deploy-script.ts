@@ -264,6 +264,8 @@ export interface AppSpec {
   ipAllowlist?: string[] | null;
   /** Authenticated Origin Pulls on top of the Cloudflare lock (see CLOUDFLARE_AOP_TLS_OPTION): ignored without the lock. */
   cloudflareAop?: boolean | null;
+  /** The owner's own origin-pull certificate(s) (normalized PEM): the routers trust it instead of Cloudflare's shared certificate. */
+  cloudflareAopCa?: string | null;
   /** HTTP Basic Auth users: {user, hash} where hash is a Traefik-compatible bcrypt htpasswd hash (the
    *  plaintext password is never stored). When non-empty, a Traefik basicauth middleware protects the app.
    *  Empty → no middleware (byte-identical). */
@@ -474,7 +476,7 @@ export type TraefikLabelInput = Pick<
   AppSpec,
   | "id" | "source" | "domain" | "domainRedirect" | "pathPrefix" | "stripPrefix" | "certType" | "wildcardDomain" | "dnsPerHost"
   | "customCertResolver" | "certPem" | "certKey" | "containerPort" | "securityHeaders" | "gzip" | "forwardAuth"
-  | "ipAllowlist" | "cloudflareAop" | "basicAuthUsers" | "rateLimit" | "redirects" | "extraDomains" | "rollingHealthPath"
+  | "ipAllowlist" | "cloudflareAop" | "cloudflareAopCa" | "basicAuthUsers" | "rateLimit" | "redirects" | "extraDomains" | "rollingHealthPath"
   | "dbNetwork" | "networks" | "containerAlias" | "dockerOptions"
 >;
 
@@ -988,7 +990,7 @@ export function traefikLabels(app: TraefikLabelInput, opts: { router?: string; e
   labels.push(...ipGate.labels);
   mw.unshift(...ipGate.middlewares);
   // Authenticated Origin Pulls: the HTTPS router refuses a TLS client that is not Cloudflare (an http-only router has no TLS to check)
-  if (!httpOnly) labels.push(...aopTlsLabels(r, app.ipAllowlist, app.cloudflareAop));
+  if (!httpOnly) labels.push(...aopTlsLabels(r, app));
   // Strip the path prefix before forwarding to the backend (app sees "/" not "/prefix"), unless opted out.
   // Pushed LAST so the auth/security middlewares above still see the full request path.
   if (app.pathPrefix && app.stripPrefix !== false) {
@@ -1025,7 +1027,7 @@ export function traefikLabels(app: TraefikLabelInput, opts: { router?: string; e
         `traefik.http.routers.${x}-web.middlewares=${r}-redirect`,
       );
       if (aliasMw.length) labels.push(`traefik.http.routers.${x}.middlewares=${aliasMw.join(",")}`);
-      labels.push(...aopTlsLabels(x, app.ipAllowlist, app.cloudflareAop));
+      labels.push(...aopTlsLabels(x, app));
     }
   }
   return labels;

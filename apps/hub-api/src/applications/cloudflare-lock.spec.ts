@@ -1,3 +1,5 @@
+import { CLOUDFLARE_ORIGIN_PULL_CA } from "../deploy/cloudflare-origin-pull-ca";
+import { normalizeAopCa } from "../deploy/origin-lock-labels";
 import { BadRequestException } from "@nestjs/common";
 import { ApplicationsService } from "./applications.service";
 import { SetDomainOptionsSchema } from "./dto";
@@ -98,6 +100,26 @@ describe("ApplicationsService.setDomainOptions: Authenticated Origin Pulls", () 
     const v = svc({ ipAllowlist: ["cloudflare"] });
     await v.s.setDomainOptions("u1", "a1", { ipAllowlist: [] });
     expect(v.update).toHaveBeenLastCalledWith({ where: { id: "a1" }, data: { ipAllowlist: [] } });
+  });
+});
+
+describe("ApplicationsService.setDomainOptions: the owner's own origin-pull certificate", () => {
+  it("stores the certificate parsed and written again, and clears it with null or an empty text", async () => {
+    const t = svc({ ipAllowlist: ["cloudflare"] });
+    await t.s.setDomainOptions("u1", "a1", { cloudflareAop: true, cloudflareAopCa: `  pasted:\n${CLOUDFLARE_ORIGIN_PULL_CA}\n` });
+    expect(t.update).toHaveBeenLastCalledWith({ where: { id: "a1" }, data: { cloudflareAop: true, cloudflareAopCa: normalizeAopCa(CLOUDFLARE_ORIGIN_PULL_CA) } });
+    await t.s.setDomainOptions("u1", "a1", { cloudflareAopCa: null });
+    expect(t.update).toHaveBeenLastCalledWith({ where: { id: "a1" }, data: { cloudflareAopCa: null } });
+    await t.s.setDomainOptions("u1", "a1", { cloudflareAopCa: "  " });
+    expect(t.update).toHaveBeenLastCalledWith({ where: { id: "a1" }, data: { cloudflareAopCa: null } });
+  });
+
+  it("refuses a private key or anything that is not a certificate, and writes nothing", async () => {
+    for (const bad of ["hello", `${CLOUDFLARE_ORIGIN_PULL_CA}\n-----BEGIN PRIVATE KEY-----\nAA\n-----END PRIVATE KEY-----`]) {
+      const t = svc({ ipAllowlist: ["cloudflare"] });
+      await expect(t.s.setDomainOptions("u1", "a1", { cloudflareAopCa: bad })).rejects.toBeInstanceOf(BadRequestException);
+      expect(t.update).not.toHaveBeenCalled();
+    }
   });
 });
 

@@ -314,6 +314,7 @@ export function DomainOptionsCard({
   dnsChallenge = false,
   originLockOutdated = false,
   cloudflareAop = false,
+  cloudflareAopCa = null,
 }: {
   id: string;
   domain: string;
@@ -333,6 +334,8 @@ export function DomainOptionsCard({
   originLockOutdated?: boolean;
   /** Authenticated Origin Pulls on top of the lock (the proxy requires Cloudflare's client certificate). */
   cloudflareAop?: boolean;
+  /** The owner's own origin-pull certificate(s) (PEM), null = Cloudflare's shared certificate. */
+  cloudflareAopCa?: string | null;
 }) {
   const t = useT();
   const qc = useQueryClient();
@@ -343,6 +346,7 @@ export function DomainOptionsCard({
   // The Cloudflare entry is shown as its own switch, not as a line of the address list.
   const [cfLock, setCfLock] = useState(hasCloudflareLock(ipAllowlist));
   const [aop, setAop] = useState(cloudflareAop);
+  const [aopCa, setAopCa] = useState(cloudflareAopCa ?? "");
   const [ips, setIps] = useState(ipAllowlist.filter((e) => e !== CLOUDFLARE_ALLOWLIST_ENTRY).join("\n"));
   const [pfx, setPfx] = useState(pathPrefix ?? "");
   const [strip, setStrip] = useState(stripPrefix);
@@ -360,6 +364,8 @@ export function DomainOptionsCard({
         ipAllowlist: allowlistToSave(cfLock, ips),
         // the hub refuses it without the lock, and turns it off with the lock
         cloudflareAop: cfLock && aop,
+        // the owner's own certificate is sent only with Authenticated Origin Pulls on (it is kept, unused, otherwise)
+        ...(cfLock && aop ? { cloudflareAopCa: aopCa.trim() || null } : {}),
         pathPrefix: pfx.trim() || null,
         stripPrefix: strip,
         rateLimit: rlOn ? { average: Math.max(1, Number(rlAvg) || 0), burst: Math.max(1, Number(rlBurst) || 0), period: rlPeriod } : null,
@@ -433,6 +439,21 @@ export function DomainOptionsCard({
               {t("apps.cloudflareAop")}
             </label>
             <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareAopDesc")}</p>
+            {aop && (
+              <div style={{ marginTop: 8 }}>
+                <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("apps.cloudflareAopCa")}</div>
+                <textarea
+                  className="mono ph-example"
+                  value={aopCa}
+                  spellCheck={false}
+                  onChange={(e) => setAopCa(e.target.value)}
+                  placeholder="-----BEGIN CERTIFICATE-----"
+                  aria-label={t("apps.cloudflareAopCa")}
+                  style={{ width: "100%", minHeight: 72, maxHeight: 180, resize: "vertical", fontSize: 12, lineHeight: 1.5, color: "var(--c-tx)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, boxSizing: "border-box" }}
+                />
+                <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareAopCaDesc")}</p>
+              </div>
+            )}
           </>
         )}
         {cfLock && originLockOutdated && (

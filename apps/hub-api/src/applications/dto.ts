@@ -552,6 +552,8 @@ export const SetDomainOptionsSchema = z
     // Authenticated Origin Pulls on top of the Cloudflare lock (`cloudflare` in ipAllowlist): the HTTPS routers also require
     // Cloudflare's origin-pull client certificate. Turning it on is refused without the lock; removing the lock turns it off.
     cloudflareAop: z.boolean().optional(),
+    // The owner's own origin-pull certificate(s) in PEM (public certificates only, up to 5); null = Cloudflare's shared certificate.
+    cloudflareAopCa: z.string().max(32_768).nullable().optional(),
     // Path-prefix routing: must start with "/", only URL-path characters (it is interpolated into a Traefik
     // rule, so no whitespace/backtick/control chars). null/"" clears it (serve at host root).
     pathPrefix: z
@@ -582,11 +584,12 @@ export const SetDomainOptionsSchema = z
       d.forwardAuth !== undefined ||
       d.ipAllowlist !== undefined ||
       d.cloudflareAop !== undefined ||
+      d.cloudflareAopCa !== undefined ||
       d.pathPrefix !== undefined ||
       d.stripPrefix !== undefined ||
       d.dnsChallenge !== undefined ||
       d.rateLimit !== undefined,
-    { message: "provide domainRedirect, securityHeaders, gzip, forwardAuth, ipAllowlist, cloudflareAop, pathPrefix, stripPrefix, dnsChallenge and/or rateLimit" },
+    { message: "provide domainRedirect, securityHeaders, gzip, forwardAuth, ipAllowlist, cloudflareAop, cloudflareAopCa, pathPrefix, stripPrefix, dnsChallenge and/or rateLimit" },
   );
 export type SetDomainOptionsInput = z.infer<typeof SetDomainOptionsSchema>;
 

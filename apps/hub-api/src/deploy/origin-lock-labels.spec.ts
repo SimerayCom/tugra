@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildOriginLockFilesScript, buildProxySetupScript, buildRunScript, originLockWriteSteps, proxyConfigHash, traefikLabels, type AppSpec } from "./deploy-script";
 import { composeTugraLabels } from "./compose-script";
-import { CLOUDFLARE_AOP_TLS_OPTION, ipGateLabels, originLockFiles, rateLimitSourceLabels } from "./origin-lock-labels";
+import { CLOUDFLARE_AOP_TLS_OPTION, normalizeAopCa, ipGateLabels, originLockAppAopOption, originLockFiles, rateLimitSourceLabels } from "./origin-lock-labels";
 import { CLOUDFLARE_ORIGIN_PULL_CA, CLOUDFLARE_ORIGIN_PULL_CA_SHA256 } from "./cloudflare-origin-pull-ca";
 import { X509Certificate } from "node:crypto";
 
@@ -222,5 +222,50 @@ describe("Authenticated Origin Pulls: only Cloudflare's own TLS client certifica
     expect(withOpt[0]).toBe(`traefik.http.routers.${R}.${opt}`);
     expect(traefikLabels({ ...base, domain: "x.com", ipAllowlist: ["10.0.0.0/8"], cloudflareAop: true }).join("\n")).not.toContain("tls.options");
     expect(traefikLabels({ ...base, domain: "x.com", ipAllowlist: ["cloudflare"] }).join("\n")).not.toContain("tls.options");
+  });
+});
+
+describe("Authenticated Origin Pulls with the owner's own certificate", () => {
+  // a self-signed certificate, as the owner uploads to Cloudflare for the zone (public data; generated for this test)
+  const OWN = CLOUDFLARE_ORIGIN_PULL_CA; // any real certificate parses the same way; the content is what is checked below
+
+  it("normalizes a pasted bundle: whitespace and text around the blocks go, every certificate is parsed again, a key is refused", () => {
+    expect(normalizeAopCa(`\n  junk before\n${OWN}\n\n`)).toBe(new X509Certificate(OWN).toString().trim());
+    expect(normalizeAopCa(`${OWN}${OWN}`)?.match(/BEGIN CERTIFICATE/g)).toHaveLength(2);
+    expect(normalizeAopCa("")).toBeNull();
+    expect(normalizeAopCa("-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----")).toBeNull();
+    expect(normalizeAopCa(`${OWN}\n-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----`)).toBeNull();
+    expect(normalizeAopCa(Array(6).fill(OWN).join("\n"))).toBeNull();
+  });
+
+  it("an app with its own certificate gets its own TLS option in its own file; the shared option stays for the others", () => {
+    const ca = normalizeAopCa(OWN) as string;
+    const f = originLockFiles([
+      { id: "a1", ipAllowlist: ["cloudflare"], cloudflareAop: true, cloudflareAopCa: ca },
+      { id: "b2", ipAllowlist: ["cloudflare"], cloudflareAop: true },
+      { id: "c3", ipAllowlist: ["cloudflare"], cloudflareAop: false, cloudflareAopCa: ca },
+      { id: "d4", ipAllowlist: ["10.0.0.0/8"], cloudflareAop: true, cloudflareAopCa: ca },
+    ]);
+    expect(f.apps.map((x) => x.name)).toEqual(["tugra-origin-a1.yml"]);
+    const body = f.apps[0].body;
+    expect(body).toContain(`tls:\n  options:\n    ${originLockAppAopOption("a1")}:\n      clientAuth:\n        clientAuthType: RequireAndVerifyClientCert\n        caFiles:\n          - |\n`);
+    for (const line of ca.split("\n")) expect(body).toContain(`            ${line}\n`);
+    expect(body).not.toContain("middlewares:");
+  });
+
+  it("an app with operator addresses and its own certificate keeps both in its one file", () => {
+    const ca = normalizeAopCa(OWN) as string;
+    const f = originLockFiles([{ id: "a1", ipAllowlist: ["cloudflare", "203.0.113.7"], cloudflareAop: true, cloudflareAopCa: ca }]);
+    expect(f.apps).toHaveLength(1);
+    expect(f.apps[0].body).toContain("    tugra-origin-a1-ip:");
+    expect(f.apps[0].body).toContain(`    ${originLockAppAopOption("a1")}:`);
+  });
+
+  it("the routers name the app's own option when it has a certificate, the shared one otherwise", () => {
+    const own = traefikLabels({ ...base, domain: "x.com", ipAllowlist: ["cloudflare"], cloudflareAop: true, cloudflareAopCa: "x" });
+    expect(own).toContain(`traefik.http.routers.${R}.tls.options=${originLockAppAopOption("abc")}@file`);
+    expect(own.join("\n")).not.toContain(`${CLOUDFLARE_AOP_TLS_OPTION}@file`);
+    const shared = traefikLabels({ ...base, domain: "x.com", ipAllowlist: ["cloudflare"], cloudflareAop: true, cloudflareAopCa: null });
+    expect(shared).toContain(`traefik.http.routers.${R}.tls.options=${CLOUDFLARE_AOP_TLS_OPTION}@file`);
   });
 });

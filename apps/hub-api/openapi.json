@@ -16585,6 +16585,10 @@
                       "cloudflareAop": {
                         "type": "boolean"
                       },
+                      "cloudflareAopCa": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "originLockOutdated": {
                         "type": "boolean"
                       },
@@ -16960,6 +16964,7 @@
                       "forwardAuth",
                       "ipAllowlist",
                       "cloudflareAop",
+                      "cloudflareAopCa",
                       "originLockOutdated",
                       "basicAuthUsers",
                       "pathPrefix",
@@ -18171,6 +18176,10 @@
                     "cloudflareAop": {
                       "type": "boolean"
                     },
+                    "cloudflareAopCa": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -18546,6 +18555,7 @@
                     "forwardAuth",
                     "ipAllowlist",
                     "cloudflareAop",
+                    "cloudflareAopCa",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
@@ -19796,6 +19806,10 @@
                     "cloudflareAop": {
                       "type": "boolean"
                     },
+                    "cloudflareAopCa": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -20171,6 +20185,7 @@
                     "forwardAuth",
                     "ipAllowlist",
                     "cloudflareAop",
+                    "cloudflareAopCa",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
@@ -21426,6 +21441,10 @@
                     "cloudflareAop": {
                       "type": "boolean"
                     },
+                    "cloudflareAopCa": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -21801,6 +21820,7 @@
                     "forwardAuth",
                     "ipAllowlist",
                     "cloudflareAop",
+                    "cloudflareAopCa",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
@@ -31980,6 +32000,11 @@
                   "cloudflareAop": {
                     "type": "boolean"
                   },
+                  "cloudflareAopCa": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 32768
+                  },
                   "pathPrefix": {
                     "nullable": true,
                     "type": "string",
@@ -33832,6 +33857,10 @@
                         "cloudflareAop": {
                           "type": "boolean"
                         },
+                        "cloudflareAopCa": {
+                          "nullable": true,
+                          "type": "string"
+                        },
                         "originLockOutdated": {
                           "type": "boolean"
                         },
@@ -34207,6 +34236,7 @@
                         "forwardAuth",
                         "ipAllowlist",
                         "cloudflareAop",
+                        "cloudflareAopCa",
                         "originLockOutdated",
                         "basicAuthUsers",
                         "pathPrefix",
@@ -35320,6 +35350,10 @@
                     "cloudflareAop": {
                       "type": "boolean"
                     },
+                    "cloudflareAopCa": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -35695,6 +35729,7 @@
                     "forwardAuth",
                     "ipAllowlist",
                     "cloudflareAop",
+                    "cloudflareAopCa",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
@@ -36878,6 +36913,10 @@
                       "cloudflareAop": {
                         "type": "boolean"
                       },
+                      "cloudflareAopCa": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "originLockOutdated": {
                         "type": "boolean"
                       },
@@ -37253,6 +37292,7 @@
                       "forwardAuth",
                       "ipAllowlist",
                       "cloudflareAop",
+                      "cloudflareAopCa",
                       "originLockOutdated",
                       "basicAuthUsers",
                       "pathPrefix",
@@ -38521,6 +38561,10 @@
                     "cloudflareAop": {
                       "type": "boolean"
                     },
+                    "cloudflareAopCa": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -38896,6 +38940,7 @@
                     "forwardAuth",
                     "ipAllowlist",
                     "cloudflareAop",
+                    "cloudflareAopCa",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
@@ -43134,6 +43179,10 @@
                     "cloudflareAop": {
                       "type": "boolean"
                     },
+                    "cloudflareAopCa": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "originLockOutdated": {
                       "type": "boolean"
                     },
@@ -43509,6 +43558,7 @@
                     "forwardAuth",
                     "ipAllowlist",
                     "cloudflareAop",
+                    "cloudflareAopCa",
                     "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",

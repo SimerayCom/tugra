@@ -101,9 +101,15 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
     until 2029-11-01, pinned by its SHA-256 fingerprint in the source). A connection without it is refused during the
     TLS handshake, before any HTTP is read, so the gate no longer rests on addresses alone. Turn on Authenticated Origin
     Pulls for the zone in Cloudflare (SSL/TLS > Origin Server) first: with it off there, every visitor gets a TLS error.
-    It is Cloudflare's zone-level certificate, the same for every Cloudflare customer: it proves the connection comes
-    from Cloudflare, not from the owner's account, so the note above still applies. It is refused without the lock and
-    turned off with it; it applies on the next deploy.
+    By default it is Cloudflare's zone-level certificate, the same for every Cloudflare customer: it proves the connection
+    comes from Cloudflare, not from the owner's account, so the note above still applies. To close that, upload your own
+    client certificate to Cloudflare for the zone (Authenticated Origin Pulls with a custom certificate) and paste that
+    certificate, or the CA that signed it, into **Your own origin certificate** (API `"cloudflareAopCa"`, up to 5 PEM
+    certificates, never a private key). The hub parses each certificate and stores it written again; the app then gets
+    its own TLS option in its own file on the proxy (`tugra-origin-<app>-aop`), and only a connection that presents a
+    certificate signed by it gets through, so requests through another Cloudflare account are refused as well. It is
+    refused without the lock and turned off with it; it applies on the next deploy (a changed certificate shows as a
+    pending change).
   - *Where it applies.* The lock is refused for clustered apps (the swarm routing mesh replaces the address),
     tunnel-exposed apps (`cloudflared` connects from inside the server) and servers whose proxy does not take the public
     ports itself. The other direction is refused too, with the locked apps named, so a lock never turns into a silent

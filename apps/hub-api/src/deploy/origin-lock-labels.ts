@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import { CLOUDFLARE_ORIGIN_PULL_CA } from "./cloudflare-origin-pull-ca";
 import { CLOUDFLARE_ALLOWLIST_ENTRY, CLOUDFLARE_IP_RANGES, ORIGIN_LOCK_REMOVED_HEADERS, expandIpAllowlist, hasCloudflareLock } from "@tugra/shared";
 
@@ -21,13 +22,37 @@ export const CLOUDFLARE_HEADERS_MIDDLEWARE = "tugra-cloudflare-headers";
 export const CLOUDFLARE_AOP_TLS_OPTION = "tugra-cloudflare-aop";
 
 /** The router label that applies it, or none: only for an app with the Cloudflare lock that asks for it. */
-export function aopTlsLabels(router: string, ipAllowlist: readonly string[] | null | undefined, cloudflareAop: boolean | null | undefined): string[] {
-  return cloudflareAop && hasCloudflareLock(ipAllowlist) ? [`traefik.http.routers.${router}.tls.options=${CLOUDFLARE_AOP_TLS_OPTION}@file`] : [];
+export function aopTlsLabels(router: string, app: { id: string; ipAllowlist?: readonly string[] | null; cloudflareAop?: boolean | null; cloudflareAopCa?: string | null }): string[] {
+  if (!app.cloudflareAop || !hasCloudflareLock(app.ipAllowlist)) return [];
+  // the app's own certificate (in its own file) when it has one, Cloudflare's shared one otherwise
+  const option = app.cloudflareAopCa ? originLockAppAopOption(app.id) : CLOUDFLARE_AOP_TLS_OPTION;
+  return [`traefik.http.routers.${router}.tls.options=${option}@file`];
 }
 /** File name prefix of the per-app files; the reconcile removes any of them that no setting asks for and no container names any more. */
 export const ORIGIN_LOCK_APP_FILE_PREFIX = "tugra-origin-";
 export const originLockAppFile = (appId: string): string => `${ORIGIN_LOCK_APP_FILE_PREFIX}${appId}.yml`;
 export const originLockAppMiddleware = (appId: string): string => `${ORIGIN_LOCK_APP_FILE_PREFIX}${appId}-ip`;
+/** The TLS option, in the app's own file, of an app that trusts its own origin-pull certificate instead of Cloudflare's shared one. */
+export const originLockAppAopOption = (appId: string): string => `${ORIGIN_LOCK_APP_FILE_PREFIX}${appId}-aop`;
+
+/** The most certificates an app's own origin-pull bundle may hold. */
+export const AOP_CA_MAX_CERTS = 5;
+
+/**
+ * The owner's own origin-pull certificate(s), as pasted (the certificate uploaded to Cloudflare for the zone, or the CA that signed it): every
+ * PEM certificate block is parsed and written again from the parsed certificate, so the stored text is only base64 lines between the markers
+ * (it goes into the proxy's YAML). Anything that is not a certificate (a private key above all) refuses the whole text: null.
+ */
+export function normalizeAopCa(text: string): string | null {
+  if (/PRIVATE KEY/.test(text)) return null;
+  const blocks = text.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? [];
+  if (blocks.length === 0 || blocks.length > AOP_CA_MAX_CERTS) return null;
+  try {
+    return blocks.map((b) => new X509Certificate(b).toString().trim()).join("\n");
+  } catch {
+    return null;
+  }
+}
 
 /** The operator's own entries of a locked allowlist (addresses and CIDRs), once each, in their stored order. */
 function operatorRanges(entries: readonly string[] | null | undefined): string[] {
@@ -64,6 +89,18 @@ export function rateLimitSourceLabels(r: string, ipAllowlist: readonly string[] 
 /** A YAML scalar: JSON's double-quoted string is valid YAML and escapes anything an entry could carry. */
 const q = (s: string): string => JSON.stringify(s);
 
+/** A Traefik TLS option that requires a client certificate signed by one of `pem`'s certificates (inline, a YAML block scalar). */
+function clientAuthYaml(name: string, pem: string): string[] {
+  return [
+    `    ${name}:`,
+    "      clientAuth:",
+    "        clientAuthType: RequireAndVerifyClientCert",
+    "        caFiles:",
+    "          - |",
+    ...pem.trim().split("\n").map((l) => `            ${l}`),
+  ];
+}
+
 function allowListYaml(name: string, ranges: readonly string[]): string[] {
   return [`    ${name}:`, "      ipAllowList:", "        sourceRange:", ...ranges.map((r) => `          - ${q(r)}`)];
 }
@@ -82,7 +119,7 @@ export interface OriginLockFiles {
  * the Cloudflare entry is ignored). The shared file is written on every server the reconcile reaches, locked apps or not, so a lock
  * switched on later finds it in place.
  */
-export function originLockFiles(apps: ReadonlyArray<{ id: string; ipAllowlist: readonly string[] | null | undefined }>, ranges: readonly string[] = CLOUDFLARE_IP_RANGES): OriginLockFiles {
+export function originLockFiles(apps: ReadonlyArray<{ id: string; ipAllowlist: readonly string[] | null | undefined; cloudflareAop?: boolean | null; cloudflareAopCa?: string | null }>, ranges: readonly string[] = CLOUDFLARE_IP_RANGES): OriginLockFiles {
   const head = "# Written by Tugra (Cloudflare lock). Rewritten in place when Cloudflare's ranges change; do not edit.";
   const shared = [
     head,
@@ -97,22 +134,24 @@ export function originLockFiles(apps: ReadonlyArray<{ id: string; ipAllowlist: r
     // Authenticated Origin Pulls (see CLOUDFLARE_AOP_TLS_OPTION): defined here for every server, used only by the routers that name it
     "tls:",
     "  options:",
-    `    ${CLOUDFLARE_AOP_TLS_OPTION}:`,
-    "      clientAuth:",
-    "        clientAuthType: RequireAndVerifyClientCert",
-    "        caFiles:",
-    "          - |",
-    ...CLOUDFLARE_ORIGIN_PULL_CA.trim().split("\n").map((l) => `            ${l}`),
+    ...clientAuthYaml(CLOUDFLARE_AOP_TLS_OPTION, CLOUDFLARE_ORIGIN_PULL_CA),
     "",
   ].join("\n");
   const out: OriginLockFiles["apps"] = [];
   for (const a of [...apps].sort((x, y) => x.id.localeCompare(y.id))) {
     if (!hasCloudflareLock(a.ipAllowlist)) continue;
     const own = operatorRanges(a.ipAllowlist);
-    if (!own.length) continue;
+    // the owner's own origin-pull certificate, parsed again here: a stored text that no longer parses defines no option (fail-closed)
+    const ca = a.cloudflareAop && a.cloudflareAopCa ? normalizeAopCa(a.cloudflareAopCa) : null;
+    if (!own.length && !ca) continue;
     out.push({
       name: originLockAppFile(a.id),
-      body: [head, "http:", "  middlewares:", ...allowListYaml(originLockAppMiddleware(a.id), [...new Set([...ranges, ...own])]), ""].join("\n"),
+      body: [
+        head,
+        ...(own.length ? ["http:", "  middlewares:", ...allowListYaml(originLockAppMiddleware(a.id), [...new Set([...ranges, ...own])])] : []),
+        ...(ca ? ["tls:", "  options:", ...clientAuthYaml(originLockAppAopOption(a.id), ca)] : []),
+        "",
+      ].join("\n"),
     });
   }
   return { shared, apps: out };

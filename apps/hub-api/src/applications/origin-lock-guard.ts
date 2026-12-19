@@ -69,7 +69,7 @@ export async function originLockFilesFor(prisma: Pick<PrismaService, "applicatio
   });
   const locked = await prisma.application.findMany({
     where: { clusterId: null, ipAllowlist: { has: CLOUDFLARE_ALLOWLIST_ENTRY } },
-    select: { id: true, serverId: true, ipAllowlist: true },
+    select: { id: true, serverId: true, ipAllowlist: true, cloudflareAop: true, cloudflareAopCa: true },
   });
   return {
     ...originLockFiles(locked.filter((a) => a.serverId === serverId)),

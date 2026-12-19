@@ -2361,6 +2361,8 @@ export interface Application {
   originLockOutdated?: boolean;
   /** Authenticated Origin Pulls on top of the Cloudflare lock. */
   cloudflareAop?: boolean;
+  /** The owner's own origin-pull certificate(s) (PEM), null = Cloudflare's shared certificate. */
+  cloudflareAopCa?: string | null;
   basicAuthUsers: string[]; // usernames only (password hashes never returned)
   pathPrefix: string | null;
   stripPrefix: boolean;

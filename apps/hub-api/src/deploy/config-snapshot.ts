@@ -86,6 +86,8 @@ export interface ConfigSnapshot {
   originLock?: string;
   /** Authenticated Origin Pulls on top of the lock (Cloudflare's client certificate required); emitted only when on. */
   originPull?: boolean;
+  /** Fingerprint of the owner's own origin-pull certificate, when the app trusts it instead of Cloudflare's. */
+  originPullCa?: string;
   preDeployHook?: string;
   postDeployHook?: string;
   /** config mount target → 12-hex fingerprint of its (placeholder) content — never stored verbatim. */
@@ -168,6 +170,7 @@ const SCALAR_FIELDS = [
   "postDeployHook",
   "originLock",
   "originPull",
+  "originPullCa",
 ] as const;
 
 /** Defaults of the git/build toggles: a snapshot taken before they existed (undefined) must not diff as a change
@@ -258,6 +261,8 @@ export function buildConfigSnapshot(spec: AppSpec): ConfigSnapshot {
     ...(spec.source === "COMPOSE" && spec.postDeployCommand?.trim() ? { postDeployHook: `${spec.postDeployCommand.trim().length}:${fingerprint(spec.postDeployCommand.trim())}` } : {}),
     ...(hasCloudflareLock(spec.ipAllowlist) ? { originLock: CLOUDFLARE_RANGES_TAG } : {}),
     ...(spec.cloudflareAop && hasCloudflareLock(spec.ipAllowlist) ? { originPull: true } : {}),
+    // the owner's own certificate: a fingerprint, so a changed certificate is a change to deploy
+    ...(spec.cloudflareAop && hasCloudflareLock(spec.ipAllowlist) && spec.cloudflareAopCa ? { originPullCa: fingerprint(spec.cloudflareAopCa) } : {}),
     ...(spec.networks && spec.networks.length ? { networks: [...spec.networks].sort() } : {}),
     ...(spec.extraDomains && spec.extraDomains.length ? { extraDomains: [...spec.extraDomains].sort() } : {}),
     ...(spec.serviceDomains && spec.serviceDomains.length

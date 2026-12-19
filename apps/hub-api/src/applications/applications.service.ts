@@ -23,6 +23,7 @@ import { AGENT_FEATURE_CMD_JOURNAL, CLOUDFLARE_ALLOWLIST_ENTRY, hasCloudflareLoc
 import { composeOpenPorts, type ComposeOpenPort } from "../deploy/compose-open-ports";
 import { asksFixedAddress } from "../deploy/proxy-network";
 import { CLOUDFLARE_LOCK_CLUSTER_REFUSAL, originLockOutdated, originLockRecordAfter, originLockTagOf } from "./origin-lock-guard";
+import { AOP_CA_MAX_CERTS, normalizeAopCa } from "../deploy/origin-lock-labels";
 import { APP_MOVE_TERMINAL, assertNoActiveMove, findActiveMove } from "../common/app-move-guard";
 import { AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
 import { DeployLeaseService } from "./deploy-lease.service";
@@ -404,6 +405,8 @@ export const AppViewSchema = z.object({
   ipAllowlist: z.array(z.string()),
   // Authenticated Origin Pulls on top of the Cloudflare lock (the HTTPS routers require Cloudflare's client certificate)
   cloudflareAop: z.boolean(),
+  // the owner's own origin-pull certificate(s) (public PEM), null = Cloudflare's shared certificate
+  cloudflareAopCa: z.string().nullable(),
   // The allowlist holds the Cloudflare lock but the serving container does not admit what it asks for (rendered before the lock was turned on,
   // or with older Cloudflare ranges): the panel says so until a deploy, or the hub's refresh, applies it.
   originLockOutdated: z.boolean(),
@@ -4966,6 +4969,7 @@ export class ApplicationsService {
         forwardAuth: app.forwardAuth,
         ipAllowlist: app.ipAllowlist ?? [],
         cloudflareAop: app.cloudflareAop,
+        cloudflareAopCa: app.cloudflareAopCa,
         basicAuthUsers: parseBasicAuthUsers(app.basicAuthUsers),
         rateLimit: parseRateLimit(app.rateLimit),
         redirects: parseRedirects(app.redirects),
@@ -6407,7 +6411,7 @@ export class ApplicationsService {
   async setDomainOptions(
     userId: string,
     id: string,
-    opts: { domainRedirect?: "www" | "root" | "both" | null; securityHeaders?: boolean; gzip?: boolean; forwardAuth?: string | null; ipAllowlist?: string[]; cloudflareAop?: boolean; pathPrefix?: string | null; stripPrefix?: boolean; dnsChallenge?: boolean; rateLimit?: { average: number; burst: number; period: "1s" | "1m" | "1h" } | null },
+    opts: { domainRedirect?: "www" | "root" | "both" | null; securityHeaders?: boolean; gzip?: boolean; forwardAuth?: string | null; ipAllowlist?: string[]; cloudflareAop?: boolean; cloudflareAopCa?: string | null; pathPrefix?: string | null; stripPrefix?: boolean; dnsChallenge?: boolean; rateLimit?: { average: number; burst: number; period: "1s" | "1m" | "1h" } | null },
   ): Promise<void> {
     const app = await this.requireMutate(userId, id);
     this.assertNotAdopted(app, "domain options");
@@ -6427,6 +6431,15 @@ export class ApplicationsService {
     if (opts.cloudflareAop === true && !lockedAfter) throw new BadRequestException("Authenticated Origin Pulls needs the Cloudflare lock: add \"cloudflare\" to the IP allowlist first");
     if (opts.cloudflareAop !== undefined) data.cloudflareAop = opts.cloudflareAop;
     else if (!lockedAfter && app.cloudflareAop) data.cloudflareAop = false;
+    // the owner's own certificate: parsed and written again (only certificates, never a key); kept when the lock goes, used only with it
+    if (opts.cloudflareAopCa !== undefined) {
+      if (opts.cloudflareAopCa === null || opts.cloudflareAopCa.trim() === "") data.cloudflareAopCa = null;
+      else {
+        const ca = normalizeAopCa(opts.cloudflareAopCa);
+        if (!ca) throw new BadRequestException(`the origin certificate must be 1 to ${AOP_CA_MAX_CERTS} PEM certificates (BEGIN CERTIFICATE), and no private key`);
+        data.cloudflareAopCa = ca;
+      }
+    }
     if (opts.pathPrefix !== undefined) data.pathPrefix = opts.pathPrefix;
     if (opts.stripPrefix !== undefined) data.stripPrefix = opts.stripPrefix;
     if (opts.rateLimit !== undefined) data.rateLimit = opts.rateLimit === null ? Prisma.JsonNull : (opts.rateLimit as unknown as Prisma.InputJsonValue);
@@ -7189,6 +7202,7 @@ export class ApplicationsService {
       forwardAuth: app.forwardAuth,
       ipAllowlist: app.ipAllowlist ?? [],
       cloudflareAop: app.cloudflareAop,
+      cloudflareAopCa: app.cloudflareAopCa,
       basicAuthUsers: parseBasicAuthUsers(app.basicAuthUsers),
       pathPrefix: app.pathPrefix ?? null,
       stripPrefix: app.stripPrefix ?? true,
@@ -7644,6 +7658,7 @@ export class ApplicationsService {
       forwardAuth: app.forwardAuth,
       ipAllowlist: app.ipAllowlist ?? [],
       cloudflareAop: app.cloudflareAop ?? false,
+      cloudflareAopCa: app.cloudflareAopCa ?? null,
       originLockOutdated: originLockOutdated(app),
       ...(extras?.composeOpenPorts ? { composeOpenPorts: extras.composeOpenPorts } : {}),
       basicAuthUsers: (parseBasicAuthUsers(app.basicAuthUsers) ?? []).map((u) => u.user),

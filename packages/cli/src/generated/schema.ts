@@ -20001,6 +20001,7 @@ export interface operations {
                         forwardAuth: string | null;
                         ipAllowlist: string[];
                         cloudflareAop: boolean;
+                        cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -20393,6 +20394,7 @@ export interface operations {
                         forwardAuth: string | null;
                         ipAllowlist: string[];
                         cloudflareAop: boolean;
+                        cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -20886,6 +20888,7 @@ export interface operations {
                         forwardAuth: string | null;
                         ipAllowlist: string[];
                         cloudflareAop: boolean;
+                        cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -21334,6 +21337,7 @@ export interface operations {
                         forwardAuth: string | null;
                         ipAllowlist: string[];
                         cloudflareAop: boolean;
+                        cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -27925,6 +27929,7 @@ export interface operations {
                     forwardAuth?: string | null;
                     ipAllowlist?: ("cloudflare" | string)[];
                     cloudflareAop?: boolean;
+                    cloudflareAopCa?: string | null;
                     pathPrefix?: string | null;
                     stripPrefix?: boolean;
                     dnsChallenge?: boolean;
@@ -28778,6 +28783,7 @@ export interface operations {
                             forwardAuth: string | null;
                             ipAllowlist: string[];
                             cloudflareAop: boolean;
+                            cloudflareAopCa: string | null;
                             originLockOutdated: boolean;
                             composeOpenPorts?: {
                                 service: string;
@@ -29155,6 +29161,7 @@ export interface operations {
                         forwardAuth: string | null;
                         ipAllowlist: string[];
                         cloudflareAop: boolean;
+                        cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -29601,6 +29608,7 @@ export interface operations {
                         forwardAuth: string | null;
                         ipAllowlist: string[];
                         cloudflareAop: boolean;
+                        cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -30105,6 +30113,7 @@ export interface operations {
                         forwardAuth: string | null;
                         ipAllowlist: string[];
                         cloudflareAop: boolean;
+                        cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;
@@ -32367,6 +32376,7 @@ export interface operations {
                         forwardAuth: string | null;
                         ipAllowlist: string[];
                         cloudflareAop: boolean;
+                        cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
                         composeOpenPorts?: {
                             service: string;

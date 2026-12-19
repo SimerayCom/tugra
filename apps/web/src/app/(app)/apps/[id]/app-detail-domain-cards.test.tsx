@@ -122,6 +122,25 @@ describe("DomainOptionsCard: Only through Cloudflare", () => {
     await waitFor(() => expect(saveOpts).toHaveBeenCalledWith("a1", expect.objectContaining({ ipAllowlist: [], cloudflareAop: false })));
   });
 
+  it("offers the owner's own certificate only with Authenticated Origin Pulls on, and saves it", async () => {
+    const saveOpts = vi.spyOn(api, "setAppDomainOptions").mockResolvedValue({} as never);
+    wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} />);
+    expect(screen.queryByLabelText(/Your own origin certificate/)).toBeNull();
+    fireEvent.click(screen.getByLabelText(/Require Cloudflare's certificate/));
+    fireEvent.change(screen.getByLabelText(/Your own origin certificate/), { target: { value: "  -----BEGIN CERTIFICATE-----\nAA\n-----END CERTIFICATE-----\n" } });
+    expect(screen.getByText(/never the private key/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveOpts).toHaveBeenCalledWith("a1", expect.objectContaining({ cloudflareAop: true, cloudflareAopCa: "-----BEGIN CERTIFICATE-----\nAA\n-----END CERTIFICATE-----" })));
+  });
+
+  it("does not send the certificate while Authenticated Origin Pulls is off", async () => {
+    const saveOpts = vi.spyOn(api, "setAppDomainOptions").mockResolvedValue({} as never);
+    wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} cloudflareAopCa="PEM" />);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveOpts).toHaveBeenCalled());
+    expect(saveOpts.mock.calls[0][1]).not.toHaveProperty("cloudflareAopCa");
+  });
+
   it("offers no Apply now button when the lock is current", () => {
     wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} />);
     expect(screen.queryByRole("button", { name: "Apply now" })).toBeNull();
