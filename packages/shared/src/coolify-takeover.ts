@@ -860,7 +860,7 @@ export interface ProjectMoveItemView {
   phase: string;
   /** Where the item answers on the target right after its move, before DNS changes (the target's address or the app's generated host). */
   tempAddress?: string | null;
-  /** A database's dump or restore in progress: bytes that moved so far, and the total when it is known exactly (never an estimate). */
+  /** A database's dump or restore, or an item's image travelling to the target: what moved so far, and the total when it is known exactly (never an estimate). */
   progress?: ProjectMoveItemProgress;
   /**
    * A database whose data is being dumped or restored: the bytes moved so far, counted by the pipe itself. Bytes only, never a percentage
@@ -870,12 +870,17 @@ export interface ProjectMoveItemView {
 }
 
 export interface ProjectMoveItemProgress {
-  step: "backup" | "restore";
+  /** `image`: the item's local image is travelling to the target in parts, before the item starts there. */
+  step: "backup" | "restore" | "image";
   bytes: number;
-  /** Known only for a restore (the size of the backup's main object); a dump has no known total, so no percentage is ever shown for it. */
+  /** Known only for a restore (the size of the backup's main object); a dump has no known total, so no percentage is ever shown for it. An image's packed size is not known until its last part, so it is null there too. */
   total: number | null;
   /** `main_database`: the counter meters the main database's object only; the cluster's other databases are restored after it, unmetered. */
   scope?: "main_database";
+  /** An image: the parts sent of all the parts it was cut into (a percentage, a rate and the time left are read from them). */
+  parts?: { done: number; total: number };
+  /** An image: when this image began to travel (ISO). */
+  startedAt?: string;
 }
 
 /** One line of the verification report. `code` is a fixed code (the web maps it to text); `ok` false blocks "completed". */

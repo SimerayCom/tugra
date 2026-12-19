@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { ApiError } from "./api";
-import { ackBody, blockersOf, splitAckBlockers, moveCanCancel, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, warningVars, soleServerName, targetServers } from "./project-server-move";
+import { ackBody, blockersOf, imageCarryStats, splitAckBlockers, moveCanCancel, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, warningVars, soleServerName, targetServers } from "./project-server-move";
 
 describe("phases", () => {
   it("a move is active until it ends; cancel only before an app is cut over", () => {
@@ -104,5 +104,25 @@ describe("warningVars", () => {
     expect(warningVars("db_published_port_writers", "cache|6482|3")).toEqual({ ref: "cache", name: "cache", port: "6482", clients: "3" });
     expect(parseWarning("db_published_port_writers:cache|6482|?")).toEqual({ code: "db_published_port_writers", ref: "cache|6482|?" });
     expect(warningVars("db_published_port_writers", "cache|6482|?").clients).toBe("?");
+  });
+});
+
+describe("imageCarryStats", () => {
+  const T0 = Date.parse("2026-12-19T10:00:00.000Z");
+  const p = (done: number, total: number, bytes: number) => ({ step: "image" as const, bytes, total: null, parts: { done, total }, startedAt: new Date(T0).toISOString() });
+
+  it("reads the percentage from the parts, the rate from the bytes sent and the time left from the pace so far", () => {
+    // 1 of 4 parts, 100 MiB in 10 s: 25 %, 10 MiB/s, three more parts at 10 s each
+    expect(imageCarryStats(p(1, 4, 100 * 1024 ** 2), T0 + 10_000)).toEqual({ pct: 25, bytesPerSec: 10 * 1024 ** 2, etaSec: 30 });
+  });
+
+  it("says nothing it cannot know: no rate before any time has passed, no time left once every part is sent", () => {
+    expect(imageCarryStats(p(1, 4, 1000), T0)).toEqual({ pct: 25, bytesPerSec: null, etaSec: null });
+    expect(imageCarryStats(p(4, 4, 4000), T0 + 8_000)).toEqual({ pct: 100, bytesPerSec: 500, etaSec: null });
+  });
+
+  it("a progress without parts or a start (a database's) has no image figures", () => {
+    expect(imageCarryStats({ step: "backup", bytes: 5, total: null }, T0)).toBeNull();
+    expect(imageCarryStats({ ...p(1, 4, 5), startedAt: "garbage" }, T0 + 1000)).toEqual({ pct: 25, bytesPerSec: null, etaSec: null });
   });
 });

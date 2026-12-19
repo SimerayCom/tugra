@@ -71,12 +71,13 @@ describe("ImageCarryService.ensureOnTarget", () => {
 
   it("saves on the source, moves every part through the relay, loads on the target and accepts only the same id", async () => {
     const { svc, cmds, transfers, input } = make({ parts: 3 });
-    const progress: Array<[number, number]> = [];
-    const r = await svc.ensureOnTarget(input({ onProgress: (d: number, t: number) => progress.push([d, t]) }));
+    const progress: Array<[number, number, number]> = [];
+    const r = await svc.ensureOnTarget(input({ onProgress: (d: number, t: number, b: number) => progress.push([d, t, b]) }));
     expect(r).toEqual({ transferred: true, imageId: ID, sizeBytes: 2 * GIB });
     expect(transfers.transfer).toHaveBeenCalledTimes(3);
     expect(transfers.transfer).toHaveBeenCalledWith(expect.objectContaining({ moveId: MOVE, idx: IMAGE_IDX_BASE, part: 2, srcServerId: "s1", dstServerId: "s2", size: 1000 }));
-    expect(progress).toEqual([[1, 3], [2, 3], [3, 3]]);
+    // the bytes are the parts' own sizes, added up as each arrives
+    expect(progress).toEqual([[1, 3, 1000], [2, 3, 2000], [3, 3, 3000]]);
     const save = cmds.findIndex((c) => c.script.includes("docker save"));
     const load = cmds.findIndex((c) => c.script.includes("docker load"));
     expect(cmds[save].server).toBe("s1");

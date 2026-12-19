@@ -295,7 +295,11 @@
     "restore": "{bytes} of {total} loaded",
     "restoreNoTotal": "{bytes} loaded",
     "restoreMain": "Main database: {bytes} of {total} loaded; the cluster's other databases follow",
-    "restoreMainNoTotal": "Main database: {bytes} loaded; the cluster's other databases follow"
+    "restoreMainNoTotal": "Main database: {bytes} loaded; the cluster's other databases follow",
+    "image": "Image: {pct}% ({done} of {total} parts, {bytes})",
+    "imageRate": "{rate}/s, about {eta} left",
+    "imageLoading": "Image sent ({bytes}); loading it on the target server",
+    "imageNoParts": "Image: {bytes} sent"
   },
   "ackMongoReplicaSet": "I understand the MongoDB replica set becomes a single node on the new server.",
   "itemBytes": {

@@ -2,7 +2,7 @@ import { endpointUrl, shq, type S3Config } from "../backups/destination";
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
 import { Prisma, type ProjectMove } from "@prisma/client";
-import type { ProjectMoveFailureCode, ProjectMoveItemView, RollbackRemainingItem } from "@tugra/shared";
+import type { ProjectMoveFailureCode, ProjectMoveItemProgress, ProjectMoveItemView, RollbackRemainingItem } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
@@ -451,9 +451,12 @@ export class ProjectMoveRunnerService {
     /** Who and where a database copy is, for the steps of {@link DbMoveService} (the copy exists from the "created" stage on). */
     const dbCtx = (it: ProjectMoveItemView, st: StoredPlan["dbs"][string]): DbMoveCtx => ({ moveId: row.id, actor: row.actorId, name: it.name, srcId: it.refId, copyId: st.targetDbId!, sourceServerId: row.sourceServerId, targetServerId: row.targetServerId });
     /** A Tugra-owned local image (an adopted item keeps its exact image only on its own server) goes to the target BEFORE anything is started there. */
-    const carryImages = async (refs: string[]): Promise<void> => {
+    const carryImages = async (refs: string[], on: { progress?: ProjectMoveItemProgress }): Promise<void> => {
       for (const ref of refs) {
         if (await cancelled()) throw new StepError("cancelled");
+        // each part's progress is written in turn (never two writes racing), and the last one is awaited before it is cleared
+        let writes: Promise<void> = Promise.resolve();
+        const startedAt = new Date().toISOString();
         try {
           await this.images.ensureOnTarget({
             moveId: row.id,
@@ -461,13 +464,22 @@ export class ProjectMoveRunnerService {
             srcServerId: row.sourceServerId,
             dstServerId: row.targetServerId,
             ref,
-            onProgress: () => void this.prisma.projectMove.update({ where: { id: row.id }, data: { heartbeatAt: new Date() } }).catch(() => undefined),
+            onProgress: (done, total, bytes) => {
+              on.progress = { step: "image", bytes, total: null, parts: { done, total }, startedAt };
+              writes = writes.then(() => save()).then(() => this.prisma.projectMove.update({ where: { id: row.id }, data: { heartbeatAt: new Date() } })).then(() => undefined, () => undefined);
+            },
           });
         } catch (e) {
           if (!(e instanceof ImageCarryError)) throw e;
           this.log.warn(`project move image carry failed (${e.reason})`);
           await this.audit.log({ actor: "system", action: "project.move.image-carry-failed", target: row.id, meta: { reason: e.reason, image: ref, detail: e.message } }).catch(() => undefined);
           throw new StepError(e.reason === "agent_offline" ? "agent_offline" : e.reason === "transfer_stalled" ? "transfer_stalled" : "image_carry_failed");
+        } finally {
+          await writes;
+          if (on.progress) {
+            delete on.progress;
+            await save().catch(() => undefined);
+          }
         }
       }
     };
@@ -534,7 +546,7 @@ export class ProjectMoveRunnerService {
             // the copy starts WITHOUT a published port: it is written, with the container recreated, only once the data on it is verified and
             // while the fence still refuses everybody (DbMoveService.afterRestore), so no client reaches the port before the fence exists
             // the copy runs the image of the source, never a re-resolved tag: a local one has to be on the target first
-            await carryImages(localImageRefsIn(cur.image));
+            await carryImages(localImageRefsIn(cur.image), st);
             const view = await this.databases.provision(row.actorId, copyId);
             if (view.status !== "RUNNING") throw new StepError("db_copy_failed");
           } else if (cur?.status !== "RUNNING") {
@@ -788,7 +800,7 @@ export class ProjectMoveRunnerService {
         await this.assertFences(plan, sourceDbIds); // the app moves only while every database it used is still locked against writes
         const appRow = await this.prisma.application.findUnique({ where: { id: it.refId }, select: { name: true, image: true, composeFile: true } });
         // an app (or a compose member) that runs a Tugra-owned local image gets that image on the target before the app move deploys it there
-        await carryImages(localImageRefsIn(appRow?.image, appRow?.composeFile));
+        await carryImages(localImageRefsIn(appRow?.image, appRow?.composeFile), st);
         const name = appRow?.name ?? it.name;
         const started = await this.appMoves
           .start(row.actorId, it.refId, { targetServerId: row.targetServerId, acknowledge: { ...plan.acks, ...(st.hadDbNetwork ? { dbNetworkCarried: true } : {}) } as typeof plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: name }, { parentId: row.id, ...(st.deferDomains ? { deferDomains: true } : {}) }) // the project move owns the archive this leaves: marked IN the insert
@@ -1734,7 +1746,7 @@ export class ProjectMoveRunnerService {
       }
       const st = plan.apps[i.refId];
       const phase = !st ? i.phase : st.stage === "pending" ? "pending" : st.stage === "unlinked" || st.stage === "unlinking" ? "preparing" : st.stage === "redeployed" ? "moved" : "moving";
-      return { ...i, phase, childId: st?.moveId ?? i.childId };
+      return { ...i, phase, childId: st?.moveId ?? i.childId, ...(st?.progress ? { progress: st.progress } : {}) };
     });
   }
 }

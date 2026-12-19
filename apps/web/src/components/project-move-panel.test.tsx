@@ -778,6 +778,23 @@ describe("ProjectMovePanel: a database's dump and restore show their bytes", () 
     expect((await screen.findByTestId("project-move-progress-d1")).textContent).toBe("Main database: 512 MiB of 2.0 GiB loaded; the cluster's other databases follow");
   });
 
+  it("an app's image on its way shows its percentage, parts and bytes, the rate and the time left", async () => {
+    const startedAt = new Date(Date.now() - 20_000).toISOString();
+    const progress = { step: "image" as const, bytes: 200 * 1024 ** 2, total: null, parts: { done: 2, total: 8 }, startedAt };
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ items: [{ kind: "application", refId: "a1", name: "web", childId: null, phase: "preparing", tempAddress: null, progress }] })]);
+    show();
+    const text = (await screen.findByTestId("project-move-progress-a1")).textContent ?? "";
+    // the render reads the clock a few ms after the start was written: 200 MiB in a little over 20 s, six parts left at that pace
+    expect(text).toMatch(/^Image: 25% \(2 of 8 parts, 200 MiB\) · (10|10\.0|9\.9) MiB\/s, about 60 s left$/);
+  });
+
+  it("an image whose parts have all arrived says it is being loaded on the target", async () => {
+    const progress = { step: "image" as const, bytes: 3 * 1024 ** 3, total: null, parts: { done: 4, total: 4 }, startedAt: new Date(Date.now() - 60_000).toISOString() };
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ items: [{ kind: "database", refId: "d1", name: "main-db", childId: "c", phase: "creating", tempAddress: null, progress }] })]);
+    show();
+    expect((await screen.findByTestId("project-move-progress-d1")).textContent).toBe("Image sent (3.0 GiB); loading it on the target server");
+  });
+
   it("an item without progress shows none", async () => {
     vi.spyOn(api, "projectMoveList").mockResolvedValue([move()]);
     show();

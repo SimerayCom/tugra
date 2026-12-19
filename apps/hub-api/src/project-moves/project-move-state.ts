@@ -117,6 +117,8 @@ export type AppStage = "pending" | "unlinking" | "unlinked" | "moving" | "moved"
 export interface StoredApp {
   stage: AppStage;
   moveId?: string;
+  /** How far the image this app waits on has travelled (parts and bytes); cleared when the image is on the target. */
+  progress?: ProjectMoveItemProgress;
   /** The managed-database links the move removed and puts back on the copies: envVar and the SOURCE database id. */
   links: Array<{ envVar: string; databaseId: string; /** Redis: the logical database the app's connection string names. */ dbIndex?: number }>;
   hadDbNetwork: boolean;

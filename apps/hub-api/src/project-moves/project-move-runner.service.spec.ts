@@ -370,9 +370,12 @@ function make(o: Opts = {}) {
   };
   const carry = { carry: jest.fn(async (i: { dstVolume: string }) => { w.calls.push(`carry:${i.dstVolume}`); if (o.failCarry) throw new VolumeCarryError("pack_failed"); }) };
   const images = {
-    ensureOnTarget: jest.fn(async (i: { ref: string; srcServerId: string; dstServerId: string; onProgress?: (d: number, t: number) => void }) => {
+    ensureOnTarget: jest.fn(async (i: { ref: string; srcServerId: string; dstServerId: string; onProgress?: (d: number, t: number, b: number) => void }) => {
       w.calls.push(`image.carry:${i.ref}:${i.srcServerId}->${i.dstServerId}`);
-      i.onProgress?.(1, 1);
+      // a real part takes seconds to cross: the runner has written the first part's progress before the second arrives
+      i.onProgress?.(1, 2, 500);
+      await new Promise((r) => setTimeout(r, 0));
+      i.onProgress?.(2, 2, 1000);
       if (o.imageFail) throw new ImageCarryError(o.imageFail, `worded reason for ${i.ref}`);
       return { transferred: true, imageId: "sha256:x", sizeBytes: 1 };
     }),
@@ -1704,6 +1707,31 @@ describe("ProjectMoveRunnerService: Tugra-owned local images travel before anyth
     await svc.run("pm1");
     expect(w.move.phase).toBe("COMPLETED");
     expect(w.calls).toEqual([`image.carry:${APPREF}:s1->s2`, "appmove.start:a1", `image.carry:${SVCREF}:s1->s2`, "appmove.start:a2"]);
+  });
+
+  const imageProgress = (prisma: { projectMove: { update: jest.Mock } }, kind: string) =>
+    prisma.projectMove.update.mock.calls
+      .flatMap((c) => ((c[0] as { data: { items?: Array<{ kind: string; progress?: { step: string } }> } }).data.items ?? []).filter((i) => i.kind === kind && i.progress?.step === "image"))
+      .map((i) => i.progress as { step: string; bytes: number; total: number | null; parts: { done: number; total: number }; startedAt: string });
+
+  it("while an app's image travels its item says how many parts and bytes have moved, and when the carry began; nothing is left after it", async () => {
+    const { svc, w, prisma } = make({ items: "plain", plan: { dbs: {} }, appImage: APPREF });
+    (w.move.items as unknown[]).splice(0, 1);
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    const seen = imageProgress(prisma as never, "application");
+    expect(seen.map((p) => [p.parts.done, p.parts.total, p.bytes])).toEqual(expect.arrayContaining([[1, 2, 500], [2, 2, 1000]]));
+    expect(seen.every((p) => p.total === null && !Number.isNaN(Date.parse(p.startedAt)))).toBe(true);
+    expect((w.move.items as Array<{ progress?: unknown }>).every((i) => i.progress === undefined)).toBe(true);
+    expect(planOf(w).apps.a1.progress).toBeUndefined();
+  });
+
+  it("a database's image shows the same progress on the database's item", async () => {
+    const { svc, w, prisma } = make({ dbImage: DBREF });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(imageProgress(prisma as never, "database").map((p) => p.parts.done)).toEqual(expect.arrayContaining([1, 2]));
+    expect(planOf(w).dbs.d1.progress).toBeUndefined();
   });
 
   it("a registry image is never carried", async () => {

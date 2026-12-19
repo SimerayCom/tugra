@@ -52,7 +52,8 @@ export interface ImageCarryInput {
   /** A Tugra-owned local tag (`localhost/tugra-exact/...`). */
   ref: string;
   /** Called after every part that reached the target (done of total), so the caller can keep its heartbeat. */
-  onProgress?: (done: number, total: number) => void;
+  /** After each part: parts done, parts in all, and the bytes of the parts sent so far (what really crossed, compressed). */
+  onProgress?: (done: number, total: number, bytes: number) => void;
 }
 
 export interface ImageCarryResult {
@@ -180,6 +181,7 @@ export class ImageCarryService {
     const pk = packed.exitCode === 0 ? parseImagePacked(packed.output) : null;
     if (!pk) throw new ImageCarryError("pack_failed", `the image "${i.ref}" could not be packed on the source server`);
 
+    let sent = 0;
     for (let p = 0; p < pk.parts; p++) {
       const st = await this.cmd(i.srcServerId, buildMovePartStatScript(i.moveId, i.idx, p), MOVE_TIMEOUTS.stat);
       const info = st.exitCode === 0 ? parseMovePart(st.output) : null;
@@ -187,7 +189,8 @@ export class ImageCarryService {
       await this.part(i, p, info);
       // freed only after both ends succeeded; a failed drop is harmless (the staging directory is removed afterwards)
       await this.agentWs.sendCommand(i.srcServerId, buildMoveSourcePartDropScript(i.moveId, i.idx, p), "backup", MOVE_TIMEOUTS.drop).catch(() => undefined);
-      i.onProgress?.(p + 1, pk.parts);
+      sent += info.size;
+      i.onProgress?.(p + 1, pk.parts, sent);
     }
 
     const loaded = await this.cmd(i.dstServerId, buildImageLoadScript({ moveId: i.moveId, idx: i.idx, ref: i.ref, parts: pk.parts }), MOVE_TIMEOUTS.apply(sizeBytes));

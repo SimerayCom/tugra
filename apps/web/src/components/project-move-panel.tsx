@@ -2,14 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ProjectMoveCheck, ProjectMoveView } from "@tugra/shared";
+import type { ProjectMoveCheck, ProjectMoveItemProgress, ProjectMoveView } from "@tugra/shared";
 import { api, type ProjectMoveDbPortChoice, type ProjectMovePreviewView } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { codeText, detailVars } from "../lib/app-move";
-import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, warningVars, splitAckBlockers, targetServers, type AckItem, type MoveAckKey } from "../lib/project-server-move";
+import { MOVE_ACKS, ackBody, blockersOf, imageCarryStats, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, warningVars, splitAckBlockers, targetServers, type AckItem, type MoveAckKey } from "../lib/project-server-move";
 import { fmtBytes } from "../lib/fleet";
 import { formatDateTime } from "../lib/format-time";
-import { formatBytes } from "../lib/import";
+import { formatBytes, formatDuration } from "../lib/import";
 import { Badge, Btn, SectionCard, Working } from "./ui";
 import { Checkbox, Select } from "./form";
 import { useConfirm } from "./confirm";
@@ -103,6 +103,16 @@ function EarlierMoves({ moves, serverName }: { moves: ProjectMoveView[]; serverN
   );
 }
 
+/** An image on its way to the target: percentage, parts and bytes, then the rate and the time left when they can be known. */
+function imageProgressText(t: ReturnType<typeof useT>, p: ProjectMoveItemProgress): string {
+  const s = imageCarryStats(p, Date.now());
+  if (!s || !p.parts) return t("projectMove.progress.imageNoParts", { bytes: formatBytes(p.bytes) });
+  if (p.parts.done >= p.parts.total) return t("projectMove.progress.imageLoading", { bytes: formatBytes(p.bytes) });
+  const head = t("projectMove.progress.image", { pct: s.pct, done: p.parts.done, total: p.parts.total, bytes: formatBytes(p.bytes) });
+  const eta = formatDuration(s.etaSec);
+  return s.bytesPerSec !== null && eta ? `${head} · ${t("projectMove.progress.imageRate", { rate: formatBytes(s.bytesPerSec), eta })}` : head;
+}
+
 function Progress({ move }: { move: ProjectMoveView }) {
   const t = useT();
   const warnings = move.report?.warnings ?? [];
@@ -130,7 +140,9 @@ function Progress({ move }: { move: ProjectMoveView }) {
             {i.tempAddress && <span className="mono" style={dim}>{t("projectMove.tempAddress", { address: i.tempAddress })}</span>}
             {i.progress && (
               <span className="mono" style={dim} data-testid={`project-move-progress-${i.refId}`}>
-                {i.progress.step === "backup"
+                {i.progress.step === "image"
+                  ? imageProgressText(t, i.progress)
+                  : i.progress.step === "backup"
                   ? t("projectMove.progress.backup", { bytes: formatBytes(i.progress.bytes) })
                   : i.progress.total !== null
                     ? t(i.progress.scope === "main_database" ? "projectMove.progress.restoreMain" : "projectMove.progress.restore", { bytes: formatBytes(i.progress.bytes), total: formatBytes(i.progress.total) })

@@ -1,4 +1,4 @@
-import type { AppMoveAck, ProjectMoveAck, ProjectMovePhase, ProjectMoveView } from "@tugra/shared";
+import type { AppMoveAck, ProjectMoveAck, ProjectMoveItemProgress, ProjectMovePhase, ProjectMoveView } from "@tugra/shared";
 import { APP_MOVE_ACK_BLOCKERS, PROJECT_MOVE_ACK_BLOCKERS } from "@tugra/shared/dist/app-move";
 import { ApiError, type ProjectMovePreviewView } from "./api";
 
@@ -112,4 +112,19 @@ export function splitAckBlockers(blockers: ProjectMovePreviewView["blockers"]): 
 /** The ticked acknowledgements as the hub takes them (`{ domainChanges: true }`); nothing ticked is `{}`. */
 export function ackBody(ticked: Partial<Record<MoveAckKey, boolean>>): Record<string, boolean> {
   return Object.fromEntries(Object.entries(ticked).filter(([, v]) => v === true)) as Record<string, boolean>;
+}
+
+/**
+ * An image travelling to the target, in figures: the percentage from its parts, the rate from the bytes sent since it began, and the time
+ * left at that pace. Null for a progress that is not an image's; a figure that cannot be known yet (no time has passed, every part is sent,
+ * an unreadable start) is null rather than a guess.
+ */
+export function imageCarryStats(p: ProjectMoveItemProgress, nowMs: number): { pct: number; bytesPerSec: number | null; etaSec: number | null } | null {
+  if (p.step !== "image" || !p.parts || p.parts.total <= 0) return null;
+  const { done, total } = p.parts;
+  const pct = Math.max(0, Math.min(100, Math.floor((done / total) * 100)));
+  const started = Date.parse(p.startedAt ?? "");
+  const elapsed = Number.isFinite(started) ? (nowMs - started) / 1000 : 0;
+  if (elapsed <= 0) return { pct, bytesPerSec: null, etaSec: null };
+  return { pct, bytesPerSec: p.bytes / elapsed, etaSec: done > 0 && done < total ? Math.round((elapsed * (total - done)) / done) : null };
 }
