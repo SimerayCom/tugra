@@ -105,6 +105,9 @@ function cleanHost(raw: unknown): string {
   return host && host.length <= MAX_HOST_LEN ? host : "";
 }
 
+/** An agent's traffic window id: its boot id (16 hex) and the window's sequence number. Anything else is ignored (counted as before). */
+const WINDOW_ID_RE = /^[0-9a-f]{16}-\d{1,12}$/;
+
 /** "YYYY-MM-DD HH:MM:SS.mmm" (UTC) so the `::timestamp` cast is independent of the session time zone. */
 function tsLiteral(d: Date): string {
   return d.toISOString().replace("T", " ").replace("Z", "");
@@ -113,8 +116,9 @@ function tsLiteral(d: Date): string {
 /**
  * Ingests the agent's per-minute visitor-traffic aggregates. The batch is already summed per host by the
  * agent, so each (server, host, minute) is ONE row, written with an upsert-INCREMENT: overlapping or
- * same-minute windows sum instead of overwriting. The upsert is additive, NOT idempotent: the agent contract
- * is disjoint windows, each reported at most once (never replayed). The Host header is attacker-controlled,
+ * same-minute windows sum instead of overwriting. The upsert is additive: a window that carries an id (an agent that resends one it
+ * is not sure arrived, see HUB_FEATURES) is counted once by its receipt; one without an id (an older agent) is never replayed by
+ * that agent. The Host header is attacker-controlled,
  * so hosts are ranked by requests: matched hosts are always kept, unmatched ones are capped per bucket and
  * the remainder folds into one UNMATCHED_HOST row. Both writes of a batch run in one transaction. Only counts
  * are stored — never client IPs. Unique visitors arrive as a HyperLogLog register array per host (never an
@@ -318,9 +322,9 @@ export class TrafficMetricsService {
     }
 
     // One transaction for every chunk of all five tables: a failure leaves neither (no metric/path divergence).
-    const ops: Prisma.PrismaPromise<number>[] = [];
+    const ops: Prisma.Sql[] = [];
     for (let i = 0; i < metricRows.length; i += ROW_CHUNK) {
-      ops.push(this.prisma.$executeRaw(Prisma.sql`
+      ops.push(Prisma.sql`
         INSERT INTO "TrafficMetric" ("id", "serverId", "domain", "appId", "bucket", "requests", "s2xx", "s3xx", "s4xx", "s5xx", "bytes", "botRequests", "humanRequests")
         VALUES ${Prisma.join(metricRows.slice(i, i + ROW_CHUNK))}
         ON CONFLICT ("serverId", "domain", "bucket") DO UPDATE SET
@@ -332,38 +336,53 @@ export class TrafficMetricsService {
           "bytes" = "TrafficMetric"."bytes" + EXCLUDED."bytes",
           "botRequests" = "TrafficMetric"."botRequests" + EXCLUDED."botRequests",
           "humanRequests" = "TrafficMetric"."humanRequests" + EXCLUDED."humanRequests",
-          "appId" = COALESCE(EXCLUDED."appId", "TrafficMetric"."appId")`));
+          "appId" = COALESCE(EXCLUDED."appId", "TrafficMetric"."appId")`);
     }
     for (let i = 0; i < pathRows.length; i += ROW_CHUNK) {
-      ops.push(this.prisma.$executeRaw(Prisma.sql`
+      ops.push(Prisma.sql`
         INSERT INTO "TrafficPath" ("id", "serverId", "domain", "bucket", "path", "requests", "bytes")
         VALUES ${Prisma.join(pathRows.slice(i, i + ROW_CHUNK))}
         ON CONFLICT ("serverId", "domain", "bucket", "path") DO UPDATE SET
           "requests" = "TrafficPath"."requests" + EXCLUDED."requests",
-          "bytes" = "TrafficPath"."bytes" + EXCLUDED."bytes"`));
+          "bytes" = "TrafficPath"."bytes" + EXCLUDED."bytes"`);
     }
     for (let i = 0; i < countryRows.length; i += ROW_CHUNK) {
-      ops.push(this.prisma.$executeRaw(Prisma.sql`
+      ops.push(Prisma.sql`
         INSERT INTO "TrafficCountry" ("id", "serverId", "domain", "bucket", "country", "requests")
         VALUES ${Prisma.join(countryRows.slice(i, i + ROW_CHUNK))}
         ON CONFLICT ("serverId", "domain", "bucket", "country") DO UPDATE SET
-          "requests" = "TrafficCountry"."requests" + EXCLUDED."requests"`));
+          "requests" = "TrafficCountry"."requests" + EXCLUDED."requests"`);
     }
     for (let i = 0; i < breakdownRows.length; i += ROW_CHUNK) {
-      ops.push(this.prisma.$executeRaw(Prisma.sql`
+      ops.push(Prisma.sql`
         INSERT INTO "TrafficBreakdown" ("id", "serverId", "domain", "bucket", "dim", "key", "requests")
         VALUES ${Prisma.join(breakdownRows.slice(i, i + ROW_CHUNK))}
         ON CONFLICT ("serverId", "domain", "bucket", "dim", "key") DO UPDATE SET
-          "requests" = "TrafficBreakdown"."requests" + EXCLUDED."requests"`));
+          "requests" = "TrafficBreakdown"."requests" + EXCLUDED."requests"`);
     }
     for (let i = 0; i < latencyRows.length; i += ROW_CHUNK) {
-      ops.push(this.prisma.$executeRaw(Prisma.sql`
+      ops.push(Prisma.sql`
         INSERT INTO "TrafficLatency" ("id", "serverId", "domain", "bucket", "idx", "requests")
         VALUES ${Prisma.join(latencyRows.slice(i, i + ROW_CHUNK))}
         ON CONFLICT ("serverId", "domain", "bucket", "idx") DO UPDATE SET
-          "requests" = "TrafficLatency"."requests" + EXCLUDED."requests"`));
+          "requests" = "TrafficLatency"."requests" + EXCLUDED."requests"`);
     }
-    await this.prisma.$transaction(ops);
+    // A window the agent may send again (it carries an id) is counted once: its receipt is written in the same transaction, and a
+    // receipt that already exists means these numbers are already stored. Without an id (an older agent): as before.
+    const windowId = typeof msg.windowId === "string" && WINDOW_ID_RE.test(msg.windowId) ? msg.windowId : null;
+    if (windowId) {
+      const counted = await this.prisma.$transaction(async (tx) => {
+        const fresh = await tx.$executeRaw(Prisma.sql`
+          INSERT INTO "TrafficWindowReceipt" ("serverId", "windowId", "receivedAt") VALUES (${serverId}, ${windowId}, NOW())
+          ON CONFLICT ("serverId", "windowId") DO NOTHING`);
+        if (fresh === 0) return false;
+        for (const q of ops) await tx.$executeRaw(q);
+        return true;
+      });
+      if (!counted) return;
+    } else {
+      await this.prisma.$transaction(ops.map((q) => this.prisma.$executeRaw(q)));
+    }
     if (sketches.size > 0) await this.mergeSketches(serverId, bucket, sketches);
   }
 

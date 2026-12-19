@@ -6,6 +6,7 @@ import { HLL_M, addString, decodeSketch, encodeSketch, estimate, newSketch } fro
 
 function make(owners: Record<string, { appId: string; teamId: string }> = {}) {
   const calls: Prisma.Sql[] = [];
+  const receipts = new Set<string>(); // TrafficWindowReceipt: serverId|windowId
   // In-memory TrafficUnique table behind the interactive transaction (insert-if-absent, locked read, update).
   const store = new Map<string, Buffer>();
   const hourStore = new Map<string, Buffer>(); // the hourly rollup table (TrafficUniqueHour)
@@ -13,6 +14,12 @@ function make(owners: Record<string, { appId: string; teamId: string }> = {}) {
   const execRaw = (sql: Prisma.Sql) => {
     calls.push(sql);
     const v = sql.values as unknown[];
+    if (sql.sql.includes(`INSERT INTO "TrafficWindowReceipt"`)) {
+      const k = `${v[0]}|${v[1]}`;
+      if (receipts.has(k)) return Promise.resolve(0);
+      receipts.add(k);
+      return Promise.resolve(1);
+    }
     if (sql.sql.includes(`INSERT INTO "TrafficUnique`)) {
       const st = storeFor(sql);
       for (let i = 0; i < v.length; i += 5) {
@@ -648,5 +655,32 @@ describe("TrafficMetricsService.ingest: unique-visitor sketches", () => {
       }
     }
     expect(decodeSketch(encodeSketch(newSketch()))).not.toBeNull();
+  });
+});
+
+describe("TrafficMetricsService: a window that carries an id is counted once, however often it arrives", () => {
+  const win = (windowId?: string) => ({ type: "traffic_metrics" as const, ts: Date.now() - 1000, windowSec: 60, ...(windowId ? { windowId } : {}), domains: [{ host: "a.example.com", requests: 5, s2xx: 5, s3xx: 0, s4xx: 0, s5xx: 0, bytes: 10 }] as any });
+
+  it("a resent window (the agent could not tell whether the first send arrived) adds nothing the second time", async () => {
+    const t = make();
+    await t.svc.ingest("s1", win("0123456789abcdef-7"));
+    await t.svc.ingest("s1", win("0123456789abcdef-7"));
+    expect(t.metricCalls()).toHaveLength(1);
+  });
+
+  it("different windows, and the same id from another server, are each counted", async () => {
+    const t = make();
+    await t.svc.ingest("s1", win("0123456789abcdef-7"));
+    await t.svc.ingest("s1", win("0123456789abcdef-8"));
+    await t.svc.ingest("s2", win("0123456789abcdef-7"));
+    expect(t.metricCalls()).toHaveLength(3);
+  });
+
+  it("a window without an id (an older agent) is counted as before, and a malformed id is ignored, not trusted", async () => {
+    const t = make();
+    await t.svc.ingest("s1", win());
+    await t.svc.ingest("s1", win("not an id!"));
+    await t.svc.ingest("s1", win("not an id!"));
+    expect(t.metricCalls()).toHaveLength(3);
   });
 });

@@ -433,6 +433,13 @@ describe("AgentWsServer hub endpoint list + identity proof (hub_endpoints_v1)", 
   const authMsg = (extra: object = {}) => ({ type: "auth", protocol: 2, serverId: "s1", signature: "x", agentVersion: "1.0.0", ...extra });
   const enrollMsg = (extra: object = {}) => ({ type: "enroll", protocol: 2, token: "t", publicKey: "pk", agentVersion: "1.0.0", hostname: "h", ...extra });
 
+  it("auth_ok tells the agent this hub counts each traffic window id once (so the agent may resend one it is not sure arrived)", async () => {
+    const { deliver, sent } = ws();
+    await deliver(authMsg({ hubNonce: NONCE }));
+    const ok = sent().find((m: any) => m.type === "auth_ok");
+    expect(ok.hubFeatures).toContain("traffic_window_ids");
+  });
+
   it("auth_ok carries a hubProof over (the challenge, the agent's nonce) — fresh per connection", async () => {
     const { deliver, sent } = ws();
     await deliver(authMsg({ hubNonce: NONCE }));

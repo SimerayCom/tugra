@@ -231,6 +231,8 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 		}
 		commitHubIdentity(store, resp, ident)
 	}
+	// what this hub does that the session may rely on (absent on an older hub)
+	trafficIDsCounted := hubCountsTrafficIDs(resp.HubFeatures)
 	switch resp.Type {
 	case "enrolled":
 		store.ServerID = resp.ServerID
@@ -720,13 +722,13 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	}()
 
 	// Visitor-traffic summaries get their OWN goroutine and ticker: tailing + aggregating the access log
-	// must never run on the 5s heartbeat loop below. Best-effort send, same as container_metrics. The
-	// collector is per-connection (dies with loopCtx) and starts at the end of an existing log, so a
-	// reconnect never replays a window; the hub sums windows additively.
+	// must never run on the 5s heartbeat loop below. The collector is per-connection (dies with loopCtx) and
+	// starts at the end of an existing log; the windows it closes wait in the process-wide trafficOutbox, so one
+	// that could not be sent survives a reconnect (see trafficPending for when it is sent again or dropped).
 	go func() {
 		tc := traffic.NewCollector()
 		defer tc.Close()
-		var pending trafficPending
+		pending := trafficOutbox
 		tTicker := time.NewTicker(trafficInterval)
 		defer tTicker.Stop()
 		for {
@@ -737,8 +739,13 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				tc.IngestNew()
 				// Counts are additive: a window that finds the write slot busy is kept (bounded) and sent with the next
 				// ones, never lost. Metrics snapshots and heartbeats, by contrast, may simply be skipped.
-				pending.add(tc.Flush())
-				pending.flush(sendBestEffort)
+				if w := tc.Flush(); w != nil {
+					if trafficIDsCounted {
+						w.WindowID = nextTrafficWindowID()
+					}
+					pending.add(w)
+				}
+				pending.flush(sendBestEffort, trafficIDsCounted)
 			}
 		}
 	}()

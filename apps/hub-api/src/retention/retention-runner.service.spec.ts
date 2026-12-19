@@ -4,6 +4,7 @@ describe("RetentionRunnerService", () => {
   function make(cfg: Record<string, unknown> = {}, opts: { newest5m?: { bucket: Date } | null; oldest5m?: { bucket: Date } | null; serving?: { servingDeploymentId: string }[] } = {}) {
     const statements: Array<{ table: string; sql: string; values: unknown[] }> = [];
     const deleted: Record<string, number[]> = {};
+    const receiptDelete = jest.fn().mockResolvedValue({ count: 0 });
     // Each model: findMany returns queued pages (one array per call), then [] to end the loop.
     const pages: Record<string, { id: string }[][]> = {
       heartbeat: [[]],
@@ -40,6 +41,7 @@ describe("RetentionRunnerService", () => {
       trafficLatency: model("trafficLatency"),
       trafficUnique: model("trafficUnique"),
       trafficUniqueHour: model("trafficUniqueHour"),
+      trafficWindowReceipt: { deleteMany: receiptDelete },
       // The metric tables are pruned with ctid-batched raw DELETEs: `deleted[table]` queues how many rows each statement reports.
       // findFirst answers by sort direction: newest (desc) / oldest (asc). Default tier: from the epoch up to opts.newest5m.
       metricRollup5m: { findFirst: jest.fn(edge) },
@@ -51,7 +53,7 @@ describe("RetentionRunnerService", () => {
       }),
     } as any;
     const config = { get: jest.fn((k: string) => cfg[k]) } as any;
-    return { svc: new RetentionRunnerService(prisma, config), prisma, pages, statements, deleted };
+    return { svc: new RetentionRunnerService(prisma, config), prisma, pages, statements, deleted, receiptDelete };
   }
 
   const cutoffOf = (st: { values: unknown[] }) => st.values[0] as Date;
@@ -177,7 +179,7 @@ describe("RetentionRunnerService", () => {
   it("does nothing when no table has aged-out rows", async () => {
     const { svc } = make();
     const res = await svc.prune();
-    expect(res).toEqual({ metric: 0, containerMetric: 0, heartbeat: 0, metricRollup: 0, containerMetricRollup: 0, metricRollup5m: 0, containerMetricRollup5m: 0, deployment: 0, notificationDelivery: 0, auditLog: 0, containerEvent: 0, trafficMetric: 0, trafficPath: 0, trafficCountry: 0, trafficBreakdown: 0, trafficLatency: 0, trafficUnique: 0, trafficUniqueHour: 0 });
+    expect(res).toEqual({ metric: 0, containerMetric: 0, heartbeat: 0, metricRollup: 0, containerMetricRollup: 0, metricRollup5m: 0, containerMetricRollup5m: 0, deployment: 0, notificationDelivery: 0, auditLog: 0, containerEvent: 0, trafficMetric: 0, trafficPath: 0, trafficCountry: 0, trafficBreakdown: 0, trafficLatency: 0, trafficUnique: 0, trafficUniqueHour: 0, trafficWindowReceipt: 0 });
   });
 
   it("prunes only terminal, non-rollbackable deployments (QUEUED/RUNNING and rollbackable rows are kept)", async () => {
@@ -271,5 +273,15 @@ describe("RetentionRunnerService", () => {
     expect(Date.now() - minuteCut).toBeGreaterThan(1.9 * day);
     expect(Date.now() - minuteCut).toBeLessThan(2.1 * day);
     expect(hourCut).toBeLessThan(minuteCut);
+  });
+
+  it("forgets the traffic windows it counted after two days (far past any resend), and says how many", async () => {
+    const t = make();
+    t.receiptDelete.mockResolvedValue({ count: 4 });
+    const before = Date.now();
+    const res = await t.svc.prune();
+    const where = t.receiptDelete.mock.calls[0][0].where.receivedAt.lt as Date;
+    expect(Math.abs(where.getTime() - (before - 2 * 86_400_000))).toBeLessThan(5_000);
+    expect(res.trafficWindowReceipt).toBe(4);
   });
 });

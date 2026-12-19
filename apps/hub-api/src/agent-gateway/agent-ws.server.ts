@@ -225,6 +225,13 @@ const FS2_EXP_SLACK_SEC = 300;
  * on managed servers). Protocol is the JSON contract in @tugra/shared.
  * Also sends commands to agents (bulk ops / exec) and correlates results.
  */
+/**
+ * What this hub does that an agent may rely on, sent with enrolled/auth_ok (an older agent ignores it):
+ *  - traffic_window_ids: a traffic window with an id is counted once (TrafficWindowReceipt), so the agent may resend one it is
+ *    not sure arrived instead of dropping it.
+ */
+export const HUB_FEATURES = ["traffic_window_ids"];
+
 @Injectable()
 export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(AgentWsServer.name);
@@ -438,6 +445,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
             hubKey: this.hubSign.publicKeySpkiBase64,
             ...this.hubProofFor(st, msg.hubNonce),
             capabilities: await this.servers.grantedCapabilities(serverId),
+            hubFeatures: HUB_FEATURES,
           });
           this.logDrainProvider?.(serverId);
           this.deployReDriveProvider?.(serverId);
@@ -479,6 +487,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
             hubKey: this.hubSign.publicKeySpkiBase64,
             ...this.hubProofFor(st, msg.hubNonce),
             capabilities: await this.servers.grantedCapabilities(msg.serverId),
+            hubFeatures: HUB_FEATURES,
           });
           this.logDrainProvider?.(msg.serverId);
           this.deployReDriveProvider?.(msg.serverId);

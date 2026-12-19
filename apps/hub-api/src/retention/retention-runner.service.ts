@@ -59,6 +59,7 @@ export class RetentionRunnerService {
     trafficCountry: number;
     trafficBreakdown: number;
     trafficLatency: number;
+    trafficWindowReceipt: number;
     trafficUnique: number;
     trafficUniqueHour: number;
   }> {
@@ -184,6 +185,8 @@ export class RetentionRunnerService {
       (take) => this.prisma.trafficUniqueHour.findMany({ where: { bucket: { lt: trafficCutoff } }, select: { id: true }, take }),
       (ids) => this.prisma.trafficUniqueHour.deleteMany({ where: { id: { in: ids } } }),
     );
+    // The traffic windows counted by id (an agent resends one it is not sure arrived): two days is far past any resend.
+    const trafficWindowReceipt = (await this.prisma.trafficWindowReceipt.deleteMany({ where: { receivedAt: { lt: new Date(Date.now() - 2 * 86_400_000) } } })).count;
     // Audit log is compliance-sensitive → pruned ONLY when AUDIT_RETENTION_DAYS is explicitly set (> 0).
     const auditLog = auditDays > 0
       ? await this.pruneOlderThan(
@@ -192,12 +195,12 @@ export class RetentionRunnerService {
         )
       : 0;
 
-    if (metric || containerMetric || heartbeat || metricRollup || containerMetricRollup || metricRollup5m || containerMetricRollup5m || deployment || notificationDelivery || auditLog || containerEvent || trafficMetric || trafficPath || trafficCountry || trafficBreakdown || trafficLatency || trafficUnique || trafficUniqueHour) {
+    if (metric || containerMetric || heartbeat || metricRollup || containerMetricRollup || metricRollup5m || containerMetricRollup5m || deployment || notificationDelivery || auditLog || containerEvent || trafficMetric || trafficPath || trafficCountry || trafficBreakdown || trafficLatency || trafficUnique || trafficUniqueHour || trafficWindowReceipt) {
       this.logger.log(
-        `retention prune: metric=${metric} containerMetric=${containerMetric} heartbeat=${heartbeat} metricRollup=${metricRollup} containerMetricRollup=${containerMetricRollup} metricRollup5m=${metricRollup5m} containerMetricRollup5m=${containerMetricRollup5m} deployment=${deployment} notificationDelivery=${notificationDelivery} auditLog=${auditLog} containerEvent=${containerEvent} trafficMetric=${trafficMetric} trafficPath=${trafficPath} trafficCountry=${trafficCountry} trafficBreakdown=${trafficBreakdown} trafficLatency=${trafficLatency} trafficUnique=${trafficUnique} trafficUniqueHour=${trafficUniqueHour}`,
+        `retention prune: metric=${metric} containerMetric=${containerMetric} heartbeat=${heartbeat} metricRollup=${metricRollup} containerMetricRollup=${containerMetricRollup} metricRollup5m=${metricRollup5m} containerMetricRollup5m=${containerMetricRollup5m} deployment=${deployment} notificationDelivery=${notificationDelivery} auditLog=${auditLog} containerEvent=${containerEvent} trafficMetric=${trafficMetric} trafficPath=${trafficPath} trafficCountry=${trafficCountry} trafficBreakdown=${trafficBreakdown} trafficLatency=${trafficLatency} trafficUnique=${trafficUnique} trafficUniqueHour=${trafficUniqueHour} trafficWindowReceipt=${trafficWindowReceipt}`,
       );
     }
-    return { metric, containerMetric, heartbeat, metricRollup, containerMetricRollup, metricRollup5m, containerMetricRollup5m, deployment, notificationDelivery, auditLog, containerEvent, trafficMetric, trafficPath, trafficCountry, trafficBreakdown, trafficLatency, trafficUnique, trafficUniqueHour };
+    return { metric, containerMetric, heartbeat, metricRollup, containerMetricRollup, metricRollup5m, containerMetricRollup5m, deployment, notificationDelivery, auditLog, containerEvent, trafficMetric, trafficPath, trafficCountry, trafficBreakdown, trafficLatency, trafficUnique, trafficUniqueHour, trafficWindowReceipt };
   }
 
   /**

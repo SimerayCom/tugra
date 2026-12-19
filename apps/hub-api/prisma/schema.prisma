@@ -871,6 +871,17 @@ model ContainerMetricRollup5m {
 // Application resolved on the hub from THIS server's apps only (null = unmatched host). Counts only: no
 // client IPs are stored. Rows are upsert-incremented (additive, NOT idempotent): the agent reports disjoint
 // windows, each at most once. Unmatched hosts beyond a small per-bucket cap fold into one "(unmatched)" row.
+// A traffic window the hub has counted, by the id the agent gave it: a window sent again (the agent could not tell whether its
+// first send arrived) is recognised and not counted twice. Kept two days (traffic-retention), far past any resend.
+model TrafficWindowReceipt {
+  serverId   String
+  windowId   String
+  receivedAt DateTime @default(now())
+
+  @@id([serverId, windowId])
+  @@index([receivedAt])
+}
+
 model TrafficMetric {
   id            String   @id @default(cuid())
   server        Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)

@@ -270,7 +270,13 @@ type TrafficMetrics struct {
 	Ts        int64               `json:"ts"`
 	WindowSec int                 `json:"windowSec"`
 	Domains   []TrafficDomainStat `json:"domains"`
+	// WindowID ("<boot id>-<sequence>") is set only for a hub that advertises HubFeatureTrafficWindowIDs: that hub counts each id
+	// once, so the agent may resend a window it is not sure arrived. An older hub never sees one.
+	WindowID string `json:"windowId,omitempty"`
 }
+
+// HubFeatureTrafficWindowIDs: the hub counts each traffic window id once (ServerMsg.HubFeatures on enrolled/auth_ok).
+const HubFeatureTrafficWindowIDs = "traffic_window_ids"
 
 type Heartbeat struct {
 	Type string `json:"type"`
@@ -389,6 +395,9 @@ type ServerMsg struct {
 	Data      string `json:"data"`
 	// Hub signing: hubKey on enrolled/auth_ok; sig on command/term_start/log_start.
 	HubKey     string `json:"hubKey"`
+	// HubFeatures (enrolled/auth_ok): what this hub does that the agent may rely on (e.g. HubFeatureTrafficWindowIDs). Absent on an
+	// older hub.
+	HubFeatures []string `json:"hubFeatures,omitempty"`
 	Sig        string `json:"sig"`
 	Capability string `json:"capability"`
 	// Live container-log follow (log_start / log_stop): StreamID + Target (container) reuse Target above.

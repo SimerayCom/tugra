@@ -753,6 +753,8 @@ export interface TrafficMetricsMsg {
   type: "traffic_metrics";
   ts: number; // unix ms the window ended
   windowSec: number;
+  /** `<agent boot id (16 hex)>-<sequence>`: set by an agent that resends a window it is not sure arrived (the hub counts each id once). */
+  windowId?: string;
   domains: TrafficDomainStat[];
 }
 
