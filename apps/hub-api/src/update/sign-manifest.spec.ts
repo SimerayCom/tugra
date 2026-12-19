@@ -5,12 +5,14 @@ import { join } from "node:path";
 import { generateKeyPairSync } from "node:crypto";
 import { derivePublicKeyB64, seedToPrivateKey } from "./manifest-merge";
 import { verifyUpdateManifest } from "./update-manifest";
+import { verifyReleaseRecord } from "./release-record";
 import { HOST_FILES_MANIFEST_NAME, HOST_FILES_SIG_NAME, hostFilesDigest, verifyHostFilesManifest } from "./host-files";
 
 const REPO_ROOT = join(__dirname, "..", "..", "..", "..");
 const SIGN = join(REPO_ROOT, "scripts", "sign-manifest.mjs");
 const SIGN_HOST = join(REPO_ROOT, "scripts", "sign-host-files.mjs");
 const KEYGEN = join(REPO_ROOT, "scripts", "keygen-publisher.mjs");
+const SIGN_RECORD = join(REPO_ROOT, "scripts", "sign-release-record.mjs");
 const DIST = join(REPO_ROOT, "apps", "hub-api", "dist", "update", "manifest-merge.js");
 
 function seedKeypair(): { seedB64: string; publicKeyB64: string } {
@@ -24,6 +26,7 @@ describe("scripts/*.mjs (manifest signer + keygen)", () => {
     expect(() => execFileSync("node", ["--check", SIGN], { stdio: "pipe" })).not.toThrow();
     expect(() => execFileSync("node", ["--check", KEYGEN], { stdio: "pipe" })).not.toThrow();
     expect(() => execFileSync("node", ["--check", SIGN_HOST], { stdio: "pipe" })).not.toThrow();
+    expect(() => execFileSync("node", ["--check", SIGN_RECORD], { stdio: "pipe" })).not.toThrow();
   });
 
   it("keygen output is a usable signing pair (the documented operator flow actually works)", () => {
@@ -39,6 +42,27 @@ describe("scripts/*.mjs (manifest signer + keygen)", () => {
 
   // The runner needs the compiled core; CI builds before test. Locally, skip until `pnpm build` has run.
   const e2e = existsSync(DIST) ? it : it.skip;
+  e2e("sign-release-record.mjs writes the release's verifiable record from the versions.json just signed, and refuses another version", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sign-record-"));
+    try {
+      const { seedB64, publicKeyB64 } = seedKeypair();
+      const env = { ...process.env, UPDATE_SIGNING_KEY: seedB64 };
+      const h = (c: string) => c.repeat(64);
+      execFileSync("node", [SIGN, "--version", "0.2.0", "--channel", "beta", "--hub-image", "ghcr.io/simeraycom/tugra-hub:0.2.0", "--web-image", "ghcr.io/simeraycom/tugra-web:0.2.0",
+        "--hub-digest", h("1"), "--web-digest", h("2"), "--updater-digest", h("3"), "--agent-index-digest", h("4"), "--require-digests", "true",
+        "--host-files-digest", h("5"), "--require-host-files", "true", "--out-dir", dir], { stdio: "pipe", env });
+      const commit = "b".repeat(40);
+      execFileSync("node", [SIGN_RECORD, "--version", "0.2.0", "--channel", "beta", "--commit", commit, "--versions", join(dir, "versions.json"), "--out-dir", dir], { stdio: "pipe", env });
+      const body = readFileSync(join(dir, "releases", "0.2.0", "RELEASE.json"), "utf8");
+      const sig = readFileSync(join(dir, "releases", "0.2.0", "RELEASE.json.sig"), "utf8");
+      expect(verifyReleaseRecord(body, sig, publicKeyB64, "0.2.0")).toMatchObject({ commit, channel: "beta", hostFilesDigest: h("5"), imageDigests: { hub: h("1"), agent: h("4") } });
+      expect(() => execFileSync("node", [SIGN_RECORD, "--version", "0.3.0", "--channel", "beta", "--commit", commit, "--versions", join(dir, "versions.json"), "--out-dir", dir], { stdio: "pipe", env })).toThrow();
+      expect(existsSync(join(dir, "releases", "0.3.0"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   e2e("sign-manifest.mjs writes a verifiable versions.json (no trailing newline) + preserves other channels", () => {
     const dir = mkdtempSync(join(tmpdir(), "sign-manifest-"));
     try {

@@ -36,6 +36,17 @@ describe(".github/workflows/release.yml", () => {
     expect(tagStep.run).toContain('tag="ci-$RUN_ID"; latest=false');
   });
 
+  it("signs a permanent record of the release after versions.json, and publishes it only where the version has none yet", () => {
+    const steps = doc.jobs["publish-manifest"].steps as Array<{ name?: string; run?: string }>;
+    const sign = steps.find((s) => s.run?.includes("scripts/sign-manifest.mjs"))!.run!;
+    expect(sign.indexOf("scripts/sign-release-record.mjs")).toBeGreaterThan(sign.indexOf("scripts/sign-manifest.mjs"));
+    expect(sign).toMatch(/sign-release-record\.mjs --version "\$VERSION" --channel "\$CHANNEL" --commit "\$GITHUB_SHA" --versions out\/versions\.json --out-dir out/);
+    const publish = steps.find((s) => s.name === "Publish to gh-pages")!.run!;
+    // the first record of a version stays: a re-run never overwrites it
+    expect(publish).toContain('if [ ! -e "releases/$VERSION" ]; then');
+    expect(publish).toMatch(/git add versions\.json versions\.json\.sig host releases \.nojekyll/);
+  });
+
   it("derives the version via the tested script (not inline YAML logic)", () => {
     const steps = doc.jobs["meta"].steps as Array<{ run?: string }>;
     expect(steps.some((s) => s.run?.includes("scripts/release-version.sh"))).toBe(true);

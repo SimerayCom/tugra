@@ -428,6 +428,9 @@ jobs:
             ${MIN_UPGRADE_FROM:+--min-upgrade-from "$MIN_UPGRADE_FROM"} \
             $current_arg \
             --out-dir out
+          # The permanent record of this release (commit, image digests, host files digest) from the versions.json just signed:
+          # versions.json keeps only each channel's newest release, this keeps every one (releases/<version>/RELEASE.json).
+          node scripts/sign-release-record.mjs --version "$VERSION" --channel "$CHANNEL" --commit "$GITHUB_SHA" --versions out/versions.json --out-dir out
       - name: Publish to gh-pages
         env:
           VERSION: ${{ needs.build-push.outputs.version }}
@@ -438,7 +441,7 @@ jobs:
           git config user.email "o.aydinoglu@simeray.com"
           # Stash the signed output, then switch the working copy to gh-pages (the build already produced
           # everything we need above, so the main tree is no longer required).
-          tmp="$(mktemp -d)"; cp out/versions.json out/versions.json.sig "$tmp/"; cp -R out/host "$tmp/host"
+          tmp="$(mktemp -d)"; cp out/versions.json out/versions.json.sig "$tmp/"; cp -R out/host "$tmp/host"; cp -R out/releases "$tmp/releases"
           if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
             git fetch origin gh-pages --depth 1
             git checkout gh-pages
@@ -454,8 +457,13 @@ jobs:
             exit 1
           fi
           rm -rf "host/$VERSION"; cp -R "$tmp/host/$VERSION" "host/$VERSION"
+          # releases/<version>/ is written once: the first record of a release is the one that stays (a re-run may rebuild images).
+          mkdir -p releases
+          if [ ! -e "releases/$VERSION" ]; then
+            cp -R "$tmp/releases/$VERSION" "releases/$VERSION"
+          fi
           touch .nojekyll # serve every file as-is (no Jekyll processing of host/<version>/)
-          git add versions.json versions.json.sig host .nojekyll
+          git add versions.json versions.json.sig host releases .nojekyll
           git commit -m "release: versions.json for v$VERSION ($CHANNEL)"
           git push origin gh-pages
 

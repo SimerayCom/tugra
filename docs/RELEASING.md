@@ -77,6 +77,11 @@ applying an update. The pipeline lives in [`.github/workflows/release.yml`](../.
      `host/<version>/` is immutable: re-running a release reproduces it byte for byte, and a different content for an
      already published version fails the publish. To ship a new script through the updater, add it to
      `HOST_TOP_LEVEL_FILES` in `apps/hub-api/src/update/host-files.ts` (`scripts/lib/*.sh` is picked up automatically).
+   - writes the release's **permanent record** with `scripts/sign-release-record.mjs`: `releases/<version>/RELEASE.json`
+     (+ `.sig`, the same publisher key) holds the version, channel, commit, the four image digests (and the agent's per
+     architecture) and `hostFilesDigest`, read from the `versions.json` just signed. `versions.json` keeps only each channel's
+     newest release; this keeps every one, so an older release can still be installed or imaged from signed data. The first
+     record of a version stays: a re-run never overwrites it. A mirror copies `releases/` too.
 
 ## First-release checklist
 
