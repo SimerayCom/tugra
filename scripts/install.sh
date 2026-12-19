@@ -74,6 +74,12 @@
 #   --restore-from <f>  Restore a hub bundle made by `scripts/hub-migrate.sh pack` onto THIS host (moves an
 #                       existing hub here, no pg_dump). Overwrites this host's .env + hub volume. See
 #                       docs/disaster-recovery.md.
+#   --uninstall         Take Tugra's own stack off this host: its containers and networks, the tugra-proxy container,
+#                       the tugra-panel network and /etc/tugra. The volumes (the hub's data) and .env stay, so running
+#                       the installer again brings the same hub back. Other containers (the apps and databases Tugra
+#                       deployed), images and swap are never touched. Prints the plan first; --dry-run stops there;
+#                       otherwise it asks for a typed confirmation, or takes --yes.
+#   --delete-data       With --uninstall: also delete the stack's volumes and .env (asks for "delete data").
 set -euo pipefail
 
 SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"
@@ -94,6 +100,8 @@ RESTORE_SET=0
 SYNC_CHECKOUT_ONLY=0
 ASSUME_YES=0
 DOCTOR=0   # --doctor: read-only network + stack health check (lib/netcheck.sh), then exit
+UNINSTALL=0     # --uninstall: remove Tugra's own stack from this host (lib/uninstall.sh), then exit
+DELETE_DATA=0   # --delete-data: with --uninstall, also delete the stack's volumes and .env
 # Outbound policy: update checks and anonymous usage stats are ON by default (opt-out); public-IP detection is
 # opt-in. env-var forms let the one-line curl|sh installer choose too.
 ENABLE_UPDATE_CHECKS="${TUGRA_ENABLE_UPDATE_CHECKS:-0}" # re-enable after an earlier opt-out (checks are on by default)
@@ -209,11 +217,16 @@ while [ $# -gt 0 ]; do
     --restore-from) RESTORE_FROM="${2:-}"; RESTORE_SET=1; shift 2 ;;
     --sync-checkout) SYNC_CHECKOUT_ONLY=1; shift ;;
     --doctor) DOCTOR=1; shift ;;
+    --uninstall) UNINSTALL=1; shift ;;
+    --delete-data) DELETE_DATA=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
     -h|--help)  sed -n '2,/^set -euo/p' "$SCRIPT_PATH" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) err "unknown option: $1"; exit 1 ;;
   esac
 done
+if [ "$DELETE_DATA" = "1" ] && [ "$UNINSTALL" != "1" ]; then
+  err "--delete-data only goes with --uninstall"; exit 1
+fi
 if [ "$NO_SWAP" = "1" ] && [ "$ENABLE_SWAP" = "1" ]; then
   err "--no-swap and --enable-swap are mutually exclusive"; exit 1
 fi
@@ -227,7 +240,7 @@ if [ "$ACME_DNS_TOKEN_ARGV" = "1" ]; then
 fi
 # Private (0700) scratch dir for logs + the generated panel-setup script (no fixed, predictable /tmp names).
 # Skipped for --dry-run, which must stay free of side effects.
-if [ "$DRY_RUN" -eq 0 ] && [ "$RESTORE_SET" -eq 0 ] && [ "$DOCTOR" -eq 0 ]; then
+if [ "$DRY_RUN" -eq 0 ] && [ "$RESTORE_SET" -eq 0 ] && [ "$DOCTOR" -eq 0 ] && [ "$UNINSTALL" -eq 0 ]; then
   LOGDIR="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/tugra-install.XXXXXX")" || { err "could not create a private log directory"; exit 1; }
 fi
 _setup=""; ENV_BEFORE=""
@@ -317,7 +330,7 @@ if [ "$SYNC_CHECKOUT_ONLY" = 1 ] && { [ -z "$SYNC_VERSION" ] || [ "$SYNC_VERSION
   err "--sync-checkout needs the release to match: run  TUGRA_VERSION=<version> ./scripts/install.sh --sync-checkout"; exit 1
 fi
 SYNC_ON="${TUGRA_CHECKOUT_SYNC:-$(env_get TUGRA_CHECKOUT_SYNC | tr -d "\"' \r")}"
-if [ "$DRY_RUN" -eq 0 ] && [ "$DOCTOR" -eq 0 ] && [ "${SYNC_ON:-1}" != 0 ] && [ -f "$SCRIPT_DIR/lib/checkout.sh" ] \
+if [ "$DRY_RUN" -eq 0 ] && [ "$DOCTOR" -eq 0 ] && [ "$UNINSTALL" -eq 0 ] && [ "${SYNC_ON:-1}" != 0 ] && [ -f "$SCRIPT_DIR/lib/checkout.sh" ] \
    && [ -n "$SYNC_VERSION" ] && [ "$SYNC_VERSION" != latest ]; then
   # shellcheck source=lib/checkout.sh
   . "$SCRIPT_DIR/lib/checkout.sh"
@@ -515,6 +528,10 @@ if [ -f "$SCRIPT_DIR/lib/netcheck.sh" ]; then
   # shellcheck source=lib/netcheck.sh
   . "$SCRIPT_DIR/lib/netcheck.sh"
 fi
+if [ -f "$SCRIPT_DIR/lib/uninstall.sh" ]; then
+  # shellcheck source=lib/uninstall.sh
+  . "$SCRIPT_DIR/lib/uninstall.sh"
+fi
 if [ -f "$SCRIPT_DIR/lib/docker.sh" ]; then
   # shellcheck source=lib/docker.sh
   . "$SCRIPT_DIR/lib/docker.sh"
@@ -599,6 +616,11 @@ preflight() {
   [ "$fail" -eq 0 ] || { err "Preflight failed — fix the ✗ item(s) above and re-run."; exit 1; }
   printf '\n'
 }
+if [ "$UNINSTALL" -eq 1 ]; then
+  declare -F tugra_uninstall >/dev/null 2>&1 || { err "scripts/lib/uninstall.sh not found next to this installer — update the checkout and re-run"; exit 1; }
+  _urc=0; tugra_uninstall "$DELETE_DATA" "$DRY_RUN" || _urc=$?
+  exit "$_urc"
+fi
 if [ "$DOCTOR" -eq 1 ]; then
   declare -F nc_doctor >/dev/null 2>&1 || { err "scripts/lib/netcheck.sh not found next to this installer — update the checkout and re-run"; exit 1; }
   if nc_doctor; then exit 0; else exit 1; fi

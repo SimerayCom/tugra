@@ -29,7 +29,7 @@ Nothing outside the server Tugra runs on. The installer adds Docker (if missing)
 ## Roll back
 
 - **Wrong choice in a step:** every step can be changed later in **Settings**.
-- **Remove Tugra:** `docker compose down` in the install directory stops it. Add `-v` only if you also want to delete its data.
+- **Remove Tugra:** `./scripts/install.sh --uninstall` in the install directory shows what it removes (Tugra's own containers, its proxy and its network) and what it keeps (its data, `.env`, the apps and databases it deployed, images), then asks before it changes anything; `--dry-run` only shows the plan. The same hub comes back with the installer. Add `--delete-data` only if you also want to delete its data and `.env`.
 
 ## FAQ
 
