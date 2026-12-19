@@ -125,6 +125,16 @@ describe("parseHostScan", () => {
     expect(r.data.services.map((s) => s.unit)).toEqual(["nginx"]);
   });
 
+  it("a port the host firewall blocks is said so and not flagged as exposed, unless Docker publishes it (Docker passes ufw)", () => {
+    const r = parseHostScan(hostOut(hostJson({ ports: [{ port: 22, proto: "tcp", scope: "public", firewall: "blocked" }, { port: 6379, proto: "tcp", scope: "public", firewall: "blocked" }, { port: 5432, proto: "tcp", scope: "public", user: "postgres", firewall: "blocked" }] })));
+    expect(r.status).toBe("ok");
+    if (r.status !== "ok") return;
+    const report = buildScanReport({ docker: dockerAvail([row("a", "redis:7", "running", "", "", "", "", "", "6379")]), host: r, now: NOW });
+    expect(report.ports.find((p) => p.port === 22)?.firewall).toBe("blocked");
+    expect(report.exposed.map((e) => e.port)).toEqual([6379]); // the Docker-published redis is still exposed; the native postgres is not
+    expect(report.ports.find((p) => p.port === 6379)?.firewall).toBeUndefined(); // Docker's published port is not blocked by ufw
+  });
+
   it("keeps a port bound to a private or Tailscale address apart: it is neither public nor flagged as exposed", () => {
     const r = parseHostScan(hostOut(hostJson({ ports: [{ port: 22, proto: "tcp", scope: "private" }, { port: 5432, proto: "tcp", scope: "private" }, { port: 80, proto: "tcp", scope: "public" }] })));
     expect(r.status).toBe("ok");

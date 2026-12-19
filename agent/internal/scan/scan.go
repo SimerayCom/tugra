@@ -105,6 +105,9 @@ type Port struct {
 	// /etc/passwd. A native database or cache runs as its own account (mysql, postgres, redis...), which lets the hub
 	// recognise it on a non-default port without resolving process names (that would need ptrace rights).
 	User string `json:"user,omitempty"`
+	// Firewall is "blocked" when ufw is on, its default for incoming traffic drops or rejects, and no allow rule covers the port (a
+	// port Docker publishes passes ufw anyway: the hub knows those). Empty when ufw is off or the port is allowed or local.
+	Firewall string `json:"firewall,omitempty"`
 }
 
 // Run collects everything. Each collector is independent: one failing adds a short code to Errors and the rest still run.

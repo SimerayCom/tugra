@@ -138,11 +138,13 @@ const SEVERITY_RANK: Record<ExposedSeverity, number> = { critical: 0, high: 1, m
  * The exposed services of one host. `ports` are the host scan's listening sockets (only `public` ones count; `local`
  * means bound to loopback / a private interface), `publishedBy` maps a host port to the container that publishes it.
  */
-export function computeExposed(ports: { port: number; scope: "public" | "private" | "local"; user?: string }[], publishedBy: ReadonlyMap<number, ExposureOwner>): ExposedService[] {
+export function computeExposed(ports: { port: number; scope: "public" | "private" | "local"; user?: string; firewall?: "blocked" }[], publishedBy: ReadonlyMap<number, ExposureOwner>): ExposedService[] {
   const out: ExposedService[] = [];
   const seen = new Set<number>();
   for (const p of ports) {
     if (p.scope !== "public" || seen.has(p.port)) continue;
+    // the host firewall drops it, unless Docker publishes it (Docker's own rules pass ufw)
+    if (p.firewall === "blocked" && !publishedBy.has(p.port)) continue;
     seen.add(p.port);
     const owner = publishedBy.get(p.port);
     let def: Def | null = null;

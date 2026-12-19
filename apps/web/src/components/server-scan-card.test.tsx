@@ -114,6 +114,14 @@ describe("ServerScanCard", () => {
     expect(screen.getByText(/· This server only/)).toBeTruthy();
   });
 
+  it("names a port the host firewall blocks as blocked, not as listening on all interfaces", async () => {
+    vi.spyOn(api, "getServerScan").mockResolvedValue({ report: report({ ports: [{ port: 22, scope: "public", owner: "SSH", firewall: "blocked" }] }) });
+    show();
+    await screen.findByText("Listening ports");
+    expect(screen.getByText(/· Blocked by the firewall \(ufw\)/)).toBeTruthy();
+    expect(screen.queryByText(/· Listening on all interfaces/)).toBeNull();
+  });
+
   it("renders the software strip with counts and the sections", async () => {
     vi.spyOn(api, "getServerScan").mockResolvedValue({ report: report() });
     show();

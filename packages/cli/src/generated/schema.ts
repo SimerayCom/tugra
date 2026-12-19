@@ -48493,6 +48493,8 @@ export interface operations {
                                 /** @enum {string} */
                                 scope: "public" | "private" | "local";
                                 owner: string | null;
+                                /** @enum {string} */
+                                firewall?: "blocked";
                             }[];
                             /** @default [] */
                             exposed: {
@@ -48671,6 +48673,8 @@ export interface operations {
                                 /** @enum {string} */
                                 scope: "public" | "private" | "local";
                                 owner: string | null;
+                                /** @enum {string} */
+                                firewall?: "blocked";
                             }[];
                             /** @default [] */
                             exposed: {

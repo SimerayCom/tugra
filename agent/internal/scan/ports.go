@@ -65,8 +65,12 @@ func collectPorts(fs rootFS, proc string, errs *[]string) []Port {
 	}
 	read("tcp", false)
 	read("tcp6", true)
+	blocked := ufwBlocks(fs)
 	out := make([]Port, 0, len(byPort))
 	for _, p := range byPort {
+		if blocked != nil && p.Scope != "local" && blocked(p.Port, p.Proto) {
+			p.Firewall = "blocked"
+		}
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
@@ -153,4 +157,79 @@ func passwdUsers(fs rootFS) map[int]string {
 		}
 	}
 	return out
+}
+
+// ufwBlocks reads ufw's own files and returns whether ufw drops incoming traffic to a port: nil when ufw is off, its default for incoming
+// traffic accepts, or its files cannot be read (nothing is claimed then). An allow or limit rule for the port counts as allowed whatever
+// its source, so a port reachable from somewhere is never called blocked.
+func ufwBlocks(fs rootFS) func(port int, proto string) bool {
+	conf, err := fs.readFile("/etc/ufw/ufw.conf")
+	if err != nil || !hasSetting(string(conf), "ENABLED", "yes") {
+		return nil
+	}
+	def, err := fs.readFile("/etc/default/ufw")
+	if err != nil || !(hasSetting(string(def), "DEFAULT_INPUT_POLICY", "DROP") || hasSetting(string(def), "DEFAULT_INPUT_POLICY", "REJECT")) {
+		return nil
+	}
+	type rule struct {
+		proto string
+		ports []string
+	}
+	var allows []rule
+	for _, f := range []string{"/etc/ufw/user.rules", "/etc/ufw/user6.rules"} {
+		b, err := fs.readFile(f)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			rest, ok := strings.CutPrefix(strings.TrimSpace(line), "### tuple ### ")
+			if !ok {
+				continue
+			}
+			fl := strings.Fields(rest) // action proto dport dst sport src [dapp sapp] [direction]
+			if len(fl) < 3 || (fl[0] != "allow" && fl[0] != "limit") || fl[len(fl)-1] == "out" {
+				continue
+			}
+			allows = append(allows, rule{proto: fl[1], ports: strings.Split(fl[2], ",")})
+		}
+	}
+	covers := func(spec string, port int) bool {
+		if spec == "any" {
+			return true
+		}
+		lo, hi, isRange := strings.Cut(spec, ":")
+		a, err := strconv.Atoi(lo)
+		if err != nil {
+			return false
+		}
+		if !isRange {
+			return a == port
+		}
+		b, err := strconv.Atoi(hi)
+		return err == nil && port >= a && port <= b
+	}
+	return func(port int, proto string) bool {
+		for _, r := range allows {
+			if r.proto != "any" && r.proto != proto {
+				continue
+			}
+			for _, spec := range r.ports {
+				if covers(spec, port) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+}
+
+// hasSetting reports whether a KEY=value file sets key to want (quotes and case of the value ignored).
+func hasSetting(text, key, want string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.TrimSpace(k) == key {
+			return strings.EqualFold(strings.Trim(strings.TrimSpace(v), `"'`), want)
+		}
+	}
+	return false
 }

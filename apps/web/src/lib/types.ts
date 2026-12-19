@@ -2909,7 +2909,7 @@ export interface ScanReport {
   pm2: ScanPm2User[];
   sites: ScanSite[];
   services: ScanService[];
-  ports: { port: number; scope: "public" | "private" | "local"; owner: string | null }[]; // private: bound to a private or Tailscale address only
+  ports: { port: number; scope: "public" | "private" | "local"; owner: string | null; firewall?: "blocked" }[]; // private: bound to a private or Tailscale address only; firewall: ufw drops outside traffic to it
   /** Public ports owned by a database / cache / queue / admin UI / Docker API. Absent on a report stored before the check existed. */
   exposed?: ExposedService[];
 }

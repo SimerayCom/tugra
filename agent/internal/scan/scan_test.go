@@ -333,7 +333,7 @@ func TestPorts(t *testing.T) {
 		"   1: 00000000000000000000000000000000:01BB 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 6 1 0000\n" // [::]:443
 	proc := fakeProc(t, nil, tcp, tcp6)
 	got := collectPorts(newRootFS(t.TempDir()), proc, new([]string))
-	want := []Port{{80, "tcp", "public", ""}, {443, "tcp", "public", ""}, {3000, "tcp", "local", ""}, {8080, "tcp", "local", ""}}
+	want := []Port{{80, "tcp", "public", "", ""}, {443, "tcp", "public", "", ""}, {3000, "tcp", "local", "", ""}, {8080, "tcp", "local", "", ""}}
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)
 	}
@@ -460,13 +460,55 @@ func TestPortsOnAPrivateAddressAreNotPublic(t *testing.T) {
 		"   0: 5C117AFD0000E0A10000000001000000:0CEA 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 6 1 0000\n" // [fd7a:115c:a1e0::1]:3306
 	proc := fakeProc(t, nil, tcp, tcp6)
 	got := collectPorts(newRootFS(t.TempDir()), proc, new([]string))
-	want := []Port{{22, "tcp", "private", ""}, {80, "tcp", "public", ""}, {3306, "tcp", "private", ""}, {5432, "tcp", "private", ""}, {8443, "tcp", "public", ""}}
+	want := []Port{{22, "tcp", "private", "", ""}, {80, "tcp", "public", "", ""}, {3306, "tcp", "private", "", ""}, {5432, "tcp", "private", "", ""}, {8443, "tcp", "public", "", ""}}
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)
 	}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("got %+v want %+v", got, want)
+		}
+	}
+}
+
+func TestPortsBlockedByUfwAreMarked(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "etc/ufw/ufw.conf", "# managed\nENABLED=yes\nLOGLEVEL=low\n")
+	write(t, root, "etc/default/ufw", "IPV6=yes\nDEFAULT_INPUT_POLICY=\"DROP\"\nDEFAULT_OUTPUT_POLICY=\"ACCEPT\"\n")
+	write(t, root, "etc/ufw/user.rules", "*filter\n### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n-A ufw-user-input -p tcp --dport 22 -j ACCEPT\n"+
+		"### tuple ### allow tcp 80,443 0.0.0.0/0 any 0.0.0.0/0 in\n### tuple ### allow tcp 8000:8010 0.0.0.0/0 any 10.0.0.0/8 in\n"+
+		"### tuple ### deny tcp 5432 0.0.0.0/0 any 0.0.0.0/0 in\nCOMMIT\n")
+	tcp := tcpHeader +
+		"   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1 0000\n" + // 22: allowed
+		"   1: 00000000:01BB 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 2 1 0000\n" + // 443: allowed
+		"   2: 00000000:1F45 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 3 1 0000\n" + // 8005: allowed (from 10/8 only, still a rule)
+		"   3: 00000000:1538 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 4 1 0000\n" + // 5432: denied
+		"   4: 00000000:0CEA 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5 1 0000\n" + // 3306: no rule
+		"   5: 0100007F:0BB8 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 6 1 0000\n" // 127.0.0.1:3000: local, no mark
+	proc := fakeProc(t, nil, tcp, tcpHeader)
+	got := map[int]string{}
+	for _, p := range collectPorts(newRootFS(root), proc, new([]string)) {
+		got[p.Port] = p.Firewall
+	}
+	want := map[int]string{22: "", 443: "", 8005: "", 5432: "blocked", 3306: "blocked", 3000: ""}
+	for port, w := range want {
+		if got[port] != w {
+			t.Fatalf("port %d: firewall %q, want %q (all: %v)", port, got[port], w, got)
+		}
+	}
+
+	// ufw off, or a default that accepts: nothing is marked
+	write(t, root, "etc/ufw/ufw.conf", "ENABLED=no\n")
+	for _, p := range collectPorts(newRootFS(root), proc, new([]string)) {
+		if p.Firewall != "" {
+			t.Fatalf("ufw is off: %+v", p)
+		}
+	}
+	write(t, root, "etc/ufw/ufw.conf", "ENABLED=yes\n")
+	write(t, root, "etc/default/ufw", "DEFAULT_INPUT_POLICY=\"ACCEPT\"\n")
+	for _, p := range collectPorts(newRootFS(root), proc, new([]string)) {
+		if p.Firewall != "" {
+			t.Fatalf("the default accepts: %+v", p)
 		}
 	}
 }

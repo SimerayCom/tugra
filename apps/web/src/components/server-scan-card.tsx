@@ -447,9 +447,10 @@ function ScanResult({
           <h4 style={subHead}>{t("servers.serverScan.ports")}</h4>
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 6 }}>
             {report.ports.map((p) => {
-              const where = t(p.scope === "public" ? "servers.serverScan.portPublic" : p.scope === "private" ? "servers.serverScan.portPrivate" : "servers.serverScan.portLocal");
+              const blocked = p.firewall === "blocked" && p.scope !== "local";
+              const where = t(blocked ? "servers.serverScan.portBlocked" : p.scope === "public" ? "servers.serverScan.portPublic" : p.scope === "private" ? "servers.serverScan.portPrivate" : "servers.serverScan.portLocal");
               return (
-                <li key={p.port} title={where} style={{ opacity: p.scope === "public" ? 1 : 0.7 }}>
+                <li key={p.port} title={where} style={{ opacity: p.scope === "public" && !blocked ? 1 : 0.7 }}>
                   <Badge>
                     <span className="mono">{p.port}</span>
                     {p.owner ? ` ${p.owner}` : ""}

@@ -71557,6 +71557,12 @@
                                 "nullable": true,
                                 "type": "string",
                                 "maxLength": 128
+                              },
+                              "firewall": {
+                                "type": "string",
+                                "enum": [
+                                  "blocked"
+                                ]
                               }
                             },
                             "required": [
@@ -72187,6 +72193,12 @@
                                 "nullable": true,
                                 "type": "string",
                                 "maxLength": 128
+                              },
+                              "firewall": {
+                                "type": "string",
+                                "enum": [
+                                  "blocked"
+                                ]
                               }
                             },
                             "required": [
