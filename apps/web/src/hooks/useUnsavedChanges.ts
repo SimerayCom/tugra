@@ -24,7 +24,9 @@ let installed = false;
 let bypass = false; // true while we re-dispatch a click the user already confirmed
 let suppressUnload = false; // the user just confirmed leaving; don't double-prompt a full page load
 let prompting = false;
-let latestAsk: (() => Promise<boolean>) | null = null;
+/** Each dirty registrant's own prompt (its texts), newest last: the one asked is a registrant that is still dirty. */
+const asks = new Map<string, () => Promise<boolean>>();
+const currentAsk = (): (() => Promise<boolean>) | null => (asks.size ? [...asks.values()][asks.size - 1] : null);
 
 function onBeforeUnload(e: BeforeUnloadEvent) {
   if (suppressUnload || dirtyIds.size === 0) return;
@@ -47,14 +49,14 @@ function navigationAnchor(e: MouseEvent): HTMLAnchorElement | null {
 }
 
 function onClickCapture(e: MouseEvent) {
-  if (bypass || dirtyIds.size === 0 || !latestAsk) return;
+  if (bypass || dirtyIds.size === 0 || !currentAsk()) return;
   const a = navigationAnchor(e);
   if (!a) return;
   e.preventDefault();
   e.stopPropagation();
   if (prompting) return;
   prompting = true;
-  const ask = latestAsk;
+  const ask = currentAsk()!;
   void ask().then((ok) => {
     prompting = false;
     if (!ok) return;
@@ -119,14 +121,13 @@ export function useUnsavedChanges(dirty: boolean, texts?: LeaveTexts): void {
   useEffect(() => {
     if (!dirty) return;
     dirtyIds.add(id);
-    latestAsk = () => askRef.current();
+    asks.delete(id);
+    asks.set(id, () => askRef.current());
     install();
     return () => {
       dirtyIds.delete(id);
-      if (dirtyIds.size === 0) {
-        uninstall();
-        latestAsk = null;
-      }
+      asks.delete(id); // a departed registrant's texts are never shown for another's unsaved state
+      if (dirtyIds.size === 0) uninstall();
     };
   }, [dirty, id]);
 }
@@ -141,13 +142,14 @@ export function hasUnsavedChanges(): boolean {
  * otherwise only after the user confirms leaving.
  */
 export function useLeaveGuard(): (go: () => void) => void {
-  const ask = useAskLeave();
+  const fallback = useAskLeave();
   return useCallback(
     (go: () => void) => {
       if (dirtyIds.size === 0) { go(); return; }
-      void ask().then((ok) => { if (ok) go(); });
+      // the dirty registrant's own prompt (a launch in flight says so), the generic one otherwise
+      void (currentAsk() ?? fallback)().then((ok) => { if (ok) go(); });
     },
-    [ask],
+    [fallback],
   );
 }
 

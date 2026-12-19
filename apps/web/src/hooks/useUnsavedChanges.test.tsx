@@ -107,6 +107,49 @@ describe("useUnsavedChanges: in-app navigation", () => {
     await waitFor(() => expect(clicked).toHaveBeenCalledTimes(1));
   });
 
+  it("a programmatic switch asks with the dirty guard's own texts too", async () => {
+    const go = vi.fn();
+    function Launch() {
+      useUnsavedChanges(true, { title: "migrationRun.launch.leaveTitle", body: "migrationRun.launch.leaveBody", confirm: "migrationRun.launch.leaveConfirm" });
+      return null;
+    }
+    wrap(
+      <>
+        <Launch />
+        <Nav onGo={go} />
+      </>,
+    );
+    fireEvent.click(screen.getByText("switch"));
+    expect(await screen.findByText(/The hub keeps creating it if you leave/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Leave"));
+    await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+  });
+
+  it("once a guard is clean again, its texts are not shown for another card's unsaved edits", async () => {
+    const clicked = vi.fn();
+    function Launch({ on }: { on: boolean }) {
+      useUnsavedChanges(on, { title: "migrationRun.launch.leaveTitle", body: "migrationRun.launch.leaveBody", confirm: "migrationRun.launch.leaveConfirm" });
+      return null;
+    }
+    const ui = (launch: boolean) => (
+      <>
+        <Card dirty />
+        <Launch on={launch} />
+        <a href="/elsewhere" onClick={(e) => { e.preventDefault(); clicked(); }}>go</a>
+      </>
+    );
+    const { rerender } = wrap(ui(true));
+    rerender(
+      <I18nProvider>
+        <ConfirmProvider>{ui(false)}</ConfirmProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(link());
+    expect(await screen.findByText("You have unsaved changes — leave without saving?")).toBeTruthy();
+    fireEvent.click(screen.getByText("Stay on page")); // answered: the next prompt is not held back
+    await waitFor(() => expect(screen.queryByText("You have unsaved changes — leave without saving?")).toBeNull());
+  });
+
   it("stays put when the user cancels", async () => {
     const clicked = vi.fn();
     wrap(
