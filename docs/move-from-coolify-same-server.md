@@ -11,6 +11,8 @@ There are two ways to do it:
 
 Follow [Move off Coolify](move-off-coolify.md): add the server to Tugra, read Coolify through the agent, match the server, and place it on its own machine ("Same machine (in place)"). On the **Move off Coolify** page, use **Take over in place** on the server's row: plan, test behind a dark proxy, take the ports after you type the server's name, then verify the new certificates. **Give back to Coolify** undoes it until you clean up Coolify on that server.
 
+The test runs Tugra's copy of each app next to Coolify's container, so the server needs the memory for both. Before it starts a copy, Tugra reads the server's free memory and what Coolify's container uses now. A copy that would leave less than 256 MiB free (or 5% of the server's memory, if that is more) is not started next to Coolify's. It is switched instead: it starts when Coolify's container stops, and it is checked right after the switch. The page says so on the app's row.
+
 What does not work in place:
 
 - **The server that runs the Coolify dashboard.** Stopping Coolify's proxy there would cut off the dashboard and every server it manages. Place its apps on another server, or take them over last.

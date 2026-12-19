@@ -158,6 +158,7 @@ import {
   type ProbeVia,
   type RecordedCtr,
 } from "./inplace-scripts";
+import { buildMemoryReadScript, copyFits, parseMemoryRead } from "./inplace-memory";
 import { INPLACE_WORLD, type InPlaceWorld, type OpService } from "./inplace-world";
 import { buildImageIdsScript, buildServiceDetailScript, buildServiceReadyScript, buildServiceVolumeScript, parseImageIds, parseServiceDetail, parseServiceReady, type ServiceVolumeAlias } from "./inplace-service-scripts";
 import { engineOfImage, judgeReady, mapNetworks, mapServiceMounts, memberLevel, memberSame, parseServiceCompose, sameNetworkRows, serviceRoutes, startOrder, type MemberProbe, type ServiceCtrFacts, type ServiceMemberRecord } from "./inplace-service";
@@ -1185,6 +1186,11 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // what Coolify's container runs with beyond the app's record is recorded on it first, so Tugra's container is created with exactly that
     const rt = await this.alignAppRuntime(userId, row, item);
     if (rt.state !== "same") return this.runtimeSkip(item, rt, save);
+    // a copy the box has no memory for beside Coolify's container is not started next to it: it is switched instead (see inplace-memory.ts)
+    if (!item.exclusive && !item.afterSwitch && !(await this.copyFitsBeside(serverId, ctr.id))) {
+      item.afterSwitch = true;
+      item.switchReason = "memory";
+    }
     // an app that shares data, or that talks to a database taken over with it, starts at the switch (the database is not there before)
     if (!item.exclusive && !item.afterSwitch) {
       const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId);
@@ -1202,6 +1208,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     }
     item.state = "prepared";
     await save();
+  }
+
+  /** Free memory on the box for a copy that uses what Coolify's container uses now; a box or a container that cannot be read is judged as before. */
+  private async copyFitsBeside(serverId: string, containerId: string): Promise<boolean> {
+    const read = await this.run(serverId, buildMemoryReadScript(containerId), parseMemoryRead);
+    return copyFits(read) !== false;
   }
 
   /**

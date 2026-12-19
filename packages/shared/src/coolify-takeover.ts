@@ -337,7 +337,7 @@ export type TakeoverBoxReason = (typeof TAKEOVER_BOX_REASONS)[number];
 export const TAKEOVER_BOX_WARNINGS = ["external_client", "no_tugra_backup", "clients_unread", "tested_alongside", "service_left_out"] as const;
 export type TakeoverBoxWarning = (typeof TAKEOVER_BOX_WARNINGS)[number];
 /** Why an app is switched (stopped on Coolify's side, started under Tugra) instead of being tested next to Coolify's copy. */
-export const TAKEOVER_SWITCH_REASONS = ["shares_data", "database", "db_client", "service", "no_domain", "background"] as const;
+export const TAKEOVER_SWITCH_REASONS = ["shares_data", "database", "db_client", "service", "no_domain", "background", "memory"] as const;
 export type TakeoverSwitchReason = (typeof TAKEOVER_SWITCH_REASONS)[number];
 /** What the takeover switches off on Coolify's side for a moved resource, through Coolify's API, and gives back on the way back. */
 export const TAKEOVER_COOLIFY_CONTROLS = ["auto_deploy", "scheduled_task", "backup"] as const;

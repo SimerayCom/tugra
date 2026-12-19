@@ -383,6 +383,8 @@ export class Box implements InPlaceWorld {
   /** Databases Tugra backs up on a schedule, the env key NAMES of apps, the notifications raised. */
   backupOn = new Set<string>();
   envKeys = new Map<string, string[] | null>();
+  /** The box's memory as the in-place memory check reads it (bytes); null: the box answers nothing (the check cannot tell). Use per container id. */
+  memory: { avail: number; total: number; use: Map<string, number> } | null = null;
   notifications: Array<{ teamId: string; event: string; ctx: Record<string, unknown> }> = [];
   /** Coolify's API as the takeover sees it (null: no token). */
   api: FakeCoolifyApi | null = null;
@@ -467,6 +469,12 @@ export class Box implements InPlaceWorld {
 
   /** What the box answers to the scripts of the guard file (census, live clients, the guard, the pins), or null for any other script. */
   private guardRoute(s: string): string | null {
+    if (s.includes("TUGRA_MEMUSE")) {
+      if (!this.memory) return "";
+      const id = /docker stats --no-stream --format '\{\{\.MemUsage\}\}' '([^']+)'/.exec(s)?.[1] ?? "";
+      const use = this.memory.use.get(id);
+      return `TUGRA_MEM ${this.memory.avail} ${this.memory.total}\nTUGRA_MEMUSE ${use === undefined ? "" : `${use}B`}`;
+    }
     if (s.includes("TUGRA_IP_BOX_END") && this.censusFails) return "TUGRA_IP_BOX|FAIL";
     const census = this.census.reply(s, () => this.censusOut());
     if (census !== null) return census;

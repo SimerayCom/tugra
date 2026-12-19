@@ -2651,6 +2651,31 @@ describe("never two writers: Coolify can never start a second copy of a moved re
     await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_box_blocked", container: "reporting-cron", reason: "uses_moved_db" } });
     expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true);
   });
+  it("a copy the box has no memory for is not started next to Coolify's: it is switched, and checked after the switch", async () => {
+    const api: BoxApp = { appId: "appapi", itemRef: "app:s1:apiuuid", name: "api", host: "api2.example.com", ctrId: H("f"), ctrName: "apiuuid-20261125T101010", image: "apiuuid:fff666" };
+    const t = build({ apps: [web, api] });
+    const GiB = 1024 ** 3;
+    // 1 GiB free on a 4 GiB box: web uses 900 MiB now (a second copy would leave under 256 MiB), api 100 MiB
+    t.box.memory = { avail: GiB, total: 4 * GiB, use: new Map([[web.ctrId, 900 * 1024 ** 2], [api.ctrId, 100 * 1024 ** 2]]) };
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items.find((i) => i.itemRef === web.itemRef)).toMatchObject({ afterSwitch: true, switchReason: "memory" });
+    expect(v.items.find((i) => i.itemRef === api.itemRef)?.switchReason).toBeUndefined();
+    expect(t.box.tugraRunning.has("appweb")).toBe(false);
+    expect(t.box.tugraRunning.has(api.appId)).toBe(true);
+    const s = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(s.status).toBe("SWAPPED");
+    expect(t.box.tugraRunning.has("appweb")).toBe(true);
+  });
+
+  it("a box whose memory cannot be read starts the copies next to Coolify's as before", async () => {
+    const t = build({ apps: [web] });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items[0].switchReason).toBeUndefined();
+    expect(t.box.tugraRunning.has("appweb")).toBe(true);
+  });
+
   it("an app whose variables say it sends mail or runs jobs is never started next to Coolify's copy: it would do that work twice", async () => {
     const t = build({ apps: [web] });
     t.box.envKeys.set("appweb", ["APP_URL", "MAIL_HOST", "DB_PASSWORD"]);
