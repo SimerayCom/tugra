@@ -623,6 +623,37 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
         expect(t.row.alertPending).toBe(Prisma.DbNull);
       });
 
+      it("an outage handed to every channel (its marker cleared) still decides where the recovery goes: never to a channel the queue gave up on", async () => {
+        const t = stateful(monitor({ status: "UP", recoveryChecks: 1 }));
+        t.opts.deliverAs = "PENDING"; // handed to every channel, still queued
+        expect(await t.feed("d")).toEqual(["DOWN"]);
+        expect(t.row.alertPending).toBe(Prisma.DbNull); // nothing owed any more: the marker is gone
+        const outageId = t.deliveries[0].alertKey;
+        // the queue delivers c1 and c3, and gives up on c2
+        for (const d of t.deliveries) d.status = d.channelId === "c2" ? "DEAD" : "SENT";
+        expect(await t.feed("u")).toEqual(["UP"]);
+        expect(ups(t).map((c) => c[2])).toEqual([{ only: ["c1", "c3"] }]);
+        expect(t.deliveries.filter((d) => d.alertKey !== outageId).map((d) => d.channelId).sort()).toEqual(["c1", "c3"]);
+      });
+
+      it("a channel linked during the outage gets no recovery for an outage it never saw", async () => {
+        const t = stateful(monitor({ status: "UP", recoveryChecks: 1 }));
+        await t.feed("d");
+        expect(t.row.alertPending).toBe(Prisma.DbNull);
+        (t.prisma as unknown as { monitorChannel: { findMany: jest.Mock } }).monitorChannel.findMany.mockResolvedValue([{ channelId: "c1" }, { channelId: "c2" }, { channelId: "c3" }, { channelId: "c4" }]);
+        await t.feed("u");
+        expect(ups(t).map((c) => c[2])).toEqual([{ only: ["c1", "c2", "c3"] }]);
+      });
+
+      it("the outage it follows is forgotten once recovered: the next outage's recovery follows the next outage", async () => {
+        const t = stateful(monitor({ status: "UP", recoveryChecks: 1 }));
+        await t.feed("du");
+        t.fire.mockResolvedValueOnce(["c3"]).mockResolvedValueOnce(["c3"]); // the second outage cannot reach c3 (fire and its retry)
+        await t.feed("dd");
+        await t.feed("u");
+        expect(ups(t).map((c) => c[2])).toEqual([{ only: ["c1", "c2", "c3"] }, { only: ["c1", "c2"] }]);
+      });
+
       it("a check still handing the outage over (live claim): the recovery goes now only where it was SENT; the rest follow once their outage is", async () => {
         const t = stateful(down(outage({ owner: "live-check", until: ahead(60_000) })));
         t.deliveries.push({ alertKey: "o1", channelId: "c1", status: "SENT", attempts: 1 });

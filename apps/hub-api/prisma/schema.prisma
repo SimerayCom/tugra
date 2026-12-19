@@ -1044,6 +1044,9 @@ model Monitor {
   // Written with the state change itself (channels null = none confirmed yet), narrowed to the channels that failed after the fire,
   // cleared once every channel took it. The next check retries it while the state is unchanged (runner.service.ts).
   alertPending   Json?
+  // The outage alert that reached every channel it could (its alertPending was cleared): { id, handed? }. Its recovery goes only where
+  // its delivery rows say it went (runner.service.ts); dropped at the next important state change.
+  lastOutage     Json?
   enabled        Boolean             @default(true)
   // Auto-created uptime monitor for an app's domain (auto=true, appId set).
   appId          String?

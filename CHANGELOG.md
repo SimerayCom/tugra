@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Fixed: a monitor's recovery went to every channel when its outage alert had already been handed to all of them, so a channel the queue later gave up on, or one linked during the outage, was told about a recovery from an outage it never heard of. The monitor now remembers that outage alert, and its recovery goes only where that alert's delivery records say it arrived.
 - **Added: the commit and branch in deploy notifications.** A deploy from git now names its branch and its commit (the short id and the first line of the message) in the success, failure and rollback notifications.
 - Changed: the "Clean up Coolify" card on a server's page shows only where Coolify left a trace: Coolify runs or manages something there, the server is the Coolify host, the server scan sees Coolify's containers, or a cleanup is already on record. A server Coolify never touched no longer offers it.
 - Fixed: after an in-place takeover of a Coolify service, every member was reported as running differently from Coolify's container because of the variables Coolify's deploy adds to each container itself (`COOLIFY_*`, `SERVICE_FQDN_*`, `SERVICE_URL_*`), which Tugra does not carry by design. Those are no longer named when only Coolify's container has them; a variable the compose file names, or one both containers set to different values, still is.

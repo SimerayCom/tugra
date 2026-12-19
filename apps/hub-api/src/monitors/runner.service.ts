@@ -130,6 +130,19 @@ function outageRef(p: AlertPending & { id: string }): OutageRef {
   return { id: p.id, ...(p.until ? { until: p.until } : {}), ...(p.handed?.length ? { handed: p.handed } : {}) };
 }
 
+/** Monitor.lastOutage: the outage alert that was handed to every channel it could (its marker cleared). */
+function parseLastOutage(v: unknown): { id: string; handed?: string[] } | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.id !== "string" || !o.id) return null;
+  return { id: o.id, ...(strings(o.handed) && o.handed.length ? { handed: o.handed } : {}) };
+}
+
+/** What a cleared marker leaves behind: an outage alert's id (and who it was handed to without a row), for its recovery to follow. */
+function lastOutageOf(p: AlertPending): Prisma.InputJsonValue | undefined {
+  return p.status === "DOWN" && p.id ? ({ id: p.id, ...(p.handed?.length ? { handed: p.handed } : {}) } as Prisma.InputJsonValue) : undefined;
+}
+
 type Reach = "reached" | "failed" | "unknown" | "none";
 interface DeliveryFact {
   channelId: string;
@@ -329,8 +342,10 @@ export class MonitorRunnerService {
   private async settlePending(monitorId: string, claimed: AlertPending, failed: string[] | null): Promise<void> {
     const next =
       failed === null ? asJson(released(claimed)) : failed.length || claimed.waiting?.length ? asJson(released(claimed, failed)) : Prisma.DbNull;
+    // an outage alert that reached every channel it could is remembered: its recovery follows it (T066)
+    const last = next === Prisma.DbNull ? lastOutageOf(claimed) : undefined;
     await this.prisma.monitor
-      .updateMany({ where: { id: monitorId, alertPending: { equals: asJson(claimed) } }, data: { alertPending: next } })
+      .updateMany({ where: { id: monitorId, alertPending: { equals: asJson(claimed) } }, data: { alertPending: next, ...(last ? { lastOutage: last } : {}) } })
       .catch(() => undefined);
   }
 
@@ -353,8 +368,9 @@ export class MonitorRunnerService {
     const work = await this.stillOwed(monitorId, pending, now);
     if (work === "unchanged") return; // only waiting channels, none settled yet: nothing to write, nothing to send
     if (!work) {
+      const last = lastOutageOf(pending);
       await this.prisma.monitor
-        .updateMany({ where: { id: monitorId, alertPending: { equals: asJson(pending) } }, data: { alertPending: Prisma.DbNull } })
+        .updateMany({ where: { id: monitorId, alertPending: { equals: asJson(pending) } }, data: { alertPending: Prisma.DbNull, ...(last ? { lastOutage: last } : {}) } })
         .catch(() => undefined);
       return;
     }
@@ -498,7 +514,16 @@ export class MonitorRunnerService {
         const before = parsePending(cur.alertPending);
         const now = Date.now();
         const at = new Date(now).toISOString();
-        const outage = t.important && t.status === "UP" && before?.status === "DOWN" ? before : null;
+        // T066: an outage alert that already reached every channel it could has no marker any more; its record still says where it went
+        const delivered = !before ? parseLastOutage(cur.lastOutage) : null;
+        const outage =
+          t.important && t.status === "UP"
+            ? before?.status === "DOWN"
+              ? before
+              : delivered
+                ? ({ status: "DOWN", channels: [], at, id: delivered.id, ...(delivered.handed ? { handed: delivered.handed } : {}) } as AlertPending)
+                : null
+            : null;
         let marker: AlertPending | null = null;
         let silent = false;
         if (outage?.id) {
@@ -516,7 +541,16 @@ export class MonitorRunnerService {
         const won = await tx.monitor.updateMany({
           // The same row we judged, also for a pause or an edit committed between that read and this write.
           where: { id: monitorId, status: cur.status, failCount: cur.failCount, downCount: cur.downCount, recoverCount: cur.recoverCount, ...(manual ? {} : { enabled: true }), ...probeBasis(probed) },
-          data: { status: t.status, failCount: t.failCount, downCount: t.downCount, recoverCount: t.recoverCount, ...(newest ? { lastSampleAt: newest } : {}), ...(marker ? { alertPending: asJson(marker) } : silent ? { alertPending: Prisma.DbNull } : {}) },
+          data: {
+            status: t.status,
+            failCount: t.failCount,
+            downCount: t.downCount,
+            recoverCount: t.recoverCount,
+            ...(newest ? { lastSampleAt: newest } : {}),
+            ...(marker ? { alertPending: asJson(marker) } : silent ? { alertPending: Prisma.DbNull } : {}),
+            // a new alert (an outage, its reminder, a recovery) replaces the one a recovery would follow
+            ...(t.important && cur.lastOutage != null ? { lastOutage: Prisma.DbNull } : {}),
+          },
         });
         if (won.count === 0) return null;
         await tx.heartbeat.create({
