@@ -339,6 +339,7 @@ export default function ServerDetailPage() {
           <PatchCard
             id={id}
             serverName={server.name}
+            lastCheck={server.patchCheck ?? null}
             onOpenReboot={() => {
               setTab("maintenance");
               // The card mounts with the tab: scroll to it once it is there.
@@ -703,7 +704,26 @@ function ServerAuditCard({ id }: { id: string }) {
 
 type PatchPhase = "idle" | "applying" | "waiting" | "running" | "rechecking";
 
-function PatchCard({ id, serverName, onOpenReboot }: { id: string; serverName?: string; onOpenReboot: () => void }) {
+/** The server's last OS update check as the hub keeps it: when, how many updates (and security updates), a pending reboot, or why it could not tell. */
+function LastPatchCheck({ check }: { check: NonNullable<ServerView["patchCheck"]> }) {
+  const t = useT();
+  const when = formatDateTime(check.checkedAt);
+  const text = check.error
+    ? t("patching.lastCheckFailed", { when, reason: t(`patching.lastCheckError.${check.error}`) })
+    : check.count === 0
+      ? t("patching.lastCheckNone", { when })
+      : check.security != null
+        ? t("patching.lastCheckSecurity", { when, count: check.count ?? 0, security: check.security })
+        : t("patching.lastCheckCount", { when, count: check.count ?? 0 });
+  return (
+    <p role="status" data-testid="patch-last-check" style={{ margin: "0 0 10px", fontSize: 12.5, color: check.error ? "var(--c-am)" : "var(--c-tx2)" }}>
+      {text}
+      {check.reboot ? ` ${t("patching.lastCheckReboot")}` : ""}
+    </p>
+  );
+}
+
+function PatchCard({ id, serverName, onOpenReboot, lastCheck = null }: { id: string; serverName?: string; onOpenReboot: () => void; lastCheck?: ServerView["patchCheck"] }) {
   const t = useT();
   const confirm = useConfirm();
   // "Reboot when the update is done": the reboot flow runs right after a successful "Update all" (the name is typed first)
@@ -892,6 +912,8 @@ function PatchCard({ id, serverName, onOpenReboot }: { id: string; serverName?: 
     >
 
       {check.isError && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{(check.error as Error).message}</div>}
+      {/* the last stored check (manual, fleet or the daily scheduled one) until a fresh check here answers */}
+      {!info && lastCheck && <LastPatchCheck check={lastCheck} />}
 
       {phase === "waiting" && (
         <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-am)", marginBottom: 10 }}><Spinner /> {t("patching.waitingAgent")}</div>

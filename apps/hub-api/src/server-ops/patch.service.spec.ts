@@ -590,3 +590,44 @@ describe("PatchService.upgradeAll: an optional reboot in the same window", () =>
     expect(r.rebootError).toBe("a deploy is running on this server");
   });
 });
+
+describe("PatchService: the last update check is kept on the server", () => {
+  const ok = "TUGRA_HOST_ENTERED\nTUGRA_MGR=apt\nTUGRA_UPGRADABLE\nListing...\ndocker-ce/noble 5:29.6.0 amd64 [upgradable from: 5:29.5.0]\n";
+
+  it("a manual check records when, how many and the reboot state; a host it cannot enter records why", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const agentWs = { isOnline: jest.fn().mockReturnValue(true), sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: ok }) } as unknown as AgentWsServer;
+    await make(prisma, access, agentWs).checkUpdates("u1", "s1");
+    expect(update).toHaveBeenCalledWith({ where: { id: "s1" }, data: { patchCheckedAt: expect.any(Date), patchError: null, patchCount: 1, patchSecurity: expect.anything(), patchReboot: false } });
+    const blocked = { isOnline: jest.fn().mockReturnValue(true), sendCommand: jest.fn().mockResolvedValue({ exitCode: 1, output: "TUGRA_HOST_UNAVAILABLE reason=userns\nTUGRA_HOST_EXEC_RC=1\n" }) } as unknown as AgentWsServer;
+    await make(prisma, access, blocked).checkUpdates("u1", "s1").catch(() => undefined);
+    expect(update).toHaveBeenLastCalledWith({ where: { id: "s1" }, data: { patchCheckedAt: expect.any(Date), patchError: "host_unreachable" } });
+  });
+
+  it("a record that cannot be written never fails the check", async () => {
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server), update: jest.fn().mockRejectedValue(new Error("db down")) } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const agentWs = { isOnline: jest.fn().mockReturnValue(true), sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: ok }) } as unknown as AgentWsServer;
+    expect((await make(prisma, access, agentWs).checkUpdates("u1", "s1")).count).toBe(1);
+  });
+
+  it("the scheduled pass checks the stale online unprotected servers (oldest first, a few), skips an agent that is away, and audits as the system", async () => {
+    const findMany = jest.fn().mockResolvedValue([{ id: "s1" }, { id: "s2" }, { id: "s3" }]);
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { server: { findMany, update } } as unknown as PrismaService;
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: ok });
+    const agentWs = { isOnline: jest.fn((id: string) => id !== "s2"), sendCommand } as unknown as AgentWsServer;
+    const now = new Date("2026-12-20T03:00:00Z");
+    const n = await make(prisma, {}, agentWs).checkStale(now);
+    expect(n).toBe(2);
+    const where = findMany.mock.calls[0][0];
+    expect(where.where).toEqual({ status: "ONLINE", bulkProtected: false, OR: [{ patchCheckedAt: null }, { patchCheckedAt: { lt: new Date("2026-12-19T03:00:00Z") } }] });
+    expect(where.orderBy).toEqual({ patchCheckedAt: { sort: "asc", nulls: "first" } });
+    expect(where.take).toBe(5);
+    expect(sendCommand.mock.calls.map((c) => c[0]).sort()).toEqual(["s1", "s3"]);
+    expect(update).toHaveBeenCalledTimes(2);
+    expect((audit.log as jest.Mock).mock.calls.at(-1)?.[0]).toMatchObject({ actor: "system", action: "server.patch.check.scheduled", meta: { count: 2 } });
+  });
+});

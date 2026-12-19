@@ -563,6 +563,8 @@ export interface ServerView {
   maxConcurrentBuilds: number | null;
   /** Fleet-wide operations (bulk commands, fleet OS updates, automatic cleanup, agent rollouts) leave this server alone. */
   bulkProtected?: boolean;
+  /** The last OS update check the hub keeps (manual, fleet or the daily scheduled one); null when never checked. */
+  patchCheck?: { checkedAt: string; count: number | null; security: number | null; reboot: boolean | null; error: string | null } | null;
   cleanupCacheKeepGb?: number | null; // the server's own build cache limit for a cleanup (GB); null = 10
   cleanupJournalKeepMb?: number | null; // the server's own journal limit (MB); null = 500
   cleanupVolumes: boolean;

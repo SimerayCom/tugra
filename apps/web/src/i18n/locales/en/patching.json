@@ -2,6 +2,17 @@
   "title": "Server patching",
   "desc": "Check for and apply OS package updates (apt, dnf, yum, apk). Reboots are never automatic.",
   "check": "Check for updates",
+  "lastCheckNone": "Last checked {when}: up to date.",
+  "lastCheckCount": "Last checked {when}: {count} update(s) available.",
+  "lastCheckSecurity": "Last checked {when}: {count} update(s) available, {security} of them security updates.",
+  "lastCheckFailed": "Last check {when} could not tell: {reason}",
+  "lastCheckReboot": "A reboot is pending.",
+  "lastCheckError": {
+    "unsupported": "this server's package manager is not supported.",
+    "check_failed": "the package manager could not reach its sources.",
+    "host_unreachable": "the agent could not reach the host.",
+    "failed": "the check did not answer."
+  },
   "updateAll": "Update all",
   "rebootAfterLabel": "Reboot when the update is done",
   "rebootAfterTitle": "Update and reboot",

@@ -28,6 +28,10 @@ import {
 } from "./patch-script";
 
 const CHECK_TIMEOUT_MS = 120_000;
+/** A server's last OS update check is refreshed by the scheduled pass once it is older than this. */
+export const CHECK_STALE_HOURS = 24;
+/** Servers one scheduled pass checks at most (the pass runs every half hour). */
+export const CHECK_STALE_BATCH = 5;
 // In-container `timeout` backstop for the CHECK helper: BELOW the hub timeout so a slow check is killed cleanly
 // in-container (clean marker, not a hub-side timeout).
 const CHECK_HOST = { deadlineSec: 100, killSec: 5 };
@@ -207,8 +211,49 @@ export class PatchService {
     await this.audit.log({ actor: userId, action: "server.patch.check", target: serverId });
     // If the wrapper could not reach the host, surface that clearly — NOT a mis-parsed "unsupported OS".
     const host = parseHostExec(r.output);
-    if (!host.entered) throw new ServiceUnavailableException(hostFailMessage(host));
-    return parseUpgradable(r.output);
+    if (!host.entered) {
+      await this.recordCheck(serverId, { error: "host_unreachable" });
+      throw new ServiceUnavailableException(hostFailMessage(host));
+    }
+    const info = parseUpgradable(r.output);
+    await this.recordCheck(serverId, { updates: info });
+    return info;
+  }
+
+  /**
+   * Keeps the last OS update check on the server (manual, fleet or scheduled): when, how many updates, how many security updates and
+   * whether a reboot is pending, or a short code when it could not tell. Best effort: a check never fails because its record could not
+   * be written.
+   */
+  private async recordCheck(serverId: string, r: { updates?: PatchInfo; error?: string }): Promise<void> {
+    const u = r.updates;
+    const error = r.error ?? (!u ? "failed" : !u.supported ? "unsupported" : u.checkFailed ? "check_failed" : null);
+    const data = error
+      ? { patchCheckedAt: new Date(), patchError: error }
+      : { patchCheckedAt: new Date(), patchError: null, patchCount: u!.count, patchSecurity: u!.securityCount, patchReboot: u!.rebootRequired };
+    try {
+      await this.prisma.server.update({ where: { id: serverId }, data });
+    } catch {
+      // the check's answer stands; only its record is missing
+    }
+  }
+
+  /**
+   * The daily scheduled check (read-only, nothing is installed): the online servers whose last check is older than CHECK_STALE_HOURS (or
+   * that were never checked), oldest first, a few per pass. A protected server is left alone, like every fleet-wide operation.
+   */
+  async checkStale(now = new Date()): Promise<number> {
+    const before = new Date(now.getTime() - CHECK_STALE_HOURS * 3600_000);
+    const due = await this.prisma.server.findMany({
+      where: { status: "ONLINE", bulkProtected: false, OR: [{ patchCheckedAt: null }, { patchCheckedAt: { lt: before } }] },
+      orderBy: { patchCheckedAt: { sort: "asc", nulls: "first" } },
+      take: CHECK_STALE_BATCH,
+      select: { id: true },
+    });
+    const targets = due.map((s) => s.id).filter((id) => this.agentWs.isOnline(id));
+    await mapPool(targets, FLEET_CHECK_CONCURRENCY, (id) => this.checkOne(id));
+    if (targets.length > 0) await this.audit.log({ actor: "system", action: "server.patch.check.scheduled", target: targets.join(","), meta: { count: targets.length } });
+    return targets.length;
   }
 
   /**
@@ -297,9 +342,15 @@ export class PatchService {
     try {
       const r = await this.agentWs.sendCommand(serverId, wrapHostExec(buildCheckScript(), CHECK_HOST), "patch", CHECK_TIMEOUT_MS);
       const host = parseHostExec(r.output);
-      if (!host.entered) return { serverId, online: true, error: hostFailMessage(host) };
-      return { serverId, online: true, updates: parseUpgradable(r.output) };
+      if (!host.entered) {
+        await this.recordCheck(serverId, { error: "host_unreachable" });
+        return { serverId, online: true, error: hostFailMessage(host) };
+      }
+      const updates = parseUpgradable(r.output);
+      await this.recordCheck(serverId, { updates });
+      return { serverId, online: true, updates };
     } catch (e) {
+      await this.recordCheck(serverId, { error: "failed" });
       return { serverId, online: true, error: e instanceof Error ? e.message : String(e) };
     }
   }

@@ -111,6 +111,11 @@ export const ServerViewSchema = z.object({
   cleanupVolumes: z.boolean(),
   /** Fleet-wide operations (bulk commands, fleet OS updates, automatic cleanup, agent rollouts) leave this server alone. */
   bulkProtected: z.boolean(),
+  /** The last OS update check (manual, fleet or the daily scheduled one), or null when it was never checked: a reboot pending, and the
+   *  short code of a check that could not tell (`unsupported`, `check_failed`, `host_unreachable`, `failed`). */
+  patchCheck: z
+    .object({ checkedAt: z.string(), count: z.number().int().nullable(), security: z.number().int().nullable(), reboot: z.boolean().nullable(), error: z.string().nullable() })
+    .nullable(),
   /** The server's own cleanup limits; null = the defaults (10 GB of build cache, 500 MB of journal). */
   cleanupCacheKeepGb: z.number().int().nullable(),
   cleanupJournalKeepMb: z.number().int().nullable(),
@@ -1187,6 +1192,11 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       cleanupThresholdPct?: number | null;
       cleanupVolumes?: boolean;
       bulkProtected?: boolean;
+      patchCheckedAt?: Date | null;
+      patchCount?: number | null;
+      patchSecurity?: number | null;
+      patchReboot?: boolean | null;
+      patchError?: string | null;
       cleanupCacheKeepGb?: number | null;
       cleanupJournalKeepMb?: number | null;
       maxConcurrentBuilds?: number | null;
@@ -1248,6 +1258,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       cleanupThresholdPct: s.cleanupThresholdPct ?? null,
       cleanupVolumes: s.cleanupVolumes ?? false,
       bulkProtected: s.bulkProtected ?? false,
+      patchCheck: s.patchCheckedAt ? { checkedAt: s.patchCheckedAt.toISOString(), count: s.patchCount ?? null, security: s.patchSecurity ?? null, reboot: s.patchReboot ?? null, error: s.patchError ?? null } : null,
       cleanupCacheKeepGb: s.cleanupCacheKeepGb ?? null,
       cleanupJournalKeepMb: s.cleanupJournalKeepMb ?? null,
       maxConcurrentBuilds: s.maxConcurrentBuilds ?? null,

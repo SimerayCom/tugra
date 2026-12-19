@@ -13051,6 +13051,13 @@ export interface operations {
                         cleanupThresholdPct: number | null;
                         cleanupVolumes: boolean;
                         bulkProtected: boolean;
+                        patchCheck: {
+                            checkedAt: string;
+                            count: number | null;
+                            security: number | null;
+                            reboot: boolean | null;
+                            error: string | null;
+                        } | null;
                         cleanupCacheKeepGb: number | null;
                         cleanupJournalKeepMb: number | null;
                         maxConcurrentBuilds: number | null;
@@ -13236,6 +13243,13 @@ export interface operations {
                         cleanupThresholdPct: number | null;
                         cleanupVolumes: boolean;
                         bulkProtected: boolean;
+                        patchCheck: {
+                            checkedAt: string;
+                            count: number | null;
+                            security: number | null;
+                            reboot: boolean | null;
+                            error: string | null;
+                        } | null;
                         cleanupCacheKeepGb: number | null;
                         cleanupJournalKeepMb: number | null;
                         maxConcurrentBuilds: number | null;

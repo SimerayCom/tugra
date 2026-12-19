@@ -5007,6 +5007,39 @@
                       "bulkProtected": {
                         "type": "boolean"
                       },
+                      "patchCheck": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "checkedAt": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "nullable": true,
+                            "type": "integer"
+                          },
+                          "security": {
+                            "nullable": true,
+                            "type": "integer"
+                          },
+                          "reboot": {
+                            "nullable": true,
+                            "type": "boolean"
+                          },
+                          "error": {
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "checkedAt",
+                          "count",
+                          "security",
+                          "reboot",
+                          "error"
+                        ],
+                        "additionalProperties": false
+                      },
                       "cleanupCacheKeepGb": {
                         "nullable": true,
                         "type": "integer"
@@ -5124,6 +5157,7 @@
                       "cleanupThresholdPct",
                       "cleanupVolumes",
                       "bulkProtected",
+                      "patchCheck",
                       "cleanupCacheKeepGb",
                       "cleanupJournalKeepMb",
                       "maxConcurrentBuilds",
@@ -5445,6 +5479,39 @@
                     "bulkProtected": {
                       "type": "boolean"
                     },
+                    "patchCheck": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "checkedAt": {
+                          "type": "string"
+                        },
+                        "count": {
+                          "nullable": true,
+                          "type": "integer"
+                        },
+                        "security": {
+                          "nullable": true,
+                          "type": "integer"
+                        },
+                        "reboot": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "error": {
+                          "nullable": true,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "checkedAt",
+                        "count",
+                        "security",
+                        "reboot",
+                        "error"
+                      ],
+                      "additionalProperties": false
+                    },
                     "cleanupCacheKeepGb": {
                       "nullable": true,
                       "type": "integer"
@@ -5562,6 +5629,7 @@
                     "cleanupThresholdPct",
                     "cleanupVolumes",
                     "bulkProtected",
+                    "patchCheck",
                     "cleanupCacheKeepGb",
                     "cleanupJournalKeepMb",
                     "maxConcurrentBuilds",

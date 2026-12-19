@@ -1,4 +1,5 @@
 import { ServerScanSchedulerService } from "./server-scan-scheduler.service";
+import { PatchCheckSchedulerService } from "./patch-check-scheduler.service";
 import { Module } from "@nestjs/common";
 import { FleetJobsService } from "./fleet-jobs.service";
 import { AgentGatewayModule } from "../agent-gateway/agent-gateway.module";
@@ -32,6 +33,6 @@ import { ComposeRestartHealSchedulerService } from "./compose-restart-heal.sched
   controllers: [ServerOpsController, FleetController],
   // RebootService is exported for the MCP tools (the same service the REST routes call); CleanupService for the settings import.
   exports: [RebootService, CleanupService, ServerScanService],
-  providers: [FleetJobsService, CleanupService, GpuInventoryService, ServerScanService, ServerScanSchedulerService, CleanupRunnerService, CleanupSchedulerService, PatchService, RebootService, RebootQueueService, LogDrainService, ProxyOpsService, ContainerOpsService, ContainerLogStreamGuard, ContainerHealthRunnerService, ContainerHealthSchedulerService, ComposeRestartHealService, ComposeRestartHealSchedulerService],
+  providers: [FleetJobsService, CleanupService, GpuInventoryService, ServerScanService, ServerScanSchedulerService, CleanupRunnerService, CleanupSchedulerService, PatchService, PatchCheckSchedulerService, RebootService, RebootQueueService, LogDrainService, ProxyOpsService, ContainerOpsService, ContainerLogStreamGuard, ContainerHealthRunnerService, ContainerHealthSchedulerService, ComposeRestartHealService, ComposeRestartHealSchedulerService],
 })
 export class ServerOpsModule {}

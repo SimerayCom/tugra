@@ -268,6 +268,24 @@ describe("server detail feedback", () => {
   const err = (status: number, message: string) => Object.assign(new Error(message), { status });
   const clickCheck = async () => fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
 
+  it("shows the last stored check (the daily one included) until a fresh check answers here", async () => {
+    nav.tab = "updates";
+    stubs.fns.getServer = async () => server({ patchCheck: { checkedAt: "2026-12-20T03:00:00Z", count: 4, security: 1, reboot: true, error: null } });
+    stubs.fns.checkUpdates = async () => pkgInfo({ count: 0, packages: [] });
+    mount();
+    const line = await screen.findByTestId("patch-last-check");
+    expect(line.textContent).toMatch(/Last checked .*: 4 update\(s\) available, 1 of them security updates\. A reboot is pending\./);
+    await clickCheck();
+    await waitFor(() => expect(screen.queryByTestId("patch-last-check")).toBeNull());
+  });
+
+  it("says why the last stored check could not tell", async () => {
+    nav.tab = "updates";
+    stubs.fns.getServer = async () => server({ patchCheck: { checkedAt: "2026-12-20T03:00:00Z", count: null, security: null, reboot: null, error: "host_unreachable" } });
+    mount();
+    expect((await screen.findByTestId("patch-last-check")).textContent).toMatch(/could not tell: the agent could not reach the host/);
+  });
+
   it("says how many of the updates are security updates when the server's package manager tells", async () => {
     nav.tab = "updates";
     stubs.fns.checkUpdates = async () => pkgInfo({ count: 3, securityCount: 2, packages: [...pkgs("openssl", "libssl3"), ...pkgs("vim")] });
