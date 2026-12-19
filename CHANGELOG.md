@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Added: a server whose agent is offline says so at the top of its page, with when the agent was last seen and that what needs the agent waits until it is back. When it has not been seen for a week, the note links to the Maintenance tab's "Delete server" card (for those who may change the server).
 - Fixed: a monitor's recovery went to every channel when its outage alert had already been handed to all of them, so a channel the queue later gave up on, or one linked during the outage, was told about a recovery from an outage it never heard of. The monitor now remembers that outage alert, and its recovery goes only where that alert's delivery records say it arrived.
 - **Added: the commit and branch in deploy notifications.** A deploy from git now names its branch and its commit (the short id and the first line of the message) in the success, failure and rollback notifications.
 - Changed: the "Clean up Coolify" card on a server's page shows only where Coolify left a trace: Coolify runs or manages something there, the server is the Coolify host, the server scan sees Coolify's containers, or a cleanup is already on record. A server Coolify never touched no longer offers it.

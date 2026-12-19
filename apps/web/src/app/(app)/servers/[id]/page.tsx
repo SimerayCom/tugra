@@ -170,6 +170,21 @@ export default function ServerDetailPage() {
         <p className="mono" style={{ color: "var(--c-tx3)", fontSize: 13, margin: 0 }}>{server.hostname ?? "—"}</p>
       </PageHeader>
 
+      {server.status === "OFFLINE" && (
+        <div data-testid="server-offline" role="note">
+        <Card style={{ padding: 14, marginBottom: 20, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", borderColor: "var(--c-am)" }}>
+          <span style={{ flex: "1 1 260px" }}>
+            {t("servers.offlineNote", { when: server.lastSeenAt ? formatClock(server.lastSeenAt) : t("servers.offlineNever") })}
+          </span>
+          {server.canWrite && longUnseen(server.lastSeenAt, Date.now()) && (
+            <Link href={`/servers/${id}?tab=maintenance#server-delete`} className="tg-link" style={{ minHeight: 44, display: "inline-flex", alignItems: "center" }}>
+              {t("servers.offlineRemove")}
+            </Link>
+          )}
+        </Card>
+        </div>
+      )}
+
       {enrolled && (
         <Card style={{ padding: 14, marginBottom: 20, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", borderColor: "var(--c-g)" }}>
           <span style={{ fontWeight: 600 }}>{t("servers.enrolledTitle")}</span>
@@ -351,7 +366,7 @@ export default function ServerDetailPage() {
           {server.canWrite && <ProtectionCard id={id} server={server} />}
           {server.canWrite && <CleanupCard id={id} server={server} />}
           {server.canWrite && <div id="server-discover" style={{ scrollMarginTop: 72 }}><DiscoverAdoptCard id={id} autoScan={adoptScan} teamId={server.teamId} server={server} /></div>}
-          {server.canWrite && <DeleteServerCard id={id} server={server} />}
+          {server.canWrite && <div id="server-delete" style={{ scrollMarginTop: 72 }}><DeleteServerCard id={id} server={server} /></div>}
         </>
       )}
 
@@ -1263,6 +1278,13 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
       {save.isError && <div style={{ fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>{(save.error as Error).message}</div>}
     </Card>
   );
+}
+
+/** A server whose agent has not been seen for a week (or never): the offline note offers to remove it. */
+const UNSEEN_REMOVE_MS = 7 * 86_400_000;
+function longUnseen(lastSeenAt: string | null | undefined, now: number): boolean {
+  const seen = lastSeenAt ? Date.parse(lastSeenAt) : NaN;
+  return !Number.isFinite(seen) || now - seen >= UNSEEN_REMOVE_MS;
 }
 
 function DeleteServerCard({ id, server }: { id: string; server: ServerView }) {

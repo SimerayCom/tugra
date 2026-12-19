@@ -80,6 +80,38 @@ afterEach(() => {
   cleanup();
 });
 
+describe("server detail: an agent that is offline", () => {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const DAY = 86_400_000;
+
+  it("says the agent is offline and when it was last seen; a short absence offers no removal", async () => {
+    stubs.fns.getServer = async () => server({ status: "OFFLINE", lastSeenAt: ago(3_600_000) });
+    mount();
+    const note = await screen.findByTestId("server-offline");
+    expect(note.textContent).toMatch(/^The agent is offline \(last seen .+\)\. What needs the agent waits until it is back\.$/);
+    expect(screen.queryByRole("link", { name: "Remove this server" })).toBeNull();
+  });
+
+  it("a server not seen for a week offers to remove it: a link to the Maintenance tab's delete card", async () => {
+    stubs.fns.getServer = async () => server({ status: "OFFLINE", lastSeenAt: ago(8 * DAY) });
+    mount();
+    const link = await screen.findByRole("link", { name: "Remove this server" });
+    expect(link.getAttribute("href")).toBe("/servers/s1?tab=maintenance#server-delete");
+  });
+
+  it("nobody who cannot change the server is offered the removal, and an online server shows no note", async () => {
+    stubs.fns.getServer = async () => server({ status: "OFFLINE", lastSeenAt: ago(30 * DAY), canWrite: false });
+    mount();
+    await screen.findByTestId("server-offline");
+    expect(screen.queryByRole("link", { name: "Remove this server" })).toBeNull();
+    cleanup();
+    stubs.fns.getServer = async () => server();
+    mount();
+    await screen.findAllByText("box");
+    expect(screen.queryByTestId("server-offline")).toBeNull();
+  });
+});
+
 describe("server detail feedback", () => {
   it("proxy restart toasts when it finishes", async () => {
     nav.tab = "maintenance";
