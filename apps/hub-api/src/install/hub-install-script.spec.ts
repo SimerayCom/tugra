@@ -52,8 +52,15 @@ describe("scripts/install.sh", () => {
       expect(env.DATABASE_URL).toMatch(/^postgresql:\/\/tugra:.+@postgres:5432\/tugra\?schema=public$/);
       expect(env.REDIS_URL).toBe("redis://redis:6379"); // unauthenticated (BullMQ)
       expect(env.NODE_ENV).toBe("production");
-      // First-run owner-claim code (8 hex chars) — closes the first-visitor-claims-owner window.
-      expect(env.SETUP_CODE).toMatch(/^[0-9a-f]{8}$/);
+      // First-run owner-claim code (128 bits, 32 hex chars) — closes the first-visitor-claims-owner window.
+      expect(env.SETUP_CODE).toMatch(/^[0-9a-f]{32}$/);
+    });
+
+    it("keeps a setup code an older install made (8 hex chars) on a re-run: only a new code is 128 bits", () => {
+      const envPath = join(dir, "old-code.env");
+      writeFileSync(envPath, "SETUP_CODE=abcd1234\n");
+      run(["--hub-url", "http://10.0.0.5:3000", "--web-url", "http://10.0.0.5:3001"], envPath);
+      expect(parseEnv(readFileSync(envPath, "utf8")).SETUP_CODE).toBe("abcd1234");
     });
 
     it("uses COOKIE_SECURE=false for the http quick-start (else login dies over http)", () => {
@@ -768,7 +775,7 @@ exit 0
     // curl: SHIM_CURL_FAIL_MATCH fails only the calls whose arguments contain that text (e.g. the proxy probe, not the hub health check).
     writeFileSync(
       join(shims, "curl"),
-      `#!/bin/bash\necho "curl $*" >> "$SHIM_LOG"\nif [ -n "$SHIM_CURL_FAIL_MATCH" ]; then case "$*" in *"$SHIM_CURL_FAIL_MATCH"*) exit 1 ;; esac; fi\n# SHIM_CURL_STRICT_RC: the certificate-verifying probe (--resolve without -k) fails with this exit code (60 = untrusted cert)\nif [ -n "$SHIM_CURL_STRICT_RC" ]; then case "$*" in *--resolve*) case "$*" in *-fsSk*) ;; *) exit "$SHIM_CURL_STRICT_RC" ;; esac ;; esac; fi\nexit "\${SHIM_CURL_RC:-0}"\n`,
+      `#!/bin/bash\necho "curl $*" >> "$SHIM_LOG"\ncase "$*" in *"/instance/status"*) if [ -n "$SHIM_STATUS" ]; then echo "$SHIM_STATUS"; exit 0; fi; exit 22 ;; esac\nif [ -n "$SHIM_CURL_FAIL_MATCH" ]; then case "$*" in *"$SHIM_CURL_FAIL_MATCH"*) exit 1 ;; esac; fi\n# SHIM_CURL_STRICT_RC: the certificate-verifying probe (--resolve without -k) fails with this exit code (60 = untrusted cert)\nif [ -n "$SHIM_CURL_STRICT_RC" ]; then case "$*" in *--resolve*) case "$*" in *-fsSk*) ;; *) exit "$SHIM_CURL_STRICT_RC" ;; esac ;; esac; fi\nexit "\${SHIM_CURL_RC:-0}"\n`,
     );
     // ss: the faked listening sockets ($SHIM_SS, rows like "LISTEN 0 511 0.0.0.0:80 0.0.0.0:*"); getent: the faked DNS answer ($SHIM_GETENT, IPs).
     writeFileSync(join(shims, "ss"), `#!/bin/sh\n[ -n "$SHIM_SS" ] && printf '%s\\n' "$SHIM_SS"\nexit 0\n`);
@@ -1017,6 +1024,39 @@ exec ${REAL_CP} "$@"
         const q = join(work, "managed-agent.env"); reset();
         install(q, HTTP, {});
         expect(calls()).not.toMatch(/docker rm -f/);
+      });
+    });
+
+    describe("the setup code after the owner exists", () => {
+      it("a re-run on a hub whose owner is claimed blanks the code in .env, and never prints it", () => {
+        const p = join(work, "claimed.env"); reset();
+        expect(install(p, HTTP, { env: { SHIM_STATUS: '{"initialized":false}' } }).code).toBe(0);
+        const code = readEnv(p).SETUP_CODE;
+        expect(code).toMatch(/^[0-9a-f]{32}$/);
+        writeFileSync(p, readFileSync(p, "utf8") + "SETUP_CODE_NOT_AFTER=2030-01-01T00:00:00Z\n");
+        reset();
+        const r = install(p, HTTP, { env: { SHIM_STATUS: '{"initialized":true,"setupCodeRequired":false}' } });
+        expect(r.code).toBe(0);
+        const env = readEnv(p);
+        expect(env.SETUP_CODE).toBe("");
+        expect(env.SETUP_CODE_NOT_AFTER).toBe("");
+        expect(r.out).not.toContain(code);
+        // a later re-run makes no new code: the owner exists
+        reset();
+        install(p, HTTP, { env: { SHIM_STATUS: '{"initialized":true}' } });
+        expect(readEnv(p).SETUP_CODE).toBe("");
+      });
+
+      it("keeps the code while the owner is still to be claimed, and when the hub cannot be asked", () => {
+        const p = join(work, "unclaimed.env"); reset();
+        install(p, HTTP, { env: { SHIM_STATUS: '{"initialized":false}' } });
+        const code = readEnv(p).SETUP_CODE;
+        reset();
+        install(p, HTTP, { env: { SHIM_STATUS: '{"initialized":false}' } });
+        expect(readEnv(p).SETUP_CODE).toBe(code);
+        reset();
+        install(p, HTTP, {}); // the status call fails: nothing is known, nothing changes
+        expect(readEnv(p).SETUP_CODE).toBe(code);
       });
     });
 

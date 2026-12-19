@@ -33,7 +33,7 @@ Nothing outside the server Tugra runs on. The installer adds Docker (if missing)
 
 ## FAQ
 
-**I lost the setup code.** `grep SETUP_CODE .env` in the install directory prints it.
+**I lost the setup code.** `grep SETUP_CODE .env` in the install directory prints it. Once the owner account exists the code claims nothing, and the next run of the installer (or an update through it) removes it from `.env`.
 
 **The setup code has expired.** When `.env` sets `SETUP_CODE_NOT_AFTER`, the code stops working after that time. Put a new `SETUP_CODE` and a later `SETUP_CODE_NOT_AFTER` in `.env`, restart the hub (`docker compose up -d hub-api` in the install directory) and use the new code.
 

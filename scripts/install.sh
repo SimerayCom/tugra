@@ -791,7 +791,7 @@ ensure_env POSTGRES_PASSWORD     "$(rand_hex 24)"   # url-safe (no @ : / ? in a 
 # Only a FRESH install (no SETUP_CODE yet) advertises the owner-claim code. A re-run of an already-set-up
 # install must not print a misleading "enter this to claim owner" line (the gate is a no-op once claimed).
 FRESH_SETUP_CODE=0; env_has SETUP_CODE || FRESH_SETUP_CODE=1
-ensure_env SETUP_CODE            "$(rand_hex 4)"    # first-run owner-claim code (8 hex chars); printed below if fresh
+ensure_env SETUP_CODE            "$(rand_hex 16)"   # first-run owner-claim code (128 bits, 32 hex chars); printed below if fresh
 
 # Single-box quick start: the hub auto-creates a "This machine" server when LOCAL_AGENT_ENROLL_TOKEN is set,
 # and the bundled `agent` compose service connects with the same token. Generate-once so re-runs are stable.
@@ -1381,6 +1381,18 @@ if [ "$(env_get TUGRA_STATS)" = "0" ] || [ "$(env_get TUGRA_TELEMETRY)" = "0" ];
   printf '  \033[2mAnonymous usage stats are OFF.\033[0m\n'
 else
   printf '  \033[2mAnonymous usage stats are ON (counts only: servers, apps, databases, teams, users — no names, IPs or secrets). Turn off anytime with --no-stats or in Settings.\033[0m\n'
+fi
+# Once the owner exists the setup code claims nothing (the hub ignores it): it does not stay in .env. Only an explicit "initialized":true
+# from this hub blanks it; a hub that cannot be asked, or one still waiting for its owner, keeps it. A blank key is never regenerated.
+if [ "$HEALTHY" = "1" ] && [ -n "$(env_get SETUP_CODE)" ] && command -v curl >/dev/null 2>&1; then
+  _st="$(curl -fsS --max-time 5 "$(hub_probe_url | sed 's#/health$#/instance/status#')" 2>/dev/null || true)"
+  case "$_st" in
+    *'"initialized":true'*)
+      set_env SETUP_CODE ""
+      env_has SETUP_CODE_NOT_AFTER && set_env SETUP_CODE_NOT_AFTER ""
+      FRESH_SETUP_CODE=0
+      log "The owner account exists: the first-run setup code was removed from $ENV_FILE" ;;
+  esac
 fi
 if [ "$FRESH_SETUP_CODE" -eq 1 ]; then
   _code="$(env_get SETUP_CODE)"
