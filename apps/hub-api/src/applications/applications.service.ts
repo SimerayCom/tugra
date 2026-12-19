@@ -4784,6 +4784,42 @@ export class ApplicationsService {
     await this.audit.log({ actor: userId, action: "app.build_secrets.update", target: id, meta: { keys: Object.keys(buildSecrets) } });
   }
 
+  /**
+   * Move build arguments into build secrets in one write: their values leave `docker build --build-arg` (and so the image history) and
+   * are mounted as BuildKit secrets instead. Dockerfile builds only, like build secrets. A key already stored as a build secret with
+   * another value is refused rather than overwritten. The Dockerfile has to read the value as a secret (RUN --mount=type=secret,id=KEY)
+   * from the next deploy on. Audited by key only.
+   */
+  async moveBuildArgsToSecrets(userId: string, id: string, keys: string[]): Promise<{ moved: string[] }> {
+    const app = await this.requireMutate(userId, id);
+    const wanted = [...new Set(keys.map((k) => k.trim()).filter(Boolean))];
+    if (wanted.length === 0) throw new BadRequestException("name at least one build argument to move");
+    if (app.source !== "GIT" || app.buildType !== "DOCKERFILE") {
+      throw new BadRequestException("build secrets are mounted by Dockerfile builds only (RUN --mount=type=secret); this app's builder cannot consume them");
+    }
+    const args = this.appBuildArgs(app);
+    const secrets = this.appBuildSecrets(app);
+    const unknown = wanted.filter((k) => !(k in args));
+    if (unknown.length) throw new BadRequestException(`not a build argument of this app: ${unknown.join(", ")}`);
+    const clash = wanted.filter((k) => k in secrets && secrets[k] !== args[k]);
+    if (clash.length) throw new ConflictException(`already a build secret with another value: ${clash.join(", ")}`);
+    const nextArgs = { ...args };
+    const nextSecrets = { ...secrets };
+    for (const k of wanted) {
+      nextSecrets[k] = args[k];
+      delete nextArgs[k];
+    }
+    await this.prisma.application.update({
+      where: { id },
+      data: {
+        buildArgsEnc: Object.keys(nextArgs).length ? this.crypto.encrypt(JSON.stringify(nextArgs)) : null,
+        buildSecretsEnc: this.crypto.encrypt(JSON.stringify(nextSecrets)),
+      },
+    });
+    await this.audit.log({ actor: userId, action: "app.build_args.move_to_secrets", target: id, meta: { keys: wanted } });
+    return { moved: wanted };
+  }
+
   async rename(userId: string, id: string, name: string): Promise<void> {
     await this.requireWrite(userId, id);
     await this.prisma.application.update({ where: { id }, data: { name } });

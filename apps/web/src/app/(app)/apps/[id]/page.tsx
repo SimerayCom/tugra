@@ -312,7 +312,7 @@ export default function AppDetailPage() {
     buildConfig: () => (
       <BuildConfigCard id={id} teamId={appData.teamId} registryId={appData.registryId} pushToRegistry={appData.pushToRegistry} buildServerId={appData.buildServerId} source={appData.source} gitBranch={appData.gitBranch} pushImageName={appData.pushImageName} pushImageTag={appData.pushImageTag} />
     ),
-    buildArgs: () => <BuildArgsCard id={id} />,
+    buildArgs: () => <BuildArgsCard id={id} source={appData.source} buildType={appData.buildType} />,
     buildSecrets: () => <BuildSecretsCard id={id} buildType={appData.buildType} source={appData.source} />,
     dockerOptions: () => <DockerOptionsCard id={id} dockerOptions={appData.dockerOptions} allowPrivileged={appData.allowPrivilegedDockerOptions} />,
     containerLabels: () => <ContainerLabelsCard id={id} source={appData.source} clusterId={appData.clusterId} isPreview={appData.isPreview} customLabels={appData.customLabels} />,

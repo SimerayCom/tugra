@@ -3113,6 +3113,42 @@ describe("ApplicationsService", () => {
     await expect(mk({ buildType: "NIXPACKS" }).setBuildSecrets("u1", "app1", {})).resolves.toBeUndefined(); // clearing is always allowed
   });
 
+  it("moveBuildArgsToSecrets moves the named build args into build secrets in one write and audits the keys only", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const mk = (over: Record<string, unknown>) =>
+      make(
+        { application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "GIT", buildType: "DOCKERFILE", buildArgsEnc: '{"NPM_TOKEN":"npm_x","API_URL":"https://api"}', buildSecretsEnc: '{"OTHER":"o"}', ...over }), update } } as unknown as PrismaService,
+        { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService,
+        {} as AgentWsServer,
+      );
+    expect(await mk({}).moveBuildArgsToSecrets("u1", "app1", ["NPM_TOKEN"])).toEqual({ moved: ["NPM_TOKEN"] });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { buildArgsEnc: 'enc({"API_URL":"https://api"})', buildSecretsEnc: 'enc({"OTHER":"o","NPM_TOKEN":"npm_x"})' } }),
+    );
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.build_args.move_to_secrets", meta: { keys: ["NPM_TOKEN"] } }));
+    expect(JSON.stringify((audit.log as jest.Mock).mock.calls.at(-1))).not.toContain("npm_x");
+    // the last arg moved leaves no build args behind
+    update.mockClear();
+    await mk({ buildArgsEnc: '{"NPM_TOKEN":"npm_x"}', buildSecretsEnc: null }).moveBuildArgsToSecrets("u1", "app1", ["NPM_TOKEN"]);
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { buildArgsEnc: null, buildSecretsEnc: 'enc({"NPM_TOKEN":"npm_x"})' } }));
+  });
+
+  it("moveBuildArgsToSecrets refuses what it cannot do cleanly, and writes nothing", async () => {
+    const update = jest.fn();
+    const mk = (over: Record<string, unknown>) =>
+      make(
+        { application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "GIT", buildType: "DOCKERFILE", buildArgsEnc: '{"NPM_TOKEN":"npm_x"}', buildSecretsEnc: '{"NPM_TOKEN":"other"}', ...over }), update } } as unknown as PrismaService,
+        { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService,
+        {} as AgentWsServer,
+      );
+    await expect(mk({ buildType: "NIXPACKS" }).moveBuildArgsToSecrets("u1", "app1", ["NPM_TOKEN"])).rejects.toThrow(/Dockerfile builds only/);
+    await expect(mk({}).moveBuildArgsToSecrets("u1", "app1", ["MISSING"])).rejects.toThrow(/not a build argument of this app: MISSING/);
+    await expect(mk({}).moveBuildArgsToSecrets("u1", "app1", ["NPM_TOKEN"])).rejects.toThrow(/already a build secret with another value: NPM_TOKEN/);
+    await expect(mk({}).moveBuildArgsToSecrets("u1", "app1", [])).rejects.toBeInstanceOf(BadRequestException);
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it("getBuildSecrets is writer-only and decrypts the stored map ({} when none / undecryptable)", async () => {
     const mk = (row: Record<string, unknown>, perm = jest.fn().mockResolvedValue(undefined)) =>
       make({ application: { findUnique: jest.fn().mockResolvedValue({ ...app, ...row }) } } as unknown as PrismaService, { requirePermission: perm } as unknown as TeamAccessService, {} as AgentWsServer);

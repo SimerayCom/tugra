@@ -69,6 +69,8 @@ import {
   SetBuildArgsSchema,
   SetBuildSecretsInput,
   SetBuildSecretsSchema,
+  MoveBuildArgsSchema,
+  type MoveBuildArgsInput,
   SetComposeFileInput,
   SetComposeFileSchema,
   SetSourceInput,
@@ -862,6 +864,18 @@ export class ApplicationsController {
   ) {
     await this.apps.setBuildArgs(user.userId, id, body.buildArgs);
     return { ok: true };
+  }
+
+  /** Move build arguments into build secrets (their values leave the image history). Dockerfile builds only; applies on the next deploy. */
+  @Post(":id/build-args/move-to-secrets")
+  @HttpCode(200)
+  @ApiZodBody(MoveBuildArgsSchema)
+  moveBuildArgsToSecrets(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(MoveBuildArgsSchema)) body: MoveBuildArgsInput,
+  ) {
+    return this.apps.moveBuildArgsToSecrets(user.userId, id, body.keys);
   }
 
   // Build-time SECRETS: BuildKit `--secret` mounts for Dockerfile builds (never in layers / history / pushed image).

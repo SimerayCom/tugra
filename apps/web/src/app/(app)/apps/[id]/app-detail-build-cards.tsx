@@ -358,9 +358,13 @@ function BuildToggle({ checked, onChange, disabled, label, hint }: { checked: bo
   );
 }
 
-export function BuildArgsCard({ id }: { id: string }) {
+export function BuildArgsCard({ id, source, buildType }: { id: string; source?: string; buildType?: string | null }) {
   const t = useT();
   const qc = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
+  // only a Dockerfile build can mount a secret, so only there can a build arg move to Build secrets
+  const canMove = source === "GIT" && buildType === "DOCKERFILE";
   const { data: args } = useQuery({ queryKey: ["appBuildArgs", id], queryFn: () => api.getAppBuildArgs(id) });
   const [rows, setRows] = useState<{ key: string; value: string }[]>([]);
   useEffect(() => {
@@ -385,6 +389,21 @@ export function BuildArgsCard({ id }: { id: string }) {
   const invalid = invalidKeys(rows);
   // A build ARG lands in `docker history`; a key that looks like a credential belongs in Build secrets instead.
   const sensitive = rows.map((r) => r.key.trim()).filter((k) => k && looksSensitiveKey(k));
+  // what is saved (not what is being typed) is what moves
+  const storedSensitive = Object.keys(args ?? {}).filter((k) => sensitive.includes(k));
+  const move = useMutation({
+    mutationFn: () => api.moveAppBuildArgsToSecrets(id, storedSensitive),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["appBuildArgs", id] });
+      qc.invalidateQueries({ queryKey: ["appBuildSecrets", id] });
+      toast(t("apps.buildArgsMoved"), "success");
+    },
+  });
+  const askMove = async () => {
+    const keys = storedSensitive.join(", ");
+    const example = `RUN --mount=type=secret,id=${storedSensitive[0]} … (the value is in /run/secrets/${storedSensitive[0]})`;
+    if (await confirm({ title: t("apps.buildArgsMoveTitle", { keys }), body: t("apps.buildArgsMoveBody", { example }), confirmLabel: t("apps.buildArgsMoveConfirm") })) move.mutate();
+  };
 
   return (
     <SectionCard title={t("apps.buildArgs")} desc={t("apps.buildArgsDesc")}>
@@ -402,7 +421,14 @@ export function BuildArgsCard({ id }: { id: string }) {
       </div>
       {dups.length > 0 && <div style={{ fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>{t("apps.envDupWarning", { keys: dups.join(", ") })}</div>}
       {invalid.length > 0 && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.envInvalidWarning", { keys: invalid.join(", ") })}</div>}
-      {sensitive.length > 0 && <div role="status" style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.buildArgsSensitive", { keys: sensitive.join(", ") })}</div>}
+      {sensitive.length > 0 && (
+        <div role="status" style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span>{t("apps.buildArgsSensitive", { keys: sensitive.join(", ") })}</span>
+          {canMove && storedSensitive.length > 0 && (
+            <Btn variant="ghost" onClick={askMove} loading={move.isPending} disabled={move.isPending}>{t("apps.buildArgsMoveToSecrets")}</Btn>
+          )}
+        </div>
+      )}
       <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
         <Btn variant="ghost" onClick={() => setRows((rs) => [...rs, { key: "", value: "" }])}>{t("apps.buildArgsAdd")}</Btn>
         <div style={{ flex: 1 }} />

@@ -182,6 +182,10 @@ export const BUILD_SECRET_KEY = BUILD_KEY_RE;
 // The whole deploy script (secrets included, base64 → ×4/3) travels as ONE `bash -c` argument, whose limit is
 // 128KiB on Linux — so the aggregate is capped well under it rather than per value only.
 export const BUILD_SECRETS_MAX_TOTAL_BYTES = 48 * 1024;
+/** Build arguments to move into build secrets (their values leave the image history). */
+export const MoveBuildArgsSchema = z.object({ keys: z.array(z.string().min(1).max(256)).min(1).max(200) });
+export type MoveBuildArgsInput = z.infer<typeof MoveBuildArgsSchema>;
+
 export const SetBuildSecretsSchema = z.object({
   buildSecrets: guardedRecord(z.string().regex(BUILD_SECRET_KEY, "secret ids must be identifiers (letters, digits, _)"), z.string().max(BUILD_SECRETS_MAX_TOTAL_BYTES))
     .refine((r) => Object.keys(r).length <= 64, { message: "at most 64 build secrets" })

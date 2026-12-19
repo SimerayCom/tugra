@@ -2266,6 +2266,10 @@ export const api = {
   getAppBuildArgs(id: string) {
     return apiFetch<Record<string, string>>(`/apps/${id}/build-args`);
   },
+  /** Move build arguments into build secrets (their values leave the image history). Dockerfile builds only. */
+  moveAppBuildArgsToSecrets(id: string, keys: string[]) {
+    return apiFetch<{ moved: string[] }>(`/apps/${id}/build-args/move-to-secrets`, { method: "POST", body: JSON.stringify({ keys }) });
+  },
   setAppBuildArgs(id: string, buildArgs: Record<string, string>) {
     return apiFetch<{ ok: true }>(`/apps/${id}/build-args`, {
       method: "PUT",

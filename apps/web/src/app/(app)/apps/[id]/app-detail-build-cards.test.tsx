@@ -7,7 +7,7 @@ import { api, ApiError } from "../../../../lib/api";
 import { subscribeToast, type ToastInput } from "../../../../lib/toast-bus";
 import type { GitSource } from "../../../../lib/types";
 import { ConfirmProvider } from "../../../../components/confirm";
-import { BuildConfigCard, ContainerPortCard, CredentialsCard, BuildSecretsCard, BuildSettingsCard, DeployHooksCard, DeploySettingsCard, RestartPolicyCard, SourceCard, looksSensitiveKey } from "./app-detail-build-cards";
+import { BuildArgsCard, BuildConfigCard, ContainerPortCard, CredentialsCard, BuildSecretsCard, BuildSettingsCard, DeployHooksCard, DeploySettingsCard, RestartPolicyCard, SourceCard, looksSensitiveKey } from "./app-detail-build-cards";
 
 afterEach(cleanup);
 let qc: QueryClient;
@@ -69,6 +69,27 @@ describe("BuildSecretsCard", () => {
     fireEvent.change(screen.getByLabelText("Key"), { target: { value: "bad-key" } });
     expect(screen.getByText(/Secret ids must be identifiers/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  });
+});
+
+describe("BuildArgsCard — move secret-looking args to build secrets", () => {
+  const wrapConfirm = (ui: React.ReactElement) => wrap(<ConfirmProvider>{ui}</ConfirmProvider>);
+
+  it("offers the move on a Dockerfile build, says what the Dockerfile needs, and moves only the secret-looking keys", async () => {
+    vi.spyOn(api, "getAppBuildArgs").mockResolvedValue({ NPM_TOKEN: "npm_x", API_URL: "https://api" });
+    const move = vi.spyOn(api, "moveAppBuildArgsToSecrets").mockResolvedValue({ moved: ["NPM_TOKEN"] });
+    wrapConfirm(<BuildArgsCard id="a1" source="GIT" buildType="DOCKERFILE" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Move to Build secrets" }));
+    expect(await screen.findByText(/RUN --mount=type=secret,id=NPM_TOKEN/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(move).toHaveBeenCalledWith("a1", ["NPM_TOKEN"]));
+  });
+
+  it("only warns on a build pack that cannot mount secrets", async () => {
+    vi.spyOn(api, "getAppBuildArgs").mockResolvedValue({ NPM_TOKEN: "npm_x" });
+    wrapConfirm(<BuildArgsCard id="a1" source="GIT" buildType="NIXPACKS" />);
+    expect(await screen.findByText(/look like secrets/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Move to Build secrets" })).toBeNull();
   });
 });
 
