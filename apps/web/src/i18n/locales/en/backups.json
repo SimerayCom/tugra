@@ -48,5 +48,19 @@
     "everyHours": "every {hours}h",
     "retentionInherit": "Leave empty to inherit the app's value.",
     "editTitle": "Policy for {volume}"
+  },
+  "dumps": {
+    "title": "Database dumps",
+    "intro": "A database in a compose stack is best backed up with its own dump: the copy of a running database's files can be torn. Each dump runs in the service's running container with the volume backups, is stored, encrypted and kept like them, and can be restored from the list above.",
+    "service": "Service",
+    "template": "Template",
+    "templateNone": "Choose a template…",
+    "dump": "Dump command",
+    "restore": "Restore command",
+    "hint": "The commands run as sh -c in the service's container. Use the container's own variables (as the templates do) instead of writing a password here.",
+    "add": "Add a database dump",
+    "remove": "Remove",
+    "save": "Save database dumps",
+    "saved": "Database dumps saved"
   }
 }

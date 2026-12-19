@@ -260,6 +260,18 @@ describe("VolumeBackupRunnerService: a compose app's named volumes are backed up
     expect(scripts.some((sc) => sc.includes("tugra_appv_app2"))).toBe(false); // never the plain app's naming
   });
 
+  it("a database dump is run in its service's container and stored as its own item, with a .dump file", async () => {
+    const dumps = [{ service: "db", dump: "pg_dumpall -U postgres", restore: "psql -U postgres" }];
+    const { svc, sendCommand, create } = make({ ...app, composeDumps: dumps });
+    await svc.runBackup("app2", "u1");
+    const row = create.mock.calls.map((c) => (c[0] as { data: { volumeName: string; filename: string } }).data).find((d) => d.volumeName === "dump-db")!;
+    expect(row.filename).toMatch(/\.dump\.gz$/);
+    const sc = sendCommand.mock.calls.map((c) => String(c[1])).find((x) => x.includes("docker exec"))!;
+    expect(sc).toContain("label=com.docker.compose.project=tugra_app2");
+    expect(sc).toContain("label=com.docker.compose.service=db");
+    expect(sc).toContain("pg_dumpall -U postgres");
+  });
+
   it("an adopted stack's volumes carry its own project name", async () => {
     const { svc, sendCommand } = make({ ...app, composeAdopt: { v: 1, project: "temporal", workingDir: "/opt/temporal", files: [{ path: "/opt/temporal/docker-compose.yml", sha256: "a".repeat(64), bytes: 10 }], services: [], adoptedAt: "2026-12-01T00:00:00Z" } });
     await svc.runBackup("app2", "u1");

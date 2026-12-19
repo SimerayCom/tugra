@@ -6,6 +6,7 @@ import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
 import { backupVolumesOf, type BackupVolume } from "./backup-volumes";
+import { composeProject } from "../deploy/compose-script";
 import { LOCAL_DEST, objectKey, type DestinationSpec } from "../backups/destination";
 import { resolveDestinationSpec } from "../backups/destination-resolver";
 import { gpgMissingTail, scrubRunOutput } from "../backups/backup-script";
@@ -15,8 +16,10 @@ import { SHARED_POOL, isCarvedOut, policyAlertId, poolBudgetGb, poolKeyOf } from
 import { BackupAlertsService } from "../backups/backup-alerts.service";
 import { AppMoveInProgressException, findActiveMove } from "../common/app-move-guard";
 import {
+  buildComposeDumpScript,
   buildVolumeBackupScript,
   buildVolumeDeleteScript,
+  dumpBackupFilename,
   VOL_BACKUP_DIR,
   volumeBackupFilename,
   volumeBackupPath,
@@ -102,7 +105,7 @@ export class VolumeBackupRunnerService {
 
     for (const v of vols) {
       const ts = new Date().toISOString().replace(/[:.]/g, "-");
-      const filename = volumeBackupFilename(ts, dest);
+      const filename = v.dump ? dumpBackupFilename(ts, dest) : volumeBackupFilename(ts, dest);
       const path = volumeBackupPath(app.id, v.name, filename);
       const key = dest.type === "S3" && dest.s3 ? objectKey(dest.s3, `${app.id}/${v.name}`, filename) : null;
       const row = await this.prisma.volumeBackup.create({
@@ -123,7 +126,9 @@ export class VolumeBackupRunnerService {
         if (destError) throw new Error(destError);
         const r = await this.agentWs.sendCommand(
           app.serverId,
-          buildVolumeBackupScript(app.id, v.name, v.dockerName, filename, dest, sizeNonce),
+          v.dump
+            ? buildComposeDumpScript(app.id, v.name, composeProject(app), v.dump, filename, dest, sizeNonce)
+            : buildVolumeBackupScript(app.id, v.name, v.dockerName, filename, dest, sizeNonce),
           "backup",
           BACKUP_TIMEOUT_MS,
         );

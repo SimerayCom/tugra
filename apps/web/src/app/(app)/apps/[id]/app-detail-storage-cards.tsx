@@ -8,6 +8,7 @@ import { BackupRunModal } from "../../../../components/backup-run-modal";
 import { useConfirm } from "../../../../components/confirm";
 import { useToast } from "../../../../components/toast";
 import { BackupPolicyCard } from "../../../../components/backups/backup-policy-card";
+import { ComposeDumpsEditor } from "../../../../components/backups/compose-dumps-editor";
 import { VolumePolicyTable } from "../../../../components/backups/volume-policy-table";
 import { scheduleFromFields, scheduleToFields, type ScheduleValue } from "../../../../components/backups/schedule-field";
 import { retentionFromFields, retentionToFields, type RetentionValue } from "../../../../components/backups/retention-fields";
@@ -112,7 +113,7 @@ export function HostMountsCard({ id, hostMounts }: { id: string; hostMounts: Hos
   );
 }
 
-export function VolumeBackupsCard({ id, volumes, teamId }: { id: string; volumes: AppVolume[]; teamId?: string }) {
+export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id: string; volumes: AppVolume[]; teamId?: string; /** Set for a compose app: its services, for its database dumps. */ composeServices?: string[] }) {
   const t = useT();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -273,6 +274,8 @@ export function VolumeBackupsCard({ id, volumes, teamId }: { id: string; volumes
       >
         <VolumePolicyTable appId={id} volumes={volumes} policies={cfg?.policies ?? []} />
       </BackupPolicyCard>
+
+      {composeServices && <ComposeDumpsEditor appId={id} dumps={cfg?.composeDumps ?? []} services={composeServices} />}
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {backups.map((b) => (

@@ -351,7 +351,12 @@ export default function AppDetailPage() {
     volumes: () => <VolumesCard id={id} volumes={appData.volumes} />,
     hostMounts: () => <HostMountsCard id={id} hostMounts={appData.hostMounts} />,
     volumeBackups: () => (
-      <VolumeBackupsCard id={id} volumes={backupVolumes(appData)} teamId={appData.teamId} />
+      <VolumeBackupsCard
+        id={id}
+        volumes={backupVolumes(appData)}
+        teamId={appData.teamId}
+        composeServices={appData.source === "COMPOSE" ? [...new Set(appData.composeVolumes.flatMap((v) => v.mounts.map((m) => m.service)))] : undefined}
+      />
     ),
     configMounts: () => <ConfigMountsCard id={id} onDeploy={() => onDeploy()} />,
     healthCheck: () => (

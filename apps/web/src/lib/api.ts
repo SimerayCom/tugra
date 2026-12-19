@@ -2079,6 +2079,10 @@ export const api = {
   getVolumeBackupConfig(appId: string) {
     return apiFetch<VolumeBackupConfig>(`/apps/${appId}/volume-backups/config`);
   },
+  /** A compose app's database dumps: the whole list (an empty list turns them off). */
+  putComposeDumps(appId: string, dumps: Array<{ service: string; dump: string; restore: string }>) {
+    return apiFetch<{ dumps: Array<{ service: string; dump: string; restore: string }> }>(`/apps/${appId}/volume-backups/compose-dumps`, { method: "PUT", body: JSON.stringify({ dumps }) });
+  },
   // cron / retentionDays / maxSizeGb: omitted leaves the stored value, null clears it.
   setVolumeBackupConfig(
     appId: string,

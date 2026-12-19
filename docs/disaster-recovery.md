@@ -192,6 +192,10 @@ unless you pass `?discardBackups=true`. The "server disk" default (no destinatio
 - This protects the **control plane**. Your apps' own data is covered by Tugra's per-database and volume
   backups (see the app/database backup settings in the UI). Volume backups are **file-level copies of the
   running volume** (not point-in-time snapshots); for a database prefer its per-database backup, which is
-  transaction-consistent.
+  transaction-consistent. A compose app's named volumes are backed up the same way (never an `external: true`
+  volume). For a database inside a compose stack, add a **database dump** on the app's volume backups card: a
+  dump command run in the service's container (templates for PostgreSQL, MySQL, MariaDB and MongoDB read the
+  credentials from the container's own environment) and a restore command that reads the dump on its standard
+  input. Dumps are stored, encrypted, kept and restored like the volume backups.
 - A managed-Postgres deployment (external `DATABASE_URL`) shifts hub DR to your database provider's backups;
   the `.env` caveat still applies, and the volume-move path does not apply (there is no local `tugra_pg`).

@@ -8,7 +8,11 @@ import {
   volumeBackupFilename,
   BACKUP_HELPER_IMAGE,
   safeWipeExtract,
+  buildComposeDumpScript,
+  buildComposeDumpRestoreScript,
+  dumpBackupFilename,
 } from "./volume-backup-script";
+import { execFileSync } from "node:child_process";
 import type { DestinationSpec } from "../backups/destination";
 
 const LOCAL: DestinationSpec = { type: "LOCAL", encryption: { enabled: false, key: "" } };
@@ -341,5 +345,43 @@ describe("safeWipeExtract — drain (opt-in, stream input only)", () => {
   it("drain has no effect in tmp mode", () => {
     // @ts-expect-error drain only exists on the stream variant
     expect(safeWipeExtract(vol, "r1", "", { kind: "tmp", drain: true })).toEqual(safeWipeExtract(vol, "r1", ""));
+  });
+});
+
+describe("a compose service's database dump", () => {
+  const dump = { service: "db", dump: "pg_dumpall -U postgres", restore: "psql -U 'postgres'" };
+
+  it("runs the dump in the service's running container (found by its compose labels), gzipped into the destination", () => {
+    const sc = buildComposeDumpScript("a1", "dump-db", "tugra_a1", dump, "t.dump.gz", LOCAL, "0123abcd");
+    expect(() => execFileSync("bash", ["-n"], { input: sc })).not.toThrow();
+    expect(sc).toContain("docker ps -q --filter 'label=com.docker.compose.project=tugra_a1' --filter 'label=com.docker.compose.service=db'");
+    expect(sc).toMatch(/\[ -n "\$C" \] \|\| \{ echo "TUGRA_DUMP_NO_CONTAINER service=db" >&2; exit 72; \}/);
+    expect(sc).toContain(`docker exec "$C" sh -c 'pg_dumpall -U postgres' | gzip`);
+    // the same destination and size handling as a volume item
+    expect(sc).toContain("/a1/dump-db/t.dump.gz");
+    expect(sc.indexOf("docker ps -q")).toBeLessThan(sc.indexOf("docker exec"));
+  });
+
+  it("encrypts and uploads like any backup item", () => {
+    expect(buildComposeDumpScript("a1", "dump-db", "p", dump, "t.dump.gz.gpg", ENC, "0123abcd")).toContain("gpg");
+    expect(buildComposeDumpScript("a1", "dump-db", "p", dump, "t.dump.gz", S3, "0123abcd")).toContain("mc --quiet pipe");
+  });
+
+  it("restore stages and decodes the dump first, then feeds it to the restore command in the running container", () => {
+    const sc = buildComposeDumpRestoreScript("a1", "dump-db", "tugra_a1", dump, "t.dump.gz", LOCAL);
+    expect(() => execFileSync("bash", ["-n"], { input: sc })).not.toThrow();
+    // nothing reaches the database before the whole dump is read and decoded
+    expect(sc.indexOf('> "$TMP"')).toBeLessThan(sc.indexOf("docker exec -i"));
+    // the command is one single-quoted word whatever it contains (a quote inside it is closed, escaped and reopened)
+    expect(sc).toContain(String.raw`docker exec -i "$C" sh -c 'psql -U '\''postgres'\''' < "$TMP"`);
+    // no container: nothing touched (72); a restore command that fails may have applied part of it (70)
+    expect(sc).toContain("exit 72");
+    expect(sc).toContain("TUGRA_RESTORE_RECOVERY_REQUIRED");
+    expect(sc.trim().endsWith("echo TUGRA_RESTORE_OK")).toBe(true);
+  });
+
+  it("a dump file is named for what it is", () => {
+    expect(dumpBackupFilename("2026", LOCAL)).toBe("2026.dump.gz");
+    expect(dumpBackupFilename("2026", ENC)).toBe("2026.dump.gz.gpg");
   });
 });

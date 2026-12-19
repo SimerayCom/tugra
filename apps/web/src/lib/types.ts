@@ -2719,6 +2719,8 @@ export interface BackupUsage {
 
 /** GET /apps/:id/volume-backups/config — app-wide volume-backup schedule/retention + per-volume policies + usage. */
 export interface VolumeBackupConfig {
+  /** A compose app's database dumps (empty for any other app). */
+  composeDumps?: Array<{ service: string; dump: string; restore: string }>;
   enabled: boolean;
   intervalHours: number | null;
   cron: string | null;

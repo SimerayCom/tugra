@@ -69,6 +69,13 @@ describe("VolumeBackupsService.importFromUrl", () => {
     expect(t.agentWs.sendCommand).toHaveBeenCalledTimes(1);
   });
 
+  it("a database dump item is never an import target (it has no volume)", async () => {
+    const app = { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", source: "COMPOSE", composeFile: "services:\n  db:\n    image: postgres:16\n", volumes: [], composeDumps: [{ service: "db", dump: "pg_dumpall", restore: "psql" }] };
+    const t = make({ app });
+    await expect(t.service.importFromUrl("u1", "a1", { ...input, volumeName: "dump-db" })).rejects.toBeInstanceOf(BadRequestException);
+    expect(t.agentWs.sendCommand).not.toHaveBeenCalled();
+  });
+
   it("dispatches the import for the app's docker volume under the 'backup' capability + audits", async () => {
     const t = make();
     await t.service.importFromUrl("u1", "a1", { ...input });
@@ -135,6 +142,17 @@ describe("VolumeBackupsService.restore", () => {
     const gone = setup({ app, backup: { id: "vb2", appId: "a1", volumeName: "shared", filename: "x.tar.gz", destinationId: null } });
     await expect(gone.service.restore("u1", "a1", "vb2")).rejects.toBeInstanceOf(NotFoundException);
     expect(gone.agentWs.sendCommand).not.toHaveBeenCalled();
+  });
+
+  it("a dump backup is restored by the service's restore command in its running container, never into a volume", async () => {
+    const compose = "services:\n  db:\n    image: postgres:16\n";
+    const app = { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", source: "COMPOSE", composeFile: compose, volumes: [], composeDumps: [{ service: "db", dump: "pg_dumpall -U postgres", restore: "psql -U postgres" }] };
+    const t = setup({ app, backup: { id: "vb1", appId: "a1", volumeName: "dump-db", filename: "x.dump.gz", destinationId: null } });
+    await t.service.restore("u1", "a1", "vb1");
+    const sc = String((t.agentWs.sendCommand as jest.Mock).mock.calls[0][1]);
+    expect(sc).toContain(`docker exec -i "$C" sh -c 'psql -U postgres' < "$TMP"`);
+    expect(sc).toContain("label=com.docker.compose.project=tugra_a1");
+    expect(sc).not.toContain("tugra_restore_rb_");
   });
 
   it("requires the backups permission — nothing is dispatched", async () => {
@@ -363,5 +381,47 @@ describe("VolumeBackupsService — app move interplay", () => {
     prisma.backupDestination.findMany.mockResolvedValue([{ id: "d1", type: "S3" }]);
     const views = await t.service.list("u1", "a1");
     expect(Object.fromEntries(views.map((v) => [v.id, v.onOtherServer]))).toEqual({ a: true, b: false, c: false });
+  });
+});
+
+describe("VolumeBackupsService: a compose app's database dumps", () => {
+  const compose = "services:\n  db:\n    image: postgres:16\n  web:\n    image: app:1\n";
+  const dumps = [{ service: "db", dump: "pg_dumpall -U postgres", restore: "psql -U postgres" }];
+  function setupDumps(app: Record<string, unknown>, denied: string[] = []) {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(app), update } } as unknown as PrismaService;
+    const requirePermission = jest.fn(async (_u: string, _t: string, perm: string) => {
+      if (denied.includes(perm)) throw new ForbiddenException(perm);
+    });
+    const access = { requirePermission, teamRole: jest.fn().mockResolvedValue("OWNER"), requireResourceAccess: jest.fn() } as unknown as TeamAccessService;
+    const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
+    const service = new VolumeBackupsService(prisma, access, audit, {} as AgentWsServer, {} as VolumeBackupRunnerService, {} as VolumeBackupSchedulerService, fakeAlerts);
+    return { service, update, audit, requirePermission };
+  }
+  const composeApp = { id: "a1", teamId: "t1", serverId: "s1", source: "COMPOSE", composeFile: compose, volumes: [] };
+
+  it("stores them for a compose app and audits which services, never the commands (a command line may carry a password)", async () => {
+    const t = setupDumps(composeApp);
+    await expect(t.service.setComposeDumps("u1", "a1", dumps)).resolves.toEqual(dumps);
+    expect(t.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { composeDumps: dumps } });
+    expect(t.requirePermission).toHaveBeenCalledWith("u1", "t1", "backups");
+    expect(t.requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:config"); // the commands run inside the app's containers
+    const meta = (t.audit.log as jest.Mock).mock.calls[0][0].meta;
+    expect(meta).toEqual({ services: ["db"] });
+    expect(JSON.stringify(meta)).not.toContain("pg_dumpall");
+  });
+
+  it("refuses a plain app, a service the compose file does not have, and a member without app configuration rights", async () => {
+    await expect(setupDumps({ ...composeApp, source: "IMAGE" }).service.setComposeDumps("u1", "a1", dumps)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(setupDumps(composeApp).service.setComposeDumps("u1", "a1", [{ ...dumps[0], service: "cache" }])).rejects.toThrow(/no service named cache/);
+    const denied = setupDumps(composeApp, ["apps:config"]);
+    await expect(denied.service.setComposeDumps("u1", "a1", dumps)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(denied.update).not.toHaveBeenCalled();
+  });
+
+  it("an empty list turns them off", async () => {
+    const t = setupDumps({ ...composeApp, composeDumps: dumps });
+    await expect(t.service.setComposeDumps("u1", "a1", [])).resolves.toEqual([]);
+    expect(t.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { composeDumps: [] } });
   });
 });

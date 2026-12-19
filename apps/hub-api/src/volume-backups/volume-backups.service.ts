@@ -1,7 +1,7 @@
 import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { Application, VolumeBackup } from "@prisma/client";
+import { Application, Prisma, VolumeBackup } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { assertDestinationUsable } from "../destinations/destination-use";
 import { AuditService } from "../audit/audit.service";
@@ -11,7 +11,9 @@ import { assertNoActiveMove } from "../common/app-move-guard";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { appVolumeName } from "../deploy/deploy-script";
 import { backupVolumesOf } from "./backup-volumes";
-import { buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
+import { ComposeDumpSchema, ComposeDumpsSchema, composeDumpsProblem, parseComposeDumps, type ComposeDump } from "./compose-dumps";
+import { composeProject } from "../deploy/compose-script";
+import { buildComposeDumpRestoreScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
 import { VolumeBackupRunnerService } from "./volume-backup-runner.service";
 import { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
@@ -66,6 +68,8 @@ export const VolumeBackupConfigViewSchema = z.object({
   // null = the implicit server-disk path (unencrypted); else whether the chosen destination encrypts.
   destinationEncrypted: z.boolean().nullable(),
   policies: z.array(VolumePolicyViewSchema),
+  // A compose app's database dumps (empty for any other app): see compose-dumps.ts.
+  composeDumps: z.array(ComposeDumpSchema),
   usage: z.array(
     z.object({
       pool: z.string(), // "app" (the shared pool) or a volume name that has its own size budget
@@ -140,9 +144,9 @@ export class VolumeBackupsService {
     // each other.
     // The volume the data goes back into: a compose app's own named volume (its real docker name) and nothing else; a plain app's
     // declared volume, named as before (also one it no longer declares, as before).
-    const target =
-      backupVolumesOf(app).find((v) => v.name === backup.volumeName)?.dockerName ?? (app.source === "COMPOSE" ? null : appVolumeName(app, backup.volumeName));
-    if (!target) throw new NotFoundException("this backup's volume is not one of the app's volumes any more");
+    const item = backupVolumesOf(app).find((v) => v.name === backup.volumeName);
+    const target = item?.dockerName || (app.source === "COMPOSE" ? null : appVolumeName(app, backup.volumeName));
+    if (!target && !item?.dump) throw new NotFoundException("this backup's volume is not one of the app's volumes any more");
     const lockKey = `${appId}:${backup.volumeName}`;
     if (this.restoreInFlight.has(lockKey)) throw new ConflictException("a restore is already running for this volume");
     this.restoreInFlight.add(lockKey);
@@ -164,7 +168,9 @@ export class VolumeBackupsService {
       try {
         r = await this.agentWs.sendCommand(
           app.serverId,
-          buildVolumeRestoreScript(app.id, backup.volumeName, target, backup.filename, dest, restoreId),
+          item?.dump
+            ? buildComposeDumpRestoreScript(app.id, backup.volumeName, composeProject(app), item.dump, backup.filename, dest)
+            : buildVolumeRestoreScript(app.id, backup.volumeName, target as string, backup.filename, dest, restoreId),
           "backup",
           timeoutMs,
         );
@@ -251,7 +257,7 @@ export class VolumeBackupsService {
     const app = await this.requireWrite(userId, appId);
     await assertNoActiveMove(this.prisma, appId); // the import overwrites a volume a move may be copying
     // only one of the app's own volumes (a compose app's named volumes included, never an external one): no arbitrary-volume write
-    const target = backupVolumesOf(app).find((v) => v.name === input.volumeName);
+    const target = backupVolumesOf(app).find((v) => v.name === input.volumeName && !v.dump);
     if (!target) throw new BadRequestException("unknown volume for this app");
     const r = await this.agentWs.sendCommand(
       app.serverId,
@@ -373,9 +379,27 @@ export class VolumeBackupsService {
       destinationId: app.volumeBackupDestinationId,
       destinationEncrypted,
       policies: policies.map((p) => this.policyView(p)),
+      composeDumps: app.source === "COMPOSE" ? parseComposeDumps(app.composeDumps) : [],
       usage,
       nextRun: app.volumeBackupCron ? (nextRuns(app.volumeBackupCron, 1)[0]?.toISOString() ?? null) : null,
     };
+  }
+
+  /**
+   * Store a compose app's database dumps (an empty list turns them off). The commands run inside the app's containers, so this
+   * takes the app's configuration right as well as the backups right; each service must be one the compose file declares. The
+   * audit names the services only: a command line may carry a password.
+   */
+  async setComposeDumps(userId: string, appId: string, dumps: ComposeDump[]): Promise<ComposeDump[]> {
+    const app = await this.requireWrite(userId, appId);
+    await this.access.requirePermission(userId, app.teamId, "apps:config");
+    if (app.source !== "COMPOSE") throw new BadRequestException("database dumps are for a compose app; a plain app's database is a managed database");
+    const list = ComposeDumpsSchema.parse(dumps);
+    const problem = composeDumpsProblem(list, app.composeFile);
+    if (problem) throw new BadRequestException(problem);
+    await this.prisma.application.update({ where: { id: appId }, data: { composeDumps: list as unknown as Prisma.InputJsonValue } });
+    await this.audit.log({ actor: userId, action: "app.compose_dumps", target: appId, meta: { services: list.map((d) => d.service) } });
+    return list;
   }
 
   /** Create/replace the per-volume policy. Absent fields mean "inherit the app's" (stored null). */

@@ -16,4 +16,14 @@ describe("backupVolumesOf: what an app's backups cover", () => {
     ]);
     expect(backupVolumesOf({ id: "a1", source: "IMAGE", composeFile: null, volumes: null } as never)).toEqual([]);
   });
+
+  it("a compose app's database dumps are backup items too (dump-<service>), after its volumes; a malformed setting reads as none", () => {
+    const dumps = [{ service: "db", dump: "pg_dumpall -U postgres", restore: "psql -U postgres" }];
+    const items = backupVolumesOf({ id: "a1", source: "COMPOSE", composeFile: COMPOSE, volumes: [], composeDumps: dumps } as never);
+    expect(items.map((v) => v.name)).toEqual(["pgdata", "uploads", "dump-db"]);
+    expect(items[2]).toEqual({ name: "dump-db", path: "", dockerName: "", dump: dumps[0] });
+    expect(backupVolumesOf({ id: "a1", source: "COMPOSE", composeFile: COMPOSE, volumes: [], composeDumps: [{ service: "db" }] } as never).map((v) => v.name)).toEqual(["pgdata", "uploads"]);
+    // a plain app has no dumps, whatever the column holds
+    expect(backupVolumesOf({ id: "a1", source: "IMAGE", composeFile: null, volumes: [], composeDumps: dumps } as never)).toEqual([]);
+  });
 });

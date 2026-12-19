@@ -167,7 +167,8 @@ export const CONFIG_CARDS: { id: ConfigCardId; group: ConfigGroupKey; visible: (
   // Host folder bind-mounts (e.g. a media library) — docker-run apps only; a COMPOSE stack declares its own.
   { id: "hostMounts", group: "storage", visible: notCompose },
   // Volume backups: a plain app's declared volumes, or the named volumes of a compose stack (the hub never takes an external one).
-  { id: "volumeBackups", group: "storage", visible: (a) => backupVolumes(a).length > 0 },
+  // (always for a compose app that is not a preview: its database dumps are set up on this card)
+  { id: "volumeBackups", group: "storage", visible: (a) => (a.source === "COMPOSE" && !a.isPreview) || backupVolumes(a).length > 0 },
   { id: "configMounts", group: "storage", visible: (a) => a.source === "COMPOSE" && a.canWrite && a.hasConfigMounts },
   // Health & Resources
   { id: "healthCheck", group: "health-resources", visible: notCompose },

@@ -5,6 +5,7 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
+import { ComposeDumpsBodySchema, type ComposeDump } from "./compose-dumps";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
 import { VolumeBackupConfigViewSchema, VolumeBackupsService, VolumeBackupViewSchema, VolumePolicyViewSchema } from "./volume-backups.service";
@@ -106,6 +107,21 @@ export class VolumeBackupsController {
   async deletePolicy(@CurrentUser() user: AuthUser, @Param("appId") appId: string, @Param("volumeName") volumeName: string) {
     await this.svc.deletePolicy(user.userId, appId, volumeName);
     return { ok: true };
+  }
+
+  // A compose app's database dumps, taken with its volume backups. The commands run inside the app's containers: the deploy scope,
+  // and the backups and app-configuration permissions (checked in the service).
+  @Put("compose-dumps")
+  @HttpCode(200)
+  @RequireScopes("deploy")
+  @ApiZodBody(ComposeDumpsBodySchema)
+  @ApiZodResponse(ComposeDumpsBodySchema)
+  async putComposeDumps(
+    @CurrentUser() user: AuthUser,
+    @Param("appId") appId: string,
+    @Body(new ZodValidationPipe(ComposeDumpsBodySchema)) body: { dumps: ComposeDump[] },
+  ) {
+    return { dumps: await this.svc.setComposeDumps(user.userId, appId, body.dumps) };
   }
 
   @Put("config")

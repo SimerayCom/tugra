@@ -57,11 +57,20 @@ export function buildVolumeBackupScript(
   // the run's size nonce (see backups/backup-size.ts): the size is printed as one record carrying it, the last thing the run says
   sizeNonce?: string,
 ): string {
+  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, [], sizeNonce);
+}
+
+/**
+ * The shared body of a backup item: `source` (a command writing the raw stream) | gzip | [gpg] into the destination, then the size
+ * record. `pre` lines run first (after the preflight), e.g. finding the container a dump runs in.
+ */
+function streamToDestination(appId: string, volumeName: string, filename: string, dest: DestinationSpec, source: string, pre: string[], sizeNonce?: string): string {
   const lines = ["set -e", "set -o pipefail"];
   if (dest.encryption.enabled) lines.push(GPG_PREFLIGHT, gpgKeyExport(dest)!);
   // docker's and the upload client's stderr go through the bounded collector, so a noisy successful run still ends with its size record
   lines.push(BOUND_FN);
-  const pipe = [`docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, "gzip"];
+  lines.push(...pre);
+  const pipe = [source, "gzip"];
   if (dest.encryption.enabled) pipe.push(gpgEncrypt(dest));
 
   if (dest.type === "S3" && dest.s3) {
@@ -225,16 +234,20 @@ export function buildVolumeRestoreScript(
   dest: DestinationSpec,
   restoreId: string,
 ): string {
-  let source: string;
-  if (dest.type === "S3" && dest.s3) {
-    source = `${mcHostEnv(dest.s3)} mc cat ${mcTarget(dest.s3, ns(appId, volumeName), filename)}`;
-  } else {
-    source = `cat ${volumeBackupPath(appId, volumeName, filename)}`;
-  }
-  // Decryption is driven by the OBJECT's suffix, not the destination's current flag: rows written before the
-  // LOCAL-encryption fix are cleartext even on an encrypted destination and must keep restoring, while a
-  // `.gpg` object always needs its key — and a missing key (destination deleted) must fail loud, never run
-  // `gpg --passphrase ''`.
+  // this restores OUR OWN backup → ownership is preserved (tarFlags "")
+  return [...stageBackup(appId, volumeName, filename, dest), ...safeWipeExtract(dockerVolume, restoreId, "")].join("\n");
+}
+
+/**
+ * The first half of every restore: fetch the stored object, decrypt it and gunzip it into `$TMP`. With `set -e` + `set -o
+ * pipefail`, a failed/expired source (S3 fetch, wrong decryption key, gzip mismatch, truncated stream) aborts HERE — before
+ * anything is touched. Decryption is driven by the OBJECT's suffix, not the destination's current flag: rows written before the
+ * LOCAL-encryption fix are cleartext even on an encrypted destination and must keep restoring, while a `.gpg` object always needs
+ * its key — and a missing key (destination deleted) must fail loud, never run `gpg --passphrase ''`.
+ */
+function stageBackup(appId: string, volumeName: string, filename: string, dest: DestinationSpec): string[] {
+  const source =
+    dest.type === "S3" && dest.s3 ? `${mcHostEnv(dest.s3)} mc cat ${mcTarget(dest.s3, ns(appId, volumeName), filename)}` : `cat ${volumeBackupPath(appId, volumeName, filename)}`;
   const encrypted = filename.endsWith(".gpg");
   if (encrypted && !dest.encryption.key) {
     throw new DestinationKeyError("backup_key_missing", "backup is encrypted but the destination has no key (destination deleted?)");
@@ -242,11 +255,6 @@ export function buildVolumeRestoreScript(
   const decode = [source];
   if (encrypted) decode.push(gpgDecrypt(dest));
   decode.push("gunzip");
-
-  // Stage the decoded archive to a temp file FIRST. With `set -e` + `set -o pipefail`, a failed/expired
-  // source (S3 fetch, wrong decryption key, gzip mismatch, truncated stream) aborts HERE — before the
-  // volume is touched. The validated, rollback-protected wipe+extract follows (see safeWipeExtract); this
-  // restores OUR OWN backup → ownership is preserved (tarFlags "").
   return [
     "set -e",
     "set -o pipefail",
@@ -254,7 +262,57 @@ export function buildVolumeRestoreScript(
     "TMP=$(mktemp)",
     `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
     `${decode.join(" | ")} > "$TMP"`,
-    ...safeWipeExtract(dockerVolume, restoreId, ""),
+  ];
+}
+
+// ───────────────────────────── a compose service's database dump ─────────────────────────────
+
+export function dumpBackupFilename(ts: string, dest: DestinationSpec): string {
+  return dest.encryption.enabled ? `${ts}.dump.gz.gpg` : `${ts}.dump.gz`;
+}
+
+/** The running container of one service of a compose project (by compose's own labels), or the script stops: nothing was touched. */
+function findServiceContainer(project: string, service: string): string[] {
+  return [
+    `C=$(docker ps -q --filter ${shq(`label=com.docker.compose.project=${project}`)} --filter ${shq(`label=com.docker.compose.service=${service}`)} | head -n 1)`,
+    `[ -n "$C" ] || { echo "TUGRA_DUMP_NO_CONTAINER service=${service}" >&2; exit 72; }`,
+  ];
+}
+
+/**
+ * Back up a compose service's database with its own dump command (`dump.dump`, run as `sh -c` inside the service's running
+ * container): its output | gzip | [gpg] into the destination, exactly like a volume item (same paths, retention, size record).
+ */
+export function buildComposeDumpScript(
+  appId: string,
+  itemName: string,
+  project: string,
+  dump: { service: string; dump: string },
+  filename: string,
+  dest: DestinationSpec,
+  sizeNonce?: string,
+): string {
+  return streamToDestination(appId, itemName, filename, dest, `docker exec "$C" sh -c ${shq(dump.dump)}`, findServiceContainer(project, dump.service), sizeNonce);
+}
+
+/**
+ * Restore a dump: stage and decode the whole object first (a broken download touches nothing), then feed it to `dump.restore` in
+ * the service's running container. Exit 72 = no container, nothing touched; 70 + TUGRA_RESTORE_RECOVERY_REQUIRED = the restore
+ * command failed and may have applied part of the dump (a database has no snapshot to roll back to here).
+ */
+export function buildComposeDumpRestoreScript(
+  appId: string,
+  itemName: string,
+  project: string,
+  dump: { service: string; restore: string },
+  filename: string,
+  dest: DestinationSpec,
+): string {
+  return [
+    ...stageBackup(appId, itemName, filename, dest),
+    ...findServiceContainer(project, dump.service),
+    `if ! docker exec -i "$C" sh -c ${shq(dump.restore)} < "$TMP"; then echo "TUGRA_RESTORE_RECOVERY_REQUIRED service=${dump.service}" >&2; exit 70; fi`,
+    "echo TUGRA_RESTORE_OK",
   ].join("\n");
 }
 

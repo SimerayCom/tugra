@@ -69,7 +69,9 @@ describe("visibleConfigGroups", () => {
   it("COMPOSE (writable, not preview) shows general, build, environment, domains (via expose) and danger", () => {
     const f = facts({ source: "COMPOSE", webhookToken: null, domain: null, domainKind: null, volumes: [] });
     // (a single-server compose app gets the deploy-hooks card: the hook runs in a chosen service)
-    expect(keysOf(f)).toEqual(["general", "build", "environment", "domains", "automation", "danger"]);
+    // storage: the volume backups card (its database dumps are set up there, even with no named volume)
+    expect(keysOf(f)).toEqual(["general", "build", "environment", "domains", "storage", "automation", "danger"]);
+    expect(group(f, "storage")!.cardIds).toEqual(["volumeBackups"]);
     expect(group(f, "automation")!.cardIds).toEqual(["deployHooks"]);
     // general holds the description note (metadata, every app type) + the always-on cards (environment + tags)
     expect(group(f, "general")!.cardIds).toEqual(["description", "environment", "move", "tags"]);
@@ -131,7 +133,8 @@ describe("visibleConfigGroups", () => {
     ] });
     expect(group(compose, "storage")!.cardIds).toContain("volumeBackups");
     expect(backupVolumes(compose)).toEqual([{ name: "pgdata", path: "/var/lib/postgresql/data" }]);
-    expect(group(facts({ source: "COMPOSE", volumes: [], composeVolumes: [{ key: "shared", backedUp: false, mounts: [] }] }), "storage")?.cardIds ?? []).not.toContain("volumeBackups");
+    // a compose app always has the card: its database dumps are set up there, even with no named volume of its own
+    expect(group(facts({ source: "COMPOSE", volumes: [], composeVolumes: [{ key: "shared", backedUp: false, mounts: [] }] }), "storage")!.cardIds).toContain("volumeBackups");
     expect(backupVolumes(facts())).toEqual([{ name: "data", path: "/data" }]);
   });
 

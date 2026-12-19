@@ -1829,6 +1829,8 @@ model Application {
   volumeBackupCron             String?
   volumeBackupRetentionDays    Int?
   volumeBackupMaxSizeGb        Int?
+  // A COMPOSE app's database dumps, taken with its volume backups: [{ service, dump, restore }] (volume-backups/compose-dumps.ts).
+  composeDumps                 Json?
   volumeBackups                VolumeBackup[]
   volumeBackupPolicies         VolumeBackupPolicy[]
   objectBackupPolicies         ObjectBackupPolicy[]
