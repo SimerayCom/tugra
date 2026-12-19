@@ -307,6 +307,19 @@ describe("assemblePreflight — ports", () => {
     expect(b.details).toEqual({ ports: [9000, 9001] });
   });
 
+  it("an extra port bound to an address the target does not have blocks the move; an unknown address list only warns", () => {
+    const missing = assemblePreflight(facts({ app: { extraPortIps: ["100.64.0.7"] }, target: { reportedIps: ["10.0.0.5", "fd00::1"] } }));
+    expect(missing.blockers.find((x) => x.code === "extra_port_address_missing")?.details).toEqual({ ips: ["100.64.0.7"] });
+    const present = assemblePreflight(facts({ app: { extraPortIps: ["10.0.0.5"] }, target: { reportedIps: ["10.0.0.5"] } }));
+    expect(present.blockers.find((x) => x.code === "extra_port_address_missing")).toBeUndefined();
+    const unknown = assemblePreflight(facts({ app: { extraPortIps: ["100.64.0.7"] }, target: { reportedIps: [] } }));
+    expect(unknown.blockers.find((x) => x.code === "extra_port_address_missing")).toBeUndefined();
+    expect(unknown.warnings).toContainEqual({ code: "extra_port_address_unknown", details: { ips: ["100.64.0.7"] } });
+    // the target's public address counts as one of its own
+    const pub = assemblePreflight(facts({ app: { extraPortIps: ["203.0.113.9"] }, target: { reportedIps: ["10.0.0.5"], publicIp: "203.0.113.9" } }));
+    expect(pub.blockers.find((x) => x.code === "extra_port_address_missing")).toBeUndefined();
+  });
+
   it("a live listening port from the probe counts as used", () => {
     const r = assemblePreflight(facts({ app: { hostPort: 8080 }, targetProbe: probe({ ports: new Set([8080]) }) }));
     expect(r.requiredAcks).toContain("hostPortChanged");

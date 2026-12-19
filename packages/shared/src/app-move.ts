@@ -89,6 +89,7 @@ export const APP_MOVE_BLOCKER_CODES = [
   "alias_conflict",
   "network_alias_conflict",
   "ports_conflict",
+  "extra_port_address_missing",
   "target_volume_exists",
   "bad_volume_name",
   "disk_insufficient",
@@ -172,6 +173,7 @@ export const APP_MOVE_WARNING_CODES = [
   "temp_probe_failed",
   // A compose app's running image could not be given its ref on the target: the target already holds another image under it, which the move never replaces.
   "compose_image_differs",
+  "extra_port_address_unknown",
 ] as const;
 export type AppMoveWarningCode = (typeof APP_MOVE_WARNING_CODES)[number];
 

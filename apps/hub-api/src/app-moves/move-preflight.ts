@@ -50,6 +50,8 @@ export interface MoveAppFacts {
   dbNetwork: boolean;
   hostPort: number | null;
   extraPorts: { hostPort: number }[];
+  /** The host addresses the app's extra ports are bound to (`hostIp`), once each: they must exist on the target. Optional for older callers. */
+  extraPortIps?: string[];
   portMappings: { hostPort: number }[];
   containerAlias: string | null;
   networkAliases: string[];
@@ -86,6 +88,8 @@ export interface MoveServerFacts {
   teamId: string;
   publicIp: string | null;
   publicIpv6: string | null;
+  /** The interface addresses the server's agent reports (empty = not known). */
+  reportedIps?: string[];
   wildcardDomain: string | null;
   magicSuffix: string | null;
   proxyBind: string;
@@ -400,6 +404,14 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
   const baked = [...app.extraPorts.map((p) => p.hostPort), ...app.portMappings.map((p) => p.hostPort)].filter((p): p is number => typeof p === "number");
   const clash = [...new Set(baked.filter((p) => used.has(p)))].sort((a, b) => a - b);
   if (clash.length) hard("ports_conflict", "Published ports of the app are already in use on the target.", { ports: clash });
+  // an extra port bound to one address of the server needs that address on the target, or its deploy there cannot bind it
+  const boundIps = [...new Set(app.extraPortIps ?? [])].sort();
+  if (boundIps.length > 0) {
+    const known = new Set([...(target.reportedIps ?? []), ...(target.publicIp ? [target.publicIp] : []), ...(target.publicIpv6 ? [target.publicIpv6] : [])]);
+    const missing = boundIps.filter((ip) => !known.has(ip));
+    if ((target.reportedIps ?? []).length === 0 && missing.length > 0) warn("extra_port_address_unknown", { ips: missing });
+    else if (missing.length > 0) hard("extra_port_address_missing", "An extra port of the app is bound to an address the target server does not have.", { ips: missing });
+  }
   let hostPortTo: number | null = app.hostPort;
   if (app.hostPort != null && used.has(app.hostPort)) {
     hostPortTo = pickFreePort(new Set([...used, ...baked]), f.hostPortRange.min, f.hostPortRange.max);
