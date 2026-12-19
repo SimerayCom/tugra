@@ -71627,7 +71627,8 @@
                                   "search",
                                   "storage",
                                   "admin",
-                                  "docker"
+                                  "docker",
+                                  "app"
                                 ]
                               },
                               "severity": {
@@ -72263,7 +72264,8 @@
                                   "search",
                                   "storage",
                                   "admin",
-                                  "docker"
+                                  "docker",
+                                  "app"
                                 ]
                               },
                               "severity": {

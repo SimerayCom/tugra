@@ -79,11 +79,20 @@ describe("computeExposed", () => {
       [3000, { name: "site", image: "ghcr.io/acme/site:1" }],
     ]);
     const out = computeExposed(pub(22, 80, 443, 3000, 8081, 9443), published);
-    expect(out.map((e) => [e.port, e.kind])).toEqual([[8081, "admin"], [9443, "admin"]]);
+    // the web app's own published port is listed too, after them (it skips the proxy), as what it is: an app, not a data store
+    expect(out.map((e) => [e.port, e.kind])).toEqual([[8081, "admin"], [9443, "admin"], [3000, "app"]]);
   });
 
-  it("does not guess: an unknown image on an unrelated port is not a finding", () => {
-    expect(computeExposed(pub(8080), new Map([[8080, { name: "x", image: "foo/bar:1" }]]))).toEqual([]);
+  it("a port a container publishes on every interface is listed even when nothing names the software: it skips the proxy and its lock", () => {
+    const [e, ...rest] = computeExposed(pub(8080), new Map([[8080, { name: "x", image: "registry.example.com/foo/bar:1.2" }]]));
+    expect(rest).toEqual([]);
+    expect(e).toEqual({ port: 8080, service: "bar", kind: "app", severity: "medium", container: "x", basis: "container", fix: "publish_local" });
+    expect(ExposedServiceSchema.safeParse(e).success).toBe(true);
+  });
+
+  it("80 and 443 are the web's own ports and an unowned odd port is not guessed at: neither is a finding", () => {
+    expect(computeExposed(pub(80, 443), new Map([[80, { name: "proxy", image: "traefik:v3" }], [443, { name: "proxy", image: "traefik:v3" }]]))).toEqual([]);
+    expect(computeExposed(pub(8080), new Map())).toEqual([]);
   });
 
   it("a custom image sitting on a well-known data-store port is flagged by port", () => {
@@ -108,7 +117,8 @@ describe("buildScanReport exposed section", () => {
       host: hostOf([{ port: 6482, scope: "public" }, { port: 8080, scope: "public" }, { port: 25432, scope: "local" }, { port: 3306, scope: "public" }]),
       now: NOW,
     });
-    expect(r.exposed.map((e) => [e.port, e.service])).toEqual([[6482, "Redis"], [3306, "MySQL / MariaDB"]]);
+    // the web container's 8080 is published on every interface too: listed as an app, after the data stores
+    expect(r.exposed.map((e) => [e.port, e.service])).toEqual([[6482, "Redis"], [3306, "MySQL / MariaDB"], [8080, "nginx"]]);
     expect(ScanReportSchema.safeParse(r).success).toBe(true);
     expect(parseStoredReport(JSON.parse(JSON.stringify(r)))?.exposed).toEqual(r.exposed);
   });

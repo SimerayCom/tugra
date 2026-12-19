@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Changed: the server scan lists every port a container publishes to the internet.** Besides databases, caches and admin panels, an app's own port published on every interface (other than 80 and 443) is now listed (`kind: "app"`, medium): it answers there without the proxy, its HTTPS or its Cloudflare lock. Fixed: for a port Docker publishes, the hint no longer says ufw can block it (Docker's own rules let it past); it points to the provider's firewall or a 127.0.0.1 binding.
 - Changed: a migration campaign's page has its own address, `/import/runs/campaign/<id>`. Links in the older form (`?id=` and `?c=`) still open it.
 - Added: a server whose agent is offline says so at the top of its page, with when the agent was last seen and that what needs the agent waits until it is back. When it has not been seen for a week, the note links to the Maintenance tab's "Delete server" card (for those who may change the server).
 - Fixed: a monitor's recovery went to every channel when its outage alert had already been handed to all of them, so a channel the queue later gave up on, or one linked during the outage, was told about a recovery from an outage it never heard of. The monitor now remembers that outage alert, and its recovery goes only where that alert's delivery records say it arrived.

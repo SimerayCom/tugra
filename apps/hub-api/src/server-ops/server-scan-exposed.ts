@@ -10,7 +10,8 @@ import { imageSegments, softwareForImage } from "./server-scan-software";
  * reaches the finding except the container name (already charset-validated by the docker probe parser).
  */
 
-export const EXPOSED_KINDS = ["database", "cache", "queue", "search", "storage", "admin", "docker"] as const;
+/** `app`: any other port a container publishes on every interface (not 80 / 443): it skips the proxy, its TLS and its Cloudflare lock. */
+export const EXPOSED_KINDS = ["database", "cache", "queue", "search", "storage", "admin", "docker", "app"] as const;
 export type ExposedKind = (typeof EXPOSED_KINDS)[number];
 export const EXPOSED_SEVERITIES = ["critical", "high", "medium"] as const;
 export type ExposedSeverity = (typeof EXPOSED_SEVERITIES)[number];
@@ -132,6 +133,12 @@ function classifyImage(image: string): Def | null {
   return sw && Object.prototype.hasOwnProperty.call(BY_SOFTWARE, sw.id) ? BY_SOFTWARE[sw.id] : null;
 }
 
+/** An image's own name, for a finding that has no product name: `registry.example.com/foo/bar:1.2` -> `bar`. */
+function imageName(image: string): string {
+  const last = (imageSegments(image).at(-1) ?? "").replace(/[:@].*$/, "");
+  return (last || "container").slice(0, 80);
+}
+
 const SEVERITY_RANK: Record<ExposedSeverity, number> = { critical: 0, high: 1, medium: 2 };
 
 /**
@@ -162,6 +169,11 @@ export function computeExposed(ports: { port: number; scope: "public" | "private
     } else if (Object.prototype.hasOwnProperty.call(BY_PORT, p.port)) {
       def = BY_PORT[p.port];
       basis = "port";
+    }
+    // a container's own published port that nothing above names: the app answers there past the proxy (80 / 443 are the web's own)
+    if (!def && owner && p.port !== 80 && p.port !== 443) {
+      def = d(imageName(owner.image), "app", "medium");
+      basis = "container";
     }
     if (!def) continue;
     out.push({

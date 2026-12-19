@@ -365,11 +365,12 @@
     "portLocal": "This server only",
     "exposedTitle": "{n} services listen on all interfaces",
     "exposedTitleOne": "1 service listens on all interfaces",
-    "exposedIntro": "These ports accept connections from any address. Databases, caches and admin panels should only be reachable from this server or a private network. Tugra changes nothing here.",
+    "exposedIntro": "These ports accept connections from any address. Databases, caches and admin panels should only be reachable from this server or a private network; an app's own port answers there without the proxy, its HTTPS or its Cloudflare lock. Tugra changes nothing here.",
     "exposedUnchecked": "Open ports could not be checked, so no exposure warning is shown. This is not a clean result.",
     "exposedByAccount": "Identified by the account it runs as",
     "exposedByPort": "Identified by its port number",
     "exposedFirewall": "Or block the port for outside addresses with ufw or your provider's firewall.",
+    "exposedFirewallDocker": "ufw does not stop a port Docker publishes (Docker's own rules let it past): block it in your provider's firewall instead.",
     "exposedSeverity": {
       "critical": "Critical",
       "high": "High",

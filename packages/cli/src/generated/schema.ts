@@ -48508,7 +48508,7 @@ export interface operations {
                                 port: number;
                                 service: string;
                                 /** @enum {string} */
-                                kind: "database" | "cache" | "queue" | "search" | "storage" | "admin" | "docker";
+                                kind: "database" | "cache" | "queue" | "search" | "storage" | "admin" | "docker" | "app";
                                 /** @enum {string} */
                                 severity: "critical" | "high" | "medium";
                                 container: string | null;
@@ -48688,7 +48688,7 @@ export interface operations {
                                 port: number;
                                 service: string;
                                 /** @enum {string} */
-                                kind: "database" | "cache" | "queue" | "search" | "storage" | "admin" | "docker";
+                                kind: "database" | "cache" | "queue" | "search" | "storage" | "admin" | "docker" | "app";
                                 /** @enum {string} */
                                 severity: "critical" | "high" | "medium";
                                 container: string | null;

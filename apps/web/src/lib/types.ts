@@ -2893,7 +2893,7 @@ export interface ScanService {
   exec?: string;
   workDir?: string;
 }
-export type ExposedKind = "database" | "cache" | "queue" | "search" | "storage" | "admin" | "docker";
+export type ExposedKind = "database" | "cache" | "queue" | "search" | "storage" | "admin" | "docker" | "app";
 export interface ExposedService {
   port: number;
   service: string;

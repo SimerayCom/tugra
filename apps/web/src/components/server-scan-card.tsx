@@ -89,7 +89,8 @@ export function ExposedServicesCard({ exposed }: { exposed: ExposedService[] }) 
             {e.basis === "port" && <span style={{ ...dim, fontSize: 12 }}>{t("servers.serverScan.exposedByPort")}</span>}
             {e.basis === "account" && <span style={{ ...dim, fontSize: 12 }}>{t("servers.serverScan.exposedByAccount")}</span>}
             <span style={{ flexBasis: "100%", fontSize: 12.5, color: "var(--c-tx2)" }}>
-              {t(`servers.serverScan.exposedFix.${e.fix}`, { port: e.port })} {e.fix !== "docker_api" && t("servers.serverScan.exposedFirewall")}
+              {/* Docker's own rules let a published port past ufw: only the provider's firewall (or 127.0.0.1) closes it */}
+              {t(`servers.serverScan.exposedFix.${e.fix}`, { port: e.port })} {e.fix !== "docker_api" && t(e.container ? "servers.serverScan.exposedFirewallDocker" : "servers.serverScan.exposedFirewall")}
             </span>
           </li>
         ))}

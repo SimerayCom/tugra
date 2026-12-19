@@ -342,6 +342,23 @@ describe("ServerScanCard", () => {
     expect(within(card).queryAllByRole("button").length).toBe(0);
   });
 
+  it("a port a container publishes is never said to be stopped by ufw (Docker's rules let it past); a host service's is", async () => {
+    vi.spyOn(api, "getServerScan").mockResolvedValue({
+      report: report({
+        exposed: [
+          { port: 8080, service: "bar", kind: "app", severity: "medium", container: "web-1", basis: "container", fix: "publish_local" },
+          { port: 3306, service: "MySQL / MariaDB", kind: "database", severity: "high", container: null, basis: "port", fix: "bind_local" },
+        ],
+      }),
+    });
+    show();
+    const card = await screen.findByTestId("exposed-services");
+    const rows = within(card).getAllByRole("listitem");
+    expect(rows[0].textContent).toContain("ufw does not stop a port Docker publishes");
+    expect(rows[0].textContent).not.toContain("Or block the port for outside addresses with ufw");
+    expect(rows[1].textContent).toContain("Or block the port for outside addresses with ufw");
+  });
+
   it("says the exposure could not be checked when the host half is unavailable, and labels an account-identified service", async () => {
     vi.spyOn(api, "getServerScan").mockResolvedValue({ report: report({ host: { status: "unavailable", reason: "agent_outdated" }, exposed: [] }) });
     show();
