@@ -844,6 +844,54 @@ describe("read: fleet aggregators", () => {
     });
   });
 
+  describe("fleet_health_rollup: servers in no cluster", () => {
+    it("counts the standalone servers and the apps on them, in their own block and in the totals", async () => {
+      const deps = {
+        clusters: {
+          list: jest.fn().mockResolvedValue([{ id: "c1", name: "prod", swarmStatus: "active" }]),
+          get: jest.fn().mockResolvedValue({ health: { nodes: { online: 1, offline: 0, pending: 0, total: 1 }, apps: { running: 1, stopped: 0, failed: 0, new: 0, total: 1 } } }),
+        },
+        servers: {
+          listForUser: jest.fn().mockResolvedValue([
+            { id: "s1", status: "ONLINE", clusterId: "c1" },
+            { id: "s2", status: "ONLINE", clusterId: null },
+            { id: "s3", status: "OFFLINE", clusterId: null },
+            { id: "s4", status: "PENDING", clusterId: null },
+          ]),
+        },
+        apps: {
+          list: jest.fn().mockResolvedValue([
+            { serverId: "s1", status: "RUNNING" },
+            { serverId: "s2", status: "RUNNING" },
+            { serverId: "s2", status: "FAILED" },
+            { serverId: "s3", status: "STOPPED" },
+            { serverId: "s4", status: "NEW" },
+          ]),
+        },
+      } as unknown as McpDeps;
+      const r = (await tool("fleet_health_rollup").execute(deps, "u1", {})) as {
+        standalone: { serverCount: number; health: { nodes: Record<string, number>; apps: Record<string, number> } | null };
+        totals: { nodes: Record<string, number>; apps: Record<string, number> };
+      };
+      expect(r.standalone.serverCount).toBe(3);
+      expect(r.standalone.health).toEqual({ nodes: { online: 1, offline: 1, pending: 1, total: 3 }, apps: { running: 1, stopped: 1, failed: 1, new: 1, total: 4 } });
+      expect(r.totals.nodes).toEqual({ online: 2, offline: 1, pending: 1, total: 4 });
+      expect(r.totals.apps).toEqual({ running: 2, stopped: 1, failed: 1, new: 1, total: 5 });
+    });
+
+    it("passes the team filter to the server listing and keeps only that team's apps", async () => {
+      const listForUser = jest.fn().mockResolvedValue([{ id: "s2", status: "ONLINE", clusterId: null }]);
+      const deps = {
+        clusters: { list: jest.fn().mockResolvedValue([]), get: jest.fn() },
+        servers: { listForUser },
+        apps: { list: jest.fn().mockResolvedValue([{ serverId: "s2", status: "RUNNING", teamId: "t1" }, { serverId: "s9", status: "RUNNING", teamId: "t2" }]) },
+      } as unknown as McpDeps;
+      const r = (await tool("fleet_health_rollup").execute(deps, "u1", { teamId: "t1" })) as { standalone: { health: { apps: { total: number } } } };
+      expect(listForUser).toHaveBeenCalledWith("u1", { teamId: "t1" });
+      expect(r.standalone.health.apps.total).toBe(1);
+    });
+  });
+
   describe("fleet_status", () => {
     it("summarizes clusters/servers/apps with status breakdowns", async () => {
       const deps = {

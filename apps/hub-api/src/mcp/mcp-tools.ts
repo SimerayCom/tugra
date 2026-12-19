@@ -1401,7 +1401,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "fleet_health_rollup",
     description:
-      "Fleet health: per-cluster node + app health (online/offline/pending nodes; running/stopped/failed/new apps) plus fleet-wide totals, in ONE call. Optional teamId filter. Read-only.",
+      "Fleet health: per-cluster node + app health (online/offline/pending nodes; running/stopped/failed/new apps), the same for the servers in no cluster (`standalone`), plus fleet-wide totals, in ONE call. Optional teamId filter. Read-only.",
     scope: "read",
     inputSchema: { type: "object", properties: { teamId: { type: "string" } } },
     execute: async (d, userId, a) => {
@@ -1420,16 +1420,45 @@ export const MCP_TOOLS: McpTool[] = [
           }
         }),
       );
+      // the servers in no cluster, counted the way a cluster counts its nodes and the apps on them; a failed listing is said, not hidden
+      const standalone = await (async () => {
+        try {
+          const [servers, apps] = (await Promise.all([d.servers.listForUser(userId, teamId ? { teamId } : undefined), d.apps.list(userId)])) as [
+            Array<{ id: string; status: string; clusterId?: string | null }>,
+            Array<{ serverId: string; status: string; teamId?: string }>,
+          ];
+          const mine = servers.filter((s) => !s.clusterId);
+          const ids = new Set(mine.map((s) => s.id));
+          const nodes = { online: 0, offline: 0, pending: 0, total: mine.length };
+          for (const s of mine) {
+            if (s.status === "ONLINE") nodes.online++;
+            else if (s.status === "OFFLINE") nodes.offline++;
+            else nodes.pending++;
+          }
+          const appCounts = { running: 0, stopped: 0, failed: 0, new: 0, total: 0 };
+          for (const x of apps) {
+            if (!ids.has(x.serverId) || (teamId && x.teamId !== undefined && x.teamId !== teamId)) continue;
+            appCounts.total++;
+            if (x.status === "RUNNING") appCounts.running++;
+            else if (x.status === "STOPPED") appCounts.stopped++;
+            else if (x.status === "FAILED") appCounts.failed++;
+            else appCounts.new++;
+          }
+          return { serverCount: mine.length, health: { nodes, apps: appCounts } as { nodes: Record<string, number>; apps: Record<string, number> } | null };
+        } catch (e) {
+          return { serverCount: 0, health: null, error: e instanceof Error ? e.message : "health unavailable" };
+        }
+      })();
       const totals = {
         nodes: { online: 0, offline: 0, pending: 0, total: 0 },
         apps: { running: 0, stopped: 0, failed: 0, new: 0, total: 0 },
       };
-      for (const r of rollups) {
+      for (const r of [...rollups, standalone]) {
         if (!r.health) continue;
         for (const k of Object.keys(totals.nodes) as Array<keyof typeof totals.nodes>) totals.nodes[k] += Number(r.health.nodes?.[k] ?? 0);
         for (const k of Object.keys(totals.apps) as Array<keyof typeof totals.apps>) totals.apps[k] += Number(r.health.apps?.[k] ?? 0);
       }
-      return { ok: true, clusterCount: clusters.length, clusters: rollups, totals };
+      return { ok: true, clusterCount: clusters.length, clusters: rollups, standalone, totals };
     },
   },
   {
