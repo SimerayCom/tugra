@@ -22,8 +22,10 @@ export class ScopesGuard implements CanActivate {
     const required: Scope[] =
       this.reflector.getAllAndOverride<Scope[]>(REQUIRE_SCOPES, [ctx.getHandler(), ctx.getClass()]) ??
       [methodDefaultScope(String(req.method))];
-    if (!required.every((r) => scopeSatisfies(scopes, r))) {
-      throw new ForbiddenException("insufficient token scope");
+    const missing = required.filter((r) => !scopeSatisfies(scopes, r));
+    if (missing.length > 0) {
+      // The message stays the same (clients match on it); the body says which scopes the route needs and which the token lacks.
+      throw new ForbiddenException({ statusCode: 403, error: "Forbidden", message: "insufficient token scope", requiredScopes: required, missingScopes: missing });
     }
     return true;
   }

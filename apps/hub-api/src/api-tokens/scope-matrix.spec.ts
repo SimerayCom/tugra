@@ -32,7 +32,10 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["build source", ApplicationsController, "setSource", ["deploy"]],
   ["host bind mounts", ApplicationsController, "setHostMounts", ["deploy"]],
   ["read-only root file system (how the container runs)", ApplicationsController, "setReadOnlyRootfs", ["deploy"]],
-  ["stored logs (may hold secrets)", ApplicationsController, "appLogHistory", ["read:secrets"]],
+  ["stored logs (masked unless the token reads secrets)", ApplicationsController, "appLogHistory", ["read:logs"]],
+  ["container logs (masked unless the token reads secrets)", ApplicationsController, "appLogs", ["read:logs"]],
+  ["live container logs stay raw-only", ApplicationsController, "streamContainerLogs", ["read:secrets"]],
+  ["log download stays raw-only", ApplicationsController, "downloadLogs", ["read:secrets"]],
 ];
 
 const required = (ctrl: object, method: string): Scope[] | undefined =>

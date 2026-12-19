@@ -86,3 +86,17 @@ describe("ScopesGuard — safety rails", () => {
     expect(guard.canActivate(wsCtx)).toBe(true);
   });
 });
+
+describe("ScopesGuard — the refusal names what is missing", () => {
+  it("keeps its message and lists the scopes the route needs and the ones the token lacks", () => {
+    const guard = guardWithRequired(["read:logs"]);
+    let caught: ForbiddenException | null = null;
+    try {
+      guard.canActivate(ctxFor(["read"], "GET"));
+    } catch (e) {
+      caught = e as ForbiddenException;
+    }
+    expect(caught).toBeInstanceOf(ForbiddenException);
+    expect(caught!.getResponse()).toMatchObject({ statusCode: 403, message: "insufficient token scope", requiredScopes: ["read:logs"], missingScopes: ["read:logs"] });
+  });
+});

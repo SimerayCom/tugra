@@ -2,7 +2,7 @@
 // subset of these; a browser session carries the wildcard "*" (full access). Kept dependency-free so the
 // guard, the decorator and the redaction helpers all share one source of truth.
 
-export const SCOPES = ["read", "write", "deploy", "admin", "read:secrets"] as const;
+export const SCOPES = ["read", "write", "deploy", "admin", "read:secrets", "read:logs"] as const;
 export type Scope = (typeof SCOPES)[number];
 
 /** The scope an endpoint needs by default, inferred from its HTTP method (fail-safe: an un-annotated
@@ -16,11 +16,13 @@ export function methodDefaultScope(method: string): Scope {
 
 /** Does a token's granted scopes satisfy a required scope? `admin`/`*` pass everything; `read` is implied
  *  by ANY granted scope; `write`/`deploy`/`read:secrets` are independent (a `write` token is not a
- *  `deploy` token and vice-versa). */
+ *  `deploy` token and vice-versa). `read:logs` (masked app logs) is also granted by `read:secrets` (raw logs). */
 export function scopeSatisfies(tokenScopes: readonly string[], required: Scope): boolean {
   if (tokenScopes.includes("*") || tokenScopes.includes("admin")) return true;
   if (tokenScopes.includes(required)) return true;
   if (required === "read" && tokenScopes.length > 0) return true;
+  // read:logs is app logs with the secret values masked; read:secrets reads them raw, so it covers it (never the other way)
+  if (required === "read:logs" && tokenScopes.includes("read:secrets")) return true;
   return false;
 }
 

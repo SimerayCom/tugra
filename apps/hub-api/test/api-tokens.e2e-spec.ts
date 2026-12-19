@@ -150,6 +150,27 @@ describe("API tokens (e2e)", () => {
     expect(ok.body.message).not.toBe(SCOPE_DENIED); // scope satisfied → falls through to 404/authz
   });
 
+  it("read:logs reaches an app's logs but not its env; a read PAT is told which scope it lacks", async () => {
+    const read = await mintPat(["read"]);
+    const logs = await mintPat(["read:logs"]);
+    const secrets = await mintPat(["read:secrets"]);
+
+    for (const path of ["/apps/bogus/logs", "/apps/bogus/logs/history"]) {
+      const denied = await request(app.getHttpServer()).get(path).set(auth(read));
+      expect(denied.status).toBe(403);
+      expect(denied.body).toMatchObject({ message: SCOPE_DENIED, requiredScopes: ["read:logs"], missingScopes: ["read:logs"] });
+      for (const pat of [logs, secrets]) {
+        const ok = await request(app.getHttpServer()).get(path).set(auth(pat));
+        expect(ok.body.message).not.toBe(SCOPE_DENIED); // scope satisfied → falls through to 404/authz
+      }
+    }
+    const env = await request(app.getHttpServer()).get("/apps/bogus/env").set(auth(logs));
+    expect(env.status).toBe(403);
+    expect(env.body.message).toBe(SCOPE_DENIED); // masked logs never unlock secrets
+    const live = await request(app.getHttpServer()).get("/apps/bogus/logs/download").set(auth(logs));
+    expect(live.body.message).toBe(SCOPE_DENIED); // downloads stay raw-only
+  });
+
   it("browser session JWT keeps full access (['*']) — never scope-blocked", async () => {
     const post = await request(app.getHttpServer()).post("/apps").set(auth(jwt)).send({});
     expect(post.body.message).not.toBe(SCOPE_DENIED);

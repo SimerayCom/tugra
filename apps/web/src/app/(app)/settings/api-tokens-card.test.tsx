@@ -50,17 +50,19 @@ describe("ApiTokensCard scope selector", () => {
     expect(screen.getByText("Deploy")).toBeTruthy();
     expect(screen.queryByText("Admin")).toBeNull();
     expect(screen.queryByText("Read secrets")).toBeNull();
-    // exactly three checkboxes (read/write/deploy) are offered
-    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+    // read/write/deploy and masked logs are offered
+    expect(screen.getByText("Read logs")).toBeTruthy();
+    expect(screen.getByText("Read an app's logs with its secret values hidden.")).toBeTruthy();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(4);
   });
 
-  it("shows all five scopes for the instance owner", () => {
+  it("shows all six scopes for the instance owner", () => {
     h.user = { isInstanceOwner: true };
     wrap();
     openForm();
     expect(screen.getByText("Admin")).toBeTruthy();
     expect(screen.getByText("Read secrets")).toBeTruthy();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(5);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(6);
   });
 
   it("keeps the read scope locked (checked + disabled)", () => {

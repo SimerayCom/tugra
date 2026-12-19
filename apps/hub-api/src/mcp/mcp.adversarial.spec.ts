@@ -49,7 +49,7 @@ describe("MCP under prompt injection", () => {
 
   it("a read-only token can call no tool that changes anything: every such tool is refused before it runs", async () => {
     const svc = make(); // the real catalog, with no services behind it: a tool that ran would throw, not be refused
-    const changing = MCP_TOOLS.filter((t) => t.scope !== "read" && t.scope !== "read:secrets");
+    const changing = MCP_TOOLS.filter((t) => t.scope !== "read" && t.scope !== "read:secrets" && t.scope !== "read:logs"); // the read scopes
     expect(changing.length).toBeGreaterThan(10);
     for (const t of changing) {
       for (const scopes of [["read"], ["read", "read:secrets"]]) {

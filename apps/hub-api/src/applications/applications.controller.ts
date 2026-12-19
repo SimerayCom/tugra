@@ -282,18 +282,18 @@ export class ApplicationsController {
   }
 
   @Get(":id/logs")
-  @RequireScopes("read:secrets") // container logs may contain secrets
+  @RequireScopes("read:logs") // container logs: raw with read:secrets, the app's secret values masked with read:logs alone
   appLogs(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
     @Query("tail") tail?: string,
   ) {
-    return this.apps.appLogs(user.userId, id, tail ? Number(tail) : undefined);
+    return this.apps.appLogs(user.userId, id, tail ? Number(tail) : undefined, { mask: !canReadSecrets(user.scopes) });
   }
 
   /** The app's stored logs across deploys and restarts (kept 7 days on its server): a time window, a literal text, the newest N lines. */
   @Get(":id/logs/history")
-  @RequireScopes("read:secrets") // container logs may contain secrets
+  @RequireScopes("read:logs") // stored logs: raw with read:secrets, the app's secret values masked with read:logs alone
   appLogHistory(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
@@ -302,7 +302,7 @@ export class ApplicationsController {
     @Query("q") q?: string,
     @Query("limit") limit?: string,
   ) {
-    return this.apps.appLogHistory(user.userId, id, { since, until, q, limit: limit ? Number(limit) : undefined });
+    return this.apps.appLogHistory(user.userId, id, { since, until, q, limit: limit ? Number(limit) : undefined }, { mask: !canReadSecrets(user.scopes) });
   }
 
   /** List files in one of the app's declared volumes (read-only metadata). */

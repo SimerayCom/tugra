@@ -65799,7 +65799,7 @@ export interface operations {
                      *       "read"
                      *     ]
                      */
-                    scopes?: ("read" | "write" | "deploy" | "admin" | "read:secrets")[];
+                    scopes?: ("read" | "write" | "deploy" | "admin" | "read:secrets" | "read:logs")[];
                     expiresInDays?: number;
                 };
             };
@@ -66030,7 +66030,7 @@ export interface operations {
             content: {
                 "application/json": {
                     name?: string;
-                    scopes?: ("read" | "write" | "deploy" | "admin" | "read:secrets")[];
+                    scopes?: ("read" | "write" | "deploy" | "admin" | "read:secrets" | "read:logs")[];
                 };
             };
         };

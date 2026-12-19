@@ -2191,6 +2191,45 @@ describe("ApplicationsService", () => {
     expect(out.output).toBe("log line");
   });
 
+  describe("appLogs / appLogHistory for a token that may read logs but not secrets", () => {
+    const secretApp = { ...app, envEnc: JSON.stringify({ DB_PASSWORD: "s3cr3t-password", PORT: "3000" }), buildArgsEnc: JSON.stringify({ NPM_TOKEN: "npm_abcdefghijkl" }) };
+    const output = "connected with s3cr3t-password\nlistening on 3000\nshared shared-token-123 and npm_abcdefghijkl and linked-pw-99887766";
+    const setup = (secretRefs: { resolveSecretEnv?: jest.Mock } = {}) => {
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue(secretApp) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([{ key: "SHARED", valueEnc: "shared-token-123" }]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output });
+      const dbLinks = { resolveLinkedEnv: jest.fn().mockResolvedValue({ DATABASE_URL: "linked-pw-99887766" }) };
+      return make(prisma, access, { sendCommand } as unknown as AgentWsServer, undefined, undefined, undefined, undefined, undefined, undefined, undefined, dbLinks, null, secretRefs);
+    };
+
+    it("hides the app's own, shared, linked and build values; a port stays readable", async () => {
+      const out = await setup().appLogs("u1", "app1", 50, { mask: true });
+      expect(out.output).toBe("connected with ••••\nlistening on 3000\nshared •••• and •••• and ••••");
+    });
+
+    it("returns the raw text when the caller may read secrets", async () => {
+      expect((await setup().appLogs("u1", "app1", 50)).output).toBe(output);
+      expect((await setup().appLogs("u1", "app1", 50, { mask: false })).output).toBe(output);
+    });
+
+    it("refuses rather than show unmasked text when the values to hide cannot be loaded", async () => {
+      const svc = setup({ resolveSecretEnv: jest.fn().mockRejectedValue(new Error("vault down")) });
+      await expect(svc.appLogs("u1", "app1", 50, { mask: true })).rejects.toThrow(/could not load the values to hide/);
+    });
+
+    it("masks the stored log search the same way", async () => {
+      const svc = setup();
+      // the stored-log script wants a real app id
+      (svc as unknown as { prisma: { application: { findUnique: jest.Mock } } }).prisma.application.findUnique.mockResolvedValue({ ...secretApp, id: "cmxabcdefghijklmnopqrst" });
+      const out = await svc.appLogHistory("u1", "cmxabcdefghijklmnopqrst", { limit: 10 }, { mask: true });
+      expect(out.output).not.toContain("s3cr3t-password");
+      expect(out.output).toContain("••••");
+    });
+  });
+
   it("appLogs forbids a non-writer", async () => {
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(app) },

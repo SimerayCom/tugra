@@ -67,3 +67,14 @@ describe("canReadSecrets", () => {
     expect(canReadSecrets([])).toBe(false);
   });
 });
+
+describe("read:logs", () => {
+  it("is a scope of its own, and read:secrets (raw logs) also covers it", () => {
+    expect(SCOPES).toContain("read:logs");
+    for (const granted of [["read:logs"], ["read:secrets"], ["admin"], ["*"]]) expect(scopeSatisfies(granted, "read:logs")).toBe(true);
+    for (const granted of [["read"], ["write"], ["deploy"]]) expect(scopeSatisfies(granted, "read:logs")).toBe(false);
+    // and never the other way: masked logs do not unlock secrets
+    expect(scopeSatisfies(["read:logs"], "read:secrets")).toBe(false);
+    expect(canReadSecrets(["read:logs"])).toBe(false);
+  });
+});

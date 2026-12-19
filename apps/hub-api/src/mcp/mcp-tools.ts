@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { normalizeTags } from "../common/tags";
 import { ENV_KEY_RE, ENV_KEY_DENY } from "../common/env-key";
-import type { Scope } from "../api-tokens/scopes";
+import { canReadSecrets, type Scope } from "../api-tokens/scopes";
 import type { ApplicationsService } from "../applications/applications.service";
 import { toPublicDeployment } from "../applications/deployment-view";
 import type { AppDatabaseLinksService } from "../applications/app-database-links.service";
@@ -262,23 +262,29 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "get_app_logs",
-    description: "Tail the running application's aggregated container logs. Requires write access + read:secrets (logs may contain secrets).",
-    scope: "read:secrets",
+    description:
+      "Tail the running application's aggregated container logs. Requires write access + read:logs; without read:secrets the app's known secret values (env, shared variables, linked database URLs, build and registry credentials) and URL credentials are shown as ••••.",
+    scope: "read:logs",
     inputSchema: { type: "object", properties: { id: { type: "string" }, tail: { type: "integer", minimum: 1, maximum: 1000 } }, required: ["id"] },
-    execute: (d, userId, a) => d.apps.appLogs(userId, reqStr(a, "id"), clampInt(a.tail, 1, 1000, 200)),
+    execute: (d, userId, a, ctx) => d.apps.appLogs(userId, reqStr(a, "id"), clampInt(a.tail, 1, 1000, 200), { mask: !canReadSecrets(ctx?.scopes ?? []) }),
   },
   {
     name: "search_app_logs",
     description:
-      "Search an application's stored logs across deploys, restarts and moves (kept 7 days on its server): lines between `since` and `until` (ISO 8601 UTC, e.g. 2026-12-02T18:00:00Z; default the last 7 days) that contain the literal text `q`, newest last (`limit`, default 500, max 5000). `stored: false` means the server keeps nothing for this app yet. Requires write access + read:secrets.",
-    scope: "read:secrets",
+      "Search an application's stored logs across deploys, restarts and moves (kept 7 days on its server): lines between `since` and `until` (ISO 8601 UTC, e.g. 2026-12-02T18:00:00Z; default the last 7 days) that contain the literal text `q`, newest last (`limit`, default 500, max 5000). `stored: false` means the server keeps nothing for this app yet. Requires write access + read:logs; without read:secrets the app's known secret values are shown as ••••.",
+    scope: "read:logs",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string" }, since: { type: "string" }, until: { type: "string" }, q: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 5000 } },
       required: ["id"],
     },
-    execute: (d, userId, a) =>
-      d.apps.appLogHistory(userId, reqStr(a, "id"), { since: optStr(a, "since"), until: optStr(a, "until"), q: optStr(a, "q"), limit: clampInt(a.limit, 1, 5000, 500) }),
+    execute: (d, userId, a, ctx) =>
+      d.apps.appLogHistory(
+        userId,
+        reqStr(a, "id"),
+        { since: optStr(a, "since"), until: optStr(a, "until"), q: optStr(a, "q"), limit: clampInt(a.limit, 1, 5000, 500) },
+        { mask: !canReadSecrets(ctx?.scopes ?? []) },
+      ),
   },
   {
     name: "list_containers",

@@ -177,6 +177,7 @@ import {
   composeGitCloneDir,
 } from "../deploy/compose-git";
 import { RenderedComposeReader } from "../deploy/compose-render";
+import { maskLogText, maskableValues } from "./log-mask";
 import { PortAllocatorService } from "./port-allocator.service";
 import { domainSsl, probeSsl } from "./ssl-probe";
 import { AiService } from "./ai.service";
@@ -4274,12 +4275,14 @@ export class ApplicationsService {
   }
 
   /** Tail the running container's logs — writer-only (output may contain secrets). */
-  async appLogs(userId: string, id: string, tail?: number): Promise<{ output: string }> {
+  async appLogs(userId: string, id: string, tail?: number, opts: { mask?: boolean } = {}): Promise<{ output: string }> {
     const app = await this.requireWrite(userId, id);
+    // Masked for a token without read:secrets: the values to hide are loaded first, so a failure refuses before any log is read.
+    const hide = opts.mask ? await this.logSecretValues(app) : null;
     // Swarm app: aggregate logs across replicas from the manager (`docker service logs`).
     if (app.clusterId) {
       const r = await this.swarmDeploy.logs(app, clampTail(tail));
-      return { output: r.output.slice(0, 65536) };
+      return { output: masked(r.output.slice(0, 65536), hide) };
     }
     const r = await this.agentWs.sendCommand(
       app.serverId,
@@ -4287,7 +4290,32 @@ export class ApplicationsService {
       "deploy",
       60_000,
     );
-    return { output: r.output.slice(0, 65536) };
+    return { output: masked(r.output.slice(0, 65536), hide) };
+  }
+
+  /**
+   * Every value the hub knows this app holds as a secret, for masking its logs: its own env, the team's shared variables, linked
+   * database URLs, build args and secrets, git and registry credentials, and external secret-store values. Fails closed: when a
+   * layer cannot be read, the caller gets an error, never unmasked text.
+   */
+  private async logSecretValues(app: Application): Promise<string[]> {
+    try {
+      const shared = await this.prisma.sharedVariable.findMany({ where: { teamId: app.teamId }, select: { key: true, valueEnc: true } });
+      const values: string[] = [];
+      for (const v of shared) values.push(this.crypto.decrypt(v.valueEnc));
+      const appEnv = this.appEnv(app);
+      values.push(...Object.values(appEnv));
+      values.push(...Object.values(await this.dbLinks.resolveLinkedEnv(app, new Set(Object.keys(appEnv)))));
+      values.push(...Object.values(await this.secretRefs.resolveSecretEnv(app)));
+      values.push(...Object.values(this.appBuildArgs(app)), ...Object.values(this.appBuildSecrets(app)));
+      const git = this.appGitToken(app);
+      if (git) values.push(git);
+      const reg = this.appRegistryAuth(app);
+      if (reg?.token) values.push(reg.token);
+      return maskableValues(values);
+    } catch {
+      throw new ServiceUnavailableException("could not load the values to hide in this app's logs; try again, or read them with a token that has read:secrets");
+    }
   }
 
   /**
@@ -4295,13 +4323,14 @@ export class ApplicationsService {
    * contain a text, newest last. Read-only, on the app's server. `stored: false` when the server has nothing for this app yet (an agent
    * from before the store, or an app with no output since).
    */
-  async appLogHistory(userId: string, id: string, query: LogHistoryQuery): Promise<{ output: string; stored: boolean }> {
+  async appLogHistory(userId: string, id: string, query: LogHistoryQuery, opts: { mask?: boolean } = {}): Promise<{ output: string; stored: boolean }> {
     const app = await this.requireWrite(userId, id);
+    const hide = opts.mask ? await this.logSecretValues(app) : null;
     if (app.clusterId) throw new BadRequestException("stored logs are kept per server; a swarm app's replicas are not collected yet");
     const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, query), "deploy", 60_000);
     if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
     if (r.output.includes("TUGRA_LOGSTORE_EMPTY")) return { output: "", stored: false };
-    return { output: r.output.slice(-262144), stored: true };
+    return { output: masked(r.output.slice(-262144), hide), stored: true };
   }
 
   /**
@@ -7565,4 +7594,9 @@ export class ApplicationsService {
       createdAt: app.createdAt,
     };
   }
+}
+
+/** The log text masked with `hide`, or as it is when the caller may read secrets (`hide` null). */
+function masked(text: string, hide: string[] | null): string {
+  return hide ? maskLogText(text, hide) : text;
 }

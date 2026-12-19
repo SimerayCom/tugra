@@ -20,7 +20,7 @@ const ADMIN_TOOLS = ["dissolve_swarm", "remove_application", "remove_swarm_manag
 describe("MCP_TOOLS catalog", () => {
   it("every tool has a valid scope + name/description/inputSchema", () => {
     for (const t of MCP_TOOLS) {
-      expect(["read", "read:secrets", "write", "deploy", "admin"]).toContain(t.scope);
+      expect(["read", "read:secrets", "read:logs", "write", "deploy", "admin"]).toContain(t.scope);
       expect(t.name).toMatch(/^[a-z_]+$/);
       expect(typeof t.description).toBe("string");
       expect(t.inputSchema).toBeTruthy();
@@ -64,7 +64,7 @@ describe("MCP_TOOLS catalog", () => {
       if (DEPLOY_TOOLS.includes(t.name)) expect(t.scope).toBe("deploy");
       else if (ADMIN_TOOLS.includes(t.name)) expect(t.scope).toBe("admin");
       else if (WRITE_TOOLS.includes(t.name)) expect(t.scope).toBe("write");
-      else expect(["read", "read:secrets"]).toContain(t.scope);
+      else expect(["read", "read:secrets", "read:logs"]).toContain(t.scope);
     }
     // the write-scoped tools are EXACTLY the env-config ones + import_connect (store an encrypted session)
     expect(MCP_TOOLS.filter((t) => t.scope === "write").map((t) => t.name).sort()).toEqual([...WRITE_TOOLS].sort());
@@ -612,8 +612,24 @@ describe("MCP_TOOLS catalog", () => {
     });
   });
 
-  it("secret-bearing log tool (get_app_logs) requires read:secrets, not plain read", () => {
-    expect(tool("get_app_logs").scope).toBe("read:secrets");
+  it("the log tools need read:logs, and a token without read:secrets gets the masked text", async () => {
+    expect(tool("get_app_logs").scope).toBe("read:logs");
+    expect(tool("search_app_logs").scope).toBe("read:logs");
+    const appLogs = jest.fn().mockResolvedValue({ output: "" });
+    const appLogHistory = jest.fn().mockResolvedValue({ output: "", stored: true });
+    const deps = { apps: { appLogs, appLogHistory } } as unknown as McpDeps;
+    await tool("get_app_logs").execute(deps, "u1", { id: "app1" }, { scopes: ["read", "read:logs"] });
+    expect(appLogs).toHaveBeenLastCalledWith("u1", "app1", 200, { mask: true });
+    await tool("get_app_logs").execute(deps, "u1", { id: "app1" }, { scopes: ["read:secrets"] });
+    expect(appLogs).toHaveBeenLastCalledWith("u1", "app1", 200, { mask: false });
+    await tool("get_app_logs").execute(deps, "u1", { id: "app1" }); // no context: masked (fail closed)
+    expect(appLogs).toHaveBeenLastCalledWith("u1", "app1", 200, { mask: true });
+    await tool("search_app_logs").execute(deps, "u1", { id: "app1" }, { scopes: ["read:logs"] });
+    expect(appLogHistory).toHaveBeenLastCalledWith("u1", "app1", expect.objectContaining({ limit: 500 }), { mask: true });
+  });
+
+  it("secret-bearing log tool (get_app_logs) is not open to plain read", () => {
+    expect(tool("get_app_logs").scope).not.toBe("read");
   });
 
   it("list_deployments strips the raw logs blob + the commit subject (never leaks build secrets or 3rd-party text to the LLM)", async () => {
@@ -679,9 +695,9 @@ describe("MCP_TOOLS catalog", () => {
     const appLogs = jest.fn().mockResolvedValue({ output: "" });
     const deps = { apps: { appLogs } } as unknown as McpDeps;
     await tool("get_app_logs").execute(deps, "u1", { id: "app1", tail: 999999 });
-    expect(appLogs).toHaveBeenCalledWith("u1", "app1", 1000);
+    expect(appLogs).toHaveBeenCalledWith("u1", "app1", 1000, { mask: true });
     await tool("get_app_logs").execute(deps, "u1", { id: "app1" }); // default
-    expect(appLogs).toHaveBeenLastCalledWith("u1", "app1", 200);
+    expect(appLogs).toHaveBeenLastCalledWith("u1", "app1", 200, { mask: true });
   });
 
   it("throws on a missing required id argument (surfaced as a tool error)", async () => {

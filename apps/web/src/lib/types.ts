@@ -2614,7 +2614,7 @@ export interface Database {
 }
 
 /** Least-privilege API-token scopes. `admin` implies everything; `read` is implied by any grant. */
-export type ApiTokenScope = "read" | "write" | "deploy" | "admin" | "read:secrets";
+export type ApiTokenScope = "read" | "write" | "deploy" | "admin" | "read:secrets" | "read:logs";
 
 export interface ApiToken {
   id: string;

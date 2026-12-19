@@ -52,11 +52,14 @@ Every PAT carries a set of scopes; a request needs the scope its route requires.
 | `read` | Read-only access (implied by any other scope). |
 | `write` | Create and modify resources. |
 | `deploy` | Deploy, restart, run backups, apply updates, reboot or schedule a reboot of a server, power a cloud-linked server at its provider. |
-| `read:secrets` | Read decrypted secret values (env vars, connection strings). |
+| `read:secrets` | Read decrypted secret values (env vars, connection strings) and an app's logs as they are. |
+| `read:logs` | Read an app's container logs (`GET /apps/{id}/logs`, `GET /apps/{id}/logs/history` and the matching MCP tools) with its known secret values shown as `••••`: the app's env, the team's shared variables, linked database URLs, build args and secrets, git and registry credentials, values from a secret store, and the password of any URL and bearer tokens. Values shorter than 8 characters are not hidden, and a secret the app prints in another form (encoded, split) is not recognised. Live log streams, log downloads and build logs still need `read:secrets`. `read:secrets` covers `read:logs`. |
 | `admin` | Everything, including delete. |
 
 Routes without an explicit requirement use a method default: `GET` → `read`, `POST/PUT/PATCH` → `write`,
-`DELETE` → `admin`. `admin` (and the wildcard a browser session holds) satisfies any requirement.
+`DELETE` → `admin`. `admin` (and the wildcard a browser session holds) satisfies any requirement. A refusal for a
+missing scope is `403` with the message `insufficient token scope`, plus `requiredScopes` (what the route needs) and
+`missingScopes` (what the token lacks) in the body.
 
 Teams, notification channels, registries, Git sources, cloud credentials, DNS credentials, the audit log and
 saved views accept PATs as well as browser sessions (reads need `read`, mutations `write`, deletes `admin`;
@@ -278,7 +281,8 @@ returns `405` with `Allow: POST`.
   `get_cluster`, `get_cluster_status`, `list_databases`, `get_database`, `list_backups`, `list_monitors`,
   `get_monitor`, `fleet_status`, `fleet_list_apps`, `fleet_health_rollup`, `list_files`, `get_license_status`,
   plus `verify_app_domain` (live public-DNS check for an app's custom domain). Most need only `read`;
-  `get_app_logs`, `search_app_logs` and `list_files` need `read:secrets` (listings/logs can expose sensitive data).
+  `get_app_logs` and `search_app_logs` need `read:logs` (the app's secret values masked unless the token also has
+  `read:secrets`), and `list_files` needs `read:secrets` (listings can expose sensitive data).
 - **Mutate/ops tools (21):** each is a thin wrapper over the same service method + team-permission check +
   domain audit the REST API uses, so no new authorization path is introduced. **`deploy` scope:** app
   lifecycle (`deploy_application`, `restart_application`, `stop_application`, `start_application`,

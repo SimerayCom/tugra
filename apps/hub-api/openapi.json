@@ -101229,7 +101229,8 @@
                         "write",
                         "deploy",
                         "admin",
-                        "read:secrets"
+                        "read:secrets",
+                        "read:logs"
                       ]
                     }
                   },
@@ -101552,7 +101553,8 @@
                         "write",
                         "deploy",
                         "admin",
-                        "read:secrets"
+                        "read:secrets",
+                        "read:logs"
                       ]
                     }
                   }
