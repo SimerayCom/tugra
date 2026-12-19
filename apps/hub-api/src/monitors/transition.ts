@@ -25,14 +25,17 @@ export const MAX_RECOVERY_CHECKS = 10;
  * "recovered") after `recoveryChecks` consecutive good checks. Until then it stays DOWN — no new public
  * state — with its failure counters untouched, so a failure in the middle of a recovery restarts the
  * count silently instead of re-announcing DOWN. `recoveryChecks: 1` is the old single-check recovery.
+ * `freshEvidence: false` marks a good result that repeats evidence already counted: it leaves a recovery where it was.
  */
 export function nextState(
   prev: MonitorState,
   up: boolean,
-  opts: { retries: number; resendEvery: number; recoveryChecks: number },
+  opts: { retries: number; resendEvery: number; recoveryChecks: number; freshEvidence?: boolean },
 ): Transition {
   if (up) {
     if (prev.status === MonitorStatus.DOWN) {
+      // The same evidence seen again (a metric check that reads the sample an earlier check already judged) is no new good check.
+      if (opts.freshEvidence === false) return { ...prev, important: false };
       const recoverCount = prev.recoverCount + 1;
       if (recoverCount < Math.max(1, opts.recoveryChecks)) {
         // Still recovering: keep DOWN and the failure counters, not notify-worthy.

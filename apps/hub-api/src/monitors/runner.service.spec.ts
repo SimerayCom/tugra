@@ -266,6 +266,9 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
    */
   function stateful(initial: Record<string, unknown>) {
     const row = { ...initial };
+    // every read is a new sample from the agent: a strictly later timestamp (two reads in the same millisecond are still two samples)
+    let clock = Date.now() - 1000;
+    const tick = () => new Date(++clock);
     const links = ["c1", "c2", "c3"];
     const deliveries: Array<{ alertKey?: string; channelId: string; status: string; attempts: number }> = [];
     const opts = { deliverAs: "SENT" };
@@ -297,10 +300,10 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
       },
       metric: {
         findFirst: jest.fn().mockImplementation(async () => {
-          if (!hold) return { ...sample, ts: new Date() };
+          if (!hold) return { ...sample, ts: tick() };
           const kind = plan.shift() ?? "u";
           return new Promise((resolve) =>
-            inflight.push({ kind, release: () => resolve({ ...(kind === "u" ? GOOD : kind === "d" ? BAD : kind), ts: new Date() }) }),
+            inflight.push({ kind, release: () => resolve({ ...(kind === "u" ? GOOD : kind === "d" ? BAD : kind), ts: tick() }) }),
           );
         }),
       },
@@ -398,6 +401,26 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
     expect(t.row.recoverCount).toBe(2);
     await t.feed("d");
     expect(t.row).toMatchObject({ status: "DOWN", recoverCount: 0 });
+  });
+
+  it("the same sample read by two checks counts once toward a recovery (a check faster than the agent reports)", async () => {
+    const t = stateful(monitor({ status: "DOWN", failCount: 1, downCount: 1 }));
+    const same = { ...GOOD, ts: new Date(Date.now() - 2000) };
+    t.unhold(same);
+    (t.prisma as unknown as { metric: { findFirst: jest.Mock } }).metric.findFirst.mockImplementation(async () => ({ ...same }));
+    expect((await t.svc.runCheck("m1"))!.status).toBe("DOWN");
+    expect(t.row).toMatchObject({ recoverCount: 1, lastSampleAt: same.ts });
+    expect((await t.svc.runCheck("m1"))!.status).toBe("DOWN"); // no new evidence: still one good sample
+    expect(t.row.recoverCount).toBe(1);
+    expect(t.fire).not.toHaveBeenCalled();
+    // an older row (out of order) is not new evidence either
+    (t.prisma as unknown as { metric: { findFirst: jest.Mock } }).metric.findFirst.mockImplementation(async () => ({ ...GOOD, ts: new Date(same.ts.getTime() - 1000) }));
+    await t.svc.runCheck("m1");
+    expect(t.row.recoverCount).toBe(1);
+    // the next real sample completes the recovery
+    (t.prisma as unknown as { metric: { findFirst: jest.Mock } }).metric.findFirst.mockImplementation(async () => ({ ...GOOD, ts: new Date(same.ts.getTime() + 1000) }));
+    expect((await t.svc.runCheck("m1"))!.status).toBe("UP");
+    expect(t.fire).toHaveBeenCalledTimes(1);
   });
 
   it("recoveryChecks 1 recovers on the first good check, like before", async () => {

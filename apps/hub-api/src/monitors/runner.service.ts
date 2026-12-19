@@ -201,6 +201,7 @@ export class MonitorRunnerService {
     if (m.enabled === false && !opts.manual) return null; // paused: never check or alert
 
     let r;
+    let sampleTs: Date | null = null; // METRIC: the agent's time of the sample judged (one sample is one piece of evidence)
     if (m.type === "METRIC") {
       const now = Date.now();
       // A sample older than ~3 check intervals (min 90s for scheduler jitter + agent report cadence) can't
@@ -261,6 +262,7 @@ export class MonitorRunnerService {
           if (v != null && Number.isFinite(v)) lastValid = { value: v, ts: prev.ts };
         }
       }
+      sampleTs = row?.ts ?? null;
       r = metricCheckResult(kind, sample, limit, {
         ts: row?.ts,
         now,
@@ -276,7 +278,7 @@ export class MonitorRunnerService {
         : { up: false, ms: 0, msg: `unsupported monitor type ${m.type}` };
       if (m.upsideDown) r = applyUpsideDown(r);
     }
-    const committed = await this.commit(m, r, opts.manual === true);
+    const committed = await this.commit(m, r, opts.manual === true, sampleTs);
     if (committed === "stale") {
       // Paused, or its limit / target / options edited while the probe ran: nothing recorded, nothing sent. Probe once more
       // against the monitor as it is now (a paused one stops there unless the check was asked for by hand).
@@ -465,6 +467,7 @@ export class MonitorRunnerService {
     probed: Monitor,
     r: { up: boolean; ms: number; msg: string; cause?: string | null },
     manual: boolean,
+    sampleTs: Date | null = null,
   ): Promise<{ t: Transition; prevStatus: MonitorStatus; pendingBefore: AlertPending | null; marker: AlertPending | null; silent: boolean } | "stale" | null> {
     const monitorId = probed.id;
     for (let attempt = 0; attempt < MAX_COMMIT_ATTEMPTS; attempt++) {
@@ -474,11 +477,17 @@ export class MonitorRunnerService {
         // A scheduled probe of a monitor paused meanwhile, or of one whose check was edited meanwhile, records nothing.
         if ((!manual && cur.enabled === false) || !sameBasis(probed, cur)) return "stale" as const;
         const prev = { status: cur.status, failCount: cur.failCount, downCount: cur.downCount, recoverCount: cur.recoverCount ?? 0 };
+        // A metric check faster than the agent reports reads the same sample again: it is no second good check toward a recovery,
+        // and neither is an older row read out of order.
+        const seen = cur.lastSampleAt ? new Date(cur.lastSampleAt).getTime() : null;
+        const freshEvidence = !(sampleTs && seen !== null && sampleTs.getTime() <= seen);
         const t = nextState(prev, r.up, {
           retries: cur.retries,
           resendEvery: cur.resendEvery,
           recoveryChecks: cur.recoveryChecks ?? DEFAULT_RECOVERY_CHECKS,
+          freshEvidence,
         });
+        const newest = sampleTs && (seen === null || sampleTs.getTime() > seen) ? sampleTs : null;
         // An important result's alert is marked pending in the same write as the state change, so a hub that stops before the
         // fire still has it to send (the next check retries it); the fire narrows or clears it. The marker is claimed by this check
         // from the start: an overlapping check leaves it alone while this one fires.
@@ -507,7 +516,7 @@ export class MonitorRunnerService {
         const won = await tx.monitor.updateMany({
           // The same row we judged, also for a pause or an edit committed between that read and this write.
           where: { id: monitorId, status: cur.status, failCount: cur.failCount, downCount: cur.downCount, recoverCount: cur.recoverCount, ...(manual ? {} : { enabled: true }), ...probeBasis(probed) },
-          data: { status: t.status, failCount: t.failCount, downCount: t.downCount, recoverCount: t.recoverCount, ...(marker ? { alertPending: asJson(marker) } : silent ? { alertPending: Prisma.DbNull } : {}) },
+          data: { status: t.status, failCount: t.failCount, downCount: t.downCount, recoverCount: t.recoverCount, ...(newest ? { lastSampleAt: newest } : {}), ...(marker ? { alertPending: asJson(marker) } : silent ? { alertPending: Prisma.DbNull } : {}) },
         });
         if (won.count === 0) return null;
         await tx.heartbeat.create({

@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Changed: the monitor Tugra makes for an app asks the app's HTTP health check path.** When the app has one, the monitor checks `https://<domain><path>` and wants a 2xx or 3xx there (or the app's expected status), so a 404 on the health path is reported as down. Without a health path it still asks the site root, where any answer of the app below 500 counts. Existing monitors move to the health path when the hub starts; a status rule the owner set on one stays. A change of the app's domain or health check now updates the monitor in place, so its notification channels and settings are kept (it was deleted and made again).
 - **Added: change a monitor's address.** `PUT /monitors/{id}` takes `target`, and the monitor page has an Address field. The monitor Tugra made for an app follows the app, so its address is changed through the app's health check.
+- Fixed: a metric monitor that checks more often than the server reports counted the same sample as several good checks, so it could announce a recovery on one good reading. Each sample now counts once toward a recovery, and an older sample read out of order counts not at all.
 - Fixed: the 2FAuth and Firefly III templates trusted forwarded headers from any peer. Both publish their port on the server, so a visitor reaching that port directly could set their own address and scheme. They now trust only the private ranges Docker networks use. Apps already installed keep their settings.
 
 ## [0.1.0-beta.98] - 2026-12-18

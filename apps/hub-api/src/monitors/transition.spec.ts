@@ -203,4 +203,14 @@ describe("monitor transition — recovery hysteresis", () => {
     expect(nextState({ ...base, status: MonitorStatus.UP }, true, o)).toMatchObject({ status: "UP", important: false });
     expect(nextState({ ...base, status: MonitorStatus.PENDING, failCount: 1 }, true, o)).toMatchObject({ status: "UP", important: false, failCount: 0 });
   });
+
+  it("a good check with no new evidence (freshEvidence false) neither advances nor resets a recovery", () => {
+    const down = { status: MonitorStatus.DOWN, failCount: 2, downCount: 2, recoverCount: 1 };
+    const opts = { retries: 0, resendEvery: 0, recoveryChecks: 3 };
+    expect(nextState(down, true, { ...opts, freshEvidence: false })).toEqual({ ...down, important: false });
+    expect(nextState(down, true, { ...opts, freshEvidence: true })).toEqual({ ...down, recoverCount: 2, important: false });
+    expect(nextState(down, true, opts).recoverCount).toBe(2); // default: every check is new evidence
+    // an UP monitor stays UP whatever the evidence
+    expect(nextState({ status: MonitorStatus.UP, failCount: 0, downCount: 0, recoverCount: 0 }, true, { ...opts, freshEvidence: false }).status).toBe(MonitorStatus.UP);
+  });
 });
