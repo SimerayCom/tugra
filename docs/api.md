@@ -232,7 +232,7 @@ Tugra also runs an [MCP](https://modelcontextprotocol.io) (Model Context Protoco
 plain HTTP (Streamable-HTTP transport, protocol version `2025-06-18`) — no SSE or stdio; `GET /api/v1/mcp`
 returns `405` with `Allow: POST`.
 
-- **Status:** read **and** write. 85 tools total — 48 read + 37 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
+- **Status:** read **and** write. 87 tools total — 48 read + 39 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
   guided-migration tools: dry-run by default, and a human approves the point of no return, see
   [guided migration](runbooks/guided-migration.md)). The server also
   exposes **guided prompts** (`prompts/list` + `prompts/get`: diagnose a failing deploy, fleet rollout, fleet
@@ -289,8 +289,10 @@ returns `405` with `Allow: POST`.
   `rollback_application`, `scale_application` — live scaling), swarm ops (`form_swarm`, `join_swarm_node`,
   `add_swarm_manager`, `set_ingress_replicas`), one-click custom-domain DNS (`setup_app_domain`, with a
   `dryRun` preview), and the fleet wedge `fleet_app_action` (fan a reversible lifecycle action across a whole
-  cluster's apps, preview-then-confirm, 25-app cap). **`write` scope:**
-  `set_env_var`, `delete_env_var` (safe single-key merge — values are never returned). **`admin` scope:**
+  cluster's apps, preview-then-confirm, 25-app cap), and `restore_backup` (replaces a database's data with one of its
+  backups; requires echoing the database's exact name). **`write` scope:**
+  `set_env_var`, `delete_env_var` (safe single-key merge — values are never returned), `create_backup` (back a
+  database up now). **`admin` scope:**
   the irreversible `dissolve_swarm`, `remove_application` (each requires echoing the resource's exact name to
   confirm), and `remove_swarm_manager`, `leave_swarm_node`. `tools/list` returns only the tools the token's
   scopes satisfy; `tools/call` re-checks the scope server-side regardless — a `read`-only token sees and can

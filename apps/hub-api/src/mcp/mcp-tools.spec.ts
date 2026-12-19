@@ -13,8 +13,8 @@ const LIFECYCLE_TOOLS = ["deploy_application", "cancel_deployment", "restart_app
 const MIGRATION_READ_TOOLS = ["migration_run_list", "migration_run_status", "migration_run_events", "migration_run_report"];
 const MIGRATION_DEPLOY_TOOLS = ["migration_run_create", "migration_run_start", "migration_run_set_inputs", "migration_run_approve", "migration_run_retry", "migration_run_pause", "migration_run_resume", "migration_run_abort"];
 const MIGRATION_ADMIN_TOOLS = ["migration_run_cleanup", "migration_run_reverse"];
-const DEPLOY_TOOLS = [...LIFECYCLE_TOOLS, "form_swarm", "join_swarm_node", "add_swarm_manager", "set_ingress_replicas", "fleet_app_action", "setup_app_domain", "import_apply", "import_mapping_put", "reboot_server", "cancel_server_reboot", "server_power", "disable_server_rescue", ...MIGRATION_DEPLOY_TOOLS];
-const WRITE_TOOLS = ["set_env_var", "delete_env_var", "import_connect"];
+const DEPLOY_TOOLS = [...LIFECYCLE_TOOLS, "form_swarm", "join_swarm_node", "add_swarm_manager", "set_ingress_replicas", "fleet_app_action", "setup_app_domain", "import_apply", "import_mapping_put", "reboot_server", "cancel_server_reboot", "server_power", "disable_server_rescue", "restore_backup", ...MIGRATION_DEPLOY_TOOLS];
+const WRITE_TOOLS = ["set_env_var", "delete_env_var", "import_connect", "create_backup"];
 const ADMIN_TOOLS = ["dissolve_swarm", "remove_application", "remove_swarm_manager", "leave_swarm_node", "import_rollback", ...MIGRATION_ADMIN_TOOLS];
 
 describe("MCP_TOOLS catalog", () => {
@@ -30,7 +30,7 @@ describe("MCP_TOOLS catalog", () => {
   it("has the expected tool count — keep docs (README/api.md) in sync when this changes", () => {
     // A drift guard: the MCP tool count is referenced in prose in README.md + docs/api.md. When you add or
     // remove a tool, bump this number AND those docs in the same commit.
-    expect(MCP_TOOLS).toHaveLength(85);
+    expect(MCP_TOOLS).toHaveLength(87);
     // Names are unique.
     expect(new Set(MCP_TOOLS.map((t) => t.name)).size).toBe(MCP_TOOLS.length);
   });
@@ -1362,5 +1362,27 @@ describe("move-off-Coolify status tools", () => {
       expect(t.sensitiveArgs).toBeUndefined();
       expect(Object.keys(t.inputSchema.properties).every((k) => /Id$/.test(k) || k === "id")).toBe(true);
     }
+  });
+
+  describe("backups over MCP", () => {
+    it("create_backup starts a backup of the database (write scope)", async () => {
+      const backupNow = jest.fn().mockResolvedValue({ id: "b1", status: "RUNNING" });
+      const deps = { backups: { backupNow } } as unknown as McpDeps;
+      expect(tool("create_backup").scope).toBe("write");
+      await expect(tool("create_backup").execute(deps, "u1", { databaseId: "db1" })).resolves.toEqual({ id: "b1", status: "RUNNING" });
+      expect(backupNow).toHaveBeenCalledWith("u1", "db1");
+    });
+
+    it("restore_backup overwrites the database only with its exact name typed back (deploy scope)", async () => {
+      const restore = jest.fn().mockResolvedValue(undefined);
+      const deps = { backups: { restore }, databases: { get: jest.fn().mockResolvedValue({ id: "db1", name: "orders-pg" }) } } as unknown as McpDeps;
+      expect(tool("restore_backup").scope).toBe("deploy");
+      for (const confirmName of [undefined, "", "orders", "ORDERS-PG"]) {
+        await expect(Promise.resolve().then(() => tool("restore_backup").execute(deps, "u1", { databaseId: "db1", backupId: "b1", ...(confirmName === undefined ? {} : { confirmName }) }))).rejects.toThrow(/destructive action refused/);
+      }
+      expect(restore).not.toHaveBeenCalled();
+      await expect(tool("restore_backup").execute(deps, "u1", { databaseId: "db1", backupId: "b1", confirmName: "orders-pg" })).resolves.toEqual({ ok: true, action: "restore_backup", databaseId: "db1", backupId: "b1" });
+      expect(restore).toHaveBeenCalledWith("u1", "db1", "b1");
+    });
   });
 });

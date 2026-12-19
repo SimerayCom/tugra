@@ -442,6 +442,37 @@ export const MCP_TOOLS: McpTool[] = [
     inputSchema: { type: "object", properties: { databaseId: { type: "string" } }, required: ["databaseId"] },
     execute: (d, userId, a) => d.backups.list(userId, reqStr(a, "databaseId")),
   },
+  {
+    name: "create_backup",
+    description:
+      "Start a backup of a database now (the same as Backup now in the panel), by databaseId. Returns the backup row; read its progress with list_backups. Needs the write scope and the team's databases permission.",
+    scope: "write",
+    inputSchema: { type: "object", properties: { databaseId: { type: "string" } }, required: ["databaseId"] },
+    execute: (d, userId, a) => d.backups.backupNow(userId, reqStr(a, "databaseId")),
+  },
+  {
+    name: "restore_backup",
+    description:
+      "RESTORE a database from one of its backups: the database's current data is REPLACED by the backup's (irreversible). Refused unless `confirmName` equals the database's EXACT name (read it with get_database first; never guess it). The backup must belong to that database (list_backups). Needs the deploy scope.",
+    scope: "deploy",
+    inputSchema: {
+      type: "object",
+      properties: {
+        databaseId: { type: "string" },
+        backupId: { type: "string" },
+        confirmName: { type: "string", description: "the database's exact name (typed confirmation)" },
+      },
+      required: ["databaseId", "backupId", "confirmName"],
+    },
+    execute: async (d, userId, a) => {
+      const databaseId = reqStr(a, "databaseId");
+      const backupId = reqStr(a, "backupId");
+      const db = await d.databases.get(userId, databaseId);
+      requireConfirmName(a, db.name, "database");
+      await d.backups.restore(userId, databaseId, backupId);
+      return { ok: true, action: "restore_backup", databaseId, backupId };
+    },
+  },
   // ── monitors ──
   {
     name: "list_monitors",
