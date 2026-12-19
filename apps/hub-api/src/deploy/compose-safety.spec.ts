@@ -540,3 +540,21 @@ describe("assertSafeCompose: no tenant-picked address on the proxy network", () 
     expect(() => assertSafeCompose(svc("      tugra-proxy: {}"))).not.toThrow(/Tugra-managed network/);
   });
 });
+
+describe("volumes a converted stack keeps (keptVolumeNames)", () => {
+  const vol = (entry: string) => `services:\n  app:\n    image: nginx\n    volumes:\n      - data:/data\nvolumes:\n  data:\n${entry}`;
+
+  it("accepts exactly a recorded name on a plain local volume, and nothing else changes for any other app", () => {
+    expect(() => assertSafeCompose(vol("    name: shop_data\n"), { keptVolumeNames: ["shop_data"] })).not.toThrow();
+    expect(() => assertSafeCompose(vol("    name: shop_data\n"))).toThrow(/explicit name/);
+    expect(() => assertSafeCompose(vol("    name: shop_datax\n"), { keptVolumeNames: ["shop_data"] })).toThrow(/explicit name/);
+  });
+
+  it("never with a driver, driver options or as an external volume, never a reserved Tugra name, and never a network", () => {
+    expect(() => assertSafeCompose(vol("    name: shop_data\n    driver_opts:\n      type: none\n      device: /etc\n      o: bind\n"), { keptVolumeNames: ["shop_data"] })).toThrow(/driver_opts|explicit name/);
+    expect(() => assertSafeCompose(vol("    name: shop_data\n    driver: rexray\n"), { keptVolumeNames: ["shop_data"] })).toThrow(/driver|explicit name/);
+    expect(() => assertSafeCompose(vol("    name: shop_data\n    external: true\n"), { keptVolumeNames: ["shop_data"] })).toThrow(/external/);
+    expect(() => assertSafeCompose(vol("    name: tugra-agent-state\n"), { keptVolumeNames: ["tugra-agent-state"] })).toThrow(/Tugra-managed volume/);
+    expect(() => assertSafeCompose("services:\n  app:\n    image: nginx\nnetworks:\n  back:\n    name: shop_back\n", { keptVolumeNames: ["shop_back"] })).toThrow(/explicit name/);
+  });
+});

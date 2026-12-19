@@ -7131,6 +7131,7 @@ export class ApplicationsService {
       composeFile: app.composeFile,
       composePath: app.composePath,
       composeExceptions: app.source === "COMPOSE" && isTrustedTemplateCompose(app) ? this.templateExceptionsFor(app.templateSlug as string) : [],
+      composeKeptVolumes: app.source === "COMPOSE" ? (app.composeKeptVolumes ?? []) : [],
       allowHostBinds: !!app.allowPrivilegedDockerOptions,
       allowPrivilegedDockerOptions: !!app.allowPrivilegedDockerOptions, // raw sockets (NET_RAW) stay only for an owner who opted in: deploy/net-raw.ts
       ...(app.source === "COMPOSE" && app.composeAdopt ? { composeAdopt: app.composeAdopt } : {}),

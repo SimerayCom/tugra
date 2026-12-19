@@ -1679,6 +1679,9 @@ model Application {
   // COMPOSE adopted in place from a project already running on the server: {v,project,workingDir,files[],...}. Deploys and
   // lifecycle commands then run `docker compose -p <project>` on those host files (never copied, never rewritten). Null = Tugra's own compose.
   composeAdopt                 Json?
+  // Volume names this compose app keeps from before Tugra held its file (a stack converted from one adopted in place): the compose policy
+  // accepts exactly these explicit `name:`s on local volumes. Written by the hub's conversion only; empty for every other app.
+  composeKeptVolumes           String[]             @default([])
   healthCmd                    String?
   healthCheckType              String? // null = auto | "NONE" | "HTTP" | "CMD" — deploy-gate health policy
   healthCheckPath              String? // HTTP check path (default "/")

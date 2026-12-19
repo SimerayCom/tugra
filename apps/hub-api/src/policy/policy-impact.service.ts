@@ -104,6 +104,7 @@ export class PolicyImpactService {
             allowHostBinds: !!row.allowPrivilegedDockerOptions,
             hubNetworks: nets,
             exceptions: new Set(tpl ? collectTemplateExceptions(tpl.composeFile) : []),
+            keptVolumeNames: row.composeKeptVolumes ?? [],
           }),
         );
         if (row.templateSlug && !trusted) notes.push("carries a template slug but its compose is not the catalog output: judged as a tenant compose");

@@ -600,3 +600,12 @@ describe("compose shared networks (hub-owned extra attachments)", () => {
     expect(up).toMatch(/-f \/etc\/tugra\/compose\/app1\/docker-compose\.tugra\.yml /);
   });
 });
+
+describe("compose deploy: volumes a converted stack keeps", () => {
+  const withNamed = { ...base, composeFile: "services:\n  web:\n    image: nginx\n    restart: unless-stopped\n    volumes:\n      - data:/data\nvolumes:\n  data:\n    name: shop_data\n" };
+
+  it("deploys a file that names a volume the app keeps, and refuses the same file for an app that keeps nothing", () => {
+    expect(buildComposeUpScript({ ...withNamed, composeKeptVolumes: ["shop_data"] })).toContain("docker compose");
+    expect(() => buildComposeUpScript(withNamed)).toThrow(/explicit name/);
+  });
+});

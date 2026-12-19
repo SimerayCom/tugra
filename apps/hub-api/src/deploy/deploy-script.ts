@@ -334,6 +334,8 @@ export interface AppSpec {
    *  directives (`<service>|<directive>:<value>`) its catalog template carries - docker.sock on one service, a NET_ADMIN cap...
    *  Everything else in the compose is judged as for any tenant. Absent / empty = a tenant compose, no exceptions at all. */
   composeExceptions?: string[];
+  /** Volume names kept from before Tugra held this compose (a converted adopted stack): accepted by the compose policy as explicit names. */
+  composeKeptVolumes?: string[];
   /** The enforcement stance of this app (see compose-policy-rules.ts): new app = strict; an existing app = its admin exceptions
    *  and the warning grace date. Absent = strict (the safe default). */
   composePolicy?: ComposePolicyStance;

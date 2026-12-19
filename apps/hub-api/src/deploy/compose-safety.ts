@@ -649,6 +649,10 @@ export interface SafeComposeOpts {
   allowHostBinds?: boolean;
   /** Hub-managed networks this app was granted (its `networks` setting): the only external networks a compose may name. */
   hubNetworks?: readonly string[];
+  /** Volume names this app keeps from before Tugra held its compose (a stack converted from one adopted in place: its data stays in the
+   *  volumes it always had). Recorded by the hub, never sent by a client; empty for every other app. Only exactly these names, only on a
+   *  local volume (not external, no driver or driver options), and never a reserved Tugra name. */
+  keptVolumeNames?: readonly string[];
   /** COMPOSE-from-git: the absolute clone directory the rendered config was produced in. When set, the
    *  input is treated as a rendered git stack — `build:` is allowed (its context must stay inside the clone)
    *  and bind SOURCES are confined to the clone instead of the host sensitive-path rules; when unset (a
@@ -697,6 +701,7 @@ export function assertSafeCompose(compose: string, opts: SafeComposeOpts = {}): 
  */
 function checkTopLevelResources(doc: Record<string, unknown>, gitCloneRoot: string | null, opts: SafeComposeOpts): void {
   const grants = new Set(opts.hubNetworks ?? []);
+  const kept = new Set(opts.keptVolumeNames ?? []);
   const expected = (key: string): string | null => (gitCloneRoot && opts.project ? `${opts.project}_${key}` : null);
   const nameOk = (name: string, key: string): boolean => {
     const exp = expected(key);
@@ -750,7 +755,9 @@ function checkTopLevelResources(doc: Record<string, unknown>, gitCloneRoot: stri
       if (explicitName !== null && RESERVED_CONTAINER_NAME.test(explicitName) && !nameOk(explicitName, key)) {
         violate(`attaching to a Tugra-managed ${kind === "networks" ? "network" : "volume"} (${explicitName})`);
       }
-      if (explicitName !== null && !nameOk(explicitName, key)) {
+      // a name the hub recorded as kept by this app (its own data from before Tugra held its compose) on a plain local volume
+      const keptName = kind === "volumes" && explicitName !== null && kept.has(explicitName) && driver == null && (opts2 == null || Object.keys(opts2 as object).length === 0);
+      if (explicitName !== null && !nameOk(explicitName, key) && !keptName) {
         violate(`explicit name "${showKey(explicitName)}" on ${what} (resource names are allocated per app; remove name:)`);
       }
       if (typeof driver === "string" && driver !== (kind === "volumes" ? "local" : "bridge")) violate(`driver "${showKey(driver)}" on ${what}`);

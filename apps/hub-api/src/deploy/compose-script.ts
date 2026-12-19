@@ -446,6 +446,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     allowHostBinds: !!app.allowHostBinds,
     hubNetworks: (app.composeNetworks ?? []).map((r) => r.network),
     exceptions: new Set(app.composeExceptions ?? []),
+    keptVolumeNames: app.composeKeptVolumes ?? [],
   }, app.composePolicy ?? STRICT_STANCE);
   // Multiline / literal variables bypass the interpolating `.env` and ride the compose process environment
   // (decoded into unexported shell vars, attached to the one `docker compose ... up` by prefix assignment).
