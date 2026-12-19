@@ -68961,6 +68961,20 @@
                       "all",
                       "except-engine"
                     ]
+                  },
+                  "rebootAfter": {
+                    "type": "object",
+                    "properties": {
+                      "confirmName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "required": [
+                      "confirmName"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "additionalProperties": false

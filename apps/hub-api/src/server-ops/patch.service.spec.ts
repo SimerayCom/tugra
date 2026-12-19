@@ -27,8 +27,9 @@ function make(
   access: Partial<TeamAccessService>,
   agentWs: Partial<AgentWsServer>,
   logs: DeployLogHub = makeLogs(),
+  reboots?: { request: jest.Mock },
 ) {
-  return new PatchService(prisma as PrismaService, access as TeamAccessService, audit, agentWs as AgentWsServer, logs, new InFlightRegistry(), new FleetJobsService(memRedis() as never));
+  return new PatchService(prisma as PrismaService, access as TeamAccessService, audit, agentWs as AgentWsServer, logs, new InFlightRegistry(), new FleetJobsService(memRedis() as never), reboots as never);
 }
 
 const server = { id: "s1", teamId: "t1" };
@@ -549,5 +550,43 @@ describe("host services through an OS update", () => {
     expect(s).toContain("systemctl start 'mariadb.service'");
     expect(s).toContain("TUGRA_SVC mariadb.service down");
     expect(s).not.toContain("evil");
+  });
+});
+
+describe("PatchService.upgradeAll: an optional reboot in the same window", () => {
+  const okOutput = "TUGRA_HOST_ENTERED\nTUGRA_PATCH_MODE=unit\nTUGRA_PATCH_STARTED\nTUGRA_PATCH_BEGIN\nupgraded\n\nTUGRA_PATCH_RC=0\n";
+  const failOutput = "TUGRA_HOST_ENTERED\nTUGRA_PATCH_MODE=unit\nTUGRA_PATCH_STARTED\nTUGRA_PATCH_BEGIN\nE: broken\n\nTUGRA_PATCH_RC=100\n";
+  const setup = (exitCode: number) => {
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", name: "edge-box", teamId: "t1", isLocal: false }) } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode, output: exitCode === 0 ? okOutput : failOutput });
+    const reboots = { request: jest.fn().mockResolvedValue({ id: "r1", state: "STARTING" }) };
+    return { svc: make(prisma, access, { sendCommand } as unknown as AgentWsServer, makeLogs(), reboots), sendCommand, reboots };
+  };
+
+  it("reboots right after a successful update, through the reboot flow (typed name, its own checks)", async () => {
+    const t = setup(0);
+    const r = await t.svc.upgradeAll("u1", "s1", "all", { confirmName: "edge-box" });
+    expect(r.exitCode).toBe(0);
+    expect(t.reboots.request).toHaveBeenCalledWith("u1", "s1", { mode: "now", confirmName: "edge-box" });
+    expect(r.reboot).toEqual({ id: "r1", state: "STARTING" });
+  });
+
+  it("a wrong name is refused before anything runs; a failed update does not reboot", async () => {
+    const wrong = setup(0);
+    await expect(wrong.svc.upgradeAll("u1", "s1", "all", { confirmName: "other" })).rejects.toThrow(/does not match the server name/);
+    expect(wrong.sendCommand).not.toHaveBeenCalled();
+    const failed = setup(100);
+    const r = await failed.svc.upgradeAll("u1", "s1", "all", { confirmName: "edge-box" });
+    expect(r.exitCode).not.toBe(0);
+    expect(failed.reboots.request).not.toHaveBeenCalled();
+  });
+
+  it("a reboot the flow refuses (a deploy is running, the host is busy) is reported, and the update result stands", async () => {
+    const t = setup(0);
+    t.reboots.request.mockRejectedValue(new Error("a deploy is running on this server"));
+    const r = await t.svc.upgradeAll("u1", "s1", "all", { confirmName: "edge-box" });
+    expect(r.exitCode).toBe(0);
+    expect(r.rebootError).toBe("a deploy is running on this server");
   });
 });

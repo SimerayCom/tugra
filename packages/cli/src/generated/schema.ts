@@ -47416,6 +47416,9 @@ export interface operations {
                      * @enum {string}
                      */
                     scope?: "all" | "except-engine";
+                    rebootAfter?: {
+                        confirmName: string;
+                    };
                 };
             };
         };

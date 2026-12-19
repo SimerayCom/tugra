@@ -290,7 +290,7 @@ export class ServerOpsController {
     // The body is optional (older callers send none): scope defaults to "all".
     @Body(new ZodValidationPipe(PatchApplyBodySchema)) body: PatchApplyInput,
   ) {
-    return this.patch.upgradeAll(user.userId, id, body.scope);
+    return this.patch.upgradeAll(user.userId, id, body.scope, body.rebootAfter);
   }
 
   @Post("updates/apply/:pkg")

@@ -1,7 +1,8 @@
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { FleetJobsService, type FleetJob } from "./fleet-jobs.service";
 import { randomBytes } from "node:crypto";
-import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { RebootService } from "./reboot.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -192,6 +193,8 @@ export class PatchService {
     private readonly deployLogs: DeployLogHub,
     private readonly inFlight: InFlightRegistry,
     private readonly jobs: FleetJobsService,
+    // the optional reboot right after an update (the reboot flow itself: typed name, deploy and busy-host checks, verification)
+    @Optional() private readonly reboots?: RebootService,
   ) {}
 
   async checkUpdates(userId: string, serverId: string): Promise<PatchInfo> {
@@ -212,12 +215,29 @@ export class PatchService {
    * `scope` "all" upgrades everything (the container engine too: Docker restarts and so does every app);
    * "except-engine" keeps the engine packages out of the run so the apps keep running.
    */
-  async upgradeAll(userId: string, serverId: string, scope: PatchScope = "all"): Promise<{ output: string; exitCode: number }> {
-    await this.requireWrite(userId, serverId);
+  async upgradeAll(
+    userId: string,
+    serverId: string,
+    scope: PatchScope = "all",
+    // `rebootAfter`: reboot in the same window, once the update succeeded (the server's name typed back, checked BEFORE anything runs)
+    rebootAfter?: { confirmName: string },
+  ): Promise<{ output: string; exitCode: number; reboot?: unknown; rebootError?: string }> {
+    const server = await this.requireWrite(userId, serverId);
+    if (rebootAfter) {
+      if (!this.reboots) throw new BadRequestException("this hub cannot reboot a server after an update");
+      if (rebootAfter.confirmName !== server.name) throw new BadRequestException("confirmation name does not match the server name");
+    }
     // Audited BEFORE it runs: an engine upgrade can take the hub itself down with Docker (the hub is a container on
     // the managed host in a single-server install), and an entry written only on completion would never exist.
-    await this.audit.log({ actor: userId, action: "server.patch.apply", target: serverId, meta: { scope } });
-    return this.runApply(serverId, applyScript(scope), applyGuard(scope), UPGRADE_ALL_UNIT_SEC, true);
+    await this.audit.log({ actor: userId, action: "server.patch.apply", target: serverId, meta: { scope, ...(rebootAfter ? { rebootAfter: true } : {}) } });
+    const r = await this.runApply(serverId, applyScript(scope), applyGuard(scope), UPGRADE_ALL_UNIT_SEC, true);
+    if (!rebootAfter || r.exitCode !== 0) return r;
+    // the reboot flow refuses on its own terms (a deploy running, the host busy): the update result stands either way
+    try {
+      return { ...r, reboot: await this.reboots!.request(userId, serverId, { mode: "now", confirmName: rebootAfter.confirmName }) };
+    } catch (e) {
+      return { ...r, rebootError: e instanceof Error ? e.message : String(e) };
+    }
   }
 
   async upgradeOne(userId: string, serverId: string, pkg: string): Promise<{ output: string; exitCode: number }> {
@@ -530,9 +550,10 @@ export class PatchService {
     }
   }
 
-  private async requireWrite(userId: string, serverId: string): Promise<void> {
+  private async requireWrite(userId: string, serverId: string): Promise<{ name: string }> {
     const server = await this.prisma.server.findUnique({ where: { id: serverId } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "servers:ops");
+    return server;
   }
 }

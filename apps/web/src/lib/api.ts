@@ -1307,8 +1307,12 @@ export const api = {
     return apiFetch<RebootView>(`/servers/${id}/reboot`, { method: "DELETE" });
   },
   /** `scope` "except-engine" keeps the container engine out of the run so Docker (and every app) keeps running. */
-  upgradeAll(id: string, scope: PatchScope = "all") {
-    return apiFetch<{ output: string; exitCode: number }>(`/servers/${id}/updates/apply`, { method: "POST", body: JSON.stringify({ scope }) });
+  /** `rebootAfter`: reboot in the same window once the update succeeded (the server's exact name typed back). */
+  upgradeAll(id: string, scope: PatchScope = "all", rebootAfter?: { confirmName: string }) {
+    return apiFetch<{ output: string; exitCode: number; reboot?: unknown; rebootError?: string }>(`/servers/${id}/updates/apply`, {
+      method: "POST",
+      body: JSON.stringify(rebootAfter ? { scope, rebootAfter } : { scope }),
+    });
   },
   upgradeOne(id: string, pkg: string) {
     return apiFetch<{ output: string; exitCode: number }>(`/servers/${id}/updates/apply/${pkg}`, { method: "POST" });

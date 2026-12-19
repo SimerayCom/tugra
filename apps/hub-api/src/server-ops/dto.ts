@@ -38,7 +38,11 @@ export type FleetPatchInput = z.infer<typeof FleetPatchSchema>;
 // What an OS update run covers: everything (the container engine included: Docker restarts, so every app does) or
 // everything EXCEPT the container engine (apps keep running). Omitted = "all", so existing API callers are unchanged.
 export const PatchScopeSchema = z.enum(["all", "except-engine"]);
-export const PatchApplySchema = z.object({ scope: PatchScopeSchema.default("all") });
+export const PatchApplySchema = z.object({
+  scope: PatchScopeSchema.default("all"),
+  // Reboot in the same window once the update succeeded, through the reboot flow (the server's exact name typed back).
+  rebootAfter: z.object({ confirmName: z.string().min(1).max(200) }).strict().optional(),
+});
 export type PatchApplyInput = z.infer<typeof PatchApplySchema>;
 // The single-server apply: the body is optional (older callers POST none).
 export const PatchApplyBodySchema = PatchApplySchema.optional().transform((v): PatchApplyInput => v ?? { scope: "all" });

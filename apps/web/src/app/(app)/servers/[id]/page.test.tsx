@@ -293,6 +293,36 @@ describe("server detail feedback", () => {
     expect(screen.getByText("A reboot is required to finish applying updates.")).toBeInTheDocument();
   });
 
+  it("'reboot when done' asks for the server's name, sends it with the update and says the reboot started", async () => {
+    nav.tab = "updates";
+    let calls = 0;
+    stubs.fns.checkUpdates = async () => (++calls === 1 ? pkgInfo({ count: 1, packages: pkgs("openssl") }) : pkgInfo({ count: 0, packages: [] }));
+    const upgradeAll = vi.fn(async () => ({ output: "done", exitCode: 0, reboot: { id: "r1", state: "STARTING" } }));
+    stubs.fns.upgradeAll = upgradeAll;
+    mount();
+    await clickCheck();
+    fireEvent.click(await screen.findByLabelText("Reboot when the update is done"));
+    fireEvent.click(await screen.findByRole("button", { name: "Update all" }));
+    fireEvent.change(await screen.findByLabelText("Type box to confirm."), { target: { value: "box" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update and reboot" }));
+    await waitFor(() => expect(upgradeAll).toHaveBeenCalledWith("s1", "except-engine", { confirmName: "box" }));
+    await waitFor(() => expect(toastTexts()).toContain("The update is done; the server is rebooting."));
+  });
+
+  it("a reboot the hub refused after the update is said, with its reason", async () => {
+    nav.tab = "updates";
+    let calls = 0;
+    stubs.fns.checkUpdates = async () => (++calls === 1 ? pkgInfo({ count: 1, packages: pkgs("openssl") }) : pkgInfo({ count: 0, packages: [] }));
+    stubs.fns.upgradeAll = async () => ({ output: "done", exitCode: 0, rebootError: "a deploy is running on this server" });
+    mount();
+    await clickCheck();
+    fireEvent.click(await screen.findByLabelText("Reboot when the update is done"));
+    fireEvent.click(await screen.findByRole("button", { name: "Update all" }));
+    fireEvent.change(await screen.findByLabelText("Type box to confirm."), { target: { value: "box" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update and reboot" }));
+    await waitFor(() => expect(toastTexts()).toContain("The update is done, but the reboot did not start: a deploy is running on this server"));
+  });
+
   it("the reboot-required banner links to the Reboot card (the page never reboots anything itself)", async () => {
     nav.tab = "updates";
     stubs.fns.checkUpdates = async () => pkgInfo({ count: 0, packages: [], rebootRequired: true });

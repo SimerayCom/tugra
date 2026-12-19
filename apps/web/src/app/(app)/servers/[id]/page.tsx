@@ -32,7 +32,7 @@ import { CoolifyHostCard } from "../../../../components/coolify-host-card";
 import { InfoTip } from "../../../../components/info-tip";
 import { DiscoverAdoptCard } from "../../../../components/discover-adopt-card";
 import { Modal } from "../../../../components/modal";
-import { fieldStyle, useSaveFeedback } from "../../../../components/form";
+import { Checkbox, fieldStyle, useSaveFeedback } from "../../../../components/form";
 import { TerminalPanel } from "../../../../components/terminal-panel";
 import { RenameModal } from "../../../../components/rename-modal";
 import { TagsCard } from "../../../../components/tags";
@@ -338,6 +338,7 @@ export default function ServerDetailPage() {
           <AgentUpdateCard id={id} version={server.agentVersion} />
           <PatchCard
             id={id}
+            serverName={server.name}
             onOpenReboot={() => {
               setTab("maintenance");
               // The card mounts with the tab: scroll to it once it is there.
@@ -702,9 +703,11 @@ function ServerAuditCard({ id }: { id: string }) {
 
 type PatchPhase = "idle" | "applying" | "waiting" | "running" | "rechecking";
 
-function PatchCard({ id, onOpenReboot }: { id: string; onOpenReboot: () => void }) {
+function PatchCard({ id, serverName, onOpenReboot }: { id: string; serverName?: string; onOpenReboot: () => void }) {
   const t = useT();
   const confirm = useConfirm();
+  // "Reboot when the update is done": the reboot flow runs right after a successful "Update all" (the name is typed first)
+  const [rebootAfter, setRebootAfter] = useState(false);
   const [output, setOutput] = useState("");
   const [applying, setApplying] = useState(false);
   const log = usePatchLogStream(id, applying);
@@ -786,6 +789,17 @@ function PatchCard({ id, onOpenReboot }: { id: string; onOpenReboot: () => void 
       });
       if (!ok) return;
     }
+    const withReboot = pkg === null && rebootAfter && !!serverName;
+    if (withReboot) {
+      const ok = await confirm({
+        title: t("patching.rebootAfterTitle"),
+        body: t("patching.rebootAfterBody", { server: serverName }),
+        confirmLabel: t("patching.rebootAfterButton"),
+        confirmText: serverName,
+        danger: true,
+      });
+      if (!ok) return;
+    }
     const before = forced && pkg ? [{ name: pkg }] : (info?.packages ?? []);
     setOutput("");
     setApplyTarget(pkg);
@@ -795,8 +809,11 @@ function PatchCard({ id, onOpenReboot }: { id: string; onOpenReboot: () => void 
     let exitCode = 0;
     let dropped = false;
     try {
-      const r = pkg && forced ? await api.upgradePhased(id, pkg) : pkg ? await api.upgradeOne(id, pkg) : await api.upgradeAll(id, scope);
+      const r: { output: string; exitCode: number; reboot?: unknown; rebootError?: string } =
+        pkg && forced ? await api.upgradePhased(id, pkg) : pkg ? await api.upgradeOne(id, pkg) : withReboot ? await api.upgradeAll(id, scope, { confirmName: serverName! }) : await api.upgradeAll(id, scope);
       if (!alive.current) return;
+      if (r.reboot) toast(t("patching.rebootAfterStarted"), "info");
+      if (r.rebootError) toast(t("patching.rebootAfterRefused", { reason: r.rebootError }), "error");
       setOutput(settledApplyLog(r.output, streamedRef.current));
       exitCode = r.exitCode;
     } catch (e) {
@@ -936,6 +953,11 @@ function PatchCard({ id, onOpenReboot }: { id: string; onOpenReboot: () => void 
                 onKeep={runKeep}
                 onAll={runAll}
               />
+              {serverName && (
+                <div style={{ marginBottom: 10 }}>
+                  <Checkbox id={`reboot-after-${id}`} checked={rebootAfter} onChange={setRebootAfter} label={t("patching.rebootAfterLabel")} />
+                </div>
+              )}
               <RuntimeUpdateWarning packages={containerRuntimeUpdates(list.packages)} />
               <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 12 }}>
                 {(["engine", "kernel", "other"] as const).map((g) =>
