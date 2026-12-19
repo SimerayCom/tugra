@@ -1413,7 +1413,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       // a folder Coolify bound is the same data under Tugra's bind volume on that folder
       const binds = new Map(m.binds.map((b) => [b.from, b.to]));
       const coolify = { ...c.rt, spec: { ...c.rt.spec, mounts: (c.rt.spec.mounts ?? []).map((x) => (x.type === "bind" && binds.has(x.source) ? { ...x, type: "volume" as const, source: binds.get(x.source)! } : x)) } };
-      const d = appRuntimeDiff(coolify, t.rt, { volumes: m.volumes, coolifyName: m.container.name });
+      const d = appRuntimeDiff(coolify, t.rt, { volumes: m.volumes, coolifyName: m.container.name, service: true });
       m.spec = d.length > 0 ? { state: "differs", flags: d.slice(0, 20) } : { state: "same" };
     }
   }

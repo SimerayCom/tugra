@@ -246,6 +246,9 @@ export function carryOf(coolify: AppRuntime, ctx: CarryContext): { carry: AppRun
   return { carry, unsupported: [] };
 }
 
+/** The variables Coolify's deploy adds to a service's containers itself (never written in the compose file). */
+const COOLIFY_SERVICE_VAR = /^(?:COOLIFY_[A-Z0-9_]*|SERVICE_(?:FQDN|URL)_[A-Z0-9_]+)$/;
+
 /**
  * What Tugra's running copy runs differently from Coolify's container, as NAMES (`env:API_URL`, `ulimit:nofile`, `cap-add`, `mount:/etc/x`,
  * `alias:api`, `--flag`, `user`, ...). Empty = it runs exactly like Coolify's. Both must be read in one script (one salt).
@@ -255,10 +258,17 @@ export function carryOf(coolify: AppRuntime, ctx: CarryContext): { carry: AppRun
  * automatic aliases. A Coolify volume Tugra aliased is the same data under Tugra's name (`volumes`: Coolify name -> Tugra name).
  *
  * The image is compared by ID, never by the tag's text (a tag moves on; `image` is named when the two containers run different images).
+ *
+ * A service member (`service`) runs from its compose file: the variables Coolify's deploy adds to every container of a service (`COOLIFY_*`,
+ * `SERVICE_FQDN_*`, `SERVICE_URL_*`) are not carried, so when only Coolify's container has one it is not a difference. One Tugra's container
+ * also sets, to another value, still is; and so is every variable the compose file itself names (a generated `SERVICE_PASSWORD_*`).
  */
-export function appRuntimeDiff(coolify: AppRuntime, tugra: AppRuntime, ctx: { volumes: ReadonlyArray<{ from: string; to: string }>; coolifyName: string }): string[] {
+export function appRuntimeDiff(coolify: AppRuntime, tugra: AppRuntime, ctx: { volumes: ReadonlyArray<{ from: string; to: string }>; coolifyName: string; service?: boolean }): string[] {
   const alias = new Map(ctx.volumes.map((v) => [v.from, v.to]));
-  const c: DbRunSpec = { ...coolify.spec, health: undefined, mounts: (coolify.spec.mounts ?? []).map((m) => (m.type === "volume" && alias.has(m.source) ? { ...m, source: alias.get(m.source)! } : m)) };
+  const nameOf = (e: string): string => e.slice(0, e.indexOf("="));
+  const tugraNames = new Set(tugra.spec.env.map(nameOf));
+  const coolifyEnv = ctx.service ? coolify.spec.env.filter((e) => tugraNames.has(nameOf(e)) || !COOLIFY_SERVICE_VAR.test(nameOf(e))) : coolify.spec.env;
+  const c: DbRunSpec = { ...coolify.spec, env: coolifyEnv, health: undefined, mounts: (coolify.spec.mounts ?? []).map((m) => (m.type === "volume" && alias.has(m.source) ? { ...m, source: alias.get(m.source)! } : m)) };
   const t: DbRunSpec = { ...tugra.spec, health: undefined };
   const out = new Set(specDiff(c, t));
   if (coolify.imageId !== tugra.imageId) out.add("image");

@@ -437,7 +437,8 @@ describe("swap: in dependency order, with readiness", () => {
     // a warning, not a rollback: the service is up and its database answers the same
     expect(v.status).toBe("SWAPPED");
     const ghost = v.items[0].members?.find((m) => m.name === "ghost");
-    expect(ghost?.spec).toEqual({ state: "differs", flags: ["cap-add", "env:COOLIFY_CONTAINER_NAME", "env:SERVICE_URL_GHOST"] });
+    // Coolify's own variables (COOLIFY_*, SERVICE_URL_*) are never carried to a service, so they are not named; a capability Coolify added is
+    expect(ghost?.spec).toEqual({ state: "differs", flags: ["cap-add"] });
     expect(JSON.stringify(v.items[0].members)).not.toContain("https://");
   });
   it("the database is checked against the yardstick read right before it stopped, not the one from the test", async () => {

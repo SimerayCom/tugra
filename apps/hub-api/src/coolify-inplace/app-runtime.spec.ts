@@ -90,6 +90,20 @@ describe("app runtime read (in-place takeover)", () => {
     expect(appRuntimeDiff(same.get(ID)!, same.get("tugra_app1")!, { volumes: [], coolifyName: "webuuid-1" })).toEqual([]);
   });
 
+  it("a service member: Coolify's own variables (COOLIFY_*, SERVICE_FQDN_*, SERVICE_URL_*) that Tugra's container does not have are not a difference", () => {
+    const coolifyEnv = ["PORT=8080", "COOLIFY_FQDN=x.example.com", "COOLIFY_CONTAINER_NAME=web-uuid", "SERVICE_FQDN_WEB=x.example.com", "SERVICE_URL_WEB=https://x.example.com", "SERVICE_PASSWORD_DB=s3cret"];
+    const m = read([...lines(ID, { env: coolifyEnv }), ...lines("tugra_app1", { env: ["PORT=8080"] })], [ID, "tugra_app1"]);
+    // the compose file's own variables still count: a generated password the file names, a variable whose value moved
+    expect(appRuntimeDiff(m.get(ID)!, m.get("tugra_app1")!, { volumes: [], coolifyName: "webuuid-1", service: true })).toEqual(["env:SERVICE_PASSWORD_DB"]);
+    // an app is compared as before: every variable counts
+    expect(appRuntimeDiff(m.get(ID)!, m.get("tugra_app1")!, { volumes: [], coolifyName: "webuuid-1" })).toEqual(["env:COOLIFY_CONTAINER_NAME", "env:COOLIFY_FQDN", "env:SERVICE_FQDN_WEB", "env:SERVICE_PASSWORD_DB", "env:SERVICE_URL_WEB"]);
+  });
+
+  it("a service member: a Coolify variable Tugra's container also sets, to another value, is still a difference", () => {
+    const m = read([...lines(ID, { env: ["SERVICE_URL_WEB=https://a"] }), ...lines("tugra_app1", { env: ["SERVICE_URL_WEB=https://b"] })], [ID, "tugra_app1"]);
+    expect(appRuntimeDiff(m.get(ID)!, m.get("tugra_app1")!, { volumes: [], coolifyName: "webuuid-1", service: true })).toEqual(["env:SERVICE_URL_WEB"]);
+  });
+
   it("a read that names no image id is not a read: it is never taken as the same image", () => {
     const r = parseAppRunRead(lines(ID, { env: [], imageId: null }).join("\n"), [ID])!.get(ID)!;
     expect(r).toEqual({ ok: false, reason: "invalid" });
