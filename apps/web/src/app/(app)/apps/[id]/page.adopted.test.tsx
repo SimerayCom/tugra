@@ -69,4 +69,32 @@ describe("app page of a stack adopted in place", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(del).not.toHaveBeenCalled();
   });
+
+  it("previews the conversion on request: the volumes kept, what is carried, and what stands in the way", async () => {
+    const preview = vi.spyOn(api, "adoptConversionPreview").mockResolvedValue({
+      resolvedCompose: "services:\n  web:\n    environment:\n      KEY: <redacted>\n",
+      redactions: 1,
+      plan: {
+        services: ["web"],
+        volumes: [{ key: "data", name: "shop_data", external: false }],
+        networks: [{ key: "default", name: "shop_default", external: false }],
+        binds: [{ service: "web", source: "/srv/shop/html", target: "/usr/share/nginx/html" }],
+        variables: ["TAG", "DB_PASSWORD"],
+        envFiles: [{ service: "web", path: "/srv/shop/web.env" }],
+        blockers: [{ code: "build_context", service: "worker" }],
+        policy: [{ rule: "host-bind", severity: "critical", message: "bind of sensitive host path /srv/shop/html" }],
+      },
+      generatedAt: "2026-12-20T03:00:00Z",
+    });
+    show();
+    const card = await screen.findByTestId("adopt-conversion");
+    expect(preview).not.toHaveBeenCalled(); // nothing is read until asked
+    fireEvent.click(screen.getByRole("button", { name: "Preview the conversion" }));
+    expect(await screen.findByText("shop_data")).toBeTruthy();
+    expect(card.textContent).toContain("2 variable(s), 1 env file(s)");
+    const issues = screen.getByRole("alert", { name: "What stands in the way" });
+    expect(issues.textContent).toMatch(/Service worker is built from a directory on the server/);
+    expect(issues.textContent).toMatch(/bind of sensitive host path \/srv\/shop\/html/);
+    expect(preview).toHaveBeenCalledWith("app1");
+  });
 });

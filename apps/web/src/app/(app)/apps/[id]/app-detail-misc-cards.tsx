@@ -295,7 +295,7 @@ export function GitComposeSourceCard({ app }: { app: Application }) {
 
 /** Summary of a compose project adopted in place: its project name, where its files live on the server, the services it
  *  ran when adopted, and what does NOT apply to it (Tugra-side env/domains), so nothing reads as silently ignored. */
-export function AdoptedStackCard({ adopt }: { adopt: NonNullable<Application["composeAdopt"]> }) {
+export function AdoptedStackCard({ adopt, appId, canWrite = false }: { adopt: NonNullable<Application["composeAdopt"]>; appId?: string; canWrite?: boolean }) {
   const t = useT();
   const rows: { label: string; value: string }[] = [
     { label: t("apps.adoptedProject"), value: adopt.project },
@@ -314,7 +314,59 @@ export function AdoptedStackCard({ adopt }: { adopt: NonNullable<Application["co
         ))}
       </div>
       <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 10 }}>{t("apps.adoptedHint")}</div>
+      {canWrite && appId && <AdoptConversionPreview appId={appId} />}
     </SectionCard>
+  );
+}
+
+/**
+ * What turning this adopted project into a compose app Tugra holds would keep (the same volumes and networks), carry (variables, env files)
+ * or could not (a build from a host directory, what Tugra's compose policy refuses). Read on the server on request; nothing changes.
+ */
+function AdoptConversionPreview({ appId }: { appId: string }) {
+  const t = useT();
+  const read = useMutation({ mutationFn: () => api.adoptConversionPreview(appId) });
+  const p = read.data?.plan;
+  const line = (label: string, value: string) => (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 12px", fontSize: 12.5 }}>
+      <span style={{ color: "var(--c-tx3)", minWidth: 120 }}>{label}</span>
+      <span className="mono" style={{ wordBreak: "break-all", minWidth: 0 }}>{value}</span>
+    </div>
+  );
+  return (
+    <div data-testid="adopt-conversion" style={{ marginTop: 12, borderTop: "1px solid var(--c-bd)", paddingTop: 10, display: "grid", gap: 8 }}>
+      <div style={{ fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t("apps.adoptConvertIntro")}</div>
+      <div>
+        <Btn onClick={() => read.mutate()} loading={read.isPending} disabled={read.isPending} style={{ minHeight: 44 }}>
+          {t("apps.adoptConvertPreview")}
+        </Btn>
+      </div>
+      {read.isError && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)" }}>{(read.error as Error).message}</div>}
+      {p && (
+        <div style={{ display: "grid", gap: 6 }}>
+          {p.blockers.length === 0 && p.policy.length === 0 ? (
+            <div role="status" style={{ fontSize: 12.5, color: "var(--c-g, var(--c-tx2))" }}>{t("apps.adoptConvertClear")}</div>
+          ) : (
+            <ul role="alert" aria-label={t("apps.adoptConvertIssues")} style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: "var(--c-am)", lineHeight: 1.5 }}>
+              {p.blockers.map((b) => (
+                <li key={`b-${b.code}-${b.service ?? ""}`}>{t(`apps.adoptConvertBlocker.${b.code}`, { service: b.service ?? "" })}</li>
+              ))}
+              {p.policy.map((v, i) => (
+                <li key={`p-${i}`}>{v.message}</li>
+              ))}
+            </ul>
+          )}
+          {line(t("apps.adoptConvertVolumes"), p.volumes.map((v) => v.name).join(", ") || "—")}
+          {line(t("apps.adoptConvertNetworks"), p.networks.map((n) => n.name).join(", ") || "—")}
+          {line(t("apps.adoptConvertBinds"), p.binds.map((b) => `${b.service}: ${b.source} → ${b.target}`).join(", ") || "—")}
+          {line(t("apps.adoptConvertCarried"), t("apps.adoptConvertCarriedValue", { variables: p.variables.length, files: p.envFiles.length }))}
+          <details>
+            <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--c-tx2)" }}>{t("apps.adoptConvertFile")}</summary>
+            <pre className="mono" style={{ fontSize: 11.5, maxHeight: 320, overflow: "auto", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, margin: "6px 0 0" }}>{read.data?.resolvedCompose}</pre>
+          </details>
+        </div>
+      )}
+    </div>
   );
 }
 

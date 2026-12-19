@@ -589,7 +589,7 @@ export default function AppDetailPage() {
           ) : (
             <>
               <AppOverview app={appData} deployments={deployments} />
-              {appData.composeAdopt && <AdoptedStackCard adopt={appData.composeAdopt} />}
+              {appData.composeAdopt && <AdoptedStackCard adopt={appData.composeAdopt} appId={id} canWrite={appData.canWrite} />}
               {appData.source === "COMPOSE" && appData.composePath && appData.canWrite && <ComposePreviewPanel id={id} />}
               {appData.imageUpdate && (
                 <ImageUpdateCard app={appData} canWrite={appData.canWrite} canDeploy={appData.canDeploy} onRedeploy={() => onDeploy({ noCache: true })} />

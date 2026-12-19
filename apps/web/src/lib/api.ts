@@ -1712,6 +1712,24 @@ export const api = {
   projectMoveAnnotate(id: string, body: { note?: string | null; complete?: boolean }) {
     return apiFetch<ProjectMoveView>(`/project-moves/${id}`, { method: "PATCH", body: JSON.stringify(body) });
   },
+  /** Read-only: what converting an adopted compose project into a Tugra compose app would keep, carry or could not (runs on the server). */
+  adoptConversionPreview(id: string) {
+    return apiFetch<{
+      resolvedCompose: string;
+      redactions: number;
+      plan: {
+        services: string[];
+        volumes: { key: string; name: string; external: boolean }[];
+        networks: { key: string; name: string; external: boolean }[];
+        binds: { service: string; source: string; target: string }[];
+        variables: string[];
+        envFiles: { service: string; path: string }[];
+        blockers: { code: "build_context" | "no_services"; service?: string }[];
+        policy: { rule: string; severity: string; message: string }[];
+      };
+      generatedAt: string;
+    }>(`/apps/${id}/adopt-conversion-preview`, { method: "POST" });
+  },
   projectMovePurge(id: string) {
     return apiFetch<{ removed: number; kept: number }>(`/project-moves/${id}/purge-safety-copy`, { method: "POST" });
   },
