@@ -5,11 +5,14 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import type { Branding } from "../lib/types";
-import { SITE_URL } from "../lib/help-links";
+import { SITE_URL, sourceCodeUrl } from "../lib/help-links";
+import { useT } from "../i18n/provider";
 
 const DEFAULTS: Branding = { name: null, logoUrl: null, faviconUrl: null, accentColor: null, hidePoweredBy: false };
 
 const BrandingCtx = createContext<Branding>(DEFAULTS);
+/** The branding context itself (a test, or a preview, can provide a value without fetching it). */
+export const BrandingContext = BrandingCtx;
 
 /** The effective white-label branding (Tugra defaults until a Pro instance sets its own). */
 export function useBranding(): Branding {
@@ -87,12 +90,18 @@ export function BrandMark({ size = 36, nameSize = 19, showName = true, href, ver
 /** A subtle "Powered by Tugra" attribution. Hidden when a Pro instance opts out (hidePoweredBy). */
 export function PoweredBy({ style }: { style?: React.CSSProperties }) {
   const b = useBranding();
+  const t = useT();
   if (b.hidePoweredBy) return null;
   return (
     <div style={{ textAlign: "center", fontSize: 11, color: "var(--c-tx3)", marginTop: 18, ...style }}>
       Powered by{" "}
       <a href={SITE_URL} target="_blank" rel="noreferrer" style={{ color: "var(--c-tx3)" }}>
         Tugra
+      </a>
+      {" · "}
+      {/* AGPL-3.0 §13: the source is offered on every page a visitor can reach, the sign-in pages included */}
+      <a href={sourceCodeUrl(null)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-tx3)" }}>
+        {t("nav.sourceCode")}
       </a>
     </div>
   );

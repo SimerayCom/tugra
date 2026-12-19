@@ -19,3 +19,12 @@ export function whatsNewUrl(version: string | null | undefined): string {
   const v = typeof version === "string" ? version.trim().replace(/^v/i, "") : "";
   return v ? `${REPO}/releases/tag/v${encodeURIComponent(v)}` : `${REPO}/releases`;
 }
+
+/**
+ * The source code of the running version (AGPL-3.0 §13: whoever uses Tugra over the network is offered its source): the tree at the
+ * version's tag; the repository until the version is known. Pure.
+ */
+export function sourceCodeUrl(version: string | null | undefined): string {
+  const v = typeof version === "string" ? version.trim().replace(/^v/i, "") : "";
+  return v ? `${REPO}/tree/v${encodeURIComponent(v)}` : REPO;
+}

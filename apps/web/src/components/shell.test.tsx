@@ -95,7 +95,10 @@ describe("sidebar help links", () => {
     expect(docs.getAttribute("href")).toBe("https://tugra.io/docs");
     const sponsor = screen.getByRole("link", { name: "Sponsor" }) as HTMLAnchorElement;
     expect(sponsor.getAttribute("href")).toBe("https://github.com/sponsors/mrcandev");
-    for (const a of [whatsNew, docs, sponsor]) {
+    // AGPL-3.0 §13: everyone who uses the panel is offered the source of the version that runs
+    const source = screen.getByRole("link", { name: "Source code" }) as HTMLAnchorElement;
+    expect(source.getAttribute("href")).toBe("https://github.com/SimerayCom/tugra/tree/v0.1.0-beta.15");
+    for (const a of [whatsNew, docs, sponsor, source]) {
       expect(a.getAttribute("target")).toBe("_blank");
       expect(a.getAttribute("rel")).toBe("noopener noreferrer");
     }

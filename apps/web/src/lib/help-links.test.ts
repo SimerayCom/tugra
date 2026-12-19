@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { DOCS_URL, GUIDE_IDS, SITE_URL, SPONSOR_URL, guideUrl, whatsNewUrl } from "./help-links";
+import { DOCS_URL, GUIDE_IDS, SITE_URL, SPONSOR_URL, guideUrl, sourceCodeUrl, whatsNewUrl } from "./help-links";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
@@ -25,5 +25,16 @@ describe("whatsNewUrl", () => {
       expect(guideUrl(id)).toBe(`https://tugra.io/docs/${id}`);
       expect(existsSync(path.resolve(__dirname, "../../../../docs", `${id}.md`)), id).toBe(true);
     }
+  });
+});
+
+describe("sourceCodeUrl (AGPL-3.0 §13: the source of the version that runs)", () => {
+  it("points at the source tree of the running version's tag", () => {
+    expect(sourceCodeUrl("0.1.0-beta.15")).toBe("https://github.com/SimerayCom/tugra/tree/v0.1.0-beta.15");
+    expect(sourceCodeUrl("v1.2.3")).toBe("https://github.com/SimerayCom/tugra/tree/v1.2.3");
+  });
+  it("points at the repository until the version is known", () => {
+    expect(sourceCodeUrl(null)).toBe("https://github.com/SimerayCom/tugra");
+    expect(sourceCodeUrl(" ")).toBe("https://github.com/SimerayCom/tugra");
   });
 });
