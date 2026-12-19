@@ -25,6 +25,7 @@
   "eventRolloutRolledBack": "Fleet rollout rolled back",
   "eventRolloutRollbackFailed": "Fleet rollout rollback failed",
   "eventImageUpdateAvailable": "Image update available",
+  "eventAgentRolloutHalted": "Agent rollout stopped",
   "eventServerRebootVerified": "Server reboot verified",
   "eventServerRebootDegraded": "Server reboot finished with problems",
   "eventServerRebootFailed": "Server reboot failed (needs attention)",

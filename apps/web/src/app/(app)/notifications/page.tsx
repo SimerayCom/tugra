@@ -107,6 +107,7 @@ const EVENT_LABEL: Record<string, string> = {
   rollout_rolled_back: "eventRolloutRolledBack",
   rollout_rollback_failed: "eventRolloutRollbackFailed",
   image_update_available: "eventImageUpdateAvailable",
+  agent_rollout_halted: "eventAgentRolloutHalted",
   server_reboot_verified: "eventServerRebootVerified",
   server_reboot_degraded: "eventServerRebootDegraded",
   server_reboot_failed: "eventServerRebootFailed",

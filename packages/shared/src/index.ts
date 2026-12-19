@@ -69,6 +69,7 @@ export const EVENT_TYPES = [
   "rollout_rolled_back",
   "rollout_rollback_failed",
   "image_update_available",
+  "agent_rollout_halted",
   "app_move_completed",
   "app_move_rolled_back",
   "app_move_failed",
@@ -141,6 +142,7 @@ export const EVENT_CATEGORY: Record<EventType | "monitor_up" | "monitor_down", N
   ssl_expiring: "security",
   token_expiring: "security",
   image_update_available: "updates",
+  agent_rollout_halted: "updates",
 };
 
 /** The category an event id belongs to, or undefined for an unknown id. */

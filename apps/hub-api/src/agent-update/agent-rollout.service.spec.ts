@@ -4,6 +4,8 @@ import type { InstanceSettingsService } from "../instance/instance-settings.serv
 import type { UpdateService } from "../update/update.service";
 import type { AgentUpdateService } from "./agent-update.service";
 import { InFlightService } from "../in-flight/in-flight.service";
+import type { AuditService } from "../audit/audit.service";
+import type { NotificationsService } from "../notifications/notifications.service";
 import type { InFlightItem } from "../in-flight/in-flight.dto";
 
 const ENTRY = { status: "ok" as const, channel: "stable", entry: { version: "0.2.0", agentSha256: { amd64: "aaa" } } };
@@ -14,7 +16,7 @@ const row = (id: string, agentVersion: string | null, status: Row["status"] = "O
 interface Req {
   target: string;
   createdAt: Date;
-  meta: { to: string; phase?: string };
+  meta: { to: string; phase?: string; error?: string };
   action?: string;
 }
 
@@ -60,12 +62,15 @@ function make(opts: {
       return opts.inFlight ?? [];
     }),
   } as unknown as InFlightService;
-  const svc = new AgentRolloutService(prisma, update, agentUpdate, settings, inFlight);
+  const audit = { log: jest.fn(async (e: { action: string; target: string; meta: { to: string } }) => { requests.push({ action: e.action, target: e.target, createdAt: new Date(clock.t), meta: e.meta }); }) } as unknown as AuditService;
+  const fireForEvent = jest.fn().mockResolvedValue(undefined);
+  const notifications = { fireForEvent } as unknown as NotificationsService;
+  const svc = new AgentRolloutService(prisma, update, agentUpdate, settings, inFlight, audit, notifications);
   const tick = (t: number) => {
     clock.t = t;
     return svc.tick(t);
   };
-  return { svc, rows, applyAuto, update, prisma, settings, requests, tick };
+  return { svc, rows, applyAuto, update, prisma, settings, requests, tick, audit, fireForEvent };
 }
 
 describe("AgentRolloutService", () => {
@@ -107,13 +112,42 @@ describe("AgentRolloutService", () => {
     expect(applyAuto.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(["a", "b", "c"]);
   });
 
-  it("an agent that reports its update failed does not hold the fleet for the settle time", async () => {
-    const { requests, tick } = make({ rows: [row("a", "0.1.0"), row("b", "0.1.0")] });
+  it("an agent that reports its update failed stops the automatic rollout and tells its team once (a canary)", async () => {
+    const { requests, tick, applyAuto, fireForEvent, update } = make({ rows: [row("a", "0.1.0"), row("b", "0.1.0")] });
     const t0 = 2_000_000;
     expect(await tick(t0)).toEqual({ action: "sent", serverId: "a" });
-    expect(await tick(t0 + 60_000)).toEqual({ action: "waiting-agent", serverId: "a" });
-    requests.push({ action: "agent.update.failed", target: "a", createdAt: new Date(t0 + 90_000), meta: { to: "0.2.0", phase: "pull" } });
-    expect(await tick(t0 + 120_000)).toEqual({ action: "sent", serverId: "b" }); // a's failure is counted as its try
+    requests.push({ action: "agent.update.failed", target: "a", createdAt: new Date(t0 + 90_000), meta: { to: "0.2.0", phase: "pull", error: "docker pull: boom" } });
+    expect(await tick(t0 + 120_000)).toEqual({ action: "halted", serverId: "a", reason: "failed" });
+    expect(await tick(t0 + 180_000)).toEqual({ action: "halted", serverId: "a", reason: "failed" });
+    expect(applyAuto.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(["a"]); // b is not touched
+    expect(fireForEvent).toHaveBeenCalledTimes(1);
+    expect(fireForEvent).toHaveBeenCalledWith("t1", "agent_rollout_halted", expect.objectContaining({ serverId: "a", version: "0.2.0", reason: "failed", phase: "pull", error: "docker pull: boom" }));
+    (update.verifyLatestEntry as jest.Mock).mockClear();
+    await tick(t0 + 240_000);
+    expect(update.verifyLatestEntry).not.toHaveBeenCalled(); // a halted rollout does not fetch the manifest
+  });
+
+  it("an agent that is not back on the new version after the settle time stops the rollout too", async () => {
+    const { tick, applyAuto, fireForEvent } = make({ rows: [row("a", "0.1.0"), row("b", "0.1.0")] });
+    const t0 = 5_000_000;
+    expect(await tick(t0)).toEqual({ action: "sent", serverId: "a" });
+    expect(await tick(t0 + 9 * 60_000)).toEqual({ action: "waiting-agent", serverId: "a" });
+    expect(await tick(t0 + 11 * 60_000)).toEqual({ action: "halted", serverId: "a", reason: "not-back" });
+    expect(applyAuto).toHaveBeenCalledTimes(1);
+    expect(fireForEvent).toHaveBeenCalledWith("t1", "agent_rollout_halted", expect.objectContaining({ serverId: "a", reason: "not-back" }));
+  });
+
+  it("goes on by itself once the stuck agent is on the new version, or its server is protected from fleet-wide operations", async () => {
+    const { rows, tick, applyAuto } = make({ rows: [row("a", "0.1.0"), row("b", "0.1.0"), row("c", "0.1.0")] });
+    const t0 = 7_000_000;
+    expect(await tick(t0)).toEqual({ action: "sent", serverId: "a" });
+    expect(await tick(t0 + 11 * 60_000)).toMatchObject({ action: "halted", serverId: "a" });
+    rows[0].agentVersion = "0.2.0"; // the owner updated it by hand
+    expect(await tick(t0 + 12 * 60_000)).toEqual({ action: "sent", serverId: "b" });
+    expect(await tick(t0 + 24 * 60_000)).toMatchObject({ action: "halted", serverId: "b" });
+    rows[1].bulkProtected = true; // or left it out of the rollout
+    expect(await tick(t0 + 25 * 60_000)).toEqual({ action: "sent", serverId: "c" });
+    expect(applyAuto.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(["a", "b", "c"]);
   });
 
   it("never updates a protected server by itself", async () => {
@@ -122,31 +156,6 @@ describe("AgentRolloutService", () => {
     expect(applyAuto.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(["b"]);
   });
 
-  it("an agent that never comes back does not stall the fleet: after the settle time the next one goes first", async () => {
-    const { applyAuto, tick } = make({ rows: [row("a", "0.1.0"), row("b", "0.1.0")] });
-    const t0 = 5_000_000;
-    expect(await tick(t0)).toEqual({ action: "sent", serverId: "a" });
-    expect(await tick(t0 + 9 * 60_000)).toEqual({ action: "waiting-agent", serverId: "a" });
-    expect(await tick(t0 + 11 * 60_000)).toEqual({ action: "sent", serverId: "b" }); // a goes to the back of the line
-    expect(applyAuto.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(["a", "b"]);
-  });
-
-  it("gives up on an agent after three failed attempts at the same release", async () => {
-    const { applyAuto, rows, tick } = make({ rows: [row("a", "0.1.0"), row("b", "0.1.0")] });
-    let t = 10_000_000;
-    const sent = async () => {
-      const r = await tick(t);
-      t += 11 * 60_000; // past the settle time
-      return r;
-    };
-    expect(await sent()).toEqual({ action: "sent", serverId: "a" });
-    expect(await sent()).toEqual({ action: "sent", serverId: "b" });
-    rows[1].agentVersion = "0.2.0"; // b recovered, a never does
-    expect(await sent()).toEqual({ action: "sent", serverId: "a" }); // a: attempt 2
-    expect(await sent()).toEqual({ action: "sent", serverId: "a" }); // a: attempt 3
-    expect(await sent()).toEqual({ action: "idle" }); // out of attempts: left alone, still shown in the notice
-    expect(applyAuto.mock.calls.filter((c) => (c[0] as { id: string }).id === "a")).toHaveLength(3);
-  });
 
   it("waits while the hub is behind the published release, without fetching the manifest", async () => {
     const { svc, applyAuto, update } = make({ rows: [row("a", "0.1.0")], hubBehind: true });
@@ -173,7 +182,7 @@ describe("AgentRolloutService", () => {
       requests: [1, 2, 3].map(() => ({ target: "a", createdAt: old, meta: { to: "0.2.0" } })),
     });
     const now = 3 * 60 * 60_000; // old enough to be settled, recent enough to count
-    expect(await exhausted.svc.tick(now)).toEqual({ action: "idle" });
+    expect(await exhausted.svc.tick(now)).toMatchObject({ action: "halted", serverId: "a" }); // tries that did not take: the rollout waits for the owner
     expect(exhausted.update.verifyLatestEntry).not.toHaveBeenCalled();
   });
 
@@ -185,7 +194,7 @@ describe("AgentRolloutService", () => {
     });
     expect(await svc.tick(now)).toEqual({ action: "waiting-agent", serverId: "a" });
     expect(applyAuto).not.toHaveBeenCalled();
-    expect(await svc.tick(now + 9 * 60_000)).toEqual({ action: "sent", serverId: "b" }); // past the settle time
+    expect(await svc.tick(now + 9 * 60_000)).toMatchObject({ action: "halted", serverId: "a", reason: "not-back" }); // past the settle time: stop, not move on
   });
 
   it("skips offline agents (they are retried once they reconnect) and reports no manifest as unavailable", async () => {

@@ -328,5 +328,14 @@
     "server": "Server",
     "security": "Security",
     "updates": "Updates"
+  },
+  "agentRollout": {
+    "halted": {
+      "title": "Agent rollout stopped at {server}",
+      "summaryFailed": "The agent on {server} could not update to {version}. The automatic rollout stopped there; the other agents wait until this one is on {version} or the server is protected.",
+      "summaryNotBack": "The agent on {server} is not back on {version} after the update was sent. The automatic rollout stopped there; the other agents wait until this one is on {version} or the server is protected."
+    },
+    "field": { "version": "Version", "step": "Step", "error": "Reason" },
+    "link": { "openServer": "Open server" }
   }
 }
