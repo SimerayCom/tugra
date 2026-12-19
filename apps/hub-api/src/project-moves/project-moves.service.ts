@@ -442,7 +442,8 @@ export class ProjectMovesService {
     delete plan.undoUntil; // each press of Undo gets a fresh deadline (set by the runner before it stops anything); the stages already done are kept
     const won = await this.prisma.projectMove.updateMany({
       where: { id, phase: "FAILED" },
-      data: { phase: "ROLLING_BACK", plan: plan as unknown as Prisma.InputJsonValue, finishedAt: null, ownerId: null, heartbeatAt: null },
+      // the owner's "dealt with" mark was about how the move had ended: an undo is a new outcome to look at (the note stays)
+      data: { phase: "ROLLING_BACK", plan: plan as unknown as Prisma.InputJsonValue, finishedAt: null, ownerId: null, heartbeatAt: null, completedAt: null, completedBy: null },
     });
     if (won.count !== 1) throw conflict("move_not_rollbackable", "only a failed move can be undone");
     await this.audit.log({ actor: userId, action: "project.move.owner-rollback", target: row.projectId, meta: { moveId: id, failure: row.failureReason ?? null } });

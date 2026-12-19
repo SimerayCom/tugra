@@ -101,6 +101,17 @@ describe("origin-lock files on the server (real sh)", () => {
     expect(readdirSync(dir).filter((f) => f.startsWith("tugra-origin-"))).toEqual([]);
   });
 
+  it("keeps a per-app file a container names only by its TLS option (the own certificate was cleared from the settings)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "olk-"));
+    const file = join(dir, "tugra-origin-a1.yml");
+    writeFileSync(file, "in use");
+    const script = buildOriginLockFilesScript(originLockFiles([]));
+    run(script, dir, [`traefik.http.routers.r.tls.options=${originLockAppAopOption("a1")}@file,traefik.http.routers.r.middlewares=tugra-cloudflare-ip@file`]);
+    expect(readFileSync(file, "utf8")).toBe("in use");
+    run(script, dir, ["traefik.http.routers.r.tls.options=tugra-cloudflare-aop@file"]); // redeployed onto the shared option
+    expect(readdirSync(dir).filter((f) => f.startsWith("tugra-origin-"))).toEqual([]);
+  });
+
   it("writes the files in place, rewrites only what changed, and removes per-app files no locked app needs (keeping other servers' apps)", () => {
     const dir = mkdtempSync(join(tmpdir(), "olk-"));
     writeFileSync(join(dir, "tugra-origin-gone.yml"), "old");
@@ -250,7 +261,15 @@ describe("Authenticated Origin Pulls with the owner's own certificate", () => {
     const body = f.apps[0].body;
     expect(body).toContain(`tls:\n  options:\n    ${originLockAppAopOption("a1")}:\n      clientAuth:\n        clientAuthType: RequireAndVerifyClientCert\n        caFiles:\n          - |\n`);
     for (const line of ca.split("\n")) expect(body).toContain(`            ${line}\n`);
-    expect(body).not.toContain("middlewares:");
+    // the file defines its allowlist too (Cloudflare's ranges only here): a container deployed with either name keeps it defined
+    expect(body).toContain("    tugra-origin-a1-ip:");
+  });
+
+  it("every per-app file defines both its names: an app with operator addresses and no own certificate gets the TLS option on Cloudflare's CA", () => {
+    const f = originLockFiles([{ id: "b2", ipAllowlist: ["cloudflare", "203.0.113.7"], cloudflareAop: false }]);
+    expect(f.apps[0].body).toContain("    tugra-origin-b2-ip:");
+    expect(f.apps[0].body).toContain(`    ${originLockAppAopOption("b2")}:`);
+    for (const line of CLOUDFLARE_ORIGIN_PULL_CA.trim().split("\n")) expect(f.apps[0].body).toContain(`            ${line}\n`);
   });
 
   it("an app with operator addresses and its own certificate keeps both in its one file", () => {

@@ -1954,7 +1954,8 @@ function runContainerArgs(app: AppSpec, version: string, name: string, opts: { n
 
   // Extra published ports (beyond the ingress hostPort) — raw host:container TCP/UDP maps, on 127.0.0.1 when loopback-bound.
   const extraPortArgs = (app.extraPorts ?? [])
-    .map((p) => `-p ${extraPortPublish(p)}`)
+    // an IPv6 address is written in brackets, a shell glob: quoted (the other values are bare digits and dots, kept byte-identical)
+    .map((p) => { const v = extraPortPublish(p); return `-p ${v.includes("[") ? shq(v) : v}`; })
     .join(" ");
 
   // Docker network aliases — extra DNS names other containers resolve this one by. Only emitted when the
@@ -3054,8 +3055,9 @@ export function originLockWriteSteps(files: OriginLockFiles): string[] {
     `  for f in ${PROXY_DYNAMIC_DIR}/${ORIGIN_LOCK_APP_FILE_PREFIX}*.yml; do`,
     `    [ -e "$f" ] || continue`,
     `    case "\${f##*/}" in ${[...keep, "''"].join("|")}) continue ;; esac`,
-    `    __olk_mw="\${f##*/}"; __olk_mw="\${__olk_mw%.yml}-ip@file"`,
-    `    case "$__olk_used" in *"$__olk_mw"*) ;; *) rm -f "$f" ;; esac`,
+    // a file stays while any container still names one of its definitions (the allowlist or the TLS option)
+    `    __olk_n="\${f##*/}"; __olk_n="\${__olk_n%.yml}"`,
+    `    case "$__olk_used" in *"$__olk_n-ip@file"*|*"$__olk_n-aop@file"*) ;; *) rm -f "$f" ;; esac`,
     `  done`,
     `fi`,
   ];

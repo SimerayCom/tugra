@@ -6131,6 +6131,19 @@ describe("ApplicationsService.clone", () => {
     expect(res.app).toBeDefined();
   });
 
+  it("a clone that keeps the Cloudflare lock keeps Authenticated Origin Pulls and the owner's certificate; one that drops the lock turns it off", async () => {
+    const locked = { ...src, ipAllowlist: ["cloudflare"], cloudflareAop: true, cloudflareAopCa: "PEM" };
+    const a = clonePrisma({ application: { findUnique: jest.fn().mockResolvedValue(locked), create: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ ...data, id: "clone1", createdAt: new Date() })) } });
+    await make(a.prisma, {}, {} as AgentWsServer).clone("u1", "src1", {});
+    expect((a.prisma.application.create as jest.Mock).mock.calls[0][0].data).toMatchObject({ ipAllowlist: ["cloudflare"], cloudflareAop: true, cloudflareAopCa: "PEM" });
+    const b = clonePrisma({
+      application: { findUnique: jest.fn().mockResolvedValue(locked), create: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ ...data, id: "clone1", createdAt: new Date() })) },
+      server: { findUnique: jest.fn().mockResolvedValue({ ...server, proxyBind: "loopback" }) },
+    });
+    await make(b.prisma, {}, {} as AgentWsServer).clone("u1", "src1", {});
+    expect((b.prisma.application.create as jest.Mock).mock.calls[0][0].data).toMatchObject({ ipAllowlist: [], cloudflareAop: false });
+  });
+
   it("emits unknown container health for a fresh clone (no containers yet)", async () => {
     const { prisma } = clonePrisma();
     const res = await make(prisma, {}, {} as AgentWsServer).clone("u1", "src1", {});

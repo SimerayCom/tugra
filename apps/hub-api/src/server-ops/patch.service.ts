@@ -32,6 +32,8 @@ const CHECK_TIMEOUT_MS = 120_000;
 export const CHECK_STALE_HOURS = 24;
 /** Servers one scheduled pass checks at most (the pass runs every half hour). */
 export const CHECK_STALE_BATCH = 5;
+/** Due servers one pass reads to find those with a live agent. */
+export const CHECK_STALE_SCAN = 200;
 // In-container `timeout` backstop for the CHECK helper: BELOW the hub timeout so a slow check is killed cleanly
 // in-container (clean marker, not a hub-side timeout).
 const CHECK_HOST = { deadlineSec: 100, killSec: 5 };
@@ -227,6 +229,8 @@ export class PatchService {
    */
   private async recordCheck(serverId: string, r: { updates?: PatchInfo; error?: string }): Promise<void> {
     const u = r.updates;
+    // a check taken while an update runs sees a half-applied list: the last complete result stands
+    if (u?.applyRunning) return;
     const error = r.error ?? (!u ? "failed" : !u.supported ? "unsupported" : u.checkFailed ? "check_failed" : null);
     const data = error
       ? { patchCheckedAt: new Date(), patchError: error }
@@ -247,10 +251,12 @@ export class PatchService {
     const due = await this.prisma.server.findMany({
       where: { status: "ONLINE", bulkProtected: false, OR: [{ patchCheckedAt: null }, { patchCheckedAt: { lt: before } }] },
       orderBy: { patchCheckedAt: { sort: "asc", nulls: "first" } },
-      take: CHECK_STALE_BATCH,
+      // read a wider slice and keep the first ones with a live agent: servers whose agent is away never answer (and so are never
+      // stamped), and taking only the first few would let them hold every other server back
+      take: CHECK_STALE_SCAN,
       select: { id: true },
     });
-    const targets = due.map((s) => s.id).filter((id) => this.agentWs.isOnline(id));
+    const targets = due.map((s) => s.id).filter((id) => this.agentWs.isOnline(id)).slice(0, CHECK_STALE_BATCH);
     await mapPool(targets, FLEET_CHECK_CONCURRENCY, (id) => this.checkOne(id));
     if (targets.length > 0) await this.audit.log({ actor: "system", action: "server.patch.check.scheduled", target: targets.join(","), meta: { count: targets.length } });
     return targets.length;

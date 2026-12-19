@@ -8,40 +8,51 @@ const MiB = 1024 ** 2;
 const GiB = 1024 ** 3;
 
 describe("in-place memory check: the script on a real sh", () => {
-  const run = (meminfo: string | null, stats: string, id = "abc123"): string => {
+  const A = "a".repeat(64);
+  const B = "b".repeat(64);
+  const MI = "MemTotal:        4000000 kB\nMemFree:          100000 kB\nMemAvailable:    1000000 kB\n";
+  /** A docker whose one `stats` call answers for the containers in `uses` (short id + use, as `--format '{{.ID}} {{.MemUsage}}'` prints). */
+  const run = (meminfo: string | null, uses: Record<string, string>, ids: string[]): { out: string; args: string } => {
     const dir = mkdtempSync(join(tmpdir(), "ip-mem-"));
     const mi = join(dir, "meminfo");
     if (meminfo !== null) writeFileSync(mi, meminfo);
-    // a docker that answers `stats` for the one container asked about, and logs its arguments
-    writeFileSync(join(dir, "docker"), `#!/bin/sh\necho "$@" >> "${dir}/args"\n[ "$1" = stats ] && [ "$5" = "${id}" ] && printf '%s\\n' ${JSON.stringify(stats)}\nexit 0\n`);
+    const table = Object.entries(uses).map(([id, u]) => `${id} ${u}`).join("\n");
+    writeFileSync(join(dir, "table"), table);
+    writeFileSync(
+      join(dir, "docker"),
+      `#!/bin/sh\nfor a in "$@"; do echo "[$a]" >> "${dir}/args"; done\n[ "$1" = stats ] || exit 9\nshift 4\nfor id in "$@"; do grep "^$id " "${dir}/table" | while read -r full u; do echo "$(printf %s "$full" | cut -c1-12) $u / 3.8GiB"; done; done\nexit 0\n`,
+    );
     chmodSync(join(dir, "docker"), 0o755);
-    return execFileSync("sh", ["-c", buildMemoryReadScript(id.split(","), mi)], { env: { PATH: `${dir}:/usr/bin:/bin` }, encoding: "utf8" });
+    const out = execFileSync("sh", ["-c", buildMemoryReadScript(ids, mi)], { env: { PATH: `${dir}:/usr/bin:/bin` }, encoding: "utf8" });
+    let args = "";
+    try {
+      args = execFileSync("cat", [join(dir, "args")], { encoding: "utf8" });
+    } catch {
+      args = "";
+    }
+    return { out, args };
   };
 
   it("reads MemAvailable, MemTotal and the container's use", () => {
-    const out = run("MemTotal:        4000000 kB\nMemFree:          100000 kB\nMemAvailable:    1000000 kB\n", "312.5MiB / 3.8GiB");
-    expect(parseMemoryRead(out)).toEqual({ avail: 1000000 * 1024, total: 4000000 * 1024, use: Math.round(312.5 * MiB) });
+    const { out } = run(MI, { [A]: "312.5MiB" }, [A]);
+    expect(parseMemoryRead(out, [A])).toEqual({ avail: 1000000 * 1024, total: 4000000 * 1024, use: Math.round(312.5 * MiB) });
   });
 
-  it("a container docker cannot read leaves the use unknown; a box without meminfo is unreadable", () => {
-    expect(parseMemoryRead(run("MemTotal: 4000000 kB\nMemAvailable: 1000000 kB\n", ""))?.use).toBeNull();
-    expect(parseMemoryRead(run(null, "10MiB / 1GiB"))).toBeNull();
+  it("asks docker once for every container of a service and sums them; one that does not answer makes the use unknown", () => {
+    const { out, args } = run(MI, { [A]: "100MiB", [B]: "1.5GiB" }, [A, B]);
+    expect(args.match(/\[stats\]/g)).toHaveLength(1);
+    expect(parseMemoryRead(out, [A, B])?.use).toBe(100 * MiB + 1.5 * GiB);
+    expect(parseMemoryRead(run(MI, { [A]: "100MiB" }, [A, B]).out, [A, B])?.use).toBeNull();
   });
 
-  it("sums the use of every container of a service; one that cannot be read makes the use unknown", () => {
-    const mi = "MemTotal: 4000000 kB\nMemAvailable: 1000000 kB\n";
-    const dir = mkdtempSync(join(tmpdir(), "ip-mem-"));
-    writeFileSync(join(dir, "meminfo"), mi);
-    writeFileSync(join(dir, "docker"), `#!/bin/sh\ncase "$5" in a) echo "100MiB / 4GiB";; b) echo "1.5GiB / 4GiB";; esac\nexit 0\n`);
-    chmodSync(join(dir, "docker"), 0o755);
-    const sh = (ids: string[]) => execFileSync("sh", ["-c", buildMemoryReadScript(ids, join(dir, "meminfo"))], { env: { PATH: `${dir}:/usr/bin:/bin` }, encoding: "utf8" });
-    expect(parseMemoryRead(sh(["a", "b"]))?.use).toBe(100 * MiB + 1.5 * GiB);
-    expect(parseMemoryRead(sh(["a", "gone"]))?.use).toBeNull();
+  it("a box without meminfo is unreadable", () => {
+    expect(parseMemoryRead(run(null, { [A]: "10MiB" }, [A]).out, [A])).toBeNull();
   });
 
-  it("passes the container id quoted, whatever it holds", () => {
-    const out = run("MemTotal: 4000000 kB\nMemAvailable: 1000000 kB\n", "1GiB / 4GiB", "x'; touch /tmp/no; '");
-    expect(parseMemoryRead(out)?.use).toBe(GiB);
+  it("passes each container id quoted, whatever it holds", () => {
+    const odd = "x'; touch /tmp/no; '";
+    const { args } = run(MI, {}, [odd]);
+    expect(args).toContain(`[${odd}]`);
   });
 });
 

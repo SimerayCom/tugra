@@ -625,9 +625,31 @@ describe("PatchService: the last update check is kept on the server", () => {
     const where = findMany.mock.calls[0][0];
     expect(where.where).toEqual({ status: "ONLINE", bulkProtected: false, OR: [{ patchCheckedAt: null }, { patchCheckedAt: { lt: new Date("2026-12-19T03:00:00Z") } }] });
     expect(where.orderBy).toEqual({ patchCheckedAt: { sort: "asc", nulls: "first" } });
-    expect(where.take).toBe(5);
+    expect(where.take).toBe(200);
     expect(sendCommand.mock.calls.map((c) => c[0]).sort()).toEqual(["s1", "s3"]);
     expect(update).toHaveBeenCalledTimes(2);
     expect((audit.log as jest.Mock).mock.calls.at(-1)?.[0]).toMatchObject({ actor: "system", action: "server.patch.check.scheduled", meta: { count: 2 } });
+  });
+});
+
+describe("PatchService: the scheduled pass is never held back by servers whose agent is away", () => {
+  it("checks the first five due servers with a live agent, however many away ones come first", async () => {
+    const ids = [...Array.from({ length: 8 }, (_, i) => `away${i}`), "s1", "s2", "s3", "s4", "s5", "s6"];
+    const prisma = { server: { findMany: jest.fn().mockResolvedValue(ids.map((id) => ({ id }))), update: jest.fn().mockResolvedValue({}) } } as unknown as PrismaService;
+    const ok = "TUGRA_HOST_ENTERED\nTUGRA_MGR=apt\nTUGRA_UPGRADABLE\nListing...\n";
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: ok });
+    const agentWs = { isOnline: jest.fn((id: string) => !id.startsWith("away")), sendCommand } as unknown as AgentWsServer;
+    expect(await make(prisma, {}, agentWs).checkStale(new Date("2026-12-20T03:00:00Z"))).toBe(5);
+    expect(sendCommand.mock.calls.map((c) => c[0]).sort()).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+  });
+
+  it("does not store a check taken while an update runs", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const agentWs = { isOnline: jest.fn().mockReturnValue(true), sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "TUGRA_HOST_ENTERED\nTUGRA_MGR=apt\nTUGRA_PATCH_RUNNING\nTUGRA_UPGRADABLE\nListing...\n" }) } as unknown as AgentWsServer;
+    const info = await make(prisma, access, agentWs).checkUpdates("u1", "s1");
+    expect(info.applyRunning).toBe(true);
+    expect(update).not.toHaveBeenCalled();
   });
 });

@@ -1187,7 +1187,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const rt = await this.alignAppRuntime(userId, row, item);
     if (rt.state !== "same") return this.runtimeSkip(item, rt, save);
     // a copy the box has no memory for beside Coolify's container is not started next to it: it is switched instead (see inplace-memory.ts)
-    if (!item.exclusive && !item.afterSwitch && !(await this.copyFitsBeside(serverId, [ctr.id]))) {
+    // (only before its copy was started: a retried step must not count the copy's own memory against it)
+    if (!item.exclusive && !item.afterSwitch && !item.startedAt && !(await this.copyFitsBeside(serverId, [ctr.id]))) {
       item.afterSwitch = true;
       item.switchReason = "memory";
     }
@@ -1212,7 +1213,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
   /** Free memory on the box for a copy that uses what Coolify's container uses now; a box or a container that cannot be read is judged as before. */
   private async copyFitsBeside(serverId: string, containerIds: readonly string[]): Promise<boolean> {
-    const read = await this.run(serverId, buildMemoryReadScript(containerIds), parseMemoryRead);
+    const read = await this.run(serverId, buildMemoryReadScript(containerIds), (o) => parseMemoryRead(o, containerIds));
     return copyFits(read) !== false;
   }
 
@@ -1345,7 +1346,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     }
 
     // 4. the compose stack adopted as a deployment, and (when nothing is shared, and the box has the memory for a second copy) started next to Coolify's
-    if (!item.exclusive && !item.afterSwitch && !(await this.copyFitsBeside(serverId, members.map((m) => m.container.id)))) {
+    if (!item.exclusive && !item.afterSwitch && !item.startedAt && !item.adoptDeploymentId && !(await this.copyFitsBeside(serverId, members.map((m) => m.container.id)))) {
       item.afterSwitch = true;
       item.switchReason = "memory";
     }

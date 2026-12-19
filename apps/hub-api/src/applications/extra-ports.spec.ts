@@ -89,7 +89,7 @@ describe("extra port binding", () => {
     const ok = (p: Record<string, unknown>, more: Record<string, unknown>[] = []) => SetExtraPortsSchema.safeParse({ ports: [{ hostPort: 9000, containerPort: 9000, ...p }, ...more] }).success;
     expect(ok({ hostIp: "10.0.0.5" })).toBe(true);
     expect(ok({ hostIp: "fd00::7" })).toBe(true);
-    for (const bad of ["0.0.0.0", "::", "10.0.0", "example.com", "10.0.0.5 "]) expect(ok({ hostIp: bad })).toBe(false);
+    for (const bad of ["0.0.0.0", "::", "10.0.0", "example.com", "10.0.0.5 ", "::ffff:0.0.0.0", "fe80::1%eth0"]) expect(ok({ hostIp: bad })).toBe(false);
     expect(ok({ hostIp: "10.0.0.5", bind: "loopback" })).toBe(false);
     expect(ok({ hostPortEnd: 9010 })).toBe(true);
     expect(ok({ hostPortEnd: 8999 })).toBe(false);
@@ -102,5 +102,10 @@ describe("extra port binding", () => {
   it("a move reserves every host port of a range", () => {
     const r = collectReservedPorts([{ id: "o", hostPort: null, portMappings: [], extraPorts: [{ hostPort: 7000, hostPortEnd: 7002, containerPort: 7000, protocol: "tcp" }] }], [], "x");
     expect([...r].sort()).toEqual([7000, 7001, 7002]);
+  });
+
+  it("quotes an IPv6-bound port on the run line (its brackets are a shell glob)", () => {
+    const s = buildRunScript({ ...base, domain: null, extraPorts: [{ hostPort: 8080, containerPort: 80, protocol: "tcp", hostIp: "fd00::7" }] }, "v1", false);
+    expect(s).toContain("-p '[fd00::7]:8080:80'");
   });
 });

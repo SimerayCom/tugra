@@ -28,10 +28,14 @@ export interface ExtraPort {
 
 /** A host address an extra port may be bound to: a literal IPv4/IPv6 address, never the unspecified one (that is "public"). */
 export function isBindableHostIp(ip: string): boolean {
+  // a zone id (`fe80::1%eth0`) is not one address of the server's that docker binds
+  if (ip.includes("%")) return false;
   const v = isIP(ip);
   if (v === 4) return ip !== "0.0.0.0";
-  // IPv6: refused when every group is zero (`::`, `0:0::0`, ...)
-  return v === 6 && !ip.split(":").every((g) => g === "" || /^0+$/.test(g));
+  if (v !== 6) return false;
+  // IPv6: refused when every group is zero (`::`, `0:0::0`, ...), and the IPv4-mapped unspecified address (`::ffff:0.0.0.0`)
+  if (/^::ffff:0\.0\.0\.0$/i.test(ip)) return false;
+  return !ip.split(":").every((g) => g === "" || /^0+$/.test(g));
 }
 
 /** A valid range end for a start port and its container port, or false. */

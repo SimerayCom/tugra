@@ -386,7 +386,7 @@ export const AppViewSchema = z.object({
   hostPort: z.number().nullable(),
   hostPortBind: z.enum(["public", "loopback"]), // "loopback": the host port is published on the server's loopback address only
   containerPort: z.number().nullable(),
-  extraPorts: z.array(z.object({ hostPort: z.number(), containerPort: z.number(), protocol: z.enum(["tcp", "udp"]), bind: z.enum(["public", "loopback"]).optional() })),
+  extraPorts: z.array(z.object({ hostPort: z.number(), hostPortEnd: z.number().optional(), containerPort: z.number(), protocol: z.enum(["tcp", "udp"]), bind: z.enum(["public", "loopback"]).optional(), hostIp: z.string().optional() })),
   networkAliases: z.array(z.string()),
   stopGracePeriodSec: z.number().nullable(), // graceful-stop window; null = Docker default (10s)
   drainSec: z.number().nullable(), // ROLLING only: seconds both containers serve before the old is stopped
@@ -1158,6 +1158,9 @@ export class ApplicationsService {
           gzip: src.gzip,
           forwardAuth: src.forwardAuth,
           ipAllowlist: dropLock ? src.ipAllowlist.filter((e) => e !== CLOUDFLARE_ALLOWLIST_ENTRY) : src.ipAllowlist,
+          // Authenticated Origin Pulls goes with the lock it sits on (a clone that keeps the lock is not weaker than its source)
+          cloudflareAop: dropLock ? false : src.cloudflareAop,
+          cloudflareAopCa: src.cloudflareAopCa,
           basicAuthUsers: src.basicAuthUsers ?? Prisma.JsonNull, // clone the auth users (hashes only)
           pathPrefix: src.pathPrefix,
           stripPrefix: src.stripPrefix,

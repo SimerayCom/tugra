@@ -144,12 +144,20 @@ export function originLockFiles(apps: ReadonlyArray<{ id: string; ipAllowlist: r
     // the owner's own origin-pull certificate, parsed again here: a stored text that no longer parses defines no option (fail-closed)
     const ca = a.cloudflareAop && a.cloudflareAopCa ? normalizeAopCa(a.cloudflareAopCa) : null;
     if (!own.length && !ca) continue;
+    // A per-app file always defines BOTH of its names, whatever the app's current settings need: a running container keeps naming what it
+    // was deployed with until its next deploy, and a file that lost one of them (operator addresses removed, the own certificate cleared)
+    // would drop that container's router at once. The allowlist is Cloudflare's ranges plus the operator's own (none: Cloudflare's only), the
+    // TLS option the owner's certificate (none: Cloudflare's shared one), so each name always means what the current settings mean.
     out.push({
       name: originLockAppFile(a.id),
       body: [
         head,
-        ...(own.length ? ["http:", "  middlewares:", ...allowListYaml(originLockAppMiddleware(a.id), [...new Set([...ranges, ...own])])] : []),
-        ...(ca ? ["tls:", "  options:", ...clientAuthYaml(originLockAppAopOption(a.id), ca)] : []),
+        "http:",
+        "  middlewares:",
+        ...allowListYaml(originLockAppMiddleware(a.id), [...new Set([...ranges, ...own])]),
+        "tls:",
+        "  options:",
+        ...clientAuthYaml(originLockAppAopOption(a.id), ca ?? CLOUDFLARE_ORIGIN_PULL_CA),
         "",
       ].join("\n"),
     });

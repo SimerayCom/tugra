@@ -95,7 +95,9 @@ const VAR_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:[:?-][^}]*)?\}|\$([A-Za-z_][A-Za-
 
 function collectVars(node: unknown, out: Set<string>): void {
   if (typeof node === "string") {
-    for (const m of node.matchAll(VAR_RE)) out.add(m[1] ?? m[2]);
+    // `$$` is a literal dollar under --no-interpolate (`pa$$w0rd` is a value, not a variable): dropped first, so no fragment of a literal
+    // value is ever read as a variable name (and returned as one)
+    for (const m of node.replaceAll("$$", "").matchAll(VAR_RE)) out.add(m[1] ?? m[2]);
   } else if (Array.isArray(node)) {
     for (const x of node) collectVars(x, out);
   } else if (node && typeof node === "object") {

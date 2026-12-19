@@ -23,7 +23,11 @@ export function buildMemoryReadScript(containerIds: readonly string[], meminfo =
   return [
     "set -u",
     `awk '/^MemAvailable:/{a=$2*1024} /^MemTotal:/{t=$2*1024} END{if(a>0&&t>0)printf "TUGRA_MEM %.0f %.0f\\n",a,t}' ${shq(meminfo)} 2>/dev/null`,
-    ...containerIds.map((id) => `u=$(docker stats --no-stream --format '{{.MemUsage}}' ${shq(id)} 2>/dev/null | head -n 1); printf 'TUGRA_MEMUSE %s\\n' "\${u%% /*}"`),
+    // one `docker stats` for every container (each sample takes about a second: one call per container would not fit a large stack in
+    // the read's time); a line per container: its short id and what it uses
+    containerIds.length === 0
+      ? ":"
+      : `docker stats --no-stream --format '{{.ID}} {{.MemUsage}}' ${containerIds.map(shq).join(" ")} 2>/dev/null | while read -r i u _; do printf 'TUGRA_MEMUSE %s %s\\n' "$i" "$u"; done`,
     "",
   ].join("\n");
 }
@@ -38,10 +42,12 @@ export function parseDockerSize(s: string): number | null {
   return f === undefined ? null : Math.round(Number(m[1]) * f);
 }
 
-export function parseMemoryRead(out: string): MemoryRead | null {
+/** The read's output for the containers asked about (full ids): the use is their sum, or null when any of them did not answer. */
+export function parseMemoryRead(out: string, containerIds: readonly string[]): MemoryRead | null {
   const mem = /^TUGRA_MEM (\d+) (\d+)$/m.exec(out);
   if (!mem) return null;
-  const uses = [...out.matchAll(/^TUGRA_MEMUSE (.*)$/gm)].map((m) => parseDockerSize(m[1]));
+  const lines = [...out.matchAll(/^TUGRA_MEMUSE ([0-9a-f]{12,64}) (\S+)$/gm)].map((m) => ({ id: m[1], use: parseDockerSize(m[2]) }));
+  const uses = containerIds.map((full) => lines.find((l) => full.startsWith(l.id) || l.id.startsWith(full))?.use ?? null);
   const use = uses.length > 0 && uses.every((u) => u !== null) ? (uses as number[]).reduce((a, b) => a + b, 0) : null;
   return { avail: Number(mem[1]), total: Number(mem[2]), use };
 }

@@ -472,8 +472,9 @@ export class Box implements InPlaceWorld {
     if (s.includes("TUGRA_MEMUSE")) {
       if (!this.memory) return "";
       const mem = this.memory;
-      const ids = [...s.matchAll(/docker stats --no-stream --format '\{\{\.MemUsage\}\}' '([^']+)'/g)].map((m) => m[1]);
-      return [`TUGRA_MEM ${mem.avail} ${mem.total}`, ...ids.map((id) => `TUGRA_MEMUSE ${mem.use.has(id) ? `${mem.use.get(id)}B` : ""}`)].join("\n");
+      const call = /docker stats --no-stream --format '\{\{\.ID\}\} \{\{\.MemUsage\}\}' ([^|]+)\|/.exec(s)?.[1] ?? "";
+      const ids = [...call.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+      return [`TUGRA_MEM ${mem.avail} ${mem.total}`, ...ids.filter((id) => mem.use.has(id)).map((id) => `TUGRA_MEMUSE ${id.slice(0, 12)} ${mem.use.get(id)}B`)].join("\n");
     }
     if (s.includes("TUGRA_IP_BOX_END") && this.censusFails) return "TUGRA_IP_BOX|FAIL";
     const census = this.census.reply(s, () => this.censusOut());

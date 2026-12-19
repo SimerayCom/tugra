@@ -20004,11 +20004,13 @@ export interface operations {
                         containerPort: number | null;
                         extraPorts: {
                             hostPort: number;
+                            hostPortEnd?: number;
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
                             /** @enum {string} */
                             bind?: "public" | "loopback";
+                            hostIp?: string;
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -20397,11 +20399,13 @@ export interface operations {
                         containerPort: number | null;
                         extraPorts: {
                             hostPort: number;
+                            hostPortEnd?: number;
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
                             /** @enum {string} */
                             bind?: "public" | "loopback";
+                            hostIp?: string;
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -20891,11 +20895,13 @@ export interface operations {
                         containerPort: number | null;
                         extraPorts: {
                             hostPort: number;
+                            hostPortEnd?: number;
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
                             /** @enum {string} */
                             bind?: "public" | "loopback";
+                            hostIp?: string;
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -21340,11 +21346,13 @@ export interface operations {
                         containerPort: number | null;
                         extraPorts: {
                             hostPort: number;
+                            hostPortEnd?: number;
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
                             /** @enum {string} */
                             bind?: "public" | "loopback";
+                            hostIp?: string;
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -28788,11 +28796,13 @@ export interface operations {
                             containerPort: number | null;
                             extraPorts: {
                                 hostPort: number;
+                                hostPortEnd?: number;
                                 containerPort: number;
                                 /** @enum {string} */
                                 protocol: "tcp" | "udp";
                                 /** @enum {string} */
                                 bind?: "public" | "loopback";
+                                hostIp?: string;
                             }[];
                             networkAliases: string[];
                             stopGracePeriodSec: number | null;
@@ -29166,11 +29176,13 @@ export interface operations {
                         containerPort: number | null;
                         extraPorts: {
                             hostPort: number;
+                            hostPortEnd?: number;
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
                             /** @enum {string} */
                             bind?: "public" | "loopback";
+                            hostIp?: string;
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -29613,11 +29625,13 @@ export interface operations {
                         containerPort: number | null;
                         extraPorts: {
                             hostPort: number;
+                            hostPortEnd?: number;
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
                             /** @enum {string} */
                             bind?: "public" | "loopback";
+                            hostIp?: string;
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -30118,11 +30132,13 @@ export interface operations {
                         containerPort: number | null;
                         extraPorts: {
                             hostPort: number;
+                            hostPortEnd?: number;
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
                             /** @enum {string} */
                             bind?: "public" | "loopback";
+                            hostIp?: string;
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -32381,11 +32397,13 @@ export interface operations {
                         containerPort: number | null;
                         extraPorts: {
                             hostPort: number;
+                            hostPortEnd?: number;
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
                             /** @enum {string} */
                             bind?: "public" | "loopback";
+                            hostIp?: string;
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;

@@ -482,6 +482,9 @@ describe("ProjectMovesService.rollback (the owner's undo of a failed move)", () 
     const call = t.prisma.projectMove.updateMany.mock.calls[0][0] as { where: Row; data: { phase: string; plan: { ownerRollback: boolean }; ownerId: null } };
     expect(call.where).toEqual({ id: "pm1", phase: "FAILED" });
     expect(call.data).toMatchObject({ phase: "ROLLING_BACK", ownerId: null });
+    // an undo is a new outcome: the owner's earlier "dealt with" mark no longer stands (the note is left as written)
+    expect(call.data).toMatchObject({ completedAt: null, completedBy: null });
+    expect(call.data).not.toHaveProperty("note");
     expect(call.data.plan.ownerRollback).toBe(true);
     expect(t.runner.run).toHaveBeenCalledWith("pm1");
     expect(t.audits.find((a) => a.action === "project.move.owner-rollback")).toMatchObject({ meta: { moveId: "pm1", failure: "partial_move" } });

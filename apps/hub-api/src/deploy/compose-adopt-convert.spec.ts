@@ -95,6 +95,11 @@ describe("converting an adopted compose project: what its files resolve to", () 
     expect(plan.policy.map((p) => p.rule)).toEqual(["host-bind"]);
   });
 
+  it("never reads a piece of a literal value as a variable ($$ is a literal dollar)", () => {
+    const p = planAdoptConversion("services:\n  app:\n    image: x\n    environment:\n      PASS: pa$$w0rd123\n      URL: http://$${HOST}:1\n      REAL: ${NAME}\n", "x");
+    expect(p.variables).toEqual(["NAME"]);
+  });
+
   it("a service built from a directory on the host blocks the conversion; an external volume keeps its own name", () => {
     const p = planAdoptConversion("services:\n  app:\n    build:\n      context: /srv/x\n    volumes:\n      - {type: volume, source: shared, target: /s}\nvolumes:\n  shared:\n    external: true\n", "x");
     expect(p.blockers).toEqual([{ code: "build_context", service: "app" }]);

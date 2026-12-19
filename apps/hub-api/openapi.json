@@ -16532,6 +16532,9 @@
                             "hostPort": {
                               "type": "number"
                             },
+                            "hostPortEnd": {
+                              "type": "number"
+                            },
                             "containerPort": {
                               "type": "number"
                             },
@@ -16548,6 +16551,9 @@
                                 "public",
                                 "loopback"
                               ]
+                            },
+                            "hostIp": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -18123,6 +18129,9 @@
                           "hostPort": {
                             "type": "number"
                           },
+                          "hostPortEnd": {
+                            "type": "number"
+                          },
                           "containerPort": {
                             "type": "number"
                           },
@@ -18139,6 +18148,9 @@
                               "public",
                               "loopback"
                             ]
+                          },
+                          "hostIp": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -19753,6 +19765,9 @@
                           "hostPort": {
                             "type": "number"
                           },
+                          "hostPortEnd": {
+                            "type": "number"
+                          },
                           "containerPort": {
                             "type": "number"
                           },
@@ -19769,6 +19784,9 @@
                               "public",
                               "loopback"
                             ]
+                          },
+                          "hostIp": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -21388,6 +21406,9 @@
                           "hostPort": {
                             "type": "number"
                           },
+                          "hostPortEnd": {
+                            "type": "number"
+                          },
                           "containerPort": {
                             "type": "number"
                           },
@@ -21404,6 +21425,9 @@
                               "public",
                               "loopback"
                             ]
+                          },
+                          "hostIp": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -33813,6 +33837,9 @@
                               "hostPort": {
                                 "type": "number"
                               },
+                              "hostPortEnd": {
+                                "type": "number"
+                              },
                               "containerPort": {
                                 "type": "number"
                               },
@@ -33829,6 +33856,9 @@
                                   "public",
                                   "loopback"
                                 ]
+                              },
+                              "hostIp": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -35306,6 +35336,9 @@
                           "hostPort": {
                             "type": "number"
                           },
+                          "hostPortEnd": {
+                            "type": "number"
+                          },
                           "containerPort": {
                             "type": "number"
                           },
@@ -35322,6 +35355,9 @@
                               "public",
                               "loopback"
                             ]
+                          },
+                          "hostIp": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -36869,6 +36905,9 @@
                             "hostPort": {
                               "type": "number"
                             },
+                            "hostPortEnd": {
+                              "type": "number"
+                            },
                             "containerPort": {
                               "type": "number"
                             },
@@ -36885,6 +36924,9 @@
                                 "public",
                                 "loopback"
                               ]
+                            },
+                            "hostIp": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -38517,6 +38559,9 @@
                           "hostPort": {
                             "type": "number"
                           },
+                          "hostPortEnd": {
+                            "type": "number"
+                          },
                           "containerPort": {
                             "type": "number"
                           },
@@ -38533,6 +38578,9 @@
                               "public",
                               "loopback"
                             ]
+                          },
+                          "hostIp": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -43135,6 +43183,9 @@
                           "hostPort": {
                             "type": "number"
                           },
+                          "hostPortEnd": {
+                            "type": "number"
+                          },
                           "containerPort": {
                             "type": "number"
                           },
@@ -43151,6 +43202,9 @@
                               "public",
                               "loopback"
                             ]
+                          },
+                          "hostIp": {
+                            "type": "string"
                           }
                         },
                         "required": [
