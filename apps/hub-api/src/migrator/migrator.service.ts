@@ -28,7 +28,7 @@ import { assertSafeDockerOptions } from "../deploy/docker-options-safety";
 import type { AdoptInput, AdoptStackInput } from "./dto";
 import { analyzeStacks, stackRefusalMessage, type DiscoveredStack } from "./stack-adopt";
 import { composeServiceNames } from "../deploy/compose-script";
-import { ComposeAdoptSchema, buildAdoptReadScript, parseAdoptRead, parseComposeAdopt, type ComposeAdopt } from "../deploy/compose-adopt";
+import { AdoptReadCollector, ComposeAdoptSchema, buildAdoptReadScript, parseComposeAdopt, type ComposeAdopt } from "../deploy/compose-adopt";
 import { autoFlagMultiline } from "../importer/env-auto-flags";
 
 const DISCOVER_TIMEOUT_MS = 30_000;
@@ -124,16 +124,21 @@ export class MigratorService {
     const workingDir = stack.workingDir as string;
     const paths = stack.configFiles;
     let read: { exitCode: number; output: string };
+    // the finished output is cut at 64 KiB, which a few small files pass as base64: the files are read from the live chunks
+    const collector = new AdoptReadCollector();
     try {
-      read = await this.agentWs.sendCommand(serverId, buildAdoptReadScript({ workingDir, files: paths.map((path) => ({ path, sha256: "", bytes: 0 })) }), "deploy", ADOPT_READ_TIMEOUT_MS);
+      read = await this.agentWs.sendCommand(serverId, buildAdoptReadScript({ workingDir, files: paths.map((path) => ({ path, sha256: "", bytes: 0 })) }), "deploy", ADOPT_READ_TIMEOUT_MS, collector.onChunk);
     } catch {
       throw new ServiceUnavailableException("could not adopt the stack (agent unavailable)");
     }
     if (read.output.includes("TUGRA_COMPOSE_UNAVAILABLE")) {
       throw new ServiceUnavailableException("this agent doesn't know its own image, so the stack's files can't be read; re-run the agent install command");
     }
-    const files = parseAdoptRead(read.output, paths.length);
+    const files = collector.read(read.output, paths.length);
     const unreadable = paths.filter((_, i) => !files[i].ok);
+    if (unreadable.length > 0 && collector.cutShort(read.output, paths.length)) {
+      throw new ServiceUnavailableException("the read of the compose files did not arrive whole from the server; try again, and check the server's connection if it happens again");
+    }
     if (read.exitCode !== 0 || unreadable.length > 0) {
       throw new BadRequestException(`could not read the compose file${unreadable.length > 1 ? "s" : ""} on the server (${unreadable.length > 0 ? unreadable.length : paths.length} missing or unreadable); the project can't be run by Tugra`);
     }

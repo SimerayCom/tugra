@@ -196,3 +196,48 @@ export function parseAdoptRead(output: string, count: number): AdoptFileRead[] {
   }
   return out;
 }
+
+/** Room for every file the read script prints (base64 is a third larger) and its marker lines; more than that is not collected. */
+const MAX_ADOPT_COLLECTED_CHARS = 4 * 1024 * 1024;
+
+/**
+ * Takes the read script's output in from the running agent command. The agent cuts a finished command's output at 64 KiB, which a few
+ * small compose files already pass as base64 (each up to 16 KB), so the files after the cut would read as missing. The live chunks are
+ * not cut: pass `onChunk` to the command, then call `read` with its finished output.
+ */
+export class AdoptReadCollector {
+  private readonly parts: string[] = [];
+  private size = 0;
+
+  readonly onChunk = (chunk: string): void => {
+    if (this.size > MAX_ADOPT_COLLECTED_CHARS) return;
+    this.size += chunk.length;
+    this.parts.push(chunk);
+  };
+
+  /** The text that holds the most file lines: the live chunks, or the finished output when no chunk came. */
+  private text(finalOutput: string, count: number): string {
+    const live = this.parts.join("");
+    return reportedFiles(live, count) >= reportedFiles(finalOutput, count) ? live : finalOutput;
+  }
+
+  read(finalOutput: string, count: number): AdoptFileRead[] {
+    return parseAdoptRead(this.text(finalOutput, count), count);
+  }
+
+  /** True when the output ended before the script reported on every file (a cut, not a missing file). */
+  cutShort(finalOutput: string, count: number): boolean {
+    return reportedFiles(this.text(finalOutput, count), count) < count;
+  }
+}
+
+/** How many of the `count` files the read script reported on (ok or missing). */
+function reportedFiles(output: string, count: number): number {
+  const seen = new Set<number>();
+  const re = new RegExp(`^${FILE_MARK} (\\d{1,2}) (ok|missing) `, "gm");
+  for (let m = re.exec(output); m; m = re.exec(output)) {
+    const i = Number(m[1]);
+    if (i >= 1 && i <= count) seen.add(i);
+  }
+  return seen.size;
+}

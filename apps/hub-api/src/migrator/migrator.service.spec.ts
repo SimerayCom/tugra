@@ -393,6 +393,45 @@ describe("MigratorService.adoptStack (a whole compose project, in place)", () =>
   }
   const dto = { project: "shop", name: "Shop" };
 
+  it("reads the files from the live output, so a project whose files pass 64 KB together can be adopted", async () => {
+    const files = ["/srv/shop/docker-compose.yml", "/srv/shop/a.yml", "/srv/shop/b.yml", "/srv/shop/c.yml"];
+    const big = (i: number) => `services:\n  extra${i}:\n    image: nginx\n` + `# ${"x".repeat(78)}\n`.repeat(200);
+    const whole = files
+      .map((_, i) => [`TUGRA_ADOPT_FILE ${i + 1} ok ${Buffer.byteLength(big(i))} ${"f".repeat(64)}`, "TUGRA_ADOPT_CONTENT_BEGIN", Buffer.from(big(i)).toString("base64"), "TUGRA_ADOPT_CONTENT_END"].join("\n"))
+      .join("\n") + "\n";
+    const discover = [
+      inspectLine({ name: "shop-web-1", image: "node:22", labels: labels("shop", "web", "/srv/shop", files.join(",")) }),
+    ].join("\n");
+    const { svc, agentWs, apps } = build({ discover });
+    (agentWs.sendCommand as jest.Mock).mockReset();
+    (agentWs.sendCommand as jest.Mock)
+      .mockResolvedValueOnce({ output: discover, exitCode: 0 })
+      .mockImplementationOnce(async (_s: string, _c: string, _cap: string, _t: number, onChunk?: (c: string) => void) => {
+        for (let k = 0; k < whole.length; k += 8192) onChunk?.(whole.slice(k, k + 8192));
+        return { output: whole.slice(0, 64 * 1024), exitCode: 0 };
+      });
+    await svc.adoptStack("u1", "s1", dto);
+    const arg = (apps.createAdoptedCompose as jest.Mock).mock.calls[0][1];
+    expect(arg.adopt.files).toHaveLength(4);
+    expect(arg.adopt.services.map((s: { name: string }) => s.name).sort()).toEqual(["extra0", "extra1", "extra2", "extra3", "web"]);
+  });
+
+  it("says the read was cut short (not that the files are missing) when the output did not arrive whole", async () => {
+    const { svc, agentWs } = build();
+    (agentWs.sendCommand as jest.Mock).mockReset();
+    const partial = ["TUGRA_ADOPT_FILE 1 ok 99 " + "e".repeat(64), "TUGRA_ADOPT_CONTENT_BEGIN", "c2VydmljZXM6"].join("\n");
+    (agentWs.sendCommand as jest.Mock).mockResolvedValueOnce({ output: hostOut(), exitCode: 0 }).mockResolvedValueOnce({ output: partial, exitCode: 0 });
+    // the file line came but its content did not finish: still adoptable (the content only adds declared services)
+    await expect(svc.adoptStack("u1", "s1", dto)).resolves.toMatchObject({ id: "app9" });
+    const { svc: svc2, agentWs: ws2 } = build();
+    (ws2.sendCommand as jest.Mock).mockReset();
+    const twoFiles = labels("shop", "web", "/srv/shop", "/srv/shop/docker-compose.yml,/srv/shop/b.yml");
+    (ws2.sendCommand as jest.Mock)
+      .mockResolvedValueOnce({ output: inspectLine({ name: "shop-web-1", image: "node:22", labels: twoFiles }), exitCode: 0 })
+      .mockResolvedValueOnce({ output: partial, exitCode: 0 });
+    await expect(svc2.adoptStack("u1", "s1", dto)).rejects.toThrow(/did not arrive whole/);
+  });
+
   it("registers the project without touching a container: only discover + a read-only file read run on the host", async () => {
     const { svc, agentWs, apps, audit, access } = build();
     const res = await svc.adoptStack("u1", "s1", dto);

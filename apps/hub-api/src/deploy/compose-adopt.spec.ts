@@ -7,6 +7,7 @@ import {
   buildAdoptReadScript,
   foreignProjectDir,
   parseAdoptRead,
+  AdoptReadCollector,
   parseComposeAdopt,
   type ComposeAdopt,
 } from "./compose-adopt";
@@ -143,6 +144,45 @@ describe("reading the files on the host", () => {
     const out = ["TUGRA_ADOPT_FILE 9 ok 1 " + "c".repeat(64), "TUGRA_ADOPT_FILE 1 ok 5 zz", "TUGRA_ADOPT_FILE 1 ok 5 " + "d".repeat(64), "TUGRA_ADOPT_CONTENT_BEGIN", "not base64 !!", "TUGRA_ADOPT_CONTENT_END"].join("\n");
     const r = parseAdoptRead(out, 1);
     expect(r[0]).toMatchObject({ ok: true, content: null });
+  });
+});
+
+describe("reading several large files (the finished output is cut at 64 KB)", () => {
+  // six 16 KB files: about 130 KB of base64, so the agent's finished output loses the last files
+  const big = (i: number) => `services:\n  s${i}:\n    image: nginx\n` + `# ${"x".repeat(78)}\n`.repeat(200);
+  const files = [1, 2, 3, 4, 5, 6].map(big);
+  const whole = files
+    .map((y, i) => [`TUGRA_ADOPT_FILE ${i + 1} ok ${Buffer.byteLength(y)} ${"a".repeat(64)}`, "TUGRA_ADOPT_CONTENT_BEGIN", Buffer.from(y).toString("base64"), "TUGRA_ADOPT_CONTENT_END"].join("\n"))
+    .join("\n") + "\n";
+  const cut = whole.slice(0, 64 * 1024);
+
+  it("the cut output alone loses a file that is there (the reason a project could not be adopted)", () => {
+    expect(whole.length).toBeGreaterThan(64 * 1024);
+    expect(parseAdoptRead(cut, 6).filter((f) => f.ok).length).toBeLessThan(6);
+  });
+
+  it("reads every file from the live chunks, and falls back to the finished output when no chunk came", () => {
+    const c = new AdoptReadCollector();
+    for (let k = 0; k < whole.length; k += 4096) c.onChunk(whole.slice(k, k + 4096));
+    const r = c.read(cut, 6);
+    expect(r.map((f) => f.ok)).toEqual([true, true, true, true, true, true]);
+    expect(r.map((f) => f.content)).toEqual(files);
+    const none = new AdoptReadCollector().read(whole, 6);
+    expect(none.map((f) => f.ok)).toEqual([true, true, true, true, true, true]);
+  });
+
+  it("says when the output was cut short instead of calling a file missing", () => {
+    const c = new AdoptReadCollector();
+    c.onChunk(cut);
+    expect(c.read(cut, 6).filter((f) => f.ok).length).toBeLessThan(6);
+    expect(c.cutShort(cut, 6)).toBe(true);
+    const full = new AdoptReadCollector();
+    full.onChunk(whole);
+    expect(full.cutShort(whole, 6)).toBe(false);
+    // a file the script reported missing is a real answer, not a cut
+    const missing = new AdoptReadCollector();
+    missing.onChunk("TUGRA_ADOPT_FILE 1 missing 0 -\n");
+    expect(missing.cutShort("TUGRA_ADOPT_FILE 1 missing 0 -\n", 1)).toBe(false);
   });
 });
 
