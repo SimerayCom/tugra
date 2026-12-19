@@ -224,6 +224,7 @@ type Forwarder struct {
 	// docker / sender hooks, captured from the package vars at New() so background goroutines never race a
 	// test that swaps the package vars.
 	ps         func(context.Context) []psEntry
+	psAdopted  func(context.Context, map[string]string) []psEntry
 	tail       func(context.Context, string, time.Time, func(LogLine)) <-chan struct{}
 	makeSender func(protocol.DrainCfg, string) (Sender, error)
 
@@ -238,7 +239,7 @@ type Forwarder struct {
 
 // New creates a forwarder for the given server.
 func New(serverID string, opts ...Option) *Forwarder {
-	f := &Forwarder{serverID: serverID, ps: psFn, tail: tailFn, makeSender: senderFactory, sinks: map[string]*sink{}, invalid: map[string]string{}, changed: make(chan struct{}, 1)}
+	f := &Forwarder{serverID: serverID, ps: psFn, psAdopted: psAdoptedFn, tail: tailFn, makeSender: senderFactory, sinks: map[string]*sink{}, invalid: map[string]string{}, changed: make(chan struct{}, 1)}
 	for _, o := range opts {
 		o(f)
 	}
@@ -359,6 +360,19 @@ func (f *Forwarder) dispatch(lines []LogLine) {
 			s.enqueue(sel)
 		}
 	}
+}
+
+// adoptedStores is project -> app log name of every adopted compose project the sinks carry (well-formed entries only).
+func (f *Forwarder) adoptedStores() map[string]string {
+	out := map[string]string{}
+	for _, s := range f.snapshot() {
+		for _, a := range s.cfg.Adopted {
+			if composeProjectRe.MatchString(a.Project) && appStoreRe.MatchString(a.Store) {
+				out[a.Project] = a.Store
+			}
+		}
+	}
+	return out
 }
 
 // wants reports whether ANY sink wants a container's logs (a server with only app drains tails only those apps'

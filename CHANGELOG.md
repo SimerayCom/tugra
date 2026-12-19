@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Fixed: seeding certificates into a server's `acme.json` now checks the decoded file against the hub's digest before it replaces the store, and keeps the store it replaces as `acme.json.prev`. A payload that did not arrive whole leaves the store untouched.
 - Changed: a compose deploy now says in its log which ports the file publishes on every address of the server, with the `127.0.0.1:` form that keeps each on the server. The deploy runs as before.
 - Fixed: automatic DNS setup refused a server with no public IPv4 address. An IPv6-only server now gets AAAA records only (its existing A records are left alone), the records to create by hand are AAAA only, and the check says active once the AAAA records resolve.
+- **Fixed: the stored logs of a compose project adopted in place were empty.** Its containers keep their own names, so the log store skipped them. The hub now tells the server's log store which projects are adopted, and the agent keeps their lines under the app (one log name per service), so the app's log history and search show them. Needs the updated agent.
 - Fixed: the 2FAuth and Firefly III templates trusted forwarded headers from any peer. Both publish their port on the server, so a visitor reaching that port directly could set their own address and scheme. They now trust only the private ranges Docker networks use. Apps already installed keep their settings.
 
 ## [0.1.0-beta.98] - 2026-12-18

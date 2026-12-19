@@ -527,6 +527,15 @@ type DrainCfg struct {
 	// Egress is the dial policy computed by the hub: "public" (also blocks loopback/RFC1918/CGNAT/ULA), "any"
 	// (blocks only metadata/link-local/unspecified/multicast) or "" (legacy unguarded http, as before).
 	Egress string `json:"egress,omitempty"`
+	// Adopted (the local log store only): compose projects Tugra adopted in place, whose containers keep their own names. Their lines
+	// are tailed too, under the app's log name "<Store>-<service>", so the app's stored logs hold them.
+	Adopted []DrainAdopt `json:"adopted,omitempty"`
+}
+
+// DrainAdopt maps an adopted compose project to its app's log name ("tugra_<app id>").
+type DrainAdopt struct {
+	Project string `json:"project"`
+	Store   string `json:"store"`
 }
 
 // DrainMatch is the hub-resolved container selector of a drain. A container matches when its name is in Names, or

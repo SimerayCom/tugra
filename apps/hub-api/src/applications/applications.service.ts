@@ -923,6 +923,8 @@ export class ApplicationsService {
         webhookSecret: this.crypto.encrypt(generateWebhookSecret()),
       },
     });
+    // the server's log store learns the adopted project, so its containers' lines are kept under this app from now on
+    void this.logDrainPush.pushForServers([app.serverId]).catch(() => undefined);
     return this.finishCreate(app, userId, server.teamId, false, server.publicIp ?? server.publicIpv6);
   }
 

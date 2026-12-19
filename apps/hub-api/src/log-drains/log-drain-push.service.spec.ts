@@ -25,7 +25,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   containers: [], options: null, allowPrivate: false, createdAt: new Date(), ...over,
 });
 
-function make(rows: unknown[], opts: { v2?: boolean | string[]; logsGranted?: boolean; server?: object | null } = {}) {
+function make(rows: unknown[], opts: { v2?: boolean | string[]; logsGranted?: boolean; server?: object | null; adopted?: unknown[] } = {}) {
   const findMany = jest.fn().mockResolvedValue(rows);
   const prisma = {
     server: {
@@ -33,6 +33,7 @@ function make(rows: unknown[], opts: { v2?: boolean | string[]; logsGranted?: bo
       findMany: jest.fn().mockResolvedValue([{ id: "s1" }, { id: "s2" }]),
     },
     logDrain: { findMany },
+    application: { findMany: jest.fn().mockResolvedValue((opts as { adopted?: unknown[] }).adopted ?? []) },
   } as unknown as PrismaService;
   const features = new Set<string>(Array.isArray(opts.v2) ? opts.v2 : opts.v2 ? [AGENT_FEATURE_LOG_DRAINS_V2, AGENT_FEATURE_DRAIN_SYSLOG, AGENT_FEATURE_DRAIN_GELF, AGENT_FEATURE_DRAIN_FLUENTD] : []);
   const sendToAgent = jest.fn().mockReturnValue(true);
@@ -396,6 +397,19 @@ describe("LogDrainPushService: the built-in local log store", () => {
       { id: "tugra-local-store", type: "file", endpoint: "", token: "", scope: "app", match: { names: [], prefixes: ["tugra_"], svcPrefixes: [], globs: [] }, host: expect.any(String), options: { retainDays: 7, maxMb: 200 } },
     ]);
   });
+  it("names the compose projects adopted in place on the server, so their containers' lines are kept under their app", async () => {
+    const adopted = [
+      { id: "cmxabcdefghijklmnopqrst", composeAdopt: { v: 1, project: "temporal-pilot", workingDir: "/srv/t", files: [{ path: "/srv/t/docker-compose.yml", sha256: "a".repeat(64), bytes: 10 }], services: [], adoptedAt: "2026-12-11T00:00:00Z" } },
+      { id: "cmxbroken0000000000000x", composeAdopt: { nonsense: true } },
+    ];
+    const { svc, sendToAgent, prisma } = make([], { v2: ["log_drains_v2", "log_store_v1"], adopted });
+    await svc.pushToAgent("s1");
+    const store = v2Frame(sendToAgent).drains[0];
+    expect(store.adopted).toEqual([{ project: "temporal-pilot", store: "tugra_cmxabcdefghijklmnopqrst" }]);
+    expect(Object.keys(store).at(-1)).toBe("adopted"); // appended last: a server with none sends the same bytes as before
+    expect((prisma.application.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ serverId: "s1", source: "COMPOSE" });
+  });
+
   it("an older agent never gets it", async () => {
     const { svc, sendToAgent } = make([], { v2: ["log_drains_v2"] });
     await svc.pushToAgent("s1");

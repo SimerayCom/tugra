@@ -1,3 +1,4 @@
+import { parseComposeAdopt } from "../deploy/compose-adopt";
 import { Injectable, Logger } from "@nestjs/common";
 import { Prisma, type LogDrain } from "@prisma/client";
 import {
@@ -85,12 +86,14 @@ interface WireDrain {
   host: string;
   options?: Record<string, unknown>;
   egress?: "public" | "any";
+  /** The local store only: the compose projects adopted in place on the server (their containers keep their own names). */
+  adopted?: { project: string; store: string }[];
 }
 
 type AppRef = { id: string; serverId: string; clusterId: string | null };
 
 /** The built-in local log store drain (fixed key order like toWire): every `tugra_` container, kept on disk by the agent. */
-export function localStoreWire(host: string): WireDrain {
+export function localStoreWire(host: string, adopted: { project: string; store: string }[] = []): WireDrain {
   return {
     id: LOG_STORE_DRAIN_ID,
     type: "file",
@@ -100,6 +103,8 @@ export function localStoreWire(host: string): WireDrain {
     match: { names: [], prefixes: ["tugra_"], svcPrefixes: [], globs: [] },
     host,
     options: { retainDays: LOG_STORE_RETAIN_DAYS, maxMb: LOG_STORE_MAX_MB },
+    // last, and only when there is one: a server with none gets the same bytes as before
+    ...(adopted.length ? { adopted } : {}),
   };
 }
 
@@ -258,7 +263,7 @@ export class LogDrainPushService {
     const wire = eligible.map((d) => this.toWire(d, decrypted.get(d.id) ?? "", host));
     // The built-in local log store: every Tugra app container's lines kept on the server's disk for a week, so an app's logs outlive
     // its containers (a deploy, a restart, a move replace them). Nothing leaves the server. Only an agent that knows the "file" sink.
-    if (this.agentWs.agentSupports(serverId, AGENT_FEATURE_LOG_STORE)) wire.push(localStoreWire(host));
+    if (this.agentWs.agentSupports(serverId, AGENT_FEATURE_LOG_STORE)) wire.push(localStoreWire(host, await this.adoptedStacks(serverId)));
     for (const d of eligible) outcomes.set(d.id, "sent");
     this.pushedIds.set(serverId, new Set(wire.map((w) => w.id)));
     const drainsJson = JSON.stringify(wire);
@@ -269,6 +274,19 @@ export class LogDrainPushService {
       capability: "logs",
       drainsJson,
     });
+  }
+
+  /** The compose projects adopted in place on a server: their containers keep their own names, so the store is told which app each is. */
+  private async adoptedStacks(serverId: string): Promise<{ project: string; store: string }[]> {
+    const rows = await this.prisma.application
+      .findMany({ where: { serverId, source: "COMPOSE", NOT: { composeAdopt: { equals: Prisma.DbNull } } }, select: { id: true, composeAdopt: true }, orderBy: { id: "asc" } })
+      .catch(() => []);
+    const out: { project: string; store: string }[] = [];
+    for (const r of rows) {
+      const adopt = parseComposeAdopt(r.composeAdopt);
+      if (adopt) out.push({ project: adopt.project, store: `tugra_${r.id}` });
+    }
+    return out;
   }
 
   /** Key order is fixed (id, type, endpoint, token, scope, appId, match, host, options, egress) and default keys

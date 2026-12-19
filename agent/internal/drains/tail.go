@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -94,11 +95,51 @@ func pumpLines(r io.Reader, stream string, emit func(LogLine)) {
 // psEntry is one running container.
 type psEntry struct{ ID, Name string }
 
-// psFn and tailFn are injectable so reconcile is unit-tested without docker.
+// psFn, psAdoptedFn and tailFn are injectable so reconcile is unit-tested without docker.
 var (
-	psFn   = dockerPs
-	tailFn = tailContainer
+	psFn        = dockerPs
+	psAdoptedFn = dockerPsAdopted
+	tailFn      = tailContainer
 )
+
+var (
+	// composeProjectRe is what a compose project name may be (docker compose's own rule).
+	composeProjectRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+	// appStoreRe is an app's log name: tugra_ and the app id.
+	appStoreRe = regexp.MustCompile(`^tugra_[a-z0-9]{20,32}$`)
+	// serviceNameRe is a compose service name that may become part of a log name.
+	serviceNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
+)
+
+// dockerPsAdopted lists the running containers of the adopted compose projects in `adopt` (project -> app log name) under the app's
+// log name "<store>-<service>" (best-effort, empty on error).
+func dockerPsAdopted(ctx context.Context, adopt map[string]string) []psEntry {
+	out, err := exec.CommandContext(ctx, "docker", "ps", "--filter", "label=com.docker.compose.project", "--format",
+		`{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}`).Output()
+	if err != nil {
+		return nil
+	}
+	return parseAdoptedPs(string(out), adopt)
+}
+
+// parseAdoptedPs keeps the containers of an adopted project (not the tugra_ ones, which are tailed under their own names) and names
+// each "<store>-<service>"; a service name that is not a plain word is left out.
+func parseAdoptedPs(out string, adopt map[string]string) []psEntry {
+	var res []psEntry
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) < 4 {
+			continue
+		}
+		id, name, project, service := f[0], f[1], f[2], f[3]
+		store, ok := adopt[project]
+		if !ok || strings.HasPrefix(name, "tugra_") || !serviceNameRe.MatchString(service) {
+			continue
+		}
+		res = append(res, psEntry{ID: id, Name: store + "-" + service})
+	}
+	return res
+}
 
 // dockerPs lists running tugra_ containers as ID + current name (best-effort, empty on error).
 func dockerPs(ctx context.Context) []psEntry {
@@ -208,7 +249,12 @@ func (r *reconciler) start(id, name string, since time.Time, lastTS int64, start
 // while their container still runs (resuming with --since, never `--tail 0` again), cancel vanished/unwanted ones.
 func (r *reconciler) tick() {
 	seen := map[string]bool{}
-	for _, e := range r.f.ps(r.ctx) {
+	entries := r.f.ps(r.ctx)
+	// the containers of an adopted compose project keep their own names: listed apart, under the app's log name
+	if adopt := r.f.adoptedStores(); len(adopt) > 0 && r.f.psAdopted != nil {
+		entries = append(entries, r.f.psAdopted(r.ctx, adopt)...)
+	}
+	for _, e := range entries {
 		if !r.f.wants(e.Name) {
 			continue
 		}

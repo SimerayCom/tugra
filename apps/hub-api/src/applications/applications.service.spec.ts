@@ -10717,6 +10717,17 @@ describe("ApplicationsService — app move guards", () => {
       expect(view.composeAdopt).toMatchObject({ project: "shop", workingDir: "/srv/shop", files: ["/srv/shop/docker-compose.yml"] });
     });
 
+    it("createAdoptedCompose tells the server's log store about the adopted project (its lines are kept under the new app)", async () => {
+      const created = { ...adoptedApp, id: "appNew", teamId: "t1", status: "RUNNING", serverId: "s1" };
+      const prisma = {
+        server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", publicIp: "1.2.3.4", publicIpv6: null }) },
+        application: { create: jest.fn().mockResolvedValue(created), findUnique: jest.fn().mockResolvedValue(created) },
+      } as unknown as PrismaService;
+      const pushForServers = jest.fn().mockResolvedValue(undefined);
+      await make(prisma, okAccess(), { sendCommand: jest.fn() } as unknown as AgentWsServer, makeDeployLogs(), makeMonitors(), undefined, undefined, undefined, undefined, undefined, undefined, null, undefined, undefined, undefined, { pushForServers }).createAdoptedCompose("u1", { serverId: "s1", name: "Shop", adopt: adoptReg as never, running: true });
+      expect(pushForServers).toHaveBeenCalledWith(["s1"]);
+    });
+
     it("an unreachable old server never blocks the delete (the move's sweeper keeps the archive; AppMove has no FK to the app)", async () => {
       const t = mkRemove([archive]);
       (t.prisma as unknown as { appMove: { findMany: jest.Mock } }).appMove.findMany.mockResolvedValue([{ ...archive }]);

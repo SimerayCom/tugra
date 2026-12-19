@@ -157,3 +157,55 @@ func TestReconcileTailsOnlyWantedAndCancelsVanished(t *testing.T) {
 		t.Fatal("vanished tail must be forgotten")
 	}
 }
+
+func TestParseAdoptedPsMapsAnAdoptedProjectToItsAppsLogName(t *testing.T) {
+	adopt := map[string]string{"temporal-pilot": "tugra_cmxabcdefghijklmnopqrst"}
+	out := "c1\ttemporal-pilot-temporal-1\ttemporal-pilot\ttemporal\n" +
+		"c2\ttemporal-pilot-ui-1\ttemporal-pilot\tui\n" +
+		"c3\tother-web-1\tother\tweb\n" + // a project that is not adopted
+		"c4\ttugra_x-web-1\ttemporal-pilot\tweb\n" + // already a tugra_ container: tailed under its own name
+		"c5\ttemporal-pilot-bad-1\ttemporal-pilot\tbad/../name\n" + // a service name that is no plain word
+		"short line\n"
+	got := parseAdoptedPs(out, adopt)
+	want := []psEntry{{"c1", "tugra_cmxabcdefghijklmnopqrst-temporal"}, {"c2", "tugra_cmxabcdefghijklmnopqrst-ui"}}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %+v want %+v", got, want)
+		}
+	}
+}
+
+func TestReconcileTailsTheContainersOfAnAdoptedProject(t *testing.T) {
+	store := protocol.DrainCfg{ID: "log-store", Type: "http", Scope: "app", Match: &protocol.DrainMatch{Prefixes: []string{"tugra_"}},
+		Adopted: []protocol.DrainAdopt{{Project: "temporal-pilot", Store: "tugra_cmxabcdefghijklmnopqrst"}, {Project: "../evil", Store: "tugra_x"}, {Project: "ok", Store: "not-tugra"}}}
+	rc := newRecon(t, store)
+	var asked map[string]string
+	rc.f.psAdopted = func(_ context.Context, adopt map[string]string) []psEntry {
+		asked = adopt
+		return []psEntry{{"c1", "tugra_cmxabcdefghijklmnopqrst-temporal"}}
+	}
+	rc.r.tick()
+	if len(asked) != 1 || asked["temporal-pilot"] != "tugra_cmxabcdefghijklmnopqrst" {
+		t.Fatalf("only well-formed adopted projects are asked for, got %v", asked)
+	}
+	if rc.callCount() != 1 || rc.lastCall().id != "c1" {
+		t.Fatalf("the adopted container is tailed, calls=%d", rc.callCount())
+	}
+	rc.lastCall().emit(LogLine{Message: "workflow started", TS: time.Now()})
+	got := rc.flushed()
+	if len(got) != 1 || got[0].Container != "tugra_cmxabcdefghijklmnopqrst-temporal" {
+		t.Fatalf("lines carry the app's log name, got %+v", got)
+	}
+
+	// no adopted project: nothing extra is listed
+	plain := newRecon(t)
+	called := false
+	plain.f.psAdopted = func(context.Context, map[string]string) []psEntry { called = true; return nil }
+	plain.r.tick()
+	if called {
+		t.Fatal("without an adopted project the extra listing never runs")
+	}
+}
