@@ -2903,6 +2903,9 @@ export function buildProxySetupScript(opts: ProxySetupOpts = {}): string {
     ...(accessLog ? proxyAccessLogFlags() : []),
     ...(email ? [`--certificatesresolvers.le.acme.email=${shq(email)}`] : []),
     "--certificatesresolvers.le.acme.storage=/letsencrypt/acme.json",
+    // EC384 keys for new and renewed certificates. Not in the config hash: a running proxy keeps its RSA keys until it is recreated
+    // for another reason, so an update never restarts every proxy of the fleet at once.
+    "--certificatesresolvers.le.acme.keytype=EC384",
     "--certificatesresolvers.le.acme.httpchallenge=true",
     "--certificatesresolvers.le.acme.httpchallenge.entrypoint=web",
     // Wildcard cert via DNS-01 — separate ACME storage from the HTTP-01 resolver.
@@ -2910,6 +2913,7 @@ export function buildProxySetupScript(opts: ProxySetupOpts = {}): string {
       ? [
           ...(email ? [`--certificatesresolvers.le-dns.acme.email=${shq(email)}`] : []),
           "--certificatesresolvers.le-dns.acme.storage=/letsencrypt/acme-dns.json",
+          "--certificatesresolvers.le-dns.acme.keytype=EC384",
           "--certificatesresolvers.le-dns.acme.dnschallenge=true",
           `--certificatesresolvers.le-dns.acme.dnschallenge.provider=${shq(dns.provider)}`,
         ]

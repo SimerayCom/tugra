@@ -164,3 +164,11 @@ describe("swarm-proxy-script builders", () => {
     expect(teardown).toContain("echo GONE");
   });
 });
+
+describe("swarm proxy certificates", () => {
+  it("ask Let's Encrypt for EC384 keys on both resolvers", () => {
+    const s = buildSwarmProxyEnsureScript({ nodeIds: ["n1"], replicas: 1, acmeEmail: "me@x.com", confighash: "abc", secretPrefix: "tugra_dns_", dns: { provider: "cloudflare", credsB64: "Q0Y9eA==", secretName: "tugra-swarm-dns-c1-abc" } });
+    expect(s).toContain("--certificatesresolvers.le.acme.keytype=EC384");
+    expect(s).toContain("--certificatesresolvers.le-dns.acme.keytype=EC384");
+  });
+});

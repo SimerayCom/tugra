@@ -122,12 +122,14 @@ export function buildSwarmProxyEnsureScript(opts: {
     ...(accessLog ? proxyAccessLogFlags() : []),
     `--certificatesresolvers.le.acme.email=${shq(email)}`,
     `--certificatesresolvers.le.acme.storage=/letsencrypt/acme.json`,
+    `--certificatesresolvers.le.acme.keytype=EC384`,
     `--certificatesresolvers.le.acme.httpchallenge=true`,
     `--certificatesresolvers.le.acme.httpchallenge.entrypoint=web`,
     ...(dns
       ? [
           `--certificatesresolvers.le-dns.acme.email=${shq(email)}`,
           `--certificatesresolvers.le-dns.acme.storage=/letsencrypt/acme-dns.json`,
+          `--certificatesresolvers.le-dns.acme.keytype=EC384`,
           `--certificatesresolvers.le-dns.acme.dnschallenge=true`,
           `--certificatesresolvers.le-dns.acme.dnschallenge.provider=${shq(dns.provider)}`,
         ]

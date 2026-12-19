@@ -3825,3 +3825,13 @@ describe("host port on 127.0.0.1 only", () => {
     expect(s).not.toContain("-p 8080");
   });
 });
+
+describe("certificates use EC384 keys", () => {
+  it("both resolvers ask Let's Encrypt for EC384 keys, without changing the proxy's config hash (no fleet-wide recreate)", () => {
+    const opts = { acmeEmail: "me@x.com", dnsProvider: "cloudflare", dnsCreds: { CF_DNS_API_TOKEN: "t" } };
+    const s = buildProxySetupScript(opts);
+    expect(s).toContain("--certificatesresolvers.le.acme.keytype=EC384");
+    expect(s).toContain("--certificatesresolvers.le-dns.acme.keytype=EC384");
+    expect(proxyConfigPreimage(opts)).not.toContain("EC384");
+  });
+});
