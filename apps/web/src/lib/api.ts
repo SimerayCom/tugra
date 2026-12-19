@@ -1724,7 +1724,7 @@ export const api = {
         binds: { service: string; source: string; target: string }[];
         variables: string[];
         envFiles: { service: string; path: string }[];
-        blockers: { code: "build_context" | "no_services"; service?: string }[];
+        blockers: { code: "build_context" | "no_services" | "env_file_outside"; service?: string }[];
         policy: { rule: string; severity: string; message: string }[];
       };
       generatedAt: string;

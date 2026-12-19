@@ -95,6 +95,11 @@ describe("converting an adopted compose project: what its files resolve to", () 
     expect(plan.policy.map((p) => p.rule)).toEqual(["host-bind"]);
   });
 
+  it("an env file outside the project's directories blocks the conversion (the read cannot reach it)", () => {
+    const y = "services:\n  web:\n    image: x\n    env_file:\n      - path: /etc/secrets/web.env\n      - path: /srv/myproj/ok.env\n";
+    expect(planAdoptConversion(y, "myproj", adopt).blockers).toEqual([{ code: "env_file_outside", service: "web" }]);
+  });
+
   it("never reads a piece of a literal value as a variable ($$ is a literal dollar)", () => {
     const p = planAdoptConversion("services:\n  app:\n    image: x\n    environment:\n      PASS: pa$$w0rd123\n      URL: http://$${HOST}:1\n      REAL: ${NAME}\n", "x");
     expect(p.variables).toEqual(["NAME"]);

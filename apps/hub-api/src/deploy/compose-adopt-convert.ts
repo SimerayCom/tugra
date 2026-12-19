@@ -14,6 +14,7 @@ import { stringify } from "yaml";
 import { parseComposeYaml } from "./compose-yaml";
 import { evaluateComposePolicy } from "./compose-safety";
 import { ADOPT_IMAGE_PRELUDE, adoptMountDirs, type ComposeAdopt } from "./compose-adopt";
+import { envFileProblem } from "./compose-adopt-env";
 import { renderedPayloadSteps } from "./compose-render";
 import { PREVIEW_ERR_MARKER } from "./compose-preview";
 
@@ -42,7 +43,7 @@ export function buildAdoptConfigScript(a: Pick<ComposeAdopt, "project" | "workin
 }
 
 /** Why a project cannot be converted as it is (each blocks the conversion until it is changed on the host or in Tugra). */
-export const CONVERT_BLOCKERS = ["build_context", "no_services"] as const;
+export const CONVERT_BLOCKERS = ["build_context", "no_services", "env_file_outside"] as const;
 export type ConvertBlocker = (typeof CONVERT_BLOCKERS)[number];
 
 export interface AdoptConversionPlan {
@@ -114,7 +115,7 @@ const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "
  * What a resolved (`config --no-interpolate`) compose of an adopted project holds, read for a conversion. Volume and network names are the
  * ones compose resolved (`<project>_<key>` unless the file names them), so the converted app is pointed at the very same docker objects.
  */
-export function planAdoptConversion(resolvedYaml: string, project: string): AdoptConversionPlan {
+export function planAdoptConversion(resolvedYaml: string, project: string, adopt?: Pick<ComposeAdopt, "workingDir" | "files">): AdoptConversionPlan {
   const doc = obj(parseComposeYaml(resolvedYaml)) ?? {};
   const services = obj(doc.services) ?? {};
   const plan: AdoptConversionPlan = { services: Object.keys(services).sort(), volumes: [], networks: [], binds: [], variables: [], envFiles: [], blockers: [], policy: [] };
@@ -136,6 +137,8 @@ export function planAdoptConversion(resolvedYaml: string, project: string): Adop
     for (const f of Array.isArray(s.env_file) ? s.env_file : s.env_file !== undefined ? [s.env_file] : []) {
       const path = typeof f === "string" ? f : typeof obj(f)?.path === "string" ? (obj(f)?.path as string) : null;
       if (path) plan.envFiles.push({ service: name, path });
+      // the conversion reads its values in the sealed helper, which sees only the project's own directories
+      if (path && adopt && envFileProblem(adopt, path) !== null) plan.blockers.push({ code: "env_file_outside", service: name });
     }
     for (const m of Array.isArray(s.volumes) ? s.volumes : []) {
       const vol = obj(m);

@@ -55,7 +55,7 @@ export class AdoptConversionService {
       }
       const read = reader.read(r.output);
       if (read.problem !== undefined) throw new UnprocessableEntityException(`the project's compose files could not be read: ${read.problem}`);
-      const plan = planAdoptConversion(read.compose, adopt.project);
+      const plan = planAdoptConversion(read.compose, adopt.project, adopt);
       const red = redactResolvedCompose(read.compose, []);
       await this.audit.log({ actor: userId, action: "app.compose.adopt_conversion_preview", target: appId, meta: { bytes: Buffer.byteLength(red.yaml, "utf8"), blockers: plan.blockers.length } });
       return { resolvedCompose: red.yaml, redactions: red.redactions, plan, generatedAt: new Date().toISOString() };

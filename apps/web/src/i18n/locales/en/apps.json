@@ -235,7 +235,8 @@
   "adoptConvertIssues": "What stands in the way",
   "adoptConvertBlocker": {
     "build_context": "Service {service} is built from a directory on the server: push its image to a registry and use the image instead.",
-    "no_services": "The project's files define no services."
+    "no_services": "The project's files define no services.",
+    "env_file_outside": "Service {service} loads an env file from outside the project's folder: move it into the project's folder first."
   },
   "adoptConvertVolumes": "Volumes kept",
   "adoptConvertNetworks": "Networks",
