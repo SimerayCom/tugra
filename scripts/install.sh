@@ -515,6 +515,10 @@ if [ -f "$SCRIPT_DIR/lib/netcheck.sh" ]; then
   # shellcheck source=lib/netcheck.sh
   . "$SCRIPT_DIR/lib/netcheck.sh"
 fi
+if [ -f "$SCRIPT_DIR/lib/docker.sh" ]; then
+  # shellcheck source=lib/docker.sh
+  . "$SCRIPT_DIR/lib/docker.sh"
+fi
 if [ -f "$SCRIPT_DIR/lib/swap.sh" ]; then
   # shellcheck source=lib/swap.sh
   . "$SCRIPT_DIR/lib/swap.sh"
@@ -540,14 +544,21 @@ preflight() {
       bad "Docker is installed but its daemon isn't reachable (is it running? are you root or in the docker group?)"; fail=1
     fi
   elif [ "${TUGRA_SKIP_DOCKER_INSTALL:-0}" = "1" ]; then
-    bad "Docker not found — install it: https://get.docker.com (auto-install skipped via TUGRA_SKIP_DOCKER_INSTALL)"; fail=1
+    bad "Docker not found — install it: https://docs.docker.com/engine/install/ (auto-install skipped via TUGRA_SKIP_DOCKER_INSTALL)"; fail=1
+  elif ! declare -F tugra_docker_install >/dev/null 2>&1; then
+    bad "Docker not found, and this installer is missing scripts/lib/docker.sh — fetch the whole release again, or install Docker first"; fail=1
   else
-    note "Docker not found — installing it now via get.docker.com (set TUGRA_SKIP_DOCKER_INSTALL=1 to skip)…"
-    if command -v curl >/dev/null 2>&1 && curl -fsSL https://get.docker.com | sh >"$LOGDIR/docker-install.log" 2>&1 && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-      ok "Docker installed ($(docker version --format '{{.Server.Version}}' 2>/dev/null || echo present))"
-    else
-      bad "Automatic Docker install failed — install it manually: https://get.docker.com (log: $LOGDIR/docker-install.log)"; fail=1
-    fi
+    # lib/docker.sh: Docker's own apt repository at pinned versions (signing key fingerprint checked) on Ubuntu 22.04/24.04/26.04 and
+    # Debian 12/13; elsewhere get.docker.com as before, unless TUGRA_DOCKER_PINNED_ONLY=1. A key mismatch never falls back.
+    note "Docker not found — installing it now (set TUGRA_SKIP_DOCKER_INSTALL=1 to skip)…"
+    _drc=0; tugra_docker_install "$LOGDIR/docker-install.log" || _drc=$?
+    case "$_drc" in
+      0) if [ "$TUGRA_DOCKER_HOW" = "pinned" ]; then ok "Docker $TUGRA_DOCKER_CE_VERSION installed from download.docker.com (pinned, signing key checked)"
+         else ok "Docker installed via get.docker.com ($(docker version --format '{{.Server.Version}}' 2>/dev/null || echo present)); this OS has no pinned versions in lib/docker.sh"; fi ;;
+      3) bad "No pinned Docker versions for this OS and TUGRA_DOCKER_PINNED_ONLY=1 — install Docker yourself, then run the installer again"; fail=1 ;;
+      4) bad "Docker's signing key did not match its published fingerprint — nothing was installed (log: $LOGDIR/docker-install.log)"; fail=1 ;;
+      *) bad "Automatic Docker install failed — install it manually: https://docs.docker.com/engine/install/ (log: $LOGDIR/docker-install.log)"; fail=1 ;;
+    esac
   fi
   if docker compose version >/dev/null 2>&1; then ok "Docker Compose v2 plugin"; else bad "Docker Compose v2 plugin is required (docker compose)"; fail=1; fi
   ensure_pkg git git && ok "git" || note "git not found and could not be installed (needed only for Git-source deploys)"

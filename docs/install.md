@@ -41,6 +41,10 @@ Run `./scripts/install.sh --help` for all flags (`--domain`, `--raw-ports`, `--h
 
 The installer:
 
+0. Installs Docker when the host has none. On Ubuntu 22.04, 24.04 and 26.04 and Debian 12 and 13 it takes it from
+   Docker's own apt repository at fixed versions, after checking the repository's signing key; on any other system it
+   uses Docker's `get.docker.com` script (set `TUGRA_DOCKER_PINNED_ONLY=1` to refuse that instead, or
+   `TUGRA_SKIP_DOCKER_INSTALL=1` to install Docker yourself).
 1. Generates strong secrets **once** into a local `.env` at `chmod 600` (re-running preserves them).
 2. Brings up the hub, web UI, PostgreSQL and Redis with `docker compose` (the hub applies database
    migrations on boot).
