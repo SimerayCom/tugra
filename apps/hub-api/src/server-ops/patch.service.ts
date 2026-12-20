@@ -11,7 +11,7 @@ import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineE
 import { DeployLogHub } from "../agent-gateway/deploy-log.hub";
 import { planTargets } from "../bulk/bulk.service";
 import { buildCheckScript, parsePatchRun, type PatchScope, wrapHostExec, parseHostExec, parseUpgradable, type PatchInfo, type HostExecStatus } from "./patch-script";
-import { patchApplyArgs, patchApplyInner, patchApplyOpFits, patchApplyScript, type PatchApplySpec } from "./patch-apply-op";
+import { opVersionFeature, patchApplyArgs, patchApplyInner, patchApplyOpFits, patchApplyScript, patchApplyVersion, shortSha, type PatchApplySpec } from "./patch-apply-op";
 
 const CHECK_TIMEOUT_MS = 120_000;
 /** A server's last OS update check is refreshed by the scheduled pass once it is older than this. */
@@ -238,9 +238,11 @@ export class PatchService {
    */
   /** The OS update check on the host: from the agent's operation catalog (`patch.check`, protocol v3) when it has it, else the signed script (the same bytes). */
   private runCheck(serverId: string): Promise<{ exitCode: number; output: string }> {
-    return this.agentWs.supportsOp(serverId, "patch.check")
+    const script = wrapHostExec(buildCheckScript(), CHECK_HOST);
+    // the agent's embedded check must be exactly this script (its version is advertised); else the signed script goes
+    return this.agentWs.supportsOp(serverId, "patch.check") && this.agentWs.agentSupports(serverId, opVersionFeature("patch.check", shortSha(script)))
       ? this.agentWs.sendOp(serverId, "patch.check", {}, "patch", CHECK_TIMEOUT_MS)
-      : this.agentWs.sendCommand(serverId, wrapHostExec(buildCheckScript(), CHECK_HOST), "patch", CHECK_TIMEOUT_MS);
+      : this.agentWs.sendCommand(serverId, script, "patch", CHECK_TIMEOUT_MS);
   }
 
   /** The owner's nightly window of one server (off, or on at an hour of the server's own time zone). */
@@ -590,7 +592,8 @@ export class PatchService {
         }
         const run = { id, unitSec, lines: countLines(log), remainSec: remainingSec, killSec: ATTACH_KILL_SEC };
         // from the agent's operation catalog (protocol v3) when it has it and the numbers are in its ranges, else the signed script: the same bytes
-        const asOp = this.agentWs.supportsOp(serverId, "patch.apply") && patchApplyOpFits(run);
+        // ...and only while the agent carries exactly the templates these builders make now (an older agent gets the signed script)
+        const asOp = this.agentWs.supportsOp(serverId, "patch.apply") && this.agentWs.agentSupports(serverId, opVersionFeature("patch.apply", patchApplyVersion())) && patchApplyOpFits(run);
         const script = asOp ? null : patchApplyScript(spec, run);
         let acc = "";
         const base = log;

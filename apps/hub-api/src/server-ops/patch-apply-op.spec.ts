@@ -51,3 +51,14 @@ describe("patch.apply: the agent's templates and golden cases", () => {
     expect(patchApplyOpFits({ ...ok, id: "DEADBEEF" })).toBe(false);
   });
 });
+
+describe("patch.apply / patch.check: the versions an agent advertises", () => {
+  it("are the short SHA-256 of the exact bytes the agent embeds (the same the Go side computes)", () => {
+    const { createHash } = jest.requireActual("node:crypto") as typeof import("node:crypto");
+    const fileBytes = readFileSync(join(ROOT, "agent/internal/opcatalog/scripts/patch-apply.json"), "utf8");
+    const { patchApplyVersion, shortSha } = jest.requireActual("./patch-apply-op") as typeof import("./patch-apply-op");
+    expect(patchApplyVersion()).toBe(createHash("sha256").update(fileBytes).digest("hex").slice(0, 12));
+    const check = readFileSync(join(ROOT, "agent/internal/opcatalog/scripts/patch-check.sh"), "utf8");
+    expect(shortSha(check)).toMatch(/^[0-9a-f]{12}$/);
+  });
+});

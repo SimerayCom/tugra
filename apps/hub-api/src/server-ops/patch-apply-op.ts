@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   buildInstallPhasedScript,
   buildPatchRunScript,
@@ -63,6 +64,21 @@ export function patchApplyScript(s: PatchApplySpec, r: PatchApplyRun): string {
     killSec: r.killSec,
   });
 }
+
+/**
+ * The version of a hub-made script an agent carries: the first 12 hex of its SHA-256, as the agent advertises it (`opv:<op>:<hash>`,
+ * agent/internal/opcatalog TemplateVersions). The hub sends `patch.apply` / `patch.check` only to an agent that carries exactly what the hub's
+ * builders make NOW; an agent built before a builder changed gets the signed script.
+ */
+export const shortSha = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex").slice(0, 12);
+let applyVersion: string | null = null;
+/** The version of the templates file (the exact bytes the agent embeds: patch-apply.json). */
+export function patchApplyVersion(): string {
+  applyVersion ??= shortSha(JSON.stringify(patchApplyTemplates(), null, 2) + "\n");
+  return applyVersion;
+}
+/** The feature an agent advertises for one version of a carried script. */
+export const opVersionFeature = (op: string, version: string): string => `opv:${op}:${version}`;
 
 /** The ranges the agent's `patch.apply` accepts (agent/internal/opcatalog/patch.go); a run outside them goes as the signed script. */
 export function patchApplyOpFits(r: PatchApplyRun): boolean {

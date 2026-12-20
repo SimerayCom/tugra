@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -898,6 +899,16 @@ func agentFeatures() []string {
 	out := append([]string{}, protocol.Features...)
 	for _, op := range opcatalog.Ops {
 		out = append(out, "op:"+op)
+	}
+	// the versions of the hub-made scripts the catalog carries, in a stable order
+	vers := opcatalog.TemplateVersions()
+	names := make([]string, 0, len(vers))
+	for name := range vers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		out = append(out, "opv:"+name+":"+vers[name])
 	}
 	return out
 }

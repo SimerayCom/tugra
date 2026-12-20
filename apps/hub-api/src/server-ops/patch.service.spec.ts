@@ -29,7 +29,7 @@ function make(
   logs: DeployLogHub = makeLogs(),
   reboots?: { request: jest.Mock },
 ) {
-  return new PatchService(prisma as PrismaService, access as TeamAccessService, audit, { supportsOp: () => false, ...agentWs } as unknown as AgentWsServer, logs, new InFlightRegistry(), new FleetJobsService(memRedis() as never), reboots as never);
+  return new PatchService(prisma as PrismaService, access as TeamAccessService, audit, { supportsOp: () => false, agentSupports: () => false, ...agentWs } as unknown as AgentWsServer, logs, new InFlightRegistry(), new FleetJobsService(memRedis() as never), reboots as never);
 }
 
 const server = { id: "s1", teamId: "t1" };
@@ -269,13 +269,25 @@ describe("PatchService apply (host-side unit)", () => {
     (audit.log as jest.Mock).mockReset();
   });
 
+  it("an agent that carries other patch.apply templates (built before the hub's builders changed) gets the signed script", async () => {
+    const out = { exitCode: 0, output: `${HEAD}${BEGIN}ok\n\nTUGRA_PATCH_RC=0\n` };
+    const sendCommand = jest.fn().mockResolvedValue(out);
+    const sendOp = jest.fn();
+    const agentWs = { sendCommand, sendOp, supportsOp: () => true, agentSupports: (_s: string, f: string) => f === "opv:patch.apply:000000000000" } as unknown as AgentWsServer;
+    const r = await make(prisma, access, agentWs, makeLogs()).upgradeOne("u1", "s1", "vim");
+    expect(r.exitCode).toBe(0);
+    expect(sendOp).not.toHaveBeenCalled();
+    expect(sendCommand).toHaveBeenCalled();
+  });
+
   it("an agent with patch.apply gets the operation (kind, package, run numbers), streams its log the same way, and no script is sent", async () => {
     const sendCommand = jest.fn();
     const sendOp = jest.fn().mockImplementation(async (_s: string, _op: string, _a: Record<string, string>, _cap: string, _t: number, onChunk?: (c: string) => void) => {
       onChunk?.(`${HEAD}${BEGIN}Unpacking vim\n`);
       return { exitCode: 0, output: `${HEAD}${BEGIN}Unpacking vim\nok\n\nTUGRA_PATCH_RC=0\n` };
     });
-    const agentWs = { sendCommand, sendOp, supportsOp: (_s: string, op: string) => op === "patch.apply" } as unknown as AgentWsServer;
+    const { patchApplyVersion } = jest.requireActual("./patch-apply-op") as typeof import("./patch-apply-op");
+    const agentWs = { sendCommand, sendOp, supportsOp: (_s: string, op: string) => op === "patch.apply", agentSupports: (_s: string, f: string) => f === `opv:patch.apply:${patchApplyVersion()}` } as unknown as AgentWsServer;
     const logs = makeLogs();
     const r = await make(prisma, access, agentWs, logs).upgradePhased("u1", "s1", "vim");
     expect(r.exitCode).toBe(0);
@@ -736,8 +748,16 @@ describe("PatchService: the update check through the agent's operation catalog (
     const out = { exitCode: 0, output: "TUGRA_HOST_ENTERED\nTUGRA_MGR=apt\nTUGRA_UPGRADABLE\nListing...\n" };
     const sendOp = jest.fn().mockResolvedValue(out);
     const sendCommand = jest.fn().mockResolvedValue(out);
-    await make(prisma, access, { isOnline: () => true, supportsOp: () => true, sendOp, sendCommand } as never).checkUpdates("u1", "s1");
+    const { buildCheckScript, wrapHostExec } = jest.requireActual("./patch-script") as typeof import("./patch-script");
+    const { shortSha } = jest.requireActual("./patch-apply-op") as typeof import("./patch-apply-op");
+    const current = `opv:patch.check:${shortSha(wrapHostExec(buildCheckScript(), { deadlineSec: 100, killSec: 5 }))}`;
+    await make(prisma, access, { isOnline: () => true, supportsOp: () => true, agentSupports: (_s: string, f: string) => f === current, sendOp, sendCommand } as never).checkUpdates("u1", "s1");
     expect(sendOp).toHaveBeenCalledWith("s1", "patch.check", {}, "patch", expect.any(Number));
     expect(sendCommand).not.toHaveBeenCalled();
+    // an agent that carries another check script gets the signed one
+    sendOp.mockClear();
+    await make(prisma, access, { isOnline: () => true, supportsOp: () => true, agentSupports: () => false, sendOp, sendCommand } as never).checkUpdates("u1", "s1");
+    expect(sendOp).not.toHaveBeenCalled();
+    expect(sendCommand).toHaveBeenCalled();
   });
 });

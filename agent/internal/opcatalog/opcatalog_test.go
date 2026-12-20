@@ -1,6 +1,8 @@
 package opcatalog
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -212,5 +214,18 @@ func TestPatchApplyRefusesWhatTheHubNeverSends(t *testing.T) {
 	all, _ := json.Marshal(map[string]string{"kind": "all", "pkg": "openssl", "id": "deadbeef", "unitSec": "900", "lines": "0", "remainSec": "950", "killSec": "10"})
 	if _, err := Build("patch.apply", string(all)); err == nil {
 		t.Fatal("a package with kind all must be refused")
+	}
+}
+
+func TestTemplateVersionsAreTheHashesOfWhatTheAgentCarries(t *testing.T) {
+	v := TemplateVersions()
+	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:])[:12] }
+	if v["patch.apply"] != sum(patchApplyJSON) || v["patch.check"] != sum([]byte(patchCheckScript)) {
+		t.Fatalf("versions %v", v)
+	}
+	for op, h := range v {
+		if len("opv:"+op+":"+h) > 64 || len(h) != 12 {
+			t.Fatalf("feature for %s too long or malformed: %q", op, h)
+		}
 	}
 }

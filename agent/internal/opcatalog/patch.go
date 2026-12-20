@@ -1,8 +1,10 @@
 package opcatalog
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -59,6 +61,13 @@ func patchTemplates() (patchApplyTemplates, error) {
 		}
 	})
 	return patchApplyTpl, patchApplyErr
+}
+
+// TemplateVersions are the short SHA-256 of the hub-made scripts this agent carries, per operation: advertised as `opv:<op>:<hash>`, so a hub
+// sends the operation only while its own builders still make exactly these (a later hub change to them goes as the signed script instead).
+func TemplateVersions() map[string]string {
+	h := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:])[:12] }
+	return map[string]string{"patch.apply": h(patchApplyJSON), "patch.check": h([]byte(patchCheckScript))}
 }
 
 // pkgRe mirrors PKG_RE and runIDRe mirrors RUN_ID_RE (apps/hub-api src/server-ops/patch-script.ts).
