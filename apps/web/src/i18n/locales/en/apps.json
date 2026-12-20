@@ -499,6 +499,8 @@
   "started": "{name} started.",
   "stopped": "{name} stopped.",
   "redeployHint": "Rebuild from the latest source and replace the running container",
+  "pendingChanges": "Not deployed yet",
+  "pendingChangesHint": "The app's settings changed since its running version was deployed. Deploy to apply them.",
   "actionsDeploy": "Deploy actions",
   "actionsLifecycle": "Container lifecycle actions",
   "actionsTools": "Tools and more actions",

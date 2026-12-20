@@ -1060,6 +1060,14 @@ export const ContainerEventViewSchema = z.object({
   logTail: z.string().nullable(),
   logRedacted: z.boolean(),
 });
+/**
+ * Do the app's settings differ from what its serving deployment dispatched? `changed`: a deploy would run something else (a variable, a domain,
+ * a limit...); `same`: it would dispatch exactly the serving deployment's spec; `unknown`: it cannot be told cheaply (linked databases or external
+ * secrets, a preview, a cluster app, an app not running, a deployment that predates the record) or the check failed. Never a list of what changed.
+ */
+export const AppPendingChangesSchema = z.object({ state: z.enum(["same", "changed", "unknown"]) });
+export type AppPendingChanges = z.infer<typeof AppPendingChangesSchema>;
+
 export const AppRuntimeStateSchema = z.object({
   containers: z.array(ContainerStateViewSchema),
   events: z.array(ContainerEventViewSchema),

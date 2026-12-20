@@ -60,6 +60,7 @@ import { SourceCard, BuildSettingsCard, BuildArgsCard, BuildSecretsCard, DeployS
 import { ExtraDomainsCard, ServiceDomainsCard, DomainOptionsCard, CustomCertCard, RedirectsCard, BasicAuthCard, NetworkAliasesCard, NetworkingCard } from "./app-detail-domain-cards";
 import { VolumesCard, HostMountsCard, VolumeBackupsCard } from "./app-detail-storage-cards";
 import { ImageUpdateBadge, ImageUpdateCard } from "./image-update-card";
+import { PendingChangesBadge } from "../../../../components/pending-changes-badge";
 import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, ComposeOpenPortsNotice, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
 import { ArchivedDeployments, DeploymentsTab, MetricsTab, LogsTab, FilesTab } from "./app-detail-tabs";
 
@@ -430,7 +431,7 @@ export default function AppDetailPage() {
         title={appData.name}
         icon={<AppLogo {...appLogoProps(appData)} size={20} />}
         status={headerStatus}
-        badge={<>{appData.isPreview && <PreviewBadge provider={appData.prProvider} n={appData.prNumber} />}<ScopedTeamBadge teamId={appData.teamId} /></>}
+        badge={<>{appData.isPreview && <PreviewBadge provider={appData.prProvider} n={appData.prNumber} />}<ScopedTeamBadge teamId={appData.teamId} /><PendingChangesBadge id={id} running={appData.status === "RUNNING"} /></>}
         actions={
           appData.canWrite ? (
             <>

@@ -206,7 +206,7 @@ import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildH
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
 import { MOVE_TIMEOUTS } from "../app-moves/app-move-scripts";
-import type { CreateAppInput, SetLimitsInput, SetSourceInput, SetBuildInput, SetContainerCommandInput, SetCustomLabelsInput, AppLabelsView, AppRuntimeState } from "./dto";
+import type { CreateAppInput, SetLimitsInput, SetSourceInput, SetBuildInput, SetContainerCommandInput, SetCustomLabelsInput, AppLabelsView, AppRuntimeState, AppPendingChanges } from "./dto";
 
 const DEPLOY_TIMEOUT_MS = 300_000; // builds can be slow
 // stop/start/restart (non-swarm) run no build but a compose restart of several services with a stop grace
@@ -4654,6 +4654,29 @@ export class ApplicationsService {
    * (`includeLog`); everyone else gets `logTail: null` + `logRedacted: true`, since the tail is unredacted
    * container output that can carry secrets.
    */
+  /**
+   * Whether a deploy now would dispatch something other than what the serving deployment did: the spec is rendered the way pushMatchesRunning
+   * renders it (read-only, nothing dispatched or claimed) and hashed the same way as the fingerprint the deployment recorded. `unknown` wherever that
+   * comparison is not trusted (the same limits as the push skip, and any failure): it is a hint on the app page, never a reason to deploy or not.
+   */
+  async pendingChanges(userId: string, id: string): Promise<AppPendingChanges> {
+    const app = await this.require(userId, id);
+    const unknown: AppPendingChanges = { state: "unknown" };
+    try {
+      if (app.isPreview || app.clusterId || app.status !== AppStatus.RUNNING || !app.servingDeploymentId) return unknown;
+      if (!(await this.inputRevision(this.prisma, app))) return unknown;
+      const serving = await this.prisma.deployment.findFirst({ where: { id: app.servingDeploymentId, appId: app.id, status: "SUCCESS" }, select: { inputFingerprint: true } });
+      if (!serving?.inputFingerprint) return unknown;
+      const serviceDomains = app.source === "COMPOSE" ? await this.loadServiceDomains(app.id) : [];
+      const placeholder = "pendingcheck000000000000";
+      const spec = await this.buildDeploySpec(app, placeholder, { dispatch: false, serviceDomains });
+      const now = dispatchedSpecHash(app as unknown as Record<string, unknown>, spec, placeholder, serviceDomains);
+      return { state: now.fingerprint === serving.inputFingerprint ? "same" : "changed" };
+    } catch {
+      return unknown;
+    }
+  }
+
   async runtimeState(userId: string, id: string, includeLog: boolean): Promise<AppRuntimeState> {
     const app = await this.require(userId, id);
     const serverIds = app.clusterId

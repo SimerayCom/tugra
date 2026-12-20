@@ -1171,6 +1171,10 @@ export interface ContainerCrashEvent {
   logTail: string | null;
   logRedacted: boolean;
 }
+/** Do the app's settings differ from what its serving deployment dispatched? `unknown` when that cannot be told cheaply. */
+export interface AppPendingChanges {
+  state: "same" | "changed" | "unknown";
+}
 export interface AppRuntimeState {
   containers: ContainerRuntimeState[];
   events: ContainerCrashEvent[];

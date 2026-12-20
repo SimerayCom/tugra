@@ -711,6 +711,25 @@ describe("ApplicationsService", () => {
       return { svc, order, store, sendCommand, prisma, pause, match: (push = { tree: TREE, commit: COMMIT }) => svc.pushMatchesRunning("app1", push) };
     }
 
+    it("the app page's pending-changes hint: same when a deploy would dispatch the serving spec, changed when an input differs, unknown when it cannot be told", async () => {
+      const fp = await fingerprintOf(gitRow, {}, [{ key: "SHARED", valueEnc: "A" }]);
+      const hint = async (o: { row?: Record<string, unknown>; shared?: unknown[]; links?: number; deps?: Dep[] }) => {
+        const w = world({ deps: o.deps ?? [depOf("dA", fp)], shared: o.shared ?? [{ key: "SHARED", valueEnc: "A" }], ...(o.row ? { row: o.row } : {}), ...(o.links ? { links: o.links } : {}) });
+        const p = w.prisma as unknown as { deployment: Record<string, unknown> };
+        p.deployment.findFirst = jest.fn(async (a: { where: { id: string } }) => w.store.deps.find((d) => d.id === a.where.id && d.status === "SUCCESS") ?? null);
+        const access = { teamRole: jest.fn().mockResolvedValue("ADMIN"), requireResourceAccess: jest.fn().mockResolvedValue(undefined) };
+        (w.svc as unknown as { access: unknown }).access = access;
+        return (await w.svc.pendingChanges("u1", "app1")).state;
+      };
+      expect(await hint({})).toBe("same");
+      expect(await hint({ shared: [{ key: "SHARED", valueEnc: "B" }] })).toBe("changed");
+      expect(await hint({ row: { ...gitRow, memoryLimitMb: 4096 } })).toBe("changed");
+      // not trusted: a linked database, a deployment with no recorded fingerprint, an app that is not running
+      expect(await hint({ links: 1 })).toBe("unknown");
+      expect(await hint({ deps: [depOf("dA", null)] })).toBe("unknown");
+      expect(await hint({ row: { ...gitRow, status: "STOPPED" } })).toBe("unknown");
+    });
+
     it("a deploy records the fingerprint of the spec it dispatched and the moment it went live; a failed one records neither", async () => {
       const ok = await deployWith(gitRow, okOutput);
       expect(ok.data.inputFingerprint).toMatch(/^[0-9a-f]{64}$/);

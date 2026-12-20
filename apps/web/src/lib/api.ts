@@ -110,6 +110,7 @@ import type {
   ServerContainers,
   HostContainers,
   AppRuntimeState,
+  AppPendingChanges,
   DiscoveredContainer,
   DiscoveredStack,
   CloudCredential,
@@ -1131,6 +1132,10 @@ export const api = {
   },
   // Read-level, DB-only: last-known container state + recent crash/OOM episodes for an app (agent need
   // not be online). logTail is redacted server-side unless the caller may read secrets.
+  // Read-level: whether a deploy now would run something other than the serving deployment (a state only, never what changed).
+  getAppPendingChanges(id: string) {
+    return apiFetch<AppPendingChanges>(`/apps/${id}/pending-changes`);
+  },
   getAppRuntimeState(id: string) {
     return apiFetch<AppRuntimeState>(`/apps/${id}/runtime-state`);
   },

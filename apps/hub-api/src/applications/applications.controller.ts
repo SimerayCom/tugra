@@ -154,6 +154,7 @@ import {
   SetHostMountsInput,
   SetHostMountsSchema,
   AppRuntimeStateSchema,
+  AppPendingChangesSchema,
 } from "./dto";
 
 @ApiTags("apps")
@@ -268,6 +269,13 @@ export class ApplicationsController {
   @Get(":id/containers")
   listContainers(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.apps.listContainers(user.userId, id);
+  }
+
+  @Get(":id/pending-changes")
+  @ApiZodResponse(AppPendingChangesSchema)
+  pendingChanges(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    // read-level: only a state is returned, never a value or a field name
+    return this.apps.pendingChanges(user.userId, id);
   }
 
   @Get(":id/runtime-state")
