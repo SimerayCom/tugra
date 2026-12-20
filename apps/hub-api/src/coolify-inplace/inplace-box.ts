@@ -144,6 +144,8 @@ interface Ctr {
   repoDigests?: string[];
   version?: string;
   imageId?: string;
+  /** Carries a TCP or UDP router label (a custom Coolify label). */
+  nonHttp?: boolean;
   svc?: { itemRef: string; service: string; imageId: string; networks: Array<{ name: string; aliases: string[] }>; published: number; appId: string; noLabel: boolean; routeLabels?: BoxSvcMember["routeLabels"] };
 }
 
@@ -715,6 +717,7 @@ export class Box implements InPlaceWorld {
         if (!c) continue;
         out.push(`TUGRA_IP_RESTART|${id}|${c.restart}`, `TUGRA_IP_IMAGE|${id}|${c.imageId ?? `sha256:${H("e")}`}`, ...this.exactLines(id, c));
         for (const m of c.mounts) out.push(`TUGRA_IP_MOUNT|${id}|${m.type}|${m.type === "volume" ? m.source : ""}|${m.type === "volume" ? `/var/lib/docker/volumes/${m.source}/_data` : m.source}|${m.dest}|${m.rw}`);
+        if (c.nonHttp) out.push(`TUGRA_IP_NONHTTP|${id}`);
       }
       out.push("TUGRA_IP_DETAIL_END");
       return out.join("\n");

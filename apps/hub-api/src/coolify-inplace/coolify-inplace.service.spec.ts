@@ -207,6 +207,14 @@ describe("plan", () => {
     expect(app.volumes).toEqual([]);
     expect(app.hostMounts).toEqual([{ hostPath: "/pixr-crm-uploads", containerPath: "/var/www/html/public/uploads", readOnly: false }]);
   });
+  it("an app Coolify's proxy also forwards TCP or UDP to (a custom router label) is left out, named, instead of losing that traffic at the swap", async () => {
+    const t = build({ apps: [web] });
+    t.box.ctrs.get(web.ctrId)!.nonHttp = true;
+    expect((await plan(t)).items[0]).toMatchObject({ skipped: true, issues: ["app_route_unsupported"] });
+    // the same app without that label is taken over as before
+    const u = build({ apps: [web] });
+    expect((await plan(u)).items[0].skipped).toBeUndefined();
+  });
   it("a protected system path or the docker socket is never carried: the app stays out", async () => {
     for (const source of ["/etc", "/var/run/docker.sock"]) {
       const t = build({ apps: [{ ...web, mounts: [{ type: "bind", source, dest: "/host", rw: true }] }] });

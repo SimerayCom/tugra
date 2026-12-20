@@ -34,6 +34,8 @@ export const IP_MARK = {
   /** A registry digest (`repo@sha256:...`) of the image a container runs, and the version the image labels itself with. */
   rdig: "TUGRA_IP_RDIG",
   imgver: "TUGRA_IP_IMGVER",
+  /** The container carries a TCP or UDP router label (`traefik.tcp.routers.*`, `traefik.udp.routers.*`): only that it does, never the label. */
+  nonhttp: "TUGRA_IP_NONHTTP",
 } as const;
 
 /** Where Coolify keeps its proxy's ACME store on the host when nothing says otherwise. */
@@ -106,6 +108,7 @@ export function buildContainerDetailScript(containers: readonly RecordedCtr[]): 
     `  printf '${IP_MARK.image}|%s|%s\\n' "$1" "$(docker inspect -f '{{.Image}}' "$1" 2>/dev/null)"`,
     ...EXACT_IMAGE_LINES,
     `  docker inspect -f '{{range .Mounts}}${IP_MARK.mount}|{{$.Id}}|{{with index . "Type"}}{{.}}{{end}}|{{with index . "Name"}}{{.}}{{end}}|{{with index . "Source"}}{{.}}{{end}}|{{.Destination}}|{{.RW}}{{"\\n"}}{{end}}' "$1" 2>/dev/null`,
+    `  docker inspect -f '{{range $k, $v := .Config.Labels}}{{if ge (len $k) 20}}{{if or (eq (slice $k 0 20) "traefik.tcp.routers.") (eq (slice $k 0 20) "traefik.udp.routers.")}}${IP_MARK.nonhttp}|{{$.Id}}{{"\\n"}}{{end}}{{end}}{{end}}' "$1" 2>/dev/null`,
     "}",
     ...containers.map((c) => `detail ${shq(c.id)} ${shq(c.name)} ${shq(c.image)}`),
     `echo ${IP_MARK.detailEnd}`,
@@ -130,6 +133,8 @@ export interface CtrDetail {
   /** The image's own `org.opencontainers.image.version` label; absent when it has none. */
   imageVersion?: string;
   mounts: CtrMount[];
+  /** Coolify's proxy also forwards TCP or UDP traffic to it (a `traefik.tcp.routers.*` / `traefik.udp.routers.*` label). */
+  nonHttpRoute?: true;
 }
 
 const VOL_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
@@ -146,6 +151,7 @@ export function parseContainerDetail(out: string, ids: readonly string[]): Map<s
   const mounts = new Map<string, CtrMount[]>();
   const digests = new Map<string, string[]>();
   const versions = new Map<string, string>();
+  const nonHttp = new Set<string>();
   for (const l of lines) {
     const f = l.split("|");
     if (f[0] === IP_MARK.restart && f.length === 3 && want.has(f[1])) {
@@ -158,6 +164,8 @@ export function parseContainerDetail(out: string, ids: readonly string[]): Map<s
       if (have.length < 8 && !have.includes(f[2])) digests.set(f[1], [...have, f[2]]);
     } else if (f[0] === IP_MARK.imgver && f.length === 3 && want.has(f[1]) && VERSION_LABEL_RE.test(f[2])) {
       versions.set(f[1], f[2]);
+    } else if (f[0] === IP_MARK.nonhttp && f.length === 2 && want.has(f[1])) {
+      nonHttp.add(f[1]);
     } else if (f[0] === IP_MARK.mount && f.length === 7 && want.has(f[1])) {
       const [, , type, name, source, dest, rw] = f;
       if (!PATH_RE.test(dest) || (rw !== "true" && rw !== "false")) continue;
@@ -172,7 +180,7 @@ export function parseContainerDetail(out: string, ids: readonly string[]): Map<s
   for (const id of ids) {
     const r = restart.get(id);
     const i = image.get(id);
-    if (r && i) out2.set(id, { id, restart: r, imageId: i, ...(digests.has(id) ? { repoDigests: digests.get(id) } : {}), ...(versions.has(id) ? { imageVersion: versions.get(id) } : {}), mounts: mounts.get(id) ?? [] });
+    if (r && i) out2.set(id, { id, restart: r, imageId: i, ...(digests.has(id) ? { repoDigests: digests.get(id) } : {}), ...(versions.has(id) ? { imageVersion: versions.get(id) } : {}), mounts: mounts.get(id) ?? [], ...(nonHttp.has(id) ? { nonHttpRoute: true as const } : {}) });
   }
   return out2;
 }

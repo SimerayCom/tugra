@@ -526,6 +526,11 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         skip("container_changed");
         continue;
       }
+      // Coolify's proxy also forwards TCP or UDP to it (custom labels): Tugra's app domains serve HTTP only, so that traffic would stop at the swap
+      if (d.nonHttpRoute) {
+        skip("app_route_unsupported");
+        continue;
+      }
       const m = mapMounts(d, app);
       if (m.issues.length > 0) {
         skip(...m.issues);

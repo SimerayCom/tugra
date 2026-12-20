@@ -237,6 +237,23 @@ exit 0
   });
 });
 
+describe("container detail: a TCP or UDP router label", () => {
+  const A = "a".repeat(64);
+  const B = "b".repeat(64);
+  const base = (id: string) => [`TUGRA_IP_RESTART|${id}|unless-stopped`, `TUGRA_IP_IMAGE|${id}|sha256:${"c".repeat(64)}`];
+  it("marks only the container that carries one, and only a well-formed line for a container that was asked for counts", () => {
+    const out = [...base(A), `TUGRA_IP_NONHTTP|${A}`, ...base(B), `TUGRA_IP_NONHTTP|${"d".repeat(64)}`, `TUGRA_IP_NONHTTP|${B}|x`, "TUGRA_IP_DETAIL_END"].join("\n");
+    const m = parseContainerDetail(out, [A, B])!;
+    expect(m.get(A)!.nonHttpRoute).toBe(true);
+    expect(m.get(B)!.nonHttpRoute).toBeUndefined();
+  });
+  it("the detail script asks docker for the label prefixes, never for a label's value", () => {
+    const sc = buildContainerDetailScript([{ id: A, name: "web", image: "web:1" }]);
+    expect(sc).toContain('(eq (slice $k 0 20) "traefik.tcp.routers.") (eq (slice $k 0 20) "traefik.udp.routers.")');
+    expect(sc).toMatch(/TUGRA_IP_NONHTTP\|\{\{\$\.Id\}\}\{\{"\\n"\}\}/);
+  });
+});
+
 describe("probe, executed against a fake curl", () => {
   const fakeCurl = `
 out=""; res=""; url=""

@@ -244,6 +244,9 @@ export const TAKEOVER_ISSUES = [
   // an app's container must run exactly like Coolify's (command, settings, env, mounts, names): Coolify's could not be read, or Tugra's runs differently
   "app_runtime_unreadable",
   "app_runtime_differs",
+  // Coolify's proxy also forwards TCP or UDP traffic to the app's container (a custom `traefik.tcp.routers.*` / `traefik.udp.routers.*` label):
+  // Tugra's app domains serve HTTP only, so the app is left out rather than lose that traffic at the swap
+  "app_route_unsupported",
   // an app's environment holds the host of another project's resource (another Coolify resource that is not part of this move): it is never kept or carried, the owner repairs it (names only)
   "env_foreign_host",
   // services (every container of a Coolify compose service is mapped to a Tugra container on the same image, data reused in place)
