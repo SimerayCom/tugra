@@ -4647,14 +4647,6 @@ export class ApplicationsService {
   }
 
   /**
-   * Last-known container state + recent crash/OOM episodes for the app (the "why does it keep restarting"
-   * timeline), read from the container-health poll's ContainerState / ContainerEvent tables. Read-level
-   * (`require` — any team member, incl. READER) and DB-only (no agent round-trip). The raw pre-crash log
-   * tail is gated: returned only to a caller that both holds `apps:config` AND may read secrets
-   * (`includeLog`); everyone else gets `logTail: null` + `logRedacted: true`, since the tail is unredacted
-   * container output that can carry secrets.
-   */
-  /**
    * Whether a deploy now would dispatch something other than what the serving deployment did: the spec is rendered the way pushMatchesRunning
    * renders it (read-only, nothing dispatched or claimed) and hashed the same way as the fingerprint the deployment recorded. `unknown` wherever that
    * comparison is not trusted (the same limits as the push skip, and any failure): it is a hint on the app page, never a reason to deploy or not.
@@ -4677,6 +4669,14 @@ export class ApplicationsService {
     }
   }
 
+  /**
+   * Last-known container state + recent crash/OOM episodes for the app (the "why does it keep restarting"
+   * timeline), read from the container-health poll's ContainerState / ContainerEvent tables. Read-level
+   * (`require` — any team member, incl. READER) and DB-only (no agent round-trip). The raw pre-crash log
+   * tail is gated: returned only to a caller that both holds `apps:config` AND may read secrets
+   * (`includeLog`); everyone else gets `logTail: null` + `logRedacted: true`, since the tail is unredacted
+   * container output that can carry secrets.
+   */
   async runtimeState(userId: string, id: string, includeLog: boolean): Promise<AppRuntimeState> {
     const app = await this.require(userId, id);
     const serverIds = app.clusterId
