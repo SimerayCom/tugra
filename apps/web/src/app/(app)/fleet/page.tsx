@@ -10,6 +10,7 @@ import { statusCounts, filterByStatus } from "../../../lib/fleet";
 import { buildFleetRows, sortFleetRows, matchesFleetSearch, type FleetSortKey, type SortDir } from "../../../lib/fleet-view";
 import { useFleetTrendState } from "../../../hooks/useFleetTrend";
 import { FleetTable, FLEET_OPTIONAL_COLUMNS, type FleetOptionalColumn } from "../../../components/fleet-table";
+import { FleetAlertsPanel } from "../../../components/fleet-alerts-panel";
 import { FleetWall } from "../../../components/fleet-wall";
 import { FleetHeatmap } from "../../../components/fleet-heatmap";
 import {
@@ -190,6 +191,8 @@ export default function FleetPage() {
           </>
         )}
       </div>
+
+      <FleetAlertsPanel teamId={teamId ?? null} />
 
       {metricsError && servers && (
         <div role="status" style={{ marginBottom: 10, fontSize: 12.5, color: "var(--c-am)" }}>{t("fleet.metricsError")}</div>
