@@ -116,6 +116,11 @@ interface MoveRun {
  *   - the source volumes are never removed before COMPLETED (and then only by the archive purge);
  *   - Application.serverId changes ONLY inside the cutover transaction (and its inverse in the rollback).
  */
+/** How far an image carried to the target has travelled: parts sent of all its parts, and the bytes sent (see ImageCarryService). */
+export type CarryProgress = (done: number, total: number, bytes: number) => void;
+/** Where a pre-built image is staged on the target, and who hears how far it has travelled. */
+type CarryTarget = { stagingId: string; idx: number; onProgress?: CarryProgress };
+
 @Injectable()
 export class AppMoveRunnerService implements OnModuleDestroy {
   private readonly logger = new Logger(AppMoveRunnerService.name);
@@ -496,19 +501,19 @@ export class AppMoveRunnerService implements OnModuleDestroy {
    * carry it, for a small target), under the commit-keyed tag its own move then takes over. Nothing is built for an app that is not built
    * from Git on its deploy server, or whose running commit is unknown. Throws {@link MoveAbort} (reason, detail) when the build fails.
    */
-  async stagePrebuild(appId: string, srcServerId: string, dstServerId: string, stagingId: string, idx: number, onStaged?: (tags: string[]) => Promise<void> | void): Promise<"built" | "skipped"> {
+  async stagePrebuild(appId: string, srcServerId: string, dstServerId: string, stagingId: string, idx: number, onStaged?: (tags: string[]) => Promise<void> | void, onCarry?: CarryProgress): Promise<"built" | "skipped"> {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) return "skipped";
     if (app.source === "COMPOSE") {
       const run: MoveRun = { moveId: stagingId, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
-      return (await this.carryComposeRunning(run, app, stagingId, srcServerId, dstServerId, idx, false, onStaged)) > 0 ? "built" : "skipped";
+      return (await this.carryComposeRunning(run, app, stagingId, srcServerId, dstServerId, idx, false, onStaged, onCarry)) > 0 ? "built" : "skipped";
     }
     const bp = await this.apps.moveBuildPlan(app, stagingId);
     if (!bp.prebuild || !bp.pin) return "skipped";
     const version = stagedPrebuildVersion(bp.pin.sha);
     if (!version) return "skipped";
     const run: MoveRun = { moveId: stagingId, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
-    await this.buildFor(run, app, stagingId, srcServerId, dstServerId, bp.pin, version, { stagingId, idx });
+    await this.buildFor(run, app, stagingId, srcServerId, dstServerId, bp.pin, version, { stagingId, idx, ...(onCarry ? { onProgress: onCarry } : {}) });
     return "built";
   }
 
@@ -521,7 +526,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     dstServerId: string,
     pin: MovePin,
     version: string,
-    carry: { stagingId: string; idx: number },
+    carry: CarryTarget,
   ): Promise<void> {
     const [src, dst] = await Promise.all([
       this.prisma.server.findUnique({ where: { id: srcServerId }, select: { name: true, memTotalBytes: true, arch: true } }),
@@ -607,14 +612,14 @@ export class AppMoveRunnerService implements OnModuleDestroy {
    * must run from (AppMove.composeCarry): the target's deploy reads it. A project move's staging step (no AppMove of its own yet) records nothing;
    * each app's own move asks again and finds the image already on the target.
    */
-  private async carryComposeRunning(run: MoveRun, app: Application, id: string, srcServerId: string, dstServerId: string, idx: number, record: boolean, onStaged?: (tags: string[]) => Promise<void> | void): Promise<number> {
+  private async carryComposeRunning(run: MoveRun, app: Application, id: string, srcServerId: string, dstServerId: string, idx: number, record: boolean, onStaged?: (tags: string[]) => Promise<void> | void, onCarry?: CarryProgress): Promise<number> {
     const images = this.images;
     if (!images) return 0;
     try {
       const r = await carryComposeImages(
         {
           cmd: (server, script) => this.cmd(run, server, script, "deploy", MOVE_TIMEOUTS.stat),
-          ensure: (ref, n) => images.ensureOnTarget({ moveId: id, idx: imageIdx(n), srcServerId, dstServerId, ref }).then(() => undefined),
+          ensure: (ref, n) => images.ensureOnTarget({ moveId: id, idx: imageIdx(n), srcServerId, dstServerId, ref, ...(onCarry ? { onProgress: onCarry } : {}) }).then(() => undefined),
           note: (line) => this.note(run, line),
           created: (tag) => onStaged?.([tag]),
         },
@@ -642,7 +647,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     version: string,
     srcServerId: string,
     dstServerId: string,
-    carry: { stagingId: string; idx: number },
+    carry: CarryTarget,
   ): Promise<boolean> {
     let tagged: { exitCode: number; output: string };
     try {
@@ -678,7 +683,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     version: string,
     srcServerId: string,
     dstServerId: string,
-    carry: { stagingId: string; idx: number },
+    carry: CarryTarget,
   ): Promise<void> {
     const images = this.images;
     if (!images) throw new MoveAbort("prebuild_failed", "PRECHECK", "no image carrier in this hub");
@@ -693,7 +698,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       this.note(run, "carrying the built image to the target");
       await this.flushLog(run);
       try {
-        await images.ensureOnTarget({ moveId: carry.stagingId, idx: imageIdx(carry.idx), srcServerId, dstServerId, ref });
+        await images.ensureOnTarget({ moveId: carry.stagingId, idx: imageIdx(carry.idx), srcServerId, dstServerId, ref, ...(carry.onProgress ? { onProgress: carry.onProgress } : {}) });
       } catch (e) {
         if (e instanceof ImageCarryError) throw new MoveAbort(e.reason === "agent_offline" ? "agent_offline" : "prebuild_failed", "PRECHECK", `carrying the built image failed: ${e.message}`);
         throw e;

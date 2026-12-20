@@ -870,8 +870,11 @@ export interface ProjectMoveItemView {
 }
 
 export interface ProjectMoveItemProgress {
-  /** `image`: the item's local image is travelling to the target in parts, before the item starts there. */
-  step: "backup" | "restore" | "image";
+  /**
+   * `image`: the item's local image is travelling to the target in parts, before the item starts there. `build`: the app's image for the
+   * commit it runs is being made (built, or the running one picked up) before anything stops; `startedAt` says since when, bytes stay 0.
+   */
+  step: "backup" | "restore" | "image" | "build";
   bytes: number;
   /** Known only for a restore (the size of the backup's main object); a dump has no known total, so no percentage is ever shown for it. An image's packed size is not known until its last part, so it is null there too. */
   total: number | null;
@@ -879,7 +882,7 @@ export interface ProjectMoveItemProgress {
   scope?: "main_database";
   /** An image: the parts sent of all the parts it was cut into (a percentage, a rate and the time left are read from them). */
   parts?: { done: number; total: number };
-  /** An image: when this image began to travel (ISO). */
+  /** An image: when this image began to travel; a build: when it began (ISO). */
   startedAt?: string;
 }
 

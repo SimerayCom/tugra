@@ -493,19 +493,44 @@ export class ProjectMoveRunnerService {
           const st = plan.apps[it.refId];
           if (!st || st.stage !== "pending") continue;
           if (await cancelled()) throw new StepError("cancelled");
+          // the screen names the app whose image is being made, and how far its carry to the target is, instead of a plain "waiting"
+          const buildStarted = new Date().toISOString();
+          st.progress = { step: "build", bytes: 0, total: null, startedAt: buildStarted };
+          await save().catch(() => undefined);
+          let writes: Promise<void> = Promise.resolve();
+          let carryStarted: string | null = null;
           try {
-            await this.appMoveRunner.stagePrebuild(it.refId, row.sourceServerId, row.targetServerId, row.id, PREBUILD_IMAGE_IDX + n++, async (tags) => {
-              // recorded the moment they exist: a rollback (or a restart) knows exactly what staging put on the target
-              (plan.stagedCarry ??= {})[it.refId] = [...new Set([...(plan.stagedCarry?.[it.refId] ?? []), ...tags])];
-              await save();
-            });
+            await this.appMoveRunner.stagePrebuild(
+              it.refId,
+              row.sourceServerId,
+              row.targetServerId,
+              row.id,
+              PREBUILD_IMAGE_IDX + n++,
+              async (tags) => {
+                // recorded the moment they exist: a rollback (or a restart) knows exactly what staging put on the target
+                (plan.stagedCarry ??= {})[it.refId] = [...new Set([...(plan.stagedCarry?.[it.refId] ?? []), ...tags])];
+                await save();
+              },
+              (done, total, bytes) => {
+                // a compose app carries one image after another: each starts its own count (its first part resets the clock)
+                if (done === 1 || !carryStarted) carryStarted = new Date().toISOString();
+                st.progress = { step: "image", bytes, total: null, parts: { done, total }, startedAt: carryStarted };
+                writes = writes.then(() => save()).then(() => this.prisma.projectMove.update({ where: { id: row.id }, data: { heartbeatAt: new Date() } })).then(() => undefined, () => undefined);
+              },
+            );
           } catch (e) {
+            await writes;
+            delete st.progress;
+            await save().catch(() => undefined);
             if (!(e instanceof MoveAbort)) throw this.wrap(e, "prebuild_failed");
             plan.prebuildFailure = { app: it.name, detail: (e.detail ?? e.reason).replace(/\s+/g, " ").trim().slice(-400) };
             await save();
             await this.audit.log({ actor: "system", action: "project.move.prebuild-failed", target: row.id, meta: { app: it.name, reason: e.reason, detail: plan.prebuildFailure.detail } }).catch(() => undefined);
             throw new StepError(e.reason === "agent_offline" ? "agent_offline" : "prebuild_failed");
           }
+          await writes;
+          delete st.progress;
+          await save().catch(() => undefined);
           await this.prisma.projectMove.update({ where: { id: row.id }, data: { heartbeatAt: new Date() } }).catch(() => undefined);
         }
       }

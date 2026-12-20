@@ -308,7 +308,9 @@
     "image": "Image: {pct}% ({done} of {total} parts, {bytes})",
     "imageRate": "{rate}/s, about {eta} left",
     "imageLoading": "Image sent ({bytes}); loading it on the target server",
-    "imageNoParts": "Image: {bytes} sent"
+    "imageNoParts": "Image: {bytes} sent",
+    "build": "Making the image for the commit it runs before anything stops ({elapsed} so far)",
+    "buildStarting": "Making the image for the commit it runs before anything stops"
   },
   "ackMongoReplicaSet": "I understand the MongoDB replica set becomes a single node on the new server.",
   "itemBytes": {

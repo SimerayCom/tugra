@@ -795,6 +795,13 @@ describe("ProjectMovePanel: a database's dump and restore show their bytes", () 
     expect((await screen.findByTestId("project-move-progress-d1")).textContent).toBe("Image sent (3.0 GiB); loading it on the target server");
   });
 
+  it("an app whose image is being made before anything stops says so, with how long it has taken, instead of a plain waiting", async () => {
+    const progress = { step: "build" as const, bytes: 0, total: null, startedAt: new Date(Date.now() - 150_000).toISOString() };
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ items: [{ kind: "application", refId: "a1", name: "web", childId: null, phase: "preparing", tempAddress: null, progress }] })]);
+    show();
+    expect((await screen.findByTestId("project-move-progress-a1")).textContent).toBe("Making the image for the commit it runs before anything stops (3 min so far)");
+  });
+
   it("an item without progress shows none", async () => {
     vi.spyOn(api, "projectMoveList").mockResolvedValue([move()]);
     show();

@@ -153,6 +153,13 @@ function MoveRecord({ move }: { move: ProjectMoveView }) {
   );
 }
 
+/** An app's image being made before anything stops: what is happening and for how long (the screen polls, so the time moves). */
+function buildProgressText(t: ReturnType<typeof useT>, p: ProjectMoveItemProgress): string {
+  const since = p.startedAt ? Date.parse(p.startedAt) : NaN;
+  const elapsed = Number.isFinite(since) ? formatDuration((Date.now() - since) / 1000) : null;
+  return elapsed ? t("projectMove.progress.build", { elapsed }) : t("projectMove.progress.buildStarting");
+}
+
 /** An image on its way to the target: percentage, parts and bytes, then the rate and the time left when they can be known. */
 function imageProgressText(t: ReturnType<typeof useT>, p: ProjectMoveItemProgress): string {
   const s = imageCarryStats(p, Date.now());
@@ -192,6 +199,8 @@ function Progress({ move }: { move: ProjectMoveView }) {
               <span className="mono" style={dim} data-testid={`project-move-progress-${i.refId}`}>
                 {i.progress.step === "image"
                   ? imageProgressText(t, i.progress)
+                  : i.progress.step === "build"
+                  ? buildProgressText(t, i.progress)
                   : i.progress.step === "backup"
                   ? t("projectMove.progress.backup", { bytes: formatBytes(i.progress.bytes) })
                   : i.progress.total !== null

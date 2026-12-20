@@ -65,7 +65,7 @@ interface Opts {
   /** What the image carry does: ok (default), or a failure with this reason. */
   imageFail?: "id_mismatch" | "source_missing" | "agent_offline";
   /** Give the runner the app-move runner's pre-build step; this app id's build fails (out of memory). */
-  prebuild?: { failApp?: string };
+  prebuild?: { failApp?: string; /** The pre-build carries its image to the target in two parts (a source-built image). */ carry?: boolean };
   /** Give the runner the app-move runner too (the deferred domain work of a writer's move), and what each child move recorded of its own stop and serve. */
   appRunner?: boolean;
   /** The redeploy of a frozen writer answers a QUEUED deployment; it then ends as `ends` after `polls` looks (or never), and the app runs afterwards unless `running` is false. */
@@ -384,8 +384,18 @@ function make(o: Opts = {}) {
   const appMoveRunner = o.prebuild || o.appRunner
     ? {
         finishDeferredDomains: jest.fn(async (moveId: string, opts?: { notServing?: boolean }) => void w.calls.push(`domains:${moveId}${opts?.notServing ? ":notserving" : ""}`)),
-        stagePrebuild: jest.fn(async (appId: string, _src: string, _dst: string, _staging: string, _idx: number, onStaged?: (tags: string[]) => Promise<void> | void) => {
+        stagePrebuild: jest.fn(async (appId: string, _src: string, _dst: string, _staging: string, _idx: number, onStaged?: (tags: string[]) => Promise<void> | void, onCarry?: (d: number, t: number, b: number) => void) => {
           w.calls.push(`prebuild:${appId}`);
+          // what the screen reads while this app's image is being made, and then while it travels
+          const shown = () => JSON.stringify(parsePlan(w.move.plan).apps[appId]?.progress ?? null);
+          w.calls.push(`prebuild.progress:${appId}:${shown()}`);
+          if (o.prebuild?.carry) {
+            onCarry?.(1, 2, 500);
+            await new Promise((r) => setTimeout(r, 0));
+            await new Promise((r) => setTimeout(r, 0));
+            w.calls.push(`prebuild.carrying:${appId}:${shown()}`);
+            onCarry?.(2, 2, 1000);
+          }
           if (o.prebuild?.failApp === appId) throw new MoveAbort("prebuild_failed", "PRECHECK", "the build ran out of memory on small (3.8 GB RAM) | nest build | signal SIGKILL");
           await onStaged?.([`localhost/tugra-exact/app-${appId}:aaaaaaaaaaaa`]); // the tag staging put on the target
           return "built" as const;
@@ -1776,6 +1786,18 @@ describe("ProjectMoveRunnerService: every app's image is built before anything s
     expect(w.move.phase).toBe("COMPLETED");
     expect(inOrder(w, "prebuild:a1", "prebuild:a2", "db.clone:d1", "app.stop:a1", "appmove.start:a1", "appmove.start:a2")).toBe(true);
     expect(planOf(w).prebuilt).toBe(true);
+  });
+
+  it("while an app's image is made the screen names that step, then the carry's parts, and nothing once it is done", async () => {
+    const { svc, w } = make({ prebuild: { carry: true } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    const at = (prefix: string) => w.calls.find((c) => c.startsWith(prefix)) ?? "";
+    expect(JSON.parse(at("prebuild.progress:a1:").slice("prebuild.progress:a1:".length))).toMatchObject({ step: "build", bytes: 0, total: null, startedAt: expect.any(String) });
+    expect(JSON.parse(at("prebuild.carrying:a1:").slice("prebuild.carrying:a1:".length))).toMatchObject({ step: "image", bytes: 500, parts: { done: 1, total: 2 } });
+    // the next app starts with its own build step: the first app's progress was cleared, not left behind
+    expect(JSON.parse(at("prebuild.progress:a2:").slice("prebuild.progress:a2:".length))).toMatchObject({ step: "build" });
+    expect(planOf(w).apps.a1.progress).toBeUndefined();
   });
 
   it("a build that fails ends the move before any copy or stop, with the app and the reason on the move", async () => {
