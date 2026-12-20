@@ -64,8 +64,17 @@ export class MigrationRunsController {
   @RequireScopes("deploy", "read:secrets")
   @ApiZodBody(CreateMigrationRunSchema)
   @ApiRefResponse("MigrationRunView", { status: 201 })
-  create(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(CreateMigrationRunSchema)) body: CreateMigrationRunInput) {
-    return this.runs.create(runActorFromAuth(user), body);
+  async create(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(CreateMigrationRunSchema)) body: CreateMigrationRunInput) {
+    const { start, ...input } = body;
+    const actor = runActorFromAuth(user);
+    const run = await this.runs.create(actor, input as CreateMigrationRunInput);
+    if (!start) return run;
+    // started here, in the same request: the run exists either way, and a start the hub refuses is said with the created run
+    try {
+      return await this.runs.start(actor, run.id, {});
+    } catch (e) {
+      return { ...run, startError: e instanceof Error ? e.message : String(e) };
+    }
   }
 
   /** The caller's runs on the teams they belong to, newest first. */

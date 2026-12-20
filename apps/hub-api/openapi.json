@@ -79296,6 +79296,9 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "start": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

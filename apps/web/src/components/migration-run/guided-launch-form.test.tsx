@@ -68,6 +68,18 @@ describe("GuidedLaunchForm", () => {
     await waitFor(() => expect(leaving()).toBe(false));
   });
 
+  it("the hub creates and starts the run in one request (no separate start from the page), and a refused start still opens the run", async () => {
+    const create = vi.spyOn(api, "createMigrationRun").mockResolvedValue({ ...mkRun({ id: "one" }), startError: "the target server is offline" } as never);
+    const start = vi.spyOn(api, "startMigrationRun");
+    mount();
+    const dialog = await screen.findByTestId("guided-launch-form");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start a dry run" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][0]).toMatchObject({ start: true });
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/import/runs/one"));
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("says it is checking the plan and the target server until both answers are in", async () => {
     let finishRuns: (v: never) => void = () => undefined;
     let finishPlan: (v: never) => void = () => undefined;

@@ -172,6 +172,25 @@ describe("MigrationRunsController maps the caller to a RunActor and forwards the
     expect(body.options.observeMinutes).toBe(30);
   });
 
+  it("create with start: the hub starts the run in the same request; a refused start comes back with the created run", async () => {
+    facade.create.mockResolvedValue({ id: "r1", status: "QUEUED" });
+    facade.start.mockResolvedValue({ id: "r1", status: "RUNNING" });
+    const body = { sessionId: "s1", sourceKind: "coolify", targetServerId: "srv1", planHash: H32, start: true };
+    const ok = await request(baseUrl).post("/api/v1/migration-runs").set("x-test-scopes", "*").send(body);
+    expect(ok.status).toBe(201);
+    expect(ok.body).toMatchObject({ id: "r1", status: "RUNNING" });
+    expect(facade.create.mock.calls[0][1]).not.toHaveProperty("start");
+    expect(facade.start.mock.calls[0][1]).toBe("r1");
+    facade.start.mockRejectedValueOnce(new Error("the target server is offline"));
+    const refused = await request(baseUrl).post("/api/v1/migration-runs").set("x-test-scopes", "*").send(body);
+    expect(refused.status).toBe(201);
+    expect(refused.body).toMatchObject({ id: "r1", status: "QUEUED", startError: "the target server is offline" });
+    // without start, nothing is started
+    facade.start.mockClear();
+    await request(baseUrl).post("/api/v1/migration-runs").set("x-test-scopes", "*").send({ ...body, start: undefined });
+    expect(facade.start).not.toHaveBeenCalled();
+  });
+
   it("async actions answer 202, the rest 200", async () => {
     for (const m of ["abort", "cleanup", "reverse", "decommission"]) facade[m].mockResolvedValue({ id: "r1" });
     const a = (u: string, b: object) => request(baseUrl).post(`/api/v1/migration-runs/r1/${u}`).set("x-test-scopes", "*").send(b);

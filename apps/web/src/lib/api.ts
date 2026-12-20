@@ -3123,8 +3123,9 @@ export const api = {
   getMigrationRunEvents(id: string, afterSeq = 0, limit = 200) {
     return apiFetch<MigrationRunEventsPage>(`/migration-runs/${encodeURIComponent(id)}/events?afterSeq=${afterSeq}&limit=${limit}`);
   },
-  createMigrationRun(input: MigrationRunCreateInput) {
-    return apiFetch<MigrationRunView>("/migration-runs", { method: "POST", body: JSON.stringify(input) });
+  /** `start: true`: the hub starts the run in the same request; a start it refuses comes back as `startError` with the created run. */
+  createMigrationRun(input: MigrationRunCreateInput & { start?: boolean }) {
+    return apiFetch<MigrationRunView & { startError?: string }>("/migration-runs", { method: "POST", body: JSON.stringify(input) });
   },
   // ── Coolify hub takeover: placement per source server and the campaign of runs it becomes (lane E) ──
   campaignPlacement(sessionId: string, planHash: string, dbDataModes?: Record<string, "volume">) {

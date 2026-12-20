@@ -482,6 +482,8 @@ export const CreateMigrationRunSchema = z
     campaign: CampaignSchema.optional(),
     /** Narrow the run to some source servers / projects / items (see {@link RunScopeSchema}). Absent = the whole source. Not combined with `mapping`. */
     scope: RunScopeSchema.optional(),
+    /** Start the run in this same request (the hub does it, so a page closed right after the create leaves no run unstarted). */
+    start: z.boolean().optional(),
   })
   .strict()
   .superRefine(mappingPair)

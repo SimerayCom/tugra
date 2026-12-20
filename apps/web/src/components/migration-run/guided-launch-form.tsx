@@ -267,13 +267,9 @@ export function GuidedLaunchForm({ plan, kind, sessionId, servers, teams, extras
         const c = await api.createCampaign(campaignBody(input, placements, rebuild));
         return { href: campaignOpenHref(c), campaigns: campaignsOf(c).length, startError };
       }
-      const run = await api.createMigrationRun(input);
-      setPhase("starting");
-      try {
-        await api.startMigrationRun(run.id);
-      } catch (e) {
-        startError = e;
-      }
+      // the hub creates the run and starts it in this same request: closing this tab at any moment leaves no run made but not started
+      const run = await api.createMigrationRun({ ...input, start: true });
+      if (run.startError) startError = new Error(run.startError);
       return { href: `/import/runs/${run.id}`, campaigns: 0, startError };
     },
     onSuccess: ({ href, campaigns, startError }) => {
