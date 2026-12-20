@@ -4009,8 +4009,10 @@ export class ApplicationsService {
       // reported success (HTTP 200 + audit + UI toast all lied). Pre-check online for a clean 503, then verify
       // the command itself succeeded. (Classic stop ends `|| true` so it always exits 0 — this is a no-op there.)
       if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
-      const cmd = app.source === "COMPOSE" ? buildComposeStopScript(await this.composeOpSpec(app)) : buildStopScript(app);
-      const res = await this.agentWs.sendCommand(app.serverId, cmd, "deploy", this.lifecycleTimeoutMs(app));
+      const res =
+        app.source === "COMPOSE"
+          ? await this.agentWs.sendCommand(app.serverId, buildComposeStopScript(await this.composeOpSpec(app)), "deploy", this.lifecycleTimeoutMs(app))
+          : await this.containerLifecycle(app, "app.stop", buildStopScript(app), this.lifecycleTimeoutMs(app));
       if (res.exitCode !== 0) throw new ServiceUnavailableException(`stop failed (exit ${res.exitCode}) — the app's status is unchanged`);
     }
     await this.prisma.application.update({
@@ -4030,8 +4032,11 @@ export class ApplicationsService {
       // falsely reporting RUNNING (see stop()). Pre-check online for a clean 503 rather than an opaque 500.
       await assertServingExceptionsActive(this.prisma, app); // a version that ran on an exception that is gone is not brought back up
       if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
-      const cmd = app.source === "COMPOSE" ? buildComposeStartScript(await this.composeOpSpec(app)) : buildStartScript(app);
-      const res = await this.agentWs.sendCommand(app.serverId, cmd, "deploy", LIFECYCLE_TIMEOUT_MS, undefined, undefined, { sensitive: app.source === "COMPOSE" }); // a compose start renders the app's environment; a bare `docker start` carries nothing and must work on any agent
+      // a compose start renders the app's environment (sensitive); a bare `docker start` carries nothing and must work on any agent
+      const res =
+        app.source === "COMPOSE"
+          ? await this.agentWs.sendCommand(app.serverId, buildComposeStartScript(await this.composeOpSpec(app)), "deploy", LIFECYCLE_TIMEOUT_MS, undefined, undefined, { sensitive: true })
+          : await this.containerLifecycle(app, "app.start", buildStartScript(app), LIFECYCLE_TIMEOUT_MS, { sensitive: false });
       if (res.exitCode !== 0) throw new ServiceUnavailableException(`start failed (exit ${res.exitCode}) — the app's status is unchanged`);
     }
     await this.prisma.application.update({ where: { id }, data: { status: AppStatus.RUNNING } });
@@ -4049,8 +4054,11 @@ export class ApplicationsService {
       // falsely reporting RUNNING (see stop()). Pre-check online for a clean 503 rather than an opaque 500.
       await assertServingExceptionsActive(this.prisma, app); // a version that ran on an exception that is gone is not brought back up
       if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
-      const cmd = app.source === "COMPOSE" ? buildComposeRestartScript(await this.composeOpSpec(app)) : buildRestartScript(app);
-      const res = await this.agentWs.sendCommand(app.serverId, cmd, "deploy", this.lifecycleTimeoutMs(app), undefined, undefined, { sensitive: app.source === "COMPOSE" }); // a compose restart renders the app's environment; a bare `docker restart` carries nothing and must work on any agent
+      // a compose restart renders the app's environment (sensitive); a bare `docker restart` carries nothing and must work on any agent
+      const res =
+        app.source === "COMPOSE"
+          ? await this.agentWs.sendCommand(app.serverId, buildComposeRestartScript(await this.composeOpSpec(app)), "deploy", this.lifecycleTimeoutMs(app), undefined, undefined, { sensitive: true })
+          : await this.containerLifecycle(app, "app.restart", buildRestartScript(app), this.lifecycleTimeoutMs(app), { sensitive: false });
       if (res.exitCode !== 0) throw new ServiceUnavailableException(`restart failed (exit ${res.exitCode}) — the app's status is unchanged`);
     }
     await this.prisma.application.update({ where: { id }, data: { status: AppStatus.RUNNING } });
@@ -4644,6 +4652,16 @@ export class ApplicationsService {
       return this.containerMetricsSvc.forApp(members.map((m) => m.id), composeProject(app), range, true);
     }
     return this.containerMetricsSvc.forApp(app.serverId, composeProject(app), range);
+  }
+
+  /**
+   * A classic app container's start / stop / restart: from the agent's operation catalog (protocol v3) when it has it, else the signed script;
+   * the same bytes either way (packages/shared/fixtures/op-app-lifecycle.json is checked on both sides). An id outside the agent's shape goes as
+   * the script.
+   */
+  private containerLifecycle(app: Application, op: "app.start" | "app.stop" | "app.restart", script: string, timeoutMs: number, sendOpts?: { sensitive: boolean }): Promise<{ exitCode: number; output: string }> {
+    if (/^[a-z0-9]{1,64}$/.test(app.id) && this.agentWs.supportsOp(app.serverId, op)) return this.agentWs.sendOp(app.serverId, op, { app: app.id }, "deploy", timeoutMs);
+    return sendOpts ? this.agentWs.sendCommand(app.serverId, script, "deploy", timeoutMs, undefined, undefined, sendOpts) : this.agentWs.sendCommand(app.serverId, script, "deploy", timeoutMs);
   }
 
   /**

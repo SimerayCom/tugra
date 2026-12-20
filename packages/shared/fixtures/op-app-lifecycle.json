@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "op": "app.start",
+      "args": {
+        "app": "cmx8tf4qm000jnr1acbubj2g2"
+      },
+      "script": "docker start tugra_cmx8tf4qm000jnr1acbubj2g2"
+    },
+    {
+      "op": "app.stop",
+      "args": {
+        "app": "cmx8tf4qm000jnr1acbubj2g2"
+      },
+      "script": "docker stop tugra_cmx8tf4qm000jnr1acbubj2g2 2>/dev/null || true"
+    },
+    {
+      "op": "app.restart",
+      "args": {
+        "app": "cmx8tf4qm000jnr1acbubj2g2"
+      },
+      "script": "docker restart tugra_cmx8tf4qm000jnr1acbubj2g2"
+    },
+    {
+      "op": "app.start",
+      "args": {
+        "app": "a1"
+      },
+      "script": "docker start tugra_a1"
+    },
+    {
+      "op": "app.stop",
+      "args": {
+        "app": "a1"
+      },
+      "script": "docker stop tugra_a1 2>/dev/null || true"
+    },
+    {
+      "op": "app.restart",
+      "args": {
+        "app": "a1"
+      },
+      "script": "docker restart tugra_a1"
+    }
+  ]
+}

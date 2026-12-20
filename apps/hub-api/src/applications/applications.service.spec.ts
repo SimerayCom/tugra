@@ -2180,6 +2180,30 @@ describe("ApplicationsService", () => {
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "RUNNING" } }));
   });
 
+  it("an agent with the catalog's app lifecycle operations is asked by name for a classic app; no script goes", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(app), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const sendCommand = jest.fn();
+    const sendOp = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+    const svc = make(prisma, access, { sendCommand, sendOp, isOnline: () => true, supportsOp: () => true } as unknown as AgentWsServer);
+    await svc.start("u1", "app1");
+    await svc.restart("u1", "app1");
+    expect(sendOp.mock.calls.map((c) => [c[0], c[1], c[2], c[3]])).toEqual([
+      ["s1", "app.start", { app: "app1" }, "deploy"],
+      ["s1", "app.restart", { app: "app1" }, "deploy"],
+    ]);
+    expect(sendCommand).not.toHaveBeenCalled();
+    // the agent's Go builders are checked against these golden cases: they are what the hub's builders make
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const gold = require("../../../../packages/shared/fixtures/op-app-lifecycle.json") as { cases: Array<{ op: string; args: { app: string }; script: string }> };
+    const ds = jest.requireActual("../deploy/deploy-script") as typeof import("../deploy/deploy-script");
+    for (const c of gold.cases) {
+      const a = { id: c.args.app };
+      expect(c.script).toBe(c.op === "app.start" ? ds.buildStartScript(a) : c.op === "app.stop" ? ds.buildStopScript(a) : ds.buildRestartScript(a));
+    }
+  });
+
   it("start/restart THROW and never mark RUNNING when the lifecycle command exits non-zero", async () => {
     for (const action of ["start", "restart"] as const) {
       const update = jest.fn().mockResolvedValue({});
