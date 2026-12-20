@@ -1800,6 +1800,23 @@ describe("ProjectMoveRunnerService: every app's image is built before anything s
     expect(planOf(w).apps.a1.progress).toBeUndefined();
   });
 
+  it("after a hub restart, a progress the stored view still shows is gone once the plan no longer has it (no frozen 'making the image')", () => {
+    const { svc } = make({ prebuild: {} });
+    const stale = { step: "build" as const, bytes: 0, total: null, startedAt: "2026-12-20T01:00:00.000Z" };
+    const items = [
+      { kind: "application" as const, refId: "a1", name: "web", childId: null, phase: "pending" as const, tempAddress: null, progress: stale },
+      { kind: "database" as const, refId: "d1", name: "db", childId: null, phase: "pending" as const, tempAddress: null, progress: { step: "image" as const, bytes: 1, total: null }, bytes: { stage: "backup" as const, done: 9 } },
+    ];
+    const plan = { apps: { a1: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: true } }, dbs: { d1: { stage: "pending" } } };
+    const out = (svc as unknown as { refreshItems: (i: unknown, p: unknown) => Array<Record<string, unknown>> }).refreshItems(items, plan);
+    expect(out[0].progress).toBeUndefined();
+    expect(out[1].progress).toBeUndefined();
+    expect(out[1].bytes).toBeUndefined();
+    // what the plan does hold is shown
+    plan.apps.a1 = { ...plan.apps.a1, progress: stale } as never;
+    expect((svc as unknown as { refreshItems: (i: unknown, p: unknown) => Array<Record<string, unknown>> }).refreshItems(items, plan)[0].progress).toEqual(stale);
+  });
+
   it("a build that fails ends the move before any copy or stop, with the app and the reason on the move", async () => {
     const { svc, w } = make({ prebuild: { failApp: "a2" } });
     await svc.run("pm1");

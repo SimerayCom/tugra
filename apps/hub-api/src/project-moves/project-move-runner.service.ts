@@ -1748,8 +1748,15 @@ export class ProjectMoveRunnerService {
 
   // ───────────────────────────── helpers ─────────────────────────────
 
-  /** The items' visible phase, derived from the stored stages. */
+  /**
+   * The items' visible phase, derived from the stored stages. The counts of a step in flight (`progress`, `bytes`) come only from the plan: an
+   * item the plan tracks never keeps them from an older view (one read back after a hub restart would otherwise freeze them on screen).
+   */
   refreshItems(items: ProjectMoveItemView[], plan: StoredPlan): ProjectMoveItemView[] {
+    const live = (i: ProjectMoveItemView): ProjectMoveItemView => {
+      const { progress: _progress, bytes: _bytes, ...rest } = i;
+      return rest;
+    };
     return items.map((i) => {
       if (i.kind === "database") {
         const st = plan.dbs[i.refId];
@@ -1767,11 +1774,12 @@ export class ProjectMoveRunnerService {
                   : st.stage === "backed_up"
                     ? "restoring"
                     : "copying";
-        return { ...i, phase, childId: st?.targetDbId ?? i.childId, ...(st?.progress ? { progress: st.progress } : {}), ...(st?.transfer ? { bytes: { stage: st.transfer.stage, done: st.transfer.bytes } } : {}) };
+        // the plan is the only source of what is moving right now: a stored view (read back after a restart) never keeps an old count
+        return { ...(st ? live(i) : i), phase, childId: st?.targetDbId ?? i.childId, ...(st?.progress ? { progress: st.progress } : {}), ...(st?.transfer ? { bytes: { stage: st.transfer.stage, done: st.transfer.bytes } } : {}) };
       }
       const st = plan.apps[i.refId];
       const phase = !st ? i.phase : st.stage === "pending" ? "pending" : st.stage === "unlinked" || st.stage === "unlinking" ? "preparing" : st.stage === "redeployed" ? "moved" : "moving";
-      return { ...i, phase, childId: st?.moveId ?? i.childId, ...(st?.progress ? { progress: st.progress } : {}) };
+      return { ...(st ? live(i) : i), phase, childId: st?.moveId ?? i.childId, ...(st?.progress ? { progress: st.progress } : {}) };
     });
   }
 }
