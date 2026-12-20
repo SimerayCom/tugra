@@ -1299,7 +1299,8 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
     <Card id="cleanup-card" style={{ padding: 16, marginTop: 20 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
         <div style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{t("servers.cleanup")}</div>
-        <Btn onClick={runClean} disabled={clean.isPending}>
+        {/* a cleanup runs on the server; its settings below are the hub's and stay editable while the agent is away */}
+        <Btn onClick={runClean} disabled={clean.isPending || server.status !== "ONLINE"} title={server.status === "ONLINE" ? undefined : t("servers.cleanOffline")}>
           {clean.isPending ? t("servers.cleaning") : t("servers.cleanNow")}
         </Btn>
       </div>

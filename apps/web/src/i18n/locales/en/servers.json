@@ -218,6 +218,7 @@
   "cleanupRunsNoDisk": "with no disk-usage trigger",
   "cleanupDefaults": "Defaults for every server: on, daily at 03:00, and also whenever disk usage reaches 80%.",
   "cleanupNeverRan": "Not run yet",
+  "cleanOffline": "The server's agent is offline: a cleanup can run once it is back.",
   "cleanNow": "Clean now",
   "cleaning": "Cleaning…",
   "cleanupSchedule": "Scheduled",

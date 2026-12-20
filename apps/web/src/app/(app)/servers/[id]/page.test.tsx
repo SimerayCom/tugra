@@ -268,6 +268,20 @@ describe("server detail feedback", () => {
   const err = (status: number, message: string) => Object.assign(new Error(message), { status });
   const clickCheck = async () => fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
 
+  it("with the agent offline, a cleanup is not run from the card (and it says why); its schedule settings stay editable", async () => {
+    nav.tab = "maintenance";
+    stubs.fns.getServer = async () => server({ canWrite: true, status: "OFFLINE", lastSeenAt: new Date(Date.now() - 3_600_000).toISOString() });
+    const clean = vi.fn(async () => ({ ok: true, reclaimed: "0B", output: "" }));
+    stubs.fns.cleanupServer = clean;
+    mount();
+    const btn = (await screen.findByRole("button", { name: "Clean now" })) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(btn.getAttribute("title")).toMatch(/agent is offline/);
+    fireEvent.click(btn);
+    expect(clean).not.toHaveBeenCalled();
+    expect((within(document.getElementById("cleanup-card")!).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("with the agent offline, checking for updates is not offered (and says why); the nightly window stays editable", async () => {
     nav.tab = "updates";
     stubs.fns.getServer = async () => server({ status: "OFFLINE", lastSeenAt: new Date(Date.now() - 3_600_000).toISOString(), patchCheck: { checkedAt: "2026-12-20T03:00:00Z", count: 4, security: 1, reboot: false, error: null } });
