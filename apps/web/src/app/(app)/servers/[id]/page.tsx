@@ -331,7 +331,7 @@ export default function ServerDetailPage() {
         </div>
       )}
 
-      {tab === "containers" && <ServerContainersCard id={id} canWrite={server.canWrite} />}
+      {tab === "containers" && <ServerContainersCard id={id} canWrite={server.canWrite} online={server.status === "ONLINE"} />}
 
       {tab === "updates" && server.canWrite && (
         <>

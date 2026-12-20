@@ -20,7 +20,8 @@ import { TypedConfirmField } from "./typed-confirm-field";
 
 /** Live inventory of every container on a server (Tugra + others) with its latest CPU/RAM/Net/Disk.
  *  Read-level stats; writers can also open any container's live logs from here. Polls (no SSE for stats). */
-export function ServerContainersCard({ id, canWrite = false }: { id: string; canWrite?: boolean }) {
+/** `online`: the server's agent is connected. Offline, the list is the last one it reported and nothing can be done to a container. */
+export function ServerContainersCard({ id, canWrite = false, online = true }: { id: string; canWrite?: boolean; online?: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
@@ -40,7 +41,7 @@ export function ServerContainersCard({ id, canWrite = false }: { id: string; can
     queryKey: ["serverContainersAll", id],
     queryFn: () => api.getServerContainersAll(id),
     refetchInterval: 5000,
-    enabled: canWrite,
+    enabled: canWrite && online,
   });
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["serverContainers", id] });
@@ -81,6 +82,7 @@ export function ServerContainersCard({ id, canWrite = false }: { id: string; can
 
   return (
     <>
+      {!online && <p role="note" data-testid="containers-offline" style={{ margin: "0 0 8px", fontSize: 12.5, color: "var(--c-am)" }}>{t("servers.containersOffline")}</p>}
       {systemCount > 0 && (
         <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
           <Btn variant="ghost" icon={Server} aria-pressed={showSystem} onClick={() => setShowSystem(!showSystem)}>
@@ -106,7 +108,7 @@ export function ServerContainersCard({ id, canWrite = false }: { id: string; can
                 key={r.name}
                 row={r}
                 canWrite={canWrite}
-                busy={act.isPending}
+                busy={act.isPending || !online}
                 onLogs={() => setLogsFor(r.name)}
                 onAction={(action) => act.mutate({ container: r.name, action })}
                 onRemove={() => { setRemoveFor(r.name); setConfirmText(""); }}
@@ -117,7 +119,7 @@ export function ServerContainersCard({ id, canWrite = false }: { id: string; can
                 key={c.name}
                 row={c}
                 canWrite={canWrite}
-                busy={act.isPending}
+                busy={act.isPending || !online}
                 onStart={() => act.mutate({ container: c.name, action: "start" })}
                 onRemove={() => { setRemoveFor(c.name); setConfirmText(""); }}
               />

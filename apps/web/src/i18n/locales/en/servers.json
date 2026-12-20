@@ -13,6 +13,7 @@
   "tabOverview": "Overview",
   "tabMonitoring": "Monitoring",
   "tabContainers": "Containers",
+  "containersOffline": "The server's agent is offline: this is the last list it reported, and containers can be started, stopped or removed again once it is back.",
   "noContainers": "No containers running (they appear a few seconds after the agent reports).",
   "containerName": "Container",
   "containerLogs": "Logs",

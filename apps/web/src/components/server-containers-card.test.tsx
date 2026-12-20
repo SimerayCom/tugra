@@ -61,6 +61,18 @@ describe("ServerContainersCard", () => {
     expect(screen.queryByText("Exit 137")).toBeNull(); // running guard: no stale Exit on a live row
   });
 
+  it("with the agent offline: the last reported list with a note, no live host-wide poll, and no action a container could not take", async () => {
+    vi.spyOn(api, "getServerContainers").mockResolvedValue({ containers: [row({ name: "web-1" })] });
+    const all = vi.spyOn(api, "getServerContainersAll").mockResolvedValue({ containers: [] });
+    wrap(<ServerContainersCard id="s1" canWrite online={false} />);
+    await waitFor(() => expect(screen.getByText("web-1")).toBeTruthy());
+    expect(screen.getByTestId("containers-offline").textContent).toMatch(/agent is offline/);
+    expect(all).not.toHaveBeenCalled();
+    const acts = screen.queryAllByRole("button", { name: /^(Restart|Stop|Remove|Start)$/ });
+    expect(acts.length).toBeGreaterThan(0);
+    for (const b of acts) expect((b as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("badges a stopped container with Exit code + OOM (writer sees the host-wide list)", async () => {
     vi.spyOn(api, "getServerContainers").mockResolvedValue({ containers: [] });
     const stopped: HostContainer = {
