@@ -34,7 +34,10 @@ export class CleanupService {
     await this.requireRead(userId, serverId);
     let r: { exitCode: number; output: string };
     try {
-      r = await this.agentWs.sendCommand(serverId, buildDiskUsageScript(), "cleanup", 60_000);
+      // from the agent's own operation catalog when it has it (protocol v3), else the signed script: the same command either way
+      r = this.agentWs.supportsOp(serverId, "docker.disk-usage")
+        ? await this.agentWs.sendOp(serverId, "docker.disk-usage", {}, "cleanup", 60_000)
+        : await this.agentWs.sendCommand(serverId, buildDiskUsageScript(), "cleanup", 60_000);
     } catch (e) {
       throw new ServiceUnavailableException(e instanceof Error ? e.message : "agent unreachable");
     }

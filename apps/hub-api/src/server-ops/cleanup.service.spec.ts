@@ -38,7 +38,8 @@ function make(
     audit,
     runner as CleanupRunnerService,
     scheduler as CleanupSchedulerService,
-    agentWs as AgentWsServer,
+    // a fake without the operation catalog is an older agent (the signed scripts are sent)
+    { supportsOp: () => false, ...agentWs } as unknown as AgentWsServer,
   );
 }
 
@@ -208,5 +209,18 @@ describe("CleanupService", () => {
       await expect(make(prisma, access, {}, {}, { sendCommand: jest.fn().mockRejectedValue(new Error("agent offline")) }).diskUsage("u1", "s1")).rejects.toThrow(/offline|unavailable|Service Unavailable/i);
       await expect(make(prisma, access, {}, {}, { sendCommand: jest.fn().mockResolvedValue({ exitCode: 1, output: "boom" }) }).diskUsage("u1", "s1")).rejects.toThrow();
     });
+  });
+});
+
+describe("CleanupService.diskUsage through the agent's operation catalog (protocol v3)", () => {
+  it("asks an agent that has docker.disk-usage by name; the same breakdown comes back", async () => {
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", cleanupVolumes: false }) } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue("VIEWER") } as unknown as TeamAccessService;
+    const sendOp = jest.fn().mockResolvedValue({ exitCode: 0, output: '{"Type":"Images","TotalCount":"3","Active":"1","Size":"1GB","Reclaimable":"500MB (50%)"}' });
+    const sendCommand = jest.fn();
+    const r = await make(prisma, access, {}, {}, { sendOp, sendCommand, supportsOp: (_s: string, op: string) => op === "docker.disk-usage" } as never).diskUsage("u1", "s1");
+    expect(sendOp).toHaveBeenCalledWith("s1", "docker.disk-usage", {}, "cleanup", 60_000);
+    expect(sendCommand).not.toHaveBeenCalled();
+    expect(r.images).toMatchObject({ totalCount: 3, reclaimable: "500MB" });
   });
 });

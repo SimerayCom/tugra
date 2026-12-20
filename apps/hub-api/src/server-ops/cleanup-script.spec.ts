@@ -99,3 +99,13 @@ describe("cleanup.prune: the agent's catalog operation (protocol v3)", () => {
     }
   });
 });
+
+describe("docker.disk-usage: the agent's catalog operation (protocol v3)", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const gold = require("../../../../packages/shared/fixtures/op-docker-disk-usage.json") as { op: string; cases: Array<{ args: Record<string, string>; script: string }> };
+  it("the golden case the agent's Go builder is checked against is what this builder makes", () => {
+    const { buildDiskUsageScript } = jest.requireActual("./cleanup-script") as typeof import("./cleanup-script");
+    expect(gold.op).toBe("docker.disk-usage");
+    expect(gold.cases[0].script).toBe(buildDiskUsageScript());
+  });
+});

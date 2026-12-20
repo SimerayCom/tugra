@@ -1,0 +1,9 @@
+{
+  "op": "docker.disk-usage",
+  "cases": [
+    {
+      "args": {},
+      "script": "docker system df --format '{{json .}}'"
+    }
+  ]
+}

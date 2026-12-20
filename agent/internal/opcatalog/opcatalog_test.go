@@ -91,3 +91,26 @@ func TestImagesRemoveMatchesTheHubBuilder(t *testing.T) {
 		t.Fatal("an app id outside its shape must be refused")
 	}
 }
+
+func TestDiskUsageMatchesTheHubBuilderAndTakesNoArguments(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "packages", "shared", "fixtures", "op-docker-disk-usage.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gold struct {
+		Op    string `json:"op"`
+		Cases []struct {
+			Script string `json:"script"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &gold); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Build(gold.Op, `{}`)
+	if err != nil || got != gold.Cases[0].Script {
+		t.Fatalf("agent %q (%v), hub %q", got, err, gold.Cases[0].Script)
+	}
+	if _, err := Build(gold.Op, `{"x":"1"}`); err == nil {
+		t.Fatal("an argument it does not take must be refused")
+	}
+}
