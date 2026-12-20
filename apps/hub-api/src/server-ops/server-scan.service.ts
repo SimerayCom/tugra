@@ -1,4 +1,5 @@
 import { ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { sendFixed } from "./fixed-ops";
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -9,8 +10,6 @@ import { CLOUDFLARE_ALLOWLIST_ENTRY } from "@tugra/shared";
 import { isPublicIp } from "../common/observed-ip";
 import { checkOrigin, OriginExposureProbe, type OriginReport } from "./origin-exposure";
 import {
-  buildDockerScanScript,
-  buildHostScanScript,
   buildScanReport,
   parseDockerScan,
   parseHostScan,
@@ -108,8 +107,8 @@ export class ServerScanService {
   private async scan(userId: string, serverId: string, reason?: "schedule" | "cleanup" | "retire"): Promise<ScanView> {
     // Capability "bulk" (revocable per server): no new capability. A revoked grant is a 403 before anything is signed.
     const [dockerRes, hostRes] = await Promise.allSettled([
-      this.agentWs.sendCommand(serverId, buildDockerScanScript(), "bulk", DOCKER_TIMEOUT_MS),
-      this.agentWs.sendCommand(serverId, buildHostScanScript(), "bulk", HOST_TIMEOUT_MS),
+      sendFixed(this.agentWs, serverId, "scan.docker", DOCKER_TIMEOUT_MS),
+      sendFixed(this.agentWs, serverId, "scan.host", HOST_TIMEOUT_MS),
     ]);
     for (const r of [dockerRes, hostRes]) {
       if (r.status === "rejected" && (r.reason instanceof AgentOfflineException || r.reason instanceof ForbiddenException)) throw r.reason;

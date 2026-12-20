@@ -63,11 +63,41 @@ func patchTemplates() (patchApplyTemplates, error) {
 	return patchApplyTpl, patchApplyErr
 }
 
+// fixedJSON holds read-only scripts that take no argument, exactly as the hub's builders make them (fixedOpScripts in apps/hub-api
+// src/server-ops/fixed-ops.ts generates this file and checks it): the server scans, the GPU probe and the reboot reads.
+//
+//go:embed scripts/fixed.json
+var fixedJSON []byte
+
+var (
+	fixedOnce    sync.Once
+	fixedScripts map[string]string
+)
+
+// FixedOps are the operations of fixed.json, in a stable order.
+var FixedOps = []string{"scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state"}
+
+func fixedScript(op string) (string, bool) {
+	fixedOnce.Do(func() {
+		if err := json.Unmarshal(fixedJSON, &fixedScripts); err != nil {
+			fixedScripts = map[string]string{}
+		}
+	})
+	s, ok := fixedScripts[op]
+	return s, ok && s != ""
+}
+
 // TemplateVersions are the short SHA-256 of the hub-made scripts this agent carries, per operation: advertised as `opv:<op>:<hash>`, so a hub
 // sends the operation only while its own builders still make exactly these (a later hub change to them goes as the signed script instead).
 func TemplateVersions() map[string]string {
 	h := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:])[:12] }
-	return map[string]string{"patch.apply": h(patchApplyJSON), "patch.check": h([]byte(patchCheckScript))}
+	out := map[string]string{"patch.apply": h(patchApplyJSON), "patch.check": h([]byte(patchCheckScript))}
+	for _, op := range FixedOps {
+		if s, ok := fixedScript(op); ok {
+			out[op] = h([]byte(s))
+		}
+	}
+	return out
 }
 
 // pkgRe mirrors PKG_RE and runIDRe mirrors RUN_ID_RE (apps/hub-api src/server-ops/patch-script.ts).

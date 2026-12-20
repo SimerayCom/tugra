@@ -17,7 +17,7 @@ import (
 )
 
 // Ops lists the operations this agent knows (advertised as op:<name> features).
-var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart", "builder.prune", "docker.running-count"}
+var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart", "builder.prune", "docker.running-count", "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state"}
 
 // Build returns the shell script of `op` for its arguments (a JSON object of strings, exactly as signed), or an error.
 func Build(op, argsJSON string) (string, error) {
@@ -30,6 +30,15 @@ func Build(op, argsJSON string) (string, error) {
 		return cleanupPrune(args)
 	case "images.remove":
 		return imagesRemove(args)
+	case "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state":
+		// read-only, no arguments: the hub-made script the agent carries (fixed.json)
+		if err := only(args); err != nil {
+			return "", err
+		}
+		if s, ok := fixedScript(op); ok {
+			return s, nil
+		}
+		return "", fmt.Errorf("operation %s is not carried by this agent", op)
 	case "patch.apply":
 		return patchApply(args)
 	// the classic proxy (apps/hub-api src/deploy/deploy-script.ts buildProxy*Script): its name is fixed, never an argument

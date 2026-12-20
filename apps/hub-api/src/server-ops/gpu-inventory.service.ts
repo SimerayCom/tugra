@@ -1,11 +1,11 @@
 import { ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { sendFixed } from "./fixed-ops";
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentOfflineException } from "../agent-gateway/agent-offline.exception";
-import { buildGpuProbeScript } from "./gpu-probe-script";
 import { classifyReadiness, isGpuStale, parseGpuProbe, parseStoredInventory, type GpuReport } from "./gpu-inventory";
 
 /** A snapshot older than this is shown as stale (and a writer's page auto-refreshes it). */
@@ -67,7 +67,7 @@ export class GpuInventoryService {
     let r: { exitCode: number; output: string };
     try {
       // Capability "bulk" (revocable per server) — no new capability. A revoked grant is a 403 before anything is signed.
-      r = await this.agentWs.sendCommand(serverId, buildGpuProbeScript(), "bulk", PROBE_TIMEOUT_MS);
+      r = await sendFixed(this.agentWs, serverId, "gpu.probe", PROBE_TIMEOUT_MS);
     } catch (e) {
       if (e instanceof AgentOfflineException || e instanceof ForbiddenException) throw e;
       throw new ServiceUnavailableException("GPU detection failed");

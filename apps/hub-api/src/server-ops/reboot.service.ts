@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, ServiceUnavailableException } from "@nestjs/common";
+import { sendFixed } from "./fixed-ops";
 import { Prisma, type ServerReboot } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -8,19 +9,7 @@ import { AgentDisconnectedException, AgentCommandTimeoutException, AgentOfflineE
 import { NotificationsService } from "../notifications/notifications.service";
 import { ContainerMetricsService } from "../metrics/container-metrics.service";
 import { parseHostExec, wrapHostExec } from "./patch-script";
-import {
-  buildBootIdScript,
-  buildDomainProbeScript,
-  buildRebootPreflightScript,
-  buildRebootStartScript,
-  buildRebootStateScript,
-  parseDomainProbe,
-  parseRebootHost,
-  parseRebootStart,
-  parseRebootState,
-  REBOOT_DELAY_SEC,
-  type RebootStateRead,
-} from "./reboot-script";
+import { buildDomainProbeScript, buildRebootPreflightScript, buildRebootStartScript, parseDomainProbe, parseRebootHost, parseRebootStart, parseRebootState, REBOOT_DELAY_SEC, type RebootStateRead } from "./reboot-script";
 import {
   ACTIVE_REBOOT_STATES,
   buildDomainTargets,
@@ -322,7 +311,7 @@ export class RebootService implements OnApplicationBootstrap {
     }
     let bootId: string | null = null;
     try {
-      const r = await this.agentWs.sendCommand(row.serverId, buildBootIdScript(), "patch", 15_000);
+      const r = await sendFixed(this.agentWs, row.serverId, "reboot.boot-id", 15_000);
       bootId = parseRebootState(r.output).bootId;
     } catch {
       // Flapping agent, a revoked capability, a broken helper: look again next tick, but never forever (a row stuck here
@@ -356,7 +345,7 @@ export class RebootService implements OnApplicationBootstrap {
     let domains = null as ReturnType<typeof parseDomainProbe> | null;
     if (online) {
       try {
-        const r = await this.agentWs.sendCommand(row.serverId, buildRebootStateScript(), "patch", STATE_TIMEOUT_MS);
+        const r = await sendFixed(this.agentWs, row.serverId, "reboot.state", STATE_TIMEOUT_MS);
         const read = parseRebootState(r.output);
         state = read.complete ? read : null;
       } catch {
@@ -464,7 +453,7 @@ export class RebootService implements OnApplicationBootstrap {
   }
 
   private async takeSnapshot(row: ServerReboot, server: { isLocal: boolean; proxyBind: string }): Promise<RebootSnapshot> {
-    const r = await this.agentWs.sendCommand(row.serverId, buildRebootStateScript(), "patch", STATE_TIMEOUT_MS);
+    const r = await sendFixed(this.agentWs, row.serverId, "reboot.state", STATE_TIMEOUT_MS);
     const read = parseRebootState(r.output);
     if (!read.complete || read.docker !== true || !read.bootId) throw new Error("incomplete container state");
     const apps = await this.routedApps(row.serverId);

@@ -168,7 +168,7 @@ function setup(over: { world?: Partial<World>; deployRunning?: boolean; apps?: u
     sent.push({ cap, kind });
     return { exitCode: 0, output };
   });
-  const agentWs = { isOnline: jest.fn().mockImplementation(() => world.online), sendCommand };
+  const agentWs = { isOnline: jest.fn().mockImplementation(() => world.online), sendCommand, supportsOp: () => false, agentSupports: () => false };
   const notifications = { fireForEvent: jest.fn().mockResolvedValue(undefined) };
   const queue = { scheduleAt: jest.fn().mockResolvedValue(undefined), unschedule: jest.fn().mockResolvedValue(undefined), start: jest.fn().mockResolvedValue(undefined) };
   const containerMetrics = { forServer: jest.fn().mockResolvedValue({ containers: [{ name: "a" }, { name: "b" }, { name: "c" }] }) };

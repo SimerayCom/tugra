@@ -314,3 +314,31 @@ func TestMiscOpsMatchTheHubBuilders(t *testing.T) {
 		}
 	}
 }
+
+func TestFixedOpsAreCarriedAndVersioned(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("scripts", "fixed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]string
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	v := TemplateVersions()
+	for _, op := range FixedOps {
+		got, err := Build(op, `{}`)
+		if err != nil || got == "" || got != m[op] {
+			t.Fatalf("%s: %v", op, err)
+		}
+		if _, err := Build(op, `{"x":"1"}`); err == nil {
+			t.Fatalf("%s accepted an argument", op)
+		}
+		s := sha256.Sum256([]byte(m[op]))
+		if v[op] != hex.EncodeToString(s[:])[:12] {
+			t.Fatalf("%s version %q", op, v[op])
+		}
+	}
+	if len(m) != len(FixedOps) {
+		t.Fatalf("fixed.json holds %d scripts, the catalog names %d", len(m), len(FixedOps))
+	}
+}

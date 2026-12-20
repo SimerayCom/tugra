@@ -31,7 +31,7 @@ function setup(over: { server?: Record<string, unknown> | null; send?: jest.Mock
   const sendCommand =
     over.send ??
     jest.fn().mockImplementation(async (_id: string, script: string) => ({ exitCode: 0, output: script === buildDockerScanScript() ? DOCKER_OUT : HOST_OUT }));
-  const agentWs = { sendCommand } as unknown as AgentWsServer;
+  const agentWs = { sendCommand, supportsOp: () => false, agentSupports: () => false } as unknown as AgentWsServer;
   return { svc: new ServerScanService(prisma, access, audit, agentWs), update, sendCommand, audit, access };
 }
 
@@ -181,7 +181,7 @@ describe("ServerScanService: the hub keeps a stored scan current by itself", () 
     const audit = { log: jest.fn() } as unknown as AuditService;
     const sendCommand =
       send ?? jest.fn().mockImplementation(async (_id: string, script: string) => ({ exitCode: 0, output: script === buildDockerScanScript() ? DOCKER_OUT : HOST_OUT }));
-    return { svc: new ServerScanService(prisma, access, audit, { sendCommand } as unknown as AgentWsServer), update, sendCommand, audit, access, findMany };
+    return { svc: new ServerScanService(prisma, access, audit, { sendCommand, supportsOp: () => false, agentSupports: () => false } as unknown as AgentWsServer), update, sendCommand, audit, access, findMany };
   }
 
   it("rescans an online server whose stored report is over 6 hours old; never one that was never scanned, a fresh one or an offline one", async () => {
@@ -236,7 +236,7 @@ describe("ServerScanService: the origin check of a scan", () => {
         return { status: host === "shop.example.com" ? 200 : 403 };
       }),
     };
-    const svc = new ServerScanService(prisma, access, audit, { sendCommand } as unknown as AgentWsServer, origin as never);
+    const svc = new ServerScanService(prisma, access, audit, { sendCommand, supportsOp: () => false, agentSupports: () => false } as unknown as AgentWsServer, origin as never);
     return { svc, update, audit, asked, findMany };
   };
 

@@ -36,7 +36,7 @@ function setup(over: { server?: Record<string, unknown> | null; send?: jest.Mock
   } as unknown as TeamAccessService;
   const audit = { log: jest.fn() } as unknown as AuditService;
   const sendCommand = over.send ?? jest.fn().mockResolvedValue({ exitCode: 0, output: OUT });
-  const agentWs = { sendCommand } as unknown as AgentWsServer;
+  const agentWs = { sendCommand, supportsOp: () => false, agentSupports: () => false } as unknown as AgentWsServer;
   return { svc: new GpuInventoryService(prisma, access, audit, agentWs), update, sendCommand, audit, access };
 }
 
