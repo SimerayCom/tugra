@@ -297,6 +297,15 @@ export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly stri
           `case "$IP" in ''|*[!0-9.]*) echo "${IP_MARK.probe}|NOPROXY"; echo ${IP_MARK.probeEnd}; exit 0;; esac`,
         ]
       : ["IP=127.0.0.1"];
+  // `local`: the box's :443 must be Tugra's proxy, running, holding the port, checked live before the first fetch and again after the last,
+  // so no answer of another proxy (Coolify's, still up or restarted by something) is ever read as Tugra's
+  const ownsLocal =
+    o.via === "local"
+      ? [
+          `own443() { [ "$(docker container inspect -f '{{.State.Running}}' tugra-proxy 2>/dev/null)" = true ] && docker port tugra-proxy 443/tcp 2>/dev/null | grep -Eq '^(0[.]0[.]0[.]0|127[.]0[.]0[.]1|[[]::[]]):443$'; }`,
+          `own443 || { echo "${IP_MARK.probe}|NOTTUGRA"; echo ${IP_MARK.probeEnd}; exit 0; }`,
+        ]
+      : [];
   // status, size and (for a redirect) where to, as one word each; the query string and fragment of a redirect never leave the host
   const one = (n: number) => [
     `  o${n}=$(curl -ksS -o "$T" -m ${secs} -w '%{http_code} %{size_download} %{redirect_url}' --resolve "$H:443:$IP" "https://$H$P" 2>/dev/null) || o${n}="000 0 "`,
@@ -308,6 +317,7 @@ export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly stri
     `P=${shq(o.path)}`,
     ...target,
     `command -v curl >/dev/null 2>&1 || { echo "${IP_MARK.probe}|NOCURL"; echo ${IP_MARK.probeEnd}; exit 0; }`,
+    ...ownsLocal,
     "hashfile() {",
     '  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d" " -f1',
     '  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d" " -f1',
@@ -323,6 +333,7 @@ export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly stri
     '  l1=${l1%%[?#]*}; l1=$(printf %s "$l1" | tr -d \'|\\r\\n\' | cut -c1-200)',
     `  printf '${IP_MARK.probe}|%s|%s|%s|%s|%s|%s|%s\\n' "$H" "\${c1:-000}" "\${h1:-none}" "\${h2:-none}" "\${z1:-0}" "$l1" "\${c2:-000}"`,
     "done",
+    ...(ownsLocal.length ? [`own443 || echo "${IP_MARK.probe}|NOTTUGRA"`] : []),
     `echo ${IP_MARK.probeEnd}`,
     "",
   ].join("\n");
@@ -345,7 +356,8 @@ export interface ProbeResult {
    */
   status2?: number | null;
 }
-export type ProbeOutput = { kind: "noproxy" } | { kind: "nocurl" } | { kind: "ok"; hosts: Record<string, ProbeResult> };
+/** `nottugra`: a `local` probe found the box's :443 not held by Tugra's running proxy (before or after the fetches): none of its answers count. */
+export type ProbeOutput = { kind: "noproxy" } | { kind: "nocurl" } | { kind: "nottugra" } | { kind: "ok"; hosts: Record<string, ProbeResult> };
 
 /** Parse a probe. `null` for a cut output or one with no END marker (never a partial pass). Hosts not asked for are ignored. */
 export function parseInPlaceProbe(out: string, requested: readonly string[]): ProbeOutput | null {
@@ -354,6 +366,7 @@ export function parseInPlaceProbe(out: string, requested: readonly string[]): Pr
   if (!lines.includes(IP_MARK.probeEnd)) return null;
   if (lines.includes(`${IP_MARK.probe}|NOPROXY`)) return { kind: "noproxy" };
   if (lines.includes(`${IP_MARK.probe}|NOCURL`)) return { kind: "nocurl" };
+  if (lines.includes(`${IP_MARK.probe}|NOTTUGRA`)) return { kind: "nottugra" };
   const want = new Set(requested);
   const hosts: Record<string, ProbeResult> = {};
   const h = (v: string): string | null => (HEX64.test(v) ? v : null);

@@ -1136,7 +1136,9 @@ export class Box implements InPlaceWorld {
 
   private probeOut(s: string): string {
     if (this.noCurl) return "TUGRA_IP_PROBE|NOCURL\nTUGRA_IP_PROBE_END";
-    const dark = s.includes("tugra-proxy");
+    const dark = s.includes("{{range .NetworkSettings.Networks}}");
+    // a look at the box's :443 proves first (and again last) that Tugra's running proxy holds it, as `docker port` says on a real box
+    if (s.includes("docker port tugra-proxy 443/tcp") && !(this.tugraProxy.state === "running" && this.tugraOwnsPorts())) return "TUGRA_IP_PROBE|NOTTUGRA\nTUGRA_IP_PROBE_END";
     if (dark && this.tugraProxy.state !== "running") return "TUGRA_IP_PROBE|NOPROXY\nTUGRA_IP_PROBE_END";
     const twice = !s.includes("c2=$c1");
     const hosts = /for H in ([^;]+); do/.exec(s)?.[1].match(/'([^']+)'/g)?.map((x) => x.slice(1, -1)) ?? [];

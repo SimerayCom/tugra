@@ -37,7 +37,7 @@ export const DARK_MISMATCH_GAP_MS = 5_000;
 /** Looks in a row that the host could not read at all (the probe output was cut or garbled) before the test gives up with a failure of its own. */
 export const DARK_UNREADABLE_ATTEMPTS = 3;
 
-export type DarkFail = "noproxy" | "nocurl" | "unreadable";
+export type DarkFail = "noproxy" | "nocurl" | "nottugra" | "unreadable";
 export type ProbeBatch = { hosts: Record<string, ProbeResult> } | { fail: DarkFail };
 
 /** What the comparison needs from the world: two looks (the new copy and the live site), a clock and a pause. Faked in the tests. */

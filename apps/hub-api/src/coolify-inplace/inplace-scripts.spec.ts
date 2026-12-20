@@ -248,6 +248,20 @@ n=$(cat "$FAKE_DIR/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_D
 if [ -n "\${DYN:-}" ]; then echo "page $n" > "$out"; else echo "same page" > "$out"; fi
 printf '%s %s %s' "\${CODE:-200}" "\${SIZE:-10}" "\${LOC:-}"
 `;
+  // the box's docker, as on a box where Tugra's proxy runs and holds :443; OWNER / RUNNING / FLIP change what it says
+  const fakeDocker = `
+case "$1 $2" in
+  "container inspect") echo "\${RUNNING:-true}"; exit 0;;
+  "port tugra-proxy")
+    n=$(cat "$FAKE_DIR/ports" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_DIR/ports"
+    # FLIP: the first look sees Tugra's proxy on :443, every later one does not (the port changed hands during the fetches)
+    if [ -n "\${FLIP:-}" ] && [ "$n" -gt 1 ]; then exit 1; fi
+    if [ -n "\${OWNER:-}" ]; then printf '%s\\n' "$OWNER"; else printf '0.0.0.0:443\\n[::]:443\\n'; fi
+    exit 0;;
+esac
+exit 1
+`;
+  beforeEach(() => writeBin("docker", fakeDocker));
   it("prints status and the sha256 of the body, never the body, and goes to the chosen address", () => {
     writeBin("curl", fakeCurl);
     const s = buildInPlaceProbeScript({ via: "local", hosts: ["a.example.com", "b.example.com"], path: "/health" });
@@ -277,6 +291,25 @@ printf '%s %s %s' "\${CODE:-200}" "\${SIZE:-10}" "\${LOC:-}"
     const r = run(s, { FAKE_LOG: join(dir, "log"), FAKE_DIR: dir, DYN: "1" });
     const p = parseInPlaceProbe(r.stdout, ["a.example.com"]) as { kind: "ok"; hosts: Record<string, { hash: string; hash2: string }> };
     expect(p.hosts["a.example.com"].hash).not.toBe(p.hosts["a.example.com"].hash2);
+  });
+  it("a look at the box's :443 counts only while Tugra's running proxy holds the port, checked before the first fetch and after the last", () => {
+    writeBin("curl", fakeCurl);
+    const s = buildInPlaceProbeScript({ via: "local", hosts: ["a.example.com"], path: "/" });
+    const env = { FAKE_LOG: join(dir, "log"), FAKE_DIR: dir };
+    // the proxy is stopped (Coolify's took the port back), or it holds 443 only on another address, or nothing holds it at all
+    expect(parseInPlaceProbe(run(s, { ...env, RUNNING: "false" }).stdout, ["a.example.com"])).toEqual({ kind: "nottugra" });
+    expect(parseInPlaceProbe(run(s, { ...env, OWNER: "10.0.0.5:443" }).stdout, ["a.example.com"])).toEqual({ kind: "nottugra" });
+    expect(parseInPlaceProbe(run(s, { ...env, OWNER: "0.0.0.0:8443" }).stdout, ["a.example.com"])).toEqual({ kind: "nottugra" });
+    // nothing was fetched while the port was not Tugra's
+    expect(() => readFileSync(join(dir, "log"), "utf8")).toThrow();
+    // the port changed hands while the hosts were read: the answers already printed do not count
+    writeFileSync(join(dir, "ports"), "0");
+    const flipped = run(s, { ...env, FLIP: "1" });
+    expect(flipped.stdout).toContain("TUGRA_IP_PROBE|a.example.com|200|");
+    expect(parseInPlaceProbe(flipped.stdout, ["a.example.com"])).toEqual({ kind: "nottugra" });
+    // a look through Coolify's proxy (before the swap) or Tugra's dark address asks nothing of the port
+    expect(buildInPlaceProbeScript({ via: "coolify", hosts: ["a.example.com"], path: "/" })).not.toContain("docker port");
+    expect(buildInPlaceProbeScript({ via: "tugra-dark", hosts: ["a.example.com"], path: "/" })).not.toContain("docker port");
   });
   it("a failing curl is status 000, not a pass", () => {
     writeBin("curl", "exit 7");

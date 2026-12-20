@@ -113,7 +113,7 @@ import {
   toItemView,
   type TakeoverItem,
 } from "./inplace-plan";
-import { DARK_FINAL_BUDGET_MS, DARK_MIN_LOOK_MS, DARK_READY_BUDGET_MS, DARK_VERIFY_BUDGET_MS, compareWhenReady, conclusive, isHealthy, sumChecks, type DarkProber, type DarkHostOutcome } from "./dark-readiness";
+import { DARK_FINAL_BUDGET_MS, DARK_MIN_LOOK_MS, DARK_READY_BUDGET_MS, DARK_VERIFY_BUDGET_MS, compareWhenReady, conclusive, isHealthy, sumChecks, type DarkProber, type DarkHostOutcome, type DarkFail } from "./dark-readiness";
 import { validateHostMounts } from "../deploy/docker-options-safety";
 
 /** Would the app's own host-folder setting take this mount (absolute paths, no docker socket, no protected system path)? */
@@ -3863,7 +3863,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * (1 to 10 s, curl's own limit), and the command is given that time and no more, so a slow host cannot hold the takeover's lock past the deadline.
    * With a limit, the hosts read before it ran out (or before one chunk could not be read) are returned: a large healthy fleet gets through call by call.
    */
-  private async probe(serverId: string, via: ProbeVia, hosts: readonly string[], twice: boolean, paths?: Readonly<Record<string, string>>, limitMs?: number): Promise<{ hosts: Record<string, ProbeResult> } | { fail: "noproxy" | "nocurl" | "unreadable" }> {
+  private async probe(serverId: string, via: ProbeVia, hosts: readonly string[], twice: boolean, paths?: Readonly<Record<string, string>>, limitMs?: number): Promise<{ hosts: Record<string, ProbeResult> } | { fail: DarkFail }> {
     const out: Record<string, ProbeResult> = {};
     const fetches = twice ? 2 : 1;
     const deadline = limitMs === undefined ? null : this.world.mono() + limitMs;
