@@ -116,6 +116,7 @@ export function buildObjDuScript(sides: ObjSides, buckets: ObjDuBucket[]): strin
       `MCT=240 mcr du --json ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`du_src_${s}`)}`,
       b.dstExists ? `MCT=240 mcr du --json ${shq(`dst/${d}`)} 2>/dev/null | out ${shq(`du_dst_${s}`)}` : `printf '' | out ${shq(`du_dst_${s}`)}`,
       `MCT=60 mcr version info ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`ver_${s}`)}`,
+      `MCT=60 mcr retention info --default --json ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`lock_${s}`)}`,
       `MCT=60 mcr anonymous get-json ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`cfg_policy_${s}`)}`,
       `MCT=60 mcr ilm rule export ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`cfg_ilm_${s}`)}`,
       `MCT=60 mcr tag list --json ${shq(`src/${s}`)} 2>/dev/null | out ${shq(`cfg_tags_${s}`)}`,

@@ -12,8 +12,9 @@ import {
   parseStarted,
   parseStatus,
   parseVersioning,
+  parseObjectLock,
 } from "./obj-parse";
-import { b64, MC_DIFF_JSON, MC_DU_JSON, MC_EMPTY_POLICY_JSON, MC_ILM_JSON, MC_LS_JSON, MC_POLICY_JSON, MC_TAGS_JSON, MC_VERSION_INFO_ENABLED } from "./testing/mc-fixtures";
+import { b64, MC_DIFF_JSON, MC_DU_JSON, MC_EMPTY_POLICY_JSON, MC_ILM_JSON, MC_LS_JSON, MC_POLICY_JSON, MC_TAGS_JSON, MC_VERSION_INFO_ENABLED, MC_RETENTION_LOCKED_JSON, MC_RETENTION_LOCKED_NO_DEFAULT_JSON, MC_RETENTION_PLAIN_JSON } from "./testing/mc-fixtures";
 
 const out = (name: string, text: string) => `TUGRA_OBJ_OUT ${name} ${b64(text)}`;
 
@@ -197,5 +198,18 @@ describe("parseDiff / parseCfgResults", () => {
     const r = parseCfgResults("TUGRA_OBJ_CFG bk1 policy ok\nTUGRA_OBJ_CFG bk1 tag fail\nTUGRA_OBJ_CFG_END");
     expect(r.complete).toBe(true);
     expect(r.results).toEqual([{ bucket: "bk1", kind: "policy", ok: true }, { bucket: "bk1", kind: "tag", ok: false }]);
+  });
+});
+
+describe("parseObjectLock: mc retention info --default --json", () => {
+  it("reads the real output of a locked bucket (with or without a default retention) and of a plain one", () => {
+    expect(parseObjectLock(MC_RETENTION_LOCKED_JSON)).toBe("enabled");
+    expect(parseObjectLock(MC_RETENTION_LOCKED_NO_DEFAULT_JSON)).toBe("enabled");
+    expect(parseObjectLock(MC_RETENTION_PLAIN_JSON)).toBe("none");
+  });
+  it("anything it cannot tell is unknown, never 'none' and never a lock", () => {
+    expect(parseObjectLock("")).toBeNull();
+    expect(parseObjectLock('{"status":"error","error":{"message":"Access Denied."}}')).toBeNull();
+    expect(parseObjectLock("not json")).toBeNull();
   });
 });

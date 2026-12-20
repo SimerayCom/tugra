@@ -62,6 +62,7 @@
     "no_buckets": "The source has no buckets.",
     "size_unknown": "Size could not be measured for {bucket}.",
     "versions_not_carried": "{bucket} has object versioning: versions are not carried, only the current objects.",
+    "object_lock_not_carried": "{bucket} has object lock (WORM retention). A copy would land in a bucket without the lock, so its retention would be lost. Leave this bucket out of the move, or copy it yourself into a bucket created with object lock.",
     "dst_not_empty": "The destination bucket for {bucket} already has objects.",
     "src_unreachable": "The source endpoint could not be reached from the target server.",
     "dst_unreachable": "The destination endpoint could not be reached from the target server.",

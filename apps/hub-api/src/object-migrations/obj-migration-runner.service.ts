@@ -175,6 +175,8 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
           warnings.push({ code: "size_unknown", level: "warn", bucket: b.srcBucket });
         } else totalBytes += res.src.bytes;
         if (res?.versioning === "enabled" || res?.versioning === "suspended") warnings.push({ code: "versions_not_carried", level: "warn", bucket: b.srcBucket });
+        // a locked (WORM) bucket: the copy would land in a bucket without the lock and its retention would be gone without a word; refused
+        if (res?.objectLock === "enabled") warnings.push({ code: "object_lock_not_carried", level: "blocker", bucket: b.srcBucket });
         if (res?.dst && res.dst.objects > 0) warnings.push({ code: "dst_not_empty", level: "info", bucket: b.srcBucket });
         const cfg = res?.config ?? ({} as ExportedConfig);
         const hasCfg = !!(cfg.policy || cfg.lifecycle || cfg.tags);

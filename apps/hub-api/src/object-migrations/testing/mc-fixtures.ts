@@ -46,3 +46,11 @@ export const MC_TAGS_JSON = '{"status":"success","url":"dst/bk1","tagset":{"env"
 export const MC_VERSION_INFO_ENABLED = '{"status":"success","url":"src/bk1","versioning":{"status":"Enabled"}}';
 
 export const b64 = (s: string): string => Buffer.from(s, "utf8").toString("base64");
+
+/**
+ * `mc retention info --default --json` from RELEASE.2026-11-12T00-00-00Z against a real MinIO (pgsty/minio, lab, 20 Dec 2026): a bucket made with
+ * object lock and a default retention, one made with object lock and no default, and a plain bucket (mc exits 1).
+ */
+export const MC_RETENTION_LOCKED_JSON = '{"op":"info","enabled":"Enabled","mode":"GOVERNANCE","validity":"30DAYS","status":"success"}';
+export const MC_RETENTION_LOCKED_NO_DEFAULT_JSON = '{"op":"info","enabled":"Enabled","mode":"","validity":"0","status":"success"}';
+export const MC_RETENTION_PLAIN_JSON = '{"status":"error","error":{"message":"Remote bucket `%s` does not support locking","cause":{"message":"","error":{}},"type":"fatal"}}';

@@ -200,6 +200,17 @@ describe("start state machine + acknowledgements", () => {
     expect(h.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "object_migration.final", meta: expect.objectContaining({ removeExtraneous: true }) }));
   });
 
+  it("a selected bucket the preflight found under object lock is refused; left out, the others start", async () => {
+    const h = setup();
+    const id = await ready(h, "PREFLIGHTED", [{}, {}]);
+    await h.prisma.objectMigration.update({ where: { id }, data: { warnings: [{ code: "object_lock_not_carried", level: "blocker", bucket: "bk2" }] } });
+    await expect(h.svc.start("u1", id, { phase: "seed" })).rejects.toThrow(/object lock/);
+    expect(h.runner.start).not.toHaveBeenCalled();
+    await h.prisma.objectMigrationBucket.updateMany({ where: { migrationId: id, srcBucket: "bk2" }, data: { selected: false } });
+    await h.svc.start("u1", id, { phase: "seed" });
+    expect(h.runner.start.mock.calls[0][1].bucketIds).toHaveLength(1);
+  });
+
   it("a non-empty destination bucket needs mergeIntoExisting; with it the ack is remembered", async () => {
     const h = setup();
     const id = await ready(h, "PREFLIGHTED", [{ dstObjects: 7n }]);

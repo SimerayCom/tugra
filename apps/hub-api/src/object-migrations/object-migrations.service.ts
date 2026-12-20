@@ -227,6 +227,11 @@ export class ObjectMigrationsService {
         if (b.dstObjects > 0n && !merge) throw new BadRequestException("a destination bucket already has objects: acknowledge mergeIntoExisting to copy into it");
       }
     }
+    // A bucket the last preflight found under object lock (WORM retention) is never copied: its retention would not travel with it.
+    const locked = new Set(
+      (Array.isArray(m.warnings) ? (m.warnings as Array<{ code?: unknown; bucket?: unknown }>) : []).filter((w) => w?.code === "object_lock_not_carried" && typeof w.bucket === "string").map((w) => w.bucket as string),
+    );
+    if (selected.some((b) => locked.has(b.srcBucket))) throw new ConflictException("a selected bucket has object lock (WORM retention), which a copy does not carry: leave it out of the move");
     // One active migration per (target server, source bucket, destination bucket).
     for (const b of selected) {
       const clash = await this.prisma.objectMigrationBucket.findFirst({

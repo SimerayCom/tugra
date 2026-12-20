@@ -91,6 +91,20 @@ export function parseVersioning(text: string): "enabled" | "suspended" | "unvers
   return null;
 }
 
+/**
+ * The bucket's object lock (WORM retention) from `mc retention info --default --json`: "enabled" when the bucket was made with object lock
+ * (`{"enabled":"Enabled",...,"status":"success"}`, with or without a default retention), "none" when the server says the bucket does not support
+ * locking, null when it could not be told (another error, an S3 provider without the call, no output).
+ */
+export function parseObjectLock(text: string): "enabled" | "none" | null {
+  for (const j of jsonLines(text)) {
+    if (j.status === "success" && typeof j.enabled === "string") return j.enabled.toLowerCase() === "enabled" ? "enabled" : "none";
+    const msg = (j.error as { message?: unknown } | undefined)?.message;
+    if (j.status === "error" && typeof msg === "string" && /does not support locking/i.test(msg)) return "none";
+  }
+  return null;
+}
+
 export const CONFIG_DOC_MAX = 64 * 1024;
 
 export interface ExportedConfig {
@@ -170,6 +184,8 @@ export interface DuBucketResult {
   src: { objects: number; bytes: number } | null;
   dst: { objects: number; bytes: number } | null;
   versioning: "enabled" | "suspended" | "unversioned" | null;
+  /** Object lock (WORM retention) on the source bucket; see {@link parseObjectLock}. */
+  objectLock: "enabled" | "none" | null;
   config: ExportedConfig;
 }
 
@@ -186,6 +202,7 @@ export function parseDuOutput(output: string): Map<string, DuBucketResult> {
       src: parseDu(outs.get(`du_src_${b}`) ?? ""),
       dst: parseDu(outs.get(`du_dst_${b}`) ?? ""),
       versioning: parseVersioning(outs.get(`ver_${b}`) ?? ""),
+      objectLock: parseObjectLock(outs.get(`lock_${b}`) ?? ""),
       config: parseExportedConfig(outs.get(`cfg_policy_${b}`), outs.get(`cfg_ilm_${b}`), outs.get(`cfg_tags_${b}`)),
     });
   }

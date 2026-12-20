@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { ObjMigrationRunnerService, MAX_HELPERS_PER_SERVER, deriveMigrationStatus, rewriteArns } from "./obj-migration-runner.service";
 import { makeFakePrisma, type Store } from "./testing/fake-prisma";
-import { b64, MC_DU_JSON, MC_ILM_JSON, MC_LS_JSON, MC_POLICY_JSON, MC_TAGS_JSON, MC_VERSION_INFO_ENABLED } from "./testing/mc-fixtures";
+import { b64, MC_DU_JSON, MC_ILM_JSON, MC_LS_JSON, MC_POLICY_JSON, MC_TAGS_JSON, MC_VERSION_INFO_ENABLED, MC_RETENTION_LOCKED_JSON, MC_RETENTION_PLAIN_JSON } from "./testing/mc-fixtures";
 
 const out = (name: string, text: string) => `TUGRA_OBJ_OUT ${name} ${b64(text)}`;
 const SECRETS = ["SRC-ACCESS-KEY", "SRC-SECRET-KEY-VALUE", "DST-ACCESS-KEY", "DST-SECRET-KEY-VALUE"];
@@ -12,12 +12,14 @@ const dfn = <T>(): jest.Mock<Promise<T>, any[]> => jest.fn();
 function makeAgent() {
   const state = {
     offline: false,
+    /** source buckets made with object lock */
+    locked: new Set<string>(),
     probe: () =>
       ["TUGRA_OBJ_PROBE v1", "TUGRA_OBJ_TOOL mc 1 RELEASE.2025-08-13T08-35-41Z", "TUGRA_OBJ_REACH src ok 10", out("ls_src", MC_LS_JSON), "TUGRA_OBJ_REACH dst ok 5", out("ls_dst", '{"status":"success","type":"folder","key":"bk1/"}'), "TUGRA_OBJ_DF 99999999", "TUGRA_OBJ_PROBE_END"].join("\n"),
     du: (script: string) => {
       const names = [...script.matchAll(/mcr du --json 'src\/([a-z0-9.-]+)'/g)].map((m) => m[1]);
       return [
-        ...names.flatMap((n) => [out(`du_src_${n}`, MC_DU_JSON), out(`du_dst_${n}`, n === "bk1" ? MC_DU_JSON : ""), out(`ver_${n}`, MC_VERSION_INFO_ENABLED), out(`cfg_policy_${n}`, n === "bk1" ? MC_POLICY_JSON : ""), out(`cfg_ilm_${n}`, n === "bk1" ? MC_ILM_JSON : ""), out(`cfg_tags_${n}`, n === "bk1" ? MC_TAGS_JSON : ""), `TUGRA_OBJ_DU_BUCKET ${n}`]),
+        ...names.flatMap((n) => [out(`du_src_${n}`, MC_DU_JSON), out(`du_dst_${n}`, n === "bk1" ? MC_DU_JSON : ""), out(`ver_${n}`, MC_VERSION_INFO_ENABLED), out(`lock_${n}`, state.locked.has(n) ? MC_RETENTION_LOCKED_JSON : MC_RETENTION_PLAIN_JSON), out(`cfg_policy_${n}`, n === "bk1" ? MC_POLICY_JSON : ""), out(`cfg_ilm_${n}`, n === "bk1" ? MC_ILM_JSON : ""), out(`cfg_tags_${n}`, n === "bk1" ? MC_TAGS_JSON : ""), `TUGRA_OBJ_DU_BUCKET ${n}`]),
         "TUGRA_OBJ_DU_END",
       ].join("\n");
     },
@@ -112,6 +114,16 @@ describe("rewriteArns", () => {
 });
 
 describe("preflight", () => {
+  it("a source bucket under object lock is a blocker for that bucket only; the others are measured as usual", async () => {
+    const h = setup();
+    h.agent.state.locked.add("bk2");
+    const m = await h.mk();
+    const warnings = await h.runner.preflight(m);
+    expect(warnings).toEqual(expect.arrayContaining([{ code: "object_lock_not_carried", level: "blocker", bucket: "bk2" }]));
+    expect(warnings.some((w) => w.code === "object_lock_not_carried" && w.bucket === "bk1")).toBe(false);
+    expect((await h.reload(m.id)).status).toBe("PREFLIGHTED");
+  });
+
   it("lists every source bucket with real sizes, selects NOTHING, exports config and moves DRAFT -> PREFLIGHTED", async () => {
     const h = setup();
     const m = await h.mk();
