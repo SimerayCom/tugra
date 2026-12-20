@@ -57,10 +57,16 @@ import { TrafficMetricsService } from "../traffic/traffic-metrics.service";
 import { ServersService } from "../servers/servers.service";
 import { requestClientIp } from "../common/observed-ip";
 
+/**
+ * The most features an agent's list is read for. Each operation of the agent's catalog is one feature (`op:<name>`, appended after the
+ * protocol features), so the bound leaves room for the catalog to grow; past it the ops are what is dropped, which only sends signed scripts.
+ */
+export const MAX_AGENT_FEATURES = 128;
+
 /** Normalize an agent's advertised feature list (bounded, strings only). */
 function featureSet(raw: unknown): Set<string> {
   const out = new Set<string>();
-  if (Array.isArray(raw)) for (const f of raw.slice(0, 32)) if (typeof f === "string" && f.length <= 64) out.add(f);
+  if (Array.isArray(raw)) for (const f of raw.slice(0, MAX_AGENT_FEATURES)) if (typeof f === "string" && f.length <= 64) out.add(f);
   return out;
 }
 

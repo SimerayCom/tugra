@@ -1,7 +1,7 @@
 import { ForbiddenException, HttpException, ServiceUnavailableException } from "@nestjs/common";
 import { canonicalCommand, canonicalCommandSensitive, canonicalOp, canonicalCoolifySecrets, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySsh, COMMAND_STATE_BUSY } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
-import { AgentWsServer, CoolifySecretsRemoteException } from "./agent-ws.server";
+import { AgentWsServer, CoolifySecretsRemoteException, MAX_AGENT_FEATURES } from "./agent-ws.server";
 import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "./agent-offline.exception";
 
 /**
@@ -924,6 +924,20 @@ describe("AgentWsServer durable commands + adoption (cmd_journal_v1)", () => {
     await (server as any).onMessage(sock, JSON.stringify({ type: "auth", protocol: 2, serverId: "s2", signature: "x", features: ["cmd_journal_v1", 42, "x".repeat(100)] }));
     expect(server.agentSupports("s2", "cmd_journal_v1")).toBe(true);
     expect((server as any).state.get(sock).features.size).toBe(1);
+  });
+
+  it("an agent's operation catalog fits in the features read: fifty ops after the protocol features are all known, the list stays bounded", async () => {
+    const { server } = harness2([]);
+    const servers = (server as any).servers;
+    servers.authenticate = jest.fn().mockResolvedValue("ok");
+    servers.grantedCapabilities = jest.fn().mockResolvedValue(["deploy"]);
+    const sock = { readyState: 1, send: jest.fn(), on: jest.fn(), close: jest.fn() } as any;
+    (server as any).state.set(sock, { nonce: "n3", authed: false, isAlive: true, features: new Set() });
+    const base = Array.from({ length: 20 }, (_, i) => `feature_${i}_v1`);
+    const ops = Array.from({ length: 50 }, (_, i) => `op:test.op${i}`);
+    await (server as any).onMessage(sock, JSON.stringify({ type: "auth", protocol: 2, serverId: "s3", signature: "x", features: [...base, "op_catalog_v1", ...ops, ...Array.from({ length: 200 }, (_, i) => `extra_${i}`)] }));
+    expect(server.agentSupports("s3", "op:test.op49")).toBe(true);
+    expect((server as any).state.get(sock).features.size).toBe(MAX_AGENT_FEATURES);
   });
 
   describe("the sensitive flag (cmd_sensitive_v1)", () => {
