@@ -133,8 +133,17 @@ interface Counter {
   n: number;
 }
 
+/** `${VAR:-default}` / `${VAR-default}`: a reference whose default is a literal value (which can be a secret). */
+const REF_WITH_DEFAULT = /^\$\{([A-Za-z_][A-Za-z0-9_]*)(:?-)(.+)\}$/s;
+
 function redactEnvValue(v: unknown, c: Counter): unknown {
   if (v === null || v === undefined || v === "") return v;
+  // the reference stays readable, its literal default does not
+  const d = typeof v === "string" ? REF_WITH_DEFAULT.exec(v) : null;
+  if (d) {
+    c.n++;
+    return `\${${d[1]}${d[2]}${REDACTED}}`;
+  }
   if (typeof v === "string" && PURE_REF.test(v)) return v;
   c.n++;
   return REDACTED;

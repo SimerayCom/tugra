@@ -168,6 +168,14 @@ describe("redactResolvedCompose", () => {
     "",
   ].join("\n");
 
+  it("keeps a reference readable but redacts its literal default (`${VAR:-secret}`)", () => {
+    const { yaml, redactions } = redactResolvedCompose("services:\n  web:\n    image: x\n    environment:\n      A: ${PASS:-hunter2-secret}\n      B: ${PASS-other}\n      C: ${PASS:?must be set}\n", []);
+    const p = parse(yaml) as { services: { web: { environment: Record<string, string> } } };
+    expect(p.services.web.environment).toEqual({ A: "${PASS:-<redacted>}", B: "${PASS-<redacted>}", C: "${PASS:?must be set}" });
+    expect(yaml).not.toContain("hunter2");
+    expect(redactions).toBe(2);
+  });
+
   it("redacts literal environment values (map and list) and build args, keeps key names and pure references", () => {
     const { yaml, redactions } = redactResolvedCompose(doc, []);
     const p = parse(yaml);
