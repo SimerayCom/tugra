@@ -42,7 +42,8 @@ export const REBOOT_QUERY_KEY = (id: string) => ["server-reboot", id] as const;
  * and the last verification report with a result per container and per domain. A reboot is never automatic; the
  * buttons exist only for people who may operate the server.
  */
-export function ServerRebootCard({ id, serverName, canWrite }: { id: string; serverName: string; canWrite: boolean }) {
+/** `online`: the server's agent is connected. A reboot (now or scheduled) is asked of the agent, so it is offered only then; cancelling a scheduled one is the hub's. */
+export function ServerRebootCard({ id, serverName, canWrite, online = true }: { id: string; serverName: string; canWrite: boolean; online?: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
@@ -72,8 +73,9 @@ export function ServerRebootCard({ id, serverName, canWrite }: { id: string; ser
         <LiveReboot reboot={active} unreachable={status.isError} canWrite={canWrite} cancelling={cancel.isPending} onCancel={() => cancel.mutate()} />
       ) : canWrite ? (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          <Btn variant="dangerGhost" icon={Power} onClick={() => setDialog("now")}>{t("reboot.now")}</Btn>
-          <Btn variant="ghost" icon={CalendarClock} onClick={() => setDialog("schedule")}>{t("reboot.schedule")}</Btn>
+          <Btn variant="dangerGhost" icon={Power} onClick={() => setDialog("now")} disabled={!online} title={online ? undefined : t("reboot.offline")}>{t("reboot.now")}</Btn>
+          <Btn variant="ghost" icon={CalendarClock} onClick={() => setDialog("schedule")} disabled={!online} title={online ? undefined : t("reboot.offline")}>{t("reboot.schedule")}</Btn>
+          {!online && <span role="note" style={{ fontSize: 12, color: "var(--c-tx3)", alignSelf: "center" }}>{t("reboot.offline")}</span>}
         </div>
       ) : (
         <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("reboot.viewOnly")}</p>

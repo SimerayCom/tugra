@@ -1,6 +1,7 @@
 {
   "title": "Reboot server",
   "desc": "Restart this server. A reboot is never automatic: you start it, and Tugra checks afterwards that everything that was running came back.",
+  "offline": "The server's agent is offline: a reboot can be asked for once it is back.",
   "now": "Reboot now",
   "schedule": "Schedule…",
   "cancelScheduled": "Cancel scheduled reboot",

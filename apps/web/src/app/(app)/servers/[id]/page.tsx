@@ -358,7 +358,7 @@ export default function ServerDetailPage() {
       {tab === "maintenance" && (
         <>
           <TagsCard tags={server.tags} canWrite={server.canWrite} onSave={(next) => tags.mutate(next)} saving={tags.isPending} />
-          <ServerRebootCard id={id} serverName={server.name} canWrite={server.canWrite} />
+          <ServerRebootCard id={id} serverName={server.name} canWrite={server.canWrite} online={server.status === "ONLINE"} />
           <ServerOobCard id={id} serverName={server.name} />
           <ProxyCard id={id} canWrite={server.canWrite} />
           <TrafficAnalyticsCard id={id} enabled={server.trafficAnalytics} canWrite={server.canWrite} />

@@ -75,6 +75,14 @@ describe("idle card", () => {
     expect(screen.queryByTestId("reboot-live")).toBeNull();
   });
 
+  it("with the agent offline, a reboot is not offered (it is asked of the agent) and the card says why", async () => {
+    stubStatus();
+    wrap(<ServerRebootCard id="s1" serverName="prod-1" canWrite online={false} />);
+    expect((screen.getByRole("button", { name: "Reboot now" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Schedule…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("note").textContent).toMatch(/agent is offline/);
+  });
+
   it("a viewer sees no reboot buttons", async () => {
     stubStatus();
     wrap(card({ canWrite: false }));
