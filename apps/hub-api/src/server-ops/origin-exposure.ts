@@ -44,9 +44,12 @@ export const OriginReportSchema = z.object({
 });
 export type OriginReport = z.infer<typeof OriginReportSchema>;
 
-/** What one direct answer means for a domain. A 403 is the lock refusing only when the app is locked (an unlocked app's own 403 is still an answer). */
-export function judgeOrigin(locked: boolean, probe: Pick<HttpProbe, "status">): OriginOutcome {
-  if (probe.status === null) return "closed";
+/**
+ * What one direct answer means for a domain. A 403 is the lock refusing only when the app is locked (an unlocked app's own 403 is still an answer).
+ * Traefik's own "404 page not found" means the proxy has no route for that host on this server: nothing of the app answered, so it is closed.
+ */
+export function judgeOrigin(locked: boolean, probe: Pick<HttpProbe, "status"> & { traefik404?: boolean }): OriginOutcome {
+  if (probe.status === null || probe.traefik404) return "closed";
   if (locked && probe.status === 403) return "refused";
   return "open";
 }
@@ -72,7 +75,7 @@ export class OriginExposureProbe {
     return [...v4, ...v6];
   }
 
-  async ask(address: string, host: string): Promise<Pick<HttpProbe, "status">> {
+  async ask(address: string, host: string): Promise<Pick<HttpProbe, "status" | "traefik404">> {
     assertProbeIp(address);
     return probeHttpAt(address, host, { tls: true, timeoutMs: PROBE_TIMEOUT_MS });
   }
@@ -91,10 +94,17 @@ export async function checkOrigin(probe: Pick<OriginExposureProbe, "addresses" |
     seen.add(host);
     unique.push({ ...d, host });
   }
-  const wanted: OriginDomain[] = [];
-  for (const d of unique) {
-    if (d.locked) wanted.push(d);
-    else if (pointsOnlyAtCloudflare(await probe.addresses(d.host))) wanted.push(d);
+  // a locked domain is always asked; an unlocked one only when its DNS points only at Cloudflare. The lookups run a few at a time, and no
+  // more of them than could still be asked (a long list of extra domains cannot hold the scan up)
+  const wanted: OriginDomain[] = unique.filter((d) => d.locked);
+  const unlocked = unique.filter((d) => !d.locked);
+  const candidates = unlocked.slice(0, Math.max(0, ORIGIN_CHECK_MAX * 2 - wanted.length));
+  for (let i = 0; i < candidates.length; i += PARALLEL) {
+    const part = candidates.slice(i, i + PARALLEL);
+    const proxied = await Promise.all(part.map(async (d) => pointsOnlyAtCloudflare(await probe.addresses(d.host).catch(() => []))));
+    part.forEach((d, k) => {
+      if (proxied[k]) wanted.push(d);
+    });
   }
   wanted.sort((a, b) => (a.locked !== b.locked ? (a.locked ? -1 : 1) : a.host < b.host ? -1 : a.host > b.host ? 1 : 0));
   const asked = wanted.slice(0, ORIGIN_CHECK_MAX);
@@ -109,5 +119,6 @@ export async function checkOrigin(probe: Pick<OriginExposureProbe, "addresses" |
     );
     checks.push(...part);
   }
-  return { address, checks, skipped: wanted.length - asked.length };
+  // not asked: the ones past the cap, and the unlocked ones never looked up (said, never dropped silently)
+  return { address, checks, skipped: wanted.length - asked.length + (unlocked.length - candidates.length) };
 }

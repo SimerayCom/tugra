@@ -3,16 +3,22 @@ import { checkOrigin, judgeOrigin, ORIGIN_CHECK_MAX, pointsOnlyAtCloudflare, typ
 const CF = "104.16.1.1"; // a Cloudflare edge address
 const OWN = "203.0.113.10"; // the server itself
 
-function fakeProbe(dns: Record<string, string[]>, answers: Record<string, number | null | "throw">) {
+function fakeProbe(dns: Record<string, string[]>, answers: Record<string, number | null | "throw" | "noroute">) {
   const asked: string[] = [];
+  const looked: string[] = [];
   return {
     asked,
-    addresses: async (host: string) => dns[host] ?? [],
+    looked,
+    addresses: async (host: string) => {
+      looked.push(host);
+      return dns[host] ?? [];
+    },
     ask: async (address: string, host: string) => {
       asked.push(`${address}:${host}`);
       const a = answers[host];
       if (a === "throw") throw new Error("socket hang up");
-      return { status: a ?? null };
+      if (a === "noroute") return { status: 404, traefik404: true };
+      return { status: a ?? null, traefik404: false };
     },
   };
 }
@@ -25,6 +31,14 @@ describe("judgeOrigin: what a direct answer from a non-Cloudflare peer means", (
     expect(judgeOrigin(true, { status: 301 })).toBe("open");
     expect(judgeOrigin(false, { status: 403 })).toBe("open");
     expect(judgeOrigin(false, { status: null })).toBe("closed");
+  });
+});
+
+describe("judgeOrigin: Traefik's own no-route answer", () => {
+  it("a 404 from the proxy with no route for the host is closed (the app is not there), any other 404 an answer", () => {
+    expect(judgeOrigin(false, { status: 404, traefik404: true })).toBe("closed");
+    expect(judgeOrigin(true, { status: 404, traefik404: true })).toBe("closed");
+    expect(judgeOrigin(false, { status: 404, traefik404: false })).toBe("open");
   });
 });
 
@@ -79,5 +93,22 @@ describe("checkOrigin: the hub asks the server's address for the domains where t
     const r = await checkOrigin(p, OWN, domains);
     expect(r.checks).toHaveLength(ORIGIN_CHECK_MAX);
     expect(r.skipped).toBe(7);
+  });
+});
+
+describe("checkOrigin: the DNS lookups are bounded", () => {
+  it("an unlocked domain with no route on the server is closed, and no more domains are looked up than could still be asked", async () => {
+    const dns: Record<string, string[]> = {};
+    const domains = Array.from({ length: 200 }, (_, i) => {
+      const host = `u${String(i).padStart(3, "0")}.example.com`;
+      dns[host] = [CF];
+      return { host, app: "x", locked: false };
+    });
+    const p = fakeProbe(dns, { "u000.example.com": "noroute" });
+    const r = await checkOrigin(p, OWN, domains);
+    expect(p.looked.length).toBeLessThanOrEqual(ORIGIN_CHECK_MAX * 2);
+    expect(r.checks.find((c) => c.host === "u000.example.com")).toMatchObject({ outcome: "closed", status: null });
+    expect(r.checks).toHaveLength(ORIGIN_CHECK_MAX);
+    expect(r.skipped).toBe(200 - ORIGIN_CHECK_MAX); // every domain not asked is counted, looked up or not
   });
 });
