@@ -1,0 +1,40 @@
+{
+  "cases": [
+    {
+      "op": "proxy.status",
+      "args": {},
+      "script": "docker inspect -f '{{.State.Status}}' tugra-proxy 2>/dev/null || echo absent"
+    },
+    {
+      "op": "proxy.stop",
+      "args": {},
+      "script": "docker stop tugra-proxy"
+    },
+    {
+      "op": "proxy.restart",
+      "args": {},
+      "script": "docker restart tugra-proxy"
+    },
+    {
+      "op": "proxy.logs",
+      "args": {
+        "tail": "1"
+      },
+      "script": "docker logs --tail 1 tugra-proxy 2>&1"
+    },
+    {
+      "op": "proxy.logs",
+      "args": {
+        "tail": "200"
+      },
+      "script": "docker logs --tail 200 tugra-proxy 2>&1"
+    },
+    {
+      "op": "proxy.logs",
+      "args": {
+        "tail": "1000"
+      },
+      "script": "docker logs --tail 1000 tugra-proxy 2>&1"
+    }
+  ]
+}

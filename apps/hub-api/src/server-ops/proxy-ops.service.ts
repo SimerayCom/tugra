@@ -68,7 +68,7 @@ export class ProxyOpsService {
 
   async status(userId: string, serverId: string): Promise<{ status: ProxyStatus }> {
     await this.requireRead(userId, serverId);
-    const r = await this.agentWs.sendCommand(serverId, buildProxyStatusScript(), "deploy", PROXY_TIMEOUT_MS);
+    const r = await this.proxyCmd(serverId, "proxy.status", {}, buildProxyStatusScript());
     return { status: parseStatus(r.output) };
   }
 
@@ -158,7 +158,7 @@ export class ProxyOpsService {
         // Classic: re-create only a RUNNING proxy. A stopped one was stopped on purpose (freeing :80/:443,
         // tunnel-only, ...) and recreating it would silently resurrect it; an absent one picks the flag up when
         // ensureProxy/start first creates it. Either way the saved flag is honored then ("deferred").
-        const st = await this.agentWs.sendCommand(serverId, buildProxyStatusScript(), "deploy", PROXY_TIMEOUT_MS);
+        const st = await this.proxyCmd(serverId, "proxy.status", {}, buildProxyStatusScript());
         if (parseStatus(st.output) !== "running") {
           apply = "deferred";
         } else {
@@ -189,21 +189,22 @@ export class ProxyOpsService {
 
   async stop(userId: string, serverId: string): Promise<{ status: ProxyStatus }> {
     await this.requireWrite(userId, serverId);
-    await this.agentWs.sendCommand(serverId, buildProxyStopScript(), "deploy", PROXY_TIMEOUT_MS);
+    await this.proxyCmd(serverId, "proxy.stop", {}, buildProxyStopScript());
     await this.audit.log({ actor: userId, action: "server.proxy.stop", target: serverId });
     return this.statusAfter(serverId);
   }
 
   async restart(userId: string, serverId: string): Promise<{ status: ProxyStatus }> {
     await this.requireWrite(userId, serverId);
-    await this.agentWs.sendCommand(serverId, buildProxyRestartScript(), "deploy", PROXY_TIMEOUT_MS);
+    await this.proxyCmd(serverId, "proxy.restart", {}, buildProxyRestartScript());
     await this.audit.log({ actor: userId, action: "server.proxy.restart", target: serverId });
     return this.statusAfter(serverId);
   }
 
   async logs(userId: string, serverId: string, tail = 200): Promise<{ output: string }> {
     await this.requireWrite(userId, serverId);
-    const r = await this.agentWs.sendCommand(serverId, buildProxyLogsScript(tail), "deploy", PROXY_TIMEOUT_MS);
+    const n = Math.max(1, Math.min(1000, Math.floor(tail))); // the bounds buildProxyLogsScript applies (a non-number goes as the script)
+    const r = Number.isInteger(n) ? await this.proxyCmd(serverId, "proxy.logs", { tail: String(n) }, buildProxyLogsScript(tail)) : await this.agentWs.sendCommand(serverId, buildProxyLogsScript(tail), "deploy", PROXY_TIMEOUT_MS);
     return { output: r.output.slice(0, 65536) };
   }
 
@@ -259,8 +260,16 @@ export class ProxyOpsService {
     await this.audit.log({ actor: userId, action: "server.proxy.dynamic.delete", target: serverId, meta: { name } });
   }
 
+  /**
+   * One of the classic proxy's own commands: from the agent's operation catalog (protocol v3) when it has it, else the signed script; the
+   * same bytes either way (packages/shared/fixtures/op-proxy.json is checked on both sides).
+   */
+  private proxyCmd(serverId: string, op: "proxy.status" | "proxy.stop" | "proxy.restart" | "proxy.logs", args: Record<string, string>, script: string): Promise<{ exitCode: number; output: string }> {
+    return this.agentWs.supportsOp(serverId, op) ? this.agentWs.sendOp(serverId, op, args, "deploy", PROXY_TIMEOUT_MS) : this.agentWs.sendCommand(serverId, script, "deploy", PROXY_TIMEOUT_MS);
+  }
+
   private async statusAfter(serverId: string): Promise<{ status: ProxyStatus }> {
-    const r = await this.agentWs.sendCommand(serverId, buildProxyStatusScript(), "deploy", PROXY_TIMEOUT_MS);
+    const r = await this.proxyCmd(serverId, "proxy.status", {}, buildProxyStatusScript());
     return { status: parseStatus(r.output) };
   }
 

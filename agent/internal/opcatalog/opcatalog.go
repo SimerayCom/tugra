@@ -17,7 +17,7 @@ import (
 )
 
 // Ops lists the operations this agent knows (advertised as op:<name> features).
-var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply"}
+var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart"}
 
 // Build returns the shell script of `op` for its arguments (a JSON object of strings, exactly as signed), or an error.
 func Build(op, argsJSON string) (string, error) {
@@ -32,6 +32,48 @@ func Build(op, argsJSON string) (string, error) {
 		return imagesRemove(args)
 	case "patch.apply":
 		return patchApply(args)
+	// the classic proxy (apps/hub-api src/deploy/deploy-script.ts buildProxy*Script): its name is fixed, never an argument
+	case "proxy.status":
+		if err := only(args); err != nil {
+			return "", err
+		}
+		return "docker inspect -f '{{.State.Status}}' tugra-proxy 2>/dev/null || echo absent", nil
+	case "proxy.stop":
+		if err := only(args); err != nil {
+			return "", err
+		}
+		return "docker stop tugra-proxy", nil
+	case "proxy.restart":
+		if err := only(args); err != nil {
+			return "", err
+		}
+		return "docker restart tugra-proxy", nil
+	// a classic app's container (deploy-script.ts buildStartScript / buildStopScript / buildRestartScript): tugra_<app id>
+	case "app.start", "app.stop", "app.restart":
+		if err := only(args, "app"); err != nil {
+			return "", err
+		}
+		id := args["app"]
+		if !appIDRe.MatchString(id) {
+			return "", fmt.Errorf("argument \"app\" is not an app id")
+		}
+		switch op {
+		case "app.start":
+			return "docker start tugra_" + id, nil
+		case "app.stop":
+			return "docker stop tugra_" + id + " 2>/dev/null || true", nil
+		default:
+			return "docker restart tugra_" + id, nil
+		}
+	case "proxy.logs":
+		if err := only(args, "tail"); err != nil {
+			return "", err
+		}
+		n, err := intIn(args, "tail", 1, 1000)
+		if err != nil {
+			return "", err
+		}
+		return "docker logs --tail " + strconv.Itoa(n) + " tugra-proxy 2>&1", nil
 	case "patch.check":
 		// read-only, no arguments: the embedded script (see patch.go)
 		if err := only(args); err != nil {

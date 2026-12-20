@@ -229,3 +229,61 @@ func TestTemplateVersionsAreTheHashesOfWhatTheAgentCarries(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyOpsMatchTheHubBuilders(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "packages", "shared", "fixtures", "op-proxy.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gold struct {
+		Cases []struct {
+			Op     string            `json:"op"`
+			Args   map[string]string `json:"args"`
+			Script string            `json:"script"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &gold); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range gold.Cases {
+		a, _ := json.Marshal(c.Args)
+		got, err := Build(c.Op, string(a))
+		if err != nil || got != c.Script {
+			t.Fatalf("%s %v (%v): agent %q, hub %q", c.Op, c.Args, err, got, c.Script)
+		}
+	}
+	for _, bad := range [][2]string{{"proxy.logs", `{"tail":"0"}`}, {"proxy.logs", `{"tail":"1001"}`}, {"proxy.logs", `{"tail":"5; reboot"}`}, {"proxy.stop", `{"name":"x"}`}} {
+		if _, err := Build(bad[0], bad[1]); err == nil {
+			t.Fatalf("accepted %s %s", bad[0], bad[1])
+		}
+	}
+}
+
+func TestAppLifecycleOpsMatchTheHubBuilders(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "packages", "shared", "fixtures", "op-app-lifecycle.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gold struct {
+		Cases []struct {
+			Op     string            `json:"op"`
+			Args   map[string]string `json:"args"`
+			Script string            `json:"script"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &gold); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range gold.Cases {
+		a, _ := json.Marshal(c.Args)
+		got, err := Build(c.Op, string(a))
+		if err != nil || got != c.Script {
+			t.Fatalf("%s %v (%v): agent %q, hub %q", c.Op, c.Args, err, got, c.Script)
+		}
+	}
+	for _, bad := range []string{`{"app":"a1; reboot"}`, `{"app":"A1"}`, `{"app":""}`, `{"app":"a1","x":"1"}`} {
+		if _, err := Build("app.restart", bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+}

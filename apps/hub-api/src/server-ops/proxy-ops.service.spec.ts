@@ -39,7 +39,7 @@ function make(role: Role | null, send: jest.Mock, cfg: ResolvedProxyConfig = { a
         : Promise.reject(new ForbiddenException("insufficient role for this team")),
     ),
   } as unknown as TeamAccessService;
-  const agentWs = { sendCommand: send } as unknown as AgentWsServer;
+  const agentWs = { sendCommand: send , supportsOp: () => false } as unknown as AgentWsServer;
   const proxyConfig = { resolveFor: jest.fn().mockResolvedValue(cfg) } as unknown as ProxyConfigService;
   return new ProxyOpsService(prisma, access, audit, agentWs, proxyConfig, {} as unknown as SwarmProxyService);
 }
@@ -119,7 +119,7 @@ describe("ProxyOpsService", () => {
       teamRole: jest.fn().mockResolvedValue(Role.OWNER),
       requirePermission: jest.fn().mockResolvedValue(undefined),
     } as unknown as TeamAccessService;
-    const ops = new ProxyOpsService(opsPrisma, opsAccess, audit, { sendCommand: opsSend } as unknown as AgentWsServer, proxyConfig, {} as unknown as SwarmProxyService);
+    const ops = new ProxyOpsService(opsPrisma, opsAccess, audit, { sendCommand: opsSend , supportsOp: () => false } as unknown as AgentWsServer, proxyConfig, {} as unknown as SwarmProxyService);
     await ops.start("u1", "s1");
 
     const appSend = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
@@ -193,7 +193,7 @@ describe("ProxyOpsService dynamic configs", () => {
         perms.has(perm) ? Promise.resolve(undefined) : Promise.reject(new ForbiddenException("insufficient role for this team")),
       ),
     } as unknown as TeamAccessService;
-    const svc = new ProxyOpsService(prisma, access, audit, { sendCommand: send } as unknown as AgentWsServer, {} as unknown as ProxyConfigService, {} as unknown as SwarmProxyService);
+    const svc = new ProxyOpsService(prisma, access, audit, { sendCommand: send , supportsOp: () => false } as unknown as AgentWsServer, {} as unknown as ProxyConfigService, {} as unknown as SwarmProxyService);
     return { svc, prisma };
   }
 
@@ -272,7 +272,7 @@ describe("ProxyOpsService.setTrafficAnalytics", () => {
       accessLogState: jest.fn().mockResolvedValue({ inPool: true, effective: true }),
       ...swarm,
     } as unknown as SwarmProxyService;
-    const svc = new ProxyOpsService(prisma, access, audit, { sendCommand: send } as unknown as AgentWsServer, proxyConfig, swarmSvc);
+    const svc = new ProxyOpsService(prisma, access, audit, { sendCommand: send , supportsOp: () => false } as unknown as AgentWsServer, proxyConfig, swarmSvc);
     return { svc, update, access, swarmSvc };
   }
 
@@ -452,5 +452,38 @@ describe("ProxyOpsService.migrateNetwork (planned, operator-started)", () => {
   ])("says what happened when it did not move (%s)", async (out, exitCode, msg) => {
     const svc = named(make(Role.OWNER, jest.fn().mockResolvedValue({ exitCode, output: out })));
     await expect(svc.migrateNetwork("u1", "s1", "box")).rejects.toThrow(msg);
+  });
+});
+
+describe("ProxyOpsService: the proxy's own commands through the agent's operation catalog (protocol v3)", () => {
+  it("an agent with them is asked by name (logs with the bounded tail); no script goes", async () => {
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) } } as unknown as PrismaService;
+    const access = { teamRole: jest.fn().mockResolvedValue(Role.OWNER), requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const sendOp = jest.fn(async (_s: string, op: string, _a: Record<string, string>) => ({ exitCode: 0, output: op === "proxy.status" ? "running" : "log line" }));
+    const sendCommand = jest.fn();
+    const svc = new ProxyOpsService(prisma, access, audit, { sendOp, sendCommand, supportsOp: () => true } as unknown as AgentWsServer, {} as unknown as ProxyConfigService, {} as unknown as SwarmProxyService);
+    expect(await svc.status("u1", "s1")).toEqual({ status: "running" });
+    await svc.restart("u1", "s1");
+    await svc.stop("u1", "s1");
+    expect((await svc.logs("u1", "s1", 5000)).output).toBe("log line");
+    expect(sendOp.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+      ["proxy.status", {}],
+      ["proxy.restart", {}],
+      ["proxy.status", {}],
+      ["proxy.stop", {}],
+      ["proxy.status", {}],
+      ["proxy.logs", { tail: "1000" }],
+    ]);
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it("the golden cases the agent's Go builders are checked against are what the hub's builders make", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const gold = require("../../../../packages/shared/fixtures/op-proxy.json") as { cases: Array<{ op: string; args: Record<string, string>; script: string }> };
+    const ds = jest.requireActual("../deploy/deploy-script") as typeof import("../deploy/deploy-script");
+    const build = (op: string, a: Record<string, string>) =>
+      op === "proxy.status" ? ds.buildProxyStatusScript() : op === "proxy.stop" ? ds.buildProxyStopScript() : op === "proxy.restart" ? ds.buildProxyRestartScript() : ds.buildProxyLogsScript(Number(a.tail));
+    expect(gold.cases.length).toBeGreaterThanOrEqual(6);
+    for (const c of gold.cases) expect(c.script).toBe(build(c.op, c.args));
   });
 });
