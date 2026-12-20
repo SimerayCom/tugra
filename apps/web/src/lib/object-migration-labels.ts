@@ -22,6 +22,7 @@ const WARN_KEY: Record<string, string> = {
   size_unknown: "objectMigration.warn.size_unknown",
   versions_not_carried: "objectMigration.warn.versions_not_carried",
   object_lock_not_carried: "objectMigration.warn.object_lock_not_carried",
+  object_lock_unknown: "objectMigration.warn.object_lock_unknown",
   dst_not_empty: "objectMigration.warn.dst_not_empty",
   src_unreachable: "objectMigration.preflight.srcUnreachable",
   dst_unreachable: "objectMigration.preflight.dstUnreachable",

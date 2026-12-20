@@ -177,6 +177,8 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
         if (res?.versioning === "enabled" || res?.versioning === "suspended") warnings.push({ code: "versions_not_carried", level: "warn", bucket: b.srcBucket });
         // a locked (WORM) bucket: the copy would land in a bucket without the lock and its retention would be gone without a word; refused
         if (res?.objectLock === "enabled") warnings.push({ code: "object_lock_not_carried", level: "blocker", bucket: b.srcBucket });
+        // could not be told (no permission, a provider without the call, a script that failed): said, so a locked bucket is never copied in silence
+        else if (res?.objectLock !== "none") warnings.push({ code: "object_lock_unknown", level: "warn", bucket: b.srcBucket });
         if (res?.dst && res.dst.objects > 0) warnings.push({ code: "dst_not_empty", level: "info", bucket: b.srcBucket });
         const cfg = res?.config ?? ({} as ExportedConfig);
         const hasCfg = !!(cfg.policy || cfg.lifecycle || cfg.tags);

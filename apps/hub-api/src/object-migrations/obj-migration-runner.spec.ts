@@ -14,12 +14,14 @@ function makeAgent() {
     offline: false,
     /** source buckets made with object lock */
     locked: new Set<string>(),
+    /** source buckets whose lock state the server would not tell */
+    lockUnreadable: new Set<string>(),
     probe: () =>
       ["TUGRA_OBJ_PROBE v1", "TUGRA_OBJ_TOOL mc 1 RELEASE.2025-08-13T08-35-41Z", "TUGRA_OBJ_REACH src ok 10", out("ls_src", MC_LS_JSON), "TUGRA_OBJ_REACH dst ok 5", out("ls_dst", '{"status":"success","type":"folder","key":"bk1/"}'), "TUGRA_OBJ_DF 99999999", "TUGRA_OBJ_PROBE_END"].join("\n"),
     du: (script: string) => {
       const names = [...script.matchAll(/mcr du --json 'src\/([a-z0-9.-]+)'/g)].map((m) => m[1]);
       return [
-        ...names.flatMap((n) => [out(`du_src_${n}`, MC_DU_JSON), out(`du_dst_${n}`, n === "bk1" ? MC_DU_JSON : ""), out(`ver_${n}`, MC_VERSION_INFO_ENABLED), out(`lock_${n}`, state.locked.has(n) ? MC_RETENTION_LOCKED_JSON : MC_RETENTION_PLAIN_JSON), out(`cfg_policy_${n}`, n === "bk1" ? MC_POLICY_JSON : ""), out(`cfg_ilm_${n}`, n === "bk1" ? MC_ILM_JSON : ""), out(`cfg_tags_${n}`, n === "bk1" ? MC_TAGS_JSON : ""), `TUGRA_OBJ_DU_BUCKET ${n}`]),
+        ...names.flatMap((n) => [out(`du_src_${n}`, MC_DU_JSON), out(`du_dst_${n}`, n === "bk1" ? MC_DU_JSON : ""), out(`ver_${n}`, MC_VERSION_INFO_ENABLED), out(`lock_${n}`, state.lockUnreadable.has(n) ? '{"status":"error","error":{"message":"Access Denied."}}' : state.locked.has(n) ? MC_RETENTION_LOCKED_JSON : MC_RETENTION_PLAIN_JSON), out(`cfg_policy_${n}`, n === "bk1" ? MC_POLICY_JSON : ""), out(`cfg_ilm_${n}`, n === "bk1" ? MC_ILM_JSON : ""), out(`cfg_tags_${n}`, n === "bk1" ? MC_TAGS_JSON : ""), `TUGRA_OBJ_DU_BUCKET ${n}`]),
         "TUGRA_OBJ_DU_END",
       ].join("\n");
     },
@@ -114,6 +116,14 @@ describe("rewriteArns", () => {
 });
 
 describe("preflight", () => {
+  it("a bucket whose lock state cannot be read is a warning, never silence; a plain one gets none", async () => {
+    const h = setup();
+    h.agent.state.lockUnreadable.add("bk1");
+    const warnings = await h.runner.preflight(await h.mk());
+    expect(warnings).toEqual(expect.arrayContaining([{ code: "object_lock_unknown", level: "warn", bucket: "bk1" }]));
+    expect(warnings.some((w) => w.code === "object_lock_unknown" && w.bucket === "bk2")).toBe(false);
+  });
+
   it("a source bucket under object lock is a blocker for that bucket only; the others are measured as usual", async () => {
     const h = setup();
     h.agent.state.locked.add("bk2");
