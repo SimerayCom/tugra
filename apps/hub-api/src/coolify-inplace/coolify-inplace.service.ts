@@ -1217,6 +1217,21 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     return copyFits(read) !== false;
   }
 
+  /** The apps that talk to a service switched during the test (see prepareService): switched too, a copy running alongside stopped. */
+  private async switchServiceDependents(userId: string, items: TakeoverItem[], svc: TakeoverItem): Promise<void> {
+    const needles = this.serviceNeedles(svc, null);
+    for (const i of items) {
+      if (i.kind === "database" || i.kind === "service" || i.state === "skipped" || i.exclusive || i.afterSwitch) continue;
+      if ((await this.world.appMentions(i.appId, needles)) === false) continue;
+      if (i.state === "prepared" && i.startedAt) await this.world.stopApp(userId, i.appId).catch(() => undefined);
+      i.afterSwitch = true;
+      i.switchReason = "service";
+      delete i.startedAt;
+      delete i.readyAt;
+      for (const d of i.domains) d.tempCheck = "pending";
+    }
+  }
+
   /**
    * A database: its Coolify volumes become aliases of the Tugra database's own volumes (no copy), and what Coolify's running container shows
    * is read once as the yardstick of the check after the switch. A database that cannot be read the way its engine is checked stays out: a
@@ -1349,6 +1364,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     if (!item.exclusive && !item.afterSwitch && !item.startedAt && !item.adoptDeploymentId && !(await this.copyFitsBeside(serverId, members.map((m) => m.container.id)))) {
       item.afterSwitch = true;
       item.switchReason = "memory";
+      // an app that talks to this service is switched with it (the service is not there for Tugra's copy until the switch), as the plan
+      // does for a service switched for any other reason; a copy already started alongside is stopped first
+      await this.switchServiceDependents(userId, items, item);
     }
     if (!item.adoptDeploymentId) {
       try {

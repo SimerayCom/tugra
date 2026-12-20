@@ -970,6 +970,19 @@ describe("an app that talks to a service that is switched", () => {
     await t.svc.test(ACTOR, p.id);
     expect(t.box.tugraRunning.has("appapi")).toBe(false);
   });
+  it("a service switched during the test for lack of memory takes the apps that talk to it along", async () => {
+    const t = build({ services: [statelessRedis()], apps: [api] });
+    t.box.mentionsOf.set("appapi", ["redis://cache-stluuid:6379"]);
+    const MiB = 1024 ** 2;
+    t.box.memory = { avail: 800 * MiB, total: 4096 * MiB, use: new Map([[H("7"), 300 * MiB], [H("9"), 300 * MiB], [api.ctrId, 10 * MiB]]) };
+    const p = await plan(t);
+    expect(p.items.find((i) => i.name === "api")?.switchReason).toBeUndefined(); // alongside at plan time
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items.find((i) => i.name === "status")).toMatchObject({ afterSwitch: true, switchReason: "memory" });
+    expect(v.items.find((i) => i.name === "api")).toMatchObject({ afterSwitch: true, switchReason: "service" });
+    expect(t.box.tugraRunning.has("appapi")).toBe(false);
+  });
+
   it("an app that does not name the service stays tested alongside", async () => {
     const t = build({ services: [meili()], apps: [api] });
     apiEnv(t, ["postgres://elsewhere:5432/x"]);
