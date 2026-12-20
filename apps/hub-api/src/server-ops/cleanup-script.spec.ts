@@ -109,3 +109,16 @@ describe("docker.disk-usage: the agent's catalog operation (protocol v3)", () =>
     expect(gold.cases[0].script).toBe(buildDiskUsageScript());
   });
 });
+
+describe("host.journal-vacuum: the agent's catalog operation (protocol v3)", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const gold = require("../../../../packages/shared/fixtures/op-host-journal-vacuum.json") as { op: string; cases: Array<{ args: Record<string, string>; script: string }> };
+  it("the golden cases the agent's Go builder is checked against are what the hub's wrapper makes, and the argument clamps the same way", () => {
+    const cs = jest.requireActual("./cleanup-script") as typeof import("./cleanup-script");
+    const { onHostNamespaces } = jest.requireActual("../common/host-exec") as typeof import("../common/host-exec");
+    for (const c of gold.cases) expect(onHostNamespaces(cs.buildJournalVacuumScript(Number(c.args.keepMb)), { deadlineSec: 55 })).toBe(c.script);
+    expect(cs.journalVacuumArgs(null)).toEqual({ keepMb: "500" });
+    expect(cs.journalVacuumArgs(10)).toEqual({ keepMb: "50" });
+    expect(cs.journalVacuumArgs(99999)).toEqual({ keepMb: "20000" });
+  });
+});

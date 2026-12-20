@@ -190,3 +190,21 @@ describe("CleanupRunnerService: an agent with the operation catalog (protocol v3
     expect(sendCommand.mock.calls.every((c) => !String(c[1]).includes("docker builder prune"))).toBe(true);
   });
 });
+
+describe("CleanupRunnerService: the journal trim through the catalog", () => {
+  it("an agent with host.journal-vacuum is asked by name with the server's limit; no script goes", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ ...server, cleanupJournalKeepMb: 800 }), update } } as unknown as PrismaService;
+    const sendOp = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+    const sendCommand = jest.fn();
+    const svc = new CleanupRunnerService(
+      prisma,
+      { log: jest.fn() } as unknown as AuditService,
+      { sendCommand, sendOp, supportsOp: () => true } as unknown as AgentWsServer,
+      { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService,
+    );
+    await svc.runCleanup("s1", "u1");
+    expect(sendOp).toHaveBeenCalledWith("s1", "host.journal-vacuum", { keepMb: "800" }, "cleanup", 60_000);
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+});

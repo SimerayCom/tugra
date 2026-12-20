@@ -4,7 +4,7 @@ import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
 import { scrubRestoreOutput } from "../backups/backup-script";
-import { buildCleanupScript, cleanupPruneArgs, buildJournalVacuumScript } from "./cleanup-script";
+import { buildCleanupScript, cleanupPruneArgs, buildJournalVacuumScript, journalVacuumArgs } from "./cleanup-script";
 import { onHostNamespaces } from "../common/host-exec";
 
 const CLEANUP_TIMEOUT_MS = 300_000;
@@ -82,7 +82,8 @@ export class CleanupRunnerService {
       // the journal lives on the host: trimmed there, best effort (a failure never fails the cleanup; its line is not docker's
       // reclaimed figure, so it is counted after the parse)
       try {
-        await this.agentWs.sendCommand(serverId, onHostNamespaces(buildJournalVacuumScript(server.cleanupJournalKeepMb), { deadlineSec: 55 }), "cleanup", 60_000);
+        if (this.agentWs.supportsOp(serverId, "host.journal-vacuum")) await this.agentWs.sendOp(serverId, "host.journal-vacuum", journalVacuumArgs(server.cleanupJournalKeepMb), "cleanup", 60_000);
+        else await this.agentWs.sendCommand(serverId, onHostNamespaces(buildJournalVacuumScript(server.cleanupJournalKeepMb), { deadlineSec: 55 }), "cleanup", 60_000);
       } catch {
         /* the journal waits for the next run */
       }

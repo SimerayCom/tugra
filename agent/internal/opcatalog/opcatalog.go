@@ -17,7 +17,7 @@ import (
 )
 
 // Ops lists the operations this agent knows (advertised as op:<name> features).
-var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage"}
+var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum"}
 
 // Build returns the shell script of `op` for its arguments (a JSON object of strings, exactly as signed), or an error.
 func Build(op, argsJSON string) (string, error) {
@@ -30,6 +30,8 @@ func Build(op, argsJSON string) (string, error) {
 		return cleanupPrune(args)
 	case "images.remove":
 		return imagesRemove(args)
+	case "host.journal-vacuum":
+		return hostJournalVacuum(args)
 	case "docker.disk-usage":
 		// mirrors buildDiskUsageScript (apps/hub-api src/server-ops/cleanup-script.ts): read-only, no arguments
 		if err := only(args); err != nil {

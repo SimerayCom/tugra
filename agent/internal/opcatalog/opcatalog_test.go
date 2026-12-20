@@ -114,3 +114,32 @@ func TestDiskUsageMatchesTheHubBuilderAndTakesNoArguments(t *testing.T) {
 		t.Fatal("an argument it does not take must be refused")
 	}
 }
+
+func TestHostJournalVacuumMatchesTheHubWrapper(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "packages", "shared", "fixtures", "op-host-journal-vacuum.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gold struct {
+		Op    string `json:"op"`
+		Cases []struct {
+			Args   map[string]string `json:"args"`
+			Script string            `json:"script"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &gold); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range gold.Cases {
+		a, _ := json.Marshal(c.Args)
+		got, err := Build(gold.Op, string(a))
+		if err != nil || got != c.Script {
+			t.Fatalf("%v (%v):\nagent %q\nhub   %q", c.Args, err, got, c.Script)
+		}
+	}
+	for _, bad := range []string{`{"keepMb":"49"}`, `{"keepMb":"20001"}`, `{"keepMb":"500","x":"1"}`, `{"keepMb":"5e2"}`} {
+		if _, err := Build("host.journal-vacuum", bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+}

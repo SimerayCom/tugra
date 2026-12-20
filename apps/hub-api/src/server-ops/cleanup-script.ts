@@ -36,6 +36,12 @@ export function buildJournalVacuumScript(keepMb: number | null = JOURNAL_KEEP_MB
   return `command -v journalctl >/dev/null 2>&1 || exit 0; journalctl --rotate >/dev/null 2>&1; journalctl --vacuum-size=${mb}M 2>&1 | tail -1`;
 }
 
+/** The argument of the agent's `host.journal-vacuum` catalog operation (protocol v3): the same limit buildJournalVacuumScript would use. */
+export function journalVacuumArgs(keepMb: number | null = JOURNAL_KEEP_MB): Record<string, string> {
+  const mb = keepMb == null || !Number.isFinite(keepMb) ? JOURNAL_KEEP_MB : Math.min(JOURNAL_KEEP_MB_MAX, Math.max(JOURNAL_KEEP_MB_MIN, Math.floor(keepMb)));
+  return { keepMb: String(mb) };
+}
+
 /**
  * Give a Tugra container's image its tag back when the tag went missing while the image stayed (4 Dec 2026: the Docker 29
  * engine upgrade dropped the second tag of images that also had their old Coolify name, so rollback and recreate found
