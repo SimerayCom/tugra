@@ -951,7 +951,11 @@ suite("update.sh and the host stack lock (lib/stacklock.sh, a kernel flock)", ()
 
     it("a half state (.env already names the new release, the containers still run the old one) is recovery_required with the PRE-UPDATE version and digest pins the job persisted before it changed anything", async () => {
       const rig = makeRig([`TUGRA_HUB_DIGEST=${PIN_H}`, `TUGRA_WEB_DIGEST=${PIN_W}`]);
-      const { log } = await runAsync(rig, { targetVersion: "0.2.0" }, { ...deadlineEnv, SHIM_UP_STUBBORN: "4304", SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0" });
+      // The half state exists only once the job has pulled, checked and rewritten .env and hangs at `up`: the deadline must fall after that.
+      // 2 s (enough for the pull hangs above, which hang first) was not always enough on a loaded runner, where the deadline then caught the
+      // job before `up` and the stack was still consistent (a plain failure, not the state under test). The deadline is the setup, not the claim.
+      const { log } = await runAsync(rig, { targetVersion: "0.2.0" }, { ...deadlineEnv, UPDATE_DEADLINE_S: "8", SHIM_UP_STUBBORN: "4304", SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0" });
+      expect(existsSync(join(rig.dir, "state.stuck"))).toBe(true); // the job really reached `up` and hung there before the deadline
       expect(readFileSync(rig.envFile, "utf8")).toContain("TUGRA_VERSION=0.2.0"); // the job had rewritten .env before it hung
       const status = finalStatus(log);
       expect(status).toContain('"phase":"recovery_required"');
