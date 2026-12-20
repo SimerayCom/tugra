@@ -287,3 +287,30 @@ func TestAppLifecycleOpsMatchTheHubBuilders(t *testing.T) {
 		}
 	}
 }
+
+func TestMiscOpsMatchTheHubBuilders(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "packages", "shared", "fixtures", "op-misc.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gold struct {
+		Cases []struct {
+			Op     string            `json:"op"`
+			Args   map[string]string `json:"args"`
+			Script string            `json:"script"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &gold); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range gold.Cases {
+		a, _ := json.Marshal(c.Args)
+		got, err := Build(c.Op, string(a))
+		if err != nil || got != c.Script {
+			t.Fatalf("%s (%v): agent %q, hub %q", c.Op, err, got, c.Script)
+		}
+		if _, err := Build(c.Op, `{"x":"1"}`); err == nil {
+			t.Fatalf("%s accepted an argument it does not take", c.Op)
+		}
+	}
+}

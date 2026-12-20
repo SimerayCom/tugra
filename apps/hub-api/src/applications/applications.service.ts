@@ -4156,8 +4156,8 @@ export class ApplicationsService {
     let buildCacheDispatched = false;
     if (pruneHost && this.agentWs.isOnline(pruneHost)) {
       buildCacheDispatched = true;
-      void this.agentWs
-        .sendCommand(pruneHost, buildBuildCachePruneScript(), "deploy", 300_000)
+      // from the agent's operation catalog when it has it (the same command, packages/shared/fixtures/op-misc.json), else the signed script
+      void (this.agentWs.supportsOp(pruneHost, "builder.prune") ? this.agentWs.sendOp(pruneHost, "builder.prune", {}, "deploy", 300_000) : this.agentWs.sendCommand(pruneHost, buildBuildCachePruneScript(), "deploy", 300_000))
         .then((r) => {
           if (r.exitCode !== 0) this.logger.warn(`build-cache prune after deleting app ${id} exited ${r.exitCode}`);
         })

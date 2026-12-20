@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {
+      "op": "builder.prune",
+      "args": {},
+      "script": "docker builder prune -f 2>/dev/null || true"
+    },
+    {
+      "op": "docker.running-count",
+      "args": {},
+      "script": "docker ps -q | wc -l"
+    }
+  ]
+}

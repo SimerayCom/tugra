@@ -54,6 +54,8 @@ const UPGRADE_ALL_UNIT_SEC = 1800;
 const UPGRADE_ONE_UNIT_SEC = 900;
 const APPLY_MARGIN_SEC = 150;
 const ATTACH_KILL_SEC = 10;
+/** How many containers run on the server (the engine gate after an update). */
+export const RUNNING_COUNT_SCRIPT = "docker ps -q | wc -l";
 const ATTACH_HUB_SLACK_MS = 30_000;
 
 /** Pauses of the apply loop. A mutable object so tests can shrink it. */
@@ -507,7 +509,10 @@ export class PatchService {
   private async containerCount(serverId: string): Promise<number | null> {
     if (!this.agentWs.isOnline(serverId)) return null;
     try {
-      const r = await this.agentWs.sendCommand(serverId, "docker ps -q | wc -l", "patch", 30_000);
+      // from the agent's operation catalog when it has it (the same command, packages/shared/fixtures/op-misc.json), else the signed script
+      const r = this.agentWs.supportsOp(serverId, "docker.running-count")
+        ? await this.agentWs.sendOp(serverId, "docker.running-count", {}, "patch", 30_000)
+        : await this.agentWs.sendCommand(serverId, RUNNING_COUNT_SCRIPT, "patch", 30_000);
       const n = parseInt((r.output ?? "").trim().split(/\s+/).pop() ?? "", 10);
       return Number.isFinite(n) ? n : null;
     } catch {

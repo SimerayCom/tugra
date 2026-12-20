@@ -17,7 +17,7 @@ import (
 )
 
 // Ops lists the operations this agent knows (advertised as op:<name> features).
-var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart"}
+var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart", "builder.prune", "docker.running-count"}
 
 // Build returns the shell script of `op` for its arguments (a JSON object of strings, exactly as signed), or an error.
 func Build(op, argsJSON string) (string, error) {
@@ -65,6 +65,17 @@ func Build(op, argsJSON string) (string, error) {
 		default:
 			return "docker restart tugra_" + id, nil
 		}
+	// the host's unreferenced build cache (deploy-script.ts buildBuildCachePruneScript) and the running-container count (patch.service.ts)
+	case "builder.prune":
+		if err := only(args); err != nil {
+			return "", err
+		}
+		return "docker builder prune -f 2>/dev/null || true", nil
+	case "docker.running-count":
+		if err := only(args); err != nil {
+			return "", err
+		}
+		return "docker ps -q | wc -l", nil
 	case "proxy.logs":
 		if err := only(args, "tail"); err != nil {
 			return "", err
