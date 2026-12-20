@@ -82,8 +82,9 @@ cutover_settle() { # drive until CUTOVER passed or the run failed; prints "<stat
   drv step "$CS_RUN_ID" CUTOVER | awk '{print $1, $2}'
 }
 
-# the owner's VERIFY approval (the test of Tugra's side that DEPLOY_DARK ran is what is approved)
-drv drive "$CS_RUN_ID" --until VERIFY=PASSED --approve --timeout 300
+# the owner's VERIFY approval (the test of Tugra's side that DEPLOY_DARK ran is what is approved). It is the run's point of no return (the
+# hub binds it with ponr: true since the takeover lane was wired in), so the driver needs --approve-ponr: --approve alone stops there.
+drv drive "$CS_RUN_ID" --until VERIFY=PASSED --approve --approve-ponr --timeout 300
 case "$FAULT" in
   hub-kill | agent-restart)
     lab_wait 300 "CUTOVER to start" bash -c "[ \"\$(node '$LAB_SELF_DIR/run-driver.mjs' step '$CS_RUN_ID' CUTOVER | awk '{print \$1}')\" = RUNNING ]"

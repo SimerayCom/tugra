@@ -264,6 +264,9 @@ fail() { echo "Status: 500 Internal Server Error"; echo "Content-Type: text/plai
 # mysql://user:pass@host:port/db, taken apart with sh only
 rest="${MARIADB_URL#*://}"; cred="${rest%%@*}"; hp="${rest#*@}"; u="${cred%%:*}"; p="${cred#*:}"
 host="${hp%%:*}"; port="${hp#*:}"; port="${port%%/*}"; db="${hp#*/}"
+# the URL carries the user and the password percent-encoded (as a URL must); the mariadb client takes them as they are: decode
+pct() { printf '%b' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"; }
+u="$(pct "$u")"; p="$(pct "$p")"
 c="$(MYSQL_PWD="$p" mariadb -h "$host" -P "$port" -u "$u" "$db" -N -B -e "insert into items (note) values ('w'); select count(*) from items" 2>/dev/null)" || fail login
 echo "Content-Type: text/plain"; echo
 echo "ok count=$c"

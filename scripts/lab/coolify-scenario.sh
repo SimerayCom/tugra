@@ -29,6 +29,8 @@ cs_dump() {
     for b in ${CS_BOXES:-}; do echo "--- docker ps -a (box $b)"; docker exec "lab-box-$b" docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' 2>&1 | head -40 || true; done
     echo "--- agent log (host), last 60 lines"; docker logs --tail 60 "$CB_AGENT_NAME" 2>&1 || true
     echo "--- hub log, last 60 lines"; tail -60 "$LAB_DIR/hub.log" 2>&1 || true
+    # what a source-host command the driver ran (--operate) printed: the installer never echoes its token, and any token shape is masked anyway
+    for f in "$LAB_DIR"/operate.*.log; do [ -f "$f" ] || continue; echo "--- $(basename "$f"), last 40 lines"; tail -40 "$f" | sed -E 's/tugra_mig_[A-Za-z0-9_-]{43}/tugra_mig_<masked>/g' || true; done
     echo "--- coolify-proxy and tugra-proxy"; docker ps -a --filter name=proxy --format '{{.Names}} {{.Status}}' 2>&1 || true
   } >&2
   return "$rc"
