@@ -27,6 +27,18 @@ export function readPref<T extends string>(key: string, allowed: readonly T[], f
   }
 }
 
+export const HIDDEN_COLUMNS_KEY = "tugra.fleethiddencolumns";
+
+/** A persisted set of names (comma separated); unknown names are dropped, unavailable storage is an empty set. */
+export function readPrefSet<T extends string>(key: string, allowed: readonly T[]): Set<T> {
+  try {
+    const v = localStorage.getItem(key);
+    return new Set((v ?? "").split(",").filter((x): x is T => (allowed as readonly string[]).includes(x)));
+  } catch {
+    return new Set();
+  }
+}
+
 export function writePref(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);

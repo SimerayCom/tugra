@@ -20,6 +20,11 @@ type Cluster = { id: string; name: string } | null;
 /** Dense all-servers live table: one row per server, sortable, with threshold colouring and
  *  stale-greying. The server name is a stretched link covering the row (keyboard + mouse); the
  *  cluster chip opens the cluster. */
+/** The columns that can be hidden (the server and its CPU, memory and disk always show). */
+export const FLEET_OPTIONAL_COLUMNS = ["trend", "net", "temp", "gpu", "battery", "uptime", "agent", "cluster"] as const;
+export type FleetOptionalColumn = (typeof FLEET_OPTIONAL_COLUMNS)[number];
+const NONE_HIDDEN: ReadonlySet<FleetOptionalColumn> = new Set();
+
 export function FleetTable({
   rows,
   sortKey,
@@ -27,7 +32,10 @@ export function FleetTable({
   onSort,
   clusterName,
   trends,
+  hidden = NONE_HIDDEN,
 }: {
+  /** Columns the user chose not to see (the cards on a phone show everything). */
+  hidden?: ReadonlySet<FleetOptionalColumn>;
   /** Recent CPU/RAM trend per server (batch endpoint) → the sparkline column; absent → "—" cells. */
   trends?: Map<string, FleetTrendRow>;
   rows: FleetRow[];
@@ -68,19 +76,19 @@ export function FleetTable({
                   <SortTh k="cpu" label={t("fleet.colCpu")} icon={Cpu} num {...sortProps} />
                   <SortTh k="mem" label={t("fleet.colMem")} icon={MemoryStick} num {...sortProps} />
                   <SortTh k="disk" label={t("fleet.colDisk")} icon={HardDrive} num {...sortProps} />
-                  <Th>{t("fleet.colTrend")}</Th>
-                  <SortTh k="net" label={t("fleet.colNet")} icon={ArrowDownUp} num {...sortProps} />
-                  <SortTh k="temp" label={t("fleet.colTemp")} icon={Thermometer} num {...sortProps} />
-                  <SortTh k="gpu" label={t("fleet.colGpu")} icon={Gpu} num {...sortProps} />
-                  <SortTh k="battery" label={t("fleet.colBattery")} icon={BatteryMedium} num {...sortProps} />
-                  <SortTh k="uptime" label={t("fleet.colUptime")} icon={Clock} num {...sortProps} />
-                  <Th>{t("fleet.colAgent")}</Th>
-                  <Th>{t("fleet.colCluster")}</Th>
+                  {!hidden.has("trend") && <Th>{t("fleet.colTrend")}</Th>}
+                  {!hidden.has("net") && <SortTh k="net" label={t("fleet.colNet")} icon={ArrowDownUp} num {...sortProps} />}
+                  {!hidden.has("temp") && <SortTh k="temp" label={t("fleet.colTemp")} icon={Thermometer} num {...sortProps} />}
+                  {!hidden.has("gpu") && <SortTh k="gpu" label={t("fleet.colGpu")} icon={Gpu} num {...sortProps} />}
+                  {!hidden.has("battery") && <SortTh k="battery" label={t("fleet.colBattery")} icon={BatteryMedium} num {...sortProps} />}
+                  {!hidden.has("uptime") && <SortTh k="uptime" label={t("fleet.colUptime")} icon={Clock} num {...sortProps} />}
+                  {!hidden.has("agent") && <Th>{t("fleet.colAgent")}</Th>}
+                  {!hidden.has("cluster") && <Th>{t("fleet.colCluster")}</Th>}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <FleetRowView key={r.server.id} row={r} cluster={clusterFor(r)} staleLabel={staleLabel} trend={trends?.get(r.server.id)} />
+                  <FleetRowView key={r.server.id} row={r} cluster={clusterFor(r)} staleLabel={staleLabel} trend={trends?.get(r.server.id)} hidden={hidden} />
                 ))}
               </tbody>
             </table>
@@ -100,7 +108,7 @@ const pctColor = (value: number | null, stale: boolean) =>
   value === null || stale ? "var(--c-tx3)" : TONE_COLOR[metricTone(value)];
 
 const FleetRowView = memo(
-  function FleetRowView({ row, cluster, staleLabel, trend }: { row: FleetRow; cluster: Cluster; staleLabel: string; trend?: FleetTrendRow }) {
+  function FleetRowView({ row, cluster, staleLabel, trend, hidden }: { row: FleetRow; cluster: Cluster; staleLabel: string; trend?: FleetTrendRow; hidden: ReadonlySet<FleetOptionalColumn> }) {
     const t = useT();
     const s = row.server;
     return (
@@ -121,18 +129,22 @@ const FleetRowView = memo(
         <MeterTd value={row.cpu} tone={metricTone(row.cpu)} text={pctText(row.cpu)} stale={row.stale} label={t("fleet.colCpu")} />
         <MeterTd value={row.memPct} tone={metricTone(row.memPct)} text={pctText(row.memPct)} stale={row.stale} label={t("fleet.colMem")} />
         <MeterTd value={row.diskPct} tone={metricTone(row.diskPct)} text={pctText(row.diskPct)} stale={row.stale} label={t("fleet.colDisk")} />
-        <Td>
-          <TrendCell row={trend} cpuLabel={t("fleet.trendCpu")} memLabel={t("fleet.trendMem")} />
-        </Td>
-        <Td num className="mono" style={{ color: row.stale ? "var(--c-tx3)" : "var(--c-tx2)" }}>
-          {row.net === null ? "—" : `${fmtBytes(row.net)}/s`}
-        </Td>
-        <MeterTd value={row.temp} tone={tempTone(row.temp)} text={row.temp === null ? "—" : `${row.temp.toFixed(0)}°C`} stale={row.stale} label={t("fleet.colTemp")} />
-        <MeterTd value={row.gpuUtil} tone={metricTone(row.gpuUtil)} text={pctText(row.gpuUtil)} stale={row.stale} label={t("fleet.colGpu")} />
-        <MeterTd value={row.battery} tone={batteryTone(row.battery, row.batteryState)} text={row.battery === null ? "—" : `${row.battery.toFixed(0)}%`} stale={row.stale} label={t("fleet.colBattery")} />
-        <Td num className="mono" style={{ color: "var(--c-tx2)" }}>{formatUptime(s.uptimeSeconds)}</Td>
-        <Td className="mono" style={{ color: "var(--c-tx3)" }}>{s.agentVersion ?? "—"}</Td>
-        <Td>
+        {!hidden.has("trend") && (
+          <Td>
+            <TrendCell row={trend} cpuLabel={t("fleet.trendCpu")} memLabel={t("fleet.trendMem")} />
+          </Td>
+        )}
+        {!hidden.has("net") && (
+          <Td num className="mono" style={{ color: row.stale ? "var(--c-tx3)" : "var(--c-tx2)" }}>
+            {row.net === null ? "—" : `${fmtBytes(row.net)}/s`}
+          </Td>
+        )}
+        {!hidden.has("temp") && <MeterTd value={row.temp} tone={tempTone(row.temp)} text={row.temp === null ? "—" : `${row.temp.toFixed(0)}°C`} stale={row.stale} label={t("fleet.colTemp")} />}
+        {!hidden.has("gpu") && <MeterTd value={row.gpuUtil} tone={metricTone(row.gpuUtil)} text={pctText(row.gpuUtil)} stale={row.stale} label={t("fleet.colGpu")} />}
+        {!hidden.has("battery") && <MeterTd value={row.battery} tone={batteryTone(row.battery, row.batteryState)} text={row.battery === null ? "—" : `${row.battery.toFixed(0)}%`} stale={row.stale} label={t("fleet.colBattery")} />}
+        {!hidden.has("uptime") && <Td num className="mono" style={{ color: "var(--c-tx2)" }}>{formatUptime(s.uptimeSeconds)}</Td>}
+        {!hidden.has("agent") && <Td className="mono" style={{ color: "var(--c-tx3)" }}>{s.agentVersion ?? "—"}</Td>}
+        {!hidden.has("cluster") && <Td>
           {cluster ? (
             <Link href={`/clusters/${enc(cluster.id)}`} className="fleet-clusterlink" style={{ color: "var(--c-lapis)", textDecoration: "none", fontSize: 11.5 }}>
               {cluster.name}
@@ -140,7 +152,7 @@ const FleetRowView = memo(
           ) : (
             <span style={{ color: "var(--c-tx3)" }}>—</span>
           )}
-        </Td>
+        </Td>}
       </tr>
     );
   },
@@ -159,6 +171,7 @@ const FleetRowView = memo(
     a.row.battery === b.row.battery &&
     a.row.batteryState === b.row.batteryState &&
     a.trend === b.trend &&
+    a.hidden === b.hidden &&
     a.row.server === b.row.server, // ServerView is replaced wholesale on a refetch; ref-equal when unchanged
 );
 

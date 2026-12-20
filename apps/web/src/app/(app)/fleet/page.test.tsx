@@ -66,6 +66,40 @@ const switchToWall = async () => {
 };
 const cardNames = () => screen.getAllByTestId("fleet-wall-card").map((c) => within(c).getByRole("link").textContent);
 
+describe("FleetPage — the table's columns", () => {
+  const headers = () => [...document.querySelectorAll("table.fleet-table thead th")].map((h) => h.textContent?.trim() ?? "");
+  it("hides and shows an optional column, remembers the choice, and never offers to hide the server or its CPU, memory and disk", async () => {
+    localStorage.removeItem("tugra.fleethiddencolumns");
+    wrap();
+    await waitFor(() => expect(document.querySelector("table.fleet-table")).toBeTruthy());
+    expect(headers().some((h) => h.includes("Agent"))).toBe(true);
+    const menu = screen.getByTestId("fleet-columns");
+    const boxes = within(menu).getAllByRole("checkbox");
+    expect(boxes).toHaveLength(8);
+    expect(within(menu).queryByLabelText(/^CPU$/)).toBeNull();
+    fireEvent.click(within(menu).getByLabelText("Agent"));
+    await waitFor(() => expect(headers().some((h) => h.includes("Agent"))).toBe(false));
+    expect(localStorage.getItem("tugra.fleethiddencolumns")).toBe("agent");
+    // every row drops the cell too, so the columns stay aligned
+    const cells = [...document.querySelectorAll("table.fleet-table tbody tr")].map((r) => r.querySelectorAll("td").length);
+    expect(new Set(cells).size).toBe(1);
+    expect(cells[0]).toBe(headers().length);
+    fireEvent.click(within(menu).getByLabelText("Agent"));
+    await waitFor(() => expect(headers().some((h) => h.includes("Agent"))).toBe(true));
+    expect(localStorage.getItem("tugra.fleethiddencolumns")).toBe("");
+  });
+
+  it("restores hidden columns on mount and ignores names it does not know", async () => {
+    localStorage.setItem("tugra.fleethiddencolumns", "battery,gpu,nonsense");
+    wrap();
+    await waitFor(() => expect(document.querySelector("table.fleet-table")).toBeTruthy());
+    await waitFor(() => expect(headers().some((h) => h.includes("Battery"))).toBe(false));
+    expect(headers().some((h) => h.includes("GPU"))).toBe(false);
+    expect(headers().some((h) => h.includes("Uptime"))).toBe(true);
+    localStorage.removeItem("tugra.fleethiddencolumns");
+  });
+});
+
 describe("FleetPage — Table | Wall switcher", () => {
   it("defaults to the Table view and toggles to the Wall and back, persisting the choice", async () => {
     wrap();

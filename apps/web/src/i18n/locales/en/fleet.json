@@ -15,6 +15,7 @@
   "colGpu": "GPU",
   "colBattery": "Battery",
   "colUptime": "Uptime",
+  "columns": "Columns",
   "colAgent": "Agent",
   "colCluster": "Cluster",
   "clustered": "In cluster",

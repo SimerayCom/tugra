@@ -9,16 +9,28 @@ import { scopeByTeam, scopeTeamName } from "../../../lib/team-scope";
 import { statusCounts, filterByStatus } from "../../../lib/fleet";
 import { buildFleetRows, sortFleetRows, matchesFleetSearch, type FleetSortKey, type SortDir } from "../../../lib/fleet-view";
 import { useFleetTrendState } from "../../../hooks/useFleetTrend";
-import { FleetTable } from "../../../components/fleet-table";
+import { FleetTable, FLEET_OPTIONAL_COLUMNS, type FleetOptionalColumn } from "../../../components/fleet-table";
 import { FleetWall } from "../../../components/fleet-wall";
 import { FleetHeatmap } from "../../../components/fleet-heatmap";
 import {
-  FLEET_VIEWS, WALL_METRICS, VIEW_KEY, METRIC_KEY, METRIC_SORT_KEY, readPref, writePref,
+  FLEET_VIEWS, WALL_METRICS, VIEW_KEY, METRIC_KEY, METRIC_SORT_KEY, HIDDEN_COLUMNS_KEY, readPref, readPrefSet, writePref,
   type FleetView, type WallMetric, type WallSort,
 } from "../../../lib/fleet-wall";
 import { ErrorState } from "../../../components/error-state";
 import { SkeletonTable } from "../../../components/skeleton";
 import type { FleetLatestRow, ServerStatus } from "../../../lib/types";
+
+/** The label of each column that can be hidden: the table header's own text. */
+const COLUMN_LABEL: Record<FleetOptionalColumn, string> = {
+  trend: "fleet.colTrend",
+  net: "fleet.colNet",
+  temp: "fleet.colTemp",
+  gpu: "fleet.colGpu",
+  battery: "fleet.colBattery",
+  uptime: "fleet.colUptime",
+  agent: "fleet.colAgent",
+  cluster: "fleet.colCluster",
+};
 
 const EMPTY_METRICS: FleetLatestRow[] = []; // stable identity → keeps the rows memo from re-running every render
 
@@ -47,11 +59,20 @@ export default function FleetPage() {
   const [sortDir, setSortDir] = useState<SortDir>("desc"); // worst-first by default
   const [view, setViewState] = useState<FleetView>("table"); // Table stays the default; the choice is per-user
   const [metric, setMetricState] = useState<WallMetric>("cpu");
+  const [hidden, setHiddenState] = useState<ReadonlySet<FleetOptionalColumn>>(() => new Set());
   useEffect(() => {
     // Read after mount (not in the initializer) so server + first client render agree.
     setViewState(readPref(VIEW_KEY, FLEET_VIEWS, "table"));
     setMetricState(readPref(METRIC_KEY, WALL_METRICS, "cpu"));
+    setHiddenState(readPrefSet(HIDDEN_COLUMNS_KEY, FLEET_OPTIONAL_COLUMNS));
   }, []);
+  const toggleColumn = (c: FleetOptionalColumn) => {
+    const next = new Set(hidden);
+    if (next.has(c)) next.delete(c);
+    else next.add(c);
+    setHiddenState(next);
+    writePref(HIDDEN_COLUMNS_KEY, [...next].join(","));
+  };
 
   // A ticking clock so staleness re-evaluates even when the metrics payload is unchanged between polls
   // (a whole-fleet outage returns identical data, so a data-only dep would never flip the stale flag).
@@ -132,6 +153,19 @@ export default function FleetPage() {
           onChange={setView}
           options={[{ value: "table", label: t("fleet.viewTable") }, { value: "wall", label: t("fleet.viewWall") }, { value: "heatmap", label: t("fleet.viewHeatmap") }]}
         />
+        {view === "table" && (
+          <details data-testid="fleet-columns" style={{ marginLeft: "auto", fontSize: 12.5 }}>
+            <summary style={{ cursor: "pointer", color: "var(--c-tx2)", minHeight: 32, display: "inline-flex", alignItems: "center" }}>{t("fleet.columns")}</summary>
+            <div role="group" aria-label={t("fleet.columns")} style={{ display: "flex", flexDirection: "column", gap: 4, padding: "8px 10px", marginTop: 4, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)" }}>
+              {FLEET_OPTIONAL_COLUMNS.map((c) => (
+                <label key={c} style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 28 }}>
+                  <input type="checkbox" checked={!hidden.has(c)} onChange={() => toggleColumn(c)} />
+                  {t(COLUMN_LABEL[c])}
+                </label>
+              ))}
+            </div>
+          </details>
+        )}
         {view !== "table" && (
           <>
             <Segmented
@@ -165,7 +199,7 @@ export default function FleetPage() {
       {isError && !servers && <ErrorState onRetry={() => refetch()} />}
       {servers && view === "wall" && <FleetWall rows={rows} metric={metric} trends={trends} />}
       {servers && view === "heatmap" && <FleetHeatmap key={`${teamId ?? ""}|${status}|${q}|${metric}`} rows={rows} metric={metric} trends={trends} loading={trendsLoading} />}
-      {servers && view === "table" && <FleetTable rows={rows} sortKey={sortKey} sortDir={sortDir} onSort={onSort} clusterName={clusterName} trends={trends} />}
+      {servers && view === "table" && <FleetTable rows={rows} sortKey={sortKey} sortDir={sortDir} onSort={onSort} clusterName={clusterName} trends={trends} hidden={hidden} />}
     </div>
   );
 }
