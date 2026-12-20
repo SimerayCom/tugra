@@ -6079,7 +6079,7 @@ describe("ApplicationsService - custom icon", () => {
 
   it("returns stored bytes, and 404 when there is no icon", async () => {
     const stored = { mime: "image/png", data: pngHeader(64, 64), sizeBytes: 33 };
-    await expect(make(iconPrisma(stored).prisma, iconAccess, {} as AgentWsServer).getIcon("u1", "app1")).resolves.toEqual({ mime: "image/png", data: expect.any(Buffer) });
+    await expect(make(iconPrisma(stored).prisma, iconAccess, {} as AgentWsServer).getIcon("u1", "app1")).resolves.toEqual({ mime: "image/png", data: expect.any(Buffer), version: null }); // the app row has no iconUpdatedAt here
     await expect(make(iconPrisma(null).prisma, iconAccess, {} as AgentWsServer).getIcon("u1", "app1")).rejects.toBeInstanceOf(NotFoundException);
   });
 
