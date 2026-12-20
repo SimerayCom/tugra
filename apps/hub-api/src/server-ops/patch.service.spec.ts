@@ -29,7 +29,7 @@ function make(
   logs: DeployLogHub = makeLogs(),
   reboots?: { request: jest.Mock },
 ) {
-  return new PatchService(prisma as PrismaService, access as TeamAccessService, audit, agentWs as AgentWsServer, logs, new InFlightRegistry(), new FleetJobsService(memRedis() as never), reboots as never);
+  return new PatchService(prisma as PrismaService, access as TeamAccessService, audit, { supportsOp: () => false, ...agentWs } as unknown as AgentWsServer, logs, new InFlightRegistry(), new FleetJobsService(memRedis() as never), reboots as never);
 }
 
 const server = { id: "s1", teamId: "t1" };
@@ -698,5 +698,25 @@ describe("PatchService: the owner's nightly update window", () => {
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     await make(prisma, access, {}).setWindow("u1", "s1", { enabled: true, hour: 4 });
     expect(update).toHaveBeenCalledWith({ where: { id: "s1" }, data: { patchAutoApply: true, patchAutoHour: 4 } });
+  });
+});
+
+describe("PatchService: the update check through the agent's operation catalog (protocol v3)", () => {
+  it("the agent's embedded patch.check script is exactly what the hub's builder makes", () => {
+    const { buildCheckScript, wrapHostExec } = jest.requireActual("./patch-script") as typeof import("./patch-script");
+    const fs = jest.requireActual("node:fs") as typeof import("node:fs");
+    const embedded = fs.readFileSync(require.resolve("../../../../agent/internal/opcatalog/scripts/patch-check.sh"), "utf8");
+    expect(embedded).toBe(wrapHostExec(buildCheckScript(), { deadlineSec: 100, killSec: 5 }));
+  });
+
+  it("an agent with patch.check is asked by name; an older one gets the signed script", async () => {
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", name: "box" }), update: jest.fn().mockResolvedValue({}) } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const out = { exitCode: 0, output: "TUGRA_HOST_ENTERED\nTUGRA_MGR=apt\nTUGRA_UPGRADABLE\nListing...\n" };
+    const sendOp = jest.fn().mockResolvedValue(out);
+    const sendCommand = jest.fn().mockResolvedValue(out);
+    await make(prisma, access, { isOnline: () => true, supportsOp: () => true, sendOp, sendCommand } as never).checkUpdates("u1", "s1");
+    expect(sendOp).toHaveBeenCalledWith("s1", "patch.check", {}, "patch", expect.any(Number));
+    expect(sendCommand).not.toHaveBeenCalled();
   });
 });

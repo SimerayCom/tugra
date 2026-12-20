@@ -233,7 +233,7 @@ export class PatchService {
     // gate (checkUpdatesBulk) — a clean 503, never a masked 500. sendCommand's own guard is the backstop
     // for an agent that flaps offline mid-call.
     if (!this.agentWs.isOnline(serverId)) throw new AgentOfflineException();
-    const r = await this.agentWs.sendCommand(serverId, wrapHostExec(buildCheckScript(), CHECK_HOST), "patch", CHECK_TIMEOUT_MS);
+    const r = await this.runCheck(serverId);
     await this.audit.log({ actor: userId, action: "server.patch.check", target: serverId });
     // If the wrapper could not reach the host, surface that clearly — NOT a mis-parsed "unsupported OS".
     const host = parseHostExec(r.output);
@@ -251,6 +251,13 @@ export class PatchService {
    * whether a reboot is pending, or a short code when it could not tell. Best effort: a check never fails because its record could not
    * be written.
    */
+  /** The OS update check on the host: from the agent's operation catalog (`patch.check`, protocol v3) when it has it, else the signed script (the same bytes). */
+  private runCheck(serverId: string): Promise<{ exitCode: number; output: string }> {
+    return this.agentWs.supportsOp(serverId, "patch.check")
+      ? this.agentWs.sendOp(serverId, "patch.check", {}, "patch", CHECK_TIMEOUT_MS)
+      : this.agentWs.sendCommand(serverId, wrapHostExec(buildCheckScript(), CHECK_HOST), "patch", CHECK_TIMEOUT_MS);
+  }
+
   /** The owner's nightly window of one server (off, or on at an hour of the server's own time zone). */
   async setWindow(userId: string, serverId: string, cfg: { enabled: boolean; hour: number }): Promise<void> {
     await this.requireWrite(userId, serverId);
@@ -398,7 +405,7 @@ export class PatchService {
   private async checkOne(serverId: string): Promise<FleetPatchCheck> {
     if (!this.agentWs.isOnline(serverId)) return { serverId, online: false };
     try {
-      const r = await this.agentWs.sendCommand(serverId, wrapHostExec(buildCheckScript(), CHECK_HOST), "patch", CHECK_TIMEOUT_MS);
+      const r = await this.runCheck(serverId);
       const host = parseHostExec(r.output);
       if (!host.entered) {
         await this.recordCheck(serverId, { error: "host_unreachable" });

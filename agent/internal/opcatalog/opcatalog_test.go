@@ -143,3 +143,13 @@ func TestHostJournalVacuumMatchesTheHubWrapper(t *testing.T) {
 		}
 	}
 }
+
+func TestPatchCheckIsTheEmbeddedHubScriptAndTakesNoArguments(t *testing.T) {
+	got, err := Build("patch.check", `{}`)
+	if err != nil || got == "" || !strings.Contains(got, "nsenter") && !strings.Contains(got, "--pid=host") {
+		t.Fatalf("patch.check: %v %q", err, got)
+	}
+	if _, err := Build("patch.check", `{"x":"1"}`); err == nil {
+		t.Fatal("an argument it does not take must be refused")
+	}
+}
