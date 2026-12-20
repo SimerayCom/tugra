@@ -268,6 +268,20 @@ describe("server detail feedback", () => {
   const err = (status: number, message: string) => Object.assign(new Error(message), { status });
   const clickCheck = async () => fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
 
+  it("with the agent offline, checking for updates is not offered (and says why); the nightly window stays editable", async () => {
+    nav.tab = "updates";
+    stubs.fns.getServer = async () => server({ status: "OFFLINE", lastSeenAt: new Date(Date.now() - 3_600_000).toISOString(), patchCheck: { checkedAt: "2026-12-20T03:00:00Z", count: 4, security: 1, reboot: false, error: null } });
+    const check = vi.fn(async () => pkgInfo());
+    stubs.fns.checkUpdates = check;
+    mount();
+    const btn = (await screen.findByRole("button", { name: "Check for updates" })) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(btn.getAttribute("title")).toMatch(/agent is offline/);
+    fireEvent.click(btn);
+    expect(check).not.toHaveBeenCalled();
+    expect((screen.getByRole("checkbox", { name: /Install updates every night/ }) as HTMLInputElement).disabled).toBe(false);
+  });
+
   it("shows the last stored check (the daily one included) until a fresh check answers here", async () => {
     nav.tab = "updates";
     stubs.fns.getServer = async () => server({ patchCheck: { checkedAt: "2026-12-20T03:00:00Z", count: 4, security: 1, reboot: true, error: null } });

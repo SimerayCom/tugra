@@ -2,6 +2,7 @@
   "title": "Server patching",
   "desc": "Check for and apply OS package updates (apt, dnf, yum, apk). Reboots are never automatic.",
   "check": "Check for updates",
+  "checkOffline": "The server's agent is offline: updates can be checked once it is back.",
   "window": {
     "label": "Install updates every night at",
     "hour": "Hour of the nightly update",

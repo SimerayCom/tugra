@@ -343,6 +343,7 @@ export default function ServerDetailPage() {
             window={server.patchWindow ?? null}
             timezone={server.timezone ?? null}
             protectedServer={!!server.bulkProtected}
+            online={server.status === "ONLINE"}
             onOpenReboot={() => {
               setTab("maintenance");
               // The card mounts with the tab: scroll to it once it is there.
@@ -767,6 +768,7 @@ function PatchCard({
   window: win = null,
   timezone = null,
   protectedServer = false,
+  online = true,
 }: {
   id: string;
   serverName?: string;
@@ -775,6 +777,8 @@ function PatchCard({
   window?: ServerView["patchWindow"] | null;
   timezone?: string | null;
   protectedServer?: boolean;
+  /** The agent is connected: a check runs on the server, so it is offered only then (the nightly window is the hub's and stays editable). */
+  online?: boolean;
 }) {
   const t = useT();
   const confirm = useConfirm();
@@ -956,7 +960,7 @@ function PatchCard({
           {list?.supported && list.manager && (
             <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{list.manager}</span>
           )}
-          <Btn variant="ghost" onClick={() => check.mutate()} disabled={check.isPending || busy}>
+          <Btn variant="ghost" onClick={() => check.mutate()} disabled={check.isPending || busy || !online} title={online ? undefined : t("patching.checkOffline")}>
             {check.isPending ? "…" : t("patching.check")}
           </Btn>
         </>
