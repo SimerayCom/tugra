@@ -55,11 +55,16 @@ describe("dispatches that carry secrets say so", () => {
 
   it("a compose start and restart are sensitive (they render the app's environment); a bare docker start/restart is explicitly not, so any agent can run it", () => {
     const text = src("applications/applications.service.ts");
-    for (const anchor of ["a compose start renders", "a compose restart renders"]) {
+    for (const [anchor, op] of [["a compose start renders", "app.start"], ["a compose restart renders", "app.restart"]] as const) {
       const at = text.indexOf(anchor);
       expect(at).toBeGreaterThan(-1);
-      expect(text.slice(Math.max(0, at - 220), at + 20)).toMatch(/sensitive: app\.source === "COMPOSE"/);
+      const around = text.slice(at, at + 700);
+      // the compose branch says sensitive: true; the bare docker branch passes sensitive: false to the signed script
+      expect(around).toMatch(/app\.source === "COMPOSE"\s*\?\s*await this\.agentWs\.sendCommand\([^;]*\{ sensitive: true \}\)/);
+      expect(around).toMatch(new RegExp(`containerLifecycle\\(app, "${op.replace(".", "\\.")}", [^;]*\\{ sensitive: false \\}\\)`));
     }
+    const helper = text.slice(text.indexOf("private containerLifecycle("), text.indexOf("\n  }\n", text.indexOf("private containerLifecycle(")));
+    expect(helper).toMatch(/sendCommand\(app\.serverId, script, "deploy", timeoutMs, undefined, undefined, sendOpts\)/);
   });
 
   it("every swarm leave goes through the credential-free path (sensitive: false); no other swarm script does", () => {
