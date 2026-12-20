@@ -204,6 +204,23 @@ export function canonicalCommandSensitive(
 ): string {
   return `cmds\n${reqId}\n${command}\n${timeoutMs}\n${capability}`;
 }
+/**
+ * Protocol v3 (the closed operation catalog): the signed payload of an `op` frame. The hub names an operation of the agent's catalog and its
+ * arguments; the agent builds the script itself (agent/internal/opcatalog), so it can only be asked for what its catalog knows. `argsJson` is
+ * the canonical JSON of the arguments ({@link opArgsJson}) and travels in the frame exactly as signed; the operation name and the capability
+ * are fixed words and the request id is validated on both sides, so no field can shift another's boundary.
+ */
+export function canonicalOp(reqId: string, op: string, argsJson: string, timeoutMs: number, capability: string): string {
+  return `op\n${reqId}\n${op}\n${argsJson}\n${timeoutMs}\n${capability}`;
+}
+/** The canonical JSON of an operation's arguments: string values only, keys sorted, no whitespace (the bytes the hub signs). */
+export function opArgsJson(args: Readonly<Record<string, string>>): string {
+  return JSON.stringify(Object.fromEntries(Object.keys(args).sort().map((k) => [k, String(args[k])])));
+}
+/** An agent that runs protocol v3 `op` frames from its closed catalog; `op:<name>` says which operations it knows. */
+export const AGENT_FEATURE_OP_CATALOG = "op_catalog_v1";
+export const agentOpFeature = (op: string): string => `op:${op}`;
+
 /** Signed payload to cancel an in-flight command: just the reqId of the running command to kill. The agent
  *  verifies this (hub-origin proof) before killing that command's process group — the command was already
  *  capability-gated + signed when it started, so cancelling it needs no further grant. */

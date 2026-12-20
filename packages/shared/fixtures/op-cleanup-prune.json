@@ -1,0 +1,29 @@
+{
+  "op": "cleanup.prune",
+  "cases": [
+    {
+      "args": {
+        "volumes": "false",
+        "retentionHours": "168",
+        "cacheKeepGb": "10"
+      },
+      "script": "rc=0; for c in $(docker ps -aq --filter name=tugra_); do ref=$(docker inspect -f '{{.Config.Image}}' \"$c\" 2>/dev/null) || continue; case \"$ref\" in tugra_*:*) ;; *) continue;; esac; docker image inspect \"$ref\" >/dev/null 2>&1 && continue; id=$(docker inspect -f '{{.Image}}' \"$c\") && docker tag \"$id\" \"$ref\" && echo \"TUGRA_RETAGGED $ref\"; done; true || rc=1; docker image prune -f || rc=1; docker builder prune -af --filter until=168h || rc=1; docker builder prune -af --keep-storage 10GB || rc=1; exit $rc"
+    },
+    {
+      "args": {
+        "volumes": "true",
+        "retentionHours": "24",
+        "cacheKeepGb": "50"
+      },
+      "script": "rc=0; for c in $(docker ps -aq --filter name=tugra_); do ref=$(docker inspect -f '{{.Config.Image}}' \"$c\" 2>/dev/null) || continue; case \"$ref\" in tugra_*:*) ;; *) continue;; esac; docker image inspect \"$ref\" >/dev/null 2>&1 && continue; id=$(docker inspect -f '{{.Image}}' \"$c\") && docker tag \"$id\" \"$ref\" && echo \"TUGRA_RETAGGED $ref\"; done; true || rc=1; docker image prune -f || rc=1; docker builder prune -af --filter until=24h || rc=1; docker builder prune -af --keep-storage 50GB || rc=1; docker volume prune -f || rc=1; exit $rc"
+    },
+    {
+      "args": {
+        "volumes": "false",
+        "retentionHours": "8760",
+        "cacheKeepGb": "1"
+      },
+      "script": "rc=0; for c in $(docker ps -aq --filter name=tugra_); do ref=$(docker inspect -f '{{.Config.Image}}' \"$c\" 2>/dev/null) || continue; case \"$ref\" in tugra_*:*) ;; *) continue;; esac; docker image inspect \"$ref\" >/dev/null 2>&1 && continue; id=$(docker inspect -f '{{.Image}}' \"$c\") && docker tag \"$id\" \"$ref\" && echo \"TUGRA_RETAGGED $ref\"; done; true || rc=1; docker image prune -f || rc=1; docker builder prune -af --filter until=8760h || rc=1; docker builder prune -af --keep-storage 1GB || rc=1; exit $rc"
+    }
+  ]
+}

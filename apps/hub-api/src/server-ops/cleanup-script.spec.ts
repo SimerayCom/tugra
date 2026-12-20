@@ -76,3 +76,26 @@ describe("a server's own limits", () => {
     expect(buildJournalVacuumScript()).toContain("--vacuum-size=500M");
   });
 });
+
+describe("cleanup.prune: the agent's catalog operation (protocol v3)", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const gold = require("../../../../packages/shared/fixtures/op-cleanup-prune.json") as { op: string; cases: Array<{ args: Record<string, string>; script: string }> };
+  const { buildCleanupScript: build, cleanupPruneArgs: argsOf } = jest.requireActual("./cleanup-script") as typeof import("./cleanup-script");
+
+  it("the golden cases the agent's Go builder is checked against are what this builder makes", () => {
+    expect(gold.op).toBe("cleanup.prune");
+    for (const c of gold.cases) {
+      expect(build({ volumes: c.args.volumes === "true", retentionHours: Number(c.args.retentionHours), cacheKeepGb: Number(c.args.cacheKeepGb) })).toBe(c.script);
+    }
+  });
+
+  it("the arguments carry the same choices the script would be built from (clamped the same way)", () => {
+    expect(argsOf({ volumes: false, cacheKeepGb: null })).toEqual({ volumes: "false", retentionHours: "168", cacheKeepGb: "10" });
+    expect(argsOf({ volumes: true, cacheKeepGb: 9999 })).toEqual({ volumes: "true", retentionHours: "168", cacheKeepGb: "500" });
+    expect(argsOf({ volumes: false, cacheKeepGb: 0 })).toEqual({ volumes: "false", retentionHours: "168", cacheKeepGb: "1" });
+    for (const choice of [{ volumes: false, cacheKeepGb: null }, { volumes: true, cacheKeepGb: 25 }]) {
+      const a = argsOf(choice);
+      expect(build({ volumes: a.volumes === "true", retentionHours: Number(a.retentionHours), cacheKeepGb: Number(a.cacheKeepGb) })).toBe(build(choice));
+    }
+  });
+});

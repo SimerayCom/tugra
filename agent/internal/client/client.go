@@ -25,6 +25,7 @@ import (
 	"github.com/SimerayCom/tugra/agent/internal/keys"
 	"github.com/SimerayCom/tugra/agent/internal/logs"
 	"github.com/SimerayCom/tugra/agent/internal/metrics"
+	"github.com/SimerayCom/tugra/agent/internal/opcatalog"
 	"github.com/SimerayCom/tugra/agent/internal/protocol"
 	"github.com/SimerayCom/tugra/agent/internal/selfupdate"
 	"github.com/SimerayCom/tugra/agent/internal/terminal"
@@ -179,7 +180,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			ServerID:     store.ServerID,
 			Signature:    kp.SignBase64(challenge.Nonce),
 			AgentVersion: cfg.Version, // refresh the hub's stored version on reconnect (e.g. after self-update)
-			Features:     protocol.Features,
+			Features:     agentFeatures(),
 			HubNonce:     hubNonce,
 		}); err != nil {
 			return err
@@ -198,7 +199,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			AgentVersion: cfg.Version,
 			Hostname:     host,
 			Fingerprint:  host,
-			Features:     protocol.Features,
+			Features:     agentFeatures(),
 			HubNonce:     hubNonce,
 		}); err != nil {
 			return err
@@ -370,6 +371,56 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			}
 			sessMu.Unlock()
 		}()
+		// runs a verified, capability-checked command (a "command" frame's script, or the script the catalog built for an "op" frame)
+		startCommand := func(reqID, command, capability string, timeoutMs int, durable, sensitive bool) {
+			go func() {
+				to := commandTimeout
+				if timeoutMs > 0 {
+					to = time.Duration(timeoutMs) * time.Millisecond
+				}
+				// Per-command cancellable context so a `command_cancel` can SIGKILL its process group. The
+				// parent is the PROCESS context (not this connection's): a socket drop must not kill a deploy
+				// that is half-way through swapping containers — it finishes and reports on the next connection.
+				cmdCtx, cancel := context.WithCancel(ctx)
+				var userCancelled atomic.Bool // set ONLY by a signed command_cancel (reg.Cancel), never by shutdown
+				reg.Track(reqID, func() {
+					userCancelled.Store(true)
+					cancel()
+				})
+				defer func() {
+					reg.Untrack(reqID)
+					cancel()
+				}()
+				r := exec.RunStreamingEnvSensitive(cmdCtx, command, to, commandEnvFor(cfg, capability), sensitive, func(chunk string) {
+					if durable {
+						reg.Chunk(reqID, chunk)
+					}
+					_ = reg.Send(protocol.CommandLog{
+						Type:  "command_log",
+						ReqID: reqID,
+						Chunk: chunk,
+					})
+				})
+				// Agent shutdown (the PROCESS ctx was cancelled: SIGTERM, restart, self-update): the kill was not a
+				// user cancel and the outcome is unknowable — journal NO verdict, so the persisted running entry
+				// reloads as "interrupted" on the next start, and send nothing (the hub settles it honestly).
+				if ctx.Err() != nil {
+					return
+				}
+				// killed = a signed command_cancel reached us — distinct from the command's own timeout (exec's inner
+				// deadline leaves cmdCtx intact) and, per the check above, from shutdown.
+				killed := userCancelled.Load()
+				if durable {
+					reg.Finish(reqID, r.ExitCode, killed)
+				}
+				_ = reg.Send(protocol.CommandResult{
+					Type:     "command_result",
+					ReqID:    reqID,
+					ExitCode: r.ExitCode,
+					Output:   r.Output,
+				})
+			}()
+		}
 		for {
 			var m protocol.ServerMsg
 			if err := readJSON(sessCtx, conn, &m, live.touch); err != nil {
@@ -405,53 +456,28 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 						continue
 					}
 				}
-				go func(reqID, command, capability string, timeoutMs int, durable, sensitive bool) {
-					to := commandTimeout
-					if timeoutMs > 0 {
-						to = time.Duration(timeoutMs) * time.Millisecond
-					}
-					// Per-command cancellable context so a `command_cancel` can SIGKILL its process group. The
-					// parent is the PROCESS context (not this connection's): a socket drop must not kill a deploy
-					// that is half-way through swapping containers — it finishes and reports on the next connection.
-					cmdCtx, cancel := context.WithCancel(ctx)
-					var userCancelled atomic.Bool // set ONLY by a signed command_cancel (reg.Cancel), never by shutdown
-					reg.Track(reqID, func() {
-						userCancelled.Store(true)
-						cancel()
-					})
-					defer func() {
-						reg.Untrack(reqID)
-						cancel()
-					}()
-					r := exec.RunStreamingEnvSensitive(cmdCtx, command, to, commandEnvFor(cfg, capability), sensitive, func(chunk string) {
-						if durable {
-							reg.Chunk(reqID, chunk)
-						}
-						_ = reg.Send(protocol.CommandLog{
-							Type:  "command_log",
-							ReqID: reqID,
-							Chunk: chunk,
-						})
-					})
-					// Agent shutdown (the PROCESS ctx was cancelled: SIGTERM, restart, self-update): the kill was not a
-					// user cancel and the outcome is unknowable — journal NO verdict, so the persisted running entry
-					// reloads as "interrupted" on the next start, and send nothing (the hub settles it honestly).
-					if ctx.Err() != nil {
-						return
-					}
-					// killed = a signed command_cancel reached us — distinct from the command's own timeout (exec's inner
-					// deadline leaves cmdCtx intact) and, per the check above, from shutdown.
-					killed := userCancelled.Load()
-					if durable {
-						reg.Finish(reqID, r.ExitCode, killed)
-					}
-					_ = reg.Send(protocol.CommandResult{
-						Type:     "command_result",
-						ReqID:    reqID,
-						ExitCode: r.ExitCode,
-						Output:   r.Output,
-					})
-				}(m.ReqID, m.Command, m.Capability, m.TimeoutMs, m.Durable, m.Sensitive)
+				startCommand(m.ReqID, m.Command, m.Capability, m.TimeoutMs, m.Durable, m.Sensitive)
+			case "op":
+				// Protocol v3: an operation of the closed catalog. The hub signed the name and the exact arguments; the script is built here.
+				if !protocol.ValidReqID(m.ReqID) || !protocol.ValidOpName(m.Op) {
+					fmt.Fprintln(os.Stderr, "rejected op: malformed request id or operation name")
+					continue
+				}
+				if !protocol.VerifySig(hubPub, protocol.CanonicalOp(m.ReqID, m.Op, m.Args, m.TimeoutMs, m.Capability), m.Sig) {
+					fmt.Fprintln(os.Stderr, "rejected op: invalid or missing hub signature")
+					continue
+				}
+				if !cs.allows(m.Capability) {
+					fmt.Fprintln(os.Stderr, "rejected op: capability not allowed:", m.Capability)
+					continue
+				}
+				script, err := opcatalog.Build(m.Op, m.Args)
+				if err != nil {
+					// refused before anything runs, and said to the hub as the result of that request
+					_ = reg.Send(protocol.CommandResult{Type: "command_result", ReqID: m.ReqID, ExitCode: 126, Output: "TUGRA_OP_REFUSED " + err.Error()})
+					continue
+				}
+				startCommand(m.ReqID, script, m.Capability, m.TimeoutMs, false, false)
 			case "command_cancel":
 				// Kill a running command's process group. Verified by the hub signature over the reqId; the
 				// command was already capability-gated when it started, so cancelling needs no extra grant.
@@ -865,4 +891,13 @@ func (c *capState) allows(capability string) bool {
 		return true // explicit --caps=all / TUGRA_CAPS=all operator escape
 	}
 	return allowsCapability(c.caps, capability)
+}
+
+// agentFeatures is what this agent advertises in its handshake: the protocol features, and "op:<name>" for each catalog operation it can build.
+func agentFeatures() []string {
+	out := append([]string{}, protocol.Features...)
+	for _, op := range opcatalog.Ops {
+		out = append(out, "op:"+op)
+	}
+	return out
 }

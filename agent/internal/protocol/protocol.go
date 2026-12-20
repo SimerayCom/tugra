@@ -142,7 +142,11 @@ const (
 var CoolifyRunCapabilities = []string{CapCoolifySecrets, CapCoolifySSH, CapCoolifyTakeover, CapCoolifyCleanup}
 
 // Features is the list this agent advertises in enroll/auth.
-var Features = []string{FeatureCmdJournal, FeatureCmdSensitive, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureLogStore, FeatureFs2, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
+// FeatureOpCatalog: this agent runs protocol v3 "op" frames from its closed catalog (internal/opcatalog); it also advertises
+// "op:<name>" for each operation it knows, so the hub sends an op only to an agent that can build it.
+const FeatureOpCatalog = "op_catalog_v1"
+
+var Features = []string{FeatureOpCatalog, FeatureCmdJournal, FeatureCmdSensitive, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureLogStore, FeatureFs2, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
 
 // HubEndpointState: Agent -> Hub. Sent right after every successful handshake and as the reply to a "hub_endpoints"
 // frame. It tells the hub which list revision the agent holds and which endpoint this very session is on, so the hub
@@ -387,6 +391,9 @@ type ServerMsg struct {
 	// Sensitive (type "command"): the script carries secrets. SIGNED: the hub signs CanonicalCommandSensitive for such a frame (the flag is
 	// inside the signed bytes), so it cannot be stripped or added without the signature failing. Absent = not sensitive (older hub).
 	Sensitive bool `json:"sensitive,omitempty"`
+	// Args (type "op", protocol v3): the arguments of the catalog operation named in Op (shared with fs_req below), as the exact canonical
+	// JSON the hub signed (CanonicalOp). The agent builds the script itself (internal/opcatalog).
+	Args string `json:"args,omitempty"`
 	// Terminal session fields (term_start / term_input / term_resize / term_close)
 	SessionID string `json:"sessionId"`
 	Target    string `json:"target"`
@@ -394,12 +401,12 @@ type ServerMsg struct {
 	Rows      int    `json:"rows"`
 	Data      string `json:"data"`
 	// Hub signing: hubKey on enrolled/auth_ok; sig on command/term_start/log_start.
-	HubKey     string `json:"hubKey"`
+	HubKey string `json:"hubKey"`
 	// HubFeatures (enrolled/auth_ok): what this hub does that the agent may rely on (e.g. HubFeatureTrafficWindowIDs). Absent on an
 	// older hub.
 	HubFeatures []string `json:"hubFeatures,omitempty"`
-	Sig        string `json:"sig"`
-	Capability string `json:"capability"`
+	Sig         string   `json:"sig"`
+	Capability  string   `json:"capability"`
 	// Live container-log follow (log_start / log_stop): StreamID + Target (container) reuse Target above.
 	StreamID string `json:"streamId"`
 	Tail     int    `json:"tail"`
@@ -627,6 +634,17 @@ func ValidReqID(id string) bool { return reqIDRe.MatchString(id) }
 func CanonicalCommandSensitive(reqID, command string, timeoutMs int, capability string) string {
 	return "cmds\n" + reqID + "\n" + command + "\n" + strconv.Itoa(timeoutMs) + "\n" + capability
 }
+
+// CanonicalOp mirrors @tugra/shared canonicalOp: the signed bytes of an "op" frame (protocol v3, the closed operation catalog).
+func CanonicalOp(reqID, op, argsJSON string, timeoutMs int, capability string) string {
+	return "op\n" + reqID + "\n" + op + "\n" + argsJSON + "\n" + strconv.Itoa(timeoutMs) + "\n" + capability
+}
+
+// opNameRe is the shape of an operation name (`area.action`): lower-case words and dots, nothing a field separator could hide in.
+var opNameRe = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)+$`)
+
+// ValidOpName reports whether an operation name has the catalog's shape.
+func ValidOpName(op string) bool { return len(op) <= 64 && opNameRe.MatchString(op) }
 
 // CanonicalCommandFor is the canonical form a command frame must verify against: the sensitive form when the frame says sensitive, else the
 // plain one. A frame can only verify as what the hub signed it as.

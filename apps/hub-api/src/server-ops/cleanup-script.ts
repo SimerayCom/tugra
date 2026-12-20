@@ -47,6 +47,16 @@ export const RETAG_RUNNING_IMAGES =
   "case \"$ref\" in tugra_*:*) ;; *) continue;; esac; docker image inspect \"$ref\" >/dev/null 2>&1 && continue; " +
   "id=$(docker inspect -f '{{.Image}}' \"$c\") && docker tag \"$id\" \"$ref\" && echo \"TUGRA_RETAGGED $ref\"; done; true";
 
+/**
+ * The arguments of the agent's `cleanup.prune` catalog operation (protocol v3) for the same choices buildCleanupScript takes: the agent builds
+ * that very script from them (agent/internal/opcatalog; both builders are held to packages/shared/fixtures/op-cleanup-prune.json).
+ */
+export function cleanupPruneArgs({ volumes, retentionHours = DEFAULT_RETENTION_HOURS, cacheKeepGb }: { volumes: boolean; retentionHours?: number; cacheKeepGb?: number | null }): Record<string, string> {
+  const keepGb = cacheKeepGb == null || !Number.isFinite(cacheKeepGb) ? BUILD_CACHE_KEEP_GB : Math.min(BUILD_CACHE_KEEP_GB_MAX, Math.max(BUILD_CACHE_KEEP_GB_MIN, Math.floor(cacheKeepGb)));
+  const hours = Number.isFinite(retentionHours) ? Math.min(MAX_RETENTION_HOURS, Math.max(1, Math.floor(retentionHours))) : DEFAULT_RETENTION_HOURS;
+  return { volumes: volumes ? "true" : "false", retentionHours: String(hours), cacheKeepGb: String(keepGb) };
+}
+
 /** The bounds a server's own build cache limit is held to (GB). 0 would empty the cache on every run. */
 export const BUILD_CACHE_KEEP_GB_MIN = 1;
 export const BUILD_CACHE_KEEP_GB_MAX = 500;

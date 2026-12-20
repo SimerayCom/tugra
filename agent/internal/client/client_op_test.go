@@ -1,0 +1,57 @@
+package client
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SimerayCom/tugra/agent/internal/journal"
+	"github.com/SimerayCom/tugra/agent/internal/protocol"
+)
+
+// op sends a protocol v3 "op" frame signed with `signedArgs` (so a test can send arguments that differ from what was signed).
+func (h *fakeHub) op(hc *hubConn, reqID, op, args, signedArgs string) {
+	hc.send(map[string]any{"type": "op", "reqId": reqID, "op": op, "args": args, "timeoutMs": 5000, "capability": "deploy",
+		"sig": h.sign(protocol.CanonicalOp(reqID, op, signedArgs, 5000, "deploy"))})
+}
+
+func TestAgentAdvertisesTheOpCatalog(t *testing.T) {
+	h := newFakeHub(t)
+	stop := startAgent(t, h, journal.New(""))
+	defer stop()
+	_ = h.nextConn()
+	fs := strings.Join(<-h.feats, ",")
+	if !strings.Contains(fs, protocol.FeatureOpCatalog) || !strings.Contains(fs, "op:cleanup.prune") {
+		t.Fatalf("auth must advertise the op catalog and its operations, got %v", fs)
+	}
+}
+
+func TestAnOpOutsideTheCatalogOrItsRuleIsRefusedBeforeAnythingRuns(t *testing.T) {
+	h := newFakeHub(t)
+	stop := startAgent(t, h, journal.New(""))
+	defer stop()
+	hc := h.nextConn()
+	h.op(hc, "op-unknown", "shell.run", `{}`, `{}`)
+	if m := hc.waitFor(t, "command_result", "op-unknown", 0, 10*time.Second); m["exitCode"].(float64) != 126 || !strings.Contains(m["output"].(string), "TUGRA_OP_REFUSED unknown op") {
+		t.Fatalf("unknown op: %v", m)
+	}
+	h.op(hc, "op-badargs", "cleanup.prune", `{"volumes":"false","retentionHours":"168; reboot","cacheKeepGb":"10"}`, `{"volumes":"false","retentionHours":"168; reboot","cacheKeepGb":"10"}`)
+	if m := hc.waitFor(t, "command_result", "op-badargs", 0, 10*time.Second); m["exitCode"].(float64) != 126 {
+		t.Fatalf("arguments outside the rule: %v", m)
+	}
+}
+
+func TestAnOpWhoseArgumentsWereNotWhatTheHubSignedNeverRuns(t *testing.T) {
+	h := newFakeHub(t)
+	stop := startAgent(t, h, journal.New(""))
+	defer stop()
+	hc := h.nextConn()
+	// arguments swapped after signing: rejected on the signature, nothing answered, nothing run
+	h.op(hc, "op-forged", "cleanup.prune", `{"cacheKeepGb":"1","retentionHours":"1","volumes":"true"}`, `{"cacheKeepGb":"10","retentionHours":"168","volumes":"false"}`)
+	// a malformed name never reaches the catalog either
+	h.op(hc, "op-name", "Cleanup;prune", `{}`, `{}`)
+	time.Sleep(500 * time.Millisecond)
+	if hc.count("command_result", "op-forged") != 0 || hc.count("command_result", "op-name") != 0 {
+		t.Fatal("a forged or malformed op must get no result at all")
+	}
+}

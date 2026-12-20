@@ -4,7 +4,7 @@ import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
 import { scrubRestoreOutput } from "../backups/backup-script";
-import { buildCleanupScript, buildJournalVacuumScript } from "./cleanup-script";
+import { buildCleanupScript, cleanupPruneArgs, buildJournalVacuumScript } from "./cleanup-script";
 import { onHostNamespaces } from "../common/host-exec";
 
 const CLEANUP_TIMEOUT_MS = 300_000;
@@ -69,12 +69,11 @@ export class CleanupRunnerService {
     let reclaimed = "";
     let ok = false;
     try {
-      const r = await this.agentWs.sendCommand(
-        serverId,
-        buildCleanupScript({ volumes: server.cleanupVolumes, cacheKeepGb: server.cleanupCacheKeepGb }),
-        "cleanup",
-        CLEANUP_TIMEOUT_MS,
-      );
+      // an agent with the closed operation catalog (protocol v3) builds the very same script itself from the arguments; an older one gets it signed
+      const choice = { volumes: server.cleanupVolumes, cacheKeepGb: server.cleanupCacheKeepGb };
+      const r = this.agentWs.supportsOp(serverId, "cleanup.prune")
+        ? await this.agentWs.sendOp(serverId, "cleanup.prune", cleanupPruneArgs(choice), "cleanup", CLEANUP_TIMEOUT_MS)
+        : await this.agentWs.sendCommand(serverId, buildCleanupScript(choice), "cleanup", CLEANUP_TIMEOUT_MS);
       ok = r.exitCode === 0;
 
       // Parse the FULL output first: each step prints its "Total reclaimed space:" / "Total:" at the END, so

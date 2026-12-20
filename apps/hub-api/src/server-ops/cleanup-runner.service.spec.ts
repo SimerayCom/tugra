@@ -15,7 +15,7 @@ function make(sendCommand: jest.Mock) {
   const svc = new CleanupRunnerService(
     prisma,
     { log: jest.fn() } as unknown as AuditService,
-    { sendCommand } as unknown as AgentWsServer,
+    { sendCommand, supportsOp: () => false } as unknown as AgentWsServer,
     { fireForEvent } as unknown as NotificationsService,
   );
   return { svc, update, fireForEvent };
@@ -87,7 +87,7 @@ describe("CleanupRunnerService.runCleanup", () => {
       server: { findUnique: jest.fn().mockResolvedValue(server), update },
       deployment: { count },
     } as unknown as PrismaService;
-    const svc = new CleanupRunnerService(prisma, { log } as unknown as AuditService, { sendCommand: send } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
+    const svc = new CleanupRunnerService(prisma, { log } as unknown as AuditService, { sendCommand: send, supportsOp: () => false } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
     const out = await svc.runCleanup("s1", "scheduler", { respectThreshold: true, skipIfDeploying: true });
     expect(send).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
@@ -103,7 +103,7 @@ describe("CleanupRunnerService.runCleanup", () => {
       server: { findUnique: jest.fn().mockResolvedValue(server), update: jest.fn().mockResolvedValue({}) },
       deployment: { count: jest.fn().mockResolvedValue(0) },
     } as unknown as PrismaService;
-    const svc = new CleanupRunnerService(prisma, { log } as unknown as AuditService, { sendCommand: send } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
+    const svc = new CleanupRunnerService(prisma, { log } as unknown as AuditService, { sendCommand: send, supportsOp: () => false } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
     await svc.runCleanup("s1", "scheduler", { skipIfDeploying: true });
     expect(send).toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ meta: expect.objectContaining({ ok: true, skipped: false, reclaimed: "2.0GB" }) }));
@@ -116,7 +116,7 @@ describe("CleanupRunnerService.runCleanup", () => {
       server: { findUnique: jest.fn().mockResolvedValue({ ...server, cleanupThresholdPct: thresholdPct }), update: jest.fn().mockResolvedValue({}) },
       metric: { findFirst: jest.fn().mockResolvedValue(metric) },
     } as unknown as PrismaService;
-    const svc = new CleanupRunnerService(prisma, { log: jest.fn() } as unknown as AuditService, { sendCommand: send } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
+    const svc = new CleanupRunnerService(prisma, { log: jest.fn() } as unknown as AuditService, { sendCommand: send, supportsOp: () => false } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService);
     return { svc, send };
   }
 
@@ -168,5 +168,25 @@ describe("CleanupRunnerService: a server's own limits", () => {
     await svc.runCleanup("s1", "u1");
     const sent = sendCommand.mock.calls.map((c) => String(c[1])).join("\n");
     expect(sent).toContain("--keep-storage 40GB");
+  });
+});
+
+describe("CleanupRunnerService: an agent with the operation catalog (protocol v3)", () => {
+  it("asks it for cleanup.prune with the server's choices instead of sending the script; an older agent still gets the signed script", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ ...server, cleanupVolumes: true, cleanupCacheKeepGb: 25 }), update } } as unknown as PrismaService;
+    const sendOp = jest.fn().mockResolvedValue({ exitCode: 0, output: "Total reclaimed space: 2GB" });
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+    const svc = new CleanupRunnerService(
+      prisma,
+      { log: jest.fn() } as unknown as AuditService,
+      { sendCommand, sendOp, supportsOp: (_s: string, op: string) => op === "cleanup.prune" } as unknown as AgentWsServer,
+      { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService,
+    );
+    const r = await svc.runCleanup("s1", "u1");
+    expect(r.ok).toBe(true);
+    expect(sendOp).toHaveBeenCalledWith("s1", "cleanup.prune", { volumes: "true", retentionHours: "168", cacheKeepGb: "25" }, "cleanup", expect.any(Number));
+    // the prune itself never went as a script (only the journal trim, which stays a host command)
+    expect(sendCommand.mock.calls.every((c) => !String(c[1]).includes("docker builder prune"))).toBe(true);
   });
 });

@@ -30,7 +30,7 @@ import type {
   TermOutputMsg,
 } from "@tugra/shared";
 import { sensitiveByDefault } from "./sensitive-command";
-import { PROTOCOL_VERSION, checkAgentCompat, canonicalCommand, canonicalCommandSensitive, AGENT_FEATURE_CMD_SENSITIVE, canonicalCommandCancel, canonicalCommandStatus, canonicalTermStart, canonicalLogStart, canonicalAgentUpdate, canonicalFs, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, AGENT_FEATURE_FS2, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySecrets, AGENT_FEATURE_COOLIFY_SECRETS, COOLIFY_SECRETS_REFUSAL_CODES, COOLIFY_SECRETS_MAX_REFS_PER_FRAME, COOLIFY_FRAME_MAX_EXP_SEC, canonicalCoolifySsh, AGENT_FEATURE_COOLIFY_SSH } from "@tugra/shared";
+import { PROTOCOL_VERSION, checkAgentCompat, canonicalCommand, canonicalCommandSensitive, canonicalOp, opArgsJson, AGENT_FEATURE_OP_CATALOG, agentOpFeature, AGENT_FEATURE_CMD_SENSITIVE, canonicalCommandCancel, canonicalCommandStatus, canonicalTermStart, canonicalLogStart, canonicalAgentUpdate, canonicalFs, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, AGENT_FEATURE_FS2, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySecrets, AGENT_FEATURE_COOLIFY_SECRETS, COOLIFY_SECRETS_REFUSAL_CODES, COOLIFY_SECRETS_MAX_REFS_PER_FRAME, COOLIFY_FRAME_MAX_EXP_SEC, canonicalCoolifySsh, AGENT_FEATURE_COOLIFY_SSH } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
 import { HubSigningService } from "./hub-signing.service";
 import { AgentUpdateRequiredException, AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "./agent-offline.exception";
@@ -712,6 +712,39 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
     });
   }
 
+  /**
+   * Protocol v3: run an operation of the agent's closed catalog (the agent builds the script from these arguments). Only for an agent that
+   * advertises the operation (supportsOp); the same capability grant, request tracking and result as sendCommand. Not durable, not sensitive:
+   * a catalog operation carries no secret and is not journaled.
+   */
+  async sendOp(serverId: string, op: string, args: Readonly<Record<string, string>>, capability: AgentCapability, timeoutMs = 20_000, onChunk?: (chunk: string) => void): Promise<{ exitCode: number; output: string }> {
+    if (!/^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)+$/.test(op) || op.length > 64) throw new Error(`invalid operation name ${op}`);
+    const socket = this.sockets.get(serverId);
+    if (!socket || socket.readyState !== WebSocket.OPEN) throw new AgentOfflineException();
+    if (!this.supportsOp(serverId, op)) throw new AgentUpdateRequiredException();
+    if (!(await this.isCapabilityGranted(serverId, capability))) throw new ForbiddenException(`capability "${capability}" is not granted for this server`);
+    const live = this.sockets.get(serverId);
+    if (!live || live.readyState !== WebSocket.OPEN) throw new AgentOfflineException();
+    const reqId = randomUUID();
+    const argsJson = opArgsJson(args);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(reqId);
+        this.chunkListeners.delete(reqId);
+        reject(new AgentCommandTimeoutException("command timed out"));
+      }, timeoutMs);
+      timer.unref?.();
+      this.pending.set(reqId, { serverId, resolve, reject, timer });
+      if (onChunk) this.chunkListeners.set(reqId, onChunk);
+      this.send(live, this.signOutbound({ type: "op", reqId, op, args: argsJson, timeoutMs, capability }));
+    });
+  }
+
+  /** Does the connected agent run this catalog operation (protocol v3)? False for an older agent: the caller sends the signed script. */
+  supportsOp(serverId: string, op: string): boolean {
+    return this.agentSupports(serverId, AGENT_FEATURE_OP_CATALOG) && this.agentSupports(serverId, agentOpFeature(op));
+  }
+
   /** Does the connected agent for this server advertise a feature flag (e.g. cmd_journal_v1)? False when offline
    *  or for an older agent that sent none — callers then take the legacy path. */
   agentSupports(serverId: string, feature: string): boolean {
@@ -1157,11 +1190,13 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** Sign command/term_start (capability included) so the agent can verify + scope. */
   private signOutbound(msg: Record<string, unknown>): Record<string, unknown> {
-    if (msg.type === "command" || msg.type === "command_cancel" || msg.type === "command_status") assertValidReqId(msg.reqId); // never sign an id that could shift the field boundary
+    if (msg.type === "command" || msg.type === "command_cancel" || msg.type === "command_status" || msg.type === "op") assertValidReqId(msg.reqId); // never sign an id that could shift the field boundary
     if (msg.type === "command") {
       // A sensitive command is signed in its own form: the flag is inside the signed bytes, so it cannot be stripped or added without the signature failing.
       const canonical = msg.sensitive === true ? canonicalCommandSensitive : canonicalCommand;
       msg.sig = this.hubSign.sign(canonical(msg.reqId as string, msg.command as string, msg.timeoutMs as number, msg.capability as string));
+    } else if (msg.type === "op") {
+      msg.sig = this.hubSign.sign(canonicalOp(msg.reqId as string, msg.op as string, msg.args as string, msg.timeoutMs as number, msg.capability as string));
     } else if (msg.type === "command_cancel") {
       msg.sig = this.hubSign.sign(canonicalCommandCancel(msg.reqId as string));
     } else if (msg.type === "command_status") {

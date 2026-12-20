@@ -1,5 +1,5 @@
 import { ForbiddenException, HttpException, ServiceUnavailableException } from "@nestjs/common";
-import { canonicalCommand, canonicalCommandSensitive, canonicalCoolifySecrets, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySsh, COMMAND_STATE_BUSY } from "@tugra/shared";
+import { canonicalCommand, canonicalCommandSensitive, canonicalOp, canonicalCoolifySecrets, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySsh, COMMAND_STATE_BUSY } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
 import { AgentWsServer, CoolifySecretsRemoteException } from "./agent-ws.server";
 import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "./agent-offline.exception";
@@ -1774,5 +1774,44 @@ describe("AgentWsServer agent_update_result", () => {
     await expect(deliver({ type: "agent_update_result", reqId: "r1", targetVersion: "0.2.0", ok: false, phase: "pull", error: "x" })).resolves.not.toThrow;
     await flush();
     expect(servers.recordAgentUpdateFailure).toHaveBeenCalled();
+  });
+});
+
+describe("AgentWsServer protocol v3: catalog operations (op frames)", () => {
+  const withOps = (h: ReturnType<typeof harness>, features: string[]) => {
+    (h.server as any).state.get(h.socket).features = new Set(features);
+  };
+
+  it("signs canonicalOp over the canonical arguments and resolves on the command_result", async () => {
+    const h = harness();
+    withOps(h, ["op_catalog_v1", "op:cleanup.prune"]);
+    const sign = jest.spyOn(hubSign, "sign");
+    const p = h.server.sendOp("s1", "cleanup.prune", { volumes: "false", retentionHours: "168", cacheKeepGb: "10" }, "cleanup", 5000);
+    await flush();
+    const sent = h.lastSent();
+    expect(sent).toMatchObject({ type: "op", op: "cleanup.prune", args: '{"cacheKeepGb":"10","retentionHours":"168","volumes":"false"}', capability: "cleanup", timeoutMs: 5000, sig: "SIG" });
+    expect(sign).toHaveBeenLastCalledWith(canonicalOp(sent.reqId, "cleanup.prune", sent.args, 5000, "cleanup"));
+    await h.deliver({ type: "command_result", reqId: sent.reqId, exitCode: 0, output: "Total reclaimed space: 1GB" });
+    await expect(p).resolves.toEqual({ exitCode: 0, output: "Total reclaimed space: 1GB" });
+  });
+
+  it("an agent that does not advertise the operation gets none: the caller keeps the signed script", async () => {
+    const h = harness();
+    withOps(h, ["op_catalog_v1"]); // the catalog, but not this operation
+    expect(h.server.supportsOp("s1", "cleanup.prune")).toBe(false);
+    await expect(h.server.sendOp("s1", "cleanup.prune", {}, "cleanup")).rejects.toThrow();
+    withOps(h, ["op:cleanup.prune"]); // the operation without the catalog feature is not enough either
+    expect(h.server.supportsOp("s1", "cleanup.prune")).toBe(false);
+    withOps(h, ["op_catalog_v1", "op:cleanup.prune"]);
+    expect(h.server.supportsOp("s1", "cleanup.prune")).toBe(true);
+    await expect(h.server.sendOp("s1", "Cleanup;prune", {}, "cleanup")).rejects.toThrow(/invalid operation name/);
+  });
+
+  it("never signs an op for a capability the server was not granted", async () => {
+    const h = harness();
+    withOps(h, ["op_catalog_v1", "op:cleanup.prune"]);
+    h.servers.grantedCapabilities.mockResolvedValue(["deploy"]);
+    await expect(h.server.sendOp("s1", "cleanup.prune", { volumes: "false" }, "cleanup")).rejects.toThrow(/not granted/);
+    expect(h.socket.send).not.toHaveBeenCalled();
   });
 });
