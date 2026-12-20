@@ -153,3 +153,64 @@ func TestPatchCheckIsTheEmbeddedHubScriptAndTakesNoArguments(t *testing.T) {
 		t.Fatal("an argument it does not take must be refused")
 	}
 }
+
+func TestPatchApplyMatchesTheHubBuildersForEveryGoldenCase(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "packages", "shared", "fixtures", "op-patch-apply.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gold struct {
+		Op    string `json:"op"`
+		Cases []struct {
+			Args   map[string]string `json:"args"`
+			Script string            `json:"script"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &gold); err != nil {
+		t.Fatal(err)
+	}
+	if gold.Op != "patch.apply" || len(gold.Cases) < 6 {
+		t.Fatalf("golden file: %q, %d cases", gold.Op, len(gold.Cases))
+	}
+	for _, c := range gold.Cases {
+		a, _ := json.Marshal(c.Args)
+		got, err := Build(gold.Op, string(a))
+		if err != nil || got != c.Script {
+			t.Fatalf("%v (%v): the agent's script differs from the hub's (%d vs %d bytes)", c.Args, err, len(got), len(c.Script))
+		}
+	}
+}
+
+func TestPatchApplyRefusesWhatTheHubNeverSends(t *testing.T) {
+	ok := map[string]string{"kind": "one", "pkg": "openssl", "id": "deadbeef", "unitSec": "900", "lines": "0", "remainSec": "950", "killSec": "10"}
+	with := func(k, v string) string {
+		m := map[string]string{}
+		for kk, vv := range ok {
+			m[kk] = vv
+		}
+		if v == "<drop>" {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+		b, _ := json.Marshal(m)
+		return string(b)
+	}
+	if _, err := Build("patch.apply", with("lines", "0")); err != nil {
+		t.Fatalf("a valid request was refused: %v", err)
+	}
+	for _, bad := range []string{
+		with("pkg", "openssl; reboot"), with("pkg", "-y"), with("pkg", "a'b"), with("pkg", "<drop>"),
+		with("kind", "everything"), with("id", "DEADBEEF"), with("id", "dead"), with("id", "deadbeef'"),
+		with("unitSec", "0"), with("unitSec", "1e3"), with("lines", "-1"), with("remainSec", "90001"), with("killSec", "301"),
+		with("extra", "1"),
+	} {
+		if _, err := Build("patch.apply", bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	all, _ := json.Marshal(map[string]string{"kind": "all", "pkg": "openssl", "id": "deadbeef", "unitSec": "900", "lines": "0", "remainSec": "950", "killSec": "10"})
+	if _, err := Build("patch.apply", string(all)); err == nil {
+		t.Fatal("a package with kind all must be refused")
+	}
+}

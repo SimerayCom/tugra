@@ -333,9 +333,11 @@ export function buildInstallPhasedScript(pkg: string): string {
  * app may set `container_name` to the agent's short id (compose-safety does not block container_name), so a
  * name match would run the tenant's image `--privileged --pid=host` as host root. Empty env ⇒ fail-closed.
  */
+/** What every host-exec payload starts with (see {@link wrapHostExec}). */
+export const HOST_EXEC_PRELUDE = "echo TUGRA_HOST_ENTERED; export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; ";
+
 export function wrapHostExec(inner: string, opts: { deadlineSec: number; killSec: number }): string {
-  const prelude = "echo TUGRA_HOST_ENTERED; export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; ";
-  const b64 = Buffer.from(prelude + inner, "utf8").toString("base64");
+  const b64 = Buffer.from(HOST_EXEC_PRELUDE + inner, "utf8").toString("base64");
   // The payload must be pure base64 so it cannot break out of the single-quoted `-e` value on the agent shell.
   if (!/^[A-Za-z0-9+/=]+$/.test(b64)) throw new Error("non-base64 host-exec payload");
   const d = Math.trunc(opts.deadlineSec);
@@ -436,6 +438,18 @@ const EMIT_LOG_FN =
  *   TUGRA_PATCH_START_FAILED         systemd-run refused (exit 1)
  *   TUGRA_PATCH_ENGINE_BLOCKED=a,b   inline mode only: container-engine packages must not be touched from here (exit 1)
  */
+/** The script the transient systemd unit runs: the package manager's script under a hard cap, its output and exit code in the state dir. */
+export function patchRunnerScript(id: string, deadline: number, stateDir: string = PATCH_STATE_DIR): string {
+  return [
+    "#!/bin/sh",
+    'export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
+    `timeout -k 30 ${deadline} /bin/sh "${stateDir}/${id}.sh" >"${stateDir}/${id}.log" 2>&1`,
+    "rc=$?",
+    `echo "$rc" >"${stateDir}/${id}.rc.tmp" && mv "${stateDir}/${id}.rc.tmp" "${stateDir}/${id}.rc"`,
+    "",
+  ].join("\n");
+}
+
 export function buildPatchRunScript(inner: string, o: PatchRunOptions): string {
   if (!RUN_ID_RE.test(o.id)) throw new Error("invalid patch run id");
   const deadline = Math.trunc(o.deadlineSec);
@@ -448,14 +462,7 @@ export function buildPatchRunScript(inner: string, o: PatchRunOptions): string {
   if (o.guard.kind === "one" && !PKG_RE.test(o.guard.pkg)) throw new Error("invalid package name");
 
   const b64 = (t: string) => Buffer.from(t, "utf8").toString("base64"); // base64 alphabet only: safe in single quotes
-  const runner = [
-    "#!/bin/sh",
-    'export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
-    `timeout -k 30 ${deadline} /bin/sh "${stateDir}/${o.id}.sh" >"${stateDir}/${o.id}.log" 2>&1`,
-    "rc=$?",
-    `echo "$rc" >"${stateDir}/${o.id}.rc.tmp" && mv "${stateDir}/${o.id}.rc.tmp" "${stateDir}/${o.id}.rc"`,
-    "",
-  ].join("\n");
+  const runner = patchRunnerScript(o.id, deadline, stateDir);
   const pending = o.guard.kind === "one" ? `PEND='${o.guard.pkg}'` : "PEND=$(tugra_pending_names)";
   // "except-engine" never touches the engine itself (its script holds/excludes it, and refuses a half-configured
   // engine), so the inline-mode engine refusal does not apply to it.

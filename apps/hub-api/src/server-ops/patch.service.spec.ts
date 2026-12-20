@@ -269,6 +269,27 @@ describe("PatchService apply (host-side unit)", () => {
     (audit.log as jest.Mock).mockReset();
   });
 
+  it("an agent with patch.apply gets the operation (kind, package, run numbers), streams its log the same way, and no script is sent", async () => {
+    const sendCommand = jest.fn();
+    const sendOp = jest.fn().mockImplementation(async (_s: string, _op: string, _a: Record<string, string>, _cap: string, _t: number, onChunk?: (c: string) => void) => {
+      onChunk?.(`${HEAD}${BEGIN}Unpacking vim\n`);
+      return { exitCode: 0, output: `${HEAD}${BEGIN}Unpacking vim\nok\n\nTUGRA_PATCH_RC=0\n` };
+    });
+    const agentWs = { sendCommand, sendOp, supportsOp: (_s: string, op: string) => op === "patch.apply" } as unknown as AgentWsServer;
+    const logs = makeLogs();
+    const r = await make(prisma, access, agentWs, logs).upgradePhased("u1", "s1", "vim");
+    expect(r.exitCode).toBe(0);
+    expect(sendCommand).not.toHaveBeenCalled();
+    const [server, op, args, cap] = sendOp.mock.calls[0] as [string, string, Record<string, string>, string];
+    expect([server, op, cap]).toEqual(["s1", "patch.apply", "patch"]);
+    expect(args).toMatchObject({ kind: "phased", pkg: "vim", lines: "0", killSec: "10" });
+    expect(args.id).toMatch(/^[a-f0-9]{16}$/);
+    // the run's numbers are the ones the signed script would carry (the agent's build of them is checked against the golden cases)
+    expect(Number(args.remainSec)).toBeGreaterThanOrEqual(30);
+    expect(Number(args.unitSec)).toBeGreaterThan(0);
+    expect(logs.push).toHaveBeenCalledWith("s1", expect.stringContaining("Unpacking vim"));
+  });
+
   /** The package-manager script (innermost layer) the hub sent for an apply. */
   const innerOf = (sent: string) =>
     Buffer.from(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > "\$D\/\$ID\.sh"/.exec(driver(sent))![1], "base64").toString("utf8");

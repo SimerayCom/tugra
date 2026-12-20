@@ -10,22 +10,8 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
 import { DeployLogHub } from "../agent-gateway/deploy-log.hub";
 import { planTargets } from "../bulk/bulk.service";
-import {
-  buildCheckScript,
-  buildPatchRunScript,
-  parsePatchRun,
-  type PatchGuard,
-  buildUpgradeAllScript,
-  buildUpgradeExceptEngineScript,
-  type PatchScope,
-  buildUpgradeOneScript,
-  buildInstallPhasedScript,
-  wrapHostExec,
-  parseHostExec,
-  parseUpgradable,
-  type PatchInfo,
-  type HostExecStatus,
-} from "./patch-script";
+import { buildCheckScript, parsePatchRun, type PatchScope, wrapHostExec, parseHostExec, parseUpgradable, type PatchInfo, type HostExecStatus } from "./patch-script";
+import { patchApplyArgs, patchApplyInner, patchApplyOpFits, patchApplyScript, type PatchApplySpec } from "./patch-apply-op";
 
 const CHECK_TIMEOUT_MS = 120_000;
 /** A server's last OS update check is refreshed by the scheduled pass once it is older than this. */
@@ -106,8 +92,7 @@ function fullerOutput(streamed: string, final: string): string {
   return streamed.length >= final.length ? streamed : final;
 }
 
-const applyScript = (scope: PatchScope): string => (scope === "except-engine" ? buildUpgradeExceptEngineScript() : buildUpgradeAllScript());
-const applyGuard = (scope: PatchScope): PatchGuard => (scope === "except-engine" ? { kind: "except-engine" } : { kind: "all" });
+const applySpec = (scope: PatchScope): PatchApplySpec => (scope === "except-engine" ? { kind: "except-engine" } : { kind: "all" });
 
 /** A host-exec patch that could not enter the host → a clear message, never a silent mis-parse. */
 function hostFailMessage(host: HostExecStatus): string {
@@ -340,7 +325,7 @@ export class PatchService {
     // Audited BEFORE it runs: an engine upgrade can take the hub itself down with Docker (the hub is a container on
     // the managed host in a single-server install), and an entry written only on completion would never exist.
     await this.audit.log({ actor: userId, action: "server.patch.apply", target: serverId, meta: { scope, ...(rebootAfter ? { rebootAfter: true } : {}) } });
-    const r = await this.runApply(serverId, applyScript(scope), applyGuard(scope), UPGRADE_ALL_UNIT_SEC, true);
+    const r = await this.runApply(serverId, applySpec(scope), UPGRADE_ALL_UNIT_SEC, true);
     if (!rebootAfter || r.exitCode !== 0) return r;
     // the reboot flow refuses on its own terms (a deploy running, the host busy): the update result stands either way
     try {
@@ -352,17 +337,17 @@ export class PatchService {
 
   async upgradeOne(userId: string, serverId: string, pkg: string): Promise<{ output: string; exitCode: number }> {
     await this.requireWrite(userId, serverId);
-    const script = buildUpgradeOneScript(pkg); // validates the name before anything is audited or sent
+    patchApplyInner({ kind: "one", pkg }); // validates the name before anything is audited or sent
     await this.audit.log({ actor: userId, action: "server.patch.apply", target: serverId, meta: { pkg } });
-    return this.runApply(serverId, script, { kind: "one", pkg }, UPGRADE_ONE_UNIT_SEC, true);
+    return this.runApply(serverId, { kind: "one", pkg }, UPGRADE_ONE_UNIT_SEC, true);
   }
 
   /** Install ONE phased package now (apt), ahead of Ubuntu's gradual rollout reaching this server. Same host-side unit. */
   async upgradePhased(userId: string, serverId: string, pkg: string): Promise<{ output: string; exitCode: number }> {
     await this.requireWrite(userId, serverId);
-    const script = buildInstallPhasedScript(pkg); // validates the name before anything is audited or sent
+    patchApplyInner({ kind: "phased", pkg }); // validates the name before anything is audited or sent
     await this.audit.log({ actor: userId, action: "server.patch.apply", target: serverId, meta: { pkg, phased: true } });
-    return this.runApply(serverId, script, { kind: "one", pkg }, UPGRADE_ONE_UNIT_SEC, true);
+    return this.runApply(serverId, { kind: "phased", pkg }, UPGRADE_ONE_UNIT_SEC, true);
   }
 
   /** Live build-log stream for the server's active patch run (replay + live). */
@@ -429,7 +414,7 @@ export class PatchService {
     if (!this.agentWs.isOnline(serverId)) return { serverId, online: false };
     const before = await this.guardedServices(serverId);
     try {
-      const r = await this.runApply(serverId, applyScript(scope), applyGuard(scope), UPGRADE_ALL_UNIT_SEC, false);
+      const r = await this.runApply(serverId, applySpec(scope), UPGRADE_ALL_UNIT_SEC, false);
       const services = before.length > 0 ? await this.recoverServices(serverId, before) : {};
       return { serverId, online: true, exitCode: r.exitCode, ...services };
     } catch (e) {
@@ -571,19 +556,17 @@ export class PatchService {
    */
   private async runApply(
     serverId: string,
-    inner: string,
-    guard: PatchGuard,
+    spec: PatchApplySpec,
     unitSec: number,
     stream: boolean,
   ): Promise<{ output: string; exitCode: number }> {
     // Registered so a hub or agent update waits for it (the host-side unit survives a restart, the hub's attach and live log do not).
-    return this.inFlight.track({ kind: "patch", id: serverId, label: serverId, serverIds: [serverId] }, () => this.runApplyNow(serverId, inner, guard, unitSec, stream));
+    return this.inFlight.track({ kind: "patch", id: serverId, label: serverId, serverIds: [serverId] }, () => this.runApplyNow(serverId, spec, unitSec, stream));
   }
 
   private async runApplyNow(
     serverId: string,
-    inner: string,
-    guard: PatchGuard,
+    spec: PatchApplySpec,
     unitSec: number,
     stream: boolean,
   ): Promise<{ output: string; exitCode: number }> {
@@ -605,20 +588,24 @@ export class PatchService {
         if (remainingSec < 30) {
           throw new ServiceUnavailableException("lost contact with the server during the update — it keeps running on the server; run a check to see where it ended up");
         }
-        const script = wrapHostExec(
-          buildPatchRunScript(inner, { id, deadlineSec: unitSec, lines: countLines(log), guard }),
-          { deadlineSec: remainingSec, killSec: ATTACH_KILL_SEC },
-        );
+        const run = { id, unitSec, lines: countLines(log), remainSec: remainingSec, killSec: ATTACH_KILL_SEC };
+        // from the agent's operation catalog (protocol v3) when it has it and the numbers are in its ranges, else the signed script: the same bytes
+        const asOp = this.agentWs.supportsOp(serverId, "patch.apply") && patchApplyOpFits(run);
+        const script = asOp ? null : patchApplyScript(spec, run);
         let acc = "";
         const base = log;
         let r: { exitCode: number; output: string };
         try {
-          r = await this.agentWs.sendCommand(serverId, script, "patch", remainingSec * 1000 + ATTACH_HUB_SLACK_MS, (c) => {
+          const onChunk = (c: string) => {
             acc += c;
             const st = parsePatchRun(acc);
             if (st.mode === "inline") inline = true;
             if (st.begun) live(base + completeLines(st.log));
-          });
+          };
+          const timeoutMs = remainingSec * 1000 + ATTACH_HUB_SLACK_MS;
+          r = script === null
+            ? await this.agentWs.sendOp(serverId, "patch.apply", patchApplyArgs(spec, run), "patch", timeoutMs, onChunk)
+            : await this.agentWs.sendCommand(serverId, script, "patch", timeoutMs, onChunk);
         } catch (e) {
           if (!isAgentDrop(e) || inline) throw e;
           // Keep what arrived (complete lines), then wait for the agent and re-attach.
