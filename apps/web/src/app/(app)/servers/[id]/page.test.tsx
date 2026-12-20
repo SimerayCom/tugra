@@ -282,6 +282,17 @@ describe("server detail feedback", () => {
   const err = (status: number, message: string) => Object.assign(new Error(message), { status });
   const clickCheck = async () => fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
 
+  it("with the agent offline, the proxy card offers no start, restart, stop or log read", async () => {
+    nav.tab = "maintenance";
+    stubs.fns.getServer = async () => server({ canWrite: true, status: "OFFLINE", lastSeenAt: new Date(Date.now() - 3_600_000).toISOString() });
+    mount();
+    for (const name of ["Start", "Restart", "Stop", "View logs"]) {
+      const b = (await screen.findAllByRole("button", { name })).find((x) => x.closest("section")?.textContent?.includes("Proxy")) as HTMLButtonElement | undefined;
+      if (b) expect(b.disabled).toBe(true);
+    }
+    expect(screen.getAllByRole("button").some((b) => (b.getAttribute("title") ?? "").includes("the proxy can be started"))).toBe(true);
+  });
+
   it("with the agent offline, a cleanup is not run from the card (and it says why); its schedule settings stay editable", async () => {
     nav.tab = "maintenance";
     stubs.fns.getServer = async () => server({ canWrite: true, status: "OFFLINE", lastSeenAt: new Date(Date.now() - 3_600_000).toISOString() });

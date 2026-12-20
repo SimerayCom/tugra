@@ -360,7 +360,7 @@ export default function ServerDetailPage() {
           <TagsCard tags={server.tags} canWrite={server.canWrite} onSave={(next) => tags.mutate(next)} saving={tags.isPending} />
           <ServerRebootCard id={id} serverName={server.name} canWrite={server.canWrite} online={server.status === "ONLINE"} />
           <ServerOobCard id={id} serverName={server.name} />
-          <ProxyCard id={id} canWrite={server.canWrite} />
+          <ProxyCard id={id} canWrite={server.canWrite} online={server.status === "ONLINE"} />
           <TrafficAnalyticsCard id={id} enabled={server.trafficAnalytics} canWrite={server.canWrite} />
           <ProxyDynamicCard id={id} canWrite={server.canWrite} />
           {server.canWrite && <NetworkCard id={id} server={server} />}
@@ -1608,7 +1608,7 @@ const PROXY_COLOR: Record<ProxyStatus, string> = {
   absent: "var(--c-tx3)",
 };
 
-function ProxyCard({ id, canWrite }: { id: string; canWrite: boolean }) {
+function ProxyCard({ id, canWrite, online = true }: { id: string; canWrite: boolean; /** The agent is connected: every action here runs on the server. */ online?: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const [logs, setLogs] = useState("");
@@ -1628,7 +1628,8 @@ function ProxyCard({ id, canWrite }: { id: string; canWrite: boolean }) {
   const stop = useMutation({ mutationFn: () => api.stopProxy(id), onSuccess: onDone("servers.proxyStopped") });
   const restart = useMutation({ mutationFn: () => api.restartProxy(id), onSuccess: onDone("servers.proxyRestarted") });
   const viewLogs = useMutation({ mutationFn: () => api.getProxyLogs(id), onSuccess: (r) => setLogs(r.output || "—") });
-  const busy = start.isPending || stop.isPending || restart.isPending;
+  const busy = start.isPending || stop.isPending || restart.isPending || !online;
+  const offTitle = online ? undefined : t("servers.proxyOffline");
 
   return (
     <SectionCard
@@ -1640,15 +1641,15 @@ function ProxyCard({ id, canWrite }: { id: string; canWrite: boolean }) {
           {st && <StatusPill label={t(`servers.st_${st}`)} color={PROXY_COLOR[st]} />}
           {canWrite && (
             <>
-              <Btn variant="ghost" icon={Play} iconTone="success" loading={start.isPending} onClick={() => start.mutate()} disabled={busy}>{t("servers.proxyStart")}</Btn>
-              <Btn variant="ghost" icon={RotateCw} iconTone="warn" loading={restart.isPending} onClick={() => restart.mutate()} disabled={busy}>{t("servers.proxyRestart")}</Btn>
-              <Btn variant="dangerGhost" icon={Square} loading={stop.isPending} onClick={async () => { if (await confirm({ body: t("servers.proxyStopConfirm"), danger: true })) stop.mutate(); }} disabled={busy}>{t("servers.proxyStop")}</Btn>
+              <Btn variant="ghost" icon={Play} iconTone="success" loading={start.isPending} onClick={() => start.mutate()} disabled={busy} title={offTitle}>{t("servers.proxyStart")}</Btn>
+              <Btn variant="ghost" icon={RotateCw} iconTone="warn" loading={restart.isPending} onClick={() => restart.mutate()} disabled={busy} title={offTitle}>{t("servers.proxyRestart")}</Btn>
+              <Btn variant="dangerGhost" icon={Square} loading={stop.isPending} onClick={async () => { if (await confirm({ body: t("servers.proxyStopConfirm"), danger: true })) stop.mutate(); }} disabled={busy} title={offTitle}>{t("servers.proxyStop")}</Btn>
             </>
           )}
         </>
       }
     >
-      <Btn variant="ghost" icon={ScrollText} onClick={() => viewLogs.mutate()} disabled={viewLogs.isPending}>
+      <Btn variant="ghost" icon={ScrollText} onClick={() => viewLogs.mutate()} disabled={viewLogs.isPending || !online} title={offTitle}>
         {viewLogs.isPending ? "…" : t("servers.proxyViewLogs")}
       </Btn>
       <button onClick={refresh} disabled={status.isFetching} aria-label={t("servers.proxyRefresh")} aria-busy={status.isFetching || undefined} style={{ marginLeft: 8, background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center", verticalAlign: "middle" }} className="tg-hint" data-tip={t("servers.proxyRefresh")}><RefreshCw size={13} aria-hidden style={status.isFetching ? { animation: "spin 0.7s linear infinite" } : undefined} /></button>

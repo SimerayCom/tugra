@@ -43,6 +43,7 @@
   "activityDesc": "Every action taken on this server — who did what, newest first.",
   "proxy": "Traefik Proxy",
   "proxyDesc": "The reverse proxy that routes traffic and manages SSL for apps with a domain.",
+  "proxyOffline": "The server's agent is offline: the proxy can be started, stopped or read once it is back.",
   "proxyStart": "Start",
   "proxyStop": "Stop",
   "proxyStopConfirm": "Stop the proxy on this server? Every app and site it routes will go offline until it is started again.",
