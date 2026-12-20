@@ -62,7 +62,7 @@ export function buildServiceDetailScript(containers: readonly RecordedCtr[]): st
     `  docker inspect -f '{{range .Mounts}}${IP_MARK.mount}|{{$.Id}}|{{with index . "Type"}}{{.}}{{end}}|{{with index . "Name"}}{{.}}{{end}}|{{with index . "Source"}}{{.}}{{end}}|{{.Destination}}|{{.RW}}{{"\\n"}}{{end}}' "$1" 2>/dev/null`,
     `  printf '${SVC_MARK.ctr}|%s|%s|%s\\n' "$1" "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$1" 2>/dev/null)" "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$1" 2>/dev/null)"`,
     `  docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}${SVC_MARK.net}|{{$.Id}}|{{$k}}|{{range $v.Aliases}}{{.}},{{end}}{{"\\n"}}{{end}}' "$1" 2>/dev/null`,
-    `  docker inspect -f '{{range $k, $v := .Config.Labels}}{{if ge (len $k) 21}}{{if eq (slice $k 0 21) "traefik.http.routers."}}${SVC_MARK.route}|{{$.Id}}|r|{{$k}}|{{$v}}{{"\\n"}}{{end}}{{end}}{{if ge (len $k) 22}}{{if eq (slice $k 0 22) "traefik.http.services."}}${SVC_MARK.route}|{{$.Id}}|s|{{$k}}|{{$v}}{{"\\n"}}{{end}}{{end}}{{end}}' "$1" 2>/dev/null`,
+    `  docker inspect -f '{{range $k, $v := .Config.Labels}}{{if ge (len $k) 21}}{{if eq (slice $k 0 21) "traefik.http.routers."}}${SVC_MARK.route}|{{$.Id}}|r|{{$k}}|{{$v}}{{"\\n"}}{{end}}{{end}}{{if ge (len $k) 22}}{{if eq (slice $k 0 22) "traefik.http.services."}}${SVC_MARK.route}|{{$.Id}}|s|{{$k}}|{{$v}}{{"\\n"}}{{end}}{{end}}{{if ge (len $k) 20}}{{if or (eq (slice $k 0 20) "traefik.tcp.routers.") (eq (slice $k 0 20) "traefik.udp.routers.")}}${SVC_MARK.route}|{{$.Id}}|t|{{$k}}|-{{"\\n"}}{{end}}{{end}}{{end}}' "$1" 2>/dev/null`,
     "}",
     ...containers.map((c) => `detail ${shq(c.id)} ${shq(c.name)} ${shq(c.image)}`),
     `echo ${IP_MARK.detailEnd}`,
@@ -91,6 +91,11 @@ export function parseServiceDetail(out: string, containers: readonly RecordedCtr
       const value = f.slice(4).join("|");
       const r = f[2] === "r" ? /^traefik\.http\.routers\.([A-Za-z0-9_@-]{1,200})\.(rule|service)$/.exec(f[3]) : null;
       const s = f[2] === "s" ? /^traefik\.http\.services\.([A-Za-z0-9_@-]{1,200})\.loadbalancer\.server\.port$/.exec(f[3]) : null;
+      // a TCP or UDP router (only its name is read): traffic the per-service domain cannot carry
+      if (f[2] === "t" && /^traefik\.(tcp|udp)\.routers\.[A-Za-z0-9_@-]{1,200}\.[A-Za-z0-9_.]{1,100}$/.test(f[3])) {
+        lab(f[1]).nonHttp = true;
+        continue;
+      }
       if (r) {
         const x = lab(f[1]);
         x.routers[r[1]] = { ...x.routers[r[1]], [r[2]]: value.slice(0, 2000) };

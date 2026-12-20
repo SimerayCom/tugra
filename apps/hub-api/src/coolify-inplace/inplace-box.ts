@@ -106,7 +106,7 @@ export interface BoxSvcMember {
   repoDigests?: string[];
   version?: string;
   /** Coolify's proxy labels on the container: `rule` per router, `service` per router, port per Traefik service. */
-  routeLabels?: { routers: Record<string, { rule?: string; service?: string }>; ports: Record<string, string> };
+  routeLabels?: { routers: Record<string, { rule?: string; service?: string }>; ports: Record<string, string>; nonHttp?: boolean };
 }
 
 export interface BoxService {
@@ -681,6 +681,7 @@ export class Box implements InPlaceWorld {
           if (v.service !== undefined) out.push(`TUGRA_IP_ROUTE|${id}|r|traefik.http.routers.${r}.service|${v.service}`);
         }
         for (const [k, port] of Object.entries(c.svc.routeLabels?.ports ?? {})) out.push(`TUGRA_IP_ROUTE|${id}|s|traefik.http.services.${k}.loadbalancer.server.port|${port}`);
+        if (c.svc.routeLabels?.nonHttp) out.push(`TUGRA_IP_ROUTE|${id}|t|traefik.tcp.routers.pg.rule|-`);
       }
       out.push("TUGRA_IP_DETAIL_END");
       return out.join("\n");

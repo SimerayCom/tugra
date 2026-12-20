@@ -210,6 +210,10 @@ describe("routesOfLabels: the hosts Coolify's proxy routes to a container", () =
     expect(routesOfLabels({ routers: { a: { rule: "Host(`x.example.com`)", service: "p1" }, b: { rule: "Host(`x.example.com`)", service: "p2" } }, ports: { p1: "80", p2: "81" } })).toBe("unsupported");
     expect(routesOfLabels({ routers: { a: { rule: "Host(`x.example.com`)", service: "nope" } }, ports: { p1: "80" } })).toBe("unsupported");
   });
+  it("a container with a TCP or UDP router is unsupported, whatever its HTTP routes are: the per-service domain would drop that traffic", () => {
+    expect(routesOfLabels({ routers: { a: { rule: "Host(`x.example.com`)" } }, ports: { a: "80" }, nonHttp: true })).toBe("unsupported");
+    expect(routesOfLabels({ routers: {}, ports: {}, nonHttp: true })).toBe("unsupported");
+  });
 });
 
 describe("serviceRoutes: Coolify's routes next to the record's", () => {

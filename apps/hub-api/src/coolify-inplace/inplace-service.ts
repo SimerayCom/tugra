@@ -120,6 +120,8 @@ export interface CtrRoute {
 export interface CtrRouteLabels {
   routers: Record<string, { rule?: string; service?: string }>;
   ports: Record<string, string>;
+  /** The container carries a TCP or UDP router (`traefik.tcp.routers.*`, `traefik.udp.routers.*`): Coolify's proxy forwards raw traffic to it. */
+  nonHttp?: boolean;
 }
 
 const ROUTE_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -132,6 +134,9 @@ const ROUTE_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z
  * service is then left out rather than served differently. A router without a host (a catch-all) is not a domain.
  */
 export function routesOfLabels(l: CtrRouteLabels): CtrRoute[] | "unsupported" {
+  // a TCP / UDP router (a database or a mail port through the proxy, by SNI or a raw entrypoint): Tugra's per-service domain serves HTTP only, so
+  // the takeover would silently drop that traffic; the service is left out instead
+  if (l.nonHttp) return "unsupported";
   const services = Object.keys(l.ports);
   const byHost = new Map<string, number>();
   for (const [name, r] of Object.entries(l.routers)) {

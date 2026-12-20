@@ -96,6 +96,25 @@ describe("parsers fail closed", () => {
       { host: "s3.example.com", port: 9000 },
     ]);
   });
+  it("a container the proxy also forwards TCP or UDP to is not served the same way: its routes are unsupported (only the router's name is read)", () => {
+    const http = [
+      ...base(ID),
+      `TUGRA_IP_SVCCTR|${ID}|db|0`,
+      `TUGRA_IP_ROUTE|${ID}|r|traefik.http.routers.web.rule|Host(\`db.example.com\`)`,
+      `TUGRA_IP_ROUTE|${ID}|s|traefik.http.services.web.loadbalancer.server.port|8080`,
+    ];
+    expect(parseServiceDetail([...http, "TUGRA_IP_DETAIL_END"].join("\n"), [ctr])!.get(ID)!.routes).toEqual([{ host: "db.example.com", port: 8080 }]);
+    for (const key of ["traefik.tcp.routers.pg.rule", "traefik.udp.routers.dns.entrypoints"]) {
+      const out = [...http, `TUGRA_IP_ROUTE|${ID}|t|${key}|-`, "TUGRA_IP_DETAIL_END"].join("\n");
+      expect(parseServiceDetail(out, [ctr])!.get(ID)!.routes).toBe("unsupported");
+    }
+    // a line that only looks like one is not a TCP router
+    const odd = [...http, `TUGRA_IP_ROUTE|${ID}|t|traefik.tcpx.routers.pg.rule|-`, "TUGRA_IP_DETAIL_END"].join("\n");
+    expect(parseServiceDetail(odd, [ctr])!.get(ID)!.routes).toEqual([{ host: "db.example.com", port: 8080 }]);
+    const sc = buildServiceDetailScript([ctr]);
+    expect(sc).toContain('"traefik.tcp.routers."');
+    expect(sc).toContain('"traefik.udp.routers."');
+  });
   it("the detail script reads only the proxy's router and service labels besides the compose service name", () => {
     const sc = buildServiceDetailScript([ctr]);
     expect(sc).toContain('"traefik.http.routers."');
