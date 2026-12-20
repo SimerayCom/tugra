@@ -27,6 +27,22 @@ const m = (over: Partial<ObjectMigrationView> = {}, buckets: ObjectBucketView[] 
 describe("BucketTable", () => {
   const buckets = [b({ idx: 0, srcBucket: "db-ledger", srcBytes: 3_900_000_000, srcObjects: 120 }), b({ idx: 1, srcBucket: "uploads", srcBytes: 4_600_000_000, srcObjects: 90_000, dstObjects: 12 }), b({ idx: 2, srcBucket: "tiny", srcBytes: 5, srcObjects: 1 })];
 
+  it("a bucket under object lock cannot be picked, is left out by select all, and says why", () => {
+    const rows = [
+      { ...buckets[0], srcBucket: "plain", dstBucket: "plain", selected: false },
+      { ...buckets[0], srcBucket: "worm", dstBucket: "worm", selected: false },
+    ];
+    let saved: Array<{ srcBucket: string; selected: boolean }> = [];
+    wrap(<BucketTable buckets={rows} canEdit saving={false} onSave={(r) => (saved = r)} objectLocked={new Set(["worm"])} />);
+    expect((screen.getByLabelText(/worm$/) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText(/plain$/) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.getByTestId("bucket-locked-worm").textContent).toContain("Object lock");
+    fireEvent.click(screen.getByText("Select all"));
+    fireEvent.click(screen.getByText("Save selection"));
+    expect(saved.find((r) => r.srcBucket === "plain")?.selected).toBe(true);
+    expect(saved.find((r) => r.srcBucket === "worm")?.selected).toBe(false);
+  });
+
   it("sorts by size (largest first) and pre-selects NOTHING, with the explanatory hint", () => {
     wrap(<BucketTable buckets={buckets} canEdit saving={false} onSave={() => undefined} />);
     const names = screen.getAllByText(/^(db-ledger|uploads|tiny)$/).map((e) => e.textContent);

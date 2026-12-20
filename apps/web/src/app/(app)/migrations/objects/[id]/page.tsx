@@ -84,7 +84,13 @@ export default function ObjectMigrationPage() {
       </SectionCard>
 
       {m.status !== "DRAFT" && (
-        <BucketTable buckets={m.buckets} canEdit={act.select} saving={save.isPending} onSave={(rows) => save.mutate(rows)} />
+        <BucketTable
+          buckets={m.buckets}
+          canEdit={act.select}
+          saving={save.isPending}
+          onSave={(rows) => save.mutate(rows)}
+          objectLocked={new Set(blockers.filter((w) => w.code === "object_lock_not_carried" && w.bucket).map((w) => w.bucket as string))}
+        />
       )}
 
       {m.status !== "DRAFT" && (

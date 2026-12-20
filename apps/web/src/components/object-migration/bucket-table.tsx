@@ -17,7 +17,20 @@ export interface BucketEdit {
  * The bucket picker: size-sorted (largest first), a checkbox per bucket, an optional rename and exclude globs.
  * NOTHING is pre-selected: the operator chooses (a big bucket may just hold backups). Saves the whole selection at once.
  */
-export function BucketTable({ buckets, canEdit, saving, onSave }: { buckets: ObjectBucketView[]; canEdit: boolean; saving: boolean; onSave: (rows: Array<{ srcBucket: string; dstBucket: string; selected: boolean; exclude: string[] }>) => void }) {
+export function BucketTable({
+  buckets,
+  canEdit,
+  saving,
+  onSave,
+  objectLocked = new Set<string>(),
+}: {
+  buckets: ObjectBucketView[];
+  canEdit: boolean;
+  saving: boolean;
+  onSave: (rows: Array<{ srcBucket: string; dstBucket: string; selected: boolean; exclude: string[] }>) => void;
+  /** Source buckets the preflight found under object lock: a copy would lose their retention, so they cannot be picked (only unpicked). */
+  objectLocked?: ReadonlySet<string>;
+}) {
   const t = useT();
   const sorted = sortBySize(buckets);
   const [edits, setEdits] = useState<Record<string, BucketEdit>>({});
@@ -38,7 +51,7 @@ export function BucketTable({ buckets, canEdit, saving, onSave }: { buckets: Obj
       right={
         canEdit && sorted.length > 0 ? (
           <div style={{ display: "flex", gap: 8 }}>
-            <Btn variant="ghost" onClick={() => setEdits(Object.fromEntries(sorted.map((b) => [b.srcBucket, { ...get(b), selected: !allSelected }])))}>{t("objectMigration.buckets.selectAll")}</Btn>
+            <Btn variant="ghost" onClick={() => setEdits(Object.fromEntries(sorted.map((b) => [b.srcBucket, { ...get(b), selected: !allSelected && !objectLocked.has(b.srcBucket) }])))}>{t("objectMigration.buckets.selectAll")}</Btn>
             <Btn onClick={() => onSave(sorted.map((b) => ({ srcBucket: b.srcBucket, dstBucket: get(b).dst.trim() || b.srcBucket, selected: get(b).selected, exclude: parseExcludes(get(b).exclude) })))} disabled={saving}>
               {saving ? t("objectMigration.buckets.saving") : t("objectMigration.buckets.save")}
             </Btn>
@@ -56,7 +69,7 @@ export function BucketTable({ buckets, canEdit, saving, onSave }: { buckets: Obj
             const locked = !canEdit || b.status !== "PENDING";
             return (
               <div key={b.srcBucket} style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, display: "grid", gridTemplateColumns: "auto 1fr", gap: 8, alignItems: "start" }}>
-                <input type="checkbox" aria-label={`${t("objectMigration.buckets.select")} ${b.srcBucket}`} checked={e.selected} disabled={!canEdit || b.status === "QUEUED" || b.status === "SEEDING" || b.status === "FINALIZING"} onChange={(ev) => set(b, { selected: ev.target.checked })} style={{ marginTop: 3 }} />
+                <input type="checkbox" aria-label={`${t("objectMigration.buckets.select")} ${b.srcBucket}`} checked={e.selected} disabled={!canEdit || b.status === "QUEUED" || b.status === "SEEDING" || b.status === "FINALIZING" || (objectLocked.has(b.srcBucket) && !e.selected)} onChange={(ev) => set(b, { selected: ev.target.checked })} style={{ marginTop: 3 }} />
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "baseline" }}>
                     <span className="mono" style={{ fontSize: 13, fontWeight: 600, wordBreak: "break-all" }}>{b.srcBucket}</span>
@@ -65,6 +78,7 @@ export function BucketTable({ buckets, canEdit, saving, onSave }: { buckets: Obj
                       {b.srcObjects !== null ? ` - ${b.srcObjects.toLocaleString()} ${t("objectMigration.buckets.objects")}` : ""}
                     </span>
                     {(b.dstObjects ?? 0) > 0 && <span style={{ fontSize: 11, color: "var(--c-am)" }}>{t("objectMigration.buckets.destExists", { n: (b.dstObjects ?? 0).toLocaleString() })}</span>}
+                    {objectLocked.has(b.srcBucket) && <span data-testid={`bucket-locked-${b.srcBucket}`} style={{ fontSize: 11, color: "var(--c-r)" }}>{t("objectMigration.buckets.objectLocked")}</span>}
                   </div>
                   {e.selected && (
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 8, marginTop: 8 }}>

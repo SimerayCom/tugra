@@ -39,6 +39,7 @@
     "exclude": "Exclude (comma separated globs)",
     "nonePreselected": "Nothing is selected: choose the buckets to copy. A large bucket may just hold backups.",
     "destExists": "Destination already has {n} object(s)",
+    "objectLocked": "Object lock: not carried, cannot be selected",
     "selectAll": "Select all",
     "save": "Save selection",
     "saving": "Saving...",
