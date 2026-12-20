@@ -1213,11 +1213,11 @@ export class DatabasesService {
   }
 
   /** Raw icon bytes for the GET endpoint (read-authorized). 404 when the database has no custom icon. */
-  async getIcon(userId: string, id: string): Promise<{ mime: string; data: Buffer }> {
-    await this.require(userId, id);
+  async getIcon(userId: string, id: string): Promise<{ mime: string; data: Buffer; version: string | null }> {
+    const db = await this.require(userId, id);
     const icon = await this.prisma.databaseIcon.findUnique({ where: { databaseId: id } });
     if (!icon) throw new NotFoundException("no icon");
-    return { mime: icon.mime, data: Buffer.from(icon.data) };
+    return { mime: icon.mime, data: Buffer.from(icon.data), version: db.iconUpdatedAt?.toISOString() ?? null };
   }
 
   /** Store (or replace) the database's custom icon from a base64-encoded PNG. Write-authorized + validated. */

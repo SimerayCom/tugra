@@ -586,14 +586,14 @@ export class ProjectsService {
   }
 
   /** Raw icon bytes for the GET endpoint (read-authorized). 404 when the project has no custom icon. */
-  async getIcon(userId: string, id: string): Promise<{ mime: string; data: Buffer }> {
-    const project = await this.prisma.project.findUnique({ where: { id }, select: { teamId: true } });
+  async getIcon(userId: string, id: string): Promise<{ mime: string; data: Buffer; version: string | null }> {
+    const project = await this.prisma.project.findUnique({ where: { id }, select: { teamId: true, iconUpdatedAt: true } });
     if (!project) throw new NotFoundException("project not found");
     if (!(await this.access.teamRole(userId, project.teamId))) throw new ForbiddenException("not a member of this team");
     await this.access.requireProjectAccess(userId, project.teamId, id);
     const icon = await this.prisma.projectIcon.findUnique({ where: { projectId: id } });
     if (!icon) throw new NotFoundException("no icon");
-    return { mime: icon.mime, data: Buffer.from(icon.data) };
+    return { mime: icon.mime, data: Buffer.from(icon.data), version: project.iconUpdatedAt?.toISOString() ?? null };
   }
 
   /** Store (or replace) the project's custom icon from a base64-encoded PNG. Write-authorized + validated. */

@@ -7286,11 +7286,11 @@ export class ApplicationsService {
   }
 
   /** Raw icon bytes for the GET endpoint (read-authorized). 404 when the app has no custom icon. */
-  async getIcon(userId: string, id: string): Promise<{ mime: string; data: Buffer }> {
-    await this.require(userId, id);
+  async getIcon(userId: string, id: string): Promise<{ mime: string; data: Buffer; version: string | null }> {
+    const app = await this.require(userId, id);
     const icon = await this.prisma.appIcon.findUnique({ where: { appId: id } });
     if (!icon) throw new NotFoundException("no icon");
-    return { mime: icon.mime, data: Buffer.from(icon.data) };
+    return { mime: icon.mime, data: Buffer.from(icon.data), version: app.iconUpdatedAt?.toISOString() ?? null };
   }
 
   /** Store (or replace) the app's custom icon from a base64-encoded PNG. Write-authorized + strictly validated. */

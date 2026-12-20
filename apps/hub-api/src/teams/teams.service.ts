@@ -160,11 +160,12 @@ export class TeamsService {
   }
 
   /** Raw icon bytes for the GET endpoint (any team member). 404 when the team has no custom icon. */
-  async getIcon(userId: string, id: string): Promise<{ mime: string; data: Buffer }> {
+  async getIcon(userId: string, id: string): Promise<{ mime: string; data: Buffer; version: string | null }> {
     if (!(await this.access.teamRole(userId, id))) throw new ForbiddenException("not a member of this team");
     const icon = await this.prisma.teamIcon.findUnique({ where: { teamId: id } });
     if (!icon) throw new NotFoundException("no icon");
-    return { mime: icon.mime, data: Buffer.from(icon.data) };
+    const team = await this.prisma.team.findUnique({ where: { id }, select: { iconUpdatedAt: true } });
+    return { mime: icon.mime, data: Buffer.from(icon.data), version: team?.iconUpdatedAt?.toISOString() ?? null };
   }
 
   /** Store (or replace) the team's custom icon from a base64-encoded PNG. OWNER/ADMIN + validated. */

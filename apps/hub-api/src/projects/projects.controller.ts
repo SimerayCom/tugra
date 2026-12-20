@@ -1,17 +1,5 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Header,
-  HttpCode,
-  Param,
-  Post,
-  Put,
-  Query,
-  StreamableFile,
-  UseGuards,
-} from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Post, Put, Query, StreamableFile, UseGuards, Res } from "@nestjs/common";
+import { iconCacheControl, type HeaderSink } from "../common/icon-cache";
 import { ApiTags, ApiSecurity } from "@nestjs/swagger";
 import { Paginated } from "../common/pagination.decorator";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
@@ -165,9 +153,10 @@ export class ProjectsController {
   @Get(":id/icon")
   @Header("X-Content-Type-Options", "nosniff")
   @Header("Content-Security-Policy", "default-src 'none'; sandbox")
-  @Header("Cache-Control", "private, max-age=60")
-  async getIcon(@CurrentUser() user: AuthUser, @Param("id") id: string): Promise<StreamableFile> {
+  async getIcon(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("v") v: string | undefined, @Res({ passthrough: true }) res: HeaderSink): Promise<StreamableFile> {
     const icon = await this.projects.getIcon(user.userId, id);
+    // a URL with the icon's current version may be kept for a year (a new icon has a new URL); any other, a minute
+    res.setHeader("Cache-Control", iconCacheControl(v, icon.version));
     return new StreamableFile(icon.data, { type: icon.mime });
   }
 

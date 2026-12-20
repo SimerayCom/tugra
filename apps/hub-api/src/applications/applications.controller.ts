@@ -1,24 +1,6 @@
 import { queryFlag } from "../common/query-flag";
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Header,
-  NotFoundException,
-  Headers,
-  HttpCode,
-  type MessageEvent,
-  Param,
-  Post,
-  Put,
-  Query,
-  Sse,
-  StreamableFile,
-  UseGuards,
-  UseInterceptors,
-  Res,
-} from "@nestjs/common";
+import { iconCacheControl, type HeaderSink } from "../common/icon-cache";
+import { Body, Controller, Delete, Get, Header, NotFoundException, Headers, HttpCode, type MessageEvent, Param, Post, Put, Query, Sse, StreamableFile, UseGuards, UseInterceptors, Res } from "@nestjs/common";
 import type { ServerResponse } from "node:http";
 import { sendLogDownload } from "../common/log-download";
 import { concat, EMPTY, from, map, mergeMap, type Observable } from "rxjs";
@@ -552,9 +534,10 @@ export class ApplicationsController {
   @Get(":id/icon")
   @Header("X-Content-Type-Options", "nosniff")
   @Header("Content-Security-Policy", "default-src 'none'; sandbox")
-  @Header("Cache-Control", "private, max-age=60")
-  async getIcon(@CurrentUser() user: AuthUser, @Param("id") id: string): Promise<StreamableFile> {
+  async getIcon(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("v") v: string | undefined, @Res({ passthrough: true }) res: HeaderSink): Promise<StreamableFile> {
     const icon = await this.apps.getIcon(user.userId, id);
+    // a URL with the icon's current version may be kept for a year (a new icon has a new URL); any other, a minute
+    res.setHeader("Cache-Control", iconCacheControl(v, icon.version));
     return new StreamableFile(icon.data, { type: icon.mime });
   }
 
