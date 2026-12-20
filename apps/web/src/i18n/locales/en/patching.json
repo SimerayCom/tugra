@@ -2,6 +2,15 @@
   "title": "Server patching",
   "desc": "Check for and apply OS package updates (apt, dnf, yum, apk). Reboots are never automatic.",
   "check": "Check for updates",
+  "window": {
+    "label": "Install updates every night at",
+    "hour": "Hour of the nightly update",
+    "save": "Save",
+    "saved": "Saved.",
+    "desc": "At this hour ({zone}, the server's time zone), when the daily check found updates, they are installed with the apps kept running: the container engine is left out, host services that stop are started again, and the server is never rebooted.",
+    "protected": "This server is protected from fleet-wide operations, so the nightly update does not run while that protection is on.",
+    "last": "Last installed at night: {when}."
+  },
   "lastCheckNone": "Last checked {when}: up to date.",
   "lastCheckCount": "Last checked {when}: {count} update(s) available.",
   "lastCheckSecurity": "Last checked {when}: {count} update(s) available, {security} of them security updates.",

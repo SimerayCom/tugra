@@ -3,7 +3,8 @@ import { PatchService } from "./patch.service";
 
 const TICK_MS = 30 * 60_000;
 
-/** Every half hour: the daily OS update check of the servers whose last check is stale (read-only; see PatchService.checkStale). Off in tests. */
+/** Every half hour: the daily OS update check of the servers whose last check is stale (read-only; see PatchService.checkStale), then the
+ *  owners' nightly update windows that are due (see PatchService.applyWindows). Off in tests. */
 @Injectable()
 export class PatchCheckSchedulerService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(PatchCheckSchedulerService.name);
@@ -23,6 +24,7 @@ export class PatchCheckSchedulerService implements OnApplicationBootstrap, OnMod
     this.busy = true;
     try {
       await this.patches.checkStale();
+      await this.patches.applyWindows();
     } catch (e) {
       this.logger.warn(`scheduled update check pass failed: ${e instanceof Error ? e.message : e}`);
     } finally {

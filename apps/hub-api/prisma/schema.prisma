@@ -550,6 +550,11 @@ model Server {
   patchSecurity   Int?
   patchReboot     Boolean?
   patchError      String?
+  // The owner's nightly update window (opt-in): at `patchAutoHour` (the server's own time zone) the pending updates are installed with
+  // the apps kept running (the container engine is left out), never with a reboot. Off for every server until its owner turns it on.
+  patchAutoApply     Boolean   @default(false)
+  patchAutoHour      Int       @default(3)
+  patchAutoAppliedAt DateTime?
 }
 
 // Operator-authored Traefik dynamic-config files (Coolify "Proxy > Dynamic Configurations" parity). Each row

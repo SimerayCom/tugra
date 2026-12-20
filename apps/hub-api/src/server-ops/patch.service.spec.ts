@@ -653,3 +653,50 @@ describe("PatchService: the scheduled pass is never held back by servers whose a
     expect(update).not.toHaveBeenCalled();
   });
 });
+
+describe("PatchService: the owner's nightly update window", () => {
+  const { autoApplyDue, localHour } = jest.requireActual("./patch.service") as typeof import("./patch.service");
+  const base = { patchAutoApply: true, patchAutoHour: 3, patchAutoAppliedAt: null as Date | null, patchCheckedAt: new Date("2026-12-20T00:00:00Z"), patchCount: 4, patchError: null as string | null, timezone: null as string | null };
+  const at = new Date("2026-12-20T03:10:00Z");
+
+  it("is due at its hour in the server's own time zone, with a fresh check that found updates, once per night", () => {
+    expect(autoApplyDue(base, at)).toBe(true);
+    expect(autoApplyDue({ ...base, patchAutoApply: false }, at)).toBe(false);
+    expect(autoApplyDue({ ...base, patchAutoHour: 4 }, at)).toBe(false);
+    expect(localHour(at, "Europe/Istanbul")).toBe(6);
+    expect(autoApplyDue({ ...base, timezone: "Europe/Istanbul" }, at)).toBe(false);
+    expect(autoApplyDue({ ...base, timezone: "Europe/Istanbul", patchAutoHour: 6 }, at)).toBe(true);
+    expect(autoApplyDue({ ...base, patchAutoAppliedAt: new Date("2026-12-20T03:00:00Z") }, at)).toBe(false); // the second half-hour of the same hour
+    expect(autoApplyDue({ ...base, patchAutoAppliedAt: new Date("2026-12-19T03:00:00Z") }, at)).toBe(true);
+    expect(autoApplyDue({ ...base, patchCount: 0 }, at)).toBe(false);
+    expect(autoApplyDue({ ...base, patchError: "check_failed" }, at)).toBe(false);
+    expect(autoApplyDue({ ...base, patchCheckedAt: new Date("2026-12-18T00:00:00Z") }, at)).toBe(false); // a stale count is not trusted
+    expect(localHour(at, "Not/AZone")).toBe(3); // an unknown zone reads as UTC
+  });
+
+  it("installs with the apps kept running on the due servers only, stamps before it runs, checks again after, and never reboots", async () => {
+    const rows = [{ id: "s1", ...base }, { id: "s2", ...base, patchAutoHour: 9 }, { id: "s3", ...base }];
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { server: { findMany: jest.fn().mockResolvedValue(rows), update } } as unknown as PrismaService;
+    const agentWs = { isOnline: jest.fn((id: string) => id !== "s3") } as unknown as AgentWsServer;
+    const svc = make(prisma, {}, agentWs);
+    const order: string[] = [];
+    const s = svc as unknown as Record<string, jest.Mock>;
+    s.applyOne = jest.fn(async (id: string, scope: string) => (order.push(`apply:${id}:${scope}`), { serverId: id, online: true, exitCode: 0 }));
+    s.checkOne = jest.fn(async (id: string) => (order.push(`check:${id}`), { serverId: id, online: true }));
+    const n = await svc.applyWindows(at);
+    expect(n).toBe(1);
+    expect((prisma.server.findMany as jest.Mock).mock.calls[0][0].where).toEqual({ status: "ONLINE", bulkProtected: false, patchAutoApply: true });
+    expect(update.mock.calls[0][0]).toEqual({ where: { id: "s1" }, data: { patchAutoAppliedAt: at } });
+    expect(order).toEqual(["apply:s1:except-engine", "check:s1"]); // the engine is left out, and nothing else runs (no reboot)
+    expect((audit.log as jest.Mock).mock.calls.some((c) => c[0].action === "server.patch.window" && c[0].target === "s1")).toBe(true);
+  });
+
+  it("the owner sets it on a server they may change", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", name: "box" }), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    await make(prisma, access, {}).setWindow("u1", "s1", { enabled: true, hour: 4 });
+    expect(update).toHaveBeenCalledWith({ where: { id: "s1" }, data: { patchAutoApply: true, patchAutoHour: 4 } });
+  });
+});

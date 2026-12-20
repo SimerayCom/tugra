@@ -340,6 +340,9 @@ export default function ServerDetailPage() {
             id={id}
             serverName={server.name}
             lastCheck={server.patchCheck ?? null}
+            window={server.patchWindow ?? null}
+            timezone={server.timezone ?? null}
+            protectedServer={!!server.bulkProtected}
             onOpenReboot={() => {
               setTab("maintenance");
               // The card mounts with the tab: scroll to it once it is there.
@@ -704,6 +707,39 @@ function ServerAuditCard({ id }: { id: string }) {
 
 type PatchPhase = "idle" | "applying" | "waiting" | "running" | "rechecking";
 
+/** The owner's nightly update window: off by default; on, the pending updates are installed at the hour with the apps kept running. */
+function PatchWindowSetting({ id, current, timezone, protectedServer }: { id: string; current: ServerView["patchWindow"] | null; timezone: string | null; protectedServer: boolean }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const [on, setOn] = useState(current?.enabled ?? false);
+  const [hour, setHour] = useState(current?.hour ?? 3);
+  const dirty = on !== (current?.enabled ?? false) || hour !== (current?.hour ?? 3);
+  const save = useMutation({
+    mutationFn: () => api.setPatchWindow(id, { enabled: on, hour }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["server", id] }),
+    meta: { successMessage: t("patching.window.saved") },
+  });
+  return (
+    <div data-testid="patch-window" style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "10px 12px", margin: "0 0 12px", display: "grid", gap: 6 }}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
+          <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />
+          {t("patching.window.label")}
+        </label>
+        <select aria-label={t("patching.window.hour")} value={hour} disabled={!on} onChange={(e) => setHour(Number(e.target.value))} style={{ minHeight: 36 }}>
+          {Array.from({ length: 24 }, (_, h) => (
+            <option key={h} value={h}>{`${String(h).padStart(2, "0")}:00`}</option>
+          ))}
+        </select>
+        <Btn onClick={() => save.mutate()} disabled={!dirty || save.isPending} loading={save.isPending}>{t("patching.window.save")}</Btn>
+      </div>
+      <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("patching.window.desc", { zone: timezone || "UTC" })}</span>
+      {protectedServer && on && <span role="note" style={{ fontSize: 11, color: "var(--c-am)" }}>{t("patching.window.protected")}</span>}
+      {current?.lastAppliedAt && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("patching.window.last", { when: formatDateTime(current.lastAppliedAt) })}</span>}
+    </div>
+  );
+}
+
 /** The server's last OS update check as the hub keeps it: when, how many updates (and security updates), a pending reboot, or why it could not tell. */
 function LastPatchCheck({ check }: { check: NonNullable<ServerView["patchCheck"]> }) {
   const t = useT();
@@ -723,7 +759,23 @@ function LastPatchCheck({ check }: { check: NonNullable<ServerView["patchCheck"]
   );
 }
 
-function PatchCard({ id, serverName, onOpenReboot, lastCheck = null }: { id: string; serverName?: string; onOpenReboot: () => void; lastCheck?: ServerView["patchCheck"] }) {
+function PatchCard({
+  id,
+  serverName,
+  onOpenReboot,
+  lastCheck = null,
+  window: win = null,
+  timezone = null,
+  protectedServer = false,
+}: {
+  id: string;
+  serverName?: string;
+  onOpenReboot: () => void;
+  lastCheck?: ServerView["patchCheck"];
+  window?: ServerView["patchWindow"] | null;
+  timezone?: string | null;
+  protectedServer?: boolean;
+}) {
   const t = useT();
   const confirm = useConfirm();
   // "Reboot when the update is done": the reboot flow runs right after a successful "Update all" (the name is typed first)
@@ -914,6 +966,7 @@ function PatchCard({ id, serverName, onOpenReboot, lastCheck = null }: { id: str
       {check.isError && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{(check.error as Error).message}</div>}
       {/* the last stored check (manual, fleet or the daily scheduled one) until a fresh check here answers */}
       {!info && lastCheck && <LastPatchCheck check={lastCheck} />}
+      <PatchWindowSetting id={id} current={win} timezone={timezone} protectedServer={protectedServer} />
 
       {phase === "waiting" && (
         <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-am)", marginBottom: 10 }}><Spinner /> {t("patching.waitingAgent")}</div>

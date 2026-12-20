@@ -1258,6 +1258,10 @@ export const api = {
       body: JSON.stringify({ serverIds, grant, revoke }),
     });
   },
+  /** The nightly update window of a server (pending updates installed at the hour, apps kept running, never a reboot). */
+  setPatchWindow(id: string, cfg: { enabled: boolean; hour: number }) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/updates/window`, { method: "PUT", body: JSON.stringify(cfg) });
+  },
   checkUpdates(id: string) {
     return apiFetch<PatchInfo>(`/servers/${id}/updates`);
   },

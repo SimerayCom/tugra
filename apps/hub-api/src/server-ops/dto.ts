@@ -46,6 +46,10 @@ export const PatchApplySchema = z.object({
 export type PatchApplyInput = z.infer<typeof PatchApplySchema>;
 // The single-server apply: the body is optional (older callers POST none).
 export const PatchApplyBodySchema = PatchApplySchema.optional().transform((v): PatchApplyInput => v ?? { scope: "all" });
+/** The owner's nightly update window: on or off, and the hour (0-23, the server's own time zone). */
+export const PatchWindowSchema = z.object({ enabled: z.boolean(), hour: z.number().int().min(0).max(23) }).strict();
+export type PatchWindowInput = z.infer<typeof PatchWindowSchema>;
+
 export const FleetPatchApplySchema = FleetPatchSchema.extend({ scope: PatchScopeSchema.default("all") });
 export type FleetPatchApplyInput = z.infer<typeof FleetPatchApplySchema>;
 

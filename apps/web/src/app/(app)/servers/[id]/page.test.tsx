@@ -279,6 +279,30 @@ describe("server detail feedback", () => {
     await waitFor(() => expect(screen.queryByTestId("patch-last-check")).toBeNull());
   });
 
+  it("turns the nightly update window on at an hour, and says what it does in the server's time zone", async () => {
+    nav.tab = "updates";
+    stubs.fns.getServer = async () => server({ timezone: "Europe/Istanbul", patchWindow: { enabled: false, hour: 3, lastAppliedAt: null } });
+    const set = vi.fn(async () => ({ ok: true }));
+    stubs.fns.setPatchWindow = set;
+    mount();
+    const box = (await screen.findByLabelText("Install updates every night at")) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByTestId("patch-window").textContent).toMatch(/Europe\/Istanbul.*never rebooted/);
+    fireEvent.click(box);
+    fireEvent.change(screen.getByLabelText("Hour of the nightly update"), { target: { value: "4" } });
+    fireEvent.click(within(screen.getByTestId("patch-window")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("s1", { enabled: true, hour: 4 }));
+  });
+
+  it("says when a protected server's nightly window does not run, and when it last installed", async () => {
+    nav.tab = "updates";
+    stubs.fns.getServer = async () => server({ bulkProtected: true, patchWindow: { enabled: true, hour: 2, lastAppliedAt: "2026-12-19T02:00:00Z" } });
+    mount();
+    const w = await screen.findByTestId("patch-window");
+    expect(w.textContent).toMatch(/does not run while that protection is on/);
+    expect(w.textContent).toMatch(/Last installed at night/);
+  });
+
   it("says why the last stored check could not tell", async () => {
     nav.tab = "updates";
     stubs.fns.getServer = async () => server({ patchCheck: { checkedAt: "2026-12-20T03:00:00Z", count: null, security: null, reboot: null, error: "host_unreachable" } });

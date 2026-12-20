@@ -34,6 +34,30 @@ export const CHECK_STALE_HOURS = 24;
 export const CHECK_STALE_BATCH = 5;
 /** Due servers one pass reads to find those with a live agent. */
 export const CHECK_STALE_SCAN = 200;
+/** A nightly window installs at most once per this many hours (the pass runs every half hour, so the hour matches twice). */
+export const AUTO_APPLY_GAP_HOURS = 20;
+/** The last check must be this fresh for the window to trust its count. */
+export const AUTO_APPLY_CHECK_MAX_AGE_HOURS = 26;
+
+/** The hour (0-23) of `now` in the IANA time zone `tz` (UTC when absent or unknown). */
+export function localHour(now: Date, tz: string | null | undefined): number {
+  try {
+    return Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: tz || "UTC" }).format(now));
+  } catch {
+    return now.getUTCHours();
+  }
+}
+
+/** Is a server's nightly window due now? Its hour in its own time zone, a fresh check that found updates, not installed in the last hours. */
+export function autoApplyDue(
+  s: { patchAutoApply: boolean; patchAutoHour: number; patchAutoAppliedAt: Date | null; patchCheckedAt: Date | null; patchCount: number | null; patchError: string | null; timezone: string | null },
+  now: Date,
+): boolean {
+  if (!s.patchAutoApply || localHour(now, s.timezone) !== s.patchAutoHour) return false;
+  if (s.patchAutoAppliedAt && now.getTime() - s.patchAutoAppliedAt.getTime() < AUTO_APPLY_GAP_HOURS * 3600_000) return false;
+  if (!s.patchCheckedAt || now.getTime() - s.patchCheckedAt.getTime() > AUTO_APPLY_CHECK_MAX_AGE_HOURS * 3600_000) return false;
+  return !s.patchError && (s.patchCount ?? 0) > 0;
+}
 // In-container `timeout` backstop for the CHECK helper: BELOW the hub timeout so a slow check is killed cleanly
 // in-container (clean marker, not a hub-side timeout).
 const CHECK_HOST = { deadlineSec: 100, killSec: 5 };
@@ -227,6 +251,13 @@ export class PatchService {
    * whether a reboot is pending, or a short code when it could not tell. Best effort: a check never fails because its record could not
    * be written.
    */
+  /** The owner's nightly window of one server (off, or on at an hour of the server's own time zone). */
+  async setWindow(userId: string, serverId: string, cfg: { enabled: boolean; hour: number }): Promise<void> {
+    await this.requireWrite(userId, serverId);
+    await this.prisma.server.update({ where: { id: serverId }, data: { patchAutoApply: cfg.enabled, patchAutoHour: cfg.hour } });
+    await this.audit.log({ actor: userId, action: "server.patch.window.update", target: serverId, meta: { enabled: cfg.enabled, hour: cfg.hour } });
+  }
+
   private async recordCheck(serverId: string, r: { updates?: PatchInfo; error?: string }): Promise<void> {
     const u = r.updates;
     // a check taken while an update runs sees a half-applied list: the last complete result stands
@@ -240,6 +271,27 @@ export class PatchService {
     } catch {
       // the check's answer stands; only its record is missing
     }
+  }
+
+  /**
+   * The owners' nightly windows: an online, unprotected server whose window is due (autoApplyDue) gets its pending updates installed
+   * with the apps kept running ("except-engine": the container engine is left out), the host services that stopped started again as in
+   * a fleet update, and no reboot. Stamped before it runs (a slow update never runs twice), checked again after, audited as the system.
+   */
+  async applyWindows(now = new Date()): Promise<number> {
+    const rows = await this.prisma.server.findMany({
+      where: { status: "ONLINE", bulkProtected: false, patchAutoApply: true },
+      select: { id: true, patchAutoApply: true, patchAutoHour: true, patchAutoAppliedAt: true, patchCheckedAt: true, patchCount: true, patchError: true, timezone: true },
+      take: 500,
+    });
+    const due = rows.filter((s) => autoApplyDue(s, now) && this.agentWs.isOnline(s.id)).map((s) => s.id);
+    for (const id of due) await this.prisma.server.update({ where: { id }, data: { patchAutoAppliedAt: now } });
+    await mapPool(due, 2, async (id) => {
+      const r = await this.applyOne(id, "except-engine");
+      await this.audit.log({ actor: "system", action: "server.patch.window", target: id, meta: { exitCode: "exitCode" in r ? r.exitCode : null } });
+      await this.checkOne(id);
+    });
+    return due.length;
   }
 
   /**

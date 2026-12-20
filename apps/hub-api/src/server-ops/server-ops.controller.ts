@@ -47,6 +47,8 @@ import {
   PatchApplyInput,
   PatchApplyBodySchema,
   PatchApplySchema,
+  PatchWindowSchema,
+  type PatchWindowInput,
   RebootPreviewSchema,
   RebootRequestInput,
   RebootRequestSchema,
@@ -278,6 +280,15 @@ export class ServerOpsController {
   @RequireScopes("deploy")
   checkUpdates(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.patch.checkUpdates(user.userId, id);
+  }
+
+  /** The nightly update window (opt-in): pending updates installed at the hour, apps kept running, never a reboot. */
+  @Put("updates/window")
+  @RequireScopes("deploy")
+  @ApiZodBody(PatchWindowSchema)
+  async setPatchWindow(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(PatchWindowSchema)) body: PatchWindowInput) {
+    await this.patch.setWindow(user.userId, id, body);
+    return { ok: true as const };
   }
 
   @Post("updates/apply")

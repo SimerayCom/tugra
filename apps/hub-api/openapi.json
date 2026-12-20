@@ -5040,6 +5040,27 @@
                         ],
                         "additionalProperties": false
                       },
+                      "patchWindow": {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "hour": {
+                            "type": "integer"
+                          },
+                          "lastAppliedAt": {
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "enabled",
+                          "hour",
+                          "lastAppliedAt"
+                        ],
+                        "additionalProperties": false
+                      },
                       "cleanupCacheKeepGb": {
                         "nullable": true,
                         "type": "integer"
@@ -5158,6 +5179,7 @@
                       "cleanupVolumes",
                       "bulkProtected",
                       "patchCheck",
+                      "patchWindow",
                       "cleanupCacheKeepGb",
                       "cleanupJournalKeepMb",
                       "maxConcurrentBuilds",
@@ -5512,6 +5534,27 @@
                       ],
                       "additionalProperties": false
                     },
+                    "patchWindow": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "hour": {
+                          "type": "integer"
+                        },
+                        "lastAppliedAt": {
+                          "nullable": true,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "hour",
+                        "lastAppliedAt"
+                      ],
+                      "additionalProperties": false
+                    },
                     "cleanupCacheKeepGb": {
                       "nullable": true,
                       "type": "integer"
@@ -5630,6 +5673,7 @@
                     "cleanupVolumes",
                     "bulkProtected",
                     "patchCheck",
+                    "patchWindow",
                     "cleanupCacheKeepGb",
                     "cleanupJournalKeepMb",
                     "maxConcurrentBuilds",
@@ -69403,6 +69447,119 @@
         "responses": {
           "200": {
             "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/updates/window": {
+      "put": {
+        "operationId": "ServerOpsController_setPatchWindow",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "hour": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 23
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "hour"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "401": {
             "description": "Missing or invalid authentication.",
