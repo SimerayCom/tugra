@@ -162,7 +162,7 @@ export default function ServerDetailPage() {
         actions={server.canWrite ? (
           <>
             <Link href={`/resources/new?server=${id}`}><Btn icon={Plus}>{t("servers.addResource")}</Btn></Link>
-            <Btn icon={Terminal} variant="ghost" onClick={() => setTab("shell")}>{t("servers.openHostShell")}</Btn>
+            <Btn icon={Terminal} variant="ghost" onClick={() => setTab("shell")} disabled={server.status !== "ONLINE"} title={server.status === "ONLINE" ? undefined : t("servers.shellOffline")}>{t("servers.openHostShell")}</Btn>
             <Btn icon={Pencil} variant="ghost" onClick={() => setRenaming(true)}>{t("servers.rename")}</Btn>
           </>
         ) : undefined}
@@ -335,7 +335,7 @@ export default function ServerDetailPage() {
 
       {tab === "updates" && server.canWrite && (
         <>
-          <AgentUpdateCard id={id} version={server.agentVersion} />
+          <AgentUpdateCard id={id} version={server.agentVersion} online={server.status === "ONLINE"} />
           <PatchCard
             id={id}
             serverName={server.name}
@@ -512,7 +512,7 @@ function ServerInstallCard({ id }: { id: string }) {
 // shows in overview once the recreated agent reconnects.
 const AGENT_RESTART_TIMEOUT_MS = 180_000;
 
-function AgentUpdateCard({ id, version }: { id: string; version: string | null }) {
+function AgentUpdateCard({ id, version, online = true }: { id: string; version: string | null; /** The agent is connected: an update is sent to it. */ online?: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -607,7 +607,7 @@ function AgentUpdateCard({ id, version }: { id: string; version: string | null }
       right={
         <>
           <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{version ?? "—"}</span>
-          <Btn variant="ghost" onClick={run} loading={update.isPending || restarting} disabled={update.isPending || restarting}>
+          <Btn variant="ghost" onClick={run} loading={update.isPending || restarting} disabled={update.isPending || restarting || (!online && !restarting)} title={online || restarting ? undefined : t("patching.agentOffline")}>
             {update.isPending ? t("patching.agentUpdating") : restarting ? t("patching.agentRestarting") : t("patching.agentUpdate")}
           </Btn>
         </>

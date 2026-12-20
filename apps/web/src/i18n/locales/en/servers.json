@@ -307,6 +307,7 @@
   "viewName": "View name (e.g. prod-eu)",
   "viewPersonal": "Personal",
   "viewShareWith": "Share with…",
+  "shellOffline": "The server's agent is offline: the host shell opens once it is back.",
   "openHostShell": "Open host shell",
   "sealAbout": "About Seal",
   "sealHint": "This server joined with its own identity key, so the hub only trusts this exact machine.",

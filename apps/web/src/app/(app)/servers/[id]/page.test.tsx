@@ -92,6 +92,20 @@ describe("server detail: an agent that is offline", () => {
     expect(screen.queryByRole("link", { name: "Remove this server" })).toBeNull();
   });
 
+  it("with the agent offline, the host shell and the agent update are not offered, each saying why", async () => {
+    stubs.fns.getServer = async () => server({ canWrite: true, status: "OFFLINE", lastSeenAt: ago(3_600_000), agentVersion: "0.1.0" });
+    mount();
+    const shell = (await screen.findByRole("button", { name: "Open host shell" })) as HTMLButtonElement;
+    expect(shell.disabled).toBe(true);
+    expect(shell.getAttribute("title")).toMatch(/agent is offline/);
+    cleanup();
+    nav.tab = "updates";
+    mount();
+    const upd = (await screen.findByRole("button", { name: "Update agent" })) as HTMLButtonElement;
+    expect(upd.disabled).toBe(true);
+    expect(upd.getAttribute("title")).toMatch(/agent is offline/);
+  });
+
   it("a server not seen for a week offers to remove it: a link to the Maintenance tab's delete card", async () => {
     stubs.fns.getServer = async () => server({ status: "OFFLINE", lastSeenAt: ago(8 * DAY) });
     mount();
