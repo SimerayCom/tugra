@@ -49075,6 +49075,19 @@ export interface operations {
                                 /** @enum {string} */
                                 fix: "publish_local" | "bind_local" | "docker_api";
                             }[];
+                            /** @default null */
+                            origin: {
+                                address: string;
+                                checks: {
+                                    host: string;
+                                    app: string;
+                                    locked: boolean;
+                                    /** @enum {string} */
+                                    outcome: "closed" | "refused" | "open";
+                                    status: number | null;
+                                }[];
+                                skipped: number;
+                            } | null;
                         } | null;
                     };
                 };
@@ -49255,6 +49268,19 @@ export interface operations {
                                 /** @enum {string} */
                                 fix: "publish_local" | "bind_local" | "docker_api";
                             }[];
+                            /** @default null */
+                            origin: {
+                                address: string;
+                                checks: {
+                                    host: string;
+                                    app: string;
+                                    locked: boolean;
+                                    /** @enum {string} */
+                                    outcome: "closed" | "refused" | "open";
+                                    status: number | null;
+                                }[];
+                                skipped: number;
+                            } | null;
                         } | null;
                     };
                 };

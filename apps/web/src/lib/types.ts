@@ -2931,6 +2931,21 @@ export interface ScanReport {
   ports: { port: number; scope: "public" | "private" | "local"; owner: string | null; firewall?: "blocked" }[]; // private: bound to a private or Tailscale address only; firewall: ufw drops outside traffic to it
   /** Public ports owned by a database / cache / queue / admin UI / Docker API. Absent on a report stored before the check existed. */
   exposed?: ExposedService[];
+  /** The apps' domains the hub asked directly at the server's address (it is not Cloudflare); null or absent when not asked. */
+  origin?: OriginReport | null;
+}
+export interface OriginCheck {
+  host: string;
+  app: string;
+  /** Locked to Cloudflare; else the domain points only at Cloudflare without the lock. */
+  locked: boolean;
+  outcome: "closed" | "refused" | "open";
+  status: number | null;
+}
+export interface OriginReport {
+  address: string;
+  checks: OriginCheck[];
+  skipped: number;
 }
 export interface ScanView {
   report: ScanReport | null;

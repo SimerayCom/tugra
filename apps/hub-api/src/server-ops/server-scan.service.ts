@@ -1,10 +1,13 @@
-import { ForbiddenException, HttpException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentCommandTimeoutException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
+import { CLOUDFLARE_ALLOWLIST_ENTRY } from "@tugra/shared";
+import { isPublicIp } from "../common/observed-ip";
+import { checkOrigin, OriginExposureProbe, type OriginReport } from "./origin-exposure";
 import {
   buildDockerScanScript,
   buildHostScanScript,
@@ -42,6 +45,7 @@ export class ServerScanService {
     private readonly access: TeamAccessService,
     private readonly audit: AuditService,
     private readonly agentWs: AgentWsServer,
+    @Optional() private readonly origin?: OriginExposureProbe,
   ) {}
 
   /** The stored report. Any team member; never talks to the agent. A malformed stored row is "never scanned". */
@@ -121,7 +125,7 @@ export class ServerScanService {
     // transient/server-side condition the operator can retry, not a bare 500: surface a 503 with a reason, log the cause.
     try {
       const scannedAt = new Date();
-      const report = buildScanReport({ docker, host, now: scannedAt });
+      const report = { ...buildScanReport({ docker, host, now: scannedAt }), origin: await this.originOf(serverId) };
       await this.prisma.server.update({
         where: { id: serverId },
         data: {
@@ -135,13 +139,36 @@ export class ServerScanService {
         actor: userId,
         action: "server.scan",
         target: serverId,
-        meta: { containers: report.containers.length, software: report.software.length, host: report.host.status, ...(reason ? { reason } : {}) },
+        meta: { containers: report.containers.length, software: report.software.length, host: report.host.status, ...(report.origin ? { originOpen: report.origin.checks.filter((c) => c.outcome === "open").length } : {}), ...(reason ? { reason } : {}) },
       });
       return { report };
     } catch (e) {
       if (e instanceof HttpException) throw e;
       this.logger.error(`server scan ${serverId}: could not store the report: ${e instanceof Error ? e.message : String(e)}`);
       throw new ServiceUnavailableException("server scan failed: the report could not be assembled or saved");
+    }
+  }
+
+  /**
+   * Ask the server's public address directly for its apps' domains (origin-exposure.ts). Null when there is nothing to ask with (no prober, no
+   * public IPv4) or the look itself failed: a scan never fails because of it.
+   */
+  private async originOf(serverId: string): Promise<OriginReport | null> {
+    if (!this.origin) return null;
+    try {
+      const server = await this.prisma.server.findUnique({ where: { id: serverId }, select: { publicIp: true } });
+      const address = server?.publicIp ?? null;
+      if (!address || !isPublicIp(address)) return null;
+      const apps = await this.prisma.application.findMany({ where: { serverId }, select: { name: true, domain: true, extraDomains: true, ipAllowlist: true } });
+      const domains = apps.flatMap((a) => {
+        const locked = a.ipAllowlist.includes(CLOUDFLARE_ALLOWLIST_ENTRY);
+        return [a.domain, ...a.extraDomains].filter((h): h is string => !!h).map((host) => ({ host, app: a.name, locked }));
+      });
+      if (domains.length === 0) return { address, checks: [], skipped: 0 };
+      return await checkOrigin(this.origin, address, domains);
+    } catch (e) {
+      this.logger.warn(`server scan ${serverId}: the origin check could not run: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
     }
   }
 

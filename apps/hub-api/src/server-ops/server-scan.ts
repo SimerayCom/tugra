@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OriginReportSchema } from "./origin-exposure";
 import { CONTAINER_REF_RE, NO_DOCKER_MARKER, classifyTugraOwned, isProjectAnchor } from "../migrator/discover-script";
 import { ExposedServiceSchema, computeExposed, type ExposureOwner } from "./server-scan-exposed";
 import {
@@ -235,6 +236,8 @@ export const ScanReportSchema = z.object({
   ports: z.array(z.object({ port, scope: z.enum(["public", "private", "local"]), owner: z.string().max(128).nullable(), firewall: z.literal("blocked").optional() })).max(150),
   /** Public ports owned by a database / cache / queue / admin UI / Docker API. Computed at scan time; absent in reports stored before it existed. */
   exposed: z.array(ExposedServiceSchema).max(60).default([]),
+  /** The apps' domains asked directly at the server's address by the hub (a peer that is not Cloudflare): see origin-exposure.ts. Null when not asked. */
+  origin: OriginReportSchema.nullable().default(null),
 });
 export type ScanReport = z.infer<typeof ScanReportSchema>;
 
@@ -509,5 +512,6 @@ export function buildScanReport({ docker, host, now }: BuildReportInput): ScanRe
     services: hostData?.services ?? [],
     ports,
     exposed,
+    origin: null,
   };
 }

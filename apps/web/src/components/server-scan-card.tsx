@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../lib/api";
 import { relativeTime } from "../lib/fleet";
-import type { ExposedService, ScanContainer, ScanReport, ScanSite, ScanSoftware } from "../lib/types";
+import type { ExposedService, OriginReport, ScanContainer, ScanReport, ScanSite, ScanSoftware } from "../lib/types";
 import { useT } from "../i18n/provider";
 import { TemplateLogo } from "../lib/template-icons";
 import { Box, TriangleAlert } from "lucide-react";
@@ -95,6 +95,41 @@ export function ExposedServicesCard({ exposed }: { exposed: ExposedService[] }) 
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/**
+ * Domains the hub reached at the server's own address although they should only be reached through Cloudflare: a locked app whose lock did not
+ * refuse the hub, or a domain behind Cloudflare whose app is not locked (Cloudflare's protection can be gone around). Only explains.
+ */
+export function OriginExposureCard({ origin }: { origin: OriginReport | null | undefined }) {
+  const t = useT();
+  const open = (origin?.checks ?? []).filter((c) => c.outcome === "open");
+  if (!origin || open.length === 0) return null;
+  return (
+    <div
+      role="alert"
+      data-testid="origin-exposure"
+      style={{ margin: "0 0 14px", padding: "12px 14px", borderRadius: "var(--r2)", border: "1px solid var(--c-r)", background: "color-mix(in srgb, var(--c-r) 8%, transparent)" }}
+    >
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 8, fontWeight: 700, fontSize: 14, color: "var(--c-r)" }}>
+        <TriangleAlert size={16} aria-hidden style={{ flexShrink: 0, marginTop: 2 }} />
+        <span>{open.length === 1 ? t("servers.serverScan.originTitleOne") : t("servers.serverScan.originTitle", { n: open.length })}</span>
+      </div>
+      <p style={{ margin: "6px 0 0", fontSize: 12.5, color: "var(--c-tx2)" }}>{t("servers.serverScan.originIntro", { address: origin.address })}</p>
+      <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0 }}>
+        {open.map((c) => (
+          <li key={c.host} style={{ ...rowStyle, alignItems: "flex-start" }}>
+            <span className="mono" style={nameStyle}>{c.host}</span>
+            <span style={nameStyle}>{c.app}</span>
+            <Badge tone={c.locked ? "danger" : "warn"}>{t(c.locked ? "servers.serverScan.originLocked" : "servers.serverScan.originProxied")}</Badge>
+            {c.status !== null && <span className="mono" style={{ ...dim, fontSize: 12 }}>HTTP {c.status}</span>}
+            <span style={{ flexBasis: "100%", fontSize: 12.5, color: "var(--c-tx2)" }}>{t(c.locked ? "servers.serverScan.originFixLocked" : "servers.serverScan.originFixProxied")}</span>
+          </li>
+        ))}
+      </ul>
+      {origin.skipped > 0 && <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.serverScan.originSkipped", { n: origin.skipped })}</p>}
     </div>
   );
 }
@@ -259,6 +294,7 @@ function ScanResult({
   return (
     <div>
       <ExposedServicesCard exposed={report.exposed ?? []} />
+      <OriginExposureCard origin={report.origin} />
       {hostNote && <p role="note" style={{ ...noteStyle("var(--c-am)"), marginTop: 0 }}>{hostNote}</p>}
       {/* Without the host half there is no port list: say so, so an empty warning area never reads as "safe". */}
       {report.host.status !== "ok" && <p role="note" data-testid="exposed-unchecked" style={{ ...noteStyle("var(--c-am)"), marginTop: 0 }}>{t("servers.serverScan.exposedUnchecked")}</p>}

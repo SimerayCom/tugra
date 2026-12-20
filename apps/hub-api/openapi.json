@@ -72614,6 +72614,67 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "origin": {
+                          "default": null,
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "address": {
+                              "type": "string",
+                              "maxLength": 64
+                            },
+                            "checks": {
+                              "maxItems": 30,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "host": {
+                                    "type": "string",
+                                    "maxLength": 253
+                                  },
+                                  "app": {
+                                    "type": "string",
+                                    "maxLength": 128
+                                  },
+                                  "locked": {
+                                    "type": "boolean"
+                                  },
+                                  "outcome": {
+                                    "type": "string",
+                                    "enum": [
+                                      "closed",
+                                      "refused",
+                                      "open"
+                                    ]
+                                  },
+                                  "status": {
+                                    "nullable": true,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "host",
+                                  "app",
+                                  "locked",
+                                  "outcome",
+                                  "status"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "skipped": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "address",
+                            "checks",
+                            "skipped"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -73251,6 +73312,67 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "origin": {
+                          "default": null,
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "address": {
+                              "type": "string",
+                              "maxLength": 64
+                            },
+                            "checks": {
+                              "maxItems": 30,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "host": {
+                                    "type": "string",
+                                    "maxLength": 253
+                                  },
+                                  "app": {
+                                    "type": "string",
+                                    "maxLength": 128
+                                  },
+                                  "locked": {
+                                    "type": "boolean"
+                                  },
+                                  "outcome": {
+                                    "type": "string",
+                                    "enum": [
+                                      "closed",
+                                      "refused",
+                                      "open"
+                                    ]
+                                  },
+                                  "status": {
+                                    "nullable": true,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "host",
+                                  "app",
+                                  "locked",
+                                  "outcome",
+                                  "status"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "skipped": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "address",
+                            "checks",
+                            "skipped"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [

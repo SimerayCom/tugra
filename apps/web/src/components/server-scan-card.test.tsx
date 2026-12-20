@@ -352,6 +352,50 @@ describe("ServerScanCard", () => {
     expect(within(card).queryAllByRole("button").length).toBe(0);
   });
 
+  it("lists the domains that answered the hub at the server's address, with the fix for a lock that does not hold and for an unlocked one", async () => {
+    vi.spyOn(api, "getServerScan").mockResolvedValue({
+      report: report({
+        origin: {
+          address: "203.0.113.10",
+          skipped: 2,
+          checks: [
+            { host: "shop.example.com", app: "shop", locked: true, outcome: "open", status: 200 },
+            { host: "blog.example.com", app: "blog", locked: false, outcome: "open", status: 301 },
+            { host: "www.shop.example.com", app: "shop", locked: true, outcome: "refused", status: 403 },
+            { host: "api.example.com", app: "api", locked: true, outcome: "closed", status: null },
+          ],
+        },
+      }),
+    });
+    show();
+    const card = await screen.findByTestId("origin-exposure");
+    expect(within(card).getByText("2 domains answer without Cloudflare")).toBeTruthy();
+    expect(card.textContent).toContain("203.0.113.10");
+    const rows = within(card).getAllByRole("listitem");
+    expect(rows).toHaveLength(2); // a refused or closed domain is what should happen: not listed
+    expect(rows[0].textContent).toContain("shop.example.com");
+    expect(rows[0].textContent).toContain("Lock not holding");
+    expect(rows[0].textContent).toContain("HTTP 200");
+    expect(rows[1].textContent).toContain("Behind Cloudflare, not locked");
+    expect(rows[1].textContent).toContain('Turn on "Only through Cloudflare"');
+    expect(card.textContent).toContain("2 more domains were not asked in this scan.");
+    expect(within(card).queryAllByRole("button").length).toBe(0);
+  });
+
+  it("shows no origin card when every domain refused or did not answer, or when nothing was asked", async () => {
+    vi.spyOn(api, "getServerScan").mockResolvedValue({
+      report: report({ origin: { address: "203.0.113.10", skipped: 0, checks: [{ host: "a.example.com", app: "a", locked: true, outcome: "refused", status: 403 }] } }),
+    });
+    show();
+    await screen.findByLabelText("Software on this server");
+    expect(screen.queryByTestId("origin-exposure")).toBeNull();
+    cleanup();
+    vi.spyOn(api, "getServerScan").mockResolvedValue({ report: report() });
+    show();
+    await screen.findByLabelText("Software on this server");
+    expect(screen.queryByTestId("origin-exposure")).toBeNull();
+  });
+
   it("a port a container publishes is never said to be stopped by ufw (Docker's rules let it past); a host service's is", async () => {
     vi.spyOn(api, "getServerScan").mockResolvedValue({
       report: report({

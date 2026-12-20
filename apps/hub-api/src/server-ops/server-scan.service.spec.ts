@@ -213,3 +213,55 @@ describe("ServerScanService: the hub keeps a stored scan current by itself", () 
     expect((t.audit.log as jest.Mock).mock.calls[0][0].meta).toMatchObject({ reason: "cleanup" });
   });
 });
+
+describe("ServerScanService: the origin check of a scan", () => {
+  const withOrigin = (over: { publicIp?: string | null; failApps?: boolean } = {}) => {
+    const server = { id: "s1", teamId: "t1", scanReport: null, scannedAt: null, publicIp: over.publicIp === undefined ? "203.0.113.10" : over.publicIp };
+    const update = jest.fn().mockResolvedValue({});
+    const findMany = over.failApps
+      ? jest.fn().mockRejectedValue(new Error("db down"))
+      : jest.fn().mockResolvedValue([
+          { name: "shop", domain: "shop.example.com", extraDomains: ["www.shop.example.com"], ipAllowlist: ["cloudflare"] },
+          { name: "blog", domain: null, extraDomains: [], ipAllowlist: [] },
+        ]);
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server), update }, application: { findMany } } as unknown as PrismaService;
+    const access = { teamRole: jest.fn().mockResolvedValue("ADMIN"), requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const audit = { log: jest.fn() } as unknown as AuditService;
+    const sendCommand = jest.fn().mockImplementation(async (_id: string, script: string) => ({ exitCode: 0, output: script === buildDockerScanScript() ? DOCKER_OUT : HOST_OUT }));
+    const asked: string[] = [];
+    const origin = {
+      addresses: jest.fn(async () => []),
+      ask: jest.fn(async (address: string, host: string) => {
+        asked.push(`${address} ${host}`);
+        return { status: host === "shop.example.com" ? 200 : 403 };
+      }),
+    };
+    const svc = new ServerScanService(prisma, access, audit, { sendCommand } as unknown as AgentWsServer, origin as never);
+    return { svc, update, audit, asked, findMany };
+  };
+
+  it("asks the server's public address for its locked apps' domains and stores what answered, counted in the audit", async () => {
+    const { svc, update, audit, asked } = withOrigin();
+    const { report } = await svc.run("u1", "s1");
+    expect(asked.sort()).toEqual(["203.0.113.10 shop.example.com", "203.0.113.10 www.shop.example.com"]);
+    expect(report!.origin).toEqual({
+      address: "203.0.113.10",
+      skipped: 0,
+      checks: [
+        { host: "shop.example.com", app: "shop", locked: true, outcome: "open", status: 200 },
+        { host: "www.shop.example.com", app: "shop", locked: true, outcome: "refused", status: 403 },
+      ],
+    });
+    expect((update.mock.calls[0][0] as { data: { scanReport: { origin: unknown } } }).data.scanReport.origin).toEqual(report!.origin);
+    expect((audit.log as jest.Mock).mock.calls[0][0].meta).toMatchObject({ originOpen: 1 });
+  });
+
+  it("no public address, or a check that cannot run, leaves the origin unasked; the scan itself still succeeds", async () => {
+    for (const o of [{ publicIp: null }, { publicIp: "10.0.0.5" }, { failApps: true }]) {
+      const { svc, asked } = withOrigin(o);
+      const { report } = await svc.run("u1", "s1");
+      expect(report!.origin).toBeNull();
+      expect(asked).toEqual([]);
+    }
+  });
+});
