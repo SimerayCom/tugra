@@ -3835,3 +3835,26 @@ describe("certificates use EC384 keys", () => {
     expect(proxyConfigPreimage(opts)).not.toContain("EC384");
   });
 });
+
+describe("images.remove: the agent's catalog operation (protocol v3)", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const gold = require("../../../../packages/shared/fixtures/op-images-remove.json") as { op: string; cases: Array<{ args: Record<string, string>; script: string }> };
+  const ds = jest.requireActual("./deploy-script") as typeof import("./deploy-script");
+  const split = (v: string) => (v ? v.split(",") : []);
+
+  it("the golden cases the agent's Go builder is checked against are what this builder makes, and its arguments round-trip", () => {
+    expect(gold.op).toBe("images.remove");
+    for (const c of gold.cases) {
+      const owned = split(c.args.owned);
+      expect(ds.buildImageRemoveScriptForTags(c.args.appId, split(c.args.tags), owned.length ? new Set(owned) : undefined)).toBe(c.script);
+      expect(ds.imageRemoveOpArgs(c.args.appId, split(c.args.tags), owned.length ? new Set(owned) : undefined)).toEqual(c.args);
+    }
+  });
+
+  it("anything that cannot travel as an operation stays a signed script (null)", () => {
+    expect(ds.imageRemoveOpArgs("App_1", ["tugra_App_1:v1"])).toBeNull();
+    expect(ds.imageRemoveOpArgs("abc", ["tugra_abc:v1,v2"])).toBeNull();
+    expect(ds.imageRemoveOpArgs("abc", ["tugra_abc:v1"], new Set(["a,b"]))).toBeNull();
+    expect(ds.imageRemoveOpArgs("abc", ["tugra_abc:v1", null, undefined])).toEqual({ appId: "abc", tags: "tugra_abc:v1", owned: "" });
+  });
+});

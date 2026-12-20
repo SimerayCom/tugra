@@ -73,6 +73,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { GitSourcesService, sourceCloneHost } from "../git-sources/git-sources.service";
 import {
   buildImageRemoveScriptForTags,
+  imageRemoveOpArgs,
   buildAppImagesRemoveScript,
   buildRemoveScript,
   buildInvocationDirsRemoveScript,
@@ -3271,7 +3272,7 @@ export class ApplicationsService {
           },
         });
         this.deployLogs.finish(app.id, { status: "FAILED", exitCode: r.exitCode, deploymentId: dep.id });
-        if (!isCompose) await this.agentWs.sendCommand(app.serverId, buildImageRemoveScriptForTags(app.id, [runTag(app, dep.id), registryRef], await this.ownedVersionsFor(app, [runTag(app, dep.id), registryRef])), "cleanup").catch(() => undefined);
+        if (!isCompose) await this.removeImages(app.serverId, app.id, [runTag(app, dep.id), registryRef], await this.ownedVersionsFor(app, [runTag(app, dep.id), registryRef])).catch(() => undefined);
         await this.audit.log({ actor, action: "app.deploy.cancel", target: app.id });
         return this.prisma.deployment.findUnique({ where: { id: dep.id } });
       }
@@ -3379,8 +3380,8 @@ export class ApplicationsService {
         // A failed/rolled-back deploy built tugra_<id>:<depId> (and maybe pushed the registry ref) but it
         // never went live → reap BOTH local tags so repeated failed push-enabled deploys don't leak a full
         // image each (the row records neither tag, so no later prune can find them).
-        await this.agentWs
-          .sendCommand(app.serverId, buildImageRemoveScriptForTags(app.id, [runTag(app, dep.id), registryRef], await this.ownedVersionsFor(app, [runTag(app, dep.id), registryRef])), "cleanup")
+        await this
+          .removeImages(app.serverId, app.id, [runTag(app, dep.id), registryRef], await this.ownedVersionsFor(app, [runTag(app, dep.id), registryRef]))
           .catch(() => undefined);
       }
     } catch (e) {
@@ -3501,7 +3502,7 @@ export class ApplicationsService {
       });
       if (count !== 1) return;
       this.deployLogs.finish(app.id, { status: "FAILED", exitCode: result.exitCode, deploymentId: dep.id });
-      if (tagsToReap.length) await this.agentWs.sendCommand(app.serverId, buildImageRemoveScriptForTags(app.id, tagsToReap, await this.ownedVersionsFor(app, tagsToReap)), "cleanup").catch(() => undefined);
+      if (tagsToReap.length) await this.removeImages(app.serverId, app.id, tagsToReap, await this.ownedVersionsFor(app, tagsToReap)).catch(() => undefined);
       await this.audit.log({ actor: dep.requestedBy ?? "system", action: "app.deploy.cancel", target: app.id });
       void this.drainAfter(app.id);
       return;
@@ -3552,7 +3553,7 @@ export class ApplicationsService {
     this.deployLogs.finish(app.id, { status: ok ? "SUCCESS" : "FAILED", exitCode: result.exitCode, deploymentId: dep.id });
     this.notifyDeploy(app, dep, ok ? "deploy_success" : rolledBack ? "deploy_rolled_back" : "deploy_failed").catch(() => {});
     if (ok && !plan.isCompose && !plan.swarm) void this.pruneImages(app).catch(() => undefined);
-    else if (tagsToReap.length && !keptUnhealthy) await this.agentWs.sendCommand(app.serverId, buildImageRemoveScriptForTags(app.id, tagsToReap, await this.ownedVersionsFor(app, tagsToReap)), "cleanup").catch(() => undefined);
+    else if (tagsToReap.length && !keptUnhealthy) await this.removeImages(app.serverId, app.id, tagsToReap, await this.ownedVersionsFor(app, tagsToReap)).catch(() => undefined);
     await this.audit.log({ actor: dep.requestedBy ?? "system", action: "app.deploy", target: app.id });
     void this.drainAfter(app.id);
   }
@@ -3932,8 +3933,8 @@ export class ApplicationsService {
         // field so a rollback can still PULL it from the registry even though its local copy is gone.
         const targets = [d.imageTag, d.registryImage].filter((t): t is string => !!t && !protectedTags.has(t));
         if (targets.length > 0) {
-          const r = await this.agentWs
-            .sendCommand(app.serverId, buildImageRemoveScriptForTags(app.id, targets, owned), "cleanup", 60_000)
+          const r = await this
+            .removeImages(app.serverId, app.id, targets, owned, 60_000)
             .catch(() => null);
           // Forget the local tag only on a confirmed success, so a transient offline/timeout/non-zero doesn't
           // lose the rollback record while the image is still on disk — the next prune re-selects this stale
@@ -3953,6 +3954,17 @@ export class ApplicationsService {
    *  current pushImageName: clearing the name must not strand the old custom-named tags (their rows keep the old
    *  registry ref). No custom ref among the tags and no custom name -> `undefined` and no query, so every other
    *  cleanup script stays byte-identical. */
+  /**
+   * Remove an app's image tags on a server: from the agent's own operation catalog (`images.remove`, protocol v3) when it has it, else the
+   * signed script; the very same script either way (see imageRemoveOpArgs).
+   */
+  private removeImages(serverId: string, appId: string, tags: Array<string | null | undefined>, owned?: ReadonlySet<string>, timeoutMs?: number): Promise<{ exitCode: number; output: string }> {
+    const args = imageRemoveOpArgs(appId, tags, owned);
+    if (args && this.agentWs.supportsOp(serverId, "images.remove")) return this.agentWs.sendOp(serverId, "images.remove", args, "cleanup", timeoutMs ?? 20_000);
+    const script = buildImageRemoveScriptForTags(appId, tags, owned);
+    return timeoutMs === undefined ? this.agentWs.sendCommand(serverId, script, "cleanup") : this.agentWs.sendCommand(serverId, script, "cleanup", timeoutMs);
+  }
+
   private async ownedVersionsFor(
     app: { id: string; pushImageName?: string | null },
     tags: Array<string | null | undefined> = [],

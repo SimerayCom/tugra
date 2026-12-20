@@ -1,0 +1,37 @@
+{
+  "op": "images.remove",
+  "cases": [
+    {
+      "args": {
+        "appId": "cmabc123def456ghi789jkl0",
+        "tags": "tugra_cmabc123def456ghi789jkl0:v1,tugra_cmabc123def456ghi789jkl0:v2",
+        "owned": ""
+      },
+      "script": "rc=0\nif [ -n \"$(docker ps -aq --filter ancestor='tugra_cmabc123def456ghi789jkl0:v1' 2>/dev/null)\" ]; then rc=1; elif ! out=$(docker rmi 'tugra_cmabc123def456ghi789jkl0:v1' 2>&1); then printf %s \"$out\" | grep -qi 'no such image' || rc=1; fi\nif [ -n \"$(docker ps -aq --filter ancestor='tugra_cmabc123def456ghi789jkl0:v2' 2>/dev/null)\" ]; then rc=1; elif ! out=$(docker rmi 'tugra_cmabc123def456ghi789jkl0:v2' 2>&1); then printf %s \"$out\" | grep -qi 'no such image' || rc=1; fi\nexit $rc"
+    },
+    {
+      "args": {
+        "appId": "cmabc123def456ghi789jkl0",
+        "tags": "registry.example.com/team/tugra_cmabc123def456ghi789jkl0:dep1,nginx:latest,tugra_other:v1",
+        "owned": ""
+      },
+      "script": "rc=0\nif [ -n \"$(docker ps -aq --filter ancestor='registry.example.com/team/tugra_cmabc123def456ghi789jkl0:dep1' 2>/dev/null)\" ]; then rc=1; elif ! out=$(docker rmi 'registry.example.com/team/tugra_cmabc123def456ghi789jkl0:dep1' 2>&1); then printf %s \"$out\" | grep -qi 'no such image' || rc=1; fi\nexit $rc"
+    },
+    {
+      "args": {
+        "appId": "cmabc123def456ghi789jkl0",
+        "tags": "ghcr.io/acme/shop:cmdep0000000000000001,ghcr.io/acme/shop:latest,evil;rm:cmdep0000000000000001",
+        "owned": "cmdep0000000000000001"
+      },
+      "script": "rc=0\nif [ -n \"$(docker ps -aq --filter ancestor='ghcr.io/acme/shop:cmdep0000000000000001' 2>/dev/null)\" ]; then rc=1; elif ! out=$(docker rmi 'ghcr.io/acme/shop:cmdep0000000000000001' 2>&1); then printf %s \"$out\" | grep -qi 'no such image' || rc=1; fi\nexit $rc"
+    },
+    {
+      "args": {
+        "appId": "cmabc123def456ghi789jkl0",
+        "tags": "nginx:latest",
+        "owned": ""
+      },
+      "script": "exit 0"
+    }
+  ]
+}

@@ -187,7 +187,8 @@ function make(
     withServerDefaults as PrismaService,
     accessWith(access),
     audit,
-    agentWs as AgentWsServer,
+    // an agent fake without the operation catalog (protocol v3) is an older agent: the signed scripts are sent, as these tests expect
+    { supportsOp: () => false, ...(agentWs as object) } as unknown as AgentWsServer,
     deployLogs,
     { stream: jest.fn() } as unknown as import("../agent-gateway/log-stream.service").LogStreamService,
     { ensureProxy: jest.fn() } as unknown as import("./proxy.service").ProxyService,
@@ -11288,5 +11289,19 @@ describe("ApplicationsService — envKeyNames (the move's integrity check reads 
 
   it("an app with no variables of its own still has the team's shared ones", async () => {
     expect(await mkNames(row({ envEnc: null }), [{ key: "TZ" }]).svc.envKeyNames("app1")).toEqual(["TZ"]);
+  });
+});
+
+describe("ApplicationsService: removing image tags through the agent's operation catalog (protocol v3)", () => {
+  it("an agent with images.remove is asked by name and arguments; an older one gets the signed script", async () => {
+    const sendOp = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+    const svc = make({}, {}, { sendOp, sendCommand, supportsOp: (_s: string, op: string) => op === "images.remove" } as never);
+    await (svc as unknown as { removeImages: (...a: unknown[]) => Promise<unknown> }).removeImages("s1", "app1", ["tugra_app1:d1", null], undefined, 60_000);
+    expect(sendOp).toHaveBeenCalledWith("s1", "images.remove", { appId: "app1", tags: "tugra_app1:d1", owned: "" }, "cleanup", 60_000);
+    expect(sendCommand).not.toHaveBeenCalled();
+    const old = make({}, {}, { sendOp, sendCommand, supportsOp: () => false } as never);
+    await (old as unknown as { removeImages: (...a: unknown[]) => Promise<unknown> }).removeImages("s1", "app1", ["tugra_app1:d1"]);
+    expect(sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("docker rmi 'tugra_app1:d1'"), "cleanup");
   });
 });

@@ -61,3 +61,33 @@ func TestCleanupPruneRefusesAnythingOutsideItsRule(t *testing.T) {
 		t.Fatalf("an unknown op must be refused, got %v", err)
 	}
 }
+
+func TestImagesRemoveMatchesTheHubBuilder(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "packages", "shared", "fixtures", "op-images-remove.json"))
+	if err != nil {
+		t.Fatalf("read golden cases: %v", err)
+	}
+	var gold struct {
+		Op    string `json:"op"`
+		Cases []struct {
+			Args   map[string]string `json:"args"`
+			Script string            `json:"script"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &gold); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range gold.Cases {
+		a, _ := json.Marshal(c.Args)
+		got, err := Build(gold.Op, string(a))
+		if err != nil {
+			t.Fatalf("%v: %v", c.Args, err)
+		}
+		if got != c.Script {
+			t.Fatalf("%v:\nagent %q\nhub   %q", c.Args, got, c.Script)
+		}
+	}
+	if _, err := Build("images.remove", `{"appId":"../x","tags":"","owned":""}`); err == nil {
+		t.Fatal("an app id outside its shape must be refused")
+	}
+}

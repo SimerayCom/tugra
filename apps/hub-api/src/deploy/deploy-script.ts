@@ -2697,6 +2697,19 @@ export function buildImageRemoveScriptForTags(
   return `rc=0\n${lines.join("\n")}\nexit $rc`;
 }
 
+/**
+ * The arguments of the agent's `images.remove` catalog operation (protocol v3) for buildImageRemoveScriptForTags's inputs: the agent filters and
+ * builds that very script (agent/internal/opcatalog, held to packages/shared/fixtures/op-images-remove.json). null when the input cannot travel
+ * as an operation (an app id outside its shape, a tag or version with a comma: the list separator), so the caller sends the signed script.
+ */
+export function imageRemoveOpArgs(appId: string, tags: Array<string | null | undefined>, ownedVersions?: ReadonlySet<string>): Record<string, string> | null {
+  if (!/^[a-z0-9]{1,64}$/.test(appId)) return null;
+  const list = tags.filter((t): t is string => !!t);
+  const owned = [...(ownedVersions ?? [])];
+  if ([...list, ...owned].some((v) => v.includes(",") || v === "")) return null;
+  return { appId, tags: list.join(","), owned: owned.join(",") };
+}
+
 export const PROXY_DNS_ENV_DIR = "/etc/tugra/proxy";
 export const PROXY_DNS_ENV_PATH = `${PROXY_DNS_ENV_DIR}/dns.env`;
 

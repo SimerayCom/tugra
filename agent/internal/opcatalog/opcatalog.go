@@ -10,12 +10,14 @@ package opcatalog
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // Ops lists the operations this agent knows (advertised as op:<name> features).
-var Ops = []string{"cleanup.prune"}
+var Ops = []string{"cleanup.prune", "images.remove"}
 
 // Build returns the shell script of `op` for its arguments (a JSON object of strings, exactly as signed), or an error.
 func Build(op, argsJSON string) (string, error) {
@@ -26,6 +28,8 @@ func Build(op, argsJSON string) (string, error) {
 	switch op {
 	case "cleanup.prune":
 		return cleanupPrune(args)
+	case "images.remove":
+		return imagesRemove(args)
 	}
 	return "", fmt.Errorf("unknown op %q", op)
 }
@@ -99,4 +103,65 @@ func cleanupPrune(args map[string]string) (string, error) {
 		out += s + " || rc=1; "
 	}
 	return out + "exit $rc", nil
+}
+
+// shq mirrors the hub's shq: a single-quoted shell word.
+func shq(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'" }
+
+var (
+	appIDRe      = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
+	customRepoRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._/:-]*$`)
+)
+
+func splitList(v string) []string {
+	if v == "" {
+		return nil
+	}
+	return strings.Split(v, ",")
+}
+
+// imagesRemove mirrors buildImageRemoveScriptForTags (apps/hub-api src/deploy/deploy-script.ts): remove an app's image tags, only those
+// in its own `tugra_<id>:` namespace (or `/tugra_<id>:` under a registry), or a custom-named tag whose version is one of the app's own
+// deployments; a tag any container still uses is kept and reported (rc=1).
+func imagesRemove(args map[string]string) (string, error) {
+	if err := only(args, "appId", "tags", "owned"); err != nil {
+		return "", err
+	}
+	appID := args["appId"]
+	if !appIDRe.MatchString(appID) {
+		return "", fmt.Errorf(`argument "appId" must be an app id`)
+	}
+	seg := "tugra_" + appID + ":"
+	owned := map[string]bool{}
+	for _, v := range splitList(args["owned"]) {
+		owned[v] = true
+	}
+	ownedCustom := func(t string) bool {
+		if len(owned) == 0 {
+			return false
+		}
+		i := strings.LastIndex(t, ":")
+		if i < 0 || i < strings.LastIndex(t, "/") {
+			return false
+		}
+		return owned[t[i+1:]] && customRepoRe.MatchString(t[:i])
+	}
+	var uniq []string
+	seen := map[string]bool{}
+	for _, t := range splitList(args["tags"]) {
+		if t == "" || seen[t] || !(strings.HasPrefix(t, seg) || strings.Contains(t, "/"+seg) || ownedCustom(t)) {
+			continue
+		}
+		seen[t] = true
+		uniq = append(uniq, t)
+	}
+	if len(uniq) == 0 {
+		return "exit 0", nil
+	}
+	lines := make([]string, 0, len(uniq))
+	for _, t := range uniq {
+		lines = append(lines, `if [ -n "$(docker ps -aq --filter ancestor=`+shq(t)+` 2>/dev/null)" ]; then rc=1; `+
+			`elif ! out=$(docker rmi `+shq(t)+` 2>&1); then printf %s "$out" | grep -qi 'no such image' || rc=1; fi`)
+	}
+	return "rc=0\n" + strings.Join(lines, "\n") + "\nexit $rc", nil
 }
