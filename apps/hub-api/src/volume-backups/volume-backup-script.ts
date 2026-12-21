@@ -98,8 +98,11 @@ function quiesceMarker(dockerVolume: string, runId: string): string {
   return `${QUIESCE_DIR}/${safe(dockerVolume)}.${safe(runId)}.ids`;
 }
 
-/** Start every container listed in the marker file `$f`; drop the marker only when all of them started (else it is tried again). */
-const RECOVER_ONE = `ok=1; for c in $(cat "$f"); do docker start "$c" >/dev/null 2>&1 || ok=0; done; if [ "$ok" = 1 ]; then rm -f "$f"; fi; echo "TUGRA_QUIESCE recovered"`;
+/**
+ * Start every container listed in the marker file `$f`; drop the marker once each of them started or no longer exists (a redeploy gave
+ * the app new containers). One that exists and does not start keeps the marker, so the next recovery tries again.
+ */
+const RECOVER_ONE = `ok=1; for c in $(cat "$f"); do docker start "$c" >/dev/null 2>&1 || { docker inspect "$c" >/dev/null 2>&1 && ok=0; }; done; if [ "$ok" = 1 ]; then rm -f "$f"; echo "TUGRA_QUIESCE recovered"; else echo "TUGRA_QUIESCE recovery incomplete"; fi`;
 
 /**
  * Start what an earlier stop-copy-start run on this volume left stopped: with `runId`, that run's own marker (the hub, right after the run
