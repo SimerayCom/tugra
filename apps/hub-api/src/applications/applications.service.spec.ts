@@ -2419,6 +2419,22 @@ describe("ApplicationsService", () => {
       expect(sendCommand.mock.calls[0][1]).toContain(`tail -n ${5000}`);
     });
 
+    it("a masked read without a search never shows the half line the agent cut (a secret cut there could not be masked)", async () => {
+      const id = "cmxabcdefghijklmnopqrst";
+      const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "2026-12-01T00:00:00Z stdout ok\n2026-12-01T00:00:01Z stdout connected with s3cr3t-pa\n…(truncated)" });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
+      const out = (await svc.appLogHistory("u1", id, {}, { mask: true })).output;
+      expect(out).not.toContain("s3cr3t");
+      expect(out).toBe("2026-12-01T00:00:00Z stdout ok\n…(truncated)");
+      // a raw caller still gets the output as the agent sent it
+      expect((await svc.appLogHistory("u1", id, {}, { mask: false })).output).toContain("s3cr3t-pa");
+    });
+
     it("a masked search drops the agent's truncation marker and the half line it cut", async () => {
       const id = "cmxabcdefghijklmnopqrst";
       const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "2026-12-01T00:00:00Z stdout ok match\n2026-12-01T00:00:01Z stdout cut match s3cr\n…(truncated)" });

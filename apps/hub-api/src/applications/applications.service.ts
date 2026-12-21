@@ -4364,7 +4364,7 @@ export class ApplicationsService {
     // Swarm app: aggregate logs across replicas from the manager (`docker service logs`).
     if (app.clusterId) {
       const r = await this.swarmDeploy.logs(app, clampTail(tail));
-      return { output: masked(r.output.slice(0, 65536), hide) };
+      return { output: masked(r.output, hide).slice(0, 65536) };
     }
     const r = await this.agentWs.sendCommand(
       app.serverId,
@@ -4372,7 +4372,7 @@ export class ApplicationsService {
       "deploy",
       60_000,
     );
-    return { output: masked(r.output.slice(0, 65536), hide) };
+    return { output: masked(r.output, hide).slice(0, 65536) };
   }
 
   /**
@@ -4422,7 +4422,7 @@ export class ApplicationsService {
     const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, asked), "deploy", 60_000);
     if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
     if (r.output.includes("TUGRA_LOGSTORE_EMPTY")) return { output: "", stored: false };
-    if (!filterAfterMask) return { output: masked(r.output.slice(-262144), hide), stored: true };
+    if (!filterAfterMask) return { output: masked(r.output, hide).slice(-262144), stored: true };
     // an output the agent cut: its marker and the half line before it are dropped (a cut secret cannot be masked, and the marker says
     // nothing the caller may know)
     const cut = r.output.lastIndexOf("\n…(truncated)");
@@ -7799,7 +7799,14 @@ export class ApplicationsService {
   }
 }
 
-/** The log text masked with `hide`, or as it is when the caller may read secrets (`hide` null). */
+/**
+ * The log text masked with `hide`, or as it is when the caller may read secrets (`hide` null). A masked caller never gets the half line
+ * before the agent's truncation mark: a secret cut there cannot be recognised, so its first part would show. Callers cut their own
+ * windows AFTER masking for the same reason.
+ */
 function masked(text: string, hide: string[] | null): string {
-  return hide ? maskLogText(text, hide) : text;
+  if (!hide) return text;
+  const cut = text.lastIndexOf("\n…(truncated)");
+  const whole = cut >= 0 ? `${text.slice(0, text.lastIndexOf("\n", cut - 1) + 1)}…(truncated)` : text;
+  return maskLogText(whole, hide);
 }
