@@ -111,6 +111,27 @@ describe("VolumeBackupRunnerService.runBackup — aggregated notification", () =
     }
   });
 
+  it("a failed stop-copy-start run is recovered on the hub with that run's own marker (the same run id), never another run's", async () => {
+    Object.assign(app, { volumeBackupQuiesce: "stop" });
+    try {
+      const send = jest.fn(async (_s: string, script: string) => (script.includes("docker stop -t 30") ? { exitCode: 124, output: "killed at the timeout" } : { exitCode: 0, output: "" }));
+      const { svc } = make(send);
+      await svc.runBackup("app1", "u1");
+      const marker = (script: string) => /\/([A-Za-z0-9_.-]+)\.([A-Za-z0-9_-]+)\.ids/.exec(script);
+      const backups = send.mock.calls.filter((c) => String(c[1]).includes("docker stop -t 30"));
+      expect(backups).toHaveLength(2); // data and cache, both failed
+      for (const b of backups) {
+        const run = marker(String(b[1]).split("\n").find((l) => l.includes("printf '%s\\n' \"$TUGRA_Q\" >")) ?? "");
+        expect(run).toBeTruthy();
+        const recovery = send.mock.calls.map((c) => String(c[1])).filter((sc) => sc.startsWith("set -e\nf=") && sc.includes(`/${run![1]}.`));
+        expect(recovery).toHaveLength(1);
+        expect(marker(recovery[0])![2]).toBe(run![2]);
+      }
+    } finally {
+      delete (app as Record<string, unknown>).volumeBackupQuiesce;
+    }
+  });
+
   it("fires volume_backup_failed listing the failed volumes when any volume fails (size dropped)", async () => {
     // first volume OK, second exits non-zero → the run is reported as failed
     const send = jest
