@@ -97,9 +97,11 @@ describe("a stale SWAPPED takeover and the server it holds (e2e)", () => {
     expect(done.failureCode).toBeNull();
   });
 
-  it("a box that cannot be read never lifts the hold; unreadable for long, the owner sees source_unreadable on the row", async () => {
+  it("a box that cannot be read holds the update for a day; unreadable for long, the owner sees source_unreadable on the row; a day later the hold lifts", async () => {
     await prisma.coolifyTakeover.deleteMany({ where: { teamId } });
     const b = new Box();
+    // the box's clock is the hub's: the hold compares the row's `unreadSince` with the real time
+    b.clock = new Date();
     b.serverId = serverId;
     b.teamId = teamId;
     b.serverName = box.serverName;
@@ -122,5 +124,10 @@ describe("a stale SWAPPED takeover and the server it holds (e2e)", () => {
     const held = await updateAgent();
     expect(held.status).toBe(409);
     expect(held.body.code).toBe("migration-active");
+    // unreadable for more than a day: nothing can be handed over on that box, so the hold lifts (21 Dec 2026)
+    const side = row.coolifySide as { source?: { unreadSince?: string } };
+    await prisma.coolifyTakeover.update({ where: { id: p.id }, data: { coolifySide: { ...(row.coolifySide as object), source: { ...side.source, unreadSince: new Date(Date.now() - 25 * 3600_000).toISOString() } } } });
+    const lifted = await updateAgent();
+    expect(lifted.status).not.toBe(409);
   });
 });
