@@ -1467,8 +1467,10 @@ export class ApplicationsService {
       ? await this.prisma.appMove.findMany({ where: { appId: { in: visible.map((a) => a.id) }, phase: { notIn: APP_MOVE_TERMINAL } }, select: { appId: true, id: true, phase: true } })
       : [];
     const moveByApp = new Map(moves.map((m) => [m.appId, { id: m.id, phase: m.phase as string }]));
+    // The compose volumes the owners opted into backups, for every compose app of the page in ONE query (the list says what is backed up too).
+    const optInByApp = await this.composeOptInMany(visible);
     const views = visible.map((a) =>
-      this.view(a, perms.get(a.teamId)?.has("apps:config") ?? false, perms.get(a.teamId)?.has("apps:deploy") ?? false, ctxByEnv.get(a.environmentId), ipByServer.get(a.serverId) ?? null, { serviceDomains: domainsByApp.get(a.id) ?? [], health: healthById.get(a.id), imageLive: liveById.get(a.id), move: moveByApp.get(a.id) ?? null }),
+      this.view(a, perms.get(a.teamId)?.has("apps:config") ?? false, perms.get(a.teamId)?.has("apps:deploy") ?? false, ctxByEnv.get(a.environmentId), ipByServer.get(a.serverId) ?? null, { serviceDomains: domainsByApp.get(a.id) ?? [], health: healthById.get(a.id), imageLive: liveById.get(a.id), move: moveByApp.get(a.id) ?? null, composeBackupOptIn: optInByApp.get(a.id) }),
     );
     // `?q`: in-memory substring filter over non-secret fields of the already-authorized views.
     return filterByQuery(views, q, (a) => [a.name, a.domain, a.image, a.gitUrl, a.templateSlug]);
@@ -4012,7 +4014,7 @@ export class ApplicationsService {
     const perms = await this.access.membershipPermissions(userId, app.teamId);
     // Resolve the server IP like the other single-app paths so a domainless,
     // port-publishing app keeps its synthesized url in this response (consistency).
-    return this.view(updated, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, undefined, await this.serverIp(updated.serverId), { imageLive: await this.loadImageLive(updated) });
+    return this.view(updated, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, undefined, await this.serverIp(updated.serverId), { imageLive: await this.loadImageLive(updated), composeBackupOptIn: (await this.composeOptInMany([updated])).get(updated.id) });
   }
 
   async stop(userId: string, id: string): Promise<void> {
@@ -6549,7 +6551,7 @@ export class ApplicationsService {
     const ctx = await loadProjectCtx(this.prisma, app.environmentId);
     // Reflect a cleared custom cert in the returned view (data.certPem is nulled when it was dropped).
     const certCleared = data.certPem === null ? { certPem: null, certKeyEnc: null, certDomains: [], certNotAfter: null } : {};
-    return this.view({ ...app, ...e, ...certCleared }, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, ctx, server.publicIp ?? server.publicIpv6 ?? null, { health: await this.loadHealth(app), imageLive: await this.loadImageLive(app) });
+    return this.view({ ...app, ...e, ...certCleared }, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, ctx, server.publicIp ?? server.publicIpv6 ?? null, { health: await this.loadHealth(app), imageLive: await this.loadImageLive(app), composeBackupOptIn: (await this.composeOptInMany([app])).get(app.id) });
   }
 
   async setDomainOptions(
@@ -6919,6 +6921,16 @@ export class ApplicationsService {
 
   private appHostMounts(app: Application): HostMount[] {
     return Array.isArray(app.hostMounts) ? (app.hostMounts as unknown as HostMount[]) : [];
+  }
+
+  /** The compose volumes each app's owner opted into backups, in one query; nothing to read for a page without compose apps. */
+  private async composeOptInMany(apps: ReadonlyArray<{ id: string; source: string }>): Promise<Map<string, ReadonlySet<string>>> {
+    const ids = apps.filter((a) => a.source === "COMPOSE").map((a) => a.id);
+    if (ids.length === 0) return new Map();
+    const rows = await this.prisma.volumeBackupPolicy.findMany({ where: { appId: { in: ids } }, select: { appId: true, volumeName: true, enabled: true } });
+    const byApp = new Map<string, { volumeName: string; enabled: boolean }[]>();
+    for (const r of rows) byApp.set(r.appId, [...(byApp.get(r.appId) ?? []), r]);
+    return new Map(ids.map((id) => [id, composeOptInOf(byApp.get(id) ?? [])]));
   }
 
   /** The named volumes a COMPOSE app declares, for the Files tab (empty for non-compose). The real

@@ -2892,6 +2892,20 @@ describe("ApplicationsService", () => {
       expect(create2.mock.calls[0][0].data.gitTokenEnc).toBe("enc(explicit)");
     });
 
+    it("the list says which compose volumes are backed up (the owner's opt-in), as the app's own page does", async () => {
+      const compose = { ...app, teamId: "t1", networks: [], containerAlias: null, networkAliases: [], dockerOptions: null, environmentId: "e1", source: "COMPOSE", composeFile: "services:\n  db:\n    image: postgres:16\n    volumes: [pg:/var/lib/postgresql/data]\n  web:\n    image: nginx\n    volumes: [cache:/cache]\nvolumes:\n  pg: {}\n  cache: {}\n" };
+      const policies = jest.fn().mockResolvedValue([{ appId: "app1", volumeName: "pg", enabled: true }, { appId: "app1", volumeName: "cache", enabled: false }]);
+      const prisma = {
+        application: { findMany: jest.fn().mockResolvedValue([compose]) },
+        environment: { findMany: jest.fn().mockResolvedValue([{ id: "e1", name: "production", project: { id: "p1", name: "Default" } }]) },
+        volumeBackupPolicy: { findMany: policies },
+      } as unknown as PrismaService;
+      const acc = { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: Role.OWNER, restrictedAccess: false, accessedProjects: [], accessedResources: [] }]])) } as unknown as TeamAccessService;
+      const v = (await make(prisma, acc, {} as AgentWsServer).list("u1"))[0];
+      expect(Object.fromEntries(v.composeVolumes.map((c: { key: string; backedUp: boolean }) => [c.key, c.backedUp]))).toEqual({ pg: true, cache: false });
+      expect(policies).toHaveBeenCalledTimes(1); // one query for the page, not one per app
+    });
+
     it("an app reader of an OLD row (stored with the credential in its URL) sees a clean URL, in the view and in a search over it", async () => {
       const prisma = {
         application: { findMany: jest.fn().mockResolvedValue([{ ...app, teamId: "t1", networks: [], containerAlias: null, networkAliases: [], dockerOptions: null, environmentId: "e1", source: "GIT", gitUrl: DIRTY }]) },
