@@ -120,6 +120,23 @@ describe("VolumeBackupsCard (rebuilt on the shared policy components)", () => {
       expect((await screen.findByRole("button", { name: "Restore" }) as HTMLButtonElement).disabled).toBe(false);
     });
 
+    it("Restore confirm: a database dump row says it loads into the running database, a volume row keeps the volume text", async () => {
+      vi.spyOn(api, "listVolumeBackups").mockResolvedValue([{ ...BK, id: "b2", volumeName: "dump-db" }] as never);
+      const dump = show();
+      fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+      expect(await screen.findByText(/loaded into the running database service and may replace or drop/)).toBeTruthy();
+      expect(screen.getByText(/no automatic undo/i)).toBeTruthy();
+      expect(screen.queryByText(/overwrites the current contents of this volume/)).toBeNull();
+      dump.unmount();
+      cleanup();
+
+      vi.spyOn(api, "listVolumeBackups").mockResolvedValue([BK] as never);
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+      expect(await screen.findByText(/overwrites the current contents of this volume/)).toBeTruthy();
+      expect(screen.queryByText(/running database service/)).toBeNull();
+    });
+
     it("Backup now toasts the outcome of the finished run", async () => {
       vi.spyOn(api, "volumeBackupNow").mockResolvedValue([BK] as never);
       show();

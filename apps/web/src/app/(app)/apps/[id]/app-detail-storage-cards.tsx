@@ -154,16 +154,20 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
   // Restore overwrites the volume and only returns when the agent is done: announce the start, then the end, and
   // keep every Restore button locked while it runs so a second click can never fire a second overwrite.
   const restore = useMutation({
-    mutationFn: (bid: string) => api.restoreVolumeBackup(id, bid),
-    onMutate: () => { toast(t("apps.volRestoreStarted"), "info"); },
+    mutationFn: ({ bid }: { bid: string; dump: boolean }) => api.restoreVolumeBackup(id, bid),
+    onMutate: ({ dump }) => { toast(t(dump ? "apps.dumpRestoreStarted" : "apps.volRestoreStarted"), "info"); },
     onSuccess: () => toast(t("apps.volRestoreDone"), "success"),
     onSettled: invalidate,
   });
-  const restoreBackup = async (bid: string) => {
+  // A compose database dump is a backup item named `dump-<service>` (hub: DUMP_PREFIX); restoring it loads it into the
+  // RUNNING database, not into a volume, so it gets its own confirm text.
+  const restoreBackup = async (bid: string, volumeName: string) => {
     if (restore.isPending) return;
-    if (!(await confirm({ body: t("apps.volRestoreConfirm"), danger: true }))) return;
+    const dump = volumeName.startsWith("dump-");
+    const body = dump ? t("apps.dumpRestoreConfirm") : t("apps.volRestoreConfirm");
+    if (!(await confirm({ body, danger: true }))) return;
     if (restore.isPending) return; // a second confirm may have resolved while the first restore was already running
-    restore.mutate(bid);
+    restore.mutate({ bid, dump });
   };
   const del = useMutation({ mutationFn: (bid: string) => api.deleteVolumeBackup(id, bid), onSuccess: invalidate, meta: { successMessage: t("common.deleted") } });
   // Migrator export: a presigned migration URL for an S3 backup (feed it to import-from-URL elsewhere).
@@ -302,12 +306,12 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
                 </button>
               )}
               <button
-                onClick={() => void restoreBackup(b.id)}
+                onClick={() => void restoreBackup(b.id, b.volumeName)}
                 disabled={restore.isPending}
-                aria-busy={restore.isPending && restore.variables === b.id}
-                style={{ background: "transparent", border: "none", color: "var(--c-lapis)", fontSize: 12, cursor: restore.isPending ? "default" : "pointer", opacity: restore.isPending && restore.variables !== b.id ? 0.5 : 1, fontFamily: "inherit" }}
+                aria-busy={restore.isPending && restore.variables?.bid === b.id}
+                style={{ background: "transparent", border: "none", color: "var(--c-lapis)", fontSize: 12, cursor: restore.isPending ? "default" : "pointer", opacity: restore.isPending && restore.variables?.bid !== b.id ? 0.5 : 1, fontFamily: "inherit" }}
               >
-                {restore.isPending && restore.variables === b.id ? t("apps.volRestoring") : t("databases.restore")}
+                {restore.isPending && restore.variables?.bid === b.id ? t("apps.volRestoring") : t("databases.restore")}
               </button>
               <button aria-label={t("common.delete")} aria-busy={(del.isPending && del.variables === b.id) || undefined} disabled={del.isPending && del.variables === b.id} onClick={async () => { if (await confirm({ body: t("common.deleteNamedConfirm", { name: formatDateTime(b.createdAt) }), danger: true })) del.mutate(b.id); }} style={{ background: "transparent", border: "none", color: "var(--c-r)", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center", opacity: del.isPending && del.variables === b.id ? 0.5 : 1 }}>{del.isPending && del.variables === b.id ? <ActivitySpinner /> : <X size={14} />}</button>
             </div>
