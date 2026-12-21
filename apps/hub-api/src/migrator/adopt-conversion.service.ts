@@ -123,6 +123,7 @@ export class AdoptConversionService {
         project: composeProject({ id: app.id }),
         dataRoot: composeDir(app),
         allowHostBinds: !!app.allowPrivilegedDockerOptions,
+        allowProxyLabels: !!app.allowProxyLabels,
         hubNetworks: nets,
         exceptions: new Set(),
         keptVolumeNames: converted.keptVolumes,

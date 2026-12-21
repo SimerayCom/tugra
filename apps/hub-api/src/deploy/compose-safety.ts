@@ -361,7 +361,7 @@ function composeLabelKeys(labels: unknown): string[] {
  *  a `traefik.*` label declares a router on the shared proxy that can hijack another team's hostname, and a
  *  `tugra.*` / `com.docker.compose.*` label spoofs Tugra's own lookups. Checked on service labels and on
  *  `deploy.labels` (swarm-style service labels), over the YAML-merged structure. */
-function checkServiceLabels(svc: Record<string, unknown>, gitCloneRoot: string | null): void {
+function checkServiceLabels(svc: Record<string, unknown>, gitCloneRoot: string | null, allowProxyLabels = false): void {
   const deploy = svc.deploy && typeof svc.deploy === "object" && !Array.isArray(svc.deploy) ? (svc.deploy as Record<string, unknown>) : {};
   for (const key of [...composeLabelKeys(svc.labels), ...composeLabelKeys(deploy.labels)]) {
     // A pasted/stored compose is checked BEFORE compose interpolates it, so `"${P:-traefik.}x=1"` would build a
@@ -371,7 +371,8 @@ function checkServiceLabels(svc: Record<string, unknown>, gitCloneRoot: string |
     // Docker and Traefik read the key in Go: only printable ASCII, where Go's case rules and JavaScript's agree (reserved-names.ts)
     if (!PRINTABLE_LABEL_KEY.test(key)) violate("name not accepted: a service label key is not plain ASCII (printable ASCII only)");
     const ns = reservedLabelNamespace(key);
-    if (ns) violate(`service label "${key.trim()}" is in the reserved ${ns}* namespace`);
+    // traefik.* only, and only with the instance owner's opt-in for this app: tugra.* and com.docker.* stay reserved
+    if (ns && !(ns === "traefik." && allowProxyLabels)) violate(`service label "${key.trim()}" is in the reserved ${ns}* namespace`);
   }
 }
 
@@ -532,7 +533,7 @@ function checkServiceNames(service: string, svc: Record<string, unknown>, final:
 function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: string | null, opts: SafeComposeOpts = {}): void {
   const allow = allowFor(name, opts);
   if (isTrue(svc.privileged) && !allow("privileged")) violate("privileged: true");
-  checkServiceLabels(svc, gitCloneRoot);
+  checkServiceLabels(svc, gitCloneRoot, opts.allowProxyLabels === true);
   if (!gitCloneRoot) {
     // Same bypass for the reserved container-name prefix: `container_name: "${N:-tugra-hub}"`.
     if (typeof svc.container_name === "string" && hasInterpolation(svc.container_name)) {
@@ -647,6 +648,8 @@ export interface SafeComposeOpts {
   dataRoot?: string | null;
   /** Instance-owner override (`allowPrivilegedDockerOptions`): host binds outside the data folder are accepted. */
   allowHostBinds?: boolean;
+  /** Instance-owner override (`allowProxyLabels`): the service's own `traefik.*` labels are accepted (its routing is the owner's call). */
+  allowProxyLabels?: boolean;
   /** Hub-managed networks this app was granted (its `networks` setting): the only external networks a compose may name. */
   hubNetworks?: readonly string[];
   /** Volume names this app keeps from before Tugra held its compose (a stack converted from one adopted in place: its data stays in the

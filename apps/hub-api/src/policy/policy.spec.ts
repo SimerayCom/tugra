@@ -154,6 +154,18 @@ describe("PolicyImpactService: read-only, per app compliant / needs change / cri
     expect(r.apps.map((a) => a.status)).toEqual(["critical", "critical", "compliant"]);
   });
 
+  it("traefik.* labels are a finding without the owner's proxy-label grant and none with it; the grant excuses nothing else", async () => {
+    const route = "--label traefik.http.routers.x.rule=Host(`x.example.com`)";
+    const { svc } = make([
+      { ...base, id: "p1", source: "IMAGE", composeFile: null, dockerOptions: route, allowProxyLabels: false },
+      { ...base, id: "p2", source: "IMAGE", composeFile: null, dockerOptions: route, allowProxyLabels: true },
+      { ...base, id: "p3", source: "IMAGE", composeFile: null, dockerOptions: "--privileged", allowProxyLabels: true },
+      { ...base, id: "p4", source: "COMPOSE", composeFile: "services:\n  web:\n    image: nginx\n    labels:\n      traefik.enable: \"true\"\n", allowProxyLabels: true },
+    ]);
+    const r = await svc.analyze();
+    expect(r.apps.map((a) => [a.appId, a.status])).toEqual([["p1", "critical"], ["p2", "compliant"], ["p3", "critical"], ["p4", "compliant"]]);
+  });
+
   it("a network that another team's app or grant already holds is a critical foreign-network violation, without naming the other team", async () => {
     const { svc } = make([{ ...base, id: "n", networks: ["shared"], composeFile: null, source: "IMAGE" }], {});
     const prisma = (svc as unknown as { prisma: { hubNetwork: { findUnique: jest.Mock } } }).prisma;

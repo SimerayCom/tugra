@@ -7,7 +7,7 @@ import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { InstanceOwnerGuard } from "../instance/instance-owner.guard";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { ApplicationsService } from "./applications.service";
-import { SetAllowPrivilegedDockerOptionsSchema, type SetAllowPrivilegedDockerOptionsInput } from "./dto";
+import { SetAllowPrivilegedDockerOptionsSchema, SetAllowProxyLabelsSchema, type SetAllowPrivilegedDockerOptionsInput, type SetAllowProxyLabelsInput } from "./dto";
 
 /**
  * INSTANCE-OWNER-ONLY, session-based toggle for the per-app host-privilege gate
@@ -40,6 +40,25 @@ export class AppPrivilegedController {
     @Body(new ZodValidationPipe(SetAllowPrivilegedDockerOptionsSchema)) body: SetAllowPrivilegedDockerOptionsInput,
   ) {
     await this.apps.setAllowPrivilegedDockerOptions(user.userId, id, body.allow);
+    return { ok: true };
+  }
+
+  @Put(":id/allow-proxy-labels")
+  @ApiOperation({
+    summary: "Allow the app's own traefik.* labels (instance owner only)",
+    description:
+      "Instance owner, over a session (never a token). Turns on, for this app only: `traefik.*` labels in its Docker options (`--label`) and in its compose file. " +
+      "Such a label can declare any router on the shared proxy, including one for a hostname another app serves, which is why only the owner may allow it. " +
+      "`tugra.*` and `com.docker.*` labels stay refused. Turning it off clears stored Docker options that no longer pass; a compose file is left as it is and its next deploy is refused with the reason. Recorded in the audit log. Applies on the next deploy.",
+  })
+  @HttpCode(200)
+  @ApiZodBody(SetAllowProxyLabelsSchema)
+  async setProxyLabels(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(SetAllowProxyLabelsSchema)) body: SetAllowProxyLabelsInput,
+  ) {
+    await this.apps.setAllowProxyLabels(user.userId, id, body.allow);
     return { ok: true };
   }
 }

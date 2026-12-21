@@ -260,3 +260,21 @@ describe("--name in Docker options", () => {
     }
   });
 });
+
+describe("assertSafeDockerOptions — owner-approved proxy labels", () => {
+  const route = "--label 'traefik.http.routers.custom.rule=Host(`app.example.com`)' --label traefik.http.routers.custom.middlewares=auth@file";
+  it("a traefik.* label is refused unless the instance owner allowed proxy labels for the app; privileged alone does not allow it", () => {
+    expect(() => assertSafeDockerOptions(route)).toThrow(/traefik/);
+    expect(() => assertSafeDockerOptions(route, { allowPrivileged: true })).toThrow(/traefik/);
+    expect(() => assertSafeDockerOptions(route, { allowProxyLabels: true })).not.toThrow();
+  });
+  it("the other reserved namespaces and the label file stay refused with proxy labels allowed", () => {
+    for (const bad of ["--label tugra.role=gpu-probe", "--label com.docker.compose.project=x", "--label com.docker.swarm.service.name=x", "--label-file /etc/x", "--name other"]) {
+      expect(() => assertSafeDockerOptions(bad, { allowProxyLabels: true })).toThrow();
+    }
+  });
+  it("allowing proxy labels relaxes nothing of the privileged class", () => {
+    expect(() => assertSafeDockerOptions("--privileged", { allowProxyLabels: true })).toThrow();
+    expect(() => assertSafeDockerOptions("-v /:/host", { allowProxyLabels: true })).toThrow();
+  });
+});

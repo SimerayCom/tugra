@@ -7,13 +7,14 @@ import { useAuth } from "../lib/auth";
 import { useT } from "../i18n/provider";
 import { ConfigCard, Checkbox, Field, TextInput, useSaveFeedback } from "./form";
 import { useConfirm } from "./confirm";
+import { ProxyLabelsToggle } from "./proxy-labels-toggle";
 
 /**
  * Raw docker-run flags for an app. The flags field was placeholder-only (no accessible name) and
  * its Save never gated on change; it now has a labelled Field and a dirty-gated Save. The
  * owner-only "allow privileged" toggle stays a confirm-gated switch above the editor.
  */
-export function DockerOptionsCard({ id, dockerOptions, allowPrivileged }: { id: string; dockerOptions: string | null; allowPrivileged: boolean }) {
+export function DockerOptionsCard({ id, dockerOptions, allowPrivileged, allowProxyLabels = false }: { id: string; dockerOptions: string | null; allowPrivileged: boolean; allowProxyLabels?: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const feedback = useSaveFeedback("apps.saved");
@@ -48,6 +49,7 @@ export function DockerOptionsCard({ id, dockerOptions, allowPrivileged }: { id: 
           <Checkbox checked={allowPrivileged} disabled={togglePriv.isPending} onChange={onTogglePriv} label={t("apps.privilegedToggle")} />
         </div>
       )}
+      <ProxyLabelsToggle id={id} allow={allowProxyLabels} />
       {allowPrivileged && <p role="alert" style={{ fontSize: 12, color: "var(--c-r)", margin: "0 0 12px", lineHeight: 1.5 }}>{t("apps.privilegedHint")}</p>}
       <Field label={t("apps.dockerOptionsLabel")}>
         <TextInput mono value={val} placeholder={t("apps.dockerOptionsPlaceholder")} onChange={(e) => setVal(e.target.value)} spellCheck={false} autoComplete="off" />

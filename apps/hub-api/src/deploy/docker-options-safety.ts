@@ -165,14 +165,16 @@ export function dockerOptionLabels(raw: string | null | undefined): { key: strin
   return out;
 }
 
-export function assertSafeDockerOptions(raw: string | null | undefined, opts: { allowPrivileged?: boolean } = {}): void {
+export function assertSafeDockerOptions(raw: string | null | undefined, opts: { allowPrivileged?: boolean; allowProxyLabels?: boolean } = {}): void {
   if (!raw || !raw.trim()) return;
   // Host-escape / privilege class is RELAXED only when the INSTANCE OWNER opted this app in
   // (Application.allowPrivilegedDockerOptions). The owner owns the box, so --privileged/--device/--cap-add/
   // host namespaces/host binds/docker.sock/--security-opt are their call. The Tugra-integrity class below
   // (traefik.* labels, --label-file, --name, --env-file) stays blocked REGARDLESS — those hijack Tugra's
-  // own routing/naming or read arbitrary host files, not a "my own box" prerogative (separate Dilim-2).
+  // own routing/naming or read arbitrary host files, not a "my own box" prerogative. traefik.* labels alone have their own
+  // instance-owner opt-in per app (Application.allowProxyLabels): the owner decides what may route on their proxy.
   const allow = opts.allowPrivileged === true;
+  const proxyLabels = opts.allowProxyLabels === true;
   const odd = INVISIBLE_OR_CONTROL.exec(raw);
   if (odd) throw disallowed(`a control or invisible character (${showName(odd[0])}) is not accepted in Docker options`);
   const tokens = tokenizeOrThrow(raw);
@@ -289,6 +291,7 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
         // The KEY is read by Go (Docker, Traefik): only printable ASCII, where its case rules and JavaScript's agree (see reserved-names.ts).
         if (!/^[\x20-\x7e]*$/.test(val.split("=")[0])) throw disallowed(`--label key "${showName(val.split("=")[0])}" is not plain ASCII`);
         if (val.split("=")[0].trim().toLowerCase().startsWith("traefik.")) {
+          if (proxyLabels) break; // the instance owner allowed this app's own proxy labels
           throw disallowed("--label in the traefik.* namespace (would hijack shared ingress routing)");
         }
         {

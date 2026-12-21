@@ -325,6 +325,7 @@ export const AppViewSchema = z.object({
   deployTimeoutSec: z.number().nullable(),
   dockerOptions: z.string().nullable(),
   allowPrivilegedDockerOptions: z.boolean(),
+  allowProxyLabels: z.boolean(),
   preDeployCommand: z.string().nullable(), // write-gated in view() (exec-power, may embed internal paths)
   postDeployCommand: z.string().nullable(),
   composeHookService: z.string().nullable(), // COMPOSE: the service the hooks run in — write-gated in view()
@@ -1009,6 +1010,17 @@ export class ApplicationsService {
     if (privilegedOptionsCarried(src)) {
       warnings.push("privileged_options_dropped");
     }
+    // The owner's proxy-label grant is not copied either: stored Docker options that need it are left out, and a compose file that
+    // uses traefik.* labels deploys only after the instance owner allows them for the clone.
+    let proxyOptionsDropped = false;
+    if (!src.allowPrivilegedDockerOptions && src.allowProxyLabels && src.dockerOptions) {
+      try {
+        assertSafeDockerOptions(src.dockerOptions);
+      } catch {
+        proxyOptionsDropped = true;
+      }
+    }
+    if (proxyOptionsDropped || (src.allowProxyLabels && src.source === "COMPOSE")) warnings.push("proxy_labels_not_granted");
     // Custom container labels are not privilege-bearing, so (unlike dockerOptions) they carry over to a classic or
     // swarm clone. A COMPOSE app cannot hold them (labels live in its YAML), so a stray value is dropped with a flag.
     const srcCustomLabels = this.storedCustomLabels(src.customLabels);
@@ -1140,7 +1152,7 @@ export class ApplicationsService {
           buildSecretsEnc: src.buildSecretsEnc,
           // The clone resets to non-privileged (allowPrivilegedDockerOptions defaults false), so NEVER copy
           // host-privileged options into it — they'd be unrunnable (deploy re-validates) and a silent escalation.
-          dockerOptions: src.allowPrivilegedDockerOptions ? null : src.dockerOptions,
+          dockerOptions: src.allowPrivilegedDockerOptions || proxyOptionsDropped ? null : src.dockerOptions,
           // Node-local DB-network opt-in is an invariant with same-server managed-DB links (not cloned), so a
           // cross-server clone would hold dbNetwork=true with zero links on a server that may have no managed
           // DB — reset it (the operator re-enables it after linking a DB on the new server).
@@ -1497,7 +1509,7 @@ export class ApplicationsService {
     if (app.source !== "GIT") return { built: false, reason: "not-git" };
     if (app.clusterId) return { built: false, reason: "swarm" };
     if (app.buildServerId) return { built: false, reason: "build-server" };
-    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
+    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
     this.assertStoredCustomLabels(app);
     const spec = this.toSpec(app);
     spec.markNonce = randomBytes(16).toString("hex"); // its own build cgroup: two early builds never share the `prebuild` version's
@@ -2956,7 +2968,7 @@ export class ApplicationsService {
       // Fail-closed: re-validate the STORED dockerOptions against the app's CURRENT privileged flag on every
       // deploy. If the owner revoked the override (or a path stored privileged options without the flag), the
       // deploy fails here instead of silently running --privileged/host binds again. No-op for COMPOSE/null.
-      assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
+      assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
       assertNoProxyNetworkAddress(app, app.dockerOptions); // a domained app's first network is the proxy's: no tenant-chosen address there
       if (app.source === "IMAGE" && app.image && foreignOwnedImage(app.image, app.id)) {
         throw new BadRequestException("this image is in a Tugra-owned local namespace (the private image of the hub or of another app): use an image from a registry");
@@ -3163,7 +3175,7 @@ export class ApplicationsService {
         {
           const stance = spec.composePolicy ?? STRICT_STANCE;
           const decision = decideViolations(
-            evaluateComposePolicy(rendered.compose, { gitCloneRoot: composeGitCloneDir(spec), project: composeProject(spec), hubNetworks: (spec.composeNetworks ?? []).map((r) => r.network) }),
+            evaluateComposePolicy(rendered.compose, { gitCloneRoot: composeGitCloneDir(spec), project: composeProject(spec), allowProxyLabels: !!spec.allowProxyLabels, hubNetworks: (spec.composeNetworks ?? []).map((r) => r.network) }),
             stance,
           );
           if (decision.blocking.length > 0) throw new BadRequestException(formatBlocking(decision.blocking, stance));
@@ -3601,7 +3613,7 @@ export class ApplicationsService {
     // Fail-closed, same as executeDeploy: a rollback re-runs the stored dockerOptions via `docker run`, so
     // re-validate them against the app's CURRENT privileged flag (covers the classic AND swarm paths, since
     // the clusterId branch below is reached only after this). A revoked override can never run here.
-    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
+    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
     this.assertStoredCustomLabels(app);
     const target = await this.prisma.deployment.findFirst({
       where: { id: targetDeploymentId, appId: id, status: "SUCCESS" },
@@ -3632,7 +3644,7 @@ export class ApplicationsService {
       return prior;
     }
     await this.ensureNoActiveDeploy(appId);
-    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
+    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
     this.assertStoredCustomLabels(app);
     const target = await this.prisma.deployment.findFirst({ where: { id: targetDeploymentId, appId, status: "SUCCESS" } });
     const plan = await this.resolveRollbackSource(app, target);
@@ -4219,7 +4231,7 @@ export class ApplicationsService {
   async buildLocalRunScript(appId: string, version: string): Promise<string> {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) throw new NotFoundException("application not found");
-    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
+    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
     this.assertStoredCustomLabels(app);
     const spec = this.toSpec(app);
     await this.attachNetworkGrants(app, spec);
@@ -4977,7 +4989,7 @@ export class ApplicationsService {
     // non-allowlisted --cap-add) — UNLESS the instance owner opted this app in (flag read from the DB row,
     // never the request, so a member can't self-grant). The traefik.*/--name/--env-file blocks still apply.
     // Shell-injection itself is neutralized at deploy time by dockerOptionsArgs.
-    assertSafeDockerOptions(dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
+    assertSafeDockerOptions(dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
     assertNoProxyNetworkAddress(app, dockerOptions);
     // A DB-network-linked app manages its own --network; a conflicting one here would be ambiguous.
     if (app.dbNetwork && hasNetworkOpt(dockerOptions)) {
@@ -5092,7 +5104,8 @@ export class ApplicationsService {
     let clearedOptions = false;
     if (!allow && app.dockerOptions) {
       try {
-        assertSafeDockerOptions(app.dockerOptions); // strict (no override) — do the stored options still pass?
+        // strict for the privileged class; the proxy-label grant is a separate switch and still counts
+        assertSafeDockerOptions(app.dockerOptions, { allowProxyLabels: app.allowProxyLabels });
       } catch {
         clearedOptions = true; // they're privileged → clear them so a later redeploy can't run them
       }
@@ -5102,6 +5115,27 @@ export class ApplicationsService {
       data: { allowPrivilegedDockerOptions: allow, ...(clearedOptions ? { dockerOptions: null } : {}) },
     });
     await this.audit.log({ actor: ownerId, action: "app.allow_privileged_docker_options.update", target: id, meta: { allow, clearedOptions } });
+  }
+
+  /**
+   * Flip the per-app proxy-label grant: this app's own `traefik.*` labels (in its Docker options or its compose file) are accepted.
+   * Such a label can route any hostname on the shared proxy, so it is INSTANCE-OWNER ONLY over a session, like the privileged gate
+   * (the controller enforces it). Turning it OFF clears stored Docker options that would no longer pass, as the privileged gate does;
+   * a compose file is the owner's text and is left as it is (its next deploy is refused with the reason).
+   */
+  async setAllowProxyLabels(ownerId: string, id: string, allow: boolean): Promise<void> {
+    const app = await this.prisma.application.findUnique({ where: { id } });
+    if (!app) throw new NotFoundException("app not found");
+    let clearedOptions = false;
+    if (!allow && app.dockerOptions) {
+      try {
+        assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
+      } catch {
+        clearedOptions = true;
+      }
+    }
+    await this.prisma.application.update({ where: { id }, data: { allowProxyLabels: allow, ...(clearedOptions ? { dockerOptions: null } : {}) } });
+    await this.audit.log({ actor: ownerId, action: "app.allow_proxy_labels.update", target: id, meta: { allow, clearedOptions } });
   }
 
   /** Set the pre/post-deploy hook commands. Arbitrary shell, so: write-gated, trimmed (empty → null to
@@ -5221,7 +5255,7 @@ export class ApplicationsService {
     if (app.source !== "COMPOSE") throw new BadRequestException("not a compose app");
     if (adoptedCompose(app)) throw new BadRequestException("this stack was adopted from files on the server; edit them there (Tugra runs them as they are)");
     // The volumes a converted stack keeps (an explicit `name:` of its old project's volume) are allowed exactly as the deploy allows them.
-    assertSafeCompose(composeFile, { keptVolumeNames: app.composeKeptVolumes ?? [] });
+    assertSafeCompose(composeFile, { keptVolumeNames: app.composeKeptVolumes ?? [], allowProxyLabels: app.allowProxyLabels });
     // A saved deploy hook targets one service: refuse a file that drops it (the hook would fail every deploy).
     if ((app.preDeployCommand || app.postDeployCommand) && app.composeHookService && !composeServiceNames(composeFile).includes(app.composeHookService)) {
       throw new BadRequestException(`the compose file removes service "${app.composeHookService}" used by a deploy hook`);
@@ -5550,7 +5584,7 @@ export class ApplicationsService {
       if (gitCompose) {
         // Display-only: the real assertSafeCompose still gates the deploy. A `${VAR}` bind can show a false warning.
         try {
-          assertSafeCompose(rendered.compose, { gitCloneRoot: composePreviewCloneRoot(app), project: composeProject({ id: app.id }), hubNetworks: [] });
+          assertSafeCompose(rendered.compose, { gitCloneRoot: composePreviewCloneRoot(app), project: composeProject({ id: app.id }), allowProxyLabels: app.allowProxyLabels, hubNetworks: [] });
         } catch (e) {
           if (e instanceof BadRequestException) warnings.push(e.message);
           else throw e;
@@ -7243,6 +7277,7 @@ export class ApplicationsService {
       composeExceptions: app.source === "COMPOSE" && isTrustedTemplateCompose(app) ? this.templateExceptionsFor(app.templateSlug as string) : [],
       composeKeptVolumes: app.source === "COMPOSE" ? (app.composeKeptVolumes ?? []) : [],
       allowHostBinds: !!app.allowPrivilegedDockerOptions,
+      allowProxyLabels: !!app.allowProxyLabels,
       allowPrivilegedDockerOptions: !!app.allowPrivilegedDockerOptions, // raw sockets (NET_RAW) stay only for an owner who opted in: deploy/net-raw.ts
       ...(app.source === "COMPOSE" && app.composeAdopt ? { composeAdopt: app.composeAdopt } : {}),
       healthCmd: app.healthCmd,
@@ -7686,6 +7721,7 @@ export class ApplicationsService {
       deployTimeoutSec: app.deployTimeoutSec,
       dockerOptions: app.dockerOptions,
       allowPrivilegedDockerOptions: app.allowPrivilegedDockerOptions,
+      allowProxyLabels: app.allowProxyLabels,
       // Hooks are deploy-time exec power and may embed internal paths → writer-only (like composeFile).
       preDeployCommand: canWrite ? app.preDeployCommand : null,
       postDeployCommand: canWrite ? app.postDeployCommand : null,

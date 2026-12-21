@@ -444,6 +444,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     project: proj,
     dataRoot: dir,
     allowHostBinds: !!app.allowHostBinds,
+    allowProxyLabels: !!app.allowProxyLabels,
     hubNetworks: (app.composeNetworks ?? []).map((r) => r.network),
     exceptions: new Set(app.composeExceptions ?? []),
     keptVolumeNames: app.composeKeptVolumes ?? [],

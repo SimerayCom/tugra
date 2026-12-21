@@ -16139,6 +16139,9 @@
                       "allowPrivilegedDockerOptions": {
                         "type": "boolean"
                       },
+                      "allowProxyLabels": {
+                        "type": "boolean"
+                      },
                       "preDeployCommand": {
                         "nullable": true,
                         "type": "string"
@@ -17028,6 +17031,7 @@
                       "deployTimeoutSec",
                       "dockerOptions",
                       "allowPrivilegedDockerOptions",
+                      "allowProxyLabels",
                       "preDeployCommand",
                       "postDeployCommand",
                       "composeHookService",
@@ -17742,6 +17746,9 @@
                       "type": "string"
                     },
                     "allowPrivilegedDockerOptions": {
+                      "type": "boolean"
+                    },
+                    "allowProxyLabels": {
                       "type": "boolean"
                     },
                     "preDeployCommand": {
@@ -18633,6 +18640,7 @@
                     "deployTimeoutSec",
                     "dockerOptions",
                     "allowPrivilegedDockerOptions",
+                    "allowProxyLabels",
                     "preDeployCommand",
                     "postDeployCommand",
                     "composeHookService",
@@ -19388,6 +19396,9 @@
                     "allowPrivilegedDockerOptions": {
                       "type": "boolean"
                     },
+                    "allowProxyLabels": {
+                      "type": "boolean"
+                    },
                     "preDeployCommand": {
                       "nullable": true,
                       "type": "string"
@@ -20277,6 +20288,7 @@
                     "deployTimeoutSec",
                     "dockerOptions",
                     "allowPrivilegedDockerOptions",
+                    "allowProxyLabels",
                     "preDeployCommand",
                     "postDeployCommand",
                     "composeHookService",
@@ -21037,6 +21049,9 @@
                     "allowPrivilegedDockerOptions": {
                       "type": "boolean"
                     },
+                    "allowProxyLabels": {
+                      "type": "boolean"
+                    },
                     "preDeployCommand": {
                       "nullable": true,
                       "type": "string"
@@ -21926,6 +21941,7 @@
                     "deployTimeoutSec",
                     "dockerOptions",
                     "allowPrivilegedDockerOptions",
+                    "allowProxyLabels",
                     "preDeployCommand",
                     "postDeployCommand",
                     "composeHookService",
@@ -33682,6 +33698,9 @@
                         "allowPrivilegedDockerOptions": {
                           "type": "boolean"
                         },
+                        "allowProxyLabels": {
+                          "type": "boolean"
+                        },
                         "preDeployCommand": {
                           "nullable": true,
                           "type": "string"
@@ -34571,6 +34590,7 @@
                         "deployTimeoutSec",
                         "dockerOptions",
                         "allowPrivilegedDockerOptions",
+                        "allowProxyLabels",
                         "preDeployCommand",
                         "postDeployCommand",
                         "composeHookService",
@@ -35187,6 +35207,9 @@
                       "type": "string"
                     },
                     "allowPrivilegedDockerOptions": {
+                      "type": "boolean"
+                    },
+                    "allowProxyLabels": {
                       "type": "boolean"
                     },
                     "preDeployCommand": {
@@ -36078,6 +36101,7 @@
                     "deployTimeoutSec",
                     "dockerOptions",
                     "allowPrivilegedDockerOptions",
+                    "allowProxyLabels",
                     "preDeployCommand",
                     "postDeployCommand",
                     "composeHookService",
@@ -36764,6 +36788,9 @@
                         "type": "string"
                       },
                       "allowPrivilegedDockerOptions": {
+                        "type": "boolean"
+                      },
+                      "allowProxyLabels": {
                         "type": "boolean"
                       },
                       "preDeployCommand": {
@@ -37655,6 +37682,7 @@
                       "deployTimeoutSec",
                       "dockerOptions",
                       "allowPrivilegedDockerOptions",
+                      "allowProxyLabels",
                       "preDeployCommand",
                       "postDeployCommand",
                       "composeHookService",
@@ -38426,6 +38454,9 @@
                       "type": "string"
                     },
                     "allowPrivilegedDockerOptions": {
+                      "type": "boolean"
+                    },
+                    "allowProxyLabels": {
                       "type": "boolean"
                     },
                     "preDeployCommand": {
@@ -39317,6 +39348,7 @@
                     "deployTimeoutSec",
                     "dockerOptions",
                     "allowPrivilegedDockerOptions",
+                    "allowProxyLabels",
                     "preDeployCommand",
                     "postDeployCommand",
                     "composeHookService",
@@ -41143,6 +41175,115 @@
           }
         ],
         "summary": "Allow privileged host options and raw sockets for an app (instance owner only)",
+        "tags": [
+          "applications"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/allow-proxy-labels": {
+      "put": {
+        "description": "Instance owner, over a session (never a token). Turns on, for this app only: `traefik.*` labels in its Docker options (`--label`) and in its compose file. Such a label can declare any router on the shared proxy, including one for a hostname another app serves, which is why only the owner may allow it. `tugra.*` and `com.docker.*` labels stay refused. Turning it off clears stored Docker options that no longer pass; a compose file is left as it is and its next deploy is refused with the reason. Recorded in the audit log. Applies on the next deploy.",
+        "operationId": "AppPrivilegedController_setProxyLabels",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "allow": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "allow"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Allow the app's own traefik.* labels (instance owner only)",
         "tags": [
           "applications"
         ]
@@ -43060,6 +43201,9 @@
                     "allowPrivilegedDockerOptions": {
                       "type": "boolean"
                     },
+                    "allowProxyLabels": {
+                      "type": "boolean"
+                    },
                     "preDeployCommand": {
                       "nullable": true,
                       "type": "string"
@@ -43949,6 +44093,7 @@
                     "deployTimeoutSec",
                     "dockerOptions",
                     "allowPrivilegedDockerOptions",
+                    "allowProxyLabels",
                     "preDeployCommand",
                     "postDeployCommand",
                     "composeHookService",

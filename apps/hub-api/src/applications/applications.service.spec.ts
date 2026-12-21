@@ -2554,6 +2554,52 @@ describe("ApplicationsService", () => {
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { dockerOptions: null } }));
   });
 
+  describe("the owner's proxy-label grant (traefik.* labels for this app only)", () => {
+    const route = "--label traefik.http.routers.custom.rule=Host(`app.example.com`)";
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const setup = (row: Record<string, unknown>) => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...app, ...row }), update }, deployment: { findFirst: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService;
+      return { update, svc: make(prisma, access, {} as AgentWsServer) };
+    };
+
+    it("a member saves traefik.* Docker options only when the owner allowed them for the app; the privileged grant does not allow them", async () => {
+      await expect(setup({ allowProxyLabels: false }).svc.setDockerOptions("u1", "app1", route)).rejects.toThrow(/traefik/);
+      await expect(setup({ allowProxyLabels: false, allowPrivilegedDockerOptions: true }).svc.setDockerOptions("u1", "app1", route)).rejects.toThrow(/traefik/);
+      const ok = setup({ allowProxyLabels: true });
+      await ok.svc.setDockerOptions("u1", "app1", route);
+      expect(ok.update).toHaveBeenCalledWith(expect.objectContaining({ data: { dockerOptions: route } }));
+      await expect(setup({ allowProxyLabels: true }).svc.setDockerOptions("u1", "app1", "--label tugra.role=gpu-probe")).rejects.toThrow(/tugra/);
+    });
+
+    it("turning the grant off clears stored options that need it, keeps the ones that do not, and is audited", async () => {
+      const off = setup({ allowProxyLabels: true, dockerOptions: `${route} --dns 1.1.1.1` });
+      await off.svc.setAllowProxyLabels("owner", "app1", false);
+      expect(off.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowProxyLabels: false, dockerOptions: null } });
+      const keep = setup({ allowProxyLabels: true, dockerOptions: "--dns 1.1.1.1" });
+      await keep.svc.setAllowProxyLabels("owner", "app1", false);
+      expect(keep.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowProxyLabels: false } });
+      const on = setup({ allowProxyLabels: false, dockerOptions: null });
+      await on.svc.setAllowProxyLabels("owner", "app1", true);
+      expect(on.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowProxyLabels: true } });
+      expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ actor: "owner", action: "app.allow_proxy_labels.update", target: "app1", meta: { allow: true, clearedOptions: false } }));
+    });
+
+    it("turning the PRIVILEGED grant off keeps the traefik.* options the proxy-label grant still allows", async () => {
+      const t = setup({ allowPrivilegedDockerOptions: true, allowProxyLabels: true, dockerOptions: route });
+      await t.svc.setAllowPrivilegedDockerOptions("owner", "app1", false);
+      expect(t.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowPrivilegedDockerOptions: false } });
+    });
+
+    it("a compose file with traefik.* labels is saved only with the grant (tugra.* never)", async () => {
+      const compose = "services:\n  web:\n    image: nginx:1\n    labels:\n      traefik.enable: \"true\"\n";
+      const base = { source: "COMPOSE", composeAdopt: null, preDeployCommand: null, postDeployCommand: null };
+      await expect(setup({ ...base, allowProxyLabels: false }).svc.setComposeFile("u1", "app1", compose)).rejects.toThrow(/traefik/);
+      await expect(setup({ ...base, allowProxyLabels: true }).svc.setComposeFile("u1", "app1", compose)).resolves.toBeUndefined();
+      await expect(setup({ ...base, allowProxyLabels: true }).svc.setComposeFile("u1", "app1", compose.replace("traefik.enable", "tugra.role"))).rejects.toThrow(/tugra/);
+    });
+  });
+
   it("rejects dockerOptions with an unterminated quote (early 400, not a failed deploy later)", async () => {
     const update = jest.fn().mockResolvedValue({});
     const prisma = {
@@ -6587,6 +6633,30 @@ describe("ApplicationsService.clone", () => {
     expect((await run({}, undefined, mkInv([]))).warnings).not.toContain(W); // same-server clone
     expect((await run({ gpus: null }, "s2", mkInv([]))).warnings).not.toContain(W); // no GPU requested
     expect((await run({ clusterId: "c1" }, "s2", mkInv([]))).warnings).not.toContain(W); // cluster source
+  });
+
+  it("does not copy the owner's proxy-label grant: options that need it are left out and the clone is told; other options are kept", async () => {
+    const cloneOf = async (row: Record<string, unknown>) => {
+      const create = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ ...data, id: "clone1", createdAt: new Date() }));
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...src, ...row }), create },
+        server: { findUnique: jest.fn().mockResolvedValue(server) },
+        appIcon: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() },
+        scheduledTask: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
+        volumeBackupPolicy: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
+      } as unknown as PrismaService;
+      const res = await make(prisma, {}, {} as AgentWsServer).clone("u1", "src1", {});
+      return { res, data: create.mock.calls[0][0].data as Record<string, unknown> };
+    };
+    const needs = await cloneOf({ allowProxyLabels: true, dockerOptions: "--label traefik.enable=true" });
+    expect(needs.res.warnings).toContain("proxy_labels_not_granted");
+    expect(needs.data.dockerOptions).toBeNull();
+    expect(needs.data.allowProxyLabels).toBeUndefined(); // the grant itself is never copied
+    const plain = await cloneOf({ allowProxyLabels: true, dockerOptions: "--dns 1.1.1.1" });
+    expect(plain.res.warnings).not.toContain("proxy_labels_not_granted");
+    expect(plain.data.dockerOptions).toBe("--dns 1.1.1.1");
+    const ungranted = await cloneOf({ allowProxyLabels: false, dockerOptions: "--dns 1.1.1.1" });
+    expect(ungranted.res.warnings).not.toContain("proxy_labels_not_granted");
   });
 
   it("flags dropped privileged options with the machine key (not prose)", async () => {

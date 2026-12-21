@@ -1758,6 +1758,8 @@ model Application {
   // box). Settable ONLY by the instance owner over a session (never a PAT / apps:config member). The
   // Tugra-integrity flags (traefik.* labels, --name, --env-file) stay blocked regardless.
   allowPrivilegedDockerOptions Boolean              @default(false)
+  // INSTANCE-OWNER opt-in: this app's own traefik.* labels (Docker options, compose) are accepted. Off for every app.
+  allowProxyLabels             Boolean              @default(false)
   // true for every app that existed when the compose policy was introduced: its running containers are untouched, and its NEXT
   // deploy is judged under the exception / grace rules (compose-policy-rules.ts). false (the default) = a new app, held to the
   // whole policy from its first deploy with no exception.

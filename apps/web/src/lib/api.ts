@@ -2352,6 +2352,13 @@ export const api = {
       body: JSON.stringify({ allow }),
     });
   },
+  // Instance-owner only (the hub enforces session + owner): accept this app's own traefik.* labels.
+  setAppAllowProxyLabels(id: string, allow: boolean) {
+    return apiFetch<{ ok: true }>(`/apps/${id}/allow-proxy-labels`, {
+      method: "PUT",
+      body: JSON.stringify({ allow }),
+    });
+  },
   setAppDeployHooks(id: string, hooks: { preDeployCommand: string | null; postDeployCommand: string | null; composeHookService?: string | null }) {
     return apiFetch<{ ok: true }>(`/apps/${id}/deploy-hooks`, {
       method: "PUT",

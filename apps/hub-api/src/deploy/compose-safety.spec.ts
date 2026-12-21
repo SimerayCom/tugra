@@ -558,3 +558,26 @@ describe("volumes a converted stack keeps (keptVolumeNames)", () => {
     expect(() => assertSafeCompose("services:\n  app:\n    image: nginx\nnetworks:\n  back:\n    name: shop_back\n", { keptVolumeNames: ["shop_back"] })).toThrow(/explicit name/);
   });
 });
+
+describe("assertSafeCompose — owner-approved proxy labels", () => {
+  const withLabels = (labels: string) => `services:\n  web:\n    image: nginx:1\n    labels:\n${labels}`;
+  const route = withLabels('      traefik.http.routers.custom.rule: "Host(`app.example.com`)"\n      traefik.http.services.custom.loadbalancer.server.port: "80"\n');
+  it("traefik.* service labels (and deploy.labels) are refused unless the owner allowed proxy labels for the app", () => {
+    expect(() => assertSafeCompose(route)).toThrow(/traefik/);
+    expect(() => assertSafeCompose(route, { allowHostBinds: true })).toThrow(/traefik/);
+    expect(() => assertSafeCompose(route, { allowProxyLabels: true })).not.toThrow();
+    const deployLabels = "services:\n  web:\n    image: nginx:1\n    deploy:\n      labels:\n        traefik.enable: \"true\"\n";
+    expect(() => assertSafeCompose(deployLabels)).toThrow(/traefik/);
+    expect(() => assertSafeCompose(deployLabels, { allowProxyLabels: true })).not.toThrow();
+  });
+  it("the other reserved namespaces stay refused, and a network or volume never carries a traefik.* label", () => {
+    for (const k of ["tugra.role", "com.docker.compose.project", "com.docker.stack.namespace"]) {
+      expect(() => assertSafeCompose(withLabels(`      ${k}: x\n`), { allowProxyLabels: true })).toThrow(/reserved/);
+    }
+    const net = "services:\n  web:\n    image: nginx:1\nnetworks:\n  n:\n    labels:\n      traefik.enable: \"true\"\n";
+    expect(() => assertSafeCompose(net, { allowProxyLabels: true })).toThrow(/reserved/);
+  });
+  it("an interpolated label key is still refused with proxy labels allowed", () => {
+    expect(() => assertSafeCompose(withLabels('      "${P:-traefik.}x": "1"\n'), { allowProxyLabels: true })).toThrow(/interpolation/);
+  });
+});

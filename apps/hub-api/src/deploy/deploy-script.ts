@@ -351,6 +351,8 @@ export interface AppSpec {
   /** For a COMPOSE app: the instance owner's per-app override (`allowPrivilegedDockerOptions`): host binds outside the
    *  app's own data folder are accepted. */
   allowHostBinds?: boolean;
+  /** The instance owner's per-app opt-in (`allowProxyLabels`): the app's own `traefik.*` labels are accepted. */
+  allowProxyLabels?: boolean;
 }
 
 /** One hub-owned network attachment of a compose service (see {@link AppSpec.composeNetworks}). */

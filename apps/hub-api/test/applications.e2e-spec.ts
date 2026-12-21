@@ -1855,6 +1855,32 @@ describe("Applications / deploy (e2e)", () => {
     expect(runLine()).toContain("--cap-add");
   });
 
+  it("traefik.* labels: a member cannot add them or grant them; the owner's per-app grant lets them reach docker run", async () => {
+    const auth = { Authorization: `Bearer ${token}` };
+    const created = await request(app.getHttpServer()).post("/apps").set(auth).send({ name: "proxylabels", serverId, image: "nginx:alpine", hostPort: 8138 }).expect(201);
+    const id = created.body.id;
+    expect(created.body.allowProxyLabels).toBe(false);
+    const route = "--label traefik.http.routers.extra.rule=Host(`extra.example.com`)";
+    const refused = await request(app.getHttpServer()).put(`/apps/${id}/docker-options`).set(auth).send({ dockerOptions: route }).expect(400);
+    expect(JSON.stringify(refused.body)).toMatch(/traefik/);
+    // a token never grants it (session + instance owner only), and the privileged grant does not include it
+    await request(app.getHttpServer()).put(`/apps/${id}/allow-proxy-labels`).set(auth).send({ allow: true }).expect(403);
+    await prisma.application.update({ where: { id }, data: { allowPrivilegedDockerOptions: true } });
+    await request(app.getHttpServer()).put(`/apps/${id}/docker-options`).set(auth).send({ dockerOptions: route }).expect(400);
+    // the owner's grant (what that endpoint sets): the label is accepted and reaches the run line; tugra.* stays refused
+    await prisma.application.update({ where: { id }, data: { allowProxyLabels: true } });
+    await request(app.getHttpServer()).put(`/apps/${id}/docker-options`).set(auth).send({ dockerOptions: "--label tugra.role=x" }).expect(400);
+    await request(app.getHttpServer()).put(`/apps/${id}/docker-options`).set(auth).send({ dockerOptions: route }).expect(200);
+    const view = await request(app.getHttpServer()).get(`/apps/${id}`).set(auth).expect(200);
+    expect(view.body.allowProxyLabels).toBe(true);
+    commands.length = 0;
+    nextExit = 0;
+    await request(app.getHttpServer()).post(`/apps/${id}/deploy`).set(auth).expect(200);
+    await sleep(200);
+    const runLine = commands.join("\n").split("\n").find((l) => l.includes(`docker run -d --name tugra_${id}`)) ?? "";
+    expect(runLine).toContain("traefik.http.routers.extra.rule");
+  });
+
   it("deploys a host-port app via recreate and auto-rolls-back on a failed health gate (exit 3)", async () => {
     const created = await request(app.getHttpServer())
       .post("/apps")

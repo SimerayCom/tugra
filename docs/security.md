@@ -159,6 +159,12 @@ Every container Tugra runs for an app shares Docker networks with other apps and
   Docker's default capabilities (raw sockets included) and `cap_add: [NET_RAW]` / `--cap-add NET_RAW` are accepted. Nobody else can ask
   for the capability in a compose file or in Docker options; a hub-verified catalog template may carry it only in its reviewed exceptions
   (none do today). A service that adds the capability itself is left as it is: Docker will not drop what a container is told to add.
+- **`traefik.*` labels are refused unless the instance owner allows them for the app.** A `traefik.*` label on a container declares
+  a router on the shared proxy, for any hostname, so a member could point another team's name at their own container. Nobody can add one
+  in Docker options or a compose file unless the instance owner turns on the app's *Allow this app's own traefik.\* labels* setting
+  (`PUT /apps/:id/allow-proxy-labels`, session only, never a token, audited). It is separate from the privileged switch above, which does
+  not include it. `tugra.*` and `com.docker.*` labels, network and volume labels and `--label-file` stay refused with it on. Turning it
+  off clears stored Docker options that need it; a clone or a copy of the app does not inherit it.
 - **Compose stacks adopted from Coolify keep their own files until they are taken over.** Tugra does not rewrite a stack it only adopted,
   so the drop is not added to it: an adopted stack keeps `NET_RAW` until you take it over. This is an open exception, not a design goal.
 - **Names that belong to Tugra are reserved.** A tenant cannot use `tugra-` / `tugra_` names (the ingress proxy answers to `tugra-proxy`)

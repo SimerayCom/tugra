@@ -2308,6 +2308,8 @@ export interface Application {
   dockerOptions: string | null;
   /** Instance-owner opted this app into privileged docker options (--privileged, host devices, docker.sock…). Default false. */
   allowPrivilegedDockerOptions: boolean;
+  /** The instance owner allowed this app's own traefik.* labels (Docker options, compose file). */
+  allowProxyLabels: boolean;
   // Pre/post-deploy hook commands (writer-only in the API → null for read-only members). Single-server apps.
   preDeployCommand: string | null;
   postDeployCommand: string | null;

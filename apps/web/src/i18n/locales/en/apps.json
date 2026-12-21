@@ -484,6 +484,7 @@
   "cloneWarn_tasks_disabled": "Scheduled tasks were copied disabled.",
   "cloneWarn_cpuset_reset": "CPU pinning was cleared because the target server has fewer cores.",
   "cloneWarn_privileged_options_dropped": "Privileged Docker options were not copied; the clone starts non-privileged and an owner can re-enable them.",
+  "cloneWarn_proxy_labels_not_granted": "The owner's grant for traefik.* labels was not copied: Docker options that need it were left out, and a compose file that uses such labels deploys only after the instance owner allows them for the clone.",
   "cloneWarn_other": "Some settings were not copied; review the clone before deploying.",
   "start": "Start",
   "starting": "Starting…",
@@ -1606,5 +1607,10 @@
   "moveWarn_source_container_kept": "The new server did not answer for the app through its own address, so the old container was kept, stopped, on the old server, where its names still point. Once you have checked the app and moved its names, remove the old copy from the move; otherwise it goes when the archive expires.",
   "moveWarn_temp_probe_failed": "The new server did not answer for {hostname} through its own address (HTTP {status}). The name is left where it is: nothing was changed for it. Check the app on the new server, then point the name at it yourself.",
   "moveWarn_temp_check_differs": "The new server answers differently from the old one for: {hostnames}.",
-  "moveWarn_dns_review_required": "These names need a person to look at their DNS, nothing was changed for them: {hostnames}."
+  "moveWarn_dns_review_required": "These names need a person to look at their DNS, nothing was changed for them: {hostnames}.",
+  "proxyLabelsTitle": "Proxy labels",
+  "proxyLabelsToggle": "Allow this app's own traefik.* labels (owner only)",
+  "proxyLabelsHint": "traefik.* labels from this app's Docker options or compose file are applied to the shared proxy. A label can route any hostname, including one another app serves. tugra.* and com.docker.* labels stay refused.",
+  "proxyLabelsConfirmTitle": "Allow traefik.* labels for this app?",
+  "proxyLabelsConfirmBody": "Labels you add to this app can declare routers on the shared proxy, for any hostname, including those of other apps and teams. Turning it off later clears Docker options that need it; a compose file that uses them will not deploy until they are removed."
 }
