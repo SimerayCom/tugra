@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { adoptedCheckName } from "./network-grant-script";
 import {
   buildComposeDownScript,
@@ -222,6 +226,38 @@ describe("compose-script", () => {
     const downKeep = buildComposeDownScript(base, { volumes: false });
     expect(downKeep).toContain("down 2>/dev/null");
     expect(downKeep).not.toContain("down -v");
+  });
+
+  describe("down of a stack that kept volumes from before it was converted", () => {
+    /** Runs the script's own-volume line in real bash against a docker stand-in that lists `vols` and records every `volume rm`. */
+    const removed = (script: string, vols: string[]): string[] => {
+      const line = script.split("\n").find((l) => l.startsWith("for TUGRA_V in "));
+      if (!line) return [];
+      const dir = mkdtempSync(join(tmpdir(), "kept-vol-"));
+      try {
+        const log = join(dir, "rm.log");
+        writeFileSync(join(dir, "docker"), `#!/bin/sh\nif [ "$1 $2" = "volume ls" ]; then printf '%s\\n' ${vols.map((v) => `'${v}'`).join(" ")}; exit 0; fi\nif [ "$1 $2" = "volume rm" ]; then echo "$3" >> '${log}'; fi\n`, { mode: 0o755 });
+        const r = spawnSync("bash", ["-c", line], { env: { PATH: `${dir}:${process.env.PATH}` }, encoding: "utf8" });
+        expect(r.status).toBe(0);
+        return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    it("goes down without -v, then removes only the volumes the stack itself created, never a kept one", () => {
+      const down = buildComposeDownScript(base, { volumes: true, keepVolumeNames: ["shop_data", "shop.media"] });
+      expect(down).not.toContain("down -v");
+      expect(down).toContain(`--filter label=com.docker.compose.project=${composeProject(base)}`);
+      expect(removed(down, ["tugra_abc_cache", "shop_data", "shop.media", "tugra_abc_db"])).toEqual(["tugra_abc_cache", "tugra_abc_db"]);
+    });
+
+    it("keeps every volume when the owner keeps volumes, and removes nothing when a kept name is not a plain volume name", () => {
+      expect(removed(buildComposeDownScript(base, { volumes: false, keepVolumeNames: ["shop_data"] }), ["tugra_abc_cache"])).toEqual([]);
+      const odd = buildComposeDownScript(base, { volumes: true, keepVolumeNames: ["shop data;rm"] });
+      expect(odd).not.toContain("down -v");
+      expect(removed(odd, ["tugra_abc_cache"])).toEqual([]);
+    });
   });
 
   it("start/restart manage the whole compose stack", () => {

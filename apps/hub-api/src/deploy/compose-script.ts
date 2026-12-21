@@ -619,6 +619,9 @@ export function parseContainers(output: string): ContainerInfo[] {
     .filter((c) => c.name);
 }
 
+/** A Docker volume name as Docker accepts it (and nothing a shell would read as more than a word). */
+const VOLUME_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
+
 /** Tail the running container's logs (compose: whole stack; else the app container). */
 export function buildLogsScript(app: AppSpec, tail = 200): string {
   const n = Math.max(1, Math.min(2000, Math.floor(tail)));
@@ -630,12 +633,18 @@ export function buildLogsScript(app: AppSpec, tail = 200): string {
 
 export function buildComposeDownScript(
   app: AppSpec,
-  opts: { volumes?: boolean } = {},
+  opts: { volumes?: boolean; keepVolumeNames?: readonly string[] } = {},
 ): string {
   const adopted = adoptedCompose(app);
   // An adopted project is the user's own: removing it never deletes its volumes and never removes its directory.
   if (adopted) return adoptedComposeScript(adopted, "down");
-  const vol = opts.volumes ? " -v" : "";
+  // A converted stack's kept volumes (the customer's own data from before) must outlive it: `down -v` would take them, so the stack goes
+  // down without it and then only the volumes THIS project created (its Compose label) are removed, never a kept name. A kept name that
+  // is not a plain volume name removes nothing at all.
+  const keep = opts.keepVolumeNames ?? [];
+  const selective = !!opts.volumes && keep.length > 0;
+  const keepSafe = keep.every((n) => VOLUME_NAME_RE.test(n));
+  const vol = opts.volumes && !selective ? " -v" : "";
   const { pre, prefix } = composeOpEnv(app);
   const envf = opEnvFile(composeOpEnvPath(app));
   const art = composeArtifact(app);
@@ -647,8 +656,13 @@ export function buildComposeDownScript(
     ...gatedLifecycle(
       artifactGate(art.file, art.marker),
       `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}down${vol} 2>/dev/null || true`,
-      labelLifecycleSteps(composeProject(app), art.workingDir, { kind: "down", volumes: !!opts.volumes }),
+      labelLifecycleSteps(composeProject(app), art.workingDir, { kind: "down", volumes: !!opts.volumes && !selective }),
     ),
+    ...(selective && keepSafe
+      ? [
+          `for TUGRA_V in $(docker volume ls -q --filter label=com.docker.compose.project=${composeProject(app)} 2>/dev/null); do case "$TUGRA_V" in ${keep.map(shq).join("|")}) ;; *) docker volume rm "$TUGRA_V" >/dev/null 2>&1 || true ;; esac; done`,
+        ]
+      : []),
     `rm -rf ${composeOpDir(app)} 2>/dev/null || true`,
   ].join("\n");
 }

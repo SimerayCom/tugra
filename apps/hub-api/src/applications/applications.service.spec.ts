@@ -11080,20 +11080,25 @@ describe("ApplicationsService — app move guards", () => {
         return { sent, log, prisma, svc };
       }
 
-      it("the default delete (volumes not opted out) runs the stack down WITHOUT -v and names the kept volumes in the audit", async () => {
+      it("the default delete (volumes not opted out) runs the stack down WITHOUT -v, removes only its own volumes, and names the kept ones in the audit", async () => {
         const t = mkConverted(converted);
         await t.svc.remove("u1", "app1");
         const down = t.sent.find((c) => c.includes("compose")) ?? "";
         expect(down).toContain("down");
-        expect(down).not.toMatch(/down -v|docker volume rm/);
+        expect(down).not.toContain("down -v");
+        expect(down).toMatch(/case "\$TUGRA_V" in 'shop_data'\) ;;/); // the kept volume is skipped by name; the rest of the project's go
         expect(t.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.remove", meta: { keptVolumesLeftOnServer: ["shop_data"] } }));
         expect((t.prisma.application.delete as jest.Mock)).toHaveBeenCalled();
       });
 
-      it("an explicit keepVolumes: false does not change that either", async () => {
+      it("an explicit keepVolumes: false does not change that either; keepVolumes: true removes no volume at all", async () => {
         const t = mkConverted(converted);
         await t.svc.remove("u1", "app1", { keepVolumes: false });
-        expect(t.sent.some((c) => /down -v|docker volume rm/.test(c))).toBe(false);
+        expect(t.sent.some((c) => c.includes("down -v"))).toBe(false);
+        expect(t.sent.some((c) => c.includes("'shop_data') ;;"))).toBe(true);
+        const k = mkConverted(converted);
+        await k.svc.remove("u1", "app1", { keepVolumes: true });
+        expect(k.sent.some((c) => /down -v|docker volume rm/.test(c))).toBe(false);
       });
 
       it("a compose app that kept nothing still removes its volumes on delete, with no kept-volume audit meta", async () => {

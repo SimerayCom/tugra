@@ -4132,12 +4132,12 @@ export class ApplicationsService {
       // files are left exactly as they are (no compose down, no volume removal).
       const unregisterOnly = app.source === "COMPOSE" && !!adoptedCompose(app);
       // A converted stack's kept volumes are the customer's own pre-existing data: `down -v` would delete them, so a stack that has
-      // any is taken down without `-v` (every volume stays on the server) and the audit names what was left.
+      // any is taken down without `-v`, only the volumes the stack itself created are removed, and the audit names what was left.
       const keptVolumes = app.source === "COMPOSE" ? (app.composeKeptVolumes ?? []) : [];
       leftVolumes = keptVolumes;
       let cmd =
         app.source === "COMPOSE"
-          ? buildComposeDownScript(await this.composeOpSpec(app), { volumes: !opts.keepVolumes && keptVolumes.length === 0 })
+          ? buildComposeDownScript(await this.composeOpSpec(app), { volumes: !opts.keepVolumes, keepVolumeNames: keptVolumes })
           : `${buildRemoveScript(app, opts.keepVolumes ? [] : this.appVolumes(app), { networks: prunedNetworks })}\n${buildInvocationDirsRemoveScript(app)}`;
       // removeImages: also drop the app's OWN locally-stored image tags (tugra_<appId>:*) to reclaim disk.
       // IMAGE/GIT only — a COMPOSE app's images are its upstream/compose-built tags, not in this namespace,

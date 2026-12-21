@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Object backups** find a MinIO server that names its own entrypoint, and back up a stack's one MinIO server rather than a bucket-setup container on the same image.
 - **`TUGRA_PROXY_CIDR`** stays in the panel after an app's domain is removed, so it can be turned off.
 - **Swarm apps refuse extra ports**, which a swarm service never published: setting them is refused, an app that has them is not moved to a cluster until they are removed, and the panel shows the card on a swarm app only to clear stored ones.
+- **Deleting a converted compose app** removes the volumes the stack created itself again; the volumes it kept from before the conversion stay on the server, as before.
 
 ## [0.1.0-beta.100] - 2026-12-21
 
