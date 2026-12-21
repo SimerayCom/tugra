@@ -8,6 +8,12 @@ describe("minioCredentials", () => {
     expect(minioCredentials({ X_MINIO_ROOT_USER: "xu", X_MINIO_ROOT_PASSWORD: "xp" })).toEqual({ accessKey: "xu", secretKey: "xp" });
   });
 
+  it("Mahzen's own names, which win over MinIO's as they do in Mahzen itself; a MinIO env carried over unchanged still works", () => {
+    expect(minioCredentials({ MAHZEN_ROOT_USER: "m", MAHZEN_ROOT_PASSWORD: "mp" })).toEqual({ accessKey: "m", secretKey: "mp" });
+    expect(minioCredentials({ MAHZEN_ROOT_USER: "m", MAHZEN_ROOT_PASSWORD: "mp", MINIO_ROOT_USER: "root", MINIO_ROOT_PASSWORD: "pw" })).toEqual({ accessKey: "m", secretKey: "mp" });
+    expect(minioCredentials({ MAHZEN_ROOT_USER: "m", MINIO_ROOT_USER: "root", MINIO_ROOT_PASSWORD: "pw" })).toEqual({ accessKey: "root", secretKey: "pw" });
+  });
+
   it("skips a pair whose value is still an unresolved reference and falls through to the next", () => {
     expect(minioCredentials({ MINIO_ROOT_USER: "${SERVICE_USER_MINIO}", MINIO_ROOT_PASSWORD: "$SERVICE_PASSWORD_MINIO", SERVICE_USER_MINIO: "u", SERVICE_PASSWORD_MINIO: "p" })).toEqual({ accessKey: "u", secretKey: "p" });
   });
@@ -40,6 +46,14 @@ describe("MinIO app detection", () => {
     expect(isMinioServerImage("minio/mc:latest")).toBe(false);
     expect(isMinioServerImage("some/minio-console")).toBe(false);
     expect(isMinioServerImage("postgres:16")).toBe(false);
+  });
+
+  it("Mahzen in MinIO's place, from any registry, by exact repository name", () => {
+    for (const i of ["ghcr.io/simeraycom/mahzen", "ghcr.io/simeraycom/mahzen:0.1.0-beta.1", "GHCR.IO/SimerayCom/Mahzen:latest", "mahzen", "mahzen@sha256:" + "a".repeat(64), "registry.example.com/mirror/mahzen:1"]) expect(isMinioServerImage(i)).toBe(true);
+    for (const i of ["ghcr.io/simeraycom/mahzen-console", "ghcr.io/simeraycom/mahzenx:1", "nginx:mahzen", "example/notmahzen"]) expect(isMinioServerImage(i)).toBe(false);
+    const adopt = { services: [{ name: "storage", image: "ghcr.io/simeraycom/mahzen:0.1.0" }, { name: "createbuckets", image: "minio/mc" }] };
+    expect(minioServices({ source: "COMPOSE", image: null, composeFile: null, composeAdopt: adopt })).toEqual(["storage"]);
+    expect(runsMinio({ source: "IMAGE", image: "ghcr.io/simeraycom/mahzen:0.1.0", composeFile: null, composeAdopt: null })).toBe(true);
   });
 
   it("an IMAGE app, an adopted compose project, and a stored compose file", () => {

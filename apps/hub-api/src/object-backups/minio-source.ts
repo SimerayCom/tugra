@@ -4,12 +4,16 @@ import { containerName } from "../deploy/deploy-script";
 /**
  * How a Tugra app that runs MinIO is recognised, where its root credentials live and how the helper reaches it. Pure.
  *
+ * Mahzen (ghcr.io/simeraycom/mahzen) replaces MinIO in place: the same S3 API on the same port, and it reads MAHZEN_ROOT_* first and
+ * MinIO's own names after them, so an app that moved from a MinIO image to Mahzen keeps its object backups.
+ *
  * The credentials are the MinIO ROOT pair in the app's own (encrypted) env. The names vary with where the stack came from:
  * the MinIO image itself uses MINIO_ROOT_USER / MINIO_ROOT_PASSWORD (older: MINIO_ACCESS_KEY / MINIO_SECRET_KEY), a Coolify
  * service template generates SERVICE_USER_MINIO / SERVICE_PASSWORD_MINIO and points MINIO_ROOT_* at them. A value that is still
  * an unresolved reference (`${SERVICE_USER_MINIO}`, `$SERVICE_...`) is skipped, so the next pair is tried.
  */
 export const MINIO_CRED_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["MAHZEN_ROOT_USER", "MAHZEN_ROOT_PASSWORD"], // Mahzen's own names win, as they do in Mahzen itself (cmd/mahzen/main.go)
   ["MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"],
   ["MINIO_ACCESS_KEY", "MINIO_SECRET_KEY"],
   ["SERVICE_USER_MINIO", "SERVICE_PASSWORD_MINIO"],
@@ -38,9 +42,12 @@ export function readAppEnv(row: { env: unknown; envEnc: string | null }, decrypt
 }
 
 const MINIO_IMAGE = /minio/i;
-/** An image that is the MinIO server (not the `mc` client image, not a console-only image). */
+/** The Mahzen server image (any registry or mirror): the repository's last part is exactly `mahzen`. */
+const MAHZEN_IMAGE = /(^|\/)mahzen([:@]|$)/;
+/** An image that is the MinIO server, or Mahzen in its place (not the `mc` client image, not a console-only image). */
 export function isMinioServerImage(image: string): boolean {
   const i = image.toLowerCase();
+  if (MAHZEN_IMAGE.test(i)) return true;
   return MINIO_IMAGE.test(i) && !/(^|\/)mc([:@]|$)/.test(i) && !/console/.test(i);
 }
 

@@ -104,6 +104,14 @@ describe("object backup scripts: no secret on any argv", () => {
     expect(container).not.toContain("com.docker.compose.project");
   });
 
+  it("with no service named, the first MinIO or Mahzen server container of the project is found by its image (never mc, never a console)", () => {
+    const line = buildObkStartScript({ runId: RUN, source: compose(), dest: dest(), buckets: [] }).split("\n").find((l) => l.startsWith('CID="$(printf'))!;
+    const pick = (rows: string[]) => spawnSync("bash", ["-c", `L="$1"; ${line}; printf %s "$CID"`, "x", rows.join("\n")], { encoding: "utf8" }).stdout;
+    expect(pick(["c1 minio/mc:latest createbuckets", "c2 ghcr.io/simeraycom/mahzen:0.1.0 storage"])).toBe("c2");
+    expect(pick(["c1 minio/minio:RELEASE.2025 storage"])).toBe("c1");
+    expect(pick(["c1 some/minio-console:1 ui", "c2 ghcr.io/simeraycom/mahzen-console:1 ui2", "c3 nginx web"])).toBe("");
+  });
+
   it("a named compose service is matched by label, not by image", () => {
     const s = buildObkStartScript({ runId: RUN, source: compose({ target: { kind: "compose", project: "svc-abc123", service: "minio-xcinex" } }), dest: dest(), buckets: [] });
     expect(s).toContain("-v svc='minio-xcinex'");

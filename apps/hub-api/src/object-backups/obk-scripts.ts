@@ -93,7 +93,7 @@ function discoverLines(src: ObkSource): string[] {
     if (!PROJECT_RE.test(t.project)) throw new Error("invalid compose project");
     if (t.service !== null && !SVC_RE.test(t.service)) throw new Error("invalid compose service");
     const awk =
-      'svc != "" { if ($3 == svc) { print $1; exit } next } tolower($2) ~ /minio/ && tolower($2) !~ /(^|\\/)mc([:@]|$)/ && tolower($2) !~ /console/ { print $1; exit }';
+      'svc != "" { if ($3 == svc) { print $1; exit } next } (tolower($2) ~ /(^|\\/)mahzen([:@]|$)/ || (tolower($2) ~ /minio/ && tolower($2) !~ /(^|\\/)mc([:@]|$)/ && tolower($2) !~ /console/)) { print $1; exit }';
     lines.push(
       `L="$(docker ps --filter ${shq(`label=com.docker.compose.project=${t.project}`)} --format '{{.ID}} {{.Image}} {{.Label "com.docker.compose.service"}}' 2>/dev/null)"`,
       `CID="$(printf '%s\\n' "$L" | awk -v svc=${shq(t.service ?? "")} ${shq(awk)})"`,
