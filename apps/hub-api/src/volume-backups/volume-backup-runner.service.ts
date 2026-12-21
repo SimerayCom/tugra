@@ -161,7 +161,7 @@ export class VolumeBackupRunnerService {
         } else {
           anyFail = true;
           failedVols.push(v.name);
-          await this.recoverQuiesce(app, v);
+          await this.recoverQuiesce(app, v, sizeNonce);
         }
         const completedAt = new Date();
         await this.prisma.volumeBackup.update({
@@ -179,7 +179,7 @@ export class VolumeBackupRunnerService {
       } catch (e) {
         anyFail = true;
         failedVols.push(v.name);
-        await this.recoverQuiesce(app, v);
+        await this.recoverQuiesce(app, v, sizeNonce);
         const completedAt = new Date();
         await this.prisma.volumeBackup.update({
           where: { id: row.id },
@@ -233,9 +233,9 @@ export class VolumeBackupRunnerService {
    * a cancel or a restart). Reads the run's marker on the host; nothing to do when the run cleaned up. Never throws: a server that cannot
    * be reached now is handled by the next run, which recovers before it stops anything.
    */
-  private async recoverQuiesce(app: Application, v: { dump?: unknown; dockerName: string }): Promise<void> {
+  private async recoverQuiesce(app: Application, v: { dump?: unknown; dockerName: string }, runId: string): Promise<void> {
     if (app.volumeBackupQuiesce !== "stop" || v.dump) return;
-    await this.agentWs.sendCommand(app.serverId, buildQuiesceRecoverScript(v.dockerName), "backup", 120_000).catch(() => undefined);
+    await this.agentWs.sendCommand(app.serverId, buildQuiesceRecoverScript(v.dockerName, runId), "backup", 120_000).catch(() => undefined);
   }
 
   async prune(app: Application): Promise<void> {

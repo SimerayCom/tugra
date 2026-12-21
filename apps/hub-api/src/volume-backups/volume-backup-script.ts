@@ -59,7 +59,7 @@ export function buildVolumeBackupScript(
   // "stop": the containers that mount the volume are stopped for the copy (a consistent copy, at the cost of the app's downtime for it)
   quiesce: VolumeBackupQuiesce = "none",
 ): string {
-  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, quiesce === "stop" ? quiesceLines(dockerVolume) : [], sizeNonce);
+  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, quiesce === "stop" ? quiesceLines(dockerVolume, sizeNonce ?? "run") : [], sizeNonce);
 }
 
 /** How a volume backup treats the app while it copies: "none" copies the live volume (a crash-consistent copy at best), "stop" stops it. */
@@ -73,11 +73,12 @@ export type VolumeBackupQuiesce = (typeof VOLUME_BACKUP_QUIESCE)[number];
  * that really started). One that does not start fails the backup (exit 75), so the owner is told the app is down.
  *
  * A run the agent kills (timeout, cancel, an agent restart: SIGKILL, no EXIT trap) cannot start them itself. The stopped ids are written
- * to a marker first; the hub starts them from it after a failed run (buildQuiesceRecoverScript), and the next run does the same before
- * it stops anything. The marker is removed once every container started again.
+ * to a marker of this run first (`runId`); the hub starts them from it after the failed run (buildQuiesceRecoverScript with the same id),
+ * and a later run starts those of any marker older than QUIESCE_STALE_MIN before it stops anything: never a younger one, which may belong
+ * to a run still copying (two backups of one volume can overlap). A marker is removed once every container in it started again.
  */
-export function quiesceLines(dockerVolume: string): string[] {
-  const marker = quiesceMarker(dockerVolume);
+export function quiesceLines(dockerVolume: string, runId: string): string[] {
+  const marker = quiesceMarker(dockerVolume, runId);
   return [
     ...quiesceRecoverLines(dockerVolume),
     `TUGRA_Q=$(docker ps -q --filter volume=${shq(dockerVolume)} | tr '\\n' ' ')`,
@@ -88,21 +89,30 @@ export function quiesceLines(dockerVolume: string): string[] {
   ];
 }
 
-/** Where a stop-copy-start run records what it stopped (one file per Docker volume); TUGRA_QUIESCE_DIR only for tests. */
+/** Where a stop-copy-start run records what it stopped (one file per run); TUGRA_QUIESCE_DIR only for tests. */
 export const QUIESCE_DIR = `"\${TUGRA_QUIESCE_DIR:-${VOL_BACKUP_DIR}/.quiesce}"`;
-function quiesceMarker(dockerVolume: string): string {
-  return `${QUIESCE_DIR}/${dockerVolume.replace(/[^A-Za-z0-9_.-]/g, "_")}.ids`;
+/** A marker older than this belongs to a run that is over (a backup run is cut off well before it): its containers may be started. */
+export const QUIESCE_STALE_MIN = 15;
+const safe = (s: string): string => s.replace(/[^A-Za-z0-9_.-]/g, "_");
+function quiesceMarker(dockerVolume: string, runId: string): string {
+  return `${QUIESCE_DIR}/${safe(dockerVolume)}.${safe(runId)}.ids`;
 }
 
-/** Start whatever a killed stop-copy-start run left stopped (its marker), then drop the marker. A no-op when there is none. */
-function quiesceRecoverLines(dockerVolume: string): string[] {
-  const marker = quiesceMarker(dockerVolume);
-  return [`if [ -f ${marker} ]; then for c in $(cat ${marker}); do docker start "$c" >/dev/null 2>&1 || true; done; rm -f ${marker}; echo "TUGRA_QUIESCE recovered"; fi`];
+/** Start every container listed in the marker file `$f`; drop the marker only when all of them started (else it is tried again). */
+const RECOVER_ONE = `ok=1; for c in $(cat "$f"); do docker start "$c" >/dev/null 2>&1 || ok=0; done; if [ "$ok" = 1 ]; then rm -f "$f"; fi; echo "TUGRA_QUIESCE recovered"`;
+
+/**
+ * Start what an earlier stop-copy-start run on this volume left stopped: with `runId`, that run's own marker (the hub, right after the run
+ * failed); without, every marker of the volume older than QUIESCE_STALE_MIN (a run that is over). A no-op when there is none.
+ */
+function quiesceRecoverLines(dockerVolume: string, runId?: string): string[] {
+  if (runId) return [`f=${quiesceMarker(dockerVolume, runId)}; if [ -f "$f" ]; then ${RECOVER_ONE}; fi`];
+  return [`for f in $(find ${QUIESCE_DIR} -maxdepth 1 -name '${safe(dockerVolume)}.*.ids' -mmin +${QUIESCE_STALE_MIN} 2>/dev/null); do ${RECOVER_ONE}; done`];
 }
 
-/** Sent by the hub after a failed stop-copy-start run: starts the containers the run had stopped if it could not (it was killed). */
-export function buildQuiesceRecoverScript(dockerVolume: string): string {
-  return ["set -e", ...quiesceRecoverLines(dockerVolume)].join("\n");
+/** Sent by the hub after a failed stop-copy-start run: starts the containers that run had stopped if it could not (it was killed). */
+export function buildQuiesceRecoverScript(dockerVolume: string, runId: string): string {
+  return ["set -e", ...quiesceRecoverLines(dockerVolume, runId)].join("\n");
 }
 
 /**
