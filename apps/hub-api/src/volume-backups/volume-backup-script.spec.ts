@@ -402,10 +402,14 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
    * Runs `script` (default: the lines then the copy, `ok` or a failing one) with a docker that lists `running`, logs what it is asked and
    * refuses to start the ids in `failStart`. The marker directory is a temp one (TUGRA_QUIESCE_DIR).
    */
-  const run = (running: string, copyOk: boolean, o: { failStart?: string[]; script?: string; dir?: string } = {}): { log: string; out: string; code: number; dir: string; qdir: string } => {
+  const run = (running: string, copyOk: boolean, o: { failStart?: string[]; gone?: string[]; script?: string; dir?: string } = {}): { log: string; out: string; code: number; dir: string; qdir: string } => {
     const dir = o.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), "vbq-"));
     const qdir = path.join(dir, "q");
-    const refuse = (o.failStart ?? []).map((c) => `[ "$1 $2" = "start ${c}" ] && exit 1`).join("\n");
+    const refuse = [
+      ...(o.failStart ?? []).map((c) => `[ "$1 $2" = "start ${c}" ] && exit 1`),
+      // a container that no longer exists: start fails and inspect says so
+      ...(o.gone ?? []).flatMap((c) => [`[ "$1 $2" = "start ${c}" ] && { echo "Error: No such container: ${c}" >&2; exit 1; }`, `[ "$1 $2 $3" = "container inspect ${c}" ] && { echo "Error: No such container: ${c}" >&2; exit 1; }`]),
+    ].join("\n");
     fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n${refuse}\n[ "$1" = ps ] && printf '%s' "${running}"\nexit 0\n`, { mode: 0o755 });
     const script = o.script ?? ["set -e", ...quiesceLines("shop_data", RUN), copyOk ? "echo copied" : "false"].join("\n");
     let out = "";
@@ -475,6 +479,19 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
     expect(other.log.split("\n").filter(Boolean).slice(-1)).toEqual(["ps -q --filter volume=shop_data"]); // started nothing of the other run
     expect(other.out).not.toContain("recovered");
     expect(fs.existsSync(path.join(busy.qdir, MARKER))).toBe(true);
+  });
+
+  it("a marker whose containers no longer exist is dropped; one whose Docker cannot be asked is kept", () => {
+    const killed = run("c1\n", true, { script: ["set -e", ...quiesceLines("shop_data", RUN), "trap - EXIT", "kill -9 $$"].join("\n") });
+    // Docker answers nothing useful for c1 (start and inspect both fail without "no such"): kept
+    const down = run("", true, { dir: killed.dir, failStart: ["c1"], script: buildQuiesceRecoverScript("shop_data", RUN) });
+    expect(down.code).toBe(0);
+    expect(down.out).toContain("recovery incomplete");
+    expect(fs.existsSync(path.join(killed.qdir, MARKER))).toBe(true);
+    // c1 is gone (a redeploy replaced it): dropped
+    const gone = run("", true, { dir: killed.dir, gone: ["c1"], script: buildQuiesceRecoverScript("shop_data", RUN) });
+    expect(gone.code).toBe(0);
+    expect(fs.existsSync(path.join(killed.qdir, MARKER))).toBe(false);
   });
 
   it("a recovery whose start fails keeps the marker, so the next one tries again", () => {
