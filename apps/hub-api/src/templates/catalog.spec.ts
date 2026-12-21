@@ -8,6 +8,7 @@ import {
   type TemplateDef,
 } from "./catalog";
 import { TEMPLATE_META_OVERLAY, deriveBadges } from "./catalog-meta";
+import { MINIO_IMAGE } from "./import-transform";
 import { publicManifest, toManifest, validateConfigMountTarget } from "./template-manifest";
 
 const secretKey = (s: SecretSpec): string => (typeof s === "string" ? s : s.key);
@@ -238,5 +239,22 @@ describe("template catalog", () => {
       expect(m).not.toHaveProperty("composeFile");
       expect(m).not.toHaveProperty("secrets");
     }
+  });
+});
+
+describe("images that are no longer published", () => {
+  // MinIO stopped publishing minio/minio and minio/mc (Docker Hub answers "access denied"; quay.io has neither), so a template that
+  // names them fails at its first pull. Checked against the registries on 21 Dec 2026.
+  const RETIRED = /^(docker\.io\/|registry-1\.docker\.io\/|quay\.io\/)?minio\/(minio|mc)(:|@|$)/;
+  it("no template of the whole catalog (hand-written, extra and imported) pulls a retired MinIO image", () => {
+    const bad: string[] = [];
+    for (const [slug, tpl] of Object.entries(TEMPLATES)) {
+      for (const m of tpl.composeFile.matchAll(/^\s+image:\s*["']?([^"'\s]+)/gm)) if (RETIRED.test(m[1])) bad.push(`${slug}: ${m[1]}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("the MinIO template runs the pinned MinIO build that carries mc and a shell (the one the imported templates use)", () => {
+    expect(TEMPLATES.minio.composeFile).toContain(`image: ${MINIO_IMAGE}`);
   });
 });

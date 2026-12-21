@@ -447,7 +447,7 @@ volumes:
     secrets: ["MINIO_ROOT_PASSWORD"],
     composeFile: `services:
   minio:
-    image: minio/minio:latest
+    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z
     restart: unless-stopped
     command: server /data --console-address ":9001"
     ports:

@@ -59,14 +59,20 @@ export function minioServices(app: { source: string; image: string | null; compo
     for (const s of adopt.services) if (typeof s?.name === "string" && typeof s?.image === "string" && isMinioServerImage(s.image)) out.add(s.name);
   }
   if (app.composeFile) {
-    // Cheap structural scan (no YAML parser): a service is a 2-space-indented key under `services:`; its `image:` follows.
+    // Cheap structural scan (no YAML parser): a service is a 2-space-indented key under `services:`; its `image:` and `entrypoint:` follow.
+    // A service that replaces the image's entrypoint is not the server: a template's one-shot bucket setup (`entrypoint: sh -c "mc ..."`)
+    // runs on the same MinIO build, because that build is also where `mc` lives now.
     let svc: string | null = null;
+    const servers = new Set<string>();
+    const ownEntrypoint = new Set<string>();
     for (const line of app.composeFile.split(/\r?\n/)) {
       const k = /^ {2}([A-Za-z0-9][A-Za-z0-9_.-]*):\s*$/.exec(line);
       if (k) svc = k[1];
       const im = /^\s+image:\s*["']?([^\s"']+)/.exec(line);
-      if (im && svc && isMinioServerImage(im[1])) out.add(svc);
+      if (im && svc && isMinioServerImage(im[1])) servers.add(svc);
+      if (svc && /^ {4}entrypoint:/.test(line)) ownEntrypoint.add(svc);
     }
+    for (const s of servers) if (!ownEntrypoint.has(s)) out.add(s);
   }
   return [...out];
 }

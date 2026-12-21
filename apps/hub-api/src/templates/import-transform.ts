@@ -359,8 +359,22 @@ export interface TransformedTemplate {
  * keeping catalog-wide host-port uniqueness) AND recovers inline `content:` mounts into `mounts[]`
  * metadata (materialized + bound read-only at deploy); an unrecoverable `content:` shape still skips.
  */
+/**
+ * The MinIO build templates run. MinIO stopped publishing `minio/minio` and `minio/mc` (Docker Hub answers "access denied", quay.io has
+ * neither; checked 21 Dec 2026). This build is the server and also carries `mc` and a shell (`/bin/sh`, `sleep`), so a template's
+ * one-shot `mc` init service runs on it with its own `entrypoint: sh -c ...`. Pinned to a release, like every catalog image.
+ */
+export const MINIO_IMAGE = "ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z";
+
+const RETIRED_MINIO_IMAGE = /^(\s*image:\s*)(["']?)(?:docker\.io\/|registry-1\.docker\.io\/|quay\.io\/)?minio\/(?:minio|mc)(?:[:@][^"'\s]*)?\2(\s*)$/gm;
+
+/** Point every `image:` that names a retired MinIO image (minio/minio, minio/mc; any tag or digest) at {@link MINIO_IMAGE}, keeping the quoting. */
+export function replaceRetiredImages(compose: string): string {
+  return compose.replace(RETIRED_MINIO_IMAGE, (_m, lead: string, q: string, tail: string) => `${lead}${q}${MINIO_IMAGE}${q}${tail}`);
+}
+
 export function transformCompose(rawCompose: string, hostPort: number, containerPort: number): TransformedTemplate {
-  let text = rawCompose;
+  let text = replaceRetiredImages(rawCompose);
 
   if (/^\s*build:/m.test(text)) throw { skip: "build-context" };
   if (/^\s*(include|extends):/m.test(text)) throw { skip: "include/extends" };

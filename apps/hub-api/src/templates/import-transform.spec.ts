@@ -1,4 +1,4 @@
-import { classifyToken, deriveContainerPort, extractConfigMounts, mapCategory, titleize, transformCompose } from "./import-transform";
+import { MINIO_IMAGE, classifyToken, deriveContainerPort, extractConfigMounts, mapCategory, replaceRetiredImages, titleize, transformCompose } from "./import-transform";
 
 describe("classifyToken (v2 widened table)", () => {
   it("maps the classic prefixes with length + kind", () => {
@@ -203,5 +203,35 @@ describe("mapCategory / titleize (moved helpers)", () => {
   it("titleizes a slug keeping short words lowercase", () => {
     expect(titleize("uptime-kuma")).toBe("Uptime Kuma");
     expect(titleize("node-red")).toBe("Node red"); // "red" ≤3 chars → stays lowercase
+  });
+});
+
+describe("replaceRetiredImages", () => {
+  it("moves minio/minio and minio/mc, any tag, quoted or not, from any registry they left, to the pinned MinIO build (it carries mc and a shell)", () => {
+    const raw = [
+      "services:",
+      "  minio:",
+      "    image: minio/minio:latest",
+      "  init:",
+      "    image: 'minio/mc:RELEASE.2025-08-13T08-35-41Z'",
+      "  init2:",
+      '    image: "quay.io/minio/mc"',
+      "  init3:",
+      "    image: docker.io/minio/mc@sha256:" + "a".repeat(64),
+    ].join("\n");
+    const out = replaceRetiredImages(raw);
+    expect(out.match(new RegExp(MINIO_IMAGE.replace(/[.]/g, "\\."), "g"))?.length).toBe(4);
+    expect(out).not.toMatch(/image:\s*["']?(\S+\/)?minio\/(minio|mc)\b/);
+    expect(out).toContain("    image: 'ghcr.io/coollabsio/"); // the quoting is kept
+  });
+
+  it("leaves every other image alone, including names that only contain minio", () => {
+    const raw = "services:\n  a:\n    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z\n  b:\n    image: bitnami/minio-client:1\n  c:\n    image: example/minio:2\n";
+    expect(replaceRetiredImages(raw)).toBe(raw);
+  });
+
+  it("is part of the import, so a re-import cannot bring a retired image back", () => {
+    const raw = "services:\n  app:\n    image: nginx:1\n    expose:\n      - '80'\n  init:\n    image: minio/mc:latest\n    entrypoint: sh -c 'mc ls'\n";
+    expect(transformCompose(raw, 20999, 80).compose).toContain(`image: ${MINIO_IMAGE}`);
   });
 });

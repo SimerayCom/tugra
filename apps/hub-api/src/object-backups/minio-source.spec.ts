@@ -67,6 +67,25 @@ describe("MinIO app detection", () => {
     expect(runsMinio({ source: "COMPOSE", image: null, composeFile: "services:\n  web:\n    image: nginx", composeAdopt: null })).toBe(false);
   });
 
+  it("a one-shot setup service on the MinIO build (its own entrypoint) is not a server to back up; the server next to it is", () => {
+    const file = [
+      "services:",
+      "  minio:",
+      "    image: 'ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z'",
+      "    command: 'server /data --console-address \":9001\"'",
+      "  minio-init:",
+      "    image: 'ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z'",
+      "    entrypoint: \"sh -c \\\"mc mb -p local/app\\\"\"",
+      "  app:",
+      "    image: nginx",
+      "    entrypoint: nginx",
+    ].join("\n");
+    expect(minioServices({ source: "COMPOSE", image: null, composeFile: file, composeAdopt: null })).toEqual(["minio"]);
+    // only the setup service runs the build: nothing to back up
+    const onlyInit = ["services:", "  init:", "    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z", "    entrypoint: sh -c 'mc ls'"].join("\n");
+    expect(runsMinio({ source: "COMPOSE", image: null, composeFile: onlyInit, composeAdopt: null })).toBe(false);
+  });
+
   it("targets: a compose app by project label (adopted projects keep their name), others by container name", () => {
     expect(minioTargetOf({ id: "ckapp1", source: "COMPOSE", composeAdopt: null }, "storage")).toEqual({ kind: "compose", project: "tugra_ckapp1", service: "storage" });
     expect(minioTargetOf({ id: "ckapp1", source: "IMAGE" }, null)).toEqual({ kind: "container", name: "tugra_ckapp1" });
