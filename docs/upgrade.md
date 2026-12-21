@@ -205,6 +205,9 @@ Notes:
   - `releases/<version>/RELEASE.json` exists from the release that introduced it on; for an older release only the current
     `versions.json` entry can vouch, so such an update is refused if the manifest moved on between the check and the update
     (check again and update to the newer release).
+  - With `TUGRA_UPDATE_CHECKS=0` nothing is fetched, so the release cannot be checked either: an update that still reaches the
+    updater (queued before checks were turned off, or by hand) is refused with "update checks are disabled", nothing changed.
+    Update with `git pull && ./scripts/install.sh`, or turn checks back on. `TUGRA_RELEASE_CHECK=0` accepts the update unchecked.
   - At start-up the updater replaces its own image only with one the publisher signed for the version in `.env`; when that
     cannot be checked (offline, `latest`, a version the manifest no longer lists) it keeps running as it is until the next
     update or `install.sh`.
