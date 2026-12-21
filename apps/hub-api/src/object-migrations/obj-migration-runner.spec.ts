@@ -131,6 +131,12 @@ describe("preflight", () => {
     expect(warnings).toEqual(expect.arrayContaining([{ code: "object_lock_checked", level: "info" }]));
     const stored = (await h.reload(m.id)).warnings as Array<{ code: string }>;
     expect(stored.some((w) => w.code === "object_lock_checked")).toBe(true);
+    // ... and with a source bucket under object lock (its blocker is stored next to the marker)
+    const l = setup();
+    l.agent.state.locked.add("bk2");
+    const lm = await l.mk();
+    expect(await l.runner.preflight(lm)).toEqual(expect.arrayContaining([{ code: "object_lock_checked", level: "info" }, { code: "object_lock_not_carried", level: "blocker", bucket: "bk2" }]));
+    expect(((await l.reload(lm.id)).warnings as Array<{ code: string }>).some((w) => w.code === "object_lock_checked")).toBe(true);
   });
 
   it("a source bucket under object lock is a blocker for that bucket only; the others are measured as usual", async () => {
