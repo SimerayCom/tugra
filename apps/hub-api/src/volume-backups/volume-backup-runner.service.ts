@@ -17,6 +17,7 @@ import { BackupAlertsService } from "../backups/backup-alerts.service";
 import { AppMoveInProgressException, findActiveMove } from "../common/app-move-guard";
 import {
   buildComposeDumpScript,
+  buildQuiesceRecoverScript,
   buildVolumeBackupScript,
   buildVolumeDeleteScript,
   dumpBackupFilename,
@@ -151,6 +152,7 @@ export class VolumeBackupRunnerService {
         } else {
           anyFail = true;
           failedVols.push(v.name);
+          await this.recoverQuiesce(app, v);
         }
         const completedAt = new Date();
         await this.prisma.volumeBackup.update({
@@ -168,6 +170,7 @@ export class VolumeBackupRunnerService {
       } catch (e) {
         anyFail = true;
         failedVols.push(v.name);
+        await this.recoverQuiesce(app, v);
         const completedAt = new Date();
         await this.prisma.volumeBackup.update({
           where: { id: row.id },
@@ -216,6 +219,16 @@ export class VolumeBackupRunnerService {
    * Per-volume policies override keep/age per volume; a volume whose policy sets its own `maxSizeGb` is its own
    * size pool, every other volume shares the app pool. The newest SUCCESS of each volume is never removed.
    */
+  /**
+   * After a failed stop-copy-start run: start the containers it stopped, if it could not itself (the agent killed it at the timeout, on
+   * a cancel or a restart). Reads the run's marker on the host; nothing to do when the run cleaned up. Never throws: a server that cannot
+   * be reached now is handled by the next run, which recovers before it stops anything.
+   */
+  private async recoverQuiesce(app: Application, v: { dump?: unknown; dockerName: string }): Promise<void> {
+    if (app.volumeBackupQuiesce !== "stop" || v.dump) return;
+    await this.agentWs.sendCommand(app.serverId, buildQuiesceRecoverScript(v.dockerName), "backup", 120_000).catch(() => undefined);
+  }
+
   async prune(app: Application): Promise<void> {
     const declared = new Set(this.volumesOf(app).map((v) => v.name));
     const rows = (

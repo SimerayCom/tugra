@@ -387,33 +387,100 @@ describe("a compose service's database dump", () => {
 });
 
 describe("volume backup: stop-copy-start (quiesce: stop)", () => {
-  const { quiesceLines } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
+  const { quiesceLines, buildQuiesceRecoverScript } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
   const fs = jest.requireActual("node:fs") as typeof import("node:fs");
   const os = jest.requireActual("node:os") as typeof import("node:os");
   const path = jest.requireActual("node:path") as typeof import("node:path");
-  /** Runs the lines then the copy (`ok` or a failing one) with a docker that lists `running` and logs what it is asked. */
-  const run = (running: string, copyOk: boolean): { log: string; out: string; code: number } => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbq-"));
-    fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1" = ps ] && printf '%s' "${running}"\nexit 0\n`, { mode: 0o755 });
-    const script = ["set -e", ...quiesceLines("shop_data"), copyOk ? "echo copied" : "false"].join("\n");
+  /**
+   * Runs `script` (default: the lines then the copy, `ok` or a failing one) with a docker that lists `running`, logs what it is asked and
+   * refuses to start the ids in `failStart`. The marker directory is a temp one (TUGRA_QUIESCE_DIR).
+   */
+  const run = (running: string, copyOk: boolean, o: { failStart?: string[]; script?: string; dir?: string } = {}): { log: string; out: string; code: number; dir: string; qdir: string } => {
+    const dir = o.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), "vbq-"));
+    const qdir = path.join(dir, "q");
+    const refuse = (o.failStart ?? []).map((c) => `[ "$1 $2" = "start ${c}" ] && exit 1`).join("\n");
+    fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n${refuse}\n[ "$1" = ps ] && printf '%s' "${running}"\nexit 0\n`, { mode: 0o755 });
+    const script = o.script ?? ["set -e", ...quiesceLines("shop_data"), copyOk ? "echo copied" : "false"].join("\n");
     let out = "";
     let code = 0;
     try {
-      out = execFileSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin` }, encoding: "utf8" });
+      out = execFileSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: qdir }, encoding: "utf8" });
     } catch (e) {
       out = String((e as { stdout?: string }).stdout ?? "");
       code = (e as { status?: number }).status ?? 1;
     }
     const log = fs.existsSync(path.join(dir, "log")) ? fs.readFileSync(path.join(dir, "log"), "utf8") : "";
-    return { log, out, code };
+    return { log, out, code, dir, qdir };
   };
 
-  it("stops the running containers that mount the volume, copies, and starts the same ones again", () => {
+  it("stops the running containers that mount the volume, copies, and starts the same ones again (each, counted); no marker is left", () => {
     const r = run("c1\nc2\n", true);
     expect(r.code).toBe(0);
-    expect(r.log.split("\n").filter(Boolean)).toEqual(["ps -q --filter volume=shop_data", "stop -t 30 c1 c2", "start c1 c2"]);
+    expect(r.log.split("\n").filter(Boolean)).toEqual(["ps -q --filter volume=shop_data", "stop -t 30 c1 c2", "start c1", "start c2"]);
     expect(r.out).toContain("TUGRA_QUIESCE stopped=2");
     expect(r.out).toContain("TUGRA_QUIESCE started=2");
+    expect(fs.existsSync(path.join(r.qdir, "shop_data.ids"))).toBe(false);
+  });
+
+  it("a container that does not start again fails the backup (exit 75) and says so; its marker stays for the hub to retry", () => {
+    const r = run("c1\nc2\n", true, { failStart: ["c2"] });
+    expect(r.code).toBe(75);
+    expect(r.out).toContain("TUGRA_QUIESCE started=1");
+    expect(r.out).toContain("did not start again");
+    expect(fs.readFileSync(path.join(r.qdir, "shop_data.ids"), "utf8")).toContain("c1 c2");
+  });
+
+  it("a run killed mid-copy (SIGKILL: no EXIT trap) leaves its marker; the hub's recovery script and the next run start what it stopped", () => {
+    // the killed run: what it did before the kill (marker written, containers stopped), with the trap never running
+    const killed = run("c1\n", true, { script: ["set -e", ...quiesceLines("shop_data"), "trap - EXIT", "kill -9 $$"].join("\n") });
+    expect(killed.code).not.toBe(0);
+    expect(killed.log).toContain("stop -t 30 c1");
+    expect(killed.log).not.toContain("start c1");
+    expect(fs.existsSync(path.join(killed.qdir, "shop_data.ids"))).toBe(true);
+    // the hub's recovery after the failed run
+    const rec = run("", true, { dir: killed.dir, script: buildQuiesceRecoverScript("shop_data") });
+    expect(rec.code).toBe(0);
+    expect(rec.log).toContain("start c1");
+    expect(rec.out).toContain("TUGRA_QUIESCE recovered");
+    expect(fs.existsSync(path.join(killed.qdir, "shop_data.ids"))).toBe(false);
+    // the recovery is a no-op without a marker
+    const again = run("", true, { dir: killed.dir, script: buildQuiesceRecoverScript("shop_data") });
+    expect(again.code).toBe(0);
+    expect(again.out).not.toContain("recovered");
+  });
+
+  it("the next run starts what a killed run left stopped before it stops anything itself", () => {
+    const killed = run("c1\n", true, { script: ["set -e", ...quiesceLines("shop_data"), "trap - EXIT", "kill -9 $$"].join("\n") });
+    const next = run("c1\n", true, { dir: killed.dir });
+    const log = next.log.split("\n").filter(Boolean);
+    const firstStart = log.indexOf("start c1");
+    expect(firstStart).toBeGreaterThan(log.indexOf("stop -t 30 c1")); // the killed run's stop
+    expect(log.slice(firstStart + 1)).toEqual(["ps -q --filter volume=shop_data", "stop -t 30 c1", "start c1"]); // recovered, then its own cycle
+    expect(next.code).toBe(0);
+  });
+
+  it("an encrypted LOCAL backup keeps the app's restart: its `.part` cleanup trap calls the stop-copy-start one (one EXIT trap per shell)", () => {
+    const enc = { type: "LOCAL" as const, encryption: { enabled: true, key: "k" } };
+    const s = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz.gpg", enc, undefined, "stop");
+    const traps = s.split("\n").filter((l) => /^\s*trap .* EXIT$/.test(l));
+    expect(traps[traps.length - 1]).toMatch(/^trap 'rm -f .*\.part; tugra_quiesce_back' EXIT$/);
+    // and without stop-copy-start the cleanup trap stays as it was
+    const plain = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz.gpg", enc);
+    expect(plain).toMatch(/trap 'rm -f [^']*\.part' EXIT/);
+    expect(plain).not.toContain("tugra_quiesce_back");
+  });
+
+  it("an encrypted LOCAL stop-copy-start run, executed: the copy fails after the `.part` trap is set, and the app is still started again", () => {
+    const enc = { type: "LOCAL" as const, encryption: { enabled: true, key: "k" } };
+    const full = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz.gpg", enc, undefined, "stop");
+    const lines = full.split("\n");
+    const at = lines.findIndex((l) => /^trap 'rm -f .*\.part; tugra_quiesce_back' EXIT$/.test(l));
+    // the quiesce lines, then that very trap line (path pointed at the temp dir), then a failing copy
+    const script = ["set -e", ...quiesceLines("shop_data"), lines[at].replace(/rm -f \S+\.part/, "rm -f /dev/null/x.part"), "false"].join("\n");
+    const r = run("c1\n", true, { script });
+    expect(r.code).not.toBe(0);
+    expect(r.log).toContain("start c1");
+    expect(r.out).toContain("TUGRA_QUIESCE started=1");
   });
 
   it("starts them again when the copy fails (the backup fails, the app does not stay down)", () => {
