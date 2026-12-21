@@ -121,7 +121,7 @@ describe("VolumeBackupsCard (rebuilt on the shared policy components)", () => {
     });
 
     it("Restore confirm: a database dump row says it loads into the running database, a volume row keeps the volume text", async () => {
-      vi.spyOn(api, "listVolumeBackups").mockResolvedValue([{ ...BK, id: "b2", volumeName: "dump-db" }] as never);
+      vi.spyOn(api, "listVolumeBackups").mockResolvedValue([{ ...BK, id: "b2", volumeName: "dump-db", filename: "2026-12-22T00-00-00Z.dump.gz.gpg" }] as never);
       const dump = show();
       fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
       expect(await screen.findByText(/loaded into the running database service and may replace or drop/)).toBeTruthy();
@@ -130,11 +130,22 @@ describe("VolumeBackupsCard (rebuilt on the shared policy components)", () => {
       dump.unmount();
       cleanup();
 
-      vi.spyOn(api, "listVolumeBackups").mockResolvedValue([BK] as never);
+      // a VOLUME that is itself named dump-… is still a volume: its archive is not a dump file
+      vi.spyOn(api, "listVolumeBackups").mockResolvedValue([{ ...BK, volumeName: "dump-cache" }] as never);
       show();
       fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
       expect(await screen.findByText(/overwrites the current contents of this volume/)).toBeTruthy();
       expect(screen.queryByText(/running database service/)).toBeNull();
+    });
+
+    it("a restored database dump says the dump was loaded, not that a volume was restored", async () => {
+      vi.spyOn(api, "listVolumeBackups").mockResolvedValue([{ ...BK, id: "b2", volumeName: "dump-db", filename: "2026-12-22T00-00-00Z.dump.gz" }] as never);
+      vi.spyOn(api, "restoreVolumeBackup").mockResolvedValue({ ok: true } as never);
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+      await waitFor(() => expect(toasts.map((x) => x.message)).toContain("Database dump loaded"));
+      expect(toasts.map((x) => x.message)).not.toContain("Volume restored");
     });
 
     it("Backup now toasts the outcome of the finished run", async () => {

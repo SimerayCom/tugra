@@ -21,6 +21,11 @@ import { type AppVolume, type HostMount } from "../../../../lib/types";
 import { envField, volField } from "./app-detail-shared";
 import { formatDateTime } from "../../../../lib/format-time";
 
+/** A backup file the hub wrote for a compose database dump (volume-backup-script dumpBackupFilename), never a volume's archive. */
+export function isDumpBackupFile(filename: string): boolean {
+  return /\.dump\.gz(\.gpg)?$/.test(filename);
+}
+
 export function VolumesCard({ id, volumes }: { id: string; volumes: AppVolume[] }) {
   const t = useT();
   const qc = useQueryClient();
@@ -156,14 +161,14 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
   const restore = useMutation({
     mutationFn: ({ bid }: { bid: string; dump: boolean }) => api.restoreVolumeBackup(id, bid),
     onMutate: ({ dump }) => { toast(t(dump ? "apps.dumpRestoreStarted" : "apps.volRestoreStarted"), "info"); },
-    onSuccess: () => toast(t("apps.volRestoreDone"), "success"),
+    onSuccess: (_r, { dump }) => toast(t(dump ? "apps.dumpRestoreDone" : "apps.volRestoreDone"), "success"),
     onSettled: invalidate,
   });
-  // A compose database dump is a backup item named `dump-<service>` (hub: DUMP_PREFIX); restoring it loads it into the
-  // RUNNING database, not into a volume, so it gets its own confirm text.
-  const restoreBackup = async (bid: string, volumeName: string) => {
+  // A compose database dump is told by its file (the hub writes `<ts>.dump.gz[.gpg]` for a dump, never for a volume: a volume may
+  // itself be named `dump-…`); restoring it loads it into the RUNNING database, not into a volume, so it has its own texts.
+  const restoreBackup = async (bid: string, filename: string) => {
     if (restore.isPending) return;
-    const dump = volumeName.startsWith("dump-");
+    const dump = isDumpBackupFile(filename);
     const body = dump ? t("apps.dumpRestoreConfirm") : t("apps.volRestoreConfirm");
     if (!(await confirm({ body, danger: true }))) return;
     if (restore.isPending) return; // a second confirm may have resolved while the first restore was already running
@@ -306,7 +311,7 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
                 </button>
               )}
               <button
-                onClick={() => void restoreBackup(b.id, b.volumeName)}
+                onClick={() => void restoreBackup(b.id, b.filename)}
                 disabled={restore.isPending}
                 aria-busy={restore.isPending && restore.variables?.bid === b.id}
                 style={{ background: "transparent", border: "none", color: "var(--c-lapis)", fontSize: 12, cursor: restore.isPending ? "default" : "pointer", opacity: restore.isPending && restore.variables?.bid !== b.id ? 0.5 : 1, fontFamily: "inherit" }}
