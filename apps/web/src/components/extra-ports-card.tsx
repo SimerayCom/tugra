@@ -113,7 +113,7 @@ export function ExtraPortsCard({ id, ports }: { id: string; ports: { hostPort: n
       saving={save.isPending}
       saveDisabled={hasError}
       onSave={() => save.mutate()}
-      actions={<Btn variant="ghost" icon={Plus} onClick={() => setRows((rs) => [...rs, { hostPort: "", hostPortEnd: "", containerPort: "", protocol: "tcp", loopback: false, hostIp: "" }])}>{t("apps.extraPortAdd")}</Btn>}
+      actions={<Btn variant="ghost" icon={Plus} onClick={() => setRows((rs) => [...rs, { hostPort: "", hostPortEnd: "", containerPort: "", protocol: "tcp", loopback: true, hostIp: "" }])}>{t("apps.extraPortAdd")}</Btn>}
     >
       {rows.length === 0 ? (
         <div style={{ fontSize: 12, color: "var(--c-tx3)", padding: "4px 0 2px" }}>{t("apps.extraPortsEmpty")}</div>

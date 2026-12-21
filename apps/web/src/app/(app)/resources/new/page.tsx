@@ -22,6 +22,7 @@ import { useToast } from "../../../../components/toast";
 import { useT } from "../../../../i18n/provider";
 import { BackLink, Btn, Card, Spinner, StatusPill } from "../../../../components/ui";
 import { Field, Select, TextInput } from "../../../../components/form";
+import { NEW_APP_HOST_PORT_LOCAL, newAppHostPortBind } from "./host-port-default";
 
 const serverColor = (s: ServerStatus) =>
   s === "ONLINE" ? "var(--c-g)" : s === "PENDING" ? "var(--c-am)" : "var(--c-r)";
@@ -147,7 +148,7 @@ function Wizard() {
   const [composeMode, setComposeMode] = useState<"paste" | "git">("paste");
   const [composePath, setComposePath] = useState("docker-compose.yml");
   const [hostPort, setHostPort] = useState("");
-  const [hostPortLoopback, setHostPortLoopback] = useState(false);
+  const [hostPortLoopback, setHostPortLoopback] = useState(NEW_APP_HOST_PORT_LOCAL);
   const [containerPort, setContainerPort] = useState("");
   const [domain, setDomain] = useState("");
   const [version, setVersion] = useState("");
@@ -244,7 +245,7 @@ function Wizard() {
         buildCommand: buildType === "STATIC" ? buildCommand || undefined : undefined,
         outputDir: buildType === "STATIC" ? outputDir || undefined : undefined,
         hostPort: hostPort ? Number(hostPort) : undefined,
-        hostPortBind: hostPort && hostPortLoopback ? "loopback" : undefined,
+        hostPortBind: newAppHostPortBind(hostPort, hostPortLoopback),
         containerPort: containerPort ? Number(containerPort) : undefined,
         domain: domain || undefined,
         environmentId,

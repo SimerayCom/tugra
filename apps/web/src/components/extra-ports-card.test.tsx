@@ -77,7 +77,27 @@ describe("ExtraPortsCard", () => {
     expect(screen.queryByRole("alert")).toBeNull(); // blank row is not an error
     expect(saveBtn()).toHaveProperty("disabled", false);
     fireEvent.click(saveBtn());
+    // a row added in the panel starts as "This server only" (T004; the API's own default stays every address)
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", [{ hostPort: 8080, containerPort: 80, protocol: "tcp", bind: "loopback" }]));
+  });
+
+  it("a new row published on every address only when its owner unticks \"This server only\"", async () => {
+    const set = vi.spyOn(api, "setAppExtraPorts").mockResolvedValue({ ok: true });
+    wrap(<ExtraPortsCard id="a1" ports={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add port" }));
+    fireEvent.change(host(), { target: { value: "8080" } });
+    fireEvent.change(container(), { target: { value: "80" } });
+    const local = screen.getAllByLabelText("This server only")[0] as HTMLInputElement;
+    expect(local.checked).toBe(true);
+    fireEvent.click(local);
+    fireEvent.click(saveBtn());
     await waitFor(() => expect(set).toHaveBeenCalledWith("a1", [{ hostPort: 8080, containerPort: 80, protocol: "tcp" }]));
+  });
+
+  it("a saved public port stays public (loading the card never changes an existing row)", () => {
+    wrap(<ExtraPortsCard id="a1" ports={[{ hostPort: 8080, containerPort: 80, protocol: "tcp" }]} />);
+    expect((screen.getAllByLabelText("This server only")[0] as HTMLInputElement).checked).toBe(false);
+    expect(saveBtn()).toHaveProperty("disabled", true);
   });
 
   it("enables Save only once the set actually changes", () => {
