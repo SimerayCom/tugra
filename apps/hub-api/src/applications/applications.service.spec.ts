@@ -2397,6 +2397,40 @@ describe("ApplicationsService", () => {
       // the agent was asked with the text, not for the whole unfiltered window
       expect(sendCommand.mock.calls[0][1]).toContain("grep -F -- 'needle'");
     });
+
+    it("a small limit is no oracle either: lines that match only inside a secret never take the places of visible matches", async () => {
+      const id = "cmxabcdefghijklmnopqrst";
+      const stored = "2026-12-01T00:00:00Z stdout bad gateway\n2026-12-02T00:00:00Z stdout connected with s3cr3t-password\n";
+      // the agent side: grep -F, then the script's own `tail -n <limit>`
+      const sendCommand = jest.fn().mockImplementation((_h: string, cmd: string) => {
+        const q = /grep -F -- '([^']*)'/.exec(cmd)?.[1];
+        const n = Number(/tail -n (\d+)/.exec(cmd)?.[1] ?? 100000);
+        const out = stored.split("\n").filter((l) => l && (q === undefined || l.includes(q))).slice(-n).map((l) => `${l}\n`).join("");
+        return Promise.resolve({ exitCode: 0, output: out });
+      });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
+      // "a" is in "gateway" (visible) and in "password" (hidden, newer): limit=1 must still give the visible line
+      expect((await svc.appLogHistory("u1", id, { q: "a", limit: 1 }, { mask: true })).output).toBe("2026-12-01T00:00:00Z stdout bad gateway\n");
+      expect(sendCommand.mock.calls[0][1]).toContain(`tail -n ${5000}`);
+    });
+
+    it("a masked search drops the agent's truncation marker and the half line it cut", async () => {
+      const id = "cmxabcdefghijklmnopqrst";
+      const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "2026-12-01T00:00:00Z stdout ok match\n2026-12-01T00:00:01Z stdout cut match s3cr\n…(truncated)" });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
+      expect((await svc.appLogHistory("u1", id, { q: "match" }, { mask: true })).output).toBe("2026-12-01T00:00:00Z stdout ok match\n");
+      expect((await svc.appLogHistory("u1", id, { q: "trunc" }, { mask: true })).output).toBe("");
+    });
   });
 
   it("appLogs forbids a non-writer", async () => {

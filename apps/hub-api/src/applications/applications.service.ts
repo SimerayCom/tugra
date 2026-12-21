@@ -61,7 +61,7 @@ import { DnsAutomationService } from "../dns/dns-automation.service";
 import type { PlacementConstraint } from "../deploy/deploy-script";
 import type { PushAlias } from "../deploy/push-ref";
 import { injectableBuildArgs } from "../deploy/build-args";
-import { buildLogHistoryScript, normaliseLogHistory, type LogHistoryQuery } from "./log-history";
+import { buildLogHistoryScript, LOG_HISTORY_MAX_LINES, normaliseLogHistory, type LogHistoryQuery } from "./log-history";
 import { MOVE_SHA_RE, isGitSourced, moveForwardKeyId, movePrebuildEligible, movePrebuildVersion, type MoveBuildPlan, type MovePin } from "./move-build";
 import { moveImagePull } from "./move-image-pin";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names";
@@ -4415,11 +4415,19 @@ export class ApplicationsService {
     // nothing, so `q=<prefix>` is no oracle for the secret. The agent's raw answer never leaves the hub.
     const wanted = normaliseLogHistory(query);
     const filterAfterMask = !!hide && wanted.text !== "";
-    const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, query), "deploy", 60_000);
+    // The agent always returns its full quota of raw matches here, not the caller's `limit`: lines that match only inside a secret must not
+    // take the places of visible matches (with `limit=1` an empty answer would say the guess is in the secret). The caller's limit is applied
+    // below, after masking.
+    const asked = filterAfterMask ? { ...query, limit: LOG_HISTORY_MAX_LINES } : query;
+    const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, asked), "deploy", 60_000);
     if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
     if (r.output.includes("TUGRA_LOGSTORE_EMPTY")) return { output: "", stored: false };
     if (!filterAfterMask) return { output: masked(r.output.slice(-262144), hide), stored: true };
-    const lines = masked(r.output, hide).split("\n").filter((l) => l.includes(wanted.text));
+    // an output the agent cut: its marker and the half line before it are dropped (a cut secret cannot be masked, and the marker says
+    // nothing the caller may know)
+    const cut = r.output.lastIndexOf("\n…(truncated)");
+    const whole = cut >= 0 ? r.output.slice(0, r.output.lastIndexOf("\n", cut - 1) + 1) : r.output;
+    const lines = masked(whole, hide).split("\n").filter((l) => l.includes(wanted.text));
     const kept = lines.slice(-wanted.limit);
     return { output: (kept.length ? `${kept.join("\n")}\n` : "").slice(-262144), stored: true };
   }
