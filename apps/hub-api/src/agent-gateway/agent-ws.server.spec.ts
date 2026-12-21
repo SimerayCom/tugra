@@ -1785,7 +1785,8 @@ describe("AgentWsServer agent_update_result", () => {
   it("a recording that fails does not break the socket", async () => {
     const { servers, deliver } = harness();
     servers.recordAgentUpdateFailure = jest.fn().mockRejectedValue(new Error("db down"));
-    await expect(deliver({ type: "agent_update_result", reqId: "r1", targetVersion: "0.2.0", ok: false, phase: "pull", error: "x" })).resolves.not.toThrow;
+    // onMessage returns Promise<void>: it must resolve (a rejected recording is swallowed and logged), not reject
+    await expect(deliver({ type: "agent_update_result", reqId: "r1", targetVersion: "0.2.0", ok: false, phase: "pull", error: "x" })).resolves.toBeUndefined();
     await flush();
     expect(servers.recordAgentUpdateFailure).toHaveBeenCalled();
   });
