@@ -424,7 +424,18 @@ export class MonitorsService implements OnApplicationBootstrap {
     if (rows.length === 0) return 0;
     const apps = await this.prisma.application.findMany({
       where: { id: { in: [...new Set(rows.map((r) => r.appId!))] } },
-      select: { id: true, domain: true, https: true, isPreview: true, healthCheckType: true, healthCheckPath: true, healthExpectedStatus: true },
+      select: {
+        id: true,
+        domain: true,
+        https: true,
+        isPreview: true,
+        healthCheckType: true,
+        healthCheckPath: true,
+        healthExpectedStatus: true,
+        basicAuthUsers: true,
+        forwardAuth: true,
+        ipAllowlist: true,
+      },
     });
     const byId = new Map(apps.map((a) => [a.id, a]));
     let changed = 0;
@@ -624,6 +635,17 @@ export interface AppMonitorFacts {
   healthCheckType?: string | null;
   healthCheckPath?: string | null;
   healthExpectedStatus?: number | null;
+  /** What puts a login or an address check in front of the app at the proxy (it answers 401/403 itself): basic auth users, a forward-auth URL, an IP allowlist (the Cloudflare lock is one). */
+  basicAuthUsers?: unknown;
+  forwardAuth?: string | null;
+  ipAllowlist?: readonly string[] | null;
+}
+
+type AppMonitorSource = Pick<AppMonitorFacts, "domain" | "https" | "healthCheckType" | "healthCheckPath" | "healthExpectedStatus" | "basicAuthUsers" | "forwardAuth" | "ipAllowlist">;
+
+/** Does the proxy gate the app (basic auth, forward auth, IP allowlist)? Its 401/403 then means "up, but not for an anonymous probe". */
+function proxyGated(app: Pick<AppMonitorSource, "basicAuthUsers" | "forwardAuth" | "ipAllowlist">): boolean {
+  return (Array.isArray(app.basicAuthUsers) && app.basicAuthUsers.length > 0) || !!app.forwardAuth?.trim() || (app.ipAllowlist?.length ?? 0) > 0;
 }
 
 /** A health path that is safe to append to the app's own origin: absolute, not protocol-relative, no space or control character. */
@@ -632,9 +654,10 @@ const PLAIN_PATH = /^\/(?!\/)[\x21-\x7e]*$/;
 /**
  * Where the auto monitor of an app looks. With an HTTP health path (deploy-gate type auto or HTTP) it asks that path and wants a
  * 2xx/3xx there (or the app's expected status): a 404 on the health path is a broken app. Without one it asks the site root with
- * no status rule, where the checker counts any answer of the app below 500 as up (an API with no page at `/` answers 404).
+ * no status rule, where the checker counts any answer of the app below 500 as up (an API with no page at `/` answers 404). An app
+ * behind basic auth, forward auth or an IP allowlist keeps that lenient rule on the health path too (its 401/403 is the proxy's answer).
  */
-export function appMonitorTarget(app: Pick<AppMonitorFacts, "domain" | "https" | "healthCheckType" | "healthCheckPath" | "healthExpectedStatus">): {
+export function appMonitorTarget(app: AppMonitorSource): {
   target: string;
   acceptedStatus: string[];
 } {
@@ -643,6 +666,9 @@ export function appMonitorTarget(app: Pick<AppMonitorFacts, "domain" | "https" |
   const path = (app.healthCheckPath ?? "").trim();
   if ((type === null || type === "HTTP") && path !== "/" && PLAIN_PATH.test(path)) {
     const expected = app.healthExpectedStatus;
+    // behind the proxy's own login or address check the health path answers 401/403 to the probe: no strict rule, so the checker keeps
+    // counting any answer below 500 as up, as it did when the monitor asked the root
+    if (proxyGated(app)) return { target: origin + path, acceptedStatus: [] };
     return { target: origin + path, acceptedStatus: expected && expected >= 100 && expected <= 599 ? [String(expected)] : ["200-399"] };
   }
   return { target: origin, acceptedStatus: [] };
@@ -655,13 +681,13 @@ export function appMonitorTarget(app: Pick<AppMonitorFacts, "domain" | "https" |
  */
 function appMonitorChange(
   row: { target: string; acceptedStatus: string[] },
-  app: Pick<AppMonitorFacts, "domain" | "https" | "healthCheckType" | "healthCheckPath" | "healthExpectedStatus">,
+  app: AppMonitorSource,
 ): { target?: string; acceptedStatus?: string[] } | null {
   const want = appMonitorTarget(app);
-  if (row.target === want.target) return null;
-  const data: { target: string; acceptedStatus?: string[] } = { target: want.target };
+  const sameTarget = row.target === want.target;
+  const data: { target?: string; acceptedStatus?: string[] } = sameTarget ? {} : { target: want.target };
   const had = row.acceptedStatus ?? [];
-  if (want.acceptedStatus.length > 0 && had.length === 0) data.acceptedStatus = want.acceptedStatus;
+  if (!sameTarget && want.acceptedStatus.length > 0 && had.length === 0) data.acceptedStatus = want.acceptedStatus;
   if (want.acceptedStatus.length === 0 && had.length > 0) {
     let fromPath = false;
     try {
@@ -672,5 +698,5 @@ function appMonitorChange(
     const tugraRule = (had.length === 1 && had[0] === "200-399") || (had.length === 1 && /^\d{3}$/.test(had[0]) && had[0] === String(app.healthExpectedStatus ?? ""));
     if (fromPath && tugraRule) data.acceptedStatus = [];
   }
-  return data;
+  return Object.keys(data).length > 0 ? data : null;
 }

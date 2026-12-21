@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { MonitorType, Role } from "@prisma/client";
 import { MonitorsService, appMonitorTarget } from "./monitors.service";
+import { appAnswered, parseStatusRanges } from "./checkers";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
@@ -575,6 +576,70 @@ describe("the auto monitor of an app follows its domain and its health path", ()
     expect(await make(prisma, {} as TeamAccessService, {}).reconcileAppMonitorTargets()).toBe(1);
     expect(update).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledWith({ where: { id: "a" }, data: { target: "https://x.com/health", acceptedStatus: ["200-399"] } });
+  });
+});
+
+describe("an app behind the proxy's own login or address check keeps the lenient rule on its health path", () => {
+  const app = { id: "app1", name: "api", teamId: "t1", domain: "x.com", https: true, isPreview: false, healthCheckType: null, healthCheckPath: "/health", healthExpectedStatus: null };
+  const gates: Array<[string, Record<string, unknown>]> = [
+    ["basic auth", { basicAuthUsers: [{ user: "a", hash: "h" }] }],
+    ["forward auth", { forwardAuth: "https://auth.example.com/verify" }],
+    ["an IP allowlist (the Cloudflare lock is one)", { ipAllowlist: ["173.245.48.0/20"] }],
+  ];
+
+  it.each(gates)("reconcile moves the monitor of an app with %s to the health path with no strict rule (401/403 stay up)", async (_n, gate) => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = {
+      monitor: { findMany: jest.fn().mockResolvedValue([{ id: "a", appId: "app1", type: "HTTP", target: "https://x.com", acceptedStatus: [] }]), update },
+      application: { findMany: jest.fn().mockResolvedValue([{ ...app, ...gate }]) },
+    } as unknown as PrismaService;
+    expect(await make(prisma, {} as TeamAccessService, {}).reconcileAppMonitorTargets()).toBe(1);
+    expect(update).toHaveBeenCalledWith({ where: { id: "a" }, data: { target: "https://x.com/health" } });
+    // no acceptedStatus written: the checker's auto-monitor rule (any answer below 500) stays, so a 401/403 is up
+    const row = { id: "a", type: "HTTP", auto: true, appId: "app1", acceptedStatus: [] as string[] };
+    expect(appAnswered(401, "")).toBe(true);
+    expect(appAnswered(403, "")).toBe(true);
+    expect(parseStatusRanges(row.acceptedStatus)).toHaveLength(0);
+  });
+
+  it("a plain app (an empty allowlist, no users) still gets the health path with the strict 2xx/3xx rule", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = {
+      monitor: { findMany: jest.fn().mockResolvedValue([{ id: "a", appId: "app1", type: "HTTP", target: "https://x.com", acceptedStatus: [] }]), update },
+      application: { findMany: jest.fn().mockResolvedValue([{ ...app, basicAuthUsers: [], forwardAuth: " ", ipAllowlist: [] }]) },
+    } as unknown as PrismaService;
+    expect(await make(prisma, {} as TeamAccessService, {}).reconcileAppMonitorTargets()).toBe(1);
+    expect(update).toHaveBeenCalledWith({ where: { id: "a" }, data: { target: "https://x.com/health", acceptedStatus: ["200-399"] } });
+  });
+
+  it("createForApp of a gated app asks the health path with no strict rule", async () => {
+    const create = jest.fn().mockResolvedValue({ ...monitor, id: "auto1", auto: true, appId: "app1", intervalSec: 30 });
+    await make({ monitor: { create } } as unknown as PrismaService, {} as TeamAccessService, { schedule: jest.fn() }).createForApp({ ...app, ipAllowlist: ["10.0.0.0/8"] });
+    expect(create.mock.calls[0][0].data).toMatchObject({ target: "https://x.com/health", acceptedStatus: [], auto: true });
+  });
+
+  it("an owner's own rule is never overwritten, gated or not", async () => {
+    const run = async (row: { target: string; acceptedStatus: string[] }, a: Record<string, unknown>) => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = { monitor: { findMany: jest.fn().mockResolvedValue([{ id: "auto1", type: "HTTP", ...row }]), update } } as unknown as PrismaService;
+      await make(prisma, {} as TeamAccessService, {}).syncForApp({ ...app, ...a });
+      return update.mock.calls[0]?.[0]?.data ?? null;
+    };
+    const own = ["200-299", "401"];
+    expect(await run({ target: "https://x.com", acceptedStatus: own }, { forwardAuth: "https://a/v" })).toEqual({ target: "https://x.com/health" });
+    expect(await run({ target: "https://x.com/health", acceptedStatus: own }, { basicAuthUsers: [{ user: "a", hash: "h" }] })).toBeNull();
+    expect(await run({ target: "https://x.com/health", acceptedStatus: own }, {})).toBeNull();
+  });
+
+  it("an app that gained a gate drops the 2xx/3xx rule Tugra set on its health path, and keeps an owner's rule", async () => {
+    const run = async (acceptedStatus: string[]) => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = { monitor: { findMany: jest.fn().mockResolvedValue([{ id: "auto1", type: "HTTP", target: "https://x.com/health", acceptedStatus }]), update } } as unknown as PrismaService;
+      await make(prisma, {} as TeamAccessService, {}).syncForApp({ ...app, ipAllowlist: ["10.0.0.0/8"] });
+      return update.mock.calls[0]?.[0]?.data ?? null;
+    };
+    expect(await run(["200-399"])).toEqual({ acceptedStatus: [] });
+    expect(await run(["200-299", "401"])).toBeNull();
   });
 });
 
