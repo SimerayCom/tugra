@@ -1524,8 +1524,21 @@ describe("AppMoveRunnerService — an agent that drops or reboots mid-move (rows
 
   it("a target that is down when the rollback starts is waited for, so its volumes and staging are removed now instead of being left for the sweeper", async () => {
     const w = new FakeWorld();
-    w.handlers.apply = [() => (dropFor(w, "s2", 10), fail(71))];
-    await go(w);
+    w.handlers.apply = [() => ((w.online.s2 = false), fail(71))];
+    // the target reconnects while the rollback is waiting for it: on the runner's first wait sleep (an event, not a race with a timer)
+    const r = w.build() as unknown as { sleep: (ms: number) => Promise<void>; run: (id: string) => Promise<void> };
+    const sleep = r.sleep.bind(r);
+    let waitedForTarget = false;
+    r.sleep = async (ms: number) => {
+      if (w.online.s2 === false) ((waitedForTarget = true), (w.online.s2 = true));
+      return sleep(ms);
+    };
+    await r.run(MOVE_ID);
+    await new Promise((res) => setImmediate(res));
+    await new Promise((res) => setImmediate(res));
+    expect(waitedForTarget).toBe(true);
+    expect(w.move.logTail).toContain("waiting for a server's agent to reconnect");
+    expect(w.move.logTail).toContain("the agent is back");
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(w.onHost("cleanup").map((c) => c.server).sort()).toEqual(["s1", "s2"]);
     expect(w.move.targetPurgedAt).toBeTruthy();

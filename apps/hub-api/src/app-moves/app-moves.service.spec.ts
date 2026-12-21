@@ -1056,9 +1056,21 @@ describe("MovePreflightService — retries of a live re-check", () => {
     const t = make({ send: send as never });
     t.pre.retryDelayMs = 10;
     t.pre.retryBudgetMs = 120;
-    const started = Date.now();
-    const r = await live(t);
-    const took = Date.now() - started;
+    // a fake clock (Date.now and setTimeout): the elapsed time is the code's own, not the machine's load
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"], now: 1_800_000_000_000 });
+    let r!: Awaited<ReturnType<typeof live>>;
+    let took = 0;
+    try {
+      const started = Date.now();
+      let done = false;
+      const p = live(t).then((x) => ((done = true), x));
+      for (let i = 0; !done && i < 10_000; i++) await jest.advanceTimersByTimeAsync(1);
+      expect(done).toBe(true);
+      r = await p;
+      took = Date.now() - started;
+    } finally {
+      jest.useRealTimers();
+    }
     expect(r.blockers.map((b) => b.code)).toContain("fit_probe_failed");
     expect(took).toBeLessThan(120 + 40 + 100); // the budget plus the read in flight when it ran out, plus slack; never three full attempts of 10 minutes
     const fitCalls = send.mock.calls.filter((c) => c[0] === "s2" && isFitScript(c[1]));

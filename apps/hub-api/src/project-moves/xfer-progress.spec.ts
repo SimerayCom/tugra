@@ -52,6 +52,15 @@ describe("watchTransfer", () => {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("reports each growth once, in order, and nothing after stop()", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
+    try {
+      await watchOnce();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  async function watchOnce(): Promise<void> {
     const seq = [100, 100, 250, 400];
     const asked: string[] = [];
     const got: number[] = [];
@@ -59,14 +68,14 @@ describe("watchTransfer", () => {
       { agentWs: { sendCommand: async (s, cmd) => { asked.push(s); expect(cmd).toContain("/tmp/tugra-xfer.db1."); return { exitCode: 0, output: `TUGRA_XFER_BYTES ${seq.shift() ?? 400}` }; } } },
       { serverId: "s1", nsId: "db1", everyMs: 5, onBytes: (n) => void got.push(n) },
     );
-    await new Promise((r) => setTimeout(r, 80));
+    await jest.advanceTimersByTimeAsync(80);
     await w.stop();
     const after = got.length;
-    await new Promise((r) => setTimeout(r, 30));
+    await jest.advanceTimersByTimeAsync(30);
     expect(got).toEqual([100, 250, 400]);
     expect(got.length).toBe(after);
     expect(new Set(asked)).toEqual(new Set(["s1"]));
-  });
+  }
 
   it("a look that fails or an agent that is gone is skipped, never thrown", async () => {
     let n = 0;
