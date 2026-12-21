@@ -172,6 +172,17 @@ describe(".github/workflows/release.yml", () => {
     expect(String(build.with?.labels)).toContain("org.opencontainers.image.version=${{ needs.meta.outputs.version }}");
   });
 
+  it("stamps the commit as OCI revision and the commit's own time as created (the same value on a re-run of the release)", () => {
+    const steps = doc.jobs["build"].steps as Array<{ uses?: string; with?: Record<string, unknown> }>;
+    const labels = String(steps.find((s) => s.uses?.startsWith("docker/build-push-action"))!.with?.labels);
+    expect(labels).toContain("org.opencontainers.image.revision=${{ github.sha }}");
+    expect(labels).toContain("org.opencontainers.image.created=${{ needs.meta.outputs.created }}");
+    expect(doc.jobs["meta"].outputs.created).toBe("${{ steps.created.outputs.created }}");
+    const created = (doc.jobs["meta"].steps as Array<{ id?: string; run?: string }>).find((s) => s.id === "created")!;
+    expect(created.run).toContain("git log -1 --format=%cI HEAD");
+    expect(created.run).not.toMatch(/\bdate\b/);
+  });
+
   it("every merge leg records its INDEX digest from the merge step and uploads it as image-digest-<name>", () => {
     const steps = doc.jobs["merge"].steps as Array<{
       name?: string;

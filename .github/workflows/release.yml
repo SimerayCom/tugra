@@ -91,6 +91,7 @@ jobs:
       dry_run: ${{ steps.tag.outputs.dry_run }}
       tag: ${{ steps.tag.outputs.tag }} # the tag the images are published under (version, or ci-<run_id>)
       latest: ${{ steps.tag.outputs.latest }} # "true" only for a real stable release
+      created: ${{ steps.created.outputs.created }} # the commit's own time (RFC 3339): the image's `created`, the same on a re-run
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,6 +102,9 @@ jobs:
         env:
           REF: ${{ github.event.inputs.version || github.ref_name }}
         run: bash scripts/release-version.sh "$REF" >> "$GITHUB_OUTPUT"
+      - id: created
+        name: Commit time for the image's created label
+        run: echo "created=$(git log -1 --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
       - id: tag
         name: Pick the publish tag
         env:
@@ -183,8 +187,12 @@ jobs:
           # The release version stamped into the image config. The updater reads it back after a
           # digest-pinned pull and refuses an image whose label != the requested target (defeats a swapped
           # digest of an older release). The hub/agent images additionally bake TUGRA_VERSION via build-args.
+          # revision and created say which commit an image is and when that commit was made (not when it was built, so a re-run
+          # of the same release stamps the same value).
           labels: |
             org.opencontainers.image.version=${{ needs.meta.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ needs.meta.outputs.created }}
           # Layer cache, one scope per image and arch (native layers are not shareable across arch). The
           # cache holds only layers produced from the repo context + the non-secret build-args above (.env and
           # .git are .dockerignored, so neither can reach a layer). A cache-service hiccup must not fail a
