@@ -12,14 +12,22 @@ export const MIN_MASKED_LENGTH = 8;
 
 const PUBLIC_WORDS = new Set(["production", "development", "localhost", "staging", "undefined"]);
 
-/** The distinct values worth hiding, longest first (so a longer value is never half-replaced by a shorter one inside it). */
+/**
+ * The distinct values worth hiding, longest first (so a longer value is never half-replaced by a shorter one inside it). A value of
+ * several lines (a PEM key, a JSON credential) is also hidden line by line: logs are stored and shown a line at a time, each with its own
+ * time and stream in front, so the value never appears there in one piece.
+ */
 export function maskableValues(values: Iterable<string | null | undefined>): string[] {
   const out = new Set<string>();
+  const add = (raw: string) => {
+    const v = raw.trim();
+    if (v.length < MIN_MASKED_LENGTH || /^\d+$/.test(v) || PUBLIC_WORDS.has(v.toLowerCase())) return;
+    out.add(v);
+  };
   for (const raw of values) {
     if (typeof raw !== "string") continue;
-    const v = raw.trim();
-    if (v.length < MIN_MASKED_LENGTH || /^\d+$/.test(v) || PUBLIC_WORDS.has(v.toLowerCase())) continue;
-    out.add(v);
+    add(raw);
+    if (/[\r\n]/.test(raw)) for (const line of raw.split(/\r?\n/)) add(line);
   }
   return [...out].sort((a, b) => b.length - a.length);
 }

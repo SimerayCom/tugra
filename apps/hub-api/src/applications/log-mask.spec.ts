@@ -18,6 +18,15 @@ describe("masking an app's logs for a token that may read logs but not secrets",
     expect(maskLogText("plain line, nothing to hide", [])).toBe("plain line, nothing to hide");
   });
 
+  it("hides a value of several lines (a PEM key) in logs stored a line at a time, each line with its own time in front", () => {
+    const pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\nq1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x1c2v3b4n5m6\n-----END PRIVATE KEY-----\n";
+    const stored = pem.trim().split("\n").map((l, i) => `2026-12-22T00:00:0${i}Z stdout ${l}`).join("\n");
+    const out = maskLogText(stored, maskableValues([pem]));
+    expect(out).not.toContain("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7");
+    expect(out).not.toContain("q1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x1c2v3b4n5m6");
+    expect(out).toContain("2026-12-22T00:00:01Z stdout ••••");
+  });
+
   it("treats a value as text, not a pattern", () => {
     expect(maskLogText("a.b*c+d(e)f a-b-c", maskableValues(["a.b*c+d(e)f"]))).toBe(`${MASK} a-b-c`);
   });
