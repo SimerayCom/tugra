@@ -463,7 +463,7 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
     const enc = { type: "LOCAL" as const, encryption: { enabled: true, key: "k" } };
     const s = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz.gpg", enc, undefined, "stop");
     const traps = s.split("\n").filter((l) => /^\s*trap .* EXIT$/.test(l));
-    expect(traps[traps.length - 1]).toMatch(/^trap 'rm -f .*\.part; tugra_quiesce_back' EXIT$/);
+    expect(traps[traps.length - 1]).toMatch(/^trap 'rm -f .*\.part 2>\/dev\/null \|\| true; tugra_quiesce_back' EXIT$/);
     // and without stop-copy-start the cleanup trap stays as it was
     const plain = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz.gpg", enc);
     expect(plain).toMatch(/trap 'rm -f [^']*\.part' EXIT/);
@@ -474,8 +474,9 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
     const enc = { type: "LOCAL" as const, encryption: { enabled: true, key: "k" } };
     const full = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz.gpg", enc, undefined, "stop");
     const lines = full.split("\n");
-    const at = lines.findIndex((l) => /^trap 'rm -f .*\.part; tugra_quiesce_back' EXIT$/.test(l));
-    // the quiesce lines, then that very trap line (path pointed at the temp dir), then a failing copy
+    const at = lines.findIndex((l) => /^trap 'rm -f .*\.part 2>\/dev\/null \|\| true; tugra_quiesce_back' EXIT$/.test(l));
+    expect(at).toBeGreaterThan(-1);
+    // the quiesce lines, then that very trap line (its path made unremovable, so the cleanup itself fails), then a failing copy
     const script = ["set -e", ...quiesceLines("shop_data"), lines[at].replace(/rm -f \S+\.part/, "rm -f /dev/null/x.part"), "false"].join("\n");
     const r = run("c1\n", true, { script });
     expect(r.code).not.toBe(0);

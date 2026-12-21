@@ -134,9 +134,10 @@ function streamToDestination(appId: string, volumeName: string, filename: string
       // A failed run removes its own `.part` (EXIT trap); a SIGKILLed one cannot, so stale ones (> 1 day, far past
       // the backup timeout) are swept before the next write.
       lines.push(`find ${dir} -maxdepth 1 -name '*.part' -mmin +1440 -delete 2>/dev/null || true`);
-      // one EXIT trap per shell: a stop-copy-start run's own (in `pre`) is kept by calling it from this one
+      // one EXIT trap per shell: a stop-copy-start run's own (in `pre`) is kept by calling it from this one, and a cleanup that fails
+      // (set -e is still on inside the trap) must not skip it
       const quiesced = pre.includes("trap tugra_quiesce_back EXIT");
-      lines.push(`trap 'rm -f ${file}.part${quiesced ? "; tugra_quiesce_back" : ""}' EXIT`);
+      lines.push(quiesced ? `trap 'rm -f ${file}.part 2>/dev/null || true; tugra_quiesce_back' EXIT` : `trap 'rm -f ${file}.part' EXIT`);
       lines.push(...boundedRun(`{ ${pipe.join(" | ")} > ${file}.part; }`));
       lines.push(`mv ${file}.part ${file}`);
     } else {
