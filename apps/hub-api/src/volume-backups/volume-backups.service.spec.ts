@@ -135,13 +135,26 @@ describe("VolumeBackupsService.restore", () => {
     await expect(t.service.restore("u1", "a1", "vb1")).rejects.toThrow(/the volume was restored, but a container of the app that was stopped for it did not start again/);
   });
 
-  it("a restore whose answer is lost starts again what it stopped, by its own marker, when the server answers", async () => {
-    let n = 0;
-    const t = setup({ sendImpl: async () => { if (n++ === 0) throw new Error("agent disconnected"); return { exitCode: 0, output: "" }; } });
-    await expect(t.service.restore("u1", "a1", "vb1")).rejects.toThrow("agent disconnected");
-    const calls = (t.agentWs.sendCommand as jest.Mock).mock.calls.map((c) => String(c[1]));
-    const restoreId = /tugra\.restore-rb='([^']+)'/.exec(calls[0])![1];
-    expect(calls[1]).toContain(`/tugra_appv_a1_data.${restoreId}.ids`);
+  it("a restore whose answer is lost is not undone at once (it may still run): a stale-marker scan of the volume follows after the stale age", async () => {
+    jest.useFakeTimers();
+    try {
+      let n = 0;
+      const t = setup({ sendImpl: async () => { if (n++ === 0) throw new Error("agent disconnected"); return { exitCode: 0, output: "" }; } });
+      await expect(t.service.restore("u1", "a1", "vb1")).rejects.toThrow("agent disconnected");
+      expect((t.agentWs.sendCommand as jest.Mock).mock.calls).toHaveLength(1); // nothing started at once
+      await jest.advanceTimersByTimeAsync(20 * 60_000);
+      const calls = (t.agentWs.sendCommand as jest.Mock).mock.calls.map((c) => String(c[1]));
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toContain("-name 'tugra_appv_a1_data.*.ids' -mmin +15"); // only markers past the stale age: a restore still running keeps its own fresh
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("a clustered app's restore does not stop its containers (swarm would replace a stopped task at once)", async () => {
+    const t = setup({ app: { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", clusterId: "c1", volumes: [{ name: "data", path: "/data" }] } });
+    await t.service.restore("u1", "a1", "vb1");
+    expect(String((t.agentWs.sendCommand as jest.Mock).mock.calls[0][1])).not.toContain("docker stop");
   });
 
   it("a compose app's backup goes back into the stack's own volume (its real docker name), never a plain app's name", async () => {

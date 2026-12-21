@@ -248,8 +248,11 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
         `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
         `cat /etc/tugra/volume-backups/app1/data/20260101.tar.gz | gunzip > "$TMP"`,
         // the containers that mount the volume stop for the overwrite and start again whatever happens (tested in real bash below)
-        ...quiesceLines("tugra_appv_app1_data", "rid1"),
-        `trap 'rc=$?; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`,
+        'TUGRA_KEEP=""',
+        ...quiesceLines("tugra_appv_app1_data", "rid1").map((l) =>
+          l === "trap tugra_quiesce_back EXIT" ? `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT` : l,
+        ),
+        `if [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ]; then ( while sleep "\${TUGRA_QUIESCE_KEEP_S:-60}"; do [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ] || exit 0; touch "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; done ) >/dev/null 2>&1 </dev/null & TUGRA_KEEP=$!; fi`,
         ...wipeTail("rid1", "tugra_appv_app1_data", ""),
       ].join("\n"),
     );
@@ -622,6 +625,40 @@ describe("restoring a volume stops the containers that mount it for the overwrit
     const r = restore({ listing: "", failStart: ["c1"] });
     expect(r.code).toBe(72);
     expect(r.markers).toEqual([`shop_data.${RID}.ids`]);
+  });
+
+  it("a long overwrite keeps its marker fresh, so a backup's stale scan never takes the running restore for an interrupted one", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbk-"));
+    // the extract takes 1.5 s; the docker stand-in notes whether the marker was touched after the extract began
+    fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf './a' ;; *"tar -xf"*) touch "${dir}/ref"; sleep 1.5; for f in "${dir}"/q/*.ids; do [ "$f" -nt "${dir}/ref" ] && echo FRESH >> "${dir}/log"; done ;; esac\nexit 0\n`, { mode: 0o755 });
+    const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_QUIESCE_KEEP_S: "0.3" }, encoding: "utf8", timeout: 20_000 });
+    expect(r.status).toBe(0);
+    expect(fs.readFileSync(path.join(dir, "log"), "utf8")).toContain("FRESH");
+    expect(fs.readdirSync(path.join(dir, "q"))).toEqual([]); // done: the marker is gone and the loop with it
+  });
+
+  it("the staged archive is removed even when stopping the containers fails; a clustered app's containers are not stopped", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbt-"));
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(tmp);
+    fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\n[ "$1" = ps ] && printf 'c1\\n'\n[ "$1" = stop ] && exit 1\nexit 0\n`, { mode: 0o755 });
+    // the staging file at a known path (mktemp ignores TMPDIR on some systems)
+    const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID)
+      .replace("TMP=$(mktemp)", `TMP="${tmp}/stage"`)
+      .replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q") }, encoding: "utf8" });
+    expect(r.status).not.toBe(0);
+    expect(r.stdout + r.stderr).not.toContain("tar -xf"); // it stopped before the overwrite
+    expect(fs.readdirSync(tmp)).toEqual([]);
+    const swarm = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID, { stopContainers: false });
+    expect(swarm).not.toContain("docker stop");
+    expect(swarm).not.toContain("tugra_quiesce_back");
+  });
+
+  it("a running restore touches its marker well inside the stale age", () => {
+    const { QUIESCE_KEEP_S: keep, QUIESCE_STALE_MIN: stale } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
+    expect(keep * 3).toBeLessThan(stale * 60);
   });
 
   it("a restore that succeeded but whose container did not start again ends with 75", () => {

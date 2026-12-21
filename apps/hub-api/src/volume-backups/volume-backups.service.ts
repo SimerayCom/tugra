@@ -13,7 +13,7 @@ import { appVolumeName } from "../deploy/deploy-script";
 import { backupVolumesOf } from "./backup-volumes";
 import { ComposeDumpSchema, ComposeDumpsSchema, composeDumpsProblem, parseComposeDumps, type ComposeDump } from "./compose-dumps";
 import { composeProject } from "../deploy/compose-script";
-import { buildComposeDumpRestoreScript, buildQuiesceRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
+import { QUIESCE_STALE_MIN, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
 import { VolumeBackupRunnerService } from "./volume-backup-runner.service";
 import { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
@@ -172,7 +172,7 @@ export class VolumeBackupsService {
           app.serverId,
           item?.dump
             ? buildComposeDumpRestoreScript(app.id, backup.volumeName, composeProject(app), item.dump, backup.filename, dest)
-            : buildVolumeRestoreScript(app.id, backup.volumeName, target as string, backup.filename, dest, restoreId),
+            : buildVolumeRestoreScript(app.id, backup.volumeName, target as string, backup.filename, dest, restoreId, { stopContainers: !app.clusterId }),
           "backup",
           timeoutMs,
         );
@@ -180,8 +180,13 @@ export class VolumeBackupsService {
         // Agent offline / hub timeout / disconnect: the outcome is unknown and is NOT a success. A timeout
         // after dispatch may have left the volume mid-restore (the snapshot volume survives for recovery).
         await this.audit.log({ actor: userId, action: "app.volume_restore_failed", target: appId, meta: { backupId, restoreId, rbVolume, error: "dispatch" } });
-        // the containers the restore stopped (its own marker): started again now if the server answers, else by the next backup or restore
-        if (!item?.dump && target) await this.agentWs.sendCommand(app.serverId, buildQuiesceRecoverScript(target, restoreId), "backup", 120_000).catch(() => undefined);
+        // The containers the restore stopped are started again by the stale scan, never at once: the restore may still be running (a hub
+        // timeout, a dropped connection), and it keeps its marker fresh while it does. One scan after the stale age, best-effort; every
+        // later backup or restore of the volume runs it too.
+        if (!item?.dump && target && !app.clusterId) {
+          const later = setTimeout(() => void this.agentWs.sendCommand(app.serverId, buildQuiesceStaleRecoverScript(target), "backup", 120_000).catch(() => undefined), (QUIESCE_STALE_MIN + 5) * 60_000);
+          later.unref?.();
+        }
         throw e;
       }
       // A failed restore must NEVER be recorded as success. The script exits 0 ONLY from its success branch

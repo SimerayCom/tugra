@@ -298,18 +298,41 @@ export function buildVolumeRestoreScript(
   filename: string,
   dest: DestinationSpec,
   restoreId: string,
+  opts: { stopContainers?: boolean } = {},
 ): string {
   // this restores OUR OWN backup → ownership is preserved (tarFlags ""). The backup is fetched and decoded first, with the app still
   // running; only then are the containers that mount the volume stopped for the overwrite, and started again whatever happens (as
   // stop-copy-start does for a backup): an app writing into the volume while it is replaced leaves neither its data nor the backup's.
-  // A container that does not start again ends the run with 75 (the data is restored; the app needs starting).
+  // A container that does not start again ends the run with 75 (the data is restored; the app needs starting). A clustered app's
+  // containers are not stopped (swarm would replace a stopped task at once): `stopContainers: false`.
+  const stage = stageBackup(appId, volumeName, filename, dest);
+  if (opts.stopContainers === false) return [...stage, ...safeWipeExtract(dockerVolume, restoreId, "")].join("\n");
+  const marker = quiesceMarker(dockerVolume, restoreId);
+  // one EXIT trap, set before anything is stopped: the staged archive is removed and what was stopped is started again whatever fails;
+  // the restore's own exit code is kept (75 only when the restore itself succeeded and a container did not start again)
+  const trap = `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`;
+  const q = quiesceLines(dockerVolume, restoreId);
+  const at = q.indexOf("trap tugra_quiesce_back EXIT");
+  if (at < 0) throw new Error("quiesce lines without their trap");
+  q[at] = trap;
   return [
-    ...stageBackup(appId, volumeName, filename, dest),
-    ...quiesceLines(dockerVolume, restoreId),
-    // the restore's own exit code is kept; 75 only when the restore itself succeeded and a container did not start again
-    `trap 'rc=$?; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`,
+    ...stage,
+    'TUGRA_KEEP=""',
+    ...q,
+    // A restore can outlast QUIESCE_STALE_MIN (a big volume): its marker is touched while it runs, so the stale scan of a backup of this
+    // volume never takes it for an interrupted run and starts the app mid-overwrite. The loop goes with the script's process group when
+    // the run is killed (the marker then ages into a normal stale one) and ends by itself once the marker is gone.
+    `if [ -f ${marker} ]; then ( while sleep "\${TUGRA_QUIESCE_KEEP_S:-${QUIESCE_KEEP_S}}"; do [ -f ${marker} ] || exit 0; touch ${marker}; done ) >/dev/null 2>&1 </dev/null & TUGRA_KEEP=$!; fi`,
     ...safeWipeExtract(dockerVolume, restoreId, ""),
   ].join("\n");
+}
+
+/** How often a running restore touches its marker (well under QUIESCE_STALE_MIN). TUGRA_QUIESCE_KEEP_S only for tests. */
+export const QUIESCE_KEEP_S = 60;
+
+/** The stale-marker scan of a volume alone (markers older than QUIESCE_STALE_MIN): what an interrupted run or restore left stopped. */
+export function buildQuiesceStaleRecoverScript(dockerVolume: string): string {
+  return ["set -e", ...quiesceRecoverLines(dockerVolume)].join("\n");
 }
 
 /**
