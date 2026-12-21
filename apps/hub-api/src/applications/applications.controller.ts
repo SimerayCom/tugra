@@ -711,6 +711,19 @@ export class ApplicationsController {
     return { ok: true };
   }
 
+  @Put(":id/proxy-cidr-env")
+  @HttpCode(200)
+  @RequireScopes("deploy") // changes the container's environment at the next deploy
+  @ApiZodBody(SetAutoDeploySchema)
+  async setProxyCidrEnv(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(SetAutoDeploySchema)) body: SetAutoDeployInput,
+  ) {
+    await this.apps.setProxyCidrEnv(user.userId, id, body.enabled);
+    return { ok: true };
+  }
+
   @Put(":id/skip-unchanged-push")
   @HttpCode(200)
   @ApiZodBody(SetAutoDeploySchema)
@@ -1319,6 +1332,7 @@ export class ApplicationsController {
 
   @Delete(":id")
   @HttpCode(200)
+  @RequireScopes("delete") // a resource delete a delete-scoped token may do (admin still passes); other deletes need admin
   @ApiQuery({ name: "keepVolumes", required: false, type: String, description: "1 = keep the app's named volumes on the host" })
   @ApiQuery({ name: "removeImages", required: false, type: String, description: "1 = also remove the app's locally stored image tags" })
   @ApiQuery({ name: "pruneNetworks", required: false, type: String, description: "1 = also remove its Tugra-created custom networks when no other app on the server uses them (classic apps)" })

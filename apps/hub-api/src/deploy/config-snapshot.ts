@@ -49,6 +49,7 @@ export interface ConfigSnapshot {
   cpuShares?: number | null;
   cpusetCpus?: string | null;
   readOnlyRootfs?: boolean | null;
+  proxyCidrEnv?: boolean | null;
   writablePaths?: string | null;
   replicas?: number | null;
   hostPort?: number | null;
@@ -143,6 +144,7 @@ const SCALAR_FIELDS = [
   "cpusetCpus",
   "readOnlyRootfs",
   "writablePaths",
+  "proxyCidrEnv",
   "replicas",
   "hostPort",
   "hostPortBind",
@@ -238,6 +240,7 @@ export function buildConfigSnapshot(spec: AppSpec): ConfigSnapshot {
     ...(spec.cpuShares != null ? { cpuShares: spec.cpuShares } : {}),
     ...(spec.cpusetCpus ? { cpusetCpus: spec.cpusetCpus } : {}),
     ...(spec.readOnlyRootfs ? { readOnlyRootfs: true } : {}),
+    ...(spec.proxyCidrEnv ? { proxyCidrEnv: true } : {}),
     ...(spec.readOnlyRootfs && spec.writablePaths?.length ? { writablePaths: [...spec.writablePaths].sort().join(", ") } : {}),
     replicas: spec.replicas ?? null,
     hostPort: spec.hostPort ?? null,

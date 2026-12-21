@@ -43,6 +43,7 @@ import { appLogoProps } from "../../../../lib/app-icon";
 import { ErrorState } from "../../../../components/error-state";
 import { ExtraPortsCard } from "../../../../components/extra-ports-card";
 import { ReadOnlyRootfsCard } from "../../../../components/read-only-rootfs-card";
+import { ProxyCidrEnvCard } from "../../../../components/proxy-cidr-env-card";
 import { LimitsCard } from "../../../../components/limits-card";
 import { HealthCheckCard } from "../../../../components/health-check-card";
 import { DockerOptionsCard } from "../../../../components/docker-options-card";
@@ -343,7 +344,10 @@ export default function AppDetailPage() {
     serviceDomains: () => <ServiceDomainsCard id={id} />,
     domainOptions: () =>
       appData.domain ? (
-        <DomainOptionsCard id={id} domain={appData.domain} https={appData.https} domainRedirect={appData.domainRedirect} securityHeaders={appData.securityHeaders} gzip={appData.gzip} forwardAuth={appData.forwardAuth} ipAllowlist={appData.ipAllowlist} pathPrefix={appData.pathPrefix} stripPrefix={appData.stripPrefix} rateLimit={appData.rateLimit} serverId={appData.serverId} dnsChallenge={appData.dnsChallenge} originLockOutdated={appData.originLockOutdated} cloudflareAop={appData.cloudflareAop} cloudflareAopCa={appData.cloudflareAopCa} />
+        <>
+          <DomainOptionsCard id={id} domain={appData.domain} https={appData.https} domainRedirect={appData.domainRedirect} securityHeaders={appData.securityHeaders} gzip={appData.gzip} forwardAuth={appData.forwardAuth} ipAllowlist={appData.ipAllowlist} pathPrefix={appData.pathPrefix} stripPrefix={appData.stripPrefix} rateLimit={appData.rateLimit} serverId={appData.serverId} dnsChallenge={appData.dnsChallenge} originLockOutdated={appData.originLockOutdated} cloudflareAop={appData.cloudflareAop} cloudflareAopCa={appData.cloudflareAopCa} />
+          <ProxyCidrEnvCard id={id} enabled={appData.proxyCidrEnv ?? false} disabledReason={appData.proxyCidrEnv ? null : appData.source === "COMPOSE" ? t("apps.proxyCidrNotCompose") : appData.clusterId ? t("apps.proxyCidrNotSwarm") : null} />
+        </>
       ) : null,
     customCert: () =>
       appData.domain ? (

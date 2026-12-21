@@ -321,6 +321,7 @@ export const AppViewSchema = z.object({
   cpusetCpus: z.string().nullable(),
   readOnlyRootfs: z.boolean(),
   writablePaths: z.array(z.string()),
+  proxyCidrEnv: z.boolean(),
   gpus: z.string().nullable(),
   deployTimeoutSec: z.number().nullable(),
   dockerOptions: z.string().nullable(),
@@ -1104,6 +1105,7 @@ export class ApplicationsService {
           cpuShares: src.cpuShares,
           cpusetCpus: cpusetReset ? null : src.cpusetCpus,
           readOnlyRootfs: src.readOnlyRootfs,
+          proxyCidrEnv: src.proxyCidrEnv,
           writablePaths: src.writablePaths,
           gpus: src.gpus,
           deployTimeoutSec: src.deployTimeoutSec,
@@ -1881,6 +1883,7 @@ export class ApplicationsService {
           cpuShares: parent.cpuShares,
           cpusetCpus: parent.cpusetCpus,
           readOnlyRootfs: parent.readOnlyRootfs,
+          proxyCidrEnv: parent.proxyCidrEnv,
           writablePaths: parent.writablePaths,
           gpus: parent.gpus,
           volumes: (parent.volumes ?? Prisma.JsonNull) as Prisma.InputJsonValue,
@@ -5456,6 +5459,19 @@ export class ApplicationsService {
     await this.audit.log({ actor: userId, action: "app.read_only_rootfs.update", target: id, meta: { enabled, writablePaths: paths } });
   }
 
+  /**
+   * Opt in to TUGRA_PROXY_CIDR (T003; Ömer, 20 Dec 2026: per app, off by default, existing apps unchanged). Takes effect at the next
+   * deploy. Classic apps only: a compose file is resolved on the hub, where the proxy's address on that server is not known, and a
+   * swarm service reaches the proxy over an overlay network.
+   */
+  async setProxyCidrEnv(userId: string, id: string, enabled: boolean): Promise<void> {
+    const app = await this.requireMutate(userId, id);
+    if (enabled && app.source === "COMPOSE") throw new BadRequestException("TUGRA_PROXY_CIDR is for single-container apps; in a compose file, set the trusted proxy in the service's own environment");
+    if (enabled && app.clusterId) throw new BadRequestException("TUGRA_PROXY_CIDR isn't supported for swarm apps yet");
+    await this.prisma.application.update({ where: { id }, data: { proxyCidrEnv: enabled } });
+    await this.audit.log({ actor: userId, action: "app.proxy_cidr_env.update", target: id, meta: { enabled } });
+  }
+
   /** Clear a migration's temporary commit pin (the copy built the commit the old platform ran) so the next deploy
    *  tracks the branch again. Compare-and-clear: a pin the owner moved to another commit since is left alone. */
   async releaseCommitPin(userId: string, id: string, commit: string): Promise<boolean> {
@@ -7249,7 +7265,7 @@ export class ApplicationsService {
       // Classic docker-run flags only: compose ignores them and swarm doesn't map them, so a stale value left
       // from before a move to compose/swarm can't leak into the spec (or a config snapshot).
       ...(classic
-        ? { memorySwapMb: app.memorySwapMb, pidsLimit: app.pidsLimit, shmSizeMb: app.shmSizeMb, cpuShares: app.cpuShares, cpusetCpus: app.cpusetCpus, readOnlyRootfs: app.readOnlyRootfs, writablePaths: app.writablePaths }
+        ? { memorySwapMb: app.memorySwapMb, pidsLimit: app.pidsLimit, shmSizeMb: app.shmSizeMb, cpuShares: app.cpuShares, cpusetCpus: app.cpusetCpus, readOnlyRootfs: app.readOnlyRootfs, writablePaths: app.writablePaths, proxyCidrEnv: app.proxyCidrEnv }
         : {}),
       gpus: app.gpus,
       postCutoverSoakSec: app.postCutoverSoakSec,
@@ -7666,6 +7682,7 @@ export class ApplicationsService {
       cpusetCpus: app.cpusetCpus,
       readOnlyRootfs: app.readOnlyRootfs,
       writablePaths: app.writablePaths,
+      proxyCidrEnv: app.proxyCidrEnv,
       gpus: app.gpus,
       deployTimeoutSec: app.deployTimeoutSec,
       dockerOptions: app.dockerOptions,

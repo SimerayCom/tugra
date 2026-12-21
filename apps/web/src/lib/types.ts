@@ -2300,6 +2300,8 @@ export interface Application {
   cpusetCpus: string | null;
   /** Read-only root filesystem with a tmpfs /tmp and these writable paths (classic apps). Absent from an older hub. */
   readOnlyRootfs?: boolean;
+  /** TUGRA_PROXY_CIDR opt-in (classic apps) */
+  proxyCidrEnv?: boolean;
   writablePaths?: string[];
   gpus: string | null;
   deployTimeoutSec: number | null;
@@ -2636,7 +2638,7 @@ export interface Database {
 }
 
 /** Least-privilege API-token scopes. `admin` implies everything; `read` is implied by any grant. */
-export type ApiTokenScope = "read" | "write" | "deploy" | "admin" | "read:secrets" | "read:logs";
+export type ApiTokenScope = "read" | "write" | "deploy" | "admin" | "read:secrets" | "read:logs" | "delete";
 
 export interface ApiToken {
   id: string;

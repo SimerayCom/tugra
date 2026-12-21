@@ -34,7 +34,7 @@ import {
   type PanelResolver,
   type PanelProxyConfig,
 } from "./panel-router";
-import { proxyIpArgLines, proxyNetworkEnsureLines } from "./proxy-network";
+import { PROXY_FIXED_IP, PROXY_NET_LABEL_KEY, PROXY_NET_LABEL_VALUE, proxyIpArgLines, proxyNetworkEnsureLines } from "./proxy-network";
 
 export const PROXY_NETWORK = "tugra-proxy";
 export { APPS_NETWORK };
@@ -146,6 +146,8 @@ export interface AppSpec {
   /** Read-only root filesystem (`--read-only`) with a tmpfs `/tmp`, plus a tmpfs on each of `writablePaths`. Classic apps only. */
   readOnlyRootfs?: boolean | null;
   writablePaths?: string[] | null;
+  /** Give the container TUGRA_PROXY_CIDR (the proxy's address, read on the host at deploy time). Opt-in; classic apps only. */
+  proxyCidrEnv?: boolean | null;
   /** docker `--gpus` value (e.g. "all", "1", "device=0,1"); requires the NVIDIA container runtime on the host. */
   gpus?: string | null;
   /** Swarm service replica count (only meaningful when deployed to a cluster). null = classic single container. */
@@ -1694,8 +1696,24 @@ function envPreludeFor(app: AppSpec): string[] {
 function envRunFlags(app: AppSpec): { flags: string; prefix: string } {
   const env = app.env && typeof app.env === "object" ? app.env : {};
   const plan = planEnv(env, app.envMeta, "docker");
-  const flags = [Object.keys(plan.fileEnv).length > 0 ? `--env-file ${envFilePath(app)}` : "", mlEnvFlags(plan.shell)].filter(Boolean).join(" ");
+  const flags = [Object.keys(plan.fileEnv).length > 0 ? `--env-file ${envFilePath(app)}` : "", mlEnvFlags(plan.shell), proxyCidrEnvFlag(app)].filter(Boolean).join(" ");
   return { flags, prefix: mlPrefix(plan.shell) };
+}
+
+export const PROXY_CIDR_ENV = "TUGRA_PROXY_CIDR";
+/** The ranges to trust when the proxy network has no fixed address (an older server): the private ranges, as Tugra's templates do. */
+export const PROXY_CIDR_FALLBACK = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
+
+/**
+ * `-e TUGRA_PROXY_CIDR=<proxy>` for an app that opted in (classic apps; never for one whose own variables set the name, which wins).
+ * The value is read on the host when the container starts: the proxy's fixed address on a server whose proxy network is on the fixed
+ * subnet, else the private ranges. Not a secret (an address), so it may sit in docker's argv.
+ */
+export function proxyCidrEnvFlag(app: Pick<AppSpec, "proxyCidrEnv" | "env" | "source">): string {
+  if (!app.proxyCidrEnv || app.source === "COMPOSE") return "";
+  if (app.env && typeof app.env === "object" && Object.prototype.hasOwnProperty.call(app.env, PROXY_CIDR_ENV)) return "";
+  const label = `docker network inspect -f '{{index .Labels "${PROXY_NET_LABEL_KEY}"}}' ${PROXY_NETWORK} 2>/dev/null`;
+  return `-e "${PROXY_CIDR_ENV}=$(if [ "$(${label})" = "${PROXY_NET_LABEL_VALUE}" ]; then echo ${PROXY_FIXED_IP}/32; else echo ${PROXY_CIDR_FALLBACK}; fi)"`;
 }
 
 /** The script travels as ONE `bash -c` argument; a multiline value is base64-embedded in it and a build-time value

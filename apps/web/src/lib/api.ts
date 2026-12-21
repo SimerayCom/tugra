@@ -1999,6 +1999,9 @@ export const api = {
   setAppReadOnlyRootfs(id: string, enabled: boolean, writablePaths: string[]) {
     return apiFetch<{ ok: true }>(`/apps/${id}/read-only-rootfs`, { method: "PUT", body: JSON.stringify({ enabled, writablePaths }) });
   },
+  setAppProxyCidrEnv(id: string, enabled: boolean) {
+    return apiFetch<{ ok: true }>(`/apps/${id}/proxy-cidr-env`, { method: "PUT", body: JSON.stringify({ enabled }) });
+  },
   setAppAutoDeploy(id: string, enabled: boolean) {
     return apiFetch<{ ok: true }>(`/apps/${id}/auto-deploy`, { method: "PUT", body: JSON.stringify({ enabled }) });
   },

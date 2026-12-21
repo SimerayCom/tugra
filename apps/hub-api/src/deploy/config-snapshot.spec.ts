@@ -50,6 +50,13 @@ describe("buildConfigSnapshot", () => {
     expect(changes).toContainEqual(expect.objectContaining({ field: "gpus", kind: "changed", after: "all" }));
   });
 
+  it("records TUGRA_PROXY_CIDR (T003) only when on: turning it on shows in the deploy diff, an app without it has no entry", () => {
+    expect(buildConfigSnapshot(spec()).proxyCidrEnv).toBeUndefined();
+    expect(buildConfigSnapshot(spec({ proxyCidrEnv: false })).proxyCidrEnv).toBeUndefined();
+    const changes = diffSnapshots(buildConfigSnapshot(spec()), buildConfigSnapshot(spec({ proxyCidrEnv: true })));
+    expect(changes).toContainEqual(expect.objectContaining({ field: "proxyCidrEnv" }));
+  });
+
   it("records the gzip field so toggling compression shows in the deploy diff", () => {
     expect(buildConfigSnapshot(spec({ gzip: true })).gzip).toBe(true);
     // diffSnapshots stringifies scalar values (see the gpus case), so the rendered change is "true".

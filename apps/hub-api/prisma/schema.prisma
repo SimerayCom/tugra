@@ -1714,6 +1714,7 @@ model Application {
   cpuShares                    Int? // docker --cpu-shares (relative weight); classic apps only
   cpusetCpus                   String? // docker --cpuset-cpus (e.g. "0-3" or "0,2"); classic apps only
   readOnlyRootfs               Boolean              @default(false) // docker --read-only + a tmpfs /tmp; classic apps only
+  proxyCidrEnv                 Boolean              @default(false) // TUGRA_PROXY_CIDR: the proxy's address for the app's trusted-proxy setting; opt-in, classic apps only
   writablePaths                String[]             @default([]) // tmpfs mounts kept writable under a read-only root (e.g. /app/.next/cache)
   gpus                         String? // docker --gpus value (e.g. "all", "1", "device=0,1"); null = no GPU
   deployTimeoutSec             Int?

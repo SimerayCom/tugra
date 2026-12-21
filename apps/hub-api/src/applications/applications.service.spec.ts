@@ -3512,6 +3512,24 @@ describe("ApplicationsService", () => {
     await make(composePrisma, access, {} as AgentWsServer).setReadOnlyRootfs("u1", "app1", false, []);
   });
 
+  it("TUGRA_PROXY_CIDR (T003): stored per app and audited; refused for compose and swarm apps; turning it off is always allowed", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(app), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    await make(prisma, access, {} as AgentWsServer).setProxyCidrEnv("u1", "app1", true);
+    expect(update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { proxyCidrEnv: true } });
+    for (const other of [{ ...app, source: "COMPOSE" }, { ...app, clusterId: "c1" }]) {
+      const u = jest.fn();
+      const p = { application: { findUnique: jest.fn().mockResolvedValue(other), update: u } } as unknown as PrismaService;
+      await expect(make(p, access, {} as AgentWsServer).setProxyCidrEnv("u1", "app1", true)).rejects.toBeInstanceOf(BadRequestException);
+      expect(u).not.toHaveBeenCalled();
+      await make(p, access, {} as AgentWsServer).setProxyCidrEnv("u1", "app1", false);
+      expect(u).toHaveBeenCalledWith({ where: { id: "app1" }, data: { proxyCidrEnv: false } });
+    }
+    const denied = { requirePermission: jest.fn().mockRejectedValue(new ForbiddenException()) } as unknown as TeamAccessService;
+    await expect(make(prisma, denied, {} as AgentWsServer).setProxyCidrEnv("u1", "app1", true)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it("setLimits accepts gpus on a server whose inventory says no GPU, with no server lookup (advisory UI only)", async () => {
     const update = jest.fn().mockResolvedValue({});
     const serverFind = jest.fn();

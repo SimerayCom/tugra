@@ -16121,6 +16121,9 @@
                           "type": "string"
                         }
                       },
+                      "proxyCidrEnv": {
+                        "type": "boolean"
+                      },
                       "gpus": {
                         "nullable": true,
                         "type": "string"
@@ -17020,6 +17023,7 @@
                       "cpusetCpus",
                       "readOnlyRootfs",
                       "writablePaths",
+                      "proxyCidrEnv",
                       "gpus",
                       "deployTimeoutSec",
                       "dockerOptions",
@@ -17721,6 +17725,9 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "proxyCidrEnv": {
+                      "type": "boolean"
                     },
                     "gpus": {
                       "nullable": true,
@@ -18621,6 +18628,7 @@
                     "cpusetCpus",
                     "readOnlyRootfs",
                     "writablePaths",
+                    "proxyCidrEnv",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",
@@ -19362,6 +19370,9 @@
                         "type": "string"
                       }
                     },
+                    "proxyCidrEnv": {
+                      "type": "boolean"
+                    },
                     "gpus": {
                       "nullable": true,
                       "type": "string"
@@ -20261,6 +20272,7 @@
                     "cpusetCpus",
                     "readOnlyRootfs",
                     "writablePaths",
+                    "proxyCidrEnv",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",
@@ -21007,6 +21019,9 @@
                         "type": "string"
                       }
                     },
+                    "proxyCidrEnv": {
+                      "type": "boolean"
+                    },
                     "gpus": {
                       "nullable": true,
                       "type": "string"
@@ -21906,6 +21921,7 @@
                     "cpusetCpus",
                     "readOnlyRootfs",
                     "writablePaths",
+                    "proxyCidrEnv",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",
@@ -28032,6 +28048,113 @@
         ]
       }
     },
+    "/api/v1/apps/{id}/proxy-cidr-env": {
+      "put": {
+        "operationId": "ApplicationsController_setProxyCidrEnv",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/v1/apps/{id}/skip-unchanged-push": {
       "put": {
         "operationId": "ApplicationsController_setSkipUnchangedPush",
@@ -33541,6 +33664,9 @@
                             "type": "string"
                           }
                         },
+                        "proxyCidrEnv": {
+                          "type": "boolean"
+                        },
                         "gpus": {
                           "nullable": true,
                           "type": "string"
@@ -34440,6 +34566,7 @@
                         "cpusetCpus",
                         "readOnlyRootfs",
                         "writablePaths",
+                        "proxyCidrEnv",
                         "gpus",
                         "deployTimeoutSec",
                         "dockerOptions",
@@ -35043,6 +35170,9 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "proxyCidrEnv": {
+                      "type": "boolean"
                     },
                     "gpus": {
                       "nullable": true,
@@ -35943,6 +36073,7 @@
                     "cpusetCpus",
                     "readOnlyRootfs",
                     "writablePaths",
+                    "proxyCidrEnv",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",
@@ -36616,6 +36747,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "proxyCidrEnv": {
+                        "type": "boolean"
                       },
                       "gpus": {
                         "nullable": true,
@@ -37516,6 +37650,7 @@
                       "cpusetCpus",
                       "readOnlyRootfs",
                       "writablePaths",
+                      "proxyCidrEnv",
                       "gpus",
                       "deployTimeoutSec",
                       "dockerOptions",
@@ -38274,6 +38409,9 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "proxyCidrEnv": {
+                      "type": "boolean"
                     },
                     "gpus": {
                       "nullable": true,
@@ -39174,6 +39312,7 @@
                     "cpusetCpus",
                     "readOnlyRootfs",
                     "writablePaths",
+                    "proxyCidrEnv",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",
@@ -42903,6 +43042,9 @@
                         "type": "string"
                       }
                     },
+                    "proxyCidrEnv": {
+                      "type": "boolean"
+                    },
                     "gpus": {
                       "nullable": true,
                       "type": "string"
@@ -43802,6 +43944,7 @@
                     "cpusetCpus",
                     "readOnlyRootfs",
                     "writablePaths",
+                    "proxyCidrEnv",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",
@@ -102859,7 +103002,8 @@
                         "deploy",
                         "admin",
                         "read:secrets",
-                        "read:logs"
+                        "read:logs",
+                        "delete"
                       ]
                     }
                   },
@@ -103183,7 +103327,8 @@
                         "deploy",
                         "admin",
                         "read:secrets",
-                        "read:logs"
+                        "read:logs",
+                        "delete"
                       ]
                     }
                   }
