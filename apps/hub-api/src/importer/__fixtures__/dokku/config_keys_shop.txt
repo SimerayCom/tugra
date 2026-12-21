@@ -1,0 +1,5 @@
+$ dokku config:keys shop
+DATABASE_URL
+MULTI
+NODE_ENV
+[exit 0]

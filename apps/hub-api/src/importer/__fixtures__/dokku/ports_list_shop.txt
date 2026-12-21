@@ -1,0 +1,6 @@
+$ dokku ports:list shop
+-----> Port mappings for shop
+    -----> scheme  host port  container port
+    http           80         5000
+    https          443        5000
+[exit 0]

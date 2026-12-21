@@ -1,0 +1,7 @@
+$ dokku domains:report shop
+=====> shop domains information
+       Domains app enabled:           true
+       Domains app vhosts:            shop.localhost shop.example.com www.shop.example.com
+       Domains global enabled:        true
+       Domains global vhosts:         dokku.test
+[exit 0]

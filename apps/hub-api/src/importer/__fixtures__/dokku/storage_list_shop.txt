@@ -1,0 +1,4 @@
+$ dokku storage:list shop
+-----> shop volume bind-mounts:
+       /var/lib/dokku/data/storage/shop-uploads:/app/uploads
+[exit 0]

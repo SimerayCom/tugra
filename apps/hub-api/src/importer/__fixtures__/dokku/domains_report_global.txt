@@ -1,0 +1,5 @@
+$ dokku domains:report --global
+=====> --global domains information
+       Domains global enabled:        true
+       Domains global vhosts:         dokku.test
+[exit 0]

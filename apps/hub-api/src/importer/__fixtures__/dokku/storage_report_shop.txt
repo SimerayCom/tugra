@@ -1,0 +1,15 @@
+$ dokku storage:report shop
+=====> shop storage information
+       Storage attachment 1 container path: /app/uploads
+       Storage attachment 1 entry name:     legacy-2e9eb847c3
+       Storage attachment 1 host path:      /var/lib/dokku/data/storage/shop-uploads
+       Storage attachment 1 phases:         deploy,run
+       Storage attachment 1 process type:   _default_
+       Storage attachment 1 readonly:       false
+       Storage attachment 1 subpath:        
+       Storage attachment 1 volume chown:   
+       Storage attachment 1 volume options: 
+       Storage build mounts:                
+       Storage deploy mounts:               -v /var/lib/dokku/data/storage/shop-uploads:/app/uploads
+       Storage run mounts:                  -v /var/lib/dokku/data/storage/shop-uploads:/app/uploads
+[exit 0]

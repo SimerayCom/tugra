@@ -1,0 +1,16 @@
+$ dokku apps:report
+=====> shop app information
+       App created at:                  1797853340
+       App deploy source:               
+       App deploy source metadata:      
+       App dir:                         /home/dokku/shop
+       App global disable autocreation: 
+       App locked:                      false
+=====> worker app information
+       App created at:                  1797853371
+       App deploy source:               
+       App deploy source metadata:      
+       App dir:                         /home/dokku/worker
+       App global disable autocreation: 
+       App locked:                      false
+[exit 0]

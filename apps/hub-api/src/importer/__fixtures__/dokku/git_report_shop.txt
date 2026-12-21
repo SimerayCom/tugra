@@ -1,0 +1,17 @@
+$ dokku git:report shop
+=====> shop git information
+       Git computed archive max files: 10000
+       Git computed archive max size:  1073741824
+       Git computed deploy branch:     main
+       Git computed keep git dir:      false
+       Git deploy branch:              main
+       Git global archive max files:   
+       Git global archive max size:    
+       Git global deploy branch:       
+       Git global keep git dir:        
+       Git keep git dir:               
+       Git last updated at:            
+       Git rev env var:                GIT_REV
+       Git sha:                        HEAD
+       Git source image:               
+[exit 0]

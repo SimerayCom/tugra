@@ -1,0 +1,6 @@
+$ dokku docker-options:report shop
+=====> shop docker-options information
+       Docker options build:          
+       Docker options deploy:         --add-host=db:10.0.0.5
+       Docker options run:            
+[exit 0]

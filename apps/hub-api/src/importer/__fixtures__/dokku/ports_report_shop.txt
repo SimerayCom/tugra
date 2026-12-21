@@ -1,0 +1,7 @@
+$ dokku ports:report shop
+=====> shop ports information
+       Ports map:                     http:80:5000 https:443:5000
+       Ports map detected:            http:80:5000
+       Ports map detected json:       [{"container_port":5000,"host_port":80,"scheme":"http"}]
+       Ports map json:                [{"container_port":5000,"host_port":80,"scheme":"http"},{"container_port":5000,"host_port":443,"scheme":"https"}]
+[exit 0]

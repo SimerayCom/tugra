@@ -1,0 +1,3 @@
+$ dokku version
+dokku version 0.38.34
+[exit 0]

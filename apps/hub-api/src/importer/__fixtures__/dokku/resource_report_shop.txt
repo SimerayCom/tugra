@@ -1,0 +1,5 @@
+$ dokku resource:report shop
+=====> shop resource information
+       resource _default_ limit cpu:    1
+       resource _default_ limit memory: 512m
+[exit 0]

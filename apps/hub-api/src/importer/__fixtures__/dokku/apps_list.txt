@@ -1,0 +1,5 @@
+$ dokku apps:list
+=====> My Apps
+shop
+worker
+[exit 0]

@@ -1,0 +1,15 @@
+$ dokku proxy:report shop
+=====> shop proxy information
+       Proxy computed disabled:       false
+       Proxy computed proxy port:     80
+       Proxy computed proxy ssl port: 
+       Proxy computed type:           nginx
+       Proxy disabled:                
+       Proxy enabled:                 true
+       Proxy global proxy port:       
+       Proxy global proxy ssl port:   
+       Proxy global type:             
+       Proxy proxy port:              80
+       Proxy proxy ssl port:          
+       Proxy type:                    
+[exit 0]

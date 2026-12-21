@@ -1,0 +1,8 @@
+$ dokku checks:report shop
+=====> shop checks information
+       Checks computed wait to retire: 60
+       Checks disabled list:           none
+       Checks global wait to retire:   
+       Checks skipped list:            none
+       Checks wait to retire:          
+[exit 0]

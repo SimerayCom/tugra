@@ -1,0 +1,13 @@
+$ dokku builder:report shop
+=====> shop builder information
+       Builder build dir:             
+       Builder computed build dir:    
+       Builder computed selected:     dockerfile
+       Builder computed skip cleanup: false
+       Builder detected:              
+       Builder global build dir:      
+       Builder global selected:       
+       Builder global skip cleanup:   
+       Builder selected:              dockerfile
+       Builder skip cleanup:          
+[exit 0]
