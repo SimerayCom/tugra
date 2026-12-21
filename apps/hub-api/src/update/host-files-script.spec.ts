@@ -26,6 +26,8 @@ const REAL_STACKLOCK = readFileSync(join(SCRIPTS, "lib", "stacklock.sh"), "utf8"
 const REAL_STACKCHECK = readFileSync(join(SCRIPTS, "lib", "stackcheck.sh"), "utf8");
 const REAL_REFRESHHELPER = readFileSync(join(SCRIPTS, "lib", "refreshhelper.sh"), "utf8");
 const HAS_FLOCK = spawnSync("sh", ["-c", "command -v flock"]).status === 0;
+/** The real sleep(1), resolved before any rig's bin dir is on PATH. */
+const REAL_SLEEP = spawnSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).stdout.trim();
 const BASH = execFileSync("sh", ["-c", "command -v bash"]).toString().trim();
 
 const BASE_URL = "https://example.test/tugra";
@@ -97,6 +99,10 @@ function makeRig(extraEnv: string[] = []): Rig {
   writeFileSync(join(repo, "scripts", "lib", "stackcheck.sh"), REAL_STACKCHECK, { mode: 0o755 });
   writeFileSync(join(repo, "scripts", "lib", "refreshhelper.sh"), REAL_REFRESHHELPER, { mode: 0o755 });
   // flock(1) is the host stack lock; machines without it (macOS) get a python stand-in with the same `flock -n <fd>` behaviour
+  // sleep(1) as the job sees it. With SHIM_DEADLINE_FROM_STUCK set to the deadline, the update's deadline sleep (that argument alone) first
+  // waits until the job is stuck where the test hangs it: the deadline then always falls on the hang, never before the job gets there on
+  // a slow machine (where it caught the job early and the outcome under test never happened). Every other sleep is the real one.
+  writeFileSync(join(bin, "sleep"), `#!/bin/sh\nif [ -n "$SHIM_DEADLINE_FROM_STUCK" ] && [ "$#" -eq 1 ] && [ "$1" = "$SHIM_DEADLINE_FROM_STUCK" ]; then\n  while [ ! -e "$SHIM_STATE.stuck" ]; do ${REAL_SLEEP} 0.05; done\nfi\nexec ${REAL_SLEEP} "$@"\n`, { mode: 0o755 });
   if (!HAS_FLOCK) writeFileSync(join(bin, "flock"), "#!/usr/bin/env python3\nimport fcntl, sys\na = sys.argv[1:]\nnb = False\nwhile a and a[0].startswith('-'):\n    nb = nb or a[0] == '-n'\n    a = a[1:]\ntry:\n    fcntl.flock(int(a[0]), fcntl.LOCK_EX | (fcntl.LOCK_NB if nb else 0))\nexcept BlockingIOError:\n    sys.exit(1)\n", { mode: 0o755 });
   writeFileSync(join(repo, "scripts", "install.sh"), OLD_INSTALL, { mode: 0o755 });
   writeFileSync(join(repo, "deploy", "docker-compose.yml"), OLD_COMPOSE);
@@ -1078,7 +1084,7 @@ suite("update.sh and the host stack lock (lib/stacklock.sh, a kernel flock)", ()
     const rig = makeRig();
     const digest = publish(rig, "0.2.0", unchangedFiles(rig));
     const t0 = Date.now();
-    const { log, out } = await runAsync(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { UPDATE_DEADLINE_S: "2", UPDATE_KILL_GRACE_S: "2", SHIM_PULL_STUBBORN: "4242", SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0" }); // the stack runs the release .env names: positively consistent, so a plain failure
+    const { log, out } = await runAsync(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { UPDATE_DEADLINE_S: "2", UPDATE_KILL_GRACE_S: "2", SHIM_DEADLINE_FROM_STUCK: "2", SHIM_PULL_STUBBORN: "4242", SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0" }); // the stack runs the release .env names: positively consistent, so a plain failure
     expect(Date.now() - t0).toBeLessThan(40_000);
     expect(out).toContain("ran past its deadline");
     expect(finalStatus(log)).toContain('"phase":"failed"');
@@ -1090,7 +1096,8 @@ suite("update.sh and the host stack lock (lib/stacklock.sh, a kernel flock)", ()
   describe("past the deadline the parent records RECOVERY unless the stack is positively verified consistent and healthy", () => {
     const PIN_H = "a".repeat(64);
     const PIN_W = "b".repeat(64);
-    const deadlineEnv = { UPDATE_DEADLINE_S: "2", UPDATE_KILL_GRACE_S: "2" };
+    // the deadline counts from the moment the job hangs (see the rig's sleep), so it is the setup, never a race with the machine's speed
+    const deadlineEnv = { UPDATE_DEADLINE_S: "2", UPDATE_KILL_GRACE_S: "2", SHIM_DEADLINE_FROM_STUCK: "2" };
     const recoveryMarker = (log: string) => log.split("\n").filter((l) => l.includes("SET instance:update:recovery_required "));
     const sleepers = (n: string) => spawnSync("sh", ["-c", `ps -eo command | grep -c '[s]leep ${n}'`], { encoding: "utf8" }).stdout.trim();
 
@@ -1125,10 +1132,8 @@ suite("update.sh and the host stack lock (lib/stacklock.sh, a kernel flock)", ()
 
     it("a half state (.env already names the new release, the containers still run the old one) is recovery_required with the PRE-UPDATE version and digest pins the job persisted before it changed anything", async () => {
       const rig = makeRig([`TUGRA_HUB_DIGEST=${PIN_H}`, `TUGRA_WEB_DIGEST=${PIN_W}`]);
-      // The half state exists only once the job has pulled, checked and rewritten .env and hangs at `up`: the deadline must fall after that.
-      // 2 s (enough for the pull hangs above, which hang first) was not always enough on a loaded runner, where the deadline then caught the
-      // job before `up` and the stack was still consistent (a plain failure, not the state under test). The deadline is the setup, not the claim.
-      const { log } = await runAsync(rig, { targetVersion: "0.2.0" }, { ...deadlineEnv, UPDATE_DEADLINE_S: "8", SHIM_UP_STUBBORN: "4304", SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0" });
+      // The half state exists only once the job has pulled, checked and rewritten .env and hangs at `up`: the deadline falls on that hang.
+      const { log } = await runAsync(rig, { targetVersion: "0.2.0" }, { ...deadlineEnv, SHIM_UP_STUBBORN: "4304", SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0" });
       expect(existsSync(join(rig.dir, "state.stuck"))).toBe(true); // the job really reached `up` and hung there before the deadline
       expect(readFileSync(rig.envFile, "utf8")).toContain("TUGRA_VERSION=0.2.0"); // the job had rewritten .env before it hung
       const status = finalStatus(log);

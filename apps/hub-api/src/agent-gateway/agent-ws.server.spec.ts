@@ -1190,34 +1190,50 @@ describe("AgentWsServer durable commands + adoption (cmd_journal_v1)", () => {
   });
 
   it("adoptCommand: a retry after busy that finds the command done returns the journaled result", async () => {
-    const { server, deliver, sent } = harness2();
-    const a = server.adoptCommand("s1", "dep-d1", () => undefined, 60_000);
-    await flush();
-    await deliver({ type: "command_state", reqId: "dep-d1", state: COMMAND_STATE_BUSY });
-    await new Promise((r) => setTimeout(r, 400));
-    expect(sent().filter((m: any) => m.type === "command_status")).toHaveLength(2);
-    await deliver({ type: "command_state", reqId: "dep-d1", state: "done", exitCode: 0, output: "ok", killed: false });
-    await expect(a).resolves.toEqual({ kind: "result", exitCode: 0, output: "ok", killed: false });
-    expect((server as any).pending.size).toBe(0);
+    jest.useFakeTimers(); // the backoff is exact on a fake clock, however slow the machine
+    try {
+      const { server, deliver, sent } = harness2();
+      const a = server.adoptCommand("s1", "dep-d1", () => undefined, 60_000);
+      await jest.advanceTimersByTimeAsync(0);
+      await deliver({ type: "command_state", reqId: "dep-d1", state: COMMAND_STATE_BUSY });
+      await jest.advanceTimersByTimeAsync(249);
+      expect(sent().filter((m: any) => m.type === "command_status")).toHaveLength(1); // still backing off
+      await jest.advanceTimersByTimeAsync(1);
+      expect(sent().filter((m: any) => m.type === "command_status")).toHaveLength(2); // asked again after the first 250 ms backoff
+      await deliver({ type: "command_state", reqId: "dep-d1", state: "done", exitCode: 0, output: "ok", killed: false });
+      await expect(a).resolves.toEqual({ kind: "result", exitCode: 0, output: "ok", killed: false });
+      expect((server as any).pending.size).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("adoptCommand: busy until the deadline ends in the no-reply (unknown outcome) path, not as unknown/failed", async () => {
-    const { server, deliver, sent } = harness2();
-    const a = server.adoptCommand("s1", "dep-d1", () => undefined, 1_000);
-    let answered = 0;
-    const answerBusy = setInterval(() => {
-      const n = sent().filter((m: any) => m.type === "command_status").length;
-      for (; answered < n; answered++) void deliver({ type: "command_state", reqId: "dep-d1", state: COMMAND_STATE_BUSY });
-    }, 20);
+    // a fake clock: the backoff (250, then 500 ms) and the 1 s deadline are exact, however slow the machine
+    jest.useFakeTimers();
     try {
+      const { server, deliver, sent } = harness2();
+      const a = server.adoptCommand("s1", "dep-d1", () => undefined, 1_000);
+      let done = false;
+      void a.then(
+        () => (done = true),
+        () => (done = true),
+      );
+      let answered = 0;
+      for (let t = 0; t <= 1_100 && !done; t += 10) {
+        await jest.advanceTimersByTimeAsync(0);
+        const n = sent().filter((m: any) => m.type === "command_status").length;
+        for (; answered < n; answered++) await deliver({ type: "command_state", reqId: "dep-d1", state: COMMAND_STATE_BUSY });
+        await jest.advanceTimersByTimeAsync(10);
+      }
       await expect(a).resolves.toEqual({ kind: "no_reply" });
+      expect(answered).toBe(3); // asked at 0, 250 and 750 ms, each answered busy, until the deadline at 1 000 ms
+      expect((server as any).pending.size).toBe(0);
+      expect((server as any).chunkListeners.size).toBe(0);
     } finally {
-      clearInterval(answerBusy);
+      jest.useRealTimers();
     }
-    expect(answered).toBeGreaterThan(1); // it kept asking until the deadline
-    expect((server as any).pending.size).toBe(0);
-    expect((server as any).chunkListeners.size).toBe(0);
-  }, 10_000);
+  });
 
   it("queryCommand keeps at most 32 lookups in flight per agent; the rest wait for a free slot and are sent as replies arrive", async () => {
     const { server, deliver, sent } = harness2();

@@ -27,6 +27,21 @@ function recoveryOf(w: FakeWorld): AppMoveRecoveryService {
   return new AppMoveRecoveryService(w.prisma as never, w.agentWs as never, w.lease as never, w.runner);
 }
 
+/**
+ * The matrix's agents are healthy and every deploy settles (on a timer of the fake world), so none of the runner's wait bounds is meant to
+ * fire: they are set wide, and a slow machine cannot turn a deploy that settles late into a rollback-wait TIMEOUT. The move is then awaited
+ * until it ends, not for a fixed stretch of real time; the test's own limit covers a matrix that replays every crash point.
+ */
+const healthy = (w: FakeWorld): void => {
+  w.timingOverride = { ...w.timingOverride, rollbackDeployWaitMs: 600_000, userDeployWaitMs: 600_000, cancelWaitMs: 600_000, agentReconnectWaitMs: 600_000 };
+};
+const untilEnded = async (w: FakeWorld): Promise<void> => {
+  while (w.runner.isRunning(MOVE_ID) || !["COMPLETED", "ROLLED_BACK", "FAILED"].includes(String(w.move.phase))) await new Promise((r) => setTimeout(r, 2));
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+};
+const MATRIX_LIMIT_MS = 120_000;
+
 const runnable = (w: FakeWorld): boolean => {
   const hosts = Object.entries(w.running).filter(([, r]) => r).map(([h]) => h);
   return hosts.length <= 1 && (hosts.length === 0 || hosts[0] === w.app.serverId);
@@ -47,6 +62,7 @@ describe("crash-injection matrix: a hub restart at ANY command boundary ends COM
     // 1. the original run records the persisted state at every command boundary (= what a crash there leaves behind)
     const first = new FakeWorld(opts);
     arrange(first);
+    healthy(first);
     first.recordCrashPoints = true;
     await first.build().run(MOVE_ID);
     await new Promise((r) => setImmediate(r));
@@ -58,13 +74,13 @@ describe("crash-injection matrix: a hub restart at ANY command boundary ends COM
     const seen = new Set<string>();
     for (const cp of first.crashPoints) {
       if (["COMPLETED", "ROLLED_BACK", "FAILED"].includes(String(cp.snap.t.appMove[0].phase))) continue;
-      const w = reboot(opts, cp, arrange);
+      const w = reboot(opts, cp, (x) => (arrange(x), healthy(x)));
       // the crashed process left the row owned by a dead boot
       expect(w.move.ownerId === null || w.move.ownerId === "boot-1").toBe(true);
       const recovery = recoveryOf(w);
       const driven = await recovery.recover();
       expect(driven).toEqual([MOVE_ID]);
-      await waitDone(w);
+      await untilEnded(w);
       const label = `${cp.kind} (phase ${cp.snap.t.appMove[0].phase})`;
       seen.add(String(cp.snap.t.appMove[0].phase));
 
@@ -95,7 +111,7 @@ describe("crash-injection matrix: a hub restart at ANY command boundary ends COM
     // the matrix really covered every non-terminal phase this scenario goes through
     for (const phase of ["PRECHECK", "STOPPING_SOURCE", "TRANSFERRING"]) expect([...seen]).toContain(phase);
     if (expectedTerminal === "COMPLETED") expect([...seen]).toEqual(expect.arrayContaining(["DEPLOYING", "FINALIZING"]));
-  });
+  }, MATRIX_LIMIT_MS);
 });
 
 describe("AppMoveRecoveryService.recover — per-phase behaviour", () => {

@@ -1444,10 +1444,29 @@ describe("AppMoveRunnerService — the wait for the deploy that restarts the sou
 });
 
 describe("AppMoveRunnerService — an agent that drops or reboots mid-move (rows 82 and 84)", () => {
-  /** The agent of `server` is gone from now on and comes back after `ms`. */
-  const dropFor = (w: FakeWorld, server: string, ms: number): void => {
+  /**
+   * The agent of `server` is gone from now on and comes back on the runner's next sleep: an event, not a race between a timer and the
+   * reconnect wait (a 10 ms drop under a 40 ms wait rolled the move back on a loaded machine). The wait's own bound is left wide here;
+   * the test that a wait ends on its bound sets a short one and never brings the agent back.
+   */
+  const comingBack = new WeakMap<FakeWorld, Set<string>>();
+  const dropFor = (w: FakeWorld, server: string): void => {
     w.online[server] = false;
-    setTimeout(() => (w.online[server] = true), ms);
+    if (!comingBack.has(w)) comingBack.set(w, new Set());
+    comingBack.get(w)!.add(server);
+  };
+  const go = async (w: FakeWorld): Promise<void> => {
+    w.timingOverride = { agentReconnectWaitMs: 60_000, ...w.timingOverride };
+    const r = w.build() as unknown as { sleep: (ms: number) => Promise<void>; run: (id: string) => Promise<void> };
+    const sleep = r.sleep.bind(r);
+    r.sleep = async (ms: number) => {
+      for (const s of comingBack.get(w) ?? []) w.online[s] = true;
+      comingBack.get(w)?.clear();
+      return sleep(ms);
+    };
+    await r.run(MOVE_ID);
+    await new Promise((res) => setImmediate(res));
+    await new Promise((res) => setImmediate(res));
   };
   const offlineErr = (): never => {
     throw new Error("agent disconnected");
@@ -1455,7 +1474,7 @@ describe("AppMoveRunnerService — an agent that drops or reboots mid-move (rows
 
   it("the source's agent drops while a part is being measured: the move waits for it and goes on with the same step (no restart, no rollback)", async () => {
     const w = new FakeWorld();
-    w.handlers.stat = [(n) => (n === 2 ? (dropFor(w, "s1", 10), offlineErr()) : undefined)];
+    w.handlers.stat = [(n) => (n === 2 ? (dropFor(w, "s1"), offlineErr()) : undefined)];
     await go(w);
     expect(w.move.phase).toBe("COMPLETED");
     expect(w.phases).not.toContain("ROLLING_BACK");
@@ -1468,8 +1487,8 @@ describe("AppMoveRunnerService — an agent that drops or reboots mid-move (rows
 
   it("the stop is repeated after a drop (it is idempotent) and the pack is repeated from an empty staging dir", async () => {
     const w = new FakeWorld();
-    w.handlers.stop = [(n, server) => (server === "s1" && n === 1 ? (dropFor(w, "s1", 5), offlineErr()) : undefined)];
-    w.handlers.pack = [(n) => (n === 1 ? (dropFor(w, "s1", 5), offlineErr()) : undefined)];
+    w.handlers.stop = [(n, server) => (server === "s1" && n === 1 ? (dropFor(w, "s1"), offlineErr()) : undefined)];
+    w.handlers.pack = [(n) => (n === 1 ? (dropFor(w, "s1"), offlineErr()) : undefined)];
     await go(w);
     expect(w.move.phase).toBe("COMPLETED");
     expect(w.onHost("stop").filter((c) => c.server === "s1")).toHaveLength(2);
@@ -1490,7 +1509,7 @@ describe("AppMoveRunnerService — an agent that drops or reboots mid-move (rows
     let n = 0;
     w.transfers.transfer = async (req: Record<string, unknown>, h: never) => {
       if (req.part === 1 && n++ === 0) {
-        dropFor(w, "s2", 10); // rebooting: back in a moment
+        dropFor(w, "s2"); // rebooting: back in a moment
         w.transferCalls++;
         w.transferLog.push({ ...req });
         return { ...badTransfer, agentOffline: true, detail: "target: agent disconnected" };
@@ -1505,6 +1524,7 @@ describe("AppMoveRunnerService — an agent that drops or reboots mid-move (rows
 
   it("an agent that never comes back ends the wait (bounded) and rolls the move back with the named reason agent_offline, source restarted, nothing left running", async () => {
     const w = new FakeWorld();
+    w.timingOverride = { agentReconnectWaitMs: 40 }; // it never comes back: the wait ends on its bound
     w.transferResults = [{ ...badTransfer, agentOffline: true, detail: "target: agent offline" }];
     w.handlers.pack = [() => ((w.online.s2 = false), undefined)]; // the target goes away once the transfer is under way
     await go(w);
@@ -1516,7 +1536,7 @@ describe("AppMoveRunnerService — an agent that drops or reboots mid-move (rows
 
   it("an apply that loses its agent is NEVER repeated (it changes the target's data in place): the move rolls back", async () => {
     const w = new FakeWorld();
-    w.handlers.apply = [() => (dropFor(w, "s2", 5), offlineErr())];
+    w.handlers.apply = [() => (dropFor(w, "s2"), offlineErr())];
     await go(w);
     expect(w.onHost("apply")).toHaveLength(1);
     expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "agent_offline" });
@@ -1524,7 +1544,7 @@ describe("AppMoveRunnerService — an agent that drops or reboots mid-move (rows
 
   it("a prepare that loses its agent is NEVER repeated either (a second run would report the volumes it already made as pre-existing)", async () => {
     const w = new FakeWorld();
-    w.handlers.prepare = [() => (dropFor(w, "s2", 5), offlineErr())];
+    w.handlers.prepare = [() => (dropFor(w, "s2"), offlineErr())];
     await go(w);
     expect(w.onHost("prepare")).toHaveLength(1);
     expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "agent_offline" });

@@ -22,6 +22,10 @@ const CONTROL = "tugra-nx-test.invalid";
 const d = curlOk ? describe : describe.skip;
 
 d("the temporary-address probe (real bash, real curl, real listener)", () => {
+  // Every probe starts a real bash and two real curls, and one test runs seven of them: on a loaded machine that outlasts jest's 5 s
+  // default, and a test cut off there keeps probing in the background and changes the listener's answers under the next test. The
+  // limit fits the work; what each probe asserts is unchanged (curl's own --max-time still bounds a probe that hangs).
+  jest.setTimeout(60_000);
   let server: Server;
   let port: number;
   let hosts: string[];

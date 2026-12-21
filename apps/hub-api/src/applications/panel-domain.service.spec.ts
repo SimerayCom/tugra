@@ -235,7 +235,13 @@ describe("PanelDomainService.reconcile (driven by the panel's poll)", () => {
   it("an update from a DIFFERENT job id is ignored (a stale status key can never finish this change)", async () => {
     const m = await switching();
     m.store.set(PANEL_DOMAIN_UPDATER_KEY, JSON.stringify({ jobId: "someone-else", phase: "applied", error: null }));
-    await m.svc.reconcile();
+    // the clock stands at the switch: within the helper's ack window however slow the machine is (past it, updater_stale is a test of its own)
+    const now = jest.spyOn(Date, "now").mockReturnValue(m.job().switchingAt as number);
+    try {
+      await m.svc.reconcile();
+    } finally {
+      now.mockRestore();
+    }
     expect(m.job().phase).toBe("switching");
   });
 
