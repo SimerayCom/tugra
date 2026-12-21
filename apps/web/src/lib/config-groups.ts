@@ -84,6 +84,8 @@ export interface ConfigGatingFacts {
   composePath: string | null; // set → a COMPOSE app sourced from git (editable source), vs a pasted compose
   /** Set → a compose stack still adopted from Coolify (its files and networks stay as they are): no database link until it is taken over. */
   composeAdopt?: unknown;
+  /** TUGRA_PROXY_CIDR is turned on: its card stays reachable (to turn it off) even after the app's domain is removed. */
+  proxyCidrEnv?: boolean;
 }
 
 const notCompose = (a: ConfigGatingFacts) => a.source !== "COMPOSE";
@@ -157,7 +159,7 @@ export const CONFIG_CARDS: { id: ConfigCardId; group: ConfigGroupKey; visible: (
   { id: "extraDomains", group: "domains", visible: (a) => a.canWrite && !a.isPreview && !!a.domain && !a.clusterId },
   // Per-service domains: COMPOSE apps only (route individual services to their own hostnames).
   { id: "serviceDomains", group: "domains", visible: (a) => a.source === "COMPOSE" && a.canWrite && !a.isPreview && !a.clusterId },
-  { id: "domainOptions", group: "domains", visible: (a) => !!a.domain },
+  { id: "domainOptions", group: "domains", visible: (a) => !!a.domain || !!a.proxyCidrEnv },
   // Basic auth protects a routed app with a username/password (Traefik basicauth) — needs a domain + write.
   { id: "basicAuth", group: "domains", visible: (a) => !!a.domain && a.canWrite && !a.isPreview },
   // Custom redirect rules (Traefik redirectregex) — needs a domain + write access, not a preview.

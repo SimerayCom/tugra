@@ -343,13 +343,17 @@ export default function AppDetailPage() {
     domain: () => <DomainCard id={id} domain={appData.domain} https={appData.https} />,
     extraDomains: () => <ExtraDomainsCard id={id} extraDomains={appData.extraDomains} />,
     serviceDomains: () => <ServiceDomainsCard id={id} />,
-    domainOptions: () =>
-      appData.domain ? (
+    domainOptions: () => {
+      const proxyCidr = <ProxyCidrEnvCard id={id} enabled={appData.proxyCidrEnv ?? false} disabledReason={appData.proxyCidrEnv ? null : appData.source === "COMPOSE" ? t("apps.proxyCidrNotCompose") : appData.clusterId ? t("apps.proxyCidrNotSwarm") : null} />;
+      // With no domain only TUGRA_PROXY_CIDR is left here, and only while it is on (so it can be turned off).
+      if (!appData.domain) return appData.proxyCidrEnv ? proxyCidr : null;
+      return (
         <>
           <DomainOptionsCard id={id} domain={appData.domain} https={appData.https} domainRedirect={appData.domainRedirect} securityHeaders={appData.securityHeaders} gzip={appData.gzip} forwardAuth={appData.forwardAuth} ipAllowlist={appData.ipAllowlist} pathPrefix={appData.pathPrefix} stripPrefix={appData.stripPrefix} rateLimit={appData.rateLimit} serverId={appData.serverId} dnsChallenge={appData.dnsChallenge} originLockOutdated={appData.originLockOutdated} cloudflareAop={appData.cloudflareAop} cloudflareAopCa={appData.cloudflareAopCa} />
-          <ProxyCidrEnvCard id={id} enabled={appData.proxyCidrEnv ?? false} disabledReason={appData.proxyCidrEnv ? null : appData.source === "COMPOSE" ? t("apps.proxyCidrNotCompose") : appData.clusterId ? t("apps.proxyCidrNotSwarm") : null} />
+          {proxyCidr}
         </>
-      ) : null,
+      );
+    },
     customCert: () =>
       appData.domain ? (
         <CustomCertCard id={id} hasCustomCert={appData.hasCustomCert} certDomains={appData.certDomains} certNotAfter={appData.certNotAfter} />

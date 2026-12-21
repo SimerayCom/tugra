@@ -119,6 +119,10 @@ describe("visibleConfigGroups", () => {
     expect(group(facts({ domain: null }), "domains")?.cardIds ?? []).not.toContain("domainOptions");
   });
 
+  it("an app whose domain was removed with TUGRA_PROXY_CIDR still on keeps the section, so the setting can be turned off", () => {
+    expect(group(facts({ domain: null, proxyCidrEnv: true }), "domains")!.cardIds).toContain("domainOptions");
+  });
+
   it("customCert needs a domain, write access and a non-preview app", () => {
     expect(group(facts(), "domains")!.cardIds).toContain("customCert");
     expect(group(facts({ domain: null }), "domains")?.cardIds ?? []).not.toContain("customCert");
