@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildLogHistoryScript, normaliseLogHistory } from "./log-history";
+import { LOG_HISTORY_MAX_BYTES, buildLogHistoryScript, normaliseLogHistory } from "./log-history";
 
 const APP = "cmx0mjn8b0ekvq701vic02ysr";
 const NOW = new Date("2026-12-03T12:00:00Z");
@@ -41,6 +41,16 @@ describe("reading an app's stored logs", () => {
     expect(run(files, { since: "2026-12-01T00:00:00Z", q: "ERROR login" }).trim()).toBe("2026-12-02T18:21:00Z stderr ERROR login failed");
     expect(run(files, { since: "2026-12-01T00:00:00Z", q: ".*" }).trim()).toBe("");
     expect(run(files, { since: "2026-12-01T00:00:00Z", limit: 2 }).trim().split("\n")).toEqual(["2026-12-02T18:21:00Z stderr ERROR login failed", "2026-12-03T08:00:00Z stdout today"]);
+  });
+
+  it("an answer larger than the agent's output cap keeps the NEWEST whole lines (the cap would keep the oldest and cut one)", () => {
+    const lines = Array.from({ length: 3000 }, (_, i) => `2026-12-02T10:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}Z stdout match ${String(i).padStart(4, "0")}`);
+    const out = run({ [`tugra_${APP}/2026-12-02.log`]: `${lines.join("\n")}\n` }, { since: "2026-12-02T00:00:00Z", q: "match", limit: 5000 });
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(LOG_HISTORY_MAX_BYTES);
+    const got = out.trimEnd().split("\n");
+    expect(got[got.length - 1]).toBe(lines[lines.length - 1]); // the newest match is there
+    expect(lines.slice(-got.length)).toEqual(got); // a contiguous run of whole lines ending at the newest
+    expect(got.length).toBeGreaterThan(1000);
   });
 
   it("says when nothing is stored", () => {

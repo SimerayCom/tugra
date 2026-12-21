@@ -12,6 +12,9 @@ export interface LogHistoryQuery {
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?Z$/;
 const APP_ID_RE = /^[a-z0-9]{20,32}$/;
 export const LOG_HISTORY_MAX_LINES = 5000;
+/** At most this many bytes of whole lines leave the server: under the agent's 64 KiB output cap, which keeps the START of an output and
+ *  would drop the newest lines. The newest lines that fit are kept, never a cut one. */
+export const LOG_HISTORY_MAX_BYTES = 60_000;
 const DEFAULT_LINES = 500;
 
 /** Normalise the query (the window defaults to the retention; a bad time is ignored, never sent). */
@@ -42,11 +45,13 @@ export function buildLogHistoryScript(appId: string, query: LogHistoryQuery, now
     'for d in "$R/$A" "$R/$A"-*; do [ -d "$d" ] || continue; for f in "$d"/*.log; do [ -f "$f" ] || continue; day=$(basename "$f" .log);',
     `  if [ "$day" \\< ${shq(fromDay)} ] || [ "$day" \\> ${shq(toDay)} ]; then continue; fi; files="$files$day $f\n"; done; done`,
     'if [ -z "$files" ]; then echo "TUGRA_LOGSTORE_EMPTY"; exit 0; fi',
-    // day order (members of one day interleave by time below), then the window, the text, the newest `limit`
+    // day order (members of one day interleave by time below), then the window, the text, the newest `limit`, then the newest whole lines
+    // that fit in LOG_HISTORY_MAX_BYTES (a single line longer than that is not returned at all)
     `printf "$files" | sort | cut -d' ' -f2- | while read -r f; do cat "$f"; done \\`,
     `  | awk -v s=${shq(since)} -v u=${shq(until)} '$1 >= s && $1 <= u' \\`,
     ...(text ? [`  | grep -F -- ${shq(text)} \\`] : []),
-    `  | sort -s -k1,1 | tail -n ${limit}`,
+    `  | sort -s -k1,1 | tail -n ${limit} \\`,
+    `  | LC_ALL=C awk -v max=${LOG_HISTORY_MAX_BYTES} '{ l[NR] = $0 } END { b = 0; for (i = NR; i >= 1; i--) { b += length(l[i]) + 1; if (b > max) break } for (j = i + 1; j <= NR; j++) print l[j] }'`,
     "exit 0",
   ].join("\n");
 }
