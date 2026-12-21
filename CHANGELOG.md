@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Apps Tugra builds get 30 minutes to deploy** when no deploy timeout is set (it was 5). A push that builds several apps on one server at once no longer cuts them off mid-build; apps that only pull an image keep 5 minutes.
+
 ## [0.1.0-beta.100] - 2026-12-21
 
 - **beta.99 was not published.** Its release stopped on a test that depended on the speed of the build machine; everything in it ships here.

@@ -637,6 +637,20 @@ describe("ApplicationsService", () => {
     });
   });
 
+  describe("the deploy timeout an app gets when its owner set none", () => {
+    const gitApp = { ...app, source: "GIT", gitUrl: "https://github.com/x/y.git", gitBranch: "main", buildType: "DOCKERFILE" };
+
+    it("is 30 minutes for an app Tugra builds, so pushes that build several apps at once are not cut at 5 minutes", async () => {
+      const { sendCommand } = await deployWith({ ...gitApp, deployTimeoutSec: null }, () => ({ exitCode: 0, output: "" }));
+      expect(sendCommand.mock.calls[0][3]).toBe(1_800_000);
+    });
+
+    it("stays 5 minutes for an app that only pulls an image, and the owner's own value always wins", async () => {
+      expect((await deployWith({ ...app, deployTimeoutSec: null }, () => ({ exitCode: 0, output: "" }))).sendCommand.mock.calls[0][3]).toBe(300_000);
+      expect((await deployWith({ ...gitApp, deployTimeoutSec: 240 }, () => ({ exitCode: 0, output: "" }))).sendCommand.mock.calls[0][3]).toBe(240_000);
+    });
+  });
+
   describe("skipping a push that brings no change: the spec a deploy dispatches, the serving deployment, and a short decision", () => {
     const TREE = "a".repeat(40);
     const COMMIT = "b".repeat(40);
@@ -3858,6 +3872,14 @@ describe("ApplicationsService", () => {
     const def = mk(null);
     await def.svc.deploy("u1", "app1");
     expect(def.sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "deploy", 300000, expect.any(Function), expect.any(Function), { sensitive: true });
+  });
+
+  it("an app Tugra builds gets 30 minutes when its owner set no timeout; an image app keeps 5; a git compose project builds too", () => {
+    const { defaultDeployTimeoutSec } = jest.requireActual("./applications.service") as typeof import("./applications.service");
+    expect(defaultDeployTimeoutSec({ source: "GIT", gitUrl: "https://github.com/acme/web.git" })).toBe(1800);
+    expect(defaultDeployTimeoutSec({ source: "IMAGE" })).toBe(300);
+    expect(defaultDeployTimeoutSec({ source: "COMPOSE" })).toBe(300); // a pasted compose file only pulls images
+    expect(defaultDeployTimeoutSec({ source: "COMPOSE", gitUrl: "https://github.com/acme/stack.git", composePath: "docker-compose.yml" })).toBe(1800);
   });
 
   it("rejects an unknown template slug", async () => {

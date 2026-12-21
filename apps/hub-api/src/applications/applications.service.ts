@@ -5809,9 +5809,9 @@ export class ApplicationsService {
     });
   }
 
-  /** Per-app deploy/rollback timeout in ms (default 5 min). */
+  /** Per-app deploy/rollback timeout in ms: the owner's value, else {@link defaultDeployTimeoutSec}. */
   private deployTimeoutMs(app: Application): number {
-    return (app.deployTimeoutSec ?? 300) * 1000;
+    return (app.deployTimeoutSec ?? defaultDeployTimeoutSec(app)) * 1000;
   }
 
   /** Extra ms the swap legs add beyond deployTimeoutMs: the drain sleep (rolling only) + the graceful stops that
@@ -7814,6 +7814,18 @@ export class ApplicationsService {
       createdAt: app.createdAt,
     };
   }
+}
+
+/**
+ * The deploy timeout of an app whose owner set none. An app Tugra builds (from git, a Dockerfile or Nixpacks, or a compose project built from
+ * its repository) gets 30 minutes: a real build takes minutes, and longer when one push builds several apps on the same server at once (21 Dec
+ * 2026: three apps of one repository, each about four minutes alone, were cut at the old 5-minute limit on every push; a manual redeploy of
+ * one passed). An app that only pulls an image keeps 5 minutes.
+ */
+export function defaultDeployTimeoutSec(app: { source?: string | null; gitUrl?: string | null; composePath?: string | null }): number {
+  // a git compose project is built from its repository (isGitCompose: a compose path inside a git source)
+  const builds = app.source === "GIT" || (app.source === "COMPOSE" && !!app.gitUrl && !!app.composePath);
+  return builds ? 1800 : 300;
 }
 
 /**
