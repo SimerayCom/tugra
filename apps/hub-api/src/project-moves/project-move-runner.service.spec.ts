@@ -2920,13 +2920,21 @@ describe("ProjectMoveRunnerService: one absolute freeze deadline and the project
 
   it("a backup that fails for a reason a wait could heal is NOT tried again once the freeze deadline has passed: the move rolls back with `timeout`", async () => {
     const t = make();
-    t.svc.freezeBudgetMs = 5;
+    t.svc.freezeBudgetMs = 60_000;
+    // the clock passes the freeze deadline DURING the first backup (not before it, whatever the machine's speed)
+    const realNow = Date.now.bind(Date);
+    let offset = 0;
+    const clock = jest.spyOn(Date, "now").mockImplementation(() => realNow() + offset);
     t.backups.backupNow.mockImplementation(async (_u: string, id: string) => {
       t.w.calls.push(`backup:${id}`);
-      await new Promise((r) => setTimeout(r, 20));
+      offset += 120_000;
       return { id: "b1", status: "FAILED", errorTail: "curl: (28) Operation timed out" };
     });
-    await t.svc.run("pm1");
+    try {
+      await t.svc.run("pm1");
+    } finally {
+      clock.mockRestore();
+    }
     expect(t.w.calls.filter((c) => c === "backup:d1")).toHaveLength(1);
     expect(t.w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "timeout" });
     expect(t.w.calls).toContain("app.start:a1"); // the writers run again
