@@ -328,3 +328,11 @@ describe("VolumeBackupRunnerService: a compose app's named volumes are backed up
     expect(sendCommand.mock.calls.map((c) => String(c[1])).some((sc) => sc.includes("tugra_appv_app2_data"))).toBe(true);
   });
 });
+
+describe("the backup time limit and the stale-marker age", () => {
+  it("a run is always killed long before its marker could be taken for a stale one (with the agent's own slack on top)", () => {
+    const { BACKUP_TIMEOUT_MS } = jest.requireActual("./volume-backup-runner.service") as typeof import("./volume-backup-runner.service");
+    const { QUIESCE_STALE_MIN } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
+    expect(BACKUP_TIMEOUT_MS + 60_000).toBeLessThan(QUIESCE_STALE_MIN * 60_000);
+  });
+});

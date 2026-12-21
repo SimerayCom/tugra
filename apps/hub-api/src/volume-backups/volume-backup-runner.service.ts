@@ -26,7 +26,9 @@ import {
   volumeBackupPath,
 } from "./volume-backup-script";
 
-const BACKUP_TIMEOUT_MS = 300_000;
+/** The agent kills a volume's backup script after this. It must stay well under QUIESCE_STALE_MIN: a marker older than that is taken for a
+ *  run that is over, and its containers are started (a live run's would be started mid-copy). The spec holds the two together. */
+export const BACKUP_TIMEOUT_MS = 300_000;
 
 @Injectable()
 export class VolumeBackupRunnerService {
