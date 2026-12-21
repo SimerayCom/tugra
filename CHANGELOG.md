@@ -7,6 +7,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.99] - 2026-12-21
+
+- **Agents run fixed operations from their own catalog.** Cleanup, image removal, proxy and app start/stop, OS update checks and server scans are named operations the agent builds itself; the hub sends a signed name and arguments, not a script.
+- **Authenticated Origin Pulls on the Cloudflare lock,** with Cloudflare's certificate or your own.
+- **Consistent volume backups:** stop the app for the copy and start it again, whatever happens to the backup.
+- **Compose apps:** pick the named volumes to back up, add database dumps, and convert an adopted stack into a Tugra compose app (off by default).
+- **"Not deployed yet"** on an app whose settings changed since its running version was deployed.
+- **Server care:** a daily OS update check, a nightly update window with an optional reboot, per-server cleanup limits, and protection from fleet-wide operations.
+- **Extra ports** on one host address, and port ranges.
+- **A `read:logs` token scope:** an app's logs with its secret values hidden.
+- **Installer:** checks a release's signature before it runs, installs Docker at fixed versions, adds `--uninstall`, and uses a stronger first-run setup code.
+- **Object storage moves** keep object lock and check a sample of object contents.
+
+- **Upgrade notes (what changes for existing installs).** The upgrade adds database columns and one table and rewrites no existing row; no app is restarted by the upgrade.
+  - *Agents.* This release has a new agent. Agents on beta.96 to beta.98 keep working: the hub falls back to the signed scripts they know. Updating agents is a separate step.
+  - *Compose volume backups.* Nothing new is backed up until a volume is ticked in the app's volume backups card.
+  - *Monitors.* An app's own monitor moves to its HTTP health check path when the hub starts. Apps behind a login or an allowlist keep the rule that counts any answer below 500.
+  - *Deploys.* The first push after the upgrade deploys even when "skip unchanged pushes" is on, since the stored fingerprint predates this release.
+  - *Going back to beta.98.* Possible. Turn off Authenticated Origin Pulls on every app first, or those apps stop answering until they are deployed again on beta.98.
+
+<details><summary>All changes</summary>
+
 - **Changed: icons load once.** An app, project, team or database icon requested with its current version (the address the panel uses) may now be kept by the browser for a year, because a new icon gets a new address. Before, lists asked for every icon again after a minute. Any other request still gets a one-minute lifetime.
 - **Added: choose the fleet table's columns.** A "Columns" menu on the fleet page hides or shows the trend, network, temperature, GPU, battery, uptime, agent and cluster columns. The server and its CPU, memory and disk always show. The choice is remembered in the browser. Above the table, "Down now" lists the enabled monitors that are down at this moment (in the team the page is scoped to), each linked to its monitor.
 - **Changed: a server whose agent is offline no longer offers actions only the agent can carry out.** Checking for OS updates, updating the agent, opening the host shell, starting, stopping or reading the proxy, running a cleanup, rebooting (now or scheduled), and starting, stopping or removing containers are disabled, and each place says why. The container list is labelled as the last one the agent reported. The nightly update window and cancelling a scheduled reboot are the hub's own and stay available.
@@ -78,6 +100,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Fixed: `--name foo` in an app's Docker options was refused with a misleading "value \"\" is not a plain name". Every form of `--name` is now refused with its real reason: the container name is managed by Tugra.
 - Added: an OS update check on an apt server now says how many of the upgradable packages are security updates (from a `-security` pocket); `securityCount` in the check result, null on dnf, yum and apk.
 - Fixed: the 2FAuth and Firefly III templates trusted forwarded headers from any peer. Both publish their port on the server, so a visitor reaching that port directly could set their own address and scheme. They now trust only the private ranges Docker networks use. Apps already installed keep their settings.
+
+</details>
 
 ## [0.1.0-beta.98] - 2026-12-18
 
