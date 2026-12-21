@@ -5621,6 +5621,8 @@ export class ApplicationsService {
   async setExtraPorts(userId: string, id: string, ports: ExtraPortInput[]): Promise<void> {
     const app = await this.requireMutate(userId, id);
     if (app.source === "COMPOSE") throw new BadRequestException("a compose app declares its ports in its compose file");
+    // A swarm service publishes only the app's host port (swarm-deploy): stored extra ports would never be published. Clearing them is allowed.
+    if (app.clusterId && ports.length > 0) throw new BadRequestException(SWARM_EXTRA_PORTS_REFUSAL);
     await this.prisma.application.update({ where: { id }, data: { extraPorts: storedExtraPorts(ports) as unknown as Prisma.InputJsonValue } });
     await this.audit.log({ actor: userId, action: "app.extra_ports.update", target: id, meta: { count: ports.length } });
   }
@@ -6142,6 +6144,8 @@ export class ApplicationsService {
         if (hasCloudflareLock(app.ipAllowlist)) throw new BadRequestException(CLOUDFLARE_LOCK_CLUSTER_REFUSAL);
         // The swarm routing mesh publishes a port on every node's every address: a "this server only" host port cannot follow it there.
         if (app.hostPortLoopback && app.hostPort != null) throw new BadRequestException("this app's host port is published on the loopback address only; a swarm service publishes it on every node. Publish it on every interface first");
+        // Its extra ports would be dropped without a word: a swarm service publishes only the host port.
+        if (Array.isArray(app.extraPorts) && app.extraPorts.length > 0) throw new BadRequestException(`${SWARM_EXTRA_PORTS_REFUSAL}. Remove them first`);
         // A DB-network link is a node-local bridge (tugra-net) — meaningless on a multi-node overlay. Unlink
         // first so the operator explicitly re-decides DB connectivity for the swarm topology.
         if (app.dbNetwork) throw new BadRequestException("this app is linked to the node-local DB network (tugra-net) — unlink it (dbNetwork off) before deploying to a swarm");
@@ -7850,6 +7854,9 @@ export class ApplicationsService {
     };
   }
 }
+
+/** A swarm service publishes only the app's host port, never its extra ports. */
+export const SWARM_EXTRA_PORTS_REFUSAL = "a swarm service publishes only the app's host port, not extra ports";
 
 /**
  * The deploy timeout of an app whose owner set none. An app Tugra builds (from git, a Dockerfile or Nixpacks, or a compose project built from

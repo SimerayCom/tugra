@@ -86,6 +86,8 @@ export interface ConfigGatingFacts {
   composeAdopt?: unknown;
   /** TUGRA_PROXY_CIDR is turned on: its card stays reachable (to turn it off) even after the app's domain is removed. */
   proxyCidrEnv?: boolean;
+  /** The app's stored extra ports (a swarm app keeps the card only to clear them: a swarm service never publishes them). */
+  extraPorts?: readonly unknown[];
 }
 
 const notCompose = (a: ConfigGatingFacts) => a.source !== "COMPOSE";
@@ -167,7 +169,7 @@ export const CONFIG_CARDS: { id: ConfigCardId; group: ConfigGroupKey; visible: (
   // Ingress container port — docker-run apps only (a compose app's port is inferred from its YAML).
   { id: "containerPort", group: "domains", visible: (a) => notCompose(a) && a.canWrite && !a.isPreview },
   // Extra published ports (raw TCP/UDP maps) — docker-run apps only (a compose app declares its own ports).
-  { id: "extraPorts", group: "domains", visible: (a) => notCompose(a) && a.canWrite && !a.isPreview },
+  { id: "extraPorts", group: "domains", visible: (a) => notCompose(a) && a.canWrite && !a.isPreview && (!a.clusterId || (a.extraPorts?.length ?? 0) > 0) },
   // Internal address + stable name + extra Docker networks — docker-run apps only (compose declares its own
   // networks; swarm deploys on the overlay, which doesn't take these).
   { id: "networking", group: "domains", visible: (a) => notCompose(a) && a.canWrite && !a.isPreview && !a.clusterId },

@@ -60,6 +60,22 @@ describe("ApplicationsService.setHostPortBind", () => {
     const t = svc({ hostPortLoopback: true });
     await expect(t.s.setClusterConfig("u1", "a1", { clusterId: "c1" })).rejects.toThrow(/loopback address only/);
   });
+
+  it("refuses to put an app with extra ports on a cluster (a swarm service would drop them without a word)", async () => {
+    const t = svc({ extraPorts: [{ hostPort: 9000, containerPort: 9000, protocol: "tcp" }] });
+    await expect(t.s.setClusterConfig("u1", "a1", { clusterId: "c1" })).rejects.toThrow(/not extra ports\. Remove them first/);
+    expect(t.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("ApplicationsService.setExtraPorts on a swarm app", () => {
+  it("refuses ports a swarm service would never publish, and still lets stored ones be cleared", async () => {
+    const t = svc({ clusterId: "c1", extraPorts: [{ hostPort: 9000, containerPort: 9000, protocol: "tcp" }] });
+    await expect(t.s.setExtraPorts("u1", "a1", [{ hostPort: 9000, containerPort: 9000, protocol: "tcp" }])).rejects.toThrow(/not extra ports/);
+    expect(t.update).not.toHaveBeenCalled();
+    await t.s.setExtraPorts("u1", "a1", []);
+    expect(t.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { extraPorts: [] } });
+  });
 });
 
 describe("config snapshot: host port bind", () => {

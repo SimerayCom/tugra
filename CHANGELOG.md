@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The instance owner can allow an app's own `traefik.*` labels.** A new owner-only setting of an app (*Allow this app's own traefik.\* labels*, `PUT /apps/{id}/allow-proxy-labels`, session only, audited) lets that app's Docker options (`--label traefik.…`) and compose file carry `traefik.*` labels, for routing Tugra's own settings do not cover. Such a label can route any hostname on the shared proxy, which is why it stays refused for everyone else and is separate from the privileged switch. `tugra.*` and `com.docker.*` labels stay refused. Turning it off clears stored Docker options that need it; a clone does not inherit it.
 - **Object backups** find a MinIO server that names its own entrypoint, and back up a stack's one MinIO server rather than a bucket-setup container on the same image.
 - **`TUGRA_PROXY_CIDR`** stays in the panel after an app's domain is removed, so it can be turned off.
+- **Swarm apps refuse extra ports**, which a swarm service never published: setting them is refused, an app that has them is not moved to a cluster until they are removed, and the panel shows the card on a swarm app only to clear stored ones.
 
 ## [0.1.0-beta.100] - 2026-12-21
 

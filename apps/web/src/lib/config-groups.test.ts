@@ -119,6 +119,12 @@ describe("visibleConfigGroups", () => {
     expect(group(facts({ domain: null }), "domains")?.cardIds ?? []).not.toContain("domainOptions");
   });
 
+  it("extraPorts is hidden on a swarm app (a swarm service never publishes them) unless ports are stored, so they can be cleared", () => {
+    expect(group(facts(), "domains")!.cardIds).toContain("extraPorts");
+    expect(group(facts({ clusterId: "c1" }), "domains")?.cardIds ?? []).not.toContain("extraPorts");
+    expect(group(facts({ clusterId: "c1", extraPorts: [{ hostPort: 9000 }] }), "domains")!.cardIds).toContain("extraPorts");
+  });
+
   it("an app whose domain was removed with TUGRA_PROXY_CIDR still on keeps the section, so the setting can be turned off", () => {
     expect(group(facts({ domain: null, proxyCidrEnv: true }), "domains")!.cardIds).toContain("domainOptions");
   });
