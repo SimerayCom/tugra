@@ -9,10 +9,11 @@ import {
   BACKUP_HELPER_IMAGE,
   safeWipeExtract,
   buildComposeDumpScript,
+  DUMP_NONEMPTY,
   buildComposeDumpRestoreScript,
   dumpBackupFilename,
 } from "./volume-backup-script";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import type { DestinationSpec } from "../backups/destination";
 
 const LOCAL: DestinationSpec = { type: "LOCAL", encryption: { enabled: false, key: "" } };
@@ -356,10 +357,22 @@ describe("a compose service's database dump", () => {
     expect(() => execFileSync("bash", ["-n"], { input: sc })).not.toThrow();
     expect(sc).toContain("docker ps -q --filter 'label=com.docker.compose.project=tugra_a1' --filter 'label=com.docker.compose.service=db'");
     expect(sc).toMatch(/\[ -n "\$C" \] \|\| \{ echo "TUGRA_DUMP_NO_CONTAINER service=db" >&2; exit 72; \}/);
-    expect(sc).toContain(`docker exec "$C" sh -c 'pg_dumpall -U postgres' | gzip`);
+    expect(sc).toContain(`docker exec "$C" sh -c 'pg_dumpall -U postgres' | ${DUMP_NONEMPTY} | gzip`);
     // the same destination and size handling as a volume item
     expect(sc).toContain("/a1/dump-db/t.dump.gz");
     expect(sc.indexOf("docker ps -q")).toBeLessThan(sc.indexOf("docker exec"));
+  });
+
+  it("a dump that wrote nothing fails the run (never a tiny 'backup' of nothing); any other output passes through byte for byte", () => {
+    const empty = spawnSync("bash", ["-o", "pipefail", "-c", `printf '' | ${DUMP_NONEMPTY} | gzip > /dev/null`], { encoding: "utf8" });
+    expect(empty.status).toBe(65);
+    expect(empty.stderr).toContain("TUGRA_DUMP_EMPTY");
+    const bytes = Buffer.from([0x50, 0x47, 0x00, 0xff, 0x0a, 0x01]);
+    const through = spawnSync("bash", ["-o", "pipefail", "-c", `${DUMP_NONEMPTY}`], { input: bytes });
+    expect(through.status).toBe(0);
+    expect(Buffer.compare(through.stdout as Buffer, bytes)).toBe(0);
+    const one = spawnSync("bash", ["-o", "pipefail", "-c", `${DUMP_NONEMPTY}`], { input: Buffer.from("x") });
+    expect((one.stdout as Buffer).toString()).toBe("x");
   });
 
   it("encrypts and uploads like any backup item", () => {

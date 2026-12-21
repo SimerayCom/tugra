@@ -357,8 +357,15 @@ export function buildComposeDumpScript(
   dest: DestinationSpec,
   sizeNonce?: string,
 ): string {
-  return streamToDestination(appId, itemName, filename, dest, `docker exec "$C" sh -c ${shq(dump.dump)}`, findServiceContainer(project, dump.service), sizeNonce);
+  return streamToDestination(appId, itemName, filename, dest, `docker exec "$C" sh -c ${shq(dump.dump)} | ${DUMP_NONEMPTY}`, findServiceContainer(project, dump.service), sizeNonce);
 }
+
+/**
+ * Between a dump command and gzip: fails the run (exit 65, TUGRA_DUMP_EMPTY) when the dump wrote nothing, so a dump command that ran
+ * but produced no data is never recorded as a backup (gzip of nothing is a valid, tiny file). Passes every byte on as it is: the first
+ * byte is read with dd (binary-safe), then the rest streams through.
+ */
+export const DUMP_NONEMPTY = `{ t=$(mktemp); dd bs=1 count=1 of="$t" 2>/dev/null; if [ ! -s "$t" ]; then rm -f "$t"; echo "TUGRA_DUMP_EMPTY: the dump command wrote nothing" >&2; exit 65; fi; cat "$t"; rm -f "$t"; cat; }`;
 
 /**
  * Restore a dump: stage and decode the whole object first (a broken download touches nothing), then feed it to `dump.restore` in

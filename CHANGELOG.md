@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Stop-copy-start backups:** a backup starts the containers an interrupted run left stopped also after the setting was turned off, and never touches the marker of another volume whose name starts with the same text.
 - **Stored log search** returns the newest matching lines when there are more than fit in one answer (it used to return older ones).
 - **Masked logs** (`read:logs`) also hide a secret of several lines, such as a key file, line by line.
+- **A database dump that writes nothing** fails its backup instead of being recorded as a successful one.
 
 ## [0.1.0-beta.100] - 2026-12-21
 
