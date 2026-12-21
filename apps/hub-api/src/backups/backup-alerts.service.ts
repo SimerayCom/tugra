@@ -5,6 +5,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { hasOwnSchedule, isCarvedOut, policyAlertId } from "../volume-backups/policy";
+import { backupVolumesOf, composeOptInOf } from "../volume-backups/backup-volumes";
 
 /** Which backup family an alert is about. Database backups, app-volume backups, the restore-verify drill and
  *  the physical base backup all share one state machine (the Redis keys namespace on the kind, so one kind's
@@ -166,14 +167,15 @@ export class BackupAlertsService {
   async checkApps(now: Date = new Date()): Promise<number> {
     const apps = await this.prisma.application.findMany({
       where: { volumeBackupEnabled: true, OR: [{ volumeBackupIntervalHours: { not: null } }, { volumeBackupCron: { not: null } }] },
-      select: { id: true, name: true, teamId: true, volumes: true, volumeBackupIntervalHours: true, volumeBackupCron: true },
+      select: { id: true, name: true, teamId: true, source: true, volumes: true, composeFile: true, composeAdopt: true, composeDumps: true, volumeBackupIntervalHours: true, volumeBackupCron: true },
     });
     let fired = 0;
     for (const a of apps) {
-      // An app with no declared volumes has nothing to back up, so a missing backup is not an anomaly.
-      if (!Array.isArray(a.volumes) || a.volumes.length === 0) continue;
-      const declared = (a.volumes as Array<{ name?: string }>).map((v) => v?.name).filter((n): n is string => !!n);
       const policies = await this.prisma.volumeBackupPolicy.findMany({ where: { appId: a.id } });
+      // What the backups cover, as the backup run sees it: a plain app's declared volumes; a compose app's volumes the owner opted in
+      // and its database dumps. An app with none has nothing to back up, so a missing backup is not an anomaly.
+      const declared = backupVolumesOf(a, { composeOptIn: composeOptInOf(policies) }).map((v) => v.name);
+      if (declared.length === 0) continue;
       const carved = new Set(policies.filter(isCarvedOut).map((p) => p.volumeName));
       const appVols = declared.filter((n) => !carved.has(n));
       if (appVols.length > 0) {

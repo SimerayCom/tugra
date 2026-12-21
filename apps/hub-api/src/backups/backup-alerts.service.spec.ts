@@ -211,6 +211,26 @@ describe("BackupAlertsService.checkApps — volume watchdog", () => {
   });
 });
 
+describe("BackupAlertsService.checkApps — a compose app's chosen volumes and dumps", () => {
+  const compose = {
+    id: "app2", name: "shop", teamId: "t1", source: "COMPOSE", volumes: [], composeAdopt: null, volumeBackupIntervalHours: 12, volumeBackupCron: null,
+    composeFile: "services:\n  db:\n    image: postgres:16\n    volumes: [pg:/var/lib/postgresql/data]\nvolumes:\n  pg: {}\n",
+    composeDumps: null,
+  };
+
+  it("watches the compose volumes the owner chose (the backups cover them), as for a plain app's volumes", async () => {
+    const { svc, fireForEvent } = make({ apps: [compose], policies: [{ appId: "app2", volumeName: "pg", enabled: true, intervalHours: null, cron: null }], lastOk: { createdAt: ago(30 * H), completedAt: null } });
+    expect(await svc.checkApps(now)).toBe(1);
+    expect(fireForEvent).toHaveBeenCalledWith("t1", "backup_missing", expect.objectContaining({ kind: "volume", appId: "app2" }));
+  });
+
+  it("a compose app with nothing chosen has nothing its backups cover: no alert", async () => {
+    const { svc, fireForEvent } = make({ apps: [compose], policies: [], lastOk: null, firstRow: { createdAt: ago(9 * DAY) } });
+    expect(await svc.checkApps(now)).toBe(0);
+    expect(fireForEvent).not.toHaveBeenCalled();
+  });
+});
+
 describe("BackupAlertsService.checkApps — cron schedules and per-volume policies", () => {
   const baseApp = { id: "app1", name: "blog", teamId: "t1", volumes: [{ name: "data" }, { name: "media" }], volumeBackupIntervalHours: null, volumeBackupCron: "0 3 * * *" };
   const pol = (over: Record<string, unknown>) => ({ appId: "app1", volumeName: "media", enabled: true, intervalHours: null, cron: null, ...over });
