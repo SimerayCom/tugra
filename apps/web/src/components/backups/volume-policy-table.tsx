@@ -5,6 +5,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import { useT } from "../../i18n/provider";
 import type { AppVolume, VolumeBackupPolicy } from "../../lib/types";
+
+/** A volume the table lists. `optional`: a compose volume, backed up only once the owner chooses it (an enabled policy). */
+export type PolicyVolume = AppVolume & { optional?: boolean };
 import { Badge, Btn } from "../ui";
 import { Modal } from "../modal";
 import { ScheduleField, scheduleComplete, scheduleFromFields, scheduleToFields, type ScheduleValue } from "./schedule-field";
@@ -28,7 +31,7 @@ function PolicyModal({ appId, volume, policy, onClose }: { appId: string; volume
       const r = retentionToFields(retention, { keepOptional: true });
       return api.putVolumePolicy(appId, volume, { enabled, ...sch, ...r });
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["volBackupConfig", appId] }); onClose(); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["volBackupConfig", appId] }); qc.invalidateQueries({ queryKey: ["app", appId] }); onClose(); },
   });
   const valid = !enabled || !custom || scheduleComplete(schedule);
   return (
@@ -59,14 +62,26 @@ function PolicyModal({ appId, volume, policy, onClose }: { appId: string; volume
   );
 }
 
-/** One row per declared volume: inherits the app schedule, runs its own, or is off. Edit / reset write per-volume policies. */
-export function VolumePolicyTable({ appId, volumes, policies, canWrite = true }: { appId: string; volumes: AppVolume[]; policies: VolumeBackupPolicy[]; canWrite?: boolean }) {
+/**
+ * One row per volume: inherits the app schedule, runs its own, or is off. Edit / reset write per-volume policies. A compose volume
+ * (`optional`) has a "Back up this volume" choice, off until the owner ticks it: it writes an enabled policy (and keeps any
+ * schedule it already had); clearing it writes a disabled one.
+ */
+export function VolumePolicyTable({ appId, volumes, policies, canWrite = true }: { appId: string; volumes: PolicyVolume[]; policies: VolumeBackupPolicy[]; canWrite?: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const [editing, setEditing] = useState<string | null>(null);
   const reset = useMutation({
     mutationFn: (volume: string) => api.deleteVolumePolicy(appId, volume),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["volBackupConfig", appId] }),
+  });
+  const choose = useMutation({
+    mutationFn: ({ volume, on }: { volume: string; on: boolean }) => {
+      const p = policies.find((x) => x.volumeName === volume);
+      return api.putVolumePolicy(appId, volume, { enabled: on, intervalHours: p?.intervalHours ?? null, cron: p?.cron ?? null, retention: p?.retention ?? null, retentionDays: p?.retentionDays ?? null, maxSizeGb: p?.maxSizeGb ?? null });
+    },
+    // the app view's `backedUp` follows the choice
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["volBackupConfig", appId] }); qc.invalidateQueries({ queryKey: ["app", appId] }); },
   });
   if (volumes.length === 0) return null;
   const stateOf = (p: VolumeBackupPolicy | undefined): string => {
@@ -79,22 +94,31 @@ export function VolumePolicyTable({ appId, volumes, policies, canWrite = true }:
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx2)", textTransform: "uppercase", letterSpacing: 0.4 }}>{t("backups.volumes.title")}</div>
+      {volumes.some((v) => v.optional) && <div style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("backups.volumes.chooseHint")}</div>}
       {volumes.map((v) => {
         const p = policies.find((x) => x.volumeName === v.name);
+        const chosen = !v.optional || !!p?.enabled;
         return (
           <div key={v.name} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}>
             <span className="mono" style={{ fontSize: 12, minWidth: 90 }}>{v.name}</span>
-            <span style={{ fontSize: 12, color: p && !p.enabled ? "var(--c-am)" : "var(--c-tx3)", flex: 1, minWidth: 140 }}>{stateOf(p)}</span>
-            {p && !p.enabled && <Badge>{t("common.disabled")}</Badge>}
-            {canWrite && (
+            {v.optional && (
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+                <input type="checkbox" checked={chosen} disabled={!canWrite || choose.isPending} onChange={(e) => choose.mutate({ volume: v.name, on: e.target.checked })} aria-label={`${t("backups.volumes.backUp")} ${v.name}`} />
+                {t("backups.volumes.backUp")}
+              </label>
+            )}
+            <span style={{ fontSize: 12, color: p && !p.enabled ? "var(--c-am)" : "var(--c-tx3)", flex: 1, minWidth: 140 }}>{chosen ? stateOf(p) : t("backups.volumes.notChosen")}</span>
+            {p && !p.enabled && !v.optional && <Badge>{t("common.disabled")}</Badge>}
+            {canWrite && chosen && (
               <>
                 <button type="button" style={linkBtn} onClick={() => setEditing(v.name)} aria-label={`${t("backups.volumes.edit")} ${v.name}`}>{t("backups.volumes.edit")}</button>
-                {p && <button type="button" style={{ ...linkBtn, color: "var(--c-tx2)" }} disabled={reset.isPending} onClick={() => reset.mutate(v.name)} aria-label={`${t("backups.volumes.reset")} ${v.name}`}>{t("backups.volumes.reset")}</button>}
+                {p && !v.optional && <button type="button" style={{ ...linkBtn, color: "var(--c-tx2)" }} disabled={reset.isPending} onClick={() => reset.mutate(v.name)} aria-label={`${t("backups.volumes.reset")} ${v.name}`}>{t("backups.volumes.reset")}</button>}
               </>
             )}
           </div>
         );
       })}
+      {choose.isError && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12 }}>{(choose.error as Error).message}</div>}
       {editing && <PolicyModal appId={appId} volume={editing} policy={policies.find((x) => x.volumeName === editing)} onClose={() => setEditing(null)} />}
     </div>
   );

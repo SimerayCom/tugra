@@ -126,15 +126,22 @@ describe("visibleConfigGroups", () => {
     expect(group(facts({ canWrite: false }), "domains")?.cardIds ?? []).not.toContain("customCert");
   });
 
-  it("volumeBackups appears for a compose app whose named volumes are backed up, and its card is offered exactly those", () => {
+  it("volumeBackups offers every named volume a compose app owns as a choice (off until chosen), never an external one", () => {
     const compose = facts({ source: "COMPOSE", volumes: [], composeVolumes: [
-      { key: "pgdata", backedUp: true, mounts: [{ service: "db", path: "/var/lib/postgresql/data" }] },
-      { key: "shared", backedUp: false, mounts: [{ service: "web", path: "/shared" }] },
+      { key: "pgdata", backedUp: true, backupable: true, mounts: [{ service: "db", path: "/var/lib/postgresql/data" }] },
+      { key: "uploads", backedUp: false, backupable: true, mounts: [{ service: "web", path: "/app/uploads" }] },
+      { key: "shared", backedUp: false, backupable: false, mounts: [{ service: "web", path: "/shared" }] },
     ] });
     expect(group(compose, "storage")!.cardIds).toContain("volumeBackups");
-    expect(backupVolumes(compose)).toEqual([{ name: "pgdata", path: "/var/lib/postgresql/data" }]);
+    expect(backupVolumes(compose)).toEqual([
+      { name: "pgdata", path: "/var/lib/postgresql/data", optional: true, chosen: true },
+      { name: "uploads", path: "/app/uploads", optional: true, chosen: false },
+    ]);
+    // an existing compose app with nothing chosen: every volume is offered, none is backed up
+    const untouched = facts({ source: "COMPOSE", volumes: [], composeVolumes: [{ key: "pgdata", backedUp: false, backupable: true, mounts: [{ service: "db", path: "/d" }] }] });
+    expect(backupVolumes(untouched).map((v) => v.chosen)).toEqual([false]);
     // a compose app always has the card: its database dumps are set up there, even with no named volume of its own
-    expect(group(facts({ source: "COMPOSE", volumes: [], composeVolumes: [{ key: "shared", backedUp: false, mounts: [] }] }), "storage")!.cardIds).toContain("volumeBackups");
+    expect(group(facts({ source: "COMPOSE", volumes: [], composeVolumes: [{ key: "shared", backedUp: false, backupable: false, mounts: [] }] }), "storage")!.cardIds).toContain("volumeBackups");
     expect(backupVolumes(facts())).toEqual([{ name: "data", path: "/data" }]);
   });
 

@@ -234,7 +234,7 @@ describe("VolumeBackupRunnerService.runBackup — app move", () => {
   });
 });
 
-describe("VolumeBackupRunnerService: a compose app's named volumes are backed up too", () => {
+describe("VolumeBackupRunnerService: a compose app's named volumes are backed up when the owner opts in", () => {
   const COMPOSE = [
     "services:",
     "  db:",
@@ -253,28 +253,55 @@ describe("VolumeBackupRunnerService: a compose app's named volumes are backed up
   ].join("\n");
   const app = { id: "app2", name: "stack", teamId: "t1", serverId: "s1", source: "COMPOSE", composeFile: COMPOSE, volumes: [], volumeBackupDestinationId: null, volumeBackupRetention: 7 };
 
-  function make(row: Record<string, unknown>) {
+  /** The owner's choice: an enabled per-volume policy for each named volume (a compose volume is only backed up once chosen). */
+  const chosen = (...names: string[]) => names.map((volumeName) => ({ appId: "app2", volumeName, enabled: true, cron: null, intervalHours: null }));
+
+  function make(row: Record<string, unknown>, policies: unknown[] = []) {
     const sendCommand = jest.fn(sized(1024));
     const create = jest.fn().mockResolvedValue({ id: "vb" });
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(row) },
       appMove: { findFirst: jest.fn().mockResolvedValue(null) },
       volumeBackup: { create, update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "vb", status: "SUCCESS" }), findMany: jest.fn().mockResolvedValue([]), delete: jest.fn() },
-      volumeBackupPolicy: { findMany: jest.fn().mockResolvedValue([]) },
+      volumeBackupPolicy: { findMany: jest.fn().mockResolvedValue(policies) },
     } as unknown as PrismaService;
     const svc = new VolumeBackupRunnerService(prisma, { log: jest.fn() } as unknown as AuditService, {} as unknown as CryptoService, { sendCommand } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService, noAlerts());
     return { svc, sendCommand, create };
   }
 
-  it("backs up every named volume the stack owns under its real docker name, and never an external one or a bind mount", async () => {
+  it("an existing compose app with backups on and nothing chosen backs up no volume after the upgrade", async () => {
     const { svc, sendCommand, create } = make(app);
+    await svc.runBackup("app2", "u1");
+    expect(create).not.toHaveBeenCalled();
+    expect(sendCommand).not.toHaveBeenCalled();
+    // a policy the owner switched off is a choice out, not in
+    const off = make(app, [{ ...chosen("pgdata")[0], enabled: false }]);
+    await off.svc.runBackup("app2", "u1");
+    expect(off.create).not.toHaveBeenCalled();
+  });
+
+  it("only the volumes the owner opted into are backed up, under their real docker name; never an external one or a bind mount", async () => {
+    const { svc, sendCommand, create } = make(app, chosen("pgdata", "uploads", "shared"));
     await svc.runBackup("app2", "u1");
     expect(create.mock.calls.map((c) => (c[0] as { data: { volumeName: string } }).data.volumeName).sort()).toEqual(["pgdata", "uploads"]);
     const scripts = sendCommand.mock.calls.map((c) => String(c[1]));
     expect(scripts.some((sc) => sc.includes("tugra_app2_pgdata"))).toBe(true); // a Tugra compose project's volume
     expect(scripts.some((sc) => sc.includes("postiz_uploads"))).toBe(true); // an explicit name: is used as it is
-    expect(scripts.some((sc) => sc.includes("shared"))).toBe(false); // external: another stack's, never taken
+    expect(scripts.some((sc) => sc.includes("shared"))).toBe(false); // external: another stack's, never taken, even when named by a policy
     expect(scripts.some((sc) => sc.includes("tugra_appv_app2"))).toBe(false); // never the plain app's naming
+  });
+
+  it("an opted-in volume is backed up and its sibling that was not chosen is left alone", async () => {
+    const { svc, create } = make(app, chosen("uploads"));
+    await svc.runBackup("app2", "u1");
+    expect(create.mock.calls.map((c) => (c[0] as { data: { volumeName: string } }).data.volumeName)).toEqual(["uploads"]);
+  });
+
+  it("a database dump needs no volume choice: it is its own explicit setting", async () => {
+    const dumps = [{ service: "db", dump: "pg_dumpall -U postgres", restore: "psql -U postgres" }];
+    const { svc, create } = make({ ...app, composeDumps: dumps });
+    await svc.runBackup("app2", "u1");
+    expect(create.mock.calls.map((c) => (c[0] as { data: { volumeName: string } }).data.volumeName)).toEqual(["dump-db"]);
   });
 
   it("a database dump is run in its service's container and stored as its own item, with a .dump file", async () => {
@@ -290,7 +317,7 @@ describe("VolumeBackupRunnerService: a compose app's named volumes are backed up
   });
 
   it("an adopted stack's volumes carry its own project name", async () => {
-    const { svc, sendCommand } = make({ ...app, composeAdopt: { v: 1, project: "temporal", workingDir: "/opt/temporal", files: [{ path: "/opt/temporal/docker-compose.yml", sha256: "a".repeat(64), bytes: 10 }], services: [], adoptedAt: "2026-12-01T00:00:00Z" } });
+    const { svc, sendCommand } = make({ ...app, composeAdopt: { v: 1, project: "temporal", workingDir: "/opt/temporal", files: [{ path: "/opt/temporal/docker-compose.yml", sha256: "a".repeat(64), bytes: 10 }], services: [], adoptedAt: "2026-12-01T00:00:00Z" } }, chosen("pgdata"));
     await svc.runBackup("app2", "u1");
     expect(sendCommand.mock.calls.map((c) => String(c[1])).some((sc) => sc.includes("temporal_pgdata"))).toBe(true);
   });

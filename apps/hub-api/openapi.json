@@ -16237,6 +16237,9 @@
                             "backedUp": {
                               "type": "boolean"
                             },
+                            "backupable": {
+                              "type": "boolean"
+                            },
                             "mounts": {
                               "type": "array",
                               "items": {
@@ -16261,6 +16264,7 @@
                             "key",
                             "browsable",
                             "backedUp",
+                            "backupable",
                             "mounts"
                           ],
                           "additionalProperties": false
@@ -17834,6 +17838,9 @@
                           "backedUp": {
                             "type": "boolean"
                           },
+                          "backupable": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -17858,6 +17865,7 @@
                           "key",
                           "browsable",
                           "backedUp",
+                          "backupable",
                           "mounts"
                         ],
                         "additionalProperties": false
@@ -19470,6 +19478,9 @@
                           "backedUp": {
                             "type": "boolean"
                           },
+                          "backupable": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -19494,6 +19505,7 @@
                           "key",
                           "browsable",
                           "backedUp",
+                          "backupable",
                           "mounts"
                         ],
                         "additionalProperties": false
@@ -21111,6 +21123,9 @@
                           "backedUp": {
                             "type": "boolean"
                           },
+                          "backupable": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -21135,6 +21150,7 @@
                           "key",
                           "browsable",
                           "backedUp",
+                          "backupable",
                           "mounts"
                         ],
                         "additionalProperties": false
@@ -33641,6 +33657,9 @@
                               "backedUp": {
                                 "type": "boolean"
                               },
+                              "backupable": {
+                                "type": "boolean"
+                              },
                               "mounts": {
                                 "type": "array",
                                 "items": {
@@ -33665,6 +33684,7 @@
                               "key",
                               "browsable",
                               "backedUp",
+                              "backupable",
                               "mounts"
                             ],
                             "additionalProperties": false
@@ -35140,6 +35160,9 @@
                           "backedUp": {
                             "type": "boolean"
                           },
+                          "backupable": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -35164,6 +35187,7 @@
                           "key",
                           "browsable",
                           "backedUp",
+                          "backupable",
                           "mounts"
                         ],
                         "additionalProperties": false
@@ -36709,6 +36733,9 @@
                             "backedUp": {
                               "type": "boolean"
                             },
+                            "backupable": {
+                              "type": "boolean"
+                            },
                             "mounts": {
                               "type": "array",
                               "items": {
@@ -36733,6 +36760,7 @@
                             "key",
                             "browsable",
                             "backedUp",
+                            "backupable",
                             "mounts"
                           ],
                           "additionalProperties": false
@@ -38363,6 +38391,9 @@
                           "backedUp": {
                             "type": "boolean"
                           },
+                          "backupable": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -38387,6 +38418,7 @@
                           "key",
                           "browsable",
                           "backedUp",
+                          "backupable",
                           "mounts"
                         ],
                         "additionalProperties": false
@@ -42987,6 +43019,9 @@
                           "backedUp": {
                             "type": "boolean"
                           },
+                          "backupable": {
+                            "type": "boolean"
+                          },
                           "mounts": {
                             "type": "array",
                             "items": {
@@ -43011,6 +43046,7 @@
                           "key",
                           "browsable",
                           "backedUp",
+                          "backupable",
                           "mounts"
                         ],
                         "additionalProperties": false

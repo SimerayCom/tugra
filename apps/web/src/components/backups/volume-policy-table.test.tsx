@@ -12,12 +12,12 @@ const pol = (over: Partial<VolumeBackupPolicy>): VolumeBackupPolicy => ({
 
 const volumes = [{ name: "data", path: "/data" }, { name: "media", path: "/m" }, { name: "cache", path: "/c" }];
 
-function show(policies: VolumeBackupPolicy[]) {
+function show(policies: VolumeBackupPolicy[], vols: Parameters<typeof VolumePolicyTable>[0]["volumes"] = volumes) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
       <I18nProvider>
-        <VolumePolicyTable appId="a1" volumes={volumes} policies={policies} />
+        <VolumePolicyTable appId="a1" volumes={vols} policies={policies} />
       </I18nProvider>
     </QueryClientProvider>,
   );
@@ -77,5 +77,41 @@ describe("VolumePolicyTable", () => {
     expect(screen.queryByRole("button", { name: "Reset to inherit data" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Reset to inherit media" }));
     await waitFor(() => expect(api.deleteVolumePolicy).toHaveBeenCalledWith("a1", "media"));
+  });
+});
+
+describe("VolumePolicyTable: a compose app's volumes are an opt-in choice", () => {
+  const composeVols = [{ name: "pgdata", path: "/d", optional: true as const }, { name: "uploads", path: "/u", optional: true as const }];
+
+  it("every volume starts unticked and reads as not chosen, with nothing to edit", () => {
+    show([], composeVols);
+    expect((screen.getByLabelText("Back up this volume pgdata") as HTMLInputElement).checked).toBe(false);
+    expect(screen.getAllByText("Not backed up: not chosen")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Edit pgdata" })).toBeNull();
+  });
+
+  it("ticking a volume writes an enabled policy that inherits the app schedule", async () => {
+    show([], composeVols);
+    fireEvent.click(screen.getByLabelText("Back up this volume pgdata"));
+    await waitFor(() => expect(api.putVolumePolicy).toHaveBeenCalledWith("a1", "pgdata", { enabled: true, intervalHours: null, cron: null, retention: null, retentionDays: null, maxSizeGb: null }));
+  });
+
+  it("an enabled policy shows ticked and editable; clearing the tick keeps its schedule and switches it off", async () => {
+    show([pol({ volumeName: "uploads", cron: "0 4 * * *" })], composeVols);
+    const box = screen.getByLabelText("Back up this volume uploads") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Edit uploads" })).toBeTruthy();
+    fireEvent.click(box);
+    await waitFor(() => expect(api.putVolumePolicy).toHaveBeenCalledWith("a1", "uploads", expect.objectContaining({ enabled: false, cron: "0 4 * * *" })));
+  });
+
+  it("a disabled policy is a volume chosen out: unticked, like one never chosen", () => {
+    show([pol({ volumeName: "uploads", enabled: false })], composeVols);
+    expect((screen.getByLabelText("Back up this volume uploads") as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("a plain app's volumes have no such choice", () => {
+    show([]);
+    expect(screen.queryByLabelText(/Back up this volume/)).toBeNull();
   });
 });

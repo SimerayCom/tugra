@@ -47,7 +47,10 @@
     "customSchedule": "Use a custom schedule for this volume",
     "everyHours": "every {hours}h",
     "retentionInherit": "Leave empty to inherit the app's value.",
-    "editTitle": "Policy for {volume}"
+    "editTitle": "Policy for {volume}",
+    "backUp": "Back up this volume",
+    "notChosen": "Not backed up: not chosen",
+    "chooseHint": "A compose app's volumes are backed up only once you choose them here. Nothing is copied from a volume you have not ticked."
   },
   "dumps": {
     "title": "Database dumps",

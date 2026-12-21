@@ -5,7 +5,7 @@ import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
-import { backupVolumesOf, type BackupVolume } from "./backup-volumes";
+import { backupVolumesOf, composeOptInOf, type BackupVolume } from "./backup-volumes";
 import { composeProject } from "../deploy/compose-script";
 import { LOCAL_DEST, objectKey, type DestinationSpec } from "../backups/destination";
 import { resolveDestinationSpec } from "../backups/destination-resolver";
@@ -41,9 +41,18 @@ export class VolumeBackupRunnerService {
     private readonly alerts: BackupAlertsService,
   ) {}
 
-  /** The volumes this app's backups cover (a compose app's named volumes included): see backupVolumesOf. */
-  volumesOf(app: Application): BackupVolume[] {
-    return backupVolumesOf(app);
+  /**
+   * The volumes this app's backups cover now: a plain app's declared volumes; a compose app's database dumps plus the named volumes the
+   * owner opted into (an enabled per-volume policy, see composeOptInOf), so an upgrade never starts copying volumes nobody chose.
+   */
+  async volumesOf(app: Application): Promise<BackupVolume[]> {
+    const rows = app.source === "COMPOSE" ? await this.prisma.volumeBackupPolicy.findMany({ where: { appId: app.id } }) : [];
+    return backupVolumesOf(app, { composeOptIn: composeOptInOf(rows) });
+  }
+
+  /** Every volume a backup could cover (a compose app's whole choice list included): what a policy may name, and what old backups are kept for. */
+  candidatesOf(app: Application): BackupVolume[] {
+    return backupVolumesOf(app, { composeOptIn: "all" });
   }
 
   async destinationSpec(app: Application): Promise<DestinationSpec> {
@@ -72,7 +81,7 @@ export class VolumeBackupRunnerService {
       if (actor === "scheduler") return [];
       throw new AppMoveInProgressException();
     }
-    let vols = this.volumesOf(app);
+    let vols = await this.volumesOf(app);
     if (opts?.only) vols = vols.filter((v) => opts.only!.includes(v.name));
     if (opts?.excludePolicied) {
       const carved = new Set(
@@ -230,7 +239,7 @@ export class VolumeBackupRunnerService {
   }
 
   async prune(app: Application): Promise<void> {
-    const declared = new Set(this.volumesOf(app).map((v) => v.name));
+    const declared = new Set(this.candidatesOf(app).map((v) => v.name));
     const rows = (
       await this.prisma.volumeBackup.findMany({ where: { appId: app.id, status: "SUCCESS", NOT: { createdBy: { startsWith: MIGRATION_SNAPSHOT_PREFIX } } }, orderBy: { createdAt: "desc" } })
     ).filter((b) => declared.has(b.volumeName));

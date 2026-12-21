@@ -19988,6 +19988,7 @@ export interface operations {
                             key: string;
                             browsable: boolean;
                             backedUp: boolean;
+                            backupable: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -20383,6 +20384,7 @@ export interface operations {
                             key: string;
                             browsable: boolean;
                             backedUp: boolean;
+                            backupable: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -20879,6 +20881,7 @@ export interface operations {
                             key: string;
                             browsable: boolean;
                             backedUp: boolean;
+                            backupable: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -21330,6 +21333,7 @@ export interface operations {
                             key: string;
                             browsable: boolean;
                             backedUp: boolean;
+                            backupable: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -28849,6 +28853,7 @@ export interface operations {
                                 key: string;
                                 browsable: boolean;
                                 backedUp: boolean;
+                                backupable: boolean;
                                 mounts: {
                                     service: string;
                                     path: string;
@@ -29229,6 +29234,7 @@ export interface operations {
                             key: string;
                             browsable: boolean;
                             backedUp: boolean;
+                            backupable: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -29678,6 +29684,7 @@ export interface operations {
                             key: string;
                             browsable: boolean;
                             backedUp: boolean;
+                            backupable: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -30185,6 +30192,7 @@ export interface operations {
                             key: string;
                             browsable: boolean;
                             backedUp: boolean;
+                            backupable: boolean;
                             mounts: {
                                 service: string;
                                 path: string;
@@ -32450,6 +32458,7 @@ export interface operations {
                             key: string;
                             browsable: boolean;
                             backedUp: boolean;
+                            backupable: boolean;
                             mounts: {
                                 service: string;
                                 path: string;

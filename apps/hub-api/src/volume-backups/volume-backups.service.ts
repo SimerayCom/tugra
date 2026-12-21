@@ -146,7 +146,7 @@ export class VolumeBackupsService {
     // each other.
     // The volume the data goes back into: a compose app's own named volume (its real docker name) and nothing else; a plain app's
     // declared volume, named as before (also one it no longer declares, as before).
-    const item = backupVolumesOf(app).find((v) => v.name === backup.volumeName);
+    const item = backupVolumesOf(app, { composeOptIn: "all" }).find((v) => v.name === backup.volumeName);
     const target = item?.dockerName || (app.source === "COMPOSE" ? null : appVolumeName(app, backup.volumeName));
     if (!target && !item?.dump) throw new NotFoundException("this backup's volume is not one of the app's volumes any more");
     const lockKey = `${appId}:${backup.volumeName}`;
@@ -259,7 +259,7 @@ export class VolumeBackupsService {
     const app = await this.requireWrite(userId, appId);
     await assertNoActiveMove(this.prisma, appId); // the import overwrites a volume a move may be copying
     // only one of the app's own volumes (a compose app's named volumes included, never an external one): no arbitrary-volume write
-    const target = backupVolumesOf(app).find((v) => v.name === input.volumeName && !v.dump);
+    const target = backupVolumesOf(app, { composeOptIn: "all" }).find((v) => v.name === input.volumeName && !v.dump);
     if (!target) throw new BadRequestException("unknown volume for this app");
     const r = await this.agentWs.sendCommand(
       app.serverId,
@@ -340,7 +340,7 @@ export class VolumeBackupsService {
   async getConfig(userId: string, appId: string): Promise<VolumeBackupConfigView> {
     const app = await this.require(userId, appId);
     const policies = await this.prisma.volumeBackupPolicy.findMany({ where: { appId }, orderBy: { volumeName: "asc" } });
-    const declared = new Set(this.runner.volumesOf(app).map((v) => v.name));
+    const declared = new Set(backupVolumesOf(app, { composeOptIn: "all" }).map((v) => v.name));
     const rows = (await this.prisma.volumeBackup.findMany({ where: { appId, status: "SUCCESS" }, orderBy: { createdAt: "desc" } })).filter((b) => declared.has(b.volumeName));
     const polBy = new Map(policies.map((p) => [p.volumeName, p]));
     const pools = new Map<string, typeof rows>([[SHARED_POOL, []]]);
@@ -409,7 +409,7 @@ export class VolumeBackupsService {
   /** Create/replace the per-volume policy. Absent fields mean "inherit the app's" (stored null). */
   async putPolicy(userId: string, appId: string, volumeName: string, input: VolumePolicyInput): Promise<VolumePolicyView> {
     const app = await this.requireWrite(userId, appId);
-    if (!this.runner.volumesOf(app).some((v) => v.name === volumeName)) throw new NotFoundException("unknown volume for this app");
+    if (!backupVolumesOf(app, { composeOptIn: "all" }).some((v) => v.name === volumeName)) throw new NotFoundException("unknown volume for this app");
     const data = {
       enabled: input.enabled,
       intervalHours: input.intervalHours ?? null,

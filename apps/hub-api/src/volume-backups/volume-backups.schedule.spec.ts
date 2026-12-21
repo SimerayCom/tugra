@@ -48,7 +48,7 @@ function make(opts: { app?: Partial<typeof app0>; dest?: unknown; policies?: unk
     unschedulePolicy: jest.fn().mockResolvedValue(undefined),
   };
   const alerts = { onScheduleChanged: jest.fn().mockResolvedValue(undefined) };
-  const runner = { volumesOf: (a: { volumes: unknown }) => a.volumes };
+  const runner = {};
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const service = new VolumeBackupsService(
     prisma, access, audit as unknown as AuditService, {} as AgentWsServer, runner as never, scheduler as never, alerts as unknown as BackupAlertsService,
@@ -140,6 +140,15 @@ describe("VolumeBackupsService per-volume policies", () => {
     expect(t.scheduler.syncPolicyJobs).toHaveBeenCalledWith("a1");
     expect(t.alerts.onScheduleChanged).toHaveBeenCalledWith("volume", "a1:media");
     expect(t.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.volume_backup.policy" }));
+  });
+
+  it("a compose app's volume can be chosen with a policy (its first enabled policy is the opt-in); an external volume or a name the file lacks is refused", async () => {
+    const composeFile = "services:\n  db:\n    image: x\n    volumes: [\"pg:/d\", \"ext:/e\"]\nvolumes:\n  pg: {}\n  ext:\n    external: true\n";
+    const t = make({ app: { source: "COMPOSE", composeFile, volumes: [] } as never });
+    await t.service.putPolicy("u1", "a1", "pg", { enabled: true });
+    expect(t.upsert.mock.calls[0][0].create).toMatchObject({ appId: "a1", volumeName: "pg", enabled: true });
+    await expect(t.service.putPolicy("u1", "a1", "ext", { enabled: true })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(t.service.putPolicy("u1", "a1", "ghost", { enabled: true })).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it("404s for a volume the app does not declare, and enforces requireWrite", async () => {

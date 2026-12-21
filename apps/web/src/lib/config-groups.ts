@@ -78,8 +78,8 @@ export interface ConfigGatingFacts {
   domain: string | null;
   domainKind: string | null;
   volumes: readonly unknown[];
-  /** A COMPOSE app's named volumes; `backedUp` = its volume backups cover it (the hub decides: never an external volume). */
-  composeVolumes?: ReadonlyArray<{ key: string; backedUp?: boolean; mounts: ReadonlyArray<{ service: string; path: string }> }>;
+  /** A COMPOSE app's named volumes; `backedUp` = its volume backups cover it now (the owner opted it in); `backupable` = the owner can opt it in (the hub decides: never an external volume). */
+  composeVolumes?: ReadonlyArray<{ key: string; backedUp?: boolean; backupable?: boolean; mounts: ReadonlyArray<{ service: string; path: string }> }>;
   hasConfigMounts: boolean;
   composePath: string | null; // set → a COMPOSE app sourced from git (editable source), vs a pasted compose
   /** Set → a compose stack still adopted from Coolify (its files and networks stay as they are): no database link until it is taken over. */
@@ -88,10 +88,22 @@ export interface ConfigGatingFacts {
 
 const notCompose = (a: ConfigGatingFacts) => a.source !== "COMPOSE";
 
-/** The volumes an app's volume backups cover, as the backup card lists them: a plain app's declared volumes; a compose app's named
- *  volumes the hub backs up (at the first path a service mounts them). */
-export function backupVolumes(a: Pick<ConfigGatingFacts, "source" | "volumes" | "composeVolumes">): { name: string; path: string }[] {
-  if (a.source === "COMPOSE") return (a.composeVolumes ?? []).filter((v) => v.backedUp).map((v) => ({ name: v.key, path: v.mounts[0]?.path ?? "" }));
+/** A volume the backup card lists. `optional` marks a compose volume: it is backed up only once the owner chooses it (`chosen`). */
+export interface BackupVolumeChoice {
+  name: string;
+  path: string;
+  optional?: true;
+  chosen?: boolean;
+}
+
+/** The volumes an app's volume backups can cover, as the backup card lists them: a plain app's declared volumes (always backed up); every
+ *  named volume a compose app owns (never an external one), each backed up only when the owner has chosen it. */
+export function backupVolumes(a: Pick<ConfigGatingFacts, "source" | "volumes" | "composeVolumes">): BackupVolumeChoice[] {
+  if (a.source === "COMPOSE") {
+    return (a.composeVolumes ?? [])
+      .filter((v) => v.backupable ?? !!v.backedUp)
+      .map((v) => ({ name: v.key, path: v.mounts[0]?.path ?? "", optional: true as const, chosen: !!v.backedUp }));
+  }
   return (a.volumes as ReadonlyArray<{ name: string; path: string }>).map((v) => ({ name: v.name, path: v.path }));
 }
 /** A COMPOSE app sourced from git edits its repo/branch/path like a GIT app (vs a pasted compose). */

@@ -1,4 +1,4 @@
-import { backupVolumesOf } from "../volume-backups/backup-volumes";
+import { backupVolumesOf, composeOptInOf } from "../volume-backups/backup-volumes";
 import { isReservedName } from "../deploy/reserved-names";
 import { sourceUsableBy } from "../git-sources/source-scope";
 import type { PrProvider } from "../webhooks/pr-events";
@@ -251,6 +251,8 @@ interface ViewExtras {
   move?: { id: string; phase: string } | null;
   /** The detail view only: ports the stored compose file publishes on every address (see compose-open-ports.ts). */
   composeOpenPorts?: ComposeOpenPort[];
+  /** The detail view only: the compose volumes the owner opted into for volume backups (enabled per-volume policies); absent = none. */
+  composeBackupOptIn?: ReadonlySet<string>;
 }
 
 export const AppViewSchema = z.object({
@@ -342,8 +344,10 @@ export const AppViewSchema = z.object({
     z.object({
       key: z.string(),
       browsable: z.boolean(),
-      // Whether the app's volume backups cover it (every named volume the stack owns; never an external one).
+      // Whether the app's volume backups cover it now: only a volume the owner opted into (an enabled volume-backup policy).
       backedUp: z.boolean(),
+      // Whether the owner can opt it in: a named volume the stack owns (never an external one).
+      backupable: z.boolean(),
       mounts: z.array(z.object({ service: z.string(), path: z.string() })),
     }),
   ),
@@ -1464,7 +1468,7 @@ export class ApplicationsService {
     // Per-service domains are non-secret routing facts every viewer sees as links; reading them is not write-gated
     // (only the dedicated service-domains endpoint is). Only a compose app can have any.
     const serviceDomains = app.source === "COMPOSE" ? await this.loadServiceDomains(app.id) : [];
-    return this.view(app, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, ctx, await this.serverIp(app.serverId), { serviceDomains, health: await this.loadHealth(app), imageLive: await this.loadImageLive(app), move: await findActiveMove(this.prisma, app.id), ...(app.source === "COMPOSE" ? { composeOpenPorts: composeOpenPorts(app.composeFile) } : {}) });
+    return this.view(app, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, ctx, await this.serverIp(app.serverId), { serviceDomains, health: await this.loadHealth(app), imageLive: await this.loadImageLive(app), move: await findActiveMove(this.prisma, app.id), ...(app.source === "COMPOSE" ? { composeOpenPorts: composeOpenPorts(app.composeFile), composeBackupOptIn: composeOptInOf(await this.prisma.volumeBackupPolicy.findMany({ where: { appId: app.id } })) } : {}) });
   }
 
   async deploy(userId: string, id: string, opts?: { noCache?: boolean }, idempotencyKey?: string) {
@@ -6855,10 +6859,11 @@ export class ApplicationsService {
 
   /** The named volumes a COMPOSE app declares, for the Files tab (empty for non-compose). The real
    *  docker name stays server-side; only the key, mount points and a browsable flag are exposed. */
-  private composeVolumesView(app: Application): { key: string; browsable: boolean; backedUp: boolean; mounts: { service: string; path: string }[] }[] {
+  private composeVolumesView(app: Application, optIn?: ReadonlySet<string>): { key: string; browsable: boolean; backedUp: boolean; backupable: boolean; mounts: { service: string; path: string }[] }[] {
     if (app.source !== "COMPOSE") return [];
-    const backed = new Set(backupVolumesOf(app).map((v) => v.name));
-    return composeVolumes(app).map((v) => ({ key: v.key, browsable: v.browsable, backedUp: backed.has(v.key), mounts: v.mounts }));
+    const backed = new Set(backupVolumesOf(app, { composeOptIn: optIn ?? new Set<string>() }).map((v) => v.name));
+    const choosable = new Set(backupVolumesOf(app, { composeOptIn: "all" }).map((v) => v.name));
+    return composeVolumes(app).map((v) => ({ key: v.key, browsable: v.browsable, backedUp: backed.has(v.key), backupable: choosable.has(v.key), mounts: v.mounts }));
   }
 
   private appConfigMounts(app: Application): AppConfigMount[] {
@@ -7674,7 +7679,7 @@ export class ApplicationsService {
       dbNetwork: !!app.dbNetwork && !app.clusterId,
       volumes: this.appVolumes(app),
       hostMounts: this.appHostMounts(app),
-      composeVolumes: this.composeVolumesView(app),
+      composeVolumes: this.composeVolumesView(app, extras?.composeBackupOptIn),
       hasGitToken: !!app.gitTokenEnc,
       hasGitSshKey: !!app.gitSshKeyEnc,
       gitSshPublicKey: app.gitSshPublicKey ?? null,

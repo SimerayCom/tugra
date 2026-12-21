@@ -126,6 +126,11 @@ function make(
     ...((prisma as { application?: object }).application
       ? { application: { findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), ...(prisma as { application?: object }).application } }
       : {}),
+    // The detail view reads a compose app's volume-backup opt-in (its enabled per-volume policies); default to none chosen.
+    volumeBackupPolicy: {
+      findMany: jest.fn().mockResolvedValue([]),
+      ...(prisma as { volumeBackupPolicy?: object }).volumeBackupPolicy,
+    },
     // App-move guards (assertNoActiveMove / claimNext / list): default to "no live move" so every existing test is unchanged.
     appMove: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -4359,6 +4364,17 @@ describe("ApplicationsService", () => {
     const access = { membershipPermissions: jest.fn().mockResolvedValue(OWNER_PERMS()) } as unknown as TeamAccessService;
     const view = await make(prisma, access, {} as AgentWsServer).get("u1", "app1");
     expect(view.url).toBe("http://203.0.113.7:20500");
+  });
+
+  it("get() marks a compose volume backedUp only once the owner opted in (an enabled volume-backup policy); an external one never", async () => {
+    const stack = { ...app, source: "COMPOSE", templateSlug: null, composeFile: "services:\n  db:\n    image: x\n    volumes: [\"pg:/d\", \"up:/u\", \"ext:/e\"]\nvolumes:\n  pg: {}\n  up: {}\n  ext:\n    external: true\n" };
+    const access = { membershipPermissions: jest.fn().mockResolvedValue(OWNER_PERMS()) } as unknown as TeamAccessService;
+    const viewWith = async (policies: unknown[]) => {
+      const prisma = { application: { findUnique: jest.fn().mockResolvedValue(stack) }, volumeBackupPolicy: { findMany: jest.fn().mockResolvedValue(policies) } } as unknown as PrismaService;
+      return (await make(prisma, access, {} as AgentWsServer).get("u1", "app1")).composeVolumes.map((v) => [v.key, v.backedUp]);
+    };
+    expect(await viewWith([])).toEqual([["pg", false], ["up", false], ["ext", false]]);
+    expect(await viewWith([{ volumeName: "pg", enabled: true }, { volumeName: "up", enabled: false }, { volumeName: "ext", enabled: true }])).toEqual([["pg", true], ["up", false], ["ext", false]]);
   });
 
   describe("view().links", () => {
