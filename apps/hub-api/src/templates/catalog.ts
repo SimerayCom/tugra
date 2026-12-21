@@ -7,7 +7,7 @@
 import { randomBytes } from "node:crypto";
 import generated from "./catalog.generated.json";
 import { EXTRA_TEMPLATES } from "./catalog-extra";
-import type { ConfigMount, ExposePort } from "./template-manifest";
+import type { ConfigMount, ExposePort, FormField } from "./template-manifest";
 import { TEMPLATE_META_OVERLAY, deriveBadges } from "./catalog-meta";
 
 export type TemplateCategory =
@@ -53,6 +53,8 @@ export interface TemplateDef {
   exposure?: ExposePort[];
   mounts?: ConfigMount[];
   variables?: Record<string, string>;
+  // Values the person installing chooses, shown in the install form (a generated secret is declared in `secrets` instead).
+  fields?: FormField[];
 }
 
 /** Public metadata for the gallery — never exposes composeFile or secrets. The presentation fields

@@ -173,7 +173,7 @@ export function deriveExposureFromCompose(compose: string): ExposePort[] {
  * omitted. `secrets` is NOT re-emitted (fields supersede it — the generate token encodes kind+len).
  */
 export function toManifest(tpl: TemplateDef): TemplateManifest {
-  const fields = (tpl.secrets ?? []).map(secretToField);
+  const fields = [...(tpl.secrets ?? []).map(secretToField), ...(tpl.fields ?? [])];
   const fieldKeys = new Set(fields.map((f) => f.key));
 
   // Static env defaults + any importer-emitted resolver variables (a field owns its own key).

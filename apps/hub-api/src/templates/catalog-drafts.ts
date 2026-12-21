@@ -14,8 +14,18 @@ export const DRAFT_TEMPLATES: Record<string, TemplateDef & { waitsFor: string }>
     category: "security", // where the MinIO template sits
     icon: "🪣",
     secrets: ["MAHZEN_ROOT_PASSWORD"],
-    // the S3 region the server answers for: chosen at install (clients must sign for the same one)
-    env: { MAHZEN_REGION: "us-east-1" },
+    // The S3 region the server answers for: asked in the install form (clients must sign their requests for the same one).
+    fields: [
+      {
+        key: "MAHZEN_REGION",
+        type: "text",
+        label: "S3 region",
+        hint: "The region your apps sign their requests for, for example eu-central-1.",
+        required: false, // left empty: Mahzen's own default
+        default: "us-east-1",
+        regex: "^(?=.{1,32}$)[a-z0-9]+(-[a-z0-9]+)*$",
+      },
+    ],
     waitsFor: "the first release of ghcr.io/simeraycom/mahzen (tag 0.1.0-beta.1)",
     composeFile: `services:
   mahzen:

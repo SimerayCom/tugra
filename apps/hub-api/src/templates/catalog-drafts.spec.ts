@@ -3,7 +3,8 @@ import { assertSafeCompose } from "../deploy/compose-safety";
 import { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { TEMPLATES, buildCatalog, templateMetaList } from "./catalog";
 import { DRAFT_TEMPLATES } from "./catalog-drafts";
-import { toManifest } from "./template-manifest";
+import { toManifest, validateInstallFields } from "./template-manifest";
+import { resolveVariables } from "./template-resolver";
 
 type Compose = { services: Record<string, { image?: string; environment?: Record<string, string>; volumes?: string[] }>; volumes?: Record<string, unknown> };
 const doc = (yaml: string) => parse(yaml) as Compose;
@@ -47,13 +48,19 @@ describe("draft templates (written before their image is released)", () => {
     }
   });
 
-  it("Mahzen: a generated root password, and the region is an install-time value that defaults to Mahzen's own default", () => {
+  it("Mahzen: a generated root password, and the region is a field of the install form (Mahzen's own default unless chosen)", () => {
     const tpl = DRAFT_TEMPLATES.mahzen;
     const env = doc(tpl.composeFile).services.mahzen.environment ?? {};
     expect(env.MAHZEN_ROOT_PASSWORD).toBe("${MAHZEN_ROOT_PASSWORD}");
     expect(env.MAHZEN_REGION).toBe("${MAHZEN_REGION}");
     const manifest = toManifest(tpl);
-    expect(manifest.fields?.map((f) => f.key)).toContain("MAHZEN_ROOT_PASSWORD");
-    expect(manifest.variables?.MAHZEN_REGION).toBe("us-east-1");
+    expect(manifest.fields?.map((f) => f.key)).toEqual(["MAHZEN_ROOT_PASSWORD", "MAHZEN_REGION"]);
+    expect(manifest.fields?.find((f) => f.key === "MAHZEN_REGION")).toMatchObject({ type: "text", default: "us-east-1" });
+    for (const ok of ["eu-central-1", "us-east-1", "fsn1", ""]) expect(() => validateInstallFields({ MAHZEN_REGION: ok }, manifest.fields)).not.toThrow();
+    for (const bad of ["EU Central", "eu_central_1", "-eu", "eu-", "a".repeat(33), "eu-central-1; rm"]) expect(() => validateInstallFields({ MAHZEN_REGION: bad }, manifest.fields)).toThrow(/MAHZEN_REGION/);
+    expect(manifest.variables?.MAHZEN_REGION).toBeUndefined(); // a field, not a silent variable
+    const ctx = { appName: "storage" };
+    expect(resolveVariables(manifest, ctx).MAHZEN_REGION).toBe("us-east-1");
+    expect(resolveVariables(manifest, { ...ctx, userFields: { MAHZEN_REGION: "eu-central-1" } }).MAHZEN_REGION).toBe("eu-central-1");
   });
 });
