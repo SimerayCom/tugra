@@ -24,8 +24,9 @@ export function maskableValues(values: Iterable<string | null | undefined>): str
   return [...out].sort((a, b) => b.length - a.length);
 }
 
-// `scheme://user:password@` — the password part, whatever it is
-const URL_CREDENTIAL = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:)[^\s@/]+@/gi;
+// `scheme://user:password@` — the password part, whatever it is. The scheme is bounded (real ones are a few characters): an
+// unbounded `[a-z0-9+.-]*` rescans the whole run from every word boundary inside it, quadratic on a long `a.a.a.…` line.
+const URL_CREDENTIAL = /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]*:)[^\s@/]+@/gi;
 // `Bearer <token>`
 const BEARER = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g;
 
@@ -33,5 +34,6 @@ const BEARER = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g;
 export function maskLogText(text: string, values: readonly string[]): string {
   let out = text;
   for (const v of values) if (out.includes(v)) out = out.split(v).join(MASK);
-  return out.replace(URL_CREDENTIAL, `$1${MASK}@`).replace(BEARER, `$1${MASK}`);
+  if (out.includes("://")) out = out.replace(URL_CREDENTIAL, `$1${MASK}@`);
+  return out.replace(BEARER, `$1${MASK}`);
 }

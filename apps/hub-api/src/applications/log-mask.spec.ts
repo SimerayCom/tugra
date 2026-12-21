@@ -22,3 +22,29 @@ describe("masking an app's logs for a token that may read logs but not secrets",
     expect(maskLogText("a.b*c+d(e)f a-b-c", maskableValues(["a.b*c+d(e)f"]))).toBe(`${MASK} a-b-c`);
   });
 });
+
+describe("masking a hostile log line", () => {
+  // `a.a.a.…` is one long scheme-shaped run: an unbounded scheme pattern rescans it from every word boundary (quadratic, seconds at this size)
+  const adversarial = [
+    "a.".repeat(131072),
+    `${"a.".repeat(131072)}://`,
+    `${"a.".repeat(131072)}x`,
+    `x://u:${"a".repeat(262144)}`,
+    "a://".repeat(65536),
+    `a://${":".repeat(262144)}`,
+  ];
+
+  it.each(adversarial.map((t, i) => [i, t] as const))("a 256 KiB line (#%i) masks in well under a second", (_i, text) => {
+    expect(text.length).toBeGreaterThanOrEqual(262144);
+    const t0 = performance.now();
+    maskLogText(text, []);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  it("still masks the credential of a URL that follows a long run, and of a scheme with punctuation", () => {
+    expect(maskLogText(`${"a.".repeat(1000)} https://u:pw-12345678@host/x svn+ssh://git:tok@h git+x.y-z://a:b@c`, [])).toBe(
+      `${"a.".repeat(1000)} https://u:${MASK}@host/x svn+ssh://git:${MASK}@h git+x.y-z://a:${MASK}@c`,
+    );
+    expect(maskLogText("no scheme here: user:pass@host and a bearer-free line", [])).toBe("no scheme here: user:pass@host and a bearer-free line");
+  });
+});
