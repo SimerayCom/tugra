@@ -310,7 +310,9 @@ export function buildVolumeRestoreScript(
   const marker = quiesceMarker(dockerVolume, restoreId);
   // one EXIT trap, set before anything is stopped: the staged archive is removed and what was stopped is started again whatever fails;
   // the restore's own exit code is kept (75 only when the restore itself succeeded and a container did not start again)
-  const trap = `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`;
+  // Exit 70 (the overwrite and its rollback both failed) leaves the app stopped over the half-written volume, and its marker is dropped so
+  // no later scan starts it either: the owner recovers the volume first.
+  const trap = `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; if [ "$rc" -eq 70 ]; then rm -f ${marker}; echo "TUGRA_QUIESCE left stopped"; exit 70; fi; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`;
   const q = quiesceLines(dockerVolume, restoreId);
   const at = q.indexOf("trap tugra_quiesce_back EXIT");
   if (at < 0) throw new Error("quiesce lines without their trap");
@@ -322,7 +324,7 @@ export function buildVolumeRestoreScript(
     // A restore can outlast QUIESCE_STALE_MIN (a big volume): its marker is touched while it runs, so the stale scan of a backup of this
     // volume never takes it for an interrupted run and starts the app mid-overwrite. The loop goes with the script's process group when
     // the run is killed (the marker then ages into a normal stale one) and ends by itself once the marker is gone.
-    `if [ -f ${marker} ]; then ( while sleep "\${TUGRA_QUIESCE_KEEP_S:-${QUIESCE_KEEP_S}}"; do [ -f ${marker} ] || exit 0; touch ${marker}; done ) >/dev/null 2>&1 </dev/null & TUGRA_KEEP=$!; fi`,
+    `if [ -f ${marker} ]; then ( while sleep "\${TUGRA_QUIESCE_KEEP_S:-${QUIESCE_KEEP_S}}"; do kill -0 $$ 2>/dev/null || exit 0; [ -f ${marker} ] || exit 0; touch ${marker}; done ) >/dev/null 2>&1 </dev/null & TUGRA_KEEP=$!; fi`,
     ...safeWipeExtract(dockerVolume, restoreId, ""),
   ].join("\n");
 }

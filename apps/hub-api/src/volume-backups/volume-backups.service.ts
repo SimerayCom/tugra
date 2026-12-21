@@ -203,6 +203,10 @@ export class VolumeBackupsService {
         // 72 = aborted before the wipe; 71 = rolled back from the snapshot — both leave the old data intact.
         // Any other code (70 rollback-also-failed, -1/137 SIGKILL, unexpected) means the outcome is uncertain.
         const preserved = r.exitCode === 71 || r.exitCode === 72;
+        // 70 = the overwrite and its rollback both failed: the app's containers that use the volume were left stopped on purpose
+        if (r.exitCode === 70) {
+          throw new BadGatewayException(`volume restore failed and the outcome is uncertain: it could not roll back, so the app's containers that use the volume were left stopped. Recover the volume from docker volume ${rbVolume}, then start the app`);
+        }
         throw new BadGatewayException(
           preserved
             ? "volume restore failed; the existing volume data was preserved"

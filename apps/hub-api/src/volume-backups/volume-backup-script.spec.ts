@@ -14,7 +14,7 @@ import {
   buildComposeDumpRestoreScript,
   dumpBackupFilename,
 } from "./volume-backup-script";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { DestinationSpec } from "../backups/destination";
 
 const LOCAL: DestinationSpec = { type: "LOCAL", encryption: { enabled: false, key: "" } };
@@ -250,9 +250,11 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
         // the containers that mount the volume stop for the overwrite and start again whatever happens (tested in real bash below)
         'TUGRA_KEEP=""',
         ...quiesceLines("tugra_appv_app1_data", "rid1").map((l) =>
-          l === "trap tugra_quiesce_back EXIT" ? `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT` : l,
+          l === "trap tugra_quiesce_back EXIT"
+            ? `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; if [ "$rc" -eq 70 ]; then rm -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; echo "TUGRA_QUIESCE left stopped"; exit 70; fi; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`
+            : l,
         ),
-        `if [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ]; then ( while sleep "\${TUGRA_QUIESCE_KEEP_S:-60}"; do [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ] || exit 0; touch "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; done ) >/dev/null 2>&1 </dev/null & TUGRA_KEEP=$!; fi`,
+        `if [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ]; then ( while sleep "\${TUGRA_QUIESCE_KEEP_S:-60}"; do kill -0 $$ 2>/dev/null || exit 0; [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ] || exit 0; touch "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; done ) >/dev/null 2>&1 </dev/null & TUGRA_KEEP=$!; fi`,
         ...wipeTail("rid1", "tugra_appv_app1_data", ""),
       ].join("\n"),
     );
@@ -654,6 +656,35 @@ describe("restoring a volume stops the containers that mount it for the overwrit
     const swarm = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID, { stopContainers: false });
     expect(swarm).not.toContain("docker stop");
     expect(swarm).not.toContain("tugra_quiesce_back");
+  });
+
+  it("an overwrite whose rollback also failed (70) leaves the app stopped over the volume, and drops the marker so no scan starts it", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vb70-"));
+    fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf './a' ;; *"tar -xf"*) exit 1 ;; *"cp -a /src/. /data/"*) exit 1 ;; esac\nexit 0\n`, { mode: 0o755 });
+    const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q") }, encoding: "utf8" });
+    expect(r.status).toBe(70);
+    expect(r.stdout).toContain("TUGRA_QUIESCE left stopped");
+    expect(fs.readFileSync(path.join(dir, "log"), "utf8")).not.toContain("start c1");
+    expect(fs.readdirSync(path.join(dir, "q"))).toEqual([]);
+  });
+
+  it("the marker loop ends when the restore's shell alone is killed (it never keeps a dead restore's marker fresh)", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbl-"));
+    const m = path.join(dir, "m.ids");
+    fs.writeFileSync(m, "c1\n");
+    const loop = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID)
+      .split("\n")
+      .find((l) => l.includes("while sleep"))!
+      .split(`"\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/shop_data.${RID}.ids`)
+      .join(`'${m}'`);
+    const child = spawn("bash", ["-c", `${loop}\nsleep 30`], { env: { PATH: "/usr/bin:/bin", TUGRA_QUIESCE_KEEP_S: "0.2" }, stdio: "ignore" });
+    await new Promise((res) => setTimeout(res, 700));
+    child.kill("SIGKILL"); // the shell only, not its group
+    await new Promise((res) => setTimeout(res, 500));
+    const at = fs.statSync(m).mtimeMs;
+    await new Promise((res) => setTimeout(res, 800));
+    expect(fs.statSync(m).mtimeMs).toBe(at); // nobody touches it any more
   });
 
   it("a running restore touches its marker well inside the stale age", () => {

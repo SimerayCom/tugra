@@ -130,6 +130,11 @@ describe("VolumeBackupsService.restore", () => {
     return { service, agentWs, audit };
   }
 
+  it("an overwrite whose rollback also failed (70) says the app was left stopped and where the old data is", async () => {
+    const t = setup({ send: { exitCode: 70, output: "TUGRA_RESTORE_RECOVERY_REQUIRED\nTUGRA_QUIESCE left stopped" } });
+    await expect(t.service.restore("u1", "a1", "vb1")).rejects.toThrow(/could not roll back, so the app's containers that use the volume were left stopped\. Recover the volume from docker volume tugra_restore_rb_/);
+  });
+
   it("restored but a stopped container did not start again (75): says so, never 'failed' or 'uncertain'", async () => {
     const t = setup({ send: { exitCode: 75, output: "TUGRA_RESTORE_OK\nTUGRA_QUIESCE started=0\nTUGRA: a container stopped for the backup did not start again" } });
     await expect(t.service.restore("u1", "a1", "vb1")).rejects.toThrow(/the volume was restored, but a container of the app that was stopped for it did not start again/);
