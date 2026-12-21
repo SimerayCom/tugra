@@ -1435,6 +1435,14 @@ describe("AppMoveRunnerService — a small target: the source builds, the image 
   });
 });
 
+describe("AppMoveRunnerService — the wait for the deploy that restarts the source in a rollback", () => {
+  it("outlasts the longest deploy an app can have, so it never gives up on a deploy that is still running", () => {
+    const { ROLLBACK_DEPLOY_WAIT_MS } = jest.requireActual("./app-move-runner.service") as typeof import("./app-move-runner.service");
+    const { DISPATCH_DEADLINE_SLACK_MS } = jest.requireActual("../applications/applications.service") as typeof import("../applications/applications.service");
+    expect(ROLLBACK_DEPLOY_WAIT_MS).toBeGreaterThan(3600_000 + DISPATCH_DEADLINE_SLACK_MS); // the DTO's maximum deployTimeoutSec
+  });
+});
+
 describe("AppMoveRunnerService — an agent that drops or reboots mid-move (rows 82 and 84)", () => {
   /** The agent of `server` is gone from now on and comes back after `ms`. */
   const dropFor = (w: FakeWorld, server: string, ms: number): void => {

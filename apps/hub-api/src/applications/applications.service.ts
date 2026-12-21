@@ -208,7 +208,6 @@ import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScr
 import { MOVE_TIMEOUTS } from "../app-moves/app-move-scripts";
 import type { CreateAppInput, SetLimitsInput, SetSourceInput, SetBuildInput, SetContainerCommandInput, SetCustomLabelsInput, AppLabelsView, AppRuntimeState, AppPendingChanges } from "./dto";
 
-const DEPLOY_TIMEOUT_MS = 300_000; // builds can be slow
 // stop/start/restart (non-swarm) run no build but a compose restart of several services with a stop grace
 // easily exceeds the 20s default; give it headroom so a slow-but-successful restart isn't killed mid-way.
 const LIFECYCLE_TIMEOUT_MS = 120_000;
@@ -7822,10 +7821,8 @@ export class ApplicationsService {
  * 2026: three apps of one repository, each about four minutes alone, were cut at the old 5-minute limit on every push; a manual redeploy of
  * one passed). An app that only pulls an image keeps 5 minutes.
  */
-export function defaultDeployTimeoutSec(app: { source?: string | null; gitUrl?: string | null; composePath?: string | null }): number {
-  // a git compose project is built from its repository (isGitCompose: a compose path inside a git source)
-  const builds = app.source === "GIT" || (app.source === "COMPOSE" && !!app.gitUrl && !!app.composePath);
-  return builds ? 1800 : 300;
+export function defaultDeployTimeoutSec(app: Parameters<typeof isGitSourced>[0]): number {
+  return isGitSourced(app) ? 1800 : 300;
 }
 
 /**

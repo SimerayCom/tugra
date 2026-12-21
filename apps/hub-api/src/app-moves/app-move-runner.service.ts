@@ -118,6 +118,10 @@ interface MoveRun {
  */
 /** How far an image carried to the target has travelled: parts sent of all its parts, and the bytes sent (see ImageCarryService). */
 export type CarryProgress = (done: number, total: number, bytes: number) => void;
+/** How long a rollback waits for the deploy that restarts the source: the longest deploy an app can have (an owner may set up to 3600 s,
+ *  and an app Tugra builds gets 1800 s by default) plus the hub's dispatch slack, so the wait never ends before the deploy itself does. */
+export const ROLLBACK_DEPLOY_WAIT_MS = 3600_000 + 5 * 60_000;
+
 /** Where a pre-built image is staged on the target, and who hears how far it has travelled. */
 type CarryTarget = { stagingId: string; idx: number; onProgress?: CarryProgress };
 
@@ -129,7 +133,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
   domainOverrides: Partial<DomainsDeps> = {};
   /** Moves whose probe could not be kept in this process: shared with every domain step, and read before the source is cleaned (fail closed). */
   private readonly probeLost = new Set<string>();
-  timing: RunnerTiming = { heartbeatMs: 10_000, deployPollMs: 2_000, partRetryBackoffMs: 2_000, partRetryBackoffMaxMs: 60_000, busyBackoffMs: 1_000, busyBackoffMaxMs: 15_000, cancelWaitMs: 60_000, rollbackDeployWaitMs: 30 * 60_000, agentReconnectWaitMs: 10 * 60_000, agentPollMs: 3_000, userDeployWaitMs: 10 * 60_000 };
+  timing: RunnerTiming = { heartbeatMs: 10_000, deployPollMs: 2_000, partRetryBackoffMs: 2_000, partRetryBackoffMaxMs: 60_000, busyBackoffMs: 1_000, busyBackoffMaxMs: 15_000, cancelWaitMs: 60_000, rollbackDeployWaitMs: ROLLBACK_DEPLOY_WAIT_MS, agentReconnectWaitMs: 10 * 60_000, agentPollMs: 3_000, userDeployWaitMs: 10 * 60_000 };
 
   constructor(
     private readonly prisma: PrismaService,
