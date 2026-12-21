@@ -2331,6 +2331,39 @@ describe("ApplicationsService", () => {
       expect(out.output).not.toContain("s3cr3t-password");
       expect(out.output).toContain("••••");
     });
+
+    it("a text filter on the stored log search cannot probe a masked secret: a prefix of it finds nothing for a masked caller, but still does for a raw one", async () => {
+      const id = "cmxabcdefghijklmnopqrst";
+      const stored = "2026-12-01T00:00:00Z stdout connected with s3cr3t-password\n2026-12-01T00:00:01Z stdout listening on 3000\n";
+      const sent: string[] = [];
+      // the agent side: honours the script's own `grep -F -- '<q>'` over the stored lines
+      const sendCommand = jest.fn().mockImplementation((_h: string, cmd: string) => {
+        sent.push(cmd);
+        const q = /grep -F -- '([^']*)'/.exec(cmd)?.[1];
+        const out = stored.split("\n").filter((l) => l && (q === undefined || l.includes(q))).map((l) => `${l}\n`).join("");
+        return Promise.resolve({ exitCode: 0, output: out });
+      });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
+
+      // masked caller: the guess matches the raw secret on the agent, but the hub filters on the masked text, so no line comes back
+      expect((await svc.appLogHistory("u1", id, { q: "s3cr3t-pa" }, { mask: true })).output).toBe("");
+      expect((await svc.appLogHistory("u1", id, { q: "s3cr3t-password" }, { mask: true })).output).toBe("");
+      expect(sent.every((c) => !c.includes("grep -F"))).toBe(true); // the guess never reached the agent
+      // a filter on visible text still works for the masked caller, and the secret stays hidden in the line
+      const visible = await svc.appLogHistory("u1", id, { q: "connected with" }, { mask: true });
+      expect(visible.output).toBe("2026-12-01T00:00:00Z stdout connected with ••••\n");
+      expect((await svc.appLogHistory("u1", id, { q: "listening", limit: 1 }, { mask: true })).output).toBe("2026-12-01T00:00:01Z stdout listening on 3000\n");
+
+      // raw caller (read:secrets): the search runs on the agent and finds the secret
+      const raw = await svc.appLogHistory("u1", id, { q: "s3cr3t-pa" });
+      expect(raw.output).toBe("2026-12-01T00:00:00Z stdout connected with s3cr3t-password\n");
+      expect(sent[sent.length - 1]).toContain("grep -F -- 's3cr3t-pa'");
+    });
   });
 
   it("appLogs forbids a non-writer", async () => {
@@ -2574,6 +2607,28 @@ describe("ApplicationsService", () => {
     const yaml = 'services:\n  web:\n    image: nginx\n    ports:\n      - "80"\n';
     await make(prisma, access, {} as AgentWsServer).setComposeFile("u1", "app1", yaml);
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ composeFile: yaml }) }));
+  });
+
+  it("setComposeFile of a converted app keeps the volumes it adopted by name, and still refuses any other explicit name", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const converted = { ...app, source: "COMPOSE", composeFile: "services:\n  web:\n    image: nginx\n", templateSlug: null, composeKeptVolumes: ["shop_data"] };
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue(converted), update },
+      deployment: { findFirst: jest.fn().mockResolvedValue(null) },
+    } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const withVolume = (name: string): string => `services:\n  web:\n    image: nginx\n    volumes:\n      - data:/data\nvolumes:\n  data:\n    name: ${name}\n`;
+    const svc = make(prisma, access, {} as AgentWsServer);
+    await svc.setComposeFile("u1", "app1", withVolume("shop_data"));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ composeFile: withVolume("shop_data") }) }));
+    update.mockClear();
+    await expect(svc.setComposeFile("u1", "app1", withVolume("other_vol"))).rejects.toThrow(/explicit name/);
+    expect(update).not.toHaveBeenCalled();
+    // an app that kept nothing still cannot pin a name
+    const plain = { ...converted, composeKeptVolumes: [] };
+    (prisma.application.findUnique as jest.Mock).mockResolvedValue(plain);
+    await expect(svc.setComposeFile("u1", "app1", withVolume("shop_data"))).rejects.toThrow(/explicit name/);
+    expect(update).not.toHaveBeenCalled();
   });
 
   // ── setSource / setBuild (edit source & build after create) ──
@@ -10756,6 +10811,45 @@ describe("ApplicationsService — app move guards", () => {
       expect(t.update).not.toHaveBeenCalled();
       expect(t.prisma.appMove.findMany).not.toHaveBeenCalled();
       expect((t.prisma.application.delete as jest.Mock)).toHaveBeenCalled();
+    });
+
+    describe("deleting a converted compose app never deletes the volumes it kept", () => {
+      const converted = { ...movingApp, serverId: "s1", source: "COMPOSE", composeFile: "services:\n  web:\n    image: nginx\n", composeAdopt: null, composeKeptVolumes: ["shop_data"], clusterId: null, networks: [], dockerOptions: null, buildServerId: null, envMetaEnc: null };
+      function mkConverted(row: Record<string, unknown>) {
+        const sent: string[] = [];
+        const log = jest.fn();
+        const prisma = {
+          application: { findUnique: jest.fn().mockResolvedValue(row), delete: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
+          appMove: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
+        } as unknown as PrismaService;
+        const agentWs = { sendCommand: jest.fn().mockImplementation((_h: string, cmd: string) => { sent.push(cmd); return Promise.resolve({ exitCode: 0, output: "" }); }), isOnline: jest.fn().mockReturnValue(true) } as unknown as AgentWsServer;
+        const svc = make(prisma, okAccess(), agentWs, makeDeployLogs(), makeMonitors());
+        (svc as unknown as { audit: { log: jest.Mock } }).audit = { log };
+        return { sent, log, prisma, svc };
+      }
+
+      it("the default delete (volumes not opted out) runs the stack down WITHOUT -v and names the kept volumes in the audit", async () => {
+        const t = mkConverted(converted);
+        await t.svc.remove("u1", "app1");
+        const down = t.sent.find((c) => c.includes("compose")) ?? "";
+        expect(down).toContain("down");
+        expect(down).not.toMatch(/down -v|docker volume rm/);
+        expect(t.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.remove", meta: { keptVolumesLeftOnServer: ["shop_data"] } }));
+        expect((t.prisma.application.delete as jest.Mock)).toHaveBeenCalled();
+      });
+
+      it("an explicit keepVolumes: false does not change that either", async () => {
+        const t = mkConverted(converted);
+        await t.svc.remove("u1", "app1", { keepVolumes: false });
+        expect(t.sent.some((c) => /down -v|docker volume rm/.test(c))).toBe(false);
+      });
+
+      it("a compose app that kept nothing still removes its volumes on delete, with no kept-volume audit meta", async () => {
+        const t = mkConverted({ ...converted, composeKeptVolumes: [] });
+        await t.svc.remove("u1", "app1");
+        expect(t.sent.some((c) => c.includes("down -v"))).toBe(true);
+        expect(t.log).toHaveBeenCalledWith(expect.not.objectContaining({ meta: expect.anything() }));
+      });
     });
 
     const adoptReg = { v: 1, project: "shop", workingDir: "/srv/shop", files: [{ path: "/srv/shop/docker-compose.yml", sha256: "a".repeat(64), bytes: 1 }], services: [{ name: "web", image: "node:22", ports: [8080], volumes: [] }], adoptedAt: "x" };

@@ -61,7 +61,7 @@ import { DnsAutomationService } from "../dns/dns-automation.service";
 import type { PlacementConstraint } from "../deploy/deploy-script";
 import type { PushAlias } from "../deploy/push-ref";
 import { injectableBuildArgs } from "../deploy/build-args";
-import { buildLogHistoryScript, type LogHistoryQuery } from "./log-history";
+import { buildLogHistoryScript, LOG_HISTORY_MAX_LINES, normaliseLogHistory, type LogHistoryQuery } from "./log-history";
 import { MOVE_SHA_RE, isGitSourced, moveForwardKeyId, movePrebuildEligible, movePrebuildVersion, type MoveBuildPlan, type MovePin } from "./move-build";
 import { moveImagePull } from "./move-image-pin";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names";
@@ -4101,6 +4101,8 @@ export class ApplicationsService {
     // Outcome of the remove script (the only thing that carries the network cleanup) — recorded in the audit
     // as fact, separately from what was merely planned.
     let removeScriptOk = false;
+    // Volumes of a converted stack left on the server on purpose (named in the audit).
+    let leftVolumes: string[] = [];
     if (app.clusterId) {
       // Swarm: remove the service cluster-wide (Swarm tears down every task on every node). Per-node image
       // cleanup isn't wired for swarm, so removeImages is a classic-only option (ignored here).
@@ -4111,9 +4113,13 @@ export class ApplicationsService {
       // A project adopted in place is the user's own: deleting the app only UNREGISTERS it. Its containers, volumes and
       // files are left exactly as they are (no compose down, no volume removal).
       const unregisterOnly = app.source === "COMPOSE" && !!adoptedCompose(app);
+      // A converted stack's kept volumes are the customer's own pre-existing data: `down -v` would delete them, so a stack that has
+      // any is taken down without `-v` (every volume stays on the server) and the audit names what was left.
+      const keptVolumes = app.source === "COMPOSE" ? (app.composeKeptVolumes ?? []) : [];
+      leftVolumes = keptVolumes;
       let cmd =
         app.source === "COMPOSE"
-          ? buildComposeDownScript(await this.composeOpSpec(app), { volumes: !opts.keepVolumes })
+          ? buildComposeDownScript(await this.composeOpSpec(app), { volumes: !opts.keepVolumes && keptVolumes.length === 0 })
           : `${buildRemoveScript(app, opts.keepVolumes ? [] : this.appVolumes(app), { networks: prunedNetworks })}\n${buildInvocationDirsRemoveScript(app)}`;
       // removeImages: also drop the app's OWN locally-stored image tags (tugra_<appId>:*) to reclaim disk.
       // IMAGE/GIT only — a COMPOSE app's images are its upstream/compose-built tags, not in this namespace,
@@ -4171,13 +4177,18 @@ export class ApplicationsService {
       actor: userId,
       action: "app.remove",
       target: id,
-      ...(opts.pruneNetworks || opts.pruneBuildCache
+      ...(opts.pruneNetworks || opts.pruneBuildCache || leftVolumes.length > 0
         ? {
             meta: {
-              networksPlanned: prunedNetworks,
-              networksDispatched: removeScriptOk && prunedNetworks.length > 0,
-              pruneBuildCacheRequested: !!opts.pruneBuildCache,
-              buildCacheDispatched,
+              ...(opts.pruneNetworks || opts.pruneBuildCache
+                ? {
+                    networksPlanned: prunedNetworks,
+                    networksDispatched: removeScriptOk && prunedNetworks.length > 0,
+                    pruneBuildCacheRequested: !!opts.pruneBuildCache,
+                    buildCacheDispatched,
+                  }
+                : {}),
+              ...(leftVolumes.length > 0 ? { keptVolumesLeftOnServer: leftVolumes } : {}),
             },
           }
         : {}),
@@ -4394,10 +4405,19 @@ export class ApplicationsService {
     const app = await this.requireWrite(userId, id);
     const hide = opts.mask ? await this.logSecretValues(app) : null;
     if (app.clusterId) throw new BadRequestException("stored logs are kept per server; a swarm app's replicas are not collected yet");
-    const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, query), "deploy", 60_000);
+    // A masked caller's text filter must see what the caller sees: matched on the agent it would run against the RAW lines, so
+    // `q=<guess>` would reveal whether a hidden secret starts with the guess. So the agent returns the window unfiltered (the most
+    // lines it allows) and the hub keeps the lines whose MASKED text contains `q`, newest `limit` of them.
+    const wanted = normaliseLogHistory(query);
+    const filterAfterMask = !!hide && wanted.text !== "";
+    const agentQuery: LogHistoryQuery = filterAfterMask ? { ...query, q: null, limit: LOG_HISTORY_MAX_LINES } : query;
+    const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, agentQuery), "deploy", 60_000);
     if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
     if (r.output.includes("TUGRA_LOGSTORE_EMPTY")) return { output: "", stored: false };
-    return { output: masked(r.output.slice(-262144), hide), stored: true };
+    if (!filterAfterMask) return { output: masked(r.output.slice(-262144), hide), stored: true };
+    const lines = masked(r.output, hide).split("\n").filter((l) => l.includes(wanted.text));
+    const kept = lines.slice(-wanted.limit);
+    return { output: (kept.length ? `${kept.join("\n")}\n` : "").slice(-262144), stored: true };
   }
 
   /**
@@ -5186,7 +5206,8 @@ export class ApplicationsService {
     const app = await this.requireMutate(userId, id);
     if (app.source !== "COMPOSE") throw new BadRequestException("not a compose app");
     if (adoptedCompose(app)) throw new BadRequestException("this stack was adopted from files on the server; edit them there (Tugra runs them as they are)");
-    assertSafeCompose(composeFile);
+    // The volumes a converted stack keeps (an explicit `name:` of its old project's volume) are allowed exactly as the deploy allows them.
+    assertSafeCompose(composeFile, { keptVolumeNames: app.composeKeptVolumes ?? [] });
     // A saved deploy hook targets one service: refuse a file that drops it (the hook would fail every deploy).
     if ((app.preDeployCommand || app.postDeployCommand) && app.composeHookService && !composeServiceNames(composeFile).includes(app.composeHookService)) {
       throw new BadRequestException(`the compose file removes service "${app.composeHookService}" used by a deploy hook`);
