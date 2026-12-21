@@ -1,13 +1,29 @@
-import { consumesCommitIdentity, dispatchedSpecHash, dockerfileUsesGitContext, revisionHash, stableAppRow, VOLATILE_APP_COLUMNS } from "./input-fingerprint";
+import { consumesCommitIdentity, dispatchedSpecHash, dockerfileUsesGitContext, fingerprintColumnsMatch, revisionHash, stableAppRow, VOLATILE_APP_COLUMNS } from "./input-fingerprint";
 
 const app = { id: "a1", source: "GIT", gitUrl: "https://github.com/acme/web.git", gitBranch: "main", buildType: "DOCKERFILE", dockerfilePath: "Dockerfile", sourceCommitMode: "OFF", status: "RUNNING", env: {} };
 const spec = { id: "a1", source: "GIT", env: { A: "1" }, buildArgs: { B: "2" }, buildSecrets: { S: "secret-value" }, registryPush: { tag: "reg.example.com/acme/tugra_a1:dep9", auth: { user: "u", token: "t" } }, markNonce: "n".repeat(32), gitToken: "ghs_tokenA", buildDiskNeedBytes: 5, customLabelsScrub: true };
 const h = (a: Record<string, unknown> = app, s: object = spec, dep = "dep9", dom: unknown[] = []) => dispatchedSpecHash(a, s, dep, dom);
 
+describe("dispatchedSpecHash: the app columns it covered", () => {
+  it("a hub release that adds an app column changes the fingerprint AND its column tag, so a reader can tell it from an app change", () => {
+    const before = h().fingerprint;
+    const withNewColumn = h({ ...app, cloudflareAop: false }).fingerprint; // the same app after an upgrade that added a column
+    const changedApp = h({ ...app, gitBranch: "dev" }).fingerprint; // the app itself changed
+    expect(withNewColumn).not.toBe(before);
+    expect(fingerprintColumnsMatch(before, withNewColumn)).toBe(false); // another column set: not comparable
+    expect(fingerprintColumnsMatch(before, changedApp)).toBe(true); // same columns: a real comparison
+    expect(changedApp).not.toBe(before);
+  });
+  it("a fingerprint recorded by an older hub (no column tag) is never comparable", () => {
+    expect(fingerprintColumnsMatch("a".repeat(64), h().fingerprint)).toBe(false);
+    expect(fingerprintColumnsMatch("", h().fingerprint)).toBe(false);
+  });
+});
+
 describe("dispatchedSpecHash", () => {
   it("is a SHA-256 of the dispatched spec that holds no value of it, the same whatever the key order", () => {
     const f = h().fingerprint;
-    expect(f).toMatch(/^[0-9a-f]{64}$/);
+    expect(f).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{8}$/);
     expect(f).not.toContain("secret-value");
     expect(h({ ...app }, { ...spec, env: { A: "1" } }).fingerprint).toBe(f);
     expect(h({ env: {}, status: "RUNNING", id: "a1", gitBranch: "main", buildType: "DOCKERFILE", dockerfilePath: "Dockerfile", sourceCommitMode: "OFF", gitUrl: app.gitUrl, source: "GIT" }).fingerprint).toBe(f);

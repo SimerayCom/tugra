@@ -134,8 +134,26 @@ export function dispatchedSpecHash(app: Record<string, unknown>, spec: object, d
   for (const [k, v] of Object.entries(spec)) if (!PER_INVOCATION_SPEC_FIELDS.has(k)) rest[k] = v;
   // the deployment id inside tags, as a whole token (never a stray run of the same characters inside another value)
   const idRe = new RegExp(`(?<![A-Za-z0-9])${depId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`, "g");
-  const text = canon({ v: 2, app: stableAppRow(app), spec: rest, serviceDomains }).replace(idRe, "<dep>");
-  return { fingerprint: createHash("sha256").update(text).digest("hex"), commitBound: consumesCommitIdentity(app) };
+  const row = stableAppRow(app);
+  const text = canon({ v: 2, app: row, spec: rest, serviceDomains }).replace(idRe, "<dep>");
+  // `.<columns>`: which app columns the hash covered. A hub release that adds a column changes every fingerprint (the column is a deploy
+  // input); with the suffix a reader can tell "the app changed" from "the hub's schema changed since that deploy" (fingerprintColumnsMatch)
+  return { fingerprint: `${createHash("sha256").update(text).digest("hex")}.${appColumnsTag(row)}`, commitBound: consumesCommitIdentity(app) };
+}
+
+/** A short tag of the set of app columns a fingerprint covers (names only, sorted). */
+export function appColumnsTag(row: Record<string, unknown>): string {
+  return createHash("sha256").update(Object.keys(row).sort().join(",")).digest("hex").slice(0, 8);
+}
+
+/**
+ * Was `stored` (a deployment's recorded fingerprint) computed over the same app columns as `current`? False for a fingerprint recorded by
+ * an older hub (no suffix, or another column set): comparing the two then says nothing about whether the app itself changed.
+ */
+export function fingerprintColumnsMatch(stored: string, current: string): boolean {
+  const tag = (f: string): string | null => /^[0-9a-f]{64}\.([0-9a-f]{8})$/.exec(f)?.[1] ?? null;
+  const a = tag(stored);
+  return a !== null && a === tag(current);
 }
 
 /** A hash of arbitrary rows (the cheap input revision a skip decision re-reads under the lock). */

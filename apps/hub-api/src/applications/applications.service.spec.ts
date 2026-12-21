@@ -723,16 +723,33 @@ describe("ApplicationsService", () => {
       };
       expect(await hint({})).toBe("same");
       expect(await hint({ shared: [{ key: "SHARED", valueEnc: "B" }] })).toBe("changed");
-      expect(await hint({ row: { ...gitRow, memoryLimitMb: 4096 } })).toBe("changed");
+      // a column the serving deploy saw, with another value (a key the row did not have at all is a column a release added: see below)
+      expect(await hint({ row: { ...gitRow, gitBranch: "release" } })).toBe("changed");
       // not trusted: a linked database, a deployment with no recorded fingerprint, an app that is not running
       expect(await hint({ links: 1 })).toBe("unknown");
       expect(await hint({ deps: [depOf("dA", null)] })).toBe("unknown");
       expect(await hint({ row: { ...gitRow, status: "STOPPED" } })).toBe("unknown");
+      // after an upgrade: the serving deployment was fingerprinted by an older hub, without the columns this one has. Never "changed".
+      expect(await hint({ row: { ...gitRow, someColumnAddedByARelease: false } })).toBe("unknown");
+      expect(await hint({ deps: [depOf("dA", fp.split(".")[0])] })).toBe("unknown"); // a fingerprint from before the column tag existed
+    });
+
+    it("upgrade from beta.97: an app deployed by the old hub is not shown as changed when the new hub only added columns", async () => {
+      // beta.97's row: without the columns this release added; it recorded a bare 64-hex fingerprint (no column tag)
+      const fp97 = (await fingerprintOf(gitRow, {}, [{ key: "SHARED", valueEnc: "A" }])).split(".")[0];
+      expect(fp97).toMatch(/^[0-9a-f]{64}$/);
+      // the same app after the upgrade: the migration added the new columns with their defaults, nothing else changed
+      const upgraded = { ...gitRow, cloudflareAop: false, cloudflareAopCa: null, composeKeptVolumes: [], composeAdoptPrev: null, volumeBackupQuiesce: "none" };
+      const w = world({ deps: [depOf("dA", fp97)], shared: [{ key: "SHARED", valueEnc: "A" }], row: upgraded });
+      const p = w.prisma as unknown as { deployment: Record<string, unknown> };
+      p.deployment.findFirst = jest.fn(async (a: { where: { id: string } }) => w.store.deps.find((d) => d.id === a.where.id && d.status === "SUCCESS") ?? null);
+      (w.svc as unknown as { access: unknown }).access = { teamRole: jest.fn().mockResolvedValue("ADMIN"), requireResourceAccess: jest.fn().mockResolvedValue(undefined) };
+      expect((await w.svc.pendingChanges("u1", "app1")).state).toBe("unknown"); // never the false "Not deployed yet" badge
     });
 
     it("a deploy records the fingerprint of the spec it dispatched and the moment it went live; a failed one records neither", async () => {
       const ok = await deployWith(gitRow, okOutput);
-      expect(ok.data.inputFingerprint).toMatch(/^[0-9a-f]{64}$/);
+      expect(ok.data.inputFingerprint).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{8}$/);
       expect(ok.data.liveAt).toBeInstanceOf(Date);
       const failed = await deployWith(gitRow, () => ({ exitCode: 1, output: "boom" }));
       expect(failed.data.inputFingerprint).toBeNull();

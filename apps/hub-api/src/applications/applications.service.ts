@@ -199,7 +199,7 @@ import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
 import { cleanGitUrl, stripHttpsUserinfo } from "../deploy/git-url";
 import { isSkipUnchangedPushAvailable } from "./skip-unchanged-push";
-import { dispatchedSpecHash, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
+import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
 import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
@@ -4681,6 +4681,8 @@ export class ApplicationsService {
       const placeholder = "pendingcheck000000000000";
       const spec = await this.buildDeploySpec(app, placeholder, { dispatch: false, serviceDomains });
       const now = dispatchedSpecHash(app as unknown as Record<string, unknown>, spec, placeholder, serviceDomains);
+      // a deployment fingerprinted by an older hub (before a column was added) cannot be compared: unknown, never a false "changed"
+      if (!fingerprintColumnsMatch(serving.inputFingerprint, now.fingerprint)) return unknown;
       return { state: now.fingerprint === serving.inputFingerprint ? "same" : "changed" };
     } catch {
       return unknown;
