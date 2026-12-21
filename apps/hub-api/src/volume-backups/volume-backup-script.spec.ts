@@ -488,8 +488,8 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
     expect(down.code).toBe(0);
     expect(down.out).toContain("recovery incomplete");
     expect(fs.existsSync(path.join(killed.qdir, MARKER))).toBe(true);
-    // c1 is gone (a redeploy replaced it): dropped
-    const gone = run("", true, { dir: killed.dir, gone: ["c1"], script: buildQuiesceRecoverScript("shop_data", RUN) });
+    // c1 is gone (a redeploy replaced it): dropped, also with pipefail on (the backup script runs the same lines with it)
+    const gone = run("", true, { dir: killed.dir, gone: ["c1"], script: ["set -o pipefail", buildQuiesceRecoverScript("shop_data", RUN)].join("\n") });
     expect(gone.code).toBe(0);
     expect(fs.existsSync(path.join(killed.qdir, MARKER))).toBe(false);
   });

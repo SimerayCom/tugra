@@ -103,7 +103,8 @@ function quiesceMarker(dockerVolume: string, runId: string): string {
  * redeploy gave the app new containers). One that exists and does not start, or a Docker that cannot be asked, keeps the marker, so the
  * next recovery tries again.
  */
-const RECOVER_ONE = `ok=1; for c in $(cat "$f"); do docker start "$c" >/dev/null 2>&1 || { docker container inspect "$c" 2>&1 | grep -qi 'no such' || ok=0; }; done; if [ "$ok" = 1 ]; then rm -f "$f"; echo "TUGRA_QUIESCE recovered"; else echo "TUGRA_QUIESCE recovery incomplete"; fi`;
+// no pipeline here: the backup script runs with pipefail, where `inspect | grep` would fail on inspect's own exit code
+const RECOVER_ONE = `ok=1; for c in $(cat "$f"); do docker start "$c" >/dev/null 2>&1 || case "$(docker container inspect "$c" 2>&1)" in *"o such"*) ;; *) ok=0 ;; esac; done; if [ "$ok" = 1 ]; then rm -f "$f"; echo "TUGRA_QUIESCE recovered"; else echo "TUGRA_QUIESCE recovery incomplete"; fi`;
 
 /**
  * Start what an earlier stop-copy-start run on this volume left stopped: with `runId`, that run's own marker (the hub, right after the run
