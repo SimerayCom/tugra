@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canonicalizeManifest, derivePublicKeyB64, seedToPrivateKey, signDetached, validateManifest } from "./manifest-merge";
+import { canonicalizeManifest, derivePublicKeyB64, seedToPrivateKey, signDetached, validateManifest } from "../manifest-merge";
 
 /**
  * Test helper: scripts/update.sh only installs a release its publisher signed, so every rig that runs a real update needs a

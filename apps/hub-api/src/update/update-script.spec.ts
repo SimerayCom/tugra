@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { serveSignedRelease } from "./signed-release-stand-in";
+import { serveSignedRelease } from "./testing/signed-release-stand-in";
 
 const UPDATE_SH = join(__dirname, "..", "..", "..", "..", "scripts", "update.sh");
 const source = readFileSync(UPDATE_SH, "utf8");

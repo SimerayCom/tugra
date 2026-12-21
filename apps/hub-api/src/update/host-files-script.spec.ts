@@ -6,7 +6,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { HOST_FILES_HEADER, buildHostFilesManifest, hostFilesDigest, sha256Hex } from "./host-files";
 import { derivePublicKeyB64, seedToPrivateKey, signDetached } from "./manifest-merge";
 import { buildReleaseRecord, canonicalizeReleaseRecord } from "./release-record";
-import { UPDATER_DIGEST, entryForJob, publishVersions } from "./signed-release-stand-in";
+import { UPDATER_DIGEST, entryForJob, publishVersions } from "./testing/signed-release-stand-in";
 import type { ChannelEntry } from "./update-manifest";
 
 /**

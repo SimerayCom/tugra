@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { installFlockStandIn } from "./flock-stand-in";
-import { serveSignedRelease } from "./signed-release-stand-in";
+import { serveSignedRelease } from "./testing/signed-release-stand-in";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
