@@ -60,21 +60,33 @@ export function minioServices(app: { source: string; image: string | null; compo
   }
   if (app.composeFile) {
     // Cheap structural scan (no YAML parser): a service is a 2-space-indented key under `services:`; its `image:` and `entrypoint:` follow.
-    // A service that replaces the image's entrypoint is not the server: a template's one-shot bucket setup (`entrypoint: sh -c "mc ..."`)
-    // runs on the same MinIO build, because that build is also where `mc` lives now.
+    // A service that replaces the image's entrypoint is not the server unless that entrypoint still starts it: a template's one-shot bucket
+    // setup (`entrypoint: sh -c "mc ..."`) runs on the same MinIO build, because that build is also where `mc` lives now, while a server
+    // may well name its own entrypoint (`entrypoint: ["minio", "server", "/data"]`, or a shell that runs `minio server`).
     let svc: string | null = null;
     const servers = new Set<string>();
     const ownEntrypoint = new Set<string>();
+    const body = new Map<string, string[]>();
     for (const line of app.composeFile.split(/\r?\n/)) {
       const k = /^ {2}([A-Za-z0-9][A-Za-z0-9_.-]*):\s*$/.exec(line);
       if (k) svc = k[1];
+      else if (/^\S/.test(line)) svc = null; // a top-level key (volumes:, networks:) ends the services
+      if (!svc || k) continue;
+      body.set(svc, [...(body.get(svc) ?? []), line]);
       const im = /^\s+image:\s*["']?([^\s"']+)/.exec(line);
-      if (im && svc && isMinioServerImage(im[1])) servers.add(svc);
-      if (svc && /^ {4}entrypoint:/.test(line)) ownEntrypoint.add(svc);
+      if (im && isMinioServerImage(im[1])) servers.add(svc);
+      if (/^ {4}entrypoint:/.test(line)) ownEntrypoint.add(svc);
     }
-    for (const s of servers) if (!ownEntrypoint.has(s)) out.add(s);
+    for (const s of servers) if (!ownEntrypoint.has(s) || startsMinioServer((body.get(s) ?? []).join("\n"))) out.add(s);
   }
   return [...out];
+}
+
+/** A service's own entrypoint/command still starts the MinIO server (`minio server …`, or `server …` with no `mc` call in it). */
+function startsMinioServer(serviceText: string): boolean {
+  const t = serviceText.replace(/^\s+image:.*$/gm, "");
+  if (/\bminio["',\s]+server\b/.test(t)) return true;
+  return /(^|[\s"'[,])server([\s"',\]]|$)/.test(t) && !/(^|[\s"'/;&|(])mc\s/.test(t);
 }
 
 /** Does this app run MinIO (an IMAGE app on a MinIO image, or a compose stack with a MinIO service)? */
@@ -86,7 +98,12 @@ export function runsMinio(app: { source: string; image: string | null; composeFi
 /** Where the helper's host script finds the MinIO container: a compose project (+ optional service) or a plain container name. */
 export type MinioTarget = { kind: "compose"; project: string; service: string | null } | { kind: "container"; name: string };
 
-export function minioTargetOf(app: { id: string; source: string; composeAdopt?: unknown }, service: string | null): MinioTarget {
-  if (app.source === "COMPOSE") return { kind: "compose", project: composeProject(app), service };
+export function minioTargetOf(app: { id: string; source: string; composeAdopt?: unknown; image?: string | null; composeFile?: string | null }, service: string | null): MinioTarget {
+  if (app.source === "COMPOSE") {
+    // No service chosen: the stack's one MinIO server, when there is exactly one. Left to the host script, the first running container on a
+    // MinIO image would do, and a bucket-setup container on the same build can still be running.
+    const known = service ? [] : minioServices({ source: app.source, image: app.image ?? null, composeFile: app.composeFile ?? null, composeAdopt: app.composeAdopt ?? null });
+    return { kind: "compose", project: composeProject(app), service: service ?? (known.length === 1 ? known[0] : null) };
+  }
   return { kind: "container", name: containerName(app) };
 }

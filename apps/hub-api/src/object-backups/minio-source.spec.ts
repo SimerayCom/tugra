@@ -86,6 +86,35 @@ describe("MinIO app detection", () => {
     expect(runsMinio({ source: "COMPOSE", image: null, composeFile: onlyInit, composeAdopt: null })).toBe(false);
   });
 
+  it("a server that names its own entrypoint is still the server; a setup service that runs mc is not", () => {
+    const file = [
+      "services:",
+      "  store:",
+      "    image: minio/minio:RELEASE.2025-04-22T22-12-26Z",
+      "    entrypoint: [\"minio\", \"server\", \"/data\"]",
+      "    environment:",
+      "      MINIO_SERVER_URL: http://store:9000",
+      "  shell-store:",
+      "    image: minio/minio:RELEASE.2025-04-22T22-12-26Z",
+      "    entrypoint: /bin/sh -c 'mkdir -p /data/a && exec minio server /data'",
+      "  setup:",
+      "    image: minio/minio:RELEASE.2025-04-22T22-12-26Z",
+      "    entrypoint: /bin/sh",
+      "    command: -c 'mc alias set l http://store:9000 u p && mc mb l/app'",
+      "volumes:",
+      "  data: {}",
+    ].join("\n");
+    expect(minioServices({ source: "COMPOSE", image: null, composeFile: file, composeAdopt: null })).toEqual(["store", "shell-store"]);
+  });
+
+  it("with no service chosen, a compose target names the stack's one MinIO server (never left to the first running MinIO-image container)", () => {
+    const one = ["services:", "  minio:", "    image: minio/minio:latest", "  minio-init:", "    image: minio/minio:latest", "    entrypoint: sh -c 'mc mb -p local/app'"].join("\n");
+    expect(minioTargetOf({ id: "ckapp1", source: "COMPOSE", composeAdopt: null, composeFile: one }, null)).toEqual({ kind: "compose", project: "tugra_ckapp1", service: "minio" });
+    const two = ["services:", "  a:", "    image: minio/minio:latest", "  b:", "    image: minio/minio:latest"].join("\n");
+    expect(minioTargetOf({ id: "ckapp1", source: "COMPOSE", composeAdopt: null, composeFile: two }, null)).toMatchObject({ service: null }); // ambiguous: the owner picks
+    expect(minioTargetOf({ id: "ckapp1", source: "COMPOSE", composeAdopt: null, composeFile: one }, "minio-init")).toMatchObject({ service: "minio-init" }); // the owner's choice stands
+  });
+
   it("targets: a compose app by project label (adopted projects keep their name), others by container name", () => {
     expect(minioTargetOf({ id: "ckapp1", source: "COMPOSE", composeAdopt: null }, "storage")).toEqual({ kind: "compose", project: "tugra_ckapp1", service: "storage" });
     expect(minioTargetOf({ id: "ckapp1", source: "IMAGE" }, null)).toEqual({ kind: "container", name: "tugra_ckapp1" });
