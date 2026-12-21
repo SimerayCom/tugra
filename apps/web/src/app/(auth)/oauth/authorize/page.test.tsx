@@ -71,14 +71,14 @@ describe("OAuth consent page", () => {
     const allow = screen.getByRole("button", { name: "Allow access" }) as HTMLButtonElement;
     expect(allow.disabled).toBe(true);
     const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
-    expect(boxes.map((b) => b.checked)).toEqual([true, false, false, false, false, false]);
+    expect(boxes.map((b) => b.checked)).toEqual([true, false, false, false, false, false, false]);
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "t2" } });
     expect(allow.disabled).toBe(false);
     // Viewers: only read is allowed, every other scope is locked.
-    expect(boxes.map((b) => b.disabled)).toEqual([true, true, true, true, true, true]);
+    expect(boxes.map((b) => b.disabled)).toEqual([true, true, true, true, true, true, true]);
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "t1" } });
-    // read, write, deploy, read:logs, read:secrets, admin: this team allows the first three
-    expect(boxes.map((b) => b.disabled)).toEqual([true, false, false, true, true, true]);
+    // read, write, deploy, delete, read:logs, read:secrets, admin: this team allows the first three
+    expect(boxes.map((b) => b.disabled)).toEqual([true, false, false, true, true, true, true]);
   });
 
   it("preselects the only team", async () => {

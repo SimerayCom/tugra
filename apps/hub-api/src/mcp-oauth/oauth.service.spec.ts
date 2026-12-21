@@ -124,7 +124,7 @@ describe("metadata documents", () => {
     expect(m.resource).toBe("https://hub.test/api/v1/mcp");
     expect(m.authorization_servers).toEqual([ISSUER]);
     expect(m.bearer_methods_supported).toEqual(["header"]);
-    expect(m.scopes_supported).toEqual(["read", "write", "deploy", "admin", "read:secrets", "read:logs"]);
+    expect(m.scopes_supported).toEqual(["read", "write", "deploy", "admin", "read:secrets", "read:logs"]); // delete: personal tokens only
   });
   it("authorization server metadata is OAuth 2.1 / PKCE S256 / public clients only", () => {
     const m = authorizationServerMetadata({ issuer: ISSUER, web: "https://panel.test" });

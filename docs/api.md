@@ -54,7 +54,8 @@ Every PAT carries a set of scopes; a request needs the scope its route requires.
 | `deploy` | Deploy, restart, run backups, apply updates, reboot or schedule a reboot of a server, power a cloud-linked server at its provider. |
 | `read:secrets` | Read decrypted secret values (env vars, connection strings) and an app's logs as they are. |
 | `read:logs` | Read an app's container logs (`GET /apps/{id}/logs`, `GET /apps/{id}/logs/history` and the matching MCP tools) with its known secret values shown as `••••`: the app's env, the team's shared variables, linked database URLs, build args and secrets, git and registry credentials, values from a secret store, and the password of any URL and bearer tokens. Values shorter than 8 characters are not hidden, and a secret the app prints in another form (encoded, split) is not recognised. Live log streams, log downloads and build logs still need `read:secrets`. `read:secrets` covers `read:logs`. |
-| `admin` | Everything, including delete. |
+| `delete` | Delete an app, a database, a backup, a monitor or a scheduled task. Every other delete still needs `admin`. Personal tokens only: an OAuth (MCP) client is never granted it. |
+| `admin` | Everything, including every delete. |
 
 Routes without an explicit requirement use a method default: `GET` → `read`, `POST/PUT/PATCH` → `write`,
 `DELETE` → `admin`. `admin` (and the wildcard a browser session holds) satisfies any requirement. A refusal for a

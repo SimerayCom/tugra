@@ -291,6 +291,7 @@ export class DatabasesController {
   }
 
   @Delete(":id")
+  @RequireScopes("delete") // a resource delete a delete-scoped token may do (admin still passes); other deletes need admin
   @HttpCode(200)
   async remove(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("keepVolume") keepVolume?: string) {
     await this.databases.remove(user.userId, id, { keepVolume: queryFlag(keepVolume) });

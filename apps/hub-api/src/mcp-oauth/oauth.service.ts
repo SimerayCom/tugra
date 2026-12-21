@@ -4,6 +4,9 @@ import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { hashToken } from "../api-tokens/api-token.util";
 import { SCOPES, type Scope } from "../api-tokens/scopes";
+
+/** What an OAuth (MCP) client can be granted: every token scope but `delete`, which only a personal token carries (clampScopes drops it). */
+const OAUTH_SCOPES = SCOPES.filter((s) => s !== "delete");
 import type { AuthUser } from "../auth/strategies/jwt.strategy";
 import {
   ACCESS_TTL_MS,
@@ -67,7 +70,7 @@ export function protectedResourceMetadata(o: OAuthOrigins) {
   return {
     resource: `${o.issuer}/api/v1/mcp`,
     authorization_servers: [o.issuer],
-    scopes_supported: [...SCOPES],
+    scopes_supported: OAUTH_SCOPES,
     bearer_methods_supported: ["header"],
     resource_name: "Tugra MCP",
   };
@@ -80,7 +83,7 @@ export function authorizationServerMetadata(o: OAuthOrigins) {
     token_endpoint: `${o.issuer}/api/v1/oauth/token`,
     registration_endpoint: `${o.issuer}/api/v1/oauth/register`,
     revocation_endpoint: `${o.issuer}/api/v1/oauth/revoke`,
-    scopes_supported: [...SCOPES],
+    scopes_supported: OAUTH_SCOPES,
     response_types_supported: ["code"],
     response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],

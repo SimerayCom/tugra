@@ -78,3 +78,16 @@ describe("read:logs", () => {
     expect(canReadSecrets(["read:logs"])).toBe(false);
   });
 });
+
+describe("the delete scope", () => {
+  it("is granted only on its own (or by admin / a session); a DELETE route that does not opt in still needs admin", () => {
+    const { scopeSatisfies: sat, methodDefaultScope: def } = jest.requireActual("./scopes") as typeof import("./scopes");
+    expect(def("DELETE")).toBe("admin");
+    expect(sat(["read", "delete"], "admin")).toBe(false); // a delete token never opens an admin-default delete
+    expect(sat(["read", "delete"], "delete")).toBe(true);
+    expect(sat(["read", "delete"], "write")).toBe(false); // delete is not write
+    expect(sat(["read", "write", "deploy"], "delete")).toBe(false);
+    expect(sat(["admin"], "delete")).toBe(true);
+    expect(sat(["*"], "delete")).toBe(true);
+  });
+});

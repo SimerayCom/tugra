@@ -108,3 +108,10 @@ describe("WWW-Authenticate", () => {
     );
   });
 });
+
+describe("the delete scope over OAuth (T184)", () => {
+  it("is never granted to a connected client: a request for it is dropped, even for a member with every permission (admin still covers deletes)", () => {
+    expect(clampScopes(["read", "delete"], new Set(TEAM_PERMISSIONS))).toEqual(["read"]);
+    expect(clampScopes(["delete"], new Set(["apps:deploy"]))).toEqual(["read"]);
+  });
+});

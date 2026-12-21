@@ -80,6 +80,7 @@ export class ScheduledTasksController {
   }
 
   @Delete(":id/tasks/:taskId")
+  @RequireScopes("delete") // a resource delete a delete-scoped token may do (admin still passes); other deletes need admin
   @HttpCode(200)
   async remove(
     @CurrentUser() user: AuthUser,

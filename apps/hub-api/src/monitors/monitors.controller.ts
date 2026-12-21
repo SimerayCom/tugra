@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
+import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { ApiTags, ApiSecurity } from "@nestjs/swagger";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
@@ -102,6 +103,7 @@ export class MonitorsController {
   }
 
   @Delete(":id")
+  @RequireScopes("delete") // a resource delete a delete-scoped token may do (admin still passes); other deletes need admin
   @HttpCode(200)
   async remove(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     await this.monitors.remove(user.userId, id);

@@ -32,6 +32,7 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["build source", ApplicationsController, "setSource", ["deploy"]],
   ["host bind mounts", ApplicationsController, "setHostMounts", ["deploy"]],
   ["read-only root file system (how the container runs)", ApplicationsController, "setReadOnlyRootfs", ["deploy"]],
+  ["TUGRA_PROXY_CIDR (the container's environment at the next deploy)", ApplicationsController, "setProxyCidrEnv", ["deploy"]],
   ["stored logs (masked unless the token reads secrets)", ApplicationsController, "appLogHistory", ["read:logs"]],
   ["container logs (masked unless the token reads secrets)", ApplicationsController, "appLogs", ["read:logs"]],
   ["live container logs stay raw-only", ApplicationsController, "streamContainerLogs", ["read:secrets"]],
@@ -56,5 +57,56 @@ describe("token scope matrix of the sensitive routes", () => {
     for (const [, ctrl, method, need] of MATRIX) {
       if (need.includes("deploy") || need.includes("admin") || need.includes("read:secrets")) expect(passes(["write"], required(ctrl, method)!)).toBe(false);
     }
+  });
+});
+
+describe("the delete scope (T184): a narrow token for the resource deletes that opt in; every other delete still needs admin", () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { DatabasesController } = require("../databases/databases.controller") as typeof import("../databases/databases.controller");
+  const { BackupsController } = require("../backups/backups.controller") as typeof import("../backups/backups.controller");
+  const { MonitorsController } = require("../monitors/monitors.controller") as typeof import("../monitors/monitors.controller");
+  const { ScheduledTasksController } = require("../scheduled-tasks/scheduled-tasks.controller") as typeof import("../scheduled-tasks/scheduled-tasks.controller");
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const DELETES: Array<[string, { prototype: object }]> = [
+    ["delete an app", ApplicationsController],
+    ["delete a database", DatabasesController],
+    ["delete a backup", BackupsController],
+    ["delete a monitor", MonitorsController],
+    ["delete a scheduled task", ScheduledTasksController],
+  ];
+  it.each(DELETES)("%s: a delete or admin token may, a write, deploy or read:secrets token may not", (_label, ctrl) => {
+    const handler = (ctrl.prototype as Record<string, unknown>).remove as object;
+    const need = Reflect.getMetadata(REQUIRE_SCOPES, handler) as Scope[];
+    expect(need).toEqual(["delete"]);
+    const ok = (granted: string[]) => need.every((s) => scopeSatisfies(granted, s));
+    expect(ok(["read", "delete"])).toBe(true);
+    expect(ok(["admin"])).toBe(true);
+    expect(ok(["*"])).toBe(true);
+    for (const weaker of [["read"], ["read", "write"], ["read", "deploy"], ["read", "read:secrets"], ["read", "write", "deploy", "read:logs"]]) expect(ok(weaker)).toBe(false);
+  });
+
+  it("no other route asks for delete: a route opts in on purpose and appears in this list (everything else keeps the admin default)", () => {
+    const fs = jest.requireActual("node:fs") as typeof import("node:fs");
+    const path = jest.requireActual("node:path") as typeof import("node:path");
+    const root = path.join(__dirname, "..");
+    const found: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (e.name.endsWith(".controller.ts")) {
+          const n = (fs.readFileSync(p, "utf8").match(/@RequireScopes\("delete"\)/g) ?? []).length;
+          if (n) found.push(`${path.relative(root, p)}:${n}`);
+        }
+      }
+    };
+    walk(root);
+    expect(found.sort()).toEqual([
+      "applications/applications.controller.ts:1",
+      "backups/backups.controller.ts:1",
+      "databases/databases.controller.ts:1",
+      "monitors/monitors.controller.ts:1",
+      "scheduled-tasks/scheduled-tasks.controller.ts:1",
+    ]);
   });
 });

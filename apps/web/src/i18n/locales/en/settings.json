@@ -69,6 +69,8 @@
   "scopeWriteDesc": "Create and change things.",
   "scopeDeploy": "Deploy",
   "scopeDeployDesc": "Deploy, restart and roll back.",
+  "scopeDelete": "Delete",
+  "scopeDeleteDesc": "Delete apps, databases, backups, monitors and scheduled tasks. Other deletes (users, teams, tokens, servers, settings) still need Admin.",
   "scopeReadLogs": "Read logs",
   "scopeReadLogsDesc": "Read an app's logs with its secret values hidden.",
   "scopeReadSecrets": "Read secrets",
