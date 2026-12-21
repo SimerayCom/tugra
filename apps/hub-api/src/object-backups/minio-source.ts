@@ -70,7 +70,7 @@ export function minioServices(app: { source: string; image: string | null; compo
     for (const line of app.composeFile.split(/\r?\n/)) {
       const k = /^ {2}([A-Za-z0-9][A-Za-z0-9_.-]*):\s*$/.exec(line);
       if (k) svc = k[1];
-      else if (/^\S/.test(line)) svc = null; // a top-level key (volumes:, networks:) ends the services
+      else if (/^[^\s#]/.test(line)) svc = null; // a top-level key (volumes:, networks:) ends the services; a comment does not
       if (!svc || k) continue;
       body.set(svc, [...(body.get(svc) ?? []), line]);
       const im = /^\s+image:\s*["']?([^\s"']+)/.exec(line);

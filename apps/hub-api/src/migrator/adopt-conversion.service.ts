@@ -50,7 +50,7 @@ export class AdoptConversionService {
   private readonly busy = new Set<string>();
 
   async preview(userId: string, appId: string): Promise<AdoptConversionPreview> {
-    const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { id: true, serverId: true, teamId: true, environmentId: true, source: true, composeAdopt: true } });
+    const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { id: true, serverId: true, teamId: true, environmentId: true, source: true, composeAdopt: true, allowProxyLabels: true } });
     if (!app) throw new NotFoundException("app not found");
     await this.access.requirePermission(userId, app.teamId, "apps:config");
     // a project-scoped member reaches only the apps of their own projects, as everywhere else an app is written
@@ -60,7 +60,7 @@ export class AdoptConversionService {
     if (this.busy.has(appId)) throw new BadRequestException("a conversion preview is already running for this app");
     this.busy.add(appId);
     try {
-      const { compose, plan } = await this.readProject(app.serverId, adopt);
+      const { compose, plan } = await this.readProject(app.serverId, adopt, !!app.allowProxyLabels);
       const red = redactResolvedCompose(compose, []);
       await this.audit.log({ actor: userId, action: "app.compose.adopt_conversion_preview", target: appId, meta: { bytes: Buffer.byteLength(red.yaml, "utf8"), blockers: plan.blockers.length } });
       return { resolvedCompose: red.yaml, redactions: red.redactions, plan, generatedAt: new Date().toISOString() };
@@ -70,7 +70,7 @@ export class AdoptConversionService {
   }
 
   /** The project's files resolved on its server (unredacted: the caller decides what leaves the hub) and the conversion plan. */
-  private async readProject(serverId: string, adopt: ComposeAdopt): Promise<{ compose: string; plan: AdoptConversionPlan }> {
+  private async readProject(serverId: string, adopt: ComposeAdopt, allowProxyLabels: boolean): Promise<{ compose: string; plan: AdoptConversionPlan }> {
     const reader = new RenderedComposeReader();
     const r = await this.agentWs.sendCommand(serverId, buildAdoptConfigScript(adopt), "deploy", READ_TIMEOUT_MS, reader.onChunk, undefined, { sensitive: true });
     if (r.exitCode !== 0) {
@@ -79,7 +79,7 @@ export class AdoptConversionService {
     }
     const read = reader.read(r.output);
     if (read.problem !== undefined) throw new UnprocessableEntityException(`the project's compose files could not be read: ${read.problem}`);
-    return { compose: read.compose, plan: planAdoptConversion(read.compose, adopt.project, adopt) };
+    return { compose: read.compose, plan: planAdoptConversion(read.compose, adopt.project, adopt, { allowProxyLabels }) };
   }
 
   /**
@@ -102,7 +102,7 @@ export class AdoptConversionService {
     if (this.busy.has(appId)) throw new ConflictException("a conversion or preview is already running for this app");
     this.busy.add(appId);
     try {
-      const { compose, plan } = await this.readProject(app.serverId, adopt);
+      const { compose, plan } = await this.readProject(app.serverId, adopt, !!app.allowProxyLabels);
       if (plan.blockers.length > 0) throw new ConflictException({ statusCode: 409, code: "conversion_blocked", message: "the conversion is blocked", blockers: plan.blockers });
       const converted = convertedCompose(compose, adopt.project);
       // the values, read in the sealed helper: the project's .env and every env file its services load

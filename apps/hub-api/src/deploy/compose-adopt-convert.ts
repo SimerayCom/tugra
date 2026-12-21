@@ -115,7 +115,8 @@ const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "
  * What a resolved (`config --no-interpolate`) compose of an adopted project holds, read for a conversion. Volume and network names are the
  * ones compose resolved (`<project>_<key>` unless the file names them), so the converted app is pointed at the very same docker objects.
  */
-export function planAdoptConversion(resolvedYaml: string, project: string, adopt?: Pick<ComposeAdopt, "workingDir" | "files">): AdoptConversionPlan {
+/** `allowProxyLabels`: the instance owner's grant for this app, so the plan judges its `traefik.*` labels as the deploy will. */
+export function planAdoptConversion(resolvedYaml: string, project: string, adopt?: Pick<ComposeAdopt, "workingDir" | "files">, opts: { allowProxyLabels?: boolean } = {}): AdoptConversionPlan {
   const doc = obj(parseComposeYaml(resolvedYaml)) ?? {};
   const services = obj(doc.services) ?? {};
   const plan: AdoptConversionPlan = { services: Object.keys(services).sort(), volumes: [], networks: [], binds: [], variables: [], envFiles: [], blockers: [], policy: [] };
@@ -151,6 +152,6 @@ export function planAdoptConversion(resolvedYaml: string, project: string, adopt
   plan.variables = [...vars].sort();
   plan.binds.sort((a, b) => a.service.localeCompare(b.service) || a.target.localeCompare(b.target));
   const converted = convertedCompose(resolvedYaml, project);
-  plan.policy = evaluateComposePolicy(converted.file, { keptVolumeNames: converted.keptVolumes }).map((v) => ({ rule: v.rule, severity: v.severity, message: v.message }));
+  plan.policy = evaluateComposePolicy(converted.file, { keptVolumeNames: converted.keptVolumes, allowProxyLabels: opts.allowProxyLabels === true }).map((v) => ({ rule: v.rule, severity: v.severity, message: v.message }));
   return plan;
 }

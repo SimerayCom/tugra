@@ -90,6 +90,7 @@ describe("MinIO app detection", () => {
     const file = [
       "services:",
       "  store:",
+      "# the bucket store, started by its own entrypoint (a comment at column 0 does not end the service)",
       "    image: minio/minio:RELEASE.2025-04-22T22-12-26Z",
       "    entrypoint: [\"minio\", \"server\", \"/data\"]",
       "    environment:",

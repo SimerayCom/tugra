@@ -100,6 +100,13 @@ describe("converting an adopted compose project: what its files resolve to", () 
     expect(planAdoptConversion(y, "myproj", adopt).blockers).toEqual([{ code: "env_file_outside", service: "web" }]);
   });
 
+  it("judges an app's own traefik labels as the deploy will: refused without the owner's grant, accepted with it", () => {
+    const y = "services:\n  web:\n    image: nginx\n    labels:\n      traefik.http.routers.x.rule: Host(`a.example.com`)\n";
+    const rules = (allowProxyLabels?: boolean) => planAdoptConversion(y, "myproj", undefined, { allowProxyLabels }).policy.map((v) => v.message).join("\n");
+    expect(rules()).toMatch(/traefik\./);
+    expect(rules(true)).not.toMatch(/traefik\./);
+  });
+
   it("never reads a piece of a literal value as a variable ($$ is a literal dollar)", () => {
     const p = planAdoptConversion("services:\n  app:\n    image: x\n    environment:\n      PASS: pa$$w0rd123\n      URL: http://$${HOST}:1\n      REAL: ${NAME}\n", "x");
     expect(p.variables).toEqual(["NAME"]);
