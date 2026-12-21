@@ -87,18 +87,24 @@ export function BrandMark({ size = 36, nameSize = 19, showName = true, href, ver
   );
 }
 
-/** A subtle "Powered by Tugra" attribution. Hidden when a Pro instance opts out (hidePoweredBy). */
+/**
+ * A subtle "Powered by Tugra" attribution plus the source link. A Pro instance can hide the attribution
+ * (hidePoweredBy); the source link stays on every page whatever the branding (AGPL-3.0 §13).
+ */
 export function PoweredBy({ style }: { style?: React.CSSProperties }) {
   const b = useBranding();
   const t = useT();
-  if (b.hidePoweredBy) return null;
   return (
     <div style={{ textAlign: "center", fontSize: 11, color: "var(--c-tx3)", marginTop: 18, ...style }}>
-      Powered by{" "}
-      <a href={SITE_URL} target="_blank" rel="noreferrer" style={{ color: "var(--c-tx3)" }}>
-        Tugra
-      </a>
-      {" · "}
+      {!b.hidePoweredBy && (
+        <>
+          Powered by{" "}
+          <a href={SITE_URL} target="_blank" rel="noreferrer" style={{ color: "var(--c-tx3)" }}>
+            Tugra
+          </a>
+          {" · "}
+        </>
+      )}
       {/* AGPL-3.0 §13: the source is offered on every page a visitor can reach, the sign-in pages included */}
       <a href={sourceCodeUrl(null)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-tx3)" }}>
         {t("nav.sourceCode")}

@@ -20,8 +20,16 @@ describe("PoweredBy: the sign-in pages offer the source (AGPL-3.0 §13)", () => 
     expect(a.getAttribute("href")).toBe("https://github.com/SimerayCom/tugra");
     expect(a.getAttribute("rel")).toBe("noopener noreferrer");
   });
-  it("goes with the attribution when a white-labelled instance hides it", () => {
+  it("keeps the source link when a white-labelled instance hides the attribution", () => {
     show(true);
-    expect(screen.queryByRole("link", { name: "Source code" })).toBeNull();
+    const a = screen.getByRole("link", { name: "Source code" });
+    expect(a.getAttribute("href")).toBe("https://github.com/SimerayCom/tugra");
+    expect(screen.queryByRole("link", { name: "Tugra" })).toBeNull();
+    expect(screen.queryByText(/Powered by/)).toBeNull();
+  });
+  it("shows the Tugra attribution link when it is not hidden", () => {
+    show(false);
+    expect(screen.getByRole("link", { name: "Tugra" })).toBeTruthy();
+    expect(screen.getByText(/Powered by/)).toBeTruthy();
   });
 });

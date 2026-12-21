@@ -20,7 +20,7 @@ import { Spinner, ActivitySpinner, Btn } from "./ui";
 import { useToast } from "./toast";
 import { CommandPalette, type CommandDest } from "./command-palette";
 import { TeamScopeSelect } from "./team-scope";
-import { BrandMark, useBranding } from "./branding";
+import { BrandMark } from "./branding";
 import {
   Activity,
   ArrowRightLeft,
@@ -262,7 +262,6 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
   const { data: servers = [] } = useQuery({ queryKey: ["servers"], queryFn: () => api.listServers() });
   const offline = servers.filter((s) => s.status === "OFFLINE").length;
   const version = useInstanceVersion();
-  const branding = useBranding();
 
   // On mobile the sidebar is a full-width off-canvas drawer (never icon-collapsed).
   const col = mobile ? false : collapsed;
@@ -384,8 +383,8 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
           {([
             { key: "whatsNew", href: whatsNewUrl(version?.current), icon: Sparkles },
             { key: "docs", href: DOCS_URL, icon: BookOpen },
-            // AGPL-3.0 §13: the source of the version that runs (it goes with the attribution on a white-labelled instance)
-            ...(branding.hidePoweredBy ? [] : [{ key: "sourceCode", href: sourceCodeUrl(version?.current), icon: Code2 }]),
+            // AGPL-3.0 §13: the source of the version that runs; it stays whatever the branding
+            { key: "sourceCode", href: sourceCodeUrl(version?.current), icon: Code2 },
           ] as const).map((l) => (
             <a
               key={l.key}

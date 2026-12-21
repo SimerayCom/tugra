@@ -256,7 +256,7 @@
   "brandingAccent": "Accent color",
   "brandingAccentInvalid": "Use a #rrggbb hex color (e.g. #d4af6a)",
   "brandingHidePowered": "Hide \"Powered by Tugra\"",
-  "brandingHidePoweredHint": "Removes the Tugra attribution from the login page footer.",
+  "brandingHidePoweredHint": "Removes the Tugra attribution from the login page footer. The source code link stays, as the AGPL licence requires.",
   "brandingPreview": "Preview",
   "brandingSave": "Save branding",
   "brandingSaved": "Branding saved",
