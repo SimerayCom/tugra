@@ -61,7 +61,7 @@ import { DnsAutomationService } from "../dns/dns-automation.service";
 import type { PlacementConstraint } from "../deploy/deploy-script";
 import type { PushAlias } from "../deploy/push-ref";
 import { injectableBuildArgs } from "../deploy/build-args";
-import { buildLogHistoryScript, LOG_HISTORY_MAX_LINES, normaliseLogHistory, type LogHistoryQuery } from "./log-history";
+import { buildLogHistoryScript, normaliseLogHistory, type LogHistoryQuery } from "./log-history";
 import { MOVE_SHA_RE, isGitSourced, moveForwardKeyId, movePrebuildEligible, movePrebuildVersion, type MoveBuildPlan, type MovePin } from "./move-build";
 import { moveImagePull } from "./move-image-pin";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names";
@@ -4409,13 +4409,13 @@ export class ApplicationsService {
     const app = await this.requireWrite(userId, id);
     const hide = opts.mask ? await this.logSecretValues(app) : null;
     if (app.clusterId) throw new BadRequestException("stored logs are kept per server; a swarm app's replicas are not collected yet");
-    // A masked caller's text filter must see what the caller sees: matched on the agent it would run against the RAW lines, so
-    // `q=<guess>` would reveal whether a hidden secret starts with the guess. So the agent returns the window unfiltered (the most
-    // lines it allows) and the hub keeps the lines whose MASKED text contains `q`, newest `limit` of them.
+    // A masked caller's text filter must see what the caller sees. The agent still narrows the window by `q` on the RAW lines (so the
+    // 64 KiB output cap of a command never hides newer matches behind a long run of other lines), but the hub keeps only the lines whose
+    // MASKED text still contains `q`: a guess that matches only inside a hidden secret returns nothing, exactly like a guess that matches
+    // nothing, so `q=<prefix>` is no oracle for the secret. The agent's raw answer never leaves the hub.
     const wanted = normaliseLogHistory(query);
     const filterAfterMask = !!hide && wanted.text !== "";
-    const agentQuery: LogHistoryQuery = filterAfterMask ? { ...query, q: null, limit: LOG_HISTORY_MAX_LINES } : query;
-    const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, agentQuery), "deploy", 60_000);
+    const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, query), "deploy", 60_000);
     if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
     if (r.output.includes("TUGRA_LOGSTORE_EMPTY")) return { output: "", stored: false };
     if (!filterAfterMask) return { output: masked(r.output.slice(-262144), hide), stored: true };
@@ -6528,6 +6528,8 @@ export class ApplicationsService {
     if (opts.rateLimit !== undefined) data.rateLimit = opts.rateLimit === null ? Prisma.JsonNull : (opts.rateLimit as unknown as Prisma.InputJsonValue);
     await this.prisma.application.update({ where: { id }, data });
     await this.audit.log({ actor: userId, action: "app.domainOptions.update", target: id, ...(opts.dnsChallenge !== undefined ? { meta: { dnsChallenge: opts.dnsChallenge } } : {}) });
+    // a gate (forward auth, an IP allowlist incl. the Cloudflare lock) decides whether the app's uptime monitor keeps its strict 2xx/3xx rule
+    if (opts.forwardAuth !== undefined || opts.ipAllowlist !== undefined) await this.syncMonitor(id).catch(() => undefined);
   }
 
   /**
@@ -6588,6 +6590,7 @@ export class ApplicationsService {
       data: { basicAuthUsers: hashed.length ? (hashed as unknown as Prisma.InputJsonValue) : Prisma.JsonNull },
     });
     await this.audit.log({ actor: userId, action: "app.basicAuth.update", target: id, meta: { count: hashed.length } });
+    await this.syncMonitor(id).catch(() => undefined); // basic auth decides whether the app's uptime monitor keeps its strict 2xx/3xx rule
   }
 
   /** Replace the app's custom redirect rules (one Traefik redirectregex middleware each). Replace-set

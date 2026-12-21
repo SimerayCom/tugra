@@ -2358,7 +2358,7 @@ describe("ApplicationsService", () => {
       // masked caller: the guess matches the raw secret on the agent, but the hub filters on the masked text, so no line comes back
       expect((await svc.appLogHistory("u1", id, { q: "s3cr3t-pa" }, { mask: true })).output).toBe("");
       expect((await svc.appLogHistory("u1", id, { q: "s3cr3t-password" }, { mask: true })).output).toBe("");
-      expect(sent.every((c) => !c.includes("grep -F"))).toBe(true); // the guess never reached the agent
+      // (the guess does reach the agent so it can narrow the window by the raw lines, but only the hub's masked filter decides what comes back)
       // a filter on visible text still works for the masked caller, and the secret stays hidden in the line
       const visible = await svc.appLogHistory("u1", id, { q: "connected with" }, { mask: true });
       expect(visible.output).toBe("2026-12-01T00:00:00Z stdout connected with ••••\n");
@@ -2368,6 +2368,34 @@ describe("ApplicationsService", () => {
       const raw = await svc.appLogHistory("u1", id, { q: "s3cr3t-pa" });
       expect(raw.output).toBe("2026-12-01T00:00:00Z stdout connected with s3cr3t-password\n");
       expect(sent[sent.length - 1]).toContain("grep -F -- 's3cr3t-pa'");
+    });
+
+
+    it("a masked caller's text search finds a visible match that sits after more than 64 KiB of other lines", async () => {
+      const id = "cmxabcdefghijklmnopqrst";
+      const filler = `2026-12-01T00:00:00Z stdout ${"x".repeat(200)}\n`.repeat(400); // ~85 KiB of older, non-matching lines
+      const stored = `${filler}2026-12-02T00:00:00Z stdout connected with s3cr3t-password\n2026-12-02T00:00:01Z stdout needle on 3000\n`;
+      const AGENT_CAP = 64 * 1024;
+      // the agent side: applies the script's own grep -F, then keeps only the FIRST 64 KiB of the output like the real exec cap
+      const sendCommand = jest.fn().mockImplementation((_h: string, cmd: string) => {
+        const q = /grep -F -- '([^']*)'/.exec(cmd)?.[1];
+        const out = stored.split("\n").filter((l) => l && (q === undefined || l.includes(q))).map((l) => `${l}\n`).join("");
+        return Promise.resolve({ exitCode: 0, output: out.slice(0, AGENT_CAP) });
+      });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
+      expect(stored.length).toBeGreaterThan(AGENT_CAP);
+
+      expect((await svc.appLogHistory("u1", id, { q: "needle" }, { mask: true })).output).toBe("2026-12-02T00:00:01Z stdout needle on 3000\n");
+      expect((await svc.appLogHistory("u1", id, { q: "connected with" }, { mask: true })).output).toBe("2026-12-02T00:00:00Z stdout connected with ••••\n");
+      // still no oracle: a guess that only matches inside the secret returns nothing
+      expect((await svc.appLogHistory("u1", id, { q: "s3cr3t-pa" }, { mask: true })).output).toBe("");
+      // the agent was asked with the text, not for the whole unfiltered window
+      expect(sendCommand.mock.calls[0][1]).toContain("grep -F -- 'needle'");
     });
   });
 
@@ -2798,6 +2826,54 @@ describe("ApplicationsService", () => {
     // empty list clears it (JsonNull)
     await make(prisma, access, {} as AgentWsServer).setBasicAuth("u1", "app1", []);
     expect(update.mock.calls[1][0].data.basicAuthUsers).toBeDefined(); // JsonNull sentinel, not a {user,hash}[]
+  });
+
+  it("turning on basic auth re-syncs the app's uptime monitor, and a monitor failure does not fail the request", async () => {
+    const monitors = makeMonitors();
+    const saved = { ...app, teamId: "t1", domain: "x.com", healthCheckPath: "/health", basicAuthUsers: [{ user: "admin", hash: "h" }] };
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(saved), update: jest.fn().mockResolvedValue({}) } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    await make(prisma, access, {} as AgentWsServer, makeDeployLogs(), monitors).setBasicAuth("u1", "app1", [{ user: "admin", password: "hunter2" }]);
+    expect(monitors.syncForApp).toHaveBeenCalledWith(expect.objectContaining({ id: "app1", basicAuthUsers: saved.basicAuthUsers }));
+    monitors.syncForApp.mockRejectedValue(new Error("monitor down"));
+    await expect(make(prisma, access, {} as AgentWsServer, makeDeployLogs(), monitors).setBasicAuth("u1", "app1", [])).resolves.toBeUndefined();
+  });
+
+  describe("an app that gains a gate re-syncs its uptime monitor", () => {
+    const run = async (opts: Parameters<ApplicationsService["setDomainOptions"]>[2], saved: Record<string, unknown> = {}) => {
+      const monitors = makeMonitors();
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...app, domain: "x.com", healthCheckPath: "/health", ...saved }), update: jest.fn().mockResolvedValue({}) },
+        server: { findUnique: jest.fn().mockResolvedValue({ proxyBind: "public" }) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      await make(prisma, access, {} as AgentWsServer, makeDeployLogs(), monitors).setDomainOptions("u1", "app1", opts);
+      return monitors;
+    };
+
+    it("an IP allowlist", async () => {
+      const monitors = await run({ ipAllowlist: ["10.0.0.0/8"] }, { ipAllowlist: ["10.0.0.0/8"] });
+      expect(monitors.syncForApp).toHaveBeenCalledWith(expect.objectContaining({ id: "app1", ipAllowlist: ["10.0.0.0/8"] }));
+    });
+    it("the Cloudflare lock", async () => {
+      const monitors = await run({ ipAllowlist: ["cloudflare"] }, { ipAllowlist: ["cloudflare"] });
+      expect(monitors.syncForApp).toHaveBeenCalledTimes(1);
+    });
+    it("forward auth", async () => {
+      const monitors = await run({ forwardAuth: "https://auth.x/verify" }, { forwardAuth: "https://auth.x/verify" });
+      expect(monitors.syncForApp).toHaveBeenCalledWith(expect.objectContaining({ id: "app1", forwardAuth: "https://auth.x/verify" }));
+    });
+    it("an option that is no gate leaves the monitor alone", async () => {
+      const monitors = await run({ gzip: true });
+      expect(monitors.syncForApp).not.toHaveBeenCalled();
+    });
+    it("a monitor failure does not fail the request", async () => {
+      const monitors = makeMonitors();
+      monitors.syncForApp.mockRejectedValue(new Error("monitor down"));
+      const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...app, domain: "x.com" }), update: jest.fn().mockResolvedValue({}) } } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      await expect(make(prisma, access, {} as AgentWsServer, makeDeployLogs(), monitors).setDomainOptions("u1", "app1", { forwardAuth: "https://auth.x/verify" })).resolves.toBeUndefined();
+    });
   });
 
   it("setRedirects stores the rule list verbatim and clears to JsonNull on an empty list", async () => {
