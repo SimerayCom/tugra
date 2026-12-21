@@ -10,7 +10,8 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
 import { DeployLogHub } from "../agent-gateway/deploy-log.hub";
 import { planTargets } from "../bulk/bulk.service";
-import { buildCheckScript, parsePatchRun, type PatchScope, wrapHostExec, parseHostExec, parseUpgradable, type PatchInfo, type HostExecStatus } from "./patch-script";
+import { sendFixed } from "./fixed-ops";
+import { buildCheckScript, CHECK_HOST, parsePatchRun, type PatchScope, wrapHostExec, parseHostExec, parseUpgradable, type PatchInfo, type HostExecStatus } from "./patch-script";
 import { opVersionFeature, patchApplyArgs, patchApplyInner, patchApplyOpFits, patchApplyScript, patchApplyVersion, shortSha, type PatchApplySpec } from "./patch-apply-op";
 
 const CHECK_TIMEOUT_MS = 120_000;
@@ -46,7 +47,6 @@ export function autoApplyDue(
 }
 // In-container `timeout` backstop for the CHECK helper: BELOW the hub timeout so a slow check is killed cleanly
 // in-container (clean marker, not a hub-side timeout).
-const CHECK_HOST = { deadlineSec: 100, killSec: 5 };
 // APPLY: the package manager runs as a host-side systemd unit capped at `unitSec`; the helper (and the hub call)
 // only FOLLOW it. The whole apply may take unitSec + a margin for the unit's kill grace and the final read; within
 // that the hub re-attaches as often as the engine restart makes it necessary.
@@ -170,9 +170,6 @@ export interface FleetPatchApply {
 /** Host services worth guarding through an OS update: databases, web servers, PHP, caches, and pm2 process managers. */
 export const GUARDED_SERVICE_RE = /^(mariadb|mysql|postgresql(@[\w.-]+)?|nginx|apache2|httpd|php[\d.]*-fpm|redis(-server)?|varnish|memcached|pm2-[\w.-]+|cloudflared|docker|containerd)\.service$/;
 
-/** Running guarded services, one unit per line (host side). */
-export const RUNNING_SERVICES_SCRIPT = "systemctl list-units --type=service --state=running --no-legend --plain 2>/dev/null | awk '{print $1}'";
-
 /** Start each listed unit that is not active, once, and print `TUGRA_SVC <unit> <started|down>` (host side). Units are re-validated. */
 export function buildServiceRecoverScript(units: string[]): string {
   const safe = units.filter((u) => GUARDED_SERVICE_RE.test(u));
@@ -181,7 +178,7 @@ export function buildServiceRecoverScript(units: string[]): string {
     .join("\n") || "true";
 }
 
-/** The guarded units of a `RUNNING_SERVICES_SCRIPT` listing. */
+/** The guarded units of a running-services listing (buildRunningServicesScript). */
 export function parseGuardedServices(output: string): string[] {
   return (output ?? "").split("\n").map((l) => l.trim()).filter((u) => GUARDED_SERVICE_RE.test(u));
 }
@@ -429,7 +426,7 @@ export class PatchService {
   /** The guarded host services running right now (empty when they cannot be read: the check is best effort). */
   private async guardedServices(serverId: string): Promise<string[]> {
     try {
-      const r = await this.agentWs.sendCommand(serverId, wrapHostExec(RUNNING_SERVICES_SCRIPT, CHECK_HOST), "patch", CHECK_TIMEOUT_MS);
+      const r = await sendFixed(this.agentWs, serverId, "patch.running-services", CHECK_TIMEOUT_MS);
       return parseGuardedServices(r.output ?? "");
     } catch {
       return [];

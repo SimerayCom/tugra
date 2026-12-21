@@ -8,8 +8,8 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentDisconnectedException, AgentCommandTimeoutException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
 import { NotificationsService } from "../notifications/notifications.service";
 import { ContainerMetricsService } from "../metrics/container-metrics.service";
-import { parseHostExec, wrapHostExec } from "./patch-script";
-import { buildDomainProbeScript, buildRebootPreflightScript, buildRebootStartScript, parseDomainProbe, parseRebootHost, parseRebootStart, parseRebootState, REBOOT_DELAY_SEC, type RebootStateRead } from "./reboot-script";
+import { parseHostExec } from "./patch-script";
+import { buildDomainProbeScript, parseDomainProbe, parseRebootHost, parseRebootStart, parseRebootState, type RebootStateRead } from "./reboot-script";
 import {
   ACTIVE_REBOOT_STATES,
   buildDomainTargets,
@@ -32,7 +32,6 @@ const STATE_TIMEOUT_MS = 45_000;
 const PROBE_TIMEOUT_MS = 90_000;
 const HOST_TIMEOUT_MS = 60_000;
 const BASELINE_PROBE_TIMEOUT_MS = 40_000;
-const HOST_EXEC = { deadlineSec: 40, killSec: 5 };
 
 const SCHEDULE_MESSAGES = {
   invalid: "`at` must be a valid date-time",
@@ -424,7 +423,7 @@ export class RebootService implements OnApplicationBootstrap {
 
     let out: string;
     try {
-      const r = await this.agentWs.sendCommand(row.serverId, wrapHostExec(buildRebootStartScript({ delaySec: REBOOT_DELAY_SEC }), HOST_EXEC), "patch", HOST_TIMEOUT_MS);
+      const r = await sendFixed(this.agentWs, row.serverId, "reboot.start", HOST_TIMEOUT_MS);
       out = r.output;
     } catch (e) {
       if (e instanceof AgentOfflineException) return block("agent_offline");
@@ -546,7 +545,7 @@ export class RebootService implements OnApplicationBootstrap {
 
   /** `busy`: an OS update's helper holds the host-exec name, so the host could not be looked at. */
   private async readHost(serverId: string): Promise<({ busy: true } & Partial<ReturnType<typeof parseRebootHost>>) | ({ busy: false } & ReturnType<typeof parseRebootHost>)> {
-    const r = await this.agentWs.sendCommand(serverId, wrapHostExec(buildRebootPreflightScript(), HOST_EXEC), "patch", HOST_TIMEOUT_MS);
+    const r = await sendFixed(this.agentWs, serverId, "reboot.preflight", HOST_TIMEOUT_MS);
     const host = parseHostExec(r.output);
     if (!host.entered) {
       if (host.busy) return { busy: true };
@@ -558,7 +557,7 @@ export class RebootService implements OnApplicationBootstrap {
   /** The host's "reboot required" flag after the reboot; null when it could not be read (never counted against the host). */
   private async readRebootFlag(serverId: string): Promise<boolean | null> {
     try {
-      const r = await this.agentWs.sendCommand(serverId, wrapHostExec(buildRebootPreflightScript(), HOST_EXEC), "patch", HOST_TIMEOUT_MS);
+      const r = await sendFixed(this.agentWs, serverId, "reboot.preflight", HOST_TIMEOUT_MS);
       if (!parseHostExec(r.output).entered) return null;
       return parseRebootHost(r.output).rebootRequired;
     } catch {

@@ -15,6 +15,7 @@
  * lines are built from docker's own fields and curl's status code only, never from a response body.
  */
 import { shq } from "../deploy/deploy-script";
+import { wrapHostExec } from "./patch-script";
 
 /** The transient unit name (a `.timer` + a `.service`). One reboot at a time per host, by construction. */
 export const REBOOT_UNIT = "tugra-reboot";
@@ -263,4 +264,17 @@ export function parseDomainProbe(output: string): DomainProbeRead {
   const codes = new Map<string, number>();
   for (const m of output.matchAll(/^TUGRA_RB_D (\S+) (\d{3})$/gm)) codes.set(m[1], Number(m[2]));
   return { unavailable: /^TUGRA_RB_PROBE=unavailable$/m.test(output) && codes.size === 0, codes, complete: /^TUGRA_RB_PROBE_END$/m.test(output) };
+}
+
+/** Bounds of one reboot step on the host. */
+const REBOOT_HOST_EXEC = { deadlineSec: 40, killSec: 5 };
+
+/** The read-only look at the host before (and the flag after) a reboot, as sent: wrapped into the host's namespaces. */
+export function buildRebootPreflightCommand(): string {
+  return wrapHostExec(buildRebootPreflightScript(), REBOOT_HOST_EXEC);
+}
+
+/** The command that arms the reboot after REBOOT_DELAY_SEC, as sent. */
+export function buildRebootStartCommand(): string {
+  return wrapHostExec(buildRebootStartScript({ delaySec: REBOOT_DELAY_SEC }), REBOOT_HOST_EXEC);
 }

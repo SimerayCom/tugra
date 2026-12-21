@@ -8,6 +8,7 @@ import { LogStreamService, type LogStreamEvent } from "../agent-gateway/log-stre
 import { ContainerMetricsService, resolveContainerLabel, type ContainerInventoryRow } from "../metrics/container-metrics.service";
 import { clampTail, normalizeSince, normalizeSearch } from "../common/log-filters";
 import { LOG_TAIL_ALL, logFileName } from "../common/log-download";
+import { sendFixed } from "./fixed-ops";
 
 // A plain docker container name. The target is also matched against the server's live inventory before
 // use, so this is defence in depth against a name that would reach the shell-less docker/grep argv.
@@ -17,10 +18,10 @@ export type ContainerAction = "start" | "restart" | "stop" | "remove";
 // `remove` force-removes (stop + rm) since the UI only exposes it for foreign, non-managed containers.
 const DOCKER_CMD: Record<ContainerAction, string> = { start: "start", restart: "restart", stop: "stop", remove: "rm -f" };
 
-// Host-wide container listing INCLUDING stopped ones (docker stats — the metrics inventory — only sees
-// running containers, so a stopped container vanishes and can't be started again). State is docker's own:
-// running | exited | created | paused | restarting | dead.
-const HOST_PS_SCRIPT = "docker ps -a --format '{{.Names}}\\t{{.State}}'";
+/** The command of one lifecycle action; `container` matched CONTAINER_RE. The agent's catalog builds the same bytes (op-container.json). */
+export function containerActionScript(action: ContainerAction, container: string): string {
+  return `docker ${DOCKER_CMD[action]} ${container}`;
+}
 
 export interface HostContainer {
   name: string;
@@ -133,9 +134,13 @@ export class ContainerOpsService {
     return { containers };
   }
 
-  /** Live `docker ps -a` → rows with state + resolved label/kind. Throws if the agent can't list. */
+  /**
+   * Live `docker ps -a` → rows with state + resolved label/kind. Throws if the agent can't list. Stopped containers are in it (docker
+   * stats, the metrics inventory, only sees running ones, so a stopped container would vanish and could not be started again). State is
+   * docker's own: running | exited | created | paused | restarting | dead.
+   */
   private async liveInventory(serverId: string): Promise<HostContainer[]> {
-    const r = await this.agentWs.sendCommand(serverId, HOST_PS_SCRIPT, "bulk", 15_000);
+    const r = await sendFixed(this.agentWs, serverId, "container.list", 15_000);
     if (r.exitCode !== 0) throw new ServiceUnavailableException(`could not list containers (exit ${r.exitCode})`);
     const [apps, dbs] = await Promise.all([
       this.prisma.application.findMany({ where: { serverId }, select: { id: true, name: true } }),
@@ -180,7 +185,9 @@ export class ContainerOpsService {
     // Verify the docker command actually succeeded. sendCommand resolves even on a non-zero exit (it rejects
     // only on offline/timeout), and the container was just inventory-validated, so exitCode != 0 is a genuine
     // failure — don't audit success or let the UI toast claim it worked.
-    const r = await this.agentWs.sendCommand(serverId, `docker ${DOCKER_CMD[action]} ${container}`, "bulk", 60_000);
+    const r = await (this.agentWs.supportsOp(serverId, `container.${action}`)
+      ? this.agentWs.sendOp(serverId, `container.${action}`, { name: container }, "bulk", 60_000)
+      : this.agentWs.sendCommand(serverId, containerActionScript(action, container), "bulk", 60_000));
     if (r.exitCode !== 0) throw new ServiceUnavailableException(`docker ${action} failed (exit ${r.exitCode})`);
     await this.audit.log({ actor: userId, action: `server.container.${action}`, target: serverId, meta: { container } });
   }

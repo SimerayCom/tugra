@@ -63,8 +63,8 @@ func patchTemplates() (patchApplyTemplates, error) {
 	return patchApplyTpl, patchApplyErr
 }
 
-// fixedJSON holds read-only scripts that take no argument, exactly as the hub's builders make them (fixedOpScripts in apps/hub-api
-// src/server-ops/fixed-ops.ts generates this file and checks it): the server scans, the GPU probe and the reboot reads.
+// fixedJSON holds scripts that take no argument (all read-only but reboot.start, which arms the reboot after a fixed delay), exactly as the hub's builders make them (fixedOpScripts in apps/hub-api
+// src/server-ops/fixed-ops.ts generates this file and checks it): the server scans, the GPU probe, the reboot, the running services and the container list.
 //
 //go:embed scripts/fixed.json
 var fixedJSON []byte
@@ -75,7 +75,7 @@ var (
 )
 
 // FixedOps are the operations of fixed.json, in a stable order.
-var FixedOps = []string{"scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state"}
+var FixedOps = []string{"scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list"}
 
 func fixedScript(op string) (string, bool) {
 	fixedOnce.Do(func() {

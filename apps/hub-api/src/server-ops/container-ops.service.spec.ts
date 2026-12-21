@@ -1,5 +1,7 @@
 import { BadRequestException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
-import { ContainerOpsService } from "./container-ops.service";
+import { ContainerOpsService, containerActionScript, type ContainerAction } from "./container-ops.service";
+import { FIXED_OPS } from "./fixed-ops";
+import { shortSha } from "./patch-apply-op";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -27,6 +29,8 @@ function make(over: {
   forServer?: jest.Mock;
   stream?: jest.Mock;
   sendCommand?: jest.Mock;
+  sendOp?: jest.Mock;
+  features?: string[];
   stateFindMany?: jest.Mock;
 } = {}) {
   const prisma = {
@@ -40,6 +44,9 @@ function make(over: {
   const agentWs = {
     isOnline: over.isOnline ?? jest.fn().mockReturnValue(true),
     sendCommand: over.sendCommand ?? sendMock(),
+    sendOp: over.sendOp ?? jest.fn(),
+    supportsOp: (_s: string, op: string) => (over.features ?? []).includes(`op:${op}`),
+    agentSupports: (_s: string, f: string) => (over.features ?? []).includes(f),
   } as unknown as AgentWsServer;
   const logStream = { stream: over.stream ?? jest.fn().mockReturnValue({ pipe: jest.fn() }) } as unknown as LogStreamService;
   const containerMetrics = {
@@ -190,5 +197,41 @@ describe("ContainerOpsService.list (host-wide incl. stopped)", () => {
     expect(nginx.finishedAt).toBe(finishedAt.toISOString());
     // A container with no ContainerState row keeps only its docker ps fields.
     expect(r.containers.find((c) => c.name === "tugra_db_x")!.exitCode).toBeUndefined();
+  });
+
+  describe("from the agent's operation catalog", () => {
+    const list = `opv:container.list:${shortSha(FIXED_OPS["container.list"].build())}`;
+    const sendOp = () => jest.fn().mockImplementation((_s: string, op: string) => Promise.resolve(op === "container.list" ? { exitCode: 0, output: PS_OUTPUT } : { exitCode: 0, output: "" }));
+
+    it("asks an agent that knows the operations by name; no script is sent", async () => {
+      const op = sendOp();
+      const sendCommand = jest.fn();
+      await make({ sendOp: op, sendCommand, features: ["op:container.list", list, "op:container.restart"] }).action("u1", "s1", "tugra_db_x", "restart");
+      expect(op.mock.calls).toEqual([
+        ["s1", "container.list", {}, "bulk", 15_000],
+        ["s1", "container.restart", { name: "tugra_db_x" }, "bulk", 60_000],
+      ]);
+      expect(sendCommand).not.toHaveBeenCalled();
+    });
+
+    it("an operation the agent refused or that failed is an error, not a success", async () => {
+      const op = jest.fn().mockImplementation((_s: string, name: string) => Promise.resolve(name === "container.list" ? { exitCode: 0, output: PS_OUTPUT } : { exitCode: 126, output: "TUGRA_OP_REFUSED" }));
+      await expect(make({ sendOp: op, features: ["op:container.list", list, "op:container.stop"] }).action("u1", "s1", "nginx", "stop")).rejects.toBeInstanceOf(ServiceUnavailableException);
+    });
+
+    it("the hub's own rules still come first: Tugra's stack and a managed database's container never reach the agent", async () => {
+      const op = sendOp();
+      const svc = make({ sendOp: op, features: ["op:container.list", list, "op:container.stop", "op:container.remove"] });
+      await expect(svc.action("u1", "s1", "tugra-hub-api-1", "stop")).rejects.toBeInstanceOf(BadRequestException);
+      await expect(svc.action("u1", "s1", "tugra_db_x", "remove", "tugra_db_x")).rejects.toBeInstanceOf(BadRequestException);
+      expect(op.mock.calls.every((c) => c[1] === "container.list")).toBe(true);
+    });
+
+    it("the signed script of an older agent and the catalog's are the same bytes", () => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const gold = require("../../../../packages/shared/fixtures/op-container.json") as { cases: Array<{ op: string; args: { name: string }; script: string }> };
+      expect(gold.cases.length).toBeGreaterThan(0);
+      for (const c of gold.cases) expect(containerActionScript(c.op.replace("container.", "") as ContainerAction, c.args.name)).toBe(c.script);
+    });
   });
 });

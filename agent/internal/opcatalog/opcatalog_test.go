@@ -342,3 +342,43 @@ func TestFixedOpsAreCarriedAndVersioned(t *testing.T) {
 		t.Fatalf("fixed.json holds %d scripts, the catalog names %d", len(m), len(FixedOps))
 	}
 }
+
+func TestContainerOpsMatchTheHubAndKeepTugrasOwnContainersOut(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "packages", "shared", "fixtures", "op-container.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gold struct {
+		Cases []struct {
+			Op     string            `json:"op"`
+			Args   map[string]string `json:"args"`
+			Script string            `json:"script"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &gold); err != nil || len(gold.Cases) == 0 {
+		t.Fatalf("fixture: %v (%d cases)", err, len(gold.Cases))
+	}
+	for _, c := range gold.Cases {
+		a, _ := json.Marshal(c.Args)
+		got, err := Build(c.Op, string(a))
+		if err != nil || got != c.Script {
+			t.Fatalf("%s %v (%v): agent %q, hub %q", c.Op, c.Args, err, got, c.Script)
+		}
+	}
+	for _, op := range []string{"container.start", "container.stop", "container.restart", "container.remove"} {
+		for _, bad := range []string{`{}`, `{"name":""}`, `{"name":"a b"}`, `{"name":"a;reboot"}`, `{"name":"-f"}`, `{"name":"$(id)"}`, `{"name":"a\nb"}`, `{"name":"nginx","x":"1"}`,
+			`{"name":"tugra-hub-api-1"}`, `{"name":"tugra-updater"}`, `{"name":"Tugra-Proxy"}`, `{"name":"tugra-agent"}`} {
+			if s, err := Build(op, bad); err == nil {
+				t.Fatalf("%s accepted %s: %q", op, bad, s)
+			}
+		}
+	}
+	for _, managed := range []string{`{"name":"tugra_db_a1"}`, `{"name":"tugra_cmx8tf4qm000jnr1acbubj2g2"}`} {
+		if s, err := Build("container.remove", managed); err == nil {
+			t.Fatalf("container.remove accepted a managed container %s: %q", managed, s)
+		}
+	}
+	if _, err := Build("container.exec", `{"name":"nginx"}`); err == nil {
+		t.Fatal("an operation outside the catalog was accepted")
+	}
+}

@@ -1,0 +1,81 @@
+{
+  "cases": [
+    {
+      "op": "container.start",
+      "args": {
+        "name": "nginx"
+      },
+      "script": "docker start nginx"
+    },
+    {
+      "op": "container.stop",
+      "args": {
+        "name": "nginx"
+      },
+      "script": "docker stop nginx"
+    },
+    {
+      "op": "container.restart",
+      "args": {
+        "name": "nginx"
+      },
+      "script": "docker restart nginx"
+    },
+    {
+      "op": "container.remove",
+      "args": {
+        "name": "nginx"
+      },
+      "script": "docker rm -f nginx"
+    },
+    {
+      "op": "container.start",
+      "args": {
+        "name": "My_app.web-1"
+      },
+      "script": "docker start My_app.web-1"
+    },
+    {
+      "op": "container.stop",
+      "args": {
+        "name": "My_app.web-1"
+      },
+      "script": "docker stop My_app.web-1"
+    },
+    {
+      "op": "container.restart",
+      "args": {
+        "name": "My_app.web-1"
+      },
+      "script": "docker restart My_app.web-1"
+    },
+    {
+      "op": "container.remove",
+      "args": {
+        "name": "My_app.web-1"
+      },
+      "script": "docker rm -f My_app.web-1"
+    },
+    {
+      "op": "container.start",
+      "args": {
+        "name": "tugra_db_a1"
+      },
+      "script": "docker start tugra_db_a1"
+    },
+    {
+      "op": "container.stop",
+      "args": {
+        "name": "tugra_db_a1"
+      },
+      "script": "docker stop tugra_db_a1"
+    },
+    {
+      "op": "container.restart",
+      "args": {
+        "name": "tugra_db_a1"
+      },
+      "script": "docker restart tugra_db_a1"
+    }
+  ]
+}

@@ -17,7 +17,7 @@ import (
 )
 
 // Ops lists the operations this agent knows (advertised as op:<name> features).
-var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart", "builder.prune", "docker.running-count", "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state"}
+var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart", "builder.prune", "docker.running-count", "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list", "container.start", "container.stop", "container.restart", "container.remove"}
 
 // Build returns the shell script of `op` for its arguments (a JSON object of strings, exactly as signed), or an error.
 func Build(op, argsJSON string) (string, error) {
@@ -30,8 +30,8 @@ func Build(op, argsJSON string) (string, error) {
 		return cleanupPrune(args)
 	case "images.remove":
 		return imagesRemove(args)
-	case "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state":
-		// read-only, no arguments: the hub-made script the agent carries (fixed.json)
+	case "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list":
+		// no arguments: the hub-made script the agent carries (fixed.json); all read-only but reboot.start
 		if err := only(args); err != nil {
 			return "", err
 		}
@@ -74,6 +74,8 @@ func Build(op, argsJSON string) (string, error) {
 		default:
 			return "docker restart tugra_" + id, nil
 		}
+	case "container.start", "container.stop", "container.restart", "container.remove":
+		return containerAction(strings.TrimPrefix(op, "container."), args)
 	// the host's unreferenced build cache (deploy-script.ts buildBuildCachePruneScript) and the running-container count (patch.service.ts)
 	case "builder.prune":
 		if err := only(args); err != nil {
@@ -110,6 +112,33 @@ func Build(op, argsJSON string) (string, error) {
 		return "docker system df --format '{{json .}}'", nil
 	}
 	return "", fmt.Errorf("unknown op %q", op)
+}
+
+// containerNameRe mirrors CONTAINER_RE (apps/hub-api src/server-ops/container-ops.service.ts).
+var containerNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+
+// containerAction mirrors containerActionScript (the same file): one lifecycle action on one container of the host. The hub lets nobody touch
+// Tugra's own stack (tugra-hub-api-1, tugra-proxy, ...) or remove a managed app's or database's container this way; the agent holds to the
+// same two rules itself, so they do not depend on the hub.
+func containerAction(action string, args map[string]string) (string, error) {
+	if err := only(args, "name"); err != nil {
+		return "", err
+	}
+	name := args["name"]
+	if !containerNameRe.MatchString(name) {
+		return "", fmt.Errorf("argument \"name\" is not a container name")
+	}
+	lower := strings.ToLower(name)
+	if strings.HasPrefix(lower, "tugra-") {
+		return "", fmt.Errorf("%s is part of Tugra's own stack", name)
+	}
+	if action == "remove" {
+		if strings.HasPrefix(lower, "tugra_") {
+			return "", fmt.Errorf("%s belongs to an app or a database: delete that instead", name)
+		}
+		return "docker rm -f " + name, nil
+	}
+	return "docker " + action + " " + name, nil
 }
 
 // only accepts exactly the named keys.

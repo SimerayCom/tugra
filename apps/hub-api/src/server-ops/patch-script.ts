@@ -711,3 +711,11 @@ export function parseUpgradable(output: string): PatchInfo {
     applyRunning: /^TUGRA_PATCH_RUNNING$/m.test(output),
   };
 }
+
+/** Bounds of the short host-side reads of an OS update (the check, the services around it). */
+export const CHECK_HOST = { deadlineSec: 100, killSec: 5 };
+
+/** The host's running services, one unit per line, in the host's namespaces. Read-only. */
+export function buildRunningServicesScript(): string {
+  return wrapHostExec("systemctl list-units --type=service --state=running --no-legend --plain 2>/dev/null | awk '{print $1}'", CHECK_HOST);
+}
