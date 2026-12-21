@@ -124,6 +124,15 @@ describe("preflight", () => {
     expect(warnings.some((w) => w.code === "object_lock_unknown" && w.bucket === "bk2")).toBe(false);
   });
 
+  it("a finished preflight leaves the object-lock-checked marker, with and without a locked bucket", async () => {
+    const h = setup();
+    const m = await h.mk();
+    const warnings = await h.runner.preflight(m);
+    expect(warnings).toEqual(expect.arrayContaining([{ code: "object_lock_checked", level: "info" }]));
+    const stored = (await h.reload(m.id)).warnings as Array<{ code: string }>;
+    expect(stored.some((w) => w.code === "object_lock_checked")).toBe(true);
+  });
+
   it("a source bucket under object lock is a blocker for that bucket only; the others are measured as usual", async () => {
     const h = setup();
     h.agent.state.locked.add("bk2");

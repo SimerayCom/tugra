@@ -57,6 +57,11 @@ export { checkS3Endpoint };
 export type ObjectMigrationStatus = "DRAFT" | "PREFLIGHTED" | "SEEDING" | "SEEDED" | "FINALIZING" | "FINAL" | "VERIFYING" | "DONE" | "FAILED";
 export type ObjectBucketStatus = "PENDING" | "QUEUED" | "SEEDING" | "SEEDED" | "FINALIZING" | "FINAL" | "VERIFIED" | "DIFFERS" | "FAILED";
 
+/** Written by every preflight that got as far as the per-bucket object-lock check (bucket entries then carry
+ *  `object_lock_not_carried` / `object_lock_unknown`, or nothing for "no lock"). A migration preflighted before this
+ *  marker existed has no record of that check, so `start` asks for a fresh preflight. Not shown in the view. */
+export const OBJECT_LOCK_CHECKED = "object_lock_checked";
+
 /** A fixed-code, secret-free warning/blocker attached to a migration (no object keys, no credentials). */
 export interface ObjectMigrationWarning {
   code: string;

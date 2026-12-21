@@ -149,6 +149,8 @@ describe("start state machine + acknowledgements", () => {
     const v = await created(h);
     await setStatus(h, v.id, status);
     await addBuckets(h, v.id, defs);
+    // as a preflight of this release leaves it: the object-lock check ran (no lock found)
+    await h.prisma.objectMigration.update({ where: { id: v.id }, data: { warnings: [{ code: "object_lock_checked", level: "info" }] } });
     return v.id;
   }
 
@@ -203,12 +205,30 @@ describe("start state machine + acknowledgements", () => {
   it("a selected bucket the preflight found under object lock is refused; left out, the others start", async () => {
     const h = setup();
     const id = await ready(h, "PREFLIGHTED", [{}, {}]);
-    await h.prisma.objectMigration.update({ where: { id }, data: { warnings: [{ code: "object_lock_not_carried", level: "blocker", bucket: "bk2" }] } });
+    await h.prisma.objectMigration.update({ where: { id }, data: { warnings: [{ code: "object_lock_checked", level: "info" }, { code: "object_lock_not_carried", level: "blocker", bucket: "bk2" }] } });
     await expect(h.svc.start("u1", id, { phase: "seed" })).rejects.toThrow(/object lock/);
     expect(h.runner.start).not.toHaveBeenCalled();
     await h.prisma.objectMigrationBucket.updateMany({ where: { migrationId: id, srcBucket: "bk2" }, data: { selected: false } });
     await h.svc.start("u1", id, { phase: "seed" });
     expect(h.runner.start.mock.calls[0][1].bucketIds).toHaveLength(1);
+  });
+
+  it("a migration preflighted before the object-lock check existed is refused until the preflight is run again", async () => {
+    const h = setup();
+    const id = await ready(h, "PREFLIGHTED", [{}, {}]);
+    // what the previous release stored: warnings without any record that the lock check ran
+    await h.prisma.objectMigration.update({ where: { id }, data: { warnings: [{ code: "dst_not_empty", level: "info", bucket: "bk1" }] } });
+    await expect(h.svc.start("u1", id, { phase: "seed" })).rejects.toThrow(/older release.*object lock.*run preflight again/);
+    await setStatus(h, id, "SEEDED");
+    await expect(h.svc.start("u1", id, { phase: "final", acknowledgeWritesFrozen: true })).rejects.toBeInstanceOf(ConflictException);
+    expect(h.runner.start).not.toHaveBeenCalled();
+    // never preflighted with any record at all (null / empty warnings) is the same
+    await h.prisma.objectMigration.update({ where: { id }, data: { status: "PREFLIGHTED", warnings: [] } });
+    await expect(h.svc.start("u1", id, { phase: "seed" })).rejects.toBeInstanceOf(ConflictException);
+    // a fresh preflight of this release writes the marker: the same migration starts as before
+    await h.prisma.objectMigration.update({ where: { id }, data: { warnings: [{ code: "object_lock_checked", level: "info" }] } });
+    await h.svc.start("u1", id, { phase: "seed" });
+    expect(h.runner.start).toHaveBeenCalledTimes(1);
   });
 
   it("a non-empty destination bucket needs mergeIntoExisting; with it the ack is remembered", async () => {
@@ -320,11 +340,12 @@ describe("view", () => {
     const m: any = {
       id: "m", name: "n", teamId: "t", targetServerId: "s", status: "PREFLIGHTED", phase: null, srcEndpoint: "https://a", dstEndpoint: "https://b",
       srcAccessKeyEnc: "enc(S1)", srcSecretKeyEnc: "enc(S2)", dstAccessKeyEnc: "enc(S3)", dstSecretKeyEnc: "enc(S4)",
-      preserve: true, removeExtraneous: false, mergeIntoExisting: false, cancelRequested: false, warnings: [{ code: "x", level: "warn" }], createdAt: new Date(), updatedAt: new Date(), finishedAt: null,
+      preserve: true, removeExtraneous: false, mergeIntoExisting: false, cancelRequested: false, warnings: [{ code: "x", level: "warn" }, { code: "object_lock_checked", level: "info" }], createdAt: new Date(), updatedAt: new Date(), finishedAt: null,
       buckets: [{ idx: 1, srcBucket: "b2", dstBucket: "b2", exclude: [], selected: false, status: "PENDING", srcObjects: 5n, srcBytes: 9007199254n, dstObjects: null, dstBytes: null, doneObjects: null, doneBytes: null, diffMissing: null, diffDiffer: null, diffExtra: null, versioning: "enabled", config: { policy: '{"secret-looking":"POLICYBODY"}', lifecycle: null, tags: [["a", "b"]] }, configStatus: "EXPORTED", lastError: null, startedAt: null, finishedAt: null },
              { idx: 0, srcBucket: "b1", dstBucket: "b1", exclude: [], selected: true, status: "PENDING", srcObjects: null, srcBytes: null, dstObjects: null, dstBytes: null, doneObjects: null, doneBytes: null, diffMissing: null, diffDiffer: null, diffExtra: null, versioning: null, config: null, configStatus: null, lastError: null, startedAt: null, finishedAt: null }],
     };
     const v = toObjectMigrationView(m, true);
+    expect(v.warnings).toEqual([{ code: "x", level: "warn" }]); // the internal marker is not shown
     expect(v.buckets.map((b) => b.srcBucket)).toEqual(["b1", "b2"]);
     expect(v.buckets[1]).toMatchObject({ srcObjects: 5, srcBytes: 9007199254, configSummary: { policy: true, lifecycle: false, tags: true } });
     const json = JSON.stringify(v);

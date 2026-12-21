@@ -4,6 +4,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
+import { OBJECT_LOCK_CHECKED } from "./dto";
 import type { ObjectBucketStatus, ObjectMigrationStatus, ObjectMigrationWarning } from "./dto";
 import {
   buildObjCleanupScript,
@@ -202,6 +203,8 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
     if (probe.dfAvailKb !== null && /^https?:\/\/host\.docker\.internal(?::\d+)?$/i.test(m.dstEndpoint) && totalBytes > probe.dfAvailKb * 1024) {
       warnings.push({ code: "dst_space_low", level: "warn" });
     }
+    // the lock check ran for every bucket above (a lock, "unknown" or nothing): this marker is what lets `start` trust the record
+    warnings.push({ code: OBJECT_LOCK_CHECKED, level: "info" });
     await this.prisma.objectMigration.update({ where: { id: m.id }, data: { warnings: warnings as unknown as Prisma.InputJsonValue } });
     await this.refreshStatus(m.id, {});
     const after = await this.prisma.objectMigration.findUnique({ where: { id: m.id }, select: { status: true } });

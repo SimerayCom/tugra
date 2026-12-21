@@ -15,6 +15,7 @@ import type {
   SetBucketsInput,
   StartObjectMigrationInput,
 } from "./dto";
+import { OBJECT_LOCK_CHECKED } from "./dto";
 import { checkS3Endpoint } from "./endpoint";
 
 const ACTIVE = new Set(["QUEUED", "SEEDING", "FINALIZING"]);
@@ -65,7 +66,7 @@ export function toObjectMigrationView(m: Row, canWrite: boolean): ObjectMigratio
     removeExtraneous: m.removeExtraneous,
     mergeIntoExisting: m.mergeIntoExisting,
     cancelRequested: m.cancelRequested,
-    warnings: Array.isArray(m.warnings) ? (m.warnings as unknown as ObjectMigrationWarning[]) : [],
+    warnings: Array.isArray(m.warnings) ? (m.warnings as unknown as ObjectMigrationWarning[]).filter((w) => w?.code !== OBJECT_LOCK_CHECKED) : [],
     buckets: [...m.buckets].sort((a, b) => a.idx - b.idx).map(bucket),
     canWrite,
     createdAt: m.createdAt,
@@ -227,6 +228,9 @@ export class ObjectMigrationsService {
         if (b.dstObjects > 0n && !merge) throw new BadRequestException("a destination bucket already has objects: acknowledge mergeIntoExisting to copy into it");
       }
     }
+    // A preflight from before the object-lock check existed left no record of it: a locked bucket would copy without its lock.
+    const stored = Array.isArray(m.warnings) ? (m.warnings as Array<{ code?: unknown }>) : [];
+    if (!stored.some((w) => w?.code === OBJECT_LOCK_CHECKED)) throw new ConflictException("this preflight is from an older release and did not check object lock (WORM retention): run preflight again, then start");
     // A bucket the last preflight found under object lock (WORM retention) is never copied: its retention would not travel with it.
     const locked = new Set(
       (Array.isArray(m.warnings) ? (m.warnings as Array<{ code?: unknown; bucket?: unknown }>) : []).filter((w) => w?.code === "object_lock_not_carried" && typeof w.bucket === "string").map((w) => w.bucket as string),
