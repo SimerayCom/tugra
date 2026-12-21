@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Deleting a converted compose app** removes the volumes the stack created itself again; the volumes it kept from before the conversion stay on the server, as before.
 - **Restoring a database dump** says the dump was loaded; a volume whose name starts with `dump-` is no longer taken for a dump.
 - **The missing-backup alert** also watches the compose volumes the owner chose and the database dumps, as the backups cover them.
+- **Stop-copy-start backups:** a backup starts the containers an interrupted run left stopped also after the setting was turned off, and never touches the marker of another volume whose name starts with the same text.
 
 ## [0.1.0-beta.100] - 2026-12-21
 

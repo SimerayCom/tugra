@@ -98,7 +98,7 @@ describe("VolumeBackupRunnerService.runBackup — aggregated notification", () =
     const send = jest.fn(sized(1048576));
     const { svc } = make(send);
     await svc.runBackup("app1", "u1");
-    expect(send.mock.calls.every((c) => !String(c[1]).includes("TUGRA_QUIESCE"))).toBe(true);
+    expect(send.mock.calls.every((c) => !String(c[1]).includes("docker stop") && !String(c[1]).includes("TUGRA_QUIESCE stopped"))).toBe(true);
     Object.assign(app, { volumeBackupQuiesce: "stop" });
     try {
       const send2 = jest.fn(sized(1048576));

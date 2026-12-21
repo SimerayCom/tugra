@@ -387,7 +387,7 @@ describe("a compose service's database dump", () => {
 });
 
 describe("volume backup: stop-copy-start (quiesce: stop)", () => {
-  const { quiesceLines, buildQuiesceRecoverScript } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
+  const { quiesceLines, buildQuiesceRecoverScript, buildVolumeBackupScript: buildBackup } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
   const RUN = "0123456789abcdef";
   const MARKER = `shop_data.${RUN}.ids`;
   /** Age a marker past the stale limit (a run that ended long ago). */
@@ -472,6 +472,28 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
     expect(fs.existsSync(path.join(killed.qdir, MARKER))).toBe(false);
   });
 
+  it("a run never starts what a stale run of ANOTHER volume stopped, even one whose name starts with this one's (shop_data.old)", () => {
+    const killed = run("c9\n", true, { script: ["set -e", ...quiesceLines("shop_data.old", RUN), "trap - EXIT", "kill -9 $$"].join("\n") });
+    const other = `shop_data.old.${RUN}.ids`;
+    age(path.join(killed.qdir, other));
+    const next = run("", true, { dir: killed.dir, script: ["set -e", ...quiesceLines("shop_data", "fedcba9876543210"), "echo copied"].join("\n") });
+    expect(next.code).toBe(0);
+    expect(next.log).not.toContain("start c9");
+    expect(fs.existsSync(path.join(killed.qdir, other))).toBe(true);
+  });
+
+  it("with stop-copy-start turned off since, a backup still starts what an interrupted run left stopped", () => {
+    const killed = run("c1\n", true, { script: ["set -e", ...quiesceLines("shop_data", RUN), "trap - EXIT", "kill -9 $$"].join("\n") });
+    age(path.join(killed.qdir, MARKER));
+    const script = buildBackup("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, "fedcba9876543210", "none");
+    const recover = script.split("\n").filter((l) => l.startsWith("for f in $(find "));
+    expect(recover).toHaveLength(1);
+    const next = run("", true, { dir: killed.dir, script: ["set -e", ...recover, "echo copied"].join("\n") });
+    expect(next.out).toContain("TUGRA_QUIESCE recovered");
+    expect(next.log).toContain("start c1");
+    expect(fs.existsSync(path.join(killed.qdir, MARKER))).toBe(false);
+  });
+
   it("a run never starts what another run of the same volume stopped a moment ago (that run may still be copying)", () => {
     const busy = run("c1\n", true, { script: ["set -e", ...quiesceLines("shop_data", RUN), "trap - EXIT", "kill -9 $$"].join("\n") }); // fresh marker, as a run mid-copy has
     const other = run("", true, { dir: busy.dir, script: ["set -e", ...quiesceLines("shop_data", "fedcba9876543210"), "echo copied"].join("\n") });
@@ -543,7 +565,10 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
   });
 
   it("is off unless asked: the default script stops nothing", () => {
-    expect(buildVolumeBackupScript("a1", "data", "shop_data", "f.tar.gz", LOCAL)).not.toContain("TUGRA_QUIESCE");
+    const plain = buildVolumeBackupScript("a1", "data", "shop_data", "f.tar.gz", LOCAL);
+    expect(plain).not.toContain("docker stop");
+    expect(plain).not.toContain("TUGRA_QUIESCE stopped");
+    expect(plain).not.toContain("tugra_quiesce_back"); // nothing of its own to start again (it only recovers an earlier run's stale marker)
     expect(buildVolumeBackupScript("a1", "data", "shop_data", "f.tar.gz", LOCAL, undefined, "stop")).toContain("docker stop -t 30");
   });
 });

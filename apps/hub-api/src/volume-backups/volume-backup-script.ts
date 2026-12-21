@@ -59,7 +59,7 @@ export function buildVolumeBackupScript(
   // "stop": the containers that mount the volume are stopped for the copy (a consistent copy, at the cost of the app's downtime for it)
   quiesce: VolumeBackupQuiesce = "none",
 ): string {
-  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, quiesce === "stop" ? quiesceLines(dockerVolume, sizeNonce ?? "run") : [], sizeNonce);
+  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, quiesce === "stop" ? quiesceLines(dockerVolume, sizeNonce ?? "run") : quiesceRecoverLines(dockerVolume), sizeNonce);
 }
 
 /** How a volume backup treats the app while it copies: "none" copies the live volume (a crash-consistent copy at best), "stop" stops it. */
@@ -108,11 +108,13 @@ const RECOVER_ONE = `ok=1; for c in $(cat "$f"); do docker start "$c" >/dev/null
 
 /**
  * Start what an earlier stop-copy-start run on this volume left stopped: with `runId`, that run's own marker (the hub, right after the run
- * failed); without, every marker of the volume older than QUIESCE_STALE_MIN (a run that is over). A no-op when there is none.
+ * failed); without, every marker of the volume older than QUIESCE_STALE_MIN (a run that is over). A no-op when there is none. Every
+ * backup of the volume runs it, also once stop-copy-start is turned off, so what an interrupted run left stopped is started again.
  */
 function quiesceRecoverLines(dockerVolume: string, runId?: string): string[] {
   if (runId) return [`f=${quiesceMarker(dockerVolume, runId)}; if [ -f "$f" ]; then ${RECOVER_ONE}; fi`];
-  return [`for f in $(find ${QUIESCE_DIR} -maxdepth 1 -name '${safe(dockerVolume)}.*.ids' -mmin +${QUIESCE_STALE_MIN} 2>/dev/null); do ${RECOVER_ONE}; done`];
+  // `<volume>.<run>.ids`, the run id has no dot: a name with one more dot is the marker of another volume (`<volume>.old`) and is left to it
+  return [`for f in $(find ${QUIESCE_DIR} -maxdepth 1 -name '${safe(dockerVolume)}.*.ids' -mmin +${QUIESCE_STALE_MIN} 2>/dev/null); do case "\${f##*/}" in '${safe(dockerVolume)}'.*.*.ids) continue ;; esac; ${RECOVER_ONE}; done`];
 }
 
 /** Sent by the hub after a failed stop-copy-start run: starts the containers that run had stopped if it could not (it was killed). */
