@@ -151,6 +151,24 @@ describe("scripts/bootstrap.sh", () => {
       });
     });
 
+    it("an OpenSSL older than 3 stops the release check with a clear message (fail-closed, names the requirement and TUGRA_RELEASE_CHECK=0), never as a bad signature", () => {
+      const fake = join(root, "openssl111-bin");
+      mkdirSync(fake);
+      writeFileSync(join(fake, "openssl"), '#!/bin/sh\ncase "$1" in\n  version) echo "OpenSSL 1.1.1k  FIPS 25 Mar 2021" ;;\n  *) echo "Usage: pkeyutl [options]" >&2; exit 1 ;;\nesac\n');
+      chmodSync(join(fake, "openssl"), 0o755);
+      const r = boot({ TUGRA_RELEASE_CHECK: "1", TUGRA_HOSTFILES_URL: `file://${hostBase}`, PATH: `${fake}:${process.env.PATH}` });
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("needs OpenSSL 3 or newer");
+      expect(r.out).toContain("OpenSSL 1.1.1k");
+      expect(r.out).toContain("TUGRA_RELEASE_CHECK=0");
+      expect(r.out).not.toContain("does not carry a valid signature");
+      expect(r.out).not.toContain("INSTALLED:");
+      // the escape hatch still works on that host
+      const off = boot({ TUGRA_RELEASE_CHECK: "0", PATH: `${fake}:${process.env.PATH}` });
+      expect(off.code).toBe(0);
+      expect(off.out).toContain("INSTALLED:main");
+    });
+
     describe("--doctor is read-only", () => {
       it("on a host with no checkout it runs the installer's doctor from a throwaway copy: nothing is left behind, no ./tugra", () => {
         const r = boot({ TUGRA_DOCTOR_DOCKER_LOOKUP: "0" }, ["--doctor"]);

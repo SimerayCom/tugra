@@ -211,6 +211,13 @@ verify_release_files() {
   _base="${TUGRA_HOSTFILES_URL:-https://simeraycom.github.io/tugra/host}"
   _key="${TUGRA_PUBLISHER_KEY:-$TUGRA_OFFICIAL_PUBLISHER_KEY}"
   command -v openssl >/dev/null 2>&1 || die "openssl is needed to check the release's signature — install it, then re-run (or set TUGRA_RELEASE_CHECK=0)"
+  # ed25519 file verification (`pkeyutl -verify -rawin`) needs OpenSSL 3+: RHEL/Rocky/Alma 8, Debian 11 and Ubuntu 20.04 ship 1.1.1, macOS LibreSSL has no -rawin.
+  # Say so up front instead of failing as "does not carry a valid signature" — still fail-closed, never a silent skip.
+  _ov="$(openssl version 2>/dev/null | head -n 1)"
+  case "$_ov" in "OpenSSL "[012].*) _old=1 ;; *) _old=0 ;; esac
+  if [ "$_old" = "1" ] || ! openssl pkeyutl -help 2>&1 | grep -q rawin; then
+    die "checking the release's signature needs OpenSSL 3 or newer; this host has: ${_ov:-an openssl that cannot verify it} — install a newer OpenSSL, or set TUGRA_RELEASE_CHECK=0 to skip the check (then nothing proves the downloaded installer is the one this release signed, and a tampered download would run as root)"
+  fi
   _w="$(mktemp -d "${TMPDIR:-/tmp}/tugra-release.XXXXXX")" || die "could not create a temporary directory"
   rc_fetch "$_base/$_ver/HOSTFILES" "$_w/HOSTFILES" 262144 && rc_fetch "$_base/$_ver/HOSTFILES.sig" "$_w/HOSTFILES.sig" 512 \
     || { rm -rf "$_w"; die "could not download the signed file list of $REPO_REF from $_base/$_ver — refusing to install files nobody can vouch for (TUGRA_RELEASE_CHECK=0 skips this check)"; }
