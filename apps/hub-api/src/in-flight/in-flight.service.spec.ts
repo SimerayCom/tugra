@@ -184,8 +184,19 @@ describe("InFlightService.list", () => {
 
     it("a SWAPPED takeover with no such proof, or only a note that the box was unreadable, still holds it; so does a gone note on a takeover that is not SWAPPED", async () => {
       expect((await make({ takeover: [takeover("SWAPPED", { coolifySide: { guard: "on" } })] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
-      expect((await make({ takeover: [takeover("SWAPPED", { coolifySide: { source: { unreadSince: T0.toISOString() } } })] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
+      // unreadable for an hour: a short agent outage proves nothing, it still holds
+      const hourAgo = new Date(Date.now() - 60 * 60_000).toISOString();
+      expect((await make({ takeover: [takeover("SWAPPED", { coolifySide: { source: { unreadSince: hourAgo } } })] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
       for (const status of ["TESTING", "SWAPPING", "GIVING_BACK"]) expect((await make({ takeover: [takeover(status, { coolifySide: { source: { goneSince: T0.toISOString() } } })] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
+    });
+
+    it("a SWAPPED takeover whose box has been unreadable for a day no longer holds an update (nothing can be handed over on it), unless a certificate order is open; any other status still holds", async () => {
+      const dayAgo = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+      const stale = { source: { unreadSince: dayAgo } };
+      expect(await make({ takeover: [takeover("SWAPPED", { coolifySide: stale, failureCode: "source_unreadable" })] }).svc.list()).toEqual([]);
+      const ordered = [{ certOrders: { "a.example.com": [new Date(Date.now() - 60_000).toISOString()] } }];
+      expect((await make({ takeover: [takeover("SWAPPED", { coolifySide: stale, items: ordered })] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
+      for (const status of ["TESTING", "SWAPPING", "GIVING_BACK"]) expect((await make({ takeover: [takeover(status, { coolifySide: stale })] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
     });
 
     it("a gone SWAPPED takeover still holds its server while a certificate order is open (Coolify's certificate is off for about a minute), and stops once the order is old", async () => {

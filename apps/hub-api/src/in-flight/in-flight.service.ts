@@ -5,7 +5,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TERMINAL_RUN_STATUSES } from "../migration-runs/core/run-contract";
 import type { InFlightItem } from "./in-flight.dto";
 import { InFlightRegistry } from "./in-flight.registry";
-import { hasOpenCertOrder, isSourceGone } from "../coolify-inplace/source-note";
+import { hasOpenCertOrder, isSourceGone, isUnreadStale } from "../coolify-inplace/source-note";
 
 /** Takeover states in which the hub or the agent is acting on the box, or Tugra's proxy owns the ports but Coolify's certificates are not replaced yet. PLANNED (nothing started), VERIFIED (settled) and the ended ones are not in flight. */
 export const TAKEOVER_ACTIVE = ["TESTING", "SWAPPING", "SWAPPED", "GIVING_BACK"];
@@ -162,7 +162,8 @@ export class InFlightService {
     // A SWAPPED takeover whose Coolify side was proven gone (read from the box, with Tugra's proxy holding the ports) has no port handover left
     // to make: it waits only for certificates and checks, which its own timer does and which a restart does not cut. Not in flight.
     // Except while a certificate order is open: it takes Coolify's certificate away for about a minute and a restart then leaves the domain without it.
-    const takeovers = takeoverRows.filter((t) => !(t.status === "SWAPPED" && isSourceGone(t.coolifySide) && !hasOpenCertOrder(t.items, now)));
+    // a SWAPPED takeover whose Coolify side is gone, or whose box has been unreadable for a day, has no handover left to cut (an open certificate order still holds)
+    const takeovers = takeoverRows.filter((t) => !(t.status === "SWAPPED" && (isSourceGone(t.coolifySide) || isUnreadStale(t.coolifySide, now)) && !hasOpenCertOrder(t.items, now)));
 
     // A real run counts only while it really works: a step is RUNNING, its takeover is handing over ports, or its freeze window is open (the
     // source is stopped and its data is moving). A run parked at an approval, at the owner's command, at a reconnect or on a timer does nothing

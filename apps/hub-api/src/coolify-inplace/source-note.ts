@@ -17,6 +17,19 @@ export const isSourceGone = (side: unknown): boolean => {
 };
 
 /**
+ * After this long unreadable, a SWAPPED takeover no longer holds its server for an update: no port handover or certificate work can run on a box
+ * the hub cannot read, and a box gone this long is not a short agent outage (21 Dec 2026: nine takeovers unreadable for 18 days held every update).
+ */
+export const STALE_UNREAD_MS = 24 * 60 * 60_000;
+
+/** Has the box of this takeover been unreadable for at least {@link STALE_UNREAD_MS} at `nowMs`? */
+export const isUnreadStale = (side: unknown, nowMs: number): boolean => {
+  const s = side && typeof side === "object" && !Array.isArray(side) ? (side as { source?: SourceNote }).source : undefined;
+  const t = typeof s?.unreadSince === "string" ? Date.parse(s.unreadSince) : NaN;
+  return Number.isFinite(t) && nowMs - t >= STALE_UNREAD_MS;
+};
+
+/**
  * How long after its newest certificate order a takeover still counts as busy. An order takes Coolify's certificate away and waits for a new one
  * (a minute, then puts it back): a hub restart in that window leaves the domain on the proxy's default certificate until the next timer pass.
  */
