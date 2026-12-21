@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serveSignedRelease } from "./signed-release-stand-in";
 
 const UPDATE_SH = join(__dirname, "..", "..", "..", "..", "scripts", "update.sh");
 const source = readFileSync(UPDATE_SH, "utf8");
@@ -212,6 +213,7 @@ exec ${REAL_DF} "$@"
           TUGRA_BACKUP_DIR: backups,
           SHIM_LOG: LOG,
           SHIM_STATE: join(dir, `state${n}`),
+          ...serveSignedRelease(join(dir, "releases"), bin, { targetVersion: "0.2.0" }),
           ...extra,
         } as NodeJS.ProcessEnv,
       });
@@ -288,7 +290,7 @@ exec ${REAL_DF} "$@"
       writeFileSync(LOG, "");
       spawnSync(BASH, [SH, "--watch"], {
         encoding: "utf8",
-        env: { PATH: `${bin}:${process.env.PATH}`, ENV_FILE: envFile, TUGRA_BACKUP_DIR: backups, SHIM_LOG: LOG, SHIM_STATE: join(dir, "state-keep") } as NodeJS.ProcessEnv,
+        env: { PATH: `${bin}:${process.env.PATH}`, ENV_FILE: envFile, TUGRA_BACKUP_DIR: backups, SHIM_LOG: LOG, SHIM_STATE: join(dir, "state-keep"), ...serveSignedRelease(join(dir, "releases"), bin, { targetVersion: "0.2.0" }) } as NodeJS.ProcessEnv,
       });
       const dumps = readdirSync(backups).filter((f) => f.endsWith(".dump"));
       expect(dumps.length).toBe(5);

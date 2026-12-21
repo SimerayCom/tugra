@@ -33,6 +33,14 @@ Docker socket — a root-equivalent surface — so it is deliberately minimal:
   per-file sha256 hashes whose own hash the signed manifest commits to), a strict path allowlist (the compose file and
   `scripts/**/*.sh`; never `.env`), `bash -n` / `docker compose config` validation, then a backup, atomic renames and an
   automatic rollback. File content never travels through the hub or Redis, so a compromised hub cannot inject it.
+- The **image digests** it installs are the publisher's too. Before anything is changed the sidecar downloads the signed
+  release metadata (`versions.json`, or `releases/<version>/RELEASE.json` when a newer release is out already), checks the
+  ed25519 signature itself and pins the hub, web, agent and updater images to the digests in it. A queue job that names other
+  digests, or a version the publisher never signed, is refused; an image the signed entry does not name is not pulled at all.
+  So writing to Redis is not enough to run an image of one's own next to the Docker socket. Two limits: whoever can write to
+  the queue can still start an update to a newer release the publisher did sign, on any channel, and the check does not limit
+  what a compromised hub may ask its own agents to do.
+  `TUGRA_RELEASE_CHECK=0` in `.env` turns this check off.
 - It reaches Redis only on the internal compose network (no external port).
 - The hub verifies the release manifest's **ed25519 signature** before queueing any update, refuses any
   **downgrade** and any **channel-skip**, and auto-update applies **patch releases only** (a minor/major

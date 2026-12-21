@@ -24,6 +24,9 @@
 # runner scripts/sign-host-files.mjs uses). A jest spec drives THIS file with that module's output — keep them in
 # lockstep.
 #
+# The same trust source also answers "which image digests ARE release X?" (hf_signed_release below): the updater pins what the
+# PUBLISHER signed, never what the queue job says.
+#
 # The caller provides: log(), compose() (docker compose wrapper), ENV_FILE, REPO_DIR, _snap_cfg (from snapshot.sh),
 # and DRY (update.sh --dry-run: fetch+verify still run — they only write a private temp dir — but nothing in the
 # checkout is changed).
@@ -69,6 +72,7 @@ hf_version_ok() { local re='^[0-9A-Za-z][0-9A-Za-z.+-]*$'; [[ "${1:-}" =~ $re ]]
 # Resolve the manifest source from the process env / .env. Sets HF_BASE_URL (…/host) and HF_KEY.
 # Returns 0 ok, 2 = update checks are hard-off (TUGRA_UPDATE_CHECKS=0), 3 = half-configured pair or non-https URL.
 HF_BASE_URL=""
+HF_MANIFEST_URL=""
 HF_KEY=""
 hf_resolve_source() {
   local url key
@@ -80,6 +84,7 @@ hf_resolve_source() {
   case "$url" in https://*) ;; *) return 3 ;; esac
   case "$url" in *[[:space:]]*|*\?*|*\#*) return 3 ;; esac
   HF_BASE_URL="${url%/*}/host"
+  HF_MANIFEST_URL="$url"
   HF_KEY="$key"
 }
 
@@ -115,6 +120,182 @@ hf_verify_sig() {
   openssl pkeyutl -verify -pubin -inkey "$work/key.pem" -rawin -in "$manifest" -sigfile "$work/sig.bin" >/dev/null 2>&1 && ok=0
   rm -rf "$work"
   return "$ok"
+}
+
+# --- the signed image digests of a release --------------------------------------------------------------------------
+# The queue job names image digests, but the queue is only Redis: whoever can write to it (a compromised hub, another
+# container on the network) could name any image and have it run as the hub, next to the Docker socket. So the digests are
+# read HERE from the publisher-signed metadata and the job's are only compared with them:
+#   1. versions.json (+ .sig), the same file the hub reads: the entry of whichever channel carries exactly this version;
+#   2. releases/<version>/RELEASE.json (+ .sig) when versions.json has moved on to a newer release meanwhile.
+HF_MAX_VERSIONS_BYTES=262144   # MAX_MANIFEST_BYTES in apps/hub-api/src/update/update-manifest.ts
+
+# _hf_json_flat <file>: one `key<TAB>key<TAB>…<TAB>value` line per string in the document (keys and values as written, escapes
+# included; a raw tab or newline cannot occur inside a JSON string). Fails on anything that is not one well-formed document.
+# Run it only on bytes whose signature already verified.
+_hf_json_flat() {
+  LC_ALL=C awk '
+    function ws() { while (i <= n && index(" \t\r\n", substr(s, i, 1))) i++ }
+    function bad() { failed = 1; exit 1 }
+    function str(   from) {
+      if (substr(s, i, 1) != "\"") bad()
+      from = ++i
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (c == "\\") { i += 2; continue }
+        if (c == "\"") { i++; return substr(s, from, i - from - 1) }
+        if (c < " ") bad()
+        i++
+      }
+      bad()
+    }
+    function val(path, depth,   k, idx, from) {
+      if (depth > 16) bad()
+      ws(); c = substr(s, i, 1)
+      if (c == "\"") { k = str(); out = out path k "\n"; return }
+      if (c == "{") {
+        i++; ws()
+        if (substr(s, i, 1) == "}") { i++; return }
+        while (1) {
+          ws(); k = str(); ws()
+          if (substr(s, i, 1) != ":") bad()
+          i++; val(path k "\t", depth + 1); ws(); c = substr(s, i, 1); i++
+          if (c == "}") return
+          if (c != ",") bad()
+        }
+      }
+      if (c == "[") {
+        i++; ws(); idx = 0
+        if (substr(s, i, 1) == "]") { i++; return }
+        while (1) {
+          val(path idx "\t", depth + 1); idx++; ws(); c = substr(s, i, 1); i++
+          if (c == "]") return
+          if (c != ",") bad()
+        }
+      }
+      from = i
+      while (i <= n && index("+-.0123456789abcdefghijklmnopqrstuvwxyzE", substr(s, i, 1))) i++
+      if (substr(s, from, i - from) !~ /^(true|false|null|-?[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?)$/) bad()
+    }
+    { s = s $0 "\n" }
+    END {
+      if (failed) exit 1
+      n = length(s); i = 1; val("", 0); ws()
+      if (i <= n) exit 1
+      printf "%s", out
+    }' "$1"
+}
+
+# _hf_flat_get <flat text> <path…>: the string at exactly that path, empty when there is none.
+_hf_flat_get() {
+  local flat="$1" key line; shift
+  key="$(printf '%s\t' "$@")"
+  while IFS= read -r line; do
+    case "$line" in "$key"*) line="${line#"$key"}"; case "$line" in *$'\t'*) ;; *) printf '%s' "$line"; return 0 ;; esac ;; esac
+  done <<<"$flat"
+  return 0
+}
+
+# Results of hf_signed_release (bare 64-hex, or empty when the signed entry does not name that one).
+HF_REL_HUB=""; HF_REL_WEB=""; HF_REL_UPDATER=""; HF_REL_AGENT_AMD64=""; HF_REL_AGENT_ARM64=""; HF_REL_HOSTFILES=""
+HF_REL_ERROR=""
+
+_hf_hex_or_fail() { local re='^([0-9a-f]{64})?$'; [[ "$1" =~ $re ]]; }
+
+# Read the entry at <path…> of <flat> into HF_REL_*. 1 when a value it names is not a digest.
+_hf_load_entry() {
+  local flat="$1" v; shift
+  HF_REL_HUB="$(_hf_flat_get "$flat" "$@" imageDigests hub)"
+  HF_REL_WEB="$(_hf_flat_get "$flat" "$@" imageDigests web)"
+  HF_REL_UPDATER="$(_hf_flat_get "$flat" "$@" imageDigests updater)"
+  HF_REL_AGENT_AMD64="$(_hf_flat_get "$flat" "$@" agentSha256 amd64)"
+  HF_REL_AGENT_ARM64="$(_hf_flat_get "$flat" "$@" agentSha256 arm64)"
+  HF_REL_HOSTFILES="$(_hf_flat_get "$flat" "$@" hostFilesDigest)"
+  # The agent's are free text in the manifest schema; one that is not a digest was never usable and is simply not there.
+  _hf_hex_or_fail "$HF_REL_AGENT_AMD64" || HF_REL_AGENT_AMD64=""
+  _hf_hex_or_fail "$HF_REL_AGENT_ARM64" || HF_REL_AGENT_ARM64=""
+  for v in "$HF_REL_HUB" "$HF_REL_WEB" "$HF_REL_UPDATER" "$HF_REL_HOSTFILES"; do _hf_hex_or_fail "$v" || return 1; done
+}
+
+# _hf_job_agrees <hub> <web> <hostfiles> <amd64> <arm64>: 0 when every digest the job names is the one just loaded.
+_hf_job_agrees() {
+  [ -z "${1:-}" ] || [ "$1" = "$HF_REL_HUB" ] || return 1
+  [ -z "${2:-}" ] || [ "$2" = "$HF_REL_WEB" ] || return 1
+  [ -z "${3:-}" ] || [ "$3" = "$HF_REL_HOSTFILES" ] || return 1
+  [ -z "${4:-}" ] || [ "$4" = "$HF_REL_AGENT_AMD64" ] || return 1
+  [ -z "${5:-}" ] || [ "$5" = "$HF_REL_AGENT_ARM64" ] || return 1
+}
+
+# _hf_signed_json <url> <max bytes>: download <url> and <url>.sig, verify, and print the flattened document.
+# 1 = could not be downloaded, 2 = the signature (or the document itself) is not good.
+_hf_signed_json() {
+  local url="$1" max="$2" work rc=0
+  work="$(mktemp -d)" || return 1
+  if ! hf_fetch "$url" "$work/doc" "$max" || ! hf_fetch "$url.sig" "$work/doc.sig" 512; then rc=1
+  elif ! hf_verify_sig "$work/doc" "$work/doc.sig" "$HF_KEY"; then rc=2
+  else _hf_json_flat "$work/doc" || rc=2
+  fi
+  rm -rf "$work"
+  return "$rc"
+}
+
+# hf_signed_release <version> [<job hub> <job web> <job hostfiles> <job agent amd64> <job agent arm64>]
+#   0  HF_REL_* hold what the publisher signed for <version>, and nothing the job names contradicts it
+#   1  refused: HF_REL_ERROR says why (no signed metadata, a bad signature, no such release, a digest that differs)
+# Two channels can carry the same version; the entry the job agrees with is taken, the first one when the job names nothing.
+hf_signed_release() {
+  local version="$1" rc=0 flat line channel seen=0 official=0; shift
+  local tab=$'\t'
+  HF_REL_HUB=""; HF_REL_WEB=""; HF_REL_UPDATER=""; HF_REL_AGENT_AMD64=""; HF_REL_AGENT_ARM64=""; HF_REL_HOSTFILES=""; HF_REL_ERROR=""
+  hf_version_ok "$version" || { HF_REL_ERROR="invalid target version"; return 1; }
+  _hf_hex_or_fail "${3:-}" || { HF_REL_ERROR="invalid host files digest"; return 1; }
+  hf_resolve_source || rc=$?
+  case "$rc" in
+    0) ;;
+    2) HF_REL_ERROR="update checks are disabled (TUGRA_UPDATE_CHECKS=0), so the release cannot be checked against its signature (TUGRA_RELEASE_CHECK=0 in .env skips this check)"; return 1 ;;
+    *) HF_REL_ERROR="cannot check the release's signature: set UPDATE_MANIFEST_URL (https) together with UPDATE_PUBLISHER_KEY in .env, or neither (TUGRA_RELEASE_CHECK=0 in .env skips this check)"; return 1 ;;
+  esac
+  [ "$HF_KEY" != "$HF_OFFICIAL_PUBLISHER_KEY" ] || official=1
+  command -v openssl >/dev/null 2>&1 || { HF_REL_ERROR="this updater image has no openssl, so it cannot check the release's signature — run git pull && ./scripts/install.sh once to refresh it"; return 1; }
+  command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || { HF_REL_ERROR="this updater image has no curl/wget — run git pull && ./scripts/install.sh once to refresh it"; return 1; }
+
+  rc=0; flat="$(_hf_signed_json "$HF_MANIFEST_URL" "$HF_MAX_VERSIONS_BYTES")" || rc=$?
+  case "$rc" in
+    0) ;;
+    1) HF_REL_ERROR="could not download the signed release manifest from $HF_MANIFEST_URL (the updater container itself must reach it; TUGRA_RELEASE_CHECK=0 in .env skips this check)"; return 1 ;;
+    *) HF_REL_ERROR="the release manifest's signature does not verify"; return 1 ;;
+  esac
+  while IFS= read -r line; do
+    case "$line" in "tugra$tab"*"${tab}version$tab$version") ;; *) continue ;; esac
+    channel="${line#"tugra$tab"}"; channel="${channel%"${tab}version$tab$version"}"
+    case "$channel" in ''|*"$tab"*) continue ;; esac
+    seen=1
+    _hf_load_entry "$flat" tugra "$channel" || { HF_REL_ERROR="the signed release manifest has a malformed digest for $version"; return 1; }
+    if _hf_job_agrees "$@"; then seen=2; break; fi
+  done <<<"$flat"
+
+  if [ "$seen" -eq 0 ]; then
+    rc=0; flat="$(_hf_signed_json "${HF_MANIFEST_URL%/*}/releases/$version/RELEASE.json" "$HF_MAX_MANIFEST_BYTES")" || rc=$?
+    case "$rc" in
+      0) ;;
+      1) HF_REL_ERROR="the publisher has no signed record of release $version"; return 1 ;;
+      *) HF_REL_ERROR="the signature of release $version's record does not verify"; return 1 ;;
+    esac
+    [ "$(_hf_flat_get "$flat" schema)" = "tugra-release v1" ] && [ "$(_hf_flat_get "$flat" version)" = "$version" ] \
+      || { HF_REL_ERROR="the signed record is not the one of release $version"; return 1; }
+    _hf_load_entry "$flat" || { HF_REL_ERROR="the signed record of release $version has a malformed digest"; return 1; }
+    if _hf_job_agrees "$@"; then seen=2; fi
+  fi
+  if [ "$seen" -ne 2 ]; then
+    HF_REL_ERROR="the image digests in this update job are not the ones the publisher signed for $version (check for updates again; if it stays, treat the hub as tampered with)"
+    return 1
+  fi
+  # Only a publisher of their own may sign a release without image digests (the manifest allows it); ours never does.
+  if [ -z "$HF_REL_HUB" ] || [ -z "$HF_REL_WEB" ]; then
+    HF_REL_HUB=""; HF_REL_WEB=""
+    [ "$official" -eq 0 ] || { HF_REL_ERROR="the signed release manifest names no image digests for $version"; return 1; }
+  fi
+  return 0
 }
 
 # Parse the (already signature-verified) HOSTFILES into HF_PATHS / HF_SHAS (parallel arrays). Strict: anything

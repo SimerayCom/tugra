@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { installFlockStandIn } from "./flock-stand-in";
+import { serveSignedRelease } from "./signed-release-stand-in";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -147,7 +148,7 @@ exec ${REAL_DF} "$@"
 // the script's own write check has to catch it.
 const MKTEMP_SHIM = `#!/bin/sh
 case "$1" in
-  *.stage.*) exec ${REAL_MKTEMP} "$@" ;;
+  *.stage.*|-d) exec ${REAL_MKTEMP} "$@" ;;
 esac
 if [ -n "$SHIM_ENV_FULL" ]; then
   name="\${1%XXXXXX}full$$"
@@ -237,6 +238,7 @@ function makeRig(o: RigOpts) {
         UPDATE_HEALTH_TIMEOUT: "3",
         UPDATER_REFRESH_WAIT: "0",
         TUGRA_BACKUP_DIR: join(repo, "backups"),
+        ...serveSignedRelease(join(dir, "releases"), bin, r.job === null ? null : ((r.job ?? { targetVersion: "0.2.0" }) as Record<string, string>)),
         ...(r.extra ?? {}),
       } as NodeJS.ProcessEnv,
     });

@@ -283,13 +283,24 @@ pull_agent_image() {
 
 # Pull the updater sidecar's image WITHOUT `docker compose pull` (the same containerd-store attestation failure the
 # agent hit applies to any release tag built with BuildKit provenance/SBOM): a plain `docker pull <ref>`.
-#   pull_updater_image <version> [<ref compose resolves for tugra-updater>]
+#   pull_updater_image <version> [<ref compose resolves for tugra-updater>] [<signed index digest>]
 # With a ref it is pulled as given; otherwise <repo>:<version>. UPDATER_IMAGE_REPO overrides the repository.
+# With a 64-hex digest and a ref in that repository, exactly that image is pulled and the ref is made to point at it (this is
+# the container that holds the Docker socket, so a moved tag must not decide what it runs). A ref in another repository is the
+# operator's own image, which no publisher digest describes: it is pulled as given.
 # Returns 0 only when the image is usable locally.
 pull_updater_image() {
-  local ref="${2:-}"
-  [ -n "$ref" ] || ref="${UPDATER_IMAGE_REPO:-ghcr.io/simeraycom/tugra-updater}:${1:-latest}"
-  docker pull "$ref" >/dev/null
+  local ref="${2:-}" digest="${3:-}" repo="${UPDATER_IMAGE_REPO:-ghcr.io/simeraycom/tugra-updater}" id
+  [ -n "$ref" ] || ref="$repo:${1:-latest}"
+  case "$ref" in "$repo":*@*) digest="" ;; "$repo":*) ;; *) digest="" ;; esac
+  if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+    docker pull "$ref" >/dev/null
+    return $?
+  fi
+  docker pull "$repo@sha256:$digest" >/dev/null || return 1
+  id="$(docker image inspect -f '{{.Id}}' "$repo@sha256:$digest" 2>/dev/null | tr -d '[:space:]')"
+  [ -n "$id" ] || return 1
+  docker tag "$id" "$ref"
 }
 
 # --- disk preflight -------------------------------------------------------------------------------------------------

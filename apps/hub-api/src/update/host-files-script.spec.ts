@@ -5,6 +5,9 @@ import { dirname, join } from "node:path";
 import { generateKeyPairSync } from "node:crypto";
 import { HOST_FILES_HEADER, buildHostFilesManifest, hostFilesDigest, sha256Hex } from "./host-files";
 import { derivePublicKeyB64, seedToPrivateKey, signDetached } from "./manifest-merge";
+import { buildReleaseRecord, canonicalizeReleaseRecord } from "./release-record";
+import { UPDATER_DIGEST, entryForJob, publishVersions } from "./signed-release-stand-in";
+import type { ChannelEntry } from "./update-manifest";
 
 /**
  * Drives the REAL scripts/update.sh + scripts/lib/hostfiles.sh end to end (non-dry, PATH shims for docker,
@@ -68,6 +71,12 @@ interface Rig {
   pub: string;
   priv: ReturnType<typeof keypair>["priv"];
   envText: string;
+  /** true: the test published its own versions.json; otherwise each run publishes the one an honest hub read before it queued the job. */
+  ownVersions?: boolean;
+}
+const site = (rig: Rig) => join(rig.dir, "site");
+function publishForJob(rig: Rig, job: Record<string, string>) {
+  if (!rig.ownVersions) publishVersions(site(rig), rig.priv, { beta: entryForJob(job) });
 }
 
 const ENV_LINES = ["POSTGRES_PASSWORD=s3cr3t-do-not-touch", "JWT_ACCESS_SECRET=abc/def+ghi==", "HUB_PUBLIC_URL=https://hub.example.com", "CUSTOM_SETTING=keep me"];
@@ -115,7 +124,7 @@ case "$1" in
     if [ -n "$SHIM_UNHEALTHY_FIRST" ] && [ "$n" -lt 2 ]; then echo unhealthy; exit 0; fi
     if [ -n "$SHIM_UNHEALTHY_WHEN_STUCK" ] && [ -e "$SHIM_STATE.stuck" ]; then echo unhealthy; exit 0; fi
     echo healthy; exit 0 ;;
-  image) [ -n "$SHIM_IMAGE_MISSING" ] && exit 1; case "$*" in *Labels*) echo "\${SHIM_IMG_LABEL:-0.2.0}"; exit 0 ;; esac; echo "\$SHIM_UPDATER_WANT_ID"; exit 0 ;;
+  image) [ -n "$SHIM_IMAGE_MISSING" ] && exit 1; case "$*" in *"{{.Id}}"*@sha256:*) echo "sha256:pulled"; exit 0 ;; esac; case "$*" in *Labels*) echo "\${SHIM_IMG_LABEL:-0.2.0}"; exit 0 ;; esac; echo "\$SHIM_UPDATER_WANT_ID"; exit 0 ;;
   pull) [ -n "$SHIM_UPDATER_PULL_FAIL" ] && [[ "$2" == *tugra-updater* ]] && exit 1; exit 0 ;;
   run|rm) [ -n "$SHIM_RUN_FAIL" ] && [ "$1" = run ] && exit 1; exit 0 ;;
   compose)
@@ -193,6 +202,7 @@ done
 echo "curl $url" >> "$SHIM_LOG"
 case "$url" in
   ${BASE_URL}/host/*) src="$SHIM_REL/\${url#${BASE_URL}/host/}" ;;
+  ${BASE_URL}/*) src="$SHIM_REL/../site/\${url#${BASE_URL}/}" ;;
   *) exit 22 ;;
 esac
 [ -f "$src" ] || exit 22
@@ -240,6 +250,7 @@ function unchangedFiles(rig: Rig): Record<string, string> {
 
 function run(rig: Rig, job: Record<string, string>, env: Record<string, string> = {}, extraArgs: string[] = ["--watch"]) {
   writeFileSync(rig.log, "");
+  publishForJob(rig, job);
   const r = spawnSync(BASH, [join(rig.repo, "scripts", "update.sh"), ...extraArgs], {
     encoding: "utf8",
     env: {
@@ -262,7 +273,7 @@ const read = (rig: Rig, p: string) => readFileSync(join(rig.repo, p), "utf8");
 const leftovers = (rig: Rig) => readdirSync(rig.repo, { recursive: true } as never).map(String).filter((f) => /update-staging|tugra-new/.test(f) && !/staging\.(stale|fresh)/.test(f));
 const statusLines = (log: string) => log.split("\n").filter((l) => l.includes("SET instance:update:status"));
 const finalStatus = (log: string) => statusLines(log).pop() ?? "";
-const fileCurls = (log: string) => log.split("\n").filter((l) => l.startsWith("curl ") && !/HOSTFILES/.test(l));
+const fileCurls = (log: string) => log.split("\n").filter((l) => l.startsWith(`curl ${BASE_URL}/host/`) && !/HOSTFILES/.test(l));
 
 suite("update.sh applying a release's compose + scripts (end to end)", () => {
   it("happy path: verified files replace the checkout atomically, .env keeps every line, rollback copies are saved, status done", () => {
@@ -406,9 +417,11 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
     it("the new image is pulled BEFORE the helper is scheduled, so the recreate is a quick local swap", () => {
       const rig = makeRig();
       const { log } = run(rig, {}, stale);
-      expect(log).toContain("docker pull ghcr.io/simeraycom/tugra-updater:0.2.0"); // a plain pull, never `compose pull`
+      const pull = `docker pull ghcr.io/simeraycom/tugra-updater@sha256:${UPDATER_DIGEST}`; // a plain pull of the signed digest, never `compose pull`
+      expect(log).toContain(pull);
+      expect(log).toContain("docker tag sha256:pulled ghcr.io/simeraycom/tugra-updater:0.2.0"); // the ref compose resolves now is that image
       expect(log).not.toMatch(/docker compose .* pull tugra-updater/);
-      expect(log.indexOf("docker pull ghcr.io/simeraycom/tugra-updater:0.2.0")).toBeLessThan(log.indexOf("docker run "));
+      expect(log.indexOf(pull)).toBeLessThan(log.indexOf("docker run "));
       expect(log.indexOf("docker run ")).toBeLessThan(log.indexOf("BLPOP"));
     });
 
@@ -458,6 +471,166 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
     });
   });
 
+  describe("the signature gate: only digests the publisher signed are installed, whatever the job says", () => {
+    const hx = (c: string) => c.repeat(64);
+    const SIGNED = { hubDigest: hx("a"), webDigest: hx("b"), agentAmd64Digest: hx("c"), agentArm64Digest: hx("c") };
+    const entry = (over: Record<string, string> = {}) => entryForJob({ targetVersion: "0.2.0", ...SIGNED, ...over });
+    const signedRig = (channels: Record<string, Record<string, unknown>>, extraEnv: string[] = []) => {
+      const rig = makeRig(extraEnv);
+      rig.ownVersions = true;
+      publishVersions(site(rig), rig.priv, channels);
+      return rig;
+    };
+    const refused = (rig: Rig, log: string, why: RegExp) => {
+      expect(finalStatus(log)).toMatch(/"phase":"failed"/);
+      expect(finalStatus(log)).toMatch(why);
+      expect(finalStatus(log)).toContain("nothing was changed");
+      expect(log).not.toContain("docker pull");
+      expect(log).not.toMatch(/docker compose .* pull /);
+      expect(log).not.toContain("up -d");
+      expect(log).not.toContain("pg_dump");
+      expect(log).toContain("DEL instance:update:lock");
+      expect(readFileSync(rig.envFile, "utf8")).toBe(rig.envText);
+    };
+    /** releases/<served as>/RELEASE.json, built by the module the release runner uses. */
+    const publishRecord = (rig: Rig, servedAs: string, version: string, priv = rig.priv) => {
+      const e = { ...entry(), version, imageDigests: { hub: SIGNED.hubDigest, web: SIGNED.webDigest, updater: UPDATER_DIGEST, agent: hx("d") }, hostFilesDigest: publish(rig, version, unchangedFiles(rig)) };
+      const body = canonicalizeReleaseRecord(buildReleaseRecord(e as ChannelEntry, "beta", "1".repeat(40)));
+      const dir = join(site(rig), "releases", servedAs);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "RELEASE.json"), body);
+      writeFileSync(join(dir, "RELEASE.json.sig"), signDetached(priv, body) + "\n");
+    };
+
+    it("a job naming another hub, web, agent or host files digest is refused before anything is touched", () => {
+      const forgeries: Record<string, string>[] = [{ hubDigest: hx("9") }, { webDigest: hx("9") }, { agentAmd64Digest: hx("9") }, { agentArm64Digest: hx("9") }, { hostFilesDigest: hx("9") }, { hubDigest: "not-a-digest" }];
+      for (const forged of forgeries) {
+        const rig = signedRig({ beta: entry() });
+        const { log } = run(rig, { targetVersion: "0.2.0", ...SIGNED, ...forged });
+        refused(rig, log, /are not the ones the publisher signed for 0\.2\.0/);
+      }
+    });
+
+    it("a job that names no digest (so a moved tag would decide) is pinned to the signed ones: hub, web, agent and the updater itself", () => {
+      const rig = signedRig({ beta: entry() });
+      const { log } = run(rig, { targetVersion: "0.2.0" }, { SHIM_UPDATER_WANT: "ghcr.io/simeraycom/tugra-updater:0.2.0" });
+      expect(finalStatus(log)).toContain('"phase":"done"');
+      const env = readFileSync(rig.envFile, "utf8");
+      expect(env).toContain(`TUGRA_HUB_DIGEST=${SIGNED.hubDigest}\n`);
+      expect(env).toContain(`TUGRA_WEB_DIGEST=${SIGNED.webDigest}\n`);
+      expect(log).toContain(`docker pull ghcr.io/simeraycom/tugra-updater@sha256:${UPDATER_DIGEST}`);
+      expect(log).not.toMatch(/docker pull \S+:0\.2\.0/); // nothing is pulled by tag
+    });
+
+    it("a version the publisher never signed is refused", () => {
+      const rig = signedRig({ beta: { ...entry(), version: "0.1.9" } });
+      refused(rig, run(rig, { targetVersion: "0.2.0", ...SIGNED }).log, /no signed record of release 0\.2\.0/);
+    });
+
+    it("a manifest signed by another key, changed after signing, or not reachable is refused", () => {
+      const other = signedRig({});
+      publishVersions(site(other), keypair().priv, { beta: entry() });
+      refused(other, run(other, { targetVersion: "0.2.0", ...SIGNED }).log, /signature does not verify/);
+
+      const edited = signedRig({ beta: entry() });
+      const file = join(site(edited), "versions.json");
+      writeFileSync(file, readFileSync(file, "utf8").split(SIGNED.hubDigest).join(hx("9")));
+      refused(edited, run(edited, { targetVersion: "0.2.0", ...SIGNED, hubDigest: hx("9") }).log, /signature does not verify/);
+
+      const gone = signedRig({ beta: entry() });
+      rmSync(site(gone), { recursive: true });
+      refused(gone, run(gone, { targetVersion: "0.2.0", ...SIGNED }).log, /could not download the signed release manifest/);
+    });
+
+    it("when versions.json has moved on, the release's own permanent record is used, and it is checked just as hard", () => {
+      const newer = { beta: { ...entry(), version: "0.3.0" } };
+      const ok = signedRig(newer);
+      publishRecord(ok, "0.2.0", "0.2.0");
+      const { log } = run(ok, { targetVersion: "0.2.0", hubDigest: SIGNED.hubDigest, webDigest: SIGNED.webDigest });
+      expect(finalStatus(log)).toContain('"phase":"done"');
+      expect(readFileSync(ok.envFile, "utf8")).toContain(`TUGRA_HUB_DIGEST=${SIGNED.hubDigest}\n`);
+
+      const forged = signedRig(newer);
+      publishRecord(forged, "0.2.0", "0.2.0");
+      refused(forged, run(forged, { targetVersion: "0.2.0", ...SIGNED, hubDigest: hx("9") }).log, /are not the ones the publisher signed/);
+
+      const swapped = signedRig(newer);
+      publishRecord(swapped, "0.2.0", "0.1.5");
+      refused(swapped, run(swapped, { targetVersion: "0.2.0" }).log, /is not the one of release 0\.2\.0/);
+
+      const otherKey = signedRig(newer);
+      publishRecord(otherKey, "0.2.0", "0.2.0", keypair().priv);
+      refused(otherKey, run(otherKey, { targetVersion: "0.2.0" }).log, /record does not verify/);
+    });
+
+    it("one version in two channels: the entry the job agrees with is used; a digest from neither is refused", () => {
+      const channels = { beta: entry(), stable: entry({ hubDigest: hx("7") }) };
+      const rig = signedRig(channels);
+      const { log } = run(rig, { targetVersion: "0.2.0", hubDigest: hx("7"), webDigest: SIGNED.webDigest });
+      expect(finalStatus(log)).toContain('"phase":"done"');
+      expect(readFileSync(rig.envFile, "utf8")).toContain(`TUGRA_HUB_DIGEST=${hx("7")}\n`);
+      const no = signedRig(channels);
+      refused(no, run(no, { targetVersion: "0.2.0", hubDigest: hx("9"), webDigest: SIGNED.webDigest }).log, /are not the ones the publisher signed/);
+    });
+
+    it("free text in the signed manifest that looks like a release entry is not one", () => {
+      const rig = signedRig({ beta: { ...entry(), version: "0.1.9", notes: `","version":"0.2.0","imageDigests":{"hub":"${hx("9")}"},"x":"\ttugra\tbeta\tversion\t0.2.0` } });
+      refused(rig, run(rig, { targetVersion: "0.2.0", hubDigest: hx("9"), webDigest: hx("9") }).log, /no signed record of release 0\.2\.0/);
+    });
+
+    it("a compose file that cannot pin images is refused instead of falling back to the tag", () => {
+      const rig = signedRig({ beta: entry() });
+      writeFileSync(join(rig.repo, "deploy", "docker-compose.yml"), "services:\n  hub-api:\n    image: ghcr.io/simeraycom/tugra-hub:${TUGRA_VERSION:-latest}\n");
+      refused(rig, run(rig, { targetVersion: "0.2.0", ...SIGNED }).log, /cannot pin the signed images/); // before the restore point
+    });
+
+    it("a release whose own compose file cannot pin images is refused before that file reaches the checkout", () => {
+      const rig = makeRig();
+      rig.ownVersions = true;
+      const digest = publish(rig, "0.2.0", { ...changedFiles(), "deploy/docker-compose.yml": "services:\n  hub-api:\n    image: ghcr.io/simeraycom/tugra-hub:${TUGRA_VERSION:-latest}\n" });
+      publishVersions(site(rig), rig.priv, { beta: entry({ hostFilesDigest: digest }) });
+      refused(rig, run(rig, { targetVersion: "0.2.0", ...SIGNED, hostFilesDigest: digest }).log, /cannot pin the signed images/);
+      expect(read(rig, "deploy/docker-compose.yml")).toBe(OLD_COMPOSE);
+    });
+
+    it("an agent or updater image the signed entry does not name is left alone, never pulled by tag; the update itself completes", () => {
+      const rig = signedRig({ beta: { version: "0.2.0", imageDigests: { hub: SIGNED.hubDigest, web: SIGNED.webDigest } } });
+      const { log, out } = run(rig, { targetVersion: "0.2.0" }, { SHIM_UPDATER_WANT: "ghcr.io/simeraycom/tugra-updater:0.2.0" });
+      expect(finalStatus(log)).toContain('"phase":"done"');
+      expect(log).not.toContain("docker pull");
+      expect(out).toContain("names no agent image for this platform");
+      expect(out).toContain("names no updater image");
+    });
+
+    it("the start-up refresh pulls no updater image the publisher did not sign; one that is already here is still used", () => {
+      const rig = signedRig({ beta: { ...entry(), version: "0.1.9" } });
+      const env = { SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0", SHIM_UPDATER_WANT: "ghcr.io/simeraycom/tugra-updater:0.2.0" };
+      const { log, out } = run(rig, {}, env);
+      expect(log).not.toContain("docker pull");
+      expect(out).toContain("not pulling the updater image");
+      expect(log).toContain("docker run ");
+    });
+
+    it("TUGRA_RELEASE_CHECK=0 in .env is the operator's opt-out: the job is believed, nothing is fetched, and the log says so", () => {
+      const rig = signedRig({ beta: entry() }, ["TUGRA_RELEASE_CHECK=0"]);
+      const { log, out } = run(rig, { targetVersion: "0.2.0", hubDigest: hx("9"), webDigest: hx("9") });
+      expect(finalStatus(log)).toContain('"phase":"done"');
+      expect(log).not.toContain("curl ");
+      expect(out).toContain("NOT checked against its signature");
+    });
+
+    it("a release signed without image digests: allowed for a publisher of your own, never for the official key", () => {
+      const rig = signedRig({ beta: { version: "0.2.0" } });
+      const check = (official: boolean) =>
+        spawnSync(BASH, ["-c", `log() { :; }; . "$1/snapshot.sh"; . "$1/hostfiles.sh"; ${official ? `HF_OFFICIAL_PUBLISHER_KEY="${rig.pub}";` : ""} hf_signed_release 0.2.0; echo "rc=$? $HF_REL_ERROR"`, "x", join(SCRIPTS, "lib")], {
+          encoding: "utf8",
+          env: { PATH: `${join(rig.dir, "bin")}:${process.env.PATH}`, ENV_FILE: rig.envFile, SHIM_LOG: rig.log, SHIM_REL: rig.rel } as NodeJS.ProcessEnv,
+        }).stdout;
+      expect(check(false)).toContain("rc=0");
+      expect(check(true)).toMatch(/rc=1 .*names no image digests/);
+    });
+  });
+
   it("FAST PATH: a checkout that already matches the release downloads no file, applies nothing, starts no helper", () => {
     const rig = makeRig();
     const digest = publish(rig, "0.2.0", unchangedFiles(rig));
@@ -465,7 +638,7 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
     const { log, out } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest });
     expect(finalStatus(log)).toContain('"phase":"done"');
     expect(fileCurls(log)).toEqual([]);
-    expect(log.split("\n").filter((l) => l.startsWith("curl ")).length).toBe(2); // HOSTFILES + HOSTFILES.sig only
+    expect(log.split("\n").filter((l) => l.startsWith("curl ")).map((l) => l.replace(`curl ${BASE_URL}/`, ""))).toEqual(["versions.json", "versions.json.sig", "host/0.2.0/HOSTFILES", "host/0.2.0/HOSTFILES.sig"]); // the two signed documents, no file
     expect(read(rig, "deploy/docker-compose.yml")).toBe(before.compose);
     expect(read(rig, "scripts/install.sh")).toBe(before.install);
     expect(existsSync(join(rig.repo, ".tugra-host-applied"))).toBe(false);
@@ -476,11 +649,11 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
     expect(leftovers(rig)).toEqual([]);
   });
 
-  it("a job with no hostFilesDigest (older release) is the legacy images-only update: no network, no file touched", () => {
+  it("a job with no hostFilesDigest (older release) is the legacy images-only update: only the signed manifest is fetched, no file touched", () => {
     const rig = makeRig();
     const { log } = run(rig, { targetVersion: "0.2.0" });
     expect(finalStatus(log)).toContain('"phase":"done"');
-    expect(log).not.toContain("curl ");
+    expect(log).not.toContain(`curl ${BASE_URL}/host/`);
     expect(read(rig, "deploy/docker-compose.yml")).toBe(OLD_COMPOSE);
   });
 
@@ -641,7 +814,7 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
       rig.envText = readFileSync(rig.envFile, "utf8");
       const digest = publish(rig, "0.2.0", changedFiles());
       const { log } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest });
-      expect(log).toContain("curl https://simeraycom.github.io/tugra/host/0.2.0/HOSTFILES"); // the official source was tried
+      expect(log).toContain("curl https://simeraycom.github.io/tugra/versions.json"); // the official source was tried
       expect(finalStatus(log)).not.toMatch(/set UPDATE_MANIFEST_URL/);
     });
 
@@ -666,7 +839,7 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
         const digest = publish(rig, "0.2.0", changedFiles());
         const { log } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest });
         expect(log).not.toContain("curl ");
-        expectRefused(rig, log, /cannot fetch the release's compose\/scripts/);
+        expectRefused(rig, log, /cannot check the release's signature: set UPDATE_MANIFEST_URL/);
       }
     });
 
@@ -850,6 +1023,7 @@ suite("update.sh and the host stack lock (lib/stacklock.sh, a kernel flock)", ()
   const runAsync = (rig: Rig, job: Record<string, string>, env: Record<string, string> = {}) =>
     new Promise<{ log: string; out: string }>((res) => {
       writeFileSync(rig.log, "");
+      publishForJob(rig, job);
       const p = spawn(BASH, [join(rig.repo, "scripts", "update.sh"), "--watch"], {
         env: { PATH: `${join(rig.dir, "bin")}:${process.env.PATH}`, ENV_FILE: rig.envFile, TUGRA_BACKUP_DIR: join(rig.repo, "backups"), SHIM_LOG: rig.log, SHIM_REL: rig.rel, SHIM_STATE: join(rig.dir, "state"), SHIM_JOB: JSON.stringify(job), UPDATE_HEALTH_TIMEOUT: "1", UPDATER_REFRESH_WAIT: "0", ...env } as NodeJS.ProcessEnv,
       });

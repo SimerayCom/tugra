@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Changed: the updater checks the release's signature itself before it installs images.** Until now the hub verified the signed release manifest and the updater believed the image digests in the job the hub queued in Redis, so whoever could write to that queue could choose the image that runs next to the Docker socket. The updater now downloads the signed metadata (`versions.json`, or the release's `RELEASE.json` when a newer release is out already), verifies it with the publisher key and pins the hub, web, agent and updater images to the digests in it. A job that names another digest, a version the publisher never signed, a bad signature or metadata that cannot be downloaded refuses the update with nothing changed. A job without digests is now pinned too instead of following the tag, and the updater's own image is pulled by digest; an agent or updater image the signed entry does not name is left as it is instead of being pulled by tag. The updater container needs outbound access to the manifest's address, which must be `https://`, and a compose file without the digest variables now needs `git pull && ./scripts/install.sh` once. A manifest of your own that names no image digests keeps updating by tag, with a warning in the updater's log. `TUGRA_RELEASE_CHECK=0` in `.env` turns the check off.
+
 ## [0.1.0-beta.99] - 2026-12-21
 
 - **Agents run fixed operations from their own catalog.** Cleanup, image removal, proxy and app start/stop, OS update checks and server scans are named operations the agent builds itself; the hub sends a signed name and arguments, not a script.

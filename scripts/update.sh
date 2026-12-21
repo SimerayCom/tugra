@@ -36,6 +36,11 @@
 # automatic rollback; the .env is never edited by that step. Without it the update is images-only, as before.
 # Optional "agentAmd64Digest" / "agentArm64Digest" (64-hex, the signed per-platform agent image manifests) let the
 # local agent be pulled by digest; without them it is pulled by tag with a plain `docker pull`.
+#
+# SIGNATURE GATE: the digests that are really used come from the publisher-signed release metadata, downloaded and verified
+# HERE (hf_signed_release in lib/hostfiles.sh). The job's are only compared with them: one that differs, a release the publisher
+# never signed, or metadata that cannot be fetched refuses the update before anything is changed, so nothing that
+# can write to this queue can choose an image. TUGRA_RELEASE_CHECK=0 in .env turns it off (the job is then believed, as before this check existed).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
@@ -356,7 +361,7 @@ wait_healthy() {
 # release), is MISSING (every release that ships digests in its manifest also carries the label, so a digest that
 # resolves to an unlabelled image is an older image someone pointed us at), or when `docker image inspect` itself
 # fails (the ref could not be resolved locally — nothing was verified). The label is self-asserted by the image, so
-# this is defence in depth behind the digest; the signature gate comes later. The (sanitised) label is left in
+# this is defence in depth behind the signed digest. The (sanitised) label is left in
 # LABEL_SEEN, the failure kind in LABEL_FAIL (mismatch | missing | inspect_failed) for the caller's message.
 # Dry-run hook: DRY_LABEL=<value> (default = the target, i.e. match; `missing` = no label; `inspect-fail`).
 LABEL_SEEN=""
@@ -587,6 +592,10 @@ refresh_local_agent() {
   arch="$(local_arch)"
   case "$arch" in amd64) digest="$amd" ;; arm64) digest="$arm" ;; esac
   is_hex64 "$digest" || digest=""
+  if [ "$SIGNED_PINS" -eq 1 ] && [ -z "$digest" ]; then
+    log "the signed release names no agent image for this platform (${arch:-unknown}) — not pulling one by tag"
+    return 1
+  fi
   if [ "$DRY" -eq 1 ]; then
     if [ -n "$digest" ]; then
       printf 'RUN: docker pull %s@sha256:%s\n' "$AGENT_IMAGE_REPO" "$digest"
@@ -605,14 +614,29 @@ refresh_local_agent() {
 }
 
 # Pre-pull the updater image the compose file names for <version> with a plain `docker pull` (never `compose pull`:
-# the updater's release tag is built with the same BuildKit attestations as the agent's, see lib/images.sh).
-# Usage: pull_updater_image_for <version>
+# the updater's release tag is built with the same BuildKit attestations as the agent's, see lib/images.sh), by its signed
+# digest when the release names one.
+# Usage: pull_updater_image_for <version> [<signed index digest>]
 pull_updater_image_for() {
   local ref=""
   if [ "$DRY" -eq 1 ]; then printf 'RUN: docker pull %s:%s\n' "$UPDATER_IMAGE_REPO" "$1"; return 0; fi
   ref="$(updater_expected_image)"
-  pull_updater_image "$1" "$ref"
+  case "${ref:-$UPDATER_IMAGE_REPO:}" in
+    "$UPDATER_IMAGE_REPO":*)
+      if [ "$SIGNED_PINS" -eq 1 ] && ! is_hex64 "${2:-}"; then
+        log "the signed release names no updater image — not pulling one by tag"
+        return 1
+      fi ;;
+    *) log "the compose file names an updater image of your own ($ref): pulled as named, no publisher digest describes it" ;;
+  esac
+  pull_updater_image "$1" "$ref" "${2:-}"
 }
+
+# 1 once this job's release was checked and its signed entry pins the hub and web images: from then on no Tugra image is pulled by
+# tag, so an entry that names no agent or updater digest means that image is left as it is, never "whatever the tag is now".
+SIGNED_PINS=0
+# The signature gate is on unless the operator turned it off (process env or .env).
+release_check_on() { [ "$(_snap_cfg TUGRA_RELEASE_CHECK 1)" != "0" ]; }
 
 # Remove Tugra's own release images older than the previous release. Opt-out: TUGRA_PRUNE_IMAGES=0 (env or .env).
 # Usage: prune_old_release_images <current (new) version> <previous version>
@@ -714,7 +738,7 @@ do_update() {
     return 0
   fi
   HF_APPLIED=0; HF_BACKUP_DIR=""; HF_CHANGED=(); HF_SCRIPTS_CHANGED=0; HF_COMPOSE_CHANGED=0; HF_VERIFIED=0; HF_LOCAL_EDITS=()
-  PINS_TOUCH_FORCE=0; HALF_STATE=0; HALF_RUNNING=""; HALF_ENV=""
+  PINS_TOUCH_FORCE=0; HALF_STATE=0; HALF_RUNNING=""; HALF_ENV=""; SIGNED_PINS=0
   _do_update "$@"
   local rc=$?
   hf_cleanup   # the private staging dir never outlives a job, whatever branch it ended on
@@ -774,6 +798,31 @@ _do_update() {
   log "updating $current -> $target"
   set_status pulling "$target"   # the hub knows no separate "snapshotting" phase; the snapshot runs under "pulling"
 
+  # SIGNATURE GATE, before anything is written or pulled: from here on every digest is the publisher's own, not the job's.
+  local updaterDigest=""
+  if ! release_check_on; then
+    log "WARNING: TUGRA_RELEASE_CHECK=0 — the release is NOT checked against its signature"
+  elif [ "$DRY" -eq 1 ]; then
+    printf 'RUN: check release %s and its image digests against the signed release manifest\n' "$target"
+  elif ! declare -F hf_signed_release >/dev/null 2>&1; then
+    log "scripts/lib/hostfiles.sh has no release check — aborting, nothing was changed"
+    fail_update "$target" "update refused: the updater's scripts are incomplete (run git pull && ./scripts/install.sh); nothing was changed"
+    return 0
+  elif ! hf_signed_release "$target" "$hubDigest" "$webDigest" "$hostDigest" "$agentAmd64" "$agentArm64"; then
+    log "release check: $HF_REL_ERROR — aborting, nothing was changed"
+    fail_update "$target" "update refused: $HF_REL_ERROR; nothing was changed"
+    return 0
+  else
+    hubDigest="$HF_REL_HUB"; webDigest="$HF_REL_WEB"; hostDigest="$HF_REL_HOSTFILES"
+    agentAmd64="$HF_REL_AGENT_AMD64"; agentArm64="$HF_REL_AGENT_ARM64"; updaterDigest="$HF_REL_UPDATER"
+    if [ -n "$hubDigest" ]; then
+      SIGNED_PINS=1
+      log "release check: $target is signed by the publisher"
+    else
+      log "WARNING: your publisher signed release $target without image digests — pulling by tag"
+    fi
+  fi
+
   # DISK PREFLIGHT, before anything is written or pulled: room for the target images in the Docker data root and for
   # the bookkeeping in the install dir. When short, the safe image cleanup runs once and it is measured again; still
   # short = refuse here with the numbers, nothing touched (lib/images.sh disk_preflight).
@@ -805,6 +854,18 @@ _do_update() {
     fi
   else
     log "this release publishes no signed compose/scripts (images-only update; changes to them still need git pull + install.sh)"
+  fi
+
+  # A compose file without the digest variables would pull whatever the tag points at, and the release check would mean nothing. Looked at
+  # in the file the pull will use (the release's own when it replaces the checkout's), while nothing has changed yet.
+  if [ "$SIGNED_PINS" -eq 1 ]; then
+    local pullCompose="$COMPOSE_FILE"
+    if [ "$HF_COMPOSE_CHANGED" -eq 1 ]; then pullCompose="$HF_STAGE/files/deploy/docker-compose.yml"; fi
+    if ! grep -q 'TUGRA_HUB_DIGEST' "$pullCompose" 2>/dev/null || ! grep -q 'TUGRA_WEB_DIGEST' "$pullCompose" 2>/dev/null; then
+      log "the compose file cannot pin the signed images — aborting, nothing was changed"
+      fail_update "$target" "update refused: this checkout's compose file cannot pin the signed images (run git pull && ./scripts/install.sh); nothing was changed"
+      return 0
+    fi
   fi
 
   # MANDATORY restore point BEFORE anything changes: the new hub runs `prisma migrate deploy` on boot and
@@ -932,7 +993,7 @@ _do_update() {
       log "warning: could not refresh the local agent (the update itself is fine; the hub retries it on its own, or re-run scripts/install.sh)"
     fi
   fi
-  pull_updater_image_for "$target" || log "warning: could not pre-pull the updater image"
+  pull_updater_image_for "$target" "$updaterDigest" || log "warning: could not pre-pull the updater image"
 
   set_status done "$target"
   redis DEL "instance:update:recovery_required" # a verified update clears any stale recovery marker
@@ -1123,7 +1184,15 @@ catch_up_updater() {
   last="$(redis GET "$UPDATER_REFRESH_KEY" 2>/dev/null || true)"
   if [ "$last" = "$want" ]; then return 0; fi
   log "the running updater image is not $want — refreshing it before taking jobs"
-  pull_updater_image_for "${want##*:}" || log "warning: could not pull the updater image"
+  # Same gate as an update: pulled only by the digest the publisher signed. Without one nothing is pulled, and the refresh below
+  # goes on only when the image is already here (the installer pulled it).
+  if ! release_check_on; then
+    pull_updater_image_for "${want##*:}" || log "warning: could not pull the updater image"
+  elif declare -F hf_signed_release >/dev/null 2>&1 && hf_signed_release "${want##*:}" && [ -n "$HF_REL_UPDATER" ]; then
+    pull_updater_image_for "${want##*:}" "$HF_REL_UPDATER" || log "warning: could not pull the updater image"
+  else
+    log "not pulling the updater image: ${HF_REL_ERROR:-the signed release names no digest for it}"
+  fi
   refresh_updater_self
   # The helper recreates this container in a few seconds; keep out of the queue until then. If it could not
   # be started (or never fires) carry on with the old updater.

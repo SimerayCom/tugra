@@ -187,7 +187,7 @@ secrets, server names, IPs or personal data unless noted.
 | --- | --- | --- | --- |
 | Agent ↔ hub (WSS, signed commands) | On (core function) | n/a — the product | `agent-gateway/`, `scripts/agent-bootstrap` |
 | **Anonymous usage stats** → `TUGRA_STATS_URL` (default `api.tugra.io`) | **On (opt-out)** | `TUGRA_STATS=0` / `install.sh --no-stats` / Settings toggle | `telemetry/telemetry.service.ts` |
-| Signed update-manifest check → `UPDATE_MANIFEST_URL` (default `simeraycom.github.io/tugra/versions.json`) | **On (opt-out)** — hourly + on panel open; ~2 KB GET, no identifiers. Applying an update additionally GETs the release's signed `host/<version>/` compose/script files from the same origin (only on an actual update, no identifiers) | `TUGRA_UPDATE_CHECKS=0` / `install.sh --no-update-checks`; interval `UPDATE_CHECK_INTERVAL_MIN` | `update/update-check.scheduler.service.ts`, `update/update.service.ts`, `scripts/lib/hostfiles.sh` |
+| Signed update-manifest check → `UPDATE_MANIFEST_URL` (default `simeraycom.github.io/tugra/versions.json`) | **On (opt-out)** — hourly + on panel open; ~2 KB GET, no identifiers. Applying an update makes the sidecar GET the same manifest (or the release's signed `releases/<version>/RELEASE.json`) and the release's signed `host/<version>/` compose/script files from the same origin (only on an actual update, no identifiers) | `TUGRA_UPDATE_CHECKS=0` / `install.sh --no-update-checks`; interval `UPDATE_CHECK_INTERVAL_MIN` | `update/update-check.scheduler.service.ts`, `update/update.service.ts`, `scripts/lib/hostfiles.sh` |
 | ACME / Let's Encrypt (issue TLS certs) | Only when you enable SSL for a domain | per-app/domain | `dns/`, `deploy/` |
 | App favicon for the resource icon → the app's own configured domain | Only when the panel shows an app with a domain; cached 7 days | public addresses only, 100 KB cap, 3 s timeout; the browser never contacts the site | `applications/favicon-fetcher.ts` |
 | Remote template catalog | Off — opt-in, signature-verified | `CATALOG_SOURCE_URL` + `CATALOG_PUBLISHER_KEY` | `catalog/` |
@@ -227,7 +227,8 @@ One `POST https://api.tugra.io/v1/hubs/report` per day (the first about a minute
 
 The one-click / auto self-update runs through a deliberately minimal `tugra-updater` sidecar with a fixed
 command set; the hub verifies the release manifest's ed25519 signature and refuses downgrades/channel-skips
-before queueing anything. The same verified manifest supplies the per-arch agent image digests, so with checks on
+before queueing anything. The sidecar then checks the signed release metadata again by itself and installs only the image
+digests it finds there, whatever the queued job says. The same verified manifest supplies the per-arch agent image digests, so with checks on
 new agent installs are digest-pinned by default. The sidecar's docker-socket surface is documented in
 [SECURITY.md](../SECURITY.md); the publisher/signing side (how the signed manifest is produced) is in
 [Releasing](RELEASING.md).

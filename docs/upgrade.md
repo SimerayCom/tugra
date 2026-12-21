@@ -191,6 +191,23 @@ Notes:
   `git fetch --tags && git checkout v<newer>`).
 - The sidecar records what it applied in `.tugra-host-applied`. Re-running `bootstrap.sh` also resets the applied
   files that still match that record.
+- Before all of this the sidecar checks **which images** the release is: it downloads `versions.json` + `.sig` itself (or
+  `releases/<version>/RELEASE.json` + `.sig` when the manifest already names a newer release), verifies the signature and
+  pins hub, web, agent and updater to the digests in it. The update is refused, with nothing changed, when the signature does
+  not verify, when the publisher never signed that version, when the metadata cannot be downloaded, or when the queued job
+  names a different digest. An image the signed entry does not name (agent or updater) is left as it is. If the last one does not go away after checking for updates again, look into who can write to
+  the hub's Redis. `TUGRA_RELEASE_CHECK=0` in `.env` turns the check off (not recommended).
+  What this means in practice:
+  - `UPDATE_MANIFEST_URL` must be a plain `https://` address (no `?` or `#`) for every update now, also one that changes only
+    images.
+  - A checkout whose compose file has no `TUGRA_HUB_DIGEST` / `TUGRA_WEB_DIGEST` cannot be updated in the app any more: run
+    `git pull && ./scripts/install.sh` once.
+  - `releases/<version>/RELEASE.json` exists from the release that introduced it on; for an older release only the current
+    `versions.json` entry can vouch, so such an update is refused if the manifest moved on between the check and the update
+    (check again and update to the newer release).
+  - At start-up the updater replaces its own image only with one the publisher signed for the version in `.env`; when that
+    cannot be checked (offline, `latest`, a version the manifest no longer lists) it keeps running as it is until the next
+    update or `install.sh`.
 - The updater image needs `curl` and `openssl` to verify files; it has them from the release that introduced this
   feature. An older updater image refuses a release that changes compose/scripts ("run `git pull && ./scripts/install.sh`
   once to refresh it") instead of applying anything unverified.
@@ -198,7 +215,8 @@ Notes:
   `--build`), a release that needs a brand-new `.env` setting, and a release whose compose file changes or adds a service
   other than `hub-api`, `web`, `agent` and `tugra-updater`.
 - A custom `UPDATE_MANIFEST_URL` mirror must be https and must also host `host/<version>/` (the `HOSTFILES`,
-  `HOSTFILES.sig` and the files) next to `versions.json`, i.e. copy the whole `gh-pages` tree, not only the manifest.
+  `HOSTFILES.sig` and the files) and `releases/<version>/` next to `versions.json`, i.e. copy the whole `gh-pages` tree, not
+  only the manifest. The **updater container** downloads them, so it needs outbound access to that address, not only the hub.
   When a release carries `hostFilesDigest` and that location cannot be fetched, the update is refused with nothing
   changed; it is never silently reduced to an images-only update.
 - `.env` values may be quoted (`UPDATE_MANIFEST_URL=""` means unset, `TUGRA_UPDATE_CHECKS="0"` means off), the same way
@@ -249,6 +267,7 @@ OAuth app to that address, or set `GITHUB_OAUTH_CALLBACK_URL` to the URL you alr
 | `TUGRA_UPDATE_CHECKS` | `0` turns update checks off for this deployment (`install.sh --no-update-checks`); unset or `1` = on. |
 | `UPDATE_MANIFEST_URL` | URL of the signed `versions.json` (the `.sig` is fetched alongside it). Official builds: `https://simeraycom.github.io/tugra/versions.json`. |
 | `UPDATE_PUBLISHER_KEY` | The publisher's ed25519 public key (base64), used to verify the manifest. Official builds: `MCowBQYDK2VwAyEA4+vvlIQS9SWHEKc0Fo1UD2ZW+DSl0AJA9hOK5NeiXBE=`. |
+| `TUGRA_RELEASE_CHECK` | `0` makes the updater install what the queued job names without checking it against the signed release metadata. Unset or `1` = checked. |
 | `UPDATE_CHECK_INTERVAL_MIN` | Minutes between background version checks (default 60 = hourly). Opening the panel also triggers a check when the last one is stale. |
 | `UPDATE_CHANGELOG_URL` | Optional changelog URL surfaced next to an available update. |
 

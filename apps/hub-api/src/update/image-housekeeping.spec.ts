@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { installFlockStandIn } from "./flock-stand-in";
+import { serveSignedRelease } from "./signed-release-stand-in";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -498,7 +499,7 @@ exit 0
       );
       const r = spawnSync(BASH, [join(repo, "scripts", "update.sh"), "--watch"], {
         encoding: "utf8",
-        env: { ...shim.env, ENV_FILE: envFile, SHIM_STATE: join(dir, "state"), SHIM_PULL_VER: "0.1.0-beta.19", UPDATE_HEALTH_TIMEOUT: "1", UPDATER_REFRESH_WAIT: "0" } as NodeJS.ProcessEnv,
+        env: { ...shim.env, ...serveSignedRelease(join(dir, "releases"), shim.bin, { targetVersion: "0.1.0-beta.19", agentAmd64Digest: D, agentArm64Digest: D }), ENV_FILE: envFile, SHIM_STATE: join(dir, "state"), SHIM_PULL_VER: "0.1.0-beta.19", UPDATE_HEALTH_TIMEOUT: "1", UPDATER_REFRESH_WAIT: "0" } as NodeJS.ProcessEnv,
       });
       const log = readFileSync(shim.log, "utf8");
       expect(log).toContain('"phase":"done"');
