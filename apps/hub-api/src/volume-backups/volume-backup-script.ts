@@ -299,8 +299,17 @@ export function buildVolumeRestoreScript(
   dest: DestinationSpec,
   restoreId: string,
 ): string {
-  // this restores OUR OWN backup → ownership is preserved (tarFlags "")
-  return [...stageBackup(appId, volumeName, filename, dest), ...safeWipeExtract(dockerVolume, restoreId, "")].join("\n");
+  // this restores OUR OWN backup → ownership is preserved (tarFlags ""). The backup is fetched and decoded first, with the app still
+  // running; only then are the containers that mount the volume stopped for the overwrite, and started again whatever happens (as
+  // stop-copy-start does for a backup): an app writing into the volume while it is replaced leaves neither its data nor the backup's.
+  // A container that does not start again ends the run with 75 (the data is restored; the app needs starting).
+  return [
+    ...stageBackup(appId, volumeName, filename, dest),
+    ...quiesceLines(dockerVolume, restoreId),
+    // the restore's own exit code is kept; 75 only when the restore itself succeeded and a container did not start again
+    `trap 'rc=$?; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`,
+    ...safeWipeExtract(dockerVolume, restoreId, ""),
+  ].join("\n");
 }
 
 /**

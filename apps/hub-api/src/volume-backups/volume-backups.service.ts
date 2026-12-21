@@ -13,7 +13,7 @@ import { appVolumeName } from "../deploy/deploy-script";
 import { backupVolumesOf } from "./backup-volumes";
 import { ComposeDumpSchema, ComposeDumpsSchema, composeDumpsProblem, parseComposeDumps, type ComposeDump } from "./compose-dumps";
 import { composeProject } from "../deploy/compose-script";
-import { buildComposeDumpRestoreScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
+import { buildComposeDumpRestoreScript, buildQuiesceRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
 import { VolumeBackupRunnerService } from "./volume-backup-runner.service";
 import { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
@@ -180,6 +180,8 @@ export class VolumeBackupsService {
         // Agent offline / hub timeout / disconnect: the outcome is unknown and is NOT a success. A timeout
         // after dispatch may have left the volume mid-restore (the snapshot volume survives for recovery).
         await this.audit.log({ actor: userId, action: "app.volume_restore_failed", target: appId, meta: { backupId, restoreId, rbVolume, error: "dispatch" } });
+        // the containers the restore stopped (its own marker): started again now if the server answers, else by the next backup or restore
+        if (!item?.dump && target) await this.agentWs.sendCommand(app.serverId, buildQuiesceRecoverScript(target, restoreId), "backup", 120_000).catch(() => undefined);
         throw e;
       }
       // A failed restore must NEVER be recorded as success. The script exits 0 ONLY from its success branch
@@ -187,6 +189,8 @@ export class VolumeBackupsService {
       // CODE — not an end-of-output marker the agent's output cap could truncate away.
       if (r.exitCode !== 0) {
         await this.audit.log({ actor: userId, action: "app.volume_restore_failed", target: appId, meta: { backupId, restoreId, rbVolume, exitCode: r.exitCode } });
+        // 75 = restored, but a container stopped for it did not start again (its id stays recorded for the next run to retry)
+        if (r.exitCode === 75) throw new BadGatewayException("the volume was restored, but a container of the app that was stopped for it did not start again; start or redeploy the app");
         // 5 + marker = the gpg preflight stopped it before anything was touched (no snapshot volume exists).
         if (r.exitCode === 5 && r.output.includes("TUGRA_GPG_MISSING")) {
           throw new BadGatewayException("volume restore failed: gpg is not installed on the host (install gnupg); the existing volume data was untouched");

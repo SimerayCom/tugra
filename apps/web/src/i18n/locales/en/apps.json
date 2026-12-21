@@ -13,7 +13,7 @@
   "volRestoring": "Restoring…",
   "volBackupDone": "Volume backup completed",
   "volBackupFailed": "Volume backup failed — open the run details for the reason",
-  "volRestoreConfirm": "Restore this backup? It overwrites the current contents of this volume. If it holds a database captured while running, the restored data may be inconsistent or need recovery on first start. File contents, modes, owners and timestamps are restored; symlink ownership and directory timestamps are not.",
+  "volRestoreConfirm": "Restore this backup? It overwrites the current contents of this volume. The app's containers that use it are stopped while it is overwritten and started again afterwards. If it holds a database captured while running, the restored data may be inconsistent or need recovery on first start. File contents, modes, owners and timestamps are restored; symlink ownership and directory timestamps are not.",
   "dumpRestoreConfirm": "Restore this database dump? It is loaded into the running database service and may replace or drop the data that is there now. There is no automatic undo.",
   "noVolBackups": "No volume backups yet.",
   "volExportUrl": "Migration URL",

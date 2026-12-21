@@ -130,6 +130,20 @@ describe("VolumeBackupsService.restore", () => {
     return { service, agentWs, audit };
   }
 
+  it("restored but a stopped container did not start again (75): says so, never 'failed' or 'uncertain'", async () => {
+    const t = setup({ send: { exitCode: 75, output: "TUGRA_RESTORE_OK\nTUGRA_QUIESCE started=0\nTUGRA: a container stopped for the backup did not start again" } });
+    await expect(t.service.restore("u1", "a1", "vb1")).rejects.toThrow(/the volume was restored, but a container of the app that was stopped for it did not start again/);
+  });
+
+  it("a restore whose answer is lost starts again what it stopped, by its own marker, when the server answers", async () => {
+    let n = 0;
+    const t = setup({ sendImpl: async () => { if (n++ === 0) throw new Error("agent disconnected"); return { exitCode: 0, output: "" }; } });
+    await expect(t.service.restore("u1", "a1", "vb1")).rejects.toThrow("agent disconnected");
+    const calls = (t.agentWs.sendCommand as jest.Mock).mock.calls.map((c) => String(c[1]));
+    const restoreId = /tugra\.restore-rb='([^']+)'/.exec(calls[0])![1];
+    expect(calls[1]).toContain(`/tugra_appv_a1_data.${restoreId}.ids`);
+  });
+
   it("a compose app's backup goes back into the stack's own volume (its real docker name), never a plain app's name", async () => {
     const compose = "services:\n  db:\n    image: postgres:16\n    volumes: [\"pgdata:/var/lib/postgresql/data\"]\nvolumes:\n  pgdata: {}\n  shared:\n    external: true\n";
     const app = { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", source: "COMPOSE", composeFile: compose, volumes: [] };

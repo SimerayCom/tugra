@@ -1,6 +1,7 @@
 import {
   buildVolumeBackupScript,
   buildVolumeRestoreScript,
+  quiesceLines,
   buildVolumeImportScript,
   buildVolumeDeleteScript,
   buildVolumeExportUrlScript,
@@ -246,6 +247,9 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
         "TMP=$(mktemp)",
         `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
         `cat /etc/tugra/volume-backups/app1/data/20260101.tar.gz | gunzip > "$TMP"`,
+        // the containers that mount the volume stop for the overwrite and start again whatever happens (tested in real bash below)
+        ...quiesceLines("tugra_appv_app1_data", "rid1"),
+        `trap 'rc=$?; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`,
         ...wipeTail("rid1", "tugra_appv_app1_data", ""),
       ].join("\n"),
     );
@@ -585,3 +589,46 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
     expect(buildVolumeBackupScript("a1", "data", "shop_data", "f.tar.gz", LOCAL, undefined, "stop")).toContain("docker stop -t 30");
   });
 });
+
+describe("restoring a volume stops the containers that mount it for the overwrite", () => {
+  const fs = jest.requireActual("node:fs") as typeof import("node:fs");
+  const os = jest.requireActual("node:os") as typeof import("node:os");
+  const path = jest.requireActual("node:path") as typeof import("node:path");
+  const { buildVolumeRestoreScript: restoreScript } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
+  const RID = "r0123456789abcdef";
+  /** The restore with its download replaced by a ready archive, run against a docker that lists `running`, answers `tar -tf` with
+   *  `listing` (empty = an empty archive, refused before the wipe) and refuses to start the ids in `failStart`. */
+  const restore = (o: { listing: string; failStart?: string[] }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbr-"));
+    const refuse = (o.failStart ?? []).map((c) => `[ "$1 $2" = "start ${c}" ] && exit 1`).join("\n");
+    fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n${refuse}\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf '%s' "${o.listing}" ;; esac\nexit 0\n`, { mode: 0o755 });
+    const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q") }, encoding: "utf8" });
+    const log = fs.existsSync(path.join(dir, "log")) ? fs.readFileSync(path.join(dir, "log"), "utf8").split("\n").filter(Boolean) : [];
+    return { code: r.status, log, markers: fs.existsSync(path.join(dir, "q")) ? fs.readdirSync(path.join(dir, "q")) : [] };
+  };
+
+  it("fetches the backup first, then stops, and starts the containers again after a restore that failed (its own exit code kept)", () => {
+    const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID);
+    expect(script.indexOf('gunzip > "$TMP"')).toBeLessThan(script.indexOf("docker stop -t 30"));
+    const r = restore({ listing: "" }); // an empty archive: refused before the wipe
+    expect(r.code).toBe(72);
+    expect(r.log.indexOf("stop -t 30 c1")).toBeGreaterThan(-1);
+    expect(r.log.indexOf("start c1")).toBeGreaterThan(r.log.indexOf("stop -t 30 c1"));
+    expect(r.markers).toEqual([]);
+  });
+
+  it("a failed restore whose container also does not start keeps its own code (never 'restored'), and its marker for the next run", () => {
+    const r = restore({ listing: "", failStart: ["c1"] });
+    expect(r.code).toBe(72);
+    expect(r.markers).toEqual([`shop_data.${RID}.ids`]);
+  });
+
+  it("a restore that succeeded but whose container did not start again ends with 75", () => {
+    const ok = restore({ listing: "./a" });
+    expect(ok.code).toBe(0);
+    expect(ok.log).toContain("start c1");
+    expect(restore({ listing: "./a", failStart: ["c1"] }).code).toBe(75);
+  });
+});
+
