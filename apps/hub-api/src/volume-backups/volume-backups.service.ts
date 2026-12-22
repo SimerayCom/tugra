@@ -13,7 +13,7 @@ import { appVolumeName } from "../deploy/deploy-script";
 import { backupVolumesOf } from "./backup-volumes";
 import { ComposeDumpSchema, ComposeDumpsSchema, composeDumpsProblem, parseComposeDumps, type ComposeDump } from "./compose-dumps";
 import { composeProject } from "../deploy/compose-script";
-import { QUIESCE_STALE_MIN, RESTORE_LOCK_WAIT_S, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
+import { QUIESCE_STALE_MIN, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
 import { VolumeBackupRunnerService } from "./volume-backup-runner.service";
 import { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
@@ -165,8 +165,7 @@ export class VolumeBackupsService {
       // Scale the timeout with the backup size (min 10 min, +1 min / 100 MB) so a large restore — which now
       // also snapshots the live volume — is not SIGKILLed mid-extract. The agent uses this same value as
       // its kill timer.
-      // the restore may first wait for a running backup of the same volume (RESTORE_LOCK_WAIT_S): that wait is added, not taken from the work
-      const timeoutMs = 600_000 + RESTORE_LOCK_WAIT_S * 1000 + Math.ceil(Number(backup.sizeBytes ?? 0) / (100 * 1024 * 1024)) * 60_000;
+      const timeoutMs = 600_000 + Math.ceil(Number(backup.sizeBytes ?? 0) / (100 * 1024 * 1024)) * 60_000;
       let r: { exitCode: number; output: string };
       try {
         r = await this.agentWs.sendCommand(
@@ -195,8 +194,6 @@ export class VolumeBackupsService {
       // CODE — not an end-of-output marker the agent's output cap could truncate away.
       if (r.exitCode !== 0) {
         await this.audit.log({ actor: userId, action: "app.volume_restore_failed", target: appId, meta: { backupId, restoreId, rbVolume, exitCode: r.exitCode } });
-        // 76 = another backup of this volume was still running after the wait: nothing was stopped or touched
-        if (r.exitCode === 76) throw new ConflictException("a backup of this volume is running; try the restore again when it has finished (nothing was changed)");
         // 75 = restored, but a container stopped for it did not start again (its id stays recorded for the next run to retry)
         if (r.exitCode === 75) throw new BadGatewayException("the volume was restored, but a container of the app that was stopped for it did not start again; start or redeploy the app");
         // 5 + marker = the gpg preflight stopped it before anything was touched (no snapshot volume exists).
@@ -257,8 +254,6 @@ export class VolumeBackupsService {
    */
   async importFromUrl(userId: string, appId: string, input: VolumeImportFromUrlInput, opts: { timeoutMs?: number; maxDecodedBytes?: number } = {}): Promise<void> {
     const res = await this.importFromUrlDetailed(userId, appId, input, opts);
-    // 76 = a backup or restore of this volume was running: nothing was touched
-    if (!res.ok && res.exitCode === 76) throw new ConflictException("a backup or restore of this volume is running; try the import again when it has finished (nothing was changed)");
     if (!res.ok) throw new BadGatewayException("volume import failed");
   }
 

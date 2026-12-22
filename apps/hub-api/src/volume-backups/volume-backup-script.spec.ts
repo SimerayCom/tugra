@@ -15,7 +15,6 @@ import {
   dumpBackupFilename,
 } from "./volume-backup-script";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { installFlockStandIn } from "../update/flock-stand-in";
 import type { DestinationSpec } from "../backups/destination";
 
 const LOCAL: DestinationSpec = { type: "LOCAL", encryption: { enabled: false, key: "" } };
@@ -249,15 +248,13 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
         `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
         `cat /etc/tugra/volume-backups/app1/data/20260101.tar.gz | gunzip > "$TMP"`,
         // the containers that mount the volume stop for the overwrite and start again whatever happens (tested in real bash below)
-        // one backup or restore of the volume at a time: a running backup is waited for
-        `if command -v flock >/dev/null 2>&1; then mkdir -p "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"; exec 8>>"\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.lock; TUGRA_W=0; until flock -n 8; do if [ "$TUGRA_W" -ge 360 ]; then echo "TUGRA_VOLUME_BUSY: a backup of this volume is still running" >&2; exit 76; fi; sleep 5; TUGRA_W=$((TUGRA_W + 5)); done; else echo "TUGRA: flock(1) is not installed on this server, so backups and restores of a volume are not kept apart" >&2; fi`,
         'TUGRA_KEEP=""',
         ...quiesceLines("tugra_appv_app1_data", "rid1").map((l) =>
           l === "trap tugra_quiesce_back EXIT"
             ? `trap 'rc=$?; kill "$TUGRA_KEEP" 2>/dev/null || true; rm -f "$TMP" "$TMP.list" 2>/dev/null || true; if [ "$rc" -eq 70 ]; then rm -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; echo "TUGRA_QUIESCE left stopped"; exit 70; fi; ( tugra_quiesce_back ) || { [ "$rc" -eq 0 ] && exit 75; exit "$rc"; }' EXIT`
             : l,
         ),
-        `if [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ]; then ( while sleep "\${TUGRA_QUIESCE_KEEP_S:-60}"; do kill -0 $$ 2>/dev/null || exit 0; [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ] || exit 0; touch "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; done ) >/dev/null 2>&1 </dev/null 8>&- & TUGRA_KEEP=$!; fi`,
+        `if [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ]; then ( while sleep "\${TUGRA_QUIESCE_KEEP_S:-60}"; do kill -0 $$ 2>/dev/null || exit 0; [ -f "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids ] || exit 0; touch "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.rid1.ids; done ) >/dev/null 2>&1 </dev/null & TUGRA_KEEP=$!; fi`,
         ...wipeTail("rid1", "tugra_appv_app1_data", ""),
       ].join("\n"),
     );
@@ -271,7 +268,6 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
         "TMP=$(mktemp)",
         `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
         `curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://x.example/d.tgz' | gunzip > "$TMP"`,
-        `if command -v flock >/dev/null 2>&1; then mkdir -p "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"; exec 8>>"\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.lock; flock -n 8 || { echo "TUGRA_VOLUME_BUSY: a backup or restore of this volume is running" >&2; exit 76; }; else echo "TUGRA: flock(1) is not installed on this server, so backups and restores of a volume are not kept apart" >&2; fi`,
         ...wipeTail("rid2", "tugra_appv_app1_data", "--no-same-owner "),
       ].join("\n"),
     );
@@ -287,7 +283,6 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
         `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
         `curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://x.example/d.tgz' | gpg --batch --yes --passphrase-fd 3 --decrypt 3<<<"\${TUGRA_GPG_KEY:?the backup passphrase is not set}" | head -c 1001 > "$TMP"`,
         `if [ "$(wc -c < "$TMP")" -gt 1000 ]; then echo "decoded volume exceeds the 1000-byte cap" >&2; exit 1; fi`,
-        `if command -v flock >/dev/null 2>&1; then mkdir -p "\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"; exec 8>>"\${TUGRA_QUIESCE_DIR:-/etc/tugra/volume-backups/.quiesce}"/tugra_appv_app1_data.lock; flock -n 8 || { echo "TUGRA_VOLUME_BUSY: a backup or restore of this volume is running" >&2; exit 76; }; else echo "TUGRA: flock(1) is not installed on this server, so backups and restores of a volume are not kept apart" >&2; fi`,
         ...wipeTail("rid3", "tugra_appv_app1_data", "--no-same-owner "),
       ].join("\n"),
     );
@@ -612,11 +607,10 @@ describe("restoring a volume stops the containers that mount it for the overwrit
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbr-"));
     const refuse = (o.failStart ?? []).map((c) => `[ "$1 $2" = "start ${c}" ] && exit 1`).join("\n");
     fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n${refuse}\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf '%s' "${o.listing}" ;; esac\nexit 0\n`, { mode: 0o755 });
-    installFlockStandIn(dir); // flock(1) for the volume lock (macOS ships none)
     const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
     const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q") }, encoding: "utf8" });
     const log = fs.existsSync(path.join(dir, "log")) ? fs.readFileSync(path.join(dir, "log"), "utf8").split("\n").filter(Boolean) : [];
-    return { code: r.status, log, markers: fs.existsSync(path.join(dir, "q")) ? fs.readdirSync(path.join(dir, "q")).filter((f) => f.endsWith(".ids")) : [] };
+    return { code: r.status, log, markers: fs.existsSync(path.join(dir, "q")) ? fs.readdirSync(path.join(dir, "q")) : [] };
   };
 
   it("fetches the backup first, then stops, and starts the containers again after a restore that failed (its own exit code kept)", () => {
@@ -638,14 +632,12 @@ describe("restoring a volume stops the containers that mount it for the overwrit
   it("a long overwrite keeps its marker fresh, so a backup's stale scan never takes the running restore for an interrupted one", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbk-"));
     // the extract takes 1.5 s; the docker stand-in notes whether the marker was touched after the extract began
-    fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf './a' ;; *"tar -xf"*) touch "${dir}/ref"; python3 -c 'import fcntl,sys; f=open(sys.argv[1],"a")\ntry:\n  fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB); print("LOCK_FREE")\nexcept BlockingIOError:\n  print("LOCK_HELD")' "${dir}/q/shop_data.lock" >> "${dir}/log"; sleep 1.5; for f in "${dir}"/q/*.ids; do [ "$f" -nt "${dir}/ref" ] && echo FRESH >> "${dir}/log"; done ;; esac\nexit 0\n`, { mode: 0o755 });
-    installFlockStandIn(dir); // flock(1) for the volume lock (macOS ships none)
+    fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf './a' ;; *"tar -xf"*) touch "${dir}/ref"; sleep 1.5; for f in "${dir}"/q/*.ids; do [ "$f" -nt "${dir}/ref" ] && echo FRESH >> "${dir}/log"; done ;; esac\nexit 0\n`, { mode: 0o755 });
     const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
     const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_QUIESCE_KEEP_S: "0.3" }, encoding: "utf8", timeout: 20_000 });
     expect(r.status).toBe(0);
     expect(fs.readFileSync(path.join(dir, "log"), "utf8")).toContain("FRESH");
-    expect(fs.readFileSync(path.join(dir, "log"), "utf8")).toContain("LOCK_HELD"); // a backup could not take the volume during the overwrite
-    expect(fs.readdirSync(path.join(dir, "q")).filter((f) => f.endsWith(".ids"))).toEqual([]); // done: the marker is gone and the loop with it
+    expect(fs.readdirSync(path.join(dir, "q"))).toEqual([]); // done: the marker is gone and the loop with it
   });
 
   it("the staged archive is removed even when stopping the containers fails; a clustered app's containers are not stopped", () => {
@@ -653,7 +645,6 @@ describe("restoring a volume stops the containers that mount it for the overwrit
     const tmp = path.join(dir, "tmp");
     fs.mkdirSync(tmp);
     fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\n[ "$1" = ps ] && printf 'c1\\n'\n[ "$1" = stop ] && exit 1\nexit 0\n`, { mode: 0o755 });
-    installFlockStandIn(dir); // flock(1) for the volume lock (macOS ships none)
     // the staging file at a known path (mktemp ignores TMPDIR on some systems)
     const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID)
       .replace("TMP=$(mktemp)", `TMP="${tmp}/stage"`)
@@ -670,13 +661,12 @@ describe("restoring a volume stops the containers that mount it for the overwrit
   it("an overwrite whose rollback also failed (70) leaves the app stopped over the volume, and drops the marker so no scan starts it", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vb70-"));
     fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf './a' ;; *"tar -xf"*) exit 1 ;; *"cp -a /src/. /data/"*) exit 1 ;; esac\nexit 0\n`, { mode: 0o755 });
-    installFlockStandIn(dir); // flock(1) for the volume lock (macOS ships none)
     const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", { type: "LOCAL", encryption: { enabled: false, key: "" } } as never, RID).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
     const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q") }, encoding: "utf8" });
     expect(r.status).toBe(70);
     expect(r.stdout).toContain("TUGRA_QUIESCE left stopped");
     expect(fs.readFileSync(path.join(dir, "log"), "utf8")).not.toContain("start c1");
-    expect(fs.readdirSync(path.join(dir, "q")).filter((f) => f.endsWith(".ids"))).toEqual([]);
+    expect(fs.readdirSync(path.join(dir, "q"))).toEqual([]);
   });
 
   it("the marker loop ends when the restore's shell alone is killed (it never keeps a dead restore's marker fresh)", async () => {
@@ -695,88 +685,6 @@ describe("restoring a volume stops the containers that mount it for the overwrit
     const at = fs.statSync(m).mtimeMs;
     await new Promise((res) => setTimeout(res, 800));
     expect(fs.statSync(m).mtimeMs).toBe(at); // nobody touches it any more
-  });
-
-  describe("one backup or restore of a volume at a time (a host lock)", () => {
-    /** The lock line of `script` run in bash while another process holds the volume's lock (exclusive, or shared) for `holdS` seconds. */
-    const underLock = (script: string, holdS: number, shared = false) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbl-"));
-      installFlockStandIn(dir);
-      const q = path.join(dir, "q");
-      fs.mkdirSync(q);
-      const lock = path.join(q, "shop_data.lock");
-      const holder = spawn("python3", ["-c", `import fcntl,time; f=open(${JSON.stringify(lock)},"a"); fcntl.flock(f, fcntl.${shared ? "LOCK_SH" : "LOCK_EX"}); print("held", flush=True); time.sleep(${holdS})`], { stdio: ["ignore", "pipe", "ignore"] });
-      return new Promise<{ code: number | null; out: string; ms: number }>((resolve) => {
-        holder.stdout.once("data", () => {
-          const lines = script.split("\n").filter((l) => l.includes("command -v flock"));
-          if (lines.length !== 1) throw new Error(`expected the script's one lock line, found ${lines.length}`);
-          const t0 = Date.now();
-          const r = spawnSync("bash", ["-c", `set -e\n${lines.join("\n")}\necho GOT`], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: q }, encoding: "utf8", timeout: 30_000 });
-          holder.kill();
-          resolve({ code: r.status, out: r.stdout + r.stderr, ms: Date.now() - t0 });
-        });
-      });
-    };
-    const LOCAL0 = { type: "LOCAL", encryption: { enabled: false, key: "" } } as never;
-
-    it("a backup that finds a restore of the volume running ends at once with TUGRA_VOLUME_BUSY (it never copies a half-written volume)", async () => {
-      const { buildVolumeBackupScript: backup } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
-      const r = await underLock(backup("a1", "data", "shop_data", "t.tar.gz", LOCAL0), 5);
-      expect(r.code).toBe(76);
-      expect(r.out).toContain("TUGRA_VOLUME_BUSY");
-      expect(r.out).not.toContain("GOT");
-      expect(r.ms).toBeLessThan(3000);
-    });
-
-    it("a restore waits for a running backup of the volume and then goes on", async () => {
-      const r = await underLock(restoreScript("a1", "data", "shop_data", "t.tar.gz", LOCAL0, RID), 2);
-      expect(r.code).toBe(0);
-      expect(r.out).toContain("GOT");
-      expect(r.ms).toBeGreaterThanOrEqual(2000);
-    }, 30_000);
-
-    it("two backups of a volume still run side by side (backups share the lock)", async () => {
-      const { buildVolumeBackupScript: backup } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
-      const r = await underLock(backup("a1", "data", "shop_data", "t.tar.gz", LOCAL0), 5, true);
-      expect(r.code).toBe(0);
-      expect(r.out).toContain("GOT");
-    });
-
-    it("the lock is free the moment a restore ends, also while its marker loop is still asleep", () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbf-"));
-      fs.writeFileSync(path.join(dir, "docker"), `#!/bin/sh\n[ "$1" = ps ] && printf 'c1\\n'\ncase "$*" in *"tar -tf"*) printf './a' ;; esac\nexit 0\n`, { mode: 0o755 });
-      installFlockStandIn(dir); // flock(1) for the volume lock (macOS ships none)
-      const q = path.join(dir, "q");
-      const script = restoreScript("a1", "data", "shop_data", "t.tar.gz", LOCAL0, RID).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
-      const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: q }, encoding: "utf8" });
-      expect(r.status).toBe(0);
-      const free = spawnSync("python3", ["-c", `import fcntl,sys; f=open(${JSON.stringify(path.join(q, "shop_data.lock"))},"a")\ntry:\n  fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); print("FREE")\nexcept BlockingIOError:\n  print("HELD")`], { encoding: "utf8" });
-      expect(free.stdout.trim()).toBe("FREE");
-    });
-
-    it("a server without flock runs as before, unlocked, and says so", () => {
-      const { buildVolumeBackupScript: backup } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
-      const line = backup("a1", "data", "shop_data", "t.tar.gz", LOCAL0).split("\n").find((l) => l.includes("command -v flock"))!;
-      const empty = fs.mkdtempSync(path.join(os.tmpdir(), "vbn-"));
-      const r = spawnSync("/bin/bash", ["-c", `${line}\necho GOT`], { env: { PATH: empty }, encoding: "utf8" });
-      expect(r.status).toBe(0);
-      expect(r.stdout).toContain("GOT");
-      expect(r.stderr).toContain("flock(1) is not installed");
-    });
-
-    it("an import never waits for the volume (its time limit has no room for a wait): it ends with TUGRA_VOLUME_BUSY at once", async () => {
-      const { buildVolumeImportScript: imp } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
-      const r = await underLock(imp("shop_data", "https://x.example/d.tgz", "rid9", { encrypted: false, key: "", gzip: true }), 5, true);
-      expect(r.code).toBe(76);
-      expect(r.out).toContain("TUGRA_VOLUME_BUSY");
-      expect(r.ms).toBeLessThan(3000);
-    });
-
-    it("the restore's wait outlasts the longest backup", () => {
-      const { RESTORE_LOCK_WAIT_S: wait } = jest.requireActual("./volume-backup-script") as typeof import("./volume-backup-script");
-      const { BACKUP_TIMEOUT_MS } = jest.requireActual("./volume-backup-runner.service") as typeof import("./volume-backup-runner.service");
-      expect(wait * 1000).toBeGreaterThan(BACKUP_TIMEOUT_MS);
-    });
   });
 
   it("a running restore touches its marker well inside the stale age", () => {
