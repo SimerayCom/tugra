@@ -7,7 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-- **One backup or restore of a volume at a time.** A restore waits for a running backup of the same volume; a backup that starts during a restore of it stops at once (`TUGRA_VOLUME_BUSY`) instead of copying a volume that is being overwritten.
+- **A volume is not backed up while it is being overwritten.** A restore or an import waits for the running backups of the same volume; a backup that starts during one stops at once (`TUGRA_VOLUME_BUSY`) instead of copying a half-written volume. Backups of a volume still run side by side.
 - **Deleting a converted compose app** also removes its containers' anonymous volumes; the volumes it kept from before the conversion stay.
 
 ## [0.1.0-beta.101] - 2026-12-22
