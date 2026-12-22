@@ -69,7 +69,7 @@
   "iconReadFailed": "Couldn't read that image file.",
   "iconFailed": "Couldn't update the icon.",
   "deleteTeam": "Delete team",
-  "deleteConfirm": "Delete this team? It must have no servers, apps or databases.",
+  "deleteConfirm": "Delete this team? It must have no servers, apps or databases. Its projects, shared variables, backup destinations, monitors, status pages and saved credentials are deleted with it. This cannot be undone.",
   "notFound": "Team not found",
   "notFoundDesc": "This team doesn't exist or you're no longer a member.",
   "renamed": "Team renamed",

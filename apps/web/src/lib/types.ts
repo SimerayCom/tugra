@@ -2082,6 +2082,8 @@ export interface Environment {
   appCount: number;
   dbCount: number;
   resources?: ProjectResource[];
+  /** Its own shared variables; only the detail view sends it. */
+  variableCount?: number;
   createdAt: string;
 }
 
@@ -2103,6 +2105,8 @@ export interface Project {
   name: string;
   isDefault: boolean;
   environments: Environment[];
+  /** The project's own shared variables (not those of its environments); only the detail view sends it. */
+  variableCount?: number;
   role: Role;
   canWrite: boolean;
   iconUpdatedAt: string | null;

@@ -62156,6 +62156,9 @@
                                 "additionalProperties": false
                               }
                             },
+                            "variableCount": {
+                              "type": "number"
+                            },
                             "createdAt": {
                               "type": "string",
                               "format": "date-time"
@@ -62171,6 +62174,9 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "variableCount": {
+                        "type": "number"
                       },
                       "role": {
                         "type": "string",
@@ -62423,6 +62429,9 @@
                               "additionalProperties": false
                             }
                           },
+                          "variableCount": {
+                            "type": "number"
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -62438,6 +62447,9 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "variableCount": {
+                      "type": "number"
                     },
                     "role": {
                       "type": "string",
@@ -63076,6 +63088,9 @@
                               "additionalProperties": false
                             }
                           },
+                          "variableCount": {
+                            "type": "number"
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -63091,6 +63106,9 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "variableCount": {
+                      "type": "number"
                     },
                     "role": {
                       "type": "string",
@@ -63356,6 +63374,9 @@
                               "additionalProperties": false
                             }
                           },
+                          "variableCount": {
+                            "type": "number"
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -63371,6 +63392,9 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "variableCount": {
+                      "type": "number"
                     },
                     "role": {
                       "type": "string",
@@ -63723,6 +63747,9 @@
                               "additionalProperties": false
                             }
                           },
+                          "variableCount": {
+                            "type": "number"
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -63738,6 +63765,9 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "variableCount": {
+                      "type": "number"
                     },
                     "role": {
                       "type": "string",
@@ -64385,6 +64415,9 @@
                               "additionalProperties": false
                             }
                           },
+                          "variableCount": {
+                            "type": "number"
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -64400,6 +64433,9 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "variableCount": {
+                      "type": "number"
                     },
                     "role": {
                       "type": "string",

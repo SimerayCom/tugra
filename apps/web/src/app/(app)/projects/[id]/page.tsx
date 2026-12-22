@@ -10,7 +10,7 @@ import { useToast } from "../../../../components/toast";
 import { ErrorState } from "../../../../components/error-state";
 import { RenameModal } from "../../../../components/rename-modal";
 import { ResourceGroup } from "./resource-group";
-import type { Environment, ProjectResource } from "../../../../lib/types";
+import type { Environment, Project, ProjectResource } from "../../../../lib/types";
 import { useT } from "../../../../i18n/provider";
 import { ActivitySpinner, Badge, Btn, Card } from "../../../../components/ui";
 import { Skeleton, SkeletonCard } from "../../../../components/skeleton";
@@ -55,6 +55,15 @@ export default function ProjectDetailPage() {
     mutationFn: () => api.deleteProject(id),
     onSuccess: () => { router.replace("/projects"); toast(t("common.deletedNamed", { name: project?.name ?? "" }), "success"); },
   });
+  // The variables are edited on another page, so they are counted at the click; when that fails nothing is asked or deleted.
+  const count = useMutation({
+    mutationFn: () => api.getProject(id),
+    onSuccess: (p) => void askDelete(p), // not awaited: the button is busy only while it counts
+  });
+  const askDelete = async (p: Project) => {
+    const n = sharedVariables(p);
+    if (await confirm({ title: t("projects.deleteProject"), body: n ? t("projects.deleteConfirmVariables", { n: String(n) }) : t("projects.deleteConfirm"), danger: true, confirmText: p.name })) del.mutate();
+  };
   const [renaming, setRenaming] = useState(false);
   // Icon/colour editor and the new-environment field stay closed until asked for: the page leads with the environments.
   const [styling, setStyling] = useState(false);
@@ -104,7 +113,7 @@ export default function ProjectDetailPage() {
                 <Btn variant="ghost" onClick={() => { setMoving(true); setRenaming(false); setMoveTeam(targets[0].id); }}>{t("projects.moveToTeam")}</Btn>
               )}
               {empty && (
-                <Btn variant="danger" loading={del.isPending} onClick={async () => { if (await confirm({ title: t("projects.deleteProject"), body: t("projects.deleteConfirm"), danger: true, confirmText: project.name })) del.mutate(); }}>{t("projects.deleteProject")}</Btn>
+                <Btn variant="danger" loading={count.isPending || del.isPending} onClick={() => count.mutate()}>{t("projects.deleteProject")}</Btn>
               )}
             </div>
           ) : undefined
@@ -236,8 +245,15 @@ function SkeletonResourceGroup() {
   );
 }
 
+/** How many shared variables go with a project, or with its one environment `envId`. */
+function sharedVariables(p: Project, envId?: string): number {
+  const envs = p.environments.filter((e) => !envId || e.id === envId);
+  return (envId ? 0 : p.variableCount ?? 0) + envs.reduce((n, e) => n + (e.variableCount ?? 0), 0);
+}
+
 function EnvironmentBlock({ env, projectId, canWrite, onChange }: { env: Environment; projectId: string; canWrite: boolean; onChange: () => void }) {
   const t = useT();
+  const confirm = useConfirm();
   const toast = useToast();
   const [query, setQuery] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
@@ -250,6 +266,16 @@ function EnvironmentBlock({ env, projectId, canWrite, onChange }: { env: Environ
   const services = all.filter((r) => r.kind === "app" && r.source === "COMPOSE" && match(r));
   const dbs = all.filter((r) => r.kind === "database" && match(r));
   const remove = useMutation({ mutationFn: () => api.deleteEnvironment(env.id), onSuccess: () => { onChange(); toast(t("projects.envDeleted", { name: env.name }), "success"); } });
+  const count = useMutation({
+    mutationFn: () => api.getProject(projectId),
+    onSuccess: (p) => void askDelete(p),
+  });
+  const askDelete = async (p: Project) => {
+    const n = sharedVariables(p, env.id);
+    const body = n ? t("projects.envDeleteConfirmVariables", { name: env.name, n: String(n) }) : t("projects.envDeleteConfirm", { name: env.name });
+    if (await confirm({ title: t("projects.deleteEnvironment"), body, danger: true, ...(n ? { confirmText: env.name } : {}) })) remove.mutate();
+  };
+  const busy = count.isPending || remove.isPending;
   const [renaming, setRenaming] = useState(false);
   const rename = useMutation({ mutationFn: (name: string) => api.renameEnvironment(env.id, name), onSuccess: () => { onChange(); setRenaming(false); } });
   const [cloning, setCloning] = useState(false);
@@ -287,13 +313,14 @@ function EnvironmentBlock({ env, projectId, canWrite, onChange }: { env: Environ
         )}
         {canWrite && empty && (
           <button
-            onClick={() => remove.mutate()}
-            disabled={remove.isPending}
-            aria-busy={remove.isPending || undefined}
-            title={t("projects.deleteProject")}
-            style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", fontSize: 11, cursor: remove.isPending ? "default" : "pointer", padding: "2px 8px", fontFamily: "inherit", display: "inline-flex", alignItems: "center" }}
+            onClick={() => count.mutate()}
+            disabled={busy}
+            aria-busy={busy || undefined}
+            title={t("projects.deleteEnvironment")}
+            aria-label={t("projects.deleteEnvironment")}
+            style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", fontSize: 11, cursor: busy ? "default" : "pointer", padding: "2px 8px", fontFamily: "inherit", display: "inline-flex", alignItems: "center" }}
           >
-            {remove.isPending ? <ActivitySpinner /> : "×"}
+            {busy ? <ActivitySpinner /> : "×"}
           </button>
         )}
       </div>

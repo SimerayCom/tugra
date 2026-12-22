@@ -51,7 +51,7 @@ describe("ProjectsService", () => {
     const prisma = {
       project: {
         create,
-        findUnique: jest.fn().mockResolvedValue({ id: "p1", teamId: "t1", name: "web", environments: [{ id: "e1", name: "production", createdAt: new Date() }], createdAt: new Date() }),
+        findUnique: jest.fn().mockResolvedValue({ id: "p1", teamId: "t1", name: "web", environments: [{ id: "e1", name: "production", createdAt: new Date(), _count: { variables: 2 } }], _count: { variables: 3 }, createdAt: new Date() }),
       },
       application: { findMany: jest.fn().mockResolvedValue([]) },
       database: { findMany: jest.fn().mockResolvedValue([]) },
@@ -123,7 +123,7 @@ describe("ProjectsService", () => {
       project: {
         findUnique: jest.fn().mockResolvedValue({
           id: "p1", teamId: "t1", name: "web",
-          environments: [{ id: "e1", name: "production", createdAt: new Date() }], createdAt: new Date(),
+          environments: [{ id: "e1", name: "production", createdAt: new Date(), _count: { variables: 2 } }], _count: { variables: 3 }, createdAt: new Date(),
         }),
       },
       application: {
@@ -145,6 +145,8 @@ describe("ProjectsService", () => {
     } as unknown as TeamAccessService;
     const out = await make(prisma, access).get("u1", "p1");
     const res = out.environments[0].resources!;
+    // what deleting the environment / the project takes with it
+    expect([out.environments[0].variableCount, out.variableCount]).toEqual([2, 3]);
     const app = res.find((r) => r.id === "a1")!;
     expect(app.url).toBe("https://x.com");
     expect(app.serverName).toBe("web-1");

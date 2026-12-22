@@ -43484,9 +43484,11 @@ export interface operations {
                                 image: string | null;
                                 domain: string | null;
                             }[];
+                            variableCount?: number;
                             /** Format: date-time */
                             createdAt: string;
                         }[];
+                        variableCount?: number;
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
@@ -43587,9 +43589,11 @@ export interface operations {
                                 image: string | null;
                                 domain: string | null;
                             }[];
+                            variableCount?: number;
                             /** Format: date-time */
                             createdAt: string;
                         }[];
+                        variableCount?: number;
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
@@ -43970,9 +43974,11 @@ export interface operations {
                                 image: string | null;
                                 domain: string | null;
                             }[];
+                            variableCount?: number;
                             /** Format: date-time */
                             createdAt: string;
                         }[];
+                        variableCount?: number;
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
@@ -44083,9 +44089,11 @@ export interface operations {
                                 image: string | null;
                                 domain: string | null;
                             }[];
+                            variableCount?: number;
                             /** Format: date-time */
                             createdAt: string;
                         }[];
+                        variableCount?: number;
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
@@ -44269,9 +44277,11 @@ export interface operations {
                                 image: string | null;
                                 domain: string | null;
                             }[];
+                            variableCount?: number;
                             /** Format: date-time */
                             createdAt: string;
                         }[];
+                        variableCount?: number;
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;
@@ -44677,9 +44687,11 @@ export interface operations {
                                 image: string | null;
                                 domain: string | null;
                             }[];
+                            variableCount?: number;
                             /** Format: date-time */
                             createdAt: string;
                         }[];
+                        variableCount?: number;
                         /** @enum {string} */
                         role: "OWNER" | "ADMIN" | "VIEWER";
                         canWrite: boolean;

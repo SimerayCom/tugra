@@ -55,6 +55,7 @@ export const EnvironmentViewSchema = z.object({
   appCount: z.number(),
   dbCount: z.number(),
   resources: z.array(ProjectResourceSchema).optional(),
+  variableCount: z.number().optional(), // the environment's own shared variables (detail view only): deleting the environment deletes them
   createdAt: z.date(),
 });
 export type EnvironmentView = z.infer<typeof EnvironmentViewSchema>;
@@ -65,6 +66,7 @@ export const ProjectViewSchema = z.object({
   name: z.string(),
   isDefault: z.boolean(),
   environments: z.array(EnvironmentViewSchema),
+  variableCount: z.number().optional(), // the project's own shared variables, its environments' not included (detail view only)
   role: z.nativeEnum(Role),
   canWrite: z.boolean(),
   iconUpdatedAt: z.date().nullable(), // set when a custom icon was uploaded (list-view cache-bust marker)
@@ -150,7 +152,7 @@ export class ProjectsService {
   async get(userId: string, id: string): Promise<ProjectView> {
     const project = await this.prisma.project.findUnique({
       where: { id },
-      include: { environments: { orderBy: { createdAt: "asc" } } },
+      include: { environments: { orderBy: { createdAt: "asc" }, include: { _count: { select: { variables: true } } } }, _count: { select: { variables: true } } },
     });
     if (!project) throw new NotFoundException("project not found");
     const role = await this.access.teamRole(userId, project.teamId);
@@ -224,9 +226,11 @@ export class ProjectsService {
           appCount: resources.filter((r) => r.kind === "app").length,
           dbCount: resources.filter((r) => r.kind === "database").length,
           resources,
+          variableCount: e._count.variables,
           createdAt: e.createdAt,
         };
       }),
+      variableCount: project._count.variables,
       createdAt: project.createdAt,
     };
   }
