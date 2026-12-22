@@ -185,6 +185,12 @@ describe("MigrationRunsController maps the caller to a RunActor and forwards the
     const refused = await request(baseUrl).post("/api/v1/migration-runs").set("x-test-scopes", "*").send(body);
     expect(refused.status).toBe(201);
     expect(refused.body).toMatchObject({ id: "r1", status: "QUEUED", startError: "the target server is offline" });
+    // a dry run starts by itself when it is made: a second start would be refused and read as a failure
+    facade.start.mockClear();
+    facade.create.mockResolvedValueOnce({ id: "d1", status: "RUNNING", dryRun: true });
+    const dry = await request(baseUrl).post("/api/v1/migration-runs").set("x-test-scopes", "*").send({ ...body, dryRun: true });
+    expect(dry.body).toEqual({ id: "d1", status: "RUNNING", dryRun: true });
+    expect(facade.start).not.toHaveBeenCalled();
     // without start, nothing is started
     facade.start.mockClear();
     await request(baseUrl).post("/api/v1/migration-runs").set("x-test-scopes", "*").send({ ...body, start: undefined });

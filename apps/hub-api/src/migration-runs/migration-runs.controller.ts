@@ -68,7 +68,8 @@ export class MigrationRunsController {
     const { start, ...input } = body;
     const actor = runActorFromAuth(user);
     const run = await this.runs.create(actor, input as CreateMigrationRunInput);
-    if (!start) return run;
+    // a dry run is already running once it is made: only a real run waits to be started
+    if (!start || run.dryRun) return run;
     // started here, in the same request: the run exists either way, and a start the hub refuses is said with the created run
     try {
       return await this.runs.start(actor, run.id, {});
