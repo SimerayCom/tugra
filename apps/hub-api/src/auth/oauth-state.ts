@@ -12,3 +12,8 @@ export function isBoundTo(bnd: string | undefined, nonce: string | undefined): b
   const got = Buffer.from(bindNonce(nonce));
   return want.length === got.length && timingSafeEqual(want, got);
 }
+
+/** The redirect URI the owner registers at the OIDC provider; the authorize and token requests must send exactly this. */
+export function oidcRedirectUri(hubPublicUrl: string | undefined): string {
+  return `${(hubPublicUrl ?? "http://localhost:3000").replace(/\/$/, "")}/auth/oidc/callback`;
+}

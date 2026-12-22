@@ -43,6 +43,7 @@ import { ApplyUpdateInputSchema, OwnerUpdateStatusViewSchema, UpdateApplyResultS
 import { TelemetryService } from "../telemetry/telemetry.service";
 import { ConfigService } from "@nestjs/config";
 import { AuthService } from "../auth/auth.service";
+import { oidcRedirectUri } from "../auth/oauth-state";
 import { TwoFactorPolicyService } from "../auth/two-factor-policy.service";
 import { publicUrlFrom, type ReqLike } from "../common/hub-url";
 import { suggestOnboardingDefaults } from "./onboarding-defaults";
@@ -318,6 +319,7 @@ export class InstanceSettingsController {
       oidcClientId: s.oidcClientId,
       oidcAllowedDomains: s.oidcAllowedDomains,
       clientSecretSet: !!s.oidcClientSecretEnc,
+      redirectUri: oidcRedirectUri(this.config.get<string>("HUB_PUBLIC_URL")),
     };
   }
 
@@ -374,6 +376,7 @@ export class InstanceSettingsController {
       oidcClientId: s.oidcClientId,
       oidcAllowedDomains: s.oidcAllowedDomains,
       clientSecretSet: !!s.oidcClientSecretEnc,
+      redirectUri: oidcRedirectUri(this.config.get<string>("HUB_PUBLIC_URL")),
     };
   }
 

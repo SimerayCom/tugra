@@ -24,12 +24,25 @@ class DummyWebhookController {
   }
 }
 
+// Stand-in for OidcController: the web proxy, the panel proxy and the identity provider all call the bare paths.
+@Controller("auth/oidc")
+class DummyOidcController {
+  @Get()
+  start() {
+    return { ok: true };
+  }
+  @Get("callback")
+  callback() {
+    return { ok: true };
+  }
+}
+
 describe("configureApp — /api/v1 prefix + exemptions", () => {
   let app: INestApplication;
 
   beforeAll(async () => {
     const mod = await Test.createTestingModule({
-      controllers: [HealthController, VersionController, DummyController, DummyWebhookController],
+      controllers: [HealthController, VersionController, DummyController, DummyWebhookController, DummyOidcController],
     }).compile();
     app = mod.createNestApplication();
     configureApp(app);
@@ -52,6 +65,11 @@ describe("configureApp — /api/v1 prefix + exemptions", () => {
     await request(srv()).get("/version").expect(200);
     await request(srv()).get("/api/v1/health").expect(404);
     await request(srv()).get("/api/v1/version").expect(404);
+  });
+
+  it.each(["auth/oidc", "auth/oidc/callback"])("keeps %s EXEMPT at the bare path", async (path) => {
+    await request(srv()).get(`/${path}`).expect(200);
+    await request(srv()).get(`/api/v1/${path}`).expect(404);
   });
 
   it("keeps the parameterized webhook route EXEMPT at the bare path", async () => {

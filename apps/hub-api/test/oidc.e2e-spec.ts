@@ -5,6 +5,7 @@ import { Test } from "@nestjs/testing";
 import { exportJWK, generateKeyPair, SignJWT, type JWK, type KeyLike } from "jose";
 import request from "supertest";
 import { AppModule } from "../src/app.module";
+import { configureApp } from "../src/app-config";
 import { PrismaService } from "../src/prisma/prisma.service";
 
 // The test IdP listens on loopback, which the SSRF guard always refuses (covered by safe-url's own spec).
@@ -70,6 +71,7 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication();
     prisma = app.get(PrismaService);
+    configureApp(app); // the real bootstrap's routing: the sign-in routes must answer at the bare path
     await app.init();
     const s = await prisma.instanceSettings.findUniqueOrThrow({ where: { id: "singleton" } });
     before = {
@@ -79,7 +81,7 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
       oidcClientSecretEnc: s.oidcClientSecretEnc,
       oidcAllowedDomains: s.oidcAllowedDomains,
     };
-    const reg = await request(app.getHttpServer()).post("/auth/register").send({ email: ownerEmail, password: "supersecret123", name: "Owner" }).expect(201);
+    const reg = await request(app.getHttpServer()).post("/api/v1/auth/register").send({ email: ownerEmail, password: "supersecret123", name: "Owner" }).expect(201);
     ownerToken = reg.body.tokens.accessToken;
     previousOwners = (await prisma.user.findMany({ where: { isInstanceOwner: true }, select: { id: true } })).map((u) => u.id);
     await prisma.user.update({ where: { id: reg.body.user.id }, data: { isInstanceOwner: true } });
@@ -102,21 +104,23 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
 
   it("the owner configures it, the login page offers it, and a new user signs in through it", async () => {
     const saved = await http()
-      .patch("/instance/oidc")
+      .patch("/api/v1/instance/oidc")
       .set("Authorization", `Bearer ${ownerToken}`)
       .send({ oidcEnabled: true, oidcIssuer: issuer, oidcClientId: "cid", oidcClientSecret: "shh", oidcAllowedDomains: [domain] })
       .expect(200);
-    expect(saved.body).toEqual({ oidcEnabled: true, oidcIssuer: issuer, oidcClientId: "cid", oidcAllowedDomains: [domain], clientSecretSet: true });
-    await http().get("/instance/oidc").set("Authorization", `Bearer ${ownerToken}`).expect(200);
+    expect(saved.body).toEqual({ oidcEnabled: true, oidcIssuer: issuer, oidcClientId: "cid", oidcAllowedDomains: [domain], clientSecretSet: true, redirectUri: expect.stringMatching(/\/auth\/oidc\/callback$/) });
+    await http().get("/api/v1/instance/oidc").set("Authorization", `Bearer ${ownerToken}`).expect(200);
 
-    const status = await http().get("/instance/status").expect(200);
+    const status = await http().get("/api/v1/instance/status").expect(200);
     expect(status.body).toMatchObject({ edition: "community", ssoEnabled: true, authProviders: { oidc: true } });
 
     const start = await http().get("/auth/oidc").expect(302);
     const authorize = new URL(start.headers.location as string);
     expect(authorize.origin + authorize.pathname).toBe(`${issuer}/authorize`);
     nonce = authorize.searchParams.get("nonce")!;
+    expect(authorize.searchParams.get("redirect_uri")).toBe(saved.body.redirectUri); // what the panel tells the owner to register
     const state = encodeURIComponent(authorize.searchParams.get("state")!);
+    const callbackPath = new URL(saved.body.redirectUri).pathname;
     const bind = setCookies(start).find((c) => c.startsWith("tg_oauth_state="));
     expect(bind).toMatch(/HttpOnly/i);
 
@@ -125,11 +129,11 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
     expect(foreign.headers.location).toContain("/login?error=sso_origin");
     expect(setCookies(foreign).some((c) => c.startsWith("tg_access="))).toBe(false);
 
-    const done = await http().get(`/auth/oidc/callback?code=c&state=${state}`).set("Cookie", bind!.split(";")[0]).expect(302);
+    const done = await http().get(`${callbackPath}?code=c&state=${state}`).set("Cookie", bind!.split(";")[0]).expect(302);
     expect(done.headers.location).toMatch(/\/oauth\/callback$/);
     expect(new URLSearchParams(tokenBody).get("client_secret")).toBe("shh");
     const access = setCookies(done).find((c) => c.startsWith("tg_access="))!;
-    const me = await http().get("/auth/me").set("Cookie", access.split(";")[0]).expect(200);
+    const me = await http().get("/api/v1/auth/me").set("Cookie", access.split(";")[0]).expect(200);
     expect(JSON.stringify(me.body)).toContain(ssoEmail);
   });
 
@@ -142,14 +146,14 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
     const bind = setCookies(start).find((c) => c.startsWith("tg_oauth_state="))!;
     const done = await http().get(`/auth/oidc/callback?code=c&state=${encodeURIComponent(u.searchParams.get("state")!)}`).set("Cookie", bind.split(";")[0]).expect(302);
     const token = setCookies(done).find((c) => c.startsWith("tg_access="))!.split(";")[0].slice("tg_access=".length);
-    await http().get("/instance/oidc").set("Authorization", `Bearer ${token}`).expect(403);
-    await http().patch("/instance/oidc").set("Authorization", `Bearer ${token}`).send({ oidcEnabled: false }).expect(403);
+    await http().get("/api/v1/instance/oidc").set("Authorization", `Bearer ${token}`).expect(403);
+    await http().patch("/api/v1/instance/oidc").set("Authorization", `Bearer ${token}`).send({ oidcEnabled: false }).expect(403);
   });
 
   it("switched off, the login route no longer reaches the provider", async () => {
-    await http().patch("/instance/oidc").set("Authorization", `Bearer ${ownerToken}`).send({ oidcEnabled: false }).expect(200);
+    await http().patch("/api/v1/instance/oidc").set("Authorization", `Bearer ${ownerToken}`).send({ oidcEnabled: false }).expect(200);
     const start = await http().get("/auth/oidc").expect(302);
     expect(start.headers.location).toContain("/login?error=sso_unconfigured");
-    expect((await http().get("/instance/status").expect(200)).body.ssoEnabled).toBe(false);
+    expect((await http().get("/api/v1/instance/status").expect(200)).body.ssoEnabled).toBe(false);
   });
 });

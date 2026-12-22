@@ -4,7 +4,7 @@ import { JwtService } from "@nestjs/jwt";
 import { randomBytes } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { AuthService, type TokenPair } from "./auth.service";
-import { bindNonce, isBoundTo } from "./oauth-state";
+import { bindNonce, isBoundTo, oidcRedirectUri } from "./oauth-state";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { assertSafeUrl, allowPrivateTargets } from "../notifications/safe-url";
@@ -60,8 +60,7 @@ export class OidcService {
   }
 
   private redirectUri(): string {
-    const hub = this.config.get<string>("HUB_PUBLIC_URL") ?? "http://localhost:3000";
-    return `${hub.replace(/\/$/, "")}/auth/oidc/callback`;
+    return oidcRedirectUri(this.config.get<string>("HUB_PUBLIC_URL"));
   }
 
   /** Start a login: the IdP authorize URL. The state is a short-lived signed JWT carrying the id_token nonce (echoed

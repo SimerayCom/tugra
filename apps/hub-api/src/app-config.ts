@@ -7,6 +7,7 @@ import { INestApplication, RequestMethod } from "@nestjs/common";
  * is EXEMPT and stays at its bare path because an external party calls it at a URL that cannot change:
  *  - `webhooks/*`            — external git providers POST to `HUB_PUBLIC_URL/webhooks/...`.
  *  - `auth/oauth/github(/callback)` — the redirect URI is registered in the GitHub OAuth app.
+ *  - `auth/oidc(/callback)`  — the redirect URI is registered at the OIDC identity provider.
  *  - `health`, `version`     — infra/monitoring probes.
  *  - `install/agent.sh`, `install/migrator.sh` — the `curl | sh` agent + one-click-migrator bootstraps run
  *    against fixed, un-versioned URLs (migrator.sh's URL is minted into the paste-command, so it cannot move).
@@ -25,6 +26,8 @@ export function configureApp(app: INestApplication): void {
       { path: "webhooks/github/:sourceId", method: RequestMethod.POST },
       { path: "auth/oauth/github", method: RequestMethod.GET }, // OAuth start
       { path: "auth/oauth/github/callback", method: RequestMethod.GET },
+      { path: "auth/oidc", method: RequestMethod.GET }, // OIDC sign-in start
+      { path: "auth/oidc/callback", method: RequestMethod.GET },
       // MCP OAuth discovery documents live at the origin root (RFC 8414 / RFC 9728).
       { path: ".well-known/oauth-protected-resource", method: RequestMethod.GET },
       { path: ".well-known/oauth-protected-resource/api/v1/mcp", method: RequestMethod.GET },

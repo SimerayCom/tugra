@@ -4731,7 +4731,7 @@
         ]
       }
     },
-    "/api/v1/auth/oidc": {
+    "/auth/oidc": {
       "get": {
         "operationId": "OidcController_start",
         "parameters": [],
@@ -4765,7 +4765,7 @@
         ]
       }
     },
-    "/api/v1/auth/oidc/callback": {
+    "/auth/oidc/callback": {
       "get": {
         "operationId": "OidcController_callback",
         "parameters": [

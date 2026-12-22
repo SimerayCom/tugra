@@ -7,11 +7,12 @@ import { useAuth } from "../../../lib/auth";
 import { useT } from "../../../i18n/provider";
 import { Btn, Card } from "../../../components/ui";
 import { Field, TextInput } from "../../../components/form";
+import { CopyRow } from "../../../components/copy-row";
 
 /**
  * Owner-only OIDC single sign-on (SSO) configuration, on every edition. Rendered for every settings visitor
  * but returns null unless the current user owns the instance (the hub enforces it; this only decides
- * visibility) and the saved config has loaded, so a blank form can never be saved over it. The client secret is
+ * visibility) and the saved config has loaded, so a blank form can never be saved over it (a failed load says so). The client secret is
  * write-only: the field shows a "set" placeholder and is only sent when the owner types a new value.
  */
 export function SsoConfigCard() {
@@ -20,7 +21,7 @@ export function SsoConfigCard() {
   const { user } = useAuth();
   const isOwner = !!user?.isInstanceOwner;
 
-  const { data: oidc } = useQuery({
+  const { data: oidc, isError: loadFailed } = useQuery({
     queryKey: ["oidcConfig"],
     queryFn: () => api.getOidcConfig(),
     enabled: isOwner,
@@ -62,7 +63,15 @@ export function SsoConfigCard() {
     },
   });
 
-  if (!isOwner || !oidc) return null;
+  if (!isOwner) return null;
+  if (!oidc) {
+    return loadFailed ? (
+      <Card style={{ padding: 18 }}>
+        <div style={{ fontWeight: 600, marginBottom: 2 }}>{t("settings.sso")}</div>
+        <div role="alert" style={{ color: "var(--c-r)", fontSize: 12 }}>{t("settings.ssoLoadFailed")}</div>
+      </Card>
+    ) : null;
+  }
 
   const domainField: React.CSSProperties = {
     width: "100%", padding: "8px 10px", background: "var(--c-el)", border: "1px solid var(--c-bd)",
@@ -82,6 +91,11 @@ export function SsoConfigCard() {
           <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("settings.ssoEnabledHint")}</span>
         </span>
       </label>
+
+      <div style={{ marginBottom: 14 }}>
+        <CopyRow label={t("settings.ssoRedirectUri")} value={oidc.redirectUri} />
+        <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4 }}>{t("settings.ssoRedirectUriHint")}</div>
+      </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <Field label={t("settings.ssoIssuer")} htmlFor="sso-issuer">

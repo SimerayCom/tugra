@@ -255,6 +255,8 @@ export interface OidcConfig {
   oidcClientId: string | null;
   oidcAllowedDomains: string[];
   clientSecretSet: boolean;
+  /** The callback URL to register at the identity provider. */
+  redirectUri: string;
 }
 
 /** Owner-configurable instance settings (GET/PATCH /instance/settings) — API gating + onboarding basics. */

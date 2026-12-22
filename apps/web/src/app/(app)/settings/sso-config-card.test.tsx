@@ -22,7 +22,7 @@ const wrap = () =>
   );
 
 const instanceSettings = { apiEnabled: true, apiAllowedIps: [], publicUrl: null, acmeEmail: null, edition: "community" };
-const oidcOff = { oidcEnabled: false, oidcIssuer: null, oidcClientId: null, oidcAllowedDomains: [], clientSecretSet: false };
+const oidcOff = { oidcEnabled: false, oidcIssuer: null, oidcClientId: null, oidcAllowedDomains: [], clientSecretSet: false, redirectUri: "https://panel.example.com/auth/oidc/callback" };
 
 describe("SsoConfigCard", () => {
   beforeEach(() => {
@@ -43,19 +43,20 @@ describe("SsoConfigCard", () => {
     expect(api.getOidcConfig).not.toHaveBeenCalled();
   });
 
-  it("stays hidden until the saved config has loaded, so a blank form can never overwrite it", async () => {
+  it("offers no form until the saved config has loaded and says when loading failed, so a blank form can never overwrite it", async () => {
     h.user = { isInstanceOwner: true };
     vi.spyOn(api, "getOidcConfig").mockRejectedValue(new Error("boom"));
     wrap();
     await waitFor(() => expect(api.getOidcConfig).toHaveBeenCalled());
     await waitFor(() => expect(qc.getQueryState(["oidcConfig"])?.status).toBe("error"));
     expect(screen.queryByRole("button", { name: "Save SSO settings" })).toBeNull();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Couldn't load the SSO settings/);
   });
 
   it.each(["community", "pro"])("shows the panel to the owner on the %s edition and seeds it from the server", async (edition) => {
     h.user = { isInstanceOwner: true };
     vi.spyOn(api, "getInstanceSettings").mockResolvedValue({ ...instanceSettings, edition });
-    vi.spyOn(api, "getOidcConfig").mockResolvedValue({ oidcEnabled: true, oidcIssuer: "https://idp.example.com", oidcClientId: "cid", oidcAllowedDomains: ["corp.io"], clientSecretSet: true });
+    vi.spyOn(api, "getOidcConfig").mockResolvedValue({ ...oidcOff, oidcEnabled: true, oidcIssuer: "https://idp.example.com", oidcClientId: "cid", oidcAllowedDomains: ["corp.io"], clientSecretSet: true });
     wrap();
     expect(await screen.findByText("Single sign-on (SSO)")).toBeTruthy();
     await waitFor(() => expect((screen.getByLabelText("Issuer URL") as HTMLInputElement).value).toBe("https://idp.example.com"));
@@ -64,11 +65,17 @@ describe("SsoConfigCard", () => {
     expect((screen.getByLabelText("Client secret") as HTMLInputElement).placeholder).toMatch(/set/);
   });
 
+  it("shows the redirect URI to register at the provider", async () => {
+    h.user = { isInstanceOwner: true };
+    wrap();
+    expect(await screen.findByText("https://panel.example.com/auth/oidc/callback")).toBeTruthy();
+  });
+
   it("saves the config, sending the secret only when a new one is typed", async () => {
     h.user = { isInstanceOwner: true };
     // Seed with a known issuer so we can wait for the effect to apply before editing (avoids the seed
     // clobbering our typed values when getOidcConfig resolves).
-    vi.spyOn(api, "getOidcConfig").mockResolvedValue({ oidcEnabled: false, oidcIssuer: "https://seed.example.com", oidcClientId: "seed", oidcAllowedDomains: [], clientSecretSet: false });
+    vi.spyOn(api, "getOidcConfig").mockResolvedValue({ ...oidcOff, oidcEnabled: false, oidcIssuer: "https://seed.example.com", oidcClientId: "seed", oidcAllowedDomains: [], clientSecretSet: false });
     wrap();
     const issuer = (await screen.findByLabelText("Issuer URL")) as HTMLInputElement;
     await waitFor(() => expect(issuer.value).toBe("https://seed.example.com"));
@@ -91,7 +98,7 @@ describe("SsoConfigCard", () => {
 
   it("omits the secret field when left blank (preserves the stored one)", async () => {
     h.user = { isInstanceOwner: true };
-    vi.spyOn(api, "getOidcConfig").mockResolvedValue({ oidcEnabled: true, oidcIssuer: "https://idp.example.com", oidcClientId: "cid", oidcAllowedDomains: ["corp.io"], clientSecretSet: true });
+    vi.spyOn(api, "getOidcConfig").mockResolvedValue({ ...oidcOff, oidcEnabled: true, oidcIssuer: "https://idp.example.com", oidcClientId: "cid", oidcAllowedDomains: ["corp.io"], clientSecretSet: true });
     wrap();
     const issuer = (await screen.findByLabelText("Issuer URL")) as HTMLInputElement;
     await waitFor(() => expect(issuer.value).toBe("https://idp.example.com"));

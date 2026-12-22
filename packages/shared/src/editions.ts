@@ -4,7 +4,7 @@
  * the web bundle. The hub's `requireEdition` gate and any web edition display share this one source.
  *
  * community — the fully-featured self-hosted OSS product (everything shipped today).
- * pro       — self-hosted, licensed add-ons (SSO, audit export/retention, custom roles, whitelabel, …).
+ * pro       — self-hosted, licensed add-ons (audit export/retention, custom roles, whitelabel, …).
  * cloud     — the hosted multi-tenant SaaS control plane.
  */
 export const EDITIONS = ["community", "pro", "cloud"] as const;

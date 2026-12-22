@@ -19,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A migration's data copy** that ends just as Tugra asks for its state is reported as finished; it could be taken for one that died and be started a second time.
 - **OIDC single sign-on is free.** The instance owner can connect one OIDC identity provider (Okta, Entra ID, Keycloak, Auth0, …) under *Settings* on the Community edition; it needed Pro before. An instance that still has a complete, enabled OIDC setup from an earlier Pro license offers it on the login page again after the upgrade.
 - **OIDC sign-in is tied to the browser that started it**, as GitHub sign-in already is, and an email address the provider's userinfo endpoint marks as unverified is refused. A failed single sign-on no longer shows the GitHub message.
+- **The OIDC sign-in button reaches the hub.** Its start and callback addresses answered 404 because they were served under `/api/v1`, while the panel and the provider call `/auth/oidc` and `/auth/oidc/callback`. The SSO settings now show the redirect URI to register at the provider, and `GET /instance/oidc` returns it as `redirectUri`.
 
 ## [0.1.0-beta.101] - 2026-12-22
 
