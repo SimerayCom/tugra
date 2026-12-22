@@ -463,9 +463,10 @@ describe("InstanceSettingsController — OIDC config", () => {
     expect(settings.update).toHaveBeenCalledWith(expect.objectContaining({ oidcIssuer: null, oidcClientId: null }));
   });
 
-  it("marks getOidc + updateOidc as Pro-gated via @RequireEdition metadata", () => {
-    expect(Reflect.getMetadata(REQUIRE_EDITION, InstanceSettingsController.prototype.getOidc)).toBe("pro");
-    expect(Reflect.getMetadata(REQUIRE_EDITION, InstanceSettingsController.prototype.updateOidc)).toBe("pro");
+  it("carries no edition gate on getOidc + updateOidc (basic OIDC is free); branding stays Pro", () => {
+    expect(Reflect.getMetadata(REQUIRE_EDITION, InstanceSettingsController.prototype.getOidc)).toBeUndefined();
+    expect(Reflect.getMetadata(REQUIRE_EDITION, InstanceSettingsController.prototype.updateOidc)).toBeUndefined();
+    expect(Reflect.getMetadata(REQUIRE_EDITION, InstanceSettingsController.prototype.updateBranding)).toBe("pro");
   });
 });
 

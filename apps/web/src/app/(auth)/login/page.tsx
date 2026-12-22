@@ -52,11 +52,11 @@ export default function LoginPage() {
     setNext(safeNextPath(params.get("next")));
   }, [t]);
 
-  // Only offer the SSO / GitHub buttons when the instance has it enabled + configured (Pro). Fail-soft: a status
+  // Only offer the SSO / GitHub buttons when the instance has it enabled + configured. Fail-soft: a status
   // error just hides the button (password login still works).
   useEffect(() => {
     api.getInstanceStatus().then((s) => {
-        // authProviders.oidc = configured; ssoEnabled = enabled + configured + licensed. Require both.
+        // Both flags mean enabled + configured; an older hub sends no authProviders.
         setSsoEnabled(s.ssoEnabled && (s.authProviders ? s.authProviders.oidc : true));
         setGithubEnabled(!!s.authProviders?.github);
       })

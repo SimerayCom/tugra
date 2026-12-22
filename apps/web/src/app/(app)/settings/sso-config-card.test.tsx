@@ -21,14 +21,14 @@ const wrap = () =>
     </QueryClientProvider>,
   );
 
-const proSettings = { apiEnabled: true, apiAllowedIps: [], publicUrl: null, acmeEmail: null, edition: "pro" };
+const instanceSettings = { apiEnabled: true, apiAllowedIps: [], publicUrl: null, acmeEmail: null, edition: "community" };
 const oidcOff = { oidcEnabled: false, oidcIssuer: null, oidcClientId: null, oidcAllowedDomains: [], clientSecretSet: false };
 
 describe("SsoConfigCard", () => {
   beforeEach(() => {
     qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     h.user = { isInstanceOwner: false };
-    vi.spyOn(api, "getInstanceSettings").mockResolvedValue(proSettings);
+    vi.spyOn(api, "getInstanceSettings").mockResolvedValue(instanceSettings);
     vi.spyOn(api, "getOidcConfig").mockResolvedValue(oidcOff);
     vi.spyOn(api, "updateOidcConfig").mockResolvedValue({ ...oidcOff, oidcEnabled: true, oidcIssuer: "https://idp.example.com", oidcClientId: "cid", clientSecretSet: true });
   });
@@ -43,18 +43,18 @@ describe("SsoConfigCard", () => {
     expect(api.getOidcConfig).not.toHaveBeenCalled();
   });
 
-  it("renders nothing on a Community edition and does NOT fetch the OIDC config (avoids a 403)", async () => {
+  it("stays hidden until the saved config has loaded, so a blank form can never overwrite it", async () => {
     h.user = { isInstanceOwner: true };
-    vi.spyOn(api, "getInstanceSettings").mockResolvedValue({ ...proSettings, edition: "community" });
+    vi.spyOn(api, "getOidcConfig").mockRejectedValue(new Error("boom"));
     wrap();
-    // getInstanceSettings resolves (edition gate), but the card stays hidden and never calls getOidcConfig.
-    await waitFor(() => expect(api.getInstanceSettings).toHaveBeenCalled());
-    expect(screen.queryByText("Single sign-on (SSO)")).toBeNull();
-    expect(api.getOidcConfig).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.getOidcConfig).toHaveBeenCalled());
+    await waitFor(() => expect(qc.getQueryState(["oidcConfig"])?.status).toBe("error"));
+    expect(screen.queryByRole("button", { name: "Save SSO settings" })).toBeNull();
   });
 
-  it("shows the panel for a Pro owner and seeds it from the server", async () => {
+  it.each(["community", "pro"])("shows the panel to the owner on the %s edition and seeds it from the server", async (edition) => {
     h.user = { isInstanceOwner: true };
+    vi.spyOn(api, "getInstanceSettings").mockResolvedValue({ ...instanceSettings, edition });
     vi.spyOn(api, "getOidcConfig").mockResolvedValue({ oidcEnabled: true, oidcIssuer: "https://idp.example.com", oidcClientId: "cid", oidcAllowedDomains: ["corp.io"], clientSecretSet: true });
     wrap();
     expect(await screen.findByText("Single sign-on (SSO)")).toBeTruthy();
@@ -96,7 +96,7 @@ describe("SsoConfigCard", () => {
     const issuer = (await screen.findByLabelText("Issuer URL")) as HTMLInputElement;
     await waitFor(() => expect(issuer.value).toBe("https://idp.example.com"));
     // Gate on the loaded `enabled` state actually reaching the DOM before saving — the config arrives via a
-    // second query (settings→isPro→oidcConfig), so clicking Save too early would send the default enabled=false.
+    // query, so clicking Save too early would send the default enabled=false.
     await waitFor(() => expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: "Save SSO settings" }));
     await waitFor(() => expect(api.updateOidcConfig).toHaveBeenCalled());

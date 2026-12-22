@@ -9,9 +9,9 @@ import { Btn, Card } from "../../../components/ui";
 import { Field, TextInput } from "../../../components/form";
 
 /**
- * Owner-only OIDC single sign-on (SSO) configuration — a Pro-edition feature. Rendered for every settings
- * visitor but returns null unless the current user owns the instance AND the edition is Pro+ (the hub
- * enforces both; this only decides visibility and avoids a 403 fetch below Pro). The client secret is
+ * Owner-only OIDC single sign-on (SSO) configuration, on every edition. Rendered for every settings visitor
+ * but returns null unless the current user owns the instance (the hub enforces it; this only decides
+ * visibility) and the saved config has loaded, so a blank form can never be saved over it. The client secret is
  * write-only: the field shows a "set" placeholder and is only sent when the owner types a new value.
  */
 export function SsoConfigCard() {
@@ -20,19 +20,10 @@ export function SsoConfigCard() {
   const { user } = useAuth();
   const isOwner = !!user?.isInstanceOwner;
 
-  // Reuses the API-access card's query (same key) for the edition; only fetches the OIDC config on Pro+.
-  const { data: settings } = useQuery({
-    queryKey: ["instanceSettings"],
-    queryFn: () => api.getInstanceSettings(),
-    enabled: isOwner,
-    refetchOnWindowFocus: false,
-  });
-  const isPro = !!settings && settings.edition !== "community";
-
   const { data: oidc } = useQuery({
     queryKey: ["oidcConfig"],
     queryFn: () => api.getOidcConfig(),
-    enabled: isOwner && isPro,
+    enabled: isOwner,
     refetchOnWindowFocus: false,
   });
 
@@ -71,7 +62,7 @@ export function SsoConfigCard() {
     },
   });
 
-  if (!isOwner || !isPro) return null;
+  if (!isOwner || !oidc) return null;
 
   const domainField: React.CSSProperties = {
     width: "100%", padding: "8px 10px", background: "var(--c-el)", border: "1px solid var(--c-bd)",
@@ -106,7 +97,7 @@ export function SsoConfigCard() {
             value={clientSecret}
             onChange={(e) => setClientSecret(e.target.value)}
             autoComplete="new-password"
-            placeholder={oidc?.clientSecretSet ? t("settings.ssoClientSecretSet") : ""}
+            placeholder={oidc.clientSecretSet ? t("settings.ssoClientSecretSet") : ""}
           />
         </Field>
       </div>

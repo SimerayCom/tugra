@@ -218,7 +218,7 @@ export interface InstanceStatus {
   initialized: boolean;
   allowRegistration: boolean;
   edition: string;
-  /** OIDC single sign-on is enabled + fully configured on a Pro+ edition → show the SSO login button. */
+  /** OIDC single sign-on is enabled + fully configured → show the SSO login button. */
   ssoEnabled: boolean;
   /** The instance was installed with a first-run setup code and no owner has claimed it yet → the welcome
    *  form must ask for the code. Only the boolean is exposed, never the code. */
@@ -247,7 +247,7 @@ export interface LicenseStatus {
   source: "db" | "env" | null;
 }
 
-/** Owner OIDC (SSO) config (GET/PATCH /instance/oidc) — Pro edition. The client secret is write-only:
+/** Owner OIDC (SSO) config (GET/PATCH /instance/oidc). The client secret is write-only:
  *  never returned (`clientSecretSet` reveals only whether one is stored). */
 export interface OidcConfig {
   oidcEnabled: boolean;

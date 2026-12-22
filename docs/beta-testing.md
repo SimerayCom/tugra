@@ -60,7 +60,8 @@ Pick what matches how you would actually use it. Each item takes a couple of min
   never edits `.env`) still asks for the installer.
 - Hubs on beta.16 or earlier have no working update check, so they upgrade to the first automatic-check release
   manually, once (`git pull && ./scripts/install.sh`); after that the hub finds new betas on its own.
-- SSO/OIDC, audit export and white-label are Pro features that need a separately licensed key; the core is free.
+- Audit export, external secret stores and white-label are Pro features that need a separately licensed key; the core,
+  including OIDC single sign-on, is free.
 
 ## 4. Reporting a bug
 

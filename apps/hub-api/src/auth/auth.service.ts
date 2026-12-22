@@ -321,7 +321,7 @@ export class AuthService {
   }
 
   /**
-   * Log a user in from a verified OIDC (SSO) identity — the Pro single-sign-on flow. Mirrors
+   * Log a user in from a verified OIDC (SSO) identity — the single-sign-on flow. Mirrors
    * loginWithGithub, but JIT-provisioning of a NEW account is gated by the instance's OIDC domain
    * allowlist (when non-empty) instead of allowRegistration: the owner-configured IdP is the authority
    * on who may sign in, so an enterprise can enable SSO auto-provisioning without opening self-service

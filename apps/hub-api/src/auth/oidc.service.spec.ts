@@ -84,23 +84,20 @@ function stateWith(nonce: string): Promise<string> {
 
 describe("OidcService", () => {
   beforeEach(() => {
-    jest.spyOn(edition, "currentEdition").mockReturnValue("pro");
+    jest.spyOn(edition, "currentEdition").mockReturnValue("community"); // basic OIDC is free: every test runs on Community
     mockJwtVerify.mockReset();
     mockAssertSafeUrl.mockReset().mockResolvedValue(undefined);
     mockFetch({ ".well-known/openid-configuration": DISCOVERY });
   });
 
   describe("isConfigured", () => {
-    it("is true only on a Pro+ edition with issuer, clientId and secret set", async () => {
+    it.each(["community", "pro", "cloud"] as const)("is true on the %s edition once issuer, clientId and secret are set and it is enabled", async (ed) => {
+      jest.spyOn(edition, "currentEdition").mockReturnValue(ed);
       await expect(make().svc.isConfigured()).resolves.toBe(true);
       await expect(make({ oidcEnabled: false }).svc.isConfigured()).resolves.toBe(false);
       await expect(make({ oidcClientSecretEnc: null }).svc.isConfigured()).resolves.toBe(false);
       await expect(make({ oidcIssuer: null }).svc.isConfigured()).resolves.toBe(false);
-    });
-
-    it("is false when the edition is below pro even if fully configured (downgrade soft-disables SSO)", async () => {
-      jest.spyOn(edition, "currentEdition").mockReturnValue("community");
-      await expect(make().svc.isConfigured()).resolves.toBe(false);
+      await expect(make({ oidcClientId: null }).svc.isConfigured()).resolves.toBe(false);
     });
   });
 

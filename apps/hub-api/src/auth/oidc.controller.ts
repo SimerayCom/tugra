@@ -9,10 +9,10 @@ interface RedirectResponse extends CookieResponse {
 }
 
 /**
- * OIDC single sign-on (Pro). The browser-facing start + callback, mirroring the GitHub OAuth controller:
+ * OIDC single sign-on (every edition). The browser-facing start + callback, mirroring the GitHub OAuth controller:
  * start redirects to the IdP; callback exchanges the code, sets the httpOnly session cookies and bounces
  * to the SPA. Tokens are delivered only via cookies, never in the URL. Unauthenticated by design (this IS
- * the login). When SSO isn't configured/enabled (or the edition is below Pro), start shows a friendly
+ * the login). When SSO isn't configured/enabled, start shows a friendly
  * "unconfigured" instead of the consent screen.
  */
 @Controller("auth/oidc")

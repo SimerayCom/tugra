@@ -44,7 +44,8 @@ repository; the community core only *verifies* license tokens, it never issues t
 | Public API + CLI | ✅ | ✅ | ✅ |
 | Self-update & onboarding | ✅ | ✅ | ✅ |
 | Notifications (12 providers) | ✅ | ✅ | ✅ |
-| SSO / SAML / OIDC | — | ✅ | ✅ |
+| Single sign-on with an OIDC identity provider | ✅ | ✅ | ✅ |
+| SAML single sign-on & SCIM provisioning (coming soon) | — | ✅ | ✅ |
 | Audit-log export & retention policy | — | ✅ | ✅ |
 | Whitelabel / branding | — | ✅ | ✅ |
 | Advanced backup policy | — | ✅ | ✅ |

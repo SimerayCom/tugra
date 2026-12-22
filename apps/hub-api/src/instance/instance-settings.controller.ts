@@ -306,12 +306,10 @@ export class InstanceSettingsController {
   }
 
   /**
-   * OIDC single sign-on config (Pro). Owner-only (class guards) AND edition-gated (@RequireEdition("pro"))
-   * — a Community instance gets a 403, so SSO cannot be configured below Pro. The client secret is NEVER
-   * returned; `clientSecretSet` only reveals whether one is stored.
+   * OIDC single sign-on config. Owner-only (class guards) and free on every edition: basic SSO carries no
+   * edition gate. The client secret is NEVER returned; `clientSecretSet` only reveals whether one is stored.
    */
   @Get("oidc")
-  @RequireEdition("pro")
   async getOidc() {
     const s = await this.settings.get();
     return {
@@ -324,7 +322,6 @@ export class InstanceSettingsController {
   }
 
   @Patch("oidc")
-  @RequireEdition("pro")
   @ApiZodBody(OidcConfigSchema)
   async updateOidc(
     @CurrentUser() user: AuthUser,

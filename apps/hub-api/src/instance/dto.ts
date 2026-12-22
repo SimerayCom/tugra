@@ -47,7 +47,7 @@ export type UpdateInstanceUpdateInput = z.infer<typeof UpdateInstanceUpdateSchem
 const domainRe = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 
 /**
- * Owner patch for OIDC single sign-on (Pro edition). All optional (partial patch). `oidcIssuer`/
+ * Owner patch for OIDC single sign-on. All optional (partial patch). `oidcIssuer`/
  * `oidcClientId` are `.nullable()` + accept "" so the owner can clear them (the controller maps "" → null).
  * `oidcClientSecret` is write-only: when a non-empty value is supplied it is encrypted and stored; when
  * omitted (or "") the existing secret is preserved — it is never returned in any view. `oidcAllowedDomains`

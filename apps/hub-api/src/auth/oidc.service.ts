@@ -6,7 +6,6 @@ import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { AuthService, type TokenPair } from "./auth.service";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 import { CryptoService } from "../crypto/crypto.service";
-import { currentEdition, editionAtLeast } from "../common/edition";
 import { assertSafeUrl, allowPrivateTargets } from "../notifications/safe-url";
 import { setBounded } from "../common/bounded-map";
 
@@ -31,7 +30,7 @@ interface TokenResponse {
 type Jwks = ReturnType<typeof createRemoteJWKSet>;
 
 /**
- * OIDC single sign-on (Pro edition). Generalizes the GitHub OAuth flow to any standards-compliant OIDC
+ * OIDC single sign-on (every edition). Generalizes the GitHub OAuth flow to any standards-compliant OIDC
  * provider: build the authorize URL (state + nonce), then on callback exchange the code, verify the
  * id_token's signature against the IdP's JWKS (jose), check the nonce, and turn the identity into Tugra
  * tokens via AuthService.loginWithOidc. Config lives on the InstanceSettings singleton (owner-managed);
@@ -52,11 +51,9 @@ export class OidcService {
   private discoveryCache = new Map<string, { doc: OidcDiscovery; exp: number }>();
   private jwksCache = new Map<string, Jwks>();
 
-  /** SSO is usable only on a Pro+ edition AND when the owner has fully configured + enabled it. Checking
-   *  the edition here means a Pro→Community downgrade silently disables SSO (the login route then shows a
-   *  friendly "unconfigured" instead of exposing a half-configured flow). */
+  /** SSO is usable once the owner has fully configured + enabled it, on every edition. Otherwise the login route
+   *  shows a friendly "unconfigured" instead of exposing a half-configured flow. */
   async isConfigured(): Promise<boolean> {
-    if (!editionAtLeast(currentEdition(), "pro")) return false;
     const s = await this.settings.get();
     return !!(s.oidcEnabled && s.oidcIssuer && s.oidcClientId && s.oidcClientSecretEnc);
   }
@@ -89,7 +86,7 @@ export class OidcService {
 
   async handleCallback(code: string, state: string): Promise<TokenPair> {
     // Re-check on the callback too — not just at start(). A signed state is valid for 10 minutes, so an
-    // owner disabling SSO (or a Pro→Community downgrade) must terminate an in-flight login, not just new
+    // owner disabling SSO must terminate an in-flight login, not just new
     // authorize attempts.
     if (!(await this.isConfigured())) throw new BadRequestException("sso is not enabled");
 

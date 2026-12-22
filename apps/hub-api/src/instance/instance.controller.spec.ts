@@ -81,18 +81,15 @@ describe("InstanceController", () => {
     expect(JSON.stringify(res)).not.toContain("supersecretcode");
   });
 
-  it("ssoEnabled is true only on a Pro+ edition with OIDC enabled + fully configured", async () => {
-    process.env.TUGRA_EDITION = "pro";
+  it.each(["community", "pro"])("ssoEnabled and authProviders.oidc are true on %s once OIDC is enabled + fully configured", async (ed) => {
+    process.env.TUGRA_EDITION = ed;
     const configured = { initializedAt: new Date(), allowRegistration: false, oidcEnabled: true, oidcIssuer: "https://idp", oidcClientId: "cid", oidcClientSecretEnc: "ENC(x)" };
-    expect((await controllerWith(configured).status()).ssoEnabled).toBe(true);
-    // Missing secret → not enabled.
-    expect((await controllerWith({ ...configured, oidcClientSecretEnc: null }).status()).ssoEnabled).toBe(false);
-  });
-
-  it("ssoEnabled is false on Community even when OIDC is fully configured (downgrade soft-disables)", async () => {
-    delete process.env.TUGRA_EDITION; // → community
-    const res = await controllerWith({ initializedAt: new Date(), allowRegistration: false, oidcEnabled: true, oidcIssuer: "https://idp", oidcClientId: "cid", oidcClientSecretEnc: "ENC(x)" }).status();
-    expect(res.ssoEnabled).toBe(false);
+    const on = await controllerWith(configured).status();
+    expect(on).toMatchObject({ edition: ed, ssoEnabled: true, authProviders: { oidc: true } });
+    // Missing secret, or switched off → no button.
+    for (const off of [{ oidcClientSecretEnc: null }, { oidcEnabled: false }]) {
+      expect(await controllerWith({ ...configured, ...off }).status()).toMatchObject({ ssoEnabled: false, authProviders: { oidc: false } });
+    }
   });
 
   it("GET version returns the member slice of the update status (session-guarded, not owner-only)", async () => {

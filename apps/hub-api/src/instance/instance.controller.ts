@@ -8,7 +8,7 @@ import { UpdateService } from "../update/update.service";
 import { MemberVersionViewSchema } from "../update/dto";
 import { ApiZodResponse } from "../openapi/openapi";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
-import { currentEdition, editionAtLeast } from "../common/edition";
+import { currentEdition } from "../common/edition";
 
 /**
  * Public onboarding/instance status. No class-level `@UseGuards` → unauthenticated by default (auth is
@@ -53,9 +53,7 @@ export class InstanceController {
   async status() {
     const s = await this.instance.get();
     // Same predicates the SSO services use (GithubOAuthService.isConfigured / OidcService.isConfigured).
-    const oidc =
-      editionAtLeast(currentEdition(), "pro") &&
-      !!(s.oidcEnabled && s.oidcIssuer && s.oidcClientId && s.oidcClientSecretEnc);
+    const oidc = !!(s.oidcEnabled && s.oidcIssuer && s.oidcClientId && s.oidcClientSecretEnc);
     const github =
       !!this.config.get<string>("GITHUB_OAUTH_CLIENT_ID") && !!this.config.get<string>("GITHUB_OAUTH_CLIENT_SECRET");
     return {
@@ -64,11 +62,9 @@ export class InstanceController {
       allowRegistration: s.allowRegistration,
       // Env-authoritative (single source of truth); the DB column is reserved for a future license writer.
       edition: currentEdition(),
-      // Whether the login page should offer the SSO button: OIDC enabled + fully configured on a Pro+
-      // edition. Non-secret (mirrors OidcService.isConfigured); the button just kicks off the redirect.
-      ssoEnabled:
-        editionAtLeast(currentEdition(), "pro") &&
-        !!(s.oidcEnabled && s.oidcIssuer && s.oidcClientId && s.oidcClientSecretEnc),
+      // Whether the login page should offer the SSO button: OIDC enabled + fully configured.
+      // Non-secret (mirrors OidcService.isConfigured); the button just kicks off the redirect.
+      ssoEnabled: oidc,
       // Whether the welcome form must ask for the first-run setup code: a code is configured AND the
       // owner has not been claimed yet. Exposes ONLY the boolean — never the code itself.
       setupCodeRequired: !!this.config.get<string>("SETUP_CODE") && s.initializedAt == null,

@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Object migration:** a bucket whose content sample read nothing is no longer verified, unless the source bucket is known to be empty. When every object of a bucket is over 256 MB, the first 64 MB of a few of them are compared.
 - **Converting an adopted compose stack** (still off unless `ADOPT_CONVERT_ENABLED`): Tugra's copy cannot be deployed, started or moved while the old project may still run, also after a hub restart; a failed conversion starts the old project again only when Tugra's containers are known to be gone, and says so when they are not or when it did not start.
 - **A migration's data copy** that ends just as Tugra asks for its state is reported as finished; it could be taken for one that died and be started a second time.
+- **OIDC single sign-on is free.** The instance owner can connect one OIDC identity provider (Okta, Entra ID, Keycloak, Auth0, …) under *Settings* on the Community edition; it needed Pro before. An instance that still has a complete, enabled OIDC setup from an earlier Pro license offers it on the login page again after the upgrade.
 
 ## [0.1.0-beta.101] - 2026-12-22
 

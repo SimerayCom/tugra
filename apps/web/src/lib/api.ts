@@ -747,7 +747,7 @@ export const api = {
     return apiFetch<SealedKeyExport>("/instance/backup/destination-keys/export", { method: "POST", body: JSON.stringify({ passphrase }) });
   },
 
-  // Owner-only OIDC (SSO) config — Pro edition (the hub 403s below Pro). The client secret is write-only.
+  // Owner-only OIDC (SSO) config. The client secret is write-only.
   getOidcConfig() {
     return apiFetch<OidcConfig>("/instance/oidc");
   },
