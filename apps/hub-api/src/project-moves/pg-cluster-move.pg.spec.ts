@@ -8,7 +8,7 @@ import { checkClusterConsistency, readClusterExtensions, type RunDeps } from "./
 import { createExtensionsLines, wantedExtensions } from "./pg-extensions-script";
 import { fenceLines, isFenced, isUnfenced, unfenceLines } from "./pg-fence-script";
 import { applyGlobalsLines, parseGlobals, parseRoles, roleListLines } from "./pg-globals-script";
-import { describePg } from "./testing/pg-lab";
+import { describePg, until } from "./testing/pg-lab";
 
 const spec = (id: string): DbSpec => ({ id, engine: "POSTGRES", image: "postgres:16-alpine", port: 5432, credentials: { username: "tugra", password: "pw-never-printed", database: "app" } });
 const FILE = "2026-12-08T10-00-00-000Z.dump.gz";
@@ -51,8 +51,7 @@ describePg("a cluster moves end to end, in the runner's order, against a real Po
     lab().sql("tugra_db_copy", "postgres", `create database reports`);
     lab().sql("tugra_db_copy", "postgres", `create database crm`);
     try {
-      await wait(800);
-      expect(Number(lab().sql("tugra_db_src", "app", "select count(*) from w").trim())).toBeGreaterThan(3);
+      await until("the writer is getting rows in", () => Number(lab().sql("tugra_db_src", "app", "select count(*) from w").trim()) > 3);
 
       // 1. the source refuses its network clients from here on, the copy from its first moment
       expect(isFenced(lab().bash(fenceLines(spec("src")).join("\n")).stdout)).toBe(true);

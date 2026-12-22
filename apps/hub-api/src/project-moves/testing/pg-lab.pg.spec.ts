@@ -15,3 +15,13 @@ describePg("pg-lab: a TCP cluster whose port another process already holds", (la
     expect(lab().sql("held", "app", "select 1").trim()).toBe("1");
   });
 });
+
+describePg("pg-lab: a throwaway cluster does not wait for the disk", (lab) => {
+  it("runs without fsync, also after a restart (on a busy disk each cluster took over a minute to make and stop)", () => {
+    lab().start("fast");
+    const shown = () => ["fsync", "synchronous_commit", "full_page_writes"].map((s) => lab().sql("fast", "app", `show ${s}`).trim());
+    expect(shown()).toEqual(["off", "off", "off"]);
+    lab().restart("fast");
+    expect(shown()).toEqual(["off", "off", "off"]);
+  });
+});

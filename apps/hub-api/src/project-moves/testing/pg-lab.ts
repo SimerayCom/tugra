@@ -75,14 +75,14 @@ export class PgLab {
       const r = spawnSync(join(this.bin, cmd), args, { encoding: "utf8", env: this.env });
       if (r.status !== 0) throw new Error(`${cmd} failed: ${r.stderr}`);
     };
-    run("initdb", ["-D", join(dir, "data"), "-U", "tugra", "--auth=trust"]);
+    run("initdb", ["-D", join(dir, "data"), "-U", "tugra", "--auth=trust", "--no-sync"]);
     // The port comes from a fixed range per process, inside the system's ephemeral range: another process's outgoing connection (or a
     // parallel lab) can already hold it. Only THAT failure moves on to the next port; any other start failure is thrown with the log's tail.
     let port = 0;
     for (let attempt = 1; ; attempt++) {
       port = this.nextPort++;
       const log = join(dir, "log"); // one log (Postgres appends): logOf() reads it
-      const r = spawnSync(join(this.bin, "pg_ctl"), ["-D", join(dir, "data"), "-w", "-o", `-p ${port} -k ${socket} -c listen_addresses=${o.tcp ? "127.0.0.1" : ""} ${(o.args ?? []).join(" ")}`, "-l", log, "start"], { encoding: "utf8", env: this.env });
+      const r = spawnSync(join(this.bin, "pg_ctl"), ["-D", join(dir, "data"), "-w", "-o", `-p ${port} -k ${socket} -c listen_addresses=${o.tcp ? "127.0.0.1" : ""} ${NO_DISK_WAIT} ${(o.args ?? []).join(" ")}`, "-l", log, "start"], { encoding: "utf8", env: this.env });
       if (r.status === 0) break;
       const tail = existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(-15).join("\n") : "";
       if (attempt < 5 && /already in use|could not bind|could not create any TCP\/IP sockets|could not create .*socket/i.test(tail)) continue;
@@ -187,6 +187,16 @@ exec "$@"
   stop(): void {
     for (const c of this.clusters) c.stop();
     rmSync(this.root, { recursive: true, force: true });
+  }
+}
+
+/** The clusters are thrown away and nothing here crashes the machine, so none of them waits for the disk. */
+const NO_DISK_WAIT = "-c fsync=off -c synchronous_commit=off -c full_page_writes=off";
+
+/** Wait until `cond` holds: how long a client or a server's worker needs to get going is the machine's business, not the test's. */
+export async function until(what: string, cond: () => boolean, ms = 60_000): Promise<void> {
+  for (const end = Date.now() + ms; !cond(); await new Promise((r) => setTimeout(r, 100))) {
+    if (Date.now() > end) throw new Error(`still waiting after ${ms} ms: ${what}`);
   }
 }
 

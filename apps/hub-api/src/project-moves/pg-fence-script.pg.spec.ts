@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { DbSpec } from "../databases/database-script";
 import { checkClusterConsistency, type RunDeps } from "./db-consistency-run";
 import { FENCE_TAG, fenceHolds, fenceHoldsLines, fenceLines, fenceReason, isFenced, isUnfenced, unfenceLines } from "./pg-fence-script";
-import { describePg } from "./testing/pg-lab";
+import { describePg, until } from "./testing/pg-lab";
 
 const spec = (id: string): DbSpec => ({ id, engine: "POSTGRES", image: "postgres:16-alpine", port: 5432, credentials: { username: "tugra", password: "pw-never-printed", database: "app" } });
 
@@ -13,7 +13,9 @@ describePg("the write fence against a real Postgres that clients reach over TCP"
     return { status: r.status, out: r.stdout };
   };
   const rows = (c: string, t = "w"): number => Number(lab().sql(c, "app", `select count(*) from ${t}`).trim());
+  /** Only to give something that must NOT happen its chance; what must happen is awaited with `until`. */
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const more = (c: string, than: number) => until(`${c} has more than ${than} rows`, () => rows(c) > than);
   /** Two kinds of outside writer: one that keeps its session open, one that reconnects for every row. */
   const writers = (c: string) => {
     const p = lab().portOf(c);
@@ -30,8 +32,7 @@ describePg("the write fence against a real Postgres that clients reach over TCP"
   it("a client outside the project that keeps writing is refused and its open session is ended, until the fence is lifted", async () => {
     const w = writers("tugra_db_fa");
     try {
-      await wait(1500);
-      expect(rows("tugra_db_fa")).toBeGreaterThan(5); // both writers are getting rows in
+      await more("tugra_db_fa", 5); // the writers are getting rows in
       const r = lab().bash(fenceLines(spec("fa")).join("\n"));
       expect(isFenced(r.stdout)).toBe(true);
       expect(r.status).toBe(0);
@@ -46,8 +47,7 @@ describePg("the write fence against a real Postgres that clients reach over TCP"
 
       const u = lab().bash(unfenceLines(spec("fa")).join("\n"));
       expect(isUnfenced(u.stdout)).toBe(true);
-      await wait(1500);
-      expect(rows("tugra_db_fa")).toBeGreaterThan(at); // the reconnecting writer is back
+      await more("tugra_db_fa", at); // the reconnecting writer is back
     } finally {
       w.stop();
     }
@@ -61,10 +61,10 @@ describePg("the write fence against a real Postgres that clients reach over TCP"
     const check = () => checkClusterConsistency(deps, { serverId: "s", spec: spec("fs") }, { serverId: "c", spec: spec("fc") });
     const w = writers("tugra_db_fs");
     try {
-      await wait(800);
+      await more("tugra_db_fs", 0);
       // unfenced: the copy is made while the writer commits, so the source has moved on by the time it is compared
       lab().copyDatabase("tugra_db_fs", "tugra_db_fc", "app");
-      await wait(500);
+      await more("tugra_db_fs", rows("tugra_db_fc"));
       expect((await check()).find((r) => r.database === "app")!.state).toBe("data_differs");
 
       // fenced: the same dump and the same comparison, and the writer cannot get in between
@@ -137,8 +137,7 @@ describePg("the write fence against a real Postgres that clients reach over TCP"
     const p = lab().portOf("tugra_db_fk");
     const keep = lab().spawnBackground(`printf 'insert into w default values\\n\\\\watch 0.05\\n' | psql -X -q -h '${sock}' -p ${p} -U tugra -d app`);
     try {
-      await wait(1200);
-      expect(rows("tugra_db_fk")).toBeGreaterThan(5);
+      await more("tugra_db_fk", 5);
       const r = lab().bash(fenceLines(spec("fk")).join("\n"));
       expect(isFenced(r.stdout)).toBe(true);
       const at = rows("tugra_db_fk");
@@ -150,7 +149,7 @@ describePg("the write fence against a real Postgres that clients reach over TCP"
     }
     const hop = lab().spawnBackground(`while true; do psql -X -q -h '${sock}' -p ${p} -U tugra -d app -c 'insert into w default values' 2>/dev/null; sleep 0.05; done`);
     try {
-      await wait(600);
+      await more("tugra_db_fk", rows("tugra_db_fk"));
       const r = lab().bash(fenceLines(spec("fk")).join("\n"), 90_000, true);
       expect(isFenced(r.stdout)).toBe(false);
       expect(r.status).not.toBe(0);
@@ -168,15 +167,14 @@ describePg("the write fence against a real Postgres that clients reach over TCP"
     lab().sql("tugra_db_fp", "app", "create publication pub for table w");
     lab().sql("tugra_db_fq", "app", "create table w(id int primary key)");
     lab().sql("tugra_db_fq", "app", `create subscription sub connection 'host=127.0.0.1 port=${lab().portOf("tugra_db_fp")} dbname=app user=tugra' publication pub`);
-    await wait(1500);
+    await until("the subscription's first copy is over", () => lab().sql("tugra_db_fq", "app", "select srsubstate from pg_subscription_rel").trim() === "r");
     lab().sql("tugra_db_fp", "app", "insert into w values (1)");
-    await wait(1000);
-    expect(lab().sql("tugra_db_fq", "app", "select count(*) from w").trim()).toBe("1"); // the subscriber writes without any client
+    await until("the row arrives", () => rows("tugra_db_fq") === 1); // the subscriber writes without any client
     const r = lab().bash(fenceLines(spec("fq")).join("\n"), 90_000, true);
     expect(isFenced(r.stdout)).toBe(false);
     expect(r.stderr).toContain("TUGRA_FENCE_REPL");
     lab().sql("tugra_db_fq", "app", "alter subscription sub disable");
-    await wait(1500);
+    await until("the apply worker has ended", () => lab().sql("tugra_db_fq", "app", "select count(*) from pg_stat_subscription where pid is not null").trim() === "0");
     const ok = lab().bash(fenceLines(spec("fq")).join("\n"), 90_000, true);
     expect(isFenced(ok.stdout)).toBe(true);
     lab().bash(unfenceLines(spec("fq")).join("\n"));
@@ -192,7 +190,7 @@ describePg("the write fence against a real Postgres that clients reach over TCP"
     expect(fenceHolds(holds().stdout)).toBe(true);
     const sleeper = lab().spawnBackground(`psql -X -q -h '${lab().socketOf("tugra_db_fh")}' -p ${lab().portOf("tugra_db_fh")} -U tugra -d app -c 'select pg_sleep(60)'`);
     try {
-      await wait(800);
+      await until("the foreign session is there", () => lab().sql("tugra_db_fh", "app", "select count(*) from pg_stat_activity where query like 'select pg_sleep(60)%'").trim() === "1");
       const r = holds({ uncapped: true });
       expect(fenceHolds(r.stdout)).toBe(false);
       expect(r.stderr).toContain("TUGRA_FENCE_SOCKET");
