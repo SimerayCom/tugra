@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { I18nProvider } from "../i18n/provider";
@@ -113,6 +113,9 @@ describe("ImportReviewStep", () => {
   });
 
   it("an edit is debounced (~800 ms) and Apply is disabled until the resolve is fresh; then it carries mapping + mappingHash", async () => {
+    // the debounce runs on a clock the test moves (other timers keep real time): it fires when the test says, however slow the machine
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
     const onApplied = vi.fn();
     const applySpy = vi.spyOn(api, "importApply").mockResolvedValue({ opId: "op1", mappingApplied: true });
     mount(plan(), { onApplied });
@@ -123,9 +126,17 @@ describe("ImportReviewStep", () => {
     fireEvent.change(nameInput, { target: { value: "Storefront" } });
     fireEvent.blur(nameInput);
     // not resolved yet: Apply is disabled (stale / in flight) and the live region says so
-    await waitFor(() => expect((screen.getByRole("button", { name: /^Apply 2 apps/ }) as HTMLButtonElement).disabled).toBe(true));
+    await act(async () => {}); // the edit's render (no clock moves: a waitFor here would advance the fake clock past the debounce)
+    expect((screen.getByRole("button", { name: /^Apply 2 apps/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(resolveSpy).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(resolveSpy).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(resolveSpy).toHaveBeenCalledTimes(1); // still inside the debounce (well inside: this clock also moves a little on its own)
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+    await waitFor(() => expect(resolveSpy).toHaveBeenCalledTimes(2));
     expect(resolveSpy.mock.calls[1][0]).toMatchObject({ mapping: { items: { [APP]: { name: "Storefront" } } } });
     await waitFor(() => expect((screen.getByRole("button", { name: /^Apply 2 apps/ }) as HTMLButtonElement).disabled).toBe(false));
 
@@ -138,6 +149,9 @@ describe("ImportReviewStep", () => {
     expect(sent.reconcile).toBeUndefined();
     expect(sent.ignoreStoredMapping).toBeUndefined();
     await waitFor(() => expect(onApplied).toHaveBeenCalledWith("op1"));
+    } finally {
+      vi.useRealTimers();
+    }
   }, 15000);
 
   it("the plan step's acks, service choices and data modes ride along on the resolve and on the mapped apply", async () => {
