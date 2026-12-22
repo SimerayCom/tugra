@@ -150,9 +150,9 @@ export class OidcService {
       });
       // OIDC Core 5.3.2: a userinfo answer about another subject must not be used.
       if (!claims.sub || info.sub !== claims.sub) throw new BadRequestException("sso userinfo subject mismatch");
-      email = info.email;
+      email = typeof info.email === "string" ? info.email : undefined;
       emailVerified = info.email_verified ?? claims.email_verified;
-      name = name ?? info.name;
+      name = name ?? (typeof info.name === "string" ? info.name : undefined);
     }
     if (!email) throw new BadRequestException("no email from sso provider");
 

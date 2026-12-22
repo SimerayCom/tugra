@@ -68,6 +68,13 @@ const config = {
 
 const mail = { send: jest.fn().mockResolvedValue(true), isConfigured: () => true } as unknown as MailService;
 
+/** Unless a test provides its own, no other account uses the address in a different letter case. */
+function noCaseVariants<T extends Partial<PrismaService>>(prisma: T): T {
+  const user = (prisma as { user?: { findMany?: unknown } }).user;
+  if (user && !user.findMany) user.findMany = jest.fn().mockResolvedValue([]);
+  return prisma;
+}
+
 function makeService(
   prisma: Partial<PrismaService> = {},
   // Default: a fresh instance (initializedAt null) → registration always allowed, so tests that don't care
@@ -79,7 +86,7 @@ function makeService(
   redis: FakeRedis = new FakeRedis(),
 ): AuthService {
   return new AuthService(
-    prisma as PrismaService,
+    noCaseVariants(prisma) as PrismaService,
     new JwtService({}),
     config,
     {} as CryptoService,
@@ -650,7 +657,7 @@ describe("AuthService — turnkey local-server auto-provision (LOCAL_AGENT_ENROL
     } as unknown as ConfigService;
     const instanceSettings = { get: jest.fn().mockResolvedValue(settings), update: jest.fn() } as unknown as InstanceSettingsService;
     const s = new AuthService(
-      prisma, new JwtService({}), cfg, {} as CryptoService, {} as TotpService,
+      noCaseVariants(prisma), new JwtService({}), cfg, {} as CryptoService, {} as TotpService,
       { log: jest.fn() } as unknown as AuditService, new FakeRedis() as unknown as RedisService,
       mail, instanceSettings,
     );
@@ -752,7 +759,7 @@ describe("AuthService — first-run setup code (SETUP_CODE)", () => {
     } as unknown as ConfigService;
     const instanceSettings = { get: jest.fn().mockResolvedValue({ initializedAt, allowRegistration }), update: jest.fn() } as unknown as InstanceSettingsService;
     const svc = new AuthService(
-      prisma,
+      noCaseVariants(prisma),
       new JwtService({}),
       cfg,
       {} as CryptoService,
@@ -983,6 +990,59 @@ describe("AuthService.loginWithOidc", () => {
     jest.spyOn(svc, "issueTokens").mockResolvedValue({ accessToken: "a", refreshToken: "b" });
     await svc.loginWithOidc("jane@corp.io", undefined, []);
     expect(update).toHaveBeenCalledWith({ where: { id: "u9" }, data: expect.objectContaining({ emailVerified: true }) });
+  });
+});
+
+describe("AuthService provider sign-in and the letter case of the email", () => {
+  function prismaWith(emails: string[]) {
+    const users = emails.map((email, i) => ({ id: `u${i}`, email, emailVerified: true }));
+    return {
+      user: { findUnique: jest.fn(async ({ where }: { where: { email: string } }) => users.find((u) => u.email === where.email) ?? null), findMany: jest.fn().mockResolvedValue(users) },
+      $transaction: jest.fn().mockRejectedValue(new Error("would create an account")),
+    } as unknown as PrismaService;
+  }
+  const via = {
+    github: (svc: ReturnType<typeof makeService>, email: string) => svc.loginWithGithub(email),
+    oidc: (svc: ReturnType<typeof makeService>, email: string) => svc.loginWithOidc(email, undefined, []),
+  };
+
+  it.each(["github", "oidc"] as const)("%s: opens the account that differs only in letter case, preferring an exact match", async (p) => {
+    const svc = makeService(prismaWith(["jane@corp.io"]));
+    const issue = jest.spyOn(svc, "issueTokens").mockResolvedValue({ accessToken: "a", refreshToken: "b" });
+    await via[p](svc, "Jane@Corp.io");
+    expect(issue).toHaveBeenCalledWith("u0");
+    const both = makeService(prismaWith(["jane@corp.io", "Jane@corp.io"]));
+    const issueBoth = jest.spyOn(both, "issueTokens").mockResolvedValue({ accessToken: "a", refreshToken: "b" });
+    await via[p](both, "Jane@corp.io");
+    expect(issueBoth).toHaveBeenCalledWith("u1");
+  });
+
+  // The database prefilter is an ILIKE, so it also returns these; none of them is the same address.
+  it.each(["johnXdoe@corp.io", "john-doe@corp.io", "john_doe@corp.io.evil.io"])("never opens %s for john_doe@corp.io", async (other) => {
+    const svc = makeService(prismaWith([other]));
+    const issue = jest.spyOn(svc, "issueTokens");
+    await expect(svc.loginWithOidc("john_doe@corp.io", undefined, [])).rejects.toThrow("would create an account");
+    expect(issue).not.toHaveBeenCalled();
+  });
+
+  it("does not fold a look-alike letter into ASCII (Kelvin sign)", async () => {
+    const svc = makeService(prismaWith(["mike@corp.io"]));
+    await expect(svc.loginWithOidc("mi\u212Ae@corp.io", undefined, [])).rejects.toThrow("would create an account");
+  });
+
+  // Otherwise anyone who can register could claim "Jane@corp.io" and catch jane@corp.io's provider sign-ins.
+  it("refuses to register, or change to, another account's address in a different letter case", async () => {
+    const svc = makeService(prismaWith(["jane@corp.io"]));
+    await expect(svc.register("Jane@Corp.io", "password123")).rejects.toThrow("email already registered");
+    const password = await fixtureHash("pw");
+    const prisma = prismaWith(["jane@corp.io"]);
+    (prisma.user.findUnique as jest.Mock).mockImplementation(async ({ where }: { where: { id?: string } }) => (where.id ? { id: "me", email: "me@corp.io", password } : null));
+    await expect(makeService(prisma).updateProfile("me", { email: "Jane@Corp.io", currentPassword: "pw" })).rejects.toThrow("email already in use");
+  });
+
+  it("refuses to guess between several accounts", async () => {
+    const svc = makeService(prismaWith(["jane@corp.io", "JANE@corp.io"]));
+    await expect(svc.loginWithOidc("Jane@corp.io", undefined, [])).rejects.toThrow(/letter case/);
   });
 });
 

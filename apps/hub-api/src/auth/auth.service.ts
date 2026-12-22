@@ -11,7 +11,7 @@ import {
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
-import { Prisma, Role, ServerStatus, VerificationPurpose } from "@prisma/client";
+import { Prisma, Role, ServerStatus, type User, VerificationPurpose } from "@prisma/client";
 import * as argon2 from "argon2";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
@@ -237,8 +237,7 @@ export class AuthService {
     observedUrl?: string, // the panel URL the owner's browser used — pins the single-box server's reachable IP
     timezone?: string, // the registering browser's IANA zone; the first user's becomes the hub default
   ): Promise<{ user: PublicUser; tokens: TokenPair }> {
-    const existing = await this.prisma.user.findUnique({ where: { email } });
-    if (existing) {
+    if (await this.emailTaken(email)) {
       throw new ConflictException("email already registered");
     }
     await this.assertRegistrationAllowed(email); // gate closed self-service signups (invites bypass)
@@ -279,12 +278,44 @@ export class AuthService {
   }
 
   /**
+   * Every account using this address, compared without ASCII letter case. The database match is only a prefilter:
+   * `insensitive` is an ILIKE, where the `_` of `john_doe@…` matches any character, so each row is compared again here.
+   * ASCII only, so a look-alike such as U+212A (Kelvin sign) never becomes "k".
+   */
+  private async accountsWithEmail(email: string): Promise<User[]> {
+    const fold = (v: string) => v.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const rows = await this.prisma.user.findMany({ where: { email: { equals: email, mode: "insensitive" } } });
+    return rows.filter((u) => fold(u.email) === fold(email));
+  }
+
+  /** Whether another account holds this address, in any letter case: a second one differing only in case could catch the
+   *  provider sign-ins of the first (see findByVouchedEmail). */
+  private async emailTaken(email: string, exceptUserId?: string): Promise<boolean> {
+    const exact = await this.prisma.user.findUnique({ where: { email } });
+    if (exact) return exact.id !== exceptUserId;
+    return (await this.accountsWithEmail(email)).some((u) => u.id !== exceptUserId);
+  }
+
+  /**
+   * The account a provider-vouched email belongs to: the exact address, else the one that differs only in letter case
+   * (providers send `Jane@Corp.io` for an account registered as `jane@corp.io`; without this they would get a second,
+   * empty account). Several such accounts, left from before emailTaken, are refused rather than guessed.
+   */
+  private async findByVouchedEmail(email: string): Promise<User | null> {
+    const exact = await this.prisma.user.findUnique({ where: { email } });
+    if (exact) return exact;
+    const same = await this.accountsWithEmail(email);
+    if (same.length > 1) throw new ConflictException("several accounts use this email address in different letter case");
+    return same[0] ?? null;
+  }
+
+  /**
    * Log a user in from a verified OAuth email. Creates the account (+ default
    * team) on first sign-in, reusing the register flow. OAuth users get a random
    * unusable password hash — they can't password-login, only via the provider.
    */
   async loginWithGithub(email: string, name?: string): Promise<TokenPair> {
-    let user = await this.prisma.user.findUnique({ where: { email } });
+    let user = await this.findByVouchedEmail(email);
     if (!user) {
       // A NEW OAuth account is a registration → same gate + first-user ownership as password register.
       // (Existing users fall through to the `else` login path and are never gated.)
@@ -329,7 +360,7 @@ export class AuthService {
    * (a pre-existing unverified password account is healed, since the IdP proves email ownership).
    */
   async loginWithOidc(email: string, name: string | undefined, allowedDomains: string[]): Promise<TokenPair> {
-    let user = await this.prisma.user.findUnique({ where: { email } });
+    let user = await this.findByVouchedEmail(email);
     if (!user) {
       // JIT gate: the email domain must be on the allowlist (when one is configured). This is the ONLY
       // gate for SSO — allowRegistration does not apply (the IdP already authorized this identity).
@@ -777,8 +808,7 @@ export class AuthService {
       if (!input.currentPassword || !(await argon2.verify(user.password, input.currentPassword))) {
         throw new UnauthorizedException("current password is required to change your email");
       }
-      const taken = await this.prisma.user.findUnique({ where: { email: input.email } });
-      if (taken && taken.id !== userId) throw new ConflictException("email already in use");
+      if (await this.emailTaken(input.email, userId)) throw new ConflictException("email already in use");
       emailChangeTarget = input.email; // deferred — verified into user.email only on confirm
     }
     const updated = await this.prisma.user.update({
@@ -950,8 +980,7 @@ export class AuthService {
     if (!user) throw new BadRequestException("invalid or expired verification link");
     // For an email change, make sure the target wasn't claimed since the token was minted.
     if (vt.email !== user.email) {
-      const taken = await this.prisma.user.findUnique({ where: { email: vt.email } });
-      if (taken && taken.id !== vt.userId) throw new BadRequestException("email already in use");
+      if (await this.emailTaken(vt.email, vt.userId)) throw new BadRequestException("email already in use");
     }
     // Atomic single-use consume — a concurrent verify can't spend the same token twice.
     const consumed = await this.prisma.verificationToken.updateMany({

@@ -29,7 +29,9 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
   const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const domain = "oidc-e2e.test";
   const ownerEmail = `oidc-owner-${run}@tugra.test`;
-  const ssoEmail = `jane-${run}@${domain}`;
+  const ssoEmail = `jane_x-${run}@${domain}`; // "_" is a wildcard in the ILIKE behind a case-insensitive match
+  const decoyEmail = ssoEmail.replace("_", "Z");
+  let claimEmail = ssoEmail;
   const ORIGINAL_EDITION = process.env.TUGRA_EDITION;
 
   beforeAll(async () => {
@@ -50,7 +52,7 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
         tokenBody = "";
         req.on("data", (c) => (tokenBody += c));
         req.on("end", () => {
-          void new SignJWT({ nonce, email: ssoEmail, email_verified: true, name: "Jane" })
+          void new SignJWT({ nonce, email: claimEmail, email_verified: true, name: "Jane" })
             .setProtectedHeader({ alg: "RS256", kid: "k1" })
             .setIssuer(issuer)
             .setAudience("cid")
@@ -89,7 +91,7 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
 
   afterAll(async () => {
     await prisma.instanceSettings.update({ where: { id: "singleton" }, data: before });
-    const users = await prisma.user.findMany({ where: { email: { in: [ownerEmail, ssoEmail] } }, include: { memberships: true } });
+    const users = await prisma.user.findMany({ where: { email: { in: [ownerEmail, ssoEmail, decoyEmail] } }, include: { memberships: true } });
     await prisma.team.deleteMany({ where: { id: { in: users.flatMap((u) => u.memberships.map((m) => m.teamId)) } } });
     await prisma.user.deleteMany({ where: { id: { in: users.map((u) => u.id) } } });
     if (previousOwners.length) await prisma.user.updateMany({ where: { id: { in: previousOwners } }, data: { isInstanceOwner: true } });
@@ -135,6 +137,22 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
     const access = setCookies(done).find((c) => c.startsWith("tg_access="))!;
     const me = await http().get("/api/v1/auth/me").set("Cookie", access.split(";")[0]).expect(200);
     expect(JSON.stringify(me.body)).toContain(ssoEmail);
+  });
+
+  it("a provider that sends the address in another letter case opens the same account, never a look-alike one", async () => {
+    const jane = await prisma.user.findUniqueOrThrow({ where: { email: ssoEmail } });
+    await prisma.user.create({ data: { email: decoyEmail, password: "x" } });
+    claimEmail = ssoEmail.toUpperCase();
+    const start = await http().get("/auth/oidc").expect(302);
+    const u = new URL(start.headers.location as string);
+    nonce = u.searchParams.get("nonce")!;
+    const bind = setCookies(start).find((c) => c.startsWith("tg_oauth_state="))!;
+    const done = await http().get(`/auth/oidc/callback?code=c&state=${encodeURIComponent(u.searchParams.get("state")!)}`).set("Cookie", bind.split(";")[0]).expect(302);
+    claimEmail = ssoEmail;
+    const access = setCookies(done).find((c) => c.startsWith("tg_access="))!;
+    const me = await http().get("/api/v1/auth/me").set("Cookie", access.split(";")[0]).expect(200);
+    expect(JSON.stringify(me.body)).toContain(jane.id);
+    expect(await prisma.user.count({ where: { email: claimEmail.toUpperCase() } })).toBe(0);
   });
 
   it("a member who does not own the instance still cannot read or change the configuration", async () => {
