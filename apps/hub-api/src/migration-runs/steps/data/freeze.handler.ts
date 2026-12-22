@@ -28,6 +28,7 @@ import {
   type DataSnapshot,
   type DbDataItem,
   type FreezeRecord,
+  type RecordedService,
   type RecordedContainer,
   type SourceApiPort,
   type SourceHostPort,
@@ -46,11 +47,14 @@ import {
   buildSourceStartScript,
   buildSourceStateScript,
   buildSourceStopScript,
+  parseMarks,
   parseSourceInspect,
   parseStartOutput,
   parseStateOutput,
   parseStopOutput,
+  type DiscoveredContainer,
 } from "./source-control/source-scripts";
+import { DOKPLOY_MARK, buildDokployInspectScript, buildServiceStartScript, buildServiceStateScript, buildServiceStopScript, parseDokployInspect } from "./source-control/dokploy-scripts";
 
 export interface StopItem {
   itemRef: string;
@@ -105,6 +109,30 @@ export function buildStopList(snap: Pick<DataSnapshot, "apps" | "services"> & { 
     if (ref) out.push({ itemRef: it.itemRef, kind: ref.kind, uuid: ref.uuid, name: it.name ?? ref.uuid, ...(it.containerPrefix ? { containerPrefix: it.containerPrefix } : {}) });
   }
   return out.sort((a, b) => (a.itemRef < b.itemRef ? -1 : 1));
+}
+
+/** What the agent on the source host finds for the stop list. */
+export interface FoundWriters {
+  containers: DiscoveredContainer[];
+  /** Dokploy: Swarm services, also the ones already at zero replicas. */
+  services: RecordedService[];
+  /** Dokploy: nodes of the Swarm cluster. */
+  nodes: number;
+  /** Items that run in a form the agent cannot stop. */
+  unsupported: string[];
+}
+
+/** Read the containers (and, on Dokploy, the Swarm services) of the stop list. Null when the host could not be read. */
+export async function findWriters(run: Pick<RunSnapshot, "sourceKind">, host: SourceHostPort, serverId: string, stop: readonly StopItem[], timeoutMs: number): Promise<FoundWriters | null> {
+  if (run.sourceKind === "dokploy") {
+    const refs = stop.map((s) => s.itemRef);
+    const res = await host.run(serverId, buildDokployInspectScript(refs), "migrate", timeoutMs);
+    const d = parseDokployInspect(res.output, refs);
+    return res.exitCode === 0 && d.nodes ? { ...d, nodes: d.nodes } : null;
+  }
+  const targets = stop.map((s) => ({ itemRef: s.itemRef, ...(s.containerPrefix ? { containerPrefix: s.containerPrefix } : {}) }));
+  const res = await host.run(serverId, buildSourceInspectScript(targets), "migrate", timeoutMs);
+  return res.exitCode === 0 ? { containers: parseSourceInspect(res.output, targets), services: [], nodes: 1, unsupported: [] } : null;
 }
 
 export const controllerOf = (run: RunSnapshot): SourceController => resolveOwnerInput(run.inputs, "sourceController") ?? "manual";
@@ -228,24 +256,33 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
       return { total: rec.api.length, stopped, running, unknown };
     }
     if (rec.controller === "agent" && rec.containers) {
-      if (rec.containers.length === 0) return { total: 0, stopped: 0, running: 0, unknown: 0 };
+      const services = rec.services ?? [];
+      const all = [...rec.containers, ...services];
+      if (all.length === 0) return { total: 0, stopped: 0, running: 0, unknown: 0 };
       try {
         const runner = agentRunnerHost(ctx.run);
-        if (!runner.ok) return { total: rec.containers.length, stopped: 0, running: 0, unknown: rec.containers.length };
-        const res = await this.host.run(runner.serverId, buildSourceStateScript(rec.containers), "migrate", SCRIPT_TIMEOUT_MS);
-        const st = parseStateOutput(res.output, rec.containers.map((c) => c.id));
+        if (!runner.ok) return { total: all.length, stopped: 0, running: 0, unknown: all.length };
+        const st = new Map<string, string>();
+        if (rec.containers.length) {
+          const res = await this.host.run(runner.serverId, buildSourceStateScript(rec.containers), "migrate", SCRIPT_TIMEOUT_MS);
+          for (const [id, v] of parseStateOutput(res.output, rec.containers.map((c) => c.id))) st.set(id, v);
+        }
+        if (services.length) {
+          const res = await this.host.run(runner.serverId, buildServiceStateScript(services), "migrate", SCRIPT_TIMEOUT_MS);
+          for (const [id, v] of parseMarks(res.output, DOKPLOY_MARK.state, ["true", "false", "gone", "mismatch"], services.map((s) => s.id))) st.set(id, v);
+        }
         let stopped = 0;
         let running = 0;
         let unknown = 0;
-        for (const c of rec.containers) {
+        for (const c of all) {
           const v = st.get(c.id);
           if (v === "false" || v === "gone") stopped++;
           else if (v === "true") running++;
           else unknown++;
         }
-        return { total: rec.containers.length, stopped, running, unknown };
+        return { total: all.length, stopped, running, unknown };
       } catch {
-        return { total: rec.containers.length, stopped: 0, running: 0, unknown: rec.containers.length };
+        return { total: all.length, stopped: 0, running: 0, unknown: all.length };
       }
     }
     return null;
@@ -558,11 +595,19 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
       let record = obs.record;
       if (!record) {
         // 1. discover + record identity (only what is RUNNING now: a container that was already stopped is never started again)
-        const targets = obs.stop.map((s) => ({ itemRef: s.itemRef, ...(s.containerPrefix ? { containerPrefix: s.containerPrefix } : {}) }));
-        const res = await this.host.run(runner.serverId, buildSourceInspectScript(targets), "migrate", SCRIPT_TIMEOUT_MS);
-        const found = parseSourceInspect(res.output, targets);
+        const writers = await findWriters(run, this.host, runner.serverId, obs.stop, SCRIPT_TIMEOUT_MS);
+        if (!writers) return { outcome: "fail", code: DATA_CODES.freezeAgentFailed, params: { reason: "source-not-readable" }, retryable: true };
+        // the volume copy finds the node of a service through its running task: at zero in a cluster of several nodes nothing says where the data is
+        if (writers.nodes > 1) return { outcome: "fail", code: DATA_CODES.freezeSeveralNodes, params: { nodes: writers.nodes }, retryable: true };
+        // a global or a job service runs and has no replica count to set to zero: never something to accept as "not found"
+        if (writers.unsupported.length) {
+          const names = obs.stop.filter((s) => writers.unsupported.includes(s.itemRef)).map((s) => s.name);
+          return { outcome: "fail", code: DATA_CODES.freezeNotScalable, params: { count: names.length, names: names.slice(0, 20) }, retryable: true };
+        }
+        const found = writers.containers;
+        const services = writers.services.filter((s) => s.replicas > 0);
         const running: RecordedContainer[] = found.filter((c) => c.state === "running").map((c) => ({ id: c.id, name: c.name, image: c.image, ports: c.ports, itemRef: c.itemRef }));
-        const unresolved = obs.stop.filter((s) => !found.some((c) => c.itemRef === s.itemRef));
+        const unresolved = obs.stop.filter((s) => ![...found, ...writers.services].some((c) => c.itemRef === s.itemRef));
         if (unresolved.length) {
           // fail closed: a stop-list item no container matched may still be writing under a name this matcher does not know.
           // Nothing is stopped or recorded until the operator, who can look at the host, accepts exactly that (an attestation).
@@ -572,16 +617,26 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
             return { outcome: "wait", wait: { kind: "operator", code: DATA_CODES.freezeContainerUnresolved, params: { count: unresolved.length, of: obs.stop.length, names: unresolved.slice(0, 20).map((u) => u.name) }, attest: [UNRESOLVED_CHECK] } };
           }
         }
-        record = { controller: "agent", containers: running, ...(unresolved.length ? { unresolved: unresolved.slice(0, 200).map((u) => u.name) } : {}) };
+        record = { controller: "agent", containers: running, ...(services.length ? { services } : {}), ...(unresolved.length ? { unresolved: unresolved.slice(0, 200).map((u) => u.name) } : {}) };
         await ctx.recordCompensation({ freeze: record }); // BEFORE the first stop
       }
       const containers = record.containers ?? [];
-      if (containers.length === 0) return { outcome: "done" };
+      const services = record.services ?? [];
+      const all = [...containers, ...services];
+      if (all.length === 0) return { outcome: "done" };
       if (obs.states && obs.states.running === 0 && obs.states.unknown === 0) return { outcome: "done" };
       await ctx.assertLease();
-      const stop = await this.host.run(runner.serverId, buildSourceStopScript(containers), "migrate", SCRIPT_TIMEOUT_MS);
-      const outcomes = parseStopOutput(stop.output, containers.map((c) => c.id));
-      const bad = containers.filter((c) => {
+      const outcomes = new Map<string, string>();
+      if (containers.length) {
+        const stop = await this.host.run(runner.serverId, buildSourceStopScript(containers), "migrate", SCRIPT_TIMEOUT_MS);
+        for (const [id, o] of parseStopOutput(stop.output, containers.map((c) => c.id))) outcomes.set(id, o);
+      }
+      if (services.length) {
+        await ctx.assertLease();
+        const stop = await this.host.run(runner.serverId, buildServiceStopScript(services), "migrate", SCRIPT_TIMEOUT_MS);
+        for (const [id, o] of parseMarks(stop.output, DOKPLOY_MARK.stop, ["stopped", "gone", "mismatch", "failed"], services.map((s) => s.id))) outcomes.set(id, o);
+      }
+      const bad = all.filter((c) => {
         const o = outcomes.get(c.id);
         return o !== "stopped" && o !== "gone";
       });
@@ -589,7 +644,7 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
         const mismatch = bad.some((c) => outcomes.get(c.id) === "mismatch");
         return { outcome: "fail", code: mismatch ? DATA_CODES.freezeContainerMismatch : DATA_CODES.freezeAgentFailed, params: { count: bad.length, names: bad.slice(0, 10).map((c) => c.name) }, retryable: true };
       }
-      await ctx.emit({ stepKey: "FREEZE", level: "info", code: "freeze.agent-stopped", params: { count: containers.length } });
+      await ctx.emit({ stepKey: "FREEZE", level: "info", code: "freeze.agent-stopped", params: { count: all.length } });
       return { outcome: "done" };
     } catch (e) {
       if (e instanceof RunLeaseLostError) throw e;
@@ -681,22 +736,31 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
       return { outcome: "done" };
     }
     const containers = rec.containers ?? [];
-    if (containers.length === 0) return { outcome: "nothing-to-do" };
+    const services = rec.services ?? [];
+    const all = [...containers, ...services];
+    if (all.length === 0) return { outcome: "nothing-to-do" };
     const runner = agentRunnerHost(run);
     if (!runner.ok) return { outcome: "failed", code: runner.code };
     try {
       const granted = await this.caps.ensureMigrate(ctx.actor.userId, runner.serverId);
       if (!granted.ok) return { outcome: "failed", code: DATA_CODES.capabilityDenied };
       if (granted.added) await ctx.recordCompensation({ capAdded: true });
-      let res: { exitCode: number; output: string };
+      const out = new Map<string, string>();
       try {
-        res = await this.host.run(runner.serverId, buildSourceStartScript(containers), "migrate", SCRIPT_TIMEOUT_MS);
+        // the services first: they hold the databases that were copied as files
+        if (services.length) {
+          const res = await this.host.run(runner.serverId, buildServiceStartScript(services), "migrate", SCRIPT_TIMEOUT_MS);
+          for (const [id, o] of parseMarks(res.output, DOKPLOY_MARK.start, ["started", "gone", "mismatch", "failed"], services.map((s) => s.id))) out.set(id, o);
+        }
+        if (containers.length) {
+          const res = await this.host.run(runner.serverId, buildSourceStartScript(containers), "migrate", SCRIPT_TIMEOUT_MS);
+          for (const [id, o] of parseStartOutput(res.output, containers.map((c) => c.id))) out.set(id, o);
+        }
       } finally {
         await releaseIfOurs(ctx, this.caps, granted.added); // least privilege: the grant ends with the restart
       }
-      const out = parseStartOutput(res.output, containers.map((c) => c.id));
-      const failed = containers.filter((c) => out.get(c.id) === "failed");
-      const manual = containers.filter((c) => out.get(c.id) === "gone" || out.get(c.id) === "mismatch" || !out.has(c.id));
+      const failed = all.filter((c) => out.get(c.id) === "failed");
+      const manual = all.filter((c) => out.get(c.id) === "gone" || out.get(c.id) === "mismatch" || !out.has(c.id));
       if (failed.length) return { outcome: "failed", code: DATA_CODES.freezeRestartFailed, params: { count: failed.length, names: failed.slice(0, 10).map((c) => c.name) } };
       if (manual.length) return { outcome: "manual", manual: [{ code: DATA_CODES.freezeRestartManual, params: { controller: "agent", names: manual.slice(0, 20).map((c) => c.name) } }] };
       return { outcome: "done" };

@@ -66,7 +66,7 @@ export function OwnerInputsCard({ run }: { run: MigrationRunView }) {
               onChange={setController}
               options={[
                 { value: "manual", label: t("migrationRun.inputs.controller.manual") },
-                { value: "api", label: t("migrationRun.inputs.controller.api") },
+                ...(run.sourceKind === "coolify" || controller === "api" ? [{ value: "api", label: t("migrationRun.inputs.controller.api") }] : []),
                 { value: "agent", label: t("migrationRun.inputs.controller.agent") },
               ]}
               style={{ minHeight: 44 }}

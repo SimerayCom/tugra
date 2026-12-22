@@ -368,7 +368,7 @@ export function GuidedLaunchForm({ plan, kind, sessionId, servers, teams, extras
     >
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <Link href={backHref} className="tg-link" style={{ fontSize: 13 }}>{t("migrationRun.launch.page.back")}</Link>
-        <HelpLink guide={topology === "swap-proxy" ? "move-from-coolify-same-server" : "move-from-coolify"} />
+        <HelpLink guide={kind === "dokploy" ? "move-from-dokploy" : topology === "swap-proxy" ? "move-from-coolify-same-server" : "move-from-coolify"} />
       </div>
       <div>
         <h1 style={{ fontSize: 20, fontWeight: 600, margin: "0 0 4px" }}>{onlyInPlace ? t("migrationRun.launch.page.titleInPlace") : t("migrationRun.launch.page.title")}</h1>
@@ -477,7 +477,7 @@ export function GuidedLaunchForm({ plan, kind, sessionId, servers, teams, extras
                     onChange={(v) => setController(v as "manual" | "api" | "agent")}
                     options={[
                       { value: "manual", label: t("migrationRun.inputs.controller.manual") },
-                      { value: "api", label: t("migrationRun.inputs.controller.api") },
+                      ...(kind === "coolify" ? [{ value: "api", label: t("migrationRun.inputs.controller.api") }] : []),
                       { value: "agent", label: t("migrationRun.inputs.controller.agent") },
                     ]}
                     style={{ minHeight: 44 }}
@@ -488,7 +488,7 @@ export function GuidedLaunchForm({ plan, kind, sessionId, servers, teams, extras
               {sameHost.length > 0 && <SameHostNote names={sameHostNames} />}
               <Checkbox checked={allowBind} onChange={setAllowBind} label={t("migrationRun.inputs.allowBind")} />
               <Checkbox checked={probe} onChange={setProbe} label={t("migrationRun.inputs.allowLiveShapeProbe")} />
-              <AdvancedFields value={adv} onChange={setAdv} issues={issues} hideCampaign={campaign} />
+              <AdvancedFields value={adv} onChange={setAdv} issues={issues} hideCampaign={campaign} hostLoop={kind === "coolify"} />
             </SectionCard>
           )}
         </>

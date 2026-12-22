@@ -197,15 +197,17 @@ export class ImportPortService implements ImportStepsPort {
    * scope step answers it with its own code.
    */
   async sourceHosts(userId: string, i: { sessionId: string; sourceKind: RemoteSourceKind; scope?: RunScope }): Promise<Array<{ ref: string; controlPlane: boolean; tugraServerId: string | null }>> {
-    if (i.sourceKind !== "coolify") return [];
-    const plan = await this.importer.plan(userId, { sourceKind: "coolify", sessionId: i.sessionId });
+    if (i.sourceKind !== "coolify" && i.sourceKind !== "dokploy") return [];
+    const plan = await this.importer.plan(userId, { sourceKind: i.sourceKind, sessionId: i.sessionId });
     const resolved = i.scope ? resolveScope(plan, i.scope) : null;
     const inScope = resolved && !("fail" in resolved) ? resolved.inScope : null;
     const used = new Set<string>();
     for (const it of plan.items) if ((it.kind === "app" || it.kind === "database" || it.kind === "service") && (!inScope || inScope.has(it.itemRef))) used.add(hostOfItemRef(it.itemRef));
     // a second row for the machine Coolify itself runs on (matched to the server of the agent that read the plan) is the control plane box too
     const panelServerId = plan.preflight?.agentRead?.agentServerId ?? null;
-    return (plan.preflight?.hosts ?? []).filter((h) => used.has(h.ref)).map((h) => ({ ref: h.ref, controlPlane: h.controlPlane === true || (!!panelServerId && h.tugra?.serverId === panelServerId), tugraServerId: h.tugra?.serverId ?? null }));
+    // Dokploy names no server for what runs on its own machine: that machine is matched through the panel's address
+    const unnamed = i.sourceKind === "dokploy" && used.has("_") ? [{ ref: "_", controlPlane: true, tugraServerId: plan.preflight?.panel?.tugra.serverId ?? null }] : [];
+    return [...unnamed, ...(plan.preflight?.hosts ?? []).filter((h) => used.has(h.ref)).map((h) => ({ ref: h.ref, controlPlane: h.controlPlane === true || (!!panelServerId && h.tugra?.serverId === panelServerId), tugraServerId: h.tugra?.serverId ?? null }))];
   }
 
   async appRefs(userId: string, i: { sessionId: string; sourceKind: RemoteSourceKind; scope?: RunScope }): Promise<string[]> {

@@ -485,9 +485,21 @@ describe("ImportPortService.sourceHosts", () => {
       { ref: "b", controlPlane: false, tugraServerId: null },
     ]);
   });
-  it("a source that is not Coolify has no swap and reports nothing", async () => {
+  it("Dokploy: its own machine has no server entry and is matched through the panel; its other servers as they are", async () => {
     const { svc, importer } = make();
-    expect(await svc.sourceHosts("u1", { sessionId: "s1", sourceKind: "dokploy" })).toEqual([]);
+    const items = [...plan.items, { itemRef: "app:_:shop-x1y2z3", kind: "app", name: "shop", dependsOn: [] }];
+    importer.plan.mockResolvedValueOnce({ ...plan, items, preflight: { hosts, panel: { tugra: { serverId: "t7" } } } });
+    expect(await svc.sourceHosts("u1", { sessionId: "s1", sourceKind: "dokploy" })).toEqual([
+      { ref: "_", controlPlane: true, tugraServerId: "t7" },
+      { ref: "a", controlPlane: false, tugraServerId: "t1" },
+      { ref: "b", controlPlane: false, tugraServerId: null },
+    ]);
+    importer.plan.mockResolvedValueOnce({ ...plan, items: items.slice(-1), preflight: {} });
+    expect(await svc.sourceHosts("u1", { sessionId: "s1", sourceKind: "dokploy" })).toEqual([{ ref: "_", controlPlane: true, tugraServerId: null }]);
+  });
+  it("a source that no run can read reports nothing", async () => {
+    const { svc, importer } = make();
+    expect(await svc.sourceHosts("u1", { sessionId: "s1", sourceKind: "caprover" })).toEqual([]);
     expect(importer.plan).not.toHaveBeenCalled();
   });
 });

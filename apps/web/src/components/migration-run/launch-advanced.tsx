@@ -33,7 +33,7 @@ export function PolicySelect({ policy, value, onChange }: { policy: OwnerPolicyK
 
 /** The launch form's "Advanced options": campaign, who runs the migrator (with the host-loop tuning), build timing and
  *  concurrency, large databases and the fleet policy answers. Every default is the hub's safe one. */
-export function AdvancedFields({ value, onChange, issues, hideCampaign = false }: { value: AdvancedState; onChange: (next: AdvancedState) => void; issues: LaunchIssue[]; /** The campaign name is asked at the top of the page. */ hideCampaign?: boolean }) {
+export function AdvancedFields({ value, onChange, issues, hideCampaign = false, hostLoop = true }: { value: AdvancedState; onChange: (next: AdvancedState) => void; issues: LaunchIssue[]; /** The campaign name is asked at the top of the page. */ hideCampaign?: boolean; /** The host loop reads Coolify's own server list. */ hostLoop?: boolean }) {
   const t = useT();
   const set = <K extends keyof AdvancedState>(k: K, v: AdvancedState[K]) => onChange({ ...value, [k]: v });
   const setLoop = (k: keyof HostLoopForm, v: string) => set("hostLoop", { ...value.hostLoop, [k]: v });
@@ -58,7 +58,7 @@ export function AdvancedFields({ value, onChange, issues, hideCampaign = false }
             options={[
               { value: "operator", label: t("migrationRun.launch.advanced.runnerChoice.operator") },
               { value: "agent", label: t("migrationRun.launch.advanced.runnerChoice.agent") },
-              { value: "coolify-host-loop", label: t("migrationRun.launch.advanced.runnerChoice.coolify-host-loop") },
+              ...(hostLoop ? [{ value: "coolify-host-loop", label: t("migrationRun.launch.advanced.runnerChoice.coolify-host-loop") }] : []),
             ]}
             style={{ minHeight: 44 }}
           />

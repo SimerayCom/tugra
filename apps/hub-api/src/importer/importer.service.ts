@@ -1,3 +1,5 @@
+import { Resolver } from "node:dns/promises";
+import { isIP } from "node:net";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Prisma, Role } from "@prisma/client";
 import { agentSessionBaseUrl, type AgentPlanAdditions } from "@tugra/shared";
@@ -339,7 +341,7 @@ export class ImporterService {
       });
       // items that live on no named server (a Dokploy panel box) are matched through the panel's own address
       const unnamed = items.some((i) => i.itemRef.split(":")[1] === UNKNOWN_HOST_REF);
-      const panelMatch = unnamed && registered.length ? matchTugraServer(panelHost, registered) : null;
+      const panelMatch = unnamed && registered.length ? (matchTugraServer(panelHost, registered) ?? (await this.panelByDns(panelHost, registered))) : null;
       let sourceTeam: string | undefined;
       try {
         sourceTeam = await source.currentTeam?.();
@@ -351,6 +353,20 @@ export class ImporterService {
       this.logger.warn(`placement match skipped: ${e instanceof Error ? e.message : "unknown"}`);
       return {};
     }
+  }
+
+  /** A panel opened by its domain: the server its DNS records point at. Several servers, or a proxy address that is none of them, is no match. */
+  private async panelByDns(host: string | null, registered: readonly MatchCandidate[]): Promise<TugraMatch | null> {
+    if (!host || isIP(host) || !host.includes(".")) return null;
+    const found = (await this.resolveHost(host)).map((ip) => matchTugraServer(ip, registered)).filter((m): m is TugraMatch => !!m);
+    return new Set(found.map((m) => m.serverId)).size === 1 ? { ...found[0], confidence: "probable" } : null;
+  }
+
+  /** The public addresses of a name (best effort, a few seconds at most). A method so a test does not ask a real DNS server. */
+  protected async resolveHost(host: string): Promise<string[]> {
+    const dns = new Resolver({ timeout: 2000, tries: 1 });
+    const all = await Promise.all([dns.resolve4(host).catch(() => []), dns.resolve6(host).catch(() => [])]);
+    return all.flat();
   }
 
   /** The ladder's verdict for every source server (by its Coolify uuid). The Coolify host itself is the machine the reading agent runs on. */

@@ -22,6 +22,9 @@ export const isHex64 = (v: unknown): v is string => typeof v === "string" && /^[
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const IMAGE_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
 const PORTS_RE = /^[\x20-\x7e]{0,500}$/;
+export const isIdentName = (v: string): boolean => NAME_RE.test(v);
+export const isIdentImage = (v: string): boolean => IMAGE_RE.test(v);
+export const isPortsText = (v: string): boolean => PORTS_RE.test(v);
 
 export const SRC_MARK = { ctr: "TUGRA_CTR", stop: "TUGRA_STOP", start: "TUGRA_START", state: "TUGRA_STATE" } as const;
 
@@ -179,7 +182,7 @@ export type StopOutcome = "stopped" | "gone" | "mismatch" | "failed";
 export type StartOutcome = "started" | "gone" | "mismatch" | "failed";
 export type StateOutcome = "true" | "false" | "gone" | "mismatch";
 
-function parseMarks<T extends string>(output: string, mark: string, allowed: readonly T[], ids: readonly string[]): Map<string, T> {
+export function parseMarks<T extends string>(output: string, mark: string, allowed: readonly T[], ids: readonly string[]): Map<string, T> {
   const want = new Set(ids);
   const res = new Map<string, T>();
   for (const line of output.split("\n")) {

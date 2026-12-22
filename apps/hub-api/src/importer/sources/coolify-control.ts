@@ -67,6 +67,8 @@ export interface CoolifySchedule {
 }
 
 const UUID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+/** The last part of an itemRef: also a Dokploy appName, which may hold a dot. A Coolify API path still takes UUID_RE only. */
+const REF_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const COMMIT_RE = /^[0-9a-f]{7,64}$/;
 const COLLECTION: Record<CoolifyResourceKind, string> = { application: "applications", service: "services", database: "databases" };
 
@@ -75,7 +77,7 @@ export function coolifyRefOf(itemRef: string): { kind: CoolifyResourceKind; uuid
   const parts = itemRef.split(":");
   if (parts.length !== 3) return null;
   const kind = parts[0] === "app" ? "application" : parts[0] === "service" ? "service" : parts[0] === "database" ? "database" : null;
-  if (!kind || !UUID_RE.test(parts[2])) return null;
+  if (!kind || !REF_RE.test(parts[2])) return null;
   return { kind, uuid: parts[2] };
 }
 

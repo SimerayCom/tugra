@@ -9,6 +9,7 @@
  *  - `inspect -f <tpl> <id>` (`.Id`, `.Name`, `.Config.Image`, `.State.Running`),
  *  - `stop [-t N] <id>` and `start <id>` (an id listed in `failStop` / `failStart` fails),
  *  - anything else is recorded and succeeds (`pull`, `run`, ...).
+ *  - `node ls`, `service ls|inspect|scale` when it was given `services` (else: not a Swarm manager),
  * `forbiddenCalls()` returns every call a source host must never see from the engine (`rm`, `kill`, `prune`, `rmi`, ...).
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -25,9 +26,30 @@ export interface FakeContainer {
   listedAs?: string;
   ports?: string;
   running: boolean;
+  /** The compose project it belongs to. */
+  project?: string;
+}
+
+/** A Docker Swarm service. `tasks` is how many of its replicas run. */
+export interface FakeService {
+  id: string;
+  name: string;
+  image: string;
+  replicas: number;
+  tasks?: number;
+  stack?: string;
+  /** Containers that still shut down although Swarm no longer counts them. */
+  lingering?: number;
+  /** A global service: no replica count. */
+  global?: boolean;
 }
 
 export interface SourceHostFakeOptions {
+  /** Makes the host a Swarm manager. */
+  services?: FakeService[];
+  nodes?: number;
+  /** Services whose tasks never end. */
+  stuck?: string[];
   containers: FakeContainer[];
   /** Ids whose `docker stop` / `docker start` fails. */
   failStop?: string[];
@@ -58,6 +80,32 @@ const render = (tpl, c) =>
     .replace(/\\{\\{\\.State\\}\\}/g, c.running ? "running" : "exited")
     .replace(/\\{\\{\\.State\\.Running\\}\\}/g, c.running ? "true" : "false");
 const cmd = args[0];
+const fmt = () => args[Math.max(args.indexOf("-f"), args.indexOf("--format")) + 1];
+if (cmd === "service" || cmd === "node") {
+  if (!st.services) { console.error("Error response from daemon: This node is not a swarm manager."); process.exit(1); }
+  if (cmd === "node") { for (let i = 0; i < (st.nodes || 1); i++) console.log("node" + i); process.exit(0); }
+  const sub = args[1];
+  if (sub === "ls") {
+    const fi = args.indexOf("--filter");
+    for (const s of st.services) {
+      if (fi >= 0 && args[fi + 1] !== "id=" + s.id) continue;
+      console.log(args.includes("-q") ? s.id : (s.tasks ?? s.replicas) + "/" + s.replicas + " (max 1 per node)");
+    }
+  } else if (sub === "inspect") {
+    const s = st.services.find((x) => x.id === args[args.length - 1]);
+    if (!s) { console.error("Error: no such service"); process.exit(1); }
+    console.log(fmt() === "{{.Spec.Name}}" ? s.name : [s.id, s.name, s.image, s.global ? "other" : s.replicas, s.stack || ""].join("|"));
+  } else if (sub === "scale") {
+    const [id, n] = args[args.length - 1].split("=");
+    const s = st.services.find((x) => x.id === id);
+    if (!s) process.exit(1);
+    const before = s.tasks ?? s.replicas;
+    s.replicas = Number(n);
+    s.tasks = st.stuck.includes(id) ? before : s.replicas;
+    save();
+  }
+  process.exit(0);
+}
 if (cmd === "ps") {
   const q = args.includes("-q");
   const fi = args.indexOf("--filter");
@@ -66,6 +114,16 @@ if (cmd === "ps") {
   const tpl = fmtI >= 0 ? args[fmtI + 1] : "{{.ID}}";
   let list = st.containers;
   if (!args.includes("-a")) list = list.filter((c) => c.running);
+  const svcName = filter.startsWith("label=com.docker.swarm.service.name=") ? filter.slice(filter.lastIndexOf("=") + 1) : null;
+  if (svcName !== null) {
+    const s = (st.services || []).find((x) => x.name === svcName);
+    if (s) for (let i = 0; i < Math.max(s.tasks ?? s.replicas, s.lingering || 0); i++) console.log("task" + i);
+    process.exit(0);
+  }
+  if (filter === "label=com.docker.compose.project") {
+    for (const c of list) if (c.project) console.log([c.id, c.name, c.listedAs || c.image, c.ports || "", c.running ? "running" : "exited", c.project].join("|"));
+    process.exit(0);
+  }
   if (filter.startsWith("name=^")) list = list.filter((c) => c.name.startsWith(filter.slice(6)));
   for (const c of list) console.log(q ? c.id : render(tpl, c));
 } else if (cmd === "inspect") {
@@ -119,7 +177,7 @@ export class SourceHostFake implements SourceHostPort {
 
   constructor(opts: SourceHostFakeOptions) {
     this.dir = mkdtempSync(join(tmpdir(), "tugra-srchost-"));
-    writeFileSync(join(this.dir, "state.json"), JSON.stringify({ containers: opts.containers, failStop: opts.failStop ?? [], failStart: opts.failStart ?? [] }));
+    writeFileSync(join(this.dir, "state.json"), JSON.stringify({ containers: opts.containers, failStop: opts.failStop ?? [], failStart: opts.failStart ?? [], services: opts.services, nodes: opts.nodes, stuck: opts.stuck ?? [] }));
     writeFileSync(join(this.dir, "calls.jsonl"), "");
     writeFileSync(join(this.dir, "docker"), DOCKER_JS);
     chmodSync(join(this.dir, "docker"), 0o755);
@@ -156,6 +214,10 @@ export class SourceHostFake implements SourceHostPort {
     return (JSON.parse(readFileSync(join(this.dir, "state.json"), "utf8")) as { containers: FakeContainer[] }).containers;
   }
 
+  services(): FakeService[] {
+    return (JSON.parse(readFileSync(join(this.dir, "state.json"), "utf8")) as { services?: FakeService[] }).services ?? [];
+  }
+
   container(id: string): FakeContainer {
     const c = this.containers().find((x) => x.id === id);
     if (!c) throw new Error(`no fake container ${id}`);
@@ -189,7 +251,7 @@ export class SourceHostFake implements SourceHostPort {
 
   /** Docker verbs the engine must never issue against a source host. */
   forbiddenCalls(): string[][] {
-    return this.calls().filter((c) => ["rm", "kill", "prune", "rmi", "volume", "system", "network", "container"].includes(c[0]));
+    return this.calls().filter((c) => ["rm", "kill", "prune", "rmi", "volume", "system", "network", "container"].includes(c[0]) || (c[0] === "service" && !["ls", "inspect", "scale"].includes(c[1])));
   }
 
   file(rel: string): string | null {

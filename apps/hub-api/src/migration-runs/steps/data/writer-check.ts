@@ -4,15 +4,14 @@
  * after the final dump while the run reads "no data lost". So DATA_FINAL (before it moves data and again before it passes) and VERIFY re-read
  * every resource on the stop list with the same controller that froze it and block when one runs again, naming it:
  *  - `api`: the Coolify state of each resource the freeze stopped;
- *  - `agent`: every container whose NAME belongs to a stop-list item (so a redeploy's new container is found too), any state.
+ *  - `agent`: on Dokploy every Swarm service of a stop-list item that wants a replica again; else every container whose NAME belongs to a stop-list item (so a redeploy's new container is found too), any state.
  * A `manual` or host-loop freeze has no hub-side reader: nothing is claimed for it. An unreadable state is `unknown`, never "stopped".
  */
 import type { GateCheck } from "../../core/dto";
 import { RunLeaseLostError, type StepContext, type StepKey } from "../../core/run-contract";
 import type { DataSnapshot, FreezeRecord, SourceApiPort, SourceHostPort, VolumeDataItem } from "./data-contract";
 import { agentRunnerHost } from "./data-logic";
-import { buildStopList, type StopItem } from "./freeze.handler";
-import { buildSourceInspectScript, parseSourceInspect } from "./source-control/source-scripts";
+import { buildStopList, findWriters, type StopItem } from "./freeze.handler";
 
 export const WRITER_CODES = {
   restarted: "data.writers-restarted",
@@ -70,16 +69,14 @@ export async function readFrozenWriters(ctx: StepContext, snap: DataSnapshot, de
   }
   if (!deps.host) return null;
   // every stop-list item (also one that was already stopped when the freeze began: running now, it writes in the window)
-  const targets: StopItem[] = stop.filter((s) => s.kind !== "database" || (rec.containers ?? []).some((c) => c.itemRef === s.itemRef));
+  const targets: StopItem[] = stop.filter((s) => s.kind !== "database" || [...(rec.containers ?? []), ...(rec.services ?? [])].some((c) => c.itemRef === s.itemRef));
   if (targets.length === 0) return { running: [], unknown: 0, total: 0 };
   const runner = agentRunnerHost(ctx.run);
   if (!runner.ok) return { running: [], unknown: targets.length, total: targets.length };
   try {
-    const t = targets.map((s) => ({ itemRef: s.itemRef, ...(s.containerPrefix ? { containerPrefix: s.containerPrefix } : {}) }));
-    const res = await deps.host.run(runner.serverId, buildSourceInspectScript(t), "migrate", SCRIPT_TIMEOUT_MS);
-    if (res.exitCode !== 0) return { running: [], unknown: targets.length, total: targets.length };
-    const found = parseSourceInspect(res.output, t);
-    const live = found.filter((c) => c.state === "running" || c.state === "restarting");
+    const found = await findWriters(ctx.run, deps.host, runner.serverId, targets, SCRIPT_TIMEOUT_MS);
+    if (!found) return { running: [], unknown: targets.length, total: targets.length };
+    const live = [...found.containers.filter((c) => c.state === "running" || c.state === "restarting"), ...found.services.filter((s) => s.replicas > 0), ...found.unsupported.map((itemRef) => ({ itemRef }))];
     const running = [...new Set(live.map((c) => nameOf(c.itemRef)))];
     return { running, runningRefs: [...new Set(live.map((c) => c.itemRef))], unknown: 0, total: targets.length };
   } catch {

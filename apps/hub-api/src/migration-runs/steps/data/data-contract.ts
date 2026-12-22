@@ -375,6 +375,16 @@ export interface RecordedContainer {
   itemRef: string;
 }
 
+/** A Docker Swarm service the freeze scaled to zero (Dokploy). */
+export interface RecordedService {
+  id: string;
+  name: string;
+  image: string;
+  /** The replica count it had, which an abort restores. */
+  replicas: number;
+  itemRef: string;
+}
+
 /** What a freeze touched, written to `compensation` BEFORE the effect. Ids and names only. */
 export interface FreezeRecord {
   controller: "manual" | "api" | "agent";
@@ -382,6 +392,8 @@ export interface FreezeRecord {
   api?: Array<{ kind: ApiResourceKind; uuid: string; itemRef: string; /** application: the commit it ran when it was stopped (R39) */ commit?: string; /** application: auto-deploy was on and the freeze switched it off (R28); an abort switches it back on */ autoDeployHeld?: boolean }>;
   /** agent: the exact containers (identity-checked) this run asked to stop. */
   containers?: RecordedContainer[];
+  /** agent, Dokploy: the Swarm services it scaled to zero. */
+  services?: RecordedService[];
   /** agent: names of stop-list items no container matched, accepted by the operator (the evidence is then operator-attested). */
   unresolved?: string[];
 }
@@ -443,6 +455,8 @@ export const DATA_CODES = {
   freezeAgentFailed: "freeze.agent-stop-failed",
   freezeContainerUnresolved: "freeze.container-unresolved",
   freezeContainerMismatch: "freeze.container-identity-mismatch",
+  freezeNotScalable: "freeze.service-not-scalable",
+  freezeSeveralNodes: "freeze.several-swarm-nodes",
   freezeNothingToStop: "freeze.nothing-to-stop",
   freezeQuiesced: "freeze.source-quiesced",
   freezeStillRunning: "freeze.source-still-running",

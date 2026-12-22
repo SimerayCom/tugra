@@ -186,6 +186,19 @@ describe("ImporterService.plan — which source servers are already in Tugra", (
     expect(b.preflight?.hosts?.every((h) => !h.tugra)).toBe(true);
   });
 
+  it("a panel opened by its domain is the server its DNS records point at, and no server when they point at several or at a proxy", async () => {
+    const { svc } = build([], perms);
+    const s = svc as unknown as { panelByDns(h: string, r: unknown[]): Promise<unknown>; resolveHost: jest.Mock };
+    const registered = [reg("a", { publicIp: "203.0.113.7" }), reg("b", { publicIp: "198.51.100.9" })];
+    const at = (ips: string[], host = "dokploy.example.com") => { s.resolveHost = jest.fn(async () => ips); return s.panelByDns(host, registered); };
+    expect(await at(["203.0.113.7"])).toMatchObject({ serverId: "a", confidence: "probable" });
+    expect(await at(["203.0.113.7", "198.51.100.9"])).toBeNull();
+    expect(await at(["192.0.2.1"])).toBeNull();
+    expect(await at([])).toBeNull();
+    expect(await at(["203.0.113.7"], "192.0.2.1")).toBeNull();
+    expect(s.resolveHost).not.toHaveBeenCalled(); // an address is matched as it is
+  });
+
   it("a failing lookup leaves the plan without matches instead of failing it", async () => {
     const b = build([], perms);
     (b.prisma as unknown as { server: { findMany: jest.Mock } }).server.findMany.mockRejectedValue(new Error("db down"));
