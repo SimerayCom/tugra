@@ -775,3 +775,79 @@ func TestAnAppThatCouldNotBeStoppedBeforeTheDumpsIsNotCopied(t *testing.T) {
 		t.Errorf("code=%d running=%v %+v", code, ctr.running, out.Items)
 	}
 }
+
+// The same for an app that could not be looked up before the dumps, or that somebody started again while they ran.
+func TestAnAppThatRanDuringTheDumpsIsNotCopied(t *testing.T) {
+	for name, c := range map[string]struct {
+		early, during func(*vctr, *volDocker)
+	}{
+		"started again":        {func(*vctr, *volDocker) {}, func(c *vctr, _ *volDocker) { c.running = true }},
+		"not readable earlier": {func(_ *vctr, d *volDocker) { d.inspectErr = errors.New("exit 1") }, func(_ *vctr, d *volDocker) { d.inspectErr = nil }},
+	} {
+		hub := streamHubWith(t, withPolicy(dumpDbRow, dumpVolRow, appRow))
+		hub.recipes = pgRecipes()
+		ctr := stoppedApp()
+		ctr.running = true
+		app := &volDocker{ctrs: []*vctr{ctr}, invOut: invFor(3000)}
+		c.early(ctr, app)
+		fakeTar(t, streamBytes(3000), nil)
+		fakeDump(t, pgDump(3000), nil)
+		inner := startDumpFn
+		startDumpFn = func(ctx context.Context, p Plan) (io.ReadCloser, func() error, error) {
+			c.during(ctr, app)
+			return inner(ctx, p)
+		}
+		out, code, _ := runDumpCLI(t, hub, &dumpDocker{running: true, started: []string{dumpStarted}, app: app}, "--arms", "all", "--stop-source")
+		last := out.Items[len(out.Items)-1]
+		if code != exitPartial || last.State != "failed" || last.Reason != "stop-failed" || !ctr.running {
+			t.Errorf("%s: code=%d running=%v %+v", name, code, ctr.running, out.Items)
+		}
+	}
+}
+
+func TestABindMountThatIsNotAllowedKeepsItsOwnReasonNextToADump(t *testing.T) {
+	hub := streamHubWith(t, withPolicy(dumpDbRow, dumpVolRow, appRow))
+	hub.recipes = pgRecipes()
+	ctr := stoppedApp()
+	ctr.running = true
+	ctr.mounts = []dockerMount{{Type: "bind", Source: "/srv/data", Destination: "/var/www/data"}}
+	app := &volDocker{ctrs: []*vctr{ctr}, invOut: invFor(10)}
+	fakeDump(t, pgDump(3000), nil)
+	out, _, _ := runDumpCLI(t, hub, &dumpDocker{running: true, started: []string{dumpStarted}, app: app}, "--arms", "all", "--stop-source")
+	if last := out.Items[len(out.Items)-1]; last.State != "volume-bind-refused" || len(app.stopCalls) != 0 {
+		t.Errorf("%+v stops=%d", out.Items, len(app.stopCalls))
+	}
+}
+
+// A rerun of an app with two volumes, the first of which was copied before: the second one is copied from the same stop.
+func TestTheSecondVolumeOfAnAppIsCopiedFromTheSameStop(t *testing.T) {
+	second := strings.NewReplacer(`5f3a9c:data"`, `5f3a9c:media"`, `"name":"data"`, `"name":"media"`, "/var/www/data", "/media").Replace(appRow)
+	for name, c := range map[string]struct {
+		fail   bool
+		starts int
+		up     bool
+		state  string
+	}{
+		"copied: it stays stopped": {false, 0, false, "volume-applied"},
+		"fails too: started once":  {true, 1, true, "failed"},
+	} {
+		hub := streamHubWith(t, withPolicy(dumpDbRow, dumpVolRow, appRow, second))
+		hub.recipes = pgRecipes()
+		hub.doneItem = "5f3a9c:data"
+		ctr := stoppedApp()
+		ctr.running = true
+		ctr.mounts = append(ctr.mounts, dockerMount{Type: "volume", Name: "5f3a9c_media", Destination: "/media", RW: true})
+		app := &volDocker{ctrs: []*vctr{ctr}, invOut: invFor(3000)}
+		var tarErr error
+		if c.fail {
+			tarErr = errors.New("exit 2")
+		}
+		fakeTar(t, streamBytes(3000), tarErr)
+		fakeDump(t, pgDump(3000), nil)
+		out, _, stderr := runDumpCLI(t, hub, &dumpDocker{running: true, started: []string{dumpStarted}, app: app}, "--arms", "all", "--stop-source")
+		last := out.Items[len(out.Items)-1]
+		if last.ItemRef != "volume:srv1:5f3a9c:media" || last.State != c.state || ctr.running != c.up || len(app.stopCalls) != 1 || len(app.startCalls) != c.starts {
+			t.Errorf("%s: running=%v stops=%d starts=%d %+v\n%s", name, ctr.running, len(app.stopCalls), len(app.startCalls), out.Items, stderr)
+		}
+	}
+}

@@ -41,6 +41,7 @@ type volDocker struct {
 	startCalls  [][]string
 	runErr      error
 	stopErr     error
+	inspectErr  error
 	onStop      func(c *vctr)
 	psAllCalled bool
 	swarm       *fakeSwarm // answers the service commands and the ps by service label (swarm_test.go)
@@ -82,6 +83,9 @@ func (d *volDocker) install(t *testing.T) {
 			}
 			return []byte(b.String()), "", nil
 		case "inspect":
+			if d.inspectErr != nil {
+				return nil, "cannot inspect", d.inspectErr
+			}
 			id := argv[len(argv)-1]
 			for _, c := range d.ctrs {
 				if c.id == id {

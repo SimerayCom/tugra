@@ -23,6 +23,7 @@ type streamHub struct {
 	targets      string
 	beginStatus  int
 	beginBody    string // overrides the begin answer
+	doneItem     string // the item whose copy an earlier run completed
 	finishStatus int
 	finishBody   string
 	statusSeq    []string // status states returned in order (last repeats)
@@ -116,6 +117,10 @@ func (s *streamHub) serve(t *testing.T) *httptest.Server {
 			if s.beginStatus != 0 {
 				w.WriteHeader(s.beginStatus)
 				io.WriteString(w, s.beginBody)
+				return
+			}
+			if s.doneItem != "" && strings.Contains(p, s.doneItem) {
+				io.WriteString(w, `{"transferId":"cktr0000000000000000001","attempt":1,"state":"DONE","alreadyDone":true,"partRawBytes":134217728,"resumeFromPart":3,"manifest":[],"expiresAt":"2999-01-01T00:00:00Z"}`)
 				return
 			}
 			man, _ := json.Marshal(s.manifest)

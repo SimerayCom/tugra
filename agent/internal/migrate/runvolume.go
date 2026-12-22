@@ -46,7 +46,7 @@ type volRunner struct {
 	usedIDs    map[string]string
 	swarmOf    map[string]string     // item -> the Swarm service that holds its volume (see resolveSource)
 	stopped    map[string]*volSource // sources stopped before the dumps that no volume copy has taken over yet (see stopWriters)
-	wroteOn    map[string]bool       // sources stopWriters could not stop: they ran while the databases were dumped
+	wroteOn    map[string]bool       // items whose app was not proven stopped before the dumps; nil = stopWriters did not run
 	localSwarm map[string]bool       // Swarm services proven to run on this node (see requireLocalSwarm)
 	// parsed are the dump recipes that passed the contract check (the streamed dump lane builds its plan from them);
 	// sizes are this run's database size measurements by itemRef (the dump lane's estimate).
@@ -130,8 +130,10 @@ func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volume
 	if err == nil {
 		err = v.requireLocalSwarm(ctx, src)
 	}
-	if err == nil && mayStop && v.wroteOn[src.ContainerID] {
-		f.state, f.reason = "failed", "stop-failed" // stopping it now would hide what it wrote after the dumps
+	bindRefused := err == nil && src.MountType == "bind" && !v.c.allowBind // reported below with its own reason
+	if err == nil && mayStop && v.wroteOn != nil && !bindRefused && tg.Dest.Type == "app-volume" && (v.wroteOn[tg.ItemRef] || src.State.Running || src.State.Restarting || src.State.Paused) {
+		v.logf("%s ran while the databases were dumped: stop it by hand and run the command again", shortName(src.Name))
+		f.state, f.reason = "failed", "stop-failed" // it ran while the databases were dumped: stopping it only now would hide what it wrote
 		return f
 	}
 	if err == nil && mayStop && v.stopped[src.ContainerID] != nil {
@@ -151,7 +153,7 @@ func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volume
 		return f
 	}
 	v.usedIDs[src.ContainerID+"|"+src.Destination] = tg.ItemRef
-	if src.MountType == "bind" && !v.c.allowBind {
+	if bindRefused {
 		f.src = src
 		f.item.Found, f.item.MountType, f.item.MountDest, f.item.Image = true, src.MountType, src.Destination, reportableImage(src.Image)
 		f.state, f.reason = "volume-bind-refused", "bind-mount"
@@ -234,15 +236,22 @@ func (v *volRunner) stopWriters(ctx context.Context, scope []Target) {
 			continue // a database that is copied as files writes to nothing but itself
 		}
 		src, err := v.resolveSource(ctx, tg)
-		if err != nil || v.requireLocalSwarm(ctx, src) != nil || (src.MountType == "bind" && !v.c.allowBind) {
+		if err == nil {
+			err = v.requireLocalSwarm(ctx, src)
+		}
+		if err != nil {
+			v.wroteOn[tg.ItemRef] = true
 			continue
+		}
+		if src.MountType == "bind" && !v.c.allowBind {
+			continue // refused at its own turn
 		}
 		if !src.State.Running && !src.State.Restarting && !src.State.Paused {
 			continue
 		}
 		v.logf("stopping %s before the databases are dumped", shortName(src.Name))
 		if v.stopContainer(ctx, src) != nil {
-			v.wroteOn[src.ContainerID] = true
+			v.wroteOn[tg.ItemRef] = true
 			continue
 		}
 		v.stopped[src.ContainerID] = src
@@ -545,8 +554,12 @@ func (v *volRunner) runOne(ctx context.Context, tg Target) (res itemResult) {
 			_ = v.hub.VxAbort(actx, tg.ItemRef, v.runID) // release the lease, keep the staged parts
 			cancel()
 		}
-		if stopped != nil && !copied && v.c.restartOnFailure {
-			v.startContainer(stopped)
+		if stopped != nil && !copied {
+			if v.stopped != nil {
+				v.stopped[stopped.ContainerID] = stopped // its next volume is copied from the same stop; restartUnclaimed starts it at the end
+			} else if v.c.restartOnFailure {
+				v.startContainer(stopped)
+			}
 		}
 	}()
 
