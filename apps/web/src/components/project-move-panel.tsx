@@ -364,6 +364,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
     <SectionCard title={t("projectMove.title")} desc={t("projectMove.subtitle")}>
       {moves.data && !last && <p data-testid="project-move-none" style={{ ...dim, margin: "0 0 10px" }}>{t("projectMove.none")}</p>}
       {last && <Progress move={last} />}
+      {last && FINISHED.has(last.phase) && <MoveRecord key={last.id} move={last} />}
       {last && moveCanCancel(last) && (
         <div style={{ marginTop: 10 }}>
           <Btn variant="ghost" loading={cancel.isPending} onClick={() => cancel.mutate(last.id)} style={{ minHeight: 44 }}>{t("projectMove.cancel")}</Btn>

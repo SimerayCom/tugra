@@ -884,6 +884,24 @@ describe("ProjectMovePanel: earlier moves", () => {
     expect(within(list).queryByLabelText(/Dealt with/)).toBeNull();
   });
 
+  it("the newest move, once finished, takes a note and the 'dealt with' mark too; a running one does not", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ id: "m7", phase: "COMPLETED", note: "dns still to check" } as never)]);
+    const annotate = vi.spyOn(api, "projectMoveAnnotate").mockResolvedValue({} as never);
+    const { unmount } = show();
+    const record = await screen.findByTestId("project-move-record");
+    expect(within(record).getByText("dns still to check", { selector: "span" })).toBeTruthy();
+    fireEvent.click(within(record).getByText("Note and status"));
+    fireEvent.click(within(record).getByLabelText("Dealt with: checked, nothing left to do"));
+    fireEvent.click(within(record).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(annotate).toHaveBeenCalledWith("m7", { note: "dns still to check", complete: true }));
+    unmount();
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ id: "m8", phase: "MOVING" })]);
+    show();
+    // the finished move is still in the query cache until the list is read again
+    await waitFor(() => expect(screen.queryByTestId("project-move-record")).toBeNull());
+    expect(screen.getByTestId("project-move-progress")).toBeTruthy();
+  });
+
   it("shows no earlier list for a project moved once or never", async () => {
     vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED" })]);
     show();
