@@ -52,7 +52,7 @@ describe("planImport — strict env rows (Coolify envReport only)", () => {
     expect(q.totals.blockers).toBe(2);
   });
 
-  it("source WITHOUT envReport (Dokploy/local) is byte-identical: same items, same planHash", () => {
+  it("source WITHOUT envReport (CapRover/local) is byte-identical: same items, same planHash", () => {
     const plain = fleet([app()]);
     const a = planImport(plain, { sourceKind: "dokploy" });
     const withUndefined = planImport(fleet([app({ envReport: undefined })]), { sourceKind: "dokploy" });

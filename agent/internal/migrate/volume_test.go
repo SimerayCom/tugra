@@ -41,6 +41,7 @@ type volDocker struct {
 	stopErr     error
 	onStop      func(c *vctr)
 	psAllCalled bool
+	swarm       *fakeSwarm // answers the service commands and the ps by service label (swarm_test.go)
 }
 
 func (d *volDocker) install(t *testing.T) {
@@ -52,6 +53,11 @@ func (d *volDocker) install(t *testing.T) {
 		defer d.mu.Unlock()
 		if len(argv) < 2 {
 			return nil, "", fmt.Errorf("short argv")
+		}
+		if d.swarm != nil {
+			if out, stderr, err, ok := d.swarm.answer(argv); ok {
+				return out, stderr, err
+			}
 		}
 		switch argv[1] {
 		case "ps":

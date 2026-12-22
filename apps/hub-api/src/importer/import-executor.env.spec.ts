@@ -166,15 +166,18 @@ describe("ImportExecutorService — strict env (Coolify)", () => {
     spies.forEach((s) => s.mockRestore());
   });
 
-  it("Dokploy stays lenient: no guard, no strict fields, unresolved keys never fail the task", async () => {
-    const h = harness(fleet(), { values: { OK: "1" }, unresolved: [{ key: "VAULT_REF" }] }, "dokploy");
-    await h.svc.apply("u1", h.input(undefined, "dokploy"));
+  it("Dokploy is strict too: an unresolved key fails the task before the app exists, unless it was accepted for that app", async () => {
+    const secretsWithVault = { values: { OK: "1" }, unresolved: [{ key: "VAULT_REF", reason: "NO_VALUE" }] };
+    const refused = harness(fleet(), secretsWithVault, "dokploy");
+    await refused.svc.apply("u1", refused.input(undefined, "dokploy"));
     await flush();
-    expect(h.apps.create).toHaveBeenCalledTimes(1);
-    const t = lastTask(h.writes) as { status: string; result: Record<string, unknown>; output?: string };
-    expect(t.status).toBe("DONE");
-    expect(t.result).toMatchObject({ unresolvedEnv: 1 });
-    expect(t.result).not.toHaveProperty("unresolvedKeys");
-    expect(t.output).toBeUndefined();
+    expect(refused.apps.create).not.toHaveBeenCalled();
+    expect(lastTask(refused.writes)).toMatchObject({ status: "FAILED" });
+    expect(String(lastTask(refused.writes).output)).toContain("VAULT_REF");
+    const accepted = harness(fleet({ ...unresolvedReport, unresolved: [{ key: "VAULT_REF", reason: "NO_VALUE" }] }), secretsWithVault, "dokploy");
+    await accepted.svc.apply("u1", accepted.input([{ code: "app.env.unresolved", itemRef: APP_REF }], "dokploy"));
+    await flush();
+    expect(accepted.apps.create).toHaveBeenCalledTimes(1);
+    expect(lastTask(accepted.writes)).toMatchObject({ status: "DONE" });
   });
 });

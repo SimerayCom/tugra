@@ -12,6 +12,7 @@ import type {
   TugraDbEngine,
 } from "../foreign-fleet";
 import { versionFromImage } from "./coolify-map";
+import { classifyDokployEnv, dokployEnvReport, parseDokployEnv, type DokployEnvScopes } from "./dokploy-env";
 
 /**
  * Pure mappers: Dokploy REST JSON → the neutral {@link ForeignFleet}. Field names are taken from Dokploy's
@@ -197,8 +198,8 @@ export type DokployEngineTable = "postgres" | "mysql" | "mariadb" | "mongo" | "r
 
 export interface DokployFleetInput {
   servers: DokployServer[];
-  apps: Array<{ detail: DokployApplication; serverRef?: string }>;
-  composes: Array<{ detail: DokployCompose; serverRef?: string }>;
+  apps: Array<{ detail: DokployApplication; serverRef?: string; envScopes?: DokployEnvScopes }>;
+  composes: Array<{ detail: DokployCompose; serverRef?: string; envScopes?: DokployEnvScopes }>;
   databases: Array<{ detail: DokployDatabase; engineTable: DokployEngineTable; serverRef?: string }>;
   /** project/environment dotenv blobs → sharedEnv (keys only). */
   sharedEnvBlobs: Array<{ scope: "project" | "environment"; blob?: string | null }>;
@@ -354,7 +355,8 @@ const REF_RE = /\$\{\{/; // any ${{project.X}} / ${{environment.X}} / ${{SELF}} 
  *  undecryptable `enc:v1:` value is marked unresolvable so the planner blocks loudly rather than deploying a
  *  broken value. The VALUE is never carried. */
 export function mapEnvBlob(blob: string | null | undefined, opts: { buildTime?: boolean; forceSecret?: boolean; scope?: ForeignEnv["scope"] } = {}): ForeignEnv[] {
-  return parseDotenv(blob).map(({ key, value }) => {
+  const listed = parseDokployEnv(blob).filter((e) => !e.fragment && /^[A-Za-z_][A-Za-z0-9_.]*$/.test(e.key));
+  return listed.map(({ key, value }) => {
     const ref: ForeignEnv["ref"] = VAULT_REF_RE.test(value)
       ? { type: "vault" }
       : value.startsWith("enc:v1:")
@@ -537,7 +539,7 @@ function withPrimary(domains: ForeignDomain[]): ForeignDomain[] {
 function dokployNotCarried(app: DokployApplication, kind: ForeignApp["kind"]): NonNullable<ForeignApp["notCarried"]> {
   const out: NonNullable<ForeignApp["notCarried"]> = [];
   if (kind === "image" && app.registryUrl) out.push({ field: "registry", level: "info", ...why("dokploy_registry") });
-  if (parseDotenv(app.buildSecrets).length) out.push({ field: "buildSecrets", level: "info", ...why("dokploy_build_secrets") });
+  if (parseDokployEnv(app.buildSecrets).length) out.push({ field: "buildSecrets", level: "info", ...why("dokploy_build_secrets") });
   const ls = app.labelsSwarm;
   const hasSwarmLabels = Array.isArray(ls) ? ls.length > 0 : !!ls && typeof ls === "object" && Object.keys(ls).length > 0;
   if (hasSwarmLabels) out.push({ field: "customLabels", level: "info", ...why("dokploy_swarm_labels") });
@@ -693,11 +695,14 @@ export function buildDokployFleet(input: DokployFleetInput): ForeignFleet {
 
   const apps = input.apps.map((a) => {
     const fa = mapApplication(a.detail, a.serverRef);
-    const links = scanLinks(parseDotenv(a.detail.env), dbHostToRef);
+    const scopes = a.envScopes ?? {};
+    // the EXPANDED values: a database host is often reached through a project variable
+    const links = scanLinks(Object.entries(classifyDokployEnv([a.detail.env], scopes).values).map(([key, value]) => ({ key, value })), dbHostToRef);
     if (links.length) fa.links = links;
+    fa.envReport = dokployEnvReport([a.detail.env, a.detail.buildArgs], scopes);
     return fa;
   });
-  const composeApps = input.composes.map((c) => mapCompose(c.detail, c.serverRef));
+  const composeApps = input.composes.map((c) => ({ ...mapCompose(c.detail, c.serverRef), envReport: dokployEnvReport([c.detail.env], c.envScopes ?? {}) }));
 
   // Honest warnings for what S1 does not fully carry.
   const dropApps = input.apps.filter((a) => a.detail.sourceType === "drop").length;

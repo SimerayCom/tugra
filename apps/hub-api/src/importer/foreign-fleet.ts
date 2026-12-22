@@ -41,7 +41,7 @@ export interface ForeignEnv {
   scope?: "resource" | "environment" | "project" | "team" | "shared";
   ref?: { type: "shared" | "vault" | "magic" | "encrypted"; provider?: string; path?: string };
   generated?: boolean; // source-generated (e.g. SERVICE_PASSWORD_*) — regenerate or carry, don't treat as user input
-  /** Why a variable could not be carried (set by `fetchSecrets` on an `unresolved` entry; Coolify only). */
+  /** Why a variable could not be carried (set by `fetchSecrets` on an `unresolved` entry; Coolify and Dokploy). */
   reason?: "NO_VALUE" | "SHARED_UNEXPANDED" | "MAGIC" | "LOCKED";
 }
 
@@ -226,8 +226,8 @@ export interface ForeignApp {
   /** How the app was doing at the source when discovered (Coolify: the list row's `status` and `restart_count`). Advisory, never hashed:
    *  it changes every minute. `status` is the source's own state word (`exited:unhealthy`), `restartCount` null when not reported. */
   sourceHealth?: { health: "healthy" | "unhealthy" | "unknown" | "exited"; status?: string; restartCount: number | null };
-  /** Key NAMES + reason codes of the variables an import could not carry (Coolify only; absent = the source does not
-   *  report it, e.g. Dokploy/local, so the planner stays lenient and byte-identical). NEVER values. */
+  /** Key NAMES + reason codes of the variables an import could not carry (Coolify, Dokploy; absent = the source does not
+   *  report it, e.g. local, so the planner stays lenient and byte-identical). NEVER values. */
   envReport?: {
     total: number; // non-preview rows
     previewSkipped: number; // is_preview twins (not imported)

@@ -95,7 +95,7 @@ function privateNetworkName(appName: string): string | undefined {
 
 /** Sources whose variables are imported STRICTLY: an unresolved/invalid key blocks (ackably) instead of being
  *  silently dropped. Dokploy/local keep their lenient behaviour (byte-identical). */
-const STRICT_ENV_KINDS = new Set<string>(["coolify"]);
+const STRICT_ENV_KINDS = new Set<string>(["coolify", "dokploy"]);
 
 export { isAcked };
 
@@ -887,7 +887,7 @@ export class ImportExecutorService {
       let { values, flags } = fetched;
       // the NAMES the source app has (never a value), kept so the verification report can compare them with the target's
       const sourceEnvKeys = Object.keys(values).sort().slice(0, 500);
-      // STRICT ENV (Coolify): never create an app that silently lacks variables. Keys that are not valid env names are
+      // STRICT ENV (Coolify, Dokploy): never create an app that silently lacks variables. Keys that are not valid env names are
       // dropped here (this closes the importer's bypass of the zod env-key check), and any unresolved/invalid key that
       // the operator did not acknowledge for THIS item fails the task BEFORE apps.create: no row exists, so a retry can
       // never duplicate. Names only in the message/result; values appear nowhere.

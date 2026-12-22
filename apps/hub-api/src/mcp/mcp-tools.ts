@@ -903,7 +903,7 @@ export const MCP_TOOLS: McpTool[] = [
         acks: {
           type: "array",
           description:
-            "Coolify only: acknowledge ACKABLE env blockers from import_plan so the app is created WITHOUT those variables. Each item: { code: \"app.env.unresolved\" | \"app.env.key.invalid\", itemRef?: string } - omit itemRef to acknowledge every item carrying that code. app.env.tokenReadOnly and every other blocker cannot be acknowledged.",
+            "Coolify and Dokploy: acknowledge ACKABLE env blockers from import_plan so the app is created WITHOUT those variables. Each item: { code: \"app.env.unresolved\" | \"app.env.key.invalid\", itemRef?: string } - omit itemRef to acknowledge every item carrying that code. app.env.tokenReadOnly and every other blocker cannot be acknowledged.",
           items: { type: "object", properties: { code: { type: "string", enum: ["app.env.unresolved", "app.env.key.invalid"] }, itemRef: { type: "string" } }, required: ["code"] },
         },
         serviceChoices: {

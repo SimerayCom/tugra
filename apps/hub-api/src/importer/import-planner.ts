@@ -227,7 +227,8 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
   }
   if (app.privileged || app.mountsDockerSock) risks.push({ level: "warn", code: "app.privileged", message: "source uses privileged mode or mounts the docker socket — requires explicit acknowledgement to import" });
   if (app.installCommand) risks.push({ level: "warn", code: "app.installCommand", message: "source has an install command Tugra does not model — fold it into the build" });
-  if ((app.env ?? []).some((e) => e.ref?.type === "vault" || e.ref?.type === "encrypted")) {
+  // a source with an envReport names each such variable itself (and lets the operator accept going on without it)
+  if (!app.envReport && (app.env ?? []).some((e) => e.ref?.type === "vault" || e.ref?.type === "encrypted")) {
     risks.push({ level: "blocker", code: "app.env.unresolvable", message: "some env values are vault/encrypted references the source cannot expand — provide them at import time" });
   }
   if (app.envReport) risks.push(...envReportRisks(app.envReport));
@@ -288,8 +289,8 @@ const ENV_LIST_CAP = 40;
 /** Names + reason codes only — NEVER values. Keys are already sorted and capped by buildEnvReport. */
 const nameList = (names: string[]): string => (names.length > ENV_LIST_CAP ? `${names.slice(0, ENV_LIST_CAP).join(", ")} (+${names.length - ENV_LIST_CAP} more)` : names.join(", "));
 
-/** Strict-env plan rows for a source that reports `envReport` (Coolify). Only called when the report exists, so a
- *  source without one (Dokploy/local) keeps its items — hence its planHash — byte-identical. */
+/** Strict-env plan rows for a source that reports `envReport` (Coolify, Dokploy). Only called when the report exists, so a
+ *  source without one (CapRover, local) keeps its items — hence its planHash — byte-identical. */
 function envReportRisks(r: NonNullable<ForeignApp["envReport"]>): ImportRisk[] {
   const out: ImportRisk[] = [];
   if (r.awaitingConsent) {

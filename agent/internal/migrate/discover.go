@@ -17,7 +17,7 @@ import (
 var (
 	ErrNotFound       = errors.New("no matching source container on this host")
 	ErrAmbiguous      = errors.New("the source reference matched more than one container")
-	ErrForbidden      = errors.New("refusing a Tugra/Coolify control-plane container")
+	ErrForbidden      = errors.New("refusing a Tugra/Coolify/Dokploy control-plane container")
 	ErrNotRunning     = errors.New("the source container is not running")
 	ErrEngineMismatch = errors.New("the source container engine does not match the provisioned target")
 )
@@ -172,6 +172,11 @@ func Resolve(ctx context.Context, tg Target, override, dockerPath string, env []
 	}
 
 	id, err := resolveContainerID(sourceRef, "", override, rows, false)
+	swarmTask := false
+	if err == ErrNotFound && override == "" && !isForbiddenName(sourceRef) {
+		id, err = resolveSwarmTask(ctx, sourceRef, dockerPath, env)
+		swarmTask = err == nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -184,10 +189,11 @@ func Resolve(ctx context.Context, tg Target, override, dockerPath string, env []
 		return nil, ErrNotFound // the daemon returned a different container than we asked for
 	}
 	name := strings.TrimPrefix(info.Name, "/")
-	if override == "" && name != sourceRef {
-		return nil, ErrNotFound // auto path: the inspected name must equal the uuid we matched
+	service := info.Config.Labels[swarmServiceLabel]
+	if override == "" && name != sourceRef && !(swarmTask && service == sourceRef) {
+		return nil, ErrNotFound // auto path: the inspected name (or its Swarm service) must equal the reference we matched
 	}
-	if isForbiddenName(name) || isForbiddenName(sourceRef) {
+	if isForbiddenName(name) || isForbiddenName(sourceRef) || isForbiddenName(service) {
 		return nil, ErrForbidden
 	}
 	if !(info.State.Running && !info.State.Paused && !info.State.Restarting && !info.State.Dead) {
@@ -378,12 +384,13 @@ func dockerInspect(ctx context.Context, dockerPath, id string, env []string) (*d
 var forbiddenExact = map[string]bool{
 	"coolify": true, "coolify-db": true, "coolify-redis": true, "coolify-realtime": true,
 	"coolify-proxy": true, "coolify-sentinel": true, "coolify-helper": true,
+	"dokploy": true, "dokploy-postgres": true, "dokploy-redis": true, "dokploy-traefik": true,
 }
 
 // isForbiddenName refuses Tugra's own containers (tugra_db_*, tugra_dbv_*, tugra-fsd-*, the
-// agent/migrator) so the destination is never dumped into itself, and Coolify's control plane
-// (coolify-db is a real Postgres holding instance secrets and would otherwise pass the engine
-// proof).
+// agent/migrator) so the destination is never dumped into itself, and Coolify's and Dokploy's control
+// plane (coolify-db and dokploy-postgres are real Postgres databases holding instance secrets and would
+// otherwise pass the engine proof).
 func isForbiddenName(name string) bool {
 	l := strings.ToLower(name)
 	if strings.HasPrefix(l, "tugra_") || strings.HasPrefix(l, "tugra-") {

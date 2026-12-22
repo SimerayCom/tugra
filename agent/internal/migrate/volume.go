@@ -63,6 +63,7 @@ type volSource struct {
 	MountType                         string // "volume" | "bind"
 	VolumeName, HostPath, Destination string
 	State                             srcState
+	Swarm                             *swarmRef // set when the source is a Swarm service (see swarm.go)
 }
 
 // pgParentMount is where a PostgreSQL 18+ image mounts its volume (PGDATA lives one level down, `<major>/docker`).
@@ -100,6 +101,9 @@ func ResolveVolume(ctx context.Context, tg Target, override, dockerPath string, 
 		// so no container carries the bare uuid. The member that holds this volume is the one that mounts the target's path.
 		id, err = resolveServiceMember(ctx, sourceRef, path.Clean(tg.Dest.MountPath), rows, dockerPath, env)
 	}
+	if err == ErrNotFound && override == "" && !isServiceVolume(tg) && !isForbiddenName(sourceRef) {
+		return resolveSwarmVolume(ctx, tg, sourceRef, dockerPath, env)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -111,25 +115,10 @@ func ResolveVolume(ctx context.Context, tg Target, override, dockerPath string, 
 		return nil, ErrNotFound // the daemon answered for a different container than asked
 	}
 	name := strings.TrimPrefix(info.Name, "/")
-	if isForbiddenName(name) || isForbiddenName(sourceRef) {
+	if isForbiddenName(name) || isForbiddenName(sourceRef) || isForbiddenName(info.Config.Labels[swarmServiceLabel]) {
 		return nil, ErrForbidden
 	}
-	want := path.Clean(tg.Dest.MountPath)
-	alt := ""
-	if tg.Dest.Type == "db-data" {
-		alt = pgParentMount
-	}
-	var match *dockerMount
-	for i := range info.Mounts {
-		m := &info.Mounts[i]
-		if path.Clean(m.Destination) == want {
-			match = m
-			break
-		}
-		if alt != "" && path.Clean(m.Destination) == alt && match == nil {
-			match = m
-		}
-	}
+	match := matchMount(info.Mounts, tg)
 	if match == nil {
 		return nil, ErrNotFound
 	}
@@ -144,18 +133,38 @@ func ResolveVolume(ctx context.Context, tg Target, override, dockerPath string, 
 			ExitCode: info.State.ExitCode, StartedAt: info.State.StartedAt, FinishedAt: info.State.FinishedAt,
 		},
 	}
-	switch match.Type {
-	case "volume":
-		if !dockerVolNameRe.MatchString(match.Name) {
-			return nil, ErrBadMount
+	return vs, vs.setMount(match)
+}
+
+// matchMount picks the mount whose destination is the target's mount path (db-data also accepts the PostgreSQL 18 parent mount).
+func matchMount(mounts []dockerMount, tg Target) *dockerMount {
+	want := path.Clean(tg.Dest.MountPath)
+	var match *dockerMount
+	for i := range mounts {
+		dest := path.Clean(mounts[i].Destination)
+		if dest == want {
+			return &mounts[i]
 		}
-		vs.MountType, vs.VolumeName = "volume", match.Name
-	case "bind":
-		vs.MountType, vs.HostPath = "bind", match.Source
-	default:
-		return nil, ErrBadMount // tmpfs, npipe, cluster: nothing durable to copy
+		if tg.Dest.Type == "db-data" && dest == pgParentMount && match == nil {
+			match = &mounts[i]
+		}
 	}
-	return vs, nil
+	return match
+}
+
+func (s *volSource) setMount(m *dockerMount) error {
+	switch m.Type {
+	case "volume":
+		if !dockerVolNameRe.MatchString(m.Name) {
+			return ErrBadMount
+		}
+		s.MountType, s.VolumeName = "volume", m.Name
+	case "bind":
+		s.MountType, s.HostPath = "bind", m.Source
+	default:
+		return ErrBadMount // tmpfs, npipe, cluster: nothing durable to copy
+	}
+	return nil
 }
 
 var dockerVolNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)

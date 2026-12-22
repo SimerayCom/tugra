@@ -238,14 +238,21 @@ describe("DokploySource.discover — project/environment tree (L5)", () => {
 });
 
 describe("DokploySource.fetchSecrets", () => {
-  it("returns plain values server-side and reports ${{…}} references as unresolved (never resolved in S1)", async () => {
+  it("expands a ${{project.X}} reference and reports a missing one as unresolved", async () => {
     const src = source();
     await src.discover(); // populate the appName→id index
     const { values, unresolved } = await src.fetchSecrets("web-a1b2c3");
     expect(values.PORT).toBe("3000");
     expect(values.DATABASE_URL).toContain("db-pg1");
-    expect(values.SHARED_REF).toBeUndefined(); // a reference is not resolved in S1
-    expect(unresolved).toEqual([{ key: "SHARED_REF", secret: true, ref: { type: "shared" } }]);
+    expect(values.SHARED_REF).toBe("1"); // project.env, from the tree walk: this detail response has no `environment`
+    expect(unresolved).toEqual([]);
+    const app = ROUTES["/application.one?applicationId=app-1"] as object;
+    const missing = source({ "/application.one?applicationId=app-1": { ...app, env: "A=${{project.NOPE}}\nB=${{environment.ENV_K}}", environment: { env: "ENV_K=own", project: { env: "" } } } });
+    const fleet = await missing.discover();
+    expect(fleet.apps[0].envReport?.unresolved).toEqual([{ key: "A", reason: "SHARED_UNEXPANDED" }]); // the plan already says it
+    const r = await missing.fetchSecrets("web-a1b2c3");
+    expect(r.values).toEqual({ B: "own" }); // the detail response's own scopes win over the tree walk
+    expect(r.unresolved).toEqual([{ key: "A", secret: true, reason: "SHARED_UNEXPANDED", ref: { type: "shared" } }]);
   });
 
   it('returns the GitHub App credentials ONLY via the namespaced "gitProvider:<id>" ref', async () => {
@@ -265,10 +272,16 @@ describe("DokploySource.fetchSecrets", () => {
     expect(values.PORT).toBe("3000");
   });
 
-  it("returns empty for an unknown ref rather than throwing", async () => {
+  it("throws a fixed message for an unknown ref or a failed read: an empty answer would create the app without its variables", async () => {
     const src = source();
     await src.discover();
-    expect(await src.fetchSecrets("does-not-exist")).toEqual({ values: {}, unresolved: [] });
+    await expect(src.fetchSecrets("does-not-exist")).rejects.toThrow("the variables could not be read from Dokploy");
+    const client = makeClient();
+    const broken = new DokploySource(client as unknown as DokployClient);
+    await broken.discover();
+    client.get.mockRejectedValue(new Error('500 {"env":"PW=SENTINEL"}'));
+    const err = await broken.fetchSecrets("web-a1b2c3").catch((e: Error) => e);
+    expect((err as Error).message).toBe("the variables could not be read from Dokploy");
   });
 });
 

@@ -44,6 +44,7 @@ type volRunner struct {
 	policy     VxPolicy
 	overrides  map[string]string
 	usedIDs    map[string]string
+	localSwarm map[string]bool // Swarm services proven to run on this node (see requireLocalSwarm)
 	// parsed are the dump recipes that passed the contract check (the streamed dump lane builds its plan from them);
 	// sizes are this run's database size measurements by itemRef (the dump lane's estimate).
 	parsed map[string]*Parsed
@@ -123,6 +124,9 @@ func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volume
 		return f
 	}
 	src, err := ResolveVolume(ctx, tg, v.overrides[tg.ItemRef], v.dockerPath, v.dockerEnv)
+	if err == nil {
+		err = v.requireLocalSwarm(ctx, src)
+	}
 	if err != nil {
 		f.state, f.reason = volumeOutcome(err)
 		if f.state == "volume-source-missing" {
@@ -174,8 +178,10 @@ func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volume
 	running := src.State.Running || src.State.Restarting || src.State.Paused
 	f.item.Running = running
 	if !running {
-		code := src.State.ExitCode
-		f.item.ExitCode = &code
+		if src.Swarm == nil { // a service scaled to zero has no container left to read an exit code from
+			code := src.State.ExitCode
+			f.item.ExitCode = &code
+		}
 		f.item.FinishedAt = src.State.FinishedAt
 	}
 	if mayStop {
@@ -209,6 +215,17 @@ func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volume
 func (v *volRunner) stopContainer(ctx context.Context, s *volSource) error {
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(v.c.stopTimeout+120)*time.Second)
 	defer cancel()
+	if s.Swarm != nil {
+		v.logf("scaling the Swarm service %s from %d to 0", shortName(s.Name), s.Swarm.Replicas)
+		if err := v.scaleService(cctx, s, 0); err != nil {
+			v.logf("docker service scale failed: %v", err)
+			if v.c.restartOnFailure {
+				v.startContainer(s) // the scale may have been accepted before it failed: never leave the source down
+			}
+			return err
+		}
+		return nil
+	}
 	_, stderr, err := runDocker(cctx, []string{v.dockerPath, "stop", "-t", strconv.Itoa(v.c.stopTimeout), s.ContainerID}, v.dockerEnv)
 	if err != nil {
 		v.logf("docker stop failed: %v (%s)", err, firstLine(stderr))
@@ -221,6 +238,14 @@ func (v *volRunner) stopContainer(ctx context.Context, s *volSource) error {
 func (v *volRunner) startContainer(s *volSource) {
 	cctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
+	if s.Swarm != nil {
+		if err := v.scaleService(cctx, s, s.Swarm.Replicas); err != nil {
+			v.logf("could not scale %s back to %d: %v - do it by hand", shortName(s.Name), s.Swarm.Replicas, err)
+			return
+		}
+		v.logf("scaled %s back to %d", shortName(s.Name), s.Swarm.Replicas)
+		return
+	}
 	if _, stderr, err := runDocker(cctx, []string{v.dockerPath, "start", s.ContainerID}, v.dockerEnv); err != nil {
 		v.logf("could not restart %s: %v (%s) - start it by hand", shortName(s.Name), err, firstLine(stderr))
 		return
@@ -244,6 +269,10 @@ func volumeOutcome(err error) (state, reason string) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return "volume-source-missing", "unresolved"
+	case errors.Is(err, ErrElsewhere):
+		return "volume-source-missing", "not-on-this-node"
+	case errors.Is(err, ErrScaleUpFirst):
+		return "volume-source-missing", "scale-the-service-up-and-rerun"
 	case errors.Is(err, ErrAmbiguous):
 		return "failed", "ambiguous"
 	case errors.Is(err, ErrForbidden):

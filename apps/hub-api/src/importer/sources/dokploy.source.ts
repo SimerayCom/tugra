@@ -3,13 +3,13 @@ import type { ImportSource, ImportSourceCapabilities, FetchedSecrets, FetchedDbC
 import { mapLimit } from "./map-limit";
 import {
   buildDokployFleet,
-  parseDotenv,
   type DokployApplication,
   type DokployCompose,
   type DokployDatabase,
   type DokployEngineTable,
   type DokployServer,
 } from "./dokploy-map";
+import { classifyDokployEnv, type DokployEnvScopes } from "./dokploy-env";
 
 /**
  * A minimal authenticated GET client for one Dokploy instance. The concrete implementation (base URL +
@@ -131,6 +131,15 @@ interface TreeLoc {
   environmentRef: string;
 }
 
+/** The env texts of a detail response (`application.one`, `compose.one`, `<engine>.one`), with the scopes Dokploy eager-loads beside them. */
+interface DokployEnvOwner {
+  env?: string | null;
+  buildArgs?: string | null;
+  environment?: { env?: string | null; project?: { env?: string | null } | null } | null;
+}
+
+const ENV_UNREADABLE = "the variables could not be read from Dokploy";
+
 /** What `fetchSecrets` needs to re-locate a resource's detail endpoint from its appName (sourceRef). */
 type SecretRefTarget =
   | { kind: "application"; id: string }
@@ -150,6 +159,8 @@ export class DokploySource implements ImportSource {
   readonly kind = "dokploy" as const;
   /** appName (sourceRef) → the detail endpoint target, populated during discover(). */
   private readonly refIndex = new Map<string, SecretRefTarget>();
+  /** Resource id → the project/environment env texts of the tree walk: the fallback when a detail response has no `environment`. */
+  private readonly walkedScopes = new Map<string, DokployEnvScopes>();
 
   constructor(private readonly client: DokployClient) {}
 
@@ -170,6 +181,7 @@ export class DokploySource implements ImportSource {
 
   async discover(): Promise<ForeignFleet> {
     this.refIndex.clear();
+    this.walkedScopes.clear();
     const warnings: string[] = [];
     const tryGet = async <T>(path: string, fallback: T, label: string): Promise<T> => {
       try {
@@ -218,6 +230,7 @@ export class DokploySource implements ImportSource {
         // A real environment node always wins over the project node's (older-API / flattened) listing of the same id.
         const note = (m: Map<string, TreeLoc>, id: string) => {
           if (loc && (!isProjectNode || !m.has(id))) m.set(id, loc);
+          if (!isProjectNode || !this.walkedScopes.has(id)) this.walkedScopes.set(id, { project: project.env, environment: isProjectNode ? undefined : node?.env });
         };
         for (const a of node.applications ?? []) if (a?.applicationId) { appIds.add(a.applicationId); note(appLoc, a.applicationId); }
         for (const c of node.compose ?? []) if (c?.composeId) { composeIds.add(c.composeId); note(composeLoc, c.composeId); }
@@ -283,8 +296,8 @@ export class DokploySource implements ImportSource {
 
     const fleet = buildDokployFleet({
       servers: Array.isArray(servers) ? servers : [],
-      apps: appDetails.map((detail) => ({ detail, serverRef: detail.serverId ?? undefined })),
-      composes: composeDetails.map((detail) => ({ detail, serverRef: detail.serverId ?? undefined })),
+      apps: appDetails.map((detail) => ({ detail, serverRef: detail.serverId ?? undefined, envScopes: this.envScopesOf(detail, detail.applicationId) })),
+      composes: composeDetails.map((detail) => ({ detail, serverRef: detail.serverId ?? undefined, envScopes: this.envScopesOf(detail, detail.composeId) })),
       databases: dbDetails.map(({ detail, engineTable, serverRef }) => ({ detail, engineTable, serverRef })),
       sharedEnvBlobs,
       gitProviders,
@@ -313,11 +326,24 @@ export class DokploySource implements ImportSource {
     return fleet;
   }
 
+  /** The env texts a resource's `${{project.X}}` / `${{environment.X}}` read from: its own detail response, else what the tree walk saw. */
+  private envScopesOf(detail: DokployEnvOwner, id: string): DokployEnvScopes {
+    const walked = this.walkedScopes.get(id);
+    const env = detail.environment;
+    return {
+      project: env?.project?.env !== undefined ? env.project.env : walked?.project,
+      environment: env?.env !== undefined ? env.env : walked?.environment,
+    };
+  }
+
   /**
    * Resolve one resource's REAL env values at apply time (server-side only — never returned to the client).
-   * Keyed by `sourceRef` = appName. S1 returns plain (non-reference) values and reports every `${{…}}`,
-   * vault or `enc:v1:` value as `unresolved` so the executor fails loud rather than deploying a literal
-   * reference string. Full cross-scope `${{project/environment/self}}` EXPANSION is slice S2.
+   * Keyed by `sourceRef` = appName. `${{project.X}}`, `${{environment.X}}` and `${{X}}` are expanded the way Dokploy expands them at
+   * deploy time (see dokploy-env.ts); a missing name, a vault reference or ciphertext is reported as `unresolved`, so the executor
+   * fails loud rather than deploying a literal reference. The plan's `envReport` comes from the same classifier.
+   *
+   * A read that fails, or a resource that is no longer there, THROWS a fixed message: an empty answer would create the app without its
+   * variables and call it done.
    */
   async fetchSecrets(ref: string): Promise<FetchedSecrets> {
     // A namespaced git-provider ref ("gitProvider:<githubId>") returns the GitHub App credentials (privateKey,
@@ -329,9 +355,7 @@ export class DokploySource implements ImportSource {
       await this.discover().catch(() => undefined);
       target = this.refIndex.get(ref);
     }
-    const values: Record<string, string> = Object.create(null); // null-proto: a key like "__proto__" is a real entry
-    const unresolved: FetchedSecrets["unresolved"] = [];
-    if (!target) return { values, unresolved };
+    if (!target) throw new Error(ENV_UNREADABLE);
 
     const path =
       target.kind === "application"
@@ -340,29 +364,25 @@ export class DokploySource implements ImportSource {
           ? `/compose.one?composeId=${enc(target.id)}`
           : DB_TABLES.find((t) => t.table === target!.table)!.one(target.id);
 
-    let detail: { env?: string | null; buildArgs?: string | null } | null = null;
+    let detail: DokployEnvOwner | null;
     try {
-      detail = await this.client.get<{ env?: string | null; buildArgs?: string | null }>(path);
+      detail = await this.client.get<DokployEnvOwner | null>(path);
     } catch {
-      return { values, unresolved };
+      throw new Error(ENV_UNREADABLE); // fixed text: a client error may quote the response, which holds plaintext secrets
     }
+    if (!detail || typeof detail !== "object") throw new Error(ENV_UNREADABLE);
 
-    // A key that appears in the build-args blob also carries the Build time flag. It stays RUNTIME too (today the
-    // two blobs merge into one runtime env, so behaviour does not change); we never infer runtime:false.
+    const c = classifyDokployEnv([detail.env, detail.buildArgs], this.envScopesOf(detail, target.id));
+    const unresolved: FetchedSecrets["unresolved"] = c.unresolved.map((u) => ({
+      key: u.key,
+      secret: true,
+      reason: u.why === "reference" ? "SHARED_UNEXPANDED" : "NO_VALUE",
+      ref: { type: u.why === "reference" ? "shared" : u.why },
+    }));
+    // A key that appears in the build-args blob also carries the Build time flag. It stays RUNTIME too; we never infer runtime:false.
     const flags: NonNullable<FetchedSecrets["flags"]> = Object.create(null);
-    for (const [blob, isBuildArgs] of [[detail?.env, false], [detail?.buildArgs, true]] as const) {
-      for (const { key, value } of parseDotenv(blob)) {
-        const isRef = /\$\{\{/.test(value) || value.startsWith("enc:v1:");
-        if (isRef) {
-          const type = /\$\{\{\s*vault\./i.test(value) ? "vault" : value.startsWith("enc:v1:") ? "encrypted" : "shared";
-          unresolved.push({ key, secret: true, ref: { type } });
-        } else {
-          values[key] = value;
-          if (isBuildArgs) flags[key] = { buildTime: true };
-        }
-      }
-    }
-    return { values, unresolved, ...(Object.keys(flags).length ? { flags } : {}) };
+    for (const key of c.buildKeys) if (key in c.values) flags[key] = { buildTime: true };
+    return { values: c.values, unresolved, ...(c.invalidKeys.length ? { invalidKeys: c.invalidKeys } : {}), ...(Object.keys(flags).length ? { flags } : {}) };
   }
 
   /**
