@@ -494,6 +494,13 @@ describe("coolify-host-loop runner: INVENTORY (R2/R6/R8 through the loop)", () =
   }
   const invInput = (w: HostLoopWorld): HostLoopInput => input(w, { step: "INVENTORY", phase: undefined, hosts: [{ ref: "srv-a", flags: [], freezeItems: [] }] });
 
+  it("the fake hub serves the whole of a script longer than a pipe holds, to a shell that is slow to read it", () => {
+    const body = `#!/bin/sh\n${"# padding\n".repeat(20_000)}`;
+    const inv = new InventoryHostFake({ containers: [], migratorSh: body });
+    cleanups.push(() => inv.dispose());
+    expect(Number(inv.sh(`curl -fsSL ${HUB}/install/migrator.sh | { sleep 1; wc -c; }`).stdout.trim())).toBe(body.length);
+  });
+
   it("runs migrator.sh --inventory on the host with the token via stdin and forwards the labelled report to the hub", () => {
     const { w } = invWorld();
     const r = w.run(buildHostLoopScript(invInput(w)));

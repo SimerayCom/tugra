@@ -143,7 +143,7 @@ else if (url.endsWith("/host-probe/sink")) {
 } else if (url.endsWith("/install/migrator.sh")) {
   const body = fs.existsSync(dir + "/migrator.sh") ? fs.readFileSync(dir + "/migrator.sh") : null;
   if (!body) process.exit(22);
-  if (out) fs.writeFileSync(out, body); else process.stdout.write(body);
+  fs.writeFileSync(out || 1, body); // synchronous: process.exit drops what process.stdout.write could not fit in the pipe yet
   process.exit(0);
 } else reply(404, "");
 `;

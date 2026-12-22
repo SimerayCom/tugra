@@ -56,7 +56,7 @@ if (!key || !fs.existsSync(key) || !srv || !srv.hostDir) { process.stderr.write(
 let input = fs.readFileSync(0, "utf8");
 for (const root of ${JSON.stringify(remoteRoots)}) input = input.split(root).join(srv.hostDir + "/runs");
 const r = cp.spawnSync("sh", ["-c", cmd], { input, encoding: "utf8", env: { PATH: srv.hostDir + ":" + process.env.ORIG_PATH, FAKE_HOST_DIR: srv.hostDir, HOME: srv.hostDir } });
-process.stdout.write(r.stdout || ""); process.stderr.write(r.stderr || "");
+fs.writeFileSync(1, r.stdout || ""); fs.writeFileSync(2, r.stderr || ""); // synchronous: process.exit drops what a full pipe has not taken yet
 process.exit(r.status === null ? 1 : r.status);
 `;
 

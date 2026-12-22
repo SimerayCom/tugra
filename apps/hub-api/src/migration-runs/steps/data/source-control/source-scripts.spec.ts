@@ -150,7 +150,7 @@ describe("source scripts executed against a fake source host", () => {
     expect([...parseStartOutput(start.output, found.map((c) => c.id)).values()]).toEqual(["started", "started", "started"]);
     expect(host.container(A).running).toBe(true);
     expect(host.forbiddenCalls()).toEqual([]);
-  });
+  }, 30_000); // a dozen real processes: measured 5.4 s on a lab host at load 35, past jest's default 5 s
 
   it("a container whose tag was pulled again is reported with the image it was created from, not the image ID docker ps shows", async () => {
     host = new SourceHostFake({
@@ -212,7 +212,7 @@ describe("source scripts executed against a fake source host", () => {
     host.recreate(A, ctrId("e")); // someone recreated it while it was stopped
     const start = parseStartOutput((await host.run("srv", buildSourceStartScript(found), "migrate", 20_000)).output, found.map((c) => c.id));
     expect(start.get(A)).toBe("gone");
-  });
+  }, 30_000); // measured 4.2 s on a lab host at load 35, and cut off at jest's default 5 s on a busier one
 });
 
 describe("source inspect with a custom container name prefix", () => {
