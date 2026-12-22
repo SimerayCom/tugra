@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The newest project move**, once finished, takes a note and the *Dealt with* mark like the earlier ones.
 - **A guided dry run** no longer reports that it could not be started: it starts by itself.
 - **A volume's backup and its restore no longer run at the same time.** The server itself holds the volume while the script runs (a file lock, also across a hub restart): a restore or an import while a backup copies it is refused before anything is stopped or changed, a manual backup during a restore is refused, and a scheduled one leaves that volume for its next run (after a hub restart it is recorded as failed, with the reason). Two backups of one volume may still overlap. The same holds for a compose service's database dump and its restore.
+- **Object migration:** a bucket whose content sample read nothing is no longer verified, unless the source bucket is known to be empty. When every object of a bucket is over 256 MB, the first 64 MB of a few of them are compared.
 - **Converting an adopted compose stack** (still off unless `ADOPT_CONVERT_ENABLED`): Tugra's copy cannot be deployed, started or moved while the old project may still run, also after a hub restart; a failed conversion starts the old project again only when Tugra's containers are known to be gone, and says so when they are not or when it did not start.
 
 ## [0.1.0-beta.101] - 2026-12-22

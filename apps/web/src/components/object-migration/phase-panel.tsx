@@ -98,8 +98,10 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
                 </div>
               )}
               {b.sampleChecked != null && (
-                <div style={{ fontSize: 11, marginTop: 2, color: (b.sampleMismatched ?? 0) === 0 ? "var(--c-g)" : "var(--c-r)" }}>
-                  {(b.sampleMismatched ?? 0) === 0
+                <div style={{ fontSize: 11, marginTop: 2, color: b.sampleChecked === 0 ? "var(--c-tx3)" : (b.sampleMismatched ?? 0) === 0 ? "var(--c-g)" : "var(--c-r)" }}>
+                  {b.sampleChecked === 0
+                    ? t("objectMigration.verify.contentNone")
+                    : (b.sampleMismatched ?? 0) === 0
                     ? t("objectMigration.verify.contentOk", { n: b.sampleChecked })
                     : t("objectMigration.verify.contentDiffer", { bad: b.sampleMismatched ?? 0, n: b.sampleChecked })}
                 </div>

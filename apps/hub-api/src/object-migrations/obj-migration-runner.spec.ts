@@ -507,7 +507,17 @@ describe("verify gating (DONE only after a clean verify of a FINAL pass)", () =>
     const r = await h.reload(m.id);
     expect(r.buckets[0]).toMatchObject({ status: "VERIFIED", sampleChecked: 20, sampleMismatched: 0 });
   });
+  const du = (objects: number) => `TUGRA_OBJ_OUT du_src_bk1 ${Buffer.from(JSON.stringify({ size: objects * 6, objects, status: "success" })).toString("base64")}`;
+  it("FINAL + a source bucket known to be empty: nothing to read, VERIFIED", async () => {
+    const h = setup();
+    h.agent.state.diff = () => `TUGRA_OBJ_DIFF bk1 0 0 0 0 0\nTUGRA_OBJ_SAMPLE bk1 0 0 0\n${du(0)}\nTUGRA_OBJ_DIFF_END`;
+    const m = await finalState(h, "FINAL");
+    await h.runner.verify(m.id);
+    expect((await h.reload(m.id)).buckets[0]).toMatchObject({ status: "VERIFIED", sampleChecked: 0, sampleMismatched: 0, srcObjects: 0n });
+  });
   it.each([
+    ["no object read of a bucket that has some", `TUGRA_OBJ_DIFF bk1 0 0 0 0 0\nTUGRA_OBJ_SAMPLE bk1 0 0 0\n${du(3)}\nTUGRA_OBJ_DIFF_END`],
+    ["no object read and the bucket's object count unknown", "TUGRA_OBJ_DIFF bk1 0 0 0 0 0\nTUGRA_OBJ_SAMPLE bk1 0 0 0\nTUGRA_OBJ_DIFF_END"],
     ["a missing END marker", "TUGRA_OBJ_DIFF bk1 0 0 0 0 0"],
     ["a non-zero mc exit", "TUGRA_OBJ_DIFF bk1 0 0 0 0 1\nTUGRA_OBJ_DIFF_END"],
     ["error lines", "TUGRA_OBJ_DIFF bk1 0 0 0 2 0\nTUGRA_OBJ_DIFF_END"],

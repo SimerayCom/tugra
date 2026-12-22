@@ -375,9 +375,9 @@ describe("the content check (run for real with a fake mc; jq and shuf as the age
     return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
   }
   // /tmp/keys is where the helper keeps its list (its own tmpfs): the test runs the script with /tmp mapped to the fixture
-  const sample = (dir: string, max = 1000) => {
+  const sample = (dir: string, max = 1000, head = 4) => {
     const script = SAMPLE_INNER.replaceAll("/tmp/keys", `${dir}/keys`);
-    const r = spawnSync("bash", ["-c", script, "sample", "bk", "bk2", "20", String(max)], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: "utf8" });
+    const r = spawnSync("bash", ["-c", script, "sample", "bk", "bk2", "20", String(max), "4", String(head)], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: "utf8" });
     return r.stdout.trim();
   };
 
@@ -385,6 +385,41 @@ describe("the content check (run for real with a fake mc; jq and shuf as the age
     const f = fakeMc({ "a.txt": "one", "dir/b c.txt": "two", "odd\nname": "three" }, { "a.txt": "one", "dir/b c.txt": "TWO", "odd\nname": "three" });
     try {
       expect(sample(f.dir)).toBe("3 1 0");
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  maybe("a bucket with only objects over the cap: the start of them is compared, never reported as nothing to check", () => {
+    const sizes = { "a.bin": 5000, "b.bin": 5000, "c.bin": 5000 };
+    const f = fakeMc({ "a.bin": "same-start-1", "b.bin": "same-start-2", "c.bin": "abcdef" }, { "a.bin": "same-start-1", "b.bin": "same-start-2", "c.bin": "abXdef" }, sizes);
+    try {
+      expect(sample(f.dir, 1000, 4)).toBe("3 1 0");
+    } finally {
+      f.cleanup();
+    }
+    // a read that ends before those bytes (a broken stream) is an error, also when both sides break at the same place
+    const cut = fakeMc({ "a.bin": "ab" }, { "a.bin": "ab" }, { "a.bin": 5000 });
+    try {
+      expect(sample(cut.dir, 1000, 4)).toBe("0 0 1");
+    } finally {
+      cut.cleanup();
+    }
+  });
+
+  maybe("a key that ends with a newline is read under its own name", () => {
+    const f = fakeMc({ "odd\n": "one" }, { "odd\n": "one" });
+    try {
+      expect(sample(f.dir)).toBe("1 0 0");
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  maybe("an empty bucket reads nothing and says so without an error", () => {
+    const f = fakeMc({}, {});
+    try {
+      expect(sample(f.dir)).toBe("0 0 0");
     } finally {
       f.cleanup();
     }

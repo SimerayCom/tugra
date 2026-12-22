@@ -95,8 +95,9 @@
   },
   "verify": {
     "title": "Verification",
-    "keysSizesOnly": "Compares keys and sizes (mc diff), then reads a sample of up to 20 objects on both sides and compares their content. Objects outside the sample are compared by key and size only.",
+    "keysSizesOnly": "Compares keys and sizes (mc diff), then reads a sample of up to 20 objects on both sides and compares their content (the first 64 MB of a few when every object is over 256 MB). Objects outside the sample are compared by key and size only.",
     "contentOk": "Content: {n} objects read on both sides match",
+    "contentNone": "Content: no object was read on both sides",
     "contentDiffer": "Content: {bad} of {n} objects read on both sides differ",
     "missing": "Missing on the destination: {n}",
     "differ": "Different: {n}",

@@ -379,14 +379,16 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
           const row = parsed.complete ? parsed.rows.get(b.srcBucket) : undefined;
           // the content check must have run and read every object it picked: without it nothing is ever called clean
           const sample = parsed.complete ? parsed.samples.get(b.srcBucket) : undefined;
-          if (!row || row.rc !== 0 || row.errors > 0 || !sample || sample.errors > 0) {
+          const du = parsed.du.get(b.srcBucket);
+          // nothing read: only right for a source bucket known to be empty, else its content was not checked at all
+          const unread = sample?.checked === 0 && Number(du?.src?.objects ?? NaN) !== 0;
+          if (!row || row.rc !== 0 || row.errors > 0 || !sample || sample.errors > 0 || unread) {
             await this.prisma.objectMigrationBucket.update({
               where: { id: b.id },
               data: { lastError: "verify-failed", diffMissing: null, diffDiffer: null, diffExtra: null, sampleChecked: null, sampleMismatched: null },
             });
             continue;
           }
-          const du = parsed.du.get(b.srcBucket);
           const clean = row.missing === 0 && row.differ === 0 && sample.mismatched === 0;
           const afterFinal = b.status !== "SEEDED";
           await this.prisma.objectMigrationBucket.update({

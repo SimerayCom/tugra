@@ -120,7 +120,7 @@ describe("PhasePanel", () => {
     expect(bar.getAttribute("aria-valuenow")).toBe("25");
     expect(screen.getByText("Access denied by one of the endpoints.")).toBeTruthy();
     expect(screen.getByText(/Missing on the destination: 2 - Different: 1 - Extra on the destination: 4/)).toBeTruthy();
-    expect(screen.getByText("Compares keys and sizes (mc diff), then reads a sample of up to 20 objects on both sides and compares their content. Objects outside the sample are compared by key and size only.")).toBeTruthy();
+    expect(screen.getByText("Compares keys and sizes (mc diff), then reads a sample of up to 20 objects on both sides and compares their content (the first 64 MB of a few when every object is over 256 MB). Objects outside the sample are compared by key and size only.")).toBeTruthy();
     expect(screen.queryByText(/checksum/i)).toBeNull(); // never claims a full checksum verification
   });
 
@@ -128,8 +128,11 @@ describe("PhasePanel", () => {
     const mig = m({ status: "FINAL", phase: "final" }, [
       b({ idx: 0, srcBucket: "ok-bucket", selected: true, status: "VERIFIED", diffMissing: 0, diffDiffer: 0, diffExtra: 0, sampleChecked: 20, sampleMismatched: 0 }),
       b({ idx: 1, srcBucket: "bad-bucket", selected: true, status: "DIFFERS", diffMissing: 0, diffDiffer: 0, diffExtra: 0, sampleChecked: 20, sampleMismatched: 2 }),
+      b({ idx: 2, srcBucket: "unread-bucket", selected: true, status: "VERIFIED", diffMissing: 0, diffDiffer: 0, diffExtra: 0, sampleChecked: 0, sampleMismatched: 0 }),
     ]);
     wrap(<PhasePanel m={mig} h={h()} />);
+    expect(screen.getByText("Content: no object was read on both sides")).toBeTruthy();
+    expect(screen.queryByText(/Content: 0 objects/)).toBeNull();
     expect(screen.getByText("Content: 20 objects read on both sides match")).toBeTruthy();
     expect(screen.getByText("Content: 2 of 20 objects read on both sides differ")).toBeTruthy();
   });
