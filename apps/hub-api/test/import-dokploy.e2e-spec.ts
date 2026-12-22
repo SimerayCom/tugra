@@ -99,7 +99,7 @@ describe("Dokploy import (e2e)", () => {
     const appId = op.tasks.find((t: { itemRef: string }) => t.itemRef.startsWith("app:")).resourceId as string;
     const dbId = op.tasks.find((t: { itemRef: string }) => t.itemRef.startsWith("database:")).resourceId as string;
 
-    const envOf = async () => (await auth(request(srv()).get(`/apps/${appId}`)).expect(200)).body.env as Record<string, string>;
+    const envOf = async () => (await auth(request(srv()).get(`/apps/${appId}/env`)).expect(200)).body as Record<string, string>;
     expect(await envOf()).toMatchObject({ DATABASE_URL: `postgresql://shop:s3cret-pg@${DB_HOST}:5432/orders`, STAGE: "live", WHERE: "eu-live" });
 
     // migrate + ingest: a Dokploy operation may mint a token, and the migrator is told the appName (the Swarm service name)

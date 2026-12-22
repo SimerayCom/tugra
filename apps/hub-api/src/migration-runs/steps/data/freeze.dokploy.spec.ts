@@ -42,6 +42,8 @@ function build(o: Partial<SourceHostFakeOptions> = {}, refs = REFS) {
 }
 const counts = () => Object.fromEntries(host.services().map((s) => [s.id, s.replicas]));
 
+jest.setTimeout(30_000); // each step runs the real bash script against a stand-in docker: many processes, slow on a busy machine
+
 describe("FREEZE with the agent on a Dokploy host", () => {
   it("scales the services to zero, stops the compose containers, records both first, and an abort restores the counts", async () => {
     const { handler, ctx, snap } = build();
