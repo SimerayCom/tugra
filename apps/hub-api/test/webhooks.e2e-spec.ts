@@ -254,12 +254,8 @@ describe("Webhooks / auto-deploy (e2e)", () => {
         .set("Content-Type", "application/json")
         .send(body)
         .expect(202);
-      await sleep(400);
-      const previews = await request(app.getHttpServer())
-        .get(`/apps/${pvId}/previews`)
-        .set(...auth())
-        .expect(200);
-      expect(previews.body).toHaveLength(0);
+      // the webhook answers 202 before the preview is gone
+      await waitFor(async () => (await request(app.getHttpServer()).get(`/apps/${pvId}/previews`).set(...auth()).expect(200)).body.length === 0);
     });
 
     // Waits for the preview row for `n` to exist / vanish (the webhook answers 202 before its fire-and-forget work).

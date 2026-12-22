@@ -507,7 +507,8 @@ describe("move scripts executed in a simulated two-host lab", () => {
       const flag = `${lockFile}.held`;
       const holder = spawn("bash", ["-c", `exec 7>${JSON.stringify(lockFile)}; flock -n 7 && echo locked > ${JSON.stringify(flag)} && sleep 30`], { env: { PATH: `${bin}:${process.env.PATH}` }, stdio: "ignore", detached: true });
       try {
-        for (let i = 0; i < 100 && !existsSync(flag); i++) spawnSync("sleep", ["0.05"]);
+        for (let i = 0; i < 1200 && !existsSync(flag); i++) spawnSync("sleep", ["0.05"]);
+        expect(existsSync(flag)).toBe(true);
         const r = apply();
         expect(r.code).toBe(73);
         expect(readFileSync(join(l.dst.vols, VOL, "precious.txt"), "utf8")).toBe("the earlier archive");
@@ -516,9 +517,11 @@ describe("move scripts executed in a simulated two-host lab", () => {
       }
       // an apply in progress: the lock held SHARED; the cleanup keeps everything
       const flag2 = `${lockFile}.shared`;
-      const sharer = spawn("bash", ["-c", `exec 8>${JSON.stringify(lockFile)}; flock -s -n 8 && echo locked > ${JSON.stringify(flag2)} && sleep 30`], { env: { PATH: `${bin}:${process.env.PATH}` }, stdio: "ignore", detached: true });
+      const sharer = spawn("bash", ["-c", `exec 8>${JSON.stringify(lockFile)}; until flock -s -n 8; do sleep 0.05; done; echo locked > ${JSON.stringify(flag2)} && sleep 30`], { env: { PATH: `${bin}:${process.env.PATH}` }, stdio: "ignore", detached: true });
       try {
-        for (let i = 0; i < 100 && !existsSync(flag2); i++) spawnSync("sleep", ["0.05"]);
+        // the killed holder keeps its lock until the kernel has torn it down, so the shared one is taken as soon as it is free
+        for (let i = 0; i < 1200 && !existsSync(flag2); i++) spawnSync("sleep", ["0.05"]);
+        expect(existsSync(flag2)).toBe(true);
         const c = l.dst.run(buildMoveCleanupScript(MOVE_ID, { honorApplyLock: true, removeRollbackFor: [`${MOVE_ID}_0`] }));
         expect(c.out).toContain(`TUGRA_VX_VOL tugra_restore_rb_${MOVE_ID}_0 kept`);
         expect(c.out).toContain("TUGRA_VX_CLEANUP_DONE");
