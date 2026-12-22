@@ -24,13 +24,15 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-// shrinkKeepalive scales the liveness windows down so a test covers several of them in a couple of seconds. A session
-// reads the settings once when it starts, so the test must join every session it started before the restore runs
-// (startSession's cleanup does; cleanups run last-in first-out).
+// shrinkKeepalive scales the liveness windows down so a test covers several of them in a few seconds. The proportions are the
+// real ones (15/45/15 s), and not smaller: writing a ping may take pingEvery at most, or the library closes the socket, so at
+// 200 ms a busy machine that paused the test for a moment ended a healthy session. A session reads the settings once when it
+// starts, so the test must join every session it started before the restore runs (startSession's cleanup does; cleanups run
+// last-in first-out).
 func shrinkKeepalive(t *testing.T) keepaliveSettings {
 	t.Helper()
 	old := keepalive
-	keepalive = keepaliveSettings{pingEvery: 200 * time.Millisecond, idleTimeout: 1500 * time.Millisecond, checkEvery: 50 * time.Millisecond, writeTimeout: 500 * time.Millisecond}
+	keepalive = keepaliveSettings{pingEvery: time.Second, idleTimeout: 3 * time.Second, checkEvery: 50 * time.Millisecond, writeTimeout: time.Second}
 	t.Cleanup(func() { keepalive = old })
 	return keepalive
 }
@@ -158,7 +160,7 @@ func newLiveHub(t *testing.T, k hubKeys, mode hubMode) *liveHub {
 				}
 			}
 		case hubBigFrame:
-			_ = wsjson.Write(ctx, c, map[string]any{"type": "noop", "pad": strings.Repeat("p", 120<<10)})
+			_ = wsjson.Write(ctx, c, map[string]any{"type": "noop", "pad": strings.Repeat("p", 360<<10)})
 			for {
 				var m map[string]any
 				if err := wsjson.Read(ctx, c, &m); err != nil {
@@ -513,7 +515,7 @@ func TestSendSlotWaitAndStallPolicy(t *testing.T) {
 // A large result that drains slowly but steadily (a congested uplink, a busy hub) must finish: the write deadline is about
 // progress, not about the total time of the message. Only a write that stops making progress ends the connection.
 func TestSlowButProgressingLargeWriteKeepsTheConnection(t *testing.T) {
-	ka := shrinkKeepalive(t)
+	ka := keepaliveSettings{writeTimeout: 3 * time.Second} // wide enough that a busy machine pausing the test is not a stall
 	got := make(chan int, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -529,7 +531,7 @@ func TestSlowButProgressingLargeWriteKeepsTheConnection(t *testing.T) {
 		buf := make([]byte, 256<<10)
 		total := 0
 		since := 0
-		for { // ~5 MB/s: far longer than the 500 ms write timeout for the whole message, well inside it per chunk
+		for { // ~5 MB/s: longer than the write timeout for the whole message, well inside it per chunk
 			n, err := rd.Read(buf)
 			total += n
 			if since += n; since >= len(buf) {
@@ -550,7 +552,7 @@ func TestSlowButProgressingLargeWriteKeepsTheConnection(t *testing.T) {
 	defer conn.CloseNow()
 	s := newTestSender(context.Background(), conn, ka)
 	start := time.Now()
-	if err := s.send(map[string]string{"x": strings.Repeat("a", 24<<20)}); err != nil {
+	if err := s.send(map[string]string{"x": strings.Repeat("a", 48<<20)}); err != nil {
 		t.Fatalf("a slow but progressing write was cut after %v: %v", time.Since(start), err)
 	}
 	if time.Since(start) <= ka.writeTimeout {
@@ -558,7 +560,7 @@ func TestSlowButProgressingLargeWriteKeepsTheConnection(t *testing.T) {
 	}
 	select {
 	case n := <-got:
-		if n < 24<<20 {
+		if n < 48<<20 {
 			t.Fatalf("the hub received %d bytes, want the whole message", n)
 		}
 	case <-time.After(10 * time.Second):
@@ -633,7 +635,7 @@ func TestSlowInboundFrameIsNotSilence(t *testing.T) {
 	select {
 	case r := <-done:
 		t.Fatalf("the session ended %v in while a large frame was still arriving: %v", r.after, r.err)
-	case <-time.After(3 * ka.idleTimeout): // the 120 KB frame needs ~2.4 s at 50 KB/s, longer than the 1.5 s idle window
+	case <-time.After(3 * ka.idleTimeout): // the 360 KB frame needs ~7 s at 50 KB/s, longer than two 3 s idle windows
 	}
 }
 
@@ -724,12 +726,12 @@ func newSlowRig(t *testing.T, perByte time.Duration, ka keepaliveSettings) *slow
 }
 
 // A frame that drains slowly but steadily is progress. Progress is counted in bytes at the connection (see progressConn),
-// not per completed Write: here a 64 KB message takes ~160 ms to leave while the stall budget is 100 ms, yet a byte moves
-// every few ms. Meanwhile the hub pings: our pongs are written between the frames and must get through.
+// not per completed Write: here a 64 KB message takes ~1.6 s to leave while the stall budget is 1 s, yet a byte moves every
+// ~100 ms (the budget is ten times that, so a busy machine that pauses the test for a moment is not a stall). Meanwhile the hub pings: our pongs are written between the frames and must get through.
 func TestSlowFrameDrainIsProgressNotAStall(t *testing.T) {
-	r := newSlowRig(t, 2500*time.Nanosecond, keepaliveSettings{writeTimeout: 100 * time.Millisecond}) // ~400 KB/s
+	r := newSlowRig(t, 25*time.Microsecond, keepaliveSettings{writeTimeout: time.Second}) // ~40 KB/s
 	start := time.Now()
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 3; i++ {
 		if err := r.s.send(map[string]string{"x": strings.Repeat("a", 64<<10)}); err != nil {
 			t.Fatalf("message %d: a slowly draining but progressing write was treated as stalled after %v: %v", i, time.Since(start), err)
 		}
