@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.101] - 2026-12-22
+
 - **Apps Tugra builds get 30 minutes to deploy** when no deploy timeout is set (it was 5). A push that builds several apps on one server at once no longer cuts them off mid-build; apps that only pull an image keep 5 minutes.
 - **The instance owner can allow an app's own `traefik.*` labels.** A new owner-only setting of an app (*Allow this app's own traefik.\* labels*, `PUT /apps/{id}/allow-proxy-labels`, session only, audited) lets that app's Docker options (`--label traefik.…`) and compose file carry `traefik.*` labels, for routing Tugra's own settings do not cover. Such a label can route any hostname on the shared proxy, which is why it stays refused for everyone else and is separate from the privileged switch. `tugra.*` and `com.docker.*` labels stay refused. Turning it off clears stored Docker options that need it; a clone does not inherit it.
 - **Object backups** find a MinIO server that names its own entrypoint, and back up a stack's one MinIO server rather than a bucket-setup container on the same image.
@@ -20,6 +22,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Masked logs** (`read:logs`) also hide a secret of several lines, such as a key file, line by line.
 - **A database dump that writes nothing** fails its backup instead of being recorded as a successful one.
 - **Restoring a volume** stops the app's containers that use it while it is overwritten and starts them again afterwards (the backup is downloaded first, with the app still running).
+
+- **Upgrade notes (what changes for existing installs).** The upgrade adds one database column (an app's traefik-label grant, off) and rewrites no existing row; no app is restarted by the upgrade.
+  - *Deploys.* An app Tugra builds with no deploy timeout of its own now gets 30 minutes instead of 5; set one on the app to keep a shorter limit.
+  - *Restores.* Restoring a volume now stops the app's containers that use it for the overwrite, a short downtime; on a swarm app they keep running as before.
+  - *Swarm apps.* Extra ports on a swarm app (never published there) can no longer be set, and an app that has them is not moved to a cluster until they are removed.
+  - *Agents.* No agent change in this release.
+
 
 ## [0.1.0-beta.100] - 2026-12-21
 
