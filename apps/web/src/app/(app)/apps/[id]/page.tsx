@@ -422,7 +422,7 @@ export default function AppDetailPage() {
     extraPorts: () => <ExtraPortsCard id={id} ports={appData.extraPorts} />,
     networking: () => <NetworkingCard id={id} internalHost={appData.internalHost} containerAlias={appData.containerAlias} networks={appData.networks} locked={appData.networkingLocked} />,
     networkAliases: () => <NetworkAliasesCard id={id} aliases={appData.networkAliases} />,
-    preview: () => <PreviewCard id={id} previewEnabled={appData.previewEnabled} domain={appData.domain} excludeKeys={appData.previewExcludeKeys} limit={appData.previewLimit} />,
+    preview: () => <PreviewCard id={id} previewEnabled={appData.previewEnabled} domain={appData.domain} excludeKeys={appData.previewExcludeKeys} limit={appData.previewLimit} ttlHours={appData.previewTtlHours} labels={appData.previewLabels} />,
     danger: () => (
       <SectionCard title={t("apps.dangerDeleteTitle")} desc={appData.composeAdopt ? t("apps.dangerDeleteDescAdopted") : t("apps.dangerDeleteDesc")} style={{ borderColor: "var(--c-r)" }}>
         <Btn icon={Trash2} variant="dangerGhost" loading={del.isPending} onClick={() => void confirmAndDelete()}>{t("apps.delete")}</Btn>

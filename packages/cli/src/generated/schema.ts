@@ -20198,6 +20198,8 @@ export interface operations {
                         previewEnabled: boolean;
                         previewExcludeKeys: string[];
                         previewLimit: number | null;
+                        previewTtlHours: number | null;
+                        previewLabels: string[];
                         prNumber: number | null;
                         /** @enum {string|null} */
                         prProvider: "github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "bitbucket-server" | null;
@@ -20603,6 +20605,8 @@ export interface operations {
                         previewEnabled: boolean;
                         previewExcludeKeys: string[];
                         previewLimit: number | null;
+                        previewTtlHours: number | null;
+                        previewLabels: string[];
                         prNumber: number | null;
                         /** @enum {string|null} */
                         prProvider: "github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "bitbucket-server" | null;
@@ -21109,6 +21113,8 @@ export interface operations {
                         previewEnabled: boolean;
                         previewExcludeKeys: string[];
                         previewLimit: number | null;
+                        previewTtlHours: number | null;
+                        previewLabels: string[];
                         prNumber: number | null;
                         /** @enum {string|null} */
                         prProvider: "github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "bitbucket-server" | null;
@@ -21570,6 +21576,8 @@ export interface operations {
                         previewEnabled: boolean;
                         previewExcludeKeys: string[];
                         previewLimit: number | null;
+                        previewTtlHours: number | null;
+                        previewLabels: string[];
                         prNumber: number | null;
                         /** @enum {string|null} */
                         prProvider: "github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "bitbucket-server" | null;
@@ -29178,6 +29186,8 @@ export interface operations {
                             previewEnabled: boolean;
                             previewExcludeKeys: string[];
                             previewLimit: number | null;
+                            previewTtlHours: number | null;
+                            previewLabels: string[];
                             prNumber: number | null;
                             /** @enum {string|null} */
                             prProvider: "github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "bitbucket-server" | null;
@@ -29568,6 +29578,8 @@ export interface operations {
                         previewEnabled: boolean;
                         previewExcludeKeys: string[];
                         previewLimit: number | null;
+                        previewTtlHours: number | null;
+                        previewLabels: string[];
                         prNumber: number | null;
                         /** @enum {string|null} */
                         prProvider: "github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "bitbucket-server" | null;
@@ -30027,6 +30039,8 @@ export interface operations {
                         previewEnabled: boolean;
                         previewExcludeKeys: string[];
                         previewLimit: number | null;
+                        previewTtlHours: number | null;
+                        previewLabels: string[];
                         prNumber: number | null;
                         /** @enum {string|null} */
                         prProvider: "github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "bitbucket-server" | null;
@@ -30110,6 +30124,8 @@ export interface operations {
                     enabled: boolean;
                     excludeEnvKeys?: string[];
                     limit?: number | null;
+                    ttlHours?: number | null;
+                    labels?: string[];
                 };
             };
         };
@@ -30544,6 +30560,8 @@ export interface operations {
                         previewEnabled: boolean;
                         previewExcludeKeys: string[];
                         previewLimit: number | null;
+                        previewTtlHours: number | null;
+                        previewLabels: string[];
                         prNumber: number | null;
                         /** @enum {string|null} */
                         prProvider: "github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "bitbucket-server" | null;
@@ -32898,6 +32916,8 @@ export interface operations {
                         previewEnabled: boolean;
                         previewExcludeKeys: string[];
                         previewLimit: number | null;
+                        previewTtlHours: number | null;
+                        previewLabels: string[];
                         prNumber: number | null;
                         /** @enum {string|null} */
                         prProvider: "github" | "gitlab" | "gitea" | "forgejo" | "bitbucket" | "bitbucket-server" | null;

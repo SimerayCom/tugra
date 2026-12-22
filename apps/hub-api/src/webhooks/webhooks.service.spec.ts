@@ -665,3 +665,102 @@ describe("WebhooksService.handle: a push of the code that is already running", (
     expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "app.deploy.skipped", meta: expect.objectContaining({ reason: "same tree as the running deployment" }) }));
   });
 });
+
+describe("WebhooksService.handle: preview label filter", () => {
+  const SHA = "e59094b8de0f2f91abbe4760a52d9137260252d8";
+  const app = {
+    id: "a1", source: "GIT", gitUrl: "https://git.example.com/owner/repo.git", gitBranch: "main",
+    webhookToken: "tok", webhookSecret: "enc", previewEnabled: true, previewLabels: ["Preview"],
+  };
+  const run = async (row: Record<string, unknown>, headers: Record<string, string>, payload: unknown) => {
+    const upsertPreview = jest.fn().mockResolvedValue(undefined);
+    const removePreviewByPr = jest.fn().mockResolvedValue(undefined);
+    const svc = make({ application: { findUnique: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService, { upsertPreview, removePreviewByPr });
+    const body = JSON.stringify(payload);
+    const r = await svc.handle("tok", { ...headers, "x-hub-signature-256": sign(body), "x-gitlab-token": SECRET }, body);
+    await new Promise((res) => setImmediate(res));
+    return { r, upsertPreview, removePreviewByPr };
+  };
+  const GH = { "x-github-event": "pull_request" };
+  const gh = (action: string, labels: string[] | undefined, over: Record<string, unknown> = {}) => ({
+    action,
+    pull_request: {
+      number: 9, state: "open", head: { ref: "feat", sha: SHA, repo: { full_name: "owner/repo" } }, base: { repo: { full_name: "owner/repo" } },
+      ...(labels ? { labels: labels.map((name) => ({ name })) } : {}), ...over,
+    },
+  });
+  const GL = { "x-gitlab-event": "Merge Request Hook" };
+  const gl = (action: string, labels: string[], top: Record<string, unknown> = {}, attrs: Record<string, unknown> = {}) => ({
+    object_kind: "merge_request", project: { path_with_namespace: "owner/repo" }, labels: labels.map((title) => ({ title })),
+    object_attributes: {
+      iid: 16, action, state: "opened", source_branch: "feat", source_project_id: 2, target_project_id: 2, last_commit: { id: SHA },
+      target: { path_with_namespace: "owner/repo" }, ...attrs,
+    },
+    ...top,
+  });
+
+  it("deploys a request that carries one of the labels, whatever the letter case", async () => {
+    const { r, upsertPreview } = await run(app, GH, gh("opened", ["bug", "preview"]));
+    expect(r.deployed).toBe(true);
+    expect(upsertPreview).toHaveBeenCalledWith(app, 9, "feat", { provider: "github", headSha: SHA, onlyIfHeadChanged: false });
+  });
+  it("does not deploy a request without the label, and removes a preview it already had", async () => {
+    const { r, upsertPreview, removePreviewByPr } = await run(app, GH, gh("synchronize", ["bug"]));
+    expect(r).toEqual({ deployed: false, reason: "PR has none of the preview labels (ignored)" });
+    expect(upsertPreview).not.toHaveBeenCalled();
+    expect(removePreviewByPr).toHaveBeenCalledWith("a1", 9);
+  });
+  it("adding the label deploys, but never rebuilds a head that is already built", async () => {
+    const { r, upsertPreview } = await run(app, GH, gh("labeled", ["preview"]));
+    expect(r.deployed).toBe(true);
+    expect(upsertPreview).toHaveBeenCalledWith(app, 9, "feat", { provider: "github", headSha: SHA, onlyIfHeadChanged: true });
+  });
+  it("taking the label away removes the preview", async () => {
+    const { upsertPreview, removePreviewByPr } = await run(app, GH, gh("unlabeled", []));
+    expect(upsertPreview).not.toHaveBeenCalled();
+    expect(removePreviewByPr).toHaveBeenCalledWith("a1", 9);
+  });
+  it("a label put on a CLOSED request never brings a preview back", async () => {
+    const { r, upsertPreview } = await run(app, GH, gh("labeled", ["preview"], { state: "closed" }));
+    expect(r.deployed).toBe(false);
+    expect(upsertPreview).not.toHaveBeenCalled();
+  });
+  it("a labelled fork stays refused", async () => {
+    const { r, upsertPreview } = await run(app, GH, gh("labeled", ["preview"], { head: { ref: "feat", sha: SHA, repo: { full_name: "evil/repo" } } }));
+    expect(r.reason).toBe("fork pull request (ignored)");
+    expect(upsertPreview).not.toHaveBeenCalled();
+  });
+  it("without a filter a label event is ignored exactly as before", async () => {
+    const { r, upsertPreview, removePreviewByPr } = await run({ ...app, previewLabels: [] }, GH, gh("labeled", ["preview"]));
+    expect(r).toEqual({ deployed: false, reason: "PR action labeled (ignored)" });
+    expect(upsertPreview).not.toHaveBeenCalled();
+    expect(removePreviewByPr).not.toHaveBeenCalled();
+  });
+  it("GitLab: reads the MR's labels, and a label change arrives as an update without new commits", async () => {
+    expect((await run(app, GL, gl("open", ["preview"]))).r.deployed).toBe(true);
+    const added = await run(app, GL, gl("update", ["preview"], { changes: { labels: { previous: [], current: [{ title: "preview" }] } } }));
+    expect(added.upsertPreview.mock.calls[0][3]).toMatchObject({ onlyIfHeadChanged: true });
+    const title = await run(app, GL, gl("update", ["preview"], { changes: { title: { previous: "a", current: "b" } } }));
+    expect(title.r.reason).toBe("MR update without new commits (ignored)");
+    expect(title.upsertPreview).not.toHaveBeenCalled();
+  });
+  it("Gitea: label_updated deploys and label_cleared removes", async () => {
+    const H = { "x-gitea-event": "pull_request", "x-github-event": "pull_request" };
+    const body = (action: string, labels: string[]) => ({ ...gh(action, labels), number: 9 });
+    const sig = (b: unknown) => ({ ...H, "x-gitea-signature": createHmac("sha256", SECRET).update(JSON.stringify(b)).digest("hex") });
+    const on = body("label_updated", ["preview"]);
+    expect((await run(app, sig(on), on)).upsertPreview).toHaveBeenCalledTimes(1);
+    const off = body("label_cleared", []);
+    expect((await run(app, sig(off), off)).removePreviewByPr).toHaveBeenCalledWith("a1", 9);
+  });
+  it("a payload that carries no labels at all (Bitbucket) is not deployed under a filter, and nothing is removed", async () => {
+    const { r, upsertPreview, removePreviewByPr } = await run(app, GH, gh("opened", undefined));
+    expect(r).toEqual({ deployed: false, reason: "this git provider sends no labels, so the preview label filter cannot match (ignored)" });
+    expect(upsertPreview).not.toHaveBeenCalled();
+    expect(removePreviewByPr).not.toHaveBeenCalled();
+  });
+  it("closing always tears down, label or not", async () => {
+    const { removePreviewByPr } = await run(app, GH, gh("closed", [], { state: "closed" }));
+    expect(removePreviewByPr).toHaveBeenCalledWith("a1", 9);
+  });
+});

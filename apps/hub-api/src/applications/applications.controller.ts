@@ -1273,7 +1273,7 @@ export class ApplicationsController {
     @Param("id") id: string,
     @Body(new ZodValidationPipe(PreviewConfigSchema)) body: PreviewConfigInput,
   ) {
-    await this.apps.setPreviewEnabled(user.userId, id, body.enabled, body.excludeEnvKeys, body.limit);
+    await this.apps.setPreviewEnabled(user.userId, id, body.enabled, body.excludeEnvKeys, body.limit, { ttlHours: body.ttlHours, labels: body.labels });
     return { ok: true };
   }
 

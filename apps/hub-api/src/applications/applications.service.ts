@@ -454,6 +454,8 @@ export const AppViewSchema = z.object({
   previewEnabled: z.boolean(),
   previewExcludeKeys: z.array(z.string()),
   previewLimit: z.number().nullable(),
+  previewTtlHours: z.number().nullable(),
+  previewLabels: z.array(z.string()),
   prNumber: z.number().nullable(),
   prProvider: z.enum(["github", "gitlab", "gitea", "forgejo", "bitbucket", "bitbucket-server"]).nullable(),
   prHeadSha: z.string().nullable(),
@@ -1771,6 +1773,17 @@ export class ApplicationsService {
     headRef: string,
     opts?: { provider?: PrProvider; headSha?: string | null; onlyIfHeadChanged?: boolean },
   ) {
+    // the turn ends once the deploy is queued, not when it is built: a newer push still queues (and supersedes) during a build
+    return this.previewTurn(parent.id, prNumber, (endTurn) => this.upsertPreviewInTurn(parent, prNumber, headRef, opts, endTurn));
+  }
+
+  private async upsertPreviewInTurn(
+    parent: Application,
+    prNumber: number,
+    headRef: string,
+    opts: { provider?: PrProvider; headSha?: string | null; onlyIfHeadChanged?: boolean } | undefined,
+    endTurn: () => void,
+  ) {
     if (!parent.previewEnabled || !parent.domain) return;
     // A move is relocating the parent: a preview created now would land on the old server and block the move's
     // preflight (previews_exist). The webhook is answered; the preview is simply skipped until the move is over.
@@ -1960,16 +1973,40 @@ export class ApplicationsService {
       target: preview.id,
       meta: { parentAppId: parent.id, prNumber, headRef, provider: opts?.provider ?? null, headSha },
     });
-    return this.submitDeploy(preview, "webhook:pr");
+    return this.submitDeploy(preview, "webhook:pr", false, null, { onQueued: endTurn });
+  }
+
+  /** The last operation on each request's preview, by app and request number. In memory: one hub process handles every webhook. */
+  private readonly previewTurns = new Map<string, Promise<void>>();
+
+  /**
+   * Run the operations on ONE request's preview (deploy, removal, expiry) one after the other, in the order they arrived. A removal takes
+   * seconds on the server: without this a push or a label that arrives meanwhile finds the record that is about to be deleted.
+   * `fn` may end its turn early; other requests never wait.
+   */
+  private async previewTurn<T>(parentId: string | null, prNumber: number | null, fn: (endTurn: () => void) => Promise<T>): Promise<T> {
+    const key = `${parentId}:${prNumber}`;
+    const before = this.previewTurns.get(key);
+    let endTurn!: () => void;
+    const turn = new Promise<void>((resolve) => (endTurn = resolve));
+    this.previewTurns.set(key, turn);
+    if (before) await before;
+    try {
+      return await fn(endTurn);
+    } finally {
+      endTurn();
+      if (this.previewTurns.get(key) === turn) this.previewTurns.delete(key);
+    }
   }
 
   /** Tear down the preview for a closed/merged PR (no-op if none exists). */
   async removePreviewByPr(parentId: string, prNumber: number) {
-    const preview = await this.prisma.application.findFirst({
-      where: { parentAppId: parentId, prNumber, isPreview: true },
+    await this.previewTurn(parentId, prNumber, async () => {
+      const preview = await this.prisma.application.findFirst({
+        where: { parentAppId: parentId, prNumber, isPreview: true },
+      });
+      if (preview) await this.removePreview(preview, "webhook:pr");
     });
-    if (!preview) return;
-    await this.removePreview(preview, "webhook:pr");
   }
 
   /** Active previews for a parent app (members only). */
@@ -1989,7 +2026,14 @@ export class ApplicationsService {
 
   /** Toggle per-PR previews on a parent app — requires a domain to build URLs. Optionally set the env keys
    *  to drop from a preview's copied env (so prod secrets never leak into an ephemeral preview). */
-  async setPreviewEnabled(userId: string, id: string, enabled: boolean, excludeEnvKeys?: string[], limit?: number | null): Promise<void> {
+  async setPreviewEnabled(
+    userId: string,
+    id: string,
+    enabled: boolean,
+    excludeEnvKeys?: string[],
+    limit?: number | null,
+    rules: { ttlHours?: number | null; labels?: string[] } = {},
+  ): Promise<void> {
     const app = await this.requireWrite(userId, id);
     if (enabled && app.source !== "GIT") {
       throw new BadRequestException("previews need a Git-built app");
@@ -2003,6 +2047,8 @@ export class ApplicationsService {
         previewEnabled: enabled,
         ...(excludeEnvKeys !== undefined ? { previewExcludeKeys: excludeEnvKeys } : {}),
         ...(limit !== undefined ? { previewLimit: limit } : {}),
+        ...(rules.ttlHours !== undefined ? { previewTtlHours: rules.ttlHours } : {}),
+        ...(rules.labels !== undefined ? { previewLabels: [...new Set(rules.labels)] } : {}),
       },
     });
     await this.audit.log({ actor: userId, action: "app.preview.config", target: id });
@@ -2011,15 +2057,102 @@ export class ApplicationsService {
   /** Manually remove a single preview (writer on the parent app). */
   async deletePreview(userId: string, parentId: string, previewId: string): Promise<void> {
     await this.requireWrite(userId, parentId, "apps:deploy");
-    const preview = await this.prisma.application.findFirst({
-      where: { id: previewId, parentAppId: parentId, isPreview: true },
+    const where = { id: previewId, parentAppId: parentId, isPreview: true };
+    const found = await this.prisma.application.findFirst({ where, select: { prNumber: true } });
+    if (!found) throw new NotFoundException("preview not found");
+    await this.previewTurn(parentId, found.prNumber, async () => {
+      const preview = await this.prisma.application.findFirst({ where });
+      if (preview) await this.removePreview(preview, userId); // gone already: a removal that came first did it
     });
-    if (!preview) throw new NotFoundException("preview not found");
-    await this.removePreview(preview, userId);
   }
 
-  /** Shared teardown: stop+remove the preview container, then delete the record. */
+  /** Previews whose expiry removal failed → when to try again (ms). A host that keeps refusing is not asked, and audited, every tick. */
+  private readonly previewRetryAt = new Map<string, number>();
+
+  /**
+   * Remove the previews of apps with a preview lifetime (`previewTtlHours`) that had no deploy for that long. The next push to the
+   * request creates the preview again. Left alone: a preview with a waiting or running deploy, one on a server that is not online
+   * (its containers could not be removed) and one whose app is being moved. Returns how many were removed.
+   */
+  async expirePreviews(now = new Date()): Promise<number> {
+    const idle = { none: { status: { in: ["QUEUED", "RUNNING"] as ("QUEUED" | "RUNNING")[] } } };
+    const include = {
+      parent: { select: { previewTtlHours: true } },
+      deployments: { orderBy: { createdAt: "desc" as const }, take: 1, select: { createdAt: true } },
+    };
+    const expired = (p: { createdAt: Date; parent: { previewTtlHours: number | null } | null; deployments: { createdAt: Date }[] }): boolean => {
+      const hours = p.parent?.previewTtlHours;
+      return !!hours && (p.deployments[0]?.createdAt ?? p.createdAt).getTime() + hours * 3600_000 <= now.getTime();
+    };
+    const due = (
+      await this.prisma.application.findMany({
+        where: { isPreview: true, parent: { is: { previewTtlHours: { not: null } } }, deployments: idle },
+        select: { id: true, serverId: true, parentAppId: true, prNumber: true, createdAt: true, ...include },
+      })
+    ).filter((p) => expired(p) && (this.previewRetryAt.get(p.id) ?? 0) <= now.getTime());
+    if (!due.length) return 0;
+    const online = new Set(
+      (await this.prisma.server.findMany({ where: { id: { in: [...new Set(due.map((p) => p.serverId))] }, status: "ONLINE" }, select: { id: true } })).map((s) => s.id),
+    );
+    let removed = 0;
+    for (const p of due) {
+      if (!online.has(p.serverId)) continue;
+      if (p.parentAppId && (await findActiveMove(this.prisma, p.parentAppId))) continue;
+      const gone = await this.previewTurn(p.parentAppId, p.prNumber, async () => {
+        // read again: earlier removals of this sweep take time, and a push may have arrived meanwhile
+        const app = await this.prisma.application.findFirst({ where: { id: p.id, isPreview: true, deployments: idle }, include });
+        if (!app || !expired(app)) return false;
+        try {
+          await this.teardownPreview(app, "system");
+        } catch {
+          this.previewRetryAt.set(p.id, now.getTime() + 6 * 3600_000); // teardownPreview wrote the reason to the audit log
+          return false;
+        }
+        this.previewRetryAt.delete(p.id);
+        // a push waits for this turn and creates the preview again; a deploy someone started by hand meanwhile keeps the record
+        const { count } = await this.prisma.application.deleteMany({ where: { id: p.id, isPreview: true, deployments: idle } });
+        if (count) await this.audit.log({ actor: "system", action: "preview.expired", target: p.id, meta: { parentAppId: p.parentAppId, prNumber: app.prNumber, ttlHours: app.parent?.previewTtlHours ?? null } });
+        return count > 0;
+      });
+      if (gone) removed++;
+    }
+    return removed;
+  }
+
+  /** Shared teardown: end the preview's deploys, stop+remove the preview container, then delete the record. */
   private async removePreview(app: Application, actor: string): Promise<void> {
+    try {
+      await this.endPreviewDeploys(app, actor, actor === "webhook:pr" ? 120_000 : 30_000); // a person is waiting for the answer
+      await this.teardownPreview(app, actor);
+    } catch (e) {
+      // its deploy may be cancelled and its container gone: forget the commit, so the next event of the request deploys it again
+      await this.prisma.application.updateMany({ where: { id: app.id }, data: { prHeadSha: null } });
+      throw e;
+    }
+    await this.prisma.application.delete({ where: { id: app.id } });
+    await this.audit.log({ actor, action: "preview.remove", target: app.id });
+  }
+
+  /**
+   * Cancel the preview's waiting deploys and stop the running one, then wait until it has ended. A deploy that outlives the removal
+   * starts its container after the record is gone, and nothing in Tugra would point at that container any more.
+   */
+  private async endPreviewDeploys(app: Application, actor: string, timeoutMs: number): Promise<void> {
+    const giveUpAt = Date.now() + timeoutMs;
+    for (;;) {
+      const active = await this.prisma.deployment.findMany({ where: { appId: app.id, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
+      if (!active.length) return;
+      if (Date.now() >= giveUpAt) break;
+      // asked again every round: between two commands of a deploy there is nothing to stop yet
+      for (const d of active) await this.cancelMoveDeployment(d.id, "The preview was removed");
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    await this.audit.log({ actor, action: "preview.remove_failed", target: app.id, meta: { reason: "a deploy is still running" } });
+    throw new ServiceUnavailableException("a deploy of this preview is still running — the preview is unchanged");
+  }
+
+  /** Remove what a preview has on its server. Throws (after an audit entry) when the server did not confirm it; the record is untouched. */
+  private async teardownPreview(app: Application, actor: string): Promise<void> {
     // Also reclaim the preview's OWN images: a closed PR's tugra_<previewId>:* tags would otherwise linger on
     // the host forever (the scoped cleanup never touches tagged images). A COMPOSE preview has no single tag.
     const steps = [buildRemoveScript(app, this.appVolumes(app)), buildInvocationDirsRemoveScript(app)];
@@ -2039,8 +2172,6 @@ export class ApplicationsService {
       await this.audit.log({ actor, action: "preview.remove_failed", target: app.id, meta: { exitCode: res.exitCode } });
       throw new ServiceUnavailableException(`preview teardown failed (exit ${res.exitCode}) — the preview is unchanged`);
     }
-    await this.prisma.application.delete({ where: { id: app.id } });
-    await this.audit.log({ actor, action: "preview.remove", target: app.id });
   }
 
   /** Strip a leading `www.` so previews hang off the apex domain. */
@@ -2165,7 +2296,8 @@ export class ApplicationsService {
     // rollouts never await a build). trigger: override the derived origin label (e.g. "rollout").
     // pin: an app move deploys the commit the app runs now - carried on the row (commitSha/commitMessage) so a deploy
     // that waits in the queue keeps it; executeDeploy overrides the spec's commit with it for THIS deploy only.
-    opts: { detach?: boolean; trigger?: string; pin?: MovePin | null } = {},
+    // onQueued: called once the row is written, before the deploy starts.
+    opts: { detach?: boolean; trigger?: string; pin?: MovePin | null; onQueued?: () => void } = {},
   ) {
     this.assertNotConverting(app);
     const QUEUE_CAP = 10; // max QUEUED deploys per app (Coolify caps per server at 25)
@@ -2264,6 +2396,7 @@ export class ApplicationsService {
         throw e;
       }
     }
+    opts.onQueued?.();
     const claimed = await this.claimNext(app.id);
     // We own the claim only if OUR row was promoted to RUNNING — run it inline + await so the idle-path
     // contract (caller gets the finished deployment) holds. The app we were handed is freshly fetched, so
@@ -2493,7 +2626,7 @@ export class ApplicationsService {
     }
   }
 
-  /** System-side cancel of ANY non-terminal deploy of a move (the move's authority replaces a user's): a QUEUED row is
+  /** System-side cancel of ANY non-terminal deploy of a move or of a preview being removed (their authority replaces a user's): a QUEUED row is
    *  cancelled by CAS; a RUNNING one has its in-flight agent command killed (executeDeploy then records CANCELLED).
    *  Returns true when the row was cancelled or its kill was delivered. */
   async cancelMoveDeployment(depId: string, note: string): Promise<boolean> {
@@ -7895,6 +8028,8 @@ export class ApplicationsService {
       previewEnabled: app.previewEnabled,
       previewExcludeKeys: app.previewExcludeKeys ?? [],
       previewLimit: app.previewLimit,
+      previewTtlHours: app.previewTtlHours ?? null,
+      previewLabels: app.previewLabels ?? [],
       prNumber: app.prNumber,
       prProvider: (app.prProvider as PrProvider | null) ?? null,
       prHeadSha: app.prHeadSha ?? null,

@@ -20,7 +20,7 @@ import {
   verifyGithubSignature,
   verifyWebhookRequest,
 } from "./webhook-verify";
-import { detectGitEvent, isSafePreviewBranch, normalizePullRequest, type NormalizedPr, type PrProvider } from "./pr-events";
+import { detectGitEvent, isSafePreviewBranch, hasWantedLabel, normalizePullRequest, type NormalizedPr, type PrProvider } from "./pr-events";
 import { isSkipUnchangedPushAvailable } from "../applications/skip-unchanged-push";
 import { parseChangedFiles, pushMatchesWatchPaths } from "./watch-paths";
 import type { Application } from "@prisma/client";
@@ -148,7 +148,9 @@ export class WebhooksService {
     }
     const ev = normalizePullRequest(provider, this.parseBody(rawBody), eventName);
     if (!ev) return { deployed: false, reason: "not a usable PR event (ignored)" };
-    if (ev.action === "ignore") {
+    const wanted = app.previewLabels ?? [];
+    const labelChange = ev.labelChange === true && wanted.length > 0;
+    if (ev.action === "ignore" && !labelChange) {
       return {
         deployed: false,
         reason: ev.ignoreReason ?? (provider === "github" ? `PR action ${ev.rawAction} (ignored)` : `${provider} ${ev.rawAction} (ignored)`),
@@ -189,6 +191,15 @@ export class WebhooksService {
       }
       return { deployed: false, reason: "fork pull request (ignored)" };
     }
+    // Label filter: only a request that carries one of the app's preview labels has a preview. Without the label a preview it
+    // still has is removed. A payload without label data decides nothing: no deploy, and nothing is removed.
+    if (wanted.length) {
+      if (!ev.labels) return { deployed: false, reason: "this git provider sends no labels, so the preview label filter cannot match (ignored)" };
+      if (!hasWantedLabel(ev.labels, wanted)) {
+        void this.apps.removePreviewByPr(app.id, ev.prNumber).catch((e) => this.auditPreviewFailure(app, ev, "remove", e));
+        return { deployed: false, reason: `${label} has none of the preview labels (ignored)` };
+      }
+    }
     if (!ev.headRef || !isSafePreviewBranch(ev.headRef)) {
       return { deployed: false, reason: "unsupported branch name (ignored)" };
     }
@@ -196,7 +207,7 @@ export class WebhooksService {
       .upsertPreview(app, ev.prNumber, ev.headRef, {
         provider,
         headSha: ev.headSha,
-        onlyIfHeadChanged: ev.action === "upsert-if-head-changed",
+        onlyIfHeadChanged: ev.action === "upsert-if-head-changed" || labelChange, // a second label must not rebuild the same commit
       })
       .catch((e) => this.auditPreviewFailure(app, ev, "upsert", e));
     return { deployed: true, reason: `${label} #${ev.prNumber} preview` };

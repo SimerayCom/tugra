@@ -23,6 +23,7 @@ import { DeploymentReconcileService } from "./deployment-reconcile.service";
 import { DeployLeaseService } from "./deploy-lease.service";
 import { DeployRecoveryService } from "./deploy-recovery.service";
 import { DeployQueueSweepSchedulerService } from "./deploy-queue-sweep.scheduler.service";
+import { PreviewExpirySchedulerService } from "./preview-expiry.scheduler.service";
 import { ImageUpdateService } from "./image-update.service";
 import { ImageUpdateSchedulerService } from "./image-update.scheduler.service";
 import { ProxyService } from "./proxy.service";
@@ -51,6 +52,7 @@ import { AGENT_ENDPOINTS_SERVICE, APPLICATIONS_SERVICE, PROXY_SERVICE } from "./
     DeployLeaseService,
     DeployRecoveryService,
     DeployQueueSweepSchedulerService,
+    PreviewExpirySchedulerService,
     ImageUpdateService,
     ImageUpdateSchedulerService,
     ProxyService,

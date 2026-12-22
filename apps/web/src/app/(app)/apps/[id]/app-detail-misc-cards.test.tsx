@@ -75,7 +75,7 @@ describe("PreviewCard — MR vs PR labels", () => {
       <QueryClientProvider client={qc}>
         <I18nProvider>
           <ConfirmProvider>
-            <PreviewCard id="a1" previewEnabled domain="app.example.com" excludeKeys={[]} limit={null} />
+            <PreviewCard id="a1" previewEnabled domain="app.example.com" excludeKeys={[]} limit={null} ttlHours={48} labels={["preview"]} />
           </ConfirmProvider>
         </I18nProvider>
       </QueryClientProvider>,
@@ -93,6 +93,24 @@ describe("PreviewCard — MR vs PR labels", () => {
     expect(screen.getByText("MR !7")).toBeTruthy();
     expect(screen.queryByText("PR #7")).toBeNull();
     expect(screen.getByText("e59094b")).toBeTruthy();
+  });
+
+  it("saves the lifetime and the labels with the other preview rules, one label per line", async () => {
+    const save = vi.spyOn(api, "setPreviewEnabled").mockResolvedValue({ ok: true });
+    showCard([]);
+    fireEvent.change(screen.getByLabelText("Remove after (hours)"), { target: { value: "72" } });
+    fireEvent.change(screen.getByLabelText("Only for these labels"), { target: { value: "preview\n needs review \n\n" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("a1", true, { excludeEnvKeys: [], limit: null, ttlHours: 72, labels: ["preview", "needs review"] }));
+  });
+
+  it("a blank lifetime and no labels clear the rules", async () => {
+    const save = vi.spyOn(api, "setPreviewEnabled").mockResolvedValue({ ok: true });
+    showCard([]);
+    fireEvent.change(screen.getByLabelText("Remove after (hours)"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Only for these labels"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("a1", true, { excludeEnvKeys: [], limit: null, ttlHours: null, labels: [] }));
   });
 
   it("shows the fork note", () => {

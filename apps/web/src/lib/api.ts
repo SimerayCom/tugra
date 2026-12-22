@@ -2265,10 +2265,10 @@ export const api = {
   getAppPreviews(id: string) {
     return apiFetch<Application[]>(`/apps/${id}/previews`);
   },
-  setPreviewEnabled(id: string, enabled: boolean, excludeEnvKeys?: string[], limit?: number | null) {
+  setPreviewEnabled(id: string, enabled: boolean, rules: { excludeEnvKeys?: string[]; limit?: number | null; ttlHours?: number | null; labels?: string[] } = {}) {
     return apiFetch<{ ok: true }>(`/apps/${id}/preview-config`, {
       method: "PUT",
-      body: JSON.stringify({ enabled, ...(excludeEnvKeys !== undefined ? { excludeEnvKeys } : {}), ...(limit !== undefined ? { limit } : {}) }),
+      body: JSON.stringify({ enabled, ...rules }),
     });
   },
   deletePreview(id: string, previewId: string) {

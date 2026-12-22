@@ -558,15 +558,25 @@ export function ScheduledTasksCard({ id }: { id: string }) {
   );
 }
 
-export function PreviewCard({ id, previewEnabled, domain, excludeKeys, limit }: { id: string; previewEnabled: boolean; domain: string | null; excludeKeys: string[]; limit: number | null }) {
+export function PreviewCard({ id, previewEnabled, domain, excludeKeys, limit, ttlHours, labels }: { id: string; previewEnabled: boolean; domain: string | null; excludeKeys: string[]; limit: number | null; ttlHours: number | null; labels: string[] }) {
   const t = useT();
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [exclude, setExclude] = useState(excludeKeys.join("\n"));
   const [lim, setLim] = useState(limit != null ? String(limit) : "");
-  useEffect(() => { setExclude(excludeKeys.join("\n")); setLim(limit != null ? String(limit) : ""); }, [excludeKeys, limit]);
-  const parseExclude = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
-  const excludeDirty = parseExclude(exclude).join("\n") !== excludeKeys.join("\n") || (lim.trim() ? Number(lim) : null) !== limit;
+  const [ttl, setTtl] = useState(ttlHours != null ? String(ttlHours) : "");
+  const [lab, setLab] = useState(labels.join("\n"));
+  const savedKeys = excludeKeys.join("\n");
+  const savedLabels = labels.join("\n");
+  useEffect(() => {
+    setExclude(savedKeys);
+    setLim(limit != null ? String(limit) : "");
+    setTtl(ttlHours != null ? String(ttlHours) : "");
+    setLab(savedLabels);
+  }, [savedKeys, limit, ttlHours, savedLabels]);
+  const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
+  const num = (s: string) => (s.trim() ? Number(s) : null);
+  const excludeDirty = lines(exclude).join("\n") !== savedKeys || num(lim) !== limit || num(ttl) !== ttlHours || lines(lab).join("\n") !== savedLabels;
   const { data: previews = [] } = useQuery({
     queryKey: ["appPreviews", id],
     queryFn: () => api.getAppPreviews(id),
@@ -579,7 +589,7 @@ export function PreviewCard({ id, previewEnabled, domain, excludeKeys, limit }: 
     onSuccess: invalidate,
   });
   const saveExclude = useMutation({
-    mutationFn: () => api.setPreviewEnabled(id, previewEnabled, parseExclude(exclude), lim.trim() ? Number(lim) : null),
+    mutationFn: () => api.setPreviewEnabled(id, previewEnabled, { excludeEnvKeys: lines(exclude), limit: num(lim), ttlHours: num(ttl), labels: lines(lab) }),
     onSuccess: invalidate,
     meta: { successMessage: t("apps.saved") },
   });
@@ -589,6 +599,8 @@ export function PreviewCard({ id, previewEnabled, domain, excludeKeys, limit }: 
     onSuccess: invalidate,
     meta: { successMessage: t("common.deleted") },
   });
+
+  const hint = { fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" } as const;
 
   return (
     <SectionCard title={t("apps.preview")} desc={t("apps.previewDesc")}>
@@ -621,12 +633,30 @@ export function PreviewCard({ id, previewEnabled, domain, excludeKeys, limit }: 
                 aria-label={t("apps.previewExcludeEnv")}
                 style={{ width: "100%", minHeight: 64, maxHeight: 160, resize: "vertical", fontSize: 12, lineHeight: 1.5, color: "var(--c-tx)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, boxSizing: "border-box" }}
               />
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx3)", marginTop: 8 }}>
-                {t("apps.previewLimit")}
-                <input style={{ ...envField, width: 100 }} type="number" value={lim} onChange={(e) => setLim(e.target.value)} placeholder="∞" aria-label={t("apps.previewLimit")} />
-              </label>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
-                <p style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1, margin: 0 }}>{t("apps.previewExcludeEnvHint")} {t("apps.previewLimitHint")}</p>
+              <p style={hint}>{t("apps.previewExcludeEnvHint")}</p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 16, marginTop: 10 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx3)" }}>
+                  {t("apps.previewLimit")}
+                  <input style={{ ...envField, width: 100 }} type="number" min={1} max={100} value={lim} onChange={(e) => setLim(e.target.value)} placeholder="∞" aria-label={t("apps.previewLimit")} />
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx3)" }}>
+                  {t("apps.previewTtl")}
+                  <input style={{ ...envField, width: 100 }} type="number" min={1} max={8760} value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder="∞" aria-label={t("apps.previewTtl")} />
+                </label>
+              </div>
+              <p style={hint}>{t("apps.previewLimitHint")} {t("apps.previewTtlHint")}</p>
+              <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "10px 0 4px" }}>{t("apps.previewLabels")}</div>
+              <textarea
+                value={lab}
+                spellCheck={false}
+                onChange={(e) => setLab(e.target.value)}
+                placeholder="preview"
+                aria-label={t("apps.previewLabels")}
+                style={{ width: "100%", minHeight: 44, maxHeight: 120, resize: "vertical", fontSize: 12, lineHeight: 1.5, color: "var(--c-tx)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, boxSizing: "border-box" }}
+              />
+              <p style={hint}>{t("apps.previewLabelsHint")}</p>
+              {saveExclude.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(saveExclude.error as Error).message}</div>}
+              <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
                 <Btn variant="ghost" onClick={() => saveExclude.mutate()} disabled={saveExclude.isPending || !excludeDirty}>{t("apps.save")}</Btn>
               </div>
             </div>

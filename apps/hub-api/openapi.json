@@ -16932,6 +16932,16 @@
                         "nullable": true,
                         "type": "number"
                       },
+                      "previewTtlHours": {
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "previewLabels": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
                       "prNumber": {
                         "nullable": true,
                         "type": "number"
@@ -17150,6 +17160,8 @@
                       "previewEnabled",
                       "previewExcludeKeys",
                       "previewLimit",
+                      "previewTtlHours",
+                      "previewLabels",
                       "prNumber",
                       "prProvider",
                       "prHeadSha",
@@ -18573,6 +18585,16 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "previewTtlHours": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "previewLabels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "prNumber": {
                       "nullable": true,
                       "type": "number"
@@ -18791,6 +18813,8 @@
                     "previewEnabled",
                     "previewExcludeKeys",
                     "previewLimit",
+                    "previewTtlHours",
+                    "previewLabels",
                     "prNumber",
                     "prProvider",
                     "prHeadSha",
@@ -20253,6 +20277,16 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "previewTtlHours": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "previewLabels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "prNumber": {
                       "nullable": true,
                       "type": "number"
@@ -20471,6 +20505,8 @@
                     "previewEnabled",
                     "previewExcludeKeys",
                     "previewLimit",
+                    "previewTtlHours",
+                    "previewLabels",
                     "prNumber",
                     "prProvider",
                     "prHeadSha",
@@ -21938,6 +21974,16 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "previewTtlHours": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "previewLabels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "prNumber": {
                       "nullable": true,
                       "type": "number"
@@ -22156,6 +22202,8 @@
                     "previewEnabled",
                     "previewExcludeKeys",
                     "previewLimit",
+                    "previewTtlHours",
+                    "previewLabels",
                     "prNumber",
                     "prProvider",
                     "prHeadSha",
@@ -34619,6 +34667,16 @@
                           "nullable": true,
                           "type": "number"
                         },
+                        "previewTtlHours": {
+                          "nullable": true,
+                          "type": "number"
+                        },
+                        "previewLabels": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "prNumber": {
                           "nullable": true,
                           "type": "number"
@@ -34837,6 +34895,8 @@
                         "previewEnabled",
                         "previewExcludeKeys",
                         "previewLimit",
+                        "previewTtlHours",
+                        "previewLabels",
                         "prNumber",
                         "prProvider",
                         "prHeadSha",
@@ -36162,6 +36222,16 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "previewTtlHours": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "previewLabels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "prNumber": {
                       "nullable": true,
                       "type": "number"
@@ -36380,6 +36450,8 @@
                     "previewEnabled",
                     "previewExcludeKeys",
                     "previewLimit",
+                    "previewTtlHours",
+                    "previewLabels",
                     "prNumber",
                     "prProvider",
                     "prHeadSha",
@@ -37775,6 +37847,16 @@
                         "nullable": true,
                         "type": "number"
                       },
+                      "previewTtlHours": {
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "previewLabels": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
                       "prNumber": {
                         "nullable": true,
                         "type": "number"
@@ -37993,6 +38075,8 @@
                       "previewEnabled",
                       "previewExcludeKeys",
                       "previewLimit",
+                      "previewTtlHours",
+                      "previewLabels",
                       "prNumber",
                       "prProvider",
                       "prHeadSha",
@@ -38113,6 +38197,21 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 100
+                  },
+                  "ttlHours": {
+                    "nullable": true,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8760
+                  },
+                  "labels": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255
+                    }
                   }
                 },
                 "required": [
@@ -39473,6 +39572,16 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "previewTtlHours": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "previewLabels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "prNumber": {
                       "nullable": true,
                       "type": "number"
@@ -39691,6 +39800,8 @@
                     "previewEnabled",
                     "previewExcludeKeys",
                     "previewLimit",
+                    "previewTtlHours",
+                    "previewLabels",
                     "prNumber",
                     "prProvider",
                     "prHeadSha",
@@ -44250,6 +44361,16 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "previewTtlHours": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "previewLabels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "prNumber": {
                       "nullable": true,
                       "type": "number"
@@ -44468,6 +44589,8 @@
                     "previewEnabled",
                     "previewExcludeKeys",
                     "previewLimit",
+                    "previewTtlHours",
+                    "previewLabels",
                     "prNumber",
                     "prProvider",
                     "prHeadSha",

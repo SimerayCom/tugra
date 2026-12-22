@@ -37,6 +37,16 @@ export interface NormalizedPr {
   baseRepo: string | null;
   /** The head repo is KNOWN and equal to the base repo. Unknown => false (fail closed). */
   sameRepo: boolean;
+  /** The request's label names; absent = the payload does not carry labels (Bitbucket never does). */
+  labels?: string[];
+  /** An `ignore` that reports a label change on an OPEN request: it matters only to an app with a preview label filter. */
+  labelChange?: true;
+}
+
+/** Does the request carry one of the wanted labels? Letter case does not matter (git hosts treat labels that way). */
+export function hasWantedLabel(labels: readonly string[], wanted: readonly string[]): boolean {
+  const have = new Set(labels.map((l) => l.trim().toLowerCase()));
+  return wanted.some((w) => have.has(w.trim().toLowerCase()));
 }
 
 type Headers = Record<string, string | string[] | undefined>;
@@ -123,6 +133,16 @@ function idsConflict(a: unknown, b: unknown): boolean {
   return typeof a === "number" && typeof b === "number" && a !== b;
 }
 
+/** Label names of a payload's label list; undefined when there is no list. */
+function labelNames(v: unknown, field: "name" | "title"): string[] | undefined {
+  return Array.isArray(v) ? v.map((l) => str(at(l, field))).filter((n): n is string => !!n) : undefined;
+}
+/** The optional label part of a {@link NormalizedPr}. */
+function withLabels(ev: NormalizedPr | null, labels: string[] | undefined, changed: boolean): NormalizedPr | null {
+  if (!ev || !labels) return ev;
+  return { ...ev, labels, ...(changed && ev.action === "ignore" ? { labelChange: true as const } : {}) };
+}
+
 type Action = NormalizedPr["action"];
 
 function build(
@@ -165,7 +185,7 @@ function normGithub(p: unknown): NormalizedPr | null {
         : "ignore";
   const headFull = at(pr, "head", "repo", "full_name");
   const baseFull = at(pr, "base", "repo", "full_name");
-  return build(
+  const ev = build(
     "github",
     action,
     rawAction,
@@ -175,6 +195,8 @@ function normGithub(p: unknown): NormalizedPr | null {
     lastTwo(baseFull),
     sameStr(headFull, baseFull),
   );
+  // labels can also be changed on a closed PR: that must never bring its preview back
+  return withLabels(ev, labelNames(at(pr, "labels"), "name"), (rawAction === "labeled" || rawAction === "unlabeled") && at(pr, "state") === "open");
 }
 
 function normGitea(provider: "gitea" | "forgejo", p: unknown): NormalizedPr | null {
@@ -194,7 +216,9 @@ function normGitea(provider: "gitea" | "forgejo", p: unknown): NormalizedPr | nu
   const headFull = at(pr, "head", "repo", "full_name");
   const baseFull = at(pr, "base", "repo", "full_name");
   const same = sameStr(headFull, baseFull) && !idsConflict(at(pr, "head", "repo", "id"), at(pr, "base", "repo", "id"));
-  return build(provider, action, rawAction, num, at(pr, "head", "ref"), at(pr, "head", "sha"), lastTwo(baseFull), same);
+  const ev = build(provider, action, rawAction, num, at(pr, "head", "ref"), at(pr, "head", "sha"), lastTwo(baseFull), same);
+  // sent as a `pull_request` event with these actions (Gitea modules/webhook/type.go, modules/structs/hook.go)
+  return withLabels(ev, labelNames(at(pr, "labels"), "name"), (rawAction === "label_updated" || rawAction === "label_cleared") && at(pr, "state") === "open");
 }
 
 function normGitlab(p: unknown): NormalizedPr | null {
@@ -214,7 +238,7 @@ function normGitlab(p: unknown): NormalizedPr | null {
   const tgt = at(oa, "target_project_id");
   const same = typeof src === "number" && typeof tgt === "number" && src === tgt;
   const base = lastTwo(at(oa, "target", "path_with_namespace")) ?? lastTwo(at(p, "project", "path_with_namespace"));
-  return build(
+  const ev = build(
     "gitlab",
     action,
     rawAction,
@@ -225,6 +249,7 @@ function normGitlab(p: unknown): NormalizedPr | null {
     same,
     ignoreReason,
   );
+  return withLabels(ev, labelNames(at(p, "labels"), "title"), rawAction === "update" && !!obj(at(p, "changes", "labels")) && at(oa, "state") === "opened");
 }
 
 function normBitbucketCloud(p: unknown, eventName: string | null | undefined): NormalizedPr | null {

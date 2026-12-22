@@ -5266,6 +5266,7 @@ describe("ApplicationsService", () => {
   it("removePreviewByPr tears down the preview container and deletes the record", async () => {
     const del = jest.fn().mockResolvedValue({});
     const prisma = {
+      deployment: { findMany: jest.fn().mockResolvedValue([]) },
       application: {
         findFirst: jest.fn().mockResolvedValue({ ...parentApp, id: "prev1", isPreview: true }),
         delete: del,
@@ -5288,9 +5289,11 @@ describe("ApplicationsService", () => {
   it("removePreviewByPr keeps the record (no silent orphan) when the agent teardown is unreachable", async () => {
     const del = jest.fn().mockResolvedValue({});
     const prisma = {
+      deployment: { findMany: jest.fn().mockResolvedValue([]) },
       application: {
         findFirst: jest.fn().mockResolvedValue({ ...parentApp, id: "prev1", isPreview: true }),
         delete: del,
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     } as unknown as PrismaService;
     const agentWs = { sendCommand: jest.fn().mockRejectedValue(new Error("agent offline")) } as unknown as AgentWsServer;
@@ -5302,6 +5305,7 @@ describe("ApplicationsService", () => {
   it("removePreviewByPr on a COMPOSE preview omits the image-removal line (no single tag)", async () => {
     let sentCmd = "";
     const prisma = {
+      deployment: { findMany: jest.fn().mockResolvedValue([]) },
       application: {
         findFirst: jest.fn().mockResolvedValue({ ...parentApp, id: "prev1", isPreview: true, source: "COMPOSE" }),
         delete: jest.fn().mockResolvedValue({}),

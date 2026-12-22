@@ -984,6 +984,10 @@ export const PreviewConfigSchema = z.object({
   excludeEnvKeys: z.array(z.string().min(1).max(256).refine(isValidUserEnvKey, "invalid environment variable name")).max(100).optional(),
   // Max concurrent previews (a new PR beyond it evicts the oldest); null clears it (unlimited).
   limit: z.number().int().min(1).max(100).nullable().optional(),
+  // Remove a preview after this many hours without a deploy; null = keep it until the request closes.
+  ttlHours: z.number().int().min(1).max(8760).nullable().optional(),
+  // Only requests that carry one of these labels get a preview; [] = every request.
+  labels: z.array(z.string().trim().min(1).max(255)).max(50).optional(),
 });
 export type PreviewConfigInput = z.infer<typeof PreviewConfigSchema>;
 

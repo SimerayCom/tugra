@@ -2260,6 +2260,8 @@ export interface Application {
   move?: { id: string; phase: AppMovePhase } | null;
   previewExcludeKeys: string[];
   previewLimit: number | null;
+  previewTtlHours: number | null;
+  previewLabels: string[];
   /** Detail view of a compose app: ports its compose file publishes on every address of the server (absent in lists). */
   composeOpenPorts?: { service: string; published: string; target: string }[];
   /** Where the main host port is published: every interface, or 127.0.0.1 only ("loopback"). */
