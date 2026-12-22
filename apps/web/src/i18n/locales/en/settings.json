@@ -111,7 +111,7 @@
   "ssoClientSecret": "Client secret",
   "ssoClientSecretSet": "•••••••• set — leave blank to keep",
   "ssoAllowedDomains": "Allowed email domains",
-  "ssoAllowedDomainsHint": "One domain per line (e.g. company.com). New users may sign in only from these domains. Leave empty to allow any domain the provider authenticates.",
+  "ssoAllowedDomainsHint": "One domain per line (e.g. company.com). New users may sign in only from these domains. Leave empty to allow any domain whose address the provider marks as verified. A provider that never sends that mark (such as Entra ID) needs its domains listed here: list only domains whose addresses it controls.",
   "ssoSave": "Save SSO settings",
   "ssoLoadFailed": "Couldn't load the SSO settings. Reload the page to try again.",
   "ssoSaveFailed": "Couldn't save SSO settings.",

@@ -120,7 +120,7 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
     nonce = authorize.searchParams.get("nonce")!;
     expect(authorize.searchParams.get("redirect_uri")).toBe(saved.body.redirectUri); // what the panel tells the owner to register
     const state = encodeURIComponent(authorize.searchParams.get("state")!);
-    const callbackPath = new URL(saved.body.redirectUri).pathname;
+    const callbackPath = new URL(saved.body.redirectUri).pathname.replace(/^\/api/, ""); // the web proxy strips /api
     const bind = setCookies(start).find((c) => c.startsWith("tg_oauth_state="));
     expect(bind).toMatch(/HttpOnly/i);
 

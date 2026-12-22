@@ -1,8 +1,8 @@
 import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
-import { OidcService } from "./oidc.service";
+import { OidcEmailUnverifiedError, OidcService } from "./oidc.service";
 import { AuthService } from "./auth.service";
-import { bindNonce } from "./oauth-state";
+import { bindNonce, oidcRedirectUri } from "./oauth-state";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 import { CryptoService } from "../crypto/crypto.service";
 import * as edition from "../common/edition";
@@ -110,7 +110,7 @@ describe("OidcService", () => {
       const u = new URL(url);
       expect(u.origin + u.pathname).toBe(`${ISSUER}/authorize`);
       expect(u.searchParams.get("client_id")).toBe("cid");
-      expect(u.searchParams.get("redirect_uri")).toBe("http://localhost:3000/auth/oidc/callback");
+      expect(u.searchParams.get("redirect_uri")).toBe("http://localhost:3001/api/auth/oidc/callback");
       expect(u.searchParams.get("response_type")).toBe("code");
       expect(u.searchParams.get("scope")).toBe("openid email profile");
       const urlNonce = u.searchParams.get("nonce")!;
@@ -120,6 +120,14 @@ describe("OidcService", () => {
       expect(payload.nonce).toBe(urlNonce); // the nonce is bound in the signed state, not just the URL
       expect(payload.bnd).toBe(bindNonce(nonce)); // only the hash of the browser nonce leaves for the IdP
       expect(url).not.toContain(nonce);
+    });
+
+    it.each([
+      ["https://panel.example.com", "https://panel.example.com/", "https://panel.example.com/auth/oidc/callback"],
+      ["https://hub.example.com", "https://app.example.com", "https://app.example.com/api/auth/oidc/callback"],
+      ["http://203.0.113.7:3000", "http://203.0.113.7:3001", "http://203.0.113.7:3001/api/auth/oidc/callback"],
+    ])("hub %s with web %s: the callback lands on the panel's own origin", (hub, web, expected) => {
+      expect(oidcRedirectUri(hub, web)).toBe(expected);
     });
 
     it("caches the discovery document across calls (no re-fetch)", async () => {
@@ -172,30 +180,77 @@ describe("OidcService", () => {
       mockFetch({
         ".well-known/openid-configuration": DISCOVERY,
         "/token": { id_token: "IDT", access_token: "AT" },
-        "/userinfo": { email: "bob@corp.io", name: "Bob" },
+        "/userinfo": { sub: "u1", email: "bob@corp.io", email_verified: true, name: "Bob" },
       });
-      mockJwtVerify.mockResolvedValue({ payload: { nonce: "N1" } }); // no email claim
+      mockJwtVerify.mockResolvedValue({ payload: { sub: "u1", nonce: "N1" } }); // no email claim
       const { svc, auth } = make();
       await svc.handleCallback("code123", await stateWith("N1"), BROWSER);
       expect(auth.loginWithOidc).toHaveBeenCalledWith("bob@corp.io", "Bob", []);
     });
 
-    it.each([false, "false"])("rejects when the id_token says email_verified is %p", async (email_verified) => {
+    it.each([false, "false"])("rejects when the id_token says email_verified is %p, even for an allowlisted domain", async (email_verified) => {
       mockFetch({ ".well-known/openid-configuration": DISCOVERY, "/token": { id_token: "IDT" } });
       mockJwtVerify.mockResolvedValue({ payload: { nonce: "N1", email: "jane@corp.io", email_verified } });
-      await expect(make().svc.handleCallback("code123", await stateWith("N1"), BROWSER)).rejects.toThrow(/not verified/);
+      await expect(make({ oidcAllowedDomains: ["corp.io"] }).svc.handleCallback("code123", await stateWith("N1"), BROWSER)).rejects.toThrow(/not verified/);
     });
 
-    it.each([false, "false"])("rejects when the email comes from userinfo and that says email_verified is %p", async (email_verified) => {
+    it.each([false, "false"])("rejects when the email comes from userinfo and that says email_verified is %p, even for an allowlisted domain", async (email_verified) => {
       mockFetch({
         ".well-known/openid-configuration": DISCOVERY,
         "/token": { id_token: "IDT", access_token: "AT" },
-        "/userinfo": { email: "bob@corp.io", email_verified },
+        "/userinfo": { sub: "u1", email: "bob@corp.io", email_verified },
       });
-      mockJwtVerify.mockResolvedValue({ payload: { nonce: "N1" } });
-      const { svc, auth } = make();
+      mockJwtVerify.mockResolvedValue({ payload: { sub: "u1", nonce: "N1" } });
+      const { svc, auth } = make({ oidcAllowedDomains: ["corp.io"] });
       await expect(svc.handleCallback("code123", await stateWith("N1"), BROWSER)).rejects.toThrow(/not verified/);
       expect(auth.loginWithOidc).not.toHaveBeenCalled();
+    });
+
+    // An address nobody vouched for must not open the account that holds it (the instance owner's included).
+    it.each([
+      ["no allowlist", []],
+      ["a domain outside the allowlist", ["other.io"]],
+    ])("refuses an email the provider does not vouch for, with %s", async (_n, oidcAllowedDomains) => {
+      mockFetch({ ".well-known/openid-configuration": DISCOVERY, "/token": { id_token: "IDT" } });
+      mockJwtVerify.mockResolvedValue({ payload: { nonce: "N1", email: "owner@corp.io" } });
+      const { svc, auth } = make({ oidcAllowedDomains });
+      await expect(svc.handleCallback("code123", await stateWith("N1"), BROWSER)).rejects.toBeInstanceOf(OidcEmailUnverifiedError);
+      expect(auth.loginWithOidc).not.toHaveBeenCalled();
+    });
+
+    it.each([true, "true"])("accepts any domain when the provider says email_verified is %p", async (email_verified) => {
+      mockFetch({ ".well-known/openid-configuration": DISCOVERY, "/token": { id_token: "IDT" } });
+      mockJwtVerify.mockResolvedValue({ payload: { nonce: "N1", email: "jane@corp.io", email_verified } });
+      const { svc, auth } = make();
+      await svc.handleCallback("code123", await stateWith("N1"), BROWSER);
+      expect(auth.loginWithOidc).toHaveBeenCalledWith("jane@corp.io", undefined, []);
+    });
+
+    it("accepts a missing email_verified for a domain the owner allowlisted, whatever its case", async () => {
+      mockFetch({ ".well-known/openid-configuration": DISCOVERY, "/token": { id_token: "IDT" } });
+      mockJwtVerify.mockResolvedValue({ payload: { nonce: "N1", email: "jane@Corp.io" } });
+      const { svc, auth } = make({ oidcAllowedDomains: ["corp.io"] });
+      await svc.handleCallback("code123", await stateWith("N1"), BROWSER);
+      expect(auth.loginWithOidc).toHaveBeenCalledWith("jane@Corp.io", undefined, ["corp.io"]);
+    });
+
+    it.each([{ sub: "someone-else" }, {}])("refuses a userinfo answer about another subject (%p)", async (who) => {
+      mockFetch({
+        ".well-known/openid-configuration": DISCOVERY,
+        "/token": { id_token: "IDT", access_token: "AT" },
+        "/userinfo": { ...who, email: "bob@corp.io", email_verified: true },
+      });
+      mockJwtVerify.mockResolvedValue({ payload: { sub: "u1", nonce: "N1" } });
+      const { svc, auth } = make();
+      await expect(svc.handleCallback("code123", await stateWith("N1"), BROWSER)).rejects.toThrow(/subject/);
+      expect(auth.loginWithOidc).not.toHaveBeenCalled();
+    });
+
+    it("refuses a discovery document that names another issuer, but tolerates a trailing slash", async () => {
+      mockFetch({ ".well-known/openid-configuration": { ...DISCOVERY, issuer: "https://evil.example.com" } });
+      await expect(make().svc.begin()).rejects.toThrow(/issuer/);
+      mockFetch({ ".well-known/openid-configuration": { ...DISCOVERY, issuer: `${ISSUER}/` } });
+      await expect(make().svc.begin()).resolves.toBeTruthy();
     });
 
     it("rejects an in-flight callback once SSO has been disabled (state still valid, but isConfigured=false)", async () => {

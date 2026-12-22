@@ -1,7 +1,7 @@
-import { Controller, Get, Query, Req, Res } from "@nestjs/common";
+import { Controller, Get, Logger, Query, Req, Res } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { clearOauthStateCookie, CookieResponse, parseCookies, setAuthCookies, setOauthStateCookie, TG_OAUTH_STATE } from "../common/cookies";
-import { OidcService } from "./oidc.service";
+import { OidcEmailUnverifiedError, OidcService } from "./oidc.service";
 
 /** Minimal Express response shape we use (avoids a hard @types/express dependency). */
 interface RedirectResponse extends CookieResponse {
@@ -17,6 +17,8 @@ interface RedirectResponse extends CookieResponse {
  */
 @Controller("auth/oidc")
 export class OidcController {
+  private readonly logger = new Logger(OidcController.name);
+
   constructor(
     private readonly oidc: OidcService,
     private readonly config: ConfigService,
@@ -32,14 +34,18 @@ export class OidcController {
       res.redirect(`${this.web()}/login?error=sso_unconfigured`);
       return;
     }
-    const { url, nonce } = await this.oidc.begin();
-    setOauthStateCookie(res, nonce);
-    res.redirect(url);
+    try {
+      const { url, nonce } = await this.oidc.begin();
+      setOauthStateCookie(res, nonce);
+      res.redirect(url);
+    } catch (e) {
+      this.fail(res, e); // the provider is unreachable or its discovery document is unusable
+    }
   }
 
   /**
    * The browser-bound state cookie is single-use: it is cleared whatever the outcome. No cookie means the login was
-   * started on another host than HUB_PUBLIC_URL's (or it expired), so the login page can say that instead of the
+   * started on another host than the redirect URI's (or it expired), so the login page can say that instead of the
    * generic failure.
    */
   @Get("callback")
@@ -59,8 +65,14 @@ export class OidcController {
       const tokens = await this.oidc.handleCallback(code, state, nonce);
       setAuthCookies(res, tokens);
       res.redirect(`${this.web()}/oauth/callback`);
-    } catch {
-      res.redirect(`${this.web()}/login?error=sso`);
+    } catch (e) {
+      this.fail(res, e);
     }
+  }
+
+  /** The browser only learns that it failed; the reason goes to the hub's log for the owner. */
+  private fail(res: RedirectResponse, e: unknown): void {
+    this.logger.warn(`OIDC sign-in failed: ${e instanceof Error ? e.message : String(e)}`);
+    res.redirect(`${this.web()}/login?error=${e instanceof OidcEmailUnverifiedError ? "sso_email" : "sso"}`);
   }
 }

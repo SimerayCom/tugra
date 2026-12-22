@@ -28,6 +28,13 @@ interface TokenResponse {
   access_token?: string;
 }
 
+/** The provider did not vouch for the email address, so it proves nothing about the account that holds it. */
+export class OidcEmailUnverifiedError extends BadRequestException {
+  constructor() {
+    super("sso email is not verified");
+  }
+}
+
 type Jwks = ReturnType<typeof createRemoteJWKSet>;
 
 /**
@@ -60,7 +67,7 @@ export class OidcService {
   }
 
   private redirectUri(): string {
-    return oidcRedirectUri(this.config.get<string>("HUB_PUBLIC_URL"));
+    return oidcRedirectUri(this.config.get<string>("HUB_PUBLIC_URL"), this.config.get<string>("WEB_PUBLIC_URL"));
   }
 
   /** Start a login: the IdP authorize URL. The state is a short-lived signed JWT carrying the id_token nonce (echoed
@@ -124,7 +131,7 @@ export class OidcService {
     let claims: JWTPayload;
     try {
       const verified = await jwtVerify(tokens.id_token, this.getJwks(disc.jwks_uri), {
-        issuer: disc.issuer || s.oidcIssuer!,
+        issuer: disc.issuer,
         audience: s.oidcClientId!,
       });
       claims = verified.payload;
@@ -132,30 +139,35 @@ export class OidcService {
       throw new BadRequestException("sso token verification failed");
     }
     if (claims.nonce !== nonce) throw new BadRequestException("sso nonce mismatch");
-    this.assertEmailNotUnverified(claims.email_verified);
-
     // Prefer the id_token's email/name; fall back to the userinfo endpoint if the id_token omits email.
     let email = typeof claims.email === "string" ? claims.email : undefined;
+    let emailVerified: unknown = claims.email_verified;
     let name = typeof claims.name === "string" ? claims.name : undefined;
     if (!email && tokens.access_token && disc.userinfo_endpoint) {
       await this.assertEndpointSafe(disc.userinfo_endpoint);
-      const info = await this.fetchJson<{ email?: string; email_verified?: unknown; name?: string }>(disc.userinfo_endpoint, {
+      const info = await this.fetchJson<{ sub?: string; email?: string; email_verified?: unknown; name?: string }>(disc.userinfo_endpoint, {
         headers: { authorization: `Bearer ${tokens.access_token}` },
       });
-      this.assertEmailNotUnverified(info.email_verified);
+      // OIDC Core 5.3.2: a userinfo answer about another subject must not be used.
+      if (!claims.sub || info.sub !== claims.sub) throw new BadRequestException("sso userinfo subject mismatch");
       email = info.email;
+      emailVerified = info.email_verified ?? claims.email_verified;
       name = name ?? info.name;
     }
     if (!email) throw new BadRequestException("no email from sso provider");
 
     const allowedDomains = (s.oidcAllowedDomains ?? []).map((d) => d.trim().toLowerCase()).filter(Boolean);
+    this.assertEmailTrusted(email, emailVerified, allowedDomains);
     return this.auth.loginWithOidc(email, name, allowedDomains);
   }
 
-  /** Refuse an email the IdP itself marks unverified (some send the claim as a string); an absent claim is accepted,
-   *  as several providers never send it. */
-  private assertEmailNotUnverified(verified: unknown): void {
-    if (verified === false || verified === "false") throw new BadRequestException("sso email is not verified");
+  /** The email alone selects the account, so somebody has to vouch for it: the provider (`email_verified`, which some
+   *  send as a string) or, for providers that never send the claim (Entra ID), the owner by allowlisting its domain. */
+  private assertEmailTrusted(email: string, verified: unknown, allowedDomains: string[]): void {
+    if (verified === true || verified === "true") return;
+    const domain = email.split("@").pop()!.toLowerCase();
+    if (verified == null && allowedDomains.includes(domain)) return;
+    throw new OidcEmailUnverifiedError();
   }
 
   // ---- discovery / JWKS / HTTP -------------------------------------------------
@@ -168,6 +180,10 @@ export class OidcService {
     const doc = await this.fetchJson<OidcDiscovery>(url);
     if (!doc.authorization_endpoint || !doc.token_endpoint || !doc.jwks_uri) {
       throw new BadRequestException("invalid sso discovery document");
+    }
+    // OIDC Discovery 4.3: the document must name the issuer it was fetched for (owners often drop a trailing slash).
+    if (doc.issuer?.replace(/\/$/, "") !== issuer.replace(/\/$/, "")) {
+      throw new BadRequestException("sso discovery document names another issuer");
     }
     setBounded(this.discoveryCache, issuer, { doc, exp: Date.now() + DISCOVERY_TTL_MS }, 64);
     return doc;

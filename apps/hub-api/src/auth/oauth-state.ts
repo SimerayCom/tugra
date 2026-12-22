@@ -13,7 +13,27 @@ export function isBoundTo(bnd: string | undefined, nonce: string | undefined): b
   return want.length === got.length && timingSafeEqual(want, got);
 }
 
+/** Origin of a URL, or "" when it is not a parseable URL. */
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Where a provider sends the browser back: `path` on the hub when hub and web share one public origin (the `--domain`
+ * proxy routes it there), otherwise the web origin's `/api<path>` proxy. Either way the whole login (state cookie,
+ * session cookies, redirect) stays on the one origin the browser uses for the panel.
+ */
+export function callbackUri(path: string, hubPublicUrl: string | undefined, webPublicUrl: string | undefined): string {
+  const hub = (hubPublicUrl ?? "http://localhost:3000").replace(/\/$/, "");
+  const webOrigin = originOf((webPublicUrl ?? "http://localhost:3001").replace(/\/$/, ""));
+  return !webOrigin || originOf(hub) === webOrigin ? `${hub}${path}` : `${webOrigin}/api${path}`;
+}
+
 /** The redirect URI the owner registers at the OIDC provider; the authorize and token requests must send exactly this. */
-export function oidcRedirectUri(hubPublicUrl: string | undefined): string {
-  return `${(hubPublicUrl ?? "http://localhost:3000").replace(/\/$/, "")}/auth/oidc/callback`;
+export function oidcRedirectUri(hubPublicUrl: string | undefined, webPublicUrl: string | undefined): string {
+  return callbackUri("/auth/oidc/callback", hubPublicUrl, webPublicUrl);
 }

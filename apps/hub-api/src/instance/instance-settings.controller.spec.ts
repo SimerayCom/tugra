@@ -378,7 +378,7 @@ describe("InstanceSettingsController", () => {
 
 describe("InstanceSettingsController — OIDC config", () => {
   it("getOidc and updateOidc return the redirect URI to register at the provider", async () => {
-    const { ctrl } = make({ apiEnabled: true, apiAllowedIps: [] }, { env: { HUB_PUBLIC_URL: "https://panel.example.com/" } });
+    const { ctrl } = make({ apiEnabled: true, apiAllowedIps: [] }, { env: { HUB_PUBLIC_URL: "https://panel.example.com/", WEB_PUBLIC_URL: "https://panel.example.com" } });
     expect((await ctrl.getOidc()).redirectUri).toBe("https://panel.example.com/auth/oidc/callback");
     expect((await ctrl.updateOidc(OWNER, {})).redirectUri).toBe("https://panel.example.com/auth/oidc/callback");
   });
@@ -400,7 +400,7 @@ describe("InstanceSettingsController — OIDC config", () => {
       oidcClientId: "cid",
       oidcAllowedDomains: ["corp.io"],
       clientSecretSet: true,
-      redirectUri: "http://localhost:3000/auth/oidc/callback",
+      redirectUri: "http://localhost:3001/api/auth/oidc/callback",
     });
     expect(Object.keys(res)).not.toContain("oidcClientSecretEnc"); // secret never surfaced
   });

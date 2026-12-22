@@ -35,6 +35,7 @@ describe("LoginPage single sign-on", () => {
   it.each([
     ["sso", /^Single sign-on failed/],
     ["sso_origin", /same host/],
+    ["sso_email", /didn't confirm your email/],
     ["sso_unconfigured", /isn't configured/],
     ["oauth", /^GitHub sign-in failed/],
   ])("explains ?error=%s in its own words", async (code, text) => {

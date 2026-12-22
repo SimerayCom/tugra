@@ -319,7 +319,7 @@ export class InstanceSettingsController {
       oidcClientId: s.oidcClientId,
       oidcAllowedDomains: s.oidcAllowedDomains,
       clientSecretSet: !!s.oidcClientSecretEnc,
-      redirectUri: oidcRedirectUri(this.config.get<string>("HUB_PUBLIC_URL")),
+      redirectUri: oidcRedirectUri(this.config.get<string>("HUB_PUBLIC_URL"), this.config.get<string>("WEB_PUBLIC_URL")),
     };
   }
 
@@ -376,7 +376,7 @@ export class InstanceSettingsController {
       oidcClientId: s.oidcClientId,
       oidcAllowedDomains: s.oidcAllowedDomains,
       clientSecretSet: !!s.oidcClientSecretEnc,
-      redirectUri: oidcRedirectUri(this.config.get<string>("HUB_PUBLIC_URL")),
+      redirectUri: oidcRedirectUri(this.config.get<string>("HUB_PUBLIC_URL"), this.config.get<string>("WEB_PUBLIC_URL")),
     };
   }
 

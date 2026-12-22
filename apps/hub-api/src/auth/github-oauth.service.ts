@@ -3,7 +3,7 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
 import { AuthService, type TokenPair } from "./auth.service";
-import { bindNonce, isBoundTo } from "./oauth-state";
+import { bindNonce, callbackUri, isBoundTo } from "./oauth-state";
 
 const GH_AUTHORIZE = "https://github.com/login/oauth/authorize";
 const GH_TOKEN = "https://github.com/login/oauth/access_token";
@@ -14,15 +14,6 @@ interface GithubEmail {
   email: string;
   primary: boolean;
   verified: boolean;
-}
-
-/** Origin of a URL, or "" when it is not a parseable URL. */
-function originOf(url: string): string {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return "";
-  }
 }
 
 /** GitHub OAuth: build the authorize URL and turn a callback code into Tugra tokens. */
@@ -54,12 +45,7 @@ export class GithubOAuthService {
   redirectUri(): string {
     const override = this.config.get<string>("GITHUB_OAUTH_CALLBACK_URL");
     if (override) return override;
-    const hub = (this.config.get<string>("HUB_PUBLIC_URL") ?? "http://localhost:3000").replace(/\/$/, "");
-    const web = (this.config.get<string>("WEB_PUBLIC_URL") ?? "http://localhost:3001").replace(/\/$/, "");
-    const hubOrigin = originOf(hub);
-    const webOrigin = originOf(web);
-    if (!webOrigin || hubOrigin === webOrigin) return `${hub}/auth/oauth/github/callback`;
-    return `${webOrigin}/api/auth/oauth/github/callback`;
+    return callbackUri("/auth/oauth/github/callback", this.config.get<string>("HUB_PUBLIC_URL"), this.config.get<string>("WEB_PUBLIC_URL"));
   }
 
   /**

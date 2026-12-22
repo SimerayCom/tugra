@@ -219,6 +219,16 @@ host name, `localhost`, or another port ends on the login page with a message as
 address. Each login is bound to the browser that started it (a short-lived `HttpOnly` cookie), and the session cookies keep
 the `Secure` flag on HTTPS installs.
 
+## Single sign-on (OIDC)
+
+The instance owner connects one OIDC provider under *Settings → Single sign-on (SSO)*. Register the **Redirect URI** that
+card shows at the provider: `https://<host>/auth/oidc/callback` on a single-origin proxy, otherwise
+`<WEB_PUBLIC_URL>/api/auth/oidc/callback`. As with GitHub sign-in, open the panel at exactly `WEB_PUBLIC_URL`.
+
+- An email address is accepted when the provider marks it as verified (`email_verified`). For a provider that never sends
+  that mark (such as Entra ID), list its email domains under *Allowed email domains*.
+- A provider on a private network needs `NOTIFY_ALLOW_PRIVATE_TARGETS=true` in `.env`.
+
 ## Installer flags
 
 | Flag | Effect |
