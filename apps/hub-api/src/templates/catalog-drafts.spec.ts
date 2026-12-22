@@ -3,6 +3,7 @@ import { assertSafeCompose } from "../deploy/compose-safety";
 import { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { TEMPLATES, buildCatalog, templateMetaList } from "./catalog";
 import { DRAFT_TEMPLATES } from "./catalog-drafts";
+import { minioServices } from "../object-backups/minio-source";
 import { toManifest, validateInstallFields } from "./template-manifest";
 import { resolveVariables } from "./template-resolver";
 
@@ -15,6 +16,18 @@ describe("draft templates (written before their image is released)", () => {
   it("there is a Mahzen draft, waiting for the first release of its image", () => {
     expect(slugs).toContain("mahzen");
     expect(DRAFT_TEMPLATES.mahzen.waitsFor).toMatch(/ghcr\.io\/simeraycom\/mahzen/);
+  });
+
+  it("the Mahzen draft opens on an empty volume: a one-shot init marks it before the server starts (Mahzen refuses an uninitialised directory)", () => {
+    const d = parse(DRAFT_TEMPLATES.mahzen.composeFile) as { services: Record<string, { image?: string; command?: string[]; restart?: string; volumes?: string[]; depends_on?: Record<string, { condition?: string }> }> };
+    const init = d.services["mahzen-init"];
+    expect(init.command).toEqual(["init", "/data"]);
+    expect(init.restart).toBe("no");
+    expect(init.image).toBe(d.services.mahzen.image);
+    expect(init.volumes).toEqual(d.services.mahzen.volumes); // the same volume the server uses
+    expect(d.services.mahzen.depends_on).toEqual({ "mahzen-init": { condition: "service_completed_successfully" } });
+    // the init service is not taken for the storage server (object backups target the server)
+    expect(minioServices({ source: "COMPOSE", image: null, composeFile: DRAFT_TEMPLATES.mahzen.composeFile, composeAdopt: null })).toEqual(["mahzen"]);
   });
 
   it("a draft is not in the catalog: not listed, not found, so it cannot be installed", () => {
