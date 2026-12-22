@@ -448,8 +448,17 @@ describe("AppMoveRunnerService — user deploys during PRECHECK", () => {
     const w = new FakeWorld();
     const dep = { id: "u1", appId: APP_ID, status: "RUNNING", idempotencyKey: null };
     w.deployments.push(dep, { id: "u2", appId: APP_ID, status: "QUEUED", idempotencyKey: null });
-    setTimeout(() => void (dep.status = "SUCCESS"), 15);
-    await go(w);
+    // the user's deploy ends while the move waits for it: on the runner's first wait sleep (an event, not a 15 ms timer racing the bound)
+    w.timingOverride = { userDeployWaitMs: 600_000 };
+    const r = w.build() as unknown as { sleep: (ms: number) => Promise<void>; run: (id: string) => Promise<void> };
+    const sleep = r.sleep.bind(r);
+    r.sleep = async (ms: number) => {
+      dep.status = "SUCCESS";
+      return sleep(ms);
+    };
+    await r.run(MOVE_ID);
+    await new Promise((res) => setImmediate(res));
+    await new Promise((res) => setImmediate(res));
     expect(w.move.phase).toBe("COMPLETED");
     expect(w.move.logTail).toContain("waiting for a running deployment");
   });
