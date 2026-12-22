@@ -252,6 +252,16 @@ describe("compose-script", () => {
       expect(removed(down, ["tugra_abc_cache", "shop_data", "shop.media", "tugra_abc_db"])).toEqual(["tugra_abc_cache", "tugra_abc_db"]);
     });
 
+    it("its containers' anonymous volumes go with them (rm -v), in the compose path and in the label path", () => {
+      const down = buildComposeDownScript(base, { volumes: true, keepVolumeNames: ["shop_data"] });
+      expect(down).toMatch(/docker compose -p \S+ -f \S+ .*rm -s -f -v >\/dev\/null 2>&1; .*docker compose -p \S+ -f \S+ .*down 2>\/dev\/null \|\| true/);
+      expect(down).toContain("docker rm -f -v $TUGRA_IDS");
+      // the owner who keeps volumes keeps the anonymous ones too
+      const keep = buildComposeDownScript(base, { volumes: false, keepVolumeNames: ["shop_data"] });
+      expect(keep).not.toContain("rm -s -f -v");
+      expect(keep).not.toContain("docker rm -f -v");
+    });
+
     it("keeps every volume when the owner keeps volumes, and removes nothing when a kept name is not a plain volume name", () => {
       expect(removed(buildComposeDownScript(base, { volumes: false, keepVolumeNames: ["shop_data"] }), ["tugra_abc_cache"])).toEqual([]);
       const odd = buildComposeDownScript(base, { volumes: true, keepVolumeNames: ["shop data;rm"] });

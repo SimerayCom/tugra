@@ -655,8 +655,12 @@ export function buildComposeDownScript(
     envf.pre,
     ...gatedLifecycle(
       artifactGate(art.file, art.marker),
-      `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}down${vol} 2>/dev/null || true`,
-      labelLifecycleSteps(composeProject(app), art.workingDir, { kind: "down", volumes: !!opts.volumes && !selective }),
+      // a stack that keeps volumes goes down without -v: its containers are removed first with their anonymous volumes (`rm -v` never
+      // touches a named one), and its own named volumes are removed by label below
+      selective
+        ? `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}rm -s -f -v >/dev/null 2>&1; ${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}down 2>/dev/null || true`
+        : `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}down${vol} 2>/dev/null || true`,
+      labelLifecycleSteps(composeProject(app), art.workingDir, { kind: "down", volumes: !!opts.volumes && !selective, anonymousVolumes: selective }),
     ),
     ...(selective && keepSafe
       ? [

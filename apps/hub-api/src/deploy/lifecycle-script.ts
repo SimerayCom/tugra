@@ -19,7 +19,7 @@ function shq(v: string): string {
   return `'${v.replaceAll("'", "'\\''")}'`;
 }
 
-export type LifecycleOp = { kind: "stop" } | { kind: "start" } | { kind: "restart" } | { kind: "logs"; tail: number } | { kind: "down"; volumes: boolean };
+export type LifecycleOp = { kind: "stop" } | { kind: "start" } | { kind: "restart" } | { kind: "logs"; tail: number } | { kind: "down"; volumes: boolean; anonymousVolumes?: boolean };
 
 /** Shell lines that publish a validated artifact: rename it into place, then record its hash. Only reached after `up` succeeded. */
 export function publishArtifactSteps(next: string, file: string, marker: string): string[] {
@@ -52,7 +52,8 @@ export function labelLifecycleSteps(project: string, workingDir: string | null, 
     case "logs":
       return [ids, `for TUGRA_C in $TUGRA_IDS; do docker logs --tail ${op.tail} "$TUGRA_C" 2>&1; done`];
     case "down": {
-      const lines = [ids, `[ -z "$TUGRA_IDS" ] || docker rm -f $TUGRA_IDS >/dev/null 2>&1`];
+      // anonymousVolumes: the containers' anonymous volumes go with them (`docker rm -v` never removes a named volume)
+      const lines = [ids, `[ -z "$TUGRA_IDS" ] || docker rm -f ${op.anonymousVolumes ? "-v " : ""}$TUGRA_IDS >/dev/null 2>&1`];
       // The project's networks (by label) once its containers are gone; its volumes only on an explicit `-v`.
       lines.push(`TUGRA_NETS=$(docker network ls -q --filter label=com.docker.compose.project=${project} 2>/dev/null); [ -z "$TUGRA_NETS" ] || docker network rm $TUGRA_NETS >/dev/null 2>&1 || true`);
       if (op.volumes) lines.push(`TUGRA_VOLS=$(docker volume ls -q --filter label=com.docker.compose.project=${project} 2>/dev/null); [ -z "$TUGRA_VOLS" ] || docker volume rm $TUGRA_VOLS >/dev/null 2>&1 || true`);
