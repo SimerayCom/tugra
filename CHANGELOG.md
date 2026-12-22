@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 - **Deleting a converted compose app** also removes its containers' anonymous volumes; the volumes it kept from before the conversion stay.
+- **Taking a server's protection off asks first**, naming what reaches the server again.
 - **Keeping the visitor's IP on a cluster's ingress** no longer rewrites the stored replica count (`PATCH /clusters/{id}/ingress` takes `replicas`, `clientIp`, or both).
 - **A guided dry run** no longer reports that it could not be started: it starts by itself.
 

@@ -24,6 +24,7 @@
   "versionHint": "Optional — defaults to latest",
   "versionCustom": "Custom…",
   "versionCustomLabel": "Custom version / tag",
+  "versionCustomPlaceholder": "e.g. 16-alpine",
   "hostPort": "Host port",
   "hostPortHint": "Optional — expose on the host",
   "needServer": "Databases run on a server.",

@@ -599,7 +599,7 @@ function Wizard() {
                         </Field>
                         {isCustom && (
                           <Field label={t("databases.versionCustomLabel")}>
-                            <TextInput value={version} onChange={(e) => setVersion(e.target.value)} placeholder="e.g. 16-alpine" />
+                            <TextInput value={version} onChange={(e) => setVersion(e.target.value)} placeholder={t("databases.versionCustomPlaceholder")} />
                           </Field>
                         )}
                         <Field label={t("databases.hostPort")} hint={t("databases.hostPortHint")}>

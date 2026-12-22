@@ -284,6 +284,7 @@
   "dnsCreds": "DNS API credentials",
   "dnsCredsSet": "configured",
   "dnsCredsHint": "One KEY=VALUE per line (e.g. CF_DNS_API_TOKEN=…). Stored encrypted; use a least-privilege, zone-scoped token. Leave blank to keep the current credentials.",
+  "dnsCredsPlaceholder": "CF_DNS_API_TOKEN=your-token",
   "tunnelTitle": "Cloudflare Tunnel (zero-IP expose)",
   "tunnelDesc": "Expose this server's apps to the internet with no public IP and no port-forwarding — Tugra runs cloudflared and routes traffic through Cloudflare. Enable it per app from each app's Expose settings.",
   "tunnelCertWarn": "This server's certificate mode isn't Plain HTTP. Cloudflare terminates TLS at its edge for tunnel traffic, so set HTTPS certificates to Plain HTTP to avoid a redirect loop while the tunnel is active.",
@@ -848,5 +849,8 @@
   "goneHint": "Copies it kept of moved apps are forgotten with it. Apps on other servers are not touched.",
   "protectionTitle": "Protection",
   "protectionLabel": "Protect this server from fleet-wide operations",
-  "protectionHint": "A protected server is left out of bulk commands, fleet OS updates, automatic cleanup and automatic agent updates. What you start on this page still runs."
+  "protectionHint": "A protected server is left out of bulk commands, fleet OS updates, automatic cleanup and automatic agent updates. What you start on this page still runs.",
+  "protectionOffTitle": "Remove the protection?",
+  "protectionOffBody": "This server is included again in bulk commands, fleet OS updates, automatic cleanup and automatic agent updates, from the next one on. Nothing runs on it right now because of this.",
+  "protectionOffConfirm": "Remove protection"
 }

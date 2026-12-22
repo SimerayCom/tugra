@@ -1201,11 +1201,17 @@ function ProtectionCard({ id, server }: { id: string; server: ServerView }) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["server", id] }),
     meta: { successMessage: t("servers.saved") },
   });
+  const confirm = useConfirm();
   const on = save.isPending ? save.variables === true : server.bulkProtected === true;
+  // turning it on takes effect at once; taking it off lets fleet-wide work reach the server again, so it asks first
+  const toggle = async (next: boolean) => {
+    if (!next && !(await confirm({ title: t("servers.protectionOffTitle"), body: t("servers.protectionOffBody"), confirmLabel: t("servers.protectionOffConfirm") }))) return;
+    save.mutate(next);
+  };
   return (
     <SectionCard title={t("servers.protectionTitle")}>
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, minHeight: 44 }}>
-        <input type="checkbox" checked={on} disabled={save.isPending} onChange={(e) => save.mutate(e.target.checked)} />
+        <input type="checkbox" checked={on} disabled={save.isPending} onChange={(e) => void toggle(e.target.checked)} />
         {t("servers.protectionLabel")}
       </label>
       <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.protectionHint")}</p>
@@ -1562,7 +1568,7 @@ function NetworkCard({ id, server }: { id: string; server: ServerView }) {
               <textarea
                 style={{ ...netField, minHeight: 64, resize: "vertical", fontFamily: "var(--font-mono, monospace)" }}
                 value={dnsCreds}
-                placeholder={"CF_DNS_API_TOKEN=your-token"}
+                placeholder={t("servers.dnsCredsPlaceholder")}
                 onChange={(e) => setDnsCreds(e.target.value)}
               />
               <span style={{ fontSize: 11 }}>{t("servers.dnsCredsHint")}</span>

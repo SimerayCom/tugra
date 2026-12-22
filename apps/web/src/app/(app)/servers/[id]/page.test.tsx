@@ -273,6 +273,26 @@ describe("server detail feedback", () => {
     await waitFor(() => expect(set).toHaveBeenCalledWith("s1", true));
   });
 
+  it("taking the protection off asks first, naming what reaches the server again; cancelling changes nothing", async () => {
+    nav.tab = "maintenance";
+    stubs.fns.getServer = async () => server({ canWrite: true, bulkProtected: true });
+    const set = vi.fn(async () => ({ ok: true }));
+    stubs.fns.setServerProtection = set;
+    mount();
+    const box = (await screen.findByRole("checkbox", { name: "Protect this server from fleet-wide operations" })) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    const first = await screen.findByRole("dialog");
+    expect(first).toHaveTextContent(/bulk commands, fleet OS updates, automatic cleanup and automatic agent updates/);
+    fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(set).not.toHaveBeenCalled();
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove protection" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("s1", false));
+  });
+
   const pkgInfo = (o: Record<string, unknown> = {}) => ({
     supported: true, manager: "apt", checkFailed: false, rebootRequired: false, count: 1, dpkgInterrupted: null, applyRunning: false,
     packages: [{ name: "openssl", current: "1", candidate: "2" }], ...o,
