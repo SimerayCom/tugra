@@ -21,6 +21,9 @@ const swarmServiceLabel = "com.docker.swarm.service.name"
 
 var swarmIDRe = regexp.MustCompile(`^[a-z0-9]{10,64}$`)
 
+// swarmTaskNameRe is the container name of a task, `<service>.<slot>.<task id>`.
+var swarmTaskNameRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_-]{0,62})\.[0-9]{1,6}\.[a-z0-9]{10,64}$`)
+
 // resolveSwarmTask returns the running task container of the service `ref`. Swarm keeps the exited containers of earlier tasks, so only
 // running ones count: none running is ErrNotRunning when old tasks exist, several (replicas) is ErrAmbiguous.
 func resolveSwarmTask(ctx context.Context, ref, dockerPath string, env []string) (string, error) {
@@ -194,6 +197,22 @@ func (v *volRunner) requireLocalSwarm(ctx context.Context, s *volSource) error {
 	}
 	v.localSwarm[s.Swarm.ServiceID] = true
 	return nil
+}
+
+// resolveSource is ResolveVolume for this run: once a source turned out to be a Swarm service it is looked up as that service, because the
+// task container a --map names is gone after the run itself scaled the service to zero.
+func (v *volRunner) resolveSource(ctx context.Context, tg Target) (*volSource, error) {
+	if service := v.swarmOf[tg.ItemRef]; service != "" {
+		return resolveSwarmVolume(ctx, tg, service, v.dockerPath, v.dockerEnv)
+	}
+	src, err := ResolveVolume(ctx, tg, v.overrides[tg.ItemRef], v.dockerPath, v.dockerEnv)
+	if err == nil && src.Swarm != nil {
+		if v.swarmOf == nil {
+			v.swarmOf = map[string]string{}
+		}
+		v.swarmOf[tg.ItemRef] = src.Name
+	}
+	return src, err
 }
 
 // scaleService sets the replica count of the service and, for zero, waits until its last task container is gone.

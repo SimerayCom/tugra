@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +27,7 @@ type vctr struct {
 	exit            int
 	started, finish string
 	mounts          []dockerMount
+	service         string // the Swarm service it is a task of
 }
 
 // volDocker stubs runDocker for the volume arm: ps -a, inspect, `ps -q --filter volume=`, helper runs and stop/start.
@@ -55,6 +57,9 @@ func (d *volDocker) install(t *testing.T) {
 			return nil, "", fmt.Errorf("short argv")
 		}
 		if d.swarm != nil {
+			if d.swarm.replicas == 0 { // Swarm removes the task containers of a service that was scaled to zero
+				d.ctrs = slices.DeleteFunc(d.ctrs, func(c *vctr) bool { return c.service != "" })
+			}
 			if out, stderr, err, ok := d.swarm.answer(argv); ok {
 				return out, stderr, err
 			}
@@ -81,8 +86,12 @@ func (d *volDocker) install(t *testing.T) {
 			for _, c := range d.ctrs {
 				if c.id == id {
 					ms, _ := json.Marshal(c.mounts)
-					j := fmt.Sprintf(`{"Id":%q,"Name":"/%s","Image":"sha256:img1","State":{"Running":%v,"Paused":false,"Restarting":false,"ExitCode":%d,"StartedAt":%q,"FinishedAt":%q},"Config":{"Image":%q,"Env":[],"Labels":{}},"Mounts":%s}`,
-						c.id, c.name, c.running, c.exit, c.started, c.finish, c.image, ms)
+					labels := "{}"
+					if c.service != "" {
+						labels = fmt.Sprintf(`{%q:%q}`, swarmServiceLabel, c.service)
+					}
+					j := fmt.Sprintf(`{"Id":%q,"Name":"/%s","Image":"sha256:img1","State":{"Running":%v,"Paused":false,"Restarting":false,"ExitCode":%d,"StartedAt":%q,"FinishedAt":%q},"Config":{"Image":%q,"Env":[],"Labels":%s},"Mounts":%s}`,
+						c.id, c.name, c.running, c.exit, c.started, c.finish, c.image, labels, ms)
 					return []byte(j), "", nil
 				}
 			}

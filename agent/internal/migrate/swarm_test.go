@@ -255,3 +255,52 @@ func TestASwarmServiceProvenLocalStaysProvenAfterThisRunStoppedIt(t *testing.T) 
 		}
 	}
 }
+
+const swarmTaskName = swarmSvc + ".1.k9x8c7v6b5n4m3l2k1j0h9g8f"
+
+func webTask() *vctr {
+	return &vctr{id: appCtrID, name: swarmTaskName, image: "ghcr.io/x/web:1", running: true, service: swarmSvc,
+		mounts: []dockerMount{{Type: "volume", Name: "shop-web-data", Destination: "/var/www/data"}}}
+}
+
+// Swarm starts a new task the moment one is stopped, so a task container picked with --map must be stopped through its service too.
+func TestResolveVolumeOfAMappedSwarmTaskIsTheService(t *testing.T) {
+	d := &volDocker{swarm: webService(), ctrs: []*vctr{webTask()}}
+	d.install(t)
+	tg := appVolTarget("another-ref")
+	for _, replicas := range []int{2, 0} { // at zero the task is gone, and its name still names the service
+		d.swarm.replicas = replicas
+		vs, err := ResolveVolume(context.Background(), tg, swarmTaskName, "docker", nil)
+		if err != nil || vs.Swarm == nil || vs.Swarm.ServiceID != swarmSvcID || vs.VolumeName != "shop-web-data" {
+			t.Fatalf("replicas=%d: %+v %v", replicas, vs, err)
+		}
+	}
+	if len(d.ctrs) != 0 {
+		t.Fatal("the fake kept the task of a stopped service")
+	}
+	for _, gone := range []string{"dokploy-postgres.1.k9x8c7v6b5n4m3l2k1j0h9g8f", "web.1", appCtrID} {
+		if vs, err := ResolveVolume(context.Background(), tg, gone, "docker", nil); err == nil {
+			t.Errorf("--map to %s resolved: %+v", gone, vs)
+		}
+	}
+	// a worker node cannot read or scale the service: refused, never stopped as a plain container
+	d.ctrs, d.swarm.replicas, d.swarm.name = []*vctr{webTask()}, 2, "elsewhere"
+	if vs, err := ResolveVolume(context.Background(), tg, swarmTaskName, "docker", nil); err == nil {
+		t.Fatalf("resolved without its service: %+v", vs)
+	}
+}
+
+func TestVolumeRunCopiesAMappedSwarmTaskAfterItIsGone(t *testing.T) {
+	swarmPoll = time.Millisecond
+	for _, picked := range []string{swarmTaskName, appCtrID} {
+		hub := streamHubWith(t, withPolicy(appRow)) // the item's own reference matches nothing here
+		d := &volDocker{swarm: webService(), invOut: invFor(3000), ctrs: []*vctr{webTask()}}
+		out, code, _ := runStream(t, hub, d, streamBytes(3000), "--stop-source", "--map", "volume:srv1:5f3a9c:data="+picked)
+		if code != exitOK || out.Items[0].State != "volume-applied" {
+			t.Errorf("--map %s: code=%d %+v", picked, code, out.Items)
+		}
+		if got := strings.Join(d.swarm.scales, " "); got != swarmSvcID+"=0" || len(d.stopCalls) != 0 || len(d.ctrs) != 0 {
+			t.Errorf("--map %s: scales=%s stops=%v tasks=%d", picked, got, d.stopCalls, len(d.ctrs))
+		}
+	}
+}

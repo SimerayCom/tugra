@@ -104,6 +104,12 @@ func ResolveVolume(ctx context.Context, tg Target, override, dockerPath string, 
 	if err == ErrNotFound && override == "" && !isServiceVolume(tg) && !isForbiddenName(sourceRef) {
 		return resolveSwarmVolume(ctx, tg, sourceRef, dockerPath, env)
 	}
+	if err == ErrNotFound && override != "" {
+		// Swarm removes the task containers of a stopped service, so a rerun with the same --map finds none: the task name still names the service.
+		if m := swarmTaskNameRe.FindStringSubmatch(override); m != nil && !isForbiddenName(m[1]) && !isForbiddenName(sourceRef) {
+			return resolveSwarmVolume(ctx, tg, m[1], dockerPath, env)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -117,6 +123,11 @@ func ResolveVolume(ctx context.Context, tg Target, override, dockerPath string, 
 	name := strings.TrimPrefix(info.Name, "/")
 	if isForbiddenName(name) || isForbiddenName(sourceRef) || isForbiddenName(info.Config.Labels[swarmServiceLabel]) {
 		return nil, ErrForbidden
+	}
+	if service := info.Config.Labels[swarmServiceLabel]; service != "" {
+		// A task of a Swarm service, however it was picked (--map too): Swarm replaces a stopped task at once, and the old and the new one
+		// would then write to the volume during the copy. Only the service can be stopped.
+		return resolveSwarmVolume(ctx, tg, service, dockerPath, env)
 	}
 	match := matchMount(info.Mounts, tg)
 	if match == nil {

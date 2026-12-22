@@ -44,7 +44,8 @@ type volRunner struct {
 	policy     VxPolicy
 	overrides  map[string]string
 	usedIDs    map[string]string
-	localSwarm map[string]bool // Swarm services proven to run on this node (see requireLocalSwarm)
+	swarmOf    map[string]string // item -> the Swarm service that holds its volume (see resolveSource)
+	localSwarm map[string]bool   // Swarm services proven to run on this node (see requireLocalSwarm)
 	// parsed are the dump recipes that passed the contract check (the streamed dump lane builds its plan from them);
 	// sizes are this run's database size measurements by itemRef (the dump lane's estimate).
 	parsed map[string]*Parsed
@@ -123,7 +124,7 @@ func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volume
 		f.state, f.reason = "failed", "bad-target"
 		return f
 	}
-	src, err := ResolveVolume(ctx, tg, v.overrides[tg.ItemRef], v.dockerPath, v.dockerEnv)
+	src, err := v.resolveSource(ctx, tg)
 	if err == nil {
 		err = v.requireLocalSwarm(ctx, src)
 	}
@@ -163,7 +164,7 @@ func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volume
 			return f
 		}
 		f.stopped = src
-		fresh, rerr := ResolveVolume(ctx, tg, v.overrides[tg.ItemRef], v.dockerPath, v.dockerEnv)
+		fresh, rerr := v.resolveSource(ctx, tg)
 		if rerr != nil || fresh.ContainerID != src.ContainerID {
 			f.state, f.reason = "failed", "stop-failed"
 			return f
@@ -570,7 +571,7 @@ func (v *volRunner) runOne(ctx context.Context, tg Target) (res itemResult) {
 	res.Parts, res.RawBytes = sr.Parts, sr.RawBytes
 
 	// Re-prove quiescence AFTER the last byte; the hub compares this with the begin-time fingerprint.
-	after, aerr := ResolveVolume(ctx, tg, v.overrides[tg.ItemRef], v.dockerPath, v.dockerEnv)
+	after, aerr := v.resolveSource(ctx, tg)
 	if aerr != nil || after.ContainerID != src.ContainerID || after.State.Running || after.State.Restarting || after.State.Paused {
 		res.State, res.Reason = "volume-diverged", "source-restarted"
 		return res
