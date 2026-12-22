@@ -1,6 +1,6 @@
-import { Controller, Get, Query, Res } from "@nestjs/common";
+import { Controller, Get, Query, Req, Res } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { CookieResponse, setAuthCookies } from "../common/cookies";
+import { clearOauthStateCookie, CookieResponse, parseCookies, setAuthCookies, setOauthStateCookie, TG_OAUTH_STATE } from "../common/cookies";
 import { OidcService } from "./oidc.service";
 
 /** Minimal Express response shape we use (avoids a hard @types/express dependency). */
@@ -32,17 +32,31 @@ export class OidcController {
       res.redirect(`${this.web()}/login?error=sso_unconfigured`);
       return;
     }
-    res.redirect(await this.oidc.authorizeUrl());
+    const { url, nonce } = await this.oidc.begin();
+    setOauthStateCookie(res, nonce);
+    res.redirect(url);
   }
 
+  /**
+   * The browser-bound state cookie is single-use: it is cleared whatever the outcome. No cookie means the login was
+   * started on another host than HUB_PUBLIC_URL's (or it expired), so the login page can say that instead of the
+   * generic failure.
+   */
   @Get("callback")
   async callback(
     @Query("code") code: string,
     @Query("state") state: string,
+    @Req() req: { headers?: { cookie?: string | string[] } },
     @Res() res: RedirectResponse,
   ): Promise<void> {
+    const nonce = parseCookies(req.headers?.cookie)[TG_OAUTH_STATE];
+    clearOauthStateCookie(res);
+    if (!nonce) {
+      res.redirect(`${this.web()}/login?error=sso_origin`);
+      return;
+    }
     try {
-      const tokens = await this.oidc.handleCallback(code, state);
+      const tokens = await this.oidc.handleCallback(code, state, nonce);
       setAuthCookies(res, tokens);
       res.redirect(`${this.web()}/oauth/callback`);
     } catch {

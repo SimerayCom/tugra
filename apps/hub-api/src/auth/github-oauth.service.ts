@@ -1,8 +1,9 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
 import { AuthService, type TokenPair } from "./auth.service";
+import { bindNonce, isBoundTo } from "./oauth-state";
 
 const GH_AUTHORIZE = "https://github.com/login/oauth/authorize";
 const GH_TOKEN = "https://github.com/login/oauth/access_token";
@@ -22,11 +23,6 @@ function originOf(url: string): string {
   } catch {
     return "";
   }
-}
-
-/** What the signed state carries for a browser nonce (a hash, so the cookie value never reaches GitHub). */
-function bindNonce(nonce: string): string {
-  return createHash("sha256").update(nonce).digest("base64url");
 }
 
 /** GitHub OAuth: build the authorize URL and turn a callback code into Tugra tokens. */
@@ -93,10 +89,7 @@ export class GithubOAuthService {
         secret: this.config.get<string>("JWT_ACCESS_SECRET"),
       });
       if (payload.type !== "oauth_state") throw new Error("bad state type");
-      if (!nonce || !payload.bnd) throw new Error("state not bound to this browser");
-      const want = Buffer.from(payload.bnd);
-      const got = Buffer.from(bindNonce(nonce));
-      if (want.length !== got.length || !timingSafeEqual(want, got)) throw new Error("state binding mismatch");
+      if (!isBoundTo(payload.bnd, nonce)) throw new Error("state not bound to this browser");
     } catch {
       throw new BadRequestException("invalid oauth state");
     }

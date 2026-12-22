@@ -2,6 +2,7 @@ import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
 import { OidcService } from "./oidc.service";
 import { AuthService } from "./auth.service";
+import { bindNonce } from "./oauth-state";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 import { CryptoService } from "../crypto/crypto.service";
 import * as edition from "../common/edition";
@@ -77,9 +78,11 @@ function mockFetch(handlers: Record<string, unknown>) {
   }) as unknown as typeof fetch;
 }
 
-/** A state token the way authorizeUrl mints it. */
+const BROWSER = "browser-nonce";
+
+/** A state token the way begin() mints it for the browser holding `BROWSER` in its state cookie. */
 function stateWith(nonce: string): Promise<string> {
-  return jwt.signAsync({ type: "oidc_state", nonce }, { secret: SECRET, expiresIn: "10m" });
+  return jwt.signAsync({ type: "oidc_state", nonce, bnd: bindNonce(BROWSER) }, { secret: SECRET, expiresIn: "10m" });
 }
 
 describe("OidcService", () => {
@@ -101,9 +104,9 @@ describe("OidcService", () => {
     });
   });
 
-  describe("authorizeUrl", () => {
+  describe("begin", () => {
     it("builds the IdP authorize URL with a state JWT whose nonce matches the URL nonce", async () => {
-      const url = await make().svc.authorizeUrl();
+      const { url, nonce } = await make().svc.begin();
       const u = new URL(url);
       expect(u.origin + u.pathname).toBe(`${ISSUER}/authorize`);
       expect(u.searchParams.get("client_id")).toBe("cid");
@@ -112,15 +115,17 @@ describe("OidcService", () => {
       expect(u.searchParams.get("scope")).toBe("openid email profile");
       const urlNonce = u.searchParams.get("nonce")!;
       const state = u.searchParams.get("state")!;
-      const payload = await jwt.verifyAsync<{ type: string; nonce: string }>(state, { secret: SECRET });
+      const payload = await jwt.verifyAsync<{ type: string; nonce: string; bnd: string }>(state, { secret: SECRET });
       expect(payload.type).toBe("oidc_state");
       expect(payload.nonce).toBe(urlNonce); // the nonce is bound in the signed state, not just the URL
+      expect(payload.bnd).toBe(bindNonce(nonce)); // only the hash of the browser nonce leaves for the IdP
+      expect(url).not.toContain(nonce);
     });
 
     it("caches the discovery document across calls (no re-fetch)", async () => {
       const { svc } = make();
-      await svc.authorizeUrl();
-      await svc.authorizeUrl();
+      await svc.begin();
+      await svc.begin();
       expect(global.fetch).toHaveBeenCalledTimes(1); // discovery fetched once, then served from cache
     });
   });
@@ -130,7 +135,7 @@ describe("OidcService", () => {
       mockFetch({ ".well-known/openid-configuration": DISCOVERY, "/token": { id_token: "IDT", access_token: "AT" } });
       mockJwtVerify.mockResolvedValue({ payload: { nonce: "N1", email: "jane@corp.io", name: "Jane" } });
       const { svc, auth, crypto } = make({ oidcAllowedDomains: ["corp.io"] });
-      const pair = await svc.handleCallback("code123", await stateWith("N1"));
+      const pair = await svc.handleCallback("code123", await stateWith("N1"), BROWSER);
       expect(crypto.decrypt).toHaveBeenCalledWith("ENC"); // client secret decrypted only here
       expect(mockJwtVerify).toHaveBeenCalledWith("IDT", "JWKS_GETTER", { issuer: ISSUER, audience: "cid" });
       expect(auth.loginWithOidc).toHaveBeenCalledWith("jane@corp.io", "Jane", ["corp.io"]);
@@ -138,19 +143,29 @@ describe("OidcService", () => {
     });
 
     it("rejects a tampered/invalid state", async () => {
-      await expect(make().svc.handleCallback("code123", "not-a-valid-state")).rejects.toThrow(/state/);
+      await expect(make().svc.handleCallback("code123", "not-a-valid-state", BROWSER)).rejects.toThrow(/state/);
+    });
+
+    it("rejects a valid state replayed in a browser that did not start the login", async () => {
+      const { svc, auth } = make();
+      for (const browser of [undefined, "", "another-browser"]) {
+        await expect(svc.handleCallback("code123", await stateWith("N1"), browser)).rejects.toThrow(/state/);
+      }
+      const unbound = await jwt.signAsync({ type: "oidc_state", nonce: "N1" }, { secret: SECRET, expiresIn: "10m" });
+      await expect(svc.handleCallback("code123", unbound, BROWSER)).rejects.toThrow(/state/);
+      expect(auth.loginWithOidc).not.toHaveBeenCalled();
     });
 
     it("rejects when the id_token nonce does not match the state nonce (replay)", async () => {
       mockFetch({ ".well-known/openid-configuration": DISCOVERY, "/token": { id_token: "IDT" } });
       mockJwtVerify.mockResolvedValue({ payload: { nonce: "OTHER", email: "jane@corp.io" } });
-      await expect(make().svc.handleCallback("code123", await stateWith("N1"))).rejects.toThrow(/nonce/);
+      await expect(make().svc.handleCallback("code123", await stateWith("N1"), BROWSER)).rejects.toThrow(/nonce/);
     });
 
     it("rejects when signature verification fails", async () => {
       mockFetch({ ".well-known/openid-configuration": DISCOVERY, "/token": { id_token: "IDT" } });
       mockJwtVerify.mockRejectedValue(new Error("bad signature"));
-      await expect(make().svc.handleCallback("code123", await stateWith("N1"))).rejects.toThrow(/verification/);
+      await expect(make().svc.handleCallback("code123", await stateWith("N1"), BROWSER)).rejects.toThrow(/verification/);
     });
 
     it("falls back to the userinfo endpoint when the id_token omits email", async () => {
@@ -161,19 +176,31 @@ describe("OidcService", () => {
       });
       mockJwtVerify.mockResolvedValue({ payload: { nonce: "N1" } }); // no email claim
       const { svc, auth } = make();
-      await svc.handleCallback("code123", await stateWith("N1"));
+      await svc.handleCallback("code123", await stateWith("N1"), BROWSER);
       expect(auth.loginWithOidc).toHaveBeenCalledWith("bob@corp.io", "Bob", []);
     });
 
-    it("rejects when email_verified is explicitly false", async () => {
+    it.each([false, "false"])("rejects when the id_token says email_verified is %p", async (email_verified) => {
       mockFetch({ ".well-known/openid-configuration": DISCOVERY, "/token": { id_token: "IDT" } });
-      mockJwtVerify.mockResolvedValue({ payload: { nonce: "N1", email: "jane@corp.io", email_verified: false } });
-      await expect(make().svc.handleCallback("code123", await stateWith("N1"))).rejects.toThrow(/not verified/);
+      mockJwtVerify.mockResolvedValue({ payload: { nonce: "N1", email: "jane@corp.io", email_verified } });
+      await expect(make().svc.handleCallback("code123", await stateWith("N1"), BROWSER)).rejects.toThrow(/not verified/);
+    });
+
+    it.each([false, "false"])("rejects when the email comes from userinfo and that says email_verified is %p", async (email_verified) => {
+      mockFetch({
+        ".well-known/openid-configuration": DISCOVERY,
+        "/token": { id_token: "IDT", access_token: "AT" },
+        "/userinfo": { email: "bob@corp.io", email_verified },
+      });
+      mockJwtVerify.mockResolvedValue({ payload: { nonce: "N1" } });
+      const { svc, auth } = make();
+      await expect(svc.handleCallback("code123", await stateWith("N1"), BROWSER)).rejects.toThrow(/not verified/);
+      expect(auth.loginWithOidc).not.toHaveBeenCalled();
     });
 
     it("rejects an in-flight callback once SSO has been disabled (state still valid, but isConfigured=false)", async () => {
       const { svc } = make({ oidcEnabled: false });
-      await expect(svc.handleCallback("code123", await stateWith("N1"))).rejects.toThrow(/not enabled/);
+      await expect(svc.handleCallback("code123", await stateWith("N1"), BROWSER)).rejects.toThrow(/not enabled/);
     });
 
     it("rejects a discovery document whose endpoint points at a blocked (internal/metadata) address", async () => {
@@ -185,7 +212,7 @@ describe("OidcService", () => {
       mockAssertSafeUrl.mockImplementation(async (url: string) => {
         if (url.includes("169.254.169.254")) throw new Error("blocked address");
       });
-      await expect(make().svc.handleCallback("code123", await stateWith("N1"))).rejects.toThrow(/endpoint is not allowed/);
+      await expect(make().svc.handleCallback("code123", await stateWith("N1"), BROWSER)).rejects.toThrow(/endpoint is not allowed/);
     });
   });
 });

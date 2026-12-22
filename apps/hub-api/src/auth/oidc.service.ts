@@ -4,6 +4,7 @@ import { JwtService } from "@nestjs/jwt";
 import { randomBytes } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { AuthService, type TokenPair } from "./auth.service";
+import { bindNonce, isBoundTo } from "./oauth-state";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { assertSafeUrl, allowPrivateTargets } from "../notifications/safe-url";
@@ -63,14 +64,16 @@ export class OidcService {
     return `${hub.replace(/\/$/, "")}/auth/oidc/callback`;
   }
 
-  /** Build the IdP authorize URL. The state is a short-lived signed JWT carrying the nonce (stateless
-   *  CSRF + replay binding); the nonce is echoed to the IdP and later matched against the id_token. */
-  async authorizeUrl(): Promise<string> {
+  /** Start a login: the IdP authorize URL. The state is a short-lived signed JWT carrying the id_token nonce (echoed
+   *  to the IdP, later matched against the id_token) and a hash of `nonce`, a random browser nonce the caller sets as
+   *  an httpOnly cookie, so only the browser that started the login can finish it (as in GithubOAuthService.begin). */
+  async begin(): Promise<{ url: string; nonce: string }> {
     const s = await this.settings.get();
     const disc = await this.discover(s.oidcIssuer!);
-    const nonce = randomBytes(16).toString("base64url");
+    const idNonce = randomBytes(16).toString("base64url");
+    const nonce = randomBytes(32).toString("base64url");
     const state = await this.jwt.signAsync(
-      { type: "oidc_state", nonce },
+      { type: "oidc_state", nonce: idNonce, bnd: bindNonce(nonce) },
       { secret: this.config.get<string>("JWT_ACCESS_SECRET"), expiresIn: "10m" },
     );
     const params = new URLSearchParams({
@@ -79,12 +82,13 @@ export class OidcService {
       response_type: "code",
       scope: SCOPES,
       state,
-      nonce,
+      nonce: idNonce,
     });
-    return `${disc.authorization_endpoint}?${params.toString()}`;
+    return { url: `${disc.authorization_endpoint}?${params.toString()}`, nonce };
   }
 
-  async handleCallback(code: string, state: string): Promise<TokenPair> {
+  /** `browserNonce` is the value of the browser's state-binding cookie (undefined when the browser sent none). */
+  async handleCallback(code: string, state: string, browserNonce: string | undefined): Promise<TokenPair> {
     // Re-check on the callback too — not just at start(). A signed state is valid for 10 minutes, so an
     // owner disabling SSO must terminate an in-flight login, not just new
     // authorize attempts.
@@ -92,10 +96,11 @@ export class OidcService {
 
     let nonce: string;
     try {
-      const payload = await this.jwt.verifyAsync<{ type?: string; nonce?: string }>(state, {
+      const payload = await this.jwt.verifyAsync<{ type?: string; nonce?: string; bnd?: string }>(state, {
         secret: this.config.get<string>("JWT_ACCESS_SECRET"),
       });
       if (payload.type !== "oidc_state" || !payload.nonce) throw new Error("bad state");
+      if (!isBoundTo(payload.bnd, browserNonce)) throw new Error("state not bound to this browser");
       nonce = payload.nonce;
     } catch {
       throw new BadRequestException("invalid sso state");
@@ -128,16 +133,17 @@ export class OidcService {
       throw new BadRequestException("sso token verification failed");
     }
     if (claims.nonce !== nonce) throw new BadRequestException("sso nonce mismatch");
-    if (claims.email_verified === false) throw new BadRequestException("sso email is not verified");
+    this.assertEmailNotUnverified(claims.email_verified);
 
     // Prefer the id_token's email/name; fall back to the userinfo endpoint if the id_token omits email.
     let email = typeof claims.email === "string" ? claims.email : undefined;
     let name = typeof claims.name === "string" ? claims.name : undefined;
     if (!email && tokens.access_token && disc.userinfo_endpoint) {
       await this.assertEndpointSafe(disc.userinfo_endpoint);
-      const info = await this.fetchJson<{ email?: string; name?: string }>(disc.userinfo_endpoint, {
+      const info = await this.fetchJson<{ email?: string; email_verified?: unknown; name?: string }>(disc.userinfo_endpoint, {
         headers: { authorization: `Bearer ${tokens.access_token}` },
       });
+      this.assertEmailNotUnverified(info.email_verified);
       email = info.email;
       name = name ?? info.name;
     }
@@ -145,6 +151,12 @@ export class OidcService {
 
     const allowedDomains = (s.oidcAllowedDomains ?? []).map((d) => d.trim().toLowerCase()).filter(Boolean);
     return this.auth.loginWithOidc(email, name, allowedDomains);
+  }
+
+  /** Refuse an email the IdP itself marks unverified (some send the claim as a string); an absent claim is accepted,
+   *  as several providers never send it. */
+  private assertEmailNotUnverified(verified: unknown): void {
+    if (verified === false || verified === "false") throw new BadRequestException("sso email is not verified");
   }
 
   // ---- discovery / JWKS / HTTP -------------------------------------------------

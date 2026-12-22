@@ -47,6 +47,8 @@ export default function LoginPage() {
     if (e === "oauth_unconfigured") setErr(t("auth.oauthUnconfigured"));
     else if (e === "oauth_origin") setErr(t("auth.oauthOrigin"));
     else if (e === "sso_unconfigured") setErr(t("auth.ssoUnconfigured"));
+    else if (e === "sso_origin") setErr(t("auth.ssoOrigin"));
+    else if (e === "sso") setErr(t("auth.ssoError"));
     else if (e) setErr(t("auth.oauthError"));
     setInvite(params.get("invite") ?? "");
     setNext(safeNextPath(params.get("next")));
