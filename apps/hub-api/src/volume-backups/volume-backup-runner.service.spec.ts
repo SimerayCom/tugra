@@ -82,6 +82,25 @@ describe("VolumeBackupRunnerService.runBackup — aggregated notification", () =
     return { svc, fireForEvent };
   }
 
+  it("a restore running on a volume: a scheduled run leaves that volume out, a manual one is refused before anything starts", async () => {
+    const send = jest.fn(sized(10));
+    const { svc } = make(send);
+    let done!: () => void;
+    const target = "tugra_appv_app1_data";
+    const restoring = svc.whileOverwriting(app.serverId, target, () => new Promise<void>((r) => (done = r)));
+    await expect(svc.whileOverwriting(app.serverId, target, async () => undefined)).rejects.toThrow(/already running for this volume/);
+    await expect(svc.runBackup("app1", "u1")).rejects.toMatchObject({ response: { code: "volume_restore_running" } });
+    expect(send).not.toHaveBeenCalled();
+    await svc.runBackup("app1", "scheduler");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][1]).toContain("tugra_appv_app1_cache");
+    done();
+    await restoring;
+    send.mockClear();
+    await svc.runBackup("app1", "scheduler");
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it("fires volume_backup_success with the SUMMED, stringified size when every volume succeeds", async () => {
     const { svc, fireForEvent } = make(jest.fn(sized(1048576)));
     await svc.runBackup("app1", "u1");
@@ -178,6 +197,12 @@ describe("VolumeBackupRunnerService — persisted run outcome + throttle", () =>
     );
     return { svc, update, fireForEvent, alerts };
   }
+
+  it("a backup the host refused because the volume is being restored is FAILED and says why", async () => {
+    const { svc, update } = makeCapture(jest.fn().mockResolvedValue({ exitCode: 76, output: "TUGRA_VOLUME_BUSY: a restore or import is running on it" }));
+    await svc.runBackup("app1", "u1");
+    expect(update.mock.calls[0][0].data).toMatchObject({ status: "FAILED", exitCode: 76, errorTail: expect.stringMatching(/a restore or import is running on this volume: it was not backed up/) });
+  });
 
   it("SUCCESS volume whose output was cut: measured again (in the volume backups' folder), and when that fails the row says why", async () => {
     const cut = { exitCode: 0, output: "noise\n…(truncated)" };

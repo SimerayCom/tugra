@@ -4,7 +4,7 @@ import type { PrismaService } from "../prisma/prisma.service";
 import type { TeamAccessService } from "../common/team-access.service";
 import type { AuditService } from "../audit/audit.service";
 import type { AgentWsServer } from "../agent-gateway/agent-ws.server";
-import type { VolumeBackupRunnerService } from "./volume-backup-runner.service";
+import { VolumeBackupRunnerService } from "./volume-backup-runner.service";
 import type { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
 import type { BackupAlertsService } from "../backups/backup-alerts.service";
 
@@ -31,7 +31,7 @@ function make(opts: { app?: Record<string, unknown> | null; requirePermThrows?: 
 
   const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
   const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }) } as unknown as AgentWsServer;
-  const runner = {} as unknown as VolumeBackupRunnerService;
+  const runner = { whileOverwriting: passThrough } as unknown as VolumeBackupRunnerService;
   const scheduler = {} as unknown as VolumeBackupSchedulerService;
 
   const service = new VolumeBackupsService(prisma, access, audit, agentWs, runner, scheduler, fakeAlerts);
@@ -39,6 +39,9 @@ function make(opts: { app?: Record<string, unknown> | null; requirePermThrows?: 
 }
 
 const input = { volumeName: "data", url: "https://x.example/dump.tar.gz", gzip: true, encrypted: false } as const;
+
+/** The runner's one-restore-per-volume guard, not under test here. */
+const passThrough = (_server: string, _target: string, fn: () => Promise<unknown>) => fn();
 
 describe("VolumeBackupsService.importFromUrl", () => {
   it("requires the backups permission — nothing is dispatched otherwise", async () => {
@@ -125,7 +128,10 @@ describe("VolumeBackupsService.restore", () => {
     } as unknown as TeamAccessService;
     const sendCommand = opts.sendImpl ? jest.fn(opts.sendImpl) : jest.fn().mockResolvedValue(opts.send ?? { exitCode: 0, output: "TUGRA_RESTORE_OK" });
     const agentWs = { sendCommand } as unknown as AgentWsServer;
-    const runner = { destinationSpecById: jest.fn().mockResolvedValue({ type: "LOCAL", encryption: { enabled: false, key: "" } }) } as unknown as VolumeBackupRunnerService;
+    // the real runner's guard, so two restores of one volume meet it
+    const runner = Object.assign(new VolumeBackupRunnerService({} as never, {} as never, {} as never, {} as never, {} as never, {} as never), {
+      destinationSpecById: jest.fn().mockResolvedValue({ type: "LOCAL", encryption: { enabled: false, key: "" } }),
+    });
     const service = new VolumeBackupsService(prisma, access, audit, agentWs, runner, {} as unknown as VolumeBackupSchedulerService, fakeAlerts);
     return { service, agentWs, audit };
   }
@@ -133,6 +139,11 @@ describe("VolumeBackupsService.restore", () => {
   it("an overwrite whose rollback also failed (70) says the app was left stopped and where the old data is", async () => {
     const t = setup({ send: { exitCode: 70, output: "TUGRA_RESTORE_RECOVERY_REQUIRED\nTUGRA_QUIESCE left stopped" } });
     await expect(t.service.restore("u1", "a1", "vb1")).rejects.toThrow(/could not roll back, so the app's containers that use the volume were left stopped\. Recover the volume from docker volume tugra_restore_rb_/);
+  });
+
+  it("the volume is in use by a backup (76): 409, nothing was changed, never 'uncertain'", async () => {
+    const t = setup({ send: { exitCode: 76, output: "TUGRA_VOLUME_BUSY: a backup, restore or import is running on it" } });
+    await expect(t.service.restore("u1", "a1", "vb1")).rejects.toMatchObject({ status: 409, response: { code: "volume_busy", message: expect.stringMatching(/nothing was changed/) } });
   });
 
   it("restored but a stopped container did not start again (75): says so, never 'failed' or 'uncertain'", async () => {
@@ -295,7 +306,7 @@ describe("VolumeBackupsService.exportUrl", () => {
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue("OWNER"), requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = { sendCommand: jest.fn().mockResolvedValue(sendResult) } as unknown as AgentWsServer;
-    const runner = { destinationSpecById: jest.fn().mockResolvedValue(dest) } as unknown as VolumeBackupRunnerService;
+    const runner = { whileOverwriting: passThrough, destinationSpecById: jest.fn().mockResolvedValue(dest) } as unknown as VolumeBackupRunnerService;
     const service = new VolumeBackupsService(prisma, access, audit, agentWs, runner, {} as unknown as VolumeBackupSchedulerService, fakeAlerts);
     return { service, agentWs, audit };
   }
@@ -372,7 +383,7 @@ describe("VolumeBackupsService — app move interplay", () => {
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue("OWNER"), requireResourceAccess: jest.fn().mockResolvedValue(undefined), membershipPermissions: jest.fn().mockResolvedValue(new Set(["backups"])) } as unknown as TeamAccessService;
     const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }) } as unknown as AgentWsServer;
-    const runner = { destinationSpecById: jest.fn().mockResolvedValue(over.dest ?? { type: "LOCAL", encryption: { enabled: false, key: "" } }), runBackup: jest.fn().mockResolvedValue([]) } as unknown as VolumeBackupRunnerService;
+    const runner = { whileOverwriting: passThrough, destinationSpecById: jest.fn().mockResolvedValue(over.dest ?? { type: "LOCAL", encryption: { enabled: false, key: "" } }), runBackup: jest.fn().mockResolvedValue([]) } as unknown as VolumeBackupRunnerService;
     const service = new VolumeBackupsService(prisma, access, { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService, agentWs, runner, {} as unknown as VolumeBackupSchedulerService, fakeAlerts);
     return { service, agentWs, runner };
   }

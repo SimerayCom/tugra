@@ -48,6 +48,8 @@ export function volumeBackupPath(appId: string, volumeName: string, filename: st
 const gpgEncrypt = (_dest: DestinationSpec): string => GPG_ENCRYPT;
 const gpgDecrypt = (_dest: DestinationSpec): string => GPG_DECRYPT;
 
+const safe = (s: string): string => s.replace(/[^A-Za-z0-9_.-]/g, "_");
+
 export function buildVolumeBackupScript(
   appId: string,
   volumeName: string,
@@ -59,8 +61,31 @@ export function buildVolumeBackupScript(
   // "stop": the containers that mount the volume are stopped for the copy (a consistent copy, at the cost of the app's downtime for it)
   quiesce: VolumeBackupQuiesce = "none",
 ): string {
-  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, quiesce === "stop" ? quiesceLines(dockerVolume, sizeNonce ?? "run") : quiesceRecoverLines(dockerVolume), sizeNonce);
+  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, [...volumeLockLines(dockerVolume, "shared"), ...(quiesce === "stop" ? quiesceLines(dockerVolume, sizeNonce ?? "run") : quiesceRecoverLines(dockerVolume))], sizeNonce);
 }
+
+/** Exit code of a script that found its volume (or dump) in use by another backup or restore: it stopped before touching anything. */
+export const VOLUME_BUSY_EXIT = 76;
+/** Where the locks live (one empty file per volume or dump); TUGRA_VOL_LOCK_DIR only for tests. */
+export const VOLUME_LOCK_DIR = `"\${TUGRA_VOL_LOCK_DIR:-${VOL_BACKUP_DIR}/.locks}"`;
+
+/**
+ * Hold a volume for the rest of the script: "shared" for a backup (backups of one volume may overlap), "exclusive" for a restore or an
+ * import, which overwrite it. A copy read while the volume is replaced is half old, half new, and its stop-copy-start would start the app
+ * mid-overwrite. The lock is the kernel's (flock on descriptor 9), on the host: it also covers a run the hub lost track of (a timeout, a
+ * hub restart) and another app on the same volume, and it is gone the moment the script and its children are, however they ended: a script the
+ * agent kills lets it go although a helper container the daemon runs may still be writing. Never
+ * waits: a held one ends the script with VOLUME_BUSY_EXIT. A host without flock runs unlocked, as before (the hub's own guard remains).
+ */
+export function volumeLockLines(name: string, mode: "shared" | "exclusive"): string[] {
+  const file = `${VOLUME_LOCK_DIR}/${safe(name)}.lock`;
+  return [
+    `if command -v flock >/dev/null 2>&1 && mkdir -p ${VOLUME_LOCK_DIR} 2>/dev/null && { exec 9>>${file}; } 2>/dev/null; then flock ${mode === "shared" ? "-s" : "-x"} -n 9 || [ $? -ne 1 ] || { echo "TUGRA_VOLUME_BUSY: ${mode === "shared" ? "a restore or import" : "a backup, restore or import"} is running on it" >&2; exit ${VOLUME_BUSY_EXIT}; }; fi`,
+  ];
+}
+/** The lock name of a compose service's database dump (a dump and its restore, not a volume). Kept apart from volumes by its leading dot, which
+ *  no docker volume name has. */
+const dumpLockName = (project: string, service: string): string => `.dump.${project}.${service}`;
 
 /** How a volume backup treats the app while it copies: "none" copies the live volume (a crash-consistent copy at best), "stop" stops it. */
 export const VOLUME_BACKUP_QUIESCE = ["none", "stop"] as const;
@@ -93,7 +118,6 @@ export function quiesceLines(dockerVolume: string, runId: string): string[] {
 export const QUIESCE_DIR = `"\${TUGRA_QUIESCE_DIR:-${VOL_BACKUP_DIR}/.quiesce}"`;
 /** A marker older than this belongs to a run that is over (a backup run is cut off well before it): its containers may be started. */
 export const QUIESCE_STALE_MIN = 15;
-const safe = (s: string): string => s.replace(/[^A-Za-z0-9_.-]/g, "_");
 function quiesceMarker(dockerVolume: string, runId: string): string {
   return `${QUIESCE_DIR}/${safe(dockerVolume)}.${safe(runId)}.ids`;
 }
@@ -305,7 +329,8 @@ export function buildVolumeRestoreScript(
   // stop-copy-start does for a backup): an app writing into the volume while it is replaced leaves neither its data nor the backup's.
   // A container that does not start again ends the run with 75 (the data is restored; the app needs starting). A clustered app's
   // containers are not stopped (swarm would replace a stopped task at once): `stopContainers: false`.
-  const stage = stageBackup(appId, volumeName, filename, dest);
+  // the volume is held from after the download: a backup still running on it refuses the restore before anything is stopped or touched
+  const stage = [...stageBackup(appId, volumeName, filename, dest), ...volumeLockLines(dockerVolume, "exclusive")];
   if (opts.stopContainers === false) return [...stage, ...safeWipeExtract(dockerVolume, restoreId, "")].join("\n");
   const marker = quiesceMarker(dockerVolume, restoreId);
   // one EXIT trap, set before anything is stopped: the staged archive is removed and what was stopped is started again whatever fails;
@@ -324,7 +349,7 @@ export function buildVolumeRestoreScript(
     // A restore can outlast QUIESCE_STALE_MIN (a big volume): its marker is touched while it runs, so the stale scan of a backup of this
     // volume never takes it for an interrupted run and starts the app mid-overwrite. The loop goes with the script's process group when
     // the run is killed (the marker then ages into a normal stale one) and ends by itself once the marker is gone.
-    `if [ -f ${marker} ]; then ( while sleep "\${TUGRA_QUIESCE_KEEP_S:-${QUIESCE_KEEP_S}}"; do kill -0 $$ 2>/dev/null || exit 0; [ -f ${marker} ] || exit 0; touch ${marker}; done ) >/dev/null 2>&1 </dev/null & TUGRA_KEEP=$!; fi`,
+    `if [ -f ${marker} ]; then ( while sleep "\${TUGRA_QUIESCE_KEEP_S:-${QUIESCE_KEEP_S}}"; do kill -0 $$ 2>/dev/null || exit 0; [ -f ${marker} ] || exit 0; touch ${marker}; done ) >/dev/null 2>&1 </dev/null 9>&- & TUGRA_KEEP=$!; fi`,
     ...safeWipeExtract(dockerVolume, restoreId, ""),
   ].join("\n");
 }
@@ -391,7 +416,7 @@ export function buildComposeDumpScript(
   dest: DestinationSpec,
   sizeNonce?: string,
 ): string {
-  return streamToDestination(appId, itemName, filename, dest, `docker exec "$C" sh -c ${shq(dump.dump)} | ${DUMP_NONEMPTY}`, findServiceContainer(project, dump.service), sizeNonce);
+  return streamToDestination(appId, itemName, filename, dest, `docker exec "$C" sh -c ${shq(dump.dump)} | ${DUMP_NONEMPTY}`, [...volumeLockLines(dumpLockName(project, dump.service), "shared"), ...findServiceContainer(project, dump.service)], sizeNonce);
 }
 
 /**
@@ -416,6 +441,7 @@ export function buildComposeDumpRestoreScript(
 ): string {
   return [
     ...stageBackup(appId, itemName, filename, dest),
+    ...volumeLockLines(dumpLockName(project, dump.service), "exclusive"),
     ...findServiceContainer(project, dump.service),
     `if ! docker exec -i "$C" sh -c ${shq(dump.restore)} < "$TMP"; then echo "TUGRA_RESTORE_RECOVERY_REQUIRED service=${dump.service}" >&2; exit 70; fi`,
     "echo TUGRA_RESTORE_OK",
@@ -458,7 +484,7 @@ export function buildVolumeImportScript(
     `${decode.join(" | ")} > "$TMP"`,
   ];
   if (cap) lines.push(`if [ "$(wc -c < "$TMP")" -gt ${cap} ]; then echo "decoded volume exceeds the ${cap}-byte cap" >&2; exit 1; fi`);
-  lines.push(...safeWipeExtract(dockerVolume, restoreId, "--no-same-owner "));
+  lines.push(...volumeLockLines(dockerVolume, "exclusive"), ...safeWipeExtract(dockerVolume, restoreId, "--no-same-owner "));
   return lines.join("\n");
 }
 

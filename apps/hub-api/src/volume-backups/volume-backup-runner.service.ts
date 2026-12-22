@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { ConflictException, Injectable, Logger } from "@nestjs/common";
 import { Application, VolumeBackup } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -21,6 +21,7 @@ import {
   buildVolumeBackupScript,
   buildVolumeDeleteScript,
   dumpBackupFilename,
+  VOLUME_BUSY_EXIT,
   VOL_BACKUP_DIR,
   volumeBackupFilename,
   volumeBackupPath,
@@ -30,9 +31,37 @@ import {
  *  run that is over, and its containers are started (a live run's would be started mid-copy). The spec holds the two together. */
 export const BACKUP_TIMEOUT_MS = 300_000;
 
+/** What a backup or restore that met another one on the same volume says (the host's lock, see volumeLockLines). */
+export const VOLUME_BUSY_BACKUP = "a restore or import is running on this volume: it was not backed up; run the backup again when the restore has finished";
+
+/** What a restore of this item overwrites: the docker volume, or the dump's database. */
+export function overwriteTarget(appId: string, v: { name: string; dockerName: string; dump?: unknown }): string {
+  return v.dump ? `dump:${appId}:${v.name}` : v.dockerName;
+}
+
 @Injectable()
 export class VolumeBackupRunnerService {
   private readonly logger = new Logger(VolumeBackupRunnerService.name);
+
+  // What this hub is overwriting now (restore, import), by server and docker volume (or dump). The host's lock is what keeps a backup and a
+  // restore apart; this answers before anything is sent, and stands in on a host without flock.
+  private readonly overwriting = new Set<string>();
+
+  /** Run `fn` as the only restore or import of `target` on the server. */
+  async whileOverwriting<T>(serverId: string, target: string, fn: () => Promise<T>): Promise<T> {
+    const key = `${serverId}:${target}`;
+    if (this.overwriting.has(key)) throw new ConflictException("a restore is already running for this volume");
+    this.overwriting.add(key);
+    try {
+      return await fn();
+    } finally {
+      this.overwriting.delete(key);
+    }
+  }
+
+  private isOverwriting(app: Pick<Application, "id" | "serverId">, v: BackupVolume): boolean {
+    return this.overwriting.has(`${app.serverId}:${overwriteTarget(app.id, v)}`);
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -91,6 +120,10 @@ export class VolumeBackupRunnerService {
       );
       vols = vols.filter((v) => !carved.has(v.name));
     }
+    // A volume being restored is left out of a scheduled run (the next tick takes it); a manual run is told why before anything starts.
+    const busy = vols.filter((v) => this.isOverwriting(app, v));
+    if (busy.length && actor !== "scheduler") throw new ConflictException({ statusCode: 409, message: `a restore is running on ${busy.map((v) => v.name).join(", ")}: back up again when it has finished`, code: "volume_restore_running" });
+    vols = vols.filter((v) => !busy.includes(v));
     // A per-volume run keys its alert state on app+volume so two jobs of one app can never flap a shared key.
     const alertId = opts?.only && opts.only.length === 1 ? policyAlertId(app.id, opts.only[0]) : app.id;
     // A destination that cannot be resolved (encryption key missing/unreadable) fails closed. A manual run is told
@@ -136,6 +169,8 @@ export class VolumeBackupRunnerService {
       const sizeNonce = newSizeNonce();
       try {
         if (destError) throw new Error(destError);
+        // a restore that started while an earlier volume of this run was copied
+        if (this.isOverwriting(app, v)) throw new Error(VOLUME_BUSY_BACKUP);
         const r = await this.agentWs.sendCommand(
           app.serverId,
           v.dump
@@ -173,7 +208,7 @@ export class VolumeBackupRunnerService {
             sizeBytes: sz,
             sizeNote: size.sizeNote,
             exitCode: r.exitCode,
-            errorTail: ok ? null : gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets),
+            errorTail: ok ? null : r.exitCode === VOLUME_BUSY_EXIT ? VOLUME_BUSY_BACKUP : gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets),
             durationMs: completedAt.getTime() - startedAt,
             completedAt,
           },

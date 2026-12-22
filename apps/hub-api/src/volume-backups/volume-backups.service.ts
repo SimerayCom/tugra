@@ -13,8 +13,8 @@ import { appVolumeName } from "../deploy/deploy-script";
 import { backupVolumesOf } from "./backup-volumes";
 import { ComposeDumpSchema, ComposeDumpsSchema, composeDumpsProblem, parseComposeDumps, type ComposeDump } from "./compose-dumps";
 import { composeProject } from "../deploy/compose-script";
-import { QUIESCE_STALE_MIN, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
-import { VolumeBackupRunnerService } from "./volume-backup-runner.service";
+import { QUIESCE_STALE_MIN, VOLUME_BUSY_EXIT, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
+import { VolumeBackupRunnerService, overwriteTarget } from "./volume-backup-runner.service";
 import { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
 import { GIB, planRetention } from "../backups/retention";
@@ -92,6 +92,11 @@ function onOtherServer(b: { hostServerId?: string | null }, currentServerId: str
   return b.hostServerId != null && b.hostServerId !== currentServerId;
 }
 
+/** The host's lock was held: nothing was stopped or overwritten. */
+function volumeBusy(): ConflictException {
+  return new ConflictException({ statusCode: 409, message: "a backup, restore or import is running on this volume: nothing was changed; try again when it has finished", code: "volume_busy" });
+}
+
 @Injectable()
 export class VolumeBackupsService {
   constructor(
@@ -103,10 +108,6 @@ export class VolumeBackupsService {
     private readonly scheduler: VolumeBackupSchedulerService,
     private readonly alerts: BackupAlertsService,
   ) {}
-
-  // In-flight restores keyed by `${appId}:${volumeName}` — a second restore to the same volume is rejected
-  // (two concurrent wipe+extracts into one volume corrupt each other). Single-hub, in-memory by design.
-  private readonly restoreInFlight = new Set<string>();
 
   async backupNow(userId: string, appId: string): Promise<VolumeBackupView[]> {
     const app = await this.requireWrite(userId, appId);
@@ -142,17 +143,13 @@ export class VolumeBackupsService {
     await assertNoActiveMove(this.prisma, appId); // a move is copying these volumes: a restore would race the copy
     const backup = await this.prisma.volumeBackup.findFirst({ where: { id: backupId, appId } });
     if (!backup) throw new NotFoundException("backup not found");
-    // One restore per (app, volume) at a time — two concurrent wipe+extracts into the same volume corrupt
-    // each other.
     // The volume the data goes back into: a compose app's own named volume (its real docker name) and nothing else; a plain app's
     // declared volume, named as before (also one it no longer declares, as before).
     const item = backupVolumesOf(app, { composeOptIn: "all" }).find((v) => v.name === backup.volumeName);
     const target = item?.dockerName || (app.source === "COMPOSE" ? null : appVolumeName(app, backup.volumeName));
     if (!target && !item?.dump) throw new NotFoundException("this backup's volume is not one of the app's volumes any more");
-    const lockKey = `${appId}:${backup.volumeName}`;
-    if (this.restoreInFlight.has(lockKey)) throw new ConflictException("a restore is already running for this volume");
-    this.restoreInFlight.add(lockKey);
-    try {
+    // One restore or import per volume at a time (two concurrent wipe+extracts corrupt each other), and no backup of it meanwhile.
+    await this.runner.whileOverwriting(app.serverId, overwriteTarget(appId, item ?? { name: backup.volumeName, dockerName: target as string }), async () => {
       // Read from the backup's OWN destination, not the app's current one.
       const dest = await this.runner.destinationSpecById(backup.destinationId);
       // A LOCAL file lives on the disk of the server that ran the backup; after an app move that is no longer this
@@ -194,6 +191,7 @@ export class VolumeBackupsService {
       // CODE — not an end-of-output marker the agent's output cap could truncate away.
       if (r.exitCode !== 0) {
         await this.audit.log({ actor: userId, action: "app.volume_restore_failed", target: appId, meta: { backupId, restoreId, rbVolume, exitCode: r.exitCode } });
+        if (r.exitCode === VOLUME_BUSY_EXIT) throw volumeBusy();
         // 75 = restored, but a container stopped for it did not start again (its id stays recorded for the next run to retry)
         if (r.exitCode === 75) throw new BadGatewayException("the volume was restored, but a container of the app that was stopped for it did not start again; start or redeploy the app");
         // 5 + marker = the gpg preflight stopped it before anything was touched (no snapshot volume exists).
@@ -214,9 +212,7 @@ export class VolumeBackupsService {
         );
       }
       await this.audit.log({ actor: userId, action: "app.volume_restore", target: appId, meta: { backupId } });
-    } finally {
-      this.restoreInFlight.delete(lockKey);
-    }
+    });
   }
 
   /**
@@ -254,6 +250,7 @@ export class VolumeBackupsService {
    */
   async importFromUrl(userId: string, appId: string, input: VolumeImportFromUrlInput, opts: { timeoutMs?: number; maxDecodedBytes?: number } = {}): Promise<void> {
     const res = await this.importFromUrlDetailed(userId, appId, input, opts);
+    if (res.exitCode === VOLUME_BUSY_EXIT) throw volumeBusy();
     if (!res.ok) throw new BadGatewayException("volume import failed");
   }
 
@@ -274,7 +271,7 @@ export class VolumeBackupsService {
     // only one of the app's own volumes (a compose app's named volumes included, never an external one): no arbitrary-volume write
     const target = backupVolumesOf(app, { composeOptIn: "all" }).find((v) => v.name === input.volumeName && !v.dump);
     if (!target) throw new BadRequestException("unknown volume for this app");
-    const r = await this.agentWs.sendCommand(
+    const r = await this.runner.whileOverwriting(app.serverId, target.dockerName, () => this.agentWs.sendCommand(
       app.serverId,
       buildVolumeImportScript(target.dockerName, input.url, randomUUID().replace(/-/g, ""), {
         encrypted: input.encrypted,
@@ -284,7 +281,7 @@ export class VolumeBackupsService {
       }),
       "backup",
       opts.timeoutMs ?? 300_000,
-    );
+    ));
     // sendCommand resolves even on a non-zero exit (it only rejects on agent offline/timeout). A failed
     // import must NOT be reported as success — the script stages to a temp file so the volume is untouched
     // on a fetch/decode failure (see buildVolumeImportScript); surface the failure so the caller/UI learns.
