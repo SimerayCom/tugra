@@ -129,6 +129,9 @@ export interface ForeignApp {
   installCommand?: string;
   publishDirectory?: string; // static builds
   buildArgs?: Record<string, string>;
+  /** Compose app of a source whose API does not list compose volumes (Dokploy): where its services keep data, as `<service> <path in the container>`;
+   *  "unknown" = the file is in a repository or cannot be read. The data is never copied. */
+  composeData?: string[] | "unknown";
   composeFile?: string;
   processes?: Array<{ name: string; command: string; scale?: number }>; // Procfile web/worker/release
   privileged?: boolean;

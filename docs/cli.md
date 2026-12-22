@@ -23,6 +23,8 @@ The complete command list, configuration and token-security notes live in the pa
 
 ## Migrating from Coolify / Dokploy
 
+Step by step in the panel: [Move from Coolify](move-from-coolify.md), [Move from Dokploy](move-from-dokploy.md).
+
 (CapRover imports run from the web wizard, MCP or the REST API: see [Move from CapRover](move-from-caprover.md).)
 
 Two groups under `tugra import` cover a migration (procedure:

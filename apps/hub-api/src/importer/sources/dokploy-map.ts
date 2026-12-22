@@ -1,3 +1,4 @@
+import { parse as parseYaml } from "yaml";
 import { why } from "../reason";
 import type {
   ForeignApp,
@@ -602,6 +603,34 @@ function normalizeRepoFilePath(v?: string | null): string | undefined {
   return s && s !== "." ? s : undefined;
 }
 
+/** Where the services of a compose file keep data (named, anonymous and bind volumes; not the Docker socket). Anything it cannot read is "unknown". */
+export function composeDataPaths(composeFile: string | null | undefined): string[] | "unknown" {
+  if (!composeFile?.trim()) return "unknown";
+  let services: unknown;
+  try {
+    services = (parseYaml(composeFile, { merge: true, maxAliasCount: 50 }) as { services?: unknown } | null)?.services;
+  } catch {
+    return "unknown";
+  }
+  if (!services || typeof services !== "object") return "unknown";
+  const out = new Set<string>();
+  for (const [name, svc] of Object.entries(services as Record<string, { volumes?: unknown; extends?: unknown } | null>)) {
+    if (svc?.extends) return "unknown"; // the volumes of the extended service are not in this block
+    if (svc?.volumes == null) continue;
+    if (!Array.isArray(svc.volumes)) return "unknown";
+    for (const v of svc.volumes) {
+      const o = v && typeof v === "object" ? (v as { type?: unknown; source?: unknown; target?: unknown }) : null;
+      if (o ? o.type === "tmpfs" : typeof v !== "string") continue;
+      // `source:target[:mode]`; a `:` inside `${VAR:-default}` does not separate
+      const parts = o ? [] : String(v).split(/:(?![^{}]*\})/);
+      const target = o ? String(o.target ?? "") : parts.length > 1 ? parts[1] : parts[0];
+      const source = o ? String(o.source ?? "") : parts.length > 1 ? parts[0] : "";
+      if (target && !source.endsWith("docker.sock")) out.add(`${name} ${target}`);
+    }
+  }
+  return [...out].sort();
+}
+
 export function mapCompose(c: DokployCompose, serverRef?: string): ForeignApp {
   const raw = c.sourceType === "raw";
   const domains = withPrimary((c.domains ?? []).map(mapDomain).filter((d): d is ForeignDomain => !!d));
@@ -628,6 +657,7 @@ export function mapCompose(c: DokployCompose, serverRef?: string): ForeignApp {
     domains,
     env: mapEnvBlob(c.env),
     volumes: (c.mounts ?? []).map((m) => mapMount(m, c.appName)).filter((v): v is ForeignVolume => !!v),
+    composeData: composeDataPaths(raw ? c.composeFile : undefined),
     internalHost: c.appName,
     autoDeploy: c.autoDeploy ?? undefined,
     watchPaths: cleanStrings(c.watchPaths),

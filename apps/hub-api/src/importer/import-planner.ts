@@ -59,6 +59,13 @@ export function planImport(fleet: ForeignFleet, options: ImportOptions): ImportP
   const serviceItems = (fleet.services ?? []).map((svc) => planService(svc, treeRisk(fleet.projects, svc, "service.project")));
 
   const items = [...dbItems, ...volItems.values(), ...appItems, ...serviceItems];
+  if (options.sourceKind === "dokploy") {
+    // The freeze and the data steps find a resource by this name. One they cannot take would be left out of the copy without a word.
+    for (const it of [...appItems, ...dbItems]) {
+      const name = it.itemRef.split(":").slice(2).join(":");
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(name)) it.risks.push({ level: "blocker", code: "source.name.unsupported", message: `its Dokploy app name "${name.slice(0, 80)}" holds a character other than letters, digits, "-" and "_", so its data cannot be found on the source: leave it out, or recreate it in Dokploy under another app name` });
+    }
+  }
   const totals = {
     apps: fleet.apps.length,
     databases: fleet.databases.length,
@@ -208,6 +215,12 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
       const reasons = [...new Set(skippedOther.map((s) => s.reason))].sort().join(", ");
       risks.push({ level: "warn", code: "app.volume.skipped", message: `${skippedOther.length} mount(s) not declared (${reasons}) — recreate them on the target manually if needed` });
     }
+  }
+  if (app.composeData === "unknown") {
+    risks.push({ level: "warn", code: "app.volume.compose-data", message: "the compose file could not be read here, so its volumes are not listed: their data is not copied and they start empty. Copy the data yourself before the switch" });
+  } else if (app.composeData?.length) {
+    const d = app.composeData;
+    risks.push({ level: "warn", code: "app.volume.compose-data", message: `the data of ${d.length} compose volume(s) is not copied and they start empty (${d.slice(0, 10).join(", ")}${d.length > 10 ? ", ..." : ""}). Copy it yourself before the switch` });
   }
   const fileMounts = [...new Set(appVolumes.filter((v) => v.type === "file" && v.mountPath).map((v) => v.mountPath as string))].sort();
   if (!volumesCarried && fileMounts.length) {

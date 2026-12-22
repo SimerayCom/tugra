@@ -118,7 +118,7 @@ function Failure({ code, message, source, kind }: { code: ImportConnectFailureCo
       {message && (
         <MoreInfo label={t("import.test.details")} style={{ margin: "2px 0 12px" }}>
           <p style={{ margin: "0 0 6px", overflowWrap: "anywhere" }}>{message}</p>
-          <a href={guideUrl(kind === "caprover" ? "move-from-caprover" : "move-from-coolify")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.test.guide")}</a>
+          <a href={guideUrl(kind === "caprover" ? "move-from-caprover" : kind === "dokploy" ? "move-from-dokploy" : "move-from-coolify")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.test.guide")}</a>
         </MoreInfo>
       )}
     </div>

@@ -4,6 +4,7 @@ import {
   dokployEngine,
   dokployGit,
   mapApplication,
+  composeDataPaths,
   mapCompose,
   mapDatabase,
   commandLooksSecret,
@@ -393,5 +394,33 @@ describe("dokploy-map — notCarried (presence-only coverage)", () => {
     const fleet = buildDokployFleet(input);
     expect(fleet.warnings).toEqual([]);
     expect(fleet.apps[0].notCarried?.map((n) => n.field).sort()).toEqual(["buildSecrets", "customLabels"]);
+  });
+});
+
+describe("composeDataPaths", () => {
+  it("lists what every service mounts, in both forms, and leaves out the docker socket and tmpfs", () => {
+    const yaml = `
+services:
+  db:
+    image: postgres:16
+    volumes: ["dbdata:/var/lib/postgresql/data", "\${DATA:-/srv/x}:/x:ro"]
+  web:
+    image: web:1
+    volumes:
+      - ../files/uploads:/app/uploads
+      - /anon
+      - /var/run/docker.sock:/var/run/docker.sock
+      - { type: volume, source: cache, target: /cache }
+      - { type: tmpfs, target: /tmp }
+  job:
+    image: job:1
+volumes: { dbdata: {}, cache: {} }
+`;
+    expect(composeDataPaths(yaml)).toEqual(["db /var/lib/postgresql/data", "db /x", "web /anon", "web /app/uploads", "web /cache"]);
+    expect(composeDataPaths("services: { a: { image: x } }")).toEqual([]);
+  });
+  it("says unknown instead of nothing when it cannot tell", () => {
+    for (const y of [undefined, "", "services: [", "x: 1", "services: { a: { extends: { file: b.yml, service: a } } }", "services: { a: { volumes: { b: c } } }"]) expect(composeDataPaths(y)).toBe("unknown");
+    expect(mapCompose({ composeId: "c", appName: "g", sourceType: "github", owner: "o", repository: "r", composeFile: "" }).composeData).toBe("unknown");
   });
 });

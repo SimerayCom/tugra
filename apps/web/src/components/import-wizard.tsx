@@ -685,7 +685,10 @@ export function ImportWizard() {
             <a href={guideUrl("move-from-caprover")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
           </p>
         ) : (
-          <p style={{ margin: 0 }}>{t("import.tokenMoreDokploy")}</p>
+          <p style={{ margin: 0 }}>
+            {t("import.tokenMoreDokploy")}{" "}
+            <a href={guideUrl("move-from-dokploy")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
+          </p>
         )}
       </MoreInfo>
 

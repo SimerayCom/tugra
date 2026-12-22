@@ -125,6 +125,23 @@ describe("planImport — volume declare honesty (Portability-V1)", () => {
     expect(b.proposed.volumeMounts).toBe(1);
   });
 
+  it("blocks a Dokploy app or database whose name the data steps cannot take, and nothing else", () => {
+    const f = { ...fleet, apps: [{ sourceRef: "my.site-ab12cd", name: "x", kind: "image" as const, buildPack: "image" as const, image: "a:1" }, { sourceRef: "my_site-ab12cd", name: "y", kind: "image" as const, buildPack: "image" as const, image: "a:1" }], databases: [{ sourceRef: "_db", name: "z", engine: "POSTGRES" as const }] } as ForeignFleet;
+    const blocked = (sourceKind: ImportOptions["sourceKind"]) => planImport(f, { ...opts, sourceKind }).items.filter((i) => i.risks.some((r) => r.code === "source.name.unsupported")).map((i) => i.name).sort();
+    expect(blocked("dokploy")).toEqual(["x", "z"]);
+    expect(blocked("coolify")).toEqual([]);
+    expect(planImport(f, { ...opts, sourceKind: "dokploy" }).totals.blockers).toBeGreaterThanOrEqual(2);
+  });
+
+  it("warns that compose data stays behind, also when the source lists no volume for the app", () => {
+    const risk = (composeData?: string[] | "unknown") =>
+      planImport({ ...fleet, apps: [{ sourceRef: "stk", name: "stk", kind: "compose", buildPack: "dockercompose", composeFile: "services: {}", composeData }] }, opts).items.find((i) => i.name === "stk")!.risks.find((r) => r.code === "app.volume.compose-data");
+    expect(risk(["db /var/lib/mysql"])).toMatchObject({ level: "warn", message: expect.stringContaining("db /var/lib/mysql") });
+    expect(risk("unknown")).toMatchObject({ level: "warn", message: expect.stringContaining("not copied") });
+    expect(risk([])).toBeUndefined();
+    expect(risk()).toBeUndefined();
+  });
+
   it("does not declare volumes for a compose app; flags that they live in the compose file", () => {
     const c = app("app:s:composed");
     expect(c.proposed.volumeMounts).toBe(0);
