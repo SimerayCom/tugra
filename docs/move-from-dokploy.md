@@ -71,6 +71,8 @@ Read the notes of each app in the preview, and this list:
 - **File mounts.** Dokploy keeps their text itself, not in a volume. Add each file to the Tugra app before it goes live.
 - **Data of a compose app, its databases included.** The volumes in a compose file start empty on Tugra, and the run does not copy them. The preview names them, or says that it cannot when the file is in a git repository. Copy the data yourself before you approve the switch.
 - **The number of replicas.** Set it on the Tugra app.
+- **Git submodules.** The preview names each app that uses them. Turn on **Git submodules** in the build settings of the Tugra app before you deploy; a compose app cannot fetch them on Tugra.
+- **The custom command of a compose app.** Tugra starts the compose file itself, at the path set in Dokploy. If the command names another file, an env file or a profile, put that into the compose file and the variables of the app first.
 - **The sign-in to GitLab, Gitea or Bitbucket.** The repository address moves, also of a self-hosted server. For a private repository, connect the Gitea account in Tugra, or give a GitLab or Gitea app an access token, before you deploy. For Bitbucket, or to use a deploy key, first change the repository address to its SSH form.
 - **libSQL databases.** The preview marks them as a blocker; leave them out, then create the database in Tugra and copy its file yourself.
 - Registry credentials and build secret values. Add the registry in Tugra before you deploy a private image.

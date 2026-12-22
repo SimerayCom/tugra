@@ -138,6 +138,7 @@ export interface DokployApplication {
   customGitUrl?: string | null;
   customGitBranch?: string | null;
   customGitBuildPath?: string | null;
+  enableSubmodules?: boolean | null;
   registryId?: string | null;
   serverId?: string | null;
   domains?: DokployDomain[] | null;
@@ -147,20 +148,22 @@ export interface DokployApplication {
   security?: DokploySecurity[] | null;
 }
 
-export interface DokployCompose {
+/** The git columns applications and compose projects share (the same names in both Dokploy tables). */
+type DokployGitColumns = Pick<
+  DokployApplication,
+  | "sourceType" | "repository" | "owner" | "branch" | "gitlabBranch" | "gitlabPathNamespace" | "giteaRepository" | "giteaOwner" | "giteaBranch" | "bitbucketRepository"
+  | "bitbucketRepositorySlug" | "bitbucketOwner" | "bitbucketBranch" | "customGitUrl" | "customGitBranch" | "gitlab" | "gitea" | "enableSubmodules"
+>;
+
+export interface DokployCompose extends DokployGitColumns {
   composeId: string;
   name?: string | null;
   appName: string;
   composeFile?: string | null; // authoritative only for sourceType "raw"
   composePath?: string | null;
-  sourceType?: string | null; // git | github | gitlab | bitbucket | gitea | raw
   composeType?: string | null; // "docker-compose" | "stack"
+  command?: string | null; // replaces the whole `docker compose … up` command line
   env?: string | null;
-  repository?: string | null;
-  owner?: string | null;
-  branch?: string | null;
-  customGitUrl?: string | null;
-  customGitBranch?: string | null;
   randomize?: boolean | null;
   isolatedDeployment?: boolean | null;
   autoDeploy?: boolean | null;
@@ -268,7 +271,7 @@ function providerUrl(address: string | null | undefined, publicHost: string, pat
 /** Derive a clone URL + branch + subdir + provider from the per-provider git columns. `undefined` when the
  *  source carries no repo (a `drop`/uploaded source, or a git source with missing columns). A
  *  GitLab/Gitea address comes from the provider row `application.one` sends along (its secrets are left out there). */
-export function dokployGit(app: DokployApplication): ForeignApp["git"] | undefined {
+export function dokployGit(app: DokployGitColumns & Pick<DokployApplication, "dockerfile" | "buildPath" | "gitlabBuildPath" | "giteaBuildPath" | "bitbucketBuildPath" | "customGitBuildPath">): ForeignApp["git"] | undefined {
   const dockerfilePath = app.dockerfile ?? undefined;
   switch (app.sourceType) {
     case "github":
@@ -554,6 +557,7 @@ function dokployNotCarried(app: DokployApplication, kind: ForeignApp["kind"]): N
   const out: NonNullable<ForeignApp["notCarried"]> = [];
   if (kind === "image" && app.registryUrl) out.push({ field: "registry", level: "info", ...why("dokploy_registry") });
   if (parseDokployEnv(app.buildSecrets).length) out.push({ field: "buildSecrets", level: "info", ...why("dokploy_build_secrets") });
+  if (kind === "git" && app.enableSubmodules) out.push({ field: "gitSubmodules", level: "warn", ...why("dokploy_submodules") });
   const ls = app.labelsSwarm;
   const hasSwarmLabels = Array.isArray(ls) ? ls.length > 0 : !!ls && typeof ls === "object" && Object.keys(ls).length > 0;
   if (hasSwarmLabels) out.push({ field: "customLabels", level: "info", ...why("dokploy_swarm_labels") });
@@ -647,26 +651,22 @@ export function composeDataPaths(composeFile: string | null | undefined): string
 export function mapCompose(c: DokployCompose, serverRef?: string): ForeignApp {
   const raw = c.sourceType === "raw";
   const domains = withPrimary((c.domains ?? []).map(mapDomain).filter((d): d is ForeignDomain => !!d));
-  // For a git-backed compose the YAML lives in the repo (composeFile is "" in the DB) → carry the git source
-  // and let Tugra clone. (Full compose handling — stack vs docker-compose, isolated/randomize — is slice S5.)
-  const git =
-    !raw && (c.owner || c.customGitUrl)
-      ? {
-          url: c.customGitUrl ? stripUrlCredentials(c.customGitUrl) : c.owner && c.repository ? `https://github.com/${c.owner}/${c.repository}.git` : "",
-          branch: c.customGitBranch ?? c.branch ?? undefined,
-          // The compose FILE's path in the repo (Dokploy default "./docker-compose.yml"). Not a build-context dir —
-          // Dokploy compose has none — so baseDirectory is deliberately left unset.
-          composePath: normalizeRepoFilePath(c.composePath),
-          provider: c.sourceType ?? undefined,
-        }
-      : undefined;
+  // For a git-backed compose the YAML lives in the repo (composeFile is "" in the DB) → carry the git source and let Tugra clone. Only the
+  // columns of the CURRENT source type count: Dokploy keeps the ones of an earlier provider when the owner switches.
+  const from = raw ? undefined : dokployGit(c);
+  // composePath is the compose FILE's path in the repo (Dokploy default "./docker-compose.yml"). Not a build-context dir (Dokploy compose has
+  // none), so baseDirectory is deliberately left unset.
+  const git = from && { url: from.url, ...(from.hostAssumed ? { hostAssumed: from.hostAssumed } : {}), branch: from.branch, composePath: normalizeRepoFilePath(c.composePath), provider: from.provider };
+  const notCarried: NonNullable<ForeignApp["notCarried"]> = [];
+  if (c.command?.trim()) notCarried.push({ field: "composeCommand", level: "warn", ...why("dokploy_compose_command") }); // presence only: the text can hold a secret
+  if (git && c.enableSubmodules) notCarried.push({ field: "gitSubmodules", level: "warn", ...why("dokploy_compose_submodules") });
   return {
     sourceRef: c.appName,
     name: c.name ?? c.appName,
     kind: "compose",
     buildPack: "dockercompose",
     composeFile: raw ? c.composeFile ?? undefined : undefined,
-    git: git && git.url ? git : undefined,
+    git,
     domains,
     env: mapEnvBlob(c.env),
     volumes: (c.mounts ?? []).map((m) => mapMount(m, c.appName)).filter((v): v is ForeignVolume => !!v),
@@ -677,6 +677,7 @@ export function mapCompose(c: DokployCompose, serverRef?: string): ForeignApp {
     gitProviderRef: git ? gitProviderRefOf(c) : undefined,
     triggerType: c.triggerType || undefined,
     serverRef,
+    ...(notCarried.length ? { notCarried } : {}),
   };
 }
 

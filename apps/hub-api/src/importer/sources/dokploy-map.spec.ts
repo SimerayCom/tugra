@@ -247,6 +247,28 @@ describe("dokploy-map — L1 widened fields", () => {
     expect(raw.git).toBeUndefined();
   });
 
+  it("a compose project reads the git columns of its CURRENT source type, not those an earlier provider left behind", () => {
+    const row = { composeId: "c", appName: "stk", composeFile: "", composePath: "./docker-compose.yml", owner: "acme", repository: "old", branch: "main", customGitUrl: "https://git.example.com/stale/repo.git", customGitBranch: "stale" };
+    expect(mapCompose({ ...row, sourceType: "github" }).git).toMatchObject({ url: "https://github.com/acme/old.git", branch: "main", provider: "github" });
+    expect(mapCompose({ ...row, sourceType: "git" }).git).toMatchObject({ url: "https://git.example.com/stale/repo.git", branch: "stale", provider: "git" });
+    expect(mapCompose({ ...row, sourceType: "gitlab", gitlabPathNamespace: "grp/sub/p", gitlabBranch: "dev", gitlab: { gitlabUrl: "https://gl.example.com" } }).git).toEqual({ url: "https://gl.example.com/grp/sub/p.git", branch: "dev", composePath: "docker-compose.yml", provider: "gitlab" });
+    expect(mapCompose({ ...row, sourceType: "gitea", giteaOwner: "o", giteaRepository: "r", giteaBranch: "b" }).git).toMatchObject({ url: "https://gitea.com/o/r.git", hostAssumed: true, branch: "b", provider: "gitea" });
+    expect(mapCompose({ ...row, sourceType: "bitbucket", bitbucketOwner: "t", bitbucketRepository: "R", bitbucketRepositorySlug: "r-slug", bitbucketBranch: "b" }).git).toMatchObject({ url: "https://bitbucket.org/t/r-slug.git", branch: "b", provider: "bitbucket" });
+    const token = mapCompose({ ...row, sourceType: "git", customGitUrl: "https://oauth2:s3cr3t@git.example.com/o/r.git" });
+    expect(token.git?.url).toBe("https://git.example.com/o/r.git");
+    expect(JSON.stringify(token)).not.toContain("s3cr3t");
+    // the current source has no repository yet: nothing is guessed from the old columns
+    expect(mapCompose({ ...row, sourceType: "gitlab" }).git).toBeUndefined();
+  });
+
+  it("says that a compose project's own command and git submodules are not carried, without the command's text", () => {
+    const c = mapCompose({ composeId: "c", appName: "stk", sourceType: "github", owner: "o", repository: "r", command: "compose -f a.yml -f b.yml up -d --token s3cr3t", enableSubmodules: true });
+    expect(c.notCarried?.map((n) => [n.field, n.level, n.reasonCode])).toEqual([["composeCommand", "warn", "dokploy_compose_command"], ["gitSubmodules", "warn", "dokploy_compose_submodules"]]);
+    expect(JSON.stringify(c)).not.toContain("s3cr3t");
+    expect(mapCompose({ composeId: "c", appName: "stk", sourceType: "raw", composeFile: "services: {}", command: " ", enableSubmodules: true })).not.toHaveProperty("notCarried");
+    expect(mapApplication(baseApp({ sourceType: "github", owner: "o", repository: "r", enableSubmodules: true })).notCarried?.map((n) => n.reasonCode)).toEqual(["dokploy_submodules"]);
+  });
+
   it("an app/compose links to its GitHub App by githubId (github source only); other sources carry no ref", () => {
     expect(mapApplication(baseApp({ sourceType: "github", owner: "o", repository: "r", githubId: "gh-1" })).gitProviderRef).toBe("gh-1");
     expect(mapApplication(baseApp({ sourceType: "github", owner: "o", repository: "r", github: { githubId: "gh-2", gitProviderId: "gp-2" } })).gitProviderRef).toBe("gh-2");

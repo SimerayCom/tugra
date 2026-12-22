@@ -137,6 +137,9 @@ describe("planImport — volume declare honesty (Portability-V1)", () => {
     const codes = (hostAssumed?: true) => planImport({ ...fleet, apps: [{ sourceRef: "g", name: "g", kind: "git", buildPack: "nixpacks", git: { url: "https://gitlab.com/o/r.git", provider: "gitlab", ...(hostAssumed ? { hostAssumed } : {}) } }] }, opts).items.find((i) => i.name === "g")!.risks.map((r) => r.code);
     expect(codes(true)).toContain("app.git.host-assumed");
     expect(codes()).not.toContain("app.git.host-assumed");
+    const compose = planImport({ ...fleet, apps: [{ sourceRef: "c", name: "c", kind: "compose", buildPack: "dockercompose", git: { url: "https://gitlab.com/o/r.git", provider: "gitlab", composePath: "docker-compose.yml", hostAssumed: true } }] }, opts).items.find((i) => i.name === "c")!.risks.map((r) => r.code);
+    expect(compose).toContain("app.git.host-assumed");
+    expect(compose).not.toContain("app.compose.missing");
     const at = (url: string) => planImport({ ...fleet, apps: [{ sourceRef: "g", name: "g", kind: "git", buildPack: "nixpacks", git: { url, provider: "gitea" } }] }, opts).items.find((i) => i.name === "g")!.risks.map((r) => r.code);
     expect(at("http://10.0.0.5:3000/o/r.git")).toContain("app.git.plain-http");
     expect(at("https://git.example.com/o/r.git")).not.toContain("app.git.plain-http");
