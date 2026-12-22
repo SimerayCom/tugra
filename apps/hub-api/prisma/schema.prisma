@@ -2082,6 +2082,7 @@ model Deployment {
   composeCarryApplied Json? // COMPOSE: {serverId, services} - the carried images this deploy actually ran with (a rollback to it runs them again, on that server only)
   policyExceptionIds String[] @default([]) // the admin policy exceptions this deploy went through on (start / restart require them to still be active)
   configSnapshot Json?
+  servedOriginPull String? // the Authenticated Origin Pulls setting this version was last started with, when that was not the deploy that recorded configSnapshot (a rollback, or a restore after a failed deploy): config-snapshot.ts originPullTag; null = configSnapshot says
   durationMs     Int? // wall-clock ms from start (startedAt) to terminal status; null for legacy/queued/running rows
   runServerId    String? // server this deploy ran on; NULL = "the app's current server" (every legacy row). Stamped by an app move's cutover.
   trigger        String? // what initiated this run: "manual" | "webhook" | "preview" | "rollback" | "move"; null for legacy rows

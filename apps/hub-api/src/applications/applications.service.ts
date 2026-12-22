@@ -23,6 +23,7 @@ import { AGENT_FEATURE_CMD_JOURNAL, CLOUDFLARE_ALLOWLIST_ENTRY, hasCloudflareLoc
 import { composeOpenPorts, type ComposeOpenPort } from "../deploy/compose-open-ports";
 import { asksFixedAddress } from "../deploy/proxy-network";
 import { CLOUDFLARE_LOCK_CLUSTER_REFUSAL, originLockOutdated, originLockRecordAfter, originLockTagOf } from "./origin-lock-guard";
+import { OriginPullStateSchema, originPullState, type OriginPullState } from "./origin-pull-state";
 import { AOP_CA_MAX_CERTS, normalizeAopCa } from "../deploy/origin-lock-labels";
 import { APP_MOVE_TERMINAL, assertNoActiveMove, findActiveMove } from "../common/app-move-guard";
 import { AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
@@ -127,6 +128,8 @@ import { AppSecretRefsService } from "./app-secret-refs.service";
 import {
   buildConfigSnapshot,
   diffSnapshots,
+  originPullOf,
+  originPullTag,
   type ConfigSnapshot,
 } from "../deploy/config-snapshot";
 import {
@@ -250,6 +253,8 @@ interface ViewExtras {
   move?: { id: string; phase: string } | null;
   /** The detail view only: ports the stored compose file publishes on every address (see compose-open-ports.ts). */
   composeOpenPorts?: ComposeOpenPort[];
+  /** The detail view only: what to say about Authenticated Origin Pulls (see origin-pull-state.ts); absent = nothing. */
+  originPull?: OriginPullState;
   /** The detail view only: the compose volumes the owner opted into for volume backups (enabled per-volume policies); absent = none. */
   composeBackupOptIn?: ReadonlySet<string>;
 }
@@ -416,6 +421,8 @@ export const AppViewSchema = z.object({
   // The allowlist holds the Cloudflare lock but the serving container does not admit what it asks for (rendered before the lock was turned on,
   // or with older Cloudflare ranges): the panel says so until a deploy, or the hub's refresh, applies it.
   originLockOutdated: z.boolean(),
+  // Detail view only, when there is something to say: the certificate setting waits for a deploy, or another app on the same host cancels it.
+  originPull: OriginPullStateSchema.optional(),
   // Detail view of a compose app only: ports its stored compose file publishes on every address of the server. They are reached directly,
   // around the proxy (allowlist, Cloudflare lock, auth) and past the host firewall, so the panel warns about them. Absent in lists.
   composeOpenPorts: z.array(z.object({ service: z.string(), published: z.string(), target: z.string() })).optional(),
@@ -1476,6 +1483,13 @@ export class ApplicationsService {
     return filterByQuery(views, q, (a) => [a.name, a.domain, a.image, a.gitUrl, a.templateSlug]);
   }
 
+  /** The ids among `rows` the user may open: a membership of the team, and for a restricted member a grant on the app or its project. */
+  private async readableApps(userId: string, rows: { id: string; teamId: string; environmentId: string }[]): Promise<ReadonlySet<string>> {
+    const access = await this.access.accessByTeam(userId);
+    const ctx = await loadProjectCtxMany(this.prisma, rows.map((r) => r.environmentId));
+    return new Set(rows.filter((r) => canAccessResource(access.get(r.teamId), r.id, ctx.get(r.environmentId)?.projectId ?? null)).map((r) => r.id));
+  }
+
   async get(userId: string, id: string): Promise<AppView> {
     const app = await this.require(userId, id);
     const perms = await this.access.membershipPermissions(userId, app.teamId);
@@ -1483,7 +1497,7 @@ export class ApplicationsService {
     // Per-service domains are non-secret routing facts every viewer sees as links; reading them is not write-gated
     // (only the dedicated service-domains endpoint is). Only a compose app can have any.
     const serviceDomains = app.source === "COMPOSE" ? await this.loadServiceDomains(app.id) : [];
-    return this.view(app, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, ctx, await this.serverIp(app.serverId), { serviceDomains, health: await this.loadHealth(app), imageLive: await this.loadImageLive(app), move: await findActiveMove(this.prisma, app.id), ...(app.source === "COMPOSE" ? { composeOpenPorts: composeOpenPorts(app.composeFile), composeBackupOptIn: composeOptInOf(await this.prisma.volumeBackupPolicy.findMany({ where: { appId: app.id } })) } : {}) });
+    return this.view(app, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, ctx, await this.serverIp(app.serverId), { serviceDomains, health: await this.loadHealth(app), imageLive: await this.loadImageLive(app), move: await findActiveMove(this.prisma, app.id), originPull: await originPullState(this.prisma, app, serviceDomains.map((d) => d.hostname), (rows) => this.readableApps(userId, rows)), ...(app.source === "COMPOSE" ? { composeOpenPorts: composeOpenPorts(app.composeFile), composeBackupOptIn: composeOptInOf(await this.prisma.volumeBackupPolicy.findMany({ where: { appId: app.id } })) } : {}) });
   }
 
   async deploy(userId: string, id: string, opts?: { noCache?: boolean }, idempotencyKey?: string) {
@@ -2059,11 +2073,12 @@ export class ApplicationsService {
   /**
    * A deploy that failed and put the PREVIOUS version back (recreate restores it with TODAY's settings, not the ones it was deployed with) leaves
    * the serving row's recorded spec describing something that no longer runs. Clear it: that row never matches a push again until a deploy
-   * records its own spec. Inside the app lock, like the finalizer that calls it.
+   * records its own spec. Inside the app lock, like the finalizer that calls it. `restarted`: what runs now was started with today's settings (not
+   * a rolling deploy's untouched previous copy), so the certificate setting it was started with is recorded.
    */
-  private async clearServingFingerprint(tx: Prisma.TransactionClient, appId: string): Promise<void> {
+  private async clearServingFingerprint(tx: Prisma.TransactionClient, appId: string, restarted?: { originPull?: string }): Promise<void> {
     const cur = await tx.application.findUnique({ where: { id: appId }, select: { servingDeploymentId: true } });
-    if (cur?.servingDeploymentId) await tx.deployment.updateMany({ where: { id: cur.servingDeploymentId }, data: { inputFingerprint: null } });
+    if (cur?.servingDeploymentId) await tx.deployment.updateMany({ where: { id: cur.servingDeploymentId }, data: { inputFingerprint: null, ...(restarted?.originPull !== undefined ? { servedOriginPull: restarted.originPull } : {}) } });
   }
 
   /**
@@ -3260,6 +3275,7 @@ export class ApplicationsService {
                 markNonce,
                 inputFingerprint,
                 originLockRanges: originLockTagOf(app, spec),
+                originPull: originPullTag(originPullOf(spec)),
                 };
                 const { count } = await this.prisma.deployment.updateMany({
                   where: { id: dep.id, status: "RUNNING", ownerId: this.lease.bootId },
@@ -3365,7 +3381,7 @@ export class ApplicationsService {
         data: { status: ok || rolledBack || keptUnhealthy ? AppStatus.RUNNING : AppStatus.FAILED, ...(ok ? { ...this.carryRecordAfter(app, dep, spec), ...originLockRecordAfter(app, spec) } : {}) },
       });
         if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // serving from now on
-          else if (rolledBack || keptUnhealthy) await this.clearServingFingerprint(tx, app.id); // the previous version runs again, with today's settings: no recorded spec describes it
+          else if (rolledBack || keptUnhealthy) await this.clearServingFingerprint(tx, app.id, recreate || keptUnhealthy ? { originPull: originPullTag(originPullOf(spec)) } : undefined); // the previous version runs again, with today's settings: no recorded spec describes it
       });
       // Post-deploy hook (classic path only): run the user command inside the now-live container. Issued as a
       // separate best-effort command so the delicate health-gate exit logic is untouched; failure never rolls back.
@@ -3558,7 +3574,7 @@ export class ApplicationsService {
     // reflects the verdict: ok or rolled back → RUNNING, else FAILED.
       await tx.application.update({ where: { id: app.id }, data: { status: ok || rolledBack || keptUnhealthy ? AppStatus.RUNNING : AppStatus.FAILED } });
       if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...(plan.originLockRanges !== undefined ? { originLockRanges: plan.originLockRanges } : {}) } });
-      else if (rolledBack || keptUnhealthy) await this.clearServingFingerprint(tx, app.id);
+      else if (rolledBack || keptUnhealthy) await this.clearServingFingerprint(tx, app.id, plan.recreate || keptUnhealthy ? { originPull: plan.originPull } : undefined);
       return true;
     });
     if (!settled) return;
@@ -3804,6 +3820,7 @@ export class ApplicationsService {
           treeSha: ok && !isCompose ? target.treeSha ?? null : null,
           ...(ok ? { liveAt: new Date() } : {}), // a rollback is live from its end, not from its creation (a queued deploy can end after it)
           ...(ok && isCompose ? { configSnapshot: buildConfigSnapshot(spec) as object } : {}),
+          ...(ok ? { servedOriginPull: originPullTag(originPullOf(spec)) } : {}), // the target's image, with today's settings
           ...this.finishStamp(dep),
         },
       });
@@ -7824,6 +7841,7 @@ export class ApplicationsService {
       cloudflareAop: app.cloudflareAop ?? false,
       cloudflareAopCa: app.cloudflareAopCa ?? null,
       originLockOutdated: originLockOutdated(app),
+      ...(extras?.originPull ? { originPull: extras.originPull } : {}),
       ...(extras?.composeOpenPorts ? { composeOpenPorts: extras.composeOpenPorts } : {}),
       basicAuthUsers: (parseBasicAuthUsers(app.basicAuthUsers) ?? []).map((u) => u.user),
       pathPrefix: app.pathPrefix ?? null,

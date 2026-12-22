@@ -2375,6 +2375,8 @@ export interface Application {
   cloudflareAop?: boolean;
   /** The owner's own origin-pull certificate(s) (PEM), null = Cloudflare's shared certificate. */
   cloudflareAopCa?: string | null;
+  /** Detail view: the certificate setting waits for a deploy, or is not checked because of another app on the same hostname. Absent = nothing to say. */
+  originPull?: { pending: boolean; sharedHost: { apps: string[]; others: number } };
   basicAuthUsers: string[]; // usernames only (password hashes never returned)
   pathPrefix: string | null;
   stripPrefix: boolean;

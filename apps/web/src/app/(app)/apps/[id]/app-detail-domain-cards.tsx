@@ -315,6 +315,7 @@ export function DomainOptionsCard({
   originLockOutdated = false,
   cloudflareAop = false,
   cloudflareAopCa = null,
+  originPull,
 }: {
   id: string;
   domain: string;
@@ -336,6 +337,8 @@ export function DomainOptionsCard({
   cloudflareAop?: boolean;
   /** The owner's own origin-pull certificate(s) (PEM), null = Cloudflare's shared certificate. */
   cloudflareAopCa?: string | null;
+  /** What the hub sees of that certificate on the running app (AppView.originPull); absent = nothing to say. */
+  originPull?: { pending: boolean; sharedHost: { apps: string[]; others: number } };
 }) {
   const t = useT();
   const qc = useQueryClient();
@@ -373,6 +376,7 @@ export function DomainOptionsCard({
     onSuccess: () => qc.invalidateQueries({ queryKey: ["app", id] }),
     meta: { successMessage: t("apps.saved") },
   });
+  const lockWaits = cfLock && originLockOutdated;
   // "Apply now": the app's normal deploy (rolling when it is eligible) renders the lock with the current Cloudflare ranges.
   const applyLock = useMutation({
     mutationFn: () => api.deployApp(id),
@@ -456,9 +460,16 @@ export function DomainOptionsCard({
             )}
           </>
         )}
-        {cfLock && originLockOutdated && (
+        {cloudflareAop && originPull && originPull.sharedHost.apps.length + originPull.sharedHost.others > 0 && (
+          <p role="alert" style={{ fontSize: 12, color: "var(--c-r)", margin: "6px 0 0", overflowWrap: "anywhere" }}>
+            {t("apps.cloudflareAopSharedHost")}
+            {originPull.sharedHost.apps.length > 0 && ` ${t("apps.cloudflareAopSharedHostApps", { apps: originPull.sharedHost.apps.join(", ") })}`}
+            {originPull.sharedHost.others > 0 && ` ${t("apps.cloudflareAopSharedHostOthers", { n: originPull.sharedHost.others })}`}
+          </p>
+        )}
+        {(lockWaits || originPull?.pending) && (
           <div role="status" style={{ fontSize: 12, color: "var(--c-y, var(--c-tx2))", margin: "6px 0 0", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <span>{t("apps.cloudflareLockOutdated")}</span>
+            <span style={{ flex: "1 1 240px", minWidth: 0 }}>{[lockWaits && t("apps.cloudflareLockOutdated"), originPull?.pending && t("apps.cloudflareAopPending")].filter(Boolean).join(" ")}</span>
             <Btn variant="primary" onClick={() => applyLock.mutate()} loading={applyLock.isPending} disabled={applyLock.isPending}>
               {t("apps.cloudflareLockApply")}
             </Btn>

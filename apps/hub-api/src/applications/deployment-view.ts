@@ -107,7 +107,7 @@ export function rollbackSourceKind(
  * The deployment columns the API may return: an ALLOWLIST, so a column added to the table later (a lease field, a dispatch plan, a nonce, a
  * fingerprint, a serving timestamp) stays inside the hub until someone puts it here on purpose. Everything else on a row is internal
  * bookkeeping: the lease and recovery columns (`ownerId`, `heartbeatAt`, `phase`, `agentReqId`, `agentServerId`, `deadlineAt`), the frozen
- * `dispatchPlan` (it carries the deploy's marker nonce and input fingerprint), `inputFingerprint`, `liveAt`, the raw `configSnapshot` and `waitReason`
+ * `dispatchPlan` (it carries the deploy's marker nonce and input fingerprint), `inputFingerprint`, `servedOriginPull`, `liveAt`, the raw `configSnapshot` and `waitReason`
  * (the latter is returned in its own shape, only while queued).
  */
 export const PUBLIC_DEPLOYMENT_FIELDS = [

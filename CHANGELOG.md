@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 - **Deleting a converted compose app** also removes its containers' anonymous volumes; the volumes it kept from before the conversion stay.
+- **Authenticated Origin Pulls:** an app's page says when its certificate setting still waits for a deploy, with *Apply now*, and warns when another app on the same hostname (another path) has a different setting, because the proxy then asks nobody for the certificate.
 - **Taking a server's protection off asks first**, naming what reaches the server again.
 - **Keeping the visitor's IP on a cluster's ingress** no longer rewrites the stored replica count (`PATCH /clusters/{id}/ingress` takes `replicas`, `clientIp`, or both).
 - **The newest project move**, once finished, takes a note and the *Dealt with* mark like the earlier ones.

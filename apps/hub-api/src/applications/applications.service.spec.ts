@@ -492,6 +492,26 @@ describe("ApplicationsService", () => {
     expect(sentCmd).toContain("docker tag 'nginx@sha256:deadbeef' tugra_app1:target");
   });
 
+  it.each([
+    [true, "shared"],
+    [false, ""],
+  ])("a rollback records the certificate setting it started the version with (origin pulls %s): it has no config snapshot to say so", async (cloudflareAop, servedOriginPull) => {
+    const depUpdate = jest.fn().mockResolvedValue({});
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue({ ...app, ipAllowlist: ["cloudflare"], cloudflareAop }), update: jest.fn().mockResolvedValue({}) },
+      deployment: {
+        findFirst: jest.fn().mockImplementation(({ where }: { where: { status: string } }) => Promise.resolve(where.status === "RUNNING" ? null : { id: "target", status: "SUCCESS", imageTag: "tugra_app1:target", registryImage: null, imageDigest: null })),
+        create: jest.fn().mockResolvedValue({ id: "roll1", createdAt: new Date() }),
+        update: depUpdate,
+        findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "SUCCESS" }),
+      },
+      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    await make(prisma, access, { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "up" }) } as unknown as AgentWsServer).rollback("u1", "app1", "target");
+    expect(depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", servedOriginPull }) }));
+  });
+
   it("rollback whose LOCAL image is gone (exit 7) fails the deployment but leaves the serving app untouched", async () => {
     const depUpdate = jest.fn().mockResolvedValue({});
     const appUpdate = jest.fn().mockResolvedValue({});
@@ -1015,6 +1035,22 @@ describe("ApplicationsService", () => {
       const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 3, output: "" }) } as unknown as AgentWsServer;
       await make(prisma, access, agentWs).deploy("u1", "app1");
       expect(updateMany).toHaveBeenCalledWith({ where: { id: "dA" }, data: { inputFingerprint: null } });
+    });
+
+    it.each([
+      ["a recreate deploy restarted the previous image with today's settings: the certificate setting it now runs with is recorded", { hostPort: 8080 }, 3, { inputFingerprint: null, servedOriginPull: "shared" }],
+      ["a rolling deploy never touched the previous copy: its own record stands", { domain: "app.example.com", deployStrategy: "ROLLING" }, 3, { inputFingerprint: null }],
+    ])("a failed deploy that fell back: %s", async (_why, over, exitCode, data) => {
+      const locked = { ...app, ...over, rollbackOnFailure: true, servingDeploymentId: "dA", ipAllowlist: ["cloudflare"], cloudflareAop: true };
+      const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue(locked), update: jest.fn().mockResolvedValue({}) },
+        deployment: { create: jest.fn().mockResolvedValue({ id: "d2" }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d2", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue({ id: "dA", status: "SUCCESS", imageTag: "tugra_app1:dA" }), updateMany },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      await make(prisma, access, { sendCommand: jest.fn().mockResolvedValue({ exitCode, output: "" }) } as unknown as AgentWsServer).deploy("u1", "app1");
+      expect(updateMany).toHaveBeenCalledWith({ where: { id: "dA" }, data });
     });
 
     it("a failed deploy falls back to the SERVING deployment (the pointer), not the newest SUCCESS row by creation", async () => {
@@ -5480,6 +5516,29 @@ describe("ApplicationsService", () => {
     const svc = make(prisma, access, {} as AgentWsServer);
     await expect(svc.deploy("u1", "app1")).rejects.toThrow(/no access/);
     await expect(svc.restart("u1", "app1")).rejects.toThrow(/no access/);
+  });
+
+  it("get() names only the apps on the host the reader may open: another team's, and one outside a restricted member's projects, are counted", async () => {
+    const locked = { ...app, domain: "x.example.com", certType: "le-http", ipAllowlist: ["cloudflare"], cloudflareAop: true };
+    const other = (id: string, teamId: string, environmentId: string) => ({ id, name: `name-of-${id}`, teamId, environmentId, domain: "x.example.com", domainRedirect: null, certType: "le-http", extraDomains: [], ipAllowlist: [], cloudflareAop: false, cloudflareAopCa: null, serviceDomains: [] });
+    const prisma = {
+      application: {
+        findUnique: jest.fn().mockResolvedValue(locked),
+        findMany: jest.fn().mockResolvedValue([other("ok", "t1", "e1"), other("granted", "t1", "e2"), other("hidden", "t1", "e2"), other("foreign", "t2", "e3")]),
+      },
+      environment: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([
+          { id: "e1", name: "production", project: { id: "p-ok", name: "Ok" } },
+          { id: "e2", name: "production", project: { id: "p-secret", name: "Secret" } },
+          { id: "e3", name: "production", project: { id: "p-ok", name: "Ok" } },
+        ]),
+      },
+    } as unknown as PrismaService;
+    const access = { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: Role.VIEWER, restrictedAccess: true, accessedProjects: ["p-ok"], accessedResources: ["granted"] }]])) } as unknown as TeamAccessService;
+    const view = await make(prisma, access, {} as AgentWsServer).get("u1", "app1");
+    expect(view.originPull?.sharedHost).toEqual({ apps: ["name-of-ok", "name-of-granted"], others: 2 });
+    expect(JSON.stringify(view)).not.toMatch(/name-of-(hidden|foreign)/);
   });
 
   it("get() propagates a per-resource scoping denial", async () => {

@@ -16720,6 +16720,38 @@
                       "originLockOutdated": {
                         "type": "boolean"
                       },
+                      "originPull": {
+                        "type": "object",
+                        "properties": {
+                          "pending": {
+                            "type": "boolean"
+                          },
+                          "sharedHost": {
+                            "type": "object",
+                            "properties": {
+                              "apps": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "others": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "apps",
+                              "others"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "pending",
+                          "sharedHost"
+                        ],
+                        "additionalProperties": false
+                      },
                       "composeOpenPorts": {
                         "type": "array",
                         "items": {
@@ -18328,6 +18360,38 @@
                     },
                     "originLockOutdated": {
                       "type": "boolean"
+                    },
+                    "originPull": {
+                      "type": "object",
+                      "properties": {
+                        "pending": {
+                          "type": "boolean"
+                        },
+                        "sharedHost": {
+                          "type": "object",
+                          "properties": {
+                            "apps": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "others": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "apps",
+                            "others"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "pending",
+                        "sharedHost"
+                      ],
+                      "additionalProperties": false
                     },
                     "composeOpenPorts": {
                       "type": "array",
@@ -19976,6 +20040,38 @@
                     },
                     "originLockOutdated": {
                       "type": "boolean"
+                    },
+                    "originPull": {
+                      "type": "object",
+                      "properties": {
+                        "pending": {
+                          "type": "boolean"
+                        },
+                        "sharedHost": {
+                          "type": "object",
+                          "properties": {
+                            "apps": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "others": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "apps",
+                            "others"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "pending",
+                        "sharedHost"
+                      ],
+                      "additionalProperties": false
                     },
                     "composeOpenPorts": {
                       "type": "array",
@@ -21629,6 +21725,38 @@
                     },
                     "originLockOutdated": {
                       "type": "boolean"
+                    },
+                    "originPull": {
+                      "type": "object",
+                      "properties": {
+                        "pending": {
+                          "type": "boolean"
+                        },
+                        "sharedHost": {
+                          "type": "object",
+                          "properties": {
+                            "apps": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "others": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "apps",
+                            "others"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "pending",
+                        "sharedHost"
+                      ],
+                      "additionalProperties": false
                     },
                     "composeOpenPorts": {
                       "type": "array",
@@ -34279,6 +34407,38 @@
                         "originLockOutdated": {
                           "type": "boolean"
                         },
+                        "originPull": {
+                          "type": "object",
+                          "properties": {
+                            "pending": {
+                              "type": "boolean"
+                            },
+                            "sharedHost": {
+                              "type": "object",
+                              "properties": {
+                                "apps": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "others": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "apps",
+                                "others"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "pending",
+                            "sharedHost"
+                          ],
+                          "additionalProperties": false
+                        },
                         "composeOpenPorts": {
                           "type": "array",
                           "items": {
@@ -35789,6 +35949,38 @@
                     },
                     "originLockOutdated": {
                       "type": "boolean"
+                    },
+                    "originPull": {
+                      "type": "object",
+                      "properties": {
+                        "pending": {
+                          "type": "boolean"
+                        },
+                        "sharedHost": {
+                          "type": "object",
+                          "properties": {
+                            "apps": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "others": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "apps",
+                            "others"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "pending",
+                        "sharedHost"
+                      ],
+                      "additionalProperties": false
                     },
                     "composeOpenPorts": {
                       "type": "array",
@@ -37370,6 +37562,38 @@
                       },
                       "originLockOutdated": {
                         "type": "boolean"
+                      },
+                      "originPull": {
+                        "type": "object",
+                        "properties": {
+                          "pending": {
+                            "type": "boolean"
+                          },
+                          "sharedHost": {
+                            "type": "object",
+                            "properties": {
+                              "apps": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "others": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "apps",
+                              "others"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "pending",
+                          "sharedHost"
+                        ],
+                        "additionalProperties": false
                       },
                       "composeOpenPorts": {
                         "type": "array",
@@ -39036,6 +39260,38 @@
                     },
                     "originLockOutdated": {
                       "type": "boolean"
+                    },
+                    "originPull": {
+                      "type": "object",
+                      "properties": {
+                        "pending": {
+                          "type": "boolean"
+                        },
+                        "sharedHost": {
+                          "type": "object",
+                          "properties": {
+                            "apps": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "others": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "apps",
+                            "others"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "pending",
+                        "sharedHost"
+                      ],
+                      "additionalProperties": false
                     },
                     "composeOpenPorts": {
                       "type": "array",
@@ -43781,6 +44037,38 @@
                     },
                     "originLockOutdated": {
                       "type": "boolean"
+                    },
+                    "originPull": {
+                      "type": "object",
+                      "properties": {
+                        "pending": {
+                          "type": "boolean"
+                        },
+                        "sharedHost": {
+                          "type": "object",
+                          "properties": {
+                            "apps": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "others": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "apps",
+                            "others"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "pending",
+                        "sharedHost"
+                      ],
+                      "additionalProperties": false
                     },
                     "composeOpenPorts": {
                       "type": "array",

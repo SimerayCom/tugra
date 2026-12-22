@@ -141,6 +141,34 @@ describe("DomainOptionsCard: Only through Cloudflare", () => {
     expect(saveOpts.mock.calls[0][1]).not.toHaveProperty("cloudflareAopCa");
   });
 
+  it("says when the running app does not ask for the certificate it is set to ask for yet, with one Apply now button", async () => {
+    const deploy = vi.spyOn(api, "deployApp").mockResolvedValue({} as never);
+    const { unmount } = wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} cloudflareAop originPull={{ pending: true, sharedHost: { apps: [], others: 0 } }} />);
+    expect(screen.getByRole("status").textContent).toMatch(/certificate setting is not in the running app yet/);
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    await waitFor(() => expect(deploy).toHaveBeenCalledWith("a1"));
+    unmount();
+    // both waiting for the same deploy: one button, not two
+    const both = wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} cloudflareAop originLockOutdated originPull={{ pending: true, sharedHost: { apps: [], others: 0 } }} />);
+    expect(screen.getAllByRole("button", { name: "Apply now" })).toHaveLength(1);
+    both.unmount();
+    // turned off with the lock: the running app still refuses everyone else until a deploy
+    wrap(<DomainOptionsCard {...props} ipAllowlist={[]} originPull={{ pending: true, sharedHost: { apps: [], others: 0 } }} />);
+    expect(screen.getByRole("button", { name: "Apply now" })).toBeTruthy();
+  });
+
+  it("warns that the certificate is not checked while another app answers on the same host without it", () => {
+    const { unmount } = wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} cloudflareAop originPull={{ pending: false, sharedHost: { apps: ["api", "docs"], others: 1 } }} />);
+    const alert = screen.getByRole("alert").textContent ?? "";
+    expect(alert).toMatch(/not checked/);
+    expect(alert).toContain("api, docs");
+    expect(alert).toMatch(/no access to: 1/);
+    unmount();
+    wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} cloudflareAop originPull={{ pending: false, sharedHost: { apps: [], others: 0 } }} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("offers no Apply now button when the lock is current", () => {
     wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} />);
     expect(screen.queryByRole("button", { name: "Apply now" })).toBeNull();

@@ -190,6 +190,17 @@ function fingerprint(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 12);
 }
 
+/** What a snapshot records of Authenticated Origin Pulls; also compared with an app's saved settings (applications/origin-pull-state.ts). */
+export function originPullOf(app: { ipAllowlist?: readonly string[] | null; cloudflareAop?: boolean | null; cloudflareAopCa?: string | null }): Pick<ConfigSnapshot, "originPull" | "originPullCa"> {
+  if (!app.cloudflareAop || !hasCloudflareLock(app.ipAllowlist)) return {};
+  return { originPull: true, ...(app.cloudflareAopCa ? { originPullCa: fingerprint(app.cloudflareAopCa) } : {}) };
+}
+
+/** The same setting as one value, for a version that was started without a snapshot of its own (Deployment.servedOriginPull): "" = not asked for. */
+export function originPullTag(p: Pick<ConfigSnapshot, "originPull" | "originPullCa">): string {
+  return !p.originPull ? "" : p.originPullCa ?? "shared";
+}
+
 /** Build a redacted snapshot from the (already env-resolved) deploy spec. */
 export function buildConfigSnapshot(spec: AppSpec): ConfigSnapshot {
   const env: Record<string, string> = {};
@@ -263,9 +274,7 @@ export function buildConfigSnapshot(spec: AppSpec): ConfigSnapshot {
     ...(spec.source === "COMPOSE" && spec.preDeployCommand?.trim() ? { preDeployHook: `${spec.preDeployCommand.trim().length}:${fingerprint(spec.preDeployCommand.trim())}` } : {}),
     ...(spec.source === "COMPOSE" && spec.postDeployCommand?.trim() ? { postDeployHook: `${spec.postDeployCommand.trim().length}:${fingerprint(spec.postDeployCommand.trim())}` } : {}),
     ...(hasCloudflareLock(spec.ipAllowlist) ? { originLock: CLOUDFLARE_RANGES_TAG } : {}),
-    ...(spec.cloudflareAop && hasCloudflareLock(spec.ipAllowlist) ? { originPull: true } : {}),
-    // the owner's own certificate: a fingerprint, so a changed certificate is a change to deploy
-    ...(spec.cloudflareAop && hasCloudflareLock(spec.ipAllowlist) && spec.cloudflareAopCa ? { originPullCa: fingerprint(spec.cloudflareAopCa) } : {}),
+    ...originPullOf(spec),
     ...(spec.networks && spec.networks.length ? { networks: [...spec.networks].sort() } : {}),
     ...(spec.extraDomains && spec.extraDomains.length ? { extraDomains: [...spec.extraDomains].sort() } : {}),
     ...(spec.serviceDomains && spec.serviceDomains.length

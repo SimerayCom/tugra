@@ -349,7 +349,7 @@ export default function AppDetailPage() {
       if (!appData.domain) return appData.proxyCidrEnv ? proxyCidr : null;
       return (
         <>
-          <DomainOptionsCard id={id} domain={appData.domain} https={appData.https} domainRedirect={appData.domainRedirect} securityHeaders={appData.securityHeaders} gzip={appData.gzip} forwardAuth={appData.forwardAuth} ipAllowlist={appData.ipAllowlist} pathPrefix={appData.pathPrefix} stripPrefix={appData.stripPrefix} rateLimit={appData.rateLimit} serverId={appData.serverId} dnsChallenge={appData.dnsChallenge} originLockOutdated={appData.originLockOutdated} cloudflareAop={appData.cloudflareAop} cloudflareAopCa={appData.cloudflareAopCa} />
+          <DomainOptionsCard id={id} domain={appData.domain} https={appData.https} domainRedirect={appData.domainRedirect} securityHeaders={appData.securityHeaders} gzip={appData.gzip} forwardAuth={appData.forwardAuth} ipAllowlist={appData.ipAllowlist} pathPrefix={appData.pathPrefix} stripPrefix={appData.stripPrefix} rateLimit={appData.rateLimit} serverId={appData.serverId} dnsChallenge={appData.dnsChallenge} originLockOutdated={appData.originLockOutdated} cloudflareAop={appData.cloudflareAop} cloudflareAopCa={appData.cloudflareAopCa} originPull={appData.originPull} />
           {proxyCidr}
         </>
       );

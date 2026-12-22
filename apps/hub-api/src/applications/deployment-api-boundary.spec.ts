@@ -21,12 +21,12 @@ function rawRow(over: Record<string, unknown> = {}) {
     configSnapshot: { env: { SECRET: "snapshot-secret" } },
     ownerId: "boot-1", heartbeatAt: new Date(2), phase: "DISPATCHED", agentReqId: "dep-d1", agentServerId: "s1", deadlineAt: new Date(3),
     dispatchPlan: { v: 1, markNonce: NONCE, inputFingerprint: FP, runTag: "tugra_app1:d1" },
-    inputFingerprint: FP, liveAt: new Date(4), waitReason: { code: "ram" },
+    inputFingerprint: FP, servedOriginPull: "shared", liveAt: new Date(4), waitReason: { code: "ram" },
     ...over,
   };
 }
 
-const INTERNAL = ["configSnapshot", "ownerId", "heartbeatAt", "phase", "agentReqId", "agentServerId", "deadlineAt", "dispatchPlan", "inputFingerprint", "liveAt", "waitReason"];
+const INTERNAL = ["configSnapshot", "ownerId", "heartbeatAt", "phase", "agentReqId", "agentServerId", "deadlineAt", "dispatchPlan", "inputFingerprint", "servedOriginPull", "liveAt", "waitReason"];
 
 function expectPublicOnly(out: unknown) {
   expect(out).toBeTruthy();

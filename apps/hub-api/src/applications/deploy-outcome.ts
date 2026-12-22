@@ -73,6 +73,8 @@ export interface DispatchPlan extends DeployOutcomePlan {
   inputFingerprint?: string | null;
   /** The Cloudflare ranges tag the deploy's lock was rendered with (null = not locked), written to the app on SUCCESS. Absent on older rows. */
   originLockRanges?: string | null;
+  /** The Authenticated Origin Pulls setting the deploy was rendered with (config-snapshot.ts originPullTag). Absent on older rows. */
+  originPull?: string;
 }
 
 export function isDispatchPlan(v: unknown): v is DispatchPlan {

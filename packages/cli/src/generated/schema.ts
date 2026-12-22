@@ -20148,6 +20148,13 @@ export interface operations {
                         cloudflareAop: boolean;
                         cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
+                        originPull?: {
+                            pending: boolean;
+                            sharedHost: {
+                                apps: string[];
+                                others: number;
+                            };
+                        };
                         composeOpenPorts?: {
                             service: string;
                             published: string;
@@ -20546,6 +20553,13 @@ export interface operations {
                         cloudflareAop: boolean;
                         cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
+                        originPull?: {
+                            pending: boolean;
+                            sharedHost: {
+                                apps: string[];
+                                others: number;
+                            };
+                        };
                         composeOpenPorts?: {
                             service: string;
                             published: string;
@@ -21045,6 +21059,13 @@ export interface operations {
                         cloudflareAop: boolean;
                         cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
+                        originPull?: {
+                            pending: boolean;
+                            sharedHost: {
+                                apps: string[];
+                                others: number;
+                            };
+                        };
                         composeOpenPorts?: {
                             service: string;
                             published: string;
@@ -21499,6 +21520,13 @@ export interface operations {
                         cloudflareAop: boolean;
                         cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
+                        originPull?: {
+                            pending: boolean;
+                            sharedHost: {
+                                apps: string[];
+                                others: number;
+                            };
+                        };
                         composeOpenPorts?: {
                             service: string;
                             published: string;
@@ -29100,6 +29128,13 @@ export interface operations {
                             cloudflareAop: boolean;
                             cloudflareAopCa: string | null;
                             originLockOutdated: boolean;
+                            originPull?: {
+                                pending: boolean;
+                                sharedHost: {
+                                    apps: string[];
+                                    others: number;
+                                };
+                            };
                             composeOpenPorts?: {
                                 service: string;
                                 published: string;
@@ -29483,6 +29518,13 @@ export interface operations {
                         cloudflareAop: boolean;
                         cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
+                        originPull?: {
+                            pending: boolean;
+                            sharedHost: {
+                                apps: string[];
+                                others: number;
+                            };
+                        };
                         composeOpenPorts?: {
                             service: string;
                             published: string;
@@ -29935,6 +29977,13 @@ export interface operations {
                         cloudflareAop: boolean;
                         cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
+                        originPull?: {
+                            pending: boolean;
+                            sharedHost: {
+                                apps: string[];
+                                others: number;
+                            };
+                        };
                         composeOpenPorts?: {
                             service: string;
                             published: string;
@@ -30445,6 +30494,13 @@ export interface operations {
                         cloudflareAop: boolean;
                         cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
+                        originPull?: {
+                            pending: boolean;
+                            sharedHost: {
+                                apps: string[];
+                                others: number;
+                            };
+                        };
                         composeOpenPorts?: {
                             service: string;
                             published: string;
@@ -32792,6 +32848,13 @@ export interface operations {
                         cloudflareAop: boolean;
                         cloudflareAopCa: string | null;
                         originLockOutdated: boolean;
+                        originPull?: {
+                            pending: boolean;
+                            sharedHost: {
+                                apps: string[];
+                                others: number;
+                            };
+                        };
                         composeOpenPorts?: {
                             service: string;
                             published: string;
