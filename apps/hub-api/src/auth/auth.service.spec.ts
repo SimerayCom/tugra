@@ -15,10 +15,34 @@ import { InstanceSettingsService } from "../instance/instance-settings.service";
 import { UpdateProfileSchema } from "./dto/auth.schemas";
 
 /**
- * A real argon2id hash for a fixture, at the lowest cost: argon2.verify reads the cost from the hash, so the code under test checks it
- * exactly as it checks a stored one, without the default 64 MB / several passes that made these tests slow on a loaded machine.
+ * Register, reset, change-password and provider sign-in hash a password at the production cost (64 MB, 3 passes, 4 lanes). 27 tests here
+ * do that: 31-63 ms each on an idle machine against 1-5 ms for the rest, but over 5 s on a loaded CI host. The hash stays a real argon2id
+ * one, only cheaper; what the service asked for is checked after every test, so a weaker setting in the service still fails.
  */
-const fixtureHash = (password: string): Promise<string> => argon2.hash(password, { type: argon2.argon2id, memoryCost: 1024, timeCost: 1, parallelism: 1 });
+jest.mock("argon2", () => {
+  const real = jest.requireActual<typeof import("argon2")>("argon2");
+  return {
+    ...real,
+    hash: jest.fn((password: string, options?: import("argon2").Options) => real.hash(password, { ...options, memoryCost: 1024, timeCost: 1, parallelism: 1 })),
+  };
+});
+const serviceHash = argon2.hash as unknown as jest.Mock;
+afterEach(() => {
+  const asked = serviceHash.mock.calls.map(([, options]) => options);
+  serviceHash.mockClear();
+  // Exactly this: no cost of its own, so the library defaults (pinned below) apply.
+  for (const options of asked) expect(options).toEqual({ type: argon2.argon2id });
+});
+
+/** A stored hash for a fixture; argon2.verify reads the cost from the hash, so the code under test checks it as it checks any other. */
+const fixtureHash = (password: string): Promise<string> =>
+  jest.requireActual<typeof import("argon2")>("argon2").hash(password, { type: argon2.argon2id, memoryCost: 1024, timeCost: 1, parallelism: 1 });
+
+it("argon2's default cost, which the service relies on, is 64 MB, 3 passes and 4 lanes", () => {
+  const digest = (cost: string) => `$argon2id$v=19$${cost}$c29tZXNhbHRzb21lc2FsdA$${"A".repeat(43)}`;
+  expect(argon2.needsRehash(digest("m=65536,t=3,p=4"))).toBe(false);
+  expect(argon2.needsRehash(digest("m=1024,t=1,p=1"))).toBe(true);
+});
 
 class FakeRedis {
   private kv = new Map<string, string>();
