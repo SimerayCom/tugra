@@ -1017,17 +1017,18 @@ describe("AuthService provider sign-in and the letter case of the email", () => 
     expect(issueBoth).toHaveBeenCalledWith("u1");
   });
 
-  // The database prefilter is an ILIKE, so it also returns these; none of them is the same address.
+  // The database prefilter is an ILIKE, so it also returns these; none of them is the same address. An existing account is
+  // signed in whatever its domain, a new one is refused by the allowlist (before the costly password hash).
   it.each(["johnXdoe@corp.io", "john-doe@corp.io", "john_doe@corp.io.evil.io"])("never opens %s for john_doe@corp.io", async (other) => {
     const svc = makeService(prismaWith([other]));
     const issue = jest.spyOn(svc, "issueTokens");
-    await expect(svc.loginWithOidc("john_doe@corp.io", undefined, [])).rejects.toThrow("would create an account");
+    await expect(svc.loginWithOidc("john_doe@corp.io", undefined, ["other.io"])).rejects.toThrow(/domain is not permitted/);
     expect(issue).not.toHaveBeenCalled();
   });
 
   it("does not fold a look-alike letter into ASCII (Kelvin sign)", async () => {
     const svc = makeService(prismaWith(["mike@corp.io"]));
-    await expect(svc.loginWithOidc("mi\u212Ae@corp.io", undefined, [])).rejects.toThrow("would create an account");
+    await expect(svc.loginWithOidc("mi\u212Ae@corp.io", undefined, ["other.io"])).rejects.toThrow(/domain is not permitted/);
   });
 
   // Otherwise anyone who can register could claim "Jane@corp.io" and catch jane@corp.io's provider sign-ins.
