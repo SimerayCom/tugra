@@ -269,6 +269,15 @@ describe("dokploy-map — L1 widened fields", () => {
     expect(mapApplication(baseApp({ sourceType: "github", owner: "o", repository: "r", enableSubmodules: true })).notCarried?.map((n) => n.reasonCode)).toEqual(["dokploy_submodules"]);
   });
 
+  it("names a Swarm stack and a randomized project on the project itself; a plain one stays quiet", () => {
+    const codes = (over: object) => mapCompose({ composeId: "c", appName: "stk", sourceType: "raw", composeFile: "services: {}", ...over }).notCarried?.map((n) => n.reasonCode);
+    expect(codes({ composeType: "stack" })).toEqual(["dokploy_compose_stack"]);
+    expect(codes({ composeType: "docker-compose", randomize: true, suffix: "x1" })).toEqual(["dokploy_compose_randomize"]);
+    expect(codes({ randomize: true, suffix: "" })).toBeUndefined();
+    expect(codes({ randomize: true, suffix: "x1", isolatedDeployment: true })).toBeUndefined();
+    expect(codes({ composeType: "docker-compose", randomize: false, isolatedDeployment: true })).toBeUndefined();
+  });
+
   it("an app/compose links to its GitHub App by githubId (github source only); other sources carry no ref", () => {
     expect(mapApplication(baseApp({ sourceType: "github", owner: "o", repository: "r", githubId: "gh-1" })).gitProviderRef).toBe("gh-1");
     expect(mapApplication(baseApp({ sourceType: "github", owner: "o", repository: "r", github: { githubId: "gh-2", gitProviderId: "gp-2" } })).gitProviderRef).toBe("gh-2");

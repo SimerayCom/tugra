@@ -110,6 +110,8 @@ export const IMPORT_REASON_CODES = [
   "dokploy_submodules",
   "dokploy_compose_submodules",
   "dokploy_compose_command",
+  "dokploy_compose_stack",
+  "dokploy_compose_randomize",
   "caprover_registry",
   "caprover_nginx_config",
   "caprover_pre_deploy",

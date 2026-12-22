@@ -54,7 +54,7 @@ A database that is copied with a dump keeps running until its dump is done. The 
 | App built from a git repository | Git app with its branch, build type, watch paths and auto-deploy setting |
 | GitHub App connection | The same GitHub App, linked to the apps that use it |
 | App from a Docker image | App from the same image |
-| Compose project (`docker-compose`) | Compose app, from the stored file or the repository |
+| Compose project | Compose app, from the stored file or the repository |
 | PostgreSQL, MySQL, MariaDB, MongoDB and Redis | A Tugra database of that engine, with its image, user, database and password |
 | Variables, with `${{project.X}}`, `${{environment.X}}` and `${{X}}` references | Variables with the resolved values |
 | Domains, paths, redirects and HTTP basic auth | The same on the Tugra app |
@@ -69,6 +69,8 @@ Variables that point at a database by its Dokploy name are changed to the addres
 Read the notes of each app in the preview, and this list:
 
 - **File mounts.** Dokploy keeps their text itself, not in a volume. Add each file to the Tugra app before it goes live.
+- **The Swarm side of a `stack` project.** Tugra starts the file with Docker Compose on one server. Its services are not spread over the nodes of the swarm. A file with a `driver: overlay` network is refused: remove that line in Dokploy or in the repository before you import.
+- **Randomized names.** With **Randomize** on and a suffix set, Dokploy adds that suffix to the names of the services, volumes and networks. On Tugra they have the names in the file, so an app that reaches a service by its suffixed name does not find it any more.
 - **Data of a compose app, its databases included.** The volumes in a compose file start empty on Tugra, and the run does not copy them. The preview names them, or says that it cannot when the file is in a git repository. Copy the data yourself before you approve the switch.
 - **The number of replicas.** Set it on the Tugra app.
 - **Git submodules.** The preview names each app that uses them. Turn on **Git submodules** in the build settings of the Tugra app before you deploy; a compose app cannot fetch them on Tugra.

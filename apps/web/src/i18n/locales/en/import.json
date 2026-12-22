@@ -222,6 +222,8 @@
   "reason_dokploy_submodules": "Dokploy fetches the git submodules of this repository. The setting is not carried: turn on Git submodules in the app's build settings before you deploy",
   "reason_dokploy_compose_submodules": "Dokploy fetches the git submodules of this repository. Tugra does not fetch them for a compose app, so the folders of the submodules stay empty",
   "reason_dokploy_compose_command": "this compose project runs with its own command in Dokploy, which is not carried: Tugra starts the compose file itself, without the extra files, profiles or flags of that command",
+  "reason_dokploy_compose_stack": "this project is a Docker Swarm stack in Dokploy. Tugra starts its file with Docker Compose on one server, so its services are not spread over the nodes of the swarm, and a compose file whose network has the overlay driver is refused: remove the driver line from the file before you import",
+  "reason_dokploy_compose_randomize": "Dokploy adds a suffix to the names of the services, volumes and networks of this project. On Tugra they have the names in the compose file, so an app that reaches a service by its suffixed name does not find it any more",
   "reason_caprover_registry": "the app image lives in the registry CapRover pushes to; the registry credential is not carried, so add the registry in Tugra before deploying",
   "reason_caprover_nginx_config": "the app has a custom nginx configuration, which Tugra does not carry; re-create its rules as Tugra redirects, domain options or a custom label",
   "reason_caprover_pre_deploy": "the app has a pre-deploy function; Tugra does not run it, so move that step into the build or the start command",

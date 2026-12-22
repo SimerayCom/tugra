@@ -164,7 +164,8 @@ export interface DokployCompose extends DokployGitColumns {
   composeType?: string | null; // "docker-compose" | "stack"
   command?: string | null; // replaces the whole `docker compose … up` command line
   env?: string | null;
-  randomize?: boolean | null;
+  randomize?: boolean | null; // renames only with a suffix, and not when isolatedDeployment is on
+  suffix?: string | null;
   isolatedDeployment?: boolean | null;
   autoDeploy?: boolean | null;
   watchPaths?: string[] | null;
@@ -658,6 +659,8 @@ export function mapCompose(c: DokployCompose, serverRef?: string): ForeignApp {
   // none), so baseDirectory is deliberately left unset.
   const git = from && { url: from.url, ...(from.hostAssumed ? { hostAssumed: from.hostAssumed } : {}), branch: from.branch, composePath: normalizeRepoFilePath(c.composePath), provider: from.provider };
   const notCarried: NonNullable<ForeignApp["notCarried"]> = [];
+  if (c.composeType === "stack") notCarried.push({ field: "composeStack", level: "warn", ...why("dokploy_compose_stack") });
+  if (c.randomize && c.suffix && !c.isolatedDeployment) notCarried.push({ field: "composeNames", level: "warn", ...why("dokploy_compose_randomize") });
   if (c.command?.trim()) notCarried.push({ field: "composeCommand", level: "warn", ...why("dokploy_compose_command") }); // presence only: the text can hold a secret
   if (git && c.enableSubmodules) notCarried.push({ field: "gitSubmodules", level: "warn", ...why("dokploy_compose_submodules") });
   return {
