@@ -113,7 +113,8 @@ export default function ClusterDetailPage() {
     enabled: swarmFormedForIngress,
   });
   const setClientIp = useMutation({
-    mutationFn: (on: boolean) => api.setIngressReplicas(id, ingress?.replicas ?? 1, on),
+    // the replicas shown count the nodes that serve now, not the stored setting: never send them back with this switch
+    mutationFn: (on: boolean) => api.setIngressReplicas(id, undefined, on),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["ingress", id] }),
     onError: (e) => toast(e instanceof Error ? e.message : t("clusters.ingressUpdateFailed"), "error"),
   });

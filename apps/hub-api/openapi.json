@@ -45752,9 +45752,6 @@
                     "type": "boolean"
                   }
                 },
-                "required": [
-                  "replicas"
-                ],
                 "additionalProperties": false
               }
             }

@@ -1,6 +1,7 @@
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { BadRequestException, ConflictException, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { SwarmService } from "./swarm.service";
+import { SetIngressReplicasSchema } from "./dto";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
@@ -1016,6 +1017,25 @@ describe("SwarmService ingress HA", () => {
     (f.swarmProxy.ensure as unknown as jest.Mock).mockRejectedValue(new Error("swarm proxy did not become ready"));
     await expect(f.svc.setIngressReplicas("u1", "c1", 1, true)).rejects.toThrow(/did not become ready/);
     expect(f.clusterUpdate).toHaveBeenLastCalledWith({ where: { id: "c1" }, data: { ingressReplicas: 1, ingressClientIp: false } });
+  });
+
+  it("setIngressReplicas with clientIp alone keeps the stored replica count, whatever number of nodes serves it now", async () => {
+    const r = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [member({ id: "mgr", swarmRole: "MANAGER" })] });
+    await r.svc.setIngressReplicas("u1", "c1", undefined, true);
+    expect(r.clusterUpdate).toHaveBeenCalledWith({ where: { id: "c1" }, data: { ingressClientIp: true } });
+    expect(r.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "cluster.swarm.ingress_replicas", meta: { clientIp: true } }));
+    const f = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [member({ id: "mgr", swarmRole: "MANAGER" })] });
+    (f.swarmProxy.ensure as unknown as jest.Mock).mockRejectedValue(new Error("swarm proxy did not become ready"));
+    await expect(f.svc.setIngressReplicas("u1", "c1", undefined, true)).rejects.toThrow(/did not become ready/);
+    expect(f.clusterUpdate).toHaveBeenLastCalledWith({ where: { id: "c1" }, data: { ingressClientIp: false } });
+  });
+
+  it("SetIngressReplicasSchema takes either setting alone, and refuses a request with neither", () => {
+    expect(SetIngressReplicasSchema.safeParse({ replicas: 2 }).success).toBe(true);
+    expect(SetIngressReplicasSchema.safeParse({ clientIp: true }).success).toBe(true);
+    expect(SetIngressReplicasSchema.safeParse({ replicas: 1, clientIp: false }).success).toBe(true);
+    expect(SetIngressReplicasSchema.safeParse({}).success).toBe(false);
+    expect(SetIngressReplicasSchema.safeParse({ replicas: 4, clientIp: true }).success).toBe(false);
   });
 
   it("setIngressReplicas: an ensure() failure REVERTS the persisted value and rethrows (no misleading success)", async () => {

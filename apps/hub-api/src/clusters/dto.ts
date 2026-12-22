@@ -49,11 +49,14 @@ export type AddManagerInput = z.infer<typeof AddManagerSchema>;
 
 /** Set the swarm-ingress (Traefik) replica count for HA. Capped at 3 to stay under Let's Encrypt's
  *  duplicate-certificate rate limit (each replica keeps its own DNS-01 ACME store). 1 = today's single node. */
-export const SetIngressReplicasSchema = z.object({
-  replicas: z.number().int().min(1).max(3),
-  /** Keep the visitor's address: one ingress task per node, published on the node (no routing mesh). Absent = unchanged. */
-  clientIp: z.boolean().optional(),
-});
+export const SetIngressReplicasSchema = z
+  .object({
+    /** Absent = unchanged. The ingress view's `replicas` counts the nodes that serve now, not this setting: never send it back as one. */
+    replicas: z.number().int().min(1).max(3).optional(),
+    /** Keep the visitor's address: one ingress task per node, published on the node (no routing mesh). Absent = unchanged. */
+    clientIp: z.boolean().optional(),
+  })
+  .refine((d) => d.replicas !== undefined || d.clientIp !== undefined, { message: "provide replicas and/or clientIp" });
 export type SetIngressReplicasInput = z.infer<typeof SetIngressReplicasSchema>;
 
 /** One node in the resolved ingress pool (a swarm-joined server that hosts an ingress task). `ip` is where the

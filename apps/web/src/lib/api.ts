@@ -1087,8 +1087,9 @@ export const api = {
   getIngress(id: string) {
     return apiFetch<IngressView>(`/clusters/${id}/ingress`);
   },
-  setIngressReplicas(id: string, replicas: number, clientIp?: boolean) {
-    return apiFetch<IngressView>(`/clusters/${id}/ingress`, { method: "PATCH", body: JSON.stringify({ replicas, ...(clientIp === undefined ? {} : { clientIp }) }) });
+  /** Either setting alone leaves the other as it is (`undefined` = not sent). */
+  setIngressReplicas(id: string, replicas: number | undefined, clientIp?: boolean) {
+    return apiFetch<IngressView>(`/clusters/${id}/ingress`, { method: "PATCH", body: JSON.stringify({ ...(replicas === undefined ? {} : { replicas }), ...(clientIp === undefined ? {} : { clientIp }) }) });
   },
 
   getMetrics(id: string, limit = 60) {

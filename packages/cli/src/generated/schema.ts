@@ -33995,7 +33995,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    replicas: number;
+                    replicas?: number;
                     clientIp?: boolean;
                 };
             };

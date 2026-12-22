@@ -336,29 +336,30 @@ export class SwarmService {
    *  won't converge) REVERT the persisted value and rethrow — so the API never reports a "success" pool the
    *  ingress didn't actually converge to (which would hand the operator misleading DNS-pointing IPs). On a
    *  not-yet-formed swarm there is no live ingress to reconcile, so the value is simply saved as desired state. */
-  async setIngressReplicas(userId: string, id: string, replicas: number, clientIp?: boolean) {
+  async setIngressReplicas(userId: string, id: string, replicas: number | undefined, clientIp?: boolean) {
     return this.tracked(id, null, () => this.setIngressReplicasNow(userId, id, replicas, clientIp));
   }
 
-  private async setIngressReplicasNow(userId: string, id: string, replicas: number, clientIp?: boolean) {
+  private async setIngressReplicasNow(userId: string, id: string, replicas: number | undefined, clientIp?: boolean) {
     const cluster = await this.requireWrite(userId, id);
-    const n = Math.max(1, Math.min(3, Math.floor(replicas)));
+    const n = replicas === undefined ? undefined : Math.max(1, Math.min(3, Math.floor(replicas)));
     const prev = cluster.ingressReplicas;
     const prevClientIp = (cluster as { ingressClientIp?: boolean }).ingressClientIp === true;
-    // clientIp is written only when it was sent, so a caller that sets the replicas alone leaves it as it is
+    // each setting is written only when it was sent, so a caller that sets one leaves the other as it is
+    const withReplicas = (v: number) => (n === undefined ? {} : { ingressReplicas: v });
     const withClientIp = (v: boolean | undefined) => (v === undefined ? {} : { ingressClientIp: v });
-    await this.prisma.cluster.update({ where: { id }, data: { ingressReplicas: n, ...withClientIp(clientIp) } });
+    await this.prisma.cluster.update({ where: { id }, data: { ...withReplicas(n ?? prev), ...withClientIp(clientIp) } });
     if (cluster.swarmStatus === "ACTIVE" || cluster.swarmStatus === "DEGRADED") {
       try {
         await this.swarmProxy.ensure(id);
       } catch (e) {
         // Reconcile failed → revert so the DB never advertises a replica count the ingress didn't converge to,
         // and surface the real reason (e.g. "ingress HA requires DNS-01") to the operator instead of a false 200.
-        await this.prisma.cluster.update({ where: { id }, data: { ingressReplicas: prev, ...withClientIp(clientIp === undefined ? undefined : prevClientIp) } }).catch(() => undefined);
+        await this.prisma.cluster.update({ where: { id }, data: { ...withReplicas(prev), ...withClientIp(clientIp === undefined ? undefined : prevClientIp) } }).catch(() => undefined);
         throw e;
       }
     }
-    await this.audit.log({ actor: userId, action: "cluster.swarm.ingress_replicas", target: id, meta: { replicas: n, ...(clientIp === undefined ? {} : { clientIp }) } });
+    await this.audit.log({ actor: userId, action: "cluster.swarm.ingress_replicas", target: id, meta: { ...(n === undefined ? {} : { replicas: n }), ...(clientIp === undefined ? {} : { clientIp }) } });
     return this.swarmProxy.ingressInfo(id);
   }
 
