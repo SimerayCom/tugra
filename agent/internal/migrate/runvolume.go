@@ -44,8 +44,10 @@ type volRunner struct {
 	policy     VxPolicy
 	overrides  map[string]string
 	usedIDs    map[string]string
-	swarmOf    map[string]string // item -> the Swarm service that holds its volume (see resolveSource)
-	localSwarm map[string]bool   // Swarm services proven to run on this node (see requireLocalSwarm)
+	swarmOf    map[string]string     // item -> the Swarm service that holds its volume (see resolveSource)
+	stopped    map[string]*volSource // sources stopped before the dumps that no volume copy has taken over yet (see stopWriters)
+	wroteOn    map[string]bool       // sources stopWriters could not stop: they ran while the databases were dumped
+	localSwarm map[string]bool       // Swarm services proven to run on this node (see requireLocalSwarm)
 	// parsed are the dump recipes that passed the contract check (the streamed dump lane builds its plan from them);
 	// sizes are this run's database size measurements by itemRef (the dump lane's estimate).
 	parsed map[string]*Parsed
@@ -127,6 +129,14 @@ func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volume
 	src, err := v.resolveSource(ctx, tg)
 	if err == nil {
 		err = v.requireLocalSwarm(ctx, src)
+	}
+	if err == nil && mayStop && v.wroteOn[src.ContainerID] {
+		f.state, f.reason = "failed", "stop-failed" // stopping it now would hide what it wrote after the dumps
+		return f
+	}
+	if err == nil && mayStop && v.stopped[src.ContainerID] != nil {
+		f.stopped = v.stopped[src.ContainerID] // from here this item restarts it when its copy does not complete
+		delete(v.stopped, src.ContainerID)
 	}
 	if err != nil {
 		f.state, f.reason = volumeOutcome(err)
@@ -212,6 +222,43 @@ func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volume
 	return f
 }
 
+// stopWriters stops the apps whose volumes this run copies BEFORE the first database dump (--stop-source only): what an app writes to a
+// database after its dump was taken is not on the target. A source it cannot stop is left to the volume's own turn, which reports why.
+func (v *volRunner) stopWriters(ctx context.Context, scope []Target) {
+	v.stopped, v.wroteOn = map[string]*volSource{}, map[string]bool{}
+	for _, tg := range scope {
+		if ctx.Err() != nil {
+			return
+		}
+		if tg.VolumeIngest == "excluded" || tg.Dest == nil || tg.Dest.Type != "app-volume" {
+			continue // a database that is copied as files writes to nothing but itself
+		}
+		src, err := v.resolveSource(ctx, tg)
+		if err != nil || v.requireLocalSwarm(ctx, src) != nil || (src.MountType == "bind" && !v.c.allowBind) {
+			continue
+		}
+		if !src.State.Running && !src.State.Restarting && !src.State.Paused {
+			continue
+		}
+		v.logf("stopping %s before the databases are dumped", shortName(src.Name))
+		if v.stopContainer(ctx, src) != nil {
+			v.wroteOn[src.ContainerID] = true
+			continue
+		}
+		v.stopped[src.ContainerID] = src
+	}
+}
+
+// restartUnclaimed starts what stopWriters stopped and no volume copy took over (the run ended before its turn).
+func (v *volRunner) restartUnclaimed() {
+	for id, src := range v.stopped {
+		delete(v.stopped, id)
+		if v.c.restartOnFailure {
+			v.startContainer(src)
+		}
+	}
+}
+
 // stopContainer stops ONLY the given container by its immutable id (never removes it).
 func (v *volRunner) stopContainer(ctx context.Context, s *volSource) error {
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(v.c.stopTimeout+120)*time.Second)
@@ -230,6 +277,9 @@ func (v *volRunner) stopContainer(ctx context.Context, s *volSource) error {
 	_, stderr, err := runDocker(cctx, []string{v.dockerPath, "stop", "-t", strconv.Itoa(v.c.stopTimeout), s.ContainerID}, v.dockerEnv)
 	if err != nil {
 		v.logf("docker stop failed: %v (%s)", err, firstLine(stderr))
+		if v.c.restartOnFailure {
+			v.startContainer(s) // the daemon may finish a stop whose client was interrupted; starting a running container changes nothing
+		}
 		return err
 	}
 	return nil

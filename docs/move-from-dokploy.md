@@ -44,7 +44,7 @@ docker service scale web-a1b2c3=0          # stop; scale back to the old number 
 
 A compose app of the `docker-compose` type is not a Swarm service: stop that one with its button. For the `stack` type, the button removes the stack; **Deploy** brings it back.
 
-A database that is copied with a dump keeps running until its dump is done. The advanced option **Let the migrator stop the source writers itself** is off by default. With it on, the helper scales down each service whose volume it copies and scales it back up if that copy does not complete. After a completed copy the service stays stopped. The helper copies the databases first and stops those services after that. **What an app writes to a database after its dump is lost**, so stop every app that writes to a database yourself before you run the copy command, also when it has a volume.
+A database that is copied with a dump keeps running until its dump is done. The advanced option **Let the migrator stop the source writers itself** is off by default. With it on, the helper scales down each service whose volume it copies and scales it back up if that copy does not complete. After a completed copy the service stays stopped. The helper stops those services first and copies the databases after that. It stops nothing else. Before you run the copy command, stop every other app that writes to a database yourself: apps without a volume, compose apps, apps whose volume you left out, and apps with a bind mount when **Allow bind-mounted apps** is off. **What an app writes to a database after its dump is lost.** An app whose copy fails is started again. If it writes to a database, stop it by hand and start the move over instead of only running the command again.
 
 ## What is mapped
 
@@ -93,8 +93,6 @@ Compose files are checked before they are deployed, and a file that reaches outs
 The helper reads Swarm services through a manager node, and copies a volume only when all tasks of its service run on that same node. So run its command on a manager. For a service whose data is on a worker, either move the service to the manager in Dokploy together with its data, or leave the app out of the run and move it by hand.
 
 A service that is scaled to zero no longer shows which node holds its data, and the helper then refuses it. Turn on **Let the migrator stop the source writers itself** when you start the run, leave the services with volumes running at the freeze, and stop the others.
-
-An app that has a volume **and** writes to a database that moves cannot be copied safely this way: the database is copied while the app still runs. Leave such an app and its database out of the run, with every other app that uses that database, and move them by hand with the apps stopped while you copy its database and its volume.
 
 ## Does it affect the source?
 

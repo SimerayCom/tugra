@@ -333,7 +333,7 @@ hub-side disk use: every part crosses the hub in memory only.
 |---|---|
 | `--arms databases\|volumes\|all` | what to migrate; default `databases` (today's behaviour) |
 | `--dry-run` | inventory + the target's free-space check only |
-| `--stop-source`, `--stop-timeout S` | stop each running source container for the copy (default wait 120 s) |
+| `--stop-source`, `--stop-timeout S` | stop each running source container for the copy (default wait 120 s); when the run also dumps databases, the apps stop before the first dump and stay down while the dumps run |
 | `--allow-bind` | also stream host bind mounts (system, Docker and Coolify-secret paths stay refused) |
 | `--part-mib N` | raw MiB per part, 32..512, must equal the hub policy |
 | `--reset-volume <itemRef>` | discard a volume's staged parts and start it over (repeatable) |

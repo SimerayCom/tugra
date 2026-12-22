@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -407,6 +408,21 @@ func RunCLI(args []string, version string, stdout, stderr io.Writer) (code int) 
 			code = exitOK
 		}
 		return
+	}
+
+	if vr != nil && c.stopSource && (len(inScope) > 0 || slices.ContainsFunc(volScope, isDumpTarget)) {
+		// the streamed dumps go first too: an app whose copy fails is started again, and must not write before the last dump is taken
+		slices.SortStableFunc(volScope, func(a, b Target) int {
+			switch {
+			case isDumpTarget(a) == isDumpTarget(b):
+				return 0
+			case isDumpTarget(a):
+				return -1
+			}
+			return 1
+		})
+		defer vr.restartUnclaimed()
+		vr.stopWriters(ctx, volScope)
 	}
 
 	// --- Step 4: sequential per-item loop ---

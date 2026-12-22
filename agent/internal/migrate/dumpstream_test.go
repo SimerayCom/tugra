@@ -287,16 +287,29 @@ type dumpDocker struct {
 	rolesOut    string
 	settingsOut string
 	calls       [][]string
+	app         *volDocker // the containers next to the database
 }
 
 func (d *dumpDocker) install(t *testing.T) {
 	t.Helper()
 	orig := runDocker
 	t.Cleanup(func() { runDocker = orig })
+	var app func(context.Context, []string, []string) ([]byte, string, error)
+	if d.app != nil {
+		d.app.install(t)
+		app = runDocker
+	}
 	runDocker = func(ctx context.Context, argv []string, env []string) ([]byte, string, error) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.calls = append(d.calls, append([]string{}, argv...))
+		if app != nil && !contains(argv, pgID) && argv[1] != "exec" {
+			out, stderr, err := app(ctx, argv, env)
+			if argv[1] == "ps" && !contains(argv, "--filter") {
+				out = append(out, pgID+"\tpg1\n"...)
+			}
+			return out, stderr, err
+		}
 		switch argv[1] {
 		case "ps":
 			if contains(argv, "--filter") { // the stale-helper reaper lists by label: real docker returns none of OUR database
@@ -677,5 +690,88 @@ func TestStartDumpFnCarriesTheClientsLastErrorLine(t *testing.T) {
 	(&volRunner{}).setDumpFailure(context.Background(), &res, werr)
 	if res.State != "failed" || !strings.HasPrefix(res.Reason, "dump-failed: (exit 2): mariadb-dump: Error 2013") {
 		t.Fatalf("reason: %q", res.Reason)
+	}
+}
+
+// What an app writes to a database after its dump was taken is not on the target: with --stop-source the apps whose volumes move are
+// stopped before the first dump, and none of them stays down when its own copy never happened.
+func TestStopSourceStopsTheAppsBeforeTheDatabasesAreDumped(t *testing.T) {
+	for name, c := range map[string]struct {
+		args          []string
+		set           func(*streamHub, *volDocker)
+		upDuringDump  bool
+		upAfter       bool
+		stops, starts int
+		code          int
+	}{
+		"copied: it stays stopped":              {[]string{"--stop-source"}, func(*streamHub, *volDocker) {}, false, false, 1, 0, exitOK},
+		"its copy fails: started once":          {[]string{"--stop-source"}, func(_ *streamHub, d *volDocker) { d.runErr = errors.New("exit 1") }, false, true, 1, 1, exitPartial},
+		"the run ends before its turn: started": {[]string{"--stop-source"}, func(h *streamHub, _ *volDocker) { h.beginStatus, h.beginBody = 401, `{}` }, false, true, 1, 1, exitAuth},
+		"told not to restart":                   {[]string{"--stop-source", "--restart-on-failure=false"}, func(h *streamHub, _ *volDocker) { h.beginStatus, h.beginBody = 401, `{}` }, false, false, 1, 0, exitAuth},
+		"without --stop-source nothing stops":   {nil, func(*streamHub, *volDocker) {}, true, true, 0, 0, exitPartial},
+	} {
+		hub := streamHubWith(t, withPolicy(dumpDbRow, dumpVolRow, appRow))
+		hub.recipes = pgRecipes()
+		ctr := stoppedApp()
+		ctr.running = true
+		app := &volDocker{ctrs: []*vctr{ctr}, invOut: invFor(3000)}
+		c.set(hub, app)
+		d := &dumpDocker{running: true, started: []string{dumpStarted}, app: app}
+		fakeTar(t, streamBytes(3000), nil)
+		fakeDump(t, pgDump(3000), nil)
+		inner, up, dumped := startDumpFn, false, false
+		startDumpFn = func(ctx context.Context, p Plan) (io.ReadCloser, func() error, error) {
+			up, dumped = up || ctr.running, true
+			return inner(ctx, p)
+		}
+		out, code, stderr := runDumpCLI(t, hub, d, append([]string{"--arms", "all"}, c.args...)...)
+		if code != c.code || (dumped && up != c.upDuringDump) || ctr.running != c.upAfter || len(app.stopCalls) != c.stops || len(app.startCalls) != c.starts {
+			t.Errorf("%s: code=%d dumped=%v up=%v after=%v stops=%d starts=%d\n%+v\n%s", name, code, dumped, up, ctr.running, len(app.stopCalls), len(app.startCalls), out.Items, stderr)
+		}
+	}
+}
+
+func TestStopSourceRestoresASwarmServiceWhoseTurnNeverCame(t *testing.T) {
+	swarmPoll = time.Millisecond
+	hub := streamHubWith(t, withPolicy(dumpDbRow, dumpVolRow, swarmVolRow(appRow)))
+	hub.recipes = pgRecipes()
+	hub.beginStatus, hub.beginBody = 401, `{}`
+	app := &volDocker{swarm: webService(), invOut: invFor(3000)}
+	fakeDump(t, pgDump(3000), nil)
+	_, code, _ := runDumpCLI(t, hub, &dumpDocker{running: true, started: []string{dumpStarted}, app: app}, "--arms", "all", "--stop-source")
+	if want := swarmSvcID + "=0 " + swarmSvcID + "=2"; code != exitAuth || strings.Join(app.swarm.scales, " ") != want {
+		t.Errorf("code=%d scales=%v", code, app.swarm.scales)
+	}
+}
+
+func TestAFailedStopStartsTheContainerAgain(t *testing.T) {
+	hub := streamHubWith(t, withPolicy(appRow))
+	ctr := stoppedApp()
+	ctr.running = true
+	d := &volDocker{ctrs: []*vctr{ctr}, invOut: invFor(10), stopErr: errors.New("signal: killed")}
+	out, _, _ := runStream(t, hub, d, streamBytes(10), "--stop-source")
+	if out.Items[0].State != "failed" || len(d.startCalls) != 1 {
+		t.Errorf("%+v starts=%d", out.Items, len(d.startCalls))
+	}
+}
+
+// A stop that fails before the dumps and would work later must not end as a clean run: the app wrote while the databases were dumped.
+func TestAnAppThatCouldNotBeStoppedBeforeTheDumpsIsNotCopied(t *testing.T) {
+	hub := streamHubWith(t, withPolicy(dumpDbRow, dumpVolRow, appRow))
+	hub.recipes = pgRecipes()
+	ctr := stoppedApp()
+	ctr.running = true
+	app := &volDocker{ctrs: []*vctr{ctr}, invOut: invFor(3000), stopErr: errors.New("signal: killed")}
+	fakeTar(t, streamBytes(3000), nil)
+	fakeDump(t, pgDump(3000), nil)
+	inner := startDumpFn
+	startDumpFn = func(ctx context.Context, p Plan) (io.ReadCloser, func() error, error) {
+		app.stopErr = nil
+		return inner(ctx, p)
+	}
+	out, code, _ := runDumpCLI(t, hub, &dumpDocker{running: true, started: []string{dumpStarted}, app: app}, "--arms", "all", "--stop-source")
+	last := out.Items[len(out.Items)-1]
+	if code != exitPartial || last.State != "failed" || last.Reason != "stop-failed" || !ctr.running {
+		t.Errorf("code=%d running=%v %+v", code, ctr.running, out.Items)
 	}
 }
