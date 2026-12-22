@@ -280,12 +280,12 @@ describe("ProjectsService - custom icon", () => {
   });
 
   describe("moveToTeam", () => {
-    function setup(opts: { used?: number; abort?: boolean; requirePermission?: jest.Mock } = {}) {
+    function setup(opts: { used?: number; abort?: boolean; requirePermission?: jest.Mock; holdsVariables?: boolean } = {}) {
       const projectUpdate = jest.fn().mockReturnValue("project-update");
       const memberUpdate = jest.fn().mockReturnValue("member-update");
       const grant = jest.fn().mockResolvedValue(undefined);
       const prisma = {
-        project: { findUnique: jest.fn().mockResolvedValue({ id: "p1", teamId: "t1" }), update: projectUpdate },
+        project: { findUnique: jest.fn().mockResolvedValue({ id: "p1", teamId: "t1" }), update: projectUpdate, count: jest.fn().mockResolvedValue(opts.holdsVariables ? 1 : 0) },
         membership: { updateMany: memberUpdate },
         environment: { findMany: jest.fn().mockResolvedValue([{ id: "e1" }]) },
         application: { count: jest.fn().mockResolvedValue(opts.used ?? 0) },
@@ -331,6 +331,18 @@ describe("ProjectsService - custom icon", () => {
       await expect(svc.moveToTeam("u1", "p1", "t2")).rejects.toThrow(/nope/);
       expect(requirePermission).toHaveBeenNthCalledWith(2, "u1", "t2", "projects");
       expect(transaction).not.toHaveBeenCalled();
+    });
+
+    it.each(["t1", "t2"])("a project that holds variables needs the variables permission on both teams (missing on %s)", async (lacking) => {
+      const requirePermission = jest.fn(async (_u: string, team: string, perm: string) => {
+        if (perm === "variables" && team === lacking) throw new ForbiddenException("no variables");
+      });
+      const denied = setup({ requirePermission: requirePermission as jest.Mock, holdsVariables: true });
+      await expect(denied.svc.moveToTeam("u1", "p1", "t2")).rejects.toThrow(/no variables/);
+      expect(denied.projectUpdate).not.toHaveBeenCalled();
+      const plain = setup({ requirePermission: requirePermission as jest.Mock });
+      await plain.svc.moveToTeam("u1", "p1", "t2");
+      expect(plain.projectUpdate).toHaveBeenCalled();
     });
 
     it("is a no-op when the project is already in that team", async () => {
@@ -411,11 +423,13 @@ describe("ProjectsService - custom icon", () => {
       dbClone?: jest.Mock;
       links?: { appId: string; databaseId: string; envVar: string }[];
       linkCreate?: jest.Mock;
+      variables?: { key: string; valueEnc: string }[];
     }) {
       const create = jest.fn().mockResolvedValue({ id: "e2", projectId: "p1", name: "production (copy)" });
       const linkCreate = opts.linkCreate ?? jest.fn().mockResolvedValue({});
       const prisma = {
         environment: { findUnique: jest.fn().mockResolvedValue(envRow), create },
+        environmentVariable: { findMany: jest.fn().mockResolvedValue(opts.variables ?? []) },
         application: { findMany: jest.fn().mockResolvedValue(opts.apps ?? []) },
         database: { findMany: jest.fn().mockResolvedValue(opts.dbs ?? []) },
         appDatabaseLink: { findMany: jest.fn().mockResolvedValue(opts.links ?? []), create: linkCreate },
@@ -489,6 +503,13 @@ describe("ProjectsService - custom icon", () => {
       const { svc, create } = setup({ apps: [{ id: "a1", name: "web" }], requirePermission });
       await expect(svc.cloneEnvironment("u1", "e1", {})).rejects.toBeInstanceOf(ForbiddenException);
       expect(create).not.toHaveBeenCalled();
+    });
+
+    it("carries the environment's own variables, ciphertext as it is", async () => {
+      const variables = [{ key: "REGION", valueEnc: "enc:eu" }];
+      const { svc, create } = setup({ variables });
+      await svc.cloneEnvironment("u1", "e1", {});
+      expect(create).toHaveBeenCalledWith({ data: { projectId: "p1", name: "production (copy)", variables: { create: variables } } });
     });
 
     it("honors a custom target name", async () => {

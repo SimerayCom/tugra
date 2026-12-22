@@ -46014,6 +46014,10 @@ export interface operations {
                 teamId: string;
                 /** @description Case-insensitive substring filter over the list's non-secret name/label fields. */
                 q?: string;
+                /** @description The variables of this project instead of the team's. */
+                projectId?: string;
+                /** @description The variables of this environment instead of the team's. */
+                environmentId?: string;
                 /** @description Opt-in pagination: max items to return (1–200; larger is clamped). Omit for the full list. */
                 limit?: number;
                 /** @description Opaque cursor from a previous page's `X-Next-Cursor` response header. */
@@ -46033,6 +46037,8 @@ export interface operations {
                     "application/json": {
                         id: string;
                         teamId: string;
+                        projectId: string | null;
+                        environmentId: string | null;
                         key: string;
                         value: string | null;
                         canWrite: boolean;
@@ -46090,6 +46096,8 @@ export interface operations {
             content: {
                 "application/json": {
                     teamId: string;
+                    projectId?: string;
+                    environmentId?: string;
                     key: string;
                     value: string;
                 };
@@ -46104,6 +46112,8 @@ export interface operations {
                     "application/json": {
                         id: string;
                         teamId: string;
+                        projectId: string | null;
+                        environmentId: string | null;
                         key: string;
                         value: string | null;
                         canWrite: boolean;

@@ -157,6 +157,7 @@ import type {
   ServerStatus,
   ServerView,
   SharedVariable,
+  VariableScope,
   Team,
   TeamInvitation,
   TeamMember,
@@ -3331,14 +3332,14 @@ export const api = {
     return apiFetch<MigrationRunReport>(`/migration-runs/${encodeURIComponent(id)}/report`);
   },
 
-  // ── shared variables (team-wide env) ──
-  listSharedVars(teamId: string) {
-    return apiFetch<SharedVariable[]>(`/shared-variables?teamId=${teamId}`);
+  // ── shared variables (a team's, a project's or an environment's) ──
+  listSharedVars(teamId: string, scope: VariableScope = {}) {
+    return apiFetch<SharedVariable[]>(`/shared-variables?${new URLSearchParams({ teamId, ...scope })}`);
   },
-  setSharedVar(teamId: string, key: string, value: string) {
+  setSharedVar(teamId: string, key: string, value: string, scope: VariableScope = {}) {
     return apiFetch<SharedVariable>("/shared-variables", {
       method: "POST",
-      body: JSON.stringify({ teamId, key, value }),
+      body: JSON.stringify({ teamId, key, value, ...scope }),
     });
   },
   deleteSharedVar(id: string) {

@@ -176,6 +176,7 @@ import {
   redactResolvedCompose,
   type ComposePreviewResult,
 } from "../deploy/compose-preview";
+import { allVariableRows, loadVariableLayers, loadVariableNames } from "../shared-variables/variable-layers";
 import {
   buildComposeGitRenderScript,
   stripRenderedMarkers,
@@ -1677,7 +1678,7 @@ export class ApplicationsService {
   private async inputRevision(db: PrismaService | Prisma.TransactionClient, app: Application): Promise<string | null> {
     if ((await db.appDatabaseLink.count({ where: { appId: app.id } })) > 0) return null;
     if ((await db.secretRef.count({ where: { appId: app.id } })) > 0) return null;
-    const shared = await db.sharedVariable.findMany({ where: { teamId: app.teamId }, select: { key: true, valueEnc: true }, orderBy: { key: "asc" } });
+    const shared = allVariableRows(await loadVariableLayers(db, app)); // in precedence order, so a value moving between layers is a change too
     const registry = app.pushToRegistry && app.registryId ? await db.registry.findFirst({ where: { id: app.registryId, teamId: app.teamId } }) : null;
     const serverIds = [...new Set([app.serverId, app.buildServerId].filter((x): x is string => !!x))].sort();
     const servers = [];
@@ -1836,6 +1837,7 @@ export class ApplicationsService {
             gitBranch: headRef,
             gitCommit: null, // a preview tracks the PR head, never a pinned commit
             containerPort: parent.containerPort,
+            environmentId: parent.environmentId, // the parent may have moved: a preview inherits its variables from where the parent is now
             ...(opts?.provider ? { prProvider: opts.provider } : {}),
             prHeadSha: headSha,
           },
@@ -2444,7 +2446,7 @@ export class ApplicationsService {
   }
 
   /**
-   * The NAMES of every variable an app runs with (the team's shared variables, its own, its database links), sorted and distinct; never a
+   * The NAMES of every variable an app runs with (its team's, project's and environment's variables, its own, its database links), sorted and distinct; never a
    * value. A project move fingerprints it before and after to prove nothing was lost. Null when the app is gone or its variables cannot be read.
    */
   async envKeyNames(appId: string): Promise<string[] | null> {
@@ -2459,9 +2461,9 @@ export class ApplicationsService {
     } catch {
       return null;
     }
-    const shared = await this.prisma.sharedVariable.findMany({ where: { teamId: app.teamId }, select: { key: true } });
+    const shared = await loadVariableNames(this.prisma, app);
     const links = app.isPreview ? [] : await this.prisma.appDatabaseLink.findMany({ where: { appId }, select: { envVar: true } });
-    return [...new Set([...shared.map((v) => v.key), ...own, ...links.map((l) => l.envVar)])].sort();
+    return [...new Set([...shared, ...own, ...links.map((l) => l.envVar)])].sort();
   }
 
   /** Re-sync everything derived from "which server is the app on": log drains, tunnel ingress (when exposed) and the
@@ -4416,13 +4418,13 @@ export class ApplicationsService {
   }
 
   /**
-   * Every value the hub knows this app holds as a secret, for masking its logs: its own env, the team's shared variables, linked
-   * database URLs, build args and secrets, git and registry credentials, and external secret-store values. Fails closed: when a
+   * Every value the hub knows this app holds as a secret, for masking its logs: its own env, its team's, project's and environment's
+   * variables, linked database URLs, build args and secrets, git and registry credentials, and external secret-store values. Fails closed: when a
    * layer cannot be read, the caller gets an error, never unmasked text.
    */
   private async logSecretValues(app: Application): Promise<string[]> {
     try {
-      const shared = await this.prisma.sharedVariable.findMany({ where: { teamId: app.teamId }, select: { key: true, valueEnc: true } });
+      const shared = allVariableRows(await loadVariableLayers(this.prisma, app));
       const values: string[] = [];
       for (const v of shared) values.push(this.crypto.decrypt(v.valueEnc));
       const appEnv = this.appEnv(app);
@@ -6374,7 +6376,11 @@ export class ApplicationsService {
   async setEnvironment(userId: string, id: string, environmentId: string): Promise<void> {
     const app = await this.requireWrite(userId, id);
     await this.assertEnvAccess(userId, environmentId, app.teamId);
-    await this.prisma.application.update({ where: { id }, data: { environmentId } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.application.update({ where: { id }, data: { environmentId } });
+      // Its previews go along: one left behind would keep inheriting the old project's variables.
+      await tx.application.updateMany({ where: { parentAppId: id, isPreview: true }, data: { environmentId } });
+    });
     await this.audit.log({ actor: userId, action: "app.environment.update", target: id });
   }
 
@@ -7063,21 +7069,29 @@ export class ApplicationsService {
   }
 
   /**
-   * Env injected at deploy, lowest precedence first: team shared variables, then auto-injected database
+   * Env injected at deploy, lowest precedence first: the team's, the project's and the environment's variables, then auto-injected database
    * links (connection URIs), then app-specific vars. A link whose key the app sets explicitly is skipped
    * (the explicit value wins); any other unresolvable link fails the deploy loudly. Computed fresh so a
    * changed DB host/credential propagates on the next deploy without re-saving env.
    */
   private async resolveEnvLayers(app: Application): Promise<{ merged: Record<string, string>; appEnv: Record<string, string>; secretRefKeys: Set<string> }> {
-    const shared = await this.prisma.sharedVariable.findMany({
-      where: { teamId: app.teamId },
-    });
+    const layers = await loadVariableLayers(this.prisma, app);
     const merged: Record<string, string> = {};
-    for (const v of shared) {
+    for (const v of layers.team) {
       try {
         merged[v.key] = this.crypto.decrypt(v.valueEnc);
       } catch {
         /* skip unreadable */
+      }
+    }
+    // An unreadable project or environment variable fails the deploy: skipping it would start the app on the wider layer's value.
+    for (const [scope, rows] of [["project", layers.project], ["environment", layers.environment]] as const) {
+      for (const v of rows) {
+        try {
+          merged[v.key] = this.crypto.decrypt(v.valueEnc);
+        } catch {
+          throw new Error(`TUGRA: the ${scope} variable ${v.key} cannot be read; set it again`);
+        }
       }
     }
     const appEnv = this.appEnv(app);
@@ -7085,7 +7099,7 @@ export class ApplicationsService {
     // External secret-store refs are fetched fresh and take the HIGHEST precedence: a managed secret wins
     // over a possibly-stale literal left in the app's plain env. A ref that can't be fetched fails the deploy.
     const secrets = await this.secretRefs.resolveSecretEnv(app);
-    return { merged: { ...merged, ...linked, ...appEnv, ...secrets }, appEnv, secretRefKeys: new Set(Object.keys(secrets)) }; // shared < linked DB < app-env < external secret
+    return { merged: { ...merged, ...linked, ...appEnv, ...secrets }, appEnv, secretRefKeys: new Set(Object.keys(secrets)) }; // team < project < environment < linked DB < app-env < external secret
   }
 
   /**

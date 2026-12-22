@@ -113,6 +113,67 @@ describe("SharedVariablesService", () => {
   });
 });
 
+describe("SharedVariablesService: project and environment scopes", () => {
+  const row = (o: object) => ({ id: "v1", key: "K", valueEnc: "enc:secret", createdAt: new Date(), ...o });
+  function setup(opts: { reach?: boolean } = {}) {
+    const prisma = {
+      project: { findFirst: jest.fn(async ({ where }) => (where.id === "p1" && where.teamId === "t1" ? { id: "p1" } : null)) },
+      environment: { findFirst: jest.fn(async ({ where }) => (where.id === "e1" && where.project.teamId === "t1" ? { projectId: "p1" } : null)) },
+      sharedVariable: { findMany: jest.fn(), upsert: jest.fn(), delete: jest.fn(), findUnique: jest.fn().mockResolvedValue(null) },
+      projectVariable: { findMany: jest.fn().mockResolvedValue([row({ projectId: "p1" })]), upsert: jest.fn(async ({ create }) => row(create)), delete: jest.fn(), findUnique: jest.fn(async ({ where }) => (where.id === "pv" ? row({ projectId: "p1", project: { teamId: "t1" } }) : null)) },
+      environmentVariable: { findMany: jest.fn().mockResolvedValue([row({ environmentId: "e1" })]), upsert: jest.fn(async ({ create }) => row(create)), delete: jest.fn(), findUnique: jest.fn(async ({ where }) => (where.id === "ev" ? row({ environmentId: "e1", environment: { project: { teamId: "t1" } } }) : null)) },
+    };
+    const access = {
+      permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(ALL_PERMS)]])),
+      requirePermission: jest.fn().mockResolvedValue(undefined),
+      requireProjectAccess: jest.fn(async () => { if (opts.reach === false) throw new ForbiddenException("no access to this project"); }),
+    };
+    return { prisma, access, svc: make(prisma as unknown as PrismaService, access as unknown as TeamAccessService) };
+  }
+
+  it("writes to the scope's own table, never to the team's", async () => {
+    const { svc, prisma } = setup();
+    expect(await svc.upsert("u1", "t1", "K", "v", { projectId: "p1" })).toMatchObject({ teamId: "t1", projectId: "p1", environmentId: null });
+    expect(await svc.upsert("u1", "t1", "K", "v", { environmentId: "e1" })).toMatchObject({ projectId: null, environmentId: "e1" });
+    expect(prisma.projectVariable.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { projectId: "p1", key: "K", valueEnc: "enc:v" } }));
+    expect(prisma.environmentVariable.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { environmentId: "e1", key: "K", valueEnc: "enc:v" } }));
+    expect(prisma.sharedVariable.upsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses a project or environment of another team, on read and on write", async () => {
+    const { svc, prisma } = setup();
+    for (const scope of [{ projectId: "p-other" }, { environmentId: "e-other" }]) {
+      await expect(svc.list("u1", "t1", undefined, scope)).rejects.toThrow(/not found in this team/);
+      await expect(svc.upsert("u1", "t1", "K", "v", scope)).rejects.toThrow(/not found in this team/);
+    }
+    expect(prisma.projectVariable.upsert).not.toHaveBeenCalled();
+    expect(prisma.environmentVariable.upsert).not.toHaveBeenCalled();
+  });
+
+  it("a member limited to other projects cannot list, set or delete", async () => {
+    const { svc, prisma } = setup({ reach: false });
+    await expect(svc.list("u1", "t1", undefined, { environmentId: "e1" })).rejects.toThrow(/no access/);
+    await expect(svc.upsert("u1", "t1", "K", "v", { projectId: "p1" })).rejects.toThrow(/no access/);
+    await expect(svc.remove("u1", "pv")).rejects.toThrow(/no access/);
+    await expect(svc.remove("u1", "ev")).rejects.toThrow(/no access/);
+    expect(prisma.projectVariable.delete).not.toHaveBeenCalled();
+    expect(prisma.environmentVariable.delete).not.toHaveBeenCalled();
+  });
+
+  it("deletes by id from the table that holds it", async () => {
+    const { svc, prisma } = setup();
+    await svc.remove("u1", "ev");
+    expect(prisma.environmentVariable.delete).toHaveBeenCalledWith({ where: { id: "ev" } });
+    expect(prisma.sharedVariable.delete).not.toHaveBeenCalled();
+    await expect(svc.remove("u1", "nope")).rejects.toThrow(/not found/);
+  });
+
+  it("the schema takes a project or an environment, not both", () => {
+    expect(SetSharedVarSchema.safeParse({ teamId: "t", projectId: "p", environmentId: "e", key: "K", value: "v" }).success).toBe(false);
+    expect(SetSharedVarSchema.safeParse({ teamId: "t", environmentId: "e", key: "K", value: "v" }).success).toBe(true);
+  });
+});
+
 describe("SetSharedVarSchema — single-line values", () => {
   it("rejects a newline / carriage return / NUL with the legacy message", () => {
     for (const value of ["a\nb", "a\rb", "a\u0000b"]) {

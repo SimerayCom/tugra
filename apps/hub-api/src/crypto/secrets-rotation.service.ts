@@ -12,6 +12,8 @@ export const ENCRYPTED_COLUMNS: ReadonlyArray<{ model: string; columns: string[]
   { model: "user", columns: ["twoFaSecret"] },
   { model: "backupDestination", columns: ["s3AccessKey", "s3SecretKey", "encryptionKey"] },
   { model: "sharedVariable", columns: ["valueEnc"] },
+  { model: "projectVariable", columns: ["valueEnc"] },
+  { model: "environmentVariable", columns: ["valueEnc"] },
   { model: "server", columns: ["dnsCredsEnc"] },
   { model: "logDrain", columns: ["authTokenEnc"] },
   { model: "serverTunnel", columns: ["cfApiTokenEnc", "cfTunnelTokenEnc"] },

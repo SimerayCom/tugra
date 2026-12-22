@@ -10,6 +10,8 @@ import { useToast } from "../../../components/toast";
 import { ActivitySpinner, Btn, Card, EmptyState, Spinner } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { useConfirm } from "../../../components/confirm";
+import { VariableScopeSelect } from "../../../components/variable-scope-select";
+import type { VariableScope } from "../../../lib/types";
 
 const field: React.CSSProperties = {
   padding: "8px 10px",
@@ -31,9 +33,12 @@ export default function SharedVariablesPage() {
   const activeTeam = teamId || teams[0]?.id || "";
   const canWrite = teams.some((tm) => tm.id === activeTeam && tm.role !== "VIEWER");
 
+  const [scope, setScope] = useState<VariableScope>({});
+  const varsKey = ["sharedVars", activeTeam, scope];
+
   const { data: vars = [], isLoading, isError, refetch } = useQuery({
-    queryKey: ["sharedVars", activeTeam],
-    queryFn: () => api.listSharedVars(activeTeam),
+    queryKey: varsKey,
+    queryFn: () => api.listSharedVars(activeTeam, scope),
     enabled: !!activeTeam,
   });
 
@@ -41,9 +46,9 @@ export default function SharedVariablesPage() {
   const [value, setValue] = useState("");
   const [reveal, setReveal] = useState(false);
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["sharedVars", activeTeam] });
+  const invalidate = () => qc.invalidateQueries({ queryKey: varsKey });
   const save = useMutation({
-    mutationFn: () => api.setSharedVar(activeTeam, key, value),
+    mutationFn: () => api.setSharedVar(activeTeam, key, value, scope),
     onSuccess: () => { setKey(""); setValue(""); invalidate(); },
   });
   const del = useMutation({
@@ -51,24 +56,36 @@ export default function SharedVariablesPage() {
     onSuccess: (_r, id) => { invalidate(); toast(t("common.deletedNamed", { name: vars.find((v) => v.id === id)?.key ?? "" }), "success"); },
   });
 
+  /** Another team or scope starts clean: a secret typed for one must not be saved to another, nor its revealed values stay on screen. */
+  const switchTo = (next: VariableScope, team = teamId) => {
+    setTeamId(team);
+    setScope(next);
+    setKey("");
+    setValue("");
+    setReveal(false);
+    save.reset();
+  };
+
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 720 }}>
       <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("shared.title")}</h1>
       <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("shared.subtitle")}</p>
 
       <Card style={{ padding: 16, marginBottom: 20 }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
           <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("shared.team")}</span>
-          <TeamPicker value={activeTeam} onChange={setTeamId} teams={teams} ariaLabel={t("shared.team")} style={{ width: "auto", minWidth: 160 }} />
+          <TeamPicker value={activeTeam} onChange={(id) => switchTo({}, id)} teams={teams} ariaLabel={t("shared.team")} style={{ width: "auto", minWidth: 160 }} />
+          <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("shared.scope")}</span>
+          <VariableScopeSelect teamId={activeTeam} value={scope} onChange={(next) => switchTo(next)} style={{ width: "auto", minWidth: 160, maxWidth: "100%" }} />
           <div style={{ flex: 1 }} />
           <button onClick={() => setReveal((v) => !v)} style={{ ...field, cursor: "pointer", border: "none", background: "transparent", color: "var(--c-tx3)" }}>
             {reveal ? t("shared.hide") : t("shared.reveal")}
           </button>
         </div>
         {canWrite && (
-          <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} style={{ display: "flex", gap: 8 }}>
-            <input style={{ ...field, width: 220 }} placeholder={t("shared.key")} aria-label={t("shared.key")} value={key} onChange={(e) => setKey(e.target.value)} required />
-            <input style={{ ...field, flex: 1 }} type={reveal ? "text" : "password"} placeholder={t("shared.value")} aria-label={t("shared.value")} value={value} onChange={(e) => setValue(e.target.value)} />
+          <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <input style={{ ...field, flex: "1 1 180px", minWidth: 0 }} placeholder={t("shared.key")} aria-label={t("shared.key")} value={key} onChange={(e) => setKey(e.target.value)} required />
+            <input style={{ ...field, flex: "2 1 180px", minWidth: 0 }} type={reveal ? "text" : "password"} placeholder={t("shared.value")} aria-label={t("shared.value")} value={value} onChange={(e) => setValue(e.target.value)} />
             <Btn onClick={() => save.mutate()} disabled={save.isPending || !key || !activeTeam}>{t("shared.add")}</Btn>
           </form>
         )}
@@ -92,7 +109,7 @@ export default function SharedVariablesPage() {
               )}
             </div>
           ))}
-          {vars.length === 0 && <EmptyState icon={Variable} title={t("shared.emptyTitle")}>{t("shared.empty")}</EmptyState>}
+          {vars.length === 0 && <EmptyState icon={Variable} title={t("shared.emptyTitle")}>{t(scope.environmentId ? "shared.emptyEnvironment" : scope.projectId ? "shared.emptyProject" : "shared.empty")}</EmptyState>}
         </div>
       )}
     </div>

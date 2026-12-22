@@ -1,7 +1,9 @@
 import { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
@@ -106,5 +108,53 @@ describe("Shared variables (e2e)", () => {
       .delete(`/shared-variables/${foo.id}`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
+  });
+
+  it("an environment's variable beats its project's, which beats the team's, and only that project's apps get them", async () => {
+    const auth = (r: request.Test) => r.set("Authorization", `Bearer ${token}`);
+    const srv = app.getHttpServer();
+    const set = (body: object) => auth(request(srv).post("/shared-variables")).send({ teamId, ...body }).expect(201);
+    const project = await prisma.project.create({ data: { name: "scoped", teamId, environments: { create: { name: "production" } } }, include: { environments: true } });
+    const environmentId = project.environments[0].id;
+    await set({ key: "LAYER", value: "team" });
+    await set({ key: "LAYER", value: "project", projectId: project.id });
+    await set({ key: "LAYER", value: "environment", environmentId });
+    await set({ key: "ONLY_PROJECT", value: "p", projectId: project.id });
+
+    const envOf = async (name: string, hostPort: number, inEnv?: string) => {
+      const created = await auth(request(srv).post("/apps")).send({ name, serverId, image: "nginx:alpine", hostPort, ...(inEnv ? { environmentId: inEnv } : {}) }).expect(201);
+      commands.length = 0;
+      await auth(request(srv).post(`/apps/${created.body.id}/deploy`)).expect(200);
+      const find = () => commands.join("\n").match(/printf %s '([A-Za-z0-9+/=]+)'/);
+      for (let i = 0; i < 100 && !find(); i++) await sleep(50);
+      return Buffer.from(find()![1], "base64").toString();
+    };
+    const inside = await envOf("sv-in", 8124, environmentId);
+    expect(inside).toContain("LAYER=environment");
+    expect(inside).toContain("ONLY_PROJECT=p");
+    const outside = await envOf("sv-out", 8125);
+    expect(outside).toContain("LAYER=team");
+    expect(outside).not.toContain("ONLY_PROJECT");
+
+    const list = await auth(request(srv).get(`/shared-variables?teamId=${teamId}&projectId=${project.id}`)).expect(200);
+    expect(list.body.map((v: { key: string }) => v.key)).toEqual(["LAYER", "ONLY_PROJECT"]);
+    await auth(request(srv).get(`/shared-variables?teamId=${teamId}&projectId=${project.id}&environmentId=${environmentId}`)).expect(400);
+  });
+
+  it("the upgrade puts a preview left behind by an earlier move back in its parent's environment, and touches no other app", async () => {
+    const project = await prisma.project.create({ data: { name: "moved", teamId, environments: { create: [{ name: "old" }, { name: "new" }] } }, include: { environments: true } });
+    const env = (name: string) => project.environments.find((e) => e.name === name)!.id;
+    const mk = (name: string, data: object) => prisma.application.create({ data: { name, teamId, serverId, image: "nginx:alpine", env: [], volumes: [], environmentId: env("old"), ...data } });
+    const parent = await mk("mv-parent", { environmentId: env("new") });
+    const preview = await mk("mv-preview", { isPreview: true, parentAppId: parent.id, prNumber: 1 });
+    const other = await mk("mv-other", {});
+
+    const sql = readFileSync(join(__dirname, "../prisma/migrations/20261222010000_scoped_variables/migration.sql"), "utf8");
+    const backfill = sql.slice(sql.indexOf('UPDATE "Application"'));
+    expect(backfill).toMatch(/^UPDATE "Application"/);
+    await prisma.$executeRawUnsafe(backfill);
+
+    const where = async (id: string) => (await prisma.application.findUniqueOrThrow({ where: { id } })).environmentId;
+    expect([await where(parent.id), await where(preview.id), await where(other.id)]).toEqual([env("new"), env("new"), env("old")]);
   });
 });

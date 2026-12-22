@@ -67101,6 +67101,24 @@
             "description": "Case-insensitive substring filter over the list's non-secret name/label fields."
           },
           {
+            "name": "projectId",
+            "required": false,
+            "in": "query",
+            "description": "The variables of this project instead of the team's.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environmentId",
+            "required": false,
+            "in": "query",
+            "description": "The variables of this environment instead of the team's.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "limit",
             "required": false,
             "in": "query",
@@ -67137,6 +67155,14 @@
                       "teamId": {
                         "type": "string"
                       },
+                      "projectId": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "environmentId": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "key": {
                         "type": "string"
                       },
@@ -67155,6 +67181,8 @@
                     "required": [
                       "id",
                       "teamId",
+                      "projectId",
+                      "environmentId",
                       "key",
                       "value",
                       "canWrite",
@@ -67230,6 +67258,14 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "projectId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "environmentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
                   "key": {
                     "type": "string",
                     "minLength": 1,
@@ -67263,6 +67299,14 @@
                     "teamId": {
                       "type": "string"
                     },
+                    "projectId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "environmentId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "key": {
                       "type": "string"
                     },
@@ -67281,6 +67325,8 @@
                   "required": [
                     "id",
                     "teamId",
+                    "projectId",
+                    "environmentId",
                     "key",
                     "value",
                     "canWrite",

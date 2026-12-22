@@ -344,6 +344,12 @@ export class ProjectsService {
     const project = await this.requireProjectWrite(userId, id);
     if (project.teamId === targetTeamId) return this.get(userId, id);
     await this.access.requirePermission(userId, targetTeamId, "projects");
+    // The project's variables move with it and the target team can read them, so moving them needs the right to handle variables on both sides.
+    const holdsVariables = { OR: [{ variables: { some: {} } }, { environments: { some: { variables: { some: {} } } } }] };
+    const mayMoveVariables = async () => {
+      await this.access.requirePermission(userId, project.teamId, "variables");
+      await this.access.requirePermission(userId, targetTeamId, "variables");
+    };
     // The emptiness check and the move share one serializable transaction, so an app or database created in
     // between cannot end up in a project that now belongs to the other team.
     try {
@@ -353,6 +359,7 @@ export class ProjectsService {
           if (await this.envsHaveResources(envIds, tx)) {
             throw new ConflictException("project has resources; move or remove them first");
           }
+          if (await tx.project.count({ where: { id: project.id, ...holdsVariables } })) await mayMoveVariables();
           await tx.project.update({ where: { id: project.id }, data: { teamId: targetTeamId, isDefault: false } });
           // Old-team members' per-project grants no longer mean anything (and must not follow the project).
           await tx.membership.updateMany({
@@ -382,7 +389,7 @@ export class ProjectsService {
   /**
    * Empty "Default" projects the user may clear away: only teams the user OWNS, only a project literally named
    * "Default" that nobody customised (no description, tags, colour or icon), with at most its one "production"
-   * environment, and no app or database in any environment.
+   * environment, no variables of its own, and no app or database in any environment.
    */
   async listEmptyDefaults(userId: string): Promise<EmptyDefaultProject[]> {
     const roles = await this.access.roleByTeam(userId);
@@ -396,6 +403,8 @@ export class ProjectsService {
         color: null,
         iconUpdatedAt: null,
         tags: { isEmpty: true },
+        variables: { none: {} },
+        environments: { none: { variables: { some: {} } } },
       },
       include: { environments: { select: { id: true, name: true } } },
       orderBy: { createdAt: "asc" },
@@ -484,7 +493,9 @@ export class ProjectsService {
     const suffix = " (copy)";
     const base = env.name.length > 80 - suffix.length ? env.name.slice(0, 80 - suffix.length) : env.name;
     const name = (opts.name?.trim() || `${base}${suffix}`).slice(0, 80);
-    const newEnv = await this.prisma.environment.create({ data: { projectId: env.projectId, name } });
+    // The environment's variables come along (ciphertext as it is): the cloned apps would otherwise start without them.
+    const variables = await this.prisma.environmentVariable.findMany({ where: { environmentId: envId }, select: { key: true, valueEnc: true } });
+    const newEnv = await this.prisma.environment.create({ data: { projectId: env.projectId, name, ...(variables.length ? { variables: { create: variables } } : {}) } });
 
     // Keep a source-id → clone-id map per kind so we can re-wire the app→managed-DB links afterwards.
     const appIdMap = new Map<string, string>();
@@ -543,6 +554,7 @@ export class ProjectsService {
           apps: appRes.cloned,
           databases: dbRes.cloned,
           relinked,
+          variables: variables.length,
           failed: [...appRes.failed, ...dbRes.failed],
         },
       })

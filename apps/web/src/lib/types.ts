@@ -2680,9 +2680,17 @@ export interface SavedView {
   createdAt: string;
 }
 
+/** Where a shared variable applies: the whole team (neither id), one project, or one environment. */
+export interface VariableScope {
+  projectId?: string;
+  environmentId?: string;
+}
+
 export interface SharedVariable {
   id: string;
   teamId: string;
+  projectId: string | null;
+  environmentId: string | null;
   key: string;
   value: string | null;
   canWrite: boolean;

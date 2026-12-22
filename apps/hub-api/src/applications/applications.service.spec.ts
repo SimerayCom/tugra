@@ -18,6 +18,9 @@ import { COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER } from "../deploy/compose-g
 import { composeEnv } from "../deploy/compose-env";
 import { composeContentHash } from "../deploy/compose-effective";
 
+/** The project and environment variable tables of an app that inherits none. */
+const NO_ROWS = { findMany: jest.fn(async () => []) };
+
 // listDomains probes TLS over the network; stub it so the unit test stays offline.
 jest.mock("./ssl-probe", () => ({
   ...jest.requireActual("./ssl-probe"),
@@ -395,7 +398,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "SUCCESS" }),
         findFirst: jest.fn().mockResolvedValue(null), // no active deploy
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     // agent streams a chunk, then the command resolves
@@ -449,7 +452,7 @@ describe("ApplicationsService", () => {
           findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "SUCCESS" }),
           findFirst: jest.fn().mockResolvedValue(null),
         },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output }) } as unknown as AgentWsServer;
@@ -480,7 +483,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "SUCCESS" }),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = {
@@ -530,7 +533,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "SUCCESS" }),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = {
@@ -562,7 +565,7 @@ describe("ApplicationsService", () => {
         ),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ publicIp: null, publicIpv6: null }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let sentCmd = "";
@@ -601,7 +604,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }),
         findFirst: jest.fn().mockResolvedValue(null), // no active deploy AND no prior success
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 3, output: "" }) } as unknown as AgentWsServer;
@@ -620,7 +623,7 @@ describe("ApplicationsService", () => {
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(appRow), update: jest.fn().mockResolvedValue({}) },
       deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue(prior), findMany: jest.fn().mockResolvedValue([]) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue(shared) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue(shared) },
       ...extra,
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
@@ -687,7 +690,7 @@ describe("ApplicationsService", () => {
      * (`$queryRaw FOR UPDATE`), as Postgres does. `order` records, in sequence, what was read through the ROOT client, what was asked of the remote and what
      * ran inside the transaction: so a test can say what happens before the lock and what under it. `pause` holds the decision between two reads.
      */
-    function world(o: { row?: Record<string, unknown>; deps: Dep[]; remote?: string | null | "fail"; shared?: unknown[]; extra?: Record<string, unknown>; links?: number; refs?: number; onRemote?: (store: { row: Record<string, unknown>; shared: unknown[] }) => void }) {
+    function world(o: { row?: Record<string, unknown>; deps: Dep[]; remote?: string | null | "fail"; shared?: unknown[]; project?: unknown[]; environment?: unknown[]; extra?: Record<string, unknown>; links?: number; refs?: number; onRemote?: (store: { row: Record<string, unknown>; shared: unknown[] }) => void }) {
       const order: string[] = [];
       const store = { row: { ...(o.row ?? gitRow) } as Record<string, unknown>, deps: o.deps, shared: [...(o.shared ?? [])] };
       let held: Promise<void> = Promise.resolve();
@@ -698,6 +701,7 @@ describe("ApplicationsService", () => {
       const reads = (tag: string) => ({
         appDatabaseLink: { count: jest.fn(async () => { order.push(`${tag}:links`); return o.links ?? 0; }) },
         secretRef: { count: jest.fn(async () => { order.push(`${tag}:refs`); return o.refs ?? 0; }) },
+        projectVariable: { findMany: jest.fn(async () => o.project ?? []) }, environmentVariable: { findMany: jest.fn(async () => o.environment ?? []) },
         sharedVariable: { findMany: jest.fn(async () => { order.push(`${tag}:shared`); return store.shared; }) },
         registry: (o.extra?.registry as object | undefined) ?? { findFirst: jest.fn(async () => null) },
         server: (o.extra?.server as object | undefined) ?? { findUnique: jest.fn(async () => null) },
@@ -752,8 +756,8 @@ describe("ApplicationsService", () => {
 
     it("the app page's pending-changes hint: same when a deploy would dispatch the serving spec, changed when an input differs, unknown when it cannot be told", async () => {
       const fp = await fingerprintOf(gitRow, {}, [{ key: "SHARED", valueEnc: "A" }]);
-      const hint = async (o: { row?: Record<string, unknown>; shared?: unknown[]; links?: number; deps?: Dep[] }) => {
-        const w = world({ deps: o.deps ?? [depOf("dA", fp)], shared: o.shared ?? [{ key: "SHARED", valueEnc: "A" }], ...(o.row ? { row: o.row } : {}), ...(o.links ? { links: o.links } : {}) });
+      const hint = async (o: { row?: Record<string, unknown>; shared?: unknown[]; project?: unknown[]; environment?: unknown[]; links?: number; deps?: Dep[] }) => {
+        const w = world({ project: o.project, environment: o.environment, deps: o.deps ?? [depOf("dA", fp)], shared: o.shared ?? [{ key: "SHARED", valueEnc: "A" }], ...(o.row ? { row: o.row } : {}), ...(o.links ? { links: o.links } : {}) });
         const p = w.prisma as unknown as { deployment: Record<string, unknown> };
         p.deployment.findFirst = jest.fn(async (a: { where: { id: string } }) => w.store.deps.find((d) => d.id === a.where.id && d.status === "SUCCESS") ?? null);
         const access = { teamRole: jest.fn().mockResolvedValue("ADMIN"), requireResourceAccess: jest.fn().mockResolvedValue(undefined) };
@@ -762,6 +766,8 @@ describe("ApplicationsService", () => {
       };
       expect(await hint({})).toBe("same");
       expect(await hint({ shared: [{ key: "SHARED", valueEnc: "B" }] })).toBe("changed");
+      expect(await hint({ project: [{ key: "SHARED", valueEnc: "B" }] })).toBe("changed");
+      expect(await hint({ environment: [{ key: "NEW", valueEnc: "B" }] })).toBe("changed");
       // a column the serving deploy saw, with another value (a key the row did not have at all is a column a release added: see below)
       expect(await hint({ row: { ...gitRow, gitBranch: "release" } })).toBe("changed");
       // not trusted: a linked database, a deployment with no recorded fingerprint, an app that is not running
@@ -818,7 +824,7 @@ describe("ApplicationsService", () => {
       const prisma = {
         deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1" }), findFirst: jest.fn().mockResolvedValue(null) },
         application: { findUnique: jest.fn().mockResolvedValue(gitRow), update: appUpdate },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const svc = make(prisma, access, { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }) } as unknown as AgentWsServer);
@@ -1029,7 +1035,7 @@ describe("ApplicationsService", () => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue(rollingApp), update: jest.fn().mockResolvedValue({}) },
         deployment: { create: jest.fn().mockResolvedValue({ id: "d2" }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d2", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue({ id: "dA", status: "SUCCESS", imageTag: "tugra_app1:dA" }), updateMany },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 3, output: "" }) } as unknown as AgentWsServer;
@@ -1059,7 +1065,7 @@ describe("ApplicationsService", () => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue(recreateApp), update: jest.fn().mockResolvedValue({}) },
         deployment: { create: jest.fn().mockResolvedValue({ id: "d2" }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d2" }), findFirst },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       await make(prisma, access, { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }) } as unknown as AgentWsServer).deploy("u1", "app1");
@@ -1081,7 +1087,7 @@ describe("ApplicationsService", () => {
           findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "SUCCESS" }),
         },
         server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
         $queryRaw: queryRaw,
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
@@ -1138,7 +1144,7 @@ describe("ApplicationsService", () => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue(app), update: jest.fn().mockResolvedValue({}) },
         deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue(null) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const agentWs = {
@@ -1180,7 +1186,7 @@ describe("ApplicationsService", () => {
         findFirst: jest.fn().mockResolvedValue(null),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ publicIp: null, publicIpv6: null }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let sentCmd = "";
@@ -1219,7 +1225,7 @@ describe("ApplicationsService", () => {
         findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let deployTimeout = -1;
@@ -1245,7 +1251,7 @@ describe("ApplicationsService", () => {
         findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let deployTimeout = -1;
@@ -1270,7 +1276,7 @@ describe("ApplicationsService", () => {
         findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let sentCmd = "";
@@ -1297,7 +1303,7 @@ describe("ApplicationsService", () => {
         findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let sentCmd = "";
@@ -1331,7 +1337,7 @@ describe("ApplicationsService", () => {
         ),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ publicIp: null, publicIpv6: null }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let sentCmd = "";
@@ -1372,7 +1378,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }),
         findFirst: jest.fn().mockResolvedValue(null),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }) } as unknown as AgentWsServer;
@@ -1394,7 +1400,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }),
         findFirst: jest.fn().mockResolvedValue(null),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }) } as unknown as AgentWsServer;
@@ -1415,7 +1421,7 @@ describe("ApplicationsService", () => {
         findFirst,
         findMany: jest.fn().mockResolvedValue([]),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let sentCmd = "";
@@ -1503,7 +1509,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: exitCode === 0 ? "SUCCESS" : "FAILED" }),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = {
@@ -1577,7 +1583,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "SUCCESS" }),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = {
@@ -1616,7 +1622,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "FAILED" }),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const send = jest.fn();
@@ -1727,7 +1733,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "w1", status: "SUCCESS" }),
         findFirst: jest.fn().mockResolvedValue(null),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "ok" }) } as unknown as AgentWsServer;
@@ -2153,7 +2159,7 @@ describe("ApplicationsService", () => {
           findMany: jest.fn().mockResolvedValue([]),
         },
         server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const ref: { svc?: import("./applications.service").ApplicationsService } = {};
@@ -2188,7 +2194,7 @@ describe("ApplicationsService", () => {
           findMany: jest.fn().mockResolvedValue([]),
         },
         server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const ref: { svc?: import("./applications.service").ApplicationsService } = {};
@@ -2237,7 +2243,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }),
         findFirst: jest.fn().mockResolvedValue(null),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = {
@@ -2400,10 +2406,12 @@ describe("ApplicationsService", () => {
 
   describe("appLogs / appLogHistory for a token that may read logs but not secrets", () => {
     const secretApp = { ...app, envEnc: JSON.stringify({ DB_PASSWORD: "s3cr3t-password", PORT: "3000" }), buildArgsEnc: JSON.stringify({ NPM_TOKEN: "npm_abcdefghijkl" }) };
-    const output = "connected with s3cr3t-password\nlistening on 3000\nshared shared-token-123 and npm_abcdefghijkl and linked-pw-99887766";
+    const output = "connected with s3cr3t-password\nlistening on 3000\nshared shared-token-123 and npm_abcdefghijkl and linked-pw-99887766\nproject-token-456 environment-token-789";
     const setup = (secretRefs: { resolveSecretEnv?: jest.Mock } = {}) => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue(secretApp) },
+        projectVariable: { findMany: jest.fn().mockResolvedValue([{ key: "P", valueEnc: "project-token-456" }]) },
+        environmentVariable: { findMany: jest.fn().mockResolvedValue([{ key: "E", valueEnc: "environment-token-789" }]) },
         sharedVariable: { findMany: jest.fn().mockResolvedValue([{ key: "SHARED", valueEnc: "shared-token-123" }]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
@@ -2412,9 +2420,9 @@ describe("ApplicationsService", () => {
       return make(prisma, access, { sendCommand } as unknown as AgentWsServer, undefined, undefined, undefined, undefined, undefined, undefined, undefined, dbLinks, null, secretRefs);
     };
 
-    it("hides the app's own, shared, linked and build values; a port stays readable", async () => {
+    it("hides the app's own, team, project, environment, linked and build values; a port stays readable", async () => {
       const out = await setup().appLogs("u1", "app1", 50, { mask: true });
-      expect(out.output).toBe("connected with ••••\nlistening on 3000\nshared •••• and •••• and ••••");
+      expect(out.output).toBe("connected with ••••\nlistening on 3000\nshared •••• and •••• and ••••\n•••• ••••");
     });
 
     it("returns the raw text when the caller may read secrets", async () => {
@@ -2449,7 +2457,7 @@ describe("ApplicationsService", () => {
       });
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
@@ -2483,7 +2491,7 @@ describe("ApplicationsService", () => {
       });
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
@@ -2509,7 +2517,7 @@ describe("ApplicationsService", () => {
       });
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
@@ -2523,7 +2531,7 @@ describe("ApplicationsService", () => {
       const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "2026-12-01T00:00:00Z stdout ok\n2026-12-01T00:00:01Z stdout connected with s3cr3t-pa\n…(truncated)" });
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
@@ -2539,7 +2547,7 @@ describe("ApplicationsService", () => {
       const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "2026-12-01T00:00:00Z stdout ok match\n2026-12-01T00:00:01Z stdout cut match s3cr\n…(truncated)" });
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
@@ -2890,7 +2898,7 @@ describe("ApplicationsService", () => {
           findMany: jest.fn().mockResolvedValue([]),
         },
         server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const commands: string[] = [];
@@ -3008,7 +3016,7 @@ describe("ApplicationsService", () => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue(row), update },
         deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d1" }), findFirst: jest.fn().mockResolvedValue(null) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const sent: string[] = [];
       const agentWs = { sendCommand: jest.fn().mockImplementation(async (_s: string, c: string) => { sent.push(c); return { exitCode: 0, output: "" }; }) } as unknown as AgentWsServer;
@@ -3153,6 +3161,7 @@ describe("ApplicationsService", () => {
     } as unknown as Parameters<typeof svc.upsertPreview>[0];
     await svc.upsertPreview(parent, 7, "feature-7");
     expect(update.mock.calls[0][0].data.containerPort).toBe(8080); // preview tracks the parent's (edited) port
+    expect(update.mock.calls[0][0].data.environmentId).toBe("e1"); // and its environment: that decides which project's variables it inherits
   });
 
   it("upsertPreview evicts the oldest preview(s) when a new PR would exceed previewLimit", async () => {
@@ -3617,7 +3626,7 @@ describe("ApplicationsService", () => {
         findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let sentCmd = "";
@@ -3890,7 +3899,7 @@ describe("ApplicationsService", () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       registry: { findFirst: jest.fn().mockResolvedValue({ id: "reg1", teamId: "t1", url: "ghcr.io", username: "bot", passwordEnc: "tok", imagePrefix: "org" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const calls: { server: string; cmd: string }[] = [];
@@ -3925,7 +3934,7 @@ describe("ApplicationsService", () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       registry: { findFirst: jest.fn().mockResolvedValue({ id: "reg1", teamId: "t1", url: "ghcr.io", username: "bot", passwordEnc: "tok", imagePrefix: "org" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = {
@@ -3952,7 +3961,7 @@ describe("ApplicationsService", () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       registry: { findFirst: jest.fn().mockResolvedValue({ id: "reg1", teamId: "t1", url: "ghcr.io", username: "bot", passwordEnc: "tok", imagePrefix: "org" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = {
@@ -3983,7 +3992,7 @@ describe("ApplicationsService", () => {
       registry: {
         findFirst: jest.fn().mockResolvedValue({ id: "reg1", teamId: "t1", url: "ghcr.io", username: "bot", passwordEnc: "tok", imagePrefix: "org" }),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let sentCmd = "";
@@ -4005,7 +4014,7 @@ describe("ApplicationsService", () => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...app, deployTimeoutSec: timeoutSec }), update: jest.fn().mockResolvedValue({}) },
         deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d1" }), findFirst: jest.fn().mockResolvedValue(null) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined), membershipPermissions: jest.fn().mockResolvedValue(OWNER_PERMS()) } as unknown as TeamAccessService;
       const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "deployed" });
@@ -4923,16 +4932,18 @@ describe("ApplicationsService", () => {
     ).rejects.toThrow(/not found in this team/);
   });
 
-  it("moves an app to a same-team environment (no un-assign; env is required)", async () => {
+  it("moves an app, with its previews, to a same-team environment (no un-assign; env is required)", async () => {
     const update = jest.fn().mockResolvedValue({});
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
     const prisma = {
-      application: { findUnique: jest.fn().mockResolvedValue(app), update },
+      application: { findUnique: jest.fn().mockResolvedValue(app), update, updateMany },
       environment: { findUnique: jest.fn().mockResolvedValue({ id: "e1", project: { teamId: "t1" } }) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const svc = make(prisma, access, {} as AgentWsServer);
     await svc.setEnvironment("u1", "app1", "e1");
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { environmentId: "e1" } }));
+    expect(updateMany).toHaveBeenCalledWith({ where: { parentAppId: "app1", isPreview: true }, data: { environmentId: "e1" } });
   });
 
   it("setEnvironment refuses an environment whose project the member has no grant for", async () => {
@@ -4951,7 +4962,7 @@ describe("ApplicationsService", () => {
 
   it("setEnvironment checks project access with the destination project id", async () => {
     const prisma = {
-      application: { findUnique: jest.fn().mockResolvedValue(app), update: jest.fn().mockResolvedValue({}) },
+      application: { findUnique: jest.fn().mockResolvedValue(app), update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       environment: { findUnique: jest.fn().mockResolvedValue({ id: "e1", project: { id: "p9", teamId: "t1" } }) },
     } as unknown as PrismaService;
     const requireProjectAccess = jest.fn().mockResolvedValue(undefined);
@@ -5027,7 +5038,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "SUCCESS" }),
       },
       registry: { findFirst: jest.fn().mockResolvedValue({ id: "reg1", teamId: "t1", url: null, username: "u", passwordEnc: "enc" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = {
@@ -5110,7 +5121,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }),
         findFirst: jest.fn().mockResolvedValue(null),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const agentWs = {
@@ -5131,7 +5142,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "SUCCESS" }),
         findFirst: jest.fn().mockResolvedValue(null),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let cmd = "";
@@ -5183,7 +5194,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "SUCCESS" }),
         findMany: jest.fn().mockResolvedValue([]),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     };
   }
 
@@ -5410,7 +5421,7 @@ describe("ApplicationsService", () => {
             findUnique: jest.fn().mockResolvedValue({ id: "d9", status: "SUCCESS" }),
             findFirst: jest.fn().mockResolvedValue(null),
           },
-          sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+          projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
         }) as unknown as PrismaService;
       const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "ok" }) } as unknown as AgentWsServer;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
@@ -5611,7 +5622,7 @@ describe("ApplicationsService", () => {
         update: depUpdate,
         findUnique: jest.fn().mockResolvedValue({ id: "dep2", status: "SUCCESS" }),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let sentCmd = "";
@@ -5649,7 +5660,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "dep2", status: "SUCCESS" }),
       },
       registry: { findFirst: jest.fn().mockResolvedValue({ id: "reg1", teamId: "t1", url: "ghcr.io", username: "bot", passwordEnc: "tok", imagePrefix: "org" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let sentCmd = "";
@@ -5682,7 +5693,7 @@ describe("ApplicationsService", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "dep2", status: "SUCCESS" }),
       },
       registry: { findFirst: jest.fn() },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     let sentCmd = "";
@@ -5705,7 +5716,7 @@ describe("ApplicationsService", () => {
         ),
         create,
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     await expect(make(prisma, access, {} as AgentWsServer).rollback("u1", "app1", "dep1")).rejects.toThrow(/no longer available/);
@@ -5722,7 +5733,7 @@ describe("ApplicationsService", () => {
           Promise.resolve(where.status === "RUNNING" ? null : { id: "dep1", appId: "app1", status: "SUCCESS", imageTag: null, registryImage: null }),
         ),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     await expect(make(prisma, access, {} as AgentWsServer).rollback("u1", "app1", "dep1")).rejects.toThrow(/rollbackable/);
@@ -6899,7 +6910,7 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       instanceSettings: { findUnique: jest.fn().mockResolvedValue({ policyGraceEndsAt: policy.grace ?? null }) },
       policyException: { findMany: jest.fn().mockResolvedValue((policy.exceptions ?? []).map((e, i) => ({ id: `ex${i}`, expiresAt: new Date(Date.now() + 86_400_000), ...e }))) }, // what the real query selects: id, rules, expiresAt
     } as unknown as PrismaService;
@@ -7115,7 +7126,7 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const escaping = "services:\n  web:\n    image: nginx\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n";
@@ -7143,7 +7154,7 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const calls: string[] = [];
@@ -7455,7 +7466,7 @@ describe("ApplicationsService / deploy idempotency (durable DB backstop)", () =>
       {
         application: { findUnique: appFindUnique() },
         deployment,
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService,
       {} as Partial<TeamAccessService>,
       {} as AgentWsServer,
@@ -7772,7 +7783,7 @@ describe("ApplicationsService — rollbackDetached (fleet rollback seam)", () =>
         update: jest.fn().mockResolvedValue({}),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = {
       requirePermission: jest.fn().mockResolvedValue(undefined),
@@ -7877,7 +7888,7 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
         findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined), membershipPermissions: jest.fn().mockResolvedValue(OWNER_PERMS()) } as unknown as TeamAccessService;
     return { prisma, access, updateMany, depUpdate, appUpdate };
@@ -7992,7 +8003,7 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue(app), update: appUpdate },
         deployment: { updateMany, count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
         server: { findUnique: jest.fn().mockResolvedValue(null) },
       } as unknown as PrismaService;
       const deployLogs = makeDeployLogs();
@@ -8313,7 +8324,7 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...app, clusterId: "c1", source: "GIT" }), update: appUpdate },
         deployment: { updateMany, count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
         server: { findUnique: jest.fn().mockResolvedValue(null) },
       } as unknown as PrismaService;
       const deployLogs = makeDeployLogs();
@@ -8356,7 +8367,7 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue({ ...app, postDeployCommand: "npm run migrate" }), update: jest.fn().mockResolvedValue({}) },
       deployment: { updateMany, update: depUpdate, count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       server: { findUnique: jest.fn().mockResolvedValue(null) },
     } as unknown as PrismaService;
     const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "TUGRA_POSTDEPLOY: ok" });
@@ -8580,7 +8591,7 @@ describe("ApplicationsService — git/build settings", () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       registry: { findFirst: jest.fn().mockResolvedValue({ id: "reg1", teamId: "t1", url: "ghcr.io", username: "bot", passwordEnc: "tok", imagePrefix: "org" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const calls: { server: string; cmd: string }[] = [];
     const agentWs = {
@@ -8648,7 +8659,7 @@ describe("ApplicationsService — git/build settings", () => {
         update: jest.fn().mockResolvedValue({}),
         findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "SUCCESS" }),
       },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     let sentCmd = "";
     const agentWs = {
@@ -9860,7 +9871,7 @@ describe("ApplicationsService — per-variable env flags", () => {
       const sent: string[] = [];
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue({}), delete: jest.fn().mockResolvedValue({}) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
         server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
       } as unknown as PrismaService;
       const agentWs = {
@@ -9909,7 +9920,7 @@ describe("ApplicationsService — per-variable env flags", () => {
               Promise.resolve(Object.values(exceptions).filter((e) => (where.id?.in ?? []).includes(e.id) && e.revokedAt === null && e.expiresAt > where.expiresAt.gt)),
             ),
           },
-          sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+          projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
           server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
         } as unknown as PrismaService;
         const agentWs = {
@@ -9968,7 +9979,7 @@ describe("ApplicationsService — per-variable env flags", () => {
           count: jest.fn().mockResolvedValue(0),
           findMany: jest.fn().mockResolvedValue([]),
         },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const svc = make(prisma, accessWith({}), {} as AgentWsServer);
       (svc as unknown as { audit: { log: jest.Mock } }).audit = { log: jest.fn().mockResolvedValue(undefined) };
@@ -9990,7 +10001,7 @@ describe("ApplicationsService — per-variable env flags", () => {
           count: jest.fn().mockResolvedValue(0),
           findMany: jest.fn().mockResolvedValue([]),
         },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const svc = make(prisma, accessWith({}), {} as AgentWsServer);
       (svc as unknown as { audit: { log: jest.Mock } }).audit = { log: jest.fn().mockResolvedValue(undefined) };
@@ -10016,7 +10027,7 @@ describe("ApplicationsService — per-variable env flags", () => {
           findFirst: jest.fn().mockResolvedValue(null),
           findMany: jest.fn().mockResolvedValue([]),
         },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue(shared) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue(shared) },
       } as unknown as PrismaService;
       const calls: string[] = [];
       const agentWs = { sendCommand: jest.fn().mockImplementation((_s: string, cmd: string, cap: string) => { if (cap === "deploy") calls.push(cmd); return Promise.resolve({ exitCode: 0, output: "ok" }); }) } as unknown as AgentWsServer;
@@ -10143,7 +10154,7 @@ describe("ApplicationsService — per-variable env flags", () => {
         findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "SUCCESS" }),
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const agentWs = { sendCommand: jest.fn().mockImplementation((_s: string, cmd: string) => { sentCmd = cmd; return Promise.resolve({ exitCode: 0, output: "up" }); }) } as unknown as AgentWsServer;
     await make(prisma, accessWith({}), agentWs).rollback("u1", "app1", "target");
@@ -10240,7 +10251,7 @@ describe("ApplicationsService custom container labels (D5)", () => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...row, ...bad }), update: jest.fn().mockResolvedValue({}) },
         deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue(null) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       await make(prisma, accessWith({}), { sendCommand: send } as unknown as AgentWsServer).deploy("u1", "app1");
       await flushMicrotasks();
@@ -10285,7 +10296,7 @@ describe("ApplicationsService custom container labels (D5)", () => {
             return Promise.resolve((args.where.status === "SUCCESS" ? snapshots.latestOk : snapshots.latest) ?? null);
           }),
         },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const svc = make(prisma, accessWith({}), {} as AgentWsServer);
       const deploy = jest.fn().mockResolvedValue({ exitCode: 0, output: "", digest: null, registryRef: null });
@@ -10459,7 +10470,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
           findMany,
         },
         registry: { findFirst: jest.fn().mockResolvedValue(reg) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const sent: { cap: string; cmd: string }[] = [];
       const agentWs = {
@@ -10644,7 +10655,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", composeFile: YAML, composePath: null, composeHookService: "api", preDeployCommand: "migrate", postDeployCommand: "warm", env: {} }), update: jest.fn().mockResolvedValue({}) },
         deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "SUCCESS" }), findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const cmds: string[] = [];
       const agentWs = { sendCommand: jest.fn().mockImplementation((_s: string, cmd: string, cap: string) => { if (cap === "deploy") cmds.push(cmd); return Promise.resolve({ exitCode: 0, output: "" }); }) } as unknown as AgentWsServer;
@@ -10660,7 +10671,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", composeFile: yml, composePath: null, env: {} }), update: jest.fn().mockResolvedValue({}) },
         deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "SUCCESS" }), findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const logs = makeDeployLogs();
       const send = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
@@ -10677,7 +10688,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", composeFile: YAML, composePath: null, composeHookService: "gone", preDeployCommand: "migrate", postDeployCommand: null, env: {} }), update: jest.fn().mockResolvedValue({}) },
         deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const send = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
       await make(prisma, access, { sendCommand: send } as unknown as AgentWsServer).deploy("u1", "app1");
@@ -10697,7 +10708,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
           ),
           findMany: jest.fn().mockResolvedValue([]),
         },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       const cmds: string[] = [];
       const agentWs = { sendCommand: jest.fn().mockImplementation((_s: string, cmd: string) => { cmds.push(cmd); return Promise.resolve({ exitCode: 0, output: "" }); }) } as unknown as AgentWsServer;
@@ -10836,7 +10847,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
     const mk = (row: Record<string, unknown>, send: jest.Mock, sharedRows: { key: string; valueEnc: string }[] = []) => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", composeFile: YAML, composePath: null, env: {}, ...row }) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue(sharedRows) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue(sharedRows) },
       } as unknown as PrismaService;
       return make(prisma, access, { sendCommand: send } as unknown as AgentWsServer);
     };
@@ -11419,7 +11430,7 @@ describe("ApplicationsService — app move guards", () => {
       });
 
       it("moveBuildScript builds (never runs, never pushes) the pinned commit under the move's tag, with the app's build settings", async () => {
-        const t = mk(null, { sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
+        const t = mk(null, { projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
         const { script, timeoutMs } = await t.svc.moveBuildScript({ ...gitMoving, registryId: "reg1", pushToRegistry: true } as never, "mv9", { sha: SHA, message: null });
         expect(script).toContain(`checkout '${SHA}'`);
         expect(script).toContain("docker build ");
@@ -11430,7 +11441,7 @@ describe("ApplicationsService — app move guards", () => {
       });
 
       it("moveBuildScript gives every invocation its own nonce and fallback cgroup, and the same app slot (cached steps are reused)", async () => {
-        const t = mk(null, { sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
+        const t = mk(null, { projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
         const a = await t.svc.moveBuildScript(gitMoving as never, "mv9", { sha: SHA, message: null });
         const b = await t.svc.moveBuildScript(gitMoving as never, "mv9", { sha: SHA, message: null });
         expect(a.nonce).toMatch(/^[0-9a-f]{32}$/);
@@ -11445,7 +11456,7 @@ describe("ApplicationsService — app move guards", () => {
       });
 
       it("a monorepo app keeps its build context and Dockerfile in the move's build (rows: subfolder preserved)", async () => {
-        const t = mk(null, { sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
+        const t = mk(null, { projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
         const { script } = await t.svc.moveBuildScript({ ...gitMoving, baseDirectory: "apps/api", dockerfilePath: "docker/Dockerfile.prod" } as never, "mv9", { sha: SHA, message: null });
         expect(script).toContain("/apps/api");
         expect(script).toContain("docker/Dockerfile.prod");
@@ -11460,7 +11471,7 @@ describe("ApplicationsService — app move guards", () => {
         ["HEROKU", "pack build "],
         ["STATIC", "Dockerfile.tugra"],
       ])("%s: the move builds with the app's own builder", async (buildType, needle) => {
-        const t = mk(null, { sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
+        const t = mk(null, { projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
         const { script } = await t.svc.moveBuildScript({ ...gitMoving, buildType, baseDirectory: "web", ...(buildType === "NIXPACKS" ? { nixpacksStartCmd: "node dist/main.js" } : {}) } as never, "mv9", { sha: SHA, message: null });
         expect(script).toContain(needle);
         const others = ["nixpacks build ", "railpack build ", "pack build "].filter((n) => n !== needle && !needle.includes(n.trim()));
@@ -11651,7 +11662,7 @@ describe("ApplicationsService.prebuild (guided-migration early build)", () => {
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(row) },
       deployment: { create: jest.fn(), update: jest.fn() },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const svc = make(prisma, {}, { sendCommand: send } as unknown as AgentWsServer);
     const audit = jest.fn().mockResolvedValue(undefined);
@@ -11755,7 +11766,7 @@ describe("ApplicationsService.buildLocalRunScript (the PM2 in-place move starts 
     customLabels: null,
   };
   const build = (r: Record<string, unknown>) => {
-    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(r) }, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } } as unknown as PrismaService;
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(r) }, projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } } as unknown as PrismaService;
     return make(prisma, accessWith({}), {} as AgentWsServer, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { resolveLinkedEnv: jest.fn().mockResolvedValue({}) }, null, { resolveSecretEnv: jest.fn().mockResolvedValue({}) });
   };
 
@@ -11797,7 +11808,7 @@ describe("ApplicationsService — envKeyNames (the move's integrity check reads 
   const mkNames = (r: Record<string, unknown> | null, shared: Array<{ key: string }> = [], links: Array<{ envVar: string }> = []) => {
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(r) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue(shared) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue(shared) },
       appDatabaseLink: { findMany: jest.fn().mockResolvedValue(links) },
     } as unknown as PrismaService;
     return { svc: make(prisma, accessWith({}), {} as AgentWsServer), prisma };
@@ -11818,6 +11829,14 @@ describe("ApplicationsService — envKeyNames (the move's integrity check reads 
   it("an app that cannot be found or whose variables cannot be read is unknown (null), never an empty set", async () => {
     expect(await mkNames(null).svc.envKeyNames("nope")).toBeNull();
     expect(await mkNames(row({ envEnc: "not json" })).svc.envKeyNames("app1")).toBeNull();
+  });
+
+  it("lists the project's and the environment's names too, without reading their values", async () => {
+    const t = mkNames(row({ envEnc: null }));
+    const project = { findMany: jest.fn().mockResolvedValue([{ key: "P" }]) }, environment = { findMany: jest.fn().mockResolvedValue([{ key: "E" }]) };
+    Object.assign((t.svc as unknown as { prisma: object }).prisma, { projectVariable: project, environmentVariable: environment });
+    expect(await t.svc.envKeyNames("app1")).toEqual(["E", "P"]);
+    for (const m of [project, environment]) expect(m.findMany.mock.calls[0][0].select).toEqual({ key: true });
   });
 
   it("an app with no variables of its own still has the team's shared ones", async () => {
