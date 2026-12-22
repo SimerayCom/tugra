@@ -121,6 +121,8 @@ export interface ForeignApp {
     provider?: string;
     /** The source's own commit pin (Coolify `git_commit_sha`): every build uses it, before and after the move. */
     commit?: string;
+    /** The source did not say which server the repository is on: the host in `url` is the public one of the provider. */
+    hostAssumed?: true;
     /** The commit the source runs now (its last finished deployment): the move builds it first, then the branch again (R36). */
     runningCommit?: string;
   }; // composePath = the compose FILE's path within the repo (kind "compose" only; NOT a build-context dir); provider "github" = a private GitHub-App repo (needs a connected GitSource to clone)

@@ -133,6 +133,15 @@ describe("planImport — volume declare honesty (Portability-V1)", () => {
     expect(planImport(f, { ...opts, sourceKind: "dokploy" }).totals.blockers).toBeGreaterThanOrEqual(2);
   });
 
+  it("warns when the host of a repository is only assumed", () => {
+    const codes = (hostAssumed?: true) => planImport({ ...fleet, apps: [{ sourceRef: "g", name: "g", kind: "git", buildPack: "nixpacks", git: { url: "https://gitlab.com/o/r.git", provider: "gitlab", ...(hostAssumed ? { hostAssumed } : {}) } }] }, opts).items.find((i) => i.name === "g")!.risks.map((r) => r.code);
+    expect(codes(true)).toContain("app.git.host-assumed");
+    expect(codes()).not.toContain("app.git.host-assumed");
+    const at = (url: string) => planImport({ ...fleet, apps: [{ sourceRef: "g", name: "g", kind: "git", buildPack: "nixpacks", git: { url, provider: "gitea" } }] }, opts).items.find((i) => i.name === "g")!.risks.map((r) => r.code);
+    expect(at("http://10.0.0.5:3000/o/r.git")).toContain("app.git.plain-http");
+    expect(at("https://git.example.com/o/r.git")).not.toContain("app.git.plain-http");
+  });
+
   it("warns that compose data stays behind, also when the source lists no volume for the app", () => {
     const risk = (composeData?: string[] | "unknown") =>
       planImport({ ...fleet, apps: [{ sourceRef: "stk", name: "stk", kind: "compose", buildPack: "dockercompose", composeFile: "services: {}", composeData }] }, opts).items.find((i) => i.name === "stk")!.risks.find((r) => r.code === "app.volume.compose-data");

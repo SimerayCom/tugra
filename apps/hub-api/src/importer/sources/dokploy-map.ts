@@ -109,6 +109,9 @@ export interface DokployApplication {
   githubId?: string | null;
   gitProviderId?: string | null;
   github?: { githubId?: string | null; gitProviderId?: string | null } | null;
+  /** The linked provider row; its address is the self-hosted one when there is one. */
+  gitlab?: { gitlabUrl?: string | null } | null;
+  gitea?: { giteaUrl?: string | null } | null;
   env?: string | null; // dotenv blob
   buildArgs?: string | null; // dotenv blob (build-time)
   buildSecrets?: string | null; // dotenv blob (build-time secrets)
@@ -251,10 +254,20 @@ export function dokployBuildPack(app: DokployApplication): { kind: ForeignApp["k
   }
 }
 
+/** `<address of the provider>/<path>.git`. An address that is missing or not a web address leaves the public host, marked as assumed. */
+function providerUrl(address: string | null | undefined, publicHost: string, path: string): { url: string; hostAssumed?: true } {
+  try {
+    const u = new URL(address ?? "");
+    if (u.protocol === "https:" || u.protocol === "http:") return { url: `${u.origin}${u.pathname.replace(/\/+$/, "")}/${path}.git` };
+  } catch {
+    // no provider row (deleted, or an older Dokploy that does not send it)
+  }
+  return { url: `https://${publicHost}/${path}.git`, hostAssumed: true };
+}
+
 /** Derive a clone URL + branch + subdir + provider from the per-provider git columns. `undefined` when the
- *  source carries no repo (a `drop`/uploaded source, or a git source with missing columns). Self-hosted
- *  GitLab/Gitea base URLs are not stored on the app row (they need gitProvider.one), so the public host is a
- *  best-effort default — these providers need re-auth in Tugra anyway, so the URL is advisory. */
+ *  source carries no repo (a `drop`/uploaded source, or a git source with missing columns). A
+ *  GitLab/Gitea address comes from the provider row `application.one` sends along (its secrets are left out there). */
 export function dokployGit(app: DokployApplication): ForeignApp["git"] | undefined {
   const dockerfilePath = app.dockerfile ?? undefined;
   switch (app.sourceType) {
@@ -263,10 +276,10 @@ export function dokployGit(app: DokployApplication): ForeignApp["git"] | undefin
       return { url: `https://github.com/${app.owner}/${app.repository}.git`, branch: app.branch ?? undefined, baseDirectory: app.buildPath ?? undefined, dockerfilePath, provider: "github" };
     case "gitlab":
       if (!app.gitlabPathNamespace) return undefined;
-      return { url: `https://gitlab.com/${app.gitlabPathNamespace}.git`, branch: app.gitlabBranch ?? undefined, baseDirectory: app.gitlabBuildPath ?? undefined, dockerfilePath, provider: "gitlab" };
+      return { ...providerUrl(app.gitlab?.gitlabUrl, "gitlab.com", app.gitlabPathNamespace), branch: app.gitlabBranch ?? undefined, baseDirectory: app.gitlabBuildPath ?? undefined, dockerfilePath, provider: "gitlab" };
     case "gitea":
       if (!app.giteaOwner || !app.giteaRepository) return undefined;
-      return { url: `https://gitea.com/${app.giteaOwner}/${app.giteaRepository}.git`, branch: app.giteaBranch ?? undefined, baseDirectory: app.giteaBuildPath ?? undefined, dockerfilePath, provider: "gitea" };
+      return { ...providerUrl(app.gitea?.giteaUrl, "gitea.com", `${app.giteaOwner}/${app.giteaRepository}`), branch: app.giteaBranch ?? undefined, baseDirectory: app.giteaBuildPath ?? undefined, dockerfilePath, provider: "gitea" };
     case "bitbucket": {
       if (!app.bitbucketOwner) return undefined;
       const slug = app.bitbucketRepositorySlug || app.bitbucketRepository;

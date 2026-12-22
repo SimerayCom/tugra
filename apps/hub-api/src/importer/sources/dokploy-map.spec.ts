@@ -51,6 +51,16 @@ describe("dokploy-map — git URL derivation per provider", () => {
     expect(dokployGit(baseApp({ sourceType: "bitbucket", bitbucketOwner: "team", bitbucketRepository: "Repo", bitbucketRepositorySlug: "repo-slug" }))).toMatchObject({ url: "https://bitbucket.org/team/repo-slug.git", provider: "bitbucket" });
     expect(dokployGit(baseApp({ sourceType: "git", customGitUrl: "git@example.com:o/r.git", customGitBranch: "x" }))).toMatchObject({ url: "git@example.com:o/r.git", branch: "x", provider: "git" });
   });
+  it("takes the address of a self-hosted GitLab or Gitea from the linked provider, and marks the public host as assumed without one", () => {
+    const gl = (gitlab?: { gitlabUrl?: string | null } | null) => dokployGit(baseApp({ sourceType: "gitlab", gitlabPathNamespace: "grp/proj", gitlab }));
+    expect(gl({ gitlabUrl: "https://git.example.com" })).toMatchObject({ url: "https://git.example.com/grp/proj.git" });
+    expect(gl({ gitlabUrl: "https://user:secret@git.example.com:8443/gitlab/" })).toMatchObject({ url: "https://git.example.com:8443/gitlab/grp/proj.git" });
+    expect(gl({ gitlabUrl: "https://gitlab.com" })).not.toHaveProperty("hostAssumed");
+    for (const none of [undefined, null, {}, { gitlabUrl: "git.example.com" }, { gitlabUrl: "file:///etc" }]) expect(gl(none)).toMatchObject({ url: "https://gitlab.com/grp/proj.git", hostAssumed: true });
+    const gt = (gitea?: { giteaUrl?: string | null }) => dokployGit(baseApp({ sourceType: "gitea", giteaOwner: "o", giteaRepository: "r", gitea }));
+    expect(gt({ giteaUrl: "http://10.0.0.5:3000/" })).toMatchObject({ url: "http://10.0.0.5:3000/o/r.git", provider: "gitea" });
+    expect(gt()).toMatchObject({ url: "https://gitea.com/o/r.git", hostAssumed: true });
+  });
   it("returns undefined when the git columns are missing", () => {
     expect(dokployGit(baseApp({ sourceType: "github", owner: null, repository: null }))).toBeUndefined();
     expect(dokployGit(baseApp({ sourceType: "drop" }))).toBeUndefined();
