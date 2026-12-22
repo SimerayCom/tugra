@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 /** What the signed state carries for a browser nonce (a hash, so the cookie value never reaches the provider). */
 export function bindNonce(nonce: string): string {
@@ -11,6 +11,20 @@ export function isBoundTo(bnd: string | undefined, nonce: string | undefined): b
   const want = Buffer.from(bnd);
   const got = Buffer.from(bindNonce(nonce));
   return want.length === got.length && timingSafeEqual(want, got);
+}
+
+/**
+ * The PKCE code verifier (RFC 7636) of a login, derived from its browser nonce so nothing more has to be stored. The state
+ * must not carry it: it travels in the same URL as the code, so whoever intercepts one has the other. The state's hash of
+ * the nonce does not reveal it.
+ */
+export function pkceVerifier(nonce: string): string {
+  return createHmac("sha256", nonce).update("oidc-pkce-verifier").digest("base64url");
+}
+
+/** The S256 code challenge sent on the authorize request for a verifier. */
+export function pkceChallenge(verifier: string): string {
+  return createHash("sha256").update(verifier).digest("base64url");
 }
 
 /** Origin of a URL, or "" when it is not a parseable URL. */

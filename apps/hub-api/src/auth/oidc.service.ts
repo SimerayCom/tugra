@@ -4,7 +4,7 @@ import { JwtService } from "@nestjs/jwt";
 import { randomBytes } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { AuthService, type TokenPair } from "./auth.service";
-import { bindNonce, isBoundTo, oidcRedirectUri } from "./oauth-state";
+import { bindNonce, isBoundTo, oidcRedirectUri, pkceChallenge, pkceVerifier } from "./oauth-state";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { assertSafeUrl, allowPrivateTargets } from "../notifications/safe-url";
@@ -89,6 +89,9 @@ export class OidcService {
       scope: SCOPES,
       state,
       nonce: idNonce,
+      // PKCE on every login: some providers require it, and the others must ignore a parameter they do not know (RFC 6749 3.1).
+      code_challenge: pkceChallenge(pkceVerifier(nonce)),
+      code_challenge_method: "S256",
     });
     return { url: `${disc.authorization_endpoint}?${params.toString()}`, nonce };
   }
@@ -122,7 +125,7 @@ export class OidcService {
     // endpoint comes from the (owner-configured, but not further trusted) discovery document, so it is
     // SSRF-validated right before we POST the secret to it — re-resolving DNS closes the rebind window.
     await this.assertEndpointSafe(disc.token_endpoint);
-    const tokens = await this.exchangeCode(disc.token_endpoint, code, s.oidcClientId!, clientSecret);
+    const tokens = await this.exchangeCode(disc.token_endpoint, code, s.oidcClientId!, clientSecret, pkceVerifier(browserNonce!));
     if (!tokens.id_token) throw new BadRequestException("sso token exchange failed");
 
     // Verify the id_token: signature against the IdP's JWKS + issuer + audience + expiry (jose), then
@@ -213,13 +216,14 @@ export class OidcService {
     return jwks;
   }
 
-  private async exchangeCode(tokenEndpoint: string, code: string, clientId: string, clientSecret: string): Promise<TokenResponse> {
+  private async exchangeCode(tokenEndpoint: string, code: string, clientId: string, clientSecret: string, codeVerifier: string): Promise<TokenResponse> {
     const body = new URLSearchParams({
       grant_type: "authorization_code",
       code,
       redirect_uri: this.redirectUri(),
       client_id: clientId,
       client_secret: clientSecret,
+      code_verifier: codeVerifier,
     });
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { INestApplication } from "@nestjs/common";
@@ -22,6 +23,7 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
   let key: KeyLike;
   let jwk: JWK;
   let nonce = "";
+  let challenge = "";
   let tokenBody = "";
   let before: Record<string, unknown> = {};
   let ownerToken = "";
@@ -52,6 +54,12 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
         tokenBody = "";
         req.on("data", (c) => (tokenBody += c));
         req.on("end", () => {
+          // A provider that requires PKCE (S256): no code without the verifier of the login that started it.
+          const verifier = new URLSearchParams(tokenBody).get("code_verifier") ?? "";
+          if (!challenge || createHash("sha256").update(verifier).digest("base64url") !== challenge) {
+            res.statusCode = 400;
+            return json({ error: "invalid_grant" });
+          }
           void new SignJWT({ nonce, email: claimEmail, email_verified: true, name: "Jane" })
             .setProtectedHeader({ alg: "RS256", kid: "k1" })
             .setIssuer(issuer)
@@ -120,6 +128,8 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
     const authorize = new URL(start.headers.location as string);
     expect(authorize.origin + authorize.pathname).toBe(`${issuer}/authorize`);
     nonce = authorize.searchParams.get("nonce")!;
+    challenge = authorize.searchParams.get("code_challenge") ?? "";
+    expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
     expect(authorize.searchParams.get("redirect_uri")).toBe(saved.body.redirectUri); // what the panel tells the owner to register
     const state = encodeURIComponent(authorize.searchParams.get("state")!);
     const callbackPath = new URL(saved.body.redirectUri).pathname.replace(/^\/api/, ""); // the web proxy strips /api
@@ -146,6 +156,7 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
     const start = await http().get("/auth/oidc").expect(302);
     const u = new URL(start.headers.location as string);
     nonce = u.searchParams.get("nonce")!;
+    challenge = u.searchParams.get("code_challenge") ?? "";
     const bind = setCookies(start).find((c) => c.startsWith("tg_oauth_state="))!;
     const done = await http().get(`/auth/oidc/callback?code=c&state=${encodeURIComponent(u.searchParams.get("state")!)}`).set("Cookie", bind.split(";")[0]).expect(302);
     claimEmail = ssoEmail;
@@ -161,6 +172,7 @@ describe("OIDC sign-in on the Community edition (e2e)", () => {
     const start = await http().get("/auth/oidc").expect(302);
     const u = new URL(start.headers.location as string);
     nonce = u.searchParams.get("nonce")!;
+    challenge = u.searchParams.get("code_challenge") ?? "";
     const bind = setCookies(start).find((c) => c.startsWith("tg_oauth_state="))!;
     const done = await http().get(`/auth/oidc/callback?code=c&state=${encodeURIComponent(u.searchParams.get("state")!)}`).set("Cookie", bind.split(";")[0]).expect(302);
     const token = setCookies(done).find((c) => c.startsWith("tg_access="))!.split(";")[0].slice("tg_access=".length);

@@ -2,7 +2,7 @@ import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
 import { OidcEmailUnverifiedError, OidcService } from "./oidc.service";
 import { AuthService } from "./auth.service";
-import { bindNonce, oidcRedirectUri } from "./oauth-state";
+import { bindNonce, oidcRedirectUri, pkceChallenge } from "./oauth-state";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 import { CryptoService } from "../crypto/crypto.service";
 import * as edition from "../common/edition";
@@ -148,6 +148,27 @@ describe("OidcService", () => {
       expect(mockJwtVerify).toHaveBeenCalledWith("IDT", "JWKS_GETTER", { issuer: ISSUER, audience: "cid" });
       expect(auth.loginWithOidc).toHaveBeenCalledWith("jane@corp.io", "Jane", ["corp.io"]);
       expect(pair).toEqual({ accessToken: "at", refreshToken: "rt" });
+    });
+
+    it("PKCE: the verifier sent with the code answers the challenge of that login, and only the challenge leaves with the browser", async () => {
+      mockFetch({ ".well-known/openid-configuration": DISCOVERY, "/token": { id_token: "IDT" } });
+      const { svc } = make();
+      const logins = [await svc.begin(), await svc.begin()];
+      const verifiers: string[] = [];
+      for (const { url, nonce } of logins) {
+        const u = new URL(url);
+        expect(u.searchParams.get("code_challenge_method")).toBe("S256");
+        mockJwtVerify.mockResolvedValue({ payload: { nonce: u.searchParams.get("nonce"), email: "jane@corp.io", email_verified: true } });
+        await svc.handleCallback("code123", u.searchParams.get("state")!, nonce);
+        const call = (global.fetch as jest.Mock).mock.calls.filter(([to]) => String(to).includes("/token")).pop()!;
+        const verifier = new URLSearchParams(call[1].body as string).get("code_verifier")!;
+        expect(verifier).toMatch(/^[A-Za-z0-9._~-]{43,128}$/); // RFC 7636 4.1
+        expect(pkceChallenge(verifier)).toBe(u.searchParams.get("code_challenge"));
+        const state = Buffer.from(u.searchParams.get("state")!.split(".")[1], "base64url").toString();
+        expect(url + state).not.toContain(verifier);
+        verifiers.push(verifier);
+      }
+      expect(verifiers[0]).not.toBe(verifiers[1]);
     });
 
     it("rejects a tampered/invalid state", async () => {
