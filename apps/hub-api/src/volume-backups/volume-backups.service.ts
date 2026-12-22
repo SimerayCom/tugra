@@ -257,6 +257,8 @@ export class VolumeBackupsService {
    */
   async importFromUrl(userId: string, appId: string, input: VolumeImportFromUrlInput, opts: { timeoutMs?: number; maxDecodedBytes?: number } = {}): Promise<void> {
     const res = await this.importFromUrlDetailed(userId, appId, input, opts);
+    // 76 = a backup or restore of this volume was running: nothing was touched
+    if (!res.ok && res.exitCode === 76) throw new ConflictException("a backup or restore of this volume is running; try the import again when it has finished (nothing was changed)");
     if (!res.ok) throw new BadGatewayException("volume import failed");
   }
 

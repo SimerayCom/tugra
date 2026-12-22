@@ -335,16 +335,19 @@ export function buildVolumeRestoreScript(
 /**
  * The volume's lock on the host, held for the script's whole life (fd 8; released when it ends, also when it is killed). Backups share
  * it, so two backups of a volume still run side by side; a restore or an import holds it alone. `backup`: a backup that finds the volume
- * being overwritten ends at once with exit 76 and TUGRA_VOLUME_BUSY, never copying a half-written volume. `overwrite`: waits up to
- * RESTORE_LOCK_WAIT_S for the running backups, then ends with 76 having touched nothing. A host without flock(1) runs as before,
+ * being overwritten ends at once with exit 76 and TUGRA_VOLUME_BUSY, never copying a half-written volume. `overwrite` (a restore, whose
+ * time limit includes the wait): waits up to RESTORE_LOCK_WAIT_S for the running backups, then ends with 76 having touched nothing.
+ * `overwrite-now` (an import): takes the volume alone or ends with 76 at once. A host without flock(1) runs as before,
  * unlocked, and says so. Only `flock -n` / `-s -n` are used (busybox and the test stand-in have them).
  */
-function volumeLockLines(dockerVolume: string, kind: "backup" | "overwrite"): string[] {
+function volumeLockLines(dockerVolume: string, kind: "backup" | "overwrite" | "overwrite-now"): string[] {
   const lock = `${QUIESCE_DIR}/${safe(dockerVolume)}.lock`;
   const take =
     kind === "backup"
       ? `flock -s -n 8 || { echo "TUGRA_VOLUME_BUSY: a restore of this volume is running" >&2; exit 76; }`
-      : `TUGRA_W=0; until flock -n 8; do if [ "$TUGRA_W" -ge ${RESTORE_LOCK_WAIT_S} ]; then echo "TUGRA_VOLUME_BUSY: a backup of this volume is still running" >&2; exit 76; fi; sleep 5; TUGRA_W=$((TUGRA_W + 5)); done`;
+      : kind === "overwrite-now"
+        ? `flock -n 8 || { echo "TUGRA_VOLUME_BUSY: a backup or restore of this volume is running" >&2; exit 76; }`
+        : `TUGRA_W=0; until flock -n 8; do if [ "$TUGRA_W" -ge ${RESTORE_LOCK_WAIT_S} ]; then echo "TUGRA_VOLUME_BUSY: a backup of this volume is still running" >&2; exit 76; fi; sleep 5; TUGRA_W=$((TUGRA_W + 5)); done`;
   return [
     `if command -v flock >/dev/null 2>&1; then mkdir -p ${QUIESCE_DIR}; exec 8>>${lock}; ${take}; else echo "TUGRA: flock(1) is not installed on this server, so backups and restores of a volume are not kept apart" >&2; fi`,
   ];
@@ -483,8 +486,9 @@ export function buildVolumeImportScript(
     `${decode.join(" | ")} > "$TMP"`,
   ];
   if (cap) lines.push(`if [ "$(wc -c < "$TMP")" -gt ${cap} ]; then echo "decoded volume exceeds the ${cap}-byte cap" >&2; exit 1; fi`);
-  // an import overwrites the volume like a restore: it waits for a running backup and keeps backups out while it writes
-  lines.push(...volumeLockLines(dockerVolume, "overwrite"));
+  // an import overwrites the volume like a restore and keeps backups out while it writes; it does not wait for a running backup (its
+  // time limit leaves no room for a wait: a wait could let the kill land in the middle of the overwrite), it ends with 76 at once
+  lines.push(...volumeLockLines(dockerVolume, "overwrite-now"));
   lines.push(...safeWipeExtract(dockerVolume, restoreId, "--no-same-owner "));
   return lines.join("\n");
 }
