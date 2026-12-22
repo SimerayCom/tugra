@@ -29,6 +29,21 @@ const world = (o: Partial<SourceHostFakeOptions> = {}): SourceHostFakeOptions =>
 });
 const REFS = ["app:_:shop-web-k3x9qa", "app:_:shop-off-aaaaaa", "app:_:shop-stk-bbbbbb", "app:_:shop-cmp-cccccc"];
 
+/** What the freeze of `world()` records, and that host once it is frozen (`web`: the replicas the web service has by now). */
+const FROZEN: FreezeRecord = {
+  controller: "agent",
+  containers: [{ id: CTR, name: "shop-cmp-cccccc-db-1", image: "mysql:8", ports: "", itemRef: REFS[3] }],
+  services: [
+    { id: WEB, name: "shop-web-k3x9qa", image: "shop-web-k3x9qa:latest", replicas: 3, itemRef: REFS[0] },
+    { id: STACK, name: "shop-stk-bbbbbb_api", image: "api:1", replicas: 2, itemRef: REFS[2] },
+  ],
+};
+const frozenWorld = (web = 0): Partial<SourceHostFakeOptions> => {
+  const w = world();
+  const now: Record<string, number> = { [WEB]: web, [STACK]: 0 };
+  return { services: w.services!.map((s) => ({ ...s, replicas: now[s.id] ?? s.replicas })), containers: w.containers.map((c) => (c.id === CTR ? { ...c, running: false } : c)) };
+};
+
 let host: SourceHostFake;
 afterEach(() => host?.dispose());
 
@@ -42,37 +57,45 @@ function build(o: Partial<SourceHostFakeOptions> = {}, refs = REFS) {
 }
 const counts = () => Object.fromEntries(host.services().map((s) => [s.id, s.replicas]));
 
-jest.setTimeout(30_000); // each step runs the real bash script against a stand-in docker: many processes, slow on a busy machine
+// Every docker call of the real scripts starts a process. The three tests with this limit make 14 to 19 of them: 0.6 to 0.7 s on an idle
+// machine, 1.9 s at background priority, and an estimated 7 s on a loaded CI host (a test with 11 calls ran past 4 s there).
+const MANY_CALLS_MS = 15_000;
 
 describe("FREEZE with the agent on a Dokploy host", () => {
-  it("scales the services to zero, stops the compose containers, records both first, and an abort restores the counts", async () => {
-    const { handler, ctx, snap } = build();
+  it("scales the services to zero, stops the compose containers and records both", async () => {
+    const { handler, ctx } = build();
     const h = ctx();
     expect(await handler.act(h.ctx, await handler.observe(h.ctx))).toEqual({ outcome: "done" });
-    const rec = h.comp.freeze as FreezeRecord;
-    expect(rec.services!.map((s) => [s.id, s.replicas])).toEqual([[WEB, 3], [STACK, 2]]); // one already at zero is never started later
-    expect(rec.containers!.map((c) => c.id)).toEqual([CTR]);
-    expect(rec.unresolved).toBeUndefined();
+    expect(h.comp.freeze).toEqual(FROZEN); // one already at zero is not in it: it is never started later
     expect(counts()).toEqual({ [WEB]: 0, [OFF]: 0, [OTHER]: 1, [STACK]: 0 });
     expect(host.container(CTR).running).toBe(false);
     expect(host.container(ctrId("b")).running).toBe(true); // a Swarm task is never stopped as a container
     expect(host.forbiddenCalls()).toEqual([]);
+  }, MANY_CALLS_MS);
 
-    const h2 = ctx({ steps: { FREEZE: { compensation: h.comp } } } as never);
-    const obs = await handler.observe(h2.ctx);
+  it("reads the frozen source as stopped, and an abort restores the counts", async () => {
+    const { handler, ctx } = build(frozenWorld());
+    const h = ctx({ steps: { FREEZE: { compensation: { freeze: FROZEN } } } } as never);
+    const obs = await handler.observe(h.ctx);
     expect(obs.states).toEqual({ total: 3, stopped: 3, running: 0, unknown: 0 });
-    expect(handler.postGate(h2.ctx, obs).passed).toBe(true);
-
-    const later = makeCtx({ key: "DATA_FINAL", run: h.ctx.run, steps: { FREEZE: { status: "PASSED", compensation: h.comp } } } as never);
-    expect(await readFrozenWriters(later.ctx, snap, { host })).toMatchObject({ running: [], unknown: 0, total: 4 });
-    await host.run("srv-src", `docker service scale --detach ${WEB}=1`, "migrate", 10_000); // a push made Dokploy deploy it again
-    expect((await readFrozenWriters(later.ctx, snap, { host }))!.running).toEqual(["shop-web-k3x9qa"]);
-    await host.run("srv-src", `docker service scale --detach ${WEB}=0`, "migrate", 10_000);
-
-    expect(await handler.compensate(h2.ctx, "abort")).toEqual({ outcome: "done" });
+    expect(handler.postGate(h.ctx, obs).passed).toBe(true);
+    expect(await handler.compensate(h.ctx, "abort")).toEqual({ outcome: "done" });
     expect(counts()).toEqual({ [WEB]: 3, [OFF]: 0, [OTHER]: 1, [STACK]: 2 });
     expect(host.container(CTR).running).toBe(true);
-  });
+    expect(host.forbiddenCalls()).toEqual([]);
+  }, MANY_CALLS_MS);
+
+  it("a service that Dokploy deployed again after the freeze is a running writer", async () => {
+    const read = async (web: number) => {
+      const { ctx, snap } = build(frozenWorld(web));
+      const later = makeCtx({ key: "DATA_FINAL", run: ctx().ctx.run, steps: { FREEZE: { status: "PASSED", compensation: { freeze: FROZEN } } } } as never);
+      const view = await readFrozenWriters(later.ctx, snap, { host });
+      host.dispose();
+      return view;
+    };
+    expect(await read(0)).toMatchObject({ running: [], unknown: 0, total: 4 });
+    expect((await read(1))!.running).toEqual(["shop-web-k3x9qa"]);
+  }, MANY_CALLS_MS);
 
   it("stops nothing for a service without a replica count, and nobody can accept it as not found", async () => {
     const { handler, ctx } = build({ services: [{ id: WEB, name: "shop-web-k3x9qa", image: "a:1", replicas: 1, global: true }, { id: STACK, name: "shop-stk-bbbbbb_api", image: "api:1", replicas: 2, stack: "shop-stk-bbbbbb" }] });
@@ -120,7 +143,7 @@ describe("Dokploy service scripts", () => {
   });
   it("a container that still shuts down is a running writer, although Swarm counts no task", async () => {
     host = new SourceHostFake(world({ services: [{ id: WEB, name: svc.name, image: "a:1", replicas: 0, lingering: 1 }] }));
-    expect(parseMarks(await run(buildServiceStopScript([svc], 1)), "TUGRA_SVC_STOP", ["stopped", "failed"], [WEB]).get(WEB)).toBe("failed");
+    expect(parseMarks(await run(buildServiceStopScript([svc], 0)), "TUGRA_SVC_STOP", ["stopped", "failed"], [WEB]).get(WEB)).toBe("failed");
     expect(parseMarks(await run(buildServiceStateScript([svc])), "TUGRA_SVC_STATE", ["true", "false"], [WEB]).get(WEB)).toBe("true");
   });
   it("a recorded service with another name, or gone, is left alone", async () => {
