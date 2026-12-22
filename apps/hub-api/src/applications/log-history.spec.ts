@@ -53,6 +53,13 @@ describe("reading an app's stored logs", () => {
     expect(got.length).toBeGreaterThan(1000);
   });
 
+  it("a newest line too long for one answer is skipped, not cut, and the lines before it are still returned", () => {
+    const huge = `2026-12-02T11:00:00Z stdout match ${"x".repeat(LOG_HISTORY_MAX_BYTES + 10)}`;
+    const body = ["2026-12-02T10:00:00Z stdout match a", "2026-12-02T10:30:00Z stdout match b", huge].join("\n");
+    const out = run({ [`tugra_${APP}/2026-12-02.log`]: `${body}\n` }, { since: "2026-12-02T00:00:00Z", q: "match" });
+    expect(out.trimEnd().split("\n")).toEqual(["2026-12-02T10:00:00Z stdout match a", "2026-12-02T10:30:00Z stdout match b"]);
+  });
+
   it("says when nothing is stored", () => {
     expect(run({}, {})).toContain("TUGRA_LOGSTORE_EMPTY");
   });

@@ -46,12 +46,12 @@ export function buildLogHistoryScript(appId: string, query: LogHistoryQuery, now
     `  if [ "$day" \\< ${shq(fromDay)} ] || [ "$day" \\> ${shq(toDay)} ]; then continue; fi; files="$files$day $f\n"; done; done`,
     'if [ -z "$files" ]; then echo "TUGRA_LOGSTORE_EMPTY"; exit 0; fi',
     // day order (members of one day interleave by time below), then the window, the text, the newest `limit`, then the newest whole lines
-    // that fit in LOG_HISTORY_MAX_BYTES (a single line longer than that is not returned at all)
+    // that fit in LOG_HISTORY_MAX_BYTES; a single line longer than that is skipped (never sent cut) and the older ones still fill the answer
     `printf "$files" | sort | cut -d' ' -f2- | while read -r f; do cat "$f"; done \\`,
     `  | awk -v s=${shq(since)} -v u=${shq(until)} '$1 >= s && $1 <= u' \\`,
     ...(text ? [`  | grep -F -- ${shq(text)} \\`] : []),
     `  | sort -s -k1,1 | tail -n ${limit} \\`,
-    `  | LC_ALL=C awk -v max=${LOG_HISTORY_MAX_BYTES} '{ l[NR] = $0 } END { b = 0; for (i = NR; i >= 1; i--) { b += length(l[i]) + 1; if (b > max) break } for (j = i + 1; j <= NR; j++) print l[j] }'`,
+    `  | LC_ALL=C awk -v max=${LOG_HISTORY_MAX_BYTES} '{ l[NR] = $0 } END { b = 0; for (i = NR; i >= 1; i--) { n = length(l[i]) + 1; if (n > max) continue; if (b + n > max) break; b += n; k[i] = 1 } for (j = 1; j <= NR; j++) if (j in k) print l[j] }'`,
     "exit 0",
   ].join("\n");
 }
