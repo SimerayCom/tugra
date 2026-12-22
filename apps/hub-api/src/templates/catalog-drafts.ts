@@ -27,25 +27,19 @@ export const DRAFT_TEMPLATES: Record<string, TemplateDef & { waitsFor: string }>
       },
     ],
     waitsFor: "the first release of ghcr.io/simeraycom/mahzen (tag 0.1.0-beta.1)",
-    // Mahzen makes a data directory only on request (a disk that failed to mount must not become an empty store): the one-shot
-    // mahzen-init marks the new volume once, before the server starts; on a volume that holds data it changes nothing.
+    // Mahzen makes a data directory only on request, so that a disk that failed to mount never becomes an empty store. Here the data is
+    // always a named Docker volume (never an unmounted disk), so the template asks for it with MAHZEN_INIT=1, the way Mahzen's deploy
+    // guide gives for one-click templates; on a volume that already holds data it changes nothing. (A one-shot `init` service cannot be
+    // used: compose runs it again on every `up`, and `init` cannot open a store the running server holds.)
     composeFile: `services:
-  mahzen-init:
-    image: ghcr.io/simeraycom/mahzen:0.1.0-beta.1
-    command: ["init", "/data"]
-    restart: "no"
-    volumes:
-      - mahzen_data:/data
   mahzen:
     image: ghcr.io/simeraycom/mahzen:0.1.0-beta.1
     restart: unless-stopped
-    depends_on:
-      mahzen-init:
-        condition: service_completed_successfully
     ports:
       - "9110:9000"
       - "9111:9001"
     environment:
+      MAHZEN_INIT: "1"
       MAHZEN_ROOT_USER: mahzenadmin
       MAHZEN_ROOT_PASSWORD: \${MAHZEN_ROOT_PASSWORD}
       MAHZEN_REGION: \${MAHZEN_REGION}

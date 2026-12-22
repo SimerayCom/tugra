@@ -66,7 +66,6 @@ export function minioServices(app: { source: string; image: string | null; compo
     let svc: string | null = null;
     const servers = new Set<string>();
     const ownEntrypoint = new Set<string>();
-    const ownCommand = new Set<string>();
     const body = new Map<string, string[]>();
     for (const line of app.composeFile.split(/\r?\n/)) {
       const k = /^ {2}([A-Za-z0-9][A-Za-z0-9_.-]*):\s*$/.exec(line);
@@ -77,11 +76,8 @@ export function minioServices(app: { source: string; image: string | null; compo
       const im = /^\s+image:\s*["']?([^\s"']+)/.exec(line);
       if (im && isMinioServerImage(im[1])) servers.add(svc);
       if (/^ {4}entrypoint:/.test(line)) ownEntrypoint.add(svc);
-      if (/^ {4}command:/.test(line)) ownCommand.add(svc);
     }
-    // the image's own command starts the server; a service that names its own entrypoint or command is one only if that still starts it
-    // (a one-shot `command: ["init", "/data"]` on the same build is not)
-    for (const s of servers) if ((!ownEntrypoint.has(s) && !ownCommand.has(s)) || startsMinioServer((body.get(s) ?? []).join("\n"))) out.add(s);
+    for (const s of servers) if (!ownEntrypoint.has(s) || startsMinioServer((body.get(s) ?? []).join("\n"))) out.add(s);
   }
   return [...out];
 }

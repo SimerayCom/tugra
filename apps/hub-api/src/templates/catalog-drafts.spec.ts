@@ -18,16 +18,19 @@ describe("draft templates (written before their image is released)", () => {
     expect(DRAFT_TEMPLATES.mahzen.waitsFor).toMatch(/ghcr\.io\/simeraycom\/mahzen/);
   });
 
-  it("the Mahzen draft opens on an empty volume: a one-shot init marks it before the server starts (Mahzen refuses an uninitialised directory)", () => {
-    const d = parse(DRAFT_TEMPLATES.mahzen.composeFile) as { services: Record<string, { image?: string; command?: string[]; restart?: string; volumes?: string[]; depends_on?: Record<string, { condition?: string }> }> };
-    const init = d.services["mahzen-init"];
-    expect(init.command).toEqual(["init", "/data"]);
-    expect(init.restart).toBe("no");
-    expect(init.image).toBe(d.services.mahzen.image);
-    expect(init.volumes).toEqual(d.services.mahzen.volumes); // the same volume the server uses
-    expect(d.services.mahzen.depends_on).toEqual({ "mahzen-init": { condition: "service_completed_successfully" } });
-    // the init service is not taken for the storage server (object backups target the server)
+  it("the Mahzen draft opens on an empty volume: it asks Mahzen to make the data directory (MAHZEN_INIT), on a named volume", () => {
+    const d = parse(DRAFT_TEMPLATES.mahzen.composeFile) as { services: Record<string, { environment?: Record<string, string>; volumes?: string[] }>; volumes?: Record<string, unknown> };
+    expect(Object.keys(d.services)).toEqual(["mahzen"]); // no one-shot init service: compose would run it again on every up
+    expect(d.services.mahzen.environment?.MAHZEN_INIT).toBe("1");
+    const vol = (d.services.mahzen.volumes ?? [])[0].split(":")[0];
+    expect(Object.keys(d.volumes ?? {})).toContain(vol); // a named volume, never a host path that may be an unmounted disk
     expect(minioServices({ source: "COMPOSE", image: null, composeFile: DRAFT_TEMPLATES.mahzen.composeFile, composeAdopt: null })).toEqual(["mahzen"]);
+  });
+
+  it("object backups find the storage server of every catalog template that runs MinIO or Mahzen", () => {
+    const withS3 = Object.values(TEMPLATES).filter((t) => /image:\s*['"]?[^\s'"]*(minio|mahzen)/i.test(t.composeFile));
+    expect(withS3.length).toBeGreaterThan(3);
+    for (const t of withS3) expect([t.slug, minioServices({ source: "COMPOSE", image: null, composeFile: t.composeFile, composeAdopt: null }).length > 0]).toEqual([t.slug, true]);
   });
 
   it("a draft is not in the catalog: not listed, not found, so it cannot be installed", () => {
