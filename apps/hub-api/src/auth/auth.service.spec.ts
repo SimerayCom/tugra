@@ -14,6 +14,12 @@ import { MailService } from "../mail/mail.service";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 import { UpdateProfileSchema } from "./dto/auth.schemas";
 
+/**
+ * A real argon2id hash for a fixture, at the lowest cost: argon2.verify reads the cost from the hash, so the code under test checks it
+ * exactly as it checks a stored one, without the default 64 MB / several passes that made these tests slow on a loaded machine.
+ */
+const fixtureHash = (password: string): Promise<string> => argon2.hash(password, { type: argon2.argon2id, memoryCost: 1024, timeCost: 1, parallelism: 1 });
+
 class FakeRedis {
   private kv = new Map<string, string>();
   private sets = new Map<string, Set<string>>();
@@ -129,9 +135,7 @@ describe("AuthService tokens", () => {
 
 describe("AuthService login", () => {
   it("rejects a wrong password", async () => {
-    const passwordHash = await argon2.hash("correct-horse", {
-      type: argon2.argon2id,
-    });
+    const passwordHash = await fixtureHash("correct-horse");
     const prisma = {
       user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", email: "a@b.c", password: passwordHash, twoFaEnabled: false }) },
     } as unknown as PrismaService;
@@ -199,7 +203,7 @@ describe("AuthService 2FA recovery codes", () => {
   });
 
   it("login falls back to a recovery code when TOTP fails, consumes it, and flags recoveryLow", async () => {
-    const passwordHash = await argon2.hash("pw", { type: argon2.argon2id });
+    const passwordHash = await fixtureHash("pw");
     const updateMany = jest.fn().mockResolvedValue({ count: 1 }); // the code matched + was consumed
     const count = jest.fn().mockResolvedValue(2); // 2 left → low
     const prisma = {
@@ -214,7 +218,7 @@ describe("AuthService 2FA recovery codes", () => {
   });
 
   it("login rejects when TOTP fails AND the recovery code is invalid/already used", async () => {
-    const passwordHash = await argon2.hash("pw", { type: argon2.argon2id });
+    const passwordHash = await fixtureHash("pw");
     const prisma = {
       user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", email: "a@b.c", password: passwordHash, twoFaEnabled: true, twoFaSecret: "enc" }) },
       twoFactorRecoveryCode: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn() },
@@ -223,7 +227,7 @@ describe("AuthService 2FA recovery codes", () => {
   });
 
   it("login with a valid TOTP does NOT touch recovery codes", async () => {
-    const passwordHash = await argon2.hash("pw", { type: argon2.argon2id });
+    const passwordHash = await fixtureHash("pw");
     const updateMany = jest.fn();
     const prisma = {
       user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", email: "a@b.c", password: passwordHash, twoFaEnabled: true, twoFaSecret: "enc" }) },
@@ -238,7 +242,7 @@ describe("AuthService 2FA recovery codes", () => {
   const enabledUser = async () => ({
     id: "u1",
     email: "a@b.c",
-    password: await argon2.hash("pw", { type: argon2.argon2id }),
+    password: await fixtureHash("pw"),
     twoFaEnabled: true,
     twoFaSecret: "enc",
     twoFaEnrollVersion: 4,
@@ -315,7 +319,7 @@ describe("AuthService 2FA recovery codes", () => {
   });
 
   it("disable2FA 400s when 2FA is not enabled", async () => {
-    const prisma = { user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", password: await argon2.hash("pw", { type: argon2.argon2id }), twoFaEnabled: false }) } } as unknown as PrismaService;
+    const prisma = { user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", password: await fixtureHash("pw"), twoFaEnabled: false }) } } as unknown as PrismaService;
     await expect(make2fa(prisma, jest.fn()).disable2FA("u1", "pw", "123456")).rejects.toThrow(/not enabled/);
   });
 
@@ -406,7 +410,7 @@ describe("AuthService.updateProfile", () => {
   });
 
   it("requires the current password to change the email (sudo re-auth)", async () => {
-    const passwordHash = await argon2.hash("pw", { type: argon2.argon2id });
+    const passwordHash = await fixtureHash("pw");
     const prisma = {
       user: { findUnique: jest.fn().mockResolvedValue({ ...me, password: passwordHash }), update: jest.fn() },
     } as unknown as PrismaService;
@@ -418,7 +422,7 @@ describe("AuthService.updateProfile", () => {
   });
 
   it("rejects an email already used by someone else", async () => {
-    const passwordHash = await argon2.hash("pw", { type: argon2.argon2id });
+    const passwordHash = await fixtureHash("pw");
     const meWithPw = { ...me, password: passwordHash };
     const findUnique = jest.fn(({ where }: { where: { id?: string; email?: string } }) =>
       Promise.resolve(where.id ? meWithPw : where.email === "taken@x.c" ? { id: "other" } : null),
@@ -432,13 +436,13 @@ describe("AuthService.updateProfile", () => {
 
 describe("AuthService.changePassword", () => {
   it("rejects when the current password is wrong", async () => {
-    const passwordHash = await argon2.hash("correct-horse", { type: argon2.argon2id });
+    const passwordHash = await fixtureHash("correct-horse");
     const prisma = { user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", password: passwordHash }), update: jest.fn() } } as unknown as PrismaService;
     await expect(makeService(prisma).changePassword("u1", "wrong", "newpass1234")).rejects.toThrow(/current password/);
   });
 
   it("hashes and stores the new password when the current one is correct", async () => {
-    const passwordHash = await argon2.hash("correct-horse", { type: argon2.argon2id });
+    const passwordHash = await fixtureHash("correct-horse");
     const update = jest.fn().mockResolvedValue({});
     const prisma = { user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", password: passwordHash }), update } } as unknown as PrismaService;
     await makeService(prisma).changePassword("u1", "correct-horse", "newpass1234");
@@ -495,7 +499,7 @@ describe("AuthService session hardening", () => {
   });
 
   it("changing the password revokes all existing sessions", async () => {
-    const passwordHash = await argon2.hash("old-pass-1234", { type: argon2.argon2id });
+    const passwordHash = await fixtureHash("old-pass-1234");
     const prisma = {
       user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", password: passwordHash }), update: jest.fn().mockResolvedValue({}) },
     } as unknown as PrismaService;
@@ -1071,7 +1075,7 @@ describe("AuthService TOTP replay protection (real TotpService + otplib, statefu
   const totpSvc = new TotpService();
 
   async function build() {
-    const passwordHash = await argon2.hash("pw", { type: argon2.argon2id });
+    const passwordHash = await fixtureHash("pw");
     const row: { id: string; email: string; password: string; twoFaEnabled: boolean; twoFaSecret: string; twoFaLastStep: number | null } = {
       id: "u1", email: "a@b.c", password: passwordHash, twoFaEnabled: true, twoFaSecret: "enc", twoFaLastStep: null,
     };
@@ -1197,7 +1201,7 @@ describe("AuthService 2FA enrollment transitions", () => {
 
   it("the login claim pins enabled state, secret and enrollment version", async () => {
     jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: T0 });
-    const passwordHash = await argon2.hash("pw", { type: argon2.argon2id });
+    const passwordHash = await fixtureHash("pw");
     const b = build({ user: { id: "u1", email: "a@b.c", password: passwordHash, twoFaSecret: "enc", twoFaEnabled: true, twoFaEnrollVersion: 7, twoFaLastStep: null } });
     await b.svc.login("a@b.c", "pw", codeFor(b.secret, T0));
     expect(b.userUpdateMany).toHaveBeenCalledWith(
