@@ -1690,6 +1690,9 @@ model Application {
   // The adopted-in-place registration a conversion replaced (the old `composeAdopt`): "Undo the conversion" puts it back and starts the
   // project from its own files again. null = never converted, or the conversion was undone.
   composeAdoptPrev             Json?
+  // Set while a conversion (or its undo) is between its two copies: the old project may still run, so Tugra's own copy must not be deployed or
+  // started on the same volumes. Cleared when one side is known to be stopped; one left by a hub restart is cleared by "Undo the conversion".
+  composeAdoptConvertingAt     DateTime?
   healthCmd                    String?
   healthCheckType              String? // null = auto | "NONE" | "HTTP" | "CMD" — deploy-gate health policy
   healthCheckPath              String? // HTTP check path (default "/")

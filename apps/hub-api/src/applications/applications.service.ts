@@ -2165,6 +2165,7 @@ export class ApplicationsService {
     // that waits in the queue keeps it; executeDeploy overrides the spec's commit with it for THIS deploy only.
     opts: { detach?: boolean; trigger?: string; pin?: MovePin | null } = {},
   ) {
+    this.assertNotConverting(app);
     const QUEUE_CAP = 10; // max QUEUED deploys per app (Coolify caps per server at 25)
     const trigger = opts.trigger ?? this.triggerOf(actor);
     // Normalize: a blank/whitespace/non-string header behaves as absent (keyless fail-open), never throws.
@@ -2554,7 +2555,9 @@ export class ApplicationsService {
    */
   private async claimNext(appId: string): Promise<Deployment | null> {
     return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Application" WHERE id = ${appId} FOR UPDATE`;
+      const locked = await tx.$queryRaw<Array<{ composeAdoptConvertingAt?: Date | null }>>`SELECT id, "composeAdoptConvertingAt" FROM "Application" WHERE id = ${appId} FOR UPDATE`;
+      // a stack between its adopted and its converted copy: nothing starts on its volumes until the conversion says which one runs
+      if (locked?.[0]?.composeAdoptConvertingAt) return null;
       if (await tx.deployment.count({ where: { appId, status: "RUNNING" } })) return null;
       // App move: while a move is live ONLY its own deploy (idempotencyKey move:<id>) is claimable — it runs ahead of
       // older queued rows, and every other queued deploy waits until the move ends (the runner drains afterwards).
@@ -3627,6 +3630,7 @@ export class ApplicationsService {
   /** Re-run a previous successful deployment's image without rebuilding/pulling. */
   async rollback(userId: string, id: string, targetDeploymentId: string) {
     const app = await this.requireMutate(userId, id, "apps:deploy");
+    this.assertNotConverting(app);
     await this.ensureNoActiveDeploy(id); // don't race a running deploy/rollback (both write app.composeFile for compose)
     // Fail-closed, same as executeDeploy: a rollback re-runs the stored dockerOptions via `docker run`, so
     // re-validate them against the app's CURRENT privileged flag (covers the classic AND swarm paths, since
@@ -3656,6 +3660,7 @@ export class ApplicationsService {
     await this.require(userId, appId);
     const app = await this.requireMutate(userId, appId, "apps:deploy");
     if (app.clusterId) throw new ConflictException("swarm apps cannot be rolled back by a rollout");
+    this.assertNotConverting(app);
     const prior = await this.prisma.deployment.findUnique({ where: { appId_idempotencyKey: { appId, idempotencyKey: opts.key } } });
     if (prior) {
       if (prior.trigger !== "rollout" || prior.requestedBy !== userId) throw new ConflictException("idempotency key collision: that rollback was not started by this rollout");
@@ -4061,6 +4066,7 @@ export class ApplicationsService {
 
   async start(userId: string, id: string): Promise<void> {
     const app = await this.requireMutate(userId, id, "apps:deploy");
+    this.assertNotConverting(app);
     if (app.clusterId) {
       const res = await this.swarmDeploy.scale(app, Math.max(1, app.replicas ?? 1));
       if (res.exitCode !== 0) throw new ServiceUnavailableException(`start did not converge (exit ${res.exitCode}) — the app's status is unchanged`);
@@ -4082,6 +4088,7 @@ export class ApplicationsService {
 
   async restart(userId: string, id: string): Promise<void> {
     const app = await this.requireMutate(userId, id, "apps:deploy");
+    this.assertNotConverting(app);
     if (app.clusterId) {
       // Swarm restart = a forced rolling recreation of all tasks (async; the builder polls to convergence).
       const res = await this.swarmDeploy.restart(app);
@@ -5253,6 +5260,12 @@ export class ApplicationsService {
         len: (input.containerEntrypoint ?? []).join("").length + (input.containerCommand ?? []).join("").length,
       },
     });
+  }
+
+  /** 409 while a conversion of this stack is unfinished: its old project may still run, and two copies must never write the same volumes. */
+  private assertNotConverting(app: { composeAdoptConvertingAt?: Date | null }): void {
+    if (!app.composeAdoptConvertingAt) return;
+    throw new ConflictException({ statusCode: 409, code: "conversion_unfinished", message: "this stack's conversion has not finished: wait for it, or undo the conversion if it was interrupted" });
   }
 
   /** A stack adopted in place runs exactly the user's own files: Tugra-side settings that would be written into an override

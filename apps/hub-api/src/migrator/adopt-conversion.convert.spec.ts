@@ -21,16 +21,25 @@ const payload = (yaml: string): string =>
 const envOut = (files: Array<string | null>): string =>
   files.map((c, i) => (c === null ? `TUGRA_ADOPTENV ${i} missing` : `TUGRA_ADOPTENV ${i} ok ${Buffer.from(c).toString("base64")}`)).join("\n");
 
-function make(o: { enabled?: boolean; resolved?: string; env?: Array<string | null>; downExit?: number; deployStatus?: string; app?: Record<string, unknown> } = {}) {
+function make(o: { downThrows?: boolean; upExit?: number; teardownExit?: number; deployThrows?: boolean; setEnvThrows?: boolean; busyAt?: "record" | "revert"; move?: boolean | "later"; enabled?: boolean; resolved?: string; env?: Array<string | null>; downExit?: number; deployStatus?: string; app?: Record<string, unknown> } = {}) {
   process.env.ADOPT_CONVERT_ENABLED = o.enabled === false ? "false" : "true";
-  const app: Record<string, unknown> = { id: "a1", name: "shop", serverId: "s1", teamId: "t1", environmentId: "e1", source: "COMPOSE", composeAdopt: ADOPT, composeAdoptPrev: null, composeNetworks: null, allowPrivilegedDockerOptions: false, ...o.app };
+  const app: Record<string, unknown> = { id: "a1", name: "shop", serverId: "s1", teamId: "t1", environmentId: "e1", source: "COMPOSE", composeAdopt: ADOPT, composeAdoptPrev: null, composeNetworks: null, allowPrivilegedDockerOptions: false, composeAdoptConvertingAt: null, status: "RUNNING", envEnc: "before", envMetaEnc: null, ...o.app };
   const events: string[] = [];
   const updates: Array<Record<string, unknown>> = [];
-  const prisma = {
+  let locks = 0;
+  const prisma: Record<string, unknown> = {
+    $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
+    $queryRaw: jest.fn(async () => {
+      locks++;
+      return [{ id: "a1" }];
+    }),
+    deployment: { count: jest.fn(async () => ((o.busyAt === "record" && locks === 1) || (o.busyAt === "revert" && locks === 2) ? 1 : 0)) },
+    appMove: { findFirst: jest.fn(async () => ((o.move === "later" ? locks > 0 : o.move) ? { id: "m1", phase: "COPYING" } : null)) },
     application: {
       findUnique: jest.fn(async () => ({ ...app })),
       update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
-        events.push(data.composeAdopt === null || (data.composeAdopt as { constructor?: { name?: string } })?.constructor?.name === "DbNull" || data.composeFile ? "record" : "restore");
+        if (data.composeFile) events.push("record");
+        else if ("composeAdopt" in data) events.push("restore");
         updates.push(data);
         Object.assign(app, data);
         return app;
@@ -55,25 +64,35 @@ function make(o: { enabled?: boolean; resolved?: string; env?: Array<string | nu
       }
       if (/ down$/m.test(script) || script.trimEnd().endsWith(" down")) {
         events.push("down");
+        if (o.downThrows) throw new Error("agent offline");
         return { exitCode: o.downExit ?? 0, output: "" };
       }
       if (script.includes("up -d")) {
         events.push("up-adopted");
-        return { exitCode: 0, output: "" };
+        return { exitCode: o.upExit ?? 0, output: "" };
+      }
+      if (script.includes("label=com.docker.compose.project=tugra_a1")) {
+        events.push("teardown");
+        return { exitCode: o.teardownExit ?? 0, output: "" };
       }
       return { exitCode: 1, output: "?" };
     }),
   };
   const apps = {
-    setEnv: jest.fn(async () => void events.push("env-write")),
+    setEnv: jest.fn(async () => {
+      events.push("env-write");
+      if (o.setEnvThrows) throw new BadRequestException("bad variable");
+      Object.assign(app, { envEnc: "carried" });
+    }),
     deploy: jest.fn(async () => {
-      events.push("deploy");
+      events.push(app.composeAdoptConvertingAt ? "deploy-while-held" : "deploy");
+      if (o.deployThrows) throw new Error("hub database went away");
       return { id: "dep1", status: o.deployStatus ?? "SUCCESS" };
     }),
     stop: jest.fn(async () => void events.push("stop")),
   };
   const svc = new AdoptConversionService(prisma as never, access as never, audit as never, agentWs as never, apps as never);
-  return { svc, events, updates, apps, audits, app };
+  return { svc, events, updates, apps, audits, app, access, agentWs };
 }
 
 afterAll(() => {
@@ -128,9 +147,123 @@ describe("AdoptConversionService.convert", () => {
   it("a converted app that does not start: Tugra's copy stops and the project runs again from its own files", async () => {
     const t = make({ deployStatus: "FAILED" });
     await expect(t.svc.convert("u1", "a1", "shop")).rejects.toMatchObject({ response: { code: "conversion_deploy_failed", deploymentId: "dep1" } });
-    expect(t.events.slice(-4)).toEqual(["deploy", "stop", "restore", "up-adopted"]);
+    expect(t.events.slice(-4)).toEqual(["deploy", "teardown", "restore", "up-adopted"]);
     expect(t.app.composeAdopt).toEqual(ADOPT);
     expect(t.audits).toContain("app.compose.adopt_conversion_reverted");
+  });
+
+  it("a cancelled deploy is not a conversion that worked: the project runs again from its own files", async () => {
+    const t = make({ deployStatus: "CANCELLED" });
+    await expect(t.svc.convert("u1", "a1", "shop")).rejects.toMatchObject({ response: { code: "conversion_deploy_failed" } });
+    expect(t.events.slice(-4)).toEqual(["deploy", "teardown", "restore", "up-adopted"]);
+  });
+});
+
+describe("a conversion never leaves two copies on the same volumes, nor an unmarked half state", () => {
+  it("holds Tugra's copy from the record until the old project is known to be stopped", async () => {
+    const t = make();
+    const seen: unknown[] = [];
+    const send = t.agentWs.sendCommand.getMockImplementation()!;
+    t.agentWs.sendCommand.mockImplementation(async (...a) => {
+      if (/ down$/m.test(a[1])) seen.push(t.app.composeAdoptConvertingAt);
+      return send(...a);
+    });
+    await t.svc.convert("u1", "a1", "shop");
+    expect(seen).toEqual([expect.any(Date)]);
+    expect(t.events).toContain("deploy"); // never "deploy-while-held"
+    expect(t.app.composeAdoptConvertingAt).toBeNull();
+  });
+
+  it("a failed deploy whose containers cannot be stopped: the old project is NOT started beside them, and the answer says what to do", async () => {
+    const t = make({ deployStatus: "FAILED", teardownExit: 1 });
+    await expect(t.svc.convert("u1", "a1", "shop")).rejects.toMatchObject({ response: { code: "conversion_revert_incomplete", deploymentId: "dep1" } });
+    expect(t.events).not.toContain("up-adopted");
+    expect(t.app.composeAdopt).not.toEqual(ADOPT); // still the converted app: undo is what finishes it
+    expect(t.app.composeAdoptPrev).toEqual(ADOPT);
+    expect(t.app.composeAdoptConvertingAt).toBeNull(); // the old project is down: deploying Tugra's copy again is safe
+    expect(t.audits).toContain("app.compose.adopt_conversion_revert_incomplete");
+  });
+
+  it("a deploy that throws is stopped too before the old project starts, and its error is the answer", async () => {
+    const t = make({ deployThrows: true });
+    await expect(t.svc.convert("u1", "a1", "shop")).rejects.toThrow("hub database went away");
+    expect(t.events.slice(-4)).toEqual(["deploy", "teardown", "restore", "up-adopted"]);
+    expect(t.app).toMatchObject({ composeAdopt: ADOPT, status: "RUNNING", envEnc: "before" });
+  });
+
+  it("another deploy that took the app after the failed one: nothing is torn down or started under it", async () => {
+    const t = make({ deployStatus: "FAILED", busyAt: "revert" });
+    await expect(t.svc.convert("u1", "a1", "shop")).rejects.toMatchObject({ response: { code: "conversion_revert_incomplete" } });
+    expect(t.events).not.toContain("teardown");
+    expect(t.events).not.toContain("up-adopted");
+  });
+
+  it("the old project does not start again: never 'runs as before', and the app says FAILED", async () => {
+    const afterDown = make({ downExit: 1, upExit: 1 });
+    await expect(afterDown.svc.convert("u1", "a1", "shop")).rejects.toMatchObject({ response: { code: "conversion_restart_failed" } });
+    expect(afterDown.app).toMatchObject({ composeAdopt: ADOPT, status: "FAILED", composeAdoptConvertingAt: null });
+    const afterDeploy = make({ deployStatus: "FAILED", upExit: 1 });
+    await expect(afterDeploy.svc.convert("u1", "a1", "shop")).rejects.toMatchObject({ response: { code: "conversion_restart_failed", deploymentId: "dep1" } });
+    expect(afterDeploy.app).toMatchObject({ composeAdopt: ADOPT, status: "FAILED" });
+  });
+
+  it("an agent lost while stopping the old project: registration and environment are back, and it is started again", async () => {
+    const t = make({ downThrows: true });
+    await expect(t.svc.convert("u1", "a1", "shop")).rejects.toBeInstanceOf(BadGatewayException);
+    expect(t.events.slice(-3)).toEqual(["down", "restore", "up-adopted"]);
+    expect(t.app).toMatchObject({ composeAdopt: ADOPT, envEnc: "before", composeAdoptConvertingAt: null });
+  });
+
+  it("a refused environment write puts everything back and never stops the old project", async () => {
+    const t = make({ setEnvThrows: true });
+    await expect(t.svc.convert("u1", "a1", "shop")).rejects.toThrow("bad variable");
+    expect(t.events).toEqual(["read", "env", "record", "env-write", "restore"]);
+    expect(t.app.composeAdoptConvertingAt).toBeNull();
+  });
+
+  it("an active deploy or an app move refuses the conversion before anything changes", async () => {
+    const busy = make({ busyAt: "record" });
+    await expect(busy.svc.convert("u1", "a1", "shop")).rejects.toBeInstanceOf(ConflictException);
+    expect(busy.updates).toEqual([]);
+    expect(busy.events).not.toContain("down");
+    const moving = make({ move: true });
+    await expect(moving.svc.convert("u1", "a1", "shop")).rejects.toMatchObject({ response: { code: "app_move_in_progress" } });
+    expect(moving.events).toEqual([]);
+    // a move that started while the project was being read
+    const later = make({ move: "later" });
+    await expect(later.svc.convert("u1", "a1", "shop")).rejects.toMatchObject({ response: { code: "app_move_in_progress" } });
+    expect(later.updates).toEqual([]);
+    expect(later.events).not.toContain("down");
+  });
+
+  const converted = { composeAdopt: null, composeAdoptPrev: ADOPT, composeFile: "services: {}\n" };
+
+  it("undo finishes a conversion a hub restart interrupted (held, Tugra's copy never deployed)", async () => {
+    const t = make({ app: { ...converted, composeAdoptConvertingAt: new Date(0) } });
+    await t.svc.undo("u1", "a1", "shop");
+    expect(t.app).toMatchObject({ composeAdopt: ADOPT, composeAdoptPrev: expect.anything(), composeAdoptConvertingAt: null, status: "RUNNING" });
+  });
+
+  it("undo that cannot stop Tugra's copy starts nothing and leaves the hold as it was", async () => {
+    const t = make({ app: converted, teardownExit: 1 });
+    await expect(t.svc.undo("u1", "a1", "shop")).rejects.toBeInstanceOf(BadGatewayException);
+    expect(t.events).toEqual(["teardown"]);
+    expect(t.app).toMatchObject({ composeAdopt: null, composeAdoptPrev: ADOPT, composeAdoptConvertingAt: null });
+    const at = new Date(0);
+    const held = make({ app: { ...converted, composeAdoptConvertingAt: at }, teardownExit: 1 });
+    await expect(held.svc.undo("u1", "a1", "shop")).rejects.toBeInstanceOf(BadGatewayException);
+    expect(held.app.composeAdoptConvertingAt).toBe(at); // the old project may still run: still held
+  });
+
+  it("undo waits for no deploy, asks for the deploy permission, and does not run beside a conversion", async () => {
+    const busy = make({ app: converted, busyAt: "record" });
+    await expect(busy.svc.undo("u1", "a1", "shop")).rejects.toBeInstanceOf(ConflictException);
+    expect(busy.events).toEqual([]);
+    const t = make({ app: converted });
+    const [a, b] = await Promise.allSettled([t.svc.undo("u1", "a1", "shop"), t.svc.undo("u1", "a1", "shop")]);
+    expect([a.status, b.status].sort()).toEqual(["fulfilled", "rejected"]);
+    expect(t.events).toEqual(["teardown", "restore", "up-adopted"]);
+    expect(t.access.requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:deploy");
   });
 });
 
@@ -138,7 +271,7 @@ describe("AdoptConversionService.undo", () => {
   it("stops Tugra's copy, puts the adopted registration back and starts the project from its own files", async () => {
     const t = make({ app: { composeAdopt: null, composeAdoptPrev: ADOPT, composeFile: "services: {}\n" } });
     await t.svc.undo("u1", "a1", "shop");
-    expect(t.events).toEqual(["stop", "restore", "up-adopted"]);
+    expect(t.events).toEqual(["teardown", "restore", "up-adopted"]);
     expect(t.app.composeAdopt).toEqual(ADOPT);
     expect(t.app.composeKeptVolumes).toEqual([]);
   });

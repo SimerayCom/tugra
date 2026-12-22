@@ -437,6 +437,12 @@ describe("AppMovesService.start", () => {
     expect(String((t.prisma.$queryRaw as jest.Mock).mock.calls[0][0].join(""))).toContain('FOR UPDATE');
   });
 
+  it("a stack whose conversion has not finished does not move (409 conversion_unfinished): its old project may still run on the source", async () => {
+    const t = make({ app: { composeAdoptConvertingAt: new Date() } });
+    await expect(t.svc.start("u1", "capp", startInput)).rejects.toMatchObject({ response: { code: "conversion_unfinished" } });
+    expect(t.prisma.appMove.create).not.toHaveBeenCalled();
+  });
+
   it("confirmName must equal the app name (400 confirm_name_mismatch) and nothing is probed", async () => {
     const t = make();
     const e = await t.svc.start("u1", "capp", { ...(startInput as object), confirmName: "Blog" } as never).catch((x: unknown) => x);

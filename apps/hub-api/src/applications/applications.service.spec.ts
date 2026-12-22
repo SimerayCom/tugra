@@ -1797,6 +1797,55 @@ describe("ApplicationsService", () => {
     });
   });
 
+  describe("a stack whose conversion has not finished (composeAdoptConvertingAt): its old project may still run on the same volumes", () => {
+    const actions: Array<[string, (s: ApplicationsService) => Promise<unknown>]> = [
+      ["deploy", (s) => s.deploy("u1", "app1")],
+      ["deploy from a git webhook", (s) => s.deployFromWebhook("app1")],
+      ["start", (s) => s.start("u1", "app1")],
+      ["restart", (s) => s.restart("u1", "app1")],
+      ["rollback", (s) => s.rollback("u1", "app1", "d0")],
+      ["rollback by a rollout", (s) => s.rollbackDetached("u1", "app1", "d0", { key: "rollout:1" } as never)],
+    ];
+    function world(convertingAt: Date | null) {
+      const create = jest.fn().mockResolvedValue({ id: "d1", createdAt: new Date() });
+      const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", composeFile: "services: {}\n", composeAdoptConvertingAt: convertingAt }), update: jest.fn().mockResolvedValue({}) },
+        deployment: { create, update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue(null) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      return { svc: make(prisma, accessWith({}), { sendCommand } as unknown as AgentWsServer), create, sendCommand };
+    }
+
+    it.each(actions)("%s is refused with conversion_unfinished; nothing is queued and nothing reaches the server", async (_what, run) => {
+      const w = world(new Date());
+      await expect(run(w.svc)).rejects.toMatchObject({ response: { statusCode: 409, code: "conversion_unfinished" } });
+      expect(w.create).not.toHaveBeenCalled();
+      expect(w.sendCommand).not.toHaveBeenCalled();
+    });
+
+    it.each(actions)("%s is not refused for that reason once the conversion is over", async (_what, run) => {
+      const e = (await run(world(null).svc).then(() => null, (x: unknown) => x)) as { response?: { code?: string } } | null;
+      expect(e?.response?.code).not.toBe("conversion_unfinished");
+    });
+
+    it("a deploy that was already waiting stays QUEUED while the app is held, and is claimed afterwards", async () => {
+      const queued = { id: "d1", appId: "a1", status: "QUEUED", kind: "DEPLOY", idempotencyKey: null, createdAt: new Date(), waitReason: null };
+      const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      const queryRaw = jest.fn().mockResolvedValue([{ id: "a1", composeAdoptConvertingAt: new Date() }]);
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ id: "a1", source: "COMPOSE", serverId: "s1", buildServerId: null, clusterId: null }) },
+        deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]), updateMany, findFirst: jest.fn().mockResolvedValue(queued), findUnique: jest.fn().mockResolvedValue({ ...queued, status: "RUNNING" }) },
+        $queryRaw: queryRaw,
+      } as unknown as PrismaService;
+      const svc = make(prisma, {} as TeamAccessService, {} as AgentWsServer) as unknown as { claimNext: (id: string) => Promise<unknown> };
+      expect(await svc.claimNext("a1")).toBeNull();
+      expect(updateMany).not.toHaveBeenCalled();
+      queryRaw.mockResolvedValue([{ id: "a1", composeAdoptConvertingAt: null }]);
+      expect(await svc.claimNext("a1")).toMatchObject({ id: "d1", status: "RUNNING" });
+    });
+  });
+
   describe("build admission (by free memory, one build at a time when unsure)", () => {
     const GIB = 1024 ** 3;
     const F24 = Math.round(2.4 * GIB);

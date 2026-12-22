@@ -114,8 +114,9 @@ export class AppMovesService {
       created = await this.prisma.$transaction(
         async (tx) => {
           await tx.$queryRaw`SELECT id FROM "Application" WHERE id = ${app.id} FOR UPDATE`;
-          const cur = await tx.application.findUnique({ where: { id: app.id }, select: { serverId: true, status: true } });
+          const cur = await tx.application.findUnique({ where: { id: app.id }, select: { serverId: true, status: true, composeAdoptConvertingAt: true } });
           if (!cur || cur.serverId !== app.serverId || cur.status !== app.status) throw this.conflict("changed_under_us", "the app changed while the move was being prepared — run the preflight again");
+          if (cur.composeAdoptConvertingAt) throw this.conflict("conversion_unfinished", "this stack's conversion has not finished: wait for it, or undo the conversion if it was interrupted");
           const busy = await tx.deployment.count({
             where: { appId: app.id, status: { in: ["QUEUED", "RUNNING"] }, OR: [{ idempotencyKey: null }, { NOT: { idempotencyKey: { startsWith: "move:" } } }] },
           });

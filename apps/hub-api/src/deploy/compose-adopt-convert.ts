@@ -155,3 +155,20 @@ export function planAdoptConversion(resolvedYaml: string, project: string, adopt
   plan.policy = evaluateComposePolicy(converted.file, { keptVolumeNames: converted.keptVolumes, allowProxyLabels: opts.allowProxyLabels === true }).map((v) => ({ rule: v.rule, severity: v.severity, message: v.message }));
   return plan;
 }
+
+/**
+ * Stop and remove every container of a compose project (by its Compose label) and say so only when none is left: exit 0 = none, anything
+ * else = not known. Used before an adopted project is started again from its own files, on the volumes Tugra's copy ran on. Removed, not
+ * only stopped: Docker starts a stopped `restart: always` container again when its daemon restarts, and two copies would then write the
+ * same data. Volumes, networks and the app's directory are left alone, and a project that has no container is already done.
+ */
+export function buildProjectTeardownScript(project: string): string {
+  const list = `docker ps -aq --filter ${shq(`label=com.docker.compose.project=${project}`)}`;
+  return [
+    "set -u",
+    `TUGRA_C=$(${list}) || exit 1`,
+    'if [ -n "$TUGRA_C" ]; then docker stop -t 30 $TUGRA_C >/dev/null; docker rm -f $TUGRA_C >/dev/null; fi',
+    `TUGRA_C=$(${list}) || exit 1`,
+    '[ -z "$TUGRA_C" ] || { echo "containers of the project are still there"; exit 1; }',
+  ].join("\n");
+}
