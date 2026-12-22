@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **One backup or restore of a volume at a time.** A restore waits for a running backup of the same volume; a backup that starts during a restore of it stops at once (`TUGRA_VOLUME_BUSY`) instead of copying a volume that is being overwritten.
+
 ## [0.1.0-beta.101] - 2026-12-22
 
 - **Apps Tugra builds get 30 minutes to deploy** when no deploy timeout is set (it was 5). A push that builds several apps on one server at once no longer cuts them off mid-build; apps that only pull an image keep 5 minutes.

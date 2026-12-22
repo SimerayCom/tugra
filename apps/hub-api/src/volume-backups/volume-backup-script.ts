@@ -59,7 +59,7 @@ export function buildVolumeBackupScript(
   // "stop": the containers that mount the volume are stopped for the copy (a consistent copy, at the cost of the app's downtime for it)
   quiesce: VolumeBackupQuiesce = "none",
 ): string {
-  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, quiesce === "stop" ? quiesceLines(dockerVolume, sizeNonce ?? "run") : quiesceRecoverLines(dockerVolume), sizeNonce);
+  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, [...volumeLockLines(dockerVolume, 0), ...(quiesce === "stop" ? quiesceLines(dockerVolume, sizeNonce ?? "run") : quiesceRecoverLines(dockerVolume))], sizeNonce);
 }
 
 /** How a volume backup treats the app while it copies: "none" copies the live volume (a crash-consistent copy at best), "stop" stops it. */
@@ -319,6 +319,8 @@ export function buildVolumeRestoreScript(
   q[at] = trap;
   return [
     ...stage,
+    // a backup of this volume that is running is waited for (it is bounded by BACKUP_TIMEOUT_MS); a backup never starts during a restore
+    ...volumeLockLines(dockerVolume, RESTORE_LOCK_WAIT_S),
     'TUGRA_KEEP=""',
     ...q,
     // A restore can outlast QUIESCE_STALE_MIN (a big volume): its marker is touched while it runs, so the stale scan of a backup of this
@@ -328,6 +330,26 @@ export function buildVolumeRestoreScript(
     ...safeWipeExtract(dockerVolume, restoreId, ""),
   ].join("\n");
 }
+
+/**
+ * One backup or restore of a volume at a time, on the host: a lock file the script holds for its whole life (fd 8; released when it
+ * ends, also when it is killed). `waitS` 0: a backup that finds the volume busy (a restore is overwriting it) ends at once with exit 76
+ * and TUGRA_VOLUME_BUSY, never copying a half-written volume; a restore waits up to `waitS` for a running backup to finish. Only
+ * `flock -n` is used (busybox and the test stand-in have it).
+ */
+function volumeLockLines(dockerVolume: string, waitS: number): string[] {
+  const lock = `${QUIESCE_DIR}/${safe(dockerVolume)}.lock`;
+  return [
+    `mkdir -p ${QUIESCE_DIR}`,
+    `exec 8>>${lock}`,
+    waitS > 0
+      ? `TUGRA_W=0; until flock -n 8; do if [ "$TUGRA_W" -ge ${waitS} ]; then echo "TUGRA_VOLUME_BUSY: a backup of this volume is still running" >&2; exit 76; fi; sleep 5; TUGRA_W=$((TUGRA_W + 5)); done`
+      : `flock -n 8 || { echo "TUGRA_VOLUME_BUSY: a restore of this volume is running" >&2; exit 76; }`,
+  ];
+}
+
+/** How long a restore waits for a running backup of the same volume: past the backup's own time limit (BACKUP_TIMEOUT_MS, 300 s). */
+export const RESTORE_LOCK_WAIT_S = 360;
 
 /** How often a running restore touches its marker (well under QUIESCE_STALE_MIN). TUGRA_QUIESCE_KEEP_S only for tests. */
 export const QUIESCE_KEEP_S = 60;

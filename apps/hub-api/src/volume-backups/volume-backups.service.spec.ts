@@ -130,6 +130,11 @@ describe("VolumeBackupsService.restore", () => {
     return { service, agentWs, audit };
   }
 
+  it("a backup of the volume still running after the wait (76) is a conflict: nothing was changed, try again", async () => {
+    const t = setup({ send: { exitCode: 76, output: "TUGRA_VOLUME_BUSY: a backup of this volume is still running" } });
+    await expect(t.service.restore("u1", "a1", "vb1")).rejects.toBeInstanceOf(ConflictException);
+  });
+
   it("an overwrite whose rollback also failed (70) says the app was left stopped and where the old data is", async () => {
     const t = setup({ send: { exitCode: 70, output: "TUGRA_RESTORE_RECOVERY_REQUIRED\nTUGRA_QUIESCE left stopped" } });
     await expect(t.service.restore("u1", "a1", "vb1")).rejects.toThrow(/could not roll back, so the app's containers that use the volume were left stopped\. Recover the volume from docker volume tugra_restore_rb_/);
