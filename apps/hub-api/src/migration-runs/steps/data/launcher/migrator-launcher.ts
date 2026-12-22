@@ -59,7 +59,8 @@ const RUN_SH = [
   'while IFS= read -r f; do set -- "$@" "$f"; done < "$D/flags"',
   'H=$(cat "$D/hub")',
   'TUGRA_MIGRATION_TOKEN=$T sh "$D/migrator.sh" --hub "$H" "$@" >"$D/out" 2>"$D/err" </dev/null',
-  'echo $? >"$D/rc"',
+  // renamed into place: a reader sees no result or the whole one, never an empty file
+  'echo $? >"$D/rc.tmp" && mv "$D/rc.tmp" "$D/rc"',
 ];
 
 /** Output marker prefixes. */
@@ -93,12 +94,16 @@ export function buildLaunchTemplate(i: { runId: string; attempt: number; root?: 
     "FS=$(printf '%s' \"$L_FLAGS\" | cksum | cut -d' ' -f1)",
     'if [ -e "$D/started" ]; then',
     "  redo=0",
+    // Is it gone? Asked BEFORE the result is read: the result is the runner's last write, so a run that is gone has already left it.
+    // The other way round, a run that ends between the two looks would pass for one that vanished, and be started a second time.
+    "  gone=0",
+    '  if [ ! -f "$D/rc" ] && ! kill -0 "$(cat "$D/pid" 2>/dev/null)" 2>/dev/null && [ -z "$(docker ps -q --filter \'name=^' + MIGRATOR_CONTAINER_PREFIX + "' 2>/dev/null </dev/null)\" ]; then gone=1; fi",
     '  if [ -f "$D/rc" ]; then',
     '    case "$(cat "$D/rc")" in',
     '      0) if [ "$L_RELAUNCH" = 1 ] || { [ -f "$D/flagsum" ] && [ "$(cat "$D/flagsum")" != "$FS" ]; }; then redo=1; fi ;;',
     "      *) redo=1 ;;",
     "    esac",
-    '  elif ! kill -0 "$(cat "$D/pid" 2>/dev/null)" 2>/dev/null && [ -z "$(docker ps -q --filter \'name=^' + MIGRATOR_CONTAINER_PREFIX + "' 2>/dev/null </dev/null)\" ]; then",
+    '  elif [ "$gone" = 1 ]; then',
     "    redo=1",
     "  fi",
     '  if [ "$redo" = 1 ]; then mv "$D" "$D.prev-$(date +%s)-$$"; fi',
@@ -156,14 +161,17 @@ export function buildLauncherStatusScript(runId: string, attempt: number, root?:
     "set -u",
     `D=${shq(dir)}`,
     `if [ ! -e "$D/started" ]; then printf '${MIG_MARK}\\tnone\\n'; exit 0; fi`,
+    // Liveness is read BEFORE the result (the runner's last write): a run seen gone has already left its result, if it had one.
+    "alive=0",
+    'if [ ! -f "$D/rc" ]; then',
+    '  if [ -f "$D/pid" ] && kill -0 "$(cat "$D/pid")" 2>/dev/null; then alive=1; fi',
+    `  if [ "$alive" = 0 ] && [ -n "$(docker ps -q --filter 'name=^${MIGRATOR_CONTAINER_PREFIX}' 2>/dev/null </dev/null)" ]; then alive=1; fi`,
+    "fi",
     `if [ -f "$D/rc" ]; then`,
     `  printf '${MIG_MARK}\\tfinished\\t%s\\n' "$(cat "$D/rc")"`,
     `  tail -n 1 "$D/out" 2>/dev/null | head -c 65536 | sed 's/^/${MIG_OUT_MARK}\\t/'`,
     "  exit 0",
     "fi",
-    "alive=0",
-    'if [ -f "$D/pid" ] && kill -0 "$(cat "$D/pid")" 2>/dev/null; then alive=1; fi',
-    `if [ "$alive" = 0 ] && [ -n "$(docker ps -q --filter 'name=^${MIGRATOR_CONTAINER_PREFIX}' 2>/dev/null)" ]; then alive=1; fi`,
     `if [ "$alive" = 1 ]; then printf '${MIG_MARK}\\trunning\\n'; else printf '${MIG_MARK}\\tdied\\n'; fi`,
     "",
   ].join("\n");

@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildLaunchScript, buildLauncherStatusScript, buildLauncherStopScript, launcherDir, MIGRATE_RUN_ROOT, parseLaunchOutput, parseLauncherStatus, parseMigratorResult } from "./migrator-launcher";
+import { buildLaunchScript, buildLaunchTemplate, buildLauncherStatusScript, buildLauncherStopScript, launcherDir, MIGRATE_RUN_ROOT, parseLaunchOutput, parseLauncherStatus, parseMigratorResult } from "./migrator-launcher";
 import { SourceHostFake, ctrId } from "../testing/source-host-fake";
 
 const TOKEN = `tugra_mig_${"A".repeat(43)}`;
@@ -165,6 +167,56 @@ describe("the launcher scripts executed against a fake source host", () => {
     expect(res.output).toContain("TUGRA_MIG\tstopped");
     expect(host.container(ctrId("a")).running).toBe(false);
     expect(host.container(ctrId("b")).running).toBe(true);
+  });
+
+  /**
+   * A run whose migrator ends WHILE a script looks at it: the runner process is gone, and its result (the runner's last write)
+   * appears between the script's first look and its last. The fake docker, which every script asks after the process, writes it.
+   */
+  const endsWhileLookedAt = (rc: string): { root: string; dir: string } => {
+    host = new SourceHostFake({ containers: [] });
+    const root = join(host.dir, "runs");
+    const dir = join(root, `${RUN}-seed-1`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "started"), "");
+    writeFileSync(join(dir, "pid"), String(spawnSync("sh", ["-c", "exit 0"]).pid)); // a process that has ended
+    writeFileSync(join(host.dir, "docker"), `#!/bin/sh\necho '{"exit":${rc}}' > '${dir}/out'\necho ${rc} > '${dir}/rc'\n`);
+    return { root, dir };
+  };
+
+  it("status: a migrator that ends while the script looks at it is finished, not died", async () => {
+    const { root } = endsWhileLookedAt("0");
+    const st = parseLauncherStatus((await host.run("srv", buildLauncherStatusScript(RUN, 1, root, "seed"), "migrate", 15_000)).output);
+    expect(st).toMatchObject({ state: "finished", rc: 0 });
+  });
+
+  it("launch template: a clean run that ends while the script looks at it is not started a second time", async () => {
+    const { root, dir } = endsWhileLookedAt("0");
+    const prelude = `L_TOKEN='${TOKEN}'\nL_HUB='https://hub.example.com'\nL_RELAUNCH='0'\nL_FLAGS='--dry-run'\n`;
+    const r = await host.run("srv", prelude + buildLaunchTemplate({ runId: RUN, attempt: 1, root, tag: "seed" }), "migrate", 15_000);
+    expect(parseLaunchOutput(r.output)).toBe("already");
+    expect(host.file("curl.log")).toBeNull();
+    expect(readdirSync(root)).toEqual([`${RUN}-seed-1`]); // nothing was archived
+    expect(existsSync(join(dir, "migrator.sh"))).toBe(false);
+  });
+
+  it("status: a recorded result is reported without asking docker (a hung daemon must not hide it)", async () => {
+    const { root, dir } = endsWhileLookedAt("0");
+    writeFileSync(join(dir, "rc"), "0\n");
+    writeFileSync(join(host.dir, "docker"), `#!/bin/sh\n: > '${host.dir}/docker.asked'\n`);
+    expect(parseLauncherStatus((await host.run("srv", buildLauncherStatusScript(RUN, 1, root, "seed"), "migrate", 15_000)).output)).toMatchObject({ state: "finished", rc: 0 });
+    expect(existsSync(join(host.dir, "docker.asked"))).toBe(false);
+  });
+
+  it("status: a runner that is gone without a result is still died", async () => {
+    const { root } = endsWhileLookedAt("0");
+    writeFileSync(join(host.dir, "docker"), "#!/bin/sh\nexit 0\n");
+    expect(parseLauncherStatus((await host.run("srv", buildLauncherStatusScript(RUN, 1, root, "seed"), "migrate", 15_000)).output)).toEqual({ state: "died" });
+  });
+
+  it("the result appears whole: the exit code is written aside and renamed, so no reader sees an empty one", () => {
+    const script = buildLaunchScript({ runId: RUN, attempt: 1, hubBase: "https://hub.example.com", token: TOKEN, flags: [] });
+    expect(script).toContain('echo $? >"$D/rc.tmp" && mv "$D/rc.tmp" "$D/rc"');
   });
 
   it("status: a live migrator container counts as running even when the runner process is gone", async () => {
