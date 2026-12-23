@@ -277,8 +277,9 @@ describe("the launcher scripts executed against a fake source host", () => {
   it("launch template: a second launch at any moment of the first one starts nothing", async () => {
     host = new SourceHostFake({ containers: [], migratorSh: HELD_MIGRATOR });
     const root = join(host.dir, "runs");
-    const { looks } = await lookDuringLaunch(templateWith(root), launcherDir(RUN, 1, root), templateWith(root));
-    expect([...new Set(looks)]).toEqual(["TUGRA_LAUNCH\talready"]);
+    // the second launch finds the first holding the launch lock: it says busy at once (its wait for the lock is stubbed out) and starts nothing
+    const { looks } = await lookDuringLaunch(templateWith(root), launcherDir(RUN, 1, root), `sleep() { :; }\n${templateWith(root)}`);
+    expect([...new Set(looks)]).toEqual(["TUGRA_LAUNCH\tbusy"]);
     expect(host.file("curl.log")!.trim().split("\n")).toHaveLength(1);
     await waitFinished(root);
   });
