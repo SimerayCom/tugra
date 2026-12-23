@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.102] - 2026-12-23
+
 - **Deleting a converted compose app** also removes its containers' anonymous volumes; the volumes it kept from before the conversion stay.
 - **Authenticated Origin Pulls:** an app's page says when its certificate setting still waits for a deploy, with *Apply now*, and warns when another app on the same hostname (another path) has a different setting, because the proxy then asks nobody for the certificate.
 - **Taking a server's protection off asks first**, naming what reaches the server again.
