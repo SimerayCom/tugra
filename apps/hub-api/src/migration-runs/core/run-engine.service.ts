@@ -863,6 +863,7 @@ export class RunEngineService implements OnModuleDestroy {
       targetFor: (ref) => targetServerFor(snap, ref),
       targetServerIds: targetServerIdsOf(snap),
       stepState: (k) => {
+        if (k === key) return ctx.step; // its own step as it is now, with what this context has just recorded (not the copy made with the context)
         const s = stepSnaps.get(k);
         if (!s) throw new Error(`no step ${k}`);
         return s;
