@@ -349,7 +349,6 @@ export class ProjectsService {
     if (project.teamId === targetTeamId) return this.get(userId, id);
     await this.access.requirePermission(userId, targetTeamId, "projects");
     // The project's variables move with it and the target team can read them, so moving them needs the right to handle variables on both sides.
-    const holdsVariables = { OR: [{ variables: { some: {} } }, { environments: { some: { variables: { some: {} } } } }] };
     const mayMoveVariables = async () => {
       await this.access.requirePermission(userId, project.teamId, "variables");
       await this.access.requirePermission(userId, targetTeamId, "variables");
@@ -363,7 +362,7 @@ export class ProjectsService {
           if (await this.envsHaveResources(envIds, tx)) {
             throw new ConflictException("project has resources; move or remove them first");
           }
-          if (await tx.project.count({ where: { id: project.id, ...holdsVariables } })) await mayMoveVariables();
+          if (await tx.project.count({ where: { id: project.id, ...HOLDS_VARIABLES } })) await mayMoveVariables();
           await tx.project.update({ where: { id: project.id }, data: { teamId: targetTeamId, isDefault: false } });
           // Old-team members' per-project grants no longer mean anything (and must not follow the project).
           await tx.membership.updateMany({
@@ -462,6 +461,8 @@ export class ProjectsService {
     if (await this.envsHaveResources(envIds)) {
       throw new ConflictException("project has resources; move or remove them first");
     }
+    // The delete removes the project's variables and those of its environments, so it needs the right to handle them.
+    if (await this.prisma.project.count({ where: { id: project.id, ...HOLDS_VARIABLES } })) await this.access.requirePermission(userId, project.teamId, "variables");
     await this.prisma.project.delete({ where: { id: project.id } }); // environments cascade
     await this.audit.log({ actor: userId, action: "project.remove", target: id });
   }
@@ -577,6 +578,7 @@ export class ProjectsService {
     if (await this.envsHaveResources([env.id])) {
       throw new ConflictException("environment has resources; move or remove them first");
     }
+    if (await this.prisma.environmentVariable.count({ where: { environmentId: env.id } })) await this.access.requirePermission(userId, env.project.teamId, "variables");
     await this.prisma.environment.delete({ where: { id: env.id } });
     // Keep the "exactly one default env per project" invariant: if we removed the
     // default and siblings remain, promote the oldest survivor.
@@ -665,6 +667,9 @@ export class ProjectsService {
     return apps + dbs > 0;
   }
 }
+
+/** A project with shared variables of its own or in any of its environments. */
+const HOLDS_VARIABLES = { OR: [{ variables: { some: {} } }, { environments: { some: { variables: { some: {} } } } }] };
 
 function countBy(rows: { environmentId: string | null }[]): Map<string, number> {
   const m = new Map<string, number>();

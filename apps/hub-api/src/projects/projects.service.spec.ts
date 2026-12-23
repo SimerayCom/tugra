@@ -87,6 +87,7 @@ describe("ProjectsService", () => {
       },
       application: { count: jest.fn().mockResolvedValue(0) },
       database: { count: jest.fn().mockResolvedValue(0) },
+      environmentVariable: { count: jest.fn().mockResolvedValue(0) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     await make(prisma, access).removeEnvironment("u1", "e1");
@@ -105,6 +106,7 @@ describe("ProjectsService", () => {
       },
       application: { count: jest.fn().mockResolvedValue(0) },
       database: { count: jest.fn().mockResolvedValue(0) },
+      environmentVariable: { count: jest.fn().mockResolvedValue(0) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     await make(prisma, access).removeEnvironment("u1", "e2");
@@ -179,6 +181,45 @@ describe("ProjectsService", () => {
     const out = await make(prisma, access).list("u1");
     expect(out[0].environments[0].appCount).toBe(1);
     expect(out[0].canWrite).toBe(true);
+  });
+
+  describe("removing a project or an environment that holds shared variables", () => {
+    const setup = (variables: number, perms: string[]) => {
+      const delProject = jest.fn().mockResolvedValue({});
+      const delEnv = jest.fn().mockResolvedValue({});
+      const countVars = jest.fn().mockResolvedValue(variables);
+      const countProject = jest.fn().mockResolvedValue(variables ? 1 : 0);
+      const prisma = {
+        project: { findUnique: jest.fn().mockResolvedValue({ id: "p1", teamId: "t1" }), delete: delProject, count: countProject },
+        environment: { findUnique: jest.fn().mockResolvedValue({ id: "e1", projectId: "p1", isDefault: false, project: { teamId: "t1" } }), findMany: jest.fn().mockResolvedValue([{ id: "e1" }]), delete: delEnv },
+        environmentVariable: { count: countVars },
+        application: { count: jest.fn().mockResolvedValue(0) },
+        database: { count: jest.fn().mockResolvedValue(0) },
+      } as unknown as PrismaService;
+      const requirePermission = jest.fn(async (_u: string, team: string, perm: string) => {
+        if (team !== "t1" || !perms.includes(perm)) throw new ForbiddenException(`no ${perm}`);
+      });
+      return { svc: make(prisma, { requirePermission } as unknown as TeamAccessService), delProject, delEnv, countVars, countProject };
+    };
+
+    it("needs the variables permission, because the delete removes them", async () => {
+      const h = setup(2, ["projects"]);
+      await expect(h.svc.remove("u1", "p1")).rejects.toThrow(/no variables/);
+      await expect(h.svc.removeEnvironment("u1", "e1")).rejects.toThrow(/no variables/);
+      expect(h.delProject).not.toHaveBeenCalled();
+      expect(h.delEnv).not.toHaveBeenCalled();
+      // the project's own variables and those of any of its environments count
+      expect(h.countProject).toHaveBeenCalledWith({ where: { id: "p1", OR: [{ variables: { some: {} } }, { environments: { some: { variables: { some: {} } } } }] } });
+      expect(h.countVars).toHaveBeenCalledWith({ where: { environmentId: "e1" } });
+    });
+
+    it.each([[2, ["projects", "variables"]], [0, ["projects"]]] as Array<[number, string[]]>)("goes through with %i variables and %j", async (n, perms) => {
+      const h = setup(n, perms);
+      await h.svc.remove("u1", "p1");
+      await h.svc.removeEnvironment("u1", "e1");
+      expect(h.delProject).toHaveBeenCalledTimes(1);
+      expect(h.delEnv).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("refuses to remove a project whose environments still hold resources", async () => {
