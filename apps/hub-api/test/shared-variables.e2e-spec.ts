@@ -166,6 +166,8 @@ describe("Shared variables (e2e)", () => {
       for (const r of [...reads, ...writes]) expect(JSON.stringify(r.body)).not.toContain("mine");
       expect(await prisma.sharedVariable.count({ where: { teamId } })).toBe(before);
       expect(await prisma.sharedVariable.count({ where: { teamId: theirTeam } })).toBe(0);
+      expect(await prisma.projectVariable.count({ where: { key: "INJECTED" } })).toBe(0);
+      expect(await prisma.environmentVariable.count({ where: { key: "INJECTED" } })).toBe(0);
     } finally {
       await prisma.team.deleteMany({ where: { id: theirTeam } }).catch(() => undefined);
       await prisma.user.deleteMany({ where: { email: otherEmail } }).catch(() => undefined);
