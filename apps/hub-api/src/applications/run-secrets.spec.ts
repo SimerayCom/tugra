@@ -56,6 +56,7 @@ describe("recordRunSecrets / readRunSecrets", () => {
     expect(d.stored()!.valuesEnc).not.toContain("first-secret");
     await recordRunSecrets(d as never, cipher, APP, ["second-secret"], at(1));
     expect(vals(await readRunSecrets(d as never, cipher, "a1"))).toEqual(["second-secret", "first-secret"]);
+    expect(d.appRunSecrets.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ where: { appId: "a1" }, create: expect.objectContaining({ appId: "a1" }) }));
   });
   it("a serving deployment without start and live times (an older row) is dated by its creation", async () => {
     const d = db();
