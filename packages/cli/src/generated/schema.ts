@@ -25154,6 +25154,7 @@ export interface operations {
                     gitSourceId?: string | null;
                     image?: string;
                     composePath?: string;
+                    gitSubmodules?: boolean;
                 };
             };
         };

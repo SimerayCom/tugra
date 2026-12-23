@@ -267,7 +267,9 @@ describe("foreignAppToPostCreateConfig", () => {
     const bad = foreignAppToPostCreateConfig(base({ gitSubmodules: true, buildPack: "static", buildCommand: "a\nb", git: { url: "g" } }));
     expect(bad.build).toBeUndefined();
     expect(bad.unmapped.map((u) => [u.field, u.reasonCode])).toEqual([["gitSubmodules", "dokploy_submodules"]]);
-    for (const over of [{ kind: "compose", buildPack: "dockercompose", git: { url: "g" } }, { kind: "image", buildPack: "image", image: "nginx:1" }] as Array<Partial<ForeignApp>>) {
+    // a compose app has no build settings: the setting goes to its repository source, and a pasted file has none
+    expect(foreignAppToPostCreateConfig(base({ gitSubmodules: true, kind: "compose", buildPack: "dockercompose", git: { url: "g" } }))).toEqual({ composeSubmodules: true, unmapped: [] });
+    for (const over of [{ kind: "compose", buildPack: "dockercompose", composeFile: "services: {}" }, { kind: "image", buildPack: "image", image: "nginx:1" }] as Array<Partial<ForeignApp>>) {
       expect(foreignAppToPostCreateConfig(base({ gitSubmodules: true, ...over }))).toEqual({ unmapped: [] });
     }
   });

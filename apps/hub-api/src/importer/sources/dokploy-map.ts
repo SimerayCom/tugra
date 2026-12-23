@@ -662,7 +662,6 @@ export function mapCompose(c: DokployCompose, serverRef?: string): ForeignApp {
   if (c.composeType === "stack") notCarried.push({ field: "composeStack", level: "warn", ...why("dokploy_compose_stack") });
   if (c.randomize && c.suffix && !c.isolatedDeployment) notCarried.push({ field: "composeNames", level: "warn", ...why("dokploy_compose_randomize") });
   if (c.command?.trim()) notCarried.push({ field: "composeCommand", level: "warn", ...why("dokploy_compose_command") }); // presence only: the text can hold a secret
-  if (git && c.enableSubmodules) notCarried.push({ field: "gitSubmodules", level: "warn", ...why("dokploy_compose_submodules") });
   return {
     sourceRef: c.appName,
     name: c.name ?? c.appName,
@@ -677,6 +676,7 @@ export function mapCompose(c: DokployCompose, serverRef?: string): ForeignApp {
     internalHost: c.appName,
     autoDeploy: c.autoDeploy ?? undefined,
     watchPaths: cleanStrings(c.watchPaths),
+    ...(git && c.enableSubmodules ? { gitSubmodules: true as const } : {}),
     gitProviderRef: git ? gitProviderRefOf(c) : undefined,
     triggerType: c.triggerType || undefined,
     serverRef,

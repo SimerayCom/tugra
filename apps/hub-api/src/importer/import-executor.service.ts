@@ -1262,6 +1262,7 @@ export class ImportExecutorService {
         else unmapped.push({ field: "gitSubmodules", ...why("dokploy_submodules") });
       }
     }
+    if (cfg.composeSubmodules) await run("gitSubmodules", () => this.apps.setSource(userId, appId, { gitSubmodules: true }), why("dokploy_compose_submodules"));
     if (cfg.customLabels) await run("customLabels", () => this.apps.setCustomLabels(userId, appId, cfg.customLabels!));
     if (cfg.watchPaths) await run("watchPaths", () => this.apps.setWatchPaths(userId, appId, cfg.watchPaths!));
     if (cfg.autoDeploy !== undefined) await run("autoDeploy", () => this.apps.setAutoDeploy(userId, appId, cfg.autoDeploy!));

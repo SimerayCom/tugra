@@ -59,7 +59,7 @@ const NO_SOURCE = "__none__"; // Select sentinel for "no linked Git provider" (t
 // Edit WHERE the app's code/image comes from, after create. GIT -> repo URL + branch; IMAGE -> image ref.
 // (Git credentials themselves live in the Credentials card.) Applies on the next deploy; a host change that
 // resets a stored credential is reported back as a warning.
-export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, composePath, gitSourceId, teamId, hasGitToken, isPreview }: { id: string; source: AppSource; gitUrl: string | null; gitBranch: string | null; gitCommit: string | null; image: string | null; composePath: string | null; gitSourceId: string | null; teamId: string; hasGitToken: boolean; isPreview: boolean }) {
+export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, composePath, gitSubmodules = false, gitSourceId, teamId, hasGitToken, isPreview }: { id: string; gitSubmodules?: boolean; source: AppSource; gitUrl: string | null; gitBranch: string | null; gitCommit: string | null; image: string | null; composePath: string | null; gitSourceId: string | null; teamId: string; hasGitToken: boolean; isPreview: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
@@ -68,11 +68,12 @@ export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, co
   const [commit, setCommit] = useState(gitCommit ?? "");
   const [img, setImg] = useState(image ?? "");
   const [path, setPath] = useState(composePath ?? "docker-compose.yml");
+  const [submodules, setSubmodules] = useState(gitSubmodules);
   // A COMPOSE-from-git app (composePath set) edits its repo/branch/path here, like a GIT app plus the path.
   const isGitCompose = source === "COMPOSE" && composePath != null;
   const gitLike = source === "GIT" || isGitCompose;
   const dirty = gitLike
-    ? url.trim() !== (gitUrl ?? "") || branch.trim() !== (gitBranch ?? "") || commit.trim() !== (gitCommit ?? "") || (isGitCompose && path.trim() !== (composePath ?? ""))
+    ? url.trim() !== (gitUrl ?? "") || branch.trim() !== (gitBranch ?? "") || commit.trim() !== (gitCommit ?? "") || (isGitCompose && (path.trim() !== (composePath ?? "") || submodules !== gitSubmodules))
     : img.trim() !== (image ?? "");
   const save = useMutation({
     mutationFn: () =>
@@ -82,6 +83,7 @@ export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, co
             ...(branch.trim() ? { gitBranch: branch.trim() } : {}),
             gitCommit: commit.trim() || null, // empty → unpin (deploy branch HEAD); else pin to this SHA
             ...(isGitCompose && path.trim() ? { composePath: path.trim() } : {}),
+            ...(isGitCompose && submodules !== gitSubmodules ? { gitSubmodules: submodules } : {}),
           })
         : api.setAppSource(id, { image: img.trim() }),
     onSuccess: (res) => {
@@ -131,6 +133,7 @@ export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, co
       ) : (
         <input style={{ ...envField, width: "100%" }} placeholder={t("apps.sourceImage")} value={img} onChange={(e) => setImg(e.target.value)} aria-label={t("apps.sourceImage")} />
       )}
+      {isGitCompose && !isPreview && <BuildToggle checked={submodules} onChange={setSubmodules} label={t("apps.buildGitSubmodules")} hint={t("apps.buildGitSubmodulesHint")} />}
       {showProvider && (() => {
         // Offer only this team's sources whose credential host matches the SAVED repo host; the currently linked
         // source is always listed (even when incompatible, or not visible to this viewer) so it can be seen and unlinked.

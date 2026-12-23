@@ -64,7 +64,7 @@ function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref:
   const access = { requirePermission: jest.fn().mockResolvedValue(undefined) };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const importer = { openSession: jest.fn().mockResolvedValue({ source, session: { id: "sess-1", teamId: "team-1", ...(over.session ?? {}) } }) };
-  const apps = { create: jest.fn().mockResolvedValue({ id: "app-new", name: "web" }), setVolumes: jest.fn().mockResolvedValue(undefined), setBuild: jest.fn().mockResolvedValue(undefined), setWatchPaths: jest.fn().mockResolvedValue(undefined), setAutoDeploy: jest.fn().mockResolvedValue(undefined), setLimits: jest.fn().mockResolvedValue(undefined), setContainerCommand: jest.fn().mockResolvedValue(undefined), setClusterConfig: jest.fn().mockResolvedValue(undefined), setExtraDomains: jest.fn().mockResolvedValue(undefined), setDomainOptions: jest.fn().mockResolvedValue(undefined), setContainerPort: jest.fn().mockResolvedValue(undefined), setExtraPorts: jest.fn().mockResolvedValue(undefined), setServiceDomains: jest.fn().mockResolvedValue(undefined), setRedirects: jest.fn().mockResolvedValue(undefined), setBasicAuth: jest.fn().mockResolvedValue(undefined), setCustomLabels: jest.fn().mockResolvedValue(undefined), setHealthCheck: jest.fn().mockResolvedValue(undefined), setRestartPolicy: jest.fn().mockResolvedValue(undefined), setDockerOptions: jest.fn().mockResolvedValue(undefined), setDeployHooks: jest.fn().mockResolvedValue(undefined) };
+  const apps = { create: jest.fn().mockResolvedValue({ id: "app-new", name: "web" }), setVolumes: jest.fn().mockResolvedValue(undefined), setBuild: jest.fn().mockResolvedValue(undefined), setSource: jest.fn().mockResolvedValue({ warnings: [] }), setWatchPaths: jest.fn().mockResolvedValue(undefined), setAutoDeploy: jest.fn().mockResolvedValue(undefined), setLimits: jest.fn().mockResolvedValue(undefined), setContainerCommand: jest.fn().mockResolvedValue(undefined), setClusterConfig: jest.fn().mockResolvedValue(undefined), setExtraDomains: jest.fn().mockResolvedValue(undefined), setDomainOptions: jest.fn().mockResolvedValue(undefined), setContainerPort: jest.fn().mockResolvedValue(undefined), setExtraPorts: jest.fn().mockResolvedValue(undefined), setServiceDomains: jest.fn().mockResolvedValue(undefined), setRedirects: jest.fn().mockResolvedValue(undefined), setBasicAuth: jest.fn().mockResolvedValue(undefined), setCustomLabels: jest.fn().mockResolvedValue(undefined), setHealthCheck: jest.fn().mockResolvedValue(undefined), setRestartPolicy: jest.fn().mockResolvedValue(undefined), setDockerOptions: jest.fn().mockResolvedValue(undefined), setDeployHooks: jest.fn().mockResolvedValue(undefined) };
   const gitSources = { upsertForImport: over.upsert ?? jest.fn().mockResolvedValue("gs-new") };
   // Visibility resolver: tests that exercise linking inject rows; default = nothing resolved (apps are created unlinked).
   const gitLinks = { resolve: over.gitLinkRows ?? jest.fn().mockResolvedValue(new Map()) };
@@ -659,6 +659,21 @@ describe("ImportExecutorService — post-create setters (L2-APPLY)", () => {
     const un = lastResult(h2).result.postCreate!.unmapped as Array<{ field: string; reasonCode?: string }>;
     expect(un).toEqual(expect.arrayContaining([expect.objectContaining({ field: "gitSubmodules", reasonCode: "dokploy_submodules" })]));
     expect(lastResult(h2).result.postCreate!.applied).not.toContain("gitSubmodules");
+  });
+
+  it("turns on git submodules on the source of a compose app from a repository, and names the setting when Tugra refuses", async () => {
+    const base = fleet();
+    const f: ForeignFleet = { ...base, databases: [], apps: [{ ...base.apps[0], kind: "compose", buildPack: "dockercompose", git: { url: "https://git/x", composePath: "docker-compose.yml" }, gitSubmodules: true } as never] };
+    const h = harness({ fleet: f });
+    await run(h, f);
+    expect(h.apps.setSource).toHaveBeenCalledWith("user-1", "app-new", { gitSubmodules: true });
+    expect(h.apps.setBuild).not.toHaveBeenCalled();
+    expect(lastResult(h).result.postCreate!.applied).toContain("gitSubmodules");
+
+    const h2 = harness({ fleet: f });
+    h2.apps.setSource.mockRejectedValue(new Error("nope"));
+    await run(h2, f);
+    expect(lastResult(h2).result.postCreate!.unmapped).toEqual(expect.arrayContaining([expect.objectContaining({ field: "gitSubmodules", reasonCode: "dokploy_compose_submodules" })]));
   });
 
   it("carries what the source ran: health check, restart policy, run options and deploy hooks, and says so when Tugra refuses one", async () => {

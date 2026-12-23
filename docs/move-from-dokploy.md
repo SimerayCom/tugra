@@ -54,7 +54,7 @@ A database that is copied with a dump keeps running until its dump is done. The 
 | App built from a git repository | Git app with its branch, build type, watch paths, auto-deploy and git submodules settings |
 | GitHub App connection | The same GitHub App, linked to the apps that use it |
 | App from a Docker image | App from the same image |
-| Compose project | Compose app, from the stored file or the repository |
+| Compose project | Compose app, from the stored file or the repository, with its git submodules setting |
 | PostgreSQL, MySQL, MariaDB, MongoDB and Redis | A Tugra database of that engine, with its image, user, database and password |
 | Variables, with `${{project.X}}`, `${{environment.X}}` and `${{X}}` references | Variables with the resolved values |
 | Domains, paths, redirects and HTTP basic auth | The same on the Tugra app |
@@ -73,7 +73,6 @@ Read the notes of each app in the preview, and this list:
 - **Randomized names.** With **Randomize** on and a suffix set, Dokploy adds that suffix to the names of the services, volumes and networks. On Tugra they have the names in the file, so an app that reaches a service by its suffixed name does not find it any more.
 - **Data of a compose app, its databases included.** The volumes in a compose file start empty on Tugra, and the run does not copy them. The preview names them, or says that it cannot when the file is in a git repository. Copy the data yourself before you approve the switch.
 - **The number of replicas.** Set it on the Tugra app.
-- **Git submodules of a compose app.** Tugra does not fetch them for a compose app, so their folders stay empty. The preview names each compose app that uses them.
 - **The custom command of a compose app.** Tugra starts the compose file itself, at the path set in Dokploy. If the command names another file, an env file or a profile, put that into the compose file and the variables of the app first.
 - **The sign-in to GitLab, Gitea or Bitbucket.** The repository address moves, also of a self-hosted server. For a private repository, connect the Gitea account in Tugra, or give a GitLab or Gitea app an access token, before you deploy. For Bitbucket, or to use a deploy key, first change the repository address to its SSH form.
 - **libSQL databases.** The preview marks them as a blocker; leave them out, then create the database in Tugra and copy its file yourself.

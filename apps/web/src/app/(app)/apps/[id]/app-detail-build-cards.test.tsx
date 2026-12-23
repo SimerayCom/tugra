@@ -338,6 +338,27 @@ describe("SourceCard — Git provider link", () => {
     await waitFor(() => expect(optionLabels().length).toBeGreaterThan(1));
   });
 
+  it("a compose app from a repository has the git submodules switch here; a git app has it in its build settings", async () => {
+    const set = vi.spyOn(api, "setAppSource").mockResolvedValue({ warnings: [] });
+    const a = wrap(<SourceCard {...base} />);
+    expect(screen.queryByRole("checkbox", { name: "Git submodules" })).toBeNull();
+    a.unmount();
+    wrap(<SourceCard {...base} source="COMPOSE" composePath="docker-compose.yml" />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Git submodules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", expect.objectContaining({ composePath: "docker-compose.yml", gitSubmodules: true })));
+    cleanup();
+
+    set.mockClear();
+    const on = wrap(<SourceCard {...base} source="COMPOSE" composePath="docker-compose.yml" gitSubmodules />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Git submodules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", expect.objectContaining({ gitSubmodules: false })));
+    on.unmount();
+    wrap(<SourceCard {...base} source="COMPOSE" composePath="docker-compose.yml" isPreview />);
+    expect(screen.queryByRole("checkbox", { name: "Git submodules" })).toBeNull();
+  });
+
   it("offers only this team's sources for the repo host", async () => {
     wrap(<SourceCard {...base} />);
     await waitFor(() => expect(optionLabels()).toContain("GitHub App · GitHub App"));

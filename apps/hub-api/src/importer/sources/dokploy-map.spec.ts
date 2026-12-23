@@ -261,11 +261,12 @@ describe("dokploy-map — L1 widened fields", () => {
     expect(mapCompose({ ...row, sourceType: "gitlab" }).git).toBeUndefined();
   });
 
-  it("says that a compose project's own command and git submodules are not carried, without the command's text", () => {
+  it("says that a compose project's own command is not carried, without its text, and carries its git submodules setting", () => {
     const c = mapCompose({ composeId: "c", appName: "stk", sourceType: "github", owner: "o", repository: "r", command: "compose -f a.yml -f b.yml up -d --token s3cr3t", enableSubmodules: true });
-    expect(c.notCarried?.map((n) => [n.field, n.level, n.reasonCode])).toEqual([["composeCommand", "warn", "dokploy_compose_command"], ["gitSubmodules", "warn", "dokploy_compose_submodules"]]);
+    expect(c.notCarried?.map((n) => [n.field, n.level, n.reasonCode])).toEqual([["composeCommand", "warn", "dokploy_compose_command"]]);
+    expect(c.gitSubmodules).toBe(true);
     expect(JSON.stringify(c)).not.toContain("s3cr3t");
-    expect(mapCompose({ composeId: "c", appName: "stk", sourceType: "raw", composeFile: "services: {}", command: " ", enableSubmodules: true })).not.toHaveProperty("notCarried");
+    expect(mapCompose({ composeId: "c", appName: "stk", sourceType: "raw", composeFile: "services: {}", command: " ", enableSubmodules: true })).not.toHaveProperty("gitSubmodules"); // no repository
   });
 
   it("carries the git submodules setting of an application; an image app and an app without it stay as they were", () => {

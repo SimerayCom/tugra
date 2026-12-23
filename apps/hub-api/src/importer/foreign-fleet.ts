@@ -178,7 +178,7 @@ export interface ForeignApp {
   limits?: ForeignLimits;
   /** Dockerfile multi-stage target (Tugra `dockerBuildTarget`, via `setBuild`). */
   dockerBuildTarget?: string;
-  /** The source fetches the git submodules of the repository (Tugra `gitSubmodules`, via `setBuild`). Present only when it is on. */
+  /** The source fetches the git submodules of the repository (Tugra `gitSubmodules`, via `setBuild`, or `setSource` for a compose app). Present only when it is on. */
   gitSubmodules?: true;
   /** The connected git provider this app clones through: a {@link ForeignGitProvider.ref}. Lets the apply
    *  step resolve the app's link to a Tugra GitSource. Never a credential. */

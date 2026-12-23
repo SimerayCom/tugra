@@ -2957,6 +2957,18 @@ describe("ApplicationsService", () => {
     // composePath on a pure GIT app is refused
     const gitPrisma = { application: { findUnique: jest.fn().mockResolvedValue(gitApp), update: jest.fn() }, deployment: noActiveDeploy } as unknown as PrismaService;
     await expect(make(gitPrisma, access, {} as AgentWsServer).setSource("u1", "app1", { composePath: "x.yml" })).rejects.toBeInstanceOf(BadRequestException);
+    // git submodules of a compose-from-git app live here; a GIT app has them in its build settings, and the spec carries them only when on
+    update.mockClear();
+    const svc = make(prisma, access, {} as AgentWsServer);
+    await svc.setSource("u1", "app1", { gitSubmodules: true });
+    expect(update.mock.calls[0][0].data).toEqual({ gitSubmodules: true });
+    await expect(make(gitPrisma, access, {} as AgentWsServer).setSource("u1", "app1", { gitSubmodules: true })).rejects.toThrow(/build settings/);
+    const imagePrisma = { application: { findUnique: async () => ({ ...gitApp, source: "IMAGE", image: "nginx", gitUrl: null }), update } } as never;
+    await expect(make(imagePrisma, access, {} as AgentWsServer).setSource("u1", "app1", { gitSubmodules: true })).rejects.toThrow(/only `image` can be changed/);
+    const spec = (row: object) => (svc as unknown as { toSpec: (a: unknown) => { gitSubmodules?: boolean } }).toSpec(row);
+    expect(spec({ ...gc, gitSubmodules: true }).gitSubmodules).toBe(true);
+    expect(spec({ ...gc, gitSubmodules: false })).not.toHaveProperty("gitSubmodules");
+    expect(spec({ ...gc, composePath: null, gitUrl: null, composeFile: "services: {}", gitSubmodules: true })).not.toHaveProperty("gitSubmodules");
   });
 
   it("setSource pins a commit, and clears a stale pin when the repo URL changes without re-pinning", async () => {

@@ -228,6 +228,8 @@ export interface PostCreateConfig {
    *  whose git submodules are fetched (the build fields create can't carry). setBuild is a FULL replace, so they all live in
    *  this ONE input (never two calls), next to the build fields the create already carried. */
   build?: SetBuildInput;
+  /** `setSource`: a compose app from a repository whose git submodules are fetched (it has no build settings). */
+  composeSubmodules?: true;
   /** `setCustomLabels` — the filtered, Tugra-safe subset of the source's container labels. */
   customLabels?: SetCustomLabelsInput;
   /** `setWatchPaths` */
@@ -349,6 +351,7 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
     }
   }
 
+  if (app.gitSubmodules && build.source === "COMPOSE" && app.git?.url && !opt(app.composeFile)) out.composeSubmodules = true;
   if (app.gitSubmodules && isGit) {
     const parsed = SetBuildSchema.safeParse({
       ...(out.build ?? {

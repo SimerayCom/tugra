@@ -5481,7 +5481,7 @@ export class ApplicationsService {
     const data: Prisma.ApplicationUncheckedUpdateInput = {};
 
     if (app.source === "IMAGE") {
-      if (input.gitUrl !== undefined || input.gitBranch !== undefined || input.gitCommit !== undefined || input.gitSourceId !== undefined || input.composePath !== undefined) {
+      if (input.gitUrl !== undefined || input.gitBranch !== undefined || input.gitCommit !== undefined || input.gitSourceId !== undefined || input.composePath !== undefined || input.gitSubmodules !== undefined) {
         throw new BadRequestException("this app deploys a prebuilt image — only `image` can be changed (the source type is fixed at create)");
       }
       if (input.image === undefined) throw new BadRequestException("provide an image reference");
@@ -5502,6 +5502,10 @@ export class ApplicationsService {
       if (input.composePath !== undefined) {
         if (!gitCompose) throw new BadRequestException("composePath only applies to a compose-from-git app");
         data.composePath = input.composePath;
+      }
+      if (input.gitSubmodules !== undefined) {
+        if (!gitCompose) throw new BadRequestException("git submodules of an app built from Git are set in its build settings");
+        data.gitSubmodules = input.gitSubmodules;
       }
 
       // A credential in the URL is moved to the encrypted credential field; the URL is stored clean.
@@ -7458,7 +7462,9 @@ export class ApplicationsService {
       gitUrl: cleanGitUrl(app.gitUrl), // a row stored before URLs were kept clean may still carry a credential: it is read as the token below
       gitBranch: app.gitBranch,
       gitCommit: app.gitCommit,
-      // Clone/build behaviour: GIT only (COMPOSE / IMAGE stay undefined, so their scripts are byte-identical).
+      // Clone/build behaviour: GIT only (COMPOSE / IMAGE stay undefined, so their scripts are byte-identical), but for the submodules of a
+      // compose-from-git app that turned them on.
+      ...(app.source === "COMPOSE" && app.composePath && app.gitUrl && app.gitSubmodules ? { gitSubmodules: true } : {}),
       ...(app.source === "GIT"
         ? {
             gitSubmodules: app.gitSubmodules,

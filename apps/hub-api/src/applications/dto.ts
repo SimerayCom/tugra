@@ -710,6 +710,7 @@ export const SetSourceSchema = z
     gitSourceId: z.string().min(1).nullable().optional(), // null = unlink the GitHub App
     image: IMAGE.optional(),
     composePath: COMPOSE_PATH.optional(), // COMPOSE-from-git only: move to a different compose file in the repo
+    gitSubmodules: z.boolean().optional(), // COMPOSE-from-git only (a GIT app has it in its build settings): fetch the submodules after the clone
   })
   .strict()
   .refine((d) => Object.keys(d).length > 0, { message: "provide at least one field to change" });
