@@ -8,7 +8,8 @@
     "start": "node dist/main.js",
     "lint": "tsc --noEmit -p tsconfig.json",
     "test": "jest",
-    "test:e2e": "jest --config jest-e2e.config.js",
+    "test:e2e": "jest --testPathIgnorePatterns /node_modules/ test/tenant-isolation --config jest-e2e.config.js",
+    "test:tenants": "jest --config jest-e2e.config.js test/tenant-isolation",
     "postinstall": "prisma generate",
     "prisma": "prisma",
     "openapi:generate": "UPDATE_OPENAPI=1 jest --silent src/openapi/openapi.spec.ts"

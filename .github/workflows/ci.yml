@@ -64,6 +64,54 @@ jobs:
       - run: pnpm --filter @tugra/hub-api exec prisma migrate deploy
       - run: pnpm --filter @tugra/hub-api test:e2e
 
+  # One customer attacks every route and tool with another customer's ids (test/tenant-isolation.e2e-spec.ts). It takes about half an
+  # hour, so it runs beside the other e2e tests, in two halves, each with its own database.
+  tenants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/2", "2/2"]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tugra
+          POSTGRES_PASSWORD: tugra
+          POSTGRES_DB: tugra
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tugra" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TENANT_PART: ${{ matrix.part }}
+      DATABASE_URL: postgresql://tugra:tugra@localhost:5432/tugra?schema=public
+      REDIS_URL: redis://localhost:6379
+      TEST_REDIS_URL: redis://localhost:6379/14
+      JWT_ACCESS_SECRET: ci-access-secret-0123456789
+      JWT_REFRESH_SECRET: ci-refresh-secret-0123456789
+      SECRETS_ENCRYPTION_KEY: ci-secrets-key-0123456789
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tugra/shared build
+      - run: pnpm --filter @tugra/hub-api exec prisma migrate deploy
+      - run: pnpm --filter @tugra/hub-api test:tenants
+
   agent:
     runs-on: ubuntu-24.04
     defaults:
