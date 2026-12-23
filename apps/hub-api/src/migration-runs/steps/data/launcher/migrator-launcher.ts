@@ -12,7 +12,8 @@
  *    itself, which contains the token once, is visible in that shell's argv for the duration of the launch call: the same
  *    exposure class as every hub-built script that carries a database password. The run's token is short-lived, scoped
  *    to one op and revoked when DATA_FINAL ends.)
- *  - the run is idempotent: a second launch for the same (run, attempt) answers `already` and starts nothing,
+ *  - the run is idempotent: a second launch for the same (run, attempt) answers `already` and starts nothing, also when it
+ *    comes while the first one is still fetching migrator.sh (`launchLock`),
  *  - the exit code and the single JSON result line land in the run directory, so a hub restart or an agent self-update
  *    never loses the outcome (the migrator CONTAINER keeps running across an agent restart; `status` also looks for it),
  *  - flags are charset-validated words (see `assertSafeFlags`), the hub base is validated like `buildMigrationCommand`.
@@ -53,6 +54,7 @@ export interface LaunchInput {
 const RUN_SH = [
   "#!/bin/sh",
   "# detached runner written by the Tugra hub: reads the token once, drops the file, runs migrator.sh, records the result",
+  "exec 9<&-", // the launch lock belongs to the launch (see launchLock), not to the hours the migrator runs
   'D=$1',
   // a launch that was cut off before it marked the run as started must not leave a run nobody knows about
   'i=0; while [ ! -e "$D/started" ]; do i=$((i+1)); if [ $i -gt 30 ]; then rm -f "$D/tok"; exit 1; fi; sleep 1; done',
@@ -81,6 +83,28 @@ export const LAUNCH_MARK = "TUGRA_LAUNCH";
 export const MIG_MARK = "TUGRA_MIG";
 export const MIG_OUT_MARK = "TUGRA_MIG_OUT";
 
+/** Seconds a launch waits for another one on the same host; below the hub's timeout of the launch call (60 s). */
+const LAUNCH_LOCK_WAIT_SEC = 30;
+/** Longest download of migrator.sh (a few KB): a hub that hangs must not keep the lock, nor outlast the launch waiting for it. */
+const FETCH_MAX_SEC = 25;
+
+/**
+ * One launch at a time on a host. `started` only appears once migrator.sh has been fetched, so without this a second launch that
+ * comes during the download starts a second migrator. A kernel lock (flock) on the directory of the runs, held from the first look at the run
+ * to the end of the launch: it ends with the launch however that ends, so there is no stale lock to break. The launch that waited
+ * then sees what the first one did: `already`, or nothing (its download failed) and it launches itself. Fails closed without flock.
+ */
+function launchLock(dir: string): string[] {
+  return [
+    `R=${shq(dir.slice(0, dir.lastIndexOf("/")))}`,
+    `command -v flock >/dev/null 2>&1 || { printf '${LAUNCH_MARK}\\tno-flock\\n'; exit 0; }`,
+    `mkdir -p "$R" || { printf '${LAUNCH_MARK}\\tmkdir-failed\\n'; exit 0; }`,
+    'exec 9<"$R"',
+    "w=0",
+    `until flock -n 9; do w=$((w+1)); if [ $w -gt ${LAUNCH_LOCK_WAIT_SEC} ]; then printf '${LAUNCH_MARK}\\tbusy\\n'; exit 0; fi; sleep 1; done`,
+  ];
+}
+
 /**
  * The launch script as a TEMPLATE for the `coolify-host-loop` runner: the same detached, idempotent, token-by-file launch as
  * {@link buildLaunchScript}, but nothing run-specific is baked in. The token, the hub base and the flags arrive in the shell
@@ -104,6 +128,7 @@ export function buildLaunchTemplate(i: { runId: string; attempt: number; root?: 
     "set -u",
     "umask 077",
     `D=${d}`,
+    ...launchLock(dir),
     "FS=$(printf '%s' \"$L_FLAGS\" | cksum | cut -d' ' -f1)",
     'if [ -e "$D/started" ]; then',
     "  redo=0",
@@ -127,7 +152,7 @@ export function buildLaunchTemplate(i: { runId: string; attempt: number; root?: 
     'if [ -n "$L_FLAGS" ]; then printf \'%s\\n\' "$L_FLAGS" > "$D/flags"; else : > "$D/flags"; fi',
     'printf \'%s\\n\' "$FS" > "$D/flagsum"',
     `printf '%s' "$L_HUB" > "$D/hub"`,
-    `if ! curl -fsSL "$L_HUB/install/migrator.sh" -o "$D/migrator.sh" </dev/null; then rm -f "$D/tok"; printf '${LAUNCH_MARK}\\tfetch-failed\\n'; exit 0; fi`,
+    `if ! curl -fsSL --max-time ${FETCH_MAX_SEC} "$L_HUB/install/migrator.sh" -o "$D/migrator.sh" </dev/null 9<&-; then rm -f "$D/tok"; printf '${LAUNCH_MARK}\\tfetch-failed\\n'; exit 0; fi`,
     `cat > "$D/run.sh" <<'TUGRA_RUN_EOF'`,
     ...RUN_SH,
     "TUGRA_RUN_EOF",
@@ -147,13 +172,14 @@ export function buildLaunchScript(i: LaunchInput): string {
     "set -u",
     "umask 077",
     `D=${d}`,
+    ...launchLock(dir),
     `if [ -e "$D/started" ]; then printf '${LAUNCH_MARK}\\talready\\n'; exit 0; fi`,
     'mkdir -p "$D" && chmod 700 "$D" || { printf \'' + LAUNCH_MARK + "\\tmkdir-failed\\n'; exit 0; }",
     // the ONLY place the token is written: a 0600 file (umask 077), consumed and deleted by the runner
     `printf '%s' ${shq(i.token)} > "$D/tok"`,
     i.flags.length ? `printf '%s\\n' ${i.flags.map(shq).join(" ")} > "$D/flags"` : ': > "$D/flags"',
     `printf '%s' ${shq(i.hubBase)} > "$D/hub"`,
-    `if ! curl -fsSL ${shq(`${i.hubBase}/install/migrator.sh`)} -o "$D/migrator.sh"; then rm -f "$D/tok"; printf '${LAUNCH_MARK}\\tfetch-failed\\n'; exit 0; fi`,
+    `if ! curl -fsSL --max-time ${FETCH_MAX_SEC} ${shq(`${i.hubBase}/install/migrator.sh`)} -o "$D/migrator.sh" 9<&-; then rm -f "$D/tok"; printf '${LAUNCH_MARK}\\tfetch-failed\\n'; exit 0; fi`,
     `cat > "$D/run.sh" <<'TUGRA_RUN_EOF'`,
     ...RUN_SH,
     "TUGRA_RUN_EOF",
@@ -220,12 +246,13 @@ export type LauncherStatus =
   | { state: "died" }
   | { state: "finished"; rc: number; result: MigratorResult | null };
 
-export type LaunchOutcome = "started" | "already" | "fetch-failed" | "mkdir-failed" | "unknown";
+export type LaunchOutcome = "started" | "already" | "fetch-failed" | "mkdir-failed" | "busy" | "no-flock" | "unknown";
+const LAUNCH_ANSWERS: readonly string[] = ["started", "already", "fetch-failed", "mkdir-failed", "busy", "no-flock"] satisfies LaunchOutcome[];
 
 export function parseLaunchOutput(output: string): LaunchOutcome {
   for (const line of output.split("\n")) {
     const f = line.replace(/\r$/, "").split("\t");
-    if (f[0] === LAUNCH_MARK && (f[1] === "started" || f[1] === "already" || f[1] === "fetch-failed" || f[1] === "mkdir-failed")) return f[1];
+    if (f[0] === LAUNCH_MARK && LAUNCH_ANSWERS.includes(f[1])) return f[1] as LaunchOutcome;
   }
   return "unknown";
 }

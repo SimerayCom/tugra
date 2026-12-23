@@ -201,6 +201,15 @@ describe("coolify-host-loop runner: DATA_SEED / DATA_FINAL, run for real against
     expect(loopLines(w.posted())).toEqual(expect.arrayContaining(["srv-a:failed:hub-unreachable-from-host"]));
   });
 
+  it("a host where another launch holds the lock is reported as launch-busy and starts nothing", () => {
+    const { world: w, hosts } = world();
+    writeFileSync(join(hosts.a.dir, "flock"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(join(hosts.a.dir, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    expect(w.run(buildHostLoopScript(input(w))).code).not.toBe(0);
+    expect(loopLines(w.posted())).toEqual(expect.arrayContaining(["srv-a:failed:launch-busy", "srv-b:finished:ok"]));
+    expect(hosts.a.file("migrator.invocation")).toBeNull();
+  });
+
   const exitingWith = (rc: number) => `#!/bin/sh\n{ echo "ARGS: $*"; } > "$FAKE_HOST_DIR/migrator.invocation"\necho '{"tool":"tugra-migrate","version":"test","schema":1,"ok":${rc === 0},"exit":${rc},"code":"x","counts":{},"items":[]}'\nexit ${rc}\n`;
   const fetches = (h: SourceHostFake) => (h.file("curl.log") ?? "").trim().split("\n").filter(Boolean).length;
 

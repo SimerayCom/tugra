@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildLaunchScript, buildLaunchTemplate, buildLauncherStatusScript, buildLauncherStopScript, launcherDir, MIGRATE_RUN_ROOT, parseLaunchOutput, parseLauncherStatus, parseMigratorResult } from "./migrator-launcher";
@@ -133,6 +133,99 @@ describe("the launcher scripts executed against a fake source host", () => {
     expect(parseLaunchOutput((await host.run("srv", script, "migrate", 15_000)).output)).toBe("already");
     await waitFinished(root);
     expect(host.file("curl.log")!.trim().split("\n")).toHaveLength(1);
+  });
+
+  describe("two launches at once", () => {
+    /** A host whose download of migrator.sh lasts until `release()`, and whose migrator runs until `finish()`. */
+    const slowHost = () => {
+      host = new SourceHostFake({ containers: [], migratorSh: `#!/bin/sh\necho run >> "$FAKE_HOST_DIR/migrators"\ni=0; while [ ! -e "$FAKE_HOST_DIR/go" ] && [ $i -lt 200 ]; do i=$((i+1)); /bin/sleep 0.05; done\n` });
+      writeFileSync(
+        join(host.dir, "curl"),
+        `#!/bin/sh\necho "$4" >> "$FAKE_HOST_DIR/curl.log"\ni=0; while [ ! -e "$FAKE_HOST_DIR/release" ] && [ $i -lt 200 ]; do i=$((i+1)); /bin/sleep 0.05; done\n[ -f "$FAKE_HOST_DIR/curl.fail" ] && { rm "$FAKE_HOST_DIR/curl.fail"; exit 22; }\ncp "$FAKE_HOST_DIR/migrator.sh" "$6"\n`,
+      );
+      // a launch that waits for the lock says so, and looks again sooner than after its second
+      writeFileSync(join(host.dir, "sleep"), '#!/bin/sh\n: > "$FAKE_HOST_DIR/waiting"\nexec /bin/sleep 0.2\n', { mode: 0o755 });
+      return { root: join(host.dir, "runs"), release: () => writeFileSync(join(host.dir, "release"), ""), finish: () => writeFileSync(join(host.dir, "go"), "") };
+    };
+    const lines = (f: string) => (host.file(f) ?? "").split("\n").filter(Boolean).length;
+    const until = async (what: string, ok: () => boolean) => {
+      for (const end = Date.now() + 4_000; !ok(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    };
+    const scriptOf = (kind: string, root: string) =>
+      kind === "script"
+        ? buildLaunchScript({ runId: RUN, attempt: 1, hubBase: "https://hub.example.com", token: TOKEN, flags: ["--dry-run"], root })
+        : `L_TOKEN='${TOKEN}'\nL_HUB='https://hub.example.com'\nL_RELAUNCH='0'\nL_FLAGS='--dry-run'\n${buildLaunchTemplate({ runId: RUN, attempt: 1, root })}`;
+    const launch = async (script: string) => parseLaunchOutput((await host.run("srv", script, "migrate", 15_000)).output);
+    /** Both launches are under way before the download ends: the second one waits for the first, or (no lock) downloads too. */
+    const both = async (script: string, release: () => void) => {
+      const first = launch(script);
+      await until("the first download", () => lines("curl.log") === 1);
+      const second = launch(script);
+      await until("the second launch", () => existsSync(join(host.dir, "waiting")) || lines("curl.log") === 2);
+      release();
+      return Promise.all([first, second]);
+    };
+
+    it.each(["script", "template"])("%s: a launch that comes while the first one downloads migrator.sh starts no second migrator", async (kind) => {
+      const { root, release, finish } = slowHost();
+      const answers = await both(scriptOf(kind, root), release); // both answered while the migrator still runs
+      finish();
+      await waitFinished(root);
+      expect({ answers, migrators: lines("migrators"), downloads: lines("curl.log") }).toEqual({ answers: ["started", "already"], migrators: 1, downloads: 1 });
+    });
+
+    it("template: two relaunches of a failed run archive it once and start one migrator", async () => {
+      const { root, release, finish } = slowHost();
+      const dir = launcherDir(RUN, 1, root);
+      await host.run("srv", `mkdir -p '${dir}'; : > '${dir}/started'; echo 6 > '${dir}/rc'`, "migrate", 15_000);
+      expect(await both(scriptOf("template", root), release)).toEqual(["started", "already"]);
+      finish();
+      await waitFinished(root);
+      expect(lines("migrators")).toBe(1);
+      expect(readdirSync(root).filter((n) => n.includes(".prev-"))).toHaveLength(1);
+    });
+
+    it("the launch that waited starts the run itself when the first one's download failed", async () => {
+      const { root, release, finish } = slowHost();
+      writeFileSync(join(host.dir, "curl.fail"), "");
+      expect(await both(scriptOf("script", root), release)).toEqual(["fetch-failed", "started"]);
+      finish();
+      await waitFinished(root);
+      expect(lines("migrators")).toBe(1);
+    });
+
+    it("a launch that was killed during its download does not block the next one", async () => {
+      const { root, release, finish } = slowHost();
+      const killed = spawn("bash", ["-c", scriptOf("script", root)], { env: { PATH: `${host.dir}:${process.env.PATH}`, FAKE_HOST_DIR: host.dir }, stdio: "ignore" });
+      const gone = new Promise((r) => killed.on("close", r));
+      await until("the first download", () => lines("curl.log") === 1);
+      killed.kill("SIGKILL"); // its curl lives on and must not keep the lock
+      await gone;
+      const next = launch(scriptOf("script", root));
+      await until("the second download", () => lines("curl.log") === 2);
+      release();
+      expect(await next).toBe("started");
+      finish();
+      await waitFinished(root);
+      expect(lines("migrators")).toBe(1);
+    });
+
+    it("a hub that hangs cannot keep the lock longer than another launch waits for it", () => {
+      for (const kind of ["script", "template"]) {
+        const text = scriptOf(kind, "/etc/tugra/migrate");
+        expect(Number(/curl -fsSL --max-time (\d+) /.exec(text)?.[1])).toBeLessThan(Number(/\$w -gt (\d+) /.exec(text)?.[1]));
+      }
+    });
+
+    it.each([
+      ["busy", "sleep() { :; }; flock() { return 1; }"], // another launch holds the lock for as long as this one waits
+      ["no-flock", 'command() { [ "$2" != flock ] && builtin command "$@"; }'],
+    ])("without the lock it answers %s and starts nothing", async (answer, prelude) => {
+      const { root } = slowHost();
+      for (const kind of ["script", "template"]) expect(await launch(`${prelude}\n${scriptOf(kind, root)}`)).toBe(answer);
+      expect(existsSync(launcherDir(RUN, 1, root))).toBe(false);
+      expect(host.file("curl.log")).toBeNull();
+    });
   });
 
   it("a hub that cannot be reached from the source host leaves no token behind", async () => {

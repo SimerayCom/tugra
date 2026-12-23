@@ -193,6 +193,14 @@ echo '{"tool":"tugra-migrate","version":"test","schema":1,"ok":true,"exit":0,"co
 exit 0
 `;
 
+/** Linux hosts have flock(1), macOS does not: there the same kernel lock on the inherited fd, taken from perl. */
+const FLOCK_PL = `#!/usr/bin/perl
+use Fcntl ":flock";
+open(my $fd, "<&=", $ARGV[-1]) or exit 1;
+exit(flock($fd, LOCK_EX | LOCK_NB) ? 0 : 1);
+`;
+const HAS_FLOCK = spawnSync("sh", ["-c", "command -v flock"]).status === 0;
+
 export class SourceHostFake implements SourceHostPort {
   readonly dir: string;
   /** Every `(serverId, capability)` an execution was requested under (the fake host is one machine). */
@@ -211,6 +219,7 @@ export class SourceHostFake implements SourceHostPort {
     chmodSync(join(this.dir, "docker"), 0o755);
     writeFileSync(join(this.dir, "curl"), CURL_SH);
     chmodSync(join(this.dir, "curl"), 0o755);
+    if (!HAS_FLOCK) writeFileSync(join(this.dir, "flock"), FLOCK_PL, { mode: 0o755 });
     writeFileSync(join(this.dir, "migrator.sh"), opts.migratorSh ?? DEFAULT_FAKE_MIGRATOR_SH);
     if (opts.curlFails) writeFileSync(join(this.dir, "curl.fail"), "");
   }

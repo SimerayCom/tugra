@@ -207,6 +207,8 @@ act_migrate() {
     already) rep already already - ;;
     fetch-failed) rep failed hub-unreachable-from-host -; return ;;
     mkdir-failed) rep failed mkdir-failed -; return ;;
+    busy) rep failed launch-busy -; return ;;
+    no-flock) rep failed no-flock -; return ;;
     *) rep failed launch-unknown -; return ;;
   esac
   [ "$NOWAIT" = 1 ] && return

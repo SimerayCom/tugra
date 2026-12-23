@@ -26,6 +26,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Signing in with GitHub or OIDC finds the existing account when only the letter case of the email differs.** It used to open a second, empty account. Registering, or changing to, an address that another account already uses in a different letter case is refused.
 - **A migration's data copy** that is asked about in the instant it starts is reported as running; it could be taken for one that died and be started a second time.
 - **The agent log names the real reason** a connection to the hub ended. A ping it could not send, or a message it could not read, was reported as "connection closed by hub".
+- **Starting a migration's data copy twice at the same moment** starts it once. A second start that came while the first was still downloading the migrator used to start a second copy next to it; it now waits up to 30 seconds for the first and re-attaches to it, or says that another start is still under way.
 
 ## [0.1.0-beta.101] - 2026-12-22
 
