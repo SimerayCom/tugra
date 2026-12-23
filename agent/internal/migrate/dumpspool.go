@@ -52,6 +52,8 @@ type DumpSpoolOpts struct {
 	Exit func() error
 	// Sync flushes a sealed segment (package default: (*os.File).Sync). It runs off the drain, so a slow disk never stops the reads.
 	Sync func(*os.File) error
+	// drained is a test hook: it runs once the drain has ended and its outcome is recorded.
+	drained func()
 }
 
 // dumpExitError carries the dump client's failed exit status through the reader; StreamDump unwraps it so the reported error is the
@@ -152,7 +154,12 @@ func newDumpSpool(ctx context.Context, src io.ReadCloser, o DumpSpoolOpts) (*dum
 	if s.segBytes > s.capBytes { // a segment larger than the cap could never be sealed in time
 		s.segBytes = s.capBytes
 	}
-	go s.drain()
+	go func() {
+		s.drain()
+		if o.drained != nil {
+			o.drained()
+		}
+	}()
 	return s, nil
 }
 

@@ -761,9 +761,12 @@ func TestStreamDumpClientFailureStopsTheUploadOfTheBacklog(t *testing.T) {
 	fakeDump(t, stream, fmt.Errorf("%w (exit 3): mariadb-dump: Error 2013: Lost connection", ErrDumpStream))
 	f := newFakeRelayHub(t)
 	h, release := stalledHub(t, f)
-	go func() { time.Sleep(300 * time.Millisecond); release() }() // the hub is back long after the client has finished and failed
 	root := t.TempDir()
-	_, err := StreamDump(context.Background(), h, testPlan, "volume:s:a:dump", dumpOptsWithSpool(root, 0, nil))
+	opts := dumpOptsWithSpool(root, 0, nil)
+	opts.Spool.drained = release // the hub is back only once the client has finished and its failure is recorded
+	stuck := time.AfterFunc(20*time.Second, release)
+	defer stuck.Stop()
+	_, err := StreamDump(context.Background(), h, testPlan, "volume:s:a:dump", opts)
 	if !errors.Is(err, ErrDumpStream) || !strings.Contains(err.Error(), "exit 3") || !strings.Contains(err.Error(), "Lost connection") {
 		t.Fatalf("want the dump client's own error, got %v", err)
 	}
