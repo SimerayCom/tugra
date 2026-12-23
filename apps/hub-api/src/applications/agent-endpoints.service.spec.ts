@@ -303,12 +303,16 @@ describe("moving the agents (grace)", () => {
 
   it("begin waits (briefly) for agents that CAN move, never for offline or old ones", async () => {
     const m = make({ env: oldEnv, servers: [srv("a"), srv("b"), srv("c")], online: ["a", "b"], supported: ["a"] });
-    const t0 = Date.now();
-    // a answers on its second poll; b is too old, c is offline
-    setTimeout(() => void (m.servers[0]!.hubEndpointActive = NEW), 15);
+    m.svc.timing.moveWait = 60_000; // waiting for b or c would run into the test timeout
+    // a answers on the second poll after the push; b is too old, c is offline
+    let polls = 0;
+    (m.agentWs.isOnline as jest.Mock).mockImplementation((id: string) => {
+      if (id === "a" && m.sent.length > 0 && ++polls === 1) setImmediate(() => void (m.servers[0]!.hubEndpointActive = NEW));
+      return m.online.has(id);
+    });
     const res = await m.svc.beginMove({ primary: { url: NEW }, fallbacks: [{ url: OLD }] });
     expect(res).toEqual({ total: 3, moved: 1 });
-    expect(Date.now() - t0).toBeLessThan(40 + 200);
+    expect(polls).toBe(2);
   });
 
   it("begin gives up waiting at the deadline: a straggler never blocks the change (the grace protects it)", async () => {
