@@ -333,6 +333,8 @@ export class FakeSourceApi implements SourceApiPort {
   states = new Map<string, ApiState>();
   calls: string[] = [];
   availability: { ok: true } | { ok: false; reason: ApiFailure } = { ok: true };
+  /** Resources the source answers 404 for. */
+  deleted = new Set<string>();
   failStop = new Map<string, ApiFailure>();
   failStart = new Map<string, ApiFailure>();
   /** When false a `stop` is accepted but the resource keeps running (a slow stop). */
@@ -342,6 +344,7 @@ export class FakeSourceApi implements SourceApiPort {
   }
   async state(_r: unknown, kind: ApiResourceKind, uuid: string): Promise<{ ok: true; state: ApiState } | { ok: false; reason: ApiFailure }> {
     this.calls.push(`state:${kind}:${uuid}`);
+    if (this.deleted.has(uuid)) return { ok: false, reason: "not-found" };
     return { ok: true, state: this.states.get(uuid) ?? "running" };
   }
   async stop(_r: unknown, kind: ApiResourceKind, uuid: string): Promise<{ ok: true } | { ok: false; reason: ApiFailure }> {
@@ -373,6 +376,7 @@ export class FakeSourceApi implements SourceApiPort {
   }
   async setAutoDeploy(_r: unknown, uuid: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: ApiFailure }> {
     this.calls.push(`autodeploy:${uuid}:${on ? "on" : "off"}`);
+    if (this.deleted.has(uuid)) return { ok: false, reason: "not-found" };
     if (this.failAutoDeploy) return { ok: false, reason: "forbidden" };
     this.autoDeploys.set(uuid, on);
     return { ok: true };

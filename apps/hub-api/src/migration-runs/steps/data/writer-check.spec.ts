@@ -40,6 +40,46 @@ describe("R28: the writers the freeze stopped stay stopped for the whole window"
     expect(writerChecks(await readFrozenWriters(ctx, snap, { host: quiet }))[0]).toMatchObject({ status: "pass" });
   });
 
+  it("api: a resource that was already stopped at the freeze and runs now is a writer too, unless the move no longer stops it", async () => {
+    const run = makeRun({ inputs: { sourceController: answered("api" as const) } });
+    const freeze = { controller: "api", api: [], idle: [{ kind: "application", uuid: "wapp1", itemRef: APP }, { kind: "database", uuid: "wdb1", itemRef: "database:_:wdb1" }] };
+    const ctx = makeCtx({ key: "DATA_FINAL", run, steps: { FREEZE: { status: "PASSED", compensation: { freeze } } } }).ctx;
+    const api = new FakeSourceApi();
+    api.states.set("wapp1", "stopped");
+    api.states.set("wdb1", "running"); // not on the stop list of `snap`: its dump needs it up
+    expect(await readFrozenWriters(ctx, snap, { api })).toEqual({ running: [], unknown: 0, total: 1 });
+    api.states.set("wapp1", "running");
+    expect(await readFrozenWriters(ctx, snap, { api })).toEqual({ running: ["shop"], runningRefs: [APP], unknown: 0, total: 1 });
+  });
+
+  it("api: an already stopped resource deleted since cannot write; when nothing at all is found the session proves nothing", async () => {
+    const run = makeRun({ inputs: { sourceController: answered("api" as const) } });
+    const read = (rec: { api: unknown[]; idle: unknown[] }, api: FakeSourceApi) =>
+      readFrozenWriters(makeCtx({ key: "DATA_FINAL", run, steps: { FREEZE: { status: "PASSED", compensation: { freeze: { controller: "api", ...rec } } } } }).ctx, snap, { api });
+    const app = { kind: "application", uuid: "wapp1", itemRef: APP };
+    const svc = { kind: "service", uuid: "wsvc1", itemRef: SVC };
+    const api = new FakeSourceApi();
+    api.states.set("wapp1", "stopped");
+    api.states.set("wsvc1", "stopped");
+    api.deleted.add("wsvc1");
+    expect(await read({ api: [app], idle: [svc] }, api)).toEqual({ running: [], unknown: 0, total: 1 });
+    expect(await read({ api: [svc], idle: [app] }, api)).toMatchObject({ unknown: 1, total: 2 }); // one the freeze stopped stays unknown, as before
+    api.deleted.add("wapp1");
+    expect(await read({ api: [], idle: [app, svc] }, api)).toEqual({ running: [], unknown: 2, total: 2 });
+  });
+
+  it("agent: a file-copied database that was already stopped at the freeze and runs now is a writer; one the freeze did not know is not", async () => {
+    const DB = "database:_:wdb1";
+    const withDb = makeSnap({ apps: [{ itemRef: APP, name: "shop" }], services: [], databases: [{ itemRef: DB, name: "pg", plane: "volume" }] } as never);
+    const run = makeRun({ topology: "swap-proxy", inputs: { sourceController: answered("agent" as const) } });
+    const host = new SourceHostFake({ containers: [{ id: hex("d"), name: "wdb1", image: "postgres:16", running: true }] });
+    const read = (idle?: unknown) =>
+      readFrozenWriters(makeCtx({ key: "DATA_FINAL", run, steps: { FREEZE: { status: "PASSED", compensation: { freeze: { controller: "agent", containers: [], ...(idle ? { idle } : {}) } } } } }).ctx, withDb, { host });
+    expect((await read([{ kind: "database", uuid: "wdb1", itemRef: DB }]))!.running).toEqual(["pg"]);
+    expect((await read())!.running).toEqual([]);
+    host.dispose();
+  });
+
   it("claims nothing without a hub-side reader: a manual freeze, a freeze that has not passed, no port", async () => {
     const run = makeRun();
     for (const steps of [{ FREEZE: { status: "PASSED" as const, compensation: { freeze: { controller: "manual" } } } }, { FREEZE: { status: "RUNNING" as const, compensation: { freeze: { controller: "api", api: [] } } } }]) {

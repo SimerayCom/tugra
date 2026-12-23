@@ -314,11 +314,12 @@ describe("FREEZE with the api controller", () => {
     await handler.act(h.ctx, await handler.observe(h.ctx));
     const rec = h.comp.freeze as FreezeRecord;
     expect(rec.api!.map((a) => a.uuid).sort()).toEqual(["abc", "svc1"]);
+    expect(rec.idle).toEqual([{ kind: "application", uuid: "def", itemRef: expect.stringMatching(/:def$/), autoDeployHeld: true }]); // only watched: it must stay stopped until the switch
+    expect(api.calls).toContain("autodeploy:def:off"); // a git push would start it
     expect(api.calls).not.toContain("stop:application:def");
     api.calls.length = 0;
     expect(await handler.compensate(ctx({ steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort")).toEqual({ outcome: "done" });
-    expect(api.calls).toEqual(["start:application:abc", "start:service:svc1", "autodeploy:abc:on"]); // R28: auto-deploy back on where the freeze held it
-    expect(api.calls).not.toContain("autodeploy:def:on");
+    expect(api.calls).toEqual(["start:application:abc", "start:service:svc1", "autodeploy:abc:on", "autodeploy:def:on"]); // R28: auto-deploy back on where the freeze held it
     expect(api.states.get("def")).toBe("stopped");
   });
 
@@ -328,7 +329,9 @@ describe("FREEZE with the api controller", () => {
     for (const u of ["abc", "def", "svc1"]) api.states.set(u, "stopped");
     const h = ctx({ run, approval: APPROVAL });
     expect(await handler.act(h.ctx, await handler.observe(h.ctx))).toEqual({ outcome: "done" });
-    expect(h.comp.freeze).toEqual({ controller: "api", api: [] });
+    expect(h.comp.freeze).toMatchObject({ controller: "api", api: [] });
+    expect((h.comp.freeze as FreezeRecord).idle!.map((i) => i.uuid).sort()).toEqual(["abc", "def", "svc1"]);
+    expect(api.calls.filter((c) => c.startsWith("autodeploy:")).sort()).toEqual(["autodeploy:abc:off", "autodeploy:def:off"]);
     expect(api.calls.filter((c) => c.startsWith("stop:"))).toEqual([]);
   });
 
@@ -422,6 +425,40 @@ describe("FREEZE abort with the API controller puts the source back at the code 
     expect(await handler.compensate(ctx({ steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort")).toMatchObject({ outcome: "failed", code: DATA_CODES.freezeAutoDeployRestoreFailed, params: { count: 2 } });
   });
 
+  it("R28: an app that was already stopped never blocks an abort: deleted since it is skipped, a failed switch back is a manual step", async () => {
+    const frozen = async () => {
+      const run = apiRun();
+      const b = build(run);
+      b.api.states.set("def", "stopped");
+      const h = b.ctx({ run, approval: APPROVAL });
+      await b.handler.act(h.ctx, await b.handler.observe(h.ctx));
+      return { ...b, abort: () => b.handler.compensate(b.ctx({ steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort") };
+    };
+    const gone = await frozen();
+    gone.api.deleted.add("def");
+    expect(await gone.abort()).toEqual({ outcome: "done" });
+    const refused = await frozen();
+    const set = refused.api.setAutoDeploy.bind(refused.api);
+    refused.api.setAutoDeploy = async (r, uuid, on) => (uuid === "def" ? { ok: false, reason: "unreachable" } : set(r, uuid, on));
+    const res = await refused.abort();
+    expect(res).toMatchObject({ outcome: "manual", manual: [{ code: "freeze.auto-deploy-restore-manual", params: { count: 1 } }] });
+    expect(JSON.stringify(res)).not.toContain("app:"); // a display name, never a ref
+    expect(refused.api.calls).toContain("autodeploy:abc:on");
+  });
+
+  it("R28: with a read-only token and everything already stopped, an abort has nothing to switch back", async () => {
+    const run = apiRun();
+    const { handler, ctx, api } = build(run);
+    for (const u of ["abc", "def", "svc1"]) api.states.set(u, "stopped");
+    api.failAutoDeploy = true;
+    const h = ctx({ run, approval: APPROVAL });
+    expect(await handler.act(h.ctx, await handler.observe(h.ctx))).toEqual({ outcome: "done" });
+    expect(h.events.map((e) => e.code)).toContain(DATA_CODES.freezeAutoDeployNotHeld);
+    api.calls.length = 0;
+    expect(await handler.compensate(ctx({ steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort")).toEqual({ outcome: "done" });
+    expect(api.calls).toEqual([]);
+  });
+
   it("R28: an app whose auto-deploy setting cannot be read is named for the owner, never taken as off", async () => {
     const run = apiRun();
     const { handler, ctx, api } = build(run);
@@ -475,6 +512,20 @@ describe("FREEZE with the agent controller (same host, against a fake source hos
     expect(await handler.act(h.ctx, await handler.observe(h.ctx))).toEqual({ outcome: "done" });
     expect((h.comp.freeze as FreezeRecord).containers!.map((c) => c.id)).toContain(A); // an abort starts what is recorded
     expect(host.container(A).running).toBe(false);
+    host.dispose();
+  });
+
+  it("remembers a file-copied database that was already stopped, and an abort never starts it", async () => {
+    const run = agentRun();
+    const { handler, ctx, host, data } = build(run, new SourceHostFake({ containers: [...fleet(), { id: ctrId("e"), name: "pgdb1", image: "postgres:16", ports: "", running: false }] }));
+    data.snap.databases = [{ itemRef: "database:_:pgdb1", name: "pg", plane: "volume" }] as never;
+    const h = ctx({ run, approval: APPROVAL });
+    expect(await handler.act(h.ctx, await handler.observe(h.ctx))).toEqual({ outcome: "done" });
+    const rec = h.comp.freeze as FreezeRecord;
+    expect(rec.idle).toEqual([{ kind: "database", uuid: "pgdb1", itemRef: "database:_:pgdb1" }]);
+    expect(rec.containers!.map((c) => c.id)).not.toContain(ctrId("e"));
+    await handler.compensate(ctx({ run, steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort");
+    expect(host.container(ctrId("e")).running).toBe(false);
     host.dispose();
   });
 

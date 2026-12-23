@@ -3,7 +3,7 @@
  * push with auto-deploy on, a Deploy / Restart click or an API call starts a NEW container (a new name and id), which writes into the source
  * after the final dump while the run reads "no data lost". So DATA_FINAL (before it moves data and again before it passes) and VERIFY re-read
  * every resource on the stop list with the same controller that froze it and block when one runs again, naming it:
- *  - `api`: the Coolify state of each resource the freeze stopped;
+ *  - `api`: the Coolify state of each resource the freeze stopped or found already stopped;
  *  - `agent`: on Dokploy every Swarm service of a stop-list item that wants a replica again; else every container whose NAME belongs to a stop-list item (so a redeploy's new container is found too), any state.
  * A `manual` or host-loop freeze has no hub-side reader: nothing is claimed for it. An unreadable state is `unknown`, never "stopped".
  */
@@ -57,20 +57,32 @@ export async function readFrozenWriters(ctx: StepContext, snap: DataSnapshot, de
   if (rec.controller === "api") {
     if (!deps.api) return null;
     const items = rec.api ?? [];
-    const out: WritersView = { running: [], unknown: 0, total: items.length };
-    for (const it of items) {
-      const s = await deps.api.state(ctx.run, it.kind, it.uuid).catch(() => ({ ok: false as const }));
+    // what was already stopped at the freeze counts while the move still wants it stopped (a database now dumped logically must run)
+    const idle = (rec.idle ?? []).filter((i) => stop.some((s) => s.itemRef === i.itemRef));
+    const out: WritersView = { running: [], unknown: 0, total: items.length + idle.length };
+    let read = 0;
+    let gone = 0;
+    for (const it of [...items, ...idle]) {
+      const s = await deps.api.state(ctx.run, it.kind, it.uuid).catch(() => ({ ok: false as const, reason: "unreachable" as const }));
+      if (s.ok) read++;
+      else if (s.reason === "not-found" && !items.some((i) => i === it)) {
+        gone++;
+        continue;
+      }
       if (!s.ok || s.state === "unknown") out.unknown++;
       else if (s.state === "running") {
         out.running.push(nameOf(it.itemRef));
         (out.runningRefs ??= []).push(it.itemRef);
       }
     }
+    // an already stopped resource that was deleted cannot write; but a session that finds nothing at all may just not see this Coolify's resources
+    if (read > 0) out.total -= gone;
+    else out.unknown += gone;
     return out;
   }
   if (!deps.host) return null;
   // every stop-list item (also one that was already stopped when the freeze began: running now, it writes in the window)
-  const targets: StopItem[] = stop.filter((s) => s.kind !== "database" || [...(rec.containers ?? []), ...(rec.services ?? [])].some((c) => c.itemRef === s.itemRef));
+  const targets: StopItem[] = stop.filter((s) => s.kind !== "database" || [...(rec.containers ?? []), ...(rec.services ?? []), ...(rec.idle ?? [])].some((c) => c.itemRef === s.itemRef));
   if (targets.length === 0) return { running: [], unknown: 0, total: 0 };
   const runner = agentRunnerHost(ctx.run);
   if (!runner.ok) return { running: [], unknown: targets.length, total: targets.length };

@@ -394,6 +394,11 @@ export interface FreezeRecord {
   containers?: RecordedContainer[];
   /** agent, Dokploy: the Swarm services it scaled to zero. */
   services?: RecordedService[];
+  /**
+   * Stop-list items that were already stopped at the freeze: re-read until the switch, never started by an abort. api: all of them;
+   * agent: only the databases (it re-reads every app and service of the stop list anyway).
+   */
+  idle?: Array<{ kind: ApiResourceKind; uuid: string; itemRef: string; /** application: as in `api` (R28) */ autoDeployHeld?: boolean }>;
   /** agent: names of stop-list items no container matched, accepted by the operator (the evidence is then operator-attested). */
   unresolved?: string[];
 }
@@ -468,6 +473,7 @@ export const DATA_CODES = {
   freezeAutoDeployNotHeld: "freeze.auto-deploy-not-held",
   freezeAutoDeployUnknown: "freeze.auto-deploy-unknown",
   freezeAutoDeployRestoreFailed: "freeze.auto-deploy-restore-failed",
+  freezeAutoDeployRestoreManual: "freeze.auto-deploy-restore-manual",
   freezeDryApiRestart: "freeze.dry.api-restart",
   // final
   finalVolumeNotDone: "data-final.volume-not-copied",
