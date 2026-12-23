@@ -758,3 +758,25 @@ describe("foreignAppToPostCreateConfig: network aliases (C17)", () => {
     expect(foreignAppToPostCreateConfig(base({})).networkAliases).toBeUndefined();
   });
 });
+
+describe("in-repo paths as the source writes them", () => {
+  const git = (baseDirectory: string, dockerfilePath = "Dockerfile"): ForeignApp => ({
+    sourceRef: "api-x1", name: "api", kind: "git", buildPack: "dockerfile", git: { url: "https://github.com/acme/mono.git", branch: "main", baseDirectory, dockerfilePath, provider: "github" }, ports: [], domains: [], env: [], volumes: [],
+  });
+  it.each([
+    ["./apps/api", "apps/api"],
+    ["/./apps//api/", "apps/api"],
+    ["apps/./api/.", "apps/api"],
+    ["./", undefined],
+    ["/", undefined],
+    [".hidden/app", ".hidden/app"],
+  ])("a build path of %s is the folder %s, and the app can be created with it", (path, want) => {
+    const input = foreignAppToCreateInput(git(path, "./docker//Dockerfile"), {}, { serverId: "s1" });
+    expect(input).toMatchObject({ dockerfilePath: "docker/Dockerfile" });
+    expect(input.baseDirectory).toBe(want);
+    expect(CreateAppSchema.safeParse(input).success).toBe(true);
+  });
+  it("a path that leaves the repository is still refused", () => {
+    expect(CreateAppSchema.safeParse(foreignAppToCreateInput(git("./../other"), {}, { serverId: "s1" })).success).toBe(false);
+  });
+});

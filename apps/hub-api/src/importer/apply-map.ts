@@ -44,8 +44,8 @@ const opt = (v: string | undefined): string | undefined => (v ? v : undefined);
  *  usable relative path. */
 const relPath = (v: string | undefined): string | undefined => {
   if (!v) return undefined;
-  const s = v.replace(/^\/+/, "").replace(/\/+$/, "");
-  return s && s !== "." ? s : undefined;
+  // `./app`, `app//api` and `app/.` are the same folder to the source; the schemas take only the plain form (`..` is left in, so they refuse it)
+  return v.split("/").filter((seg) => seg !== "" && seg !== ".").join("/") || undefined;
 };
 
 export function foreignAppToCreateInput(
