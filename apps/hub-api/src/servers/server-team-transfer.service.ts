@@ -235,6 +235,7 @@ export class ServerTeamTransferService {
       actor: userId,
       action: "server.team.change",
       target: serverId,
+      teamId: server.teamId, // the team it left keeps the record of it leaving
       meta: {
         fromTeamId: server.teamId,
         toTeamId,

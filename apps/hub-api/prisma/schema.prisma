@@ -1046,10 +1046,12 @@ model AuditLog {
   actor     String
   action    String
   target    String?
+  teamId    String? // the team it happened at, recorded when written; no relation, so the entry outlives the team
   meta      Json?
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+  @@index([teamId, createdAt])
   @@index([target, createdAt]) // per-resource audit (GET /apps|servers|databases/:id/audit) filters by target
   @@index([actor, createdAt]) // actor-scoped list + Pro export (WHERE actor IN (...) ORDER BY createdAt)
 }

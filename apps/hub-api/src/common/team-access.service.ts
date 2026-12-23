@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable } from "@nestjs/common";
 import { Role } from "@prisma/client";
 import { TEAM_PERMISSIONS, type TeamPermission } from "@tugra/shared";
+import { noteAuthorizedTeam } from "../audit/audit-context";
 import { PrismaService } from "../prisma/prisma.service";
 import { portalMembershipsHidden } from "./portal-surface";
 import { teamHiddenByConfinement } from "./team-confinement";
@@ -106,6 +107,7 @@ export class TeamAccessService {
     if (!r || !roles.includes(r)) {
       throw new ForbiddenException("insufficient role for this team");
     }
+    noteAuthorizedTeam(teamId);
   }
 
   // ---- granular resource permissions (custom roles) -------------------------
@@ -120,6 +122,7 @@ export class TeamAccessService {
     if (!visible(m) || !resolvePermissions(m).has(permission)) {
       throw new ForbiddenException("insufficient permission for this team");
     }
+    noteAuthorizedTeam(teamId);
   }
 
   /** The member's effective permissions for ONE team (single lookup), or null if not a member. */
@@ -184,11 +187,11 @@ export class TeamAccessService {
   ): Promise<void> {
     const m = await this.membershipAccess(userId, teamId);
     if (!m) throw new ForbiddenException("no access to this resource");
-    if (!isScoped(m)) return; // OWNER/ADMIN or unrestricted — no project lookup needed
-    const projectId = await resource.resolveProjectId();
-    if (!canAccessResource(m, resource.resourceId, projectId)) {
+    // OWNER/ADMIN or unrestricted: no project lookup needed
+    if (isScoped(m) && !canAccessResource(m, resource.resourceId, await resource.resolveProjectId())) {
       throw new ForbiddenException("no access to this resource");
     }
+    noteAuthorizedTeam(teamId);
   }
 
   /** Enforce project access; throws 403 if the member can't reach it. */
@@ -197,6 +200,7 @@ export class TeamAccessService {
     if (!canAccessProject(m, projectId)) {
       throw new ForbiddenException("no access to this project");
     }
+    noteAuthorizedTeam(teamId);
   }
 
   /** Grant a member access to a project (idempotent — Postgres array push may duplicate, callers

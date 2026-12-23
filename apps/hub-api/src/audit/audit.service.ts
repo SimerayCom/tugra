@@ -1,5 +1,6 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { Prisma, Role } from "@prisma/client";
+import { isHostedHub } from "../common/public-ip";
 import { PrismaService } from "../prisma/prisma.service";
 import { auditContext } from "./audit-context";
 
@@ -7,6 +8,8 @@ export interface AuditEntry {
   actor: string;
   action: string;
   target?: string;
+  /** The team it happened at. Only needed when the target no longer belongs to it, e.g. right after a move. */
+  teamId?: string;
   meta?: Record<string, unknown>;
 }
 
@@ -29,6 +32,20 @@ export interface AuditView {
 
 const ADMIN: Role[] = [Role.OWNER, Role.ADMIN];
 const PAGE = 100;
+
+/** Tables whose rows an audit entry can name as its target and that carry the owning team. */
+const TEAM_TABLES = [
+  "Server", "Application", "Database", "Project", "Monitor", "NotificationChannel", "BackupDestination", "GitSource", "DnsCredential",
+  "Registry", "CloudCredential", "StatusPage", "Cluster", "SecretProvider", "SharedVariable", "TeamRole", "TeamInvitation",
+  "MigrationRun", "MigrationCampaign", "AppMove", "ProjectMove", "ObjectMigration", "Rollout", "ImportSession", "CoolifyTakeover",
+  "CoolifyCleanup", "CoolifyRetire",
+];
+/** One round trip of primary-key lookups: the team that owns `$1`, whatever kind of thing it is. */
+const TEAM_OF_SQL = [
+  `SELECT "id" AS "teamId" FROM "Team" WHERE "id" = $1`,
+  `SELECT p."teamId" FROM "Environment" e JOIN "Project" p ON p."id" = e."projectId" WHERE e."id" = $1`,
+  ...TEAM_TABLES.map((t) => `SELECT "teamId" FROM "${t}" WHERE "id" = $1`),
+].join(" UNION ALL ") + " LIMIT 1";
 // Export bounds. It is read in keyset batches (never one giant findMany) and stops at the FIRST of: the row
 // ceiling, or the serialized byte budget — so a few members' oversized audit `meta` can't OOM the hub.
 const EXPORT_MAX = 50_000; // hard row ceiling
@@ -70,6 +87,8 @@ export interface AuditPage {
 
 @Injectable()
 export class AuditService {
+  private readonly logger = new Logger(AuditService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async log(entry: AuditEntry): Promise<void> {
@@ -79,14 +98,28 @@ export class AuditService {
     const ctx = auditContext.getStore();
     const merged = ctx ? { ...(entry.meta ?? {}), via: ctx.via, ...(ctx.tokenId ? { tokenId: ctx.tokenId } : {}) } : entry.meta;
     const meta = capMeta(merged);
+    const teamId = entry.teamId ?? (await this.teamOf(entry.target)) ?? (ctx?.teams?.size === 1 ? [...ctx.teams][0] : null);
     await this.prisma.auditLog.create({
       data: {
         actor: entry.actor,
         action: entry.action,
         target: entry.target,
+        ...(teamId ? { teamId } : {}),
         ...(meta ? { meta: meta as Prisma.InputJsonValue } : {}),
       },
     });
+  }
+
+  /** The team that owns a target now, or null. A failed lookup never costs the entry itself. */
+  private async teamOf(target?: string): Promise<string | null> {
+    if (!target) return null;
+    try {
+      const rows = await this.prisma.$queryRawUnsafe<{ teamId: string | null }[]>(TEAM_OF_SQL, target);
+      return rows[0]?.teamId ?? null;
+    } catch (e) {
+      this.logger.warn(`could not work out the team of an audit entry: ${(e as Error).message}`);
+      return null;
+    }
   }
 
   /**
@@ -101,9 +134,14 @@ export class AuditService {
   /**
    * Which rows the caller may see: always their own; for a team they OWN/ADMIN, also the other members' rows whose target is that team or
    * one of its resources. A member of several teams does things in all of them, and the admin of one team must never read what that
-   * member did in another (target ids, names, commands in meta).
+   * member did in another (target ids, names, commands in meta). On a hosted hub the teams are different customers, so there the team
+   * recorded with the entry decides: what happened to a server before it changed hands stays with the customer it happened at.
    */
   private async scopeWhere(userId: string, teamId?: string): Promise<Prisma.AuditLogWhereInput> {
+    if (teamId && isHostedHub()) {
+      const own = await this.prisma.membership.findUnique({ where: { userId_teamId: { userId, teamId } }, select: { role: true } });
+      return own && ADMIN.includes(own.role) ? { OR: [{ actor: userId }, { teamId }] } : { actor: userId };
+    }
     const actors = (await this.actorsFor(userId, teamId)).filter((a) => a !== userId);
     if (!teamId || actors.length === 0) return { actor: userId };
     const targets = await this.teamTargetIds(teamId);
@@ -186,9 +224,16 @@ export class AuditService {
   /**
    * Audit entries for ONE resource (by target id), regardless of actor. Authorization is the caller's — the
    * resource controller must verify the user may see this resource before calling this. Optional action/date filters.
+   * The history travels with the resource when it moves to another team, except on a hosted hub (another team = another customer).
    */
   async listForTarget(targetId: string, filters?: AuditFilters): Promise<AuditPage> {
-    return this.query({ target: targetId, ...this.filterWhere(filters) }, filters?.cursor);
+    const where: Prisma.AuditLogWhereInput = { target: targetId, ...this.filterWhere(filters) };
+    if (isHostedHub()) {
+      const teamId = await this.teamOf(targetId);
+      if (!teamId) return { entries: [], nextCursor: null };
+      where.teamId = teamId;
+    }
+    return this.query(where, filters?.cursor);
   }
 
   private filterWhere(filters?: Omit<AuditFilters, "cursor">): Prisma.AuditLogWhereInput {

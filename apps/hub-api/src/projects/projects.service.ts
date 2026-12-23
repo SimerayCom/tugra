@@ -384,6 +384,7 @@ export class ProjectsService {
       actor: userId,
       action: "project.move",
       target: project.id,
+      teamId: project.teamId, // the team it left keeps the record of it leaving
       meta: { from: project.teamId, to: targetTeamId },
     });
     return this.get(userId, id);

@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export interface AuditCtx {
   via: "pat" | "session";
   tokenId?: string; // the PAT id when via === "pat" (an id, not the secret token)
+  teams?: Set<string>; // teams the caller was authorised for so far in this request
 }
 
 /**
@@ -12,3 +13,9 @@ export interface AuditCtx {
  * DI provider) so the interceptor and the service share the exact same AsyncLocalStorage instance.
  */
 export const auditContext = new AsyncLocalStorage<AuditCtx>();
+
+/** Remember that this request passed a permission check for a team. No-op outside a request. */
+export function noteAuthorizedTeam(teamId: string): void {
+  const ctx = auditContext.getStore();
+  if (ctx) (ctx.teams ??= new Set()).add(teamId);
+}
