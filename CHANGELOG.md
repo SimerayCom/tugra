@@ -24,6 +24,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The OIDC sign-in button reaches the hub.** Its start and callback addresses answered 404 because they were served under `/api/v1`, while the panel and the provider call `/auth/oidc` and `/auth/oidc/callback`. The callback now lands on the origin the panel is opened at, as GitHub's does, so it also works when web and hub have separate addresses. The SSO settings now show the redirect URI to register at the provider, and `GET /instance/oidc` returns it as `redirectUri`.
 - **OIDC sign-in uses PKCE** (S256), so providers that require it work; it is sent to every provider.
 - **Signing in with GitHub or OIDC finds the existing account when only the letter case of the email differs.** It used to open a second, empty account. Registering, or changing to, an address that another account already uses in a different letter case is refused.
+- **A migration's data copy** that is asked about in the instant it starts is reported as running; it could be taken for one that died and be started a second time.
 
 ## [0.1.0-beta.101] - 2026-12-22
 

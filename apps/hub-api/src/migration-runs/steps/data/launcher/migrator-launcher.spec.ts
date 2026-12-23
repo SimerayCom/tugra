@@ -156,6 +156,65 @@ describe("the launcher scripts executed against a fake source host", () => {
     if (fin.state === "finished") expect(fin.result?.items[0]).toEqual({ itemRef: "database:_:db1", state: "failed", reason: "dest-dirty" });
   });
 
+  /**
+   * Runs a launch and looks at it after EVERY command of its script, from the moment the run counts as started: a DEBUG trap
+   * runs `look` there. The migrator holds until the launch is over, so the only answer that is right at every one of those looks is
+   * "it is running".
+   */
+  const lookDuringLaunch = async (script: string, dir: string, look: string): Promise<{ launched: string; looks: string[] }> => {
+    writeFileSync(join(host.dir, "look.sh"), look);
+    const trap = `trap '[ -e "${dir}/started" ] && bash "$FAKE_HOST_DIR/look.sh" </dev/null >>"$FAKE_HOST_DIR/looks"' DEBUG\n`;
+    const launched = (await host.run("srv", trap + script + `trap - DEBUG\n: > "$FAKE_HOST_DIR/go"\n`, "migrate", 15_000)).output;
+    return { launched, looks: (host.file("looks") ?? "").trim().split("\n") };
+  };
+  const HELD_MIGRATOR = `#!/bin/sh\ni=0; while [ ! -e "$FAKE_HOST_DIR/go" ] && [ $i -lt 200 ]; do i=$((i+1)); sleep 0.05; done\necho '{"tool":"tugra-migrate","exit":0,"code":"ok"}'\n`;
+  const templateWith = (root: string) =>
+    `L_TOKEN='${TOKEN}'\nL_HUB='https://hub.example.com'\nL_RELAUNCH='0'\nL_FLAGS='--dry-run'\n${buildLaunchTemplate({ runId: RUN, attempt: 1, root })}`;
+
+  it.each(["script", "template"])("launch %s: a status asked at any moment of the launch says running, never died", async (kind) => {
+    host = new SourceHostFake({ containers: [], migratorSh: HELD_MIGRATOR });
+    const root = join(host.dir, "runs");
+    const script = kind === "template" ? templateWith(root) : buildLaunchScript({ runId: RUN, attempt: 1, hubBase: "https://hub.example.com", token: TOKEN, flags: ["--dry-run"], root });
+    const { launched, looks } = await lookDuringLaunch(script, launcherDir(RUN, 1, root), buildLauncherStatusScript(RUN, 1, root));
+    expect(parseLaunchOutput(launched)).toBe("started");
+    expect([...new Set(looks)]).toEqual(["TUGRA_MIG\trunning"]);
+    await waitFinished(root);
+  });
+
+  it("launch template: a second launch at any moment of the first one starts nothing", async () => {
+    host = new SourceHostFake({ containers: [], migratorSh: HELD_MIGRATOR });
+    const root = join(host.dir, "runs");
+    const { looks } = await lookDuringLaunch(templateWith(root), launcherDir(RUN, 1, root), templateWith(root));
+    expect([...new Set(looks)]).toEqual(["TUGRA_LAUNCH\talready"]);
+    expect(host.file("curl.log")!.trim().split("\n")).toHaveLength(1);
+    await waitFinished(root);
+  });
+
+  it("the runner does nothing until the run is marked as started, and its recorded pid is its own", async () => {
+    host = new SourceHostFake({ containers: [] });
+    const root = join(host.dir, "runs");
+    const dir = launcherDir(RUN, 1, root);
+    const [before] = buildLaunchScript({ runId: RUN, attempt: 1, hubBase: "https://hub.example.com", token: TOKEN, flags: ["--dry-run"], root }).split(': > "$D/started"');
+    const r = await host.run("srv", `${before}ps -o command= -p "$(cat "$D/pid")"; sleep 1.5\n`, "migrate", 15_000);
+    expect(r.output).toContain(`${dir}/run.sh`);
+    expect(host.file("migrator.invocation")).toBeNull();
+    writeFileSync(join(dir, "started"), "");
+    await waitFinished(root);
+    expect(host.file("migrator.invocation")).toContain("TOKEN_IN_ENV: yes");
+  });
+
+  it("a launch cut off before the run is marked as started leaves no token and never runs the migrator", async () => {
+    host = new SourceHostFake({ containers: [] });
+    const root = join(host.dir, "runs");
+    writeFileSync(join(host.dir, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 }); // the runner's wait passes at once
+    const [before] = buildLaunchScript({ runId: RUN, attempt: 1, hubBase: "https://hub.example.com", token: TOKEN, flags: ["--dry-run"], root }).split(': > "$D/started"');
+    await host.run("srv", `${before}wait\n`, "migrate", 15_000);
+    expect(host.file(`runs/${RUN}-1/tok`)).toBeNull();
+    expect(host.file("migrator.invocation")).toBeNull();
+    expect(parseLauncherStatus((await host.run("srv", buildLauncherStatusScript(RUN, 1, root), "migrate", 15_000)).output)).toEqual({ state: "none" });
+    expect(host.file(`runs/${RUN}-1/hub`)).toBe("https://hub.example.com"); // the launch did get that far
+  });
+
   it("the stop script stops only the migrator's own containers", async () => {
     host = new SourceHostFake({
       containers: [

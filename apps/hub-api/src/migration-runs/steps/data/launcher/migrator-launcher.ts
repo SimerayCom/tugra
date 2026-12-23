@@ -54,6 +54,8 @@ const RUN_SH = [
   "#!/bin/sh",
   "# detached runner written by the Tugra hub: reads the token once, drops the file, runs migrator.sh, records the result",
   'D=$1',
+  // a launch that was cut off before it marked the run as started must not leave a run nobody knows about
+  'i=0; while [ ! -e "$D/started" ]; do i=$((i+1)); if [ $i -gt 30 ]; then rm -f "$D/tok"; exit 1; fi; sleep 1; done',
   'T=$(cat "$D/tok"); rm -f "$D/tok"',
   "set --",
   'while IFS= read -r f; do set -- "$@" "$f"; done < "$D/flags"',
@@ -61,6 +63,17 @@ const RUN_SH = [
   'TUGRA_MIGRATION_TOKEN=$T sh "$D/migrator.sh" --hub "$H" "$@" >"$D/out" 2>"$D/err" </dev/null',
   // renamed into place: a reader sees no result or the whole one, never an empty file
   'echo $? >"$D/rc.tmp" && mv "$D/rc.tmp" "$D/rc"',
+];
+
+/**
+ * Starts the runner and marks the run as started. `started` is what makes a run exist for the status script and for a second
+ * launch, and both take a run without a live process for one that died (a second launch then starts it again). So the runner's
+ * pid is on disk before the mark, and never changes after it; the runner waits for the mark before it does anything.
+ */
+const START_RUNNER = [
+  'if command -v setsid >/dev/null 2>&1; then setsid sh "$D/run.sh" "$D" >/dev/null 2>&1 </dev/null & else nohup sh "$D/run.sh" "$D" >/dev/null 2>&1 </dev/null & fi',
+  'echo $! > "$D/pid"',
+  ': > "$D/started"',
 ];
 
 /** Output marker prefixes. */
@@ -118,9 +131,7 @@ export function buildLaunchTemplate(i: { runId: string; attempt: number; root?: 
     `cat > "$D/run.sh" <<'TUGRA_RUN_EOF'`,
     ...RUN_SH,
     "TUGRA_RUN_EOF",
-    ': > "$D/started"',
-    'if command -v setsid >/dev/null 2>&1; then setsid sh "$D/run.sh" "$D" >/dev/null 2>&1 </dev/null & else nohup sh "$D/run.sh" "$D" >/dev/null 2>&1 </dev/null & fi',
-    'echo $! > "$D/pid"',
+    ...START_RUNNER,
     `printf '${LAUNCH_MARK}\\tstarted\\n'`,
     "",
   ].join("\n");
@@ -146,9 +157,7 @@ export function buildLaunchScript(i: LaunchInput): string {
     `cat > "$D/run.sh" <<'TUGRA_RUN_EOF'`,
     ...RUN_SH,
     "TUGRA_RUN_EOF",
-    ': > "$D/started"',
-    'if command -v setsid >/dev/null 2>&1; then setsid sh "$D/run.sh" "$D" >/dev/null 2>&1 </dev/null & else nohup sh "$D/run.sh" "$D" >/dev/null 2>&1 </dev/null & fi',
-    'echo $! > "$D/pid"',
+    ...START_RUNNER,
     `printf '${LAUNCH_MARK}\\tstarted\\n'`,
     "",
   ].join("\n");
