@@ -7,8 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Shared variables for a project or an environment.** Next to the team's own, a variable can apply to one project or to one environment of it. An app gets the team's, then its project's, then its environment's, and its own value always wins.
+- **Previews:** a preview with no deploy for a set number of hours is removed, and the next push brings it back (off by default). A preview can also be limited to pull or merge requests that carry a chosen label: adding the label deploys it, removing it takes the preview down.
+- **Deleting an environment asks first** and names the shared variables that go with it. Deleting a project or an environment that holds shared variables needs the `variables` permission.
+- **Masked logs keep hiding a secret after it was changed or deleted**: in what the app prints until its next deploy, and in the lines the server keeps from before.
 - **A guided migration's freeze and final copy pass on the first try again.** Since beta.18 a step checked its result against what it had read before it acted. The freeze failed at once (`step.post-gate-failed`) with the agent, with the Coolify API when every app was already stopped, and with a manual freeze where the migrator stops the source itself; the final copy failed after every wrap-up. Each time the run waited, with the source stopped, until Retry was pressed. Retry always went on with nothing lost; the cost was the longer downtime. A copy step that starts two object migrations at once now counts both, so neither is started more often than allowed.
-- **Upgrade notes.** The audit log gets a team column and an index; the index covers only new, team-scoped entries, so on a hub with a large audit log the upgrade only reads the log once and writes nothing for the old entries. Deleting a project or environment that holds shared variables now needs the `variables` permission. Masked logs keep hiding a secret after it was changed or deleted; for an app started before the upgrade, from its next deploy.
+- **A guided migration's freeze also stops a source container that keeps restarting**, and keeps watching the sources that were already stopped: if one is started again before the final copy, the check or the switch, the move stops. On the Coolify API path the frozen apps' auto-deploy is switched off for the move and back on when it is aborted, also when the hub restarted in between.
+- **Before the databases are dumped, the migrator stops the apps that write to them**, and an app that ran during the dumps is never reported as copied.
+- **Moving from Dokploy:** its variable references are resolved, the volumes of its Swarm services are copied, a self-hosted GitLab or Gitea keeps its address, a compose project reads its git source from its current provider, and the git submodules setting is carried over (compose apps fetch them too). The import preview flags Dokploy stacks and randomized compose names. A guided move can freeze a Dokploy source through its agent, and a mapped Swarm task is stopped through its service.
+- **Swarm:** a service starts again on the node that holds its data, and an app whose data node is not recorded is not started away from it.
+- **A PM2 move plan** counts the project and environment variables an app would inherit.
+- **A preview is not left on the old server** when a move of its app starts while it is being created.
+- **Team boundaries:** the importer reads servers and runs only in the teams of the person who asks, and a server that moves to another team no longer brings its former team's records with it.
+- **On a hosted hub**, requests that customers cause (favicons, certificate and DNS checks, migration sources) go only to public addresses, and a team's admins see the audit entries of their team.
+- **A migration's data copy** that is asked about in the instant it starts is reported as running; it could be taken for one that died and be started a second time.
+- **The agent log names the real reason** a connection to the hub ended. A ping it could not send, or a message it could not read, was reported as "connection closed by hub".
+- **Starting a migration's data copy twice at the same moment** starts it once. A second start that came while the first was still downloading the migrator used to start a second copy next to it; it now waits up to 30 seconds for the first and re-attaches to it, or says that another start is still under way.
+- **Upgrade notes.** The audit log gets a team column and an index; the index covers only new, team-scoped entries, so on a hub with a large audit log the upgrade only reads the log once and writes nothing for the old entries. Deleting a project or environment that holds shared variables now needs the `variables` permission. Masked logs keep hiding a secret after it was changed or deleted; for an app started before the upgrade, from its next deploy. A guided move from Coolify through its API in which every app was already stopped now needs a live Coolify session at the final copy, the check and the switch, because Tugra checks there that none of them was started again. After a finished move those apps keep auto-deploy switched off in the old Coolify.
 
 ## [0.1.0-beta.102] - 2026-12-23
 
@@ -27,9 +42,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The OIDC sign-in button reaches the hub.** Its start and callback addresses answered 404 because they were served under `/api/v1`, while the panel and the provider call `/auth/oidc` and `/auth/oidc/callback`. The callback now lands on the origin the panel is opened at, as GitHub's does, so it also works when web and hub have separate addresses. The SSO settings now show the redirect URI to register at the provider, and `GET /instance/oidc` returns it as `redirectUri`.
 - **OIDC sign-in uses PKCE** (S256), so providers that require it work; it is sent to every provider.
 - **Signing in with GitHub or OIDC finds the existing account when only the letter case of the email differs.** It used to open a second, empty account. Registering, or changing to, an address that another account already uses in a different letter case is refused.
-- **A migration's data copy** that is asked about in the instant it starts is reported as running; it could be taken for one that died and be started a second time.
-- **The agent log names the real reason** a connection to the hub ended. A ping it could not send, or a message it could not read, was reported as "connection closed by hub".
-- **Starting a migration's data copy twice at the same moment** starts it once. A second start that came while the first was still downloading the migrator used to start a second copy next to it; it now waits up to 30 seconds for the first and re-attaches to it, or says that another start is still under way.
 
 ## [0.1.0-beta.101] - 2026-12-22
 
