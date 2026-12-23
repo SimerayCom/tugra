@@ -1933,6 +1933,7 @@ model Application {
   @@unique([serverId, containerAlias])
   @@unique([registryId, pushImageName])
   @@index([environmentId])
+  @@index([clusterId])
   @@index([parentAppId])
   @@index([clusterId])
 }
