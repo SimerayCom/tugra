@@ -217,6 +217,8 @@ export const TAKEOVER_ISSUES = [
   "container_absent",
   // docker keeps starting Coolify's container again (it crashes): it is in use, so what depends on it is held back like on anything left out
   "container_restarting",
+  /** its container is paused (`docker pause`): in use, not gone, but nothing can be taken over from it */
+  "container_paused",
   "container_changed",
   "volume_unmapped",
   "bind_unmapped",

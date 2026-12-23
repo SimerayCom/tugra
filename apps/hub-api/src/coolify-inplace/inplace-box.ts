@@ -135,6 +135,8 @@ interface Ctr {
   running: boolean;
   /** It keeps crashing and docker starts it again: `State.Running` stays true then, `State.Status` says `restarting`. */
   restarting?: boolean;
+  /** `docker pause`: `State.Running` stays true, `State.Status` says `paused`. */
+  paused?: boolean;
   restart: string;
   mounts: NonNullable<BoxApp["mounts"]>;
   /** What Coolify runs it as (the census's `coolify.type`), whether its proxy serves a domain from it, the host ports it publishes. */
@@ -669,7 +671,7 @@ export class Box implements InPlaceWorld {
       return "";
     }
     if (s.includes("TUGRA_CTR")) {
-      return [...this.apps.map((a) => ({ ref: a.itemRef, id: a.ctrId, name: a.ctrName, image: a.image })), ...this.dbs.map((d) => ({ ref: d.itemRef, id: d.ctrId, name: d.ctrName, image: d.image })), ...this.services.flatMap((v) => v.members.map((m) => ({ ref: v.itemRef, id: m.ctrId, name: m.ctrName, image: m.image })))].map((a) => ["TUGRA_CTR", a.ref, a.id, a.name, a.image, "", this.ctrs.get(a.id)?.restarting ? "restarting" : this.ctrs.get(a.id)?.running ? "running" : "exited"].join("\t")).join("\n");
+      return [...this.apps.map((a) => ({ ref: a.itemRef, id: a.ctrId, name: a.ctrName, image: a.image })), ...this.dbs.map((d) => ({ ref: d.itemRef, id: d.ctrId, name: d.ctrName, image: d.image })), ...this.services.flatMap((v) => v.members.map((m) => ({ ref: v.itemRef, id: m.ctrId, name: m.ctrName, image: m.image })))].map((a) => ["TUGRA_CTR", a.ref, a.id, a.name, a.image, "", this.ctrs.get(a.id)?.restarting ? "restarting" : this.ctrs.get(a.id)?.paused ? "paused" : this.ctrs.get(a.id)?.running ? "running" : "exited"].join("\t")).join("\n");
     }
     if (s.includes("TUGRA_IP_SVCCTR")) {
       const out: string[] = [];

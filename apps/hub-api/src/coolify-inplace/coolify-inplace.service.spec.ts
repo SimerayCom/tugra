@@ -1336,6 +1336,16 @@ describe("databases in the takeover", () => {
     const v = await t.svc.test(ACTOR, p.id);
     expect(v.coolifySide?.blockers.map((b) => b.reason)).toContain("uses_moved_db");
   });
+  it("a database whose container is paused is left out by that name, and the app that uses it is not switched away from it", async () => {
+    const t = withDb();
+    t.box.ctrs.get(pg.ctrId)!.paused = true;
+    t.box.mentions.add("appweb");
+    const p = await plan(t);
+    expect(dbItem(p)).toMatchObject({ skipped: true, issues: ["container_paused"] });
+    await t.svc.test(ACTOR, p.id);
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_box_blocked", reason: "db_left_out" } });
+    expect(t.box.coolifyProxy.running).toBe(true);
+  });
   it("a restarting container next to the running one is not a second candidate: the running one is taken", async () => {
     const t = withDb();
     t.box.ctrs.set(H("9"), { ...t.box.ctrs.get(pg.ctrId)!, name: "pguuid-old", restarting: true });
@@ -2439,7 +2449,7 @@ describe("an app with no domain is part of the takeover", () => {
     expect(v.items.find((i) => i.itemRef === worker.itemRef)?.skipped).toBeUndefined();
     expect(t.box.tugraRunning.has("appwrk")).toBe(false);
   });
-  it.each([["container_changed"], ["container_absent"], ["container_restarting"], ["db_image_differs"]])("an item an earlier plan left out as %s is read again: the takeover is put back and planned anew", async (issue) => {
+  it.each([["container_changed"], ["container_absent"], ["container_restarting"], ["container_paused"], ["db_image_differs"]])("an item an earlier plan left out as %s is read again: the takeover is put back and planned anew", async (issue) => {
     const t = build({ apps: [web, worker] });
     const ids = { runId: "run1", serverId: "srv1", opId: "op1" };
     await t.svc.runPrepare(ACTOR, ids);
