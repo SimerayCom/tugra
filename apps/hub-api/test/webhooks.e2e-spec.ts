@@ -395,7 +395,7 @@ describe("Webhooks / auto-deploy (e2e)", () => {
       expect(res.body.deployed).toBe(false);
     });
 
-    // Last in the file: the deploys it queues reach the agent after it ends, where no other test waits for a clone.
+    // Last in the file, so no later test waits for a clone the deploys it queues may still send.
     it("deliveries that arrive together make one preview per PR, none failing: eight of one PR and four other PRs of the same app", async () => {
       const created = await request(app.getHttpServer())
         .post("/apps")
