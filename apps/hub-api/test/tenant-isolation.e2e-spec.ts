@@ -244,17 +244,25 @@ describe("one customer against another's resources (e2e)", () => {
   };
 
   /** `typed`: ids Bob sent in his attacks. They stand in his own records (his audit log), and tell him nothing he did not write there. */
-  const lists = async (typed: string[]) => {
+  const lists = async (typed: string[], queries = ["", `?teamId=${ann.teamId}`, `?serverId=${hers.server}&appId=${hers.app}&projectId=${hers.project}`]) => {
     const seen: Row[] = [];
     for (const { method, path } of routes) {
       if (method !== "get" || path.includes(":") || path.includes("*")) continue;
-      for (const q of ["", `?teamId=${ann.teamId}`, `?serverId=${hers.server}&appId=${hers.app}&projectId=${hers.project}`]) {
+      for (const q of queries) {
         const r = await send(bob, "get", path + q);
         if (tells(r.text, typed)) seen.push({ status: r.status, route: `GET ${path}${q}`, note: around(r.text, typed) });
       }
     }
     return seen;
   };
+
+  /**
+   * What Bob himself wrote in his attacks. The audit log keeps what a tool was called with, so also the names he typed to confirm;
+   * anywhere else a name of hers is a leak.
+   */
+  const written = () => [...Object.values(hers), ...["db", "app", "cluster", "server", "project", "deployment", "monitor"].flatMap((k) => [`"confirmName":"${ANN}-${k}"`, `"confirmName": "${ANN}-${k}"`])];
+  /** A write that was taken may show something of hers only later, in a list. Asked before Bob is made anew, or it would be gone. */
+  const afterwards = async (by: string) => (await lists(written(), [""])).map((row) => ({ ...row, at: `after ${by}` }));
 
   it("shows nothing of hers in any list, also when her team is asked for", async () => {
     expect(await lists([])).toEqual([]);
@@ -294,6 +302,7 @@ describe("one customer against another's resources (e2e)", () => {
               continue;
             }
             if (ok) {
+              if (r.method !== "get" && r.method !== "head") open.push(...(await afterwards(`${route} ${at}`)));
               await restoreBob();
               const none = compose(r, v, pick, nobody(hers));
               const same = gist(a) === gist(await send(bob, r.method, none.url, none.body, none.query));
@@ -395,6 +404,7 @@ describe("one customer against another's resources (e2e)", () => {
         const row = { tool: `${t.name} ${at}`, note: raw.slice(0, 200) };
         if (tells(raw, [hers[kind(at)!], `${ANN}-${called[about] ?? about}`])) open.push(row);
         else if (!r.error && !r.result?.isError) {
+          open.push(...(await afterwards(row.tool)).map((l) => ({ tool: `${l.at}: ${l.route}`, note: l.note ?? "" })));
           await restoreBob();
           const same = text(r) === text(await attack(nobody(hers)));
           await restoreBob();
@@ -414,8 +424,6 @@ describe("one customer against another's resources (e2e)", () => {
   }, 600_000);
 
   it("still shows nothing of hers in any list, after all the attacks, but the ids Bob typed", async () => {
-    // The audit log keeps what a tool was called with, so also the names he typed to confirm; anywhere else a name of hers is a leak.
-    const confirmed = ["db", "app", "cluster", "server", "project", "deployment", "monitor"].flatMap((k) => [`"confirmName":"${ANN}-${k}"`, `"confirmName": "${ANN}-${k}"`]);
-    expect(await lists([...Object.values(hers), ...confirmed])).toEqual([]);
+    expect(await lists(written())).toEqual([]);
   }, 300_000);
 });
