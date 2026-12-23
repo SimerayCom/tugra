@@ -360,6 +360,13 @@ describe("coolify-host-loop runner: FREEZE (identity-checked stop and unfreeze o
     for (const h of [hosts.a, hosts.b]) expect(h.forbiddenCalls()).toEqual([]);
   });
 
+  it("stops and records a container that keeps restarting, and the hub reads it as recorded", () => {
+    const { world: w, hosts } = world({ containers: { ...containers, b: [{ ...containers.b[0], restarting: true }] } });
+    w.run(buildHostLoopScript(freezeInput(w)));
+    expect(hosts.b.container(C).running).toBe(false);
+    expect(parseReportBody(w.posted()).freeze.get("srv-b")).toMatchObject({ outcome: "done", stopped: { [C]: "stopped" }, recorded: [expect.objectContaining({ id: C })] });
+  });
+
   it("a container that could not be stopped is `failed stop-failed` in the terminal and the exit status, like the hub's own verdict", () => {
     const { world: w, hosts } = world({ containers, failStop: { a: [A] } });
     const r = w.run(buildHostLoopScript(freezeInput(w)));

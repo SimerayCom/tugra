@@ -26,6 +26,8 @@ export interface FakeContainer {
   listedAs?: string;
   ports?: string;
   running: boolean;
+  /** It crashes and its restart policy brings it back: Docker reports the state `restarting`. */
+  restarting?: boolean;
   /** The compose project it belongs to. */
   project?: string;
 }
@@ -84,7 +86,7 @@ function render(tpl, i) {
   tpl = put(tpl, "{{.ID}}", C[i, 2]); tpl = put(tpl, "{{.Id}}", C[i, 2])
   tpl = put(tpl, "{{.Names}}", C[i, 3]); tpl = put(tpl, "{{.Name}}", "/" C[i, 3])
   tpl = put(tpl, "{{.Image}}", shown(i)); tpl = put(tpl, "{{.Config.Image}}", C[i, 4])
-  tpl = put(tpl, "{{.Ports}}", C[i, 6]); tpl = put(tpl, "{{.State}}", C[i, 7] ? "running" : "exited")
+  tpl = put(tpl, "{{.Ports}}", C[i, 6]); tpl = put(tpl, "{{.State}}", C[i, 7] == "restarting" ? C[i, 7] : C[i, 7] ? "running" : "exited")
   return put(tpl, "{{.State.Running}}", C[i, 7] ? "true" : "false")
 }
 function tasks(i) { return S[i, 6] != "" ? S[i, 6] : S[i, 5] }
@@ -141,7 +143,7 @@ BEGIN {
     for (i = 1; i <= nc; i++) {
       if (!find("-a") && !C[i, 7]) continue
       if (filter == "label=com.docker.compose.project") {
-        if (C[i, 8] != "") print C[i, 2] "|" C[i, 3] "|" shown(i) "|" C[i, 6] "|" (C[i, 7] ? "running" : "exited") "|" C[i, 8]
+        if (C[i, 8] != "") print C[i, 2] "|" C[i, 3] "|" shown(i) "|" C[i, 6] "|" (C[i, 7] == "restarting" ? C[i, 7] : C[i, 7] ? "running" : "exited") "|" C[i, 8]
         continue
       }
       if (index(filter, "name=^") == 1 && index(C[i, 3], substr(filter, 7)) != 1) continue
@@ -200,7 +202,7 @@ export class SourceHostFake implements SourceHostPort {
     this.dir = mkdtempSync(join(tmpdir(), "tugra-srchost-"));
     this.write({
       head: ["h", opts.services ? 1 : 0, opts.nodes || 1],
-      containers: opts.containers.map((c) => ["c", c.id, c.name, c.image, c.listedAs, c.ports, c.running, c.project, opts.failStop?.includes(c.id), opts.failStart?.includes(c.id)]),
+      containers: opts.containers.map((c) => ["c", c.id, c.name, c.image, c.listedAs, c.ports, c.restarting ? "restarting" : c.running, c.project, opts.failStop?.includes(c.id), opts.failStart?.includes(c.id)]),
       services: (opts.services ?? []).map((x) => ["s", x.id, x.name, x.image, x.replicas, x.tasks, x.stack, x.lingering, x.global, opts.stuck?.includes(x.id)]),
     });
     writeFileSync(join(this.dir, "calls.log"), "");
@@ -250,7 +252,7 @@ export class SourceHostFake implements SourceHostPort {
   }
 
   containers(): FakeContainer[] {
-    return this.read().containers.map(([, id, name, image, listedAs, ports, running, project]) => ({ id, name, image, ...(listedAs ? { listedAs } : {}), ports, running: running === "1", ...(project ? { project } : {}) }));
+    return this.read().containers.map(([, id, name, image, listedAs, ports, running, project]) => ({ id, name, image, ...(listedAs ? { listedAs } : {}), ports, running: running === "1" || running === "restarting", ...(project ? { project } : {}) }));
   }
 
   services(): FakeService[] {

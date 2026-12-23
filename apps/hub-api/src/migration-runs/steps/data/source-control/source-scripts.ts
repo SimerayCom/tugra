@@ -94,6 +94,9 @@ export interface DiscoveredContainer extends RecordedContainer {
   state: string;
 }
 
+/** Docker states of a container that writes, or will again by itself: one that keeps crashing is `restarting` between two starts. */
+export const isLiveState = (state: string): boolean => state === "running" || state === "restarting";
+
 /** Parse + VALIDATE the discovery output: a line that fails any check is dropped (never trusted). */
 export function parseSourceInspect(output: string, items: readonly InspectTarget[]): DiscoveredContainer[] {
   const refs = new Map(items.map((i) => [i.itemRef, coolifyRefOf(i.itemRef)]));

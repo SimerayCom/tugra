@@ -5,7 +5,7 @@
  *  - it stops ONLY containers it DISCOVERED and RECORDED, by their immutable id, after verifying id + name + image (a recreated
  *    container with the same name is a `mismatch`, never touched); there is no `docker rm`, `kill` or `prune` in it,
  *  - the record is written to the host (`/etc/tugra/migrate/<run>-freeze/record`, a 0700 directory) BEFORE the first stop, and
- *    only containers that are RUNNING at that moment are recorded (a container the owner had stopped is never started again),
+ *    only containers that are running or restarting at that moment are recorded (a container the owner had stopped is never started again),
  *  - a stop-list item no container matches blocks the stop (`unresolved-items`) until the operator, who can look at the host,
  *    attests it on the hub and the script is minted again with `F_ALLOW_UNRESOLVED=1`: fail closed, like the agent controller,
  *  - re-running it is safe: an existing record is re-reported and stopped again (idempotent); `unfreeze` starts exactly the
@@ -101,7 +101,7 @@ discover() {
       [ "$m" = 1 ] || continue
       found=1
       printf 'TUGRA_AT\t%s\tTUGRA_CTR\t%s\t%s\t%s\t%s\t%s\t%s\n' "$F_REF" "$item" "$id" "$name" "$image" "$ports" "$state"
-      if [ "$state" = running ]; then printf '%s\t%s\t%s\t%s\t%s\n' "$item" "$id" "$name" "$image" "$ports" >> "$D/rec.tmp"; fi
+      if [ "$state" = running ] || [ "$state" = restarting ]; then printf '%s\t%s\t%s\t%s\t%s\n' "$item" "$id" "$name" "$image" "$ports" >> "$D/rec.tmp"; fi
     done < "$D/ps.tmp"
     if [ "$found" = 0 ]; then
       fz "unresolved$TAB$item"

@@ -48,6 +48,7 @@ import {
   buildSourceStateScript,
   buildSourceStopScript,
   parseMarks,
+  isLiveState,
   parseSourceInspect,
   parseStartOutput,
   parseStateOutput,
@@ -594,7 +595,7 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
     try {
       let record = obs.record;
       if (!record) {
-        // 1. discover + record identity (only what is RUNNING now: a container that was already stopped is never started again)
+        // 1. discover + record identity (only what is running or restarting now: a container that was already stopped is never started again)
         const writers = await findWriters(run, this.host, runner.serverId, obs.stop, SCRIPT_TIMEOUT_MS);
         if (!writers) return { outcome: "fail", code: DATA_CODES.freezeAgentFailed, params: { reason: "source-not-readable" }, retryable: true };
         // the volume copy finds the node of a service through its running task: at zero in a cluster of several nodes nothing says where the data is
@@ -606,7 +607,7 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
         }
         const found = writers.containers;
         const services = writers.services.filter((s) => s.replicas > 0);
-        const running: RecordedContainer[] = found.filter((c) => c.state === "running").map((c) => ({ id: c.id, name: c.name, image: c.image, ports: c.ports, itemRef: c.itemRef }));
+        const running: RecordedContainer[] = found.filter((c) => isLiveState(c.state)).map((c) => ({ id: c.id, name: c.name, image: c.image, ports: c.ports, itemRef: c.itemRef }));
         const unresolved = obs.stop.filter((s) => ![...found, ...writers.services].some((c) => c.itemRef === s.itemRef));
         if (unresolved.length) {
           // fail closed: a stop-list item no container matched may still be writing under a name this matcher does not know.

@@ -12,6 +12,7 @@ import { RunLeaseLostError, type StepContext, type StepKey } from "../../core/ru
 import type { DataSnapshot, FreezeRecord, SourceApiPort, SourceHostPort, VolumeDataItem } from "./data-contract";
 import { agentRunnerHost } from "./data-logic";
 import { buildStopList, findWriters, type StopItem } from "./freeze.handler";
+import { isLiveState } from "./source-control/source-scripts";
 
 export const WRITER_CODES = {
   restarted: "data.writers-restarted",
@@ -76,7 +77,7 @@ export async function readFrozenWriters(ctx: StepContext, snap: DataSnapshot, de
   try {
     const found = await findWriters(ctx.run, deps.host, runner.serverId, targets, SCRIPT_TIMEOUT_MS);
     if (!found) return { running: [], unknown: targets.length, total: targets.length };
-    const live = [...found.containers.filter((c) => c.state === "running" || c.state === "restarting"), ...found.services.filter((s) => s.replicas > 0), ...found.unsupported.map((itemRef) => ({ itemRef }))];
+    const live = [...found.containers.filter((c) => isLiveState(c.state)), ...found.services.filter((s) => s.replicas > 0), ...found.unsupported.map((itemRef) => ({ itemRef }))];
     const running = [...new Set(live.map((c) => nameOf(c.itemRef)))];
     return { running, runningRefs: [...new Set(live.map((c) => c.itemRef))], unknown: 0, total: targets.length };
   } catch {

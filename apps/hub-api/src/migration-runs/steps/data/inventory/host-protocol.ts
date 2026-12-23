@@ -12,6 +12,7 @@
  * Nothing in this protocol can carry a secret: names, ids, sizes and fixed codes only.
  */
 import type { RecordedContainer } from "../data-contract";
+import { isLiveState } from "../source-control/source-scripts";
 import { VERSION_LABEL_RE } from "../../../../importer/exact-image";
 
 export const AT_MARK = "TUGRA_AT";
@@ -329,7 +330,7 @@ export function parseReportBody(text: string): ParsedReport {
         continue;
       }
       const part = fz(ref);
-      if (state === "running" && part.recorded.length < 2000 && !part.recorded.some((c) => c.id === id)) part.recorded.push({ id, name, image, ports, itemRef });
+      if (isLiveState(state) && part.recorded.length < 2000 && !part.recorded.some((c) => c.id === id)) part.recorded.push({ id, name, image, ports, itemRef });
     } else if (mark === STOP_MARK || mark === START_MARK) {
       const [id, outcome] = a;
       const allowed = mark === STOP_MARK ? ["stopped", "gone", "mismatch", "failed"] : ["started", "gone", "mismatch", "failed"];
