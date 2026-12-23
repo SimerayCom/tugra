@@ -1,6 +1,6 @@
 import { request as httpsRequest } from "node:https";
 import { request as httpRequest } from "node:http";
-import { assertAllowedUrl, guardedLookup } from "./ssrf-guard";
+import { assertAllowedUrl, guardedAgent, guardedLookup } from "./ssrf-guard";
 import { AuthPausedError, retryAfterHeader, type RequestLimits } from "./request-limits";
 import { safeApiMessage } from "./api-message";
 
@@ -154,6 +154,7 @@ function guardedRequest(label: string): RawTransport {
           method: init?.method ?? "GET",
           headers: init?.body !== undefined ? { ...headers, "Content-Length": String(Buffer.byteLength(init.body)) } : headers,
           lookup: guardedLookup,
+          agent: guardedAgent(url),
           timeout: TIMEOUT_MS,
         },
         (res) => {

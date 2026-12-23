@@ -1,8 +1,9 @@
 import { request as httpsRequest } from "node:https";
 import { request as httpRequest } from "node:http";
 import { isIP } from "node:net";
-import { lookup as dnsLookup, type LookupAddress } from "node:dns";
-import { ipv6ToBytes } from "../importer/sources/ssrf-guard";
+import { isPublicIp, publicLookup } from "../common/public-ip";
+
+export { isPublicIp, publicLookup };
 
 /** Largest favicon (and largest slice of a page read to find its <link rel=icon>) the hub will take. */
 export const FAVICON_MAX_BYTES = 100 * 1024;
@@ -27,66 +28,6 @@ export type FaviconTransport = (r: FaviconRequest) => Promise<FaviconResponse>;
 export interface FoundFavicon {
   mime: string;
   data: Buffer;
-}
-
-/**
- * True only for a routable public address. Stricter than the import guard (which allows a private network on
- * purpose): here loopback, private (RFC 1918), shared/CGNAT, link-local, multicast and reserved ranges are all
- * refused, for IPv4 and IPv6, and any IPv4 embedded in an IPv6 form is unwrapped and checked as IPv4.
- */
-export function isPublicIp(ip: string): boolean {
-  const host = ip.replace(/^\[|\]$/g, "");
-  const kind = isIP(host);
-  if (kind === 4) return publicV4(host.split(".").map(Number));
-  if (kind === 6) {
-    const b = ipv6ToBytes(host);
-    if (!b) return false;
-    const zeros = (from: number, to: number) => b.slice(from, to).every((x) => x === 0);
-    if (zeros(0, 16)) return false; // ::
-    if (zeros(0, 15) && b[15] === 1) return false; // ::1
-    if (zeros(0, 10) && b[10] === 0xff && b[11] === 0xff) return publicV4(b.slice(12)); // v4-mapped
-    if (zeros(0, 12)) return publicV4(b.slice(12)); // v4-compatible
-    if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zeros(4, 12)) return publicV4(b.slice(12)); // NAT64
-    if ((b[0] & 0xfe) === 0xfc) return false; // fc00::/7 unique local
-    if (b[0] === 0xfe && (b[1] & 0xc0) === 0x80) return false; // fe80::/10 link-local
-    if (b[0] === 0xfe && (b[1] & 0xc0) === 0xc0) return false; // fec0::/10 site-local (deprecated)
-    if (b[0] === 0xff) return false; // multicast
-    if (b[0] === 0x20 && b[1] === 0x01 && b[2] === 0x0d && b[3] === 0xb8) return false; // documentation
-    return (b[0] & 0xe0) === 0x20; // only global unicast 2000::/3 is routable today
-  }
-  return false;
-}
-
-function publicV4(o: number[]): boolean {
-  if (o.length !== 4 || o.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
-  const [a, b, c] = o;
-  if (a === 0 || a === 10 || a === 127) return false;
-  if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT
-  if (a === 169 && b === 254) return false; // link-local + cloud metadata
-  if (a === 172 && b >= 16 && b <= 31) return false;
-  if (a === 192 && b === 168) return false;
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false; // protocol assignments, documentation
-  if (a === 198 && (b === 18 || b === 19)) return false; // benchmarking
-  if (a === 198 && b === 51 && c === 100) return false; // documentation
-  if (a === 203 && b === 0 && c === 113) return false; // documentation
-  if (a >= 224) return false; // multicast, reserved, broadcast
-  return true;
-}
-
-type LookupCb = (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void;
-
-/** Resolve, refuse the whole name if ANY answer is not public, and pin the connection to a validated address. */
-export function publicLookup(hostname: string, options: unknown, callback: LookupCb): void {
-  dnsLookup(hostname, { all: true, verbatim: true }, (err, resolved) => {
-    if (err) return callback(err, "", 0);
-    const list = resolved as LookupAddress[];
-    if (!list.length) return callback(new Error("no DNS records"), "", 0);
-    if (list.some((a) => !isPublicIp(a.address))) return callback(new Error("blocked-address"), "", 0);
-    if (options && typeof options === "object" && (options as { all?: boolean }).all) {
-      return (callback as unknown as (e: null, r: LookupAddress[]) => void)(null, list);
-    }
-    callback(null, list[0].address, list[0].family);
-  });
 }
 
 const HOST_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -120,6 +61,7 @@ export const realFaviconTransport: FaviconTransport = (r) =>
         method: "GET",
         headers: { Host: r.host, "User-Agent": "tugra-favicon", Accept: "image/*,text/html;q=0.8", "Accept-Encoding": "identity" },
         lookup: publicLookup,
+        agent: false, // never a pooled socket: it would skip the lookup and its checks
         timeout: FAVICON_TIMEOUT_MS,
         ...(https ? { servername: r.host } : {}),
       },

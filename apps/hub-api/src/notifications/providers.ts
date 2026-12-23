@@ -21,7 +21,9 @@ import {
   type MsgLevel,
   type RenderedMessage,
 } from "./rendered-message";
-import { allowPrivateTargets, safeRequest, safeSend } from "./safe-url";
+import { isIP } from "node:net";
+import { isHostedHub } from "../common/public-ip";
+import { allowPrivateTargets, normHost, resolveSafeAddress, safeRequest, safeSend } from "./safe-url";
 
 export type ChannelConfig = Record<string, unknown>;
 
@@ -214,8 +216,12 @@ class GotifyProvider extends NotificationProvider {
 class SmtpProvider extends NotificationProvider {
   readonly type = "smtp";
   async send(config: ChannelConfig, msg: RenderedMessage): Promise<void> {
+    const name = normHost(String(config.host));
+    // Hosted: the host was checked when the channel was saved, but its DNS may have changed since, so dial the address checked now.
+    const pinned = isHostedHub() ? await resolveSafeAddress(name, { allowPrivate: false }) : null;
     const transport = nodemailer.createTransport({
-      host: String(config.host),
+      host: pinned ?? String(config.host),
+      ...(pinned && isIP(name) === 0 ? { tls: { servername: name } } : {}),
       port: Number(config.port ?? 587),
       secure: Boolean(config.secure ?? false),
       auth: config.user ? { user: String(config.user), pass: String(config.pass ?? "") } : undefined,

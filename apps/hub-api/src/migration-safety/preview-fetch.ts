@@ -3,6 +3,7 @@ import { request as httpRequest } from "node:http";
 import { isIP } from "node:net";
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import { isAlwaysBlockedIp, isPublicIp } from "../common/observed-ip";
+import { isHostedHub, isPublicIp as isStrictlyPublicIp } from "../common/public-ip";
 import { assertAllowedUrl, guardedLookup, isBlockedIp } from "../importer/sources/ssrf-guard";
 import { CUTOVER_HOSTNAME_RE, PROBE_PATH_RE } from "../cutover/cutover.logic";
 import { EMPTY_SAMPLE, samplePage, type PageSample } from "./verify-compare";
@@ -46,7 +47,7 @@ function pinnedLookup(ip: string) {
   };
 }
 
-const isPublicAddress = (ip: string): boolean => isPublicIp(ip) && !isAlwaysBlockedIp(ip);
+const isPublicAddress = (ip: string): boolean => isPublicIp(ip) && !isAlwaysBlockedIp(ip) && (!isHostedHub() || isStrictlyPublicIp(ip));
 
 /** A `lookup` that resolves the name and refuses it when ANY answer is not a public address (private, loopback, link-local, CGNAT, metadata). */
 export function publicOnlyLookup(hostname: string, options: unknown, cb: LookupCb): void {

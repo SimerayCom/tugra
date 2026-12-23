@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
-import { assertSafeUrl, SsrfError } from "../notifications/safe-url";
+import { isHostedHub } from "../common/public-ip";
+import { assertSafeUrl, safeRequest, SsrfError } from "../notifications/safe-url";
 
 const VAULT_TIMEOUT_MS = 15_000;
 
@@ -8,6 +9,7 @@ const VAULT_TIMEOUT_MS = 15_000;
 // call so a DNS record that flips to an internal address is caught (a narrow TOCTOU remains vs fetch's own
 // resolve — pinning the socket like notifications/safeSend is a follow-up hardening for the GET path).
 const VAULT_SSRF_OPTS = { allowPrivate: true } as const;
+const VAULT_MAX_BYTES = 2 * 1024 * 1024; // Vault itself refuses a secret over 1 MiB
 
 /** A Vault API failure. `status` 0 = network/timeout (the request never completed). The token is NEVER
  *  interpolated into the message — a leaked exception must not reveal the credential from the request. */
@@ -116,6 +118,21 @@ export class VaultApiClient {
     } catch (e) {
       if (e instanceof SsrfError) throw new VaultApiError("the store address is not allowed (loopback/link-local/metadata are blocked)", 0);
       throw new VaultApiError(`could not reach the Vault store at ${base}`, 0);
+    }
+    if (isHostedHub()) {
+      // Dial the address that was checked, so the name cannot point somewhere else a moment later.
+      try {
+        const res = await safeRequest(url, "", { "X-Vault-Token": token, Accept: "application/json" }, { ...VAULT_SSRF_OPTS, method: "GET", maxBytes: VAULT_MAX_BYTES, signal: AbortSignal.timeout(VAULT_TIMEOUT_MS) });
+        let body: unknown;
+        try {
+          body = JSON.parse(res.body);
+        } catch {
+          body = undefined;
+        }
+        return { status: res.status, body };
+      } catch {
+        throw new VaultApiError(`could not reach the Vault store at ${base}`, 0);
+      }
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), VAULT_TIMEOUT_MS);

@@ -14,6 +14,7 @@ import {
   resolveClientIp,
   type ClientIpPolicy,
 } from "@tugra/shared";
+import { isHostedHub, isPublicIp as isStrictlyPublicIp } from "./public-ip";
 
 // The pure address helpers and the trust algorithm live in @tugra/shared (single source of truth, also used by the
 // web server's forwarded-header guard). This module keeps the env-reading wrappers the hub calls.
@@ -91,6 +92,7 @@ export function isPrivateNetworkIp(ip: string): boolean {
  */
 export function isSsrfSafeIp(ip: string, allowPrivate: boolean): boolean {
   if (isAlwaysBlockedIp(ip)) return false;
+  if (isHostedHub() && !isStrictlyPublicIp(ip)) return false; // the toggle is for an operator's own network
   if (!allowPrivate && isPrivateNetworkIp(ip)) return false;
   return true;
 }

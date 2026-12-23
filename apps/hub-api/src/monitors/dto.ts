@@ -1,7 +1,6 @@
-import net from "node:net";
 import { z } from "zod";
 import { guardedRecord } from "../common/zod-record";
-import { isPctMetric } from "./checkers";
+import { isPctMetric, validResolver } from "./checkers";
 
 export const METRIC_KINDS = ["DISK", "CPU", "MEM", "LOAD1", "LOAD5", "LOAD15", "TEMP", "NET"] as const;
 
@@ -19,15 +18,6 @@ export const MonitorHeadersSchema = guardedRecord(HeaderName, HeaderValue)
 
 /** "200", "200-299" — an accepted HTTP status code or range. */
 export const StatusRangeSchema = z.string().regex(/^[1-5]\d{2}(-[1-5]\d{2})?$/, "use 200 or 200-299");
-
-/** A resolver address: an IP, optionally with a port ("1.1.1.1", "1.1.1.1:5353", "[::1]:53"). */
-function validResolver(v: string): boolean {
-  const bracket = /^\[([^\]]+)\](?::(\d{1,5}))?$/.exec(v);
-  if (bracket) return net.isIPv6(bracket[1]);
-  if (net.isIP(v)) return true;
-  const m = /^([^:]+):(\d{1,5})$/.exec(v);
-  return !!m && net.isIPv4(m[1]);
-}
 
 /** Options shared by create and update (all optional). */
 const optionsShape = {

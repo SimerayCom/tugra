@@ -111,6 +111,10 @@ export type SafeMethod = "GET" | "POST" | "PUT";
 export interface SafeRequestOpts extends SsrfOpts {
   /** Default POST. Matrix needs PUT (send) and GET (alias lookup). */
   method?: SafeMethod;
+  /** Largest response body kept. Default 64 KiB. */
+  maxBytes?: number;
+  /** Ends the whole exchange, also one whose answer trickles in (the 10 s timeout only notices silence). */
+  signal?: AbortSignal;
 }
 
 export interface SafeResponse {
@@ -148,6 +152,7 @@ export async function safeRequest(
   const addr = await resolveSafeAddress(hostname, opts);
   const mod = isHttps ? https : http;
   const method = opts.method ?? "POST";
+  const maxBytes = opts.maxBytes ?? MAX_RESPONSE_BYTES;
   return new Promise<SafeResponse>((resolve, reject) => {
     const req = mod.request(
       {
@@ -158,17 +163,18 @@ export async function safeRequest(
         path: `${url.pathname}${url.search}`,
         headers: { ...headers, host: url.host }, // preserve vhost routing to the original name
         timeout: 10_000,
+        ...(opts.signal ? { signal: opts.signal } : {}),
       },
       (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
         res.on("data", (c: Buffer) => {
-          if (size < MAX_RESPONSE_BYTES) {
+          if (size < maxBytes) {
             chunks.push(c);
             size += c.length;
           }
         });
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8").slice(0, MAX_RESPONSE_BYTES) }));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8").slice(0, maxBytes) }));
         res.on("error", reject);
       },
     );

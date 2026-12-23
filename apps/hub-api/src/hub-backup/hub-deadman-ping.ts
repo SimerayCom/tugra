@@ -49,7 +49,7 @@ export function pingOnce(raw: string): Promise<PingResult> {
       resolve(r);
     };
     const doRequest = u.protocol === "https:" ? httpsRequest : httpRequest;
-    const req = doRequest(u, { method: "GET", lookup: guardedLookup, headers: { "User-Agent": "tugra-hub-checkin" } }, (res) => {
+    const req = doRequest(u, { method: "GET", lookup: guardedLookup, agent: false, headers: { "User-Agent": "tugra-hub-checkin" } }, (res) => {
       const status = res.statusCode ?? 0;
       res.resume();
       if (status >= 300 && status < 400) return finish({ ok: false, status, error: "redirect-refused" });

@@ -4,6 +4,7 @@ import https from "node:https";
 import { execFile } from "node:child_process";
 import { Resolver } from "node:dns/promises";
 import type { Monitor } from "@prisma/client";
+import { customerAddress, customerTarget, isHostedHub, isPublicIp, NOT_PUBLIC, PUBLIC_RESOLVERS } from "../common/public-ip";
 import { cloudflareCause, cloudflareSummary } from "./cloudflare";
 
 export interface CheckResult {
@@ -80,7 +81,8 @@ function requestOnce(
     const lib = url.protocol === "https:" ? https : http;
     const req = lib.request(
       url,
-      { method, headers, signal, ...(url.protocol === "https:" ? { rejectUnauthorized: !ignoreTls } : {}) },
+      // never a pooled socket: one kept open for the same host by another caller would skip the address checks of this request
+      { method, headers, signal, agent: false, ...customerTarget(url.hostname), ...(url.protocol === "https:" ? { rejectUnauthorized: !ignoreTls } : {}) },
       (res) => {
         const base = {
           status: res.statusCode ?? 0,
@@ -202,7 +204,14 @@ export const tcpCheck: Checker = (m) =>
   new Promise<CheckResult>((resolve) => {
     const start = Date.now();
     const [host, portStr] = m.target.split(":");
-    const sock = net.connect({ host, port: Number(portStr) });
+    let guard: ReturnType<typeof customerTarget>;
+    try {
+      guard = customerTarget(host);
+    } catch (e) {
+      resolve({ up: false, ms: 0, msg: reasonOf(e) });
+      return;
+    }
+    const sock = net.connect({ host, port: Number(portStr), ...guard });
     const done = (up: boolean, msg: string) => {
       sock.destroy();
       resolve({ up, ms: Date.now() - start, msg });
@@ -216,15 +225,18 @@ export const tcpCheck: Checker = (m) =>
 /** A hostname or IP literal that is safe to hand to the `ping` binary as a plain argument. */
 export const PING_HOST_RE = /^[A-Za-z0-9][A-Za-z0-9.:_-]{0,252}$/;
 
-export const pingCheck: Checker = (m) =>
-  new Promise<CheckResult>((resolve) => {
+export const pingCheck: Checker = async (m) => {
+  if (!PING_HOST_RE.test(m.target)) return { up: false, ms: 0, msg: "invalid host" };
+  let host: string;
+  try {
+    host = await customerAddress(m.target);
+  } catch (e) {
+    return { up: false, ms: 0, msg: reasonOf(e) };
+  }
+  return new Promise<CheckResult>((resolve) => {
     const start = Date.now();
-    if (!PING_HOST_RE.test(m.target)) {
-      resolve({ up: false, ms: 0, msg: "invalid host" });
-      return;
-    }
     const wait = String(Math.max(1, Math.ceil(m.timeoutMs / 1000)));
-    execFile("ping", ["-c", "1", "-W", wait, m.target], { timeout: m.timeoutMs + 2000 }, (err, stdout) => {
+    execFile("ping", ["-c", "1", "-W", wait, host], { timeout: m.timeoutMs + 2000 }, (err, stdout) => {
       const took = /time[=<]\s*([\d.]+)\s*ms/i.exec(String(stdout));
       const ms = took ? Math.round(Number(took[1])) : Date.now() - start;
       if (!err) return resolve({ up: true, ms, msg: "reply received" });
@@ -234,8 +246,22 @@ export const pingCheck: Checker = (m) =>
       resolve({ up: false, ms: Date.now() - start, msg: "no reply" });
     });
   });
+};
 
 const DNS_TYPES = new Set(["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV", "CAA", "PTR"]);
+
+/**
+ * A resolver address: an IP, optionally with a port ("1.1.1.1", "1.1.1.1:5353", "[::1]:53"). Port 0 must never reach
+ * `setServers`: Node aborts the whole process on it, which no try/catch can stop.
+ */
+export function validResolver(v: string): boolean {
+  if (net.isIP(v)) return true;
+  const m = /^(?:\[([^\]]+)\]|([^:]+))(?::(\d{1,5}))?$/.exec(v);
+  if (!m || (m[3] !== undefined && (Number(m[3]) < 1 || Number(m[3]) > 65535))) return false;
+  return m[1] !== undefined ? net.isIPv6(m[1]) : net.isIPv4(m[2]);
+}
+
+const serverIp = (s: string): string => /^\[(.+)\]/.exec(s)?.[1] ?? (s.split(":").length === 2 ? s.split(":")[0] : s);
 
 /** Flatten any resolver answer shape to comparable strings. */
 export function dnsAnswers(type: string, answer: unknown): string[] {
@@ -257,9 +283,13 @@ export const dnsCheck: Checker = async (m) => {
   const start = Date.now();
   const type = (m.dnsRecordType ?? "A").toUpperCase();
   if (!DNS_TYPES.has(type)) return { up: false, ms: 0, msg: `unsupported record type ${type}` };
+  if (m.dnsServer && !validResolver(m.dnsServer)) return { up: false, ms: 0, msg: "invalid DNS server" };
   try {
     const resolver = new Resolver({ timeout: Math.max(1000, m.timeoutMs), tries: 1 });
     if (m.dnsServer) resolver.setServers([m.dnsServer]);
+    else if (isHostedHub()) resolver.setServers(PUBLIC_RESOLVERS);
+    // getServers() gives the parsed form ("1.1.1.1", "1.1.1.1:5353", "[2606:4700::1111]:5353"), so the check sees what is dialled
+    if (isHostedHub() && !resolver.getServers().every((s) => isPublicIp(serverIp(s)))) return { up: false, ms: 0, msg: NOT_PUBLIC };
     const answer = await resolver.resolve(m.target, type as "A");
     const values = dnsAnswers(type, answer);
     const ms = Date.now() - start;

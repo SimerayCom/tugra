@@ -1,6 +1,6 @@
 import { request as httpsRequest } from "node:https";
 import { request as httpRequest } from "node:http";
-import { assertAllowedUrl, guardedLookup } from "./ssrf-guard";
+import { assertAllowedUrl, guardedAgent, guardedLookup } from "./ssrf-guard";
 import { AuthPausedError, RateLimitedError, coolifyLimits, retryAfterHeader, type RequestLimits } from "./request-limits";
 import { runningCommitOf } from "./coolify-map";
 
@@ -301,6 +301,7 @@ export class GuardedHttpTransport implements CoolifyControlTransport {
             ...(sent !== null ? { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(sent)) } : method === "POST" || method === "PATCH" ? { "Content-Length": "0" } : {}),
           },
           lookup: guardedLookup,
+          agent: guardedAgent(url),
           timeout: TIMEOUT_MS,
         },
         (res) => {

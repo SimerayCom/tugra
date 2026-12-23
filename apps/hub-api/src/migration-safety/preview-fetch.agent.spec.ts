@@ -12,8 +12,8 @@ const fakeRequest = (opts: Record<string, unknown>, cb: (res: unknown) => void) 
   };
   return req;
 };
-jest.mock("node:http", () => ({ request: (o: Record<string, unknown>, cb: (r: unknown) => void) => fakeRequest(o, cb) }));
-jest.mock("node:https", () => ({ request: (o: Record<string, unknown>, cb: (r: unknown) => void) => fakeRequest(o, cb) }));
+jest.mock("node:http", () => ({ ...jest.requireActual("node:http"), request: (o: Record<string, unknown>, cb: (r: unknown) => void) => fakeRequest(o, cb) }));
+jest.mock("node:https", () => ({ ...jest.requireActual("node:https"), request: (o: Record<string, unknown>, cb: (r: unknown) => void) => fakeRequest(o, cb) }));
 import { realTransport } from "./preview-fetch";
 
 describe("r2: a probe never rides a pooled socket", () => {

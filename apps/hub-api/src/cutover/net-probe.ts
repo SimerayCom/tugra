@@ -4,6 +4,7 @@ import * as http from "node:http";
 import * as https from "node:https";
 import { isIP } from "node:net";
 import { isPublicIp, isAlwaysBlockedIp } from "../common/observed-ip";
+import { isHostedHub, isPublicIp as isStrictlyPublicIp } from "../common/public-ip";
 
 /** Result of an SNI handshake against a specific IP (no DNS involved). */
 export interface SniProbe {
@@ -41,6 +42,7 @@ function field(v: unknown): string | null {
  */
 export function probeSslAt(ip: string, servername: string, o: { port?: number; timeoutMs?: number; ca?: string } = {}): Promise<SniProbe> {
   const empty: SniProbe = { ok: false, issuer: null, subjectCN: null, sans: [], validTo: null, daysRemaining: null };
+  if (isHostedHub() && !isStrictlyPublicIp(ip)) return Promise.resolve({ ...empty, reason: "connect" });
   return new Promise((resolve) => {
     let settled = false;
     const done = (p: SniProbe) => {
@@ -82,6 +84,7 @@ export function probeSslAt(ip: string, servername: string, o: { port?: number; t
  * 4 KiB of body read before the socket is aborted. `traefik404` is true for Traefik's own "no router matched" body.
  */
 export function probeHttpAt(ip: string, host: string, o: { tls: boolean; path?: string; timeoutMs?: number; port?: number }): Promise<HttpProbe> {
+  if (isHostedHub() && !isStrictlyPublicIp(ip)) return Promise.resolve({ status: null, traefik404: false, location: null, reason: "blocked" });
   return new Promise((resolve) => {
     let settled = false;
     const finish = (p: HttpProbe) => {

@@ -9,6 +9,7 @@ import { AUTH_401_TRIP, LimitsRegistry, type Clock } from "./request-limits";
 jest.mock("./ssrf-guard", () => ({
   assertAllowedUrl: (raw: string) => new URL(raw),
   guardedLookup: undefined,
+  guardedAgent: () => undefined,
 }));
 
 class FakeClock implements Clock {

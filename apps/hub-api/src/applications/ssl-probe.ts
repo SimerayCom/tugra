@@ -1,4 +1,5 @@
 import { connect } from "node:tls";
+import { customerTarget } from "../common/public-ip";
 
 /** "none" = the domain is not meant to serve TLS (http-only), so there is no certificate to judge. */
 export type SslState = "ok" | "expiring" | "error" | "none";
@@ -22,6 +23,12 @@ export function sslState(daysRemaining: number): "ok" | "expiring" {
 export function probeSsl(host: string, timeoutMs = 4000): Promise<SslStatus> {
   return new Promise<SslStatus>((resolve) => {
     const fail = (): void => resolve({ state: "error", daysRemaining: null, validTo: null, issuer: null });
+    let guard: ReturnType<typeof customerTarget>;
+    try {
+      guard = customerTarget(host);
+    } catch {
+      return fail();
+    }
     let settled = false;
     const done = (s: SslStatus): void => {
       if (settled) return;
@@ -29,7 +36,7 @@ export function probeSsl(host: string, timeoutMs = 4000): Promise<SslStatus> {
       socket.destroy();
       resolve(s);
     };
-    const socket = connect({ host, port: 443, servername: host, timeout: timeoutMs }, () => {
+    const socket = connect({ host, port: 443, servername: host, timeout: timeoutMs, ...guard }, () => {
       const cert = socket.getPeerCertificate();
       if (!cert || !cert.valid_to) return done({ state: "error", daysRemaining: null, validTo: null, issuer: null });
       const validTo = new Date(cert.valid_to);

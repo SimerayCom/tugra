@@ -1,11 +1,12 @@
 import { Injectable } from "@nestjs/common";
 import { promises as dns } from "node:dns";
 import { isAlwaysBlockedIp, isPublicIp } from "../common/observed-ip";
+import { isHostedHub, isPublicIp as isStrictlyPublicIp, PUBLIC_RESOLVERS } from "../common/public-ip";
 
 /** A resolver answer that says what it knows: an empty list is an answer (the name has no such record), `ok: false` is a timeout or a failure (unknown). */
 export type Observed = { ok: true; addresses: string[] } | { ok: false };
 /** Only addresses the public internet can reach are queried: a nameserver name that points at a private, loopback or link-local address is never asked. */
-const publicOnly = (ips: string[]): string[] => ips.filter((ip) => isPublicIp(ip) && !isAlwaysBlockedIp(ip));
+const publicOnly = (ips: string[]): string[] => ips.filter((ip) => isPublicIp(ip) && !isAlwaysBlockedIp(ip) && (!isHostedHub() || isStrictlyPublicIp(ip)));
 
 /**
  * A thin, injectable wrapper over the system resolver so DnsAutomationService.verify can do a real public-DNS
@@ -16,15 +17,15 @@ const publicOnly = (ips: string[]): string[] => ips.filter((ip) => isPublicIp(ip
 @Injectable()
 export class DnsLookupService {
   async resolve4(hostname: string): Promise<string[]> {
-    return this.safe(() => dns.resolve4(hostname));
+    return this.safe(() => this.system().resolve4(hostname));
   }
 
   async resolve6(hostname: string): Promise<string[]> {
-    return this.safe(() => dns.resolve6(hostname));
+    return this.safe(() => this.system().resolve6(hostname));
   }
 
   async resolveCname(hostname: string): Promise<string[]> {
-    return this.safe(() => dns.resolveCname(hostname));
+    return this.safe(() => this.system().resolveCname(hostname));
   }
 
   /** The CAA values (`flags tag "value"`) in force at `hostname`: the nearest name (itself, then its parents) that has any. */
@@ -39,7 +40,7 @@ export class DnsLookupService {
 
   protected async caaRows(name: string): Promise<Array<{ critical?: number; issue?: string; issuewild?: string; iodef?: string }>> {
     try {
-      return await dns.resolveCaa(name);
+      return await this.system().resolveCaa(name);
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code === "ENOTFOUND" || code === "ENODATA" || code === "NXDOMAIN") return [];
@@ -50,7 +51,7 @@ export class DnsLookupService {
   /** A/AAAA answers with their TTL as the (caching) system resolver reports it. NOTE the TTL decays in the cache —
    *  use {@link resolveAuthoritative} when the real configured TTL matters. */
   async resolveWithTtl(hostname: string, type: "A" | "AAAA"): Promise<Array<{ address: string; ttl: number }>> {
-    return this.safeRows(() => (type === "A" ? dns.resolve4(hostname, { ttl: true }) : dns.resolve6(hostname, { ttl: true })));
+    return this.safeRows(() => (type === "A" ? this.system().resolve4(hostname, { ttl: true }) : this.system().resolve6(hostname, { ttl: true })));
   }
 
   /**
@@ -62,11 +63,11 @@ export class DnsLookupService {
     const labels = hostname.split(".");
     let ns: string[] = [];
     for (let i = 0; i <= labels.length - 2 && ns.length === 0; i++) {
-      ns = await this.safe(() => dns.resolveNs(labels.slice(i).join(".")));
+      ns = await this.safe(() => this.system().resolveNs(labels.slice(i).join(".")));
     }
     if (ns.length === 0) return { addresses: [], ttl: null, ns: [] };
     const ips: string[] = [];
-    for (const n of ns.slice(0, 4)) ips.push(...publicOnly(await this.safe(() => dns.resolve4(n))));
+    for (const n of ns.slice(0, 4)) ips.push(...publicOnly(await this.safe(() => this.system().resolve4(n))));
     if (ips.length === 0) return { addresses: [], ttl: null, ns };
     const r = this.makeResolver(ips.slice(0, 4));
     const rows = await this.safeRows(() => (type === "A" ? r.resolve4(hostname, { ttl: true }) : r.resolve6(hostname, { ttl: true })));
@@ -91,12 +92,12 @@ export class DnsLookupService {
     let ns: string[] = [];
     const labels = hostname.split(".");
     try {
-      for (let i = 0; i <= labels.length - 2 && ns.length === 0; i++) ns = await this.safe(() => dns.resolveNs(labels.slice(i).join(".")));
+      for (let i = 0; i <= labels.length - 2 && ns.length === 0; i++) ns = await this.safe(() => this.system().resolveNs(labels.slice(i).join(".")));
     } catch {
       return { public: pub, authoritative: { ok: false, ns: [] } };
     }
     const ips: string[] = [];
-    for (const n of ns.slice(0, 4)) ips.push(...publicOnly(await this.safe(() => dns.resolve4(n)).catch(() => [])));
+    for (const n of ns.slice(0, 4)) ips.push(...publicOnly(await this.safe(() => this.system().resolve4(n)).catch(() => [])));
     if (ips.length === 0) return { public: pub, authoritative: { ok: false, ns } };
     const answers = await Promise.all(ips.slice(0, 4).map((ip) => ask(this.makeResolver([ip]))));
     const ok = answers.filter((a): a is { ok: true; addresses: string[] } => a.ok);
@@ -113,7 +114,7 @@ export class DnsLookupService {
     for (let i = 0; i <= labels.length - 2; i++) {
       const name = labels.slice(i).join(".");
       try {
-        const ns = await dns.resolveNs(name);
+        const ns = await this.system().resolveNs(name);
         if (ns.length > 0) return { ok: true, apex: name, ns: ns.map((n) => n.toLowerCase().replace(/\.$/, "")) };
       } catch (e) {
         const code = (e as NodeJS.ErrnoException).code;
@@ -132,6 +133,14 @@ export class DnsLookupService {
       out[ip] = await this.safe(() => (type === "A" ? r.resolve4(hostname) : r.resolve6(hostname))).catch(() => []);
     }
     return out;
+  }
+
+  /** The system resolver; on a hosted hub the public ones, so a customer's name is never answered from the hub's own network. */
+  private system(): Pick<dns.Resolver, "resolve4" | "resolve6" | "resolveCname" | "resolveCaa" | "resolveNs"> {
+    if (!isHostedHub()) return dns;
+    const r = new dns.Resolver({ timeout: 4000, tries: 2 });
+    r.setServers(PUBLIC_RESOLVERS);
+    return r;
   }
 
   /** Test seam: a Resolver pointed at the given servers. */

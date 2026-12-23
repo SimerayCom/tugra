@@ -97,7 +97,7 @@ describe("ImporterService.previewServices over the agent source: what the sealed
       application: { findMany: jest.fn().mockResolvedValue([]) },
       server: { findMany: jest.fn().mockResolvedValue([]) },
     };
-    const access = { requirePermission: jest.fn(), requireRole: jest.fn() };
+    const access = { requirePermission: jest.fn(), requireRole: jest.fn(), teamIds: jest.fn(async () => ["t1"]) };
     const sources = { createAgent: jest.fn(() => m.source), finishAgentRun: jest.fn() };
     const svc = new ImporterService({} as never, prisma as never, { encrypt: (s: string) => s, decrypt: (s: string) => s } as never, access as never, { log: jest.fn() } as never, sources as never);
     return { svc, ...m };
