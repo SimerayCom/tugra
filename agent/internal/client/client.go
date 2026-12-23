@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"sort"
 	"sync"
@@ -787,6 +788,17 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 		defer pt.Stop()
 		primaryTick = pt.C
 	}
+	// A write that finds the socket already closed is a consequence: the reader knows why it went down.
+	sendFailed := func(err error) error {
+		if errors.Is(err, net.ErrClosed) {
+			select {
+			case <-readerDone:
+				return live.ended(readerErr)
+			case <-time.After(endWait):
+			}
+		}
+		return live.cause(err)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -807,15 +819,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			}
 			return ctx.Err()
 		case <-readerDone:
-			// The watchdog aborted the socket: report its reason, not the read error the abort caused.
-			if err := live.deadErr(); err != nil {
-				return err
-			}
-			// The reason (close code / reset / timeout) tells a hub that closed the socket from a proxy or network path that dropped it.
-			if readerErr != nil {
-				return fmt.Errorf("connection closed by hub: %w", readerErr)
-			}
-			return errors.New("connection closed by hub")
+			return live.ended(readerErr)
 		case <-hostTicker.C:
 			sendHostInfo()
 		case <-ticker.C:
@@ -823,11 +827,11 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				// A busy write slot (a big result is draining) just skips this beat: liveness is the watchdog's job, and
 				// a stalled socket is closed by the sender itself.
 				if err := sendBestEffort(protocol.Metrics{Type: "metrics", Sample: sample}); err != nil && !errors.Is(err, errSlotBusy) {
-					return live.cause(err)
+					return sendFailed(err)
 				}
 			}
 			if err := sendBestEffort(protocol.Heartbeat{Type: "heartbeat", Ts: time.Now().UnixMilli()}); err != nil && !errors.Is(err, errSlotBusy) {
-				return live.cause(err)
+				return sendFailed(err)
 			}
 		}
 	}

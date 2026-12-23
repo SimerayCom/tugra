@@ -51,6 +51,14 @@ type liveness struct {
 	base time.Time
 	last atomic.Int64 // time.Since(base) of the last inbound frame
 	dead atomic.Pointer[error]
+	ping atomic.Pointer[pingTry] // the latest ping of ours
+}
+
+// pingTry is one ping; err and took are written before done closes.
+type pingTry struct {
+	done chan struct{}
+	err  error
+	took time.Duration
 }
 
 func newLiveness() *liveness { return &liveness{base: time.Now()} }
@@ -80,6 +88,42 @@ func (l *liveness) deadErr() error {
 	return nil
 }
 
+// endWait bounds how long a session that is ending waits for the goroutine that knows why. The socket is closed by then, so
+// that goroutine is on its way out.
+const endWait = time.Second
+
+// ended turns the error the socket reader stopped with into the reason the session ends. Only a close frame or a connection
+// that broke is reported as closed by the hub: the agent closes the socket too (a ping or a pong that could not be written
+// in time, a message it cannot read), and blaming the hub for that sends whoever reads the log to the wrong machine.
+func (l *liveness) ended(readErr error) error {
+	if d := l.deadErr(); d != nil {
+		return d
+	}
+	if readErr == nil {
+		return errors.New("connection closed by hub")
+	}
+	var netErr net.Error
+	switch {
+	case errors.Is(readErr, net.ErrClosed):
+		// Closed on this side with no recorded cause: the library does that when a control frame cannot be written in time.
+		if p := l.ping.Load(); p != nil {
+			select {
+			case <-p.done:
+				if errors.Is(p.err, context.DeadlineExceeded) {
+					l.fail(fmt.Errorf("hub link stalled: a ping could not be sent in %s; reconnecting: %w", p.took.Round(time.Millisecond), p.err))
+					return l.deadErr()
+				}
+			case <-time.After(endWait):
+			}
+		}
+	case websocket.CloseStatus(readErr) != -1, errors.Is(readErr, io.EOF), errors.Is(readErr, io.ErrUnexpectedEOF),
+		errors.As(readErr, &netErr) && !errors.Is(readErr, context.DeadlineExceeded):
+		// The code or network error tells a hub that closed the socket from a proxy or network path that dropped it.
+		return fmt.Errorf("connection closed by hub: %w", readErr)
+	}
+	return fmt.Errorf("hub connection ended by the agent: %w", readErr)
+}
+
 // watch pings the hub on schedule and, once the socket has been silent for the idle timeout, records the reason (deadErr)
 // and then aborts the socket without a close handshake (the peer cannot answer one). The reason is stored BEFORE the
 // abort, so the read error the abort causes can never mask it, and watch only returns after the abort is done, so the
@@ -104,13 +148,18 @@ func (l *liveness) watch(ctx context.Context, conn *websocket.Conn, ka keepalive
 			continue
 		}
 		lastPing = time.Now()
+		try := &pingTry{done: make(chan struct{})}
+		l.ping.Store(try)
 		go func() {
 			defer pinging.Store(false)
+			defer close(try.done)
 			pctx, cancel := context.WithTimeout(ctx, ka.pingEvery)
 			defer cancel()
 			// The pong (or any other frame) is what the idle check reads; a failed ping needs no handling here. Its write
-			// is bounded by pctx, so a blocked one closes the socket instead of leaking.
-			_ = conn.Ping(pctx)
+			// is bounded by pctx, so a blocked one closes the socket instead of leaking; ended reads the result to say so.
+			start := time.Now()
+			try.err = conn.Ping(pctx)
+			try.took = time.Since(start)
 		}()
 	}
 }
@@ -245,7 +294,8 @@ func (s *sender) write(b []byte) error {
 }
 
 // readJSON is wsjson.Read that also reports progress: touch is called when a message starts and for every chunk of it,
-// so a large message still arriving over a slow link is not mistaken for silence.
+// so a large message still arriving over a slow link is not mistaken for silence. The library passes a
+// message that the connection cut off at a frame boundary on as a complete one: JSON that just stops is that case, not a bad message.
 func readJSON(ctx context.Context, conn *websocket.Conn, v any, touch func()) error {
 	_, r, err := conn.Reader(ctx)
 	if err != nil {
@@ -257,6 +307,10 @@ func readJSON(ctx context.Context, conn *websocket.Conn, v any, touch func()) er
 		return fmt.Errorf("failed to read JSON message: %w", err)
 	}
 	if err := json.Unmarshal(b, v); err != nil {
+		if err.Error() == "unexpected end of JSON input" { // encoding/json has no typed error for it
+			_ = conn.CloseNow()
+			return fmt.Errorf("connection ended inside a message: %w", io.ErrUnexpectedEOF)
+		}
 		_ = conn.Close(websocket.StatusInvalidFramePayloadData, "failed to unmarshal JSON")
 		return fmt.Errorf("failed to unmarshal JSON: %w", err)
 	}
@@ -316,6 +370,9 @@ func (p progressConn) Write(b []byte) (int, error) {
 	return total, nil
 }
 
+// testConnHook lets a test stand between the agent and its raw connection (to make one kind of write hang). Nil in production.
+var testConnHook func(net.Conn) net.Conn
+
 // trackConn makes every connection the client dials report its inbound and outbound bytes.
 func trackConn(hc *http.Client, onRead, onWrite func()) {
 	tr, ok := hc.Transport.(*http.Transport)
@@ -330,6 +387,9 @@ func trackConn(hc *http.Client, onRead, onWrite func()) {
 		c, err := dial(ctx, network, addr)
 		if err != nil {
 			return nil, err
+		}
+		if testConnHook != nil {
+			c = testConnHook(c)
 		}
 		return progressConn{Conn: c, onRead: onRead, onWrite: onWrite}, nil
 	}
