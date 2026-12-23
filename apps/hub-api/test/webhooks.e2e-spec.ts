@@ -6,6 +6,7 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
+import { ApplicationsService } from "../src/applications/applications.service";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // The webhook endpoint returns 202 before its fire-and-forget work runs (a preview even chains
@@ -392,6 +393,23 @@ describe("Webhooks / auto-deploy (e2e)", () => {
         .send(body)
         .expect(202);
       expect(res.body.deployed).toBe(false);
+    });
+
+    // Last in the file: the deploys it queues reach the agent after it ends, where no other test waits for a clone.
+    it("deliveries that arrive together make one preview per PR, none failing: eight of one PR and four other PRs of the same app", async () => {
+      const created = await request(app.getHttpServer())
+        .post("/apps")
+        .set(...auth())
+        .send({ name: "pvlock", serverId, source: "GIT", gitUrl: "https://github.com/u/r.git", domain: "lock.example.com" })
+        .expect(201);
+      await request(app.getHttpServer()).put(`/apps/${created.body.id}/preview-config`).set(...auth()).send({ enabled: true }).expect(200);
+      const parent = await prisma.application.findUniqueOrThrow({ where: { id: created.body.id } });
+      const svc = app.get(ApplicationsService);
+      const prs = [9041, 9041, 9041, 9041, 9041, 9041, 9041, 9041, 9042, 9043, 9044, 9045];
+      const settled = await Promise.allSettled(prs.map((n, i) => svc.upsertPreview(parent, n, `feature-${n}`, { headSha: String(i).padStart(40, "0") })));
+      expect(settled.filter((r) => r.status === "rejected")).toEqual([]); // every delivery is answered, none fails
+      const rows = await prisma.application.findMany({ where: { parentAppId: created.body.id, isPreview: true }, select: { prNumber: true } });
+      expect(rows.map((r) => r.prNumber).sort()).toEqual([9041, 9042, 9043, 9044, 9045]);
     });
   });
 });
