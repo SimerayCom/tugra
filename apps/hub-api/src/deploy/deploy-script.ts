@@ -693,6 +693,17 @@ export function shq(v: string): string {
   return `'${v.replaceAll("'", "'\\''")}'`;
 }
 
+/** A path as one shell word: a plain one as it is (the script stays byte-identical), anything else quoted. Not every caller passes the
+ *  request schemas (an import from another panel calls the service directly), so no path is "safe unquoted" because of them. */
+export function pathWord(v: string): string {
+  return /^[A-Za-z0-9._/-]+$/.test(v) ? v : shq(v);
+}
+
+/** A name for a message inside a DOUBLE-quoted `echo "…"`: single quotes do not stop `$(…)` or a backtick there, so what is not plain is shown as `?`. */
+export function sayName(v: string): string {
+  return `'${v.replace(/[^A-Za-z0-9._/@:+#-]/g, "?")}'`;
+}
+
 /**
  * Turn an operator's raw `dockerOptions` string (advanced `docker run` flags) into a shell-SAFE argument
  * list: split it into shell words (respecting single/double quotes + backslash escapes), then shell-quote
@@ -1243,7 +1254,7 @@ esac
   // clearly if the SHA is not reachable from the branch. The SHA is DTO-validated as 7–40 hex and shq'd here.
   if (app.gitCommit) {
     steps.push(
-      `git -C ${dir} -c advice.detachedHead=false checkout ${shq(app.gitCommit)} || { echo "TUGRA: pinned commit not found on branch ${shq(branch)}"; exit 1; }`,
+      `git -C ${dir} -c advice.detachedHead=false checkout ${shq(app.gitCommit)} || { echo "TUGRA: pinned commit not found on branch ${sayName(branch)}"; exit 1; }`,
     );
   }
   // Submodules / LFS run AFTER the pin so a pinned SHA is checked out before submodules sync (which is why
@@ -1408,9 +1419,10 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     const bd = `/etc/tugra/builds/${bid}`;
     // Monorepo: the repo is still cloned WHOLE into `bd` (clone / rm / commit-markers stay on the repo root);
     // only the build CONTEXT and the builder ROOT move to the subdirectory. `baseDirectory` is validated by
-    // BASE_DIR (no leading `/`, no `..`, charset bars spaces/metachars), so it is safe unquoted — and when it
+    // BASE_DIR on a request, but an import does not pass it: every use below is one shell word (`pathWord`). When it
     // is null `base === bd`, keeping every build command byte-identical to the pre-monorepo output.
     const base = app.baseDirectory ? `${bd}/${app.baseDirectory}` : bd;
+    const baseW = pathWord(base);
     const steps = [...(bid !== app.id ? buildDirLockSteps(app.id, bid) : []), ...gitCloneSteps(app, bd)];
     if (app.baseDirectory) {
       // The clone is untrusted: a `baseDirectory` like `apps/api` could be a symlink to `/` or `/etc`, which
@@ -1482,7 +1494,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...argWrite,
         ...ignoreWrite,
         ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
-        `${buildKit || (hasHidden ? "DOCKER_BUILDKIT=1 " : "")}docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}${hasHidden ? SECRET_ARG_FLAGS : ""}-t ${tag} -f ${dfFlag} ${base}${inlineFail}`,
+        `${buildKit || (hasHidden ? "DOCKER_BUILDKIT=1 " : "")}docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}${hasHidden ? SECRET_ARG_FLAGS : ""}-t ${tag} -f ${dfFlag} ${baseW}${inlineFail}`,
       );
       if (tidy) steps.push(`rm -f ${tidy}`);
       steps.push(...buildMeasureSteps(tag, app.markNonce ?? undefined));
@@ -1492,16 +1504,18 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       if (hasHidden) steps.push('rm -f "$sd"/ba_*');
     } else if (app.buildType === "STATIC") {
       // Generate an nginx (+ optional node build stage) Dockerfile and config.
+      const genDockerfile = pathWord(`${base}/Dockerfile.tugra`);
+      const genNginx = pathWord(`${base}/tugra-nginx.conf`);
       steps.push(...secretsIgnoredNote);
       if (commitBuild) steps.push(`echo "TUGRA: sourceCommitMode BUILD has no effect on Static builds (no ARG in the generated Dockerfile); SOURCE_COMMIT is set at runtime only"`);
       steps.push(
         // the clone is untrusted: a committed symlink under either name would make the redirect below write through it into the agent's
         // own files (/etc/tugra, /root/.tugra). Remove whatever is there first so the files are always created fresh inside the clone.
-        `rm -f ${base}/Dockerfile.tugra ${base}/tugra-nginx.conf`,
-        `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir)))} | base64 -d > ${base}/Dockerfile.tugra`,
-        `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${base}/tugra-nginx.conf`,
+        `rm -f ${genDockerfile} ${genNginx}`,
+        `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir)))} | base64 -d > ${genDockerfile}`,
+        `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${genNginx}`,
         ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
-        `docker build $TUGRA_CGP${nc}${buildArgFlags}-t ${tag} -f ${base}/Dockerfile.tugra ${base}${buildFailedTail()}`,
+        `docker build $TUGRA_CGP${nc}${buildArgFlags}-t ${tag} -f ${genDockerfile} ${baseW}${buildFailedTail()}`,
         ...buildMeasureSteps(tag, app.markNonce ?? undefined),
       );
     } else if (app.buildType === "RAILPACK") {
@@ -1510,7 +1524,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       steps.push(
         ...BUILDER_TOOLS_PATH,
         `command -v railpack >/dev/null 2>&1 || curl -sSL https://railpack.com/install.sh | RAILPACK_BIN_DIR=${BUILDER_TOOLS_DIR} sh -s -- --bin-dir ${BUILDER_TOOLS_DIR} --yes`,
-        `railpack build ${base} --name ${tag}${buildEnvFlagsC}`,
+        `railpack build ${baseW} --name ${tag}${buildEnvFlagsC}`,
       );
     } else if (app.buildType === "HEROKU") {
       // Heroku / Cloud Native Buildpacks via the pack CLI.
@@ -1518,7 +1532,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       steps.push(
         ...BUILDER_TOOLS_PATH,
         `command -v pack >/dev/null 2>&1 || { curl -sSL https://github.com/buildpacks/pack/releases/download/v0.36.0/pack-v0.36.0-linux.tgz | tar -C ${BUILDER_TOOLS_DIR} -xz pack; }`,
-        `pack build ${tag} --path ${base} --builder heroku/builder:24 --pull-policy if-not-present${noCache ? " --clear-cache" : ""}${buildEnvFlagsC}`,
+        `pack build ${tag} --path ${baseW} --builder heroku/builder:24 --pull-policy if-not-present${noCache ? " --clear-cache" : ""}${buildEnvFlagsC}`,
       );
     } else {
       // Nixpacks: materialise the build plan first so we can (a) inject curl/wget into the
@@ -1547,13 +1561,13 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       steps.push(
         ...BUILDER_TOOLS_PATH,
         `command -v nixpacks >/dev/null 2>&1 || curl -sSL https://nixpacks.com/install.sh | NIXPACKS_BIN_DIR=${BUILDER_TOOLS_DIR} bash -s -- --bin-dir ${BUILDER_TOOLS_DIR} --yes`,
-        `nixpacks plan -f json${nixEnv} ${base} > ${plan}`,
+        `nixpacks plan -f json${nixEnv} ${baseW} > ${plan}`,
         "if command -v jq >/dev/null 2>&1; then",
         `  jq '.phases.setup.aptPkgs = ((.phases.setup.aptPkgs // []) + ["curl","wget"] | unique)' ${plan} > ${plan}.tmp && mv ${plan}.tmp ${plan}`,
         "else",
         '  echo "TUGRA: jq not found — skipping curl/wget health-tool injection into the Nixpacks plan" >&2',
         "fi",
-        `nixpacks build -c ${plan} --cache-key ${shq(app.id)} --name ${tag}${noCache ? " --no-cache" : ""}${nixEnv} ${base}`,
+        `nixpacks build -c ${plan} --cache-key ${shq(app.id)} --name ${tag}${noCache ? " --no-cache" : ""}${nixEnv} ${baseW}`,
         `rm -f ${plan} ${plan}.tmp`,
       );
     }

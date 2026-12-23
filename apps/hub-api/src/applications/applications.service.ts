@@ -826,6 +826,9 @@ export class ApplicationsService {
     });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "apps:config");
+    // the request schema refuses this too, but an import from another panel calls this method directly
+    if ([dto.baseDirectory, dto.dockerfilePath, dto.composePath].some((p) => p?.split("/").includes("..")))
+      throw new BadRequestException("the build directory, the Dockerfile and the compose file must be inside the repository");
     await this.assertDomainNotReserved(dto.domain); // never let a new app claim the panel's own hostname
     if (dto.environmentId) await this.assertEnvInTeam(dto.environmentId, server.teamId);
     // Never orphan: fall back to the team's default environment when none is chosen.

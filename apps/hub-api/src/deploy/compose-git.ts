@@ -25,6 +25,7 @@ import {
   registryLogoutSteps,
   envFileB64,
   certPreludeFor,
+  sayName,
   type AppSpec,
 } from "./deploy-script";
 import { assertScriptFits, mlEnvFlags, mlPrefix, mlPrelude, planEnv } from "./env-render";
@@ -130,7 +131,7 @@ export function buildComposeGitRenderScript(app: AppSpec): string {
   lines.push(
     ...RENDER_IMAGE_PRELUDE,
     `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone: composeGitCloneDir(app), file: composeFileArg(app) })})`,
-    `[ -n "$TUGRA_RENDERED" ] || { echo "TUGRA: docker compose could not render ${shq(composeFileArg(app))} — check the compose path and the file's validity"; exit 1; }`,
+    `[ -n "$TUGRA_RENDERED" ] || { echo "TUGRA: docker compose could not render ${sayName(composeFileArg(app))} — check the compose path and the file's validity"; exit 1; }`,
     ...renderedPayloadSteps("TUGRA_RENDERED", (message) => `{ echo "${message}"; exit 1; }`),
   );
   const script = lines.join("\n");

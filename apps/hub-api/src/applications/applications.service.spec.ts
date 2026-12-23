@@ -501,6 +501,19 @@ describe("ApplicationsService", () => {
     expect(sentCmd).toContain("docker tag 'nginx@sha256:deadbeef' tugra_app1:target");
   });
 
+  // the importers call create() directly, past the request schema that refuses these
+  it.each([
+    [{ source: "GIT", gitUrl: "https://github.com/acme/r.git", baseDirectory: "../other" }],
+    [{ source: "GIT", gitUrl: "https://github.com/acme/r.git", dockerfilePath: "a/../../../shadow" }],
+    [{ source: "COMPOSE", gitUrl: "https://github.com/acme/r.git", composePath: "../x.yml" }],
+  ] as const)("create refuses a path that leaves the repository: %j", async (over) => {
+    const create = jest.fn();
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) }, application: { create, findFirst: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    await expect(make(prisma, access, {} as unknown as AgentWsServer).create("u1", { name: "x", serverId: "s1", env: {}, deploy: false, exposeMode: "none", ...over })).rejects.toThrow(/inside the repository/);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it.each([
     [true, "shared"],
     [false, ""],
