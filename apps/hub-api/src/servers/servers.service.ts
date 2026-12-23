@@ -2,10 +2,12 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import { lockedAppsWhere, proxyBindLockRefusal } from "../applications/origin-lock-guard";
@@ -51,6 +53,7 @@ import type { NetworkSettingsInput } from "./dto/servers.schemas";
 import { MAX_BULK_SERVERS } from "./dto/servers.schemas";
 import { cleanCloudHint } from "../costs/cost-size";
 import { teamHiddenByConfinement } from "../common/team-confinement";
+import { askAdmission, SERVER_ADMISSION, type ServerAdmission } from "./server-admission";
 
 const ENROLL_TTL_MS = 60 * 60 * 1000; // 1 hour
 // The capabilities a NEW server is granted by default — everything except `terminal`
@@ -220,6 +223,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     private readonly moduleRef: ModuleRef,
     private readonly crypto: CryptoService,
     private readonly access: TeamAccessService,
+    @Optional() @Inject(SERVER_ADMISSION) private readonly admission?: ServerAdmission,
   ) {}
 
   /**
@@ -258,11 +262,12 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     provisioning?: { provider: string; cloudCredentialId: string },
   ): Promise<{ server: ServerView; enrollToken: string; installCommand: string }> {
     await this.access.requirePermission(userId, teamId, "servers:manage");
+    await askAdmission(this.admission, { userId, teamId, count: 1, source: provisioning ? "provider" : "enroll" });
     return this.insertServer(userId, name?.trim() || null, teamId, publicUrl, provisioning);
   }
 
   /** Insert ONE PENDING server (its own enroll token + install command) and audit it. Assumes the caller
-   *  already checked servers:manage on the team — so createServer (single) and createServersBulk (many)
+   *  already checked servers:manage on the team and asked for admission — so createServer (single) and createServersBulk (many)
    *  share one create path and the bulk endpoint can check the permission just once. */
   private async insertServer(
     userId: string,
@@ -333,6 +338,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     }
     if (clean.length === 0) throw new BadRequestException("no valid server names");
     if (clean.length > MAX_BULK_SERVERS) throw new BadRequestException(`at most ${MAX_BULK_SERVERS} servers per request`);
+    await askAdmission(this.admission, { userId, teamId, count: clean.length, source: "enroll" });
     // Sequential (not a transaction): mirrors single-create's non-transactional insert+audit, and a partial
     // batch is recoverable — the operator sees what landed and can retry the rest. N is capped above.
     const servers = [];

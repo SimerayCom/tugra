@@ -1,9 +1,10 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
+import { askAdmission, SERVER_ADMISSION, type ServerAdmission } from "./server-admission";
 import { ServersService } from "./servers.service";
 
 /**
@@ -112,6 +113,7 @@ export class ServerTeamTransferService {
     private readonly audit: AuditService,
     private readonly access: TeamAccessService,
     private readonly servers: ServersService,
+    @Optional() @Inject(SERVER_ADMISSION) private readonly admission?: ServerAdmission,
   ) {}
 
   // ---- authorization ---------------------------------------------------------
@@ -191,6 +193,7 @@ export class ServerTeamTransferService {
   async transfer(userId: string, serverId: string, toTeamId: string): Promise<{ serverId: string; fromTeamId: string; toTeamId: string }> {
     const { plan, server } = await this.plan(userId, serverId, toTeamId);
     if (plan.blockers.length) throw blockedException(plan.blockers);
+    await askAdmission(this.admission, { userId, teamId: toTeamId, count: 1, source: "transfer" });
 
     try {
       await this.prisma.$transaction(
