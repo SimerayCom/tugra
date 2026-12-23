@@ -26,6 +26,7 @@ function setup(o: { rows?: Row[]; deps?: Dep[]; send?: jest.Mock } = {}) {
     server: { findMany: jest.fn().mockResolvedValue([{ id: "s1" }]) },
     appMove: { findFirst: jest.fn().mockResolvedValue(null) },
     $executeRaw: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([{ serverId: "s1" }]),
   };
   prisma.$transaction = (fn: (tx: unknown) => unknown) => fn(prisma);
   const svc = Object.create(ApplicationsService.prototype) as ApplicationsService;
@@ -143,5 +144,30 @@ describe("removing a preview that is being deployed", () => {
     expect(h.rows).toHaveLength(1);
     expect((h.inner.agentWs as { sendCommand: jest.Mock }).sendCommand).not.toHaveBeenCalled();
     expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "preview.remove_failed" }));
+  });
+});
+
+describe("a move of the app that starts while its preview is being created", () => {
+  const push = (inner: Record<string, unknown>) => (inner.upsertPreview as (...a: unknown[]) => Promise<unknown>).call(inner, parent, 7, "feat");
+
+  it("creates nothing once the move holds the app, and reads the move under the app's row lock", async () => {
+    const t = setup({ rows: [] });
+    // no move at the first look; one is there when the app's row is locked
+    (t.prisma.appMove as { findFirst: jest.Mock }).findFirst.mockResolvedValueOnce(null).mockResolvedValue({ id: "mv1", phase: "QUEUED" });
+    await push(t.inner);
+    expect(t.rows).toEqual([]);
+    expect(t.submit).not.toHaveBeenCalled();
+    expect(((t.prisma.$queryRaw as jest.Mock).mock.calls[0][0] as string[]).join("?")).toMatch(/"Application".*FOR UPDATE/);
+    const looks = (t.prisma.appMove as { findFirst: jest.Mock }).findFirst.mock.invocationCallOrder;
+    expect(looks[1]).toBeGreaterThan((t.prisma.$queryRaw as jest.Mock).mock.invocationCallOrder[0]); // looked again only once it held the lock
+    expect(t.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "preview.skipped", target: "app1", meta: { prNumber: 7, reason: "app-move-in-progress" } }));
+  });
+
+  it("creates the preview on the server the app is on now, not on the one it was read from", async () => {
+    const t = setup({ rows: [] });
+    (t.prisma.$queryRaw as jest.Mock).mockResolvedValue([{ serverId: "s2" }]);
+    await push(t.inner);
+    expect(t.rows).toEqual([expect.objectContaining({ prNumber: 7, serverId: "s2" })]);
+    expect(t.submit).toHaveBeenCalledTimes(1);
   });
 });

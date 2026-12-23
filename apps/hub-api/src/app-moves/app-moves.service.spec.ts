@@ -40,7 +40,7 @@ function make(opts: { moveRow?: Record<string, unknown>; deployCount?: jest.Mock
   const app = opts.app === undefined ? APP : opts.app && { ...APP, ...opts.app };
   const servers: Record<string, ReturnType<typeof srv>> = { s1: srv("s1", opts.servers?.s1), s2: srv("s2", { teamId: opts.targetTeam ?? "t1", ...opts.servers?.s2 }) };
   const prisma = {
-    application: { findUnique: jest.fn().mockResolvedValue(app), findMany: jest.fn().mockResolvedValue([]) },
+    application: { findUnique: jest.fn().mockResolvedValue(app), findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
     server: { findUnique: jest.fn(({ where }: { where: { id: string } }) => Promise.resolve(servers[where.id] ?? null)) },
     user: { findUnique: jest.fn().mockResolvedValue({ isInstanceOwner: !!opts.owner }) },
     appDatabaseLink: { count: jest.fn().mockResolvedValue(0) },
@@ -487,6 +487,15 @@ describe("AppMovesService.start", () => {
     const changed = make();
     (changed.prisma.application.findUnique as jest.Mock).mockResolvedValueOnce(APP).mockResolvedValue({ serverId: "other", status: "RUNNING" });
     expect(((await changed.svc.start("u1", "capp", startInput).catch((x: unknown) => x)) as ConflictException).getResponse()).toMatchObject({ code: "changed_under_us" });
+  });
+
+  it("the locked re-check refuses a preview that a pull request opened while the preflight ran (409 previews_exist)", async () => {
+    const t = make();
+    (t.prisma.application as unknown as { count: jest.Mock }).count = jest.fn().mockResolvedValue(1);
+    expect(((await t.svc.start("u1", "capp", startInput).catch((x: unknown) => x)) as ConflictException).getResponse()).toMatchObject({ code: "previews_exist" });
+    expect((t.prisma.application as unknown as { count: jest.Mock }).count).toHaveBeenCalledWith({ where: { parentAppId: "capp", isPreview: true } });
+    expect((t.prisma.application as unknown as { count: jest.Mock }).count.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(...t.prisma.$queryRaw.mock.invocationCallOrder)); // under the app's row lock
+    expect(t.prisma.appMove.create).not.toHaveBeenCalled();
   });
 
   it("authorization: a reader/other-permission member is 403; a cross-team target is 404; no probe, no row", async () => {

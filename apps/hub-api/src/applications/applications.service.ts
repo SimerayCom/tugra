@@ -1836,6 +1836,9 @@ export class ApplicationsService {
     // advisory xact lock serialises just that pair (unrelated PRs don't wait): the loser re-finds the winner's row.
     const { preview, skip } = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`preview:${parent.id}:${prNumber}`}))`;
+      // The move check above is only a first look: a move that starts after it inserts its row under this same lock, and counts the previews there.
+      const [now] = await tx.$queryRaw<{ serverId: string }[]>`SELECT "serverId" FROM "Application" WHERE id = ${parent.id} FOR UPDATE`;
+      if (await findActiveMove(tx, parent.id)) return { preview: null, skip: true };
       const found = await tx.application.findFirst({
         where: { parentAppId: parent.id, prNumber, isPreview: true },
       });
@@ -1870,7 +1873,7 @@ export class ApplicationsService {
         data: {
           name: `${parent.name} · ${refLabel}${prNumber}`,
           teamId: parent.teamId,
-          serverId: parent.serverId,
+          serverId: now?.serverId ?? parent.serverId, // a move that finished meanwhile changed it
           environmentId: parent.environmentId,
           source: parent.source,
           postCutoverSoakSec: 0, // a preview is disposable and redeploys per push; a default soak would only slow every PR push
@@ -1958,7 +1961,11 @@ export class ApplicationsService {
         },
       });
       return { preview: created, skip: false };
-    });
+    }, { timeout: 30_000, maxWait: 10_000 }); // it waits for whoever holds the app's row
+    if (!preview) {
+      await this.audit.log({ actor: "webhook:pr", action: "preview.skipped", target: parent.id, meta: { prNumber, reason: "app-move-in-progress" } });
+      return undefined;
+    }
     if (skip) {
       await this.audit.log({
         actor: "webhook:pr",

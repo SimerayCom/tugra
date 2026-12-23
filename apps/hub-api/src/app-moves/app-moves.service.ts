@@ -121,6 +121,9 @@ export class AppMovesService {
             where: { appId: app.id, status: { in: ["QUEUED", "RUNNING"] }, OR: [{ idempotencyKey: null }, { NOT: { idempotencyKey: { startsWith: "move:" } } }] },
           });
           if (busy) throw this.conflict("deploy_active", "a deployment is queued or running — wait for it to finish");
+          // a pull request may have opened a preview since the preflight looked: it would stay behind on the old server. Creating one takes this same
+          // row lock and looks for a live move under it (upsertPreview), so one of the two always sees the other.
+          if (await tx.application.count({ where: { parentAppId: app.id, isPreview: true } })) throw this.conflict("previews_exist", "delete the app's preview deployments first");
           return tx.appMove.create({
             data: {
               appId: app.id,
