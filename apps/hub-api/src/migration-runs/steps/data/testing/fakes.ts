@@ -356,6 +356,7 @@ export class FakeSourceApi implements SourceApiPort {
   }
   async start(_r: unknown, kind: ApiResourceKind, uuid: string): Promise<{ ok: true } | { ok: false; reason: ApiFailure }> {
     this.calls.push(`start:${kind}:${uuid}`);
+    if (this.deleted.has(uuid)) return { ok: false, reason: "not-found" };
     const f = this.failStart.get(uuid);
     if (f) return { ok: false, reason: f };
     this.states.set(uuid, "running");
@@ -389,7 +390,7 @@ export class FakeSourceApi implements SourceApiPort {
   }
   async rollback(_r: unknown, uuid: string, commit: string): Promise<{ ok: true } | { ok: false; reason: ApiFailure }> {
     this.calls.push(`rollback:${uuid}:${commit}`);
-    if (this.rollbackMissing) return { ok: false, reason: "not-found" };
+    if (this.rollbackMissing || this.deleted.has(uuid)) return { ok: false, reason: "not-found" };
     this.states.set(uuid, "running");
     return { ok: true };
   }

@@ -468,6 +468,7 @@ export const DATA_CODES = {
   freezeAttestation: "freeze.operator-attested",
   freezeRestartManual: "freeze.restart-source-manually",
   freezeRestartFailed: "freeze.restart-failed",
+  freezeRestartGone: "freeze.restart-source-gone",
   freezeRestartRedeployed: "freeze.restart-redeployed",
   freezeAutoDeployHeld: "freeze.auto-deploy-held",
   freezeAutoDeployNotHeld: "freeze.auto-deploy-not-held",

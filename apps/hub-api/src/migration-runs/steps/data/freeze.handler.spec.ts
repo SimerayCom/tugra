@@ -382,6 +382,55 @@ describe("FREEZE records whether each auto-deploy switch was really made", () =>
   });
 });
 
+describe("FREEZE abort when a stopped resource was deleted in Coolify since", () => {
+  const rec: FreezeRecord = {
+    controller: "api",
+    api: [{ kind: "application", uuid: "abc", itemRef: "app:s:abc", commit: "0123456789abcdef0123456789abcdef01234567", autoDeployHeld: true }, { kind: "service", uuid: "svc1", itemRef: "service:s:svc1" }],
+  };
+  const abort = (b: ReturnType<typeof build>) => b.handler.compensate(b.ctx({ steps: { FREEZE: { compensation: { freeze: rec } } } }).ctx, "abort");
+
+  it("the abort ends, starts the rest and names what is gone (there is nothing left to start or to switch back)", async () => {
+    const b = build(apiRun());
+    b.api.deleted.add("abc");
+    expect(await abort(b)).toEqual({ outcome: "manual", manual: [{ code: "freeze.restart-source-gone", params: { count: 1, names: ["web"] } }] });
+    expect(b.api.calls).toContain("start:service:svc1");
+    expect(b.api.calls.filter((c) => c.startsWith("autodeploy:"))).toEqual([]);
+  });
+
+  it("a start that really failed still fails the abort, so a retry can finish it", async () => {
+    const b = build(apiRun());
+    b.api.deleted.add("abc");
+    b.api.failStart.set("svc1", "unreachable");
+    expect(await abort(b)).toMatchObject({ outcome: "failed", code: DATA_CODES.freezeRestartFailed, params: { count: 1, items: ["service:s:svc1"] } });
+    b.api.failStart.clear();
+    expect(await abort(b)).toMatchObject({ outcome: "manual" });
+  });
+
+  it("when Coolify answers not found for everything (a token of another team, a proxy in front that is restarting) nothing counts as deleted: the abort fails and can be retried", async () => {
+    const b = build(apiRun());
+    for (const u of ["abc", "def", "svc1"]) b.api.deleted.add(u);
+    expect(await abort(b)).toMatchObject({ outcome: "failed", code: DATA_CODES.freezeRestartFailed, params: { count: 2, items: ["app:s:abc", "service:s:svc1"] } });
+    b.api.deleted.clear();
+    expect(await abort(b)).toEqual({ outcome: "done" });
+    expect(b.api.autoDeploys.get("abc")).toBe(true);
+  });
+
+  it("a not found that does not last (the resource answers again when asked once more) is a failed start, not a deleted resource", async () => {
+    const b = build(apiRun());
+    b.api.failStart.set("svc1", "not-found");
+    expect(await abort(b)).toMatchObject({ outcome: "failed", code: DATA_CODES.freezeRestartFailed, params: { count: 1, items: ["service:s:svc1"] } });
+  });
+
+  it("a Coolify that goes away while it is asked proves nothing", async () => {
+    const b = build(apiRun());
+    b.api.deleted.add("abc");
+    const state = b.api.state.bind(b.api);
+    let asked = 0;
+    b.api.state = async (r, k, u) => (++asked > 1 ? { ok: false, reason: "not-found" } : state(r, k, u)); // the first answer is good, then all is "not found"
+    expect(await abort(b)).toMatchObject({ outcome: "failed", params: { count: 1, items: ["app:s:abc"] } });
+  });
+});
+
 describe("FREEZE abort with the API controller puts the source back at the code it ran (R39)", () => {
   const SHA = "0123456789abcdef0123456789abcdef01234567";
   it("records each application's running commit before the stop, and an abort starts it at that commit (no deploy of the branch)", async () => {

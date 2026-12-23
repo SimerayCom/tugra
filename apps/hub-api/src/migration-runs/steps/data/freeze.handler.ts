@@ -571,6 +571,34 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
   }
 
   /**
+   * Which of these resources are really deleted in Coolify. A 404 alone proves nothing: a token of another Coolify team gets one for every resource,
+   * and so does a proxy in front of a Coolify that restarts. Coolify's tokens see one team, so another resource of this run that answers right before
+   * and right after shows that the token and Coolify are fine and only this one is missing. Without such a witness nothing counts as deleted.
+   */
+  private async confirmGone(ctx: StepContext, rec: FreezeRecord, refs: readonly string[]): Promise<Set<string>> {
+    if (refs.length === 0) return new Set();
+    const read = async (ref: string) => {
+      const c = coolifyRefOf(ref);
+      return c ? this.api.state(ctx.run, c.kind, c.uuid).catch(() => null) : null;
+    };
+    const snap = await loadSnapshot(this.data, ctx).catch(() => null);
+    const known = [...(rec.api ?? []), ...(rec.idle ?? []), ...(snap ? [...snap.apps, ...snap.services, ...snap.databases] : [])].map((i) => i.itemRef);
+    let witness: string | null = null;
+    for (const ref of [...new Set(known)].filter((r) => !refs.includes(r)).slice(0, 20)) {
+      if (!(await read(ref))?.ok) continue;
+      witness = ref;
+      break;
+    }
+    if (!witness) return new Set();
+    const gone = new Set<string>();
+    for (const ref of refs) {
+      const r = await read(ref);
+      if (r && !r.ok && r.reason === "not-found") gone.add(ref);
+    }
+    return (await read(witness))?.ok ? gone : new Set();
+  }
+
+  /**
    * R28: a git push would otherwise make Coolify deploy a NEW container of a frozen app inside the window (one that was already stopped too: the
    * push would start it). The apps whose auto-deploy is on are recorded as held BEFORE the switch (an abort switching on what was on is right
    * even if the switch never happened). Safe to run again after a crash: what is held stays held, and is switched off again.
@@ -730,6 +758,7 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
     if (rec.controller === "api") {
       const failed: string[] = [];
       const redeployed: string[] = [];
+      const notFound: string[] = [];
       for (const it of rec.api ?? []) {
         // R39: an application goes back at the commit it ran (Coolify's rollback deploys that image); without a known commit, or on a Coolify
         // without the call, it is started, which is a deploy of the branch as it is now: said on the page, never silent
@@ -743,13 +772,17 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
         }
         // an already-running database/service answers 400, which the client maps to success
         const res = await this.api.start(run, it.kind, it.uuid);
-        if (!res.ok) failed.push(it.itemRef);
+        if (!res.ok && res.reason === "not-found") notFound.push(it.itemRef);
+        else if (!res.ok) failed.push(it.itemRef);
         else if (it.kind === "application") redeployed.push(it.itemRef);
       }
+      // deleted in Coolify since the freeze: no retry can start it, so it is named for the owner and never holds the abort (and the server) for good
+      const gone = await this.confirmGone(ctx, rec, notFound);
+      failed.push(...notFound.filter((r) => !gone.has(r)));
       // R28: auto-deploy goes back on where the freeze switched it off (after the start, so the start itself is not doubled by a push)
       const notRestored: string[] = [];
       for (const it of rec.api ?? []) {
-        if (!it.autoDeployHeld || !this.api.setAutoDeploy) continue;
+        if (!it.autoDeployHeld || gone.has(it.itemRef) || !this.api.setAutoDeploy) continue;
         const res = await this.api.setAutoDeploy(run, it.uuid, true).catch(() => ({ ok: false as const }));
         if (!res.ok) notRestored.push(it.itemRef);
       }
@@ -770,10 +803,14 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
         const stop = await loadSnapshot(this.data, ctx).then((s) => buildStopList(s)).catch(() => [] as StopItem[]);
         return { outcome: "failed", code: DATA_CODES.freezeAutoDeployRestoreFailed, params: { count: notRestored.length, names: notRestored.slice(0, 20).map((r) => stop.find((s) => s.itemRef === r)?.name ?? coolifyRefOf(r)?.uuid ?? r) } };
       }
-      if (idleNotRestored.length) {
+      if (gone.size || idleNotRestored.length) {
         const stop = await loadSnapshot(this.data, ctx).then((s) => buildStopList(s)).catch(() => [] as StopItem[]);
-        const names = idleNotRestored.slice(0, 20).map((r) => stop.find((s) => s.itemRef === r)?.name ?? coolifyRefOf(r)?.uuid ?? r);
-        return { outcome: "manual", manual: [{ code: DATA_CODES.freezeAutoDeployRestoreManual, params: { count: idleNotRestored.length, names } }] };
+        const params = (refs: string[]) => ({ count: refs.length, names: refs.slice(0, 20).map((r) => stop.find((s) => s.itemRef === r)?.name ?? coolifyRefOf(r)?.uuid ?? r) });
+        const manual = [
+          ...(gone.size ? [{ code: DATA_CODES.freezeRestartGone, params: params([...gone]) }] : []),
+          ...(idleNotRestored.length ? [{ code: DATA_CODES.freezeAutoDeployRestoreManual, params: params(idleNotRestored) }] : []),
+        ];
+        return { outcome: "manual", manual };
       }
       return { outcome: "done" };
     }

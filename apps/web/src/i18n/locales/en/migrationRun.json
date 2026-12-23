@@ -1222,6 +1222,7 @@
     "freeze_stop-source-manually": "Stop these source items yourself, then confirm: {names}.",
     "freeze_restart-source-manually": "Restart the source items that were stopped for the freeze yourself.",
     "freeze_restart-failed": "Restarting the stopped source items failed. Restart them yourself.",
+    "freeze_restart-source-gone": "Coolify no longer has {count} of the resources this move stopped, so they were not started again: {names}. Everything else was started.",
     "freeze_restart-redeployed": "{count} source applications were started again by a Coolify deploy of their branch as it is now, because the commit they ran was not known or this Coolify cannot start an app at a commit: {names}. If the branch moved on since the freeze, they now run newer code. Check them in Coolify, and use its Rollback to go back to the earlier image if needed.",
     "freeze_auto-deploy-held": "Auto-deploy is switched off in Coolify for {count} applications, so a git push does not start them during the move. An abort switches it back on.",
     "freeze_auto-deploy-not-held": "Auto-deploy could not be switched off in Coolify for {count} applications (the token needs the write ability): {names}. Turn it off for each of them in Coolify until the move is done; a git push would otherwise start them again and stop the move.",
