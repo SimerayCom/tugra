@@ -47,7 +47,7 @@ type volRunner struct {
 	swarmOf    map[string]string     // item -> the Swarm service that holds its volume (see resolveSource)
 	stopped    map[string]*volSource // sources stopped before the dumps that no volume copy has taken over yet (see stopWriters)
 	wroteOn    map[string]bool       // items whose app was not proven stopped before the dumps; nil = stopWriters did not run
-	localSwarm map[string]bool       // Swarm services proven to run on this node (see requireLocalSwarm)
+	localSwarm map[string]string     // Swarm services proven to run on this node -> its node id, "" in a cluster of one (see requireLocalSwarm)
 	// parsed are the dump recipes that passed the contract check (the streamed dump lane builds its plan from them);
 	// sizes are this run's database size measurements by itemRef (the dump lane's estimate).
 	parsed map[string]*Parsed
@@ -299,7 +299,12 @@ func (v *volRunner) startContainer(s *volSource) {
 	cctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if s.Swarm != nil {
-		if err := v.scaleService(cctx, s, s.Swarm.Replicas); err != nil {
+		if err := v.startSwarmService(cctx, s); err != nil {
+			if node := v.localSwarm[s.Swarm.ServiceID]; node != "" {
+				v.logf("could not start %s again: %v - its data is on this node, so start it by hand with: docker service update --constraint-add node.id==%s --replicas=%d %s",
+					shortName(s.Name), err, node, s.Swarm.Replicas, s.Swarm.ServiceID) // the id: a name can hold a word the output hides (a database name)
+				return
+			}
 			v.logf("could not scale %s back to %d: %v - do it by hand", shortName(s.Name), s.Swarm.Replicas, err)
 			return
 		}

@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	swarmSvc   = "shop-web-k3x9qa"
-	swarmSvcID = "q1w2e3r4t5y6u7i8o9p0a1s2d"
+	swarmSvc    = "shop-web-k3x9qa"
+	swarmSvcID  = "q1w2e3r4t5y6u7i8o9p0a1s2d"
+	swarmNodeID = "n1o2d3e4n5o6d7e8n9o0d1e2n"
 )
 
 // fakeSwarm is one Dokploy-style service: its spec, its replica count and its task containers.
@@ -27,6 +28,9 @@ type fakeSwarm struct {
 	nodes               int  // cluster size; 0 = a single node
 	away                bool // the tasks run on another node
 	noVolume            bool // the named volume does not exist on this node
+	noNodeID            bool // docker info does not name this node
+	updateErr           error
+	updates             []string
 }
 
 func (s *fakeSwarm) answer(argv []string) ([]byte, string, error, bool) {
@@ -34,6 +38,18 @@ func (s *fakeSwarm) answer(argv []string) ([]byte, string, error, bool) {
 	switch {
 	case strings.HasPrefix(line, "node ls"):
 		return []byte(strings.Repeat("n0de\n", max(1, s.nodes))), "", nil, true
+	case strings.HasPrefix(line, "info "):
+		if s.noNodeID {
+			return []byte("\n"), "", nil, true
+		}
+		return []byte(swarmNodeID + "\n"), "", nil, true
+	case strings.HasPrefix(line, "service update"):
+		s.updates = append(s.updates, line)
+		if s.updateErr == nil {
+			_, _ = fmt.Sscanf(argv[len(argv)-2], "--replicas=%d", &s.replicas)
+			s.version++
+		}
+		return nil, "", s.updateErr, true
 	case strings.HasPrefix(line, "volume inspect"):
 		if s.noVolume {
 			return nil, "no such volume", fmt.Errorf("exit 1"), true
@@ -234,6 +250,80 @@ func TestVolumeRunRefusesASwarmServiceThatIsNotOnThisNode(t *testing.T) {
 		if out.Items[0].State != "volume-source-missing" || !strings.Contains(fmt.Sprintf("%+v", out.Items[0]), c.reason) || len(d.swarm.scales) != 0 || len(d.runCalls) != 0 {
 			t.Errorf("%s: %+v scales=%v helper runs=%d", name, out.Items, d.swarm.scales, len(d.runCalls))
 		}
+	}
+}
+
+// With several nodes Swarm may start a service that is scaled back on another node, on a new empty volume: it is pinned to the node that holds
+// its data, and one that cannot be pinned is left down for its owner.
+func TestASwarmServiceIsStartedAgainOnTheNodeThatHoldsItsData(t *testing.T) {
+	swarmPoll = time.Millisecond
+	scaled := swarmSvcID + "=0"
+	pinned := "service update --detach --constraint-add node.id==" + swarmNodeID + " --replicas=2 " + swarmSvcID
+	for name, c := range map[string]struct {
+		set             func(*fakeSwarm)
+		scales, updates string
+		replicas        int
+	}{
+		"single node":                       {func(s *fakeSwarm) {}, scaled + " " + swarmSvcID + "=2", "", 2},
+		"several nodes":                     {func(s *fakeSwarm) { s.nodes = 3 }, scaled, pinned, 2},
+		"several nodes, the pin is refused": {func(s *fakeSwarm) { s.nodes, s.updateErr = 3, errors.New("exit 1") }, scaled, pinned, 0},
+	} {
+		s := webService()
+		c.set(s)
+		d := &volDocker{swarm: s}
+		d.install(t)
+		var log strings.Builder
+		v := &volRunner{dockerPath: "docker", c: &cli{restartOnFailure: true}, logf: func(f string, a ...any) { fmt.Fprintf(&log, f+"\n", a...) }}
+		vs, err := ResolveVolume(context.Background(), appVolTarget(swarmSvc), "", "docker", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := v.requireLocalSwarm(context.Background(), vs); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := v.stopContainer(context.Background(), vs); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		v.startContainer(vs)
+		if got := strings.Join(s.scales, " "); got != c.scales || strings.Join(s.updates, " ") != c.updates || s.replicas != c.replicas {
+			t.Errorf("%s: scales=%q updates=%q replicas=%d", name, got, s.updates, s.replicas)
+		}
+		if told := strings.Contains(log.String(), "pinned"); told != (c.updates != "" && c.replicas > 0) {
+			t.Errorf("%s: log %q", name, log.String())
+		}
+		// by hand, a plain scale could start it on another node too: the message gives the command that does not
+		byHand := "docker service update --constraint-add node.id==" + swarmNodeID + " --replicas=2 " + swarmSvcID
+		if strings.Contains(log.String(), byHand) != (c.replicas == 0) {
+			t.Errorf("%s: log %q", name, log.String())
+		}
+	}
+
+	// a stop that was refused leaves the service running: pinning it would restart its tasks
+	s := webService()
+	s.nodes = 3
+	d := &volDocker{swarm: s}
+	d.install(t)
+	v := &volRunner{dockerPath: "docker", c: &cli{}, logf: t.Logf}
+	vs, err := ResolveVolume(context.Background(), appVolTarget(swarmSvc), "", "docker", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.requireLocalSwarm(context.Background(), vs); err != nil {
+		t.Fatal(err)
+	}
+	v.startContainer(vs)
+	if len(s.updates) != 0 || s.replicas != 2 {
+		t.Errorf("a running service was updated: %v", s.updates)
+	}
+}
+
+func TestVolumeRunDoesNotStopASwarmServiceItCouldNotStartAgainHere(t *testing.T) {
+	hub := streamHubWith(t, withPolicy(swarmVolRow(appRow)))
+	d := &volDocker{swarm: webService(), invOut: invFor(3000)}
+	d.swarm.nodes, d.swarm.noNodeID = 3, true
+	out, _, _ := runStream(t, hub, d, streamBytes(3000), "--stop-source")
+	if out.Items[0].State == "volume-applied" || len(d.swarm.scales) != 0 || len(d.runCalls) != 0 {
+		t.Errorf("%+v scales=%v", out.Items, d.swarm.scales)
 	}
 }
 

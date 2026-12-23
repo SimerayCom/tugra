@@ -166,7 +166,8 @@ func (v *volRunner) requireLocalSwarm(ctx context.Context, s *volSource) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, dockerCallTimeout)
 	defer cancel()
-	if !v.localSwarm[s.Swarm.ServiceID] {
+	node, proven := v.localSwarm[s.Swarm.ServiceID]
+	if !proven {
 		nodes, stderr, err := runDocker(cctx, []string{v.dockerPath, "node", "ls", "-q"}, v.dockerEnv)
 		if err != nil {
 			return fmt.Errorf("docker node ls failed: %v (%s)", err, firstLine(stderr))
@@ -182,6 +183,14 @@ func (v *volRunner) requireLocalSwarm(ctx context.Context, s *volSource) error {
 			if uint64(len(strings.Fields(string(tasks)))) != s.Swarm.Replicas {
 				return ErrElsewhere
 			}
+			// read before anything is stopped: startSwarmService needs it to bring the service back to its data
+			id, stderr, err := runDocker(cctx, []string{v.dockerPath, "info", "--format", "{{.Swarm.NodeID}}"}, v.dockerEnv)
+			if err != nil {
+				return fmt.Errorf("docker info failed: %v (%s)", err, firstLine(stderr))
+			}
+			if node = strings.TrimSpace(string(id)); !swarmIDRe.MatchString(node) {
+				return errors.New("docker info does not name this Swarm node")
+			}
 		}
 	}
 	if s.MountType == "volume" {
@@ -193,9 +202,9 @@ func (v *volRunner) requireLocalSwarm(ctx context.Context, s *volSource) error {
 		}
 	}
 	if v.localSwarm == nil {
-		v.localSwarm = map[string]bool{}
+		v.localSwarm = map[string]string{}
 	}
-	v.localSwarm[s.Swarm.ServiceID] = true
+	v.localSwarm[s.Swarm.ServiceID] = node
 	return nil
 }
 
@@ -234,6 +243,29 @@ func (v *volRunner) scaleService(ctx context.Context, s *volSource, replicas uin
 		case <-time.After(swarmPoll):
 		}
 	}
+	return nil
+}
+
+// startSwarmService gives a service this run stopped its replicas back. In a cluster of several nodes Swarm may place the new task on another
+// node, where Docker creates the named volume again, empty: the service is therefore pinned to this node, which holds its data. One that
+// still wants tasks was not stopped, and is not touched beyond its count (a new constraint would restart them).
+func (v *volRunner) startSwarmService(ctx context.Context, s *volSource) error {
+	node := v.localSwarm[s.Swarm.ServiceID]
+	if node == "" || s.Swarm.Replicas == 0 {
+		return v.scaleService(ctx, s, s.Swarm.Replicas)
+	}
+	now, err := inspectSwarmService(ctx, s.Name, v.dockerPath, v.dockerEnv)
+	if err != nil {
+		return err
+	}
+	if r := now.Spec.Mode.Replicated; r != nil && r.Replicas != nil && *r.Replicas > 0 {
+		return v.scaleService(ctx, s, s.Swarm.Replicas)
+	}
+	if _, stderr, err := runDocker(ctx, []string{v.dockerPath, "service", "update", "--detach", "--constraint-add", "node.id==" + node,
+		fmt.Sprintf("--replicas=%d", s.Swarm.Replicas), s.Swarm.ServiceID}, v.dockerEnv); err != nil {
+		return fmt.Errorf("%v (%s)", err, firstLine(stderr))
+	}
+	v.logf("%s is pinned to this node (node.id==%s), because its data is here", shortName(s.Name), node)
 	return nil
 }
 

@@ -97,6 +97,10 @@ The helper reads Swarm services through a manager node, and copies a volume only
 
 A service that is scaled to zero no longer shows which node holds its data, and the helper then refuses it. Turn on **Let the migrator stop the source writers itself** when you start the run, leave the services with volumes running at the freeze, and stop the others.
 
+When a copy does not complete, the helper starts the service again and pins it to the node it ran on with the placement constraint `node.id==<id>`, because Swarm could otherwise start it on another node with an empty volume. The helper prints this. Keep the constraint for as long as the service uses that volume: without it, the next start can land on another node with an empty volume.
+
+If you start such a service again yourself, for example to go back to Dokploy after the move, pin it in the same step: `docker service update --constraint-add node.id==<id> --replicas=<count> <service>`. `<id>` is the node the helper ran on: `docker node ls`, run on that machine, marks it with a `*`.
+
 ## Does it affect the source?
 
 - **Until the freeze:** no. Tugra reads Dokploy through its API and changes nothing there.
@@ -107,6 +111,8 @@ A service that is scaled to zero no longer shows which node holds its data, and 
 
 - **Before the point of no return:** press **Abort**, then start the apps you stopped again in Dokploy, and the services the helper left stopped after a completed copy. Tugra stops its copies and restores the DNS time-to-live. Nothing is deleted on either side.
 - **After the point of no return:** **Reverse** restores the Cloudflare records Tugra changed. Records you changed by hand, you change back by hand. Reverse does not start anything in Dokploy: start the stopped apps there first, or visitors reach a stopped site. Data written on Tugra after the switch is **not** copied back.
+
+With several Swarm nodes, read [Several Swarm nodes](#several-swarm-nodes) before you start a service with a volume again.
 
 ## FAQ
 
