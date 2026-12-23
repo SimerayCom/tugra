@@ -47,7 +47,7 @@ To do each piece yourself, the [manual runbook](coolify-migration.md) has every 
 On a plain import (not the guided run), **Roll back** on the timeline removes the apps it created and the databases it created that are still empty. It keeps apps you deployed since, databases that already have data or backups, and the projects, git sources and settings the import made. For a guided run:
 
 - **Before the point of no return:** press **Abort**. Tugra restarts the source containers it stopped, restores DNS time-to-live, stops its copies and undoes its changes. Nothing is deleted on either side.
-- **After the point of no return:** **Reverse** restores DNS from the record Tugra kept. Data written on Tugra after the switch is **not** copied back. Dump it yourself first if it matters.
+- **After the point of no return:** **Reverse** restores DNS from the record Tugra kept. Data written on Tugra after the switch is **not** copied back. Dump it yourself first if it matters. Apps, databases and services stopped for the move stay stopped on the source: start them there first, or visitors reach a stopped site. Coolify's auto-deploy also stays off for the apps Tugra switched it off for; turn it on again there.
 - Deleting the Tugra copies is a separate, optional step.
 
 When the run is done, use the **Move off Coolify** page to clean up what Coolify left on the servers you took over and to shut Coolify down.

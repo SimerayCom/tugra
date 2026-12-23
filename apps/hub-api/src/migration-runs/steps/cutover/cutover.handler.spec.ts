@@ -324,6 +324,29 @@ describe("CUTOVER two-box: compensate", () => {
     expect(rig.zone.records.map((x) => x.content)).toEqual([OLD, OLD]);
   });
 
+  it("reverse names what the move left stopped on the source, and whose auto-deploy is still off there", async () => {
+    const rig = await twoBoxReady({ n: 1, hasData: true, options: { ttlPolicy: "skip-ack" } });
+    await drive(rig);
+    rig.world.names.set("app:_:a1", "shop").set("database:_:d1", "shop-db");
+    const api = [{ kind: "application", uuid: "a1", itemRef: "app:_:a1", autoDeployHeld: true, autoDeployOff: true }, { kind: "database", uuid: "d1", itemRef: "database:_:d1" }];
+    const idle = [{ kind: "application", uuid: "old1", itemRef: "app:_:old1", autoDeployHeld: true, autoDeployOff: true }, { kind: "application", uuid: "on1", itemRef: "app:_:on1", autoDeployHeld: true, autoDeployOff: false }]; // stopped before the move: not ours to have started
+    rig.driver.setStep("FREEZE", { status: "PASSED", compensation: { freeze: { controller: "api", api, idle } } });
+    const r = await rig.driver.compensate(rig.handlers.cut, "reverse");
+    expect(r.manual).toEqual([
+      { code: "cutover.reverse-sync-guidance" },
+      { code: "cutover.reverse-source-stopped", params: { count: 2, names: ["shop", "shop-db"] } },
+      { code: "cutover.reverse-source-auto-deploy", params: { count: 2, names: ["shop", "old1"] } },
+    ]);
+  });
+
+  it.each([["manual"], ["host-loop"]])("reverse says the source is still stopped when the hub has no list of it (%s)", async (controller) => {
+    const rig = await twoBoxReady({ n: 1, hasData: true, options: { ttlPolicy: "skip-ack" } });
+    await drive(rig);
+    rig.driver.setStep("FREEZE", { status: "PASSED", compensation: { freeze: { controller } } });
+    const r = await rig.driver.compensate(rig.handlers.cut, "reverse");
+    expect(r.manual).toEqual([{ code: "cutover.reverse-sync-guidance" }, { code: "cutover.reverse-source-stopped-unlisted" }]);
+  });
+
   it("a record that changed after the flip is reported as a conflict (nothing overwritten)", async () => {
     const rig = await twoBoxReady({ n: 1, hasData: true, options: { ttlPolicy: "skip-ack" } });
     await drive(rig);
@@ -499,6 +522,16 @@ describe("CUTOVER swap-proxy", () => {
       const again = await rig.driver.compensate(rig.handlers.cut, "reverse");
       expect(again.outcome).toBe("nothing-to-do");
       expect(kinds(rig).filter((k) => k === "swap-reverse")).toHaveLength(1);
+    });
+
+    it("reverse of a swap names the containers the move left stopped, also when the hub stopped right after the swap was undone", async () => {
+      const rig = await swapRig();
+      await drive(rig);
+      const containers = [{ id: "c".repeat(64), name: "shop-1", image: "shop:1", itemRef: "app:_:a1" }];
+      rig.driver.setStep("FREEZE", { status: "PASSED", compensation: { freeze: { controller: "agent", containers } } });
+      const stopped = { code: "cutover.reverse-source-stopped", params: { count: 1, names: ["shop-1"] } };
+      expect(await rig.driver.compensate(rig.handlers.cut, "reverse")).toEqual({ outcome: "manual", manual: [stopped] });
+      expect(await rig.driver.compensate(rig.handlers.cut, "reverse")).toEqual({ outcome: "manual", manual: [stopped] });
     });
 
     it("abort of a stateless swap reverses it (no sync guidance: nothing was written)", async () => {

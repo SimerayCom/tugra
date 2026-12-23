@@ -42,6 +42,40 @@ describe("FINALIZE", () => {
     expect(rig.driver.run.freezeEndedAt).toBeInstanceOf(Date);
   });
 
+  it("says by name which apps no longer deploy on a push in Coolify (the freeze switched it off), and still passes", async () => {
+    const rig = await afterObserve();
+    rig.world.names.set("app:_:a1", "shop");
+    const api = [
+      { kind: "application", uuid: "a1", itemRef: "app:_:a1", autoDeployHeld: true, autoDeployOff: true },
+      { kind: "application", uuid: "a2", itemRef: "app:_:a2" }, // it was off before the move: nothing to say
+      { kind: "database", uuid: "d1", itemRef: "database:_:d1" },
+    ];
+    rig.driver.setStep("FREEZE", { status: "PASSED", compensation: { freeze: { controller: "api", api, idle: [{ kind: "application", uuid: "gone1", itemRef: "app:_:gone1", autoDeployHeld: true, autoDeployOff: true }] } } });
+    const r = await rig.driver.drive(rig.handlers.fin);
+    expect(r.status).toBe("PASSED");
+    expect(r.gate!.checks).toContainEqual(expect.objectContaining({ status: "warn", code: "finalize.source-auto-deploy-off", params: { count: 2, names: ["shop", "gone1"] } }));
+  });
+
+  it("an app whose auto-deploy could not be switched off is never called off: a push there still starts the old copy", async () => {
+    const rig = await afterObserve();
+    rig.world.names.set("app:_:a1", "shop");
+    const item = (uuid: string, over: object) => ({ kind: "application", uuid, itemRef: `app:_:${uuid}`, ...over });
+    // a2 has no mark: frozen by a hub that did not record whether the switch was made, so nothing is claimed about it
+    rig.driver.setStep("FREEZE", { status: "PASSED", compensation: { freeze: { controller: "api", api: [item("a1", { autoDeployHeld: true, autoDeployOff: false }), item("a2", { autoDeployHeld: true })] } } });
+    const r = await rig.driver.drive(rig.handlers.fin);
+    expect(r.status).toBe("PASSED");
+    expect(r.gate!.checks).toContainEqual(expect.objectContaining({ status: "warn", code: "finalize.source-auto-deploy-on", params: { count: 1, names: ["shop"] } }));
+    expect(r.gate!.checks.map((c) => c.code)).not.toContain("finalize.source-auto-deploy-off");
+  });
+
+  it("says nothing of Coolify's auto-deploy when the freeze switched none off", async () => {
+    const rig = await afterObserve();
+    rig.driver.setStep("FREEZE", { status: "PASSED", compensation: { freeze: { controller: "api", api: [{ kind: "application", uuid: "a1", itemRef: "app:_:a1" }] } } });
+    const r = await rig.driver.drive(rig.handlers.fin);
+    expect(r.status).toBe("PASSED");
+    expect(r.gate!.checks.map((c) => c.code)).not.toContain("finalize.source-auto-deploy-off");
+  });
+
   it("is idempotent: a second pass touches nothing", async () => {
     const rig = await afterObserve();
     await rig.driver.drive(rig.handlers.fin);

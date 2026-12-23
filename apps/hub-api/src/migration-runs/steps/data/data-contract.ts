@@ -389,7 +389,7 @@ export interface RecordedService {
 export interface FreezeRecord {
   controller: "manual" | "api" | "agent";
   /** api: the Coolify resources this run asked to stop. */
-  api?: Array<{ kind: ApiResourceKind; uuid: string; itemRef: string; /** application: the commit it ran when it was stopped (R39) */ commit?: string; /** application: auto-deploy was on and the freeze switched it off (R28); an abort switches it back on */ autoDeployHeld?: boolean }>;
+  api?: Array<{ kind: ApiResourceKind; uuid: string; itemRef: string; /** application: the commit it ran when it was stopped (R39) */ commit?: string; /** application: auto-deploy was on and the freeze switched it off (R28); an abort switches it back on */ autoDeployHeld?: boolean; /** application: the switch was made (true), or it was refused or the setting could not be read, so a push may still deploy (false) */ autoDeployOff?: boolean }>;
   /** agent: the exact containers (identity-checked) this run asked to stop. */
   containers?: RecordedContainer[];
   /** agent, Dokploy: the Swarm services it scaled to zero. */
@@ -398,7 +398,7 @@ export interface FreezeRecord {
    * Stop-list items that were already stopped at the freeze: re-read until the switch, never started by an abort. api: all of them;
    * agent: only the databases (it re-reads every app and service of the stop list anyway).
    */
-  idle?: Array<{ kind: ApiResourceKind; uuid: string; itemRef: string; /** application: as in `api` (R28) */ autoDeployHeld?: boolean }>;
+  idle?: Array<{ kind: ApiResourceKind; uuid: string; itemRef: string; /** application: as in `api` (R28) */ autoDeployHeld?: boolean; autoDeployOff?: boolean }>;
   /** agent: names of stop-list items no container matched, accepted by the operator (the evidence is then operator-attested). */
   unresolved?: string[];
 }

@@ -172,6 +172,11 @@ export class FakeWorld {
   async opApps(): Promise<OpApp[]> {
     return this.apps;
   }
+  /** Names of the imported resources by plan item (the hub's own records). */
+  names = new Map<string, string>();
+  async itemNames(_opId: string, refs: readonly string[]): Promise<Map<string, string>> {
+    return new Map([...this.names].filter(([r]) => refs.includes(r)));
+  }
   async opDatabaseIds(): Promise<string[]> {
     return this.databaseIds;
   }

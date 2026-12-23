@@ -3,7 +3,7 @@ import { CutoverService } from "../../../cutover/cutover.service";
 import { NetProbe } from "../../../cutover/net-probe";
 import type { CutoverView } from "../../../cutover/cutover.dto";
 import { ProxyOpsService } from "../../../server-ops/proxy-ops.service";
-import type { DryRunItem, GateCheck, GateResult, StepEvidence } from "../../core/dto";
+import type { CodeParams, DryRunItem, GateCheck, GateResult, StepEvidence } from "../../core/dto";
 import {
   STEP_HANDLERS,
   StepFailure,
@@ -72,6 +72,7 @@ import type { RunTakeoverState } from "../../../coolify-inplace/inplace-run";
 import { isInPlaceRun } from "../inplace/inplace-run-logic";
 import { InPlaceCutover } from "./inplace-cutover";
 import { FrozenWriterGuard } from "../data/writer-guard.service";
+import { reverseSourceSteps, sourceLeftOff } from "./source-left-off";
 
 /** After the flip/swap, how long CUTOVER keeps re-verifying hosts (DNS propagation, certificates) before it fails (retryable). */
 export const VERIFY_DEADLINE_MS = 30 * 60 * 1000;
@@ -918,7 +919,8 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     const run = ctx.run;
     const serverId = run.targetServerId;
     const swap = await this.world.getSwap(run.id, serverId);
-    if (!swap || swap.state === "PLANNED" || swap.state === "REVERSED") return { outcome: "nothing-to-do" };
+    const left = how === "reverse" ? reverseSourceSteps(await sourceLeftOff(ctx, this.world)) : [];
+    if (!swap || swap.state === "PLANNED" || swap.state === "REVERSED") return swap?.state === "REVERSED" && left.length ? { outcome: "manual", manual: left } : { outcome: "nothing-to-do" };
     await ctx.assertLease();
     await this.world.setSwapState(run.id, serverId, ["STOPPING_SOURCE_PROXY", "STARTING_TARGET_PROXY", "LIVE", "REVERSING"], "REVERSING");
     const st = await reverseSwapOnHost(this.world, serverId, swap.coolifyProxy);
@@ -929,6 +931,7 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     await this.world.setSwapState(run.id, serverId, ["REVERSING"], "REVERSED");
     await ctx.emit({ stepKey: "CUTOVER", level: "info", code: "cutover.swap-reversed" });
     // Nothing syncs backwards: whatever Tugra wrote after the swap stays on Tugra until the operator carries it over.
+    if (left.length) return { outcome: "manual", manual: left }; // the engine adds the sync guidance to every reverse
     return { outcome: "done", ...(how === "reverse" ? { manual: [{ code: "cutover.reverse-sync-guidance" }] } : {}) };
   }
 
@@ -950,12 +953,12 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
       await this.cutover.revert(userId, opId, { hostnames: providerHosts.map((e) => e.hostname), force: false, acknowledgeDataLoss: true });
     }
     const after = trackedEntries((await this.cutover.view(userId, opId)).entries);
-    const manual: Array<{ code: string; params?: Record<string, string[]> }> = [];
+    const manual: Array<{ code: string; params?: CodeParams }> = [];
     const conflicts = after.filter((e) => e.state === "CONFLICT" || e.state === "REVERTING");
     if (conflicts.length) manual.push({ code: "cutover.revert-conflict", params: { hosts: capHosts(conflicts.map((e) => e.hostname)) } });
     const manualHosts = flipped.filter(isManualDns);
     if (manualHosts.length) manual.push({ code: "cutover.reverse-manual-dns", params: { hosts: capHosts(manualHosts.map((e) => e.hostname)) } });
-    if (how === "reverse") manual.push({ code: "cutover.reverse-sync-guidance" });
+    if (how === "reverse") manual.push({ code: "cutover.reverse-sync-guidance" }, ...reverseSourceSteps(await sourceLeftOff(ctx, this.world)));
     if (flipped.length === 0 && manual.length === 0) return { outcome: "nothing-to-do" };
     return manual.length > 0 ? { outcome: "manual", manual } : { outcome: "done" };
   }

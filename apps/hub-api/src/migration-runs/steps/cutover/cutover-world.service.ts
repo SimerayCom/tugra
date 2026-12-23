@@ -181,6 +181,19 @@ export class CutoverWorld {
     return /^https?:\/\/[^\s]+$/.test(v) ? v : null;
   }
 
+  /** The names here of what the op imported, by plan item (an item with no imported resource is left out). */
+  async itemNames(opId: string, refs: readonly string[]): Promise<Map<string, string>> {
+    if (refs.length === 0) return new Map();
+    const tasks = await this.prisma.bulkTask.findMany({ where: { opId, itemRef: { in: [...refs] }, resourceId: { not: null } }, select: { itemRef: true, resourceType: true, resourceId: true } });
+    const ids = (type: string): string[] => tasks.flatMap((t) => (t.resourceType === type && t.resourceId ? [t.resourceId] : []));
+    const [apps, dbs] = await Promise.all([
+      this.prisma.application.findMany({ where: { id: { in: ids("application") } }, select: { id: true, name: true } }),
+      this.prisma.database.findMany({ where: { id: { in: ids("database") } }, select: { id: true, name: true } }),
+    ]);
+    const byId = new Map([...apps, ...dbs].map((r) => [r.id, r.name]));
+    return new Map(tasks.flatMap((t) => (t.itemRef && t.resourceId && byId.has(t.resourceId) ? [[t.itemRef, byId.get(t.resourceId) as string] as const] : [])));
+  }
+
   async opDatabaseIds(opId: string): Promise<string[]> {
     const tasks = await this.prisma.bulkTask.findMany({ where: { opId, kind: "database", status: "DONE", resourceType: "database" }, select: { resourceId: true } });
     return tasks.map((t) => t.resourceId).filter((x): x is string => !!x);

@@ -377,6 +377,7 @@ describe("RunDetail", () => {
     expect(screen.getByText(/abort is refused/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Reverse cutover" }));
     const dialog = await screen.findByRole("dialog", { name: "Reverse" });
+    expect(dialog.textContent).toMatch(/stay stopped after a reverse\. Start them there first/); // a reverse sends the visitors back to what the move stopped
     const confirmBtn = within(dialog).getByRole("button", { name: "Reverse cutover" }) as HTMLButtonElement;
     fireEvent.change(within(dialog).getByLabelText("Type run12345abcdef to confirm"), { target: { value: "run12345abcdef" } });
     expect(confirmBtn.disabled).toBe(true); // data-loss acknowledgement missing

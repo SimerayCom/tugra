@@ -586,7 +586,10 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
       for (const r of apps.filter((x) => !x.autoDeployHeld)) {
         const a = await this.api.autoDeploy(run, r.uuid).catch(() => null);
         if (a?.ok && a.on === true) r.autoDeployHeld = true;
-        else if (!a?.ok || a.on === null) unread.push(r.itemRef);
+        else if (!a?.ok || a.on === null) {
+          unread.push(r.itemRef);
+          if (a?.ok || a?.reason !== "not-found") r.autoDeployOff = false;
+        }
       }
     }
     const toHold = apps.filter((x) => x.autoDeployHeld);
@@ -598,6 +601,8 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
       await ctx.assertLease();
       const res = await this.api.setAutoDeploy!(run, r.uuid, false).catch(() => ({ ok: false as const, reason: "unreachable" as const }));
       (res.ok ? held : notHeld).push(nameOf(r.itemRef));
+      if (res.ok) r.autoDeployOff = true;
+      else if (res.reason !== "not-found") r.autoDeployOff = false;
       // refused for certain on the first pass, so still on: an abort has nothing to switch back (a resumed pass may have switched it off before)
       if (!res.ok && !resumed && ["forbidden", "unauthorized", "not-found"].includes(res.reason) && idle.some((i) => i === r)) delete r.autoDeployHeld;
     }

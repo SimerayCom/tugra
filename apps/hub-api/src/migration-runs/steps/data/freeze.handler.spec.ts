@@ -314,7 +314,7 @@ describe("FREEZE with the api controller", () => {
     await handler.act(h.ctx, await handler.observe(h.ctx));
     const rec = h.comp.freeze as FreezeRecord;
     expect(rec.api!.map((a) => a.uuid).sort()).toEqual(["abc", "svc1"]);
-    expect(rec.idle).toEqual([{ kind: "application", uuid: "def", itemRef: expect.stringMatching(/:def$/), autoDeployHeld: true }]); // only watched: it must stay stopped until the switch
+    expect(rec.idle).toEqual([{ kind: "application", uuid: "def", itemRef: expect.stringMatching(/:def$/), autoDeployHeld: true, autoDeployOff: true }]); // only watched: it must stay stopped until the switch
     expect(api.calls).toContain("autodeploy:def:off"); // a git push would start it
     expect(api.calls).not.toContain("stop:application:def");
     api.calls.length = 0;
@@ -354,6 +354,31 @@ describe("FREEZE with the api controller", () => {
     api.failStart.set("svc1", "unreachable");
     const res = await handler.compensate(ctx({ steps: { FREEZE: { compensation: { freeze: rec } } } }).ctx, "abort");
     expect(res).toMatchObject({ outcome: "failed", code: DATA_CODES.freezeRestartFailed, params: { count: 1, items: ["service:s:svc1"] } });
+  });
+});
+
+describe("FREEZE records whether each auto-deploy switch was really made", () => {
+  it("off, could not be read, deleted in between", async () => {
+    const run = apiRun();
+    const { handler, ctx, api } = build(run);
+    api.unreadAutoDeploy.set("def", "error");
+    const h = ctx({ run, approval: APPROVAL });
+    await handler.act(h.ctx, await handler.observe(h.ctx));
+    const off = (c: typeof h) => Object.fromEntries((c.comp.freeze as FreezeRecord).api!.map((r) => [r.uuid, r.autoDeployOff]));
+    expect(off(h)).toEqual({ abc: true, def: false, svc1: undefined });
+    const b2 = build(run);
+    const h2 = b2.ctx({ run, approval: APPROVAL });
+    const obs = await b2.handler.observe(h2.ctx);
+    const read = b2.api.autoDeploy.bind(b2.api);
+    b2.api.autoDeploy = async (r, uuid) => {
+      const a = await read(r, uuid);
+      if (uuid === "abc") b2.api.deleted.add(uuid); // between the read and the switch
+      return a;
+    };
+    await b2.handler.act(h2.ctx, obs);
+    expect(h2.events.find((e) => e.code === DATA_CODES.freezeAutoDeployNotHeld)).toMatchObject({ params: { count: 1 } });
+    expect(off(h2).abc).toBeUndefined(); // it is gone: neither off nor on
+    expect(off(h2).def).toBe(true);
   });
 });
 
@@ -422,6 +447,7 @@ describe("FREEZE abort with the API controller puts the source back at the code 
     await handler.act(h.ctx, await handler.observe(h.ctx));
     const ev = h.events.find((e) => e.code === DATA_CODES.freezeAutoDeployNotHeld)!;
     expect(ev).toMatchObject({ level: "warn", params: { count: 2 } });
+    expect((h.comp.freeze as FreezeRecord).api!.filter((r) => r.kind === "application").map((r) => r.autoDeployOff)).toEqual([false, false]); // the end of the move must not call them off
     expect(await handler.compensate(ctx({ steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort")).toMatchObject({ outcome: "failed", code: DATA_CODES.freezeAutoDeployRestoreFailed, params: { count: 2 } });
   });
 

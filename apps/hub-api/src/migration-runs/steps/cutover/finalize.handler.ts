@@ -19,6 +19,7 @@ import { PostPonrRelease, type WorkerVerify } from "../import/baseline/post-ponr
 import { CutoverStepBase } from "./cutover-step-base";
 import { CutoverWorld, type SwapRow } from "./cutover-world.service";
 import { FORWARD_FILE, forwardRecordOf, removeForward } from "./stale-dns-forward";
+import { namesParams, sourceLeftOff, type SourceLeftOff } from "./source-left-off";
 import { capHosts, chk, earliestVerified, finalizeBindingHash, hasLoweredUnflippedTtl, type Entry } from "./run-cutover-logic";
 
 export interface FinalizeObs extends Observation {
@@ -29,6 +30,8 @@ export interface FinalizeObs extends Observation {
   swap: SwapRow | null;
   /** The held workers' state (null when the run holds none or cannot say). */
   workers: WorkerVerify | null;
+  /** Coolify's auto-deploy of the moved apps: off since the freeze, or still on because it could not be switched off. */
+  sourceAutoDeploy: Pick<SourceLeftOff, "autoDeployOff" | "autoDeployOn">;
 }
 
 /**
@@ -67,10 +70,10 @@ export class FinalizeHandler extends CutoverStepBase implements StepHandler<Fina
   async observe(ctx: StepContext): Promise<FinalizeObs> {
     const run = ctx.run;
     const opId = run.opId;
-    const base: FinalizeObs = { opId, topology: run.topology, entries: [], tokenActive: false, swap: null, workers: null };
+    const base: FinalizeObs = { opId, topology: run.topology, entries: [], tokenActive: false, swap: null, workers: null, sourceAutoDeploy: { autoDeployOff: [], autoDeployOn: [] } };
     if (!opId) return base;
     const [view, tokenActive] = await Promise.all([this.cutover.view(ctx.actor.userId, opId), this.world.migrationTokenActive(opId)]);
-    return { ...base, entries: view.entries, tokenActive, swap: run.topology === "swap-proxy" ? await this.world.getSwap(run.id, run.targetServerId) : null, workers: (await this.release?.verify(ctx)) ?? null };
+    return { ...base, entries: view.entries, tokenActive, swap: run.topology === "swap-proxy" ? await this.world.getSwap(run.id, run.targetServerId) : null, workers: (await this.release?.verify(ctx)) ?? null, sourceAutoDeploy: await sourceLeftOff(ctx, this.world) };
   }
 
   async approvalBinding(ctx: StepContext, obs: FinalizeObs): Promise<ApprovalBinding | null> {
@@ -156,6 +159,8 @@ export class FinalizeHandler extends CutoverStepBase implements StepHandler<Fina
       chk("finalize.ttl-unflipped", obs.topology === "swap-proxy" || lowered.length === 0 ? "pass" : "fail", "finalize.ttl-unflipped-pending", { params: { hosts: capHosts(lowered.map((e) => e.hostname)) }, evidence: "hub-verified" }),
       chk("finalize.token", obs.tokenActive ? "fail" : "pass", "finalize.token-active", { evidence: "hub-verified" }),
       ...workerChecks(obs.workers),
+      ...(obs.sourceAutoDeploy.autoDeployOff.length ? [chk("finalize.source-auto-deploy", "warn", "finalize.source-auto-deploy-off", { params: namesParams(obs.sourceAutoDeploy.autoDeployOff), evidence: "source-api-reported" })] : []),
+      ...(obs.sourceAutoDeploy.autoDeployOn.length ? [chk("finalize.source-auto-deploy-on", "warn", "finalize.source-auto-deploy-on", { params: namesParams(obs.sourceAutoDeploy.autoDeployOn), evidence: "source-api-reported" })] : []),
     ]);
   }
 

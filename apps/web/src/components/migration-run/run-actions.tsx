@@ -168,7 +168,7 @@ export function RecoveryCard({ run }: { run: MigrationRunView }) {
       {dialog === "reverse" && (
         <TypedConfirmDialog
           title={t("migrationRun.recovery.reverse")}
-          body={t("migrationRun.recovery.reverseConfirm")}
+          body={run.inPlace ? t("migrationRun.recovery.reverseConfirm") : `${t("migrationRun.recovery.reverseConfirm")} ${t("migrationRun.recovery.reverseSource")}`}
           names={runIdNames}
           confirmLabel={t("migrationRun.recovery.reverseButton")}
           busy={reverse.isPending}

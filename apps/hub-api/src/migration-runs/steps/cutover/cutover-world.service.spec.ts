@@ -13,6 +13,7 @@ function make() {
     objectMigrationBucket: { findMany: jest.fn() },
     application: { findMany: jest.fn(), count: jest.fn() },
     appServiceDomain: { findMany: jest.fn() },
+    database: { findMany: jest.fn() },
     gitSource: { findMany: jest.fn().mockResolvedValue([]) },
     server: { findUnique: jest.fn(), update: jest.fn() },
     user: { findUnique: jest.fn() },
@@ -63,6 +64,22 @@ describe("CutoverWorld", () => {
     expect(apps[0]).toMatchObject({ domain: "A.example.com", extraDomains: ["x.example.com"], serviceHosts: ["svc.example.com"] });
     // compose services are applications too
     expect(m.prisma.bulkTask.findMany).toHaveBeenCalledWith({ where: { opId: "op1", kind: { in: ["app", "service"] }, status: "DONE", resourceType: "application" }, select: { itemRef: true, kind: true, resourceId: true, dependsOn: true, result: true } });
+  });
+
+  it("itemNames gives the names of the imported apps and databases by plan item, and leaves out an item with nothing imported", async () => {
+    const m = make();
+    m.prisma.bulkTask.findMany.mockResolvedValue([
+      { itemRef: "app:_:a1", resourceType: "application", resourceId: "x1" },
+      { itemRef: "service:_:s1", resourceType: "application", resourceId: "x2" },
+      { itemRef: "database:_:d1", resourceType: "database", resourceId: "y1" },
+      { itemRef: "app:_:gone", resourceType: "application", resourceId: "x9" },
+    ]);
+    m.prisma.application.findMany.mockResolvedValue([{ id: "x1", name: "shop" }, { id: "x2", name: "blog" }]);
+    m.prisma.database.findMany.mockResolvedValue([{ id: "y1", name: "shop-db" }]);
+    const names = await m.world.itemNames("op1", ["app:_:a1", "service:_:s1", "database:_:d1", "app:_:gone"]);
+    expect([...names]).toEqual([["app:_:a1", "shop"], ["service:_:s1", "blog"], ["database:_:d1", "shop-db"]]);
+    expect(m.prisma.database.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ["y1"] } } }));
+    expect((await m.world.itemNames("op1", [])).size).toBe(0);
   });
 
   it("opApps carries compose services (kind, server, status, MinIO member) and counts a service with data volumes as stateful", async () => {
