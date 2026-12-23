@@ -106,16 +106,16 @@ type volumeFacts struct {
 	item   InvItem
 	state  string // "" = inspectable and streamable; else the item state to report
 	reason string
-	// stopped is the container THIS run stopped (so it may restart it if the copy does not complete); nil otherwise.
-	stopped *volSource
 	// applyBudget overrides how long awaitApply polls the hub (the streamed dump's restore is much slower than an extract).
 	applyBudget time.Duration
 }
 
-// inspect resolves + validates one volume target and reads its inventory. With mayStop (the real run, never the dry run)
-// and --stop-source it first stops ONLY that container, re-resolves it and verifies it is quiescent. The returned state is
-// non-empty when the item must not be copied (and `item` is then the honest inventory entry).
-func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volumeFacts {
+// inspect resolves + validates one volume target and reads its inventory. With `stopped` (the real run; nil on a dry run, which stops
+// nothing) and --stop-source it first stops ONLY that container, re-resolves it and verifies it is quiescent. What this run stopped is
+// written to `stopped` the moment it is known, not returned: the caller restarts it also when this function never returns (a panic).
+// The returned state is non-empty when the item must not be copied (and `item` is then the honest inventory entry).
+func (v *volRunner) inspect(ctx context.Context, tg Target, stopped **volSource) volumeFacts {
+	mayStop := stopped != nil
 	f := volumeFacts{item: InvItem{ItemRef: tg.ItemRef, MountType: "volume"}}
 	if tg.VolumeIngest == "excluded" {
 		f.state, f.reason = "volume-not-migrated", sanitizeReason(tg.Reason)
@@ -137,7 +137,7 @@ func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volume
 		return f
 	}
 	if err == nil && mayStop && v.stopped[src.ContainerID] != nil {
-		f.stopped = v.stopped[src.ContainerID] // from here this item restarts it when its copy does not complete
+		*stopped = v.stopped[src.ContainerID] // from here this item restarts it when its copy does not complete
 		delete(v.stopped, src.ContainerID)
 	}
 	if err != nil {
@@ -171,11 +171,12 @@ func (v *volRunner) inspect(ctx context.Context, tg Target, mayStop bool) volume
 			return f
 		}
 		v.logf("stopping %s (only this container; it is restarted if the copy does not complete)", shortName(src.Name))
+		*stopped = src
 		if serr := v.stopContainer(ctx, src); serr != nil {
+			*stopped = nil // stopContainer started it again itself
 			f.state, f.reason = "failed", "stop-failed"
 			return f
 		}
-		f.stopped = src
 		fresh, rerr := v.resolveSource(ctx, tg)
 		if rerr != nil || fresh.ContainerID != src.ContainerID {
 			f.state, f.reason = "failed", "stop-failed"
@@ -380,7 +381,7 @@ func (v *volRunner) dryRunVolumes(ctx context.Context, scope []Target) []itemRes
 	facts := make([]volumeFacts, 0, len(scope))
 	var inv []InvItem
 	for _, tg := range scope {
-		f := v.inspect(ctx, tg, false)
+		f := v.inspect(ctx, tg, nil)
 		facts = append(facts, f)
 		if tg.VolumeIngest != "excluded" && (f.item.Found || f.state == "volume-source-missing") {
 			inv = append(inv, f.item)
@@ -544,7 +545,7 @@ func (v *volRunner) latestExpiry() time.Time {
 // COPIED (failure, SIGINT, panic); after COPIED the source stays stopped (the target now owns the cutover).
 func (v *volRunner) runOne(ctx context.Context, tg Target) (res itemResult) {
 	res = itemResult{ItemRef: tg.ItemRef, Engine: engineOfVolume(tg)}
-	var stopped *volSource
+	var stopped *volSource // the container THIS run stopped (so it may restart it if the copy does not complete)
 	copied := false
 	leased := false
 	defer func() {
@@ -568,8 +569,7 @@ func (v *volRunner) runOne(ctx context.Context, tg Target) (res itemResult) {
 		}
 	}()
 
-	f := v.inspect(ctx, tg, true)
-	stopped = f.stopped
+	f := v.inspect(ctx, tg, &stopped)
 	fillFacts(&res, f)
 	if f.state != "" {
 		res.State, res.Reason = f.state, f.reason

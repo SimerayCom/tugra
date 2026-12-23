@@ -32,6 +32,7 @@ type vctr struct {
 
 // volDocker stubs runDocker for the volume arm: ps -a, inspect, `ps -q --filter volume=`, helper runs and stop/start.
 type volDocker struct {
+	onInv       func() // runs when the inventory of a volume is read
 	mu          sync.Mutex
 	ctrs        []*vctr
 	users       map[string][]string // volume/path -> running container ids using it (ps -q --filter volume=)
@@ -104,6 +105,9 @@ func (d *volDocker) install(t *testing.T) {
 			d.runCalls = append(d.runCalls, append([]string{}, argv...))
 			if d.runErr != nil {
 				return nil, "boom", d.runErr
+			}
+			if d.onInv != nil {
+				d.onInv()
 			}
 			return []byte(d.invOut), "", nil
 		case "stop":

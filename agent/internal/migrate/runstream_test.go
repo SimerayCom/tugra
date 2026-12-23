@@ -350,6 +350,39 @@ func TestVolumeRunRestartsAStoppedSourceWhenTheCopyFails(t *testing.T) {
 	}
 }
 
+// A crash of this program between the stop and the copy: what it stopped comes back, whether the volume's own turn stopped it or the
+// stop before the database dumps did.
+func TestVolumeRunRestartsASourceItStoppedWhenTheInspectionPanics(t *testing.T) {
+	for name, args := range map[string][]string{
+		"stopped at its own turn":  {"--stop-source"},
+		"stopped before the dumps": {"--stop-source", "--arms", "all"},
+	} {
+		hub := streamHubWith(t, withPolicy(dumpDbRow, dumpVolRow, appRow))
+		if len(args) == 1 {
+			hub = streamHubWith(t, withPolicy(appRow))
+		}
+		hub.recipes = pgRecipes()
+		c := stoppedApp()
+		c.running = true
+		app := &volDocker{ctrs: []*vctr{c}, invOut: invFor(3000), onInv: func() { panic("inventory") }}
+		var out output
+		if len(args) == 1 {
+			out, _, _ = runStream(t, hub, app, streamBytes(3000), args...)
+		} else {
+			fakeTar(t, streamBytes(3000), nil)
+			fakeDump(t, pgDump(3000), nil)
+			out, _, _ = runDumpCLI(t, hub, &dumpDocker{running: true, started: []string{dumpStarted}, app: app}, args...)
+		}
+		last := out.Items[len(out.Items)-1]
+		if last.State != "failed" || last.Reason != "internal" || hub.sawCall("/begin") && len(args) == 1 {
+			t.Errorf("%s: %+v", name, out.Items)
+		}
+		if len(app.stopCalls) != 1 || len(app.startCalls) != 1 || !c.running {
+			t.Errorf("%s: a source this run stopped must come back: running=%v stop=%v start=%v", name, c.running, app.stopCalls, app.startCalls)
+		}
+	}
+}
+
 func TestVolumeRunNeverStartsAContainerItDidNotStop(t *testing.T) {
 	hub := streamHubWith(t, withPolicy(appRow))
 	hub.beginStatus, hub.beginBody = 409, `{"message":"vx-diverged"}`
