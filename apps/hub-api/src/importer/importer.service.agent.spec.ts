@@ -135,6 +135,12 @@ describe("ImporterService.plan — agent session", () => {
     expect(a.planHash).toBe(b.planHash);
   });
 
+  it("an opt-in counts only while the server is still in the team that gave it", async () => {
+    const { svc, prisma } = make({ session: agentSession() });
+    await svc.plan("u1", { sourceKind: "coolify", sessionId: "sess-a" });
+    expect(prisma.coolifyInventory.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { serverId: "srv-agent", teamId: "t1", server: { teamId: "t1" } } }));
+  });
+
   it("fails closed when the opt-in has been withdrawn since the session was made", async () => {
     const { svc, reads } = make({ session: agentSession(), optIn: false });
     await expect(svc.plan("u1", { sourceKind: "coolify", sessionId: "sess-a" })).rejects.toMatchObject({ response: { code: "not_enabled" } });

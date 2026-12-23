@@ -210,7 +210,7 @@ export class ImporterService {
 
   /** The server's own opt-in must still stand: withdrawing it ends the agent session's reads at once. */
   private async requireAgentConsent(serverId: string, teamId: string): Promise<void> {
-    const optIn = await this.prisma.coolifyInventory.findFirst({ where: { serverId, teamId }, select: { id: true } });
+    const optIn = await this.prisma.coolifyInventory.findFirst({ where: { serverId, teamId, server: { teamId } }, select: { id: true } });
     if (!optIn) throw new ForbiddenException({ code: "not_enabled", message: "This server has not been opted in" });
   }
 
@@ -541,6 +541,11 @@ export class ImporterService {
     return { id: session.id, teamId: session.teamId, sourceKind: kind, baseUrl: session.baseUrl, scopeKey: session.scopeKey ?? "" };
   }
 
+  /** The teams the caller is in. */
+  teamIdsOf(userId: string): Promise<string[]> {
+    return this.access.teamIds(userId);
+  }
+
   /**
    * Preview the SERVICE import: per discovered service, what the pure transform would do given the operator's choices and
    * (when the token can read them) the live variables and config files. Read-only; nothing is created. The response carries
@@ -557,7 +562,7 @@ export class ImporterService {
       const plan = planImport(fleet, { sourceKind: session.sourceKind });
       const choices = validateServiceChoices(fleet, plan.items, input.choices);
       const services = fleet.services.filter((s) => !only || only.has(ns("service", s.serverRef, s.sourceRef))).sort((a, b) => (ns("service", a.serverRef, a.sourceRef) < ns("service", b.serverRef, b.sourceRef) ? -1 : 1));
-      const clashes = await serviceNameClashes(this.prisma, { sessionTeamId: session.teamId, services, choices, importAppNames: fleet.apps.map((a) => a.name) });
+      const clashes = await serviceNameClashes(this.prisma, { sessionTeamId: session.teamId, callerTeamIds: await this.teamIdsOf(userId), services, choices, importAppNames: fleet.apps.map((a) => a.name) });
       const cards = await mapLimit(services, 4, async (svc) => {
         let bundle;
         try {

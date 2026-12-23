@@ -42,7 +42,7 @@ function make(over: { session?: unknown; clientGet?: jest.Mock; teamApps?: Array
   };
   const prisma = { importSession, application: { findMany: jest.fn(async () => over.teamApps ?? []) }, server: { findMany: jest.fn(async () => []) } } as never;
   const crypto = { encrypt: jest.fn((s: string) => `enc(${s})`), decrypt: jest.fn((s: string) => s.replace(/^enc\(|\)$/g, "")) };
-  const access = { requirePermission: jest.fn().mockResolvedValue(undefined) };
+  const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamIds: jest.fn().mockResolvedValue(["t1"]) };
   const audit = { log: jest.fn() };
   const client = over.clientGet ? { get: over.clientGet } : makeFakeClient();
   // The source factory builds the adapter (a CoolifySource over the fake client), mirroring ImportSourceFactory

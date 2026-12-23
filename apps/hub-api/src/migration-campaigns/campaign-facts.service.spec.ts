@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { CampaignFactsService, hostFactOf } from "./campaign-facts.service";
-import { inPlaceLock } from "./campaign-plan";
+import { checkPlacements, inPlaceLock } from "./campaign-plan";
 
 const HASH = "c".repeat(32);
 
@@ -19,8 +19,18 @@ const planOf = (hash: string, agentServerId: string | null = null) => ({
 
 function build(plan: ReturnType<typeof planOf>) {
   const importer = { plan: jest.fn(async (..._a: unknown[]) => plan) };
-  const prisma = { server: { findMany: jest.fn(async () => [{ id: "srv-panel", teamId: "t1", status: "ONLINE", capabilities: ["deploy"] }, { id: "srv-other", teamId: "t1", status: "ONLINE", capabilities: ["deploy"] }]) } };
-  return { svc: new CampaignFactsService(prisma as never, importer as never), importer };
+  const rows = [
+    { id: "srv-panel", teamId: "t1", status: "ONLINE", capabilities: ["deploy"] },
+    { id: "srv-other", teamId: "t1", status: "ONLINE", capabilities: ["deploy"] },
+    { id: "srv-foreign", teamId: "t2", status: "ONLINE", capabilities: ["deploy"] },
+  ];
+  const prisma = {
+    server: {
+      findMany: jest.fn(async ({ where }: { where: { id: { in: string[] }; teamId?: { in: string[] } } }) => rows.filter((r) => where.id.in.includes(r.id) && (!where.teamId || where.teamId.in.includes(r.teamId)))),
+    },
+  };
+  const access = { teamIds: jest.fn(async () => ["t1"]) };
+  return { svc: new CampaignFactsService(prisma as never, importer as never, access as never), importer };
 }
 
 describe("CampaignFactsService.read", () => {
@@ -37,6 +47,14 @@ describe("CampaignFactsService.read", () => {
   it("a plan with another hash is still the 409 the owner must see", async () => {
     const { svc } = build(planOf("d".repeat(32)));
     await expect(svc.read("u1", { sessionId: "s1", planHash: HASH, serverIds: [] })).rejects.toBeInstanceOf(ConflictException);
+  });
+  it("a server of a team the caller is not in reads like one that does not exist: neither its team nor its state is told", async () => {
+    const { svc } = build(planOf(HASH));
+    const f = await svc.read("u1", { sessionId: "s1", planHash: HASH, serverIds: ["srv-foreign", "srv-nowhere", "srv-other"] });
+    expect([...f.targets.keys()].sort()).toEqual(["srv-other", "srv-panel"]);
+    const check = (id: string) => checkPlacements([{ sourceServerRef: "local", kind: "other-server", targetServerId: id }], f.hosts, f.targets);
+    expect(check("srv-foreign")).toEqual({ ok: false, code: "placement_target_unknown", ref: "local" });
+    expect(check("srv-foreign")).toEqual(check("srv-nowhere"));
   });
   it("a second Coolify row for the machine the panel runs on is the control plane too: in place is locked for it", async () => {
     const { svc } = build(planOf(HASH, "srv-panel"));

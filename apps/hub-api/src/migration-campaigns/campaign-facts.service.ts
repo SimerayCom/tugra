@@ -1,4 +1,5 @@
 import { ConflictException, Injectable } from "@nestjs/common";
+import { TeamAccessService } from "../common/team-access.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { ImporterService } from "../importer/importer.service";
 import type { PreflightHost } from "../importer/foreign-fleet";
@@ -41,6 +42,7 @@ export class CampaignFactsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly importer: ImporterService,
+    private readonly access: TeamAccessService,
   ) {}
 
   /**
@@ -53,8 +55,9 @@ export class CampaignFactsService {
     const plan = await this.importer.plan(userId, { sourceKind: "coolify", sessionId: input.sessionId, ...(input.dbDataModes && Object.keys(input.dbDataModes).length ? { dbDataModes: input.dbDataModes } : {}) });
     if (plan.planHash !== input.planHash) throw new ConflictException("plan-changed");
     const matched = (plan.preflight?.hosts ?? []).map((h) => h.tugra?.serverId).filter((x): x is string => !!x);
+    // a server of a team the caller is not in is left out, so it reads like one that does not exist
     const ids = [...new Set([...matched, ...input.serverIds])];
-    const rows = ids.length ? await this.prisma.server.findMany({ where: { id: { in: ids } }, select: { id: true, teamId: true, status: true, capabilities: true } }) : [];
+    const rows = ids.length ? await this.prisma.server.findMany({ where: { id: { in: ids }, teamId: { in: await this.access.teamIds(userId) } }, select: { id: true, teamId: true, status: true, capabilities: true } }) : [];
     const online = new Set(rows.filter((r) => r.status === "ONLINE").map((r) => r.id));
     const targets = new Map<string, PlacementTarget>();
     for (const r of rows) targets.set(r.id, { id: r.id, teamId: r.teamId, ready: r.status === "ONLINE" && r.capabilities.includes("deploy") });

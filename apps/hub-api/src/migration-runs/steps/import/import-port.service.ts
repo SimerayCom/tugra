@@ -292,7 +292,7 @@ export class ImportPortService implements ImportStepsPort {
       const plan = planImport(fleet, { sourceKind: session.sourceKind });
       const choices = validateServiceChoices(fleet, plan.items, input.choices);
       const services = [...fleet.services].sort((a, b) => (ns("service", a.serverRef, a.sourceRef) < ns("service", b.serverRef, b.sourceRef) ? -1 : 1));
-      const clashes = await serviceNameClashes(this.prisma, { sessionTeamId: session.teamId, services, choices, importAppNames: fleet.apps.map((a) => a.name) });
+      const clashes = await serviceNameClashes(this.prisma, { sessionTeamId: session.teamId, callerTeamIds: await this.importer.teamIdsOf(userId), services, choices, importAppNames: fleet.apps.map((a) => a.name) });
       return await mapLimit(services, 4, async (svc) => {
         let bundle;
         try {

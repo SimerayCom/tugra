@@ -39,12 +39,13 @@ export interface ServicePreview {
 /**
  * The services whose effective name is not free, by itemRef. The same test the apply makes (an application of that exact name on the target
  * team) plus the clashes the apply would only meet as a race: two services, or a service and an app of the same import, with one name. The
- * target team is the one of the server the operator chose for the service, else the session's. A skipped service is never created, so it
+ * target team is the one of the server the operator chose for the service, else the session's. A server of a team the caller is not in
+ * counts as unknown: which names that team has is not for them. A skipped service is never created, so it
  * takes no name and clashes with none.
  */
 export async function serviceNameClashes(
   prisma: Pick<PrismaService, "application" | "server">,
-  input: { sessionTeamId: string; services: ForeignService[]; choices: Record<string, ServiceChoice>; importAppNames: readonly string[] },
+  input: { sessionTeamId: string; callerTeamIds: readonly string[]; services: ForeignService[]; choices: Record<string, ServiceChoice>; importAppNames: readonly string[] },
 ): Promise<Map<string, ServiceNameClash>> {
   const rows = input.services
     .map((svc) => ({ svc, itemRef: ns("service", svc.serverRef, svc.sourceRef), choice: input.choices[ns("service", svc.serverRef, svc.sourceRef)] }))
@@ -54,7 +55,7 @@ export async function serviceNameClashes(
   if (rows.length === 0) return out;
   const serverIds = [...new Set(rows.map((r) => r.choice?.targetServerId).filter((x): x is string => !!x))];
   const teamOfServer = new Map<string, string>();
-  if (serverIds.length) for (const sv of await prisma.server.findMany({ where: { id: { in: serverIds } }, select: { id: true, teamId: true } })) teamOfServer.set(sv.id, sv.teamId);
+  if (serverIds.length) for (const sv of await prisma.server.findMany({ where: { id: { in: serverIds }, teamId: { in: [...input.callerTeamIds] } }, select: { id: true, teamId: true } })) teamOfServer.set(sv.id, sv.teamId);
   const teamOf = (r: (typeof rows)[number]): string => (r.choice?.targetServerId ? teamOfServer.get(r.choice.targetServerId) : undefined) ?? input.sessionTeamId;
   const teams = [...new Set(rows.map(teamOf))];
   const taken = await prisma.application.findMany({

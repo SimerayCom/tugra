@@ -17,7 +17,7 @@ function make(over: { opMeta?: unknown; cancelRequestedAt?: Date | null; statusV
     migrationRunHint: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const source = { discover: jest.fn().mockResolvedValue({ servers: [], apps: [], databases: [], services: [], volumes: [], sharedEnv: [], warnings: [] }), close: jest.fn().mockResolvedValue(undefined), fetchServiceBundle: jest.fn() };
-  const importer = { consentState: jest.fn().mockResolvedValue({ applies: true, standing: true, classes: ["env"], agentServerId: "srv" }), endSessionConsent: jest.fn().mockResolvedValue(undefined), openSession: jest.fn().mockResolvedValue({ source, session: { sourceKind: "coolify" } }), resolveMapping: jest.fn(), getMapping: jest.fn(), previewServices: jest.fn(), plan: jest.fn() };
+  const importer = { consentState: jest.fn().mockResolvedValue({ applies: true, standing: true, classes: ["env"], agentServerId: "srv" }), endSessionConsent: jest.fn().mockResolvedValue(undefined), openSession: jest.fn().mockResolvedValue({ source, session: { sourceKind: "coolify" } }), resolveMapping: jest.fn(), getMapping: jest.fn(), previewServices: jest.fn(), plan: jest.fn(), teamIdsOf: jest.fn().mockResolvedValue(["t1"]) };
   const executor = {
     apply: jest.fn().mockResolvedValue({ opId: "op-1" }),
     status: jest.fn().mockResolvedValue(over.statusView ?? { tasks: [], plan: null }),

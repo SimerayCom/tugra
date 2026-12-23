@@ -39,6 +39,19 @@ describe("PrismaRunStore", () => {
     await expect(store.create(newRun, [], "QUEUED")).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
   });
 
+  it("lists a team's runs only when the reader is in it, and asks for no team at all otherwise", async () => {
+    const { store, run } = fake();
+    run.findMany.mockResolvedValue([]);
+    const teamsAsked = async (teamId?: string) => {
+      await store.list({ actorId: "u", teamIds: ["t1", "t2"], ...(teamId ? { teamId } : {}), limit: 10 });
+      return run.findMany.mock.lastCall![0].where.teamId;
+    };
+    expect(await teamsAsked()).toEqual({ in: ["t1", "t2"] });
+    expect(await teamsAsked("t2")).toEqual({ in: ["t2"] });
+    // PostgreSQL refuses a text with a zero byte in it: a made-up "no team" turned this answer into a 500.
+    expect(await teamsAsked("someone-elses")).toEqual({ in: [] });
+  });
+
   it("an OWNED run update guards on ownerId and raises RunLeaseLostError when it no longer holds; a plain CAS returns false", async () => {
     const { store, run } = fake();
     run.updateMany.mockResolvedValueOnce({ count: 1 });
@@ -235,7 +248,7 @@ describe("PrismaRunStore", () => {
     await store.list({ actorId: "u1", teamIds: ["t1", "t2"], limit: 5 });
     expect(run.findMany.mock.calls[0][0].where).toEqual({ actorId: "u1", teamId: { in: ["t1", "t2"] } });
     await store.list({ actorId: "u1", teamIds: ["t1"], teamId: "t9", status: "COMPLETED", limit: 5 });
-    expect(run.findMany.mock.calls[1][0].where).toMatchObject({ actorId: "u1", teamId: "\u0000none", status: "COMPLETED" });
+    expect(run.findMany.mock.calls[1][0].where).toEqual({ actorId: "u1", teamId: { in: [] }, status: "COMPLETED" });
     await store.list({ actorId: "u1", teamIds: ["t1"], live: true, limit: 5 });
     expect(run.findMany.mock.calls[2][0].where.status.in).toContain("FAILED");
     await store.drivable();

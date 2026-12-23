@@ -111,7 +111,7 @@ export class PrismaRunStore implements RunStore {
     return this.prisma.migrationRun.findMany({
       where: {
         actorId: f.actorId,
-        teamId: f.teamId ? (f.teamIds.includes(f.teamId) ? f.teamId : "\u0000none") : { in: [...f.teamIds] },
+        teamId: { in: f.teamIds.filter((id) => !f.teamId || id === f.teamId) },
         ...(f.status ? { status: f.status } : {}),
         ...(f.live ? { status: { in: [...LIVE_RUN_STATUSES] } } : {}),
         ...(f.campaign ? { campaign: f.campaign } : {}),
