@@ -425,6 +425,52 @@ describe("FREEZE abort with the API controller puts the source back at the code 
     expect(await handler.compensate(ctx({ steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort")).toMatchObject({ outcome: "failed", code: DATA_CODES.freezeAutoDeployRestoreFailed, params: { count: 2 } });
   });
 
+  it.each([
+    ["one app runs", ["def", "svc1"]],
+    ["everything was already stopped", ["abc", "def", "svc1"]],
+  ])("R28: a hub that stops between the record and the last auto-deploy switch finishes the switches afterwards (%s)", async (_n, stopped) => {
+    const run = apiRun();
+    const { handler, ctx, api } = build(run);
+    for (const u of stopped) api.states.set(u, "stopped");
+    const h = ctx({ run, approval: APPROVAL });
+    const set = api.setAutoDeploy.bind(api);
+    let down = false;
+    api.setAutoDeploy = async (r, uuid, on) => {
+      const res = await set(r, uuid, on);
+      down = true; // the hub goes down after the first switch
+      return res;
+    };
+    (h.ctx as { assertLease: () => Promise<void> }).assertLease = async () => {
+      if (down) throw new Error("hub stopped");
+    };
+    await expect(handler.act(h.ctx, await handler.observe(h.ctx))).rejects.toThrow("hub stopped");
+    expect([...api.autoDeploys.values()]).toEqual([false]);
+    api.setAutoDeploy = set;
+    const h2 = ctx({ run, approval: APPROVAL, steps: { FREEZE: { compensation: h.comp } } });
+    const obs = await handler.observe(h2.ctx);
+    expect(handler.postGate(h2.ctx, obs).passed).toBe(false); // the step is not over, so the engine runs it again
+    await handler.act(h2.ctx, obs);
+    expect(Object.fromEntries(api.autoDeploys)).toEqual({ abc: false, def: false });
+    expect(h2.events.map((e) => e.code)).toContain(DATA_CODES.freezeAutoDeployHeld);
+    const h3 = ctx({ run, approval: APPROVAL, steps: { FREEZE: { compensation: { ...h.comp, ...h2.comp } } } });
+    expect(handler.postGate(h3.ctx, await handler.observe(h3.ctx)).passed).toBe(true);
+    await handler.compensate(h3.ctx, "abort");
+    expect(Object.fromEntries(api.autoDeploys)).toEqual({ abc: true, def: true });
+  });
+
+  it("R28: a token that lost its write ability during the crash does not make an abort forget what was switched off before it", async () => {
+    const run = apiRun();
+    const { handler, ctx, api } = build(run);
+    for (const u of ["abc", "def", "svc1"]) api.states.set(u, "stopped");
+    const item = (u: string) => ({ kind: "application" as const, uuid: u, itemRef: `app:s:${u}`, autoDeployHeld: true });
+    api.autoDeploys.set("abc", false); // switched off by the first pass
+    api.failAutoDeploy = true;
+    const h = ctx({ run, approval: APPROVAL, steps: { FREEZE: { compensation: { freeze: { controller: "api", api: [], idle: [item("abc"), item("def")] }, autoDeployPending: true } } } });
+    expect(await handler.act(h.ctx, await handler.observe(h.ctx))).toEqual({ outcome: "done" });
+    expect((h.comp.freeze as FreezeRecord).idle!.map((i) => i.autoDeployHeld)).toEqual([true, true]);
+    expect(await handler.compensate(ctx({ steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort")).toMatchObject({ outcome: "manual", manual: [{ code: DATA_CODES.freezeAutoDeployRestoreManual, params: { count: 2 } }] });
+  });
+
   it("R28: an app that was already stopped never blocks an abort: deleted since it is skipped, a failed switch back is a manual step", async () => {
     const frozen = async () => {
       const run = apiRun();

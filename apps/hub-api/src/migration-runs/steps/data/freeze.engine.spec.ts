@@ -46,4 +46,11 @@ describe("FREEZE through the engine passes on the first approval", () => {
   it("manual, with the migrator stopping the source itself", async () => {
     expect(await approveFreeze("manual", { stopSource: true })).toMatchObject({ status: "PASSED", lastError: null });
   });
+
+  it("api: a hub that stopped before the last auto-deploy switch finishes by itself", async () => {
+    const item = (u: string) => ({ kind: "application", uuid: u, itemRef: `app:s:${u}`, autoDeployHeld: true });
+    const r = await approveFreeze("api", { stopped: ["abc", "def"], compensation: { freeze: { controller: "api", api: [item("abc")], idle: [item("def")] }, autoDeployPending: true } });
+    expect(r).toMatchObject({ status: "PASSED", lastError: null });
+    expect(Object.fromEntries(r.api.autoDeploys)).toEqual({ abc: false, def: false });
+  });
 });

@@ -68,6 +68,8 @@ export interface StepComp {
   wrapped?: boolean;
   /** FREEZE: what was stopped (see FreezeRecord). */
   freeze?: unknown;
+  /** FREEZE (api): the auto-deploy switches of the recorded apps are not all made yet; the step is not over before they are. */
+  autoDeployPending?: boolean;
   stopRequestedAt?: string;
   /** Object migrations started by this step, per migration id (a failing pass is not restarted forever). */
   objStarts?: Record<string, number>;

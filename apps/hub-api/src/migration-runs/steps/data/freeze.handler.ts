@@ -415,6 +415,7 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
       return { ok: obs.attested || ctx.run.options.stopSource, remaining: obs.attested || ctx.run.options.stopSource ? 0 : obs.stop.length };
     }
     if (!obs.states) return { ok: false, remaining: obs.stop.length };
+    if (obs.controller === "api" && compOf(ctx).autoDeployPending) return { ok: false, remaining: obs.states.running + obs.states.unknown };
     return { ok: obs.states.running === 0 && obs.states.unknown === 0, remaining: obs.states.running + obs.states.unknown };
   }
 
@@ -544,36 +545,12 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
         const commit = s.kind === "application" && this.api.runningCommit ? await this.api.runningCommit(run, s.uuid).catch(() => null) : null;
         running.push({ kind: s.kind, uuid: s.uuid, itemRef: s.itemRef, ...(commit?.ok && commit.commit ? { commit: commit.commit } : {}) });
       }
-      // R28: a git push would otherwise make Coolify deploy a NEW container of a frozen app inside the window. The apps whose auto-deploy is
-      // on are recorded as held BEFORE the switch (an abort switching on what was on is right even if the switch never happened)
-      // (one that was already stopped too: the push would start it)
-      const apps = [...running, ...idle].filter((r) => r.kind === "application");
-      // an app whose setting could not be read is named (it may be on): a failed read is never a silent "off"
-      const unread: string[] = [];
-      if (this.api.autoDeploy && this.api.setAutoDeploy) {
-        for (const r of apps) {
-          const a = await this.api.autoDeploy(run, r.uuid).catch(() => null);
-          if (a?.ok && a.on === true) r.autoDeployHeld = true;
-          else if (!a?.ok || a.on === null) unread.push(r.itemRef);
-        }
-      }
       record = { controller: "api", api: running, ...(idle.length ? { idle } : {}) };
-      await ctx.recordCompensation({ freeze: record }); // BEFORE the first stop: a crash can still restart them
-      const nameOf = (ref: string) => obs.stop.find((s) => s.itemRef === ref)?.name ?? ref;
-      const held: string[] = [];
-      const notHeld: string[] = [];
-      for (const r of apps.filter((x) => x.autoDeployHeld)) {
-        await ctx.assertLease();
-        const res = await this.api.setAutoDeploy!(run, r.uuid, false).catch(() => ({ ok: false as const, reason: "unreachable" as const }));
-        (res.ok ? held : notHeld).push(nameOf(r.itemRef));
-        // refused for certain, so still on: an abort has nothing to switch back
-        if (!res.ok && ["forbidden", "unauthorized", "not-found"].includes(res.reason)) for (const i of idle) if (i.uuid === r.uuid) delete i.autoDeployHeld;
-      }
-      if (notHeld.length) await ctx.recordCompensation({ freeze: record });
-      if (held.length) await ctx.emit({ stepKey: "FREEZE", level: "info", code: DATA_CODES.freezeAutoDeployHeld, params: { count: held.length } });
-      if (notHeld.length) await ctx.emit({ stepKey: "FREEZE", level: "warn", code: DATA_CODES.freezeAutoDeployNotHeld, params: { count: notHeld.length, names: notHeld.slice(0, 20) } });
-      if (unread.length) await ctx.emit({ stepKey: "FREEZE", level: "warn", code: DATA_CODES.freezeAutoDeployUnknown, params: { count: unread.length, names: unread.map(nameOf).slice(0, 20) } });
+      await this.holdAutoDeploy(ctx, record, obs); // writes the record BEFORE the first switch and the first stop: a crash can still restart them
       if (running.length === 0) return { outcome: "done" };
+    } else if (compOf(ctx).autoDeployPending) {
+      await this.holdAutoDeploy(ctx, record, obs); // the hub stopped between the record and the last switch
+      if (!record.api?.length) return { outcome: "done" };
     }
     if (obs.states && obs.states.running === 0 && obs.states.unknown === 0) return { outcome: "done" };
     // an explicit retry opens a fresh confirmation window (and sends the stops again): otherwise the first timeout is final
@@ -591,6 +568,43 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
     }
     if (!startedAt) await ctx.recordCompensation({ stopRequestedAt: ctx.now().toISOString() });
     return { outcome: "continue", pollAfterMs: 5_000 }; // the next tick verifies the state back from the API
+  }
+
+  /**
+   * R28: a git push would otherwise make Coolify deploy a NEW container of a frozen app inside the window (one that was already stopped too: the
+   * push would start it). The apps whose auto-deploy is on are recorded as held BEFORE the switch (an abort switching on what was on is right
+   * even if the switch never happened). Safe to run again after a crash: what is held stays held, and is switched off again.
+   */
+  private async holdAutoDeploy(ctx: StepContext, record: FreezeRecord, obs: FreezeObs): Promise<void> {
+    const run = ctx.run;
+    const resumed = compOf(ctx).autoDeployPending === true;
+    const idle = record.idle ?? [];
+    const apps = [...(record.api ?? []), ...idle].filter((r) => r.kind === "application");
+    // an app whose setting could not be read is named (it may be on): a failed read is never a silent "off"
+    const unread: string[] = [];
+    if (this.api.autoDeploy && this.api.setAutoDeploy) {
+      for (const r of apps.filter((x) => !x.autoDeployHeld)) {
+        const a = await this.api.autoDeploy(run, r.uuid).catch(() => null);
+        if (a?.ok && a.on === true) r.autoDeployHeld = true;
+        else if (!a?.ok || a.on === null) unread.push(r.itemRef);
+      }
+    }
+    const toHold = apps.filter((x) => x.autoDeployHeld);
+    await ctx.recordCompensation({ freeze: record, ...(toHold.length ? { autoDeployPending: true } : {}) });
+    const nameOf = (ref: string) => obs.stop.find((s) => s.itemRef === ref)?.name ?? ref;
+    const held: string[] = [];
+    const notHeld: string[] = [];
+    for (const r of toHold) {
+      await ctx.assertLease();
+      const res = await this.api.setAutoDeploy!(run, r.uuid, false).catch(() => ({ ok: false as const, reason: "unreachable" as const }));
+      (res.ok ? held : notHeld).push(nameOf(r.itemRef));
+      // refused for certain on the first pass, so still on: an abort has nothing to switch back (a resumed pass may have switched it off before)
+      if (!res.ok && !resumed && ["forbidden", "unauthorized", "not-found"].includes(res.reason) && idle.some((i) => i === r)) delete r.autoDeployHeld;
+    }
+    if (held.length) await ctx.emit({ stepKey: "FREEZE", level: "info", code: DATA_CODES.freezeAutoDeployHeld, params: { count: held.length } });
+    if (notHeld.length) await ctx.emit({ stepKey: "FREEZE", level: "warn", code: DATA_CODES.freezeAutoDeployNotHeld, params: { count: notHeld.length, names: notHeld.slice(0, 20) } });
+    if (unread.length) await ctx.emit({ stepKey: "FREEZE", level: "warn", code: DATA_CODES.freezeAutoDeployUnknown, params: { count: unread.length, names: unread.map(nameOf).slice(0, 20) } });
+    if (toHold.length) await ctx.recordCompensation({ freeze: record, autoDeployPending: false }); // last, so the owner is also told after a crash
   }
 
   private async actAgent(ctx: StepContext, obs: FreezeObs): Promise<ActResult> {
