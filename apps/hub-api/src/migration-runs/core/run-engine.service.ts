@@ -539,7 +539,8 @@ export class RunEngineService implements OnModuleDestroy {
       case "done": {
         let after: Observation;
         try {
-          after = await handler.observe(this.makeCtx(run, row, rows, trigger, d.controller.signal, approval, false));
+          ctx = this.makeCtx(run, row, rows, trigger, d.controller.signal, approval, false); // sees what `act` recorded, for the gate below too
+          after = await handler.observe(ctx);
         } catch (e) {
           if (e instanceof RunLeaseLostError) throw e;
           if (isAbortLike(e) || d.controller.signal.aborted) return { kind: "idle" };
@@ -883,6 +884,7 @@ export class RunEngineService implements OnModuleDestroy {
         if (readOnly) return deny();
         compensation = { ...compensation, ...patch };
         await store.updateStep(run.id, key, { compensation }, bootId);
+        row.compensation = compensation as StepRow["compensation"]; // a context made later in this pass starts from it
       },
       patchRun: async (p: ContractRunPatch) => {
         if (readOnly) return deny();
