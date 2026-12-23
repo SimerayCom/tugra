@@ -1891,8 +1891,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     }
   }
 
-  private async latestRow(serverId: string): Promise<Row | null> {
-    const rows = (await this.prisma.coolifyTakeover.findMany({ where: { serverId }, orderBy: { createdAt: "desc" }, take: 20 })) as Row[];
+  private async latestRow(serverId: string, teamId: string): Promise<Row | null> {
+    const rows = (await this.prisma.coolifyTakeover.findMany({ where: { serverId, teamId }, orderBy: { createdAt: "desc" }, take: 20 })) as Row[];
     return rows.find((r) => this.itemsOf(r).some((i) => i.state !== "given-back")) ?? null;
   }
 
@@ -1905,7 +1905,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     if (!server) throw new NotFoundException("server-not-found");
     await this.requireMember(userId, server.teamId);
     const readAt = this.world.now().toISOString();
-    const row = await this.latestRow(serverId);
+    const row = await this.latestRow(serverId, server.teamId);
     if (!row) return { serverId, serverName: server.name, takeoverId: null, none: true, readAt, apps: [], foreign: 0, other: 0, empty: 0, unreadable: 0 };
     const apps = await this.integrityOf(row, this.itemsOf(row));
     return { serverId, serverName: server.name, takeoverId: row.id, readAt, apps, ...integrityCounts(apps) };
@@ -3728,6 +3728,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       throw new ConflictException({ statusCode: 409, message: "takeover_carry", code: "takeover_carry", reason: carry.state, apps: carry.apps.join(", ").slice(0, 200) });
     }
     let row = await this.rowOfRun(input.runId);
+    if (row && (await this.world.server(row.serverId))?.teamId !== row.teamId) throw new NotFoundException("takeover-not-found"); // the server went to another team since
     // a takeover planned before apps with no domain were part of it left them out ("no_domain"): nothing was switched yet, so it is put back and
     // planned again, and the new plan carries them (a worker left under Coolify would lose its database the moment the databases switch)
     // (the same for a takeover whose recorded Coolify containers are gone: Coolify redeployed an app since the plan, so the test must run on what Coolify runs now)
@@ -3833,7 +3834,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const server = await this.world.server(serverId);
     if (!server) throw new NotFoundException("server-not-found");
     await this.requireMember(userId, server.teamId);
-    const rows = await this.prisma.coolifyTakeover.findMany({ where: { serverId }, orderBy: { createdAt: "desc" }, take: 20 });
+    const rows = await this.prisma.coolifyTakeover.findMany({ where: { serverId, teamId: server.teamId }, orderBy: { createdAt: "desc" }, take: 20 });
     return Promise.all(rows.map((r) => this.view(r as Row)));
   }
 
@@ -3913,6 +3914,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     await this.requireOwner(userId, row.teamId);
     const server = await this.world.server(row.serverId);
     if (!server) throw new NotFoundException("server-not-found");
+    if (server.teamId !== row.teamId) throw new NotFoundException("takeover-not-found"); // the server went to another team since
     if (server.status !== "ONLINE") throw unprocessable("takeover_server_offline");
     return { row, server };
   }

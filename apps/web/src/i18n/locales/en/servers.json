@@ -509,6 +509,7 @@
   "teamMoveBlocker_tunnel": "Cloudflare tunnel (remove it first)",
   "teamMoveBlocker_log_drain": "Server-wide log drains",
   "teamMoveBlocker_bulk_task": "Import tasks still running",
+  "teamMoveBlocker_coolify": "Coolify connection or unfinished Coolify work (stop it first)",
   "teamMoveMoreItems": "and {n} more",
   "trendCpuNow": "CPU, latest sample",
   "trendMemNow": "RAM, latest sample",

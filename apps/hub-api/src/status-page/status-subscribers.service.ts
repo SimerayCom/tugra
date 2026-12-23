@@ -108,9 +108,10 @@ export class StatusSubscribersService {
     if (!this.mail.isConfigured()) return;
     const links = await this.prisma.statusPageMonitor.findMany({
       where: { monitorId, page: { enabled: true, subscribers: { some: { confirmedAt: { not: null } } } } },
-      include: { monitor: { select: { name: true } }, page: { select: { id: true, slug: true, title: true } } },
+      include: { monitor: { select: { name: true, teamId: true } }, page: { select: { id: true, slug: true, title: true, teamId: true } } },
     });
     for (const l of links) {
+      if (l.monitor.teamId !== l.page.teamId) continue; // it went to another team with its server
       const name = l.label ?? l.monitor.name;
       await this.broadcast(l.page, status === "DOWN" ? `${name} is having issues` : `${name} is back up`, null);
     }

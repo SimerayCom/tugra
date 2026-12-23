@@ -103,9 +103,12 @@ describe("StatusSubscribersService confirm / unsubscribe / notify", () => {
     expect(prisma.statusSubscriber.delete).toHaveBeenCalledWith({ where: { id: "sub1" } });
   });
 
-  it("mails every confirmed subscriber with the page label and an unsubscribe link, never the monitor target", async () => {
+  it("mails every confirmed subscriber with the page label and an unsubscribe link, never the monitor target nor a monitor of another team", async () => {
     const prisma = {
-      statusPageMonitor: { findMany: jest.fn().mockResolvedValue([{ label: "API", monitor: { name: "api-prod-1" }, page: { id: "p1", slug: "acme", title: "Acme" } }]) },
+      statusPageMonitor: { findMany: jest.fn().mockResolvedValue([
+        { label: "API", monitor: { name: "api-prod-1", teamId: "t1" }, page: { id: "p1", slug: "acme", title: "Acme", teamId: "t1" } },
+        { label: "Moved", monitor: { name: "moved-away", teamId: "t2" }, page: { id: "p1", slug: "acme", title: "Acme", teamId: "t1" } },
+      ]) },
       statusSubscriber: { findMany: jest.fn().mockResolvedValue([{ id: "s1", email: "a@example.com" }, { id: "s2", email: "b@example.com" }]) },
     };
     const { svc, send } = make(prisma);

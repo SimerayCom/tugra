@@ -100,7 +100,7 @@ export class CoolifyRetireService {
   async latest(userId: string, serverId: string): Promise<RetireView | null> {
     const server = await this.loadServer(serverId);
     await this.requireViewer(userId, server.teamId);
-    const row = await this.prisma.coolifyRetire.findFirst({ where: { serverId }, orderBy: { createdAt: "desc" } });
+    const row = await this.prisma.coolifyRetire.findFirst({ where: { serverId, teamId: server.teamId }, orderBy: { createdAt: "desc" } });
     return row ? this.toView(row) : null;
   }
 
@@ -117,8 +117,8 @@ export class CoolifyRetireService {
     if (input.confirm !== server.name) throw new BadRequestException({ statusCode: 400, message: "type the server's exact name to confirm", code: "confirm_name_mismatch" });
     const found = await this.resolveCoolify(userId, server);
     await this.requireOwner(userId, found.hostTeamId);
-    await this.assertChecked(serverId);
-    await this.assertNoActive(serverId);
+    await this.assertChecked(server);
+    await this.assertNoActive(server);
     const dest = await this.destination(input.destinationId, found.hostTeamId);
     if (!this.agentWs.isOnline(found.hostId)) throw new AgentOfflineException();
 
@@ -134,6 +134,8 @@ export class CoolifyRetireService {
   async undo(userId: string, id: string): Promise<RetireView> {
     const row = await this.loadRow(id);
     await this.requireOwner(userId, row.teamId);
+    const server = await this.prisma.server.findUnique({ where: { id: row.serverId }, select: { teamId: true } });
+    if (server && server.teamId !== row.teamId) throw new NotFoundException("retire not found"); // the server went to another team since
     const host = await this.loadServer(row.coolifyHostId);
     await this.requireOwner(userId, host.teamId);
     const before = this.beforeOf(row);
@@ -166,6 +168,7 @@ export class CoolifyRetireService {
     const row = await this.loadRow(id);
     await this.requireOwner(userId, row.teamId);
     const server = await this.loadServer(row.serverId);
+    if (server.teamId !== row.teamId) throw new NotFoundException("retire not found"); // the server went to another team since
     if (input.confirm !== server.name) throw new BadRequestException({ statusCode: 400, message: "type the server's exact name to confirm", code: "confirm_name_mismatch" });
     const host = await this.loadServer(row.coolifyHostId);
     await this.requireOwner(userId, host.teamId);
@@ -274,10 +277,10 @@ export class CoolifyRetireService {
 
   /** The Coolify host and this server's row in Coolify, from a stored read the caller can see. */
   private async resolveCoolify(userId: string, server: Server): Promise<{ hostId: string; hostTeamId: string; uuid: string }> {
-    const inventories = await this.prisma.coolifyInventory.findMany({ where: { teamId: { in: await this.access.teamIds(userId) } } });
+    const inventories = await this.prisma.coolifyInventory.findMany({ where: { teamId: { in: await this.access.teamIds(userId) } }, include: { server: { select: { teamId: true } } } });
     if (inventories.some((inv) => inv.serverId === server.id)) throw conflict("control_plane", "this server is the Coolify host: it is retired separately");
     for (const inv of inventories) {
-      if (!isInventory(inv.snapshot)) continue;
+      if (!isInventory(inv.snapshot) || inv.server.teamId !== inv.teamId) continue;
       const links = inv.serverLinks && typeof inv.serverLinks === "object" && !Array.isArray(inv.serverLinks) ? (inv.serverLinks as Record<string, { serverId: string }>) : {};
       const cs = coolifyServerFor(inv.snapshot, links, server);
       if (!cs) continue;
@@ -290,16 +293,16 @@ export class CoolifyRetireService {
   }
 
   /** The retire stands on a complete checklist: a fresh READY check, or a cleanup that already finished. */
-  private async assertChecked(serverId: string): Promise<void> {
-    const c = await this.prisma.coolifyCleanup.findFirst({ where: { serverId }, orderBy: { createdAt: "desc" }, select: { status: true, updatedAt: true } });
+  private async assertChecked(server: Server): Promise<void> {
+    const c = await this.prisma.coolifyCleanup.findFirst({ where: { serverId: server.id, teamId: server.teamId }, orderBy: { createdAt: "desc" }, select: { status: true, updatedAt: true } });
     const fresh = !!c && Date.now() - c.updatedAt.getTime() <= CHECK_MAX_AGE_MS;
     if (!c || !(c.status === "CLEANED" || (c.status === "READY" && fresh))) throw conflict("check_first", "check the server first: its checklist must be complete");
   }
 
-  private async assertNoActive(serverId: string): Promise<void> {
+  private async assertNoActive(server: Server): Promise<void> {
     const since = new Date(Date.now() - STALE_MS);
     const active = await this.prisma.coolifyRetire.findFirst({
-      where: { serverId, OR: [{ status: "RETIRED" }, { status: { in: ["BACKING_UP", "ARCHIVING", "UNDOING"] }, updatedAt: { gt: since } }] },
+      where: { serverId: server.id, teamId: server.teamId, OR: [{ status: "RETIRED" }, { status: { in: ["BACKING_UP", "ARCHIVING", "UNDOING"] }, updatedAt: { gt: since } }] },
       select: { status: true },
     });
     if (active) throw conflict("retire_active", active.status === "RETIRED" ? "this server is already retired from Coolify" : "a retire is already running on this server");

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { unwrapHostScript } from "../common/host-exec";
 import type { CoolifyInventoryData } from "../coolify-takeover/coolify-inventory";
 import { CoolifyRetireService } from "./coolify-retire.service";
@@ -56,7 +56,7 @@ function make(o: Opts = {}) {
   const caps: Array<[string, boolean]> = [];
   const prisma = {
     server: { findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (where.id === SERVER.id ? SERVER : where.id === HOST.id ? HOST : null)) },
-    coolifyInventory: { findMany: jest.fn(async () => [{ id: "i1", teamId: "t0", serverId: HOST.id, snapshot: inventory, serverLinks: {}, readAt: new Date() }]) },
+    coolifyInventory: { findMany: jest.fn(async () => [{ id: "i1", teamId: "t0", server: { teamId: "t0" }, serverId: HOST.id, snapshot: inventory, serverLinks: {}, readAt: new Date() }]) },
     coolifyCleanup: { findFirst: jest.fn(async () => (o.cleanup === undefined ? { status: "READY", updatedAt: new Date() } : o.cleanup && { updatedAt: new Date(), ...o.cleanup })) },
     backupDestination: {
       findUnique: jest.fn(async () => (o.dest === undefined ? { teamId: "t0", type: "S3", encryptionEnabled: true, encryptionKey: "ENC", s3Bucket: "b", s3Region: "r", s3Endpoint: "e.test", s3AccessKey: "ENC", s3SecretKey: "ENC", s3Prefix: "" } : o.dest)),
@@ -68,8 +68,8 @@ function make(o: Opts = {}) {
         return { ...row };
       }),
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (rows.get(where.id) ? { ...rows.get(where.id)! } : null)),
-      findFirst: jest.fn(async ({ where }: { where: { serverId: string; OR?: unknown } }) => {
-        const list = [...rows.values()].filter((r) => r.serverId === where.serverId).reverse();
+      findFirst: jest.fn(async ({ where }: { where: { serverId: string; teamId?: string; OR?: unknown } }) => {
+        const list = [...rows.values()].filter((r) => r.serverId === where.serverId && (!where.teamId || r.teamId === where.teamId)).reverse();
         if (!where.OR) return list[0] ?? null;
         return list.find((r) => ["RETIRED", "BACKING_UP", "ARCHIVING", "UNDOING"].includes(r.status as string)) ?? null;
       }),
@@ -196,6 +196,26 @@ describe("CoolifyRetireService", () => {
     await m.svc.settled(v.id);
     return { m, id: v.id };
   };
+
+  it("after the server went to another team, the old team's retire is gone for the new one and cannot touch the server", async () => {
+    const { m, id } = await retired();
+    m.prisma.server.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => (where.id === HOST.id ? HOST : { ...SERVER, teamId: "t2" }));
+    m.sent.length = 0;
+    expect(await m.svc.latest("u1", SERVER.id)).toBeNull();
+    await expect(m.svc.removeKey("u1", id, { confirm: SERVER.name, harden: true })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(m.svc.undo("u1", id)).rejects.toBeInstanceOf(NotFoundException);
+    expect(m.sent).toEqual([]);
+    // the new team retires it from its own Coolify, on its own check
+    await expect(start(m)).resolves.toMatchObject({ status: "BACKING_UP" });
+    expect(m.prisma.coolifyCleanup.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({ where: { serverId: SERVER.id, teamId: "t2" } }));
+    await m.svc.settled((await m.svc.latest("u1", SERVER.id))!.id);
+  });
+
+  it("a server removed from Tugra can still be put back in Coolify", async () => {
+    const { m, id } = await retired();
+    m.prisma.server.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => (where.id === HOST.id ? HOST : null));
+    await expect(m.svc.undo("u1", id)).resolves.toMatchObject({ status: "UNDONE" });
+  });
 
   it("takes Coolify's key off the server through the server's own agent, checks the server now refuses it, and the undo goes away", async () => {
     const { m, id } = await retired();

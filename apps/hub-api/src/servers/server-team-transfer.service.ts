@@ -4,6 +4,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
+import { CLEANUP_ACTIVE, CLEANUP_STALE_MS, TAKEOVER_ACTIVE } from "../in-flight/in-flight.service";
+import { COOLIFY_SSH_ACTIVE_STATES } from "../coolify-takeover/coolify-ssh-plan";
 import { askAdmission, SERVER_ADMISSION, type ServerAdmission } from "./server-admission";
 import { ServersService } from "./servers.service";
 
@@ -23,7 +25,7 @@ import { ServersService } from "./servers.service";
  * the old team's alert channels detached). Anything that carries the old team's SECRETS or data sinks does not: a
  * Cloudflare tunnel (holds the old team's API token) and server-wide log drains (endpoint + auth token) BLOCK the
  * move; the cloud-provider credential, the "copied from this DNS credential" marker and the copied DNS-01 token are
- * cleared and reported up front.
+ * cleared and reported up front. A Coolify opt-in (what the old team read, and its consents) BLOCKS too until it is stopped.
  */
 
 /** How many example resources a blocker lists (the count is always exact). */
@@ -31,7 +33,7 @@ export const TRANSFER_BLOCKER_SAMPLE = 10;
 /** Upper bound of one bulk request. */
 export const MAX_BULK_TRANSFER = 50;
 
-export type TransferBlockerKind = "application" | "build_server" | "database" | "monitor" | "cluster" | "app_move" | "migration" | "reboot" | "tunnel" | "log_drain" | "bulk_task";
+export type TransferBlockerKind = "application" | "build_server" | "database" | "monitor" | "cluster" | "app_move" | "migration" | "reboot" | "tunnel" | "log_drain" | "bulk_task" | "coolify";
 
 export interface TransferBlocker {
   kind: TransferBlockerKind;
@@ -72,6 +74,7 @@ const MIGRATION_RUN_LIVE = ["QUEUED", "RUNNING", "WAITING", "PAUSED", "ABORTING"
 /** ObjectMigration statuses in which the migration still needs its target server (DRAFT/PREFLIGHTED included: they are
  *  a plan against that server). */
 const OBJECT_MIGRATION_DONE = ["DONE", "FAILED"];
+const RETIRE_ACTIVE = ["BACKING_UP", "ARCHIVING", "UNDOING"];
 
 export const TRANSFER_BLOCKED_CODE = "server_transfer_blocked";
 
@@ -99,6 +102,12 @@ type Db = Pick<
   | "serverTunnel"
   | "logDrain"
   | "bulkTask"
+  | "coolifyInventory"
+  | "coolifyHostGrant"
+  | "coolifySshTarget"
+  | "coolifyTakeover"
+  | "coolifyCleanup"
+  | "coolifyRetire"
 >;
 
 interface Counted {
@@ -214,10 +223,11 @@ export class ServerTeamTransferService {
             },
           });
           if (res.count !== 1) throw new ConflictException("the server changed while it was being moved — try again");
-          // The auto disk monitor follows its server. The old team's alert channels cannot follow it.
+          // The auto disk monitor follows its server. The old team's alert channels cannot follow it, and its status page shows it no more.
           const autos = await tx.monitor.findMany({ where: { serverId, auto: true }, select: { id: true } });
           if (autos.length) {
             await tx.monitorChannel.deleteMany({ where: { monitorId: { in: autos.map((m) => m.id) } } });
+            await tx.statusPageMonitor.deleteMany({ where: { monitorId: { in: autos.map((m) => m.id) } } });
             await tx.monitor.updateMany({ where: { serverId, auto: true }, data: { teamId: toTeamId } });
           }
         },
@@ -291,7 +301,7 @@ export class ServerTeamTransferService {
   }
 
   /** Everything that ties this server to a resource of its current team (or to a running operation). Empty = free to move. */
-  async collectBlockers(db: Db, server: { id: string; clusterId: string | null; swarmRole?: unknown }): Promise<TransferBlocker[]> {
+  async collectBlockers(db: Db, server: { id: string; teamId: string; clusterId: string | null; swarmRole?: unknown }): Promise<TransferBlocker[]> {
     const id = server.id;
     const out: TransferBlocker[] = [];
     const push = (kind: TransferBlockerKind, c: Counted) => {
@@ -345,6 +355,19 @@ export class ServerTeamTransferService {
     push("log_drain", await this.count(db.logDrain as never, { serverId: id, appId: null }));
     // Legacy importer tasks still queued/running here could create old-team apps or databases after the move.
     push("bulk_task", await this.count(db.bulkTask as never, { serverId: id, status: { in: ["PENDING", "RUNNING"] }, kind: { not: "command" } }, false));
+
+    // Coolify on this server: the opt-in holds what the old team read, and its consent to read secrets and running work let that team act on it.
+    // An SSH consent is not counted: without the opt-in nobody can use it, and it ends by itself.
+    const now = new Date();
+    const counts = await Promise.all([
+      db.coolifyInventory.count({ where: { serverId: id, teamId: server.teamId } }), // one a former team left counts for nobody
+      db.coolifyHostGrant.count({ where: { serverId: id, kind: "secrets", revokedAt: null, expiresAt: { gt: now } } }),
+      db.coolifySshTarget.count({ where: { serverId: id, state: { in: [...COOLIFY_SSH_ACTIVE_STATES] } } }),
+      db.coolifyTakeover.count({ where: { serverId: id, status: { in: TAKEOVER_ACTIVE } } }),
+      db.coolifyCleanup.count({ where: { serverId: id, status: { in: CLEANUP_ACTIVE }, updatedAt: { gt: new Date(now.getTime() - CLEANUP_STALE_MS) } } }),
+      db.coolifyRetire.count({ where: { OR: [{ serverId: id }, { coolifyHostId: id }], status: { in: RETIRE_ACTIVE }, updatedAt: { gt: new Date(now.getTime() - CLEANUP_STALE_MS) } } }),
+    ]);
+    push("coolify", { count: counts.reduce((a, b) => a + b, 0), items: [] });
     return out;
   }
 

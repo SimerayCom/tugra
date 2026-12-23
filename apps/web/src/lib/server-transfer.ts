@@ -1,6 +1,6 @@
 /** Moving a server to another team: the wire shapes of the hub's team-transfer endpoints plus small pure helpers. */
 
-export type TransferBlockerKind = "application" | "build_server" | "database" | "monitor" | "cluster" | "app_move" | "migration" | "reboot" | "tunnel" | "log_drain" | "bulk_task";
+export type TransferBlockerKind = "application" | "build_server" | "database" | "monitor" | "cluster" | "app_move" | "migration" | "reboot" | "tunnel" | "log_drain" | "bulk_task" | "coolify";
 
 export interface TransferBlocker {
   kind: TransferBlockerKind;

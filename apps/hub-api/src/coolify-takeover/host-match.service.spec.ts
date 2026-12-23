@@ -86,7 +86,7 @@ describe("HostMatchService: the SSH probe's identity facts reach the ladder", ()
   const HEX = "0123456789abcdef".repeat(4);
   const FP = "SHA256:" + "A".repeat(43);
   function makeWithProbes(probes: Array<{ coolifyServerUuid: string; probe: unknown; hostKeyFp: string | null }>, rows: unknown[], identity: Record<string, unknown> = {}) {
-    const prisma = { server: { findMany: jest.fn().mockResolvedValue(rows) }, coolifySshTarget: { findMany: jest.fn().mockResolvedValue(probes) } };
+    const prisma = { server: { findMany: jest.fn().mockResolvedValue(rows), findUnique: jest.fn().mockResolvedValue({ teamId: "t1" }) }, coolifySshTarget: { findMany: jest.fn().mockResolvedValue(probes) } };
     const access = { permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(["servers:manage"])]])) };
     const servers = { hostIdentityOf: jest.fn((id: string) => identity[id]) };
     return { svc: new HostMatchService(prisma as never, access as never, servers as never), prisma };
@@ -132,6 +132,16 @@ describe("HostMatchService: the SSH probe's identity facts reach the ladder", ()
     const v = all.find((x) => x.coolifyServerUuid === "c1")!;
     expect(prisma.coolifySshTarget.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ coolifyServerUuid: { in: ["c1"] } }) }));
     expect(v.status).toBe("probable"); // by address, as before
+  });
+
+  it("reads only the probes of the team the Coolify host is in now, not what a former team left", async () => {
+    const { svc, prisma } = makeWithProbes([], []);
+    await svc.probeFacts("agent", ["c1"]);
+    expect(prisma.coolifySshTarget.findMany.mock.calls[0][0].where).toMatchObject({ serverId: "agent", teamId: "t1" });
+    prisma.server.findUnique.mockResolvedValueOnce(null);
+    prisma.coolifySshTarget.findMany.mockClear();
+    expect((await svc.probeFacts("agent", ["c1"])).size).toBe(0);
+    expect(prisma.coolifySshTarget.findMany).not.toHaveBeenCalled();
   });
 
   it("looks at probes only when the Coolify host's agent is named (the token path has none)", async () => {

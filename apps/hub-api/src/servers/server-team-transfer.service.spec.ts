@@ -30,7 +30,7 @@ interface World {
   memberships?: Record<string, { role: Role; teamRole?: { permissions: string[] } | null }>;
   server?: typeof SERVER | null;
   teams?: Record<string, string>; // id -> name
-  blockers?: Partial<Record<"application" | "database" | "monitor" | "appMove" | "migrationRun" | "objectMigration" | "serverReboot" | "serverTunnel" | "logDrain" | "bulkTask", Rows[]>>;
+  blockers?: Partial<Record<"application" | "database" | "monitor" | "appMove" | "migrationRun" | "objectMigration" | "serverReboot" | "serverTunnel" | "logDrain" | "bulkTask" | "coolifyInventory" | "coolifyHostGrant" | "coolifySshTarget" | "coolifyTakeover" | "coolifyCleanup" | "coolifyRetire", Rows[]>>;
   lockCount?: number;
   autoMonitors?: { id: string }[];
   channelLinks?: number;
@@ -50,6 +50,7 @@ function build(w: World = {}) {
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     monitorChannel: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn().mockResolvedValue(w.channelLinks ?? 0) },
+    statusPageMonitor: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     application: table(b.application),
     database: table(b.database),
     cluster: { findUnique: jest.fn().mockResolvedValue({ id: "c1", name: "edge" }) },
@@ -61,6 +62,12 @@ function build(w: World = {}) {
     serverTunnel: table(b.serverTunnel),
     logDrain: table(b.logDrain),
     bulkTask: table(b.bulkTask),
+    coolifyInventory: table(b.coolifyInventory),
+    coolifyHostGrant: table(b.coolifyHostGrant),
+    coolifySshTarget: table(b.coolifySshTarget),
+    coolifyTakeover: table(b.coolifyTakeover),
+    coolifyCleanup: table(b.coolifyCleanup),
+    coolifyRetire: table(b.coolifyRetire),
   };
   const prisma = {
     ...tx,
@@ -191,6 +198,24 @@ describe("ServerTeamTransferService blockers", () => {
     expect(blockerKinds(err)).toEqual(["monitor", "cluster", "app_move", "migration", "reboot"]);
   });
 
+  it.each(["coolifyInventory", "coolifyHostGrant", "coolifySshTarget", "coolifyTakeover", "coolifyCleanup", "coolifyRetire"] as const)("blocks while the old team still has a Coolify opt-in, consent or work on it (%s)", async (table) => {
+    const { svc, tx } = build({ ...both, blockers: { [table]: [{ id: "x1" }] } });
+    const err = await svc.transfer("u1", "srv1", "teamB").catch((e) => e);
+    expect(blockerKinds(err)).toEqual(["coolify"]);
+    expect(tx.server.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("counts only what still holds the server: the current team's opt-in, a live consent to read secrets, and work that runs", async () => {
+    const { svc, tx } = build(both);
+    await svc.transfer("u1", "srv1", "teamB");
+    const where = (t: { count: jest.Mock }) => t.count.mock.calls[0][0].where;
+    expect(where(tx.coolifyInventory)).toEqual({ serverId: "srv1", teamId: "teamA" });
+    expect(where(tx.coolifyHostGrant)).toEqual({ serverId: "srv1", kind: "secrets", revokedAt: null, expiresAt: { gt: expect.any(Date) } });
+    expect(where(tx.coolifyTakeover)).toEqual({ serverId: "srv1", status: { in: ["TESTING", "SWAPPING", "SWAPPED", "GIVING_BACK"] } });
+    expect(where(tx.coolifyCleanup)).toEqual({ serverId: "srv1", status: { in: ["CHECKING", "CLEANING"] }, updatedAt: { gt: expect.any(Date) } });
+    expect(where(tx.coolifyRetire)).toMatchObject({ OR: [{ serverId: "srv1" }, { coolifyHostId: "srv1" }], status: { in: ["BACKING_UP", "ARCHIVING", "UNDOING"] } });
+  });
+
   it("blocks on a Cloudflare tunnel, a server-wide log drain and a running importer task", async () => {
     const { svc, tx } = build({
       ...both,
@@ -229,10 +254,11 @@ describe("ServerTeamTransferService blockers", () => {
 });
 
 describe("ServerTeamTransferService side effects", () => {
-  it("re-homes the auto disk monitor and drops the old team's alert channels", async () => {
+  it("re-homes the auto disk monitor and drops the old team's alert channels and its place on their status page", async () => {
     const { svc, tx } = build({ ...both, autoMonitors: [{ id: "m-auto" }] });
     await svc.transfer("u1", "srv1", "teamB");
     expect(tx.monitorChannel.deleteMany).toHaveBeenCalledWith({ where: { monitorId: { in: ["m-auto"] } } });
+    expect(tx.statusPageMonitor.deleteMany).toHaveBeenCalledWith({ where: { monitorId: { in: ["m-auto"] } } });
     expect(tx.monitor.updateMany).toHaveBeenCalledWith({ where: { serverId: "srv1", auto: true }, data: { teamId: "teamB" } });
   });
 

@@ -51,10 +51,11 @@ function build(o: { role?: Role | null; apps?: BoxApp[]; dbs?: BoxDb[] } = {}) {
         const r = [...rows.values()].filter((x) => x.runId === where.runId).pop();
         return r ? { ...r, createdAt: new Date("2026-11-26T10:00:00Z"), finishedAt: r.finishedAt ? new Date(r.finishedAt as never) : null } : null;
       }),
-      findMany: jest.fn(async (q?: { where?: { id?: { not: string }; status?: string | { in: string[] }; giveBackAvailable?: boolean } }) =>
+      findMany: jest.fn(async (q?: { where?: { teamId?: string; id?: { not: string }; status?: string | { in: string[] }; giveBackAvailable?: boolean } }) =>
         [...rows.values()]
           .filter((r) => {
             if (q?.where?.id && r.id === q.where.id.not) return false;
+            if (q?.where?.teamId && r.teamId !== q.where.teamId) return false;
             const st = q?.where?.status;
             if (st !== undefined && !(typeof st === "string" ? r.status === st : st.in.includes(r.status as string))) return false;
             return q?.where?.giveBackAvailable === undefined || r.giveBackAvailable === q.where.giveBackAvailable;
@@ -131,6 +132,17 @@ describe("plan", () => {
   it("is owner-only and a non-member cannot tell it exists", async () => {
     await expect(plan(build({ role: Role.ADMIN }))).rejects.toBeInstanceOf(ForbiddenException);
     await expect(plan(build({ role: null }))).rejects.toBeInstanceOf(NotFoundException);
+  });
+  it("after the server went to another team, the old team cannot act on it and the new one does not see the old takeover", async () => {
+    const t = build();
+    const v = await plan(t);
+    t.rows.get(v.id)!.teamId = "team-old"; // the row stays with the team that made it
+    expect(await t.svc.list(ACTOR, "srv1")).toEqual([]);
+    await expect(t.svc.test(ACTOR, v.id)).rejects.toBeInstanceOf(NotFoundException);
+    t.rows.get(v.id)!.runId = "run-old";
+    const looked = jest.spyOn(t.svc as unknown as { sourceRedeployed(serverId: string): Promise<boolean> }, "sourceRedeployed");
+    await expect(t.svc.runPrepare(ACTOR, { runId: "run-old", serverId: "srv1", opId: "op1" })).rejects.toBeInstanceOf(NotFoundException);
+    expect(looked).not.toHaveBeenCalled(); // not even a look at the containers
   });
   it("refuses an offline agent, a missing deploy capability and a busy server", async () => {
     const a = build();

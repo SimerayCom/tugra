@@ -23,13 +23,14 @@ function make(prisma: unknown, access: Partial<TeamAccessService> = {}) {
 const now = Date.now();
 const page = (over: Record<string, unknown> = {}) => ({
   id: "p1",
+  teamId: "t1",
   slug: "acme",
   title: "Acme status",
   description: null,
   enabled: true,
   monitors: [
-    { monitorId: "m1", label: null, position: 0, monitor: { id: "m1", name: "Website", status: "UP", enabled: true, target: "https://secret.internal/health" } },
-    { monitorId: "m2", label: "API", position: 1, monitor: { id: "m2", name: "api-prod-eu-1", status: "DOWN", enabled: true, target: "10.0.0.5:443" } },
+    { monitorId: "m1", label: null, position: 0, monitor: { id: "m1", teamId: "t1", name: "Website", status: "UP", enabled: true, target: "https://secret.internal/health" } },
+    { monitorId: "m2", label: "API", position: 1, monitor: { id: "m2", teamId: "t1", name: "api-prod-eu-1", status: "DOWN", enabled: true, target: "10.0.0.5:443" } },
   ],
   maintenance: [{ id: "x1", title: "Database upgrade", body: "Short outage", startsAt: new Date(now + 3_600_000), endsAt: new Date(now + 7_200_000) }],
   ...over,
@@ -49,6 +50,14 @@ describe("StatusPageService.publicView", () => {
         { monitorId: "m1", status: "UP", important: true, ts: new Date(now - 6_000_000) },
       ]),
     },
+  });
+
+  it("shows nothing of a monitor that went to another team with its server", async () => {
+    const p = page();
+    p.monitors.push({ monitorId: "m3", label: null, position: 2, monitor: { id: "m3", teamId: "t2", name: "moved-away", status: "DOWN", enabled: true, target: "x" } });
+    const view = await make(prismaWith(p)).publicView("acme");
+    expect(JSON.stringify(view)).not.toContain("moved-away");
+    expect(JSON.stringify(view)).toContain("Website");
   });
 
   it("shows only labels, states, uptime, incident times and maintenance", async () => {

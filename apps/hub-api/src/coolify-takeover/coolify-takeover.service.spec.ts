@@ -12,6 +12,8 @@ interface Opts {
   roles?: Record<string, Role>;
   output?: string;
   optedIn?: boolean;
+  /** The team that opted the server in (default: the server's own). */
+  optInTeam?: string;
   snapshot?: unknown;
   readAt?: Date | null;
   links?: Record<string, { teamId: string; serverId: string }>;
@@ -24,7 +26,7 @@ function make(o: Opts = {}) {
   let row: Record<string, unknown> | null =
     o.optedIn === false
       ? null
-      : { id: "inv1", teamId: "t1", serverId: "s1", enabledAt: new Date("2026-11-24T10:00:00Z"), readAt: o.readAt ?? null, coolifyImage: null, counts: null, snapshot: o.snapshot ?? null, serverLinks: o.links ?? {}, server: { name: "host-1" } };
+      : { id: "inv1", teamId: o.optInTeam ?? "t1", serverId: "s1", enabledAt: new Date("2026-11-24T10:00:00Z"), readAt: o.readAt ?? null, coolifyImage: null, counts: null, snapshot: o.snapshot ?? null, serverLinks: o.links ?? {}, server: { name: "host-1" } };
   const access = {
     requireRole: jest.fn(async (_u: string, teamId: string, allowed: Role[]) => {
       const r = roles[teamId];
@@ -49,7 +51,8 @@ function make(o: Opts = {}) {
         row = row ?? { id: "inv1", teamId: "t1", serverId: "s1", enabledAt: new Date(), readAt: null, coolifyImage: null, counts: null, snapshot: null, serverLinks: {}, server: { name: "host-1" } };
         return row;
       }),
-      deleteMany: jest.fn(async () => {
+      deleteMany: jest.fn(async ({ where }: { where: { NOT?: { teamId: string } } }) => {
+        if (!row || (where.NOT && row.teamId === where.NOT.teamId)) return { count: 0 };
         row = null;
         return { count: 1 };
       }),
@@ -117,6 +120,14 @@ describe("access: owner/admin only, explicit opt-in", () => {
     expect(err).toBeInstanceOf(ForbiddenException);
     expect(err.getResponse()).toMatchObject({ code: "not_enabled" });
     expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it("never shows, reads or keeps the opt-in of the team the server came from", async () => {
+    const { svc, sendCommand, getRow } = make({ optInTeam: "t-old", snapshot: { v: 1, secretName: "old-team-app" } });
+    for (const call of [() => svc.get("u", "s1"), () => svc.read("u", "s1"), () => svc.checklist("u", "s1")]) await expect(call()).rejects.toMatchObject({ response: { code: "not_enabled" } });
+    expect(sendCommand).not.toHaveBeenCalled();
+    expect(JSON.stringify(await svc.enable("u", "s1"))).not.toContain("old-team-app");
+    expect(getRow()).toMatchObject({ teamId: "t1", snapshot: null });
   });
 
   it("an admin can opt in; the opt-in is audited", async () => {

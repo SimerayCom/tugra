@@ -102,7 +102,7 @@ export class CoolifyCleanupService {
     await this.requireOwner(userId, server.teamId);
     if (!this.agentWs.isOnline(serverId)) throw new AgentOfflineException();
     await this.assertNoActive(serverId);
-    await this.assertServerFree(serverId);
+    await this.assertServerFree(server);
 
     const row = await this.prisma.coolifyCleanup.create({ data: { teamId: server.teamId, serverId, actorId: userId, status: "CHECKING" } });
     await this.audit.log({ actor: userId, action: "coolify.cleanup.check", target: serverId, meta: { cleanupId: row.id } });
@@ -140,7 +140,7 @@ export class CoolifyCleanupService {
   async latest(userId: string, serverId: string): Promise<CleanupView | null> {
     const server = await this.loadServer(serverId);
     await this.requireViewer(userId, server.teamId);
-    const row = await this.prisma.coolifyCleanup.findFirst({ where: { serverId }, orderBy: { createdAt: "desc" } });
+    const row = await this.prisma.coolifyCleanup.findFirst({ where: { serverId, teamId: server.teamId }, orderBy: { createdAt: "desc" } });
     return row ? this.toView(row) : null;
   }
 
@@ -156,11 +156,12 @@ export class CoolifyCleanupService {
     if (row.status === "INCOMPLETE") throw conflict("incomplete", "something is still missing in Tugra: nothing can be removed");
     if (row.status !== "READY") throw conflict("not_ready", "this cleanup is not ready to confirm");
     const server = await this.loadServer(row.serverId);
+    if (server.teamId !== row.teamId) throw new NotFoundException("cleanup not found"); // the server went to another team since
     if (input.confirm !== server.name) throw new BadRequestException({ statusCode: 400, message: "type the server's exact name to confirm", code: "confirm_name_mismatch" });
     if (input.listHash !== listHash(remnantsOf(row))) throw conflict("list_changed", "the list changed: look at it again");
     if (!this.agentWs.isOnline(row.serverId)) throw new AgentOfflineException();
     // time has passed since the check: a takeover or a run may have started on the server in between
-    await this.assertServerFree(row.serverId);
+    await this.assertServerFree(server);
 
     // A fresh look: the checklist must still be complete and the list the very one the owner confirmed.
     const found = await this.resolveCoolify(userId, server);
@@ -275,9 +276,9 @@ export class CoolifyCleanupService {
    * Nothing may be removed from Coolify while something can still need it: a guided run that holds the server (it may still undo or give
    * back), or a takeover that is not finished (only a VERIFIED one, or one that was given back and holds nothing, lets Coolify's leftovers go).
    */
-  private async assertServerFree(serverId: string): Promise<void> {
-    if ((await this.prisma.migrationRunServerLock.count({ where: { serverId } })) > 0) throw conflict("server_busy", "a guided run still holds this server: finish or abort it first");
-    const takeover = await this.prisma.coolifyTakeover.findFirst({ where: { serverId }, orderBy: { createdAt: "desc" }, select: { status: true } });
+  private async assertServerFree(server: Server): Promise<void> {
+    if ((await this.prisma.migrationRunServerLock.count({ where: { serverId: server.id } })) > 0) throw conflict("server_busy", "a guided run still holds this server: finish or abort it first");
+    const takeover = await this.prisma.coolifyTakeover.findFirst({ where: { serverId: server.id, teamId: server.teamId }, orderBy: { createdAt: "desc" }, select: { status: true } });
     if (takeover && takeover.status !== "VERIFIED" && takeover.status !== "GIVEN_BACK") throw conflict("takeover_not_verified", "the takeover of this server is not verified yet: finish it first");
   }
 
@@ -307,10 +308,10 @@ export class CoolifyCleanupService {
   private async resolveCoolify(userId: string, server: Server): Promise<ReturnType<typeof coolifySideFor>> {
     // The Coolify hub may sit in another of the owner's teams than this server: any inventory of a team the caller belongs to can know it
     // (the caller is already this server team's owner, so the comparison shows them nothing they could not read in their own teams).
-    const inventories = await this.prisma.coolifyInventory.findMany({ where: { teamId: { in: await this.access.teamIds(userId) } } });
+    const inventories = await this.prisma.coolifyInventory.findMany({ where: { teamId: { in: await this.access.teamIds(userId) } }, include: { server: { select: { teamId: true } } } });
     if (inventories.some((inv) => inv.serverId === server.id)) throw conflict("control_plane", "this server is the Coolify host: it is retired separately");
     for (const inv of inventories) {
-      if (!isInventory(inv.snapshot)) continue;
+      if (!isInventory(inv.snapshot) || inv.server.teamId !== inv.teamId) continue;
       const links = inv.serverLinks && typeof inv.serverLinks === "object" && !Array.isArray(inv.serverLinks) ? (inv.serverLinks as Record<string, { serverId: string }>) : {};
       const cs = coolifyServerFor(inv.snapshot, links, server);
       if (!cs) continue;

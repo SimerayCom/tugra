@@ -196,16 +196,16 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
     const inv = await this.requireInventory(serverId);
     await this.access.requireRole(userId, inv.teamId, READ_ROLES);
     // A probe-only identity check is not the install run: the install card never picks it up.
-    const grants = await this.prisma.coolifyHostGrant.findMany({ where: { serverId, kind: "ssh", runId: { not: null } }, orderBy: { createdAt: "desc" } });
+    const grants = await this.prisma.coolifyHostGrant.findMany({ where: { serverId, teamId: inv.teamId, kind: "ssh", runId: { not: null } }, orderBy: { createdAt: "desc" } });
     const last = grants.find((g: { classes: string[] }) => !g.classes.includes(VERIFY));
     if (!last?.runId) return null;
-    return this.buildView(serverId, last.runId);
+    return this.buildView(serverId, inv.teamId, last.runId);
   }
 
   async getRun(userId: string, serverId: string, runId: string): Promise<CoolifySshRunView> {
     const inv = await this.requireInventory(serverId);
     await this.access.requireRole(userId, inv.teamId, READ_ROLES);
-    return this.buildView(serverId, runId);
+    return this.buildView(serverId, inv.teamId, runId);
   }
 
   // ---- start (consent + probe) -------------------------------------------------------------------------------------------------
@@ -239,12 +239,12 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
 
     // Single flight: one active row per (Coolify host, Coolify server).
     const active = await this.prisma.coolifySshTarget.findMany({
-      where: { serverId, coolifyServerUuid: { in: uuids }, state: { in: [...COOLIFY_SSH_ACTIVE_STATES, "READY"] } },
+      where: { serverId, teamId: inv.teamId, coolifyServerUuid: { in: uuids }, state: { in: [...COOLIFY_SSH_ACTIVE_STATES, "READY"] } },
       select: { runId: true, coolifyServerUuid: true },
     });
     if (active.length > 0) {
       const runs = new Set(active.map((a) => a.runId));
-      if (runs.size === 1 && active.length === uuids.length) return this.buildView(serverId, [...runs][0]);
+      if (runs.size === 1 && active.length === uuids.length) return this.buildView(serverId, inv.teamId, [...runs][0]);
       throw new ConflictException({ code: "run_in_progress", message: "Some of these servers are already being installed" });
     }
 
@@ -279,7 +279,7 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
 
     for (const r of rows) if (r.state === "PLANNED") this.track(this.probeOne(runId, r.coolifyServerUuid, userId));
     this.track(this.finalize(runId));
-    return this.buildView(serverId, runId);
+    return this.buildView(serverId, inv.teamId, runId);
   }
 
   // ---- verify (probe only) -----------------------------------------------------------------------------------------------------
@@ -313,12 +313,12 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
 
     // Single flight: one working row per (Coolify host, Coolify server). The same servers asked again while their check runs get that run.
     const working = await this.prisma.coolifySshTarget.findMany({
-      where: { serverId, coolifyServerUuid: { in: uuids }, state: { in: [...COOLIFY_SSH_ACTIVE_STATES] } },
+      where: { serverId, teamId: inv.teamId, coolifyServerUuid: { in: uuids }, state: { in: [...COOLIFY_SSH_ACTIVE_STATES] } },
       select: { runId: true, coolifyServerUuid: true, grantId: true },
     });
     if (working.length > 0) {
       const runs = new Set(working.map((a) => a.runId));
-      if (runs.size === 1 && working.length === uuids.length && (await this.isVerify(working[0].grantId))) return this.buildView(serverId, [...runs][0]);
+      if (runs.size === 1 && working.length === uuids.length && (await this.isVerify(working[0].grantId))) return this.buildView(serverId, inv.teamId, [...runs][0]);
       throw new ConflictException({ code: "run_in_progress", message: "Some of these servers are already being checked or installed" });
     }
 
@@ -335,7 +335,7 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
     this.hostSem(serverId).setMax(clampPerHost(undefined));
     for (const c of chosen) this.track(this.probeOne(runId, c.uuid, userId));
     this.track(this.finalize(runId));
-    return this.buildView(serverId, runId);
+    return this.buildView(serverId, inv.teamId, runId);
   }
 
   /** True when the grant belongs to a probe-only identity check (a run that never installs). */
@@ -350,7 +350,8 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
   /** Install the agent on the READY targets of a run. The owner types the number of servers they are installing on. */
   async startInstall(userId: string, serverId: string, runId: string, input: { confirm: string; coolifyServerUuids?: string[] }): Promise<CoolifySshRunView> {
     const inv = await this.requireInventory(serverId);
-    const ready = await this.prisma.coolifySshTarget.findMany({ where: { serverId, runId, state: "READY" } });
+    await this.access.requireRole(userId, inv.teamId, OWNER_ONLY);
+    const ready = await this.prisma.coolifySshTarget.findMany({ where: { serverId, teamId: inv.teamId, runId, state: "READY" } });
     if (ready.length === 0) throw new ConflictException({ code: "nothing_ready", message: "No server of this run is ready to install" });
     for (const tid of new Set(ready.map((r) => r.targetTeamId ?? inv.teamId))) await this.requireInstaller(userId, inv.teamId, tid);
     const pick = input.coolifyServerUuids ? new Set(input.coolifyServerUuids) : null;
@@ -361,7 +362,7 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
     this.assertAgentReady(serverId);
     await this.audit.log({ actor: userId, action: "coolify.ssh.install_start", target: serverId, meta: { runId, count: chosen.length } });
     for (const t of chosen) this.track(this.installOne(t.id, userId));
-    return this.buildView(serverId, runId);
+    return this.buildView(serverId, inv.teamId, runId);
   }
 
   // ---- uninstall (undo) --------------------------------------------------------------------------------------------------------
@@ -369,7 +370,8 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
   /** Take the agent off the servers THIS run installed it on. A fresh consent window opens if the old one ended (typed count again). */
   async startUninstall(userId: string, serverId: string, runId: string, input: { confirm: string; coolifyServerUuids?: string[] }): Promise<CoolifySshRunView> {
     const inv = await this.requireInventory(serverId);
-    const online = await this.prisma.coolifySshTarget.findMany({ where: { serverId, runId, state: "ONLINE", containerId: { not: null } } });
+    await this.access.requireRole(userId, inv.teamId, OWNER_ONLY);
+    const online = await this.prisma.coolifySshTarget.findMany({ where: { serverId, teamId: inv.teamId, runId, state: "ONLINE", containerId: { not: null } } });
     if (online.length === 0) throw new ConflictException({ code: "nothing_to_remove", message: "No agent installed by this run can be removed" });
     for (const tid of new Set(online.map((r) => r.targetTeamId ?? inv.teamId))) await this.requireInstaller(userId, inv.teamId, tid);
     const pick = input.coolifyServerUuids ? new Set(input.coolifyServerUuids) : null;
@@ -388,7 +390,7 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
     await this.renewGrant(userId, inv.teamId, serverId, runId);
     await this.audit.log({ actor: userId, action: "coolify.ssh.uninstall_start", target: serverId, meta: { runId, count: chosen.length } });
     for (const t of chosen) this.track(this.uninstallOne(t.id));
-    return this.buildView(serverId, runId);
+    return this.buildView(serverId, inv.teamId, runId);
   }
 
   // ---- cancel ------------------------------------------------------------------------------------------------------------------
@@ -401,11 +403,12 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
     const inv = await this.requireInventory(serverId);
     await this.access.requireRole(userId, inv.teamId, OWNER_ONLY);
     const now = new Date(this.clock.now());
-    await this.prisma.coolifySshTarget.updateMany({ where: { serverId, runId, state: { in: ["PLANNED", "READY"] } }, data: { state: "FAILED", code: "cancelled", cancelledAt: now, finishedAt: now } });
-    await this.prisma.coolifySshTarget.updateMany({ where: { serverId, runId, state: { in: ["PROBING", "TOKEN_MINTED", "INSTALLING", "WAIT_ENROLL", "UNINSTALLING"] } }, data: { cancelledAt: now } });
+    await this.prisma.coolifySshTarget.updateMany({ where: { serverId, teamId: inv.teamId, runId, state: { in: ["PLANNED", "READY"] } }, data: { state: "FAILED", code: "cancelled", cancelledAt: now, finishedAt: now } });
+    await this.prisma.coolifySshTarget.updateMany({ where: { serverId, teamId: inv.teamId, runId, state: { in: ["PROBING", "TOKEN_MINTED", "INSTALLING", "WAIT_ENROLL", "UNINSTALLING"] } }, data: { cancelledAt: now } });
     await this.audit.log({ actor: userId, action: "coolify.ssh.cancel", target: serverId, meta: { runId } });
-    await this.finalize(runId);
-    return this.buildView(serverId, runId);
+    // the run id comes from the request: only a run of this host is ended here
+    if (await this.prisma.coolifySshTarget.findFirst({ where: { serverId, teamId: inv.teamId, runId }, select: { id: true } })) await this.finalize(runId);
+    return this.buildView(serverId, inv.teamId, runId);
   }
 
   // ---- the pipelines (background) ----------------------------------------------------------------------------------------------
@@ -792,7 +795,9 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
 
   private async requireInventory(serverId: string) {
     const inv = await this.prisma.coolifyInventory.findUnique({ where: { serverId } });
-    if (!inv) throw new ForbiddenException({ code: "not_enabled", message: "This server has not been opted in" });
+    const host = inv && (await this.prisma.server.findUnique({ where: { id: serverId }, select: { teamId: true } }));
+    // the opt-in counts only for the team the server is in now
+    if (!inv || host?.teamId !== inv.teamId) throw new ForbiddenException({ code: "not_enabled", message: "This server has not been opted in" });
     return inv;
   }
 
@@ -857,8 +862,8 @@ export class CoolifySshInstallService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private async buildView(serverId: string, runId: string): Promise<CoolifySshRunView> {
-    const rows = (await this.prisma.coolifySshTarget.findMany({ where: { serverId, runId }, orderBy: { createdAt: "asc" } })) as TargetRow[];
+  private async buildView(serverId: string, teamId: string, runId: string): Promise<CoolifySshRunView> {
+    const rows = (await this.prisma.coolifySshTarget.findMany({ where: { serverId, teamId, runId }, orderBy: { createdAt: "asc" } })) as TargetRow[];
     if (rows.length === 0) throw new NotFoundException("run not found");
     const grant = await this.prisma.coolifyHostGrant.findFirst({ where: { runId, kind: "ssh" }, orderBy: { createdAt: "desc" } });
     const ended = !grant || !!grant.revokedAt || grant.expiresAt.getTime() <= this.clock.now();

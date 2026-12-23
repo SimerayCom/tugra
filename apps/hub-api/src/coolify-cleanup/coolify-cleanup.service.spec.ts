@@ -1,5 +1,5 @@
 import { unwrapHostScript } from "../common/host-exec";
-import { BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { CoolifyCleanupService } from "./coolify-cleanup.service";
 import { listHash } from "./remnant-scan";
 import { CensusReplies } from "../coolify-inplace/inplace-guard.testing";
@@ -71,7 +71,7 @@ function make(o: Opts = {}) {
   const inv = o.inv === undefined ? inventory() : o.inv;
   const prisma = {
     server: { findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (where.id === "s1" ? SERVER : null)) },
-    coolifyInventory: { findMany: jest.fn(async () => (inv ? [{ id: "i1", teamId: "t1", serverId: o.invServerId ?? "hub", snapshot: inv, serverLinks: o.links ?? {}, readAt: o.readAt === undefined ? new Date() : o.readAt }] : [])) },
+    coolifyInventory: { findMany: jest.fn(async () => (inv ? [{ id: "i1", teamId: "t1", server: { teamId: "t1" }, serverId: o.invServerId ?? "hub", snapshot: inv, serverLinks: o.links ?? {}, readAt: o.readAt === undefined ? new Date() : o.readAt }] : [])) },
     application: {
       findMany: jest.fn(async () => o.apps ?? [{ id: "a1", name: "blog", status: "RUNNING", envEnc: "ENC", domain: "blog.example.com", extraDomains: [], domainRedirect: null, volumes: volumesFixture, composeFile: null, domains: [] }]),
     },
@@ -88,7 +88,7 @@ function make(o: Opts = {}) {
         return { ...row };
       }),
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (rows.get(where.id) ? { ...rows.get(where.id)! } : null)),
-      findFirst: jest.fn(async ({ where }: { where: { status?: { in: string[] }; serverId: string } }) => [...rows.values()].reverse().find((r) => r.serverId === where.serverId && (!where.status || where.status.in.includes(r.status as string))) ?? null),
+      findFirst: jest.fn(async ({ where }: { where: { status?: { in: string[] }; serverId: string; teamId?: string } }) => [...rows.values()].reverse().find((r) => r.serverId === where.serverId && (!where.teamId || r.teamId === where.teamId) && (!where.status || where.status.in.includes(r.status as string))) ?? null),
       update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
         const row = rows.get(where.id)!;
         Object.assign(row, data, { updatedAt: new Date() });
@@ -429,7 +429,7 @@ describe("CoolifyCleanupService.confirm", () => {
 
   it("a stored read that became too old between the check and the confirm is refused, nothing is removed", async () => {
     const { t, v } = await ready();
-    t.prisma.coolifyInventory.findMany.mockResolvedValue([{ id: "i1", teamId: "t1", serverId: "hub", snapshot: inventory(), serverLinks: {}, readAt: new Date(Date.now() - 2 * 3600_000) }] as never);
+    t.prisma.coolifyInventory.findMany.mockResolvedValue([{ id: "i1", teamId: "t1", server: { teamId: "t1" }, serverId: "hub", snapshot: inventory(), serverLinks: {}, readAt: new Date(Date.now() - 2 * 3600_000) }] as never);
     await expect(t.svc.confirm("u1", v.id, { confirm: "edge-box", listHash: v.listHash! })).rejects.toMatchObject({ response: expect.objectContaining({ code: "read_stale" }) });
     expect(t.sent).toHaveLength(0);
   });
@@ -573,6 +573,18 @@ describe("reads", () => {
     expect((await t.svc.latest("u1", "s1"))?.status).toBe("READY");
     t.access.teamRole.mockResolvedValue("VIEWER");
     await expect(t.svc.latest("u1", "s1")).rejects.toBeInstanceOf(ForbiddenException);
+  });
+  it("after the server went to another team, neither team reaches the old cleanup", async () => {
+    const t = make();
+    const v = await t.svc.check("u1", "s1");
+    t.prisma.server.findUnique.mockResolvedValue({ ...SERVER, teamId: "t2" });
+    expect(await t.svc.latest("u1", "s1")).toBeNull();
+    t.sent.length = 0;
+    await expect(t.svc.confirm("u1", v.id, { confirm: "edge-box", listHash: v.listHash! })).rejects.toBeInstanceOf(NotFoundException);
+    expect(t.sent).toEqual([]);
+    // and an opt-in the host's former team left behind is not used
+    t.prisma.coolifyInventory.findMany.mockResolvedValue([{ id: "i1", teamId: "t1", server: { teamId: "t9" }, serverId: "hub", snapshot: inventory(), serverLinks: {}, readAt: new Date() }]);
+    await expect(t.svc.check("u1", "s1")).rejects.toMatchObject({ response: { code: "no_coolify_link" } });
   });
   it("no cleanup yet is null", async () => {
     expect(await make().svc.latest("u1", "s1")).toBeNull();

@@ -35,6 +35,12 @@ describe("InPlaceWorldService", () => {
     expect(await w.opApps("op1", "team1", "srv1")).toEqual([{ appId: "a1", itemRef: "app:s:u1", containerPrefix: "pre" }]);
     expect(prisma.application.findMany).toHaveBeenCalledWith({ where: { id: { in: ["a1", "a2"] }, teamId: "team1", serverId: "srv1" }, select: { id: true } });
   });
+  it("a takeover left behind by the team the server came from does not keep it busy", async () => {
+    const { w, prisma } = make();
+    prisma.server.findUnique.mockResolvedValue({ teamId: "t2" });
+    await w.serverBusy("s");
+    expect(prisma.coolifyTakeover.count).toHaveBeenCalledWith({ where: expect.objectContaining({ serverId: "s", teamId: "t2" }) });
+  });
   describe("carryBackfill", () => {
     const withImporter = (pending: number, result?: { state: string; carried: number; blocked: Array<{ name: string }>; failed: string[] }) => {
       const m = make();

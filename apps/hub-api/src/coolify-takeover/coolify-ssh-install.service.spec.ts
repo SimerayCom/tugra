@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { ConfigService } from "@nestjs/config";
 import { createHash } from "node:crypto";
@@ -108,7 +108,7 @@ function world(o: Opts = {}) {
   const inventory = table([{ serverId: "HOST", teamId: "T_HOST", snapshot: snapshotOf(uuids.map((u, i) => ({ uuid: u, ip: `198.51.100.${i + 10}` }))) }]);
   const targets = table([]);
   const grants = table([]);
-  const servers = table([...(o.knownServers ?? [])]);
+  const servers = table([{ id: "HOST", teamId: "T_HOST", status: "OFFLINE", publicIp: null, publicIpv6: null, hostname: null, reportedIps: [] }, ...(o.knownServers ?? [])]);
   const application = table([]);
   const database = table([]);
   const appMove = table([]);
@@ -748,6 +748,15 @@ describe("CoolifySshInstallService: the capability follows the host's consent, n
     expect(w.caps()).not.toContain("coolify_ssh");
   });
 
+  it("cancelling a run that is not of this host does nothing to it", async () => {
+    const w = world();
+    await twoRuns(w);
+    const finalize = jest.spyOn(w.svc as unknown as { finalize(runId: string): Promise<void> }, "finalize");
+    await w.svc.cancelRun("u1", "HOST", "run-of-another-host").catch(() => undefined);
+    expect(finalize).not.toHaveBeenCalled();
+    expect(w.grants.rows.every((g) => g.revokedAt == null)).toBe(true);
+  });
+
   it("expiry of the grant that added it does not strand the capability while a later run's consent is live", async () => {
     const w = world();
     await twoRuns(w);
@@ -1086,6 +1095,39 @@ describe("CoolifySshInstallService: verify (probe only)", () => {
     await w.svc.idle();
     const run = await w.svc.getRun("u1", "HOST", view.runId);
     expect(run.targets[0]).toMatchObject({ name: "srvzzz999999", state: "VERIFIED" });
+  });
+
+  it("says nothing of a run to someone outside the host's team, not even that there is nothing to install or remove", async () => {
+    const w = world();
+    w.setRole("other");
+    await expect(w.svc.startInstall("u1", "HOST", "any", { confirm: "1" })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.svc.startUninstall("u1", "HOST", "any", { confirm: "1" })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it("the team the Coolify host left can no longer act on it, and the new team does not see its runs", async () => {
+    const w = world();
+    const view = await verify(w);
+    await w.svc.idle();
+    w.prisma.server.rows.find((r: Row) => r.id === "HOST").teamId = "T_NEW";
+    w.sent.length = 0;
+    const left = [() => verify(w), () => w.svc.getRun("u1", "HOST", view.runId), () => w.svc.latestRun("u1", "HOST"), () => w.svc.cancelRun("u1", "HOST", view.runId)];
+    for (const call of left) await expect(call()).rejects.toMatchObject({ response: { code: "not_enabled" } });
+    expect(w.sent).toEqual([]);
+    for (const g of w.grants.rows) g.classes = [];
+    w.prisma.coolifyInventory.rows[0].teamId = "T_NEW"; // opted in again by its new team
+    await expect(w.svc.latestRun("u1", "HOST")).resolves.toBeNull();
+    // what the old team left waiting is neither shown nor taken for the new team's own run
+    for (const t of w.targets.rows) t.state = "READY";
+    await expect(w.svc.getRun("u1", "HOST", view.runId)).rejects.toBeInstanceOf(NotFoundException);
+    // and knowing its id is no way to it either
+    await expect(w.svc.cancelRun("u1", "HOST", view.runId)).rejects.toBeInstanceOf(NotFoundException);
+    expect(w.targets.rows.map((t: Row) => [t.state, t.cancelledAt ?? null])).toEqual(w.targets.rows.map(() => ["READY", null]));
+    await expect(w.svc.startInstall("u1", "HOST", view.runId, { confirm: "2" })).rejects.toMatchObject({ response: { code: "nothing_ready" } });
+    for (const t of w.targets.rows) Object.assign(t, { state: "ONLINE", containerId: "c".repeat(64) });
+    await expect(w.svc.startUninstall("u1", "HOST", view.runId, { confirm: "2" })).rejects.toMatchObject({ response: { code: "nothing_to_remove" } });
+    for (const t of w.targets.rows) Object.assign(t, { state: "READY", containerId: null });
+    expect((await start(w)).runId).not.toBe(view.runId);
+    await w.svc.idle();
   });
 
   it("a restart resumes a check that was probing as another probe, still probe-only", async () => {

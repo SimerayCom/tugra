@@ -91,7 +91,7 @@ export class StatusPageService {
     await this.requireMember(userId, teamId);
     const page = await this.prisma.statusPage.findUnique({
       where: { teamId },
-      include: { monitors: { orderBy: { position: "asc" } }, maintenance: { orderBy: { startsAt: "desc" }, take: 50 } },
+      include: { monitors: { where: { monitor: { teamId } }, orderBy: { position: "asc" } }, maintenance: { orderBy: { startsAt: "desc" }, take: 50 } },
     });
     if (!page) return { page: null, emailAvailable: this.subscribers.emailAvailable() };
     const now = new Date();
@@ -193,11 +193,13 @@ export class StatusPageService {
     const page = await this.prisma.statusPage.findFirst({
       where: { slug, enabled: true },
       include: {
-        monitors: { orderBy: { position: "asc" }, include: { monitor: { select: { id: true, name: true, status: true, enabled: true } } } },
+        monitors: { orderBy: { position: "asc" }, include: { monitor: { select: { id: true, name: true, status: true, enabled: true, teamId: true } } } },
         maintenance: { where: { endsAt: { gte: new Date(Date.now() - INCIDENT_WINDOW_DAYS * DAY_MS) } }, orderBy: { startsAt: "desc" }, take: 20 },
       },
     });
     if (!page) throw new NotFoundException("status page not found");
+    // a monitor that went to another team with its server is that team's: nothing of it is shown here
+    page.monitors = page.monitors.filter((m) => m.monitor.teamId === page.teamId);
     const now = new Date();
     const monitorIds = page.monitors.map((m) => m.monitorId);
     const labelOf = new Map(page.monitors.map((m) => [m.monitorId, m.label ?? m.monitor.name]));

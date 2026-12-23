@@ -137,6 +137,8 @@ export class CoolifyTakeoverService {
   /** The explicit per-server opt-in. Idempotent. */
   async enable(userId: string, serverId: string): Promise<InventoryView> {
     const server = await this.requireServer(userId, serverId);
+    // a server that came from another team is opted in anew: that team's read is not this team's
+    await this.prisma.coolifyInventory.deleteMany({ where: { serverId: server.id, NOT: { teamId: server.teamId } } });
     const row = await this.prisma.coolifyInventory.upsert({
       where: { serverId: server.id },
       create: { teamId: server.teamId, serverId: server.id, enabledById: userId },
@@ -382,9 +384,9 @@ export class CoolifyTakeoverService {
 
   /** Owner/admin of the server's team AND the server opted in. */
   private async requireOptIn(userId: string, serverId: string) {
-    await this.requireServer(userId, serverId);
+    const server = await this.requireServer(userId, serverId);
     const row = await this.prisma.coolifyInventory.findUnique({ where: { serverId }, include: { server: { select: { name: true } } } });
-    if (!row) throw new ForbiddenException({ code: "not_enabled", message: "This server has not been opted in" });
+    if (!row || row.teamId !== server.teamId) throw new ForbiddenException({ code: "not_enabled", message: "This server has not been opted in" });
     return row;
   }
 

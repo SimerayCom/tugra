@@ -29,14 +29,17 @@ export class HostMatchService {
 
   /**
    * What the SSH probe saw of each Coolify server (the target machine's own hashed machine id and Docker engine id, and the sshd host key
-   * the Coolify host's agent saw on the wire), by Coolify server uuid. The newest probe of each server wins. Facts only: ids and hashes,
+   * the Coolify host's agent saw on the wire), by Coolify server uuid. The newest probe of each server wins, and only the
+   * probes of the team the Coolify host is in now count, not what a former team left. Facts only: ids and hashes,
    * never an address. A server nobody probed has none (unknown, never "different").
    */
   async probeFacts(agentServerId: string, uuids: readonly string[]): Promise<Map<string, HostIdentityFacts>> {
     const out = new Map<string, HostIdentityFacts>();
     if (uuids.length === 0) return out;
+    const host = await this.prisma.server.findUnique({ where: { id: agentServerId }, select: { teamId: true } });
+    if (!host) return out;
     const rows = await this.prisma.coolifySshTarget.findMany({
-      where: { serverId: agentServerId, coolifyServerUuid: { in: [...uuids] }, probe: { not: Prisma.DbNull } },
+      where: { serverId: agentServerId, teamId: host.teamId, coolifyServerUuid: { in: [...uuids] }, probe: { not: Prisma.DbNull } },
       orderBy: { updatedAt: "desc" },
       select: { coolifyServerUuid: true, probe: true, hostKeyFp: true },
       take: 2000,
