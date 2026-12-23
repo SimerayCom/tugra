@@ -229,12 +229,10 @@ describe("Servers + Agent (e2e)", () => {
         },
       }),
     );
-    await sleep(400);
-
-    const detail = await request(app.getHttpServer())
-      .get(`/servers/${serverId}`)
-      .set("Authorization", `Bearer ${accessToken}`)
-      .expect(200);
+    // the hub stores the inventory on its own time: wait for it, not for a fixed moment
+    const read = () => request(app.getHttpServer()).get(`/servers/${serverId}`).set("Authorization", `Bearer ${accessToken}`).expect(200);
+    let detail = await read();
+    for (const until = Date.now() + 15_000; detail.body.os === null && Date.now() < until; detail = await read()) await sleep(100);
     expect(detail.body.status).toBe("ONLINE");
     expect(detail.body.os).toBe("ubuntu");
     expect(detail.body.arch).toBe("x86_64");
