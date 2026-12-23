@@ -788,11 +788,14 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
       }
       // an app that was already stopped at the freeze is not started, and never holds up the abort: gone = nothing to switch, else a manual step
       const idleNotRestored: string[] = [];
+      const idleNotFound: string[] = [];
       for (const it of rec.idle ?? []) {
         if (!it.autoDeployHeld || !this.api.setAutoDeploy) continue;
         const res = await this.api.setAutoDeploy(run, it.uuid, true).catch(() => ({ ok: false as const, reason: "unreachable" as const }));
-        if (!res.ok && res.reason !== "not-found") idleNotRestored.push(it.itemRef);
+        if (!res.ok) (res.reason === "not-found" ? idleNotFound : idleNotRestored).push(it.itemRef);
       }
+      const idleGone = await this.confirmGone(ctx, rec, idleNotFound);
+      idleNotRestored.push(...idleNotFound.filter((r) => !idleGone.has(r)));
       if (redeployed.length) {
         const stop = await loadSnapshot(this.data, ctx).then((s) => buildStopList(s)).catch(() => [] as StopItem[]);
         const names = redeployed.map((r) => stop.find((s) => s.itemRef === r)?.name ?? coolifyRefOf(r)?.uuid ?? r);

@@ -431,6 +431,23 @@ describe("FREEZE abort when a stopped resource was deleted in Coolify since", ()
   });
 });
 
+describe("FREEZE abort and the auto-deploy of an app that was already stopped, when Coolify answers not found", () => {
+  const rec: FreezeRecord = { controller: "api", api: [], idle: [{ kind: "application", uuid: "abc", itemRef: "app:s:abc", autoDeployHeld: true }] };
+  const abort = (b: ReturnType<typeof build>) => b.handler.compensate(b.ctx({ steps: { FREEZE: { compensation: { freeze: rec } } } }).ctx, "abort");
+
+  it("a deleted app has nothing to switch back", async () => {
+    const b = build(apiRun());
+    b.api.deleted.add("abc");
+    expect(await abort(b)).toEqual({ outcome: "done" });
+  });
+
+  it("not found for everything (a token of another team) is never a silent end: the app is named, its auto-deploy is still off", async () => {
+    const b = build(apiRun());
+    for (const u of ["abc", "def", "svc1"]) b.api.deleted.add(u);
+    expect(await abort(b)).toEqual({ outcome: "manual", manual: [{ code: DATA_CODES.freezeAutoDeployRestoreManual, params: { count: 1, names: ["web"] } }] });
+  });
+});
+
 describe("FREEZE abort with the API controller puts the source back at the code it ran (R39)", () => {
   const SHA = "0123456789abcdef0123456789abcdef01234567";
   it("records each application's running commit before the stop, and an abort starts it at that commit (no deploy of the branch)", async () => {
