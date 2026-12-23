@@ -9,6 +9,7 @@ const PLACEMENT = "The source of the test cannot be reached, so the request ends
 const DNS_KEY = "DnsCredentialsService.resolveToken asks for integrations in the credential's own team each time it is used.";
 const BULK = "planTargets keeps only what the caller has the permission for in its team; the rest is skipped, and an unknown id the same.";
 const TYPED = "The name to type is asked for first, and only after the caller's role in the team of what is changed.";
+const SCOPE_ONE = "Takes a projectId or an environmentId, not both (VariableScopeSchema, SetSharedVarSchema), so the attack that sends both is refused as malformed before any id is looked at. SharedVariablesService.list asks for a membership in the team and upsert for the variables permission, then assertScope looks the environment or project up inside that same team and asks for access to its project.";
 const INSTANCE_OWNER = "InstanceOwnerGuard: only the account that runs the hub, never a customer.";
 
 /** Refused before the request is read at all, so whatever ids it carries do not matter. */
@@ -64,6 +65,14 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "DELETE /oauth/grants/:id": "OAuthService.revokeGrant deletes by id and user together.",
   "GET /fleet/jobs/:id": "FleetJobsService.get answers only the user who started the job.",
   "POST /webhooks/deploy/:token": "The token in the address is the credential.",
+  "GET /shared-variables query.teamId": SCOPE_ONE,
+  "GET /shared-variables query.projectId": SCOPE_ONE,
+  "GET /shared-variables query.environmentId": SCOPE_ONE,
+  "GET /shared-variables all": SCOPE_ONE,
+  "POST /shared-variables body.teamId": SCOPE_ONE,
+  "POST /shared-variables body.projectId": SCOPE_ONE,
+  "POST /shared-variables body.environmentId": SCOPE_ONE,
+  "POST /shared-variables all": SCOPE_ONE,
   "GET /coolify-move/env-integrity query.serverId": ONE_OF_TWO,
   "GET /coolify-move/env-integrity query.campaignId": ONE_OF_TWO,
   "GET /coolify-move/env-integrity all": ONE_OF_TWO,
