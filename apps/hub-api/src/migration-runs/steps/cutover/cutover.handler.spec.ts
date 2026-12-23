@@ -315,12 +315,11 @@ describe("CUTOVER two-box: compensate", () => {
     expect(rig.zone.records[0].content).toBe(IP);
   });
 
-  it("reverse reverts every flipped host and prints the reverse-sync guidance (nothing syncs backwards)", async () => {
+  it("reverse reverts every flipped host (that nothing syncs backwards is said once, by the engine)", async () => {
     const rig = await twoBoxReady({ n: 2, hasData: true, options: { ttlPolicy: "skip-ack" } });
     await drive(rig);
     const r = await rig.driver.compensate(rig.handlers.cut, "reverse");
-    expect(r.outcome).toBe("manual");
-    expect(r.manual).toEqual([{ code: "cutover.reverse-sync-guidance" }]);
+    expect(r).toEqual({ outcome: "done" });
     expect(rig.zone.records.map((x) => x.content)).toEqual([OLD, OLD]);
   });
 
@@ -333,7 +332,6 @@ describe("CUTOVER two-box: compensate", () => {
     rig.driver.setStep("FREEZE", { status: "PASSED", compensation: { freeze: { controller: "api", api, idle } } });
     const r = await rig.driver.compensate(rig.handlers.cut, "reverse");
     expect(r.manual).toEqual([
-      { code: "cutover.reverse-sync-guidance" },
       { code: "cutover.reverse-source-stopped", params: { count: 2, names: ["shop", "shop-db"] } },
       { code: "cutover.reverse-source-auto-deploy", params: { count: 2, names: ["shop", "old1"] } },
     ]);
@@ -344,7 +342,7 @@ describe("CUTOVER two-box: compensate", () => {
     await drive(rig);
     rig.driver.setStep("FREEZE", { status: "PASSED", compensation: { freeze: { controller } } });
     const r = await rig.driver.compensate(rig.handlers.cut, "reverse");
-    expect(r.manual).toEqual([{ code: "cutover.reverse-sync-guidance" }, { code: "cutover.reverse-source-stopped-unlisted" }]);
+    expect(r.manual).toEqual([{ code: "cutover.reverse-source-stopped-unlisted" }]);
   });
 
   it("a record that changed after the flip is reported as a conflict (nothing overwritten)", async () => {
@@ -510,11 +508,11 @@ describe("CUTOVER swap-proxy", () => {
   });
 
   describe("reverse and abort", () => {
-    it("reverse stops Tugra's proxy, restores the RECORDED restart policy, starts the same container, restores the bind, prints the sync guidance; idempotent", async () => {
+    it("reverse stops Tugra's proxy, restores the RECORDED restart policy, starts the same container, restores the bind; idempotent", async () => {
       const rig = await swapRig();
       await drive(rig);
       const r = await rig.driver.compensate(rig.handlers.cut, "reverse");
-      expect(r).toEqual({ outcome: "done", manual: [{ code: "cutover.reverse-sync-guidance" }] });
+      expect(r).toEqual({ outcome: "done" });
       expect(rig.host.coolify).toMatchObject({ running: true, restart: "always", id: COOLIFY_ID });
       expect(rig.host.tugra.status).toBe("exited");
       expect(rig.world.server.proxyBind).toBe("none");

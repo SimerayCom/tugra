@@ -932,7 +932,7 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     await ctx.emit({ stepKey: "CUTOVER", level: "info", code: "cutover.swap-reversed" });
     // Nothing syncs backwards: whatever Tugra wrote after the swap stays on Tugra until the operator carries it over.
     if (left.length) return { outcome: "manual", manual: left }; // the engine adds the sync guidance to every reverse
-    return { outcome: "done", ...(how === "reverse" ? { manual: [{ code: "cutover.reverse-sync-guidance" }] } : {}) };
+    return { outcome: "done" };
   }
 
   private async revertFlip(ctx: StepContext, how: CompensateHow): Promise<CompResult> {
@@ -958,7 +958,7 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     if (conflicts.length) manual.push({ code: "cutover.revert-conflict", params: { hosts: capHosts(conflicts.map((e) => e.hostname)) } });
     const manualHosts = flipped.filter(isManualDns);
     if (manualHosts.length) manual.push({ code: "cutover.reverse-manual-dns", params: { hosts: capHosts(manualHosts.map((e) => e.hostname)) } });
-    if (how === "reverse") manual.push({ code: "cutover.reverse-sync-guidance" }, ...reverseSourceSteps(await sourceLeftOff(ctx, this.world)));
+    if (how === "reverse") manual.push(...reverseSourceSteps(await sourceLeftOff(ctx, this.world)));
     if (flipped.length === 0 && manual.length === 0) return { outcome: "nothing-to-do" };
     return manual.length > 0 ? { outcome: "manual", manual } : { outcome: "done" };
   }
