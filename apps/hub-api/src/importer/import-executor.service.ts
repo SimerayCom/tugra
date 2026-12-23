@@ -1257,6 +1257,10 @@ export class ImportExecutorService {
         if (applied.includes("build")) applied.push("inlineDockerfile");
         else unmapped.push({ field: "inlineDockerfile", ...why("inline_dockerfile_rejected") });
       }
+      if (cfg.build.gitSubmodules && !only) {
+        if (applied.includes("build")) applied.push("gitSubmodules");
+        else unmapped.push({ field: "gitSubmodules", ...why("dokploy_submodules") });
+      }
     }
     if (cfg.customLabels) await run("customLabels", () => this.apps.setCustomLabels(userId, appId, cfg.customLabels!));
     if (cfg.watchPaths) await run("watchPaths", () => this.apps.setWatchPaths(userId, appId, cfg.watchPaths!));

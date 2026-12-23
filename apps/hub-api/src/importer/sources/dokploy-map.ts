@@ -558,7 +558,6 @@ function dokployNotCarried(app: DokployApplication, kind: ForeignApp["kind"]): N
   const out: NonNullable<ForeignApp["notCarried"]> = [];
   if (kind === "image" && app.registryUrl) out.push({ field: "registry", level: "info", ...why("dokploy_registry") });
   if (parseDokployEnv(app.buildSecrets).length) out.push({ field: "buildSecrets", level: "info", ...why("dokploy_build_secrets") });
-  if (kind === "git" && app.enableSubmodules) out.push({ field: "gitSubmodules", level: "warn", ...why("dokploy_submodules") });
   const ls = app.labelsSwarm;
   const hasSwarmLabels = Array.isArray(ls) ? ls.length > 0 : !!ls && typeof ls === "object" && Object.keys(ls).length > 0;
   if (hasSwarmLabels) out.push({ field: "customLabels", level: "info", ...why("dokploy_swarm_labels") });
@@ -604,6 +603,7 @@ export function mapApplication(app: DokployApplication, serverRef?: string): For
     watchPaths: cleanStrings(app.watchPaths),
     limits: mapLimits(app),
     dockerBuildTarget: kind === "git" && buildPack === "dockerfile" ? app.dockerBuildStage || undefined : undefined,
+    ...(kind === "git" && app.enableSubmodules ? { gitSubmodules: true as const } : {}),
     gitProviderRef: kind === "git" ? gitProviderRefOf(app) : undefined,
     triggerType: app.triggerType || undefined,
     dockerContextPath: app.dockerContextPath || undefined,

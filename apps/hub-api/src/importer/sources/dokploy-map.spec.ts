@@ -266,7 +266,15 @@ describe("dokploy-map — L1 widened fields", () => {
     expect(c.notCarried?.map((n) => [n.field, n.level, n.reasonCode])).toEqual([["composeCommand", "warn", "dokploy_compose_command"], ["gitSubmodules", "warn", "dokploy_compose_submodules"]]);
     expect(JSON.stringify(c)).not.toContain("s3cr3t");
     expect(mapCompose({ composeId: "c", appName: "stk", sourceType: "raw", composeFile: "services: {}", command: " ", enableSubmodules: true })).not.toHaveProperty("notCarried");
-    expect(mapApplication(baseApp({ sourceType: "github", owner: "o", repository: "r", enableSubmodules: true })).notCarried?.map((n) => n.reasonCode)).toEqual(["dokploy_submodules"]);
+  });
+
+  it("carries the git submodules setting of an application; an image app and an app without it stay as they were", () => {
+    const git = { sourceType: "github" as const, owner: "o", repository: "r" };
+    const on = mapApplication(baseApp({ ...git, enableSubmodules: true }));
+    expect(on.gitSubmodules).toBe(true);
+    expect(on.notCarried).toBeUndefined();
+    expect(mapApplication(baseApp({ ...git, enableSubmodules: false }))).not.toHaveProperty("gitSubmodules");
+    expect(mapApplication(baseApp({ sourceType: "docker", dockerImage: "nginx:1", enableSubmodules: true }))).not.toHaveProperty("gitSubmodules");
   });
 
   it("names a Swarm stack and a randomized project on the project itself; a plain one stays quiet", () => {

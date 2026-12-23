@@ -71,6 +71,12 @@ describe("buildCoverage", () => {
     expect(rows[0].reason).not.toBe("from source");
   });
 
+  it("a git submodules setting that cannot be applied is a review item; one that can is not listed", () => {
+    const one = (over: Partial<ForeignApp>) => buildCoverage(fleet([app({ gitSubmodules: true, ...over })]), { sourceKind: "dokploy" });
+    expect(one({})).toBeUndefined();
+    expect(one({ buildPack: "static", buildCommand: "a\nb" })!.apps[0].notCarried).toEqual([expect.objectContaining({ field: "gitSubmodules", level: "warn" })]);
+  });
+
   it("is deterministic: apps sorted by itemRef, entries warn-first then by field, independent of input order", () => {
     const a = app({ sourceRef: "b", name: "b", notCarried: [{ field: "z", level: "info", reason: "r" }, { field: "m", level: "warn", reason: "r" }, { field: "a", level: "info", reason: "r" }] });
     const b = app({ sourceRef: "a", name: "a", notCarried: [{ field: "q", level: "info", reason: "r" }] });

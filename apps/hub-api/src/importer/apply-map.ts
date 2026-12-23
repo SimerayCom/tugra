@@ -224,8 +224,9 @@ export function mapCustomLabels(entries: ReadonlyArray<{ key: string; value: str
 /** The post-create configuration an imported app needs beyond what `CreateAppSchema` can carry — each part is
  *  the exact input of an existing ApplicationsService setter, already schema-validated. */
 export interface PostCreateConfig {
-  /** `setBuild` — only emitted for a Dockerfile app with a multi-stage target and/or inline Dockerfile text (the build
-   *  fields create can't carry). setBuild is a FULL replace, so both live in this ONE input (never two calls). */
+  /** `setBuild` — only emitted for a Dockerfile app with a multi-stage target and/or inline Dockerfile text, and for an app
+   *  whose git submodules are fetched (the build fields create can't carry). setBuild is a FULL replace, so they all live in
+   *  this ONE input (never two calls), next to the build fields the create already carried. */
   build?: SetBuildInput;
   /** `setCustomLabels` — the filtered, Tugra-safe subset of the source's container labels. */
   customLabels?: SetCustomLabelsInput;
@@ -346,6 +347,20 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
     } else {
       skip("dockerBuildTarget", why("build_target_not_dockerfile"));
     }
+  }
+
+  if (app.gitSubmodules && isGit) {
+    const parsed = SetBuildSchema.safeParse({
+      ...(out.build ?? {
+        buildType: build.buildType,
+        baseDirectory: relPath(app.git?.baseDirectory) ?? null,
+        ...(build.buildType === "DOCKERFILE" ? { dockerfilePath: relPath(app.git?.dockerfilePath) ?? null } : {}),
+        ...(build.buildType === "STATIC" ? { buildCommand: opt(app.buildCommand) ?? null, outputDir: relPath(app.publishDirectory) ?? null } : {}),
+      }),
+      gitSubmodules: true,
+    });
+    if (parsed.success) out.build = parsed.data;
+    else skip("gitSubmodules", why("dokploy_submodules"));
   }
 
   // Custom container labels. Skipped for a compose app (its labels live in its compose file).

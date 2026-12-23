@@ -248,6 +248,30 @@ describe("foreignAppToPostCreateConfig", () => {
     expect(nix.unmapped.map((u) => u.field)).toEqual(["dockerBuildTarget"]);
   });
 
+  it("git submodules are turned on through setBuild without losing a build field the create carried", () => {
+    const on = (over: Partial<ForeignApp>) => foreignAppToPostCreateConfig(base({ gitSubmodules: true, ...over }));
+    expect(on({ buildPack: "nixpacks", git: { url: "g", baseDirectory: "/apps/api" } })).toEqual({ build: { buildType: "NIXPACKS", baseDirectory: "apps/api", gitSubmodules: true }, unmapped: [] });
+    expect(on({ buildPack: "dockerfile", git: { url: "g", dockerfilePath: "/docker/Dockerfile" } }).build).toEqual({ buildType: "DOCKERFILE", dockerfilePath: "docker/Dockerfile", baseDirectory: null, gitSubmodules: true });
+    expect(on({ buildPack: "static", git: { url: "g" }, buildCommand: "npm run build", publishDirectory: "/out" }).build).toEqual({ buildType: "STATIC", buildCommand: "npm run build", outputDir: "out", baseDirectory: null, gitSubmodules: true });
+    // together with a build target it stays ONE setBuild input
+    expect(on({ buildPack: "dockerfile", dockerBuildTarget: "prod", git: { url: "g" } }).build).toEqual({ buildType: "DOCKERFILE", dockerfilePath: null, dockerBuildTarget: "prod", baseDirectory: null, gitSubmodules: true });
+  });
+
+  it("a refused build target does not take the git submodules setting with it", () => {
+    const cfg = foreignAppToPostCreateConfig(base({ gitSubmodules: true, buildPack: "dockerfile", dockerBuildTarget: "bad target!", git: { url: "g" } }));
+    expect(cfg.build).toEqual({ buildType: "DOCKERFILE", dockerfilePath: null, baseDirectory: null, gitSubmodules: true });
+    expect(cfg.unmapped.map((u) => u.field)).toEqual(["dockerBuildTarget"]);
+  });
+
+  it("says so when the git submodules setting cannot be applied, and never sets it on a compose or image app", () => {
+    const bad = foreignAppToPostCreateConfig(base({ gitSubmodules: true, buildPack: "static", buildCommand: "a\nb", git: { url: "g" } }));
+    expect(bad.build).toBeUndefined();
+    expect(bad.unmapped.map((u) => [u.field, u.reasonCode])).toEqual([["gitSubmodules", "dokploy_submodules"]]);
+    for (const over of [{ kind: "compose", buildPack: "dockercompose", git: { url: "g" } }, { kind: "image", buildPack: "image", image: "nginx:1" }] as Array<Partial<ForeignApp>>) {
+      expect(foreignAppToPostCreateConfig(base({ gitSubmodules: true, ...over }))).toEqual({ unmapped: [] });
+    }
+  });
+
   it("a tag trigger turns auto-deploy OFF (never push-to-deploy by accident) and is reported", () => {
     const cfg = foreignAppToPostCreateConfig(base({ autoDeploy: true, triggerType: "tag" }));
     expect(cfg.autoDeploy).toBe(false);

@@ -644,6 +644,23 @@ describe("ImportExecutorService — post-create setters (L2-APPLY)", () => {
     expect(JSON.stringify(r)).not.toContain("SECRET-ARG"); // argv values never recorded
   });
 
+  it("turns on git submodules on the created app, and names the setting when Tugra refuses the call", async () => {
+    const base = fleet();
+    const f: ForeignFleet = { ...base, databases: [], apps: [{ ...base.apps[0], buildPack: "dockerfile", gitSubmodules: true } as never] };
+    const h = harness({ fleet: f });
+    await run(h, f);
+    expect(h.apps.setBuild).toHaveBeenCalledTimes(1);
+    expect(h.apps.setBuild).toHaveBeenCalledWith("user-1", "app-new", expect.objectContaining({ buildType: "DOCKERFILE", gitSubmodules: true }));
+    expect(lastResult(h).result.postCreate!.applied).toEqual(expect.arrayContaining(["build", "gitSubmodules"]));
+
+    const h2 = harness({ fleet: f });
+    h2.apps.setBuild.mockRejectedValue(new Error("nope"));
+    await run(h2, f);
+    const un = lastResult(h2).result.postCreate!.unmapped as Array<{ field: string; reasonCode?: string }>;
+    expect(un).toEqual(expect.arrayContaining([expect.objectContaining({ field: "gitSubmodules", reasonCode: "dokploy_submodules" })]));
+    expect(lastResult(h2).result.postCreate!.applied).not.toContain("gitSubmodules");
+  });
+
   it("carries what the source ran: health check, restart policy, run options and deploy hooks, and says so when Tugra refuses one", async () => {
     const base = fleet();
     const f: ForeignFleet = {
