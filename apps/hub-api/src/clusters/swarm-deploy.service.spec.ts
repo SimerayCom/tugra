@@ -1,3 +1,4 @@
+import { buildSwarmInfoScript } from "../deploy/swarm-script";
 import { BadRequestException, ServiceUnavailableException } from "@nestjs/common";
 import { SwarmDeployService, appEnvConfigHash, effectivePollSec } from "./swarm-deploy.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -96,6 +97,53 @@ describe("SwarmDeployService.deploy", () => {
     expect(script).toContain("docker service create --detach");
     expect(script).toContain("'ghcr.io/org/app:1'");
     expect(r).toMatchObject({ exitCode: 0, digest: "ghcr.io/org/app@sha256:dd", registryRef: null });
+  });
+
+  describe("an app that keeps data on one node, whose swarm node id was never recorded", () => {
+    const pinned = app({ constraintServerId: "mgr" });
+    const stateful = spec({ volumes: [{ name: "data", path: "/data" }] });
+    const setup = (info: { exitCode: number; output: string }) => {
+      const sendImpl = jest.fn(async (_s: string, cmd: string) => (cmd === buildSwarmInfoScript() ? info : { exitCode: 0, output: "TUGRA_ROLLOUT: converged\n" }));
+      const h = make({ sendImpl });
+      const update = jest.fn().mockResolvedValue({});
+      Object.assign(h.prisma.server, { update });
+      return { ...h, update, services: () => sendImpl.mock.calls.filter((c) => c[1].includes("docker service create")).map((c) => c[1]) };
+    };
+
+    it("is pinned to the id read from its server, which is recorded", async () => {
+      const h = setup({ exitCode: 0, output: '{"NodeID":"n1","LocalNodeState":"active","ControlAvailable":true}' });
+      await h.svc.deploy(pinned, stateful, "dep1", { timeoutMs: 300_000 });
+      expect(h.services()[0]).toContain("node.id==n1");
+      expect(h.update).toHaveBeenCalledWith({ where: { id: "mgr" }, data: { swarmNodeId: "n1" } });
+    });
+
+    it.each([[{ exitCode: 1, output: "" }], [{ exitCode: 0, output: '{"NodeID":"","LocalNodeState":"inactive"}' }], [{ exitCode: 0, output: '{"NodeID":"n1","LocalNodeState":"pending"}' }]])("is not deployed when its server does not tell it (%j)", async (info) => {
+      const h = setup(info);
+      await expect(h.svc.deploy(pinned, stateful, "dep1", { timeoutMs: 300_000 })).rejects.toThrow(/could not find the swarm node that holds this app's data/);
+      expect(h.services()).toEqual([]); // never a service without its pin
+      expect(h.update).not.toHaveBeenCalled();
+      await expect(h.svc.rollbackTo(pinned, stateful, "ghcr.io/org/app:0", null, {})).rejects.toThrow(/could not find the swarm node/);
+      expect(h.services()).toEqual([]);
+      const asked = () => h.send.mock.calls.filter((c) => c[1] === buildSwarmInfoScript()).length;
+      const before = asked();
+      await h.svc.deploy(pinned, spec(), "dep1", { timeoutMs: 300_000 }); // no data: nothing to lose, nothing to ask
+      expect(h.services()).toHaveLength(1);
+      expect(asked()).toBe(before);
+    });
+
+    it("a failing agent's own error comes through", async () => {
+      const h = setup({ exitCode: 0, output: "" });
+      h.send.mockRejectedValue(new Error("agent update required"));
+      await expect(h.svc.deploy(pinned, stateful, "dep1", { timeoutMs: 300_000 })).rejects.toThrow("agent update required");
+    });
+
+    it("the recorded id is used without asking the server", async () => {
+      const h = setup({ exitCode: 0, output: '{"NodeID":"other","LocalNodeState":"active"}' });
+      (h.prisma.server.findUnique as unknown as jest.Mock).mockResolvedValue({ status: "ONLINE", swarmNodeId: "n1" });
+      await h.svc.deploy(pinned, stateful, "dep1", { timeoutMs: 300_000 });
+      expect(h.services()[0]).toContain("node.id==n1");
+      expect(h.update).not.toHaveBeenCalled();
+    });
   });
 
   it("raw sockets: the service the manager is told to create AND update drops NET_RAW, unless the app's owner opted in", async () => {

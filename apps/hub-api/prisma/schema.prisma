@@ -1932,6 +1932,7 @@ model Application {
   @@unique([registryId, pushImageName])
   @@index([environmentId])
   @@index([parentAppId])
+  @@index([clusterId])
 }
 
 // A per-app custom icon (user-uploaded PNG), stored inline in Postgres so it rides the normal DB backups —

@@ -29,6 +29,7 @@ import {
   buildSwarmLeaveScript,
   buildSwarmTokenRotateScript,
   NODE_DRAIN_TIMEOUT_SEC,
+  parseSwarmInfo,
 } from "../deploy/swarm-script";
 
 type SwarmStatus = "NONE" | "FORMING" | "ACTIVE" | "DEGRADED" | "DISSOLVING" | "JOINING";
@@ -89,17 +90,6 @@ export interface SwarmView {
   live: SwarmLiveNode[] | null;
   /** Manager-quorum health; null only when swarmStatus is NONE (no swarm formed). */
   quorum: SwarmQuorum | null;
-}
-
-/** Local swarm state of one node, from `docker info` — best-effort preflight; the init/join exit code stays
- *  authoritative (a human could join/leave a node between our preflight and our command — TOCTOU). */
-function parseSwarmInfo(output: string): { localNodeState: string; nodeId: string | null } {
-  try {
-    const j = JSON.parse(output.trim());
-    return { localNodeState: String(j.LocalNodeState ?? "unknown"), nodeId: j.NodeID ? String(j.NodeID) : null };
-  } catch {
-    return { localNodeState: "unknown", nodeId: null };
-  }
 }
 
 /** `docker node ls --format '{{json .}}'` → one JSON object per line. Malformed lines are dropped. */

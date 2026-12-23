@@ -8,6 +8,7 @@ import { SwarmProxyService } from "./swarm-proxy.service";
 import { createHash } from "node:crypto";
 import { AGENT_FEATURE_CMD_JOURNAL } from "@tugra/shared";
 import { assertScriptFits, planEnv } from "../deploy/env-render";
+import { buildSwarmInfoScript, parseSwarmInfo } from "../deploy/swarm-script";
 import { appVolumeName, buildBuildOnlyScript, constraintExpr, envFileB64, imageRef, spreadPrefExpr, traefikLabels, type AppSpec, type RegistryAuth } from "../deploy/deploy-script";
 import {
   SWARM_OVERLAY,
@@ -200,6 +201,15 @@ export class SwarmDeployService {
     return { exitCode: svc.exitCode, output: svc.output, digest: parseServiceImageDigest(svc.output) };
   }
 
+  /** The swarm node id of a server whose record has none (it could not be read when the swarm was formed), read from the server and stored. */
+  private async readNodeId(serverId: string): Promise<string | null> {
+    const r = await this.agentWs.sendCommand(serverId, buildSwarmInfoScript(), "swarm", 30_000); // an offline or outdated agent says so itself
+    const info = r.exitCode === 0 ? parseSwarmInfo(r.output) : null;
+    if (info?.localNodeState !== "active" || !info.nodeId) return null;
+    await this.prisma.server.update({ where: { id: serverId }, data: { swarmNodeId: info.nodeId } });
+    return info.nodeId;
+  }
+
   /** Assemble the overlay-ensure + service create/update script and dispatch it to the manager. Shared by
    *  deploy() (freshly built/resolved ref) and rollbackTo() (a prior ref, no build). */
   private async dispatchService(
@@ -227,11 +237,15 @@ export class SwarmDeployService {
     const mounts = (spec.volumes ?? []).map((v) => ({ source: appVolumeName(app, v.name), target: v.path }));
     if (app.constraintServerId) {
       const pinned = await this.prisma.server.findUnique({ where: { id: app.constraintServerId }, select: { swarmNodeId: true } });
-      if (pinned?.swarmNodeId) {
+      const nodeId = pinned?.swarmNodeId ?? (mounts.length > 0 ? await this.readNodeId(app.constraintServerId) : null);
+      if (nodeId) {
         // The auto-pin clears user placement when it's set, so `constraints` is normally empty here; dedupe
         // defensively so we never emit the same node.id== flag twice.
-        const pin = constraintExpr({ type: "nodeId", op: "eq", value: pinned.swarmNodeId });
+        const pin = constraintExpr({ type: "nodeId", op: "eq", value: nodeId });
         if (!constraints.includes(pin)) constraints.push(pin);
+      } else if (mounts.length > 0) {
+        // Without the pin the scheduler could start it on another node, on an empty volume.
+        throw new Error("TUGRA: could not find the swarm node that holds this app's data; check that its server is online and in the cluster's swarm, then deploy again");
       }
     }
     // move env into an encrypted Docker secret instead of plaintext in the Raft store — but ONLY if

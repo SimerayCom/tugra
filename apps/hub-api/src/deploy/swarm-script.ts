@@ -36,6 +36,17 @@ export function buildSwarmInfoScript(): string {
   return "docker info --format '{{json .Swarm}}'";
 }
 
+/** Local swarm state of one node, from `docker info` — best-effort preflight; the init/join exit code stays
+ *  authoritative (a human could join/leave a node between our preflight and our command — TOCTOU). */
+export function parseSwarmInfo(output: string): { localNodeState: string; nodeId: string | null } {
+  try {
+    const j = JSON.parse(output.trim());
+    return { localNodeState: String(j.LocalNodeState ?? "unknown"), nodeId: j.NodeID ? String(j.NodeID) : null };
+  } catch {
+    return { localNodeState: "unknown", nodeId: null };
+  }
+}
+
 /** Initialize a new swarm on the manager, advertising a reachable IP for workers to dial. */
 export function buildSwarmInitScript(advertiseAddr: string): string {
   const addr = requireIpLiteral(advertiseAddr, "advertise-addr");
