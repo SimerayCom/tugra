@@ -134,6 +134,12 @@ function make(
       findMany: jest.fn().mockResolvedValue([]),
       ...(prisma as { volumeBackupPolicy?: object }).volumeBackupPolicy,
     },
+    // The secret values of earlier runs, for the log mask: default to none recorded.
+    appRunSecrets: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      upsert: jest.fn().mockResolvedValue({}),
+      ...(prisma as { appRunSecrets?: object }).appRunSecrets,
+    },
     // App-move guards (assertNoActiveMove / claimNext / list): default to "no live move" so every existing test is unchanged.
     appMove: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -2423,6 +2429,19 @@ describe("ApplicationsService", () => {
     it("hides the app's own, team, project, environment, linked and build values; a port stays readable", async () => {
       const out = await setup().appLogs("u1", "app1", 50, { mask: true });
       expect(out.output).toBe("connected with ••••\nlistening on 3000\nshared •••• and •••• and ••••\n•••• ••••");
+    });
+
+    it("still hides a value the container was started with after it was changed or deleted", async () => {
+      const svc = setup();
+      const db = (svc as unknown as { prisma: Record<string, unknown> }).prisma;
+      db.application = { findUnique: jest.fn().mockResolvedValue({ ...secretApp, envEnc: null }) };
+      db.environmentVariable = { findMany: jest.fn().mockResolvedValue([]) };
+      const recorded = [{ value: "s3cr3t-password", at: "2026-12-01T00:00:00Z" }, { value: "environment-token-789", at: "2026-12-01T00:00:00Z" }];
+      db.appRunSecrets = { findUnique: jest.fn().mockResolvedValue({ valuesEnc: JSON.stringify(recorded) }) };
+      expect((await svc.appLogs("u1", "app1", 50, { mask: true })).output).toBe("connected with ••••\nlistening on 3000\nshared •••• and •••• and ••••\n•••• ••••");
+      // a record that cannot be read refuses, like every other layer
+      db.appRunSecrets = { findUnique: jest.fn().mockResolvedValue({ valuesEnc: "broken" }) };
+      await expect(svc.appLogs("u1", "app1", 50, { mask: true })).rejects.toThrow(/could not load the values to hide/);
     });
 
     it("returns the raw text when the caller may read secrets", async () => {
@@ -10011,8 +10030,10 @@ describe("ApplicationsService — per-variable env flags", () => {
       (svc as unknown as { audit: { log: jest.Mock } }).audit = { log: jest.fn().mockResolvedValue(undefined) };
       const rollbackTo = jest.fn().mockResolvedValue({ exitCode: 0, output: "ok", digest: null });
       (svc as unknown as { swarmDeploy: { rollbackTo: jest.Mock } }).swarmDeploy = { rollbackTo };
+      const remember = jest.spyOn(svc as unknown as { rememberRunSecrets: () => Promise<void> }, "rememberRunSecrets");
       await svc.rollback("u1", "app1", "target");
       expect(rollbackTo).toHaveBeenCalledTimes(1);
+      expect(remember).toHaveBeenCalledTimes(1); // for the log mask
       const spec = rollbackTo.mock.calls[0][1] as { env: Record<string, string>; envMeta: Record<string, unknown> };
       expect(spec.env).toEqual({ A: "1", PEM: "l1\nl2\n" }); // BUILDONLY removed
       expect(spec.envMeta).toEqual({ BUILDONLY: { buildTime: true, runtime: false }, PEM: { multiline: true } });
@@ -10164,6 +10185,56 @@ describe("ApplicationsService — per-variable env flags", () => {
     await make(prisma, accessWith({}), agentWs).rollback("u1", "app1", "target");
     expect(sentCmd).toContain('B="$TUGRA_ML_0"');
   
+  });
+});
+
+describe("ApplicationsService: the secret values of a run are recorded before its container starts", () => {
+  const row = {
+    ...app, source: "IMAGE", image: "nginx", envEnc: JSON.stringify({ DB_PASSWORD: "s3cr3t-password", PORT: "3000" }), envMetaEnc: null,
+    registryAuthEnc: JSON.stringify({ url: "r.example.com", user: "u", token: "registry-token-1" }),
+  };
+  const mk = (upsert: jest.Mock) => {
+    const order: string[] = [];
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue({}) },
+      deployment: {
+        findFirst: jest.fn().mockImplementation(({ where }: { where: { status: string } }) => Promise.resolve(where.status === "SUCCESS" ? { id: "target", status: "SUCCESS", imageTag: "tugra_app1:target", kind: "DEPLOY" } : null)),
+        create: jest.fn().mockResolvedValue({ id: "d1", createdAt: new Date() }),
+        update: jest.fn().mockResolvedValue({}),
+        findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "SUCCESS" }),
+      },
+      appRunSecrets: { upsert: upsert.mockImplementation(async () => void order.push("record")) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([{ key: "S", valueEnc: "shared-token-123" }]) },
+    } as unknown as PrismaService;
+    const agentWs = { sendCommand: jest.fn().mockImplementation(async () => { order.push("send"); return { exitCode: 0, output: "up" }; }) } as unknown as AgentWsServer;
+    return { svc: make(prisma, accessWith({}), agentWs), order };
+  };
+  const values = (upsert: jest.Mock) => (JSON.parse(/^enc\((.*)\)$/s.exec(upsert.mock.calls[0][0].create.valuesEnc)![1]) as Array<{ value: string }>).map((v) => v.value).sort();
+
+  it.each([
+    ["a deploy", (svc: ReturnType<typeof make>) => svc.deploy("u1", "app1")],
+    ["a rollback", (svc: ReturnType<typeof make>) => svc.rollback("u1", "app1", "target")],
+  ])("%s", async (_n, go) => {
+    const upsert = jest.fn();
+    const { svc, order } = mk(upsert);
+    await go(svc);
+    expect(values(upsert)).toEqual(["registry-token-1", "s3cr3t-password", "shared-token-123"]);
+    expect(order.indexOf("record")).toBeLessThan(order.lastIndexOf("send"));
+  });
+
+  it("build args, build secrets and the git token count too", async () => {
+    const upsert = jest.fn();
+    const { svc } = mk(upsert);
+    const spec = { env: { A: "env-value-1" }, buildArgs: { B: "build-arg-1" }, buildSecrets: { C: "build-secret-1" }, gitToken: "git-token-1", registryAuth: null };
+    await (svc as unknown as { rememberRunSecrets: (a: unknown, s: unknown) => Promise<void> }).rememberRunSecrets(row, spec);
+    expect(values(upsert)).toEqual(["build-arg-1", "build-secret-1", "env-value-1", "git-token-1"]);
+  });
+
+  it("a record that cannot be written does not stop the deploy", async () => {
+    const { svc, order } = mk(jest.fn());
+    (svc as unknown as { prisma: { appRunSecrets: { upsert: jest.Mock } } }).prisma.appRunSecrets.upsert = jest.fn().mockRejectedValue(new Error("db"));
+    expect((await svc.deploy("u1", "app1"))?.status).toBe("SUCCESS");
+    expect(order).toContain("send");
   });
 });
 
@@ -11775,7 +11846,10 @@ describe("ApplicationsService.buildLocalRunScript (the PM2 in-place move starts 
   };
 
   it("is the Tugra run line: host network, the process's uid, working dir, the same-path bind, the argv, restart policy; no pull and no build", async () => {
-    const s = await build(row).buildLocalRunScript("app1", "dep1");
+    const svc = build(row);
+    const s = await svc.buildLocalRunScript("app1", "dep1");
+    const { upsert } = (svc as unknown as { prisma: { appRunSecrets: { upsert: jest.Mock } } }).prisma.appRunSecrets;
+    expect(upsert.mock.calls[0][0].create.valuesEnc).toContain("s3cr3t-value"); // recorded for the log mask
     expect(s).toContain("docker run -d");
     expect(s).toContain("--name tugra_app1");
     expect(s).toContain("--restart unless-stopped");

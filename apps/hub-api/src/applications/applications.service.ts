@@ -185,6 +185,7 @@ import {
 } from "../deploy/compose-git";
 import { RenderedComposeReader } from "../deploy/compose-render";
 import { maskLogText, maskableValues } from "./log-mask";
+import { readRunSecrets, recordRunSecrets } from "./run-secrets";
 import { PortAllocatorService } from "./port-allocator.service";
 import { domainSsl, probeSsl } from "./ssl-probe";
 import { AiService } from "./ai.service";
@@ -3146,6 +3147,7 @@ export class ApplicationsService {
       // App move of an IMAGE app: the target pulls the digest the app ran (its registry credentials ride the same private login), never what the tag points at today.
       const movePull = !app.buildServerId && !(app.pushToRegistry && app.registryId) ? await this.moveImageRef(dep, app) : null;
       const spec = await this.buildDeploySpec(app, dep.id, { dispatch: true, markNonce, moveBuild: this.moveBuildOverride(dep, app), movePull, serviceDomains });
+      await this.rememberRunSecrets(app, spec);
       if (isCompose) spec.composeCarry = (await this.moveComposeCarry(dep, app)) ?? this.durableComposeCarry(app); // carried images run from the move's own refs, pulling nothing over them
       // A stored compose file that publishes a port on every address: said in the deploy log (the panel shows it too); the deploy runs.
       if (isCompose && !isGitCompose) this.warnOpenComposePorts(app.id, spec.composeFile ?? app.composeFile);
@@ -3896,6 +3898,7 @@ export class ApplicationsService {
       spec.composePolicy = await loadPolicyStance(this.prisma, app);
       await this.attachNetworkGrants(app, spec);
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
+      await this.rememberRunSecrets(app, spec);
       await this.hydrateCertSpec(app, spec); // le-dns wildcard labels must match a normal deploy
       await this.hydrateDnsChallenge(app, spec);
       // A rollback re-runs a PRIOR image; never re-run deploy hooks (e.g. a migration) against it — a
@@ -4036,6 +4039,7 @@ export class ApplicationsService {
       const spec = this.toSpec(app);
       spec.customLabelsScrub = await this.prevSnapshotHadCustomLabels(app.id, dep.id);
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
+      await this.rememberRunSecrets(app, spec);
       const sd = await this.swarmDeploy.rollbackTo(app, spec, ref, auth, {
         onChunk: (chunk) => this.deployLogs.push(app.id, chunk),
       });
@@ -4397,6 +4401,7 @@ export class ApplicationsService {
     const spec = this.toSpec(app);
     await this.attachNetworkGrants(app, spec);
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
+    await this.rememberRunSecrets(app, spec);
     return buildRunScript(spec, version, false);
   }
 
@@ -4552,8 +4557,8 @@ export class ApplicationsService {
 
   /**
    * Every value the hub knows this app holds as a secret, for masking its logs: its own env, its team's, project's and environment's
-   * variables, linked database URLs, build args and secrets, git and registry credentials, and external secret-store values. Fails closed: when a
-   * layer cannot be read, the caller gets an error, never unmasked text.
+   * variables, linked database URLs, build args and secrets, git and registry credentials, and external secret-store values, plus the values it
+   * was started with that have changed since. Fails closed: when a layer cannot be read, the caller gets an error, never unmasked text.
    */
   private async logSecretValues(app: Application): Promise<string[]> {
     try {
@@ -4569,6 +4574,7 @@ export class ApplicationsService {
       if (git) values.push(git);
       const reg = this.appRegistryAuth(app);
       if (reg?.token) values.push(reg.token);
+      for (const s of await readRunSecrets(this.prisma, this.crypto, app.id)) values.push(s.value);
       return maskableValues(values);
     } catch {
       throw new ServiceUnavailableException("could not load the values to hide in this app's logs; try again, or read them with a token that has read:secrets");
@@ -7293,6 +7299,14 @@ export class ApplicationsService {
       spec.envMeta = undefined;
     }
     return spec;
+  }
+
+  /** Remember the secret values a container is about to be started with, for the log mask (run-secrets.ts). A failure never stops the run. */
+  private async rememberRunSecrets(app: Application, spec: AppSpec): Promise<void> {
+    const values = [...Object.values(spec.env ?? {}), ...Object.values(spec.buildArgs ?? {}), ...Object.values(spec.buildSecrets ?? {}), spec.gitToken, spec.registryAuth?.token];
+    await recordRunSecrets(this.prisma, this.crypto, app, values).catch((e: unknown) =>
+      this.logger.warn(`app ${app.id}: the values to hide in its logs could not be recorded (${e instanceof Error ? e.name : "error"})`),
+    );
   }
 
   /** One deploy-log line per value that was delivered as multiline without the flag (legacy data). Key names only. */

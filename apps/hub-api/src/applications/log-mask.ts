@@ -1,7 +1,7 @@
 /**
  * Masked logs: what a token with `read:logs` but not `read:secrets` sees of an app's container logs. Every value the hub knows the
  * app holds as a secret (its own env, the team's shared variables, linked database URLs, build args and secrets, git and registry
- * credentials, external secret-store values) is replaced wherever it appears, and so are the credentials of any URL and bearer
+ * credentials, external secret-store values, and what it was started with before a change: run-secrets.ts) is replaced wherever it appears, and so are the credentials of any URL and bearer
  * tokens. What it cannot hide is a secret the app derives or prints in another form (encoded, split, hashed); `read:logs` is for
  * reading what an app is doing, and a token that must never see a secret should not read logs at all.
  */

@@ -51,6 +51,11 @@ describe("ENCRYPTED_COLUMNS registry — completeness against prisma/schema.pris
     }
     const actual = new Set(ENCRYPTED_COLUMNS.flatMap((e) => e.columns.map((c) => `${e.model}.${c}`)));
     expect([...actual].sort()).toEqual([...expected].sort());
+    // the job pages and rewrites rows by `id`: a registered model without one would stop it halfway
+    for (const { model } of ENCRYPTED_COLUMNS) {
+      const body = new RegExp(`^model ${model.charAt(0).toUpperCase()}${model.slice(1)} \\{([\\s\\S]*?)^\\}`, "m").exec(schema)![1];
+      expect({ model, id: /^\s+id\s+\w+\s+@id\b/m.test(body) }).toEqual({ model, id: true });
+    }
     expect(HMAC_COLUMNS).toEqual([{ model: "twoFactorRecoveryCode", column: "codeHash" }]);
     expect(JSON_SINKS).toEqual([{ model: "bulkOperation", column: "meta", path: "remapUndo.apps[].priorEnc" }]);
   });

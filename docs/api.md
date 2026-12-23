@@ -282,8 +282,8 @@ returns `405` with `Allow: POST`.
   `get_cluster`, `get_cluster_status`, `list_databases`, `get_database`, `list_backups`, `list_monitors`,
   `get_monitor`, `fleet_status`, `fleet_list_apps`, `fleet_health_rollup`, `list_files`, `get_license_status`,
   plus `verify_app_domain` (live public-DNS check for an app's custom domain). Most need only `read`;
-  `get_app_logs` and `search_app_logs` need `read:logs` (the app's secret values masked unless the token also has
-  `read:secrets`), and `list_files` needs `read:secrets` (listings can expose sensitive data).
+  `get_app_logs` and `search_app_logs` need `read:logs` (the app's secret values masked, those of its recent deploys included, unless the token
+  also has `read:secrets`), and `list_files` needs `read:secrets` (listings can expose sensitive data).
 - **Mutate/ops tools (21):** each is a thin wrapper over the same service method + team-permission check +
   domain audit the REST API uses, so no new authorization path is introduced. **`deploy` scope:** app
   lifecycle (`deploy_application`, `restart_application`, `stop_application`, `start_application`,

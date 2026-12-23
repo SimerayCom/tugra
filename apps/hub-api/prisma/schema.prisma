@@ -1923,6 +1923,7 @@ model Application {
   databaseLinks                AppDatabaseLink[]
   secretRefs                   SecretRef[]
   icon                         AppIcon?
+  runSecrets                   AppRunSecrets?
   favicon                      AppFavicon?
   logDrains                    LogDrain[]
   createdAt                    DateTime             @default(now())
@@ -1944,6 +1945,15 @@ model AppIcon {
   mime      String // always "image/png" (anything else is rejected at upload)
   data      Bytes
   sizeBytes Int
+  updatedAt DateTime    @updatedAt
+}
+
+// The secret values the app was started with, encrypted (applications/run-secrets.ts): masked logs hide a value that was changed or deleted since.
+model AppRunSecrets {
+  id        String      @id @default(cuid())
+  app       Application @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId     String      @unique
+  valuesEnc String
   updatedAt DateTime    @updatedAt
 }
 
