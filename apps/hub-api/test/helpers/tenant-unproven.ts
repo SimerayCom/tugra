@@ -120,6 +120,7 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "PUT /apps/:id/source body.gitSourceId": "ApplicationsService.setSource: canLinkGitSource must allow the source for the app's team. The app of the test is an image, which takes none.",
   "POST /apps/:id/adopt-conversion :id": "Switched off on this hub; when on, AdoptConversionService asks for apps:config in the app's team first.",
   "PUT /apps/:id/allow-privileged-docker-options :id": INSTANCE_OWNER,
+  "PUT /apps/:id/allow-proxy-labels :id": INSTANCE_OWNER,
   "PATCH /git-sources/:id/sharing :id": INSTANCE_OWNER,
   "GET /coolify-inplace/run/:runId :runId": "CoolifyInplaceService answers the same for an unknown run and for one of a team the caller is not in.",
   "POST /coolify-inplace/plan body.opId": "InPlaceWorld.opApps keeps only the apps of the server's own team on that server, whatever operation is named.",
