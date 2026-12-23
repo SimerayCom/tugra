@@ -247,7 +247,7 @@ describe("Pm2MovePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Move to Tugra" }));
     await screen.findByText("api");
     expect(screen.getByText("33, 50")).toBeTruthy();
-    expect(screen.getByText(/Your team has 4 shared variables/)).toBeTruthy();
+    expect(screen.getByText(/The team, project and environment of this app share 4 variables/)).toBeTruthy();
     expect(screen.getByText(/never saved isn't included/)).toBeTruthy();
   });
 

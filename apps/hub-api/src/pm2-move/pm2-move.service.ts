@@ -11,6 +11,7 @@ import { assertSafeDockerOptions } from "../deploy/docker-options-safety";
 import { runTag, tokenizeDockerOptions } from "../deploy/deploy-script";
 import { autoFlagMultiline } from "../importer/env-auto-flags";
 import { parseStoredReport } from "../server-ops/server-scan";
+import { loadVariableNames } from "../shared-variables/variable-layers";
 import { buildPm2FactsScript, parsePm2Facts, type Pm2FactsUser } from "./pm2-facts";
 import { buildDockerOptions, planAll, planProcess, type Pm2Exec, type Pm2Overrides, type Pm2Plan, type ScanSiteLite } from "./pm2-plan";
 import {
@@ -88,11 +89,12 @@ export class Pm2MoveService {
   async plan(userId: string, serverId: string, body: Pm2PlanInput): Promise<PlanResponse> {
     const server = await this.load(serverId);
     await this.access.requirePermission(userId, server.teamId, "servers:ops");
+    if (body.environmentId) await this.assertEnvironmentInTeam(body.environmentId, server.teamId);
     const sites = this.sitesOf(server.scanReport);
     const facts = await this.readFacts(serverId);
     const overrides: Record<string, Pm2Overrides> = {};
     for (const it of body.items ?? []) overrides[`${it.user}/${it.name}`] = { nodeMajor: it.nodeMajor, probePath: it.probePath ?? null };
-    const planned = planAll(facts.users, sites, overrides, await this.sharedEnvCount(server.teamId));
+    const planned = planAll(facts.users, sites, overrides, await this.sharedEnvCount(server.teamId, body.environmentId));
     return { plans: planned.map((p) => p.plan), truncated: facts.truncated };
   }
 
@@ -362,9 +364,15 @@ export class Pm2MoveService {
     return { users: parsed.users, truncated: parsed.truncated };
   }
 
-  /** Team shared variables are injected into every app of the team (see the plan's sharedEnvCount). */
-  private sharedEnvCount(teamId: string): Promise<number> {
-    return this.prisma.sharedVariable.count({ where: { teamId } });
+  /**
+   * How many variables the app would inherit from its team, project and environment (see the plan's sharedEnvCount): a name set on several
+   * of them counts once. Without a chosen environment the app is created in the team's default one.
+   */
+  private async sharedEnvCount(teamId: string, environmentId?: string): Promise<number> {
+    const target =
+      environmentId ??
+      (await this.prisma.environment.findFirst({ where: { isDefault: true, project: { teamId, isDefault: true } }, select: { id: true } }))?.id;
+    return new Set(await loadVariableNames(this.prisma, { teamId, environmentId: target ?? "" })).size;
   }
 
   private sitesOf(stored: unknown): ScanSiteLite[] {

@@ -98342,6 +98342,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "environmentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
                   "items": {
                     "maxItems": 100,
                     "type": "array",

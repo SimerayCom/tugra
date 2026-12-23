@@ -16,7 +16,11 @@ const item = z.object({
  * Preview: every process (no items) or the given ones with their choices. A probe path that is not valid is dropped to "no
  * probe" here (the planner does the same), so one bad path never turns the whole preview into a 400; a MOVE still refuses it.
  */
-export const Pm2PlanSchema = z.object({ items: z.array(item.extend({ probePath: PROBE_PATH.nullable().optional().catch(null) })).max(100).optional() });
+export const Pm2PlanSchema = z.object({
+  /** The environment the apps will be created in (the team's default one when absent): it decides which shared variables they inherit. */
+  environmentId: z.string().min(1).optional(),
+  items: z.array(item.extend({ probePath: PROBE_PATH.nullable().optional().catch(null) })).max(100).optional(),
+});
 export type Pm2PlanInput = z.infer<typeof Pm2PlanSchema>;
 
 /** Move: each item carries the planHash of the preview the owner confirmed. */

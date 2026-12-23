@@ -57,7 +57,9 @@ function setup(over: { move?: (script: string) => { exitCode: number; output: st
   const prisma = {
     server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", scanReport: null, scannedAt: null }) },
     environment: { findFirst: jest.fn().mockResolvedValue({ id: "env1" }) },
-    sharedVariable: { count: jest.fn().mockResolvedValue(0) },
+    sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+    projectVariable: { findMany: jest.fn().mockResolvedValue([]) },
+    environmentVariable: { findMany: jest.fn().mockResolvedValue([]) },
     application: { update: appUpdate },
     deployment: { create: jest.fn().mockResolvedValue({ id: "dep1" }), update: depUpdate },
   };
@@ -93,13 +95,24 @@ describe("Pm2MoveService.plan", () => {
     expect(r.plans[0]).toMatchObject({ key: "acme/app", status: "ready", image: "node:20" });
     expect(JSON.stringify(r)).not.toContain(SECRET);
   });
-  it("names the team shared variables that the container would also get", async () => {
+  it("counts the shared variables of the team, project and environment that the container would also get, a name once", async () => {
     const { svc, prisma } = setup();
-    prisma.sharedVariable.count.mockResolvedValue(2);
+    prisma.sharedVariable.findMany.mockResolvedValue([{ key: "A" }, { key: "B" }]);
+    prisma.projectVariable.findMany.mockResolvedValue([{ key: "B" }, { key: "C" }]);
+    prisma.environmentVariable.findMany.mockResolvedValue([{ key: "D" }]);
     const r = await svc.plan("u1", "s1", {});
-    expect(prisma.sharedVariable.count).toHaveBeenCalledWith({ where: { teamId: "t1" } });
-    expect(r.plans[0]).toMatchObject({ sharedEnvCount: 2 });
+    // no environment chosen: the team's default one, where the move creates the app
+    expect(prisma.environment.findFirst).toHaveBeenCalledWith({ where: { isDefault: true, project: { teamId: "t1", isDefault: true } }, select: { id: true } });
+    expect(prisma.environmentVariable.findMany).toHaveBeenCalledWith({ where: { environmentId: "env1" }, select: { key: true } }); // names only
+    expect(r.plans[0]).toMatchObject({ sharedEnvCount: 4 });
     expect(r.plans[0].warnings).toContain("shared-env");
+  });
+  it("counts for the chosen environment, which must belong to the team", async () => {
+    const { svc, prisma } = setup();
+    await svc.plan("u1", "s1", { environmentId: "env2" });
+    expect(prisma.environmentVariable.findMany).toHaveBeenCalledWith({ where: { environmentId: "env2" }, select: { key: true } });
+    prisma.environment.findFirst.mockResolvedValue(null);
+    await expect(svc.plan("u1", "s1", { environmentId: "other" })).rejects.toBeInstanceOf(BadRequestException);
   });
   it("applies per-process choices (node major, probe path)", async () => {
     const { svc } = setup();

@@ -63867,6 +63867,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    environmentId?: string;
                     items?: {
                         user: string;
                         name: string;

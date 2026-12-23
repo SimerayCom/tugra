@@ -691,7 +691,7 @@
       "owner-differs": "The folder belongs to a different user than the process.",
       "cluster-single": "Cluster mode with one instance runs as a single process.",
       "node-guessed": "This Node version comes from the project files (.nvmrc or package.json), not from what PM2 ran. Confirm it before moving.",
-      "shared-env": "Your team has {n} shared variables. Tugra adds them to every app, so this one may get up to {n} variables PM2 never had (its own variables win)."
+      "shared-env": "The team, project and environment of this app share {n} variables. Tugra adds them to the app, so it may get up to {n} variables PM2 never had (its own variables win)."
     },
     "node": "Node version",
     "nodeChoose": "Choose…",
