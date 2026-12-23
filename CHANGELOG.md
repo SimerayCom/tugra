@@ -7,7 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-- **A guided migration's freeze passes on its first approval again.** Since beta.18 the step checked its result against what it had read before stopping the source, so with the agent, with the Coolify API when every app was already stopped, and with a manual freeze where the migrator stops the source itself, it failed at once (`step.post-gate-failed`) and the run waited, with the source stopped, until Retry was pressed. Retry always went on with nothing lost; the cost was the longer downtime.
+- **A guided migration's freeze and final copy pass on the first try again.** Since beta.18 a step checked its result against what it had read before it acted. The freeze failed at once (`step.post-gate-failed`) with the agent, with the Coolify API when every app was already stopped, and with a manual freeze where the migrator stops the source itself; the final copy failed after every wrap-up. Each time the run waited, with the source stopped, until Retry was pressed. Retry always went on with nothing lost; the cost was the longer downtime. A copy step that starts two object migrations at once also counts both of them again, so neither is started more often than allowed.
 - **Upgrade notes.** The audit log gets a team column and an index; the index covers only new, team-scoped entries, so on a hub with a large audit log the upgrade only reads the log once and writes nothing for the old entries. Deleting a project or environment that holds shared variables now needs the `variables` permission. Masked logs keep hiding a secret after it was changed or deleted; for an app started before the upgrade, from its next deploy.
 
 ## [0.1.0-beta.102] - 2026-12-23
