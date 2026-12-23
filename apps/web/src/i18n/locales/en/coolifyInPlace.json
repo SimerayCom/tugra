@@ -78,6 +78,7 @@
   "verifyAgain": "Some domains still wait for a new certificate. Check again in a minute.",
   "issue": {
     "container_absent": "Coolify does not run this app right now, so there is nothing to take over.",
+    "container_restarting": "Coolify's container for this keeps restarting, so Tugra cannot take it over. Fix it there so it stays up, or stop it if you no longer need it, then plan again.",
     "container_changed": "Coolify's container changed while it was read. Plan again.",
     "volume_unmapped": "This app writes to a volume Tugra's copy of the app does not declare. Add the volume to the app first.",
     "bind_unmapped": "This app writes to a host folder Tugra's copy of the app does not mount. Add the mount to the app first.",

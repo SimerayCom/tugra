@@ -1315,6 +1315,33 @@ describe("databases in the takeover", () => {
     gone.box.ctrs.get(pg.ctrId)!.running = false;
     expect(dbItem(await plan(gone))).toMatchObject({ skipped: true, issues: ["container_absent"] });
   });
+  it("a database whose container keeps restarting is left out by that name, and the app that uses it is not switched away from it", async () => {
+    const t = withDb();
+    t.box.ctrs.get(pg.ctrId)!.restarting = true;
+    t.box.mentions.add("appweb");
+    const p = await plan(t);
+    expect(dbItem(p)).toMatchObject({ skipped: true, issues: ["container_restarting"] });
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.coolifySide?.blockers).toContainEqual({ name: web.name, reason: "db_left_out" });
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_box_blocked", reason: "db_left_out" } });
+    expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true); // nothing was stopped
+    expect(t.box.coolifyProxy.running).toBe(true);
+  });
+  it("an app whose container keeps restarting is left out by that name, and its database is not taken from it", async () => {
+    const t = withDb({ apps: [web, { ...data, volumes: [] }] });
+    t.box.ctrs.get(data.ctrId)!.restarting = true;
+    t.box.mentions.add(data.appId);
+    const p = await plan(t);
+    expect(p.items.find((i) => i.itemRef === data.itemRef)).toMatchObject({ skipped: true, issues: ["container_restarting"] });
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.coolifySide?.blockers.map((b) => b.reason)).toContain("uses_moved_db");
+  });
+  it("a restarting container next to the running one is not a second candidate: the running one is taken", async () => {
+    const t = withDb();
+    t.box.ctrs.set(H("9"), { ...t.box.ctrs.get(pg.ctrId)!, name: "pguuid-old", restarting: true });
+    t.box.dbs.push({ ...t.box.dbs[0], ctrId: H("9"), ctrName: "pguuid-old" });
+    expect(dbItem(await plan(t)).skipped).toBeUndefined();
+  });
   it("the image is compared the way docker spells it: the default registry and the implicit latest are the same image", async () => {
     expect(dbItem(await plan(withDb({ db: { image: "redis", tugraImage: "docker.io/library/redis:latest", engine: "REDIS", dataMount: "/data", itemRef: pg.itemRef } })))).not.toMatchObject({ skipped: true });
   });
@@ -2412,7 +2439,7 @@ describe("an app with no domain is part of the takeover", () => {
     expect(v.items.find((i) => i.itemRef === worker.itemRef)?.skipped).toBeUndefined();
     expect(t.box.tugraRunning.has("appwrk")).toBe(false);
   });
-  it.each([["container_changed"], ["container_absent"], ["db_image_differs"]])("an item an earlier plan left out as %s is read again: the takeover is put back and planned anew", async (issue) => {
+  it.each([["container_changed"], ["container_absent"], ["container_restarting"], ["db_image_differs"]])("an item an earlier plan left out as %s is read again: the takeover is put back and planned anew", async (issue) => {
     const t = build({ apps: [web, worker] });
     const ids = { runId: "run1", serverId: "srv1", opId: "op1" };
     await t.svc.runPrepare(ACTOR, ids);

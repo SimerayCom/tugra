@@ -456,11 +456,16 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   private async readItems(teamId: string, serverId: string, apps: ReadonlyArray<{ appId: string; itemRef: string; containerPrefix?: string; commitSha?: string | null }>, rebuild: ReadonlySet<string>, dbs: ReadonlyArray<{ databaseId: string; itemRef: string }> = [], svcs: readonly OpService[] = [], declineExclusive = false, census: BoxCensus | null = null): Promise<TakeoverItem[]> {
     const withRef = [...apps.map((a) => ({ itemRef: a.itemRef, containerPrefix: a.containerPrefix })), ...dbs.map((d) => ({ itemRef: d.itemRef, containerPrefix: undefined })), ...svcs.map((x) => ({ itemRef: x.itemRef, containerPrefix: undefined }))].filter((a) => coolifyRefOf(a.itemRef));
     let found: ReturnType<typeof parseSourceInspect> = [];
+    // what docker keeps starting again (its app or database crashes) is in use, not gone: it is left out under its own reason, so that the check before
+    // the switch still counts what depends on it (`container_absent` says nothing runs there, and nothing is held back for that)
+    const restarting = new Set<string>();
     if (withRef.length > 0) {
       try {
         const targets = withRef.map((a) => ({ itemRef: a.itemRef, ...(a.containerPrefix ? { containerPrefix: a.containerPrefix } : {}) }));
         const r = await this.world.exec(serverId, buildSourceInspectScript(targets), HOST_T);
-        found = parseSourceInspect(r.output, targets).filter((c) => c.state === "running");
+        const all = parseSourceInspect(r.output, targets);
+        found = all.filter((c) => c.state === "running");
+        for (const c of all) if (c.state === "restarting") restarting.add(c.itemRef);
       } catch {
         throw unprocessable("takeover_host_unreadable");
       }
@@ -518,7 +523,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       };
       const list = byRef.get(a.itemRef) ?? [];
       if (list.length === 0) {
-        skip("container_absent");
+        skip(restarting.has(a.itemRef) ? "container_restarting" : "container_absent");
         continue;
       }
       const d = list.length === 1 ? detail.get(list[0].id) : undefined;
@@ -547,9 +552,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const commitSha = base.commitSha ?? cleanCommit(commitOfImage(list[0].image, base.uuid));
       items.push({ ...base, commitSha, ...(hosts.length === 0 ? { ready: "pending" as const } : {}), ...(declined ? { buildMode: "reuse-image" as const, rebuildDeclined: true } : {}), container: { id: list[0].id, name: list[0].name, image: list[0].image, restart: d.restart, imageId: d.imageId, ...exactOf(d) }, volumes: m.volumes, binds: m.binds, ...(m.bindPaths.length ? { bindPaths: m.bindPaths } : {}), exclusive: m.exclusive });
     }
-    const dbItems = await this.readDbItems(teamId, serverId, dbs, byRef, detail);
+    const dbItems = await this.readDbItems(teamId, serverId, dbs, byRef, detail, restarting);
     items.push(...dbItems);
-    items.push(...(await this.readServiceItems(teamId, serverId, svcs, byRef)));
+    items.push(...(await this.readServiceItems(teamId, serverId, svcs, byRef, restarting)));
     await this.markAfterSwitch(items, census);
     return items;
   }
@@ -558,7 +563,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * The databases the import created on the box, mapped to the containers Coolify runs for them. Always switched (their data is shared with
    * Coolify's container), never tested alongside. One that cannot be taken over is kept, marked skipped, with the reason.
    */
-  private async readDbItems(teamId: string, serverId: string, dbs: ReadonlyArray<{ databaseId: string; itemRef: string }>, byRef: ReadonlyMap<string, Array<{ id: string; name: string; image: string }>>, detail: ReadonlyMap<string, CtrDetail>): Promise<TakeoverItem[]> {
+  private async readDbItems(teamId: string, serverId: string, dbs: ReadonlyArray<{ databaseId: string; itemRef: string }>, byRef: ReadonlyMap<string, Array<{ id: string; name: string; image: string }>>, detail: ReadonlyMap<string, CtrDetail>, restarting: ReadonlySet<string>): Promise<TakeoverItem[]> {
     const out: TakeoverItem[] = [];
     for (const d of dbs) {
       const db = await this.world.database(d.databaseId);
@@ -597,7 +602,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       }
       const list = byRef.get(d.itemRef) ?? [];
       if (list.length === 0) {
-        skip("container_absent");
+        skip(restarting.has(d.itemRef) ? "container_restarting" : "container_absent");
         continue;
       }
       const dt = list.length === 1 ? detail.get(list[0].id) : undefined;
@@ -626,7 +631,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * (volumes and host folders aliased, no copy) and on the same network names. A service whose containers do not map one to one is left out
    * whole, with the reasons: switching half a stack would be worse than switching none. Read-only on the host.
    */
-  private async readServiceItems(teamId: string, serverId: string, svcs: readonly OpService[], byRef: ReadonlyMap<string, Array<{ id: string; name: string; image: string }>>): Promise<TakeoverItem[]> {
+  private async readServiceItems(teamId: string, serverId: string, svcs: readonly OpService[], byRef: ReadonlyMap<string, Array<{ id: string; name: string; image: string }>>, restarting: ReadonlySet<string>): Promise<TakeoverItem[]> {
     const out: TakeoverItem[] = [];
     for (const s of svcs) {
       const svc = await this.world.service(s.appId);
@@ -667,7 +672,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       }
       const list = byRef.get(s.itemRef) ?? [];
       if (list.length === 0) {
-        skip("container_absent");
+        skip(restarting.has(s.itemRef) ? "container_restarting" : "container_absent");
         continue;
       }
       let facts: ReturnType<typeof parseServiceDetail> = null;
@@ -3734,7 +3739,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // (the same for a takeover whose recorded Coolify containers are gone: Coolify redeployed an app since the plan, so the test must run on what Coolify runs now)
     // (and for one that left an item out because its container could not be read or was not running then: a retry reads the box again rather
     // than keep a verdict an older hub, or a moment, made; a database judged "another image" by an older hub is read again too)
-    if (row && (row.status === "PLANNED" || row.status === "TESTING") && !portsOwnedByTugra(row) && (this.itemsOf(row).some((i) => i.state === "skipped" && (i.issues.includes("no_domain") || i.issues.includes("container_changed") || i.issues.includes("container_absent") || i.issues.includes("db_image_differs"))) || (await this.sourceRedeployed(row.serverId, this.itemsOf(row))))) {
+    if (row && (row.status === "PLANNED" || row.status === "TESTING") && !portsOwnedByTugra(row) && (this.itemsOf(row).some((i) => i.state === "skipped" && (i.issues.includes("no_domain") || i.issues.includes("container_changed") || i.issues.includes("container_absent") || i.issues.includes("container_restarting") || i.issues.includes("db_image_differs"))) || (await this.sourceRedeployed(row.serverId, this.itemsOf(row))))) {
       await this.runGiveBack(userId, input.runId);
       row = await this.rowOfRun(input.runId);
       if (row && row.status !== "GIVEN_BACK") throw new ConflictException({ statusCode: 409, message: "takeover_plan_stale", code: "takeover_plan_stale" });

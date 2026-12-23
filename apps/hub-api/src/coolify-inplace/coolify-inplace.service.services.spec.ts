@@ -285,6 +285,11 @@ describe("plan: every container of the service is mapped", () => {
     for (const m of t.box.services[0].members) t.box.ctrs.get(m.ctrId)!.running = false;
     expect((await plan(t)).items[0]).toMatchObject({ skipped: true, issues: ["container_absent"] });
   });
+  it("a service whose containers keep restarting is left out with container_restarting", async () => {
+    const t = build();
+    for (const m of t.box.services[0].members) t.box.ctrs.get(m.ctrId)!.restarting = true;
+    expect((await plan(t)).items[0]).toMatchObject({ skipped: true, issues: ["container_restarting"] });
+  });
   it("the other items are planned as before when one service is left out", async () => {
     const s = blog();
     s.compose.push({ service: "cache", image: "redis:7" });

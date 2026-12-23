@@ -215,6 +215,8 @@ export type TakeoverBuildMode = "reuse-image" | "rebuild-verify";
 /** Why an app is left out of a takeover or needs the owner. Stable codes; the screen has a line for each. */
 export const TAKEOVER_ISSUES = [
   "container_absent",
+  // docker keeps starting Coolify's container again (it crashes): it is in use, so what depends on it is held back like on anything left out
+  "container_restarting",
   "container_changed",
   "volume_unmapped",
   "bind_unmapped",
