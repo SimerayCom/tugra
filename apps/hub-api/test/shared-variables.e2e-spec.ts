@@ -149,7 +149,7 @@ describe("Shared variables (e2e)", () => {
     const preview = await mk("mv-preview", { isPreview: true, parentAppId: parent.id, prNumber: 1 });
     const other = await mk("mv-other", {});
 
-    const sql = readFileSync(join(__dirname, "../prisma/migrations/20261222010000_scoped_variables/migration.sql"), "utf8");
+    const sql = readFileSync(join(__dirname, "../prisma/migrations/20261222110000_scoped_variables/migration.sql"), "utf8");
     const backfill = sql.slice(sql.indexOf('UPDATE "Application"'));
     expect(backfill).toMatch(/^UPDATE "Application"/);
     await prisma.$executeRawUnsafe(backfill);

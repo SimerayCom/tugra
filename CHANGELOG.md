@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Upgrade notes.** The audit log gets a team column and an index: on a hub with a large audit log the upgrade takes longer while the index is built (the hub is being replaced then, so no request waits on it). Deleting a project or environment that holds shared variables now needs the `variables` permission. Masked logs keep hiding a secret after it was changed or deleted; for an app started before the upgrade, from its next deploy.
+
 ## [0.1.0-beta.102] - 2026-12-23
 
 - **Deleting a converted compose app** also removes its containers' anonymous volumes; the volumes it kept from before the conversion stay.
