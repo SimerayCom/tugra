@@ -141,6 +141,37 @@ describe("Shared variables (e2e)", () => {
     await auth(request(srv).get(`/shared-variables?teamId=${teamId}&projectId=${project.id}&environmentId=${environmentId}`)).expect(400);
   });
 
+  it("another customer can neither read nor write this team's variables, nor reach its project or environment from their own team", async () => {
+    const srv = app.getHttpServer();
+    const project = await prisma.project.create({ data: { name: "private", teamId, environments: { create: { name: "production" } } }, include: { environments: true } });
+    const environmentId = project.environments[0].id;
+    await request(srv).post("/shared-variables").set("Authorization", `Bearer ${token}`).send({ teamId, key: "SECRET_SV", value: "mine", projectId: project.id }).expect(201);
+    const otherEmail = `sv-other-${Date.now()}@tugra.test`;
+    const other = await request(srv).post("/auth/register").send({ email: otherEmail, password, name: "Other" }).expect(201);
+    const theirTeam = (await prisma.membership.findFirst({ where: { userId: other.body.user.id } }))!.teamId;
+    const as = (r: request.Test) => r.set("Authorization", `Bearer ${other.body.tokens.accessToken}`);
+    try {
+      const before = await prisma.sharedVariable.count({ where: { teamId } });
+      const reads = [
+        await as(request(srv).get(`/shared-variables?teamId=${teamId}`)),
+        await as(request(srv).get(`/shared-variables?teamId=${theirTeam}&projectId=${project.id}`)),
+        await as(request(srv).get(`/shared-variables?teamId=${theirTeam}&environmentId=${environmentId}`)),
+      ];
+      const writes = [
+        await as(request(srv).post("/shared-variables")).send({ teamId, key: "INJECTED", value: "x" }),
+        await as(request(srv).post("/shared-variables")).send({ teamId: theirTeam, key: "INJECTED", value: "x", projectId: project.id }),
+        await as(request(srv).post("/shared-variables")).send({ teamId: theirTeam, key: "INJECTED", value: "x", environmentId }),
+      ];
+      expect([...reads, ...writes].map((r) => r.status)).toEqual([403, 404, 404, 403, 404, 404]);
+      for (const r of [...reads, ...writes]) expect(JSON.stringify(r.body)).not.toContain("mine");
+      expect(await prisma.sharedVariable.count({ where: { teamId } })).toBe(before);
+      expect(await prisma.sharedVariable.count({ where: { teamId: theirTeam } })).toBe(0);
+    } finally {
+      await prisma.team.deleteMany({ where: { id: theirTeam } }).catch(() => undefined);
+      await prisma.user.deleteMany({ where: { email: otherEmail } }).catch(() => undefined);
+    }
+  });
+
   it("the upgrade puts a preview left behind by an earlier move back in its parent's environment, and touches no other app", async () => {
     const project = await prisma.project.create({ data: { name: "moved", teamId, environments: { create: [{ name: "old" }, { name: "new" }] } }, include: { environments: true } });
     const env = (name: string) => project.environments.find((e) => e.name === name)!.id;
