@@ -58,6 +58,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Server lists show the operating system and the provider** as small icons (Servers, Fleet and the dashboard), and the dashboard's *Hottest containers* shows each app's and database's own icon.
 - **Contabo servers can be switched on and off from Tugra.** Add your Contabo API login under Cloud providers and link a server to its Contabo machine: power on, shut down, hard reboot and power off then work even when the agent is offline. Tugra never orders or cancels a server there.
 - **Migration uploads:** a dump or volume sent again right after its restore finished is no longer deleted with the first one.
+- **Redis and KeyDB restores with the append-only file on** no longer fail now and then with "could not write the append-only file" although the file was written.
 - **Keyboard shortcuts.** `g` then a letter opens a page (`g s` servers, `g a` apps, `g p` projects), `c` starts a new resource, `/` searches and `?` lists them all. They stay quiet while you type and can be switched off in that list.
 - **Websites of a scanned server as cards:** each shows what it is built with and opens in a new tab; filter them by PHP version, app or static, and search by name.
 - **Rollback images per server:** the cleanup settings of a server say how many old versions its apps keep (2 to 20, 5 when blank); an app's own number still wins.

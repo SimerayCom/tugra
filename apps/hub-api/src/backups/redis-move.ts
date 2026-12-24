@@ -68,7 +68,7 @@ export function redisAclRestoreLines(db: DbSpec, o: { users: CompanionObject; us
   const env = `REDISCLI_AUTH=${shq(db.credentials.password)}`;
   const run = (stdin: boolean) => `${env} docker exec${stdin ? " -i" : ""} -e REDISCLI_AUTH ${name} ${cli} --no-auth-warning`;
   const pong = `ok=0; for i in $(seq 1 300); do if ${run(false)} PING 2>&1 | grep -q PONG; then ok=1; break; fi; sleep 1; done; [ "$ok" = 1 ] || { echo "TUGRA_REDIS_ACL_FAILED: restart" >&2; exit 1; }`;
-  const verify = `printf '%s\\n' "$__acl" | while IFS= read -r l; do case "$l" in "user "*) ;; *) continue;; esac; printf '%s\\n' "$__have" | grep -qxF -- "$l" || { n=\${l#user }; echo "TUGRA_REDIS_ACL_MISMATCH: user \${n%% *} $1" >&2; exit 1; }; done`;
+  const verify = `printf '%s\\n' "$__acl" | while IFS= read -r l; do case "$l" in "user "*) ;; *) continue;; esac; grep -qxF -- "$l" <<< "$__have" || { n=\${l#user }; echo "TUGRA_REDIS_ACL_MISMATCH: user \${n%% *} $1" >&2; exit 1; }; done`;
   return [
     `if ! ${o.users.exists}; then echo "TUGRA_REDIS_ACL_FAILED: absent" >&2; exit 1; fi`,
     `__acl=$(${o.usersDecode})`,
@@ -77,9 +77,10 @@ export function redisAclRestoreLines(db: DbSpec, o: { users: CompanionObject; us
     // a function, not an inline block: older bash cannot parse a `case` inside `$( )`
     `  __acl_cmds() { ${TO_COMMANDS}; }`,
     `  __cmds=$(printf '%s\\n' "$__acl" | __acl_cmds)`,
+    // `grep -q` reads a here-string, never a pipe: it leaves at the first match, and under pipefail the writer it cuts off would turn the answer around
     // redis-cli exits 0 on a refused command: every reply must be OK; what it said is never printed (a modifier it quotes holds a hash)
     `  __out=$(printf '%s\\n' "$__cmds" | ${run(true)} 2>&1) || true`,
-    `  if printf '%s\\n' "$__out" | grep -qv '^OK$'; then echo "TUGRA_REDIS_ACL_FAILED: command" >&2; exit 1; fi`,
+    `  if grep -qv '^OK$' <<< "$__out"; then echo "TUGRA_REDIS_ACL_FAILED: command" >&2; exit 1; fi`,
     `  __have=$(${run(false)} ACL LIST 2>&1 | tr -d '\\r')`,
     `  ${verify.replace("$1", "is not on the copy as it was")}`,
     // durable: an aclfile is saved (a failure is a failure); a server without one keeps its users only if its configuration holds them, which the restart below proves

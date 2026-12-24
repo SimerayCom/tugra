@@ -182,6 +182,14 @@ describe("Redis / KeyDB move: the carry restore applies the users, makes them du
     expect(r.stderr.trim()).toBe("TUGRA_REDIS_ACL_FAILED: command");
   });
 
+  it("a refused command is seen however many replies follow it", () => {
+    lab.write("acl.source", SOURCE_ACL + Array.from({ length: 1000 }, (_, i) => `user u${i} on #${H2} ~u${i}:* &* -@all +get`).join("\n") + "\n");
+    expect(backup("REDIS").status).toBe(0);
+    const r = restore("REDIS", { FAIL_ACL: "1" });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr.trim()).toBe("TUGRA_REDIS_ACL_FAILED: command");
+  });
+
   it("a backup without an ACL object, and one whose ACL list could not be read, STOP the restore; a server without ACL (Redis before 6) has nothing to carry", () => {
     rmSync(join(lab.dir, "backups/src1/t.rdb.gz.d/acl.txt.gz"), { force: true });
     let r = restore("REDIS");
@@ -237,6 +245,15 @@ describe("KeyDB restore path (row 26): the Redis restore, with keydb-cli and key
     expect(calls).toMatch(/run -d --name tugra_db_dst1-tugra-load --network none --volumes-from tugra_db_dst1 eqalpha\/keydb:latest keydb-server --dir \/data --dbfilename dump\.rdb --appendonly no --save/);
     expect(lab.read("cli.log")).toContain("keydb-cli CONFIG SET appendonly yes");
     expect(lab.read("cli.log")).toContain("keydb-cli SHUTDOWN NOSAVE");
+  });
+
+  it("append-only file on: what the server says after the lines the restore looks for does not fail the check", () => {
+    lab.write("conf/appendonly", "yes");
+    lab.write("info.persistence", lab.read("info.persistence") + Array.from({ length: 20_000 }, (_, i) => `other_field_${i}:0`).join("\n") + "\n");
+    expect(backup("KEYDB").status).toBe(0);
+    const r = restore("KEYDB");
+    expect(r.stderr).not.toContain("could not write the append-only file");
+    expect(r.status).toBe(0);
   });
 
   it("the key count of the copy must match the dump's: a copy holding fewer keys fails the restore", () => {

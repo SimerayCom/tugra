@@ -747,8 +747,9 @@ function redisRestoreLines(engine: "REDIS" | "KEYDB", name: string, password: st
     `  docker run -d --name ${helper} --network none --volumes-from ${name} "$img" ${server} --dir "$dir" --dbfilename "$dbf" --appendonly no --save '' --appendfilename "$afile" \${adir:+--appenddirname "$adir"} >/dev/null`,
     `  ok=0; for i in $(seq 1 600); do if docker exec ${helper} ${cli} PING 2>&1 | grep -q PONG; then ok=1; break; fi; [ "$(docker inspect -f '{{.State.Running}}' ${helper} 2>/dev/null)" = true ] || break; sleep 1; done; [ "$ok" = 1 ] || { echo "${engine} could not load the dump" >&2; exit 1; }`,
     `  docker exec ${helper} ${cli} CONFIG SET appendonly yes | grep -q OK || { echo "${engine} could not turn the append-only file on" >&2; exit 1; }`,
-    `  ok=0; for i in $(seq 1 3600); do p=$(docker exec ${helper} ${cli} INFO persistence | tr -d '\\r'); if printf '%s\\n' "$p" | grep -qx 'aof_rewrite_in_progress:0' && printf '%s\\n' "$p" | grep -qx 'aof_rewrite_scheduled:0'; then ok=1; break; fi; sleep 1; done`,
-    `  [ "$ok" = 1 ] && printf '%s\\n' "$p" | grep -qx 'aof_enabled:1' && printf '%s\\n' "$p" | grep -qx 'aof_last_bgrewrite_status:ok' || { echo "${engine} could not write the append-only file" >&2; exit 1; }`,
+    // no pipe into `grep -q`: it leaves at the first match, bash writes the text line by line, and under pipefail the write it no longer reads fails the check
+    `  ok=0; for i in $(seq 1 3600); do p=$(docker exec ${helper} ${cli} INFO persistence | tr -d '\\r'); if grep -qx 'aof_rewrite_in_progress:0' <<< "$p" && grep -qx 'aof_rewrite_scheduled:0' <<< "$p"; then ok=1; break; fi; sleep 1; done`,
+    `  [ "$ok" = 1 ] && grep -qx 'aof_enabled:1' <<< "$p" && grep -qx 'aof_last_bgrewrite_status:ok' <<< "$p" || { echo "${engine} could not write the append-only file" >&2; exit 1; }`,
     `  want=$(docker exec ${helper} ${cli} INFO keyspace | ${nonExpiring})`,
     `  docker exec ${helper} ${cli} SHUTDOWN NOSAVE >/dev/null 2>&1 || true`,
     `  docker wait ${helper} >/dev/null 2>&1 || true`,
