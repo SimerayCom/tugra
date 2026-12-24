@@ -254,7 +254,7 @@ func statFromHeader(name string, h *tar.Header) protocol.FsStat {
 		Name:    name,
 		Type:    fsType(h),
 		Size:    h.Size,
-		Mode:    fmt.Sprintf("%04o", uint32(h.Mode)&0o777),
+		Mode:    fmt.Sprintf("%04o", uint32(h.Mode)&0o7777), // with setuid, setgid and sticky
 		Mtime:   h.ModTime.Unix(),
 		MtimeNs: h.ModTime.UnixNano(),
 		UID:     h.Uid,

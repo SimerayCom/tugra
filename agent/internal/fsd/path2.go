@@ -85,3 +85,13 @@ func validateMode(s string) (fs.FileMode, error) {
 	}
 	return fs.FileMode(v), nil
 }
+
+// validateChmodMode is validateMode plus the five-digit "00755" form, which asks chmod to remove the setuid,
+// setgid and sticky bits an entry has (3 and 4 digits keep them).
+func validateChmodMode(s string) (mode fs.FileMode, clearSpecial bool, err error) {
+	if len(s) == 5 && strings.HasPrefix(s, "00") {
+		s, clearSpecial = s[2:], true
+	}
+	mode, err = validateMode(s)
+	return mode, clearSpecial, err
+}

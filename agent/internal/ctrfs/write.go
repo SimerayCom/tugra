@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -412,14 +413,21 @@ func ExecOp(ctx context.Context, name, op, a, b, mode string, recursive bool) er
 		}
 		argv = []string{"mv", "--", a, b}
 	case "chmod":
-		m, err := parseMode(mode)
+		m, clearSpecial, err := parseChmodMode(mode)
 		if err != nil {
 			return bad("%s", err.Error())
 		}
 		if _, err := resolveForExec(ctx, name, a); err != nil {
 			return err
 		}
-		argv = []string{"chmod", fmt.Sprintf("%04o", uint32(m)), "--", a}
+		spec := fmt.Sprintf("%04o", uint32(m))
+		switch {
+		case clearSpecial:
+			spec = fmt.Sprintf("00%03o", uint32(m)) // five digits also clear a directory's setuid/setgid
+		case hasSpecialBits(ctx, name, a):
+			spec = symbolicPerms(m)
+		}
+		argv = []string{"chmod", spec, "--", a}
 	case "delete":
 		isDir, err := resolveForExec(ctx, name, a)
 		if err != nil {
@@ -465,6 +473,53 @@ func ExecOp(ctx context.Context, name, op, a, b, mode string, recursive bool) er
 		return typed(fsd.CodeNotEmpty, "directory not empty")
 	}
 	return e
+}
+
+// hasSpecialBits reports setuid, setgid or sticky on p, asking inside the container when docker cp cannot see it.
+func hasSpecialBits(ctx context.Context, name, p string) bool {
+	if st, err := Stat(ctx, name, p); err == nil {
+		v, _ := strconv.ParseUint(st.Mode, 8, 32)
+		return v&0o7000 != 0
+	}
+	for _, flag := range []string{"-u", "-g", "-k"} {
+		if yes, known := execTest(ctx, name, flag, p); known && yes {
+			return true
+		}
+	}
+	return false
+}
+
+// symbolicPerms spells m as rwx additions and removals. Unlike an octal mode (which clears a file's special bits),
+// it leaves setuid, setgid and sticky exactly as chmod finds them, and can add none.
+func symbolicPerms(m fs.FileMode) string {
+	var clauses []string
+	for i, who := range []string{"u", "g", "o"} {
+		bits := m >> (6 - 3*i)
+		var add, del string
+		for j, letter := range []string{"r", "w", "x"} {
+			if bits&(4>>j) != 0 {
+				add += letter
+			} else {
+				del += letter
+			}
+		}
+		if add != "" {
+			clauses = append(clauses, who+"+"+add)
+		}
+		if del != "" {
+			clauses = append(clauses, who+"-"+del)
+		}
+	}
+	return strings.Join(clauses, ",")
+}
+
+// parseChmodMode is parseMode plus the five-digit "00755" form, which removes the special bits an entry has.
+func parseChmodMode(s string) (mode fs.FileMode, clearSpecial bool, err error) {
+	if len(s) == 5 && strings.HasPrefix(s, "00") {
+		s, clearSpecial = s[2:], true
+	}
+	mode, err = parseMode(s)
+	return mode, clearSpecial, err
 }
 
 func parseMode(s string) (fs.FileMode, error) {

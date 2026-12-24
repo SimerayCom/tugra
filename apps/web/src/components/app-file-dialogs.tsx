@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useT } from "../i18n/provider";
-import { entryNameProblem, gridToMode, isValidMode, modeToGrid, normalizeMode, type ModeGrid } from "../lib/file-utils";
+import { entryNameProblem, gridToMode, isValidMode, modeToGrid, normalizeMode, specialBitNames, type ModeGrid } from "../lib/file-utils";
 import { Checkbox, Field, TextInput } from "./form";
 import { Modal } from "./modal";
 import { Btn } from "./ui";
@@ -123,13 +123,15 @@ const COLS = ["read", "write", "exec"] as const;
 const COL_KEY = ["r", "w", "x"] as const;
 
 /**
- * Permission editor: a 3x3 rwx grid kept in sync with a 3-4 digit octal input. Setuid/setgid/sticky are
- * unreachable (the grid has no such cells and the octal input rejects anything above 0777). Not recursive.
+ * Permission editor: a 3x3 rwx grid kept in sync with a 3-4 digit octal input. Setuid/setgid/sticky can't be set
+ * (the grid has no such cells and the octal input rejects anything above 0777); ones the entry has are kept unless
+ * removed with the checkbox, which submits the five-digit "00755" form. Not recursive.
  */
 export function ChmodDialog({
   name,
   initialMode,
   owner,
+  keepsSpecial,
   busy,
   error,
   onSubmit,
@@ -139,6 +141,8 @@ export function ChmodDialog({
   initialMode: string;
   /** Current "user:group", when the agent reports it. */
   owner?: string;
+  /** The server's agent keeps special bits (an older one may not, so nothing is said about them). */
+  keepsSpecial?: boolean;
   busy?: boolean;
   error?: string;
   onSubmit: (mode: string) => void;
@@ -147,13 +151,16 @@ export function ChmodDialog({
   const t = useT();
   const [octal, setOctal] = useState(() => gridToMode(modeToGrid(initialMode)));
   const valid = isValidMode(octal);
+  const [removeSpecial, setRemoveSpecial] = useState(false);
+  const special = keepsSpecial ? specialBitNames(initialMode) : [];
+  const bits = special.join(", ");
   const grid: ModeGrid = valid ? modeToGrid(octal) : modeToGrid("0000");
   const toggle = (row: number, col: (typeof COL_KEY)[number]) => {
     const next = grid.map((g, i) => (i === row ? { ...g, [col]: !g[col] } : g)) as ModeGrid;
     setOctal(gridToMode(next));
   };
   const submit = () => {
-    if (valid && !busy) onSubmit(normalizeMode(octal));
+    if (valid && !busy) onSubmit((removeSpecial ? "0" : "") + normalizeMode(octal));
   };
   return (
     <DialogShell
@@ -194,6 +201,12 @@ export function ChmodDialog({
           ))}
         </tbody>
       </table>
+      {special.length > 0 && (
+        <div style={{ marginBottom: 12 }}>
+          <p style={{ fontSize: 12, color: "var(--c-tx2)", margin: "0 0 8px" }}>{t("apps.files.specialKept", { bits, mode: initialMode })}</p>
+          <Checkbox checked={removeSpecial} onChange={setRemoveSpecial} label={t("apps.files.specialRemove", { bits })} />
+        </div>
+      )}
       <Field
         label={t("apps.files.modeLabel")}
         htmlFor="file-chmod-octal"

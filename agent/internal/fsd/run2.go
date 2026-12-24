@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -98,6 +99,9 @@ func parseHelperErr(stderr string) (*Error, bool) {
 // helper message -> *Error; anything else -> errOpFailed with the detail logged locally only. Any runner error
 // reaps the daemon-owned container by name (the CLI kill alone would leave it running).
 func Launch2(ctx context.Context, image, volume string, r Req2, stdin io.Reader, stdout io.Writer) (Result2, error) {
+	if r.Op == "chmod" {
+		r.Group = setgidGroup(ctx, image, volume, r)
+	}
 	name := newContainerName()
 	args, needsStdin, err := BuildHelperArgs2(image, volume, r, name)
 	if err != nil {
@@ -146,6 +150,23 @@ func Launch2(ctx context.Context, image, volume string, r Req2, stdin io.Reader,
 		return Result2{}, errOpFailed
 	}
 	return Result2{Stat: o.Stat, Bytes: o.Bytes, Sha256: o.Sha256, Etag: o.Etag, Created: o.Created}, nil
+}
+
+// setgidGroup is the group of a setgid entry that is about to be chmod'ed, else 0. The kernel silently drops
+// setgid when the caller is not in the entry's group and lacks CAP_FSETID; joining that group keeps it without the
+// capability. A failed or stale answer only loses the bit, it never adds one.
+func setgidGroup(ctx context.Context, image, volume string, r Req2) int {
+	if _, clearSpecial, err := validateChmodMode(r.Mode); err != nil || clearSpecial {
+		return 0
+	}
+	res, err := Launch2(ctx, image, volume, Req2{Op: "stat", Path: r.Path}, nil, nil)
+	if err != nil || res.Stat == nil {
+		return 0
+	}
+	if m, err := strconv.ParseUint(res.Stat.Mode, 8, 32); err != nil || m&0o2000 == 0 {
+		return 0
+	}
+	return res.Stat.GID
 }
 
 // IsTimeout reports whether err is the stable file-op timeout.

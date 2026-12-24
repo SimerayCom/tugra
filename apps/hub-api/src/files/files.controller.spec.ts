@@ -139,6 +139,17 @@ describe("file manager controllers (HTTP level)", () => {
     }
   });
 
+  it("chmod takes \"00755\" (remove the special bits) and nothing else of five digits", async () => {
+    files.chmod.mockResolvedValue(stat);
+    await api("*").post("/apps/a1/files/chmod").send({ volume: "data", path: "a", mode: "00775" }).expect(200);
+    expect(files.chmod).toHaveBeenLastCalledWith("u1", "a1", { volume: "data" }, expect.objectContaining({ mode: "00775" }));
+    await api("*").post("/apps/a1/container-files/chmod").send({ path: "/app/a", mode: "00644" }).expect(200);
+    for (const mode of ["02775", "01755", "004755", "000755"]) {
+      expect((await api("*").post("/apps/a1/files/chmod").send({ volume: "data", path: "a", mode })).status).toBe(400);
+    }
+    expect((await api("*").post("/apps/a1/files/mkdir").send({ volume: "data", path: "a", mode: "00755" })).status).toBe(400);
+  });
+
   it("validates input strictly: setuid modes, ifMatch shape, unknown keys, traversal, missing volume", async () => {
     const s = "*";
     expect((await api(s).post("/apps/a1/files/chmod").send({ volume: "data", path: "a", mode: "4755" })).status).toBe(400);

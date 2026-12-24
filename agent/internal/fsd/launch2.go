@@ -11,6 +11,8 @@ import (
 type Req2 struct {
 	Op, Path, Path2, Mode, Flags, Sha256, IfMatch string
 	Size                                          int64
+	// Group is a supplementary group for the chmod helper (set by Launch2, never from the request).
+	Group int
 }
 
 var (
@@ -65,7 +67,13 @@ func BuildHelperArgs2(image, volume string, r Req2, name string) (args []string,
 		return nil, false, errors.New("unexpected path2")
 	}
 	if r.Mode != "" {
-		if _, err := validateMode(r.Mode); err != nil {
+		var err error
+		if r.Op == "chmod" {
+			_, _, err = validateChmodMode(r.Mode)
+		} else {
+			_, err = validateMode(r.Mode)
+		}
+		if err != nil {
 			return nil, false, err
 		}
 	}
@@ -94,6 +102,9 @@ func BuildHelperArgs2(image, volume string, r Req2, name string) (args []string,
 		a = append(a, "--cap-add", "DAC_READ_SEARCH")
 	} else {
 		a = append(a, "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER")
+	}
+	if r.Op == "chmod" && r.Group > 0 {
+		a = append(a, "--group-add", strconv.Itoa(r.Group))
 	}
 	a = append(a, "--security-opt", "no-new-privileges", "--pids-limit", "64", "--memory", "128m")
 	if isRead {

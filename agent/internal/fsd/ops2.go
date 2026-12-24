@@ -636,8 +636,16 @@ func Rename(rootPath, from, to string) error {
 	return nil
 }
 
+const specialBits = fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
+
 // Chmod sets permission bits (<= 0777) on a regular file or directory; never recursive, never through a symlink.
+// Setuid, setgid and sticky bits the entry already has are kept; none can be added.
 func Chmod(rootPath, rel string, mode fs.FileMode) error {
+	return chmod(rootPath, rel, mode, false)
+}
+
+// chmod is Chmod; clearSpecial (the "00755" mode form) removes the special bits instead of keeping them.
+func chmod(rootPath, rel string, mode fs.FileMode, clearSpecial bool) error {
 	if err := validatePath2(rel, false); err != nil {
 		return errf(CodeBadRequest, "%s", err.Error())
 	}
@@ -662,10 +670,31 @@ func Chmod(rootPath, rel string, mode fs.FileMode) error {
 	case !fi.Mode().IsRegular() && !fi.IsDir():
 		return errf(CodeNotRegular, "not a regular file or directory")
 	}
-	// The caller cannot SET special bits, but changing the permissions of an entry that already carries setuid,
-	// setgid or sticky (a group-shared 2775 directory) must not silently clear them.
-	mode |= fi.Mode() & (fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
-	if err := root.Chmod(rel, mode); err != nil {
+	if clearSpecial || fi.Mode()&specialBits == 0 {
+		if err := root.Chmod(rel, mode); err != nil { // a plain mode can never add a special bit
+			return classify(err)
+		}
+		return nil
+	}
+	return chmodKeeping(root, rel, fi, mode)
+}
+
+// chmodKeeping reads the bits to keep from the opened file and writes them back to that same file, so an entry
+// swapped by the app in between can never receive another entry's setuid or setgid.
+func chmodKeeping(root *os.Root, rel string, seen fs.FileInfo, mode fs.FileMode) error {
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return classify(err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return classify(err)
+	}
+	if !os.SameFile(seen, fi) {
+		return errf(CodeChanged, "the entry changed, try again")
+	}
+	if err := f.Chmod(mode | fi.Mode()&specialBits); err != nil {
 		return classify(err)
 	}
 	return nil
@@ -785,8 +814,15 @@ func runCLI2(root string, args []string, stdin io.Reader, stdout, stderr io.Writ
 	}
 	var mode fs.FileMode
 	hasMode := a.mode != ""
+	clearSpecial := false
 	if hasMode {
-		m, err := validateMode(a.mode)
+		var m fs.FileMode
+		var err error
+		if op == "chmod" {
+			m, clearSpecial, err = validateChmodMode(a.mode)
+		} else {
+			m, err = validateMode(a.mode)
+		}
 		if err != nil {
 			return fail(errf(CodeBadRequest, "%s", err.Error()))
 		}
@@ -841,7 +877,7 @@ func runCLI2(root string, args []string, stdin io.Reader, stdout, stderr io.Writ
 		if !hasMode {
 			return fail(errf(CodeBadRequest, "mode is required"))
 		}
-		if err := Chmod(root, a.path, mode); err != nil {
+		if err := chmod(root, a.path, mode, clearSpecial); err != nil {
 			return fail(err)
 		}
 		if st, err := Stat(root, a.path); err == nil { // best effort, as for rename

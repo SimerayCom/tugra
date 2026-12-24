@@ -439,7 +439,7 @@ export interface Fs2Fields {
   subject: string;
   path: string;
   path2: string;
-  /** "" | ^[0-7]{3,4}$ (octal permission bits, never setuid/setgid/sticky) */
+  /** "" | ^[0-7]{3,4}$ (octal permission bits, never setuid/setgid/sticky) | chmod only: ^00[0-7]{3}$, remove those bits */
   mode: string;
   /** sorted-unique subset of "o" (overwrite) "r" (recursive) "p" (parents) */
   flags: string;

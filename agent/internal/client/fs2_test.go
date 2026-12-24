@@ -369,6 +369,19 @@ func TestFs2FieldValidation(t *testing.T) {
 	}
 }
 
+// The "00755" form (remove the special bits) is chmod's alone.
+func TestFs2FiveDigitModeIsChmodOnly(t *testing.T) {
+	for _, c := range []struct {
+		op, mode string
+		ok       bool
+	}{{"chmod", "00755", true}, {"chmod", "02755", false}, {"chmod", "01755", false}, {"mkdir", "00755", false}} {
+		m := protocol.ServerMsg{Op: c.op, Scope: "volume", Path: "d", Mode: c.mode}
+		if got := validateFs2Fields(m); (got != "invalid mode") != c.ok {
+			t.Errorf("%s %s: %q", c.op, c.mode, got)
+		}
+	}
+}
+
 func TestFs2WriteFlow(t *testing.T) {
 	h := newFs2Harness(t, allFiles, "img:1")
 	var gotReq fsd.Req2

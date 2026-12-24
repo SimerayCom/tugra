@@ -172,6 +172,26 @@ func TestIntegrationFsd2FullRoundTrip(t *testing.T) {
 	}
 }
 
+func TestIntegrationFsd2ChmodKeepsSetgid(t *testing.T) {
+	img := itImage(t)
+	vol := itVolume(t)
+	// setgid survives a chmod by the helper although its group is not root's; "00755" removes it
+	sh := func(script string) {
+		t.Helper()
+		if out, err := exec.Command("docker", "run", "--rm", "-v", vol+":/data", "--entrypoint", "sh", img, "-c", script).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v %s", script, err, out)
+		}
+	}
+	sh("mkdir /data/shared && chown 1234:1234 /data/shared && chmod 2775 /data/shared")
+	for mode, want := range map[string]string{"0770": "2770", "00755": "0755"} {
+		sh("chmod 2775 /data/shared")
+		st, err := Launch2(itCtx(t), img, vol, Req2{Op: "chmod", Path: "shared", Mode: mode}, nil, nil)
+		if err != nil || st.Stat == nil || st.Stat.Mode != want {
+			t.Fatalf("chmod %s: %+v %v", mode, st.Stat, err)
+		}
+	}
+}
+
 func TestIntegrationFsd2OwnershipUID999(t *testing.T) {
 	img := itImage(t)
 	vol := itVolume(t)

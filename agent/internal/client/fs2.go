@@ -123,10 +123,11 @@ func newFs2Gate(cfg config.Config, hubPub ed25519.PublicKey, cs *capState, send 
 }
 
 var (
-	fs2FlagsRe = regexp.MustCompile(`^o?p?r?$`) // sorted-unique subset of "o", "r", "p": canonical order is o, p, r
-	fs2ShaRe   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	fs2EtagRe  = regexp.MustCompile(`^\d{1,20}-\d{1,20}$`)
-	fs2ModeRe  = regexp.MustCompile(`^[0-7]{3,4}$`)
+	fs2FlagsRe     = regexp.MustCompile(`^o?p?r?$`) // sorted-unique subset of "o", "r", "p": canonical order is o, p, r
+	fs2ShaRe       = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	fs2EtagRe      = regexp.MustCompile(`^\d{1,20}-\d{1,20}$`)
+	fs2ModeRe      = regexp.MustCompile(`^[0-7]{3,4}$`)
+	fs2ClearModeRe = regexp.MustCompile(`^00[0-7]{3}$`)
 )
 
 func (g *fs2Gate) reply(res protocol.Fs2Result) {
@@ -162,7 +163,9 @@ func validateFs2Fields(m protocol.ServerMsg) string {
 	}
 	if m.Mode != "" {
 		v, err := strconv.ParseUint(m.Mode, 8, 32)
-		if !fs2ModeRe.MatchString(m.Mode) || err != nil || v > 0o777 {
+		// chmod also takes "00755" (remove the special bits the entry has).
+		valid := fs2ModeRe.MatchString(m.Mode) || (m.Op == "chmod" && fs2ClearModeRe.MatchString(m.Mode))
+		if !valid || err != nil || v > 0o777 {
 			return "invalid mode" // octal, and never setuid/setgid/sticky
 		}
 	}

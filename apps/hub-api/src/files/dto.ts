@@ -28,6 +28,11 @@ const mode = z
   .string()
   .regex(/^[0-7]{3,4}$/, "mode must be 3-4 octal digits")
   .refine((v) => parseInt(v, 8) <= 0o777, "setuid, setgid and sticky bits are not allowed");
+/** chmod keeps the setuid/setgid/sticky bits an entry has; "00755" (five digits) removes them. None can be set. */
+const chmodMode = z
+  .string()
+  .regex(/^(?:[0-7]{3,4}|00[0-7]{3})$/, "mode must be 3-4 octal digits, or 00 followed by 3 to remove the special bits")
+  .refine((v) => parseInt(v, 8) <= 0o777, "setuid, setgid and sticky bits are not allowed");
 const ifMatch = z.string().regex(/^\d{1,20}-\d{1,20}$/, "ifMatch must look like <size>-<mtimeNs>");
 
 /** Query booleans travel as "0" | "1". */
@@ -51,7 +56,7 @@ export type VolMkdirBody = z.infer<typeof VolMkdirBodySchema>;
 export const VolRenameBodySchema = z.object({ volume: volumeKey, from: volPath, to: volPath, acknowledgeRisk: z.boolean().optional() }).strict();
 export type VolRenameBody = z.infer<typeof VolRenameBodySchema>;
 
-export const VolChmodBodySchema = z.object({ volume: volumeKey, path: volPath, mode, acknowledgeRisk: z.boolean().optional() }).strict();
+export const VolChmodBodySchema = z.object({ volume: volumeKey, path: volPath, mode: chmodMode, acknowledgeRisk: z.boolean().optional() }).strict();
 export type VolChmodBody = z.infer<typeof VolChmodBodySchema>;
 
 export const VolDeleteQuerySchema = z.object({ volume: volumeKey, path: volPath, recursive: flag, acknowledgeRisk: flag }).strict();
@@ -75,7 +80,7 @@ export type CtrMkdirBody = z.infer<typeof CtrMkdirBodySchema>;
 export const CtrRenameBodySchema = z.object({ container: containerName.optional(), from: ctrPathWrite, to: ctrPathWrite }).strict();
 export type CtrRenameBody = z.infer<typeof CtrRenameBodySchema>;
 
-export const CtrChmodBodySchema = z.object({ container: containerName.optional(), path: ctrPathWrite, mode }).strict();
+export const CtrChmodBodySchema = z.object({ container: containerName.optional(), path: ctrPathWrite, mode: chmodMode }).strict();
 export type CtrChmodBody = z.infer<typeof CtrChmodBodySchema>;
 
 export const CtrDeleteQuerySchema = z.object({ container: containerName.optional(), path: ctrPathWrite, recursive: flag }).strict();

@@ -7,7 +7,7 @@ import { Folder, File as FileIcon, Link2, ChevronRight, HardDrive, Upload, FileP
 import { api, ApiError } from "../lib/api";
 import type { AppVolume, FileEntry } from "../lib/types";
 import { fmtBytes } from "../lib/fleet";
-import { FS_PART_PREFIX, joinPath, pathSegments, pathUpTo } from "../lib/file-utils";
+import { FS_PART_PREFIX, joinPath, pathSegments, pathUpTo, specialBitNames } from "../lib/file-utils";
 import { modeLabel, ownerLabel } from "../lib/file-owner";
 import { downloadHref, filesApi, fsErrorKey, type FsScope, type FsTarget } from "../lib/files-api";
 import { useT } from "../i18n/provider";
@@ -500,10 +500,18 @@ export function AppFilesCard({
           name={dialog.entry.name}
           initialMode={dialog.mode}
           owner={dialog.owner}
+          keepsSpecial={dialog.entry.perm !== undefined}
           busy={busy}
           error={dialogError}
           onClose={closeDialog}
-          onSubmit={(mode) => void runDialog(() => mutate((ack) => filesApi.chmod(id, target, pathOf(dialog.entry.name), mode, { acknowledgeRisk: ack })))}
+          onSubmit={(mode) => void runDialog(() => mutate(async (ack) => {
+            const st = await filesApi.chmod(id, target, pathOf(dialog.entry.name), mode, { acknowledgeRisk: ack });
+            // The kernel can still drop setgid (a container user outside the entry's group): say so.
+            if (dialog.entry.perm === undefined || mode.length > 4 || !st.mode) return;
+            const after = specialBitNames(st.mode);
+            const lost = specialBitNames(dialog.mode).filter((b) => !after.includes(b));
+            setActionError(lost.length ? t("apps.files.specialLost", { bits: lost.join(", ") }) : null);
+          }))}
         />
       )}
       {dialog?.kind === "delete" && (

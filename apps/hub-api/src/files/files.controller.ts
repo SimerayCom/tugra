@@ -148,7 +148,8 @@ export class FilesController {
     return withRetryAfter(res, () => this.files.rename(user.userId, id, { volume: b.volume }, b));
   }
 
-  /** Change permission bits (<= 0777, never recursive, never through a symlink). */
+  /** Change permission bits (<= 0777, never recursive, never through a symlink). Existing setuid, setgid and sticky
+   * bits are kept; a mode written as "00755" removes them. */
   @Post(":id/files/chmod")
   @HttpCode(200)
   @RequireScopes("write", "read:secrets")

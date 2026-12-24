@@ -142,7 +142,8 @@ export class ContainerFilesController {
     return withRetryAfter(res, () => this.files.rename(user.userId, id, { container: b.container ?? "" }, b));
   }
 
-  /** Needs `chmod` in the image; otherwise 409 `no_binary`. */
+  /** Needs `chmod` in the image; otherwise 409 `no_binary`. Existing setuid, setgid and sticky bits are kept; a
+   * mode written as "00755" removes them. */
   @Post(":id/container-files/chmod")
   @HttpCode(200)
   @RequireScopes("admin")

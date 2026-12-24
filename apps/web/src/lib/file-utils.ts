@@ -78,6 +78,14 @@ export function normalizeMode(s: string): string {
   return parseInt(s, 8).toString(8).padStart(4, "0");
 }
 
+const SPECIAL_BITS = [[0o4000, "setuid"], [0o2000, "setgid"], [0o1000, "sticky"]] as const;
+
+/** The setuid/setgid/sticky bits an octal mode carries, by name. */
+export function specialBitNames(mode: string | undefined): string[] {
+  const v = parseInt(mode ?? "", 8);
+  return SPECIAL_BITS.filter(([bit]) => v & bit).map(([, name]) => name);
+}
+
 /** "rwxr-xr-x" style string from an octal mode, for display. */
 export function modeToRwx(mode: string): string {
   return modeToGrid(mode)
