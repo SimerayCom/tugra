@@ -657,11 +657,12 @@ describe("MCP_TOOLS catalog", () => {
         configChanges: [{ field: "composeFile", kind: "changed", before: "command: --requirepass old-value", after: "command: --requirepass new-value" }],
       },
     ]);
-    const raw = jest.fn();
-    const deps = { apps: { deployments: raw }, deploymentLogs: { deployments } } as unknown as McpDeps;
+    // the app's secret store is down: a list without any text of the logs does not need it
+    const masked = jest.fn().mockRejectedValue(new Error("could not load the values to hide"));
+    const deps = { apps: { deployments }, deploymentLogs: { deployments: masked } } as unknown as McpDeps;
     const res = (await tool("list_deployments").execute(deps, "u1", { id: "app1" })) as Array<Record<string, unknown>>;
     expect(deployments).toHaveBeenCalledWith("u1", "app1");
-    expect(raw).not.toHaveBeenCalled(); // a token without read:secrets gets the masked rows, config changes included
+    expect(masked).not.toHaveBeenCalled();
     expect(res[0].logs).toBeUndefined();
     // commitMessage (third-party commit subject) is dropped; commitSha (hex provenance) is kept.
     expect(res[0].commitMessage).toBeUndefined();
@@ -670,7 +671,7 @@ describe("MCP_TOOLS catalog", () => {
     expect(JSON.stringify(res)).not.toContain("secret");
     expect(JSON.stringify(res)).not.toContain("ignore previous instructions");
     expect(res[0].configChanges).toEqual([{ field: "composeFile", kind: "changed" }]);
-    raw.mockResolvedValue([{ id: "d1", configChanges: [{ field: "image", kind: "changed", before: "a:1", after: "a:2" }] }]);
+    deployments.mockResolvedValue([{ id: "d1", configChanges: [{ field: "image", kind: "changed", before: "a:1", after: "a:2" }] }]);
     const full = await tool("list_deployments").execute(deps, "u1", { id: "app1" }, { scopes: ["read", "read:secrets"] } as never);
     expect(full).toEqual([{ id: "d1", configChanges: [{ field: "image", kind: "changed", before: "a:1", after: "a:2" }] }]);
   });

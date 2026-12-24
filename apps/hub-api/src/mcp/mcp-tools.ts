@@ -268,8 +268,8 @@ export const MCP_TOOLS: McpTool[] = [
     execute: async (d, userId, a, ctx) => {
       // configChanges carry the values before and after a change (a compose file, build settings): only the names of what changed, unless the caller may read secrets
       const secrets = canReadSecrets(ctx?.scopes ?? []);
-      const from = secrets ? d.apps : d.deploymentLogs;
-      const rows = (await from.deployments(userId, reqStr(a, "id"))) as Array<Record<string, unknown>>;
+      // the rows as they are: every free text of one is dropped below, so there is nothing to mask (masking asks the app's secret store, which may be down)
+      const rows = (await d.apps.deployments(userId, reqStr(a, "id"))) as unknown as Array<Record<string, unknown>>;
       // Drop the raw `logs` blob (may hold secrets) and commitMessage (third-party commit subject → prompt
       // injection); commitSha/trigger/durationMs are safe metadata.
       return rows.map(({ logs: _logs, commitMessage: _cm, ...rest }) =>
