@@ -5289,7 +5289,7 @@ describe("ApplicationsService", () => {
     const svc = make(prisma, access, agentWs);
     await svc.deploy("u1", "app1");
     expect(cmd).toContain("docker compose -p tugra_app1");
-    expect(cmd).toContain("up -d --remove-orphans");
+    expect(cmd).toContain("up -d --pull never --remove-orphans");
     expect(depUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", imageTag: null }) }),
     );
@@ -7156,7 +7156,8 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
     // The up re-clones, re-renders and refuses unless the sha matches what the hub validated.
     const sha = createHash("sha256").update(compose, "utf8").digest("hex");
     expect(deployCalls[1].cmd).toContain(`[ "$TUGRA_SHA" = '${sha}' ]`);
-    expect(deployCalls[1].cmd).toContain("up -d --build");
+    expect(deployCalls[1].cmd).toMatch(/docker compose --progress plain -p tugra_app1 .*\/\.env build\n/);
+    expect(deployCalls[1].cmd).toContain("up -d --pull never --force-recreate");
     expect(d.depUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", commitSha: "a".repeat(40) }) }),
     );
@@ -12126,7 +12127,7 @@ describe("ApplicationsService.buildLocalRunScript (the PM2 in-place move starts 
     expect(s).not.toContain("docker build");
     expect(s).not.toMatch(/docker run[^\n]* -p \d/); // no published port on the host network
     expect(s).not.toContain("--network tugra"); // never the proxy / apps bridge
-    expect(s).not.toContain("traefik");
+    expect(s.replace(/\(traefik\|tugra\)/, "")).not.toContain("traefik"); // (the check of the image's labels names it)
   });
 
   it("carries the environment through an env file, never in docker's argv", async () => {

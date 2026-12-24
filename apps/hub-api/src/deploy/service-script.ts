@@ -252,10 +252,14 @@ function placementUpdateBuild(svc: string, constraints: string[], placementPrefs
   ];
 }
 
+/** The ingress of a cluster reads the SERVICE's labels. A proxy that also runs on the node reads the task's container, which has the labels of its
+ *  image: this one keeps it away from whatever routes the image names. */
+const NO_IMAGE_ROUTES = (flag: string): string => `${flag} traefik.enable=false`;
+
 /** Stateless removal of stale custom CONTAINER labels on UPDATE. `docker service update` only adds, so when the
  *  previous deploy carried custom labels (`scrubContainerLabels`) or this one does, inspect the LIVE service,
  *  keep exactly the desired keys and `--container-label-rm` every other key that really exists on the spec.
- *  The whole `ContainerSpec.Labels` set is Tugra-owned (Tugra sets none itself), so this also drops labels added
+ *  The whole `ContainerSpec.Labels` set is Tugra-owned (Tugra sets only NO_IMAGE_ROUTES itself), so this also drops labels added
  *  out-of-band. Returns [] — emitting nothing — when there are no labels and no scrub, so existing scripts stay
  *  byte-identical. Appends onto the SAME `$@` the env build started (no bare `set --`); IFS is a literal newline
  *  so `for` splits the inspect output on lines only, with no subshell (a `| while read` would lose `$@`). */
@@ -263,7 +267,7 @@ function customLabelsUpdateBuild(o: ServiceDeployOpts, q: string): string[] {
   const keys = Object.keys(assertSafeCustomLabels(o.customLabels)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (keys.length === 0 && !o.scrubContainerLabels) return [];
   return [
-    `TUGRA_CL_KEEP=${shq(` ${keys.join(" ")} `)}`,
+    `TUGRA_CL_KEEP=${shq(` traefik.enable ${keys.join(" ")} `)}`,
     `TUGRA_CL_CUR=$(docker service inspect ${q} --format '{{range $k, $v := .Spec.TaskTemplate.ContainerSpec.Labels}}{{$k}}{{"\\n"}}{{end}}' 2>/dev/null || true)`,
     `TUGRA_CL_OLDIFS=$IFS`,
     `IFS='\n'`,
@@ -309,6 +313,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
     ...constraints.map((c) => `--constraint ${shq(c)}`),
     ...placementPrefs.map((p) => `--placement-pref ${shq(p)}`),
     ...labels.map((l) => `--label ${shq(l)}`),
+    NO_IMAGE_ROUTES("--container-label"),
     ...customContainerLabelFlags(o.customLabels, "--container-label"),
     ...publish.map((p) => `--publish ${shq(p)}`),
     ...mounts.map((m) => `--mount ${shq(`type=volume,source=${m.source},destination=${m.target}`)}`),
@@ -333,6 +338,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
     `--replicas ${o.replicas}`,
     ...health,
     ...labels.map((l) => `--label-add ${shq(l)}`),
+    NO_IMAGE_ROUTES("--container-label-add"),
     ...customContainerLabelFlags(o.customLabels, "--container-label-add"),
     ...publish.map((p) => `--publish-add ${shq(p)}`),
     ...mounts.map((m) => `--mount-add ${shq(`type=volume,source=${m.source},destination=${m.target}`)}`),

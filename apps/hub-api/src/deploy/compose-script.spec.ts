@@ -53,7 +53,7 @@ describe("compose-script", () => {
     const s = buildComposeUpScript(base);
     expect(s).toContain("mkdir -p /etc/tugra/compose/abc");
     expect(s).toContain("base64 -d > /etc/tugra/compose/abc/docker-compose.next.yml"); // written beside the active artifact, published only after the deploy succeeded
-    expect(s).toContain("docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml --env-file /etc/tugra/compose/abc/.env up -d --remove-orphans");
+    expect(s).toContain("docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml --env-file /etc/tugra/compose/abc/.env up -d --pull never --remove-orphans");
     expect(s).toContain("docker compose -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml --env-file /etc/tugra/compose/abc/.env ps");
     // the base64 decodes back to the compose YAML
     const m = s.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose\/abc\/docker-compose\.next\.yml/);
@@ -66,16 +66,17 @@ describe("compose-script", () => {
 
   it("force deploy (noCache) re-pulls images with --pull always", () => {
     const forced = buildComposeUpScript(base, true);
-    expect(forced).toContain("up -d $TUGRA_PULL --remove-orphans");
+    // the pull is a step of its own: `up` runs the images whose labels were checked, and asks no registry again
     expect(forced).toContain('TUGRA_PULL="--pull always"');
-    expect(buildComposeUpScript(base, false)).toContain("up -d --remove-orphans");
+    expect(forced).toContain('if [ -n "$TUGRA_PULL" ] || ! docker image inspect "$TUGRA_I"');
+    for (const s of [forced, buildComposeUpScript(base, false)]) expect(s).toContain("up -d --pull never --remove-orphans");
     expect(buildComposeUpScript(base, false)).not.toContain("--pull always");
   });
 
   it("writes NO Traefik override when the app has no domain/web service (regression)", () => {
     const s = buildComposeUpScript(base);
     expect(s).not.toContain("docker-compose.tugra.yml");
-    expect(s).not.toContain("traefik");
+    expect(s.replace(/\(traefik\|tugra\)/, "")).not.toContain("traefik"); // (the check of the images' labels names it)
   });
 
   it("layers a label-only override joining the web service to the proxy when magic-exposed", () => {
@@ -90,7 +91,7 @@ describe("compose-script", () => {
     // override file is written and layered with a second -f, before the user file's -f
     expect(s).toContain("base64 -d > /etc/tugra/compose/abc/docker-compose.tugra.yml");
     expect(s).toContain(
-      "docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml -f /etc/tugra/compose/abc/docker-compose.tugra.yml --env-file /etc/tugra/compose/abc/.env up -d --remove-orphans",
+      "docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml -f /etc/tugra/compose/abc/docker-compose.tugra.yml --env-file /etc/tugra/compose/abc/.env up -d --pull never --remove-orphans",
     );
     // the override YAML targets the web service with the proxy network + Traefik labels
     const m = s.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose\/abc\/docker-compose\.tugra\.yml/);

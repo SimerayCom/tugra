@@ -636,6 +636,8 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     // A recorded spec with its own log driver (Coolify's fluentd log drain) runs with that one, and only its options.
     spec?.host?.log ? "" : "--log-driver json-file --log-opt max-size=10m --log-opt max-file=3",
     `--network ${DB_NET}`,
+    // a database is never routed by the proxy, whatever labels a custom image carries
+    "--label traefik.enable=false",
     aliasFlags,
     `-v ${vol}:${dataMountFor(db.engine, db.pgLayout)}`,
     legacyAnon ? `\${PGANON:+-v \${PGANON}:${PG_PARENT_MOUNT}}` : "",

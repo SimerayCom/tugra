@@ -79,7 +79,8 @@ describe("service-script builders", () => {
   it("attaches SERVICE labels via --label (never --container-label, which the swarm provider can't see)", () => {
     const s = buildServiceDeployScript(opts({ labels: ["traefik.enable=true", "traefik.http.routers.r.rule=Host(`x.io`)"] }));
     expect(s).toContain("--label 'traefik.enable=true'");
-    expect(s).not.toContain("--container-label");
+    // the only container label is the one that keeps a proxy on the node away from the routes an image names
+    expect(s.match(/--container-label\S* \S+/g)).toEqual(["--container-label-add traefik.enable=false", "--container-label traefik.enable=false"]);
   });
 
   it("passes env by NAME only, loaded from a 0600 file WITHOUT executing it (no RCE via env values)", () => {
@@ -421,7 +422,7 @@ describe("swarm custom container labels (D5)", () => {
       expect(buildServiceDeployScript({ ...base, customLabels: null })).toBe(plain);
       expect(buildServiceDeployScript({ ...base, customLabels: {} })).toBe(plain);
       expect(buildServiceDeployScript({ ...base, customLabels: {}, scrubContainerLabels: false })).toBe(plain);
-      expect(plain).not.toContain("container-label");
+      expect(plain.replace(/--container-label(-add)? traefik\.enable=false/g, "")).not.toContain("container-label");
     }
   });
 
@@ -436,17 +437,17 @@ describe("swarm custom container labels (D5)", () => {
     for (const base of [opts(), opts(wrapped), opts({ env: { A: "1" }, envFallbackNoShell: true })]) {
       const s = buildServiceDeployScript(opts({ ...base, customLabels: labels }));
       expect(s).toContain("--container-label-add 'com.example/env=prod' --container-label-add 'team=core'");
-      expect(s).toContain("TUGRA_CL_KEEP=' com.example/env team '");
+      expect(s).toContain("TUGRA_CL_KEEP=' traefik.enable com.example/env team '");
       expect(s).toContain('--container-label-rm "$TUGRA_CL_K"');
       expect(s).toContain("{{range $k, $v := .Spec.TaskTemplate.ContainerSpec.Labels}}{{$k}}{{\"\\n\"}}{{end}}");
     }
   });
 
-  it("scrub-only (no labels) emits the block with an empty KEEP and no add flags", () => {
+  it("scrub-only (no labels) emits the block that keeps only the hub's own label and adds no other", () => {
     const s = buildServiceDeployScript(opts({ scrubContainerLabels: true }));
-    expect(s).toContain("TUGRA_CL_KEEP='  '");
+    expect(s).toContain("TUGRA_CL_KEEP=' traefik.enable  '");
     expect(s).toContain("--container-label-rm");
-    expect(s).not.toContain("--container-label-add");
+    expect(s.match(/--container-label-add \S+/g)).toEqual(["--container-label-add traefik.enable=false"]);
   });
 
   it("the scrub block follows the env/secret `set --` build and precedes placement + update", () => {
@@ -493,9 +494,10 @@ describe("swarm custom container labels (D5)", () => {
     });
 
     it("scrub-only strips everything and adds nothing; no scrub means no removals", () => {
-      const out = run(opts({ scrubContainerLabels: true }), ["team", "stale"]);
+      const out = run(opts({ scrubContainerLabels: true }), ["team", "stale", "traefik.enable"]);
       expect(out).toContain("[--container-label-rm] [team] [--container-label-rm] [stale]");
-      expect(out).not.toContain("--container-label-add");
+      expect(out).not.toContain("[--container-label-rm] [traefik.enable]");
+      expect(out.match(/\[--container-label-add\] \S+/g)).toEqual(["[--container-label-add] [traefik.enable=false]"]);
       expect(run(opts(), ["team", "stale"])).not.toContain("--container-label-rm");
     });
   });

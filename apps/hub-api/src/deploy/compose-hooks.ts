@@ -27,7 +27,8 @@ export interface ComposeHookPlan {
   service: string;
   pre: string | null;
   post: string | null;
-  prepare: "pull" | "build";
+  /** The service has `profiles:`: a plain `config` / `up` leaves it out, only naming it brings it in. */
+  profiled: boolean;
 }
 
 function servicesOf(composeYaml: string): Record<string, unknown> {
@@ -42,7 +43,7 @@ function servicesOf(composeYaml: string): Record<string, unknown> {
 }
 
 /** null when neither command is set (after trim). Throws BadRequestException when the service is missing or is not a
- *  key of `services` in `composeYaml`. prepare = "build" iff the service has a `build:` key, else "pull". */
+ *  key of `services` in `composeYaml`. */
 export function composeHookPlan(app: AppSpec, composeYaml: string): ComposeHookPlan | null {
   const pre = app.preDeployCommand?.trim() || null;
   const post = app.postDeployCommand?.trim() || null;
@@ -54,8 +55,8 @@ export function composeHookPlan(app: AppSpec, composeYaml: string): ComposeHookP
     throw new BadRequestException(`deploy hook service "${service}" is not in the compose file (services: ${Object.keys(services).join(", ") || "none"})`);
   }
   const def = services[service];
-  const hasBuild = !!def && typeof def === "object" && (def as { build?: unknown }).build != null;
-  return { service, pre, post, prepare: hasBuild ? "build" : "pull" };
+  const profiled = !!def && typeof def === "object" && (def as { profiles?: unknown }).profiles != null;
+  return { service, pre, post, profiled };
 }
 
 /**
@@ -85,7 +86,6 @@ export interface ComposeHookOpts {
   envArg: string;
   /** mlPrefix(plan.shell). */
   prefix: string;
-  noCache: boolean;
   /** For a db-linked app: the hook-only override (see composeHookDbNetworkOverride) and the file it is written to for the one `run`. */
   dbNet?: { yaml: string; file: string } | null;
 }
@@ -95,26 +95,27 @@ export function composeHookContainerName(app: { id: string }): string {
   return `tugra_${app.id}_hook`;
 }
 
-function stem(o: ComposeHookOpts, progress = false): string {
-  return `${composeEnv(o.prefix)}docker compose ${progress ? "--progress plain " : ""}-p ${o.proj} ${o.files}${o.envArg}`;
+function stem(o: ComposeHookOpts): string {
+  return `${composeEnv(o.prefix)}docker compose -p ${o.proj} ${o.files}${o.envArg}`;
 }
 
+/** Runs after `composeImagesSteps`: `run` starts the services this one depends on, so their images are on the server and checked by then, and
+ *  nothing here pulls or builds another one. */
 export function composeHookPreSteps(app: AppSpec, p: ComposeHookPlan, o: ComposeHookOpts): string[] {
   if (!p.pre) return [];
   const svc = shq(p.service);
   const name = composeHookContainerName(app);
   return [
     `echo "TUGRA_PREDEPLOY: running"`,
-    p.prepare === "build" ? `${stem(o, true)}build ${o.noCache ? "--no-cache " : ""}${svc}` : `${stem(o, true)}pull --quiet ${svc}`,
     `docker rm -f ${name} >/dev/null 2>&1 || true`,
     ...(o.dbNet
       ? [
           // the network exists before the hook joins it (a first deploy has no attach step behind it yet)
           `docker network create ${DB_NET} 2>/dev/null || true`,
           `printf %s ${shq(Buffer.from(o.dbNet.yaml).toString("base64"))} | base64 -d > ${shq(o.dbNet.file)}`,
-          `if ${stem({ ...o, files: `${o.files}-f ${shq(o.dbNet.file)} ` })}run --rm -T -l traefik.enable=false --name ${name} --entrypoint sh ${svc} -c ${shq(p.pre)}; then rm -f ${shq(o.dbNet.file)}; echo "TUGRA_PREDEPLOY: ok"; else rm -f ${shq(o.dbNet.file)}; echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
+          `if ${stem({ ...o, files: `${o.files}-f ${shq(o.dbNet.file)} ` })}run --rm -T --pull never -l traefik.enable=false --name ${name} --entrypoint sh ${svc} -c ${shq(p.pre)}; then rm -f ${shq(o.dbNet.file)}; echo "TUGRA_PREDEPLOY: ok"; else rm -f ${shq(o.dbNet.file)}; echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
         ]
-      : [`if ${stem(o)}run --rm -T -l traefik.enable=false --name ${name} --entrypoint sh ${svc} -c ${shq(p.pre)}; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`]),
+      : [`if ${stem(o)}run --rm -T --pull never -l traefik.enable=false --name ${name} --entrypoint sh ${svc} -c ${shq(p.pre)}; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`]),
   ];
 }
 

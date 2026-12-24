@@ -1,3 +1,4 @@
+import { imageLabelSteps } from "./image-label-guard";
 import { adoptedCheckName } from "./network-grant-script";
 import { aliasAttachLines } from "./deploy-script";
 import { spawnSync } from "node:child_process";
@@ -2856,16 +2857,22 @@ describe("container ops + networking", () => {
     });
     it("whole swap scripts are unchanged when every new field is unset/null/0", () => {
       const unset: Partial<AppSpec> = { stopGracePeriodSec: null, drainSec: 0, restartMaxRetries: null, containerAlias: null, networks: [] };
-      expect(sha(buildRunScript({ ...dom, ...unset }, "v1"))).toBe("b8847791455f40f136aacd0510cf242b5b860e289e24f298e74e8d2aa6b26962");
-      expect(sha(buildRunScript({ ...dom, dbNetwork: true, ...unset }, "v1"))).toBe("6f2a682b4abfedfa797b130a907a70b4cc925399786b803ef4762d653e738b17");
-      expect(sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("967585cb18c579a74e7f12b1b764676af981d024b695a8bff319c4eadfaa525a");
+      // the check of the image's labels is the one step added since these were recorded: taken out, the script is what it was
+      const bare = (script: string) => {
+        const step = ["v1", "v2"].map((v) => `${imageLabelSteps(`tugra_abc:${v}`).join("\n")}\n`).find((t) => script.includes(t));
+        expect(script.split(String(step))).toHaveLength(2);
+        return sha(script.replace(String(step), ""));
+      };
+      expect(bare(buildRunScript({ ...dom, ...unset }, "v1"))).toBe("b8847791455f40f136aacd0510cf242b5b860e289e24f298e74e8d2aa6b26962");
+      expect(bare(buildRunScript({ ...dom, dbNetwork: true, ...unset }, "v1"))).toBe("6f2a682b4abfedfa797b130a907a70b4cc925399786b803ef4762d653e738b17");
+      expect(bare(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("967585cb18c579a74e7f12b1b764676af981d024b695a8bff319c4eadfaa525a");
       expect(
-        sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", { ...rollingOpts, soak: { windowSec: 30, intervalSec: 5 } })),
+        bare(buildRollingDeployScript({ ...dom, ...unset }, "v2", { ...rollingOpts, soak: { windowSec: 30, intervalSec: 5 } })),
       ).toBe("0d73de2ad8fc2bdbc9422694cc92bdc827e69b72b219e450b97e4c17ed8326aa");
       expect(
-        sha(buildRecreateDeployScript({ ...withEnv, dbNetwork: true, hostPort: 8080, ...unset }, "v2", { probe: { kind: "stableWait" }, prevVersion: "v1", ...gate })),
+        bare(buildRecreateDeployScript({ ...withEnv, dbNetwork: true, hostPort: 8080, ...unset }, "v2", { probe: { kind: "stableWait" }, prevVersion: "v1", ...gate })),
       ).toBe("0e1526ac57c73a2aba25236e53094f14f64a12c600d5f19760faa1b12a4c6ff1");
-      expect(sha(buildRunScript({ ...withEnv, dockerOptions: "--network mynet", ...unset }, "v1"))).toBe("a3cc1b832f98ddc88e645c7d4e13cf4f3787a31dbee53e05486c8713fbc9153c");
+      expect(bare(buildRunScript({ ...withEnv, dockerOptions: "--network mynet", ...unset }, "v1"))).toBe("a3cc1b832f98ddc88e645c7d4e13cf4f3787a31dbee53e05486c8713fbc9153c");
     });
   });
 

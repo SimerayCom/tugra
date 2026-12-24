@@ -4,6 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
+import { imageLabelSteps } from "./image-label-guard";
 import { isDockerfileApp } from "../applications/dockerfile-app";
 import { canonicalOptionValue } from "./docker-run-names";
 import { hostBindGuardSteps } from "./host-bind-guard";
@@ -2266,6 +2267,7 @@ export function buildRunScript(app: AppSpec, version: string, build = true, noCa
     ...dbNetPreludeFor(app),
     ...certPreludeFor(app),
     ...hostBindGuardSteps(app),
+    ...(build ? imageLabelSteps(ref, { proxyLabels: app.allowProxyLabels }) : []),
     ...(build ? preDeploySteps(app, version) : []),
     // Rollback (build=false) re-runs a retained LOCAL image without rebuilding or pulling. If that tag was
     // removed from the host (an old blanket `docker system prune`, a manual `docker rmi`, disk pressure), the
@@ -2278,7 +2280,7 @@ export function buildRunScript(app: AppSpec, version: string, build = true, noCa
     ...(build ? [] : retagFromContainerLines(ref, [name, `${name}__prev`], "TUGRA_ROLLBACK")),
     ...(build
       ? []
-      : [`if ! docker image inspect ${ref} >/dev/null 2>&1; then echo "TUGRA_ROLLBACK: image ${ref} not found locally; keeping the running container"; exit 7; fi`]),
+      : [`if ! docker image inspect ${ref} >/dev/null 2>&1; then echo "TUGRA_ROLLBACK: image ${ref} not found locally; keeping the running container"; exit 7; fi`, ...imageLabelSteps(ref, { proxyLabels: app.allowProxyLabels })]),
     ...gracefulStopLines(app, name),
     `docker rm -f ${name} 2>/dev/null || true`, // still the guaranteed remover
     runContainerArgs(app, version, name),
@@ -2597,6 +2599,7 @@ export function buildRollingDeployScript(
     ...dbNetPreludeFor(app),
     ...certPreludeFor(app),
     ...hostBindGuardSteps(app),
+    ...imageLabelSteps(runTag(app, version), { proxyLabels: app.allowProxyLabels }),
     ...(build ? preDeploySteps(app, version) : []),
     `docker rm -f ${rollout} 2>/dev/null || true`, // clear any stale rollout
     runContainerArgs(rApp, version, rollout, { noAliases: true }),
@@ -2744,6 +2747,7 @@ export function buildRecreateDeployScript(
     ...dbNetPreludeFor(app),
     ...certPreludeFor(app),
     ...hostBindGuardSteps(app),
+    ...imageLabelSteps(runTag(app, version), { proxyLabels: app.allowProxyLabels }),
     ...(build ? preDeploySteps(app, version) : []),
     ...gracefulStopLines(app, canonical),
     `docker rm -f ${canonical} 2>/dev/null || true`, // stop old (brief downtime begins)

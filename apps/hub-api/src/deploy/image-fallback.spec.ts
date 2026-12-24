@@ -240,27 +240,28 @@ d("pull with a local fallback (real bash + fake docker)", () => {
       return composeUpGuard(upCmd());
     }
 
-    it("buildComposeUpScript(noCache) wires it: refresh before `up`, no literal --pull always on the up line, a plain deploy is untouched", () => {
+    it("buildComposeUpScript(noCache) wires it: refresh before `up`, `up` itself pulls nothing, a plain deploy refreshes nothing", () => {
       const compose = { id: "abc", source: "COMPOSE", composeFile: "services:\n  web:\n    image: nginx\n    restart: unless-stopped", env: {}, hostPort: null, containerPort: null } as unknown as AppSpec;
       const forced = buildComposeUpScript(compose, true);
       expect(forced).toMatch(/ config 2>\/dev\/null \| awk /);
       expect(forced).toContain("$TUGRA_PULL");
-      expect(forced.indexOf("TUGRA_IMGS=")).toBeLessThan(forced.indexOf("up -d $TUGRA_PULL"));
+      expect(forced.indexOf("TUGRA_IMGS=")).toBeLessThan(forced.indexOf("up -d --pull never"));
       expect(forced).toContain(IMAGE_UNAVAILABLE_MARK);
       const plain = buildComposeUpScript(compose, false);
       expect(plain).not.toContain("--pull always");
-      expect(plain).not.toContain("TUGRA_IMGS");
+      expect(plain).not.toContain("TUGRA_MISSING=");
       expect(() => spawnSync("bash", ["-n"], { input: forced })).not.toThrow();
       expect(spawnSync("bash", ["-n"], { input: forced }).status).toBe(0);
     });
 
-    it("the git-compose force deploy keeps --build/--no-cache and gets the same refresh", () => {
+    it("the git-compose force deploy builds without the cache and gets the same refresh", () => {
       const g = { id: "abc", source: "COMPOSE", composePath: "docker-compose.yml", gitUrl: "https://github.com/u/r.git", gitBranch: "main", env: {}, hostPort: null, containerPort: null } as unknown as AppSpec;
       const s = buildComposeGitUpScript(g, "a".repeat(64), true);
       expect(s).toContain("TUGRA_IMGS=");
-      expect(s).toContain("up -d --build $TUGRA_PULL --no-cache --force-recreate --remove-orphans");
+      expect(s).toContain("build ${TUGRA_PULL:+--pull} --no-cache\n");
+      expect(s).toContain("up -d --pull never --force-recreate --remove-orphans");
       expect(s).toContain(IMAGE_UNAVAILABLE_MARK);
-      expect(buildComposeGitUpScript(g, "a".repeat(64), false)).not.toContain("TUGRA_IMGS");
+      expect(buildComposeGitUpScript(g, "a".repeat(64), false)).not.toContain("TUGRA_MISSING=");
     });
   });
 });

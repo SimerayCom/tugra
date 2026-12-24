@@ -15,6 +15,7 @@
  * every symlink in the clone and refuses the deploy if any points outside it.
  */
 
+import { composeImagesSteps } from "./image-label-guard";
 import { composeNetRawDropServices } from "./net-raw";
 import { composeDbNetworkSteps } from "./compose-db-network";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
@@ -201,11 +202,13 @@ export function buildComposeGitUpScript(
   const overrideArg = writeOverride ? `-f ${overridePath} ` : "";
   // Hooks run inside this already-cloned, sha-locked tree (never a re-clone), against the stored validated render.
   const hookDbYaml = hooks ? composeHookDbNetworkOverride(app, hooks.service, renderedCompose) : null;
-  const hookOpts = { proj, files: `-f ${shq(file)} ${overrideArg}`, envArg, prefix, noCache, dbNet: hookDbYaml ? { yaml: hookDbYaml, file: overridePath.replace(/\.yml$/, ".hook-db.yml") } : null };
-  if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
+  const hookOpts = { proj, files: `-f ${shq(file)} ${overrideArg}`, envArg, prefix, dbNet: hookDbYaml ? { yaml: hookDbYaml, file: overridePath.replace(/\.yml$/, ".hook-db.yml") } : null };
   // A forced deploy (`--pull always`): each image is pulled on its own first, and a registry that refuses one that is on the server never fails it.
   if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(prefix)}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}config`));
-  const upCmd = `${composeEnv(prefix)}docker compose --progress plain -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}up -d --build ${noCache ? "$TUGRA_PULL --no-cache " : ""}--force-recreate --remove-orphans`;
+  const stem = (global = "") => `${composeEnv(prefix)}docker compose ${global}-p ${proj} -f ${shq(file)} ${overrideArg}${envArg}`;
+  lines.push(...composeImagesSteps(stem, { forced: noCache, build: true, proxyLabels: app.allowProxyLabels, hook: hooks?.pre ? hooks : null }));
+  if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
+  const upCmd = `${stem("--progress plain ")}up -d --pull never --force-recreate --remove-orphans`;
   lines.push(
     noCache ? composeUpGuard(upCmd) : upCmd,
     ...registryLogoutSteps(app.registryAuth),
