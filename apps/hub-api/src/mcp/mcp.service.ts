@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { MIGRATION_RUNS_FACADE, type MigrationRunsFacade } from "../migration-runs/core/run-contract";
 import { AuditService } from "../audit/audit.service";
-import { scopeSatisfies } from "../api-tokens/scopes";
+import { canReadSecrets, scopeSatisfies } from "../api-tokens/scopes";
 import { ApplicationsService } from "../applications/applications.service";
 import { AppDatabaseLinksService } from "../applications/app-database-links.service";
 import { ServersService } from "../servers/servers.service";
@@ -123,9 +123,10 @@ export class McpService {
         // The audit trail records the ARGS — but a tool may declare secret-valued args (e.g. set_env_var's
         // `value`), which must NOT be persisted in cleartext to AuditLog.meta. Redact those before auditing.
         const auditArgs = this.redactArgs(args, tool.sensitiveArgs);
+        const sanitizeOpts = { maskCredentials: !canReadSecrets(ctx.scopes) };
         try {
           const data = await tool.execute(this.deps, ctx.userId, args, { scopes: ctx.scopes });
-          const sanitized = sanitizeToolResult(data);
+          const sanitized = sanitizeToolResult(data, sanitizeOpts);
           this.auditCall(ctx, name!, auditArgs, "ok");
           return this.result(id, { content: [{ type: "text", text: JSON.stringify(sanitized) }] });
         } catch (err) {
@@ -133,7 +134,7 @@ export class McpService {
           this.logger.warn(`MCP tool ${name} failed: ${msg}`);
           this.auditCall(ctx, name!, auditArgs, "error");
           // MCP convention: tool failures are content with isError, NOT a JSON-RPC error.
-          return this.result(id, { content: [{ type: "text", text: msg }], isError: true });
+          return this.result(id, { content: [{ type: "text", text: sanitizeToolResult(msg, sanitizeOpts) }], isError: true });
         }
       }
 
