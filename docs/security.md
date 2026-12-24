@@ -186,8 +186,8 @@ Every container Tugra runs for an app shares Docker networks with other apps and
   the keys and settings of a Coolify installation are refused too (`/var/mnt` counts as `/mnt` on a system that links the two). A folder may
   also not sit inside another bound folder that a container can write (between two apps of the server as well): bind the same outer folder
   in both places, or make the outer one read-only. A path with a `..` part or a space at its ends is refused. A container that binds the
-  whole server (`/`) is not counted as an outer folder, and a read-only outer folder is read-only for the disks mounted below it only from
-  Docker 25 with Linux 5.12 and a container runtime that supports it. Compose apps are not covered by this; they have their own check of the
+  whole server (`/`) is not counted as an outer folder, and a read-only outer folder counts as writable where the server leaves a
+  disk mounted below it writable (Docker before 25, Linux before 5.12). Compose apps are not covered by this; they have their own check of the
   compose file. Apps the instance owner allowed privileged host options for are not held to it. *Start* and *restart* do not repeat the
   check.
 - **Names must be plain ASCII.** Every name an app hands Docker (service, container and network names, hostnames, domain and DNS search

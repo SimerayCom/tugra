@@ -73,10 +73,11 @@ describe("the check on the server (the real script, on a stand-in for the server
   });
   afterEach(() => rmSync(H, { recursive: true, force: true }));
   const b64 = (s: string) => Buffer.from(s).toString("base64");
-  const run = (own: string[], seen: string[] = [], root = "/var/lib/docker") => {
+  const run = (own: string[], seen: string[] = [], root = "/var/lib/docker", mounts = "") => {
+    writeFileSync(join(H, "mountinfo"), mounts);
     const r = spawnSync("bash", ["-c", HOST_BIND_CHECK], {
       encoding: "utf8",
-      env: { PATH: process.env.PATH, H, TUGRA_HB_ROOT: root, TUGRA_HB_SEEN: b64(seen.map((s) => `${s}\n`).join("")), TUGRA_HB_OWN: b64(own.map((s) => `${s}\n`).join("")) },
+      env: { PATH: process.env.PATH, H, TUGRA_HB_MI: join(H, "mountinfo"), TUGRA_HB_ROOT: root, TUGRA_HB_SEEN: b64(seen.map((s) => `${s}\n`).join("")), TUGRA_HB_OWN: b64(own.map((s) => `${s}\n`).join("")) },
     });
     return { ok: r.status === 0, out: r.stdout, err: r.stderr };
   };
@@ -144,6 +145,35 @@ describe("the check on the server (the real script, on a stand-in for the server
     expect(run(["w/mnt/toopt/x"]).ok).toBe(false);
     expect(run(["r/mnt/o"]).ok).toBe(false);
     expect(run(["r/mnt/v"]).ok).toBe(false);
+  });
+
+  describe("a disk mounted below a read-only folder", () => {
+    // as the helper sees it: the server's root is bound read-only at $H, and what is mounted below shows whether that reached it
+    const disk = (at: string, opts: string) => `40 30 8:1 / ${H}${at} ${opts},relatime shared:5 - ext4 /dev/sdb1 rw\n`;
+    const root = () => `30 20 8:0 / ${H} ro,relatime - ext4 /dev/sda1 rw\n`;
+    it("counts as writable when this server leaves it so, whichever of the two folders is the app's", () => {
+      expect(run(["r/mnt/media/films"], ["r/mnt"], undefined, root() + disk("/mnt/media", "rw")).out).toMatch(/sits inside, or around/);
+      expect(run(["r/mnt"], ["w/mnt/media/films"], undefined, root() + disk("/mnt/media", "rw")).ok).toBe(false);
+      expect(run(["r/mnt", "r/mnt/media/films"], [], undefined, root() + disk("/mnt/media", "rw,nosuid")).ok).toBe(false);
+      expect(run(["r/mnt/media/films"], ["r/mnt"], undefined, disk("/mnt/media/films", "rw")).ok).toBe(false);
+    });
+    it("a space and a backslash in its path are read", () => {
+      mkdirSync(join(H, "mnt/my disk/x"), { recursive: true });
+      expect(run(["r/mnt/my disk/x"], ["r/mnt"], undefined, disk("/mnt/my\\040disk", "rw")).ok).toBe(false);
+      mkdirSync(join(H, "mnt/b\\040c/x"), { recursive: true });
+      expect(run(["r/mnt/b\\040c/x"], ["r/mnt"], undefined, disk("/mnt/b\\134040c", "rw")).ok).toBe(false);
+    });
+    it("is fine when it is read-only too, sits elsewhere, or is the outer folder itself", () => {
+      expect(run(["r/mnt/media/films"], ["r/mnt"], undefined, root() + disk("/mnt/media", "ro")).ok).toBe(true);
+      expect(run(["r/mnt/media/films"], ["r/mnt"], undefined, disk("/mnt/t", "rw") + disk("/mnt/media/films/x", "rw") + disk("/mnt/med", "rw")).ok).toBe(true);
+      expect(run(["r/mnt/media/films"], ["r/mnt/media"], undefined, disk("/mnt/media", "rw") + disk("/mnt", "rw")).ok).toBe(true);
+    });
+    it("an unreadable mount list stops a nested pair, not an ordinary folder", () => {
+      const go = (own: string, seen: string) =>
+        spawnSync("bash", ["-c", HOST_BIND_CHECK], { encoding: "utf8", env: { PATH: process.env.PATH, H, TUGRA_HB_MI: join(H, "none"), TUGRA_HB_ROOT: "", TUGRA_HB_SEEN: b64(`${seen}\n`), TUGRA_HB_OWN: b64(`${own}\n`) } }).status;
+      expect(go("r/mnt/media/films", "r/mnt")).toBe(1);
+      expect(go("r/mnt/media", "r/mnt/t")).toBe(0);
+    });
   });
 
   it("the whole server bound by another container does not stop every other app", () => {
