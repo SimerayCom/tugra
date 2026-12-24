@@ -454,7 +454,7 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
       case "-e":
       case "--env":
         // Without a value Docker copies the variable from the environment it runs in: the agent's, its enrollment token included.
-        if (val !== "" && !/^[^=]+=/.test(val)) throw disallowed(`${name} "${showName(val)}" needs a value (NAME=value)`);
+        if (val !== "" && !/^[^=]+=/.test(val)) throw disallowed(`${name} "${showName(val)}" needs a value (NAME=value): define it in the environment variables of the app`);
         break;
       case "--env-file":
         // `docker run --env-file <path>` reads a host file into the container env at run time, so an

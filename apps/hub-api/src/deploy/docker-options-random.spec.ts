@@ -129,8 +129,8 @@ describe("only flags Tugra knows, and only variables with a value", () => {
     expect(() => assertSafeDockerOptions(o)).toThrow(/not a flag Tugra knows/);
     expect(() => assertSafeDockerOptions(o, { allowPrivileged: true })).not.toThrow();
   });
-  it.each(["-e TUGRA_TOKEN", "-eTUGRA_TOKEN", "-ite TUGRA_TOKEN", "--env TUGRA_TOKEN", "--env=TUGRA_TOKEN", "-e=TUGRA_TOKEN", "-e A=b -e PATH"])("%s would copy the agent's own variable into the app", (o) => {
-    expect(() => assertSafeDockerOptions(o)).toThrow(/needs a value/);
+  it.each(["-e TUGRA_TOKEN", "-eTUGRA_TOKEN", "-ite TUGRA_TOKEN", "--env TUGRA_TOKEN", "--env=TUGRA_TOKEN", "-e=TUGRA_TOKEN", "-e A=b -e PATH", "-e TUGRA_TOKEN,PATH", "-e 'TUGRA_TOKEN '", "-e -e TUGRA_TOKEN", "-e =TUGRA_TOKEN"])("%s would copy the agent's own variable into the app", (o) => {
+    expect(() => assertSafeDockerOptions(o)).toThrow(/needs a value .*define it in the environment variables of the app/);
     expect(() => assertSafeDockerOptions(o, { allowPrivileged: true })).toThrow(/needs a value/);
   });
   it.each(["-e A=b", "--env A=", "--env=A=b=c", "-eA=b"])("%s stays fine", (o) => expect(() => assertSafeDockerOptions(o)).not.toThrow());
