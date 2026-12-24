@@ -32,13 +32,14 @@ export async function sourceLeftOff(ctx: StepContext, world: CutoverWorld): Prom
   return { stopped: stopped.map(name), unlisted: false, autoDeployOff: marked.filter((r) => r.autoDeployOff).map(name), autoDeployOn: marked.filter((r) => !r.autoDeployOff).map(name) };
 }
 
-export const namesParams = (names: readonly string[]): CodeParams => ({ count: names.length, names: names.slice(0, NAMES_MAX) });
+/** The names a message shows; its `count` says how many there are in all. */
+export const shownNames = (names: readonly string[]): string[] => names.slice(0, NAMES_MAX);
 
 /** What a reverse leaves to the owner on the source: traffic goes back there, but nothing is started. */
 export function reverseSourceSteps(s: SourceLeftOff): Array<{ code: string; params?: CodeParams }> {
   return [
-    ...(s.stopped.length ? [{ code: "cutover.reverse-source-stopped", params: namesParams(s.stopped) }] : []),
+    ...(s.stopped.length ? [{ code: "cutover.reverse-source-stopped", params: { count: s.stopped.length, names: shownNames(s.stopped) } }] : []),
     ...(s.unlisted ? [{ code: "cutover.reverse-source-stopped-unlisted" }] : []),
-    ...(s.autoDeployOff.length ? [{ code: "cutover.reverse-source-auto-deploy", params: namesParams(s.autoDeployOff) }] : []),
+    ...(s.autoDeployOff.length ? [{ code: "cutover.reverse-source-auto-deploy", params: { count: s.autoDeployOff.length, names: shownNames(s.autoDeployOff) } }] : []),
   ];
 }

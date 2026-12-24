@@ -19,7 +19,7 @@ import { PostPonrRelease, type WorkerVerify } from "../import/baseline/post-ponr
 import { CutoverStepBase } from "./cutover-step-base";
 import { CutoverWorld, type SwapRow } from "./cutover-world.service";
 import { FORWARD_FILE, forwardRecordOf, removeForward } from "./stale-dns-forward";
-import { namesParams, sourceLeftOff, type SourceLeftOff } from "./source-left-off";
+import { shownNames, sourceLeftOff, type SourceLeftOff } from "./source-left-off";
 import { capHosts, chk, earliestVerified, finalizeBindingHash, hasLoweredUnflippedTtl, type Entry } from "./run-cutover-logic";
 
 export interface FinalizeObs extends Observation {
@@ -159,8 +159,8 @@ export class FinalizeHandler extends CutoverStepBase implements StepHandler<Fina
       chk("finalize.ttl-unflipped", obs.topology === "swap-proxy" || lowered.length === 0 ? "pass" : "fail", "finalize.ttl-unflipped-pending", { params: { hosts: capHosts(lowered.map((e) => e.hostname)) }, evidence: "hub-verified" }),
       chk("finalize.token", obs.tokenActive ? "fail" : "pass", "finalize.token-active", { evidence: "hub-verified" }),
       ...workerChecks(obs.workers),
-      ...(obs.sourceAutoDeploy.autoDeployOff.length ? [chk("finalize.source-auto-deploy", "warn", "finalize.source-auto-deploy-off", { params: namesParams(obs.sourceAutoDeploy.autoDeployOff), evidence: "source-api-reported" })] : []),
-      ...(obs.sourceAutoDeploy.autoDeployOn.length ? [chk("finalize.source-auto-deploy-on", "warn", "finalize.source-auto-deploy-on", { params: namesParams(obs.sourceAutoDeploy.autoDeployOn), evidence: "source-api-reported" })] : []),
+      ...(obs.sourceAutoDeploy.autoDeployOff.length ? [chk("finalize.source-auto-deploy", "warn", "finalize.source-auto-deploy-off", { params: { count: obs.sourceAutoDeploy.autoDeployOff.length, names: shownNames(obs.sourceAutoDeploy.autoDeployOff) }, evidence: "source-api-reported" })] : []),
+      ...(obs.sourceAutoDeploy.autoDeployOn.length ? [chk("finalize.source-auto-deploy-on", "warn", "finalize.source-auto-deploy-on", { params: { count: obs.sourceAutoDeploy.autoDeployOn.length, names: shownNames(obs.sourceAutoDeploy.autoDeployOn) }, evidence: "source-api-reported" })] : []),
     ]);
   }
 
