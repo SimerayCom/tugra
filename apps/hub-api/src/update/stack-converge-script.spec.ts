@@ -207,7 +207,7 @@ describe("buildRefreshScript (the exact commands)", () => {
 echo "docker $*" >> "$SHIM_LOG"
 case "$1" in
   ps) case "$*" in *label=io.tugra.refresh*) [ -n "$SHIM_HELPER_RUNNING" ] && echo helper1; exit 0 ;; esac
-      case "$*" in *service=agent*) echo agentcid; exit 0 ;; esac; [ -n "$SHIM_NO_UPDATER" ] || echo cid1; exit 0 ;;
+      case "$*" in *service=agent*) echo "agentcid tugra-agent-1"; exit 0 ;; esac; [ -n "$SHIM_NO_UPDATER" ] || echo "cid1 tugra-updater"; exit 0 ;;
   inspect) case "$*" in *working_dir*) echo "\${SHIM_AGENT_WD-/srv/tugra/deploy}"; exit 0 ;; *State.Status*) echo "\${SHIM_HELPER_STATE:-running}"; exit 0 ;; esac; echo "\${SHIM_SRC-/srv/tugra}"; exit 0 ;;
   pull) [ -n "$SHIM_PULL_FAIL" ] && { echo "\${SHIM_PULL_OUT:-pull failed}" >&2; exit 1; }; exit 0 ;;
   image) case "$*" in *"{{.Id}}"*) echo "sha256:imgid"; exit 0 ;; *) echo "\${SHIM_LABEL:-0.1.0-beta.20}"; exit 0 ;; esac ;;

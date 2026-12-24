@@ -215,7 +215,7 @@ describe("pitr-restore-script — seed", () => {
     expect(s).toMatch(/12 or newer[^\n]*exit 25/);
     expect(s).toContain("docker volume create \"$VOL\"");
     expect(s).toMatch(/ls -A \/d[^\n]*exit 20/);
-    expect(s).toContain("cat /etc/tugra/backups/db1/base/t.basebackup.tar.gz | gunzip | docker run --rm -i --user 0 --entrypoint sh -v \"$VOL\":/var/lib/postgresql/data \"$IMG\" -c ");
+    expect(s).toContain("cat /etc/tugra/backups/db1/base/t.basebackup.tar.gz | gunzip | docker run --rm --name tugra_x-probe-$$-$(date +%s)-x -i --user 0 --entrypoint sh -v \"$VOL\":/var/lib/postgresql/data \"$IMG\" -c ");
     expect(s).toContain("tar -xf - -C /var/lib/postgresql/data");
     expect(s).toContain("backup_label ] || { echo \"tugra: base tar has no backup_label\" >&2; exit 21; }");
     expect(s).toContain("'(file 000000010000000000000002)'");

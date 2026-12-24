@@ -7,6 +7,7 @@
  * hubBackupPassphrase) because it contains every tenant's data + secrets.
  */
 
+import { composeMembersCmd, hubComposeProject } from "../common/compose-members";
 import { createHmac } from "node:crypto";
 import { GPG_PREFLIGHT, buildDumpUploadScript, decodeChain, storedObjectSourceCmd } from "../backups/backup-script";
 import { MC_INSTALL, type DestinationSpec } from "../backups/destination";
@@ -15,10 +16,7 @@ import { gpgKeyExport } from "../backups/gpg-key";
 /** Storage namespace (S3 object prefix / local subdir) for hub backups → /etc/tugra/backups/hub/. */
 export const HUB_NS = "hub";
 
-/** The compose project the hub stack runs under (docker-compose.yml `name: tugra`); overridable via env. */
-export function hubComposeProject(): string {
-  return process.env.COMPOSE_PROJECT_NAME || "tugra";
-}
+export { hubComposeProject };
 
 function shq(v: string): string {
   return `'${v.replaceAll("'", "'\\''")}'`;
@@ -40,14 +38,14 @@ export function hubDumpCommand(target: { user: string; db: string; project: stri
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(target.project)) {
     throw new Error("invalid compose project name"); // interpolated into a docker filter — guard injection
   }
-  const cid = `"$(docker ps -q --filter label=com.docker.compose.project=${target.project} --filter label=com.docker.compose.service=postgres | head -n1)"`;
+  const cid = `"$(${composeMembersCmd(target.project, { service: "postgres" })} | head -n1)"`;
   return `docker exec ${cid} pg_dump -Fc -Z0 --no-owner --no-acl -U ${shq(target.user)} ${shq(target.db)}`;
 }
 
 /** Fail fast (exit 3) with a readable message when no hub postgres container is found — e.g. an external
  *  DATABASE_URL, where the in-app scheduled backup can't run (the operator uses their provider's backups). */
 export function hubPgPrelude(project: string): string {
-  const cid = `$(docker ps -q --filter label=com.docker.compose.project=${project} --filter label=com.docker.compose.service=postgres | head -n1)`;
+  const cid = `$(${composeMembersCmd(project, { service: "postgres" })} | head -n1)`;
   return `[ -n "${cid}" ] || { echo "tugra: hub postgres container not found (external DATABASE_URL? use your provider's backups)" >&2; exit 3; }`;
 }
 
@@ -93,7 +91,7 @@ export function buildHubDrillScript(target: { project: string }, filename: strin
   if (key) lines.push(key);
   if (dest.type === "S3" && dest.s3) lines.push(MC_INSTALL);
   lines.push(
-    `SRC=$(docker ps -q --filter label=com.docker.compose.project=${target.project} --filter label=com.docker.compose.service=postgres | head -n1)`,
+    `SRC=$(${composeMembersCmd(target.project, { service: "postgres" })} | head -n1)`,
     `[ -n "$SRC" ] || { echo "tugra: hub postgres container not found" >&2; exit 3; }`,
     `IMG=$(docker inspect -f '{{.Config.Image}}' "$SRC")`,
     `NAME="tugra-drill-$$"`,

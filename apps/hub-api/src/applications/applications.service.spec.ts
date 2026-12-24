@@ -12127,7 +12127,7 @@ describe("ApplicationsService.buildLocalRunScript (the PM2 in-place move starts 
     expect(s).not.toContain("docker build");
     expect(s).not.toMatch(/docker run[^\n]* -p \d/); // no published port on the host network
     expect(s).not.toContain("--network tugra"); // never the proxy / apps bridge
-    expect(s.replace(/\(traefik\|tugra\)/, "")).not.toContain("traefik"); // (the check of the image's labels names it)
+    expect(s.replace("(traefik|(io\\.)?tugra)", "")).not.toContain("traefik"); // (the check of the image's labels names it)
   });
 
   it("carries the environment through an env file, never in docker's argv", async () => {

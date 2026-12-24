@@ -51,7 +51,8 @@ stackcheck_verify() {
   done
 
   # The hub that is serving right now runs this release.
-  cid="$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=hub-api" | head -n1)"
+  # (a container started from an app's image has the labels of that image: the name says whether it is the hub)
+  cid="$(docker ps --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=hub-api" --format '{{.ID}} {{.Names}}' | awk -v own="^([0-9a-f]+_)?${project}[-_]hub-api[-_][0-9]+$" '$2 ~ own { print $1 }' | head -n1)"
   have="$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$cid" 2>/dev/null | tr -d '[:space:]')"
   if [ -z "$cid" ] || [ "${have#v}" != "$version" ]; then echo "TUGRA_STEP error=stack-mismatch:hub"; return 1; fi
   return 0

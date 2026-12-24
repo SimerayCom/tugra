@@ -14,6 +14,7 @@
  *    — an accepted Docker-Swarm trade-off, same as `--with-registry-auth`.)
  *  - Swarm resolves+pins every task to a digest; we capture it via `service inspect` for byte-exact rollback.
  */
+import { PROBE_NAME } from "../common/compose-members";
 import { DROP_NET_RAW_FLAG } from "./net-raw";
 import { pullOrLocalSteps } from "./image-fallback";
 import { customContainerLabelFlags, assertSafeCustomLabels } from "./custom-labels";
@@ -480,10 +481,10 @@ export function buildInspectEntrypointScript(ref: string, auth?: RegistryAuth | 
     `echo "TUGRA_CMD=$(docker inspect ${q} --format '{{json .Config.Cmd}}')"`,
     // Definitive shell test (the `if` swallows the non-zero so `set -e` doesn't abort). No shell → the caller
     // keeps env as plaintext instead of a wrapper that would never exec.
-    `if docker run --rm --entrypoint /bin/sh ${q} -c ':' >/dev/null 2>&1; then echo "TUGRA_HAS_SHELL=yes"; else echo "TUGRA_HAS_SHELL=no"; fi`,
+    `if docker run --rm ${PROBE_NAME} --entrypoint /bin/sh ${q} -c ':' >/dev/null 2>&1; then echo "TUGRA_HAS_SHELL=yes"; else echo "TUGRA_HAS_SHELL=no"; fi`,
     // Multiline variables are decoded in-container, so the image also needs `base64` (only probed when needed).
     ...(opts.probeBase64
-      ? [`if docker run --rm --entrypoint /bin/sh ${q} -c 'command -v base64' >/dev/null 2>&1; then echo "TUGRA_HAS_BASE64=yes"; else echo "TUGRA_HAS_BASE64=no"; fi`]
+      ? [`if docker run --rm ${PROBE_NAME} --entrypoint /bin/sh ${q} -c 'command -v base64' >/dev/null 2>&1; then echo "TUGRA_HAS_BASE64=yes"; else echo "TUGRA_HAS_BASE64=no"; fi`]
       : []),
   ].join("\n");
 }

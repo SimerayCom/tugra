@@ -1,3 +1,4 @@
+import { composeMembersCmd } from "../common/compose-members";
 import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -32,12 +33,10 @@ export const TASK_CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
 export function taskExecCommand(app: { id: string; source?: string | null; composeAdopt?: unknown }, task: { command: string; container?: string | null }): string {
   const run = `sh -c ${shq(task.command)}`;
   if (app.source !== "COMPOSE") return `docker exec ${containerName(app)} ${run}`;
-  const filters = [`--filter ${shq(`label=com.docker.compose.project=${composeProject(app)}`)}`];
   const service = task.container && TASK_CONTAINER_RE.test(task.container) ? task.container : null;
-  if (service) filters.push(`--filter ${shq(`label=com.docker.compose.service=${service}`)}`);
   const what = service ? `service ${service}` : "this stack";
   return [
-    `c=$(docker ps -q ${filters.join(" ")})`,
+    `c=$(${composeMembersCmd(composeProject(app), { service })})`,
     `[ -n "$c" ] || { echo ${shq(`no running container for ${what}`)} >&2; exit 125; }`,
     `[ "$(printf '%s\\n' "$c" | wc -l)" -eq 1 ] || { echo ${shq(`more than one running container for ${what}: name the compose service the task runs in`)} >&2; exit 125; }`,
     `docker exec "$c" ${run}`,

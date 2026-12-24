@@ -106,7 +106,7 @@ describe("buildComposeGitUpScript", () => {
 
   it("writes NO routing override when there are no per-service domains", () => {
     expect(s).not.toContain("override.yml");
-    expect(s.replace(/\(traefik\|tugra\)/, "")).not.toContain("traefik"); // (the check of the images' labels names it)
+    expect(s.replace("(traefik|(io\\.)?tugra)", "")).not.toContain("traefik"); // (the check of the images' labels names it)
   });
 
   it("layers a per-service routing override when the app has service domains", () => {

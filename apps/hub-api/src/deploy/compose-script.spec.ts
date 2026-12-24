@@ -76,7 +76,7 @@ describe("compose-script", () => {
   it("writes NO Traefik override when the app has no domain/web service (regression)", () => {
     const s = buildComposeUpScript(base);
     expect(s).not.toContain("docker-compose.tugra.yml");
-    expect(s.replace(/\(traefik\|tugra\)/, "")).not.toContain("traefik"); // (the check of the images' labels names it)
+    expect(s.replace("(traefik|(io\\.)?tugra)", "")).not.toContain("traefik"); // (the check of the images' labels names it)
   });
 
   it("layers a label-only override joining the web service to the proxy when magic-exposed", () => {

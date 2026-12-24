@@ -2859,7 +2859,7 @@ describe("container ops + networking", () => {
       const unset: Partial<AppSpec> = { stopGracePeriodSec: null, drainSec: 0, restartMaxRetries: null, containerAlias: null, networks: [] };
       // the check of the image's labels is the one step added since these were recorded: taken out, the script is what it was
       const bare = (script: string) => {
-        const step = ["v1", "v2"].map((v) => `${imageLabelSteps(`tugra_abc:${v}`).join("\n")}\n`).find((t) => script.includes(t));
+        const step = ["v1", "v2"].map((v) => `${imageLabelSteps(`tugra_abc:${v}`, { hubProject: "tugra" }).join("\n")}\n`).find((t) => script.includes(t));
         expect(script.split(String(step))).toHaveLength(2);
         return sha(script.replace(String(step), ""));
       };

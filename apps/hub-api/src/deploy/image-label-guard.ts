@@ -2,22 +2,27 @@
  * The labels of an IMAGE reach its container like the ones the hub passes: a `LABEL traefik.http.routers.x.rule=...` in it is a route on the shared
  * proxy (any host name), a `tugra.*` one is read as Tugra's own bookkeeping. `--label` can only replace a key it names, and what else an image
  * carries is known on the server alone. So the server reads the labels of every image an app is about to run, before anything of the running
- * version is touched, and stops at one in those namespaces. A key outside printable ASCII is refused too: Traefik folds case by Go's rules.
+ * version is touched, and stops at one in those namespaces (`traefik.`, `tugra.`, `io.tugra.`). A key outside printable ASCII is refused too: Traefik folds case by Go's rules.
  */
 import { shq } from "./deploy-script";
 import { composeUpGuard } from "./image-fallback";
 
-const FORMAT = `{{range $k, $v := .Config.Labels}}{{println $k}}{{end}}`;
+const KEYS = `{{range $k, $v := .Config.Labels}}{{println $k}}{{end}}`;
+/** A classic container has the image's compose labels as its own; compose itself always sets them. The value is what matters: any image built by
+ *  compose has them, only one naming the hub's stack or an app's would be counted as a container of it. */
+const IDENTITY = `{{range $k, $v := .Config.Labels}}{{if eq $k "com.docker.compose.project"}}{{println "com.docker.compose.project =" $v}}{{end}}{{end}}`;
 
 /**
  * Checks the images named by `words` (shell words the caller quoted), under `set -e`. One that is not on the server is passed over: nothing here
  * can start it. `proxyLabels`: the instance owner lets this app carry `traefik.*` labels.
  */
-export function imageLabelSteps(words: string, opts: { proxyLabels?: boolean } = {}): string[] {
-  const refused = `^[[:space:]]*${opts.proxyLabels ? "tugra" : "(traefik|tugra)"}\\.|[^ -~]`;
+export function imageLabelSteps(words: string, opts: { proxyLabels?: boolean; hubProject?: string } = {}): string[] {
+  if (opts.hubProject && !/^[a-z0-9][a-z0-9_-]*$/.test(opts.hubProject)) throw new Error("invalid compose project name");
+  const foreign = opts.hubProject ? `|^com\\.docker\\.compose\\.project = (${opts.hubProject}$|tugra_)` : "";
+  const refused = `^[[:space:]]*${opts.proxyLabels ? "(io\\.)?tugra" : "(traefik|(io\\.)?tugra)"}\\.|[^ -~]${foreign}`;
   return [
     `for TUGRA_I in ${words}; do`,
-    `  TUGRA_L=$(docker image inspect -f '${FORMAT}' "$TUGRA_I" 2>/dev/null) || continue`,
+    `  TUGRA_L=$(docker image inspect -f '${KEYS}${opts.hubProject ? IDENTITY : ""}' "$TUGRA_I" 2>/dev/null) || continue`,
     `  TUGRA_L=$(printf '%s\\n' "$TUGRA_L" | LC_ALL=C grep -Ei '${refused}' | head -n 1 | LC_ALL=C tr -cd ' -~' | cut -c 1-100)`,
     `  if [ -n "$TUGRA_L" ]; then printf 'TUGRA: the image %s carries the label %s, which would change the routing or the bookkeeping of this server - refusing to run it. Use an image without it${opts.proxyLabels ? "" : ", or ask the instance owner to allow proxy labels for this app"}\\n' "$TUGRA_I" "$TUGRA_L"; exit 1; fi`,
     "done",

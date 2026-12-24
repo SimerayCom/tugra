@@ -52,7 +52,7 @@ echo "docker $*" >> "$SHIM_LOG"
 last="\${@: -1}"
 case "$1" in
   inspect) case "$*" in *Labels*) [ "$last" = hubcid ] && { echo "\${SHIM_HUB_LABEL-0.1.0-beta.20}"; exit 0; }; echo ""; exit 0 ;; esac ;;
-  ps) case "$*" in *service=hub-api*) [ -n "$SHIM_NO_HUB" ] || echo hubcid ;; esac; exit 0 ;;
+  ps) case "$*" in *service=hub-api*) [ -n "$SHIM_NO_HUB" ] || echo "hubcid \${SHIM_HUB_NAME:-tugra-hub-api-1}" ;; esac; exit 0 ;;
   compose)
     case "$*" in
       *" config --images"*) [ -n "$SHIM_IMAGES_PARTIAL_FAIL" ] && { printf 'ghcr.io/simeraycom/tugra-hub:0.1.0-beta.20\\n'; exit 1; }; [ -n "$SHIM_IMAGES_FAIL" ] && exit 1; printf '%b' "\${SHIM_IMAGES_LIST-x\\\\n}"; exit 0 ;;
@@ -265,6 +265,10 @@ describe("stackcheck.sh (the install agrees on the release before anything is ch
       expect(v.rc).toBe(1);
       expect(v.out).toContain("error=stack-mismatch:compose");
     }
+  });
+
+  it("a container that only has the hub's labels (from its image) is not the hub that is serving", () => {
+    for (const n of ["tugra_clx1", "brave_curie", "tugra_x-probe-7"]) expect(verify(repo(), { SHIM_HUB_NAME: n }).out).toContain("stack-mismatch:hub");
   });
 
   it("EVERY required service must name an image of this release: a missing service, another tag or an untagged image is refused (any repository, any pin)", () => {

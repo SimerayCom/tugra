@@ -187,3 +187,24 @@ describe("composeImagesSteps", () => {
     for (const part of ["config", "build", "config --images"]) expect(s.indexOf(`-f f ${part} 'job'`)).toBeGreaterThan(s.indexOf(`-f f ${part}${part === "build" ? "\n" : ")"}`));
   });
 });
+
+describe("the compose identity of an image that `docker run` starts", () => {
+  // the stand-in prints what the format asks for: keys, and the project line only when the check wants it
+  const check = (project: string, hubProject?: string) => {
+    has("img:1", ["com.docker.compose.project", "com.docker.compose.service", ...(hubProject ? [`com.docker.compose.project = ${project}`] : [])]);
+    return run(["set -e", ...imageLabelSteps("'img:1'", { hubProject }), "echo GO"].join("\n"));
+  };
+  it("an image compose built for any project runs; one that names the hub's stack or an app's does not", () => {
+    for (const p of ["shop", "tugra-site", "mytugra", "tugras"]) expect(check(p, "tugra").out).toBe("GO\n");
+    for (const p of ["tugra", "tugra_abc"]) expect(check(p, "tugra").status).toBe(1);
+    expect(check("panel", "panel").status).toBe(1);
+  });
+  it("compose sets these labels itself, so there they are not looked at", () => {
+    expect(composeImagesSteps((g = "") => `docker compose ${g}`, { forced: false, build: true }).join("\n")).not.toContain("com.docker.compose");
+    expect(buildRunScript({ id: "abc", name: "a", source: "GIT", gitUrl: null, buildType: "DOCKERFILE", env: {}, exposeMode: "none" } as unknown as AppSpec, "v1", false)).toContain('"com.docker.compose.project"');
+  });
+  it("io.tugra.* is Tugra's too", () => {
+    has("img:1", ["io.tugra.refresh"]);
+    expect(run(["set -e", ...imageLabelSteps("'img:1'", { proxyLabels: true })].join("\n")).status).toBe(1);
+  });
+});

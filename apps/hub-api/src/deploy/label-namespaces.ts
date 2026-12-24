@@ -7,6 +7,7 @@
 export const RESERVED_LABEL_PREFIXES = [
   "traefik.",
   "tugra.",
+  "io.tugra.",
   "com.docker.compose.",
   "com.docker.swarm.",
   "com.docker.stack.",
@@ -16,6 +17,7 @@ export const RESERVED_LABEL_PREFIXES = [
 export const LABEL_NAMESPACE_WHY: Record<string, string> = {
   "traefik.": "owned by Tugra's ingress routing and would hijack shared proxy routes",
   "tugra.": "Tugra's own bookkeeping labels",
+  "io.tugra.": "Tugra's own bookkeeping labels",
   "com.docker.compose.": "Docker Compose project/service identity",
   "com.docker.swarm.": "Docker Swarm service identity",
   "com.docker.stack.": "Docker stack identity",

@@ -8,6 +8,7 @@
  * streams straight to the destination; only a small size line comes back.
  */
 
+import { PROBE_NAME } from "../common/compose-members";
 import {
   dbContainerName,
   type DbCredentials,
@@ -742,7 +743,7 @@ function redisRestoreLines(engine: "REDIS" | "KEYDB", name: string, password: st
     `if [ "$aof" = yes ]; then`,
     `  img=$(docker inspect -f '{{.Config.Image}}' ${name})`,
     // the old append-only files: loaded at start instead of the dump (Redis 7 keeps them in a directory, older servers in one file)
-    `  docker run --rm --network none --volumes-from ${name} --entrypoint sh "$img" -c '[ -z "$2" ] || rm -rf -- "$1/$2"; rm -f -- "$1/$3"' sh "$dir" "$adir" "$afile"`,
+    `  docker run --rm ${PROBE_NAME} --network none --volumes-from ${name} --entrypoint sh "$img" -c '[ -z "$2" ] || rm -rf -- "$1/$2"; rm -f -- "$1/$3"' sh "$dir" "$adir" "$afile"`,
     `  docker run -d --name ${helper} --network none --volumes-from ${name} "$img" ${server} --dir "$dir" --dbfilename "$dbf" --appendonly no --save '' --appendfilename "$afile" \${adir:+--appenddirname "$adir"} >/dev/null`,
     `  ok=0; for i in $(seq 1 600); do if docker exec ${helper} ${cli} PING 2>&1 | grep -q PONG; then ok=1; break; fi; [ "$(docker inspect -f '{{.State.Running}}' ${helper} 2>/dev/null)" = true ] || break; sleep 1; done; [ "$ok" = 1 ] || { echo "${engine} could not load the dump" >&2; exit 1; }`,
     `  docker exec ${helper} ${cli} CONFIG SET appendonly yes | grep -q OK || { echo "${engine} could not turn the append-only file on" >&2; exit 1; }`,
