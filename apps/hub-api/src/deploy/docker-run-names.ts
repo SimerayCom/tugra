@@ -197,3 +197,21 @@ export function dockerFlagNames(flag: string, value: string): string[] | null {
       return null;
   }
 }
+
+/**
+ * The value of a `docker run` flag as Tugra writes it on the command line. A `--mount` or a long `--network` is written again from the
+ * fields the gate judged, quoted only where Go's reader needs it, so nothing but those fields reaches Docker. A value that cannot be read
+ * stays as it is: the gate has refused it, and for an app the owner allowed host-level options Docker gives the answer.
+ */
+export function canonicalOptionValue(flag: string, value: string): string {
+  const mount = flag === "--mount";
+  if (!mount && !((flag === "--network" || flag === "--net") && LONG_FORM.test(value))) return value;
+  try {
+    return csvRecord(mount ? value.trim() : value)
+      .map((f) => (/[",]|^\s/.test(f) ? `"${f.replace(/"/g, '""')}"` : f))
+      .join(",");
+  } catch (e) {
+    if (e instanceof DockerOptionSyntaxError) return value;
+    throw e;
+  }
+}

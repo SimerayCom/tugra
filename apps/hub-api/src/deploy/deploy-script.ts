@@ -4,6 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
+import { canonicalOptionValue } from "./docker-run-names";
 import { hostBindGuardSteps } from "./host-bind-guard";
 import { netRawFlags } from "./net-raw";
 import { SECRETS_ID_ARG, SECRET_ARG_FLAGS, isSecretBuildVar, secretMountSteps, secretsCacheId } from "./build-secret-args";
@@ -716,7 +717,15 @@ export function sayName(v: string): string {
  * unpredictably. Empty/whitespace/null → "".
  */
 export function dockerOptionsArgs(raw: string | null | undefined): string {
-  return tokenizeDockerOptions(raw).map(shq).join(" ");
+  const tokens = tokenizeDockerOptions(raw);
+  return tokens
+    .map((t, i) => {
+      const glued = /^(--mount|--network|--net)=([^]*)$/.exec(t);
+      if (glued) return `${glued[1]}=${canonicalOptionValue(glued[1], glued[2])}`;
+      return i > 0 && !t.startsWith("-") ? canonicalOptionValue(tokens[i - 1], t) : t;
+    })
+    .map(shq)
+    .join(" ");
 }
 
 /** Split a raw `dockerOptions` string into shell words (respecting single/double quotes + backslash

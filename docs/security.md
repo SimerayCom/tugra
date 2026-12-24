@@ -173,12 +173,13 @@ Every container Tugra runs for an app shares Docker networks with other apps and
   excused by an exception or a grace window.
 - **What an app's Docker options may not do.** The free-form Docker options of an app refuse `--device`, host namespaces, `--privileged`,
   the Docker socket (`--use-api-socket` included), system folders (`/etc`, `/root`, `/home`, `/var` and the like), relative mount sources,
-  volume driver options, `--cidfile`, a `--security-opt` that turns confinement off, reads a seccomp profile from a file or changes the
+  volume driver options, a flag Tugra does not know, `--cidfile`, a `--security-opt` that turns confinement off, reads a seccomp profile from a file or changes the
   SELinux type, a volume whose name starts with `tugra-` / `tugra_` unless it is the app's own, another app's private image, a word that
   belongs to no flag, and Tugra-managed networks other than the ones an app reaches through its own settings. The check runs when the
   options are saved and again at every deploy, so options stored earlier that it refuses stop the next deploy with the reason (a clone that
   names a volume of the app it came from included). Only the instance owner can allow this class for an app, with the *Allow privileged host
-  options and raw sockets* setting. What stays allowed is a trust decision: any other volume name (volumes Tugra did not create carry no
+  options and raw sockets* setting. A variable without a value (`-e NAME`) is refused for everyone: Docker would
+  copy it from the agent's own environment. What stays allowed is a trust decision: any other volume name (volumes Tugra did not create carry no
   owner Tugra could check) and any host folder outside the system folders. On a shared server, give the app configuration permission only to
   people you trust with its files.
 - **Where an app's host folders really lead.** Before an app that binds host folders is started by a deploy or a rollback, the server

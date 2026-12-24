@@ -50,7 +50,7 @@ export function validateHostMounts(mounts: unknown): HostMount[] {
 const VALUE_FLAGS = new Set([
   "-v", "--volume", "--volumes-from", "--mount", "--device", "--device-cgroup-rule", "--cap-add",
   "--network", "--net", "--pid", "--ipc", "--uts", "--userns", "--cgroupns",
-  "--security-opt", "--cgroup-parent", "--label", "-l", "--volume-driver",
+  "--security-opt", "--cgroup-parent", "--label", "-l", "--volume-driver", "--env", "-e",
   // names the container answers to (see reserved-names.ts)
   "--hostname", "-h", "--network-alias", "--net-alias", "--link", "--add-host", "--domainname", "--dns-search",
 ]);
@@ -193,6 +193,26 @@ const BOOL_LONG: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The long flags of `docker run` (docker/cli opts.go, create.go, run.go). One that is not here is refused: Docker keeps adding flags, and a
+ * new one can hand over the server (`--use-api-socket` did). The ones that must not be used are here too; the gate names each with its reason.
+ */
+const KNOWN_LONG: ReadonlySet<string> = new Set([
+  ...BOOL_LONG,
+  ...(
+    "add-host annotation attach blkio-weight blkio-weight-device cap-add cap-drop cgroup-parent cgroupns cidfile cpu-count cpu-percent " +
+    "cpu-period cpu-quota cpu-rt-period cpu-rt-runtime cpu-shares cpus cpuset-cpus cpuset-mems detach-keys device device-cgroup-rule " +
+    "device-read-bps device-read-iops device-write-bps device-write-iops dns dns-opt dns-option dns-search domainname entrypoint env env-file " +
+    "expose gpus group-add health-cmd health-interval health-retries health-start-interval health-start-period health-timeout hostname " +
+    "io-maxbandwidth io-maxiops ip ip6 ipc isolation kernel-memory label label-file link link-local-ip log-driver log-opt mac-address memory " +
+    "memory-reservation memory-swap memory-swappiness mount name net net-alias network network-alias oom-score-adj pid pids-limit platform " +
+    "publish pull restart runtime security-opt shm-size stop-signal stop-timeout storage-opt sysctl tmpfs ulimit umask user userns uts volume " +
+    "volume-driver volumes-from workdir"
+  )
+    .split(" ")
+    .map((f) => `--${f}`),
+]);
+
+/**
  * What is wrong with the options read as pflag reads them (a value flag owns the next word whatever it looks like), or null: a word that
  * belongs to no flag (Docker takes it as the image to run, and the app's own image as its command), or a last flag without its value
  * (Docker gives it the next thing Tugra writes on the command line, down to the image).
@@ -273,8 +293,10 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
   const tokens = tokenizeOrThrow(raw);
   const lineProblem = allow ? null : commandLineProblem(tokens);
 
+  let unknown: string | null = null;
   for (const { name, val } of walkFlags(tokens)) {
     if (name.startsWith("--") && name !== "--" && !LONG_FLAG_NAME.test(name)) throw disallowed(`"${showName(name)}" is not a Docker flag name`);
+    if (name.startsWith("--") && name !== "--" && !KNOWN_LONG.has(name)) unknown ??= name;
     // The container name is Tugra's whatever value follows: said before any name rule judges the value (a value written after a space
     // would otherwise read as an empty name).
     if (name === "--name") throw disallowed("--name (the container name is managed by Tugra)");
@@ -429,6 +451,11 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
         // remove) and the Traefik service binding. Overriding it detaches the app from its own controls and
         // lets one app squat another's managed name.
         throw disallowed("--name (the container name is managed by Tugra)");
+      case "-e":
+      case "--env":
+        // Without a value Docker copies the variable from the environment it runs in: the agent's, its enrollment token included.
+        if (val !== "" && !/^[^=]+=/.test(val)) throw disallowed(`${name} "${showName(val)}" needs a value (NAME=value)`);
+        break;
       case "--env-file":
         // `docker run --env-file <path>` reads a host file into the container env at run time, so an
         // arbitrary path (e.g. an agent-host secrets file) would be disclosed into the app's environment.
@@ -436,4 +463,5 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
     }
   }
   if (lineProblem !== null) throw disallowed(lineProblem);
+  if (unknown !== null && !allow) throw disallowed(`"${showName(unknown)}" is not a flag Tugra knows (${OWNER_ONLY})`);
 }
