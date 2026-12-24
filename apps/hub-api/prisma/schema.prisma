@@ -589,6 +589,8 @@ model Server {
   cleanupCacheKeepGb   Int? // the server's own build cache limit for a cleanup (GB); null = 10
   cleanupJournalKeepMb Int? // the server's own systemd journal limit for a cleanup (MB); null = 500
   cleanupImagesKeep    Int? // rollback images an app on this server keeps when it sets no number of its own; null = 5
+  cleanupAskFirst      Boolean @default(false) // the scheduled and disk-triggered cleanup only prepares a preview and waits for approval
+  cleanupPending       Json? // the preview waiting for approval (server-ops/cleanup-preview.ts CleanupPreview); null = nothing waits
   bulkProtected Boolean @default(false) // fleet-wide operations (bulk commands, OS updates, scheduled cleanup, agent rollouts) leave this server alone
   // The last OS update check (manual, fleet or the daily scheduled one): when, how many updates and how many of them security updates
   // (null where the package manager does not say), and why it could not tell (a short code) when it failed. Read-only facts, nothing applied.
@@ -1961,6 +1963,7 @@ model Application {
   favicon                      AppFavicon?
   logDrains                    LogDrain[]
   createdAt                    DateTime             @default(now())
+  imageScans ImageScan[]
 
   @@unique([serverId, containerAlias])
   @@unique([registryId, pushImageName])
@@ -3746,4 +3749,60 @@ model PolicyException {
   revokedBy String?
 
   @@index([appId])
+}
+
+// Known vulnerabilities in the images apps run (image-scan/). Off until the instance owner turns it on: the hub then downloads the public
+// advisory files. Nothing about an install is sent anywhere.
+model ImageScanSettings {
+  id        String   @id @default("singleton")
+  enabled   Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+}
+
+// One downloaded advisory file (OSV, per distribution) and the releases of it the hub keeps.
+model VulnFeed {
+  id         String    @id // "Alpine" | "Debian"
+  etag       String?
+  ecosystems String[]  @default([]) // releases taken from the file: "Debian:12"
+  records    Int       @default(0)
+  fetchedAt  DateTime? // when the kept advisories were last known to be the current file
+  attemptAt  DateTime?
+  error      String? // closed code of the last failed attempt; null after a good one
+}
+
+model VulnAdvisory {
+  ecosystem  String
+  name       String // source package
+  advisories Json // Advisory[] (image-scan/osv.ts)
+
+  @@id([ecosystem, name])
+}
+
+// The packages of one container's image and the advisories open for them. The package list is kept, so a new advisory file is matched
+// without asking the server again.
+model ImageScan {
+  id            String      @id @default(cuid())
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  applicationId String
+  serverId      String
+  container     String
+  containerId   String // the container that was read: another id is another image, read again
+  imageId       String?
+  distro        String      @default("")
+  release       String      @default("")
+  status        String // ok | uncovered | empty | failed
+  packages      Json        @default("[]") // OsPackage[]
+  packageCount  Int         @default(0)
+  critical      Int         @default(0)
+  high          Int         @default(0)
+  medium        Int         @default(0)
+  low           Int         @default(0)
+  unknown       Int         @default(0)
+  fixable       Int         @default(0)
+  findings      Json        @default("[]") // Finding[], worst first, capped
+  readAt        DateTime // when the packages were read (or the attempt failed)
+  matchedAt     DateTime? // the advisory file's time the findings are from
+
+  @@unique([applicationId, container])
+  @@index([serverId])
 }

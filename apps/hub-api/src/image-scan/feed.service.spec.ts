@@ -1,0 +1,66 @@
+import { FeedDownloadError, withFeedFile } from "./feed-download";
+import { FEED_REFRESH_MS, VulnFeedService } from "./feed.service";
+import * as osv from "./osv";
+
+jest.mock("./feed-download", () => ({ ...jest.requireActual("./feed-download"), withFeedFile: jest.fn() }));
+const file = withFeedFile as jest.MockedFunction<typeof withFeedFile>;
+
+const record = (n: number) =>
+  Buffer.from(JSON.stringify({ id: `DEBIAN-CVE-2025-${1000 + n}`, affected: [{ package: { name: "openssl", ecosystem: "Debian:12" }, ranges: [{ type: "ECOSYSTEM", events: [{ introduced: "0" }, { fixed: "2" }] }] }] }));
+
+function world(records: number) {
+  const feeds = new Map<string, any>();
+  let advisories: any[] = [{ ecosystem: "Debian:12", name: "old", advisories: [] }];
+  const db: any = {
+    vulnFeed: {
+      findUnique: async ({ where }: any) => feeds.get(where.id) ?? null,
+      upsert: async ({ where, create, update }: any) => void feeds.set(where.id, feeds.has(where.id) ? { ...feeds.get(where.id), ...update } : { ecosystems: [], etag: null, fetchedAt: null, error: null, ...create }),
+      update: async ({ where, data }: any) => void feeds.set(where.id, { ...feeds.get(where.id), ...data }),
+    },
+    vulnAdvisory: { deleteMany: async () => void (advisories = []), createMany: async ({ data }: any) => void advisories.push(...data) },
+    $transaction: async (fn: any) => fn(db),
+  };
+  jest.spyOn(osv, "zipEntries").mockImplementation(async function* () {
+    for (let i = 0; i < records; i++) yield { name: `${i}.json`, data: record(i) };
+  });
+  file.mockImplementation(async (_url, _etag, use) => ({ etag: '"v1"', result: await use({ size: 0, read: async () => Buffer.alloc(0) }) }));
+  return { svc: new VulnFeedService(db), feeds, kept: () => advisories };
+}
+
+describe("VulnFeedService", () => {
+  afterEach(() => jest.restoreAllMocks());
+  beforeEach(() => file.mockReset());
+
+  it("keeps the wanted releases' advisories and asks again only after a day", async () => {
+    const w = world(1200);
+    const t0 = new Date("2026-12-24T00:00:00Z");
+    expect(await w.svc.refresh("Debian", ["Debian:12"], t0)).toBe(true);
+    expect(w.kept()).toHaveLength(1);
+    expect(w.kept()[0].advisories).toHaveLength(1200);
+    expect(await w.svc.refresh("Debian", ["Debian:12"], new Date(t0.getTime() + 1000))).toBe(false);
+    expect(file).toHaveBeenCalledTimes(1);
+    file.mockResolvedValueOnce(null); // not changed
+    expect(await w.svc.refresh("Debian", ["Debian:12"], new Date(t0.getTime() + FEED_REFRESH_MS + 1))).toBe(false);
+    expect(file).toHaveBeenLastCalledWith(expect.any(String), '"v1"', expect.any(Function));
+  });
+
+  it("downloads the whole file again for a release seen for the first time", async () => {
+    const w = world(1200);
+    await w.svc.refresh("Debian", ["Debian:12"]);
+    await w.svc.refresh("Debian", ["Debian:12", "Debian:13"]);
+    expect(file).toHaveBeenLastCalledWith(expect.any(String), null, expect.any(Function));
+  });
+
+  it("keeps the old advisories when a file is broken, too short or cannot be fetched, and says why", async () => {
+    const short = world(3);
+    expect(await short.svc.refresh("Debian", ["Debian:12"])).toBe(false);
+    expect(short.kept()).toEqual([{ ecosystem: "Debian:12", name: "old", advisories: [] }]);
+    expect(short.feeds.get("Debian").error).toBe("damaged");
+    const down = world(1200);
+    file.mockRejectedValue(new FeedDownloadError("no-space"));
+    expect(await down.svc.refresh("Debian", ["Debian:12"])).toBe(false);
+    expect(down.feeds.get("Debian").error).toBe("no-space");
+    await down.svc.refresh("Debian", ["Debian:12"]);
+    expect(file).toHaveBeenCalledTimes(1 + 1); // one per world: a failure waits before the next try
+  });
+});

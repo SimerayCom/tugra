@@ -85,11 +85,18 @@ const REVIEWED: Record<string, Reviewed> = {
     why: "the DNS forward (iptables / the host's own listener) is installed and removed in the host namespaces: `hostNamespaces: true` on both execs",
   },
   "coolify-inplace/inplace-service-scripts.ts": { how: "daemon", why: "host folders are tested through the daemon (tugra_host_test), volumes are created by it" },
+  "coolify-cleanup/coolify-cleanup.service.ts": { how: "host-namespaces", why: "/data/coolify is listed, packed and removed through onHostNamespaces; only the upload of the packed file runs in the agent's own container (it carries the storage keys)" },
   "coolify-cleanup/remnant-scan.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-cleanup.service.ts"], why: "/data/coolify is read in the host namespaces" },
   "coolify-cleanup/remnant-remove.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-cleanup.service.ts"], why: "/data/coolify is removed in the host namespaces" },
   "coolify-cleanup/retire-key-scripts.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-retire.service.ts"], why: "/root/.ssh/authorized_keys and sshd on the server, and Coolify's keys in /data/coolify on the Coolify host, are the hosts' own" },
   "coolify-cleanup/retire-scripts.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-retire.service.ts"], why: "Coolify's database container and /data/coolify are read, backed up and archived in the host namespaces" },
   "backups/backup-script.ts": { how: "inside", why: "`docker exec` into the database container" },
+  "server-ops/cleanup-preview.ts": {
+    how: "host-namespaces",
+    via: ["server-ops/cleanup-runner.service.ts"],
+    why: "the journal's size (journalctl) is read in the host namespaces; the rest of the preview is docker commands",
+  },
+  "image-scan/packages.ts": { how: "daemon", why: "/etc/os-release is the image's own file: it is copied out of the container with docker cp, never read from the host" },
   "migration-runs/steps/cutover/dark-probe.ts": {
     how: "host-network",
     via: ["migration-runs/steps/cutover/tls-preissue.handler.ts"],
