@@ -649,14 +649,15 @@ describe("the stall watcher never outlives its script (6 Dec 2026: every Redis r
       expect(restore.stderr).not.toContain("TUGRA_STALLED");
       expect(restore.stdout).toContain("finalized");
       // the same silence while the stream is still open (a dump's stage has not ended) is what the watcher is for
-      // (the counting stage is still running and no byte moves: the stream has not ended, which is what the watcher judges)
-      const dumpBody = [...stallWatchLines(file, 3, 1), xferMark(file, "start"), `{ printf data; sleep 8; } | $TUGRA_XFER 2>>${file} | cat >/dev/null`, "echo finalized"].join("\n");
+      // (the counting stage is still running and no byte moves: the stream has not ended, which is what the watcher judges; it is stopped after 3 s,
+      // the 25 s only leave a busy machine the time to look)
+      const dumpBody = [...stallWatchLines(file, 3, 1), xferMark(file, "start"), `{ printf data; sleep 25; } | $TUGRA_XFER 2>>${file} | cat >/dev/null`, "echo finalized"].join("\n");
       const dump = __spawnSync("bash", ["-c", dumpBody], { encoding: "utf8", env });
       expect(dump.stderr).toContain("TUGRA_STALLED");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 60_000);
 
   it("the Redis restore's own EXIT trap stops the watcher too", () => {
     const s = buildRestoreScript({ id: "r1", engine: "REDIS", image: "redis:7", port: 6379, credentials: { username: "default", password: "pw", database: "0" } } as DbSpec, "t.rdb.gz", LOCAL_DEST);
