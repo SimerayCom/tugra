@@ -88,6 +88,7 @@ export const APP_MOVE_BLOCKER_CODES = [
   "migration_import_active",
   "alias_conflict",
   "network_alias_conflict",
+  "option_names_taken",
   "ports_conflict",
   "extra_port_address_missing",
   "target_volume_exists",

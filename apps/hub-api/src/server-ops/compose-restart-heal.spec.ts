@@ -71,7 +71,7 @@ describe("buildComposeRestartHealScript (real shell, fake docker)", () => {
     // state file: <id> <project> <service> <oneoff> <policy>
     writeFileSync(
       join(dir, "state"),
-      ["c1 tugra_a1 meilisearch False no", "c2 tugra_a1 web False unless-stopped", "c3 tugra_a1 web True no", "c4 tugra_a1 db False ", "c5 tugra_zz web False no"].join("\n") + "\n",
+      ["c1 tugra_a1 meilisearch False no", "c2 tugra_a1 web False unless-stopped", "c3 tugra_a1 web True no", "c4 tugra_a1 db False ", "c5 tugra_zz web False no", "c6 tugra_a1 web False no tugra_other"].join("\n") + "\n",
     );
     writeFileSync(
       join(dir, "docker"),
@@ -81,7 +81,7 @@ case "$1" in
   ps)
     shift; proj=; svc=; one=
     while [ $# -gt 0 ]; do case "$1" in --filter) shift; case "$1" in label=com.docker.compose.project=*) proj="\${1#*=}"; proj="\${proj#*=}";; label=com.docker.compose.service=*) svc="\${1#*=}"; svc="\${svc#*=}";; label=com.docker.compose.oneoff=*) one="\${1#*=}"; one="\${one#*=}";; esac;; esac; shift; done
-    awk -v p="$proj" -v s="$svc" -v o="$one" '$2==p && $3==s && $4==o {print $1}' "$S";;
+    awk -v p="$proj" -v s="$svc" -v o="$one" '$2==p && $3==s && $4==o {print $1, ($6 ? $6 : p "-" s "-1")}' "$S";;
   inspect) awk -v id="$4" '$1==id {print $5}' "$S";;
   update) echo "update $*" >> "$(dirname "$0")/calls"; awk -v id="$4" '{ if ($1==id) $5="unless-stopped"; print }' "$S" > "$S.n" && mv "$S.n" "$S";;
   *) echo "unexpected docker $*" >> "$(dirname "$0")/calls"; exit 1;;
@@ -106,6 +106,7 @@ esac
     expect(st).toContain("c4 tugra_a1 db False unless-stopped");
     expect(st).toContain("c3 tugra_a1 web True no"); // compose run one-off untouched
     expect(st).toContain("c5 tugra_zz web False no"); // not in the targets
+    expect(st).toContain("c6 tugra_a1 web False no tugra_other"); // another app's container, whose image has these labels
     const second = run(script);
     expect(parseHealed(second.stdout)).toBe(0); // nothing left to heal
     expect(calls().split("\n").filter((l) => l.startsWith("update"))).toHaveLength(2);

@@ -29,7 +29,7 @@ const opCmd = (sub: string): string => `${composeEnv()}docker compose -p tugra_a
 // A file-driven lifecycle command runs ONLY against a validated artifact (marker = the file's sha256); otherwise it acts on the
 // stack's Docker objects by their Compose labels. Both branches are in every lifecycle script.
 const GATE = `if [ -f '/etc/tugra/compose/abc/.validated' ] && [ -f '/etc/tugra/compose/abc/docker-compose.yml' ] && [ "$(sha256sum '/etc/tugra/compose/abc/docker-compose.yml' 2>/dev/null | cut -d' ' -f1)" = "$(cat '/etc/tugra/compose/abc/.validated' 2>/dev/null)" ]; then`;
-const LABELS = "docker ps -aq --filter label=com.docker.compose.project=tugra_abc --filter label=com.docker.compose.project.working_dir='/etc/tugra/compose/abc'";
+const LABELS = "docker ps -a --filter label=com.docker.compose.project.working_dir='/etc/tugra/compose/abc' --filter 'label=com.docker.compose.project=tugra_abc'";
 const op = (sub: string): string => `${ENVF_PRE}\n${GATE}\n  ${opCmd(sub)}`;
 
 // The suite is about the OTHER override features: its apps use an owner who opted in to raw sockets (no NET_RAW drop is stamped, see net-raw.ts and net-raw.spec.ts for the default path).
@@ -53,7 +53,7 @@ describe("compose-script", () => {
     const s = buildComposeUpScript(base);
     expect(s).toContain("mkdir -p /etc/tugra/compose/abc");
     expect(s).toContain("base64 -d > /etc/tugra/compose/abc/docker-compose.next.yml"); // written beside the active artifact, published only after the deploy succeeded
-    expect(s).toContain("docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml --env-file /etc/tugra/compose/abc/.env up -d --remove-orphans");
+    expect(s).toContain("docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml --env-file /etc/tugra/compose/abc/.env up -d --pull never --remove-orphans");
     expect(s).toContain("docker compose -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml --env-file /etc/tugra/compose/abc/.env ps");
     // the base64 decodes back to the compose YAML
     const m = s.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose\/abc\/docker-compose\.next\.yml/);
@@ -66,16 +66,17 @@ describe("compose-script", () => {
 
   it("force deploy (noCache) re-pulls images with --pull always", () => {
     const forced = buildComposeUpScript(base, true);
-    expect(forced).toContain("up -d $TUGRA_PULL --remove-orphans");
+    // the pull is a step of its own: `up` runs the images whose labels were checked, and asks no registry again
     expect(forced).toContain('TUGRA_PULL="--pull always"');
-    expect(buildComposeUpScript(base, false)).toContain("up -d --remove-orphans");
+    expect(forced).toContain('if [ -n "$TUGRA_PULL" ] || ! docker image inspect "$TUGRA_I"');
+    for (const s of [forced, buildComposeUpScript(base, false)]) expect(s).toContain("up -d --pull never --remove-orphans");
     expect(buildComposeUpScript(base, false)).not.toContain("--pull always");
   });
 
   it("writes NO Traefik override when the app has no domain/web service (regression)", () => {
     const s = buildComposeUpScript(base);
     expect(s).not.toContain("docker-compose.tugra.yml");
-    expect(s).not.toContain("traefik");
+    expect(s.replace("(traefik|(io\\.)?tugra)", "")).not.toContain("traefik"); // (the check of the images' labels names it)
   });
 
   it("layers a label-only override joining the web service to the proxy when magic-exposed", () => {
@@ -90,7 +91,7 @@ describe("compose-script", () => {
     // override file is written and layered with a second -f, before the user file's -f
     expect(s).toContain("base64 -d > /etc/tugra/compose/abc/docker-compose.tugra.yml");
     expect(s).toContain(
-      "docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml -f /etc/tugra/compose/abc/docker-compose.tugra.yml --env-file /etc/tugra/compose/abc/.env up -d --remove-orphans",
+      "docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml -f /etc/tugra/compose/abc/docker-compose.tugra.yml --env-file /etc/tugra/compose/abc/.env up -d --pull never --remove-orphans",
     );
     // the override YAML targets the web service with the proxy network + Traefik labels
     const m = s.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose\/abc\/docker-compose\.tugra\.yml/);
@@ -278,7 +279,7 @@ describe("compose-script", () => {
   });
 
   it("buildContainersScript: compose by project label, single by exact name", () => {
-    expect(buildContainersScript(base)).toContain("--filter label=com.docker.compose.project=tugra_abc");
+    expect(buildContainersScript(base)).toContain("--filter 'label=com.docker.compose.project=tugra_abc'");
     const img: AppSpec = { ...base, source: "IMAGE", composeFile: undefined };
     expect(buildContainersScript(img)).toContain("--filter name=^tugra_abc$");
   });
@@ -441,7 +442,7 @@ describe("lifecycle ops target the right compose file (pasted vs git)", () => {
     // (deployed before this existed) is acted on by its Compose labels, never by reading the repository's own file
     const stop = buildComposeStopScript(git);
     expect(stop).toContain("[ -f '/etc/tugra/compose-git/abc/.validated' ] && [ -f '/etc/tugra/compose-git/abc/rendered.yml' ]");
-    expect(stop).toContain("docker ps -aq --filter label=com.docker.compose.project=tugra_abc");
+    expect(stop).toContain("docker ps -a --filter 'label=com.docker.compose.project=tugra_abc'");
     expect(stop).not.toContain("src/deploy/stack.yaml");
   });
 });

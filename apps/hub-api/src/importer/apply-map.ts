@@ -161,6 +161,7 @@ export function foreignDbToCreateInput(db: ForeignDb, opts: { serverId: string; 
 const RESERVED_NS_REASON: Record<string, ImportReasonCode> = {
   "traefik.": "label_reserved_traefik",
   "tugra.": "label_reserved_tugra",
+  "io.tugra.": "label_reserved_io_tugra",
   "com.docker.compose.": "label_reserved_compose",
   "com.docker.swarm.": "label_reserved_swarm",
   "com.docker.stack.": "label_reserved_stack",

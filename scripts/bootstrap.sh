@@ -92,8 +92,9 @@ if [ "$_doctor" = 1 ]; then
   if [ -f "$DIR/scripts/install.sh" ]; then _found="$DIR"
   elif [ -f "$HOME/tugra/scripts/install.sh" ]; then _found="$HOME/tugra"
   elif [ "${TUGRA_DOCTOR_DOCKER_LOOKUP:-1}" != 0 ] && command -v docker >/dev/null 2>&1; then
+    # a container started from an app's image has the labels of that image, so the name must be one the stack gives;
     # compose records the directory of the compose file (<checkout>/deploy) on every container it started
-    _cid="$(docker ps -aq --filter label=com.docker.compose.project=tugra 2>/dev/null | head -n 1 || true)"
+    _cid="$(docker ps -a --filter label=com.docker.compose.project=tugra --format '{{.ID}} {{.Names}}' 2>/dev/null | awk '$2 ~ /^tugra[-_](postgres|redis|hub-api|web|agent|tugra-updater)[-_][0-9]+$/ || $2 == "tugra-updater" { print $1 }' | head -n 1 || true)"
     if [ -n "$_cid" ]; then
       _wd="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$_cid" 2>/dev/null || true)"
       if [ -n "$_wd" ] && [ -f "$_wd/../scripts/install.sh" ]; then _found="$(cd "$_wd/.." && pwd)"; fi

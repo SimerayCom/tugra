@@ -17,6 +17,8 @@ import type { TemplateCatalogService } from "../catalog/template-catalog.service
 import { COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER } from "../deploy/compose-git";
 import { composeEnv } from "../deploy/compose-env";
 import { composeContentHash } from "../deploy/compose-effective";
+import { buildComposeUpScript } from "../deploy/compose-script";
+import type { AppSpec } from "../deploy/deploy-script";
 
 /** The project and environment variable tables of an app that inherits none. */
 const NO_ROWS = { findMany: jest.fn(async () => []) };
@@ -2720,6 +2722,19 @@ describe("ApplicationsService", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it("setDockerOptions refuses a volume of another project before anything is written", async () => {
+    const update = jest.fn();
+    const others = [{ dockerOptions: "-v shop_data:/data", networks: [], composeNetworks: null, composeKeptVolumes: [], composeAdopt: null, composeAdoptPrev: null, environment: { projectId: "p2" } }];
+    const run = (row: Record<string, unknown>) => {
+      const prisma = { user: { findUnique: jest.fn().mockResolvedValue(null) }, environment: { findUnique: jest.fn().mockResolvedValue(null) }, application: { findUnique: jest.fn().mockResolvedValue({ ...app, ...row }), findMany: jest.fn().mockResolvedValue(others), update } } as unknown as PrismaService;
+      return make(prisma, { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService, {} as AgentWsServer).setDockerOptions("u1", "app1", "-v shop_data:/x");
+    };
+    await expect(run({})).rejects.toThrow(/volume name is not available/);
+    expect(update).not.toHaveBeenCalled();
+    await run({ allowPrivilegedDockerOptions: true });
+    expect(update).toHaveBeenCalled();
+  });
+
   it("stores custom docker options on setDockerOptions", async () => {
     const update = jest.fn().mockResolvedValue({});
     const prisma = {
@@ -2758,6 +2773,10 @@ describe("ApplicationsService", () => {
       const keep = setup({ allowProxyLabels: true, dockerOptions: "--dns 1.1.1.1" });
       await keep.svc.setAllowProxyLabels("owner", "app1", false);
       expect(keep.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowProxyLabels: false } });
+      // refused for a reason of its own: not this grant's to delete (the next deploy says why)
+      const other = setup({ allowProxyLabels: true, dockerOptions: "--log-driver syslog" });
+      await other.svc.setAllowProxyLabels("owner", "app1", false);
+      expect(other.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowProxyLabels: false } });
       const on = setup({ allowProxyLabels: false, dockerOptions: null });
       await on.svc.setAllowProxyLabels("owner", "app1", true);
       expect(on.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowProxyLabels: true } });
@@ -2768,6 +2787,14 @@ describe("ApplicationsService", () => {
       const t = setup({ allowPrivilegedDockerOptions: true, allowProxyLabels: true, dockerOptions: route });
       await t.svc.setAllowPrivilegedDockerOptions("owner", "app1", false);
       expect(t.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowPrivilegedDockerOptions: false } });
+    });
+
+    it("a compose file with another log driver is saved only with the owner's grant; the grant still lets no host directive in", async () => {
+      const compose = "services:\n  web:\n    image: nginx:1\n    logging: { driver: syslog }\n";
+      const base = { source: "COMPOSE", composeAdopt: null, preDeployCommand: null, postDeployCommand: null };
+      await expect(setup({ ...base, allowPrivilegedDockerOptions: false }).svc.setComposeFile("u1", "app1", compose)).rejects.toThrow(/log driver/);
+      await expect(setup({ ...base, allowPrivilegedDockerOptions: true }).svc.setComposeFile("u1", "app1", compose)).resolves.toBeUndefined();
+      await expect(setup({ ...base, allowPrivilegedDockerOptions: true }).svc.setComposeFile("u1", "app1", `${compose}    privileged: true\n`)).rejects.toThrow(/privileged/);
     });
 
     it("a compose file with traefik.* labels is saved only with the grant (tugra.* never)", async () => {
@@ -3737,7 +3764,7 @@ describe("ApplicationsService", () => {
     } as unknown as AgentWsServer;
     await make(prisma, access, agentWs).deploy("u1", "app1");
     expect(sentCmd).toContain('--secret id=NPM_TOKEN,src="$sd/bs_NPM_TOKEN"');
-    expect(sentCmd).toContain("DOCKER_BUILDKIT=1 docker build");
+    expect(sentCmd).toMatch(/DOCKER_BUILDKIT=1\n[^]*^docker build /m);
     expect(sentCmd).not.toContain("--build-arg 'NPM_TOKEN");
     expect(sentCmd).not.toContain("npm_x");
   });
@@ -4140,6 +4167,30 @@ describe("ApplicationsService", () => {
     await expect(svc.createFromTemplate("u1", "nope", { name: "x", serverId: "s1" })).rejects.toThrow(
       /template not found/,
     );
+  });
+
+  it("a template that hands over the server takes the shell permission as well, installed or cloned", async () => {
+    const create = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ ...app, ...data, id: "n1", createdAt: new Date() }));
+    const find = jest.fn();
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http", proxyBind: "public" }) }, application: { create, findUnique: find } } as unknown as PrismaService;
+    const requirePermission = jest.fn(async (_u: string, _t: string, p: string) => {
+      if (p === "terminal") throw new ForbiddenException("terminal needed");
+    });
+    const access = { requirePermission, membershipPermissions: jest.fn().mockResolvedValue(OWNER_PERMS()) } as unknown as TeamAccessService;
+    const svc = make(prisma, access, {} as AgentWsServer);
+    await expect(svc.createFromTemplate("u1", "portainer", { name: "p", serverId: "s1" })).rejects.toThrow("terminal needed");
+    expect(create).not.toHaveBeenCalled();
+    await svc.createFromTemplate("u1", "wordpress", { name: "blog", serverId: "s1" });
+    await svc.createFromTemplate("u1", "immich", { name: "photos", serverId: "s1" }); // binds /etc/localtime only
+    expect(create).toHaveBeenCalledTimes(2);
+    // the copy keeps the provenance of the template, so it keeps its exceptions
+    const composeFile = "services:\n  portainer:\n    image: x\n";
+    find.mockResolvedValue({ ...app, source: "COMPOSE", templateSlug: "portainer", composeFile, templateComposeHashes: [composeContentHash(composeFile)] });
+    await expect(svc.clone("u1", "app1", {})).rejects.toThrow("terminal needed");
+    await expect(svc.setDeployHooks("u1", "app1", "id", null, "portainer")).rejects.toThrow("terminal needed");
+    // the stored file was edited, the container that runs still holds the socket
+    find.mockResolvedValue({ ...app, source: "COMPOSE", templateSlug: "portainer", composeFile, templateComposeHashes: [] });
+    await expect(svc.setDeployHooks("u1", "app1", "id", null, "portainer")).rejects.toThrow("terminal needed");
   });
 
   it("creates a COMPOSE app from a template with generated secrets in env", async () => {
@@ -5253,7 +5304,7 @@ describe("ApplicationsService", () => {
     const svc = make(prisma, access, agentWs);
     await svc.deploy("u1", "app1");
     expect(cmd).toContain("docker compose -p tugra_app1");
-    expect(cmd).toContain("up -d --remove-orphans");
+    expect(cmd).toContain("up -d --pull never --remove-orphans");
     expect(depUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", imageTag: null }) }),
     );
@@ -6479,7 +6530,7 @@ describe("ApplicationsService compose container membership (container files and 
   it("a `container_name:` of this app's compose file is found in its own label-filtered list", async () => {
     const h = build({ listed: ["tugra_app1-web-1", "my-database"] });
     await expect(resolve(h.svc, "my-database")).resolves.toMatchObject({ subject: "my-database", composeProject: "tugra_app1" });
-    expect(h.sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("--filter label=com.docker.compose.project=tugra_app1 "), "deploy", 30_000);
+    expect(h.sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("--filter 'label=com.docker.compose.project=tugra_app1' "), "deploy", 30_000);
   });
 
   it("another app's or team's container is refused with the same generic message", async () => {
@@ -6893,6 +6944,28 @@ describe("ApplicationsService.clone", () => {
     expect(res.warnings).toEqual(expect.arrayContaining(["cloned_to_server", "cluster_config_reset", "host_mounts_copied"]));
   });
 
+  it("a clone to a server where another project uses a volume its Docker options name is refused and creates nothing", async () => {
+    const run = async (projectId: string) => {
+      const create = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ ...data, id: "clone1", createdAt: new Date() }));
+      const there = { dockerOptions: "-v shop_data:/data", networks: [], composeNetworks: null, composeKeptVolumes: [], composeAdopt: null, composeAdoptPrev: null, environment: { projectId } };
+      const findMany = jest.fn().mockResolvedValue([there]);
+      const prisma = {
+        user: { findUnique: jest.fn().mockResolvedValue(null) },
+        environment: { findUnique: jest.fn().mockResolvedValue({ name: "production", project: { id: "p1", name: "P" } }) },
+        application: { findUnique: jest.fn().mockResolvedValue({ ...src, environmentId: "e1", dockerOptions: "-v shop_data:/x", allowPrivilegedDockerOptions: false }), create, findMany },
+        server: { findUnique: jest.fn().mockResolvedValue({ ...server, id: "s2", teamId: "t1" }) },
+        appIcon: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() },
+        scheduledTask: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
+        volumeBackupPolicy: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
+      } as unknown as PrismaService;
+      const r = await make(prisma, {}, {} as AgentWsServer).clone("u1", "src1", { serverId: "s2" }).then(() => "cloned", (e: Error) => e.message);
+      expect(findMany.mock.calls[0][0].where).toEqual({ serverId: "s2" });
+      return [r, create.mock.calls.length];
+    };
+    expect(await run("p2")).toEqual(["that volume name is not available for this app on this server", 0]);
+    expect(await run("p1")).toEqual(["cloned", 1]);
+  });
+
   it("a cross-server clone resets a cpuset the target can't satisfy (warning), keeps it when it fits or the core count is unknown, and never touches a same-server clone", async () => {
     const run = async (cores: number | null, target: string | undefined, cpuset = "0-5") => {
       const create = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ ...data, id: "clone1", createdAt: new Date() }));
@@ -7120,7 +7193,8 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
     // The up re-clones, re-renders and refuses unless the sha matches what the hub validated.
     const sha = createHash("sha256").update(compose, "utf8").digest("hex");
     expect(deployCalls[1].cmd).toContain(`[ "$TUGRA_SHA" = '${sha}' ]`);
-    expect(deployCalls[1].cmd).toContain("up -d --build");
+    expect(deployCalls[1].cmd).toMatch(/docker compose --progress plain -p tugra_app1 .*\/\.env build --build-arg 'BUILDKIT_CACHE_MOUNT_NS=[0-9a-z]+'\n/);
+    expect(deployCalls[1].cmd).toContain("up -d --pull never --force-recreate");
     expect(d.depUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", commitSha: "a".repeat(40) }) }),
     );
@@ -8795,6 +8869,23 @@ describe("ApplicationsService — git/build settings", () => {
     expect(create.mock.calls[0][0].data).toMatchObject(rest); // shallow / no-cache / build-args / source-commit copy
     // a preview builds a PR author's head: it must never clone submodules or pull LFS with the app's token
     expect(create.mock.calls[0][0].data).toMatchObject({ gitSubmodules: false, gitLfs: false });
+  });
+
+  it("a wireguard-easy app: what is sent has no password in its shell line, what a snapshot and a rollback get is the stored text with its exceptions", () => {
+    const svc = make({} as PrismaService, {}, {} as AgentWsServer);
+    const composeFile = TEMPLATES["wireguard-easy"].composeFile;
+    const spec = (svc as unknown as { toSpec: (a: unknown) => AppSpec }).toSpec({ ...app, source: "COMPOSE", templateSlug: "wireguard-easy", composeFile, templateComposeHashes: [composeContentHash(composeFile)] });
+    expect(spec.composeFile).toBe(composeFile);
+    expect(spec.composeExceptions).toContain("wg-easy|cap_add:SYS_MODULE");
+    const value = "a'; touch /x; '";
+    const sent = buildComposeUpScript({ ...spec, env: { PASSWORD_ADMIN: value } })
+      .match(/[A-Za-z0-9+/=]{200,}/g)!
+      .map((b) => Buffer.from(b, "base64").toString("utf8"))
+      .find((t) => t.includes("dumb-init"))!;
+    const line = sent.slice(sent.indexOf("entrypoint:"), sent.indexOf("dumb-init"));
+    expect(line).toContain("$$_PASSWORD");
+    expect(line).not.toContain("touch /x");
+    expect(sent.slice(0, sent.indexOf("entrypoint:"))).toContain("touch /x"); // the value is in the environment
   });
 
   it("toSpec maps the settings for GIT apps only; inject is DOCKERFILE-gated", () => {
@@ -12090,7 +12181,7 @@ describe("ApplicationsService.buildLocalRunScript (the PM2 in-place move starts 
     expect(s).not.toContain("docker build");
     expect(s).not.toMatch(/docker run[^\n]* -p \d/); // no published port on the host network
     expect(s).not.toContain("--network tugra"); // never the proxy / apps bridge
-    expect(s).not.toContain("traefik");
+    expect(s.replace("(traefik|(io\\.)?tugra)", "")).not.toContain("traefik"); // (the check of the image's labels names it)
   });
 
   it("carries the environment through an env file, never in docker's argv", async () => {

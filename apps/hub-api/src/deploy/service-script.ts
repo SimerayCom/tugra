@@ -14,8 +14,10 @@
  *    — an accepted Docker-Swarm trade-off, same as `--with-registry-auth`.)
  *  - Swarm resolves+pins every task to a digest; we capture it via `service inspect` for byte-exact rollback.
  */
+import { PROBE_NAME } from "../common/compose-members";
 import { DROP_NET_RAW_FLAG } from "./net-raw";
 import { pullOrLocalSteps } from "./image-fallback";
+import { IMAGE_NOT_YOURS_FMT, registryPull } from "./private-images";
 import { customContainerLabelFlags, assertSafeCustomLabels } from "./custom-labels";
 import { RegistryAuth, containerName, registryLoginPrelude, registryLogoutSteps, envFileB64, envFilePath, ENV_DIR } from "./deploy-script";
 
@@ -252,10 +254,14 @@ function placementUpdateBuild(svc: string, constraints: string[], placementPrefs
   ];
 }
 
+/** The ingress of a cluster reads the SERVICE's labels. A proxy that also runs on the node reads the task's container, which has the labels of its
+ *  image: this one keeps it away from whatever routes the image names. */
+const NO_IMAGE_ROUTES = (flag: string): string => `${flag} traefik.enable=false`;
+
 /** Stateless removal of stale custom CONTAINER labels on UPDATE. `docker service update` only adds, so when the
  *  previous deploy carried custom labels (`scrubContainerLabels`) or this one does, inspect the LIVE service,
  *  keep exactly the desired keys and `--container-label-rm` every other key that really exists on the spec.
- *  The whole `ContainerSpec.Labels` set is Tugra-owned (Tugra sets none itself), so this also drops labels added
+ *  The whole `ContainerSpec.Labels` set is Tugra-owned (Tugra sets only NO_IMAGE_ROUTES itself), so this also drops labels added
  *  out-of-band. Returns [] — emitting nothing — when there are no labels and no scrub, so existing scripts stay
  *  byte-identical. Appends onto the SAME `$@` the env build started (no bare `set --`); IFS is a literal newline
  *  so `for` splits the inspect output on lines only, with no subshell (a `| while read` would lose `$@`). */
@@ -263,7 +269,7 @@ function customLabelsUpdateBuild(o: ServiceDeployOpts, q: string): string[] {
   const keys = Object.keys(assertSafeCustomLabels(o.customLabels)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (keys.length === 0 && !o.scrubContainerLabels) return [];
   return [
-    `TUGRA_CL_KEEP=${shq(` ${keys.join(" ")} `)}`,
+    `TUGRA_CL_KEEP=${shq(` traefik.enable ${keys.join(" ")} `)}`,
     `TUGRA_CL_CUR=$(docker service inspect ${q} --format '{{range $k, $v := .Spec.TaskTemplate.ContainerSpec.Labels}}{{$k}}{{"\\n"}}{{end}}' 2>/dev/null || true)`,
     `TUGRA_CL_OLDIFS=$IFS`,
     `IFS='\n'`,
@@ -309,6 +315,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
     ...constraints.map((c) => `--constraint ${shq(c)}`),
     ...placementPrefs.map((p) => `--placement-pref ${shq(p)}`),
     ...labels.map((l) => `--label ${shq(l)}`),
+    NO_IMAGE_ROUTES("--container-label"),
     ...customContainerLabelFlags(o.customLabels, "--container-label"),
     ...publish.map((p) => `--publish ${shq(p)}`),
     ...mounts.map((m) => `--mount ${shq(`type=volume,source=${m.source},destination=${m.target}`)}`),
@@ -333,6 +340,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
     `--replicas ${o.replicas}`,
     ...health,
     ...labels.map((l) => `--label-add ${shq(l)}`),
+    NO_IMAGE_ROUTES("--container-label-add"),
     ...customContainerLabelFlags(o.customLabels, "--container-label-add"),
     ...publish.map((p) => `--publish-add ${shq(p)}`),
     ...mounts.map((m) => `--mount-add ${shq(`type=volume,source=${m.source},destination=${m.target}`)}`),
@@ -455,6 +463,21 @@ export function buildServiceRestartScript(name: string, replicas: number, pollSe
 
 /** Remove the service cluster-wide (Swarm tears down every task immediately) AND prune every version of its
  *  env secret — mirrors the swarm-proxy teardown's unconditional secret prune. */
+/** Another project's private image (private-images.ts) on a swarm: the manager asks the registry before any node may start its own copy. The image the
+ *  service already runs is not asked for again. */
+export function foreignServiceImageScript(name: string, ref: string, auth?: RegistryAuth | null): string {
+  // the way the service keeps it: no Docker Hub prefix, `latest` when there is no tag
+  const hub = ref.replace(/^(?:index\.docker\.io|registry-1\.docker\.io|docker\.io)\//, "").replace(/^library\//, "");
+  const kept = /[:@]/.test(hub.slice(hub.lastIndexOf("/") + 1)) ? hub : `${hub}:latest`;
+  return [
+    "set -e",
+    `case "$(docker service inspect -f '{{.Spec.TaskTemplate.ContainerSpec.Image}}' ${shq(name)} 2>/dev/null)" in ${shq(kept)}|${shq(`${kept}@`)}*) exit 0;; esac`,
+    ...registryLoginPrelude(auth),
+    `${registryPull(shq(ref))} || { printf '${IMAGE_NOT_YOURS_FMT}' ${shq(ref)}; exit 1; }`,
+    ...registryLogoutSteps(auth),
+  ].join("\n");
+}
+
 export function buildServiceRemoveScript(name: string): string {
   const prefix = appEnvSecretPrefix(name);
   return `docker service rm ${shq(name)} 2>/dev/null || true; for s in $(docker secret ls --filter name=${shq(prefix)} --format '{{.Name}}' 2>/dev/null); do docker secret rm "$s" >/dev/null 2>&1 || true; done`;
@@ -474,10 +497,10 @@ export function buildInspectEntrypointScript(ref: string, auth?: RegistryAuth | 
     `echo "TUGRA_CMD=$(docker inspect ${q} --format '{{json .Config.Cmd}}')"`,
     // Definitive shell test (the `if` swallows the non-zero so `set -e` doesn't abort). No shell → the caller
     // keeps env as plaintext instead of a wrapper that would never exec.
-    `if docker run --rm --entrypoint /bin/sh ${q} -c ':' >/dev/null 2>&1; then echo "TUGRA_HAS_SHELL=yes"; else echo "TUGRA_HAS_SHELL=no"; fi`,
+    `if docker run --rm ${PROBE_NAME} --entrypoint /bin/sh ${q} -c ':' >/dev/null 2>&1; then echo "TUGRA_HAS_SHELL=yes"; else echo "TUGRA_HAS_SHELL=no"; fi`,
     // Multiline variables are decoded in-container, so the image also needs `base64` (only probed when needed).
     ...(opts.probeBase64
-      ? [`if docker run --rm --entrypoint /bin/sh ${q} -c 'command -v base64' >/dev/null 2>&1; then echo "TUGRA_HAS_BASE64=yes"; else echo "TUGRA_HAS_BASE64=no"; fi`]
+      ? [`if docker run --rm ${PROBE_NAME} --entrypoint /bin/sh ${q} -c 'command -v base64' >/dev/null 2>&1; then echo "TUGRA_HAS_BASE64=yes"; else echo "TUGRA_HAS_BASE64=no"; fi`]
       : []),
   ].join("\n");
 }

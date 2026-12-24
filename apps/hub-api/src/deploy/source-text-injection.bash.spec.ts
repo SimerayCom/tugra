@@ -140,7 +140,7 @@ describe("the build variables of a static site", () => {
   it("one that looks like a secret is mounted for the build command, not written into the image history", () => {
     const lines = buildBuildOnlyScript(app({ buildType: "STATIC", buildCommand: "npm run build", buildArgs: { NPM_TOKEN: "npm-s3cret", VITE_A: "1" } }), "v1").split("\n");
     const build = lines.find((l) => l.includes("docker build "))!;
-    expect(build).toMatch(/^DOCKER_BUILDKIT=1 docker build .*--build-arg 'VITE_A=1'.*TUGRA_BX\[@\].* -f '?\/etc\/tugra\/builds\/cmx1abc\.args\.Dockerfile/);
+    expect(build).toMatch(/^docker build .*--build-arg 'VITE_A=1'.*TUGRA_BX\[@\].* -f '?\/etc\/tugra\/builds\/cmx1abc\.args\.Dockerfile/);
     expect(build).toContain("TUGRA_SECRETS_ID"); // a changed secret builds again
     expect(build).not.toMatch(/NPM_TOKEN|s3cret/);
     expect(dockerfileOf({ buildArgs: { NPM_TOKEN: "x", VITE_A: "1" } })).not.toContain("ARG NPM_TOKEN");

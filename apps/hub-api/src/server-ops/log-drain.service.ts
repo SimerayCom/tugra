@@ -5,7 +5,7 @@ import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
-import { headersWrite, readHeaders } from "../log-drains/log-drain-headers";
+import { assertTokenStays, headersWrite, readHeaders } from "../log-drains/log-drain-headers";
 import { LogDrainPushService, type DrainDelivery, type DrainStatusView } from "../log-drains/log-drain-push.service";
 import { cloudWatchEndpoint, drainFamily, validateContainers, validateDrainShape } from "../log-drains/log-drain-shape";
 import type { CreateLogDrainInput, UpdateLogDrainInput } from "./dto";
@@ -165,6 +165,7 @@ export class LogDrainService {
       data.options = shaped.options ? (shaped.options as Prisma.InputJsonValue) : Prisma.DbNull;
       if (shaped.endpoint !== undefined) data.endpoint = shaped.endpoint;
     }
+    assertTokenStays({ kept: dto.token === undefined && hasTokenAfter, storedEndpoint: existing.endpoint, endpoint: (data.endpoint as string | undefined) ?? existing.endpoint });
     // Checked when the headers, the token, the type or the destination change; a rename or a toggle never re-reads them.
     if (dto.headers !== undefined || dto.token !== undefined || dto.type !== undefined || dto.endpoint !== undefined) {
       const headersEnc = headersWrite(this.crypto, {

@@ -1,3 +1,4 @@
+import { composeMembersCmd } from "../common/compose-members";
 import { mcHostEnvFor, shq } from "../backups/destination";
 import { BUCKET_RE } from "../object-migrations/dto";
 import { OBK_HELPER_SCRIPT } from "./obk-helper-script";
@@ -96,7 +97,9 @@ function discoverLines(src: ObkSource): string[] {
       'svc != "" { if ($3 == svc) { print $1; exit } next } (tolower($2) ~ /(^|\\/)mahzen([:@]|$)/ || (tolower($2) ~ /minio/ && tolower($2) !~ /(^|\\/)mc([:@]|$)/ && tolower($2) !~ /console/)) { print $1; exit }';
     lines.push(
       `L="$(docker ps --filter ${shq(`label=com.docker.compose.project=${t.project}`)} --format '{{.ID}} {{.Image}} {{.Label "com.docker.compose.service"}}' 2>/dev/null)"`,
-      `CID="$(printf '%s\\n' "$L" | awk -v svc=${shq(t.service ?? "")} ${shq(awk)})"`,
+      // only what is a container of this project by its name too (see composeMembersCmd): the labels may be those of an image
+      `OWN=" $(${composeMembersCmd(t.project)} | tr '\\n' ' ') "`,
+      `CID="$(printf '%s\\n' "$L" | awk -v own="$OWN" 'index(own, " " $1 " ")' | awk -v svc=${shq(t.service ?? "")} ${shq(awk)})"`,
     );
   } else {
     if (!CONTAINER_RE.test(t.name)) throw new Error("invalid container name");

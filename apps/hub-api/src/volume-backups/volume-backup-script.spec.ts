@@ -371,12 +371,12 @@ describe("a compose service's database dump", () => {
   it("runs the dump in the service's running container (found by its compose labels), gzipped into the destination", () => {
     const sc = buildComposeDumpScript("a1", "dump-db", "tugra_a1", dump, "t.dump.gz", LOCAL, "0123abcd");
     expect(() => execFileSync("bash", ["-n"], { input: sc })).not.toThrow();
-    expect(sc).toContain("docker ps -q --filter 'label=com.docker.compose.project=tugra_a1' --filter 'label=com.docker.compose.service=db'");
+    expect(sc).toContain("docker ps --filter 'label=com.docker.compose.project=tugra_a1' --filter 'label=com.docker.compose.service=db' --format");
     expect(sc).toMatch(/\[ -n "\$C" \] \|\| \{ echo "TUGRA_DUMP_NO_CONTAINER service=db" >&2; exit 72; \}/);
     expect(sc).toContain(`docker exec "$C" sh -c 'pg_dumpall -U postgres' | ${DUMP_NONEMPTY} | gzip`);
     // the same destination and size handling as a volume item
     expect(sc).toContain("/a1/dump-db/t.dump.gz");
-    expect(sc.indexOf("docker ps -q")).toBeLessThan(sc.indexOf("docker exec"));
+    expect(sc.indexOf("docker ps --filter")).toBeLessThan(sc.indexOf("docker exec"));
   });
 
   it("a dump that wrote nothing fails the run (never a tiny 'backup' of nothing); any other output passes through byte for byte", () => {

@@ -489,13 +489,16 @@ _container_version() {
   if _img_is_version "$v"; then printf '%s' "${v#v}"; fi
 }
 
+# From lib/snapshot.sh, which is loaded first; an older copy of that file does not have it.
+declare -F stack_own >/dev/null || stack_own() { cat; }
+
 # The release the running hub-api and web containers are on. When they differ (a half-recreated stack) the OLDER one,
 # since that is what still needs updating. Empty when either is not running or cannot be read. Needs ENV_FILE and
 # COMPOSE_FILE; docker only (never writes).
 running_stack_version() {
   local svc cid v out="" older=""
   for svc in hub-api web; do
-    cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q "$svc" 2>/dev/null | head -n1 || true)"
+    cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q "$svc" 2>/dev/null | stack_own "$svc" | head -n1 || true)"
     [ -n "$cid" ] || return 1
     v="$(_container_version "$cid")"
     [ -n "$v" ] || return 1
@@ -512,7 +515,7 @@ running_stack_version() {
 # these are what an exact rollback of a pinned stack has to name. Needs ENV_FILE and COMPOSE_FILE; docker only (never writes).
 running_pin() {
   local cid ref hex
-  cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q "$1" 2>/dev/null | head -n1 || true)"
+  cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q "$1" 2>/dev/null | stack_own "$1" | head -n1 || true)"
   [ -n "$cid" ] || return 0
   ref="$(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null | tr -d '[:space:]' || true)"
   case "$ref" in *@sha256:*) hex="${ref##*@sha256:}" ;; *) return 0 ;; esac

@@ -37,7 +37,7 @@ d("deploy hooks of a compose app linked to a managed MariaDB (real Docker)", () 
   const steps = (app: AppSpec, yaml: string, withAttach = true) => {
     const plan = composeHookPlan(app, yaml)!;
     const hookYaml = composeHookDbNetworkOverride(app, plan.service, yaml);
-    const opts = { proj, files: `-f ${file} `, envArg: "", prefix: "", noCache: false, dbNet: hookYaml ? { yaml: hookYaml, file: join(work, "hook-db.yml") } : null };
+    const opts = { proj, files: `-f ${file} `, envArg: "", prefix: "", dbNet: hookYaml ? { yaml: hookYaml, file: join(work, "hook-db.yml") } : null };
     const up = `docker compose --progress plain -p ${proj} -f ${file} up -d`;
     return [
       ...composeHookPreSteps(app, plan, opts),
@@ -82,7 +82,7 @@ d("deploy hooks of a compose app linked to a managed MariaDB (real Docker)", () 
   it("without the hook's attachment the migration cannot reach the database (the bug)", () => {
     const app = appSpec({ postDeployCommand: undefined });
     const plan = composeHookPlan(app, composeYaml())!;
-    const r = sh(composeHookPreSteps(app, plan, { proj, files: `-f ${file} `, envArg: "", prefix: "", noCache: false, dbNet: null }));
+    const r = sh(composeHookPreSteps(app, plan, { proj, files: `-f ${file} `, envArg: "", prefix: "", dbNet: null }));
     expect(r.status).not.toBe(0);
     expect(r.stdout).toContain("TUGRA_PREDEPLOY: failed");
   }, 240_000);
@@ -104,7 +104,7 @@ d("deploy hooks of a compose app linked to a managed MariaDB (real Docker)", () 
   it("while it runs the hook answers only to its own container name on the shared network, never to the service name", async () => {
     const app = appSpec({ preDeployCommand: "sleep 12", postDeployCommand: undefined });
     const plan = composeHookPlan(app, composeYaml())!;
-    const script = ["set -e", ...composeHookPreSteps(app, plan, { proj, files: `-f ${file} `, envArg: "", prefix: "", noCache: false, dbNet: { yaml: composeHookDbNetworkOverride(app, "app", composeYaml())!, file: join(work, "hook-db.yml") } })].join("\n");
+    const script = ["set -e", ...composeHookPreSteps(app, plan, { proj, files: `-f ${file} `, envArg: "", prefix: "", dbNet: { yaml: composeHookDbNetworkOverride(app, "app", composeYaml())!, file: join(work, "hook-db.yml") } })].join("\n");
     const child = spawn("/bin/sh", ["-c", script], { stdio: "ignore" });
     const hook = `tugra_${id}_hook`;
     let own = false;

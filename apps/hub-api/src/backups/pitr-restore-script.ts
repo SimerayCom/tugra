@@ -10,6 +10,7 @@
  *   from the base tar → start the container in recovery (database-script recovery args) → wait for promote.
  */
 
+import { PROBE_NAME } from "../common/compose-members";
 import { sftpNotSupported } from "./destination-key-error";
 import {
   type DbCredentials,
@@ -257,11 +258,11 @@ export function buildPitrPrepareScript(newId: string, image: string, segments: n
     "set -e",
     `IMG=${shq(image)}`,
     ...pullOrLocalSteps(image, { silent: true, exitCode: 13, stderr: true }),
-    `PGD=$(docker run --rm --entrypoint sh "$IMG" -c 'printenv PGDATA' 2>/dev/null || true)`,
+    `PGD=$(docker run --rm ${PROBE_NAME} --entrypoint sh "$IMG" -c 'printenv PGDATA' 2>/dev/null || true)`,
     pgdata === null
       ? `case "$PGD" in ${mount}/?*) ;; *) echo "tugra: image data dir is '$PGD', expected a directory under ${mount}" >&2; exit 22 ;; esac`
       : `[ "$PGD" = ${shq(pgdata)} ] || { echo "tugra: image data dir is '$PGD', expected ${pgdata}" >&2; exit 22; }`,
-    `U=$(docker run --rm --entrypoint id "$IMG" -u postgres) && G=$(docker run --rm --entrypoint id "$IMG" -g postgres) || { echo "tugra: image has no postgres user" >&2; exit 21; }`,
+    `U=$(docker run --rm ${PROBE_NAME} --entrypoint id "$IMG" -u postgres) && G=$(docker run --rm ${PROBE_NAME} --entrypoint id "$IMG" -g postgres) || { echo "tugra: image has no postgres user" >&2; exit 21; }`,
     `mkdir -p /etc/tugra; AVAIL=$(df -Pk /etc/tugra 2>/dev/null | awk 'NR==2{print $4}' || true)`,
     `if [ -n "$AVAIL" ] && [ "$AVAIL" -lt ${needKb} ] 2>/dev/null; then echo "tugra: not enough free disk to stage ${segments} WAL segment(s) (need ~${Math.ceil(needKb / 1024)} MiB under /etc/tugra)" >&2; exit 24; fi`,
     `rm -rf ${shq(dir)} && mkdir -p ${shq(dir)} && chown "$U:$G" ${shq(dir)} && chmod 700 ${shq(dir)}`,
@@ -375,8 +376,8 @@ export function buildPitrSeedScript(
     `IMG=${shq(newDb.image)}`,
     ...pullOrLocalSteps(newDb.image, { silent: true, exitCode: 13, stderr: true }),
     `docker volume create "$VOL" >/dev/null`,
-    `[ -z "$(docker run --rm -v "$VOL":/d --entrypoint sh "$IMG" -c 'ls -A /d')" ] || { echo "tugra: target volume is not empty" >&2; exit 20; }`,
-    `${fetch} | docker run --rm -i --user 0 --entrypoint sh -v "$VOL":${mount} "$IMG" -c ${shq(inner)}`,
+    `[ -z "$(docker run --rm ${PROBE_NAME} -v "$VOL":/d --entrypoint sh "$IMG" -c 'ls -A /d')" ] || { echo "tugra: target volume is not empty" >&2; exit 20; }`,
+    `${fetch} | docker run --rm ${PROBE_NAME} -i --user 0 --entrypoint sh -v "$VOL":${mount} "$IMG" -c ${shq(inner)}`,
   );
   return lines.join("\n");
 }

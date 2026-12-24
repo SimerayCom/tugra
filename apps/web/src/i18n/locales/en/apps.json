@@ -1457,6 +1457,7 @@
   "moveBlocker_migration_import_active": "A migration import is still filling this app. Wait for it to finish (or cancel it) before moving the app.",
   "moveBlocker_alias_conflict": "The app's container alias is already used by another app on the target server.",
   "moveBlocker_network_alias_conflict": "A network alias or network name of this app collides with another app on the target server.",
+  "moveBlocker_option_names_taken": "A volume or network named in this app's Docker options belongs to another project on the target server. Remove it from the options, or ask the instance owner to move the app.",
   "moveBlocker_extra_port_address_missing": "An extra port of this app is bound to an address the target server does not have ({ips}). Change the port's host address, or publish it on every address, first.",
   "moveBlocker_ports_conflict": "Ports this app publishes are already in use on the target server. Change the app's extra or compose ports first.",
   "moveBlocker_target_volume_exists": "A Docker volume with the same name already exists on the target server and is not an archive of an earlier move of this app.",

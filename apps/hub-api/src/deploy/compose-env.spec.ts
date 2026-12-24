@@ -123,7 +123,7 @@ describe("every compose invocation runs without the agent's environment", () => 
     expect(r.status).toBe(0);
     const c = calls();
     const subs = c.map((x) => x.argv);
-    for (const sub of [" pull --quiet", " run --rm", " up -d", " ps -q", " exec -T"]) expect(subs.some((a) => a.includes(sub))).toBe(true);
+    for (const sub of [" config --images", " run --rm", " up -d", " ps -q", " exec -T"]) expect(subs.some((a) => a.includes(sub))).toBe(true);
     expectScrubbed(c);
     // the app's own multiline / literal variables DO reach compose (that is how they are transported)
     const up = c.find((x) => x.argv.includes(" up -d"))!;

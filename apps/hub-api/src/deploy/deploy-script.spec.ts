@@ -1,3 +1,4 @@
+import { imageLabelSteps } from "./image-label-guard";
 import { adoptedCheckName } from "./network-grant-script";
 import { aliasAttachLines } from "./deploy-script";
 import { spawnSync } from "node:child_process";
@@ -158,7 +159,7 @@ describe("monorepo base directory (build context/root = bd/baseDirectory)", () =
 
   it("DOCKERFILE build --target adds the stage flag (shq'd); none → no flag", () => {
     const withTarget = buildRunScript({ ...gitBase, buildType: "DOCKERFILE", dockerBuildTarget: "production" }, "t", true);
-    expect(withTarget).toContain(`--target 'production' -t`);
+    expect(withTarget).toContain(`--target 'production' --build-arg 'BUILDKIT_CACHE_MOUNT_NS=abc' -t`);
     const without = buildRunScript({ ...gitBase, buildType: "DOCKERFILE" }, "t", true);
     expect(without).not.toContain("--target");
   });
@@ -651,7 +652,7 @@ describe("each build invocation has its own checkout (an early prebuild cannot r
   it("without a nonce (a caller that runs alone) the per-app directory is kept, byte for byte", () => {
     const s = buildRunScript(git, "v1");
     expect(s).toContain("/etc/tugra/builds/abc");
-    expect(s).not.toContain("abc-");
+    expect(s.replace(/tugra_abc-\*|app-abc-\*/g, "")).not.toContain("abc-"); // the source policy names what compose builds for the app
   });
 
   it("removing the app removes the invocation directories and generated files a failed build left", () => {
@@ -1361,9 +1362,9 @@ describe("deploy-script", () => {
   it("force deploy (noCache) adds --no-cache to Dockerfile builds only when requested", () => {
     const git: AppSpec = { ...base, source: "GIT", gitUrl: "https://x/y.git", buildType: "DOCKERFILE" };
     const forced = buildRunScript(git, "v1", true, true);
-    expect(forced).toContain("docker build $TUGRA_CGP--no-cache -t tugra_abc:v1");
+    expect(forced).toContain("docker build $TUGRA_CGP--no-cache --build-arg 'BUILDKIT_CACHE_MOUNT_NS=abc' -t tugra_abc:v1");
     const normal = buildRunScript(git, "v1", true, false);
-    expect(normal).toContain("docker build $TUGRA_CGP-t tugra_abc:v1");
+    expect(normal).toContain("docker build $TUGRA_CGP--build-arg 'BUILDKIT_CACHE_MOUNT_NS=abc' -t tugra_abc:v1");
     expect(normal).not.toContain("--no-cache");
   });
 
@@ -1414,7 +1415,7 @@ describe("deploy-script", () => {
   it("build SECRETS: Dockerfile builds mount each as a BuildKit secret from a 0600 file in the wiped secrets dir — the value never appears in the command, the image gets no --build-arg for it", () => {
     const git = { ...base, source: "GIT" as const, gitUrl: "https://x/y.git", buildType: "DOCKERFILE" as const, buildSecrets: { NPM_TOKEN: "npm_s3cr3t", "bad-key": "x" } };
     const s = buildRunScript(git, "v1");
-    expect(s).toContain("DOCKER_BUILDKIT=1 docker build ");
+    expect(s).toContain("DOCKER_BUILDKIT=1\n");
     expect(s).toContain('--secret id=NPM_TOKEN,src="$sd/bs_NPM_TOKEN" ');
     expect(s).toContain(`printf %s '${Buffer.from("npm_s3cr3t").toString("base64")}' | base64 -d > "$sd/bs_NPM_TOKEN"`);
     expect(s).toContain('chmod 600 "$sd/bs_NPM_TOKEN"');
@@ -1426,7 +1427,7 @@ describe("deploy-script", () => {
     // the secret files die right after the build, before push/health/soak (order: files written → build → rm)
     const lines = s.split("\n");
     const wrote = lines.findIndex((l) => l.includes('> "$sd/bs_NPM_TOKEN"'));
-    const built = lines.findIndex((l) => l.startsWith("DOCKER_BUILDKIT=1 docker build "));
+    const built = lines.findIndex((l) => l.startsWith("docker build "));
     const shredded = lines.findIndex((l) => l === 'rm -f "$sd"/bs_*');
     expect(wrote).toBeGreaterThan(-1);
     expect(wrote).toBeLessThan(built);
@@ -1434,9 +1435,8 @@ describe("deploy-script", () => {
     expect(s).not.toContain("npm_s3cr3t"); // plaintext never in the script text
     expect(s).not.toContain("--build-arg 'NPM_TOKEN"); // a secret is never also a (history-visible) build arg
     expect(s).not.toContain("bad-key"); // a non-identifier id is dropped, never interpolated into the command
-    // a build without secrets is byte-identical to before (no BuildKit prefix, no secrets dir)
+    // a build without secrets has no secrets dir
     const plain = buildRunScript({ ...git, buildSecrets: {} }, "v1");
-    expect(plain).not.toContain("DOCKER_BUILDKIT");
     expect(plain).not.toContain("--secret");
     // non-Dockerfile builders have no mount contract → the secrets are ignored (never --env'd into the image)
     const nix = buildRunScript({ ...git, buildType: "NIXPACKS" }, "v1");
@@ -1449,9 +1449,9 @@ describe("deploy-script", () => {
     expect(buildOnly).not.toContain("npm_s3cr3t");
   });
 
-  it("adds no build-arg/env flags when there are no build args", () => {
+  it("adds no build-arg/env flags of its own when there are no build args", () => {
     const s = buildRunScript({ ...base, source: "GIT", gitUrl: "https://x/y.git", buildType: "DOCKERFILE" }, "v1");
-    expect(s).not.toContain("--build-arg");
+    expect(s.match(/--build-arg \S+/g)).toEqual(["--build-arg 'BUILDKIT_CACHE_MOUNT_NS=abc'"]);
     expect(s).not.toContain("--env ");
   });
 
@@ -1524,7 +1524,7 @@ describe("deploy-script", () => {
   });
 
   it("removing an app also reclaims its leftover build working tree", () => {
-    expect(buildRemoveScript({ id: "abc" })).toContain("rm -rf /etc/tugra/builds/abc /etc/tugra/builds/abc.plan.json");
+    expect(buildRemoveScript({ id: "abc" })).toContain("rm -rf /etc/tugra/builds/abc /etc/tugra/builds/abc.plan.json /etc/tugra/builds/abc.sources.json");
   });
 
   it("a GIT build reclaims the clone dir after the image is built", () => {
@@ -2538,7 +2538,7 @@ describe("deploy-script", () => {
       buildType: "DOCKERFILE",
       dockerfilePath: "docker/Dockerfile",
     }, "v3");
-    expect(s).toContain("docker build $TUGRA_CGP-t tugra_abc:v3 -f '/etc/tugra/builds/abc/docker/Dockerfile'");
+    expect(s).toContain("docker build $TUGRA_CGP--build-arg 'BUILDKIT_CACHE_MOUNT_NS=abc' -t tugra_abc:v3 -f '/etc/tugra/builds/abc/docker/Dockerfile'");
     expect(s).not.toContain("nixpacks");
   });
 
@@ -2557,7 +2557,7 @@ describe("deploy-script", () => {
     expect(df).toContain("RUN npm run build");
     expect(df).toContain("FROM nginx:alpine");
     expect(df).toContain("COPY --from=build /app/dist /usr/share/nginx/html");
-    expect(s).toContain("docker build $TUGRA_CGP-t tugra_abc:v4 -f /etc/tugra/builds/abc/Dockerfile.tugra");
+    expect(s).toContain("docker build $TUGRA_CGP--build-arg 'BUILDKIT_CACHE_MOUNT_NS=abc' -t tugra_abc:v4 -f /etc/tugra/builds/abc/Dockerfile.tugra");
     expect(s).not.toContain("nixpacks");
   });
 
@@ -2856,16 +2856,24 @@ describe("container ops + networking", () => {
     });
     it("whole swap scripts are unchanged when every new field is unset/null/0", () => {
       const unset: Partial<AppSpec> = { stopGracePeriodSec: null, drainSec: 0, restartMaxRetries: null, containerAlias: null, networks: [] };
-      expect(sha(buildRunScript({ ...dom, ...unset }, "v1"))).toBe("b8847791455f40f136aacd0510cf242b5b860e289e24f298e74e8d2aa6b26962");
-      expect(sha(buildRunScript({ ...dom, dbNetwork: true, ...unset }, "v1"))).toBe("6f2a682b4abfedfa797b130a907a70b4cc925399786b803ef4762d653e738b17");
-      expect(sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("967585cb18c579a74e7f12b1b764676af981d024b695a8bff319c4eadfaa525a");
+      // the check of the image's labels is the one step added since these were recorded: taken out, the script is what it was
+      const bare = (script: string) => {
+        const step = ["v1", "v2"].map((v) => `${imageLabelSteps(`tugra_abc:${v}`, { hubProject: "tugra" }).join("\n")}\n`).find((t) => script.includes(t));
+        expect(script.split(String(step))).toHaveLength(2);
+        return sha(script.replace(String(step), ""));
+      };
+      expect(bare(buildRunScript({ ...dom, ...unset }, "v1"))).toBe("b8847791455f40f136aacd0510cf242b5b860e289e24f298e74e8d2aa6b26962");
+      expect(bare(buildRunScript({ ...dom, dbNetwork: true, ...unset }, "v1"))).toBe("6f2a682b4abfedfa797b130a907a70b4cc925399786b803ef4762d653e738b17");
+      expect(bare(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("967585cb18c579a74e7f12b1b764676af981d024b695a8bff319c4eadfaa525a");
       expect(
-        sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", { ...rollingOpts, soak: { windowSec: 30, intervalSec: 5 } })),
+        bare(buildRollingDeployScript({ ...dom, ...unset }, "v2", { ...rollingOpts, soak: { windowSec: 30, intervalSec: 5 } })),
       ).toBe("0d73de2ad8fc2bdbc9422694cc92bdc827e69b72b219e450b97e4c17ed8326aa");
       expect(
-        sha(buildRecreateDeployScript({ ...withEnv, dbNetwork: true, hostPort: 8080, ...unset }, "v2", { probe: { kind: "stableWait" }, prevVersion: "v1", ...gate })),
+        bare(buildRecreateDeployScript({ ...withEnv, dbNetwork: true, hostPort: 8080, ...unset }, "v2", { probe: { kind: "stableWait" }, prevVersion: "v1", ...gate })),
       ).toBe("0e1526ac57c73a2aba25236e53094f14f64a12c600d5f19760faa1b12a4c6ff1");
-      expect(sha(buildRunScript({ ...withEnv, dockerOptions: "--network mynet", ...unset }, "v1"))).toBe("a3cc1b832f98ddc88e645c7d4e13cf4f3787a31dbee53e05486c8713fbc9153c");
+      // but for the two lines that ask Docker which network that is
+      const raw = buildRunScript({ ...withEnv, dockerOptions: "--network mynet", ...unset }, "v1");
+      expect(bare(raw.replace(/^(TUGRA_RN=|case "\$TUGRA_RN").*\n/gm, ""))).toBe("a3cc1b832f98ddc88e645c7d4e13cf4f3787a31dbee53e05486c8713fbc9153c");
     });
   });
 
@@ -2881,7 +2889,7 @@ describe("container ops + networking", () => {
     });
     it("a raw --network in dockerOptions: no tugra-apps, no create", () => {
       const s = buildRunScript({ ...base, dockerOptions: "--network mynet" }, "v1");
-      expect(s).not.toContain("tugra-apps");
+      expect(s).not.toMatch(/--network tugra-apps|network create tugra-apps/);
     });
     it("a routed or db-linked app never uses tugra-apps", () => {
       expect(buildRunScript(dom, "v1")).not.toContain("tugra-apps");
@@ -3171,7 +3179,7 @@ describe("delete cleanup: network prune and build cache", () => {
     const old = [
       "docker rm -f tugra_abc 2>/dev/null || true",
       "docker volume rm tugra_appv_abc_data 2>/dev/null || true",
-      "rm -rf /etc/tugra/builds/abc /etc/tugra/builds/abc.plan.json",
+      "rm -rf /etc/tugra/builds/abc /etc/tugra/builds/abc.plan.json /etc/tugra/builds/abc.sources.json",
     ].join("\n");
     expect(buildRemoveScript({ id: "abc" }, vols)).toBe(old);
     expect(buildRemoveScript({ id: "abc" }, vols, {})).toBe(old);
@@ -3186,7 +3194,7 @@ describe("delete cleanup: network prune and build cache", () => {
       "docker volume rm tugra_appv_abc_data 2>/dev/null || true",
       gated("'backend'"),
       gated("'api-net'"),
-      "rm -rf /etc/tugra/builds/abc /etc/tugra/builds/abc.plan.json",
+      "rm -rf /etc/tugra/builds/abc /etc/tugra/builds/abc.plan.json /etc/tugra/builds/abc.sources.json",
     ]);
     for (const l of lines.filter((x) => x.includes("network rm"))) expect(l).toContain("network inspect"); // never inspect-less
   });
@@ -3541,7 +3549,7 @@ describe("custom pushed image name + alias tag (D4 feature A)", () => {
   it("prepSteps (GIT) pushes the alias too, after the build and before the clone cleanup", () => {
     const s = buildRunScript({ ...gitApp, registryPush: { auth, tag: "ghcr.io/org/web:v1", alias: { parts: ["main-", ""] } } }, "v1");
     expect(s.indexOf("docker build")).toBeLessThan(s.indexOf("TUGRA_ALIAS="));
-    expect(s.indexOf('docker push "$TUGRA_ALIAS"')).toBeLessThan(s.indexOf("rm -rf /etc/tugra/builds/abc\n"));
+    expect(s.indexOf('docker push "$TUGRA_ALIAS"')).toBeLessThan(s.indexOf("rm -rf /etc/tugra/builds/abc /etc/tugra/builds/abc.sources.json\n"));
     expect(s).toContain('TUGRA_SHA12=$(printf %s "$TUGRA_C"');
   });
 
@@ -3602,7 +3610,7 @@ describe("inline Dockerfile (D4 feature D)", () => {
   it("with the field null/unset the script is byte-identical to the repository-Dockerfile build", () => {
     const plain = buildRunScript(gitApp, "v1");
     expect(buildRunScript({ ...gitApp, inlineDockerfile: null }, "v1")).toBe(plain);
-    expect(plain).toContain(`docker build $TUGRA_CGP-t tugra_abc:v1 -f '${BD}/Dockerfile' ${BD}`);
+    expect(plain).toContain(`docker build $TUGRA_CGP--build-arg 'BUILDKIT_CACHE_MOUNT_NS=abc' -t tugra_abc:v1 -f '${BD}/Dockerfile' ${BD}`);
     expect(plain).not.toContain(".Dockerfile");
   });
 
@@ -3616,10 +3624,10 @@ describe("inline Dockerfile (D4 feature D)", () => {
     const AP = IP.replace(/\.Dockerfile$/, ".args.Dockerfile");
     expect(s).toContain(`awk '{ print } toupper($1) == "FROM" { printf "ARG A\\n" }' '${IP}' > '${AP}'`);
     const build = lines.find((l) => l.startsWith("docker build "));
-    expect(build).toBe(`docker build $TUGRA_CGP--target 'prod' --build-arg 'A=1' -t tugra_abc:v1 -f '${AP}' ${BD} || { rc=$?; { rm -f '${IP}' '${AP}'; } || true; tugra_build_failed "$rc" || true; exit $rc; }`);
+    expect(build).toBe(`docker build $TUGRA_CGP--target 'prod' --build-arg 'A=1' --build-arg 'BUILDKIT_CACHE_MOUNT_NS=abc' -t tugra_abc:v1 -f '${AP}' ${BD} || { rc=$?; { rm -f '${IP}' '${AP}'; } || true; tugra_build_failed "$rc" || true; exit $rc; }`);
     expect(lines[lines.indexOf(build as string) + 1]).toBe(`rm -f '${IP}' '${AP}'`); // after a successful build
     expect(s).not.toContain("docker/Dockerfile"); // the repo path is not used while inline is active
-    expect(s.indexOf(IP)).toBeLessThan(s.indexOf(`rm -rf ${BD}\n`)); // the sibling is not the clone dir
+    expect(s.indexOf(IP)).toBeLessThan(s.indexOf(`rm -rf ${BD} ${BD}.sources.json\n`)); // the sibling is not the clone dir
     expect(IP.startsWith(`${BD}/`)).toBe(false);
   });
 
@@ -3628,7 +3636,7 @@ describe("inline Dockerfile (D4 feature D)", () => {
       { ...gitApp, sourceCommitMode: "BUILD", buildSecrets: { TOKEN: "x" }, inlineDockerfile: text },
       "v1",
     );
-    expect(s).toContain("DOCKER_BUILDKIT=1 docker build");
+    expect(s).toContain("DOCKER_BUILDKIT=1\n");
     expect(s).toContain('--build-arg "SOURCE_COMMIT=$TUGRA_C"');
     expect(s).toContain('--secret id=TOKEN,src="$sd/bs_TOKEN"');
     expect((s.match(/trap '/g) ?? []).length).toBe((buildRunScript({ ...gitApp, sourceCommitMode: "BUILD", buildSecrets: { TOKEN: "x" } }, "v1").match(/trap '/g) ?? []).length);
@@ -3649,9 +3657,9 @@ describe("inline Dockerfile (D4 feature D)", () => {
   });
 
   it("the delete cleanup removes the sibling file ONLY when an inline Dockerfile is set", () => {
-    expect(buildRemoveScript({ id: "abc" })).toContain("rm -rf /etc/tugra/builds/abc /etc/tugra/builds/abc.plan.json\n".trimEnd());
+    expect(buildRemoveScript({ id: "abc" })).toContain("rm -rf /etc/tugra/builds/abc /etc/tugra/builds/abc.plan.json /etc/tugra/builds/abc.sources.json\n".trimEnd());
     expect(buildRemoveScript({ id: "abc" })).not.toContain(".Dockerfile");
-    expect(buildRemoveScript({ id: "abc", inlineDockerfile: text })).toContain("rm -rf /etc/tugra/builds/abc /etc/tugra/builds/abc.plan.json /etc/tugra/builds/abc.Dockerfile");
+    expect(buildRemoveScript({ id: "abc", inlineDockerfile: text })).toContain("rm -rf /etc/tugra/builds/abc /etc/tugra/builds/abc.plan.json /etc/tugra/builds/abc.sources.json /etc/tugra/builds/abc.Dockerfile");
   });
 });
 

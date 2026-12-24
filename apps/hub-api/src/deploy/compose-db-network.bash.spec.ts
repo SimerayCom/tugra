@@ -17,8 +17,8 @@ beforeEach(() => {
     [
       "#!/bin/bash",
       `echo "$@" >> "${tmp}/calls"`,
-      `if [ "$1 $2" = "ps -aq" ]; then`,
-      `  case "$FAKE" in none) exit 0;; psfail) echo "Cannot connect to the Docker daemon" >&2; exit 1;; *) printf 'c1\\nc2\\n';; esac`,
+      `if [ "$1 $2" = "ps -a" ]; then`,
+      `  case "$FAKE" in none) exit 0;; psfail) echo "Cannot connect to the Docker daemon" >&2; exit 1;; *) printf 'c1 tugra_abc-web-1\\nc3 tugra_other\\nc2 own-name\\n';; esac`,
       `elif [ "$1 $2" = "network connect" ]; then`,
       `  case "$FAKE" in`,
       `    already) echo "Error response from daemon: endpoint with name x already exists in network tugra-net" >&2; exit 1;;`,
@@ -52,9 +52,10 @@ describe("composeDbNetworkSteps: the platform joins a linked compose app to the 
     expect(r.stdout).toContain("STEPS_DONE");
     const c = calls();
     expect(c).toContain("network create tugra-net");
-    expect(c).toContain("ps -aq --filter label=com.docker.compose.project=tugra_abc --filter label=com.docker.compose.oneoff=False");
+    expect(c).toContain("ps -a --filter label=com.docker.compose.oneoff=False --filter label=com.docker.compose.project=tugra_abc");
     expect(c).toContain("network connect tugra-net c1");
     expect(c).toContain("network connect tugra-net c2");
+    expect(c).not.toContain("tugra-net c3"); // another app's container, whose image has this project's labels
     // no alias is asked for: the only names on the shared network are Docker's own (the container name and id), never a name the tenant chose
     expect(c).not.toMatch(/--alias|--link/);
   });

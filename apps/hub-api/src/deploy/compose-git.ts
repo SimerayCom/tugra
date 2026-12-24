@@ -15,6 +15,7 @@
  * every symlink in the clone and refuses the deploy if any points outside it.
  */
 
+import { composeImagesSteps } from "./image-label-guard";
 import { composeNetRawDropServices } from "./net-raw";
 import { composeDbNetworkSteps } from "./compose-db-network";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
@@ -37,6 +38,8 @@ import { renderGuardSteps } from "./compose-render-guard";
 import { composeFileDiscoverySteps, composeFileNote, isAutoComposePath, NO_COMPOSE_FILE_MESSAGE, forFoundComposeFile, type ComposeFileChoice } from "./compose-files";
 import { COMPOSE_RENDERED_MARKER, renderedPayloadSteps } from "./compose-render";
 import { composeHookDbNetworkOverride, composeHookPostSteps, composeHookPreSteps, type ComposeHookPlan } from "./compose-hooks";
+import { buildPolicyEnv } from "./build-isolation";
+import { subnetRouteSteps } from "./compose-subnets";
 
 // Re-export the shared path helpers (defined in compose-script.ts so the lifecycle builders there can reuse
 // them without a circular import) for this module's callers and tests.
@@ -201,11 +204,18 @@ export function buildComposeGitUpScript(
   const overrideArg = writeOverride ? `-f ${overridePath} ` : "";
   // Hooks run inside this already-cloned, sha-locked tree (never a re-clone), against the stored validated render.
   const hookDbYaml = hooks ? composeHookDbNetworkOverride(app, hooks.service, renderedCompose) : null;
-  const hookOpts = { proj, files: `-f ${shq(file)} ${overrideArg}`, envArg, prefix, noCache, dbNet: hookDbYaml ? { yaml: hookDbYaml, file: overridePath.replace(/\.yml$/, ".hook-db.yml") } : null };
-  if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
+  const hookOpts = { proj, files: `-f ${shq(file)} ${overrideArg}`, envArg, prefix, dbNet: hookDbYaml ? { yaml: hookDbYaml, file: overridePath.replace(/\.yml$/, ".hook-db.yml") } : null };
   // A forced deploy (`--pull always`): each image is pulled on its own first, and a registry that refuses one that is on the server never fails it.
   if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(prefix)}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}config`));
-  const upCmd = `${composeEnv(prefix)}docker compose --progress plain -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}up -d --build ${noCache ? "$TUGRA_PULL --no-cache " : ""}--force-recreate --remove-orphans`;
+  const stemIn = (env: string) => (global = "") => `${composeEnv(prefix)}${env}docker compose ${global}-p ${proj} -f ${shq(file)} ${overrideArg}${envArg}`;
+  const stem = stemIn("");
+  const policy = `${composeGitDir(app)}/build-sources.json`;
+  // after the app's own variables: the last one of a name wins
+  const build = { app, policy, cmd: stemIn(buildPolicyEnv(policy)) };
+  if (renderedCompose) lines.push(...subnetRouteSteps(proj, renderedCompose));
+  lines.push(...composeImagesSteps(stem, { forced: noCache, build, proxyLabels: app.allowProxyLabels, foreign: { project: proj, repos: app.foreignImageRepos }, hook: hooks?.pre ? hooks : null }));
+  if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
+  const upCmd = `${stem("--progress plain ")}up -d --pull never --force-recreate --remove-orphans`;
   lines.push(
     noCache ? composeUpGuard(upCmd) : upCmd,
     ...registryLogoutSteps(app.registryAuth),

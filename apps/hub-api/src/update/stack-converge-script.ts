@@ -1,3 +1,4 @@
+import { composeMembersCmd } from "../common/compose-members";
 import { SHA256_HEX } from "./update-manifest";
 import { DIAG_TEXT, type ConvergeReason, type HelperTrace, type ServiceObs } from "./updater-converge-state";
 
@@ -63,7 +64,7 @@ function assertSafe(project: string, version?: string, repos: string[] = [], dig
 function findUpdater(project: string): string[] {
   return [
     `P=${shq(project)}`,
-    `CID="$(docker ps -aq --filter "label=com.docker.compose.project=$P" --filter "label=com.docker.compose.service=tugra-updater" | head -n1)"`,
+    `CID="$(${composeMembersCmd(project, { service: "tugra-updater", all: true })} | head -n1)"`,
   ];
 }
 
@@ -88,7 +89,7 @@ const CLASSIFY_FN = [
 export function buildProbeScript(project: string): string {
   assertSafe(project);
   const obs = (svc: string, flag: string, pfx: string) => [
-    `C="$(docker ps -aq --filter "label=com.docker.compose.project=$P" --filter "label=com.docker.compose.service=${svc}" | head -n1)"`,
+    `C="$(${composeMembersCmd(project, { service: svc, all: true })} | head -n1)"`,
     `if [ -z "$C" ]; then echo "TUGRA_PROBE ${flag}=absent"; else`,
     `  echo "TUGRA_PROBE ${flag}=present"`,
     `  echo "TUGRA_PROBE ${pfx}version=$(docker inspect -f '{{index .Config.Labels "${VERSION_LABEL}"}}' "$C" 2>/dev/null | tr -d '\\r\\n')"`,
@@ -289,7 +290,7 @@ export function buildRefreshScript(plan: RefreshPlan): string {
     `if [ -n "$CID" ]; then SRC="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/repo"}}{{.Source}}{{end}}{{end}}' "$CID" 2>/dev/null | tr -d '\\r\\n')"; fi`,
     `case "$SRC" in /*) ;; *)`,
     `  SRC=""`,
-    `  ACID="$(docker ps -aq --filter "label=com.docker.compose.project=$P" --filter "label=com.docker.compose.service=agent" | head -n1)"`,
+    `  ACID="$(${composeMembersCmd(plan.project, { service: "agent", all: true })} | head -n1)"`,
     `  if [ -n "$ACID" ]; then WD="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$ACID" 2>/dev/null | tr -d '\\r\\n')"; case "$WD" in /*/deploy) SRC="\${WD%/deploy}" ;; esac; fi`,
     `  ;; esac`,
     `case "$SRC" in /*) ;; *) echo "TUGRA_STEP error=no-checkout-path"; exit 3 ;; esac`,

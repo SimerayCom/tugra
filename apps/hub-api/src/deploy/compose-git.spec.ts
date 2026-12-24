@@ -89,7 +89,7 @@ describe("buildComposeGitUpScript", () => {
 
   it("brings the stack up building from the clone, recreating, removing orphans", () => {
     // `up` runs against the hub-validated render stored in the agent-owned dir, NOT the repository's own compose file
-    expect(s).toContain(`docker compose --progress plain -p tugra_abc -f '${E}/rendered.next.yml' --env-file ${E}/.env up -d --build --force-recreate --remove-orphans`);
+    expect(s).toContain(`docker compose --progress plain -p tugra_abc -f '${E}/rendered.next.yml' --env-file ${E}/.env up -d --pull never --force-recreate --remove-orphans`);
     expect(s).toContain(`printf '%s\\n' "$TUGRA_RENDERED" > '${E}/rendered.next.yml'`);
     expect(s.indexOf("compose digest mismatch")).toBeLessThan(s.indexOf(`> '${E}/rendered.next.yml'`)); // stored only after the sha lock passed
     expect(s).not.toContain(`docker compose --progress plain -p tugra_abc -f '${CLONE}/docker-compose.yml'`);
@@ -98,14 +98,15 @@ describe("buildComposeGitUpScript", () => {
 
   it("force (noCache) adds --pull always --no-cache", () => {
     const forced = buildComposeGitUpScript(base, sha, true);
-    expect(forced).toContain("up -d --build $TUGRA_PULL --no-cache --force-recreate --remove-orphans");
+    expect(forced).toContain("build ${TUGRA_PULL:+--pull} --no-cache --build-arg ");
+    expect(forced).toContain("up -d --pull never --force-recreate --remove-orphans");
     expect(forced).toContain('TUGRA_PULL="--pull always"');
     expect(s).not.toContain("--no-cache");
   });
 
   it("writes NO routing override when there are no per-service domains", () => {
     expect(s).not.toContain("override.yml");
-    expect(s).not.toContain("traefik");
+    expect(s.replace("(traefik|(io\\.)?tugra)", "")).not.toContain("traefik"); // (the check of the images' labels names it)
   });
 
   it("layers a per-service routing override when the app has service domains", () => {
@@ -114,7 +115,7 @@ describe("buildComposeGitUpScript", () => {
       sha,
     );
     expect(routed).toContain("/etc/tugra/compose-git/abc/override.yml");
-    expect(routed).toContain("-f /etc/tugra/compose-git/abc/override.yml --env-file /etc/tugra/compose-git/abc/.env up -d --build");
+    expect(routed).toContain("-f /etc/tugra/compose-git/abc/override.yml --env-file /etc/tugra/compose-git/abc/.env up -d --pull never");
     // the override content is base64-encoded in the script; decode it and confirm it routes the service
     // (the raw script never contains the literal label text).
     const m = routed.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose-git\/abc\/override\.yml/);
@@ -200,7 +201,7 @@ describe("compose-git — per-variable env flags", () => {
 
   it("when every variable moved out of .env the git-compose .env is rewritten EMPTY (never removed, always passed)", () => {
     const all = buildComposeGitUpScript({ ...base, env: { PEM: "x\ny" }, envMeta: { PEM: { multiline: true } } }, "a".repeat(64));
-    expect(all).not.toContain("rm -f");
+    expect(all).not.toMatch(/rm -f \S*\.env/);
     expect(all).toContain("printf %s '' | base64 -d > /etc/tugra/compose-git/abc/.env");
     expect(all).toContain("--env-file /etc/tugra/compose-git/abc/.env");
   });

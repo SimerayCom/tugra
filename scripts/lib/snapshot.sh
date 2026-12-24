@@ -17,6 +17,36 @@
 #   pre-update-<from>-to-<to>-<UTC stamp>.env    copy of the .env (secret-bearing!)
 # Restore: docs/disaster-recovery.md ("Restoring a pre-update snapshot").
 
+# `docker compose ps` finds containers by their labels, and a container has the labels of its image as its own: an app's container can be
+# listed as a service of this stack. The name tells them apart (compose names its own `<project>-<service>-<n>`, an app's is `tugra_<id>`).
+# Reads container ids, prints those that are <service>'s. One whose name cannot be read is kept.
+stack_own() { # <service>
+  local id name own="^/([0-9a-f]+_)?[a-z0-9][a-z0-9_-]*[-_]${1//./[.]}[-_][0-9]+\$"
+  while read -r id; do
+    [ -n "$id" ] || continue
+    name="$(docker inspect -f '{{.Name}}' "$id" 2>/dev/null </dev/null || true)"
+    if [[ "$name" == /* && ! "$name" =~ $own && ! "$name" =~ ^/([0-9a-f]+_)?tugra-updater$ ]]; then continue; fi
+    printf '%s\n' "$id"
+  done
+  return 0
+}
+
+# `compose exec -T <service> ...`, which takes whichever container the labels give. When an app's container is listed too, the command goes to
+# the stack's own container, or fails when that one is not running.
+stack_exec() { # <service> <command...>
+  local svc="$1" all own; shift
+  if [ "${TUGRA_SNAPSHOT_DRY:-0}" != "1" ]; then
+    all="$(compose ps -q "$svc" 2>/dev/null </dev/null || true)"
+    own="$(printf '%s\n' "$all" | stack_own "$svc")"
+    if [ "$own" != "$all" ]; then
+      [ -n "$own" ] || { log "the $svc container of this stack is not running" >&2; return 1; }
+      docker exec -i "${own%%$'\n'*}" "$@"
+      return
+    fi
+  fi
+  compose exec -T "$svc" "$@"
+}
+
 # Config from the process env first, then the .env (so PRE_UPDATE_BACKUP=0 can live in either).
 # A .env value is read the way docker compose reads it: a trailing CR and surrounding whitespace are dropped and ONE
 # pair of surrounding single or double quotes is removed, so `KEY=""` is an unset value and `KEY="0"` is `0`.
@@ -55,7 +85,7 @@ _snap_prune() {
 # own failure is still caught below); the check can only add a refusal on a positive shortfall, never a new way to skip.
 _snap_space_ok() {
   local dir="$1" size avail need
-  size="$(compose exec -T postgres psql -U tugra -d tugra -Atc "select pg_database_size('tugra')" 2>/dev/null | tr -d '[:space:]' || true)"
+  size="$(stack_exec postgres psql -U tugra -d tugra -Atc "select pg_database_size('tugra')" 2>/dev/null | tr -d '[:space:]' || true)"
   avail="$(df -Pk "$dir" 2>/dev/null | awk 'NR==2{print $4}' || true)"
   case "$size" in ''|*[!0-9]*) return 0 ;; esac
   case "$avail" in ''|*[!0-9]*) return 0 ;; esac
@@ -73,7 +103,7 @@ _snap_space_ok() {
 snap_dump_estimate() {
   local size
   if snapshot_disabled; then printf '0'; return 0; fi
-  size="$(compose exec -T postgres psql -U tugra -d tugra -Atc "select pg_database_size('tugra')" 2>/dev/null | tr -d '[:space:]' || true)"
+  size="$(stack_exec postgres psql -U tugra -d tugra -Atc "select pg_database_size('tugra')" 2>/dev/null | tr -d '[:space:]' || true)"
   case "$size" in ''|*[!0-9]*) printf '0' ;; *) printf '%s' "$(( size + size / 10 + 67108864 ))" ;; esac
 }
 
@@ -113,14 +143,14 @@ _snap_run() {
     return 1
   fi
   _snap_space_ok "$dir" || return 1
-  if ! compose exec -T postgres pg_dump -U tugra -Fc tugra > "$out.part"; then
+  if ! stack_exec postgres pg_dump -U tugra -Fc tugra > "$out.part"; then
     log "snapshot: pg_dump failed (is the postgres container running?)"; rm -f "$out.part"; return 1
   fi
   # A custom-format dump starts with the magic "PGDMP"; pg_restore -l must also be able to read its TOC.
   if [ "$(head -c5 "$out.part" 2>/dev/null)" != "PGDMP" ]; then
     log "snapshot: the dump is empty or not a pg_dump custom archive"; rm -f "$out.part"; return 1
   fi
-  if ! compose exec -T postgres pg_restore -l < "$out.part" >/dev/null; then
+  if ! stack_exec postgres pg_restore -l < "$out.part" >/dev/null; then
     log "snapshot: pg_restore could not read the dump back"; rm -f "$out.part"; return 1
   fi
   if [ -f "${TUGRA_SNAPSHOT_ENV_SRC:-$ENV_FILE}" ]; then

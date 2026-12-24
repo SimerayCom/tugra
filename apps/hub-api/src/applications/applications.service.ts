@@ -122,7 +122,7 @@ import {
 } from "../deploy/deploy-script";
 import { parseCustomCert, certCoversHost } from "./custom-cert";
 import { carriedSshKey, generateEd25519DeployKey, type CarriedSshKey } from "../git-sources/ssh-keygen";
-import { assertSafeDockerOptions, dockerOptionLabels, validateHostMounts } from "../deploy/docker-options-safety";
+import { assertSafeDockerOptions, dockerOptionLabels, needsProxyLabelGrant, validateHostMounts } from "../deploy/docker-options-safety";
 import { hostBindsOf, nestedHostBind } from "../deploy/host-bind-guard";
 import { assertSafeCustomLabels } from "../deploy/custom-labels";
 import { buildAppliedLabels } from "./applied-labels";
@@ -160,12 +160,13 @@ import { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { publicManifest, toManifest, validateConfigMountServiceName, validateConfigMountTarget, validateInstallFields, type FormField, type PublicManifest } from "../templates/template-manifest";
 import { resolveVariables } from "../templates/template-resolver";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
-import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions, evaluateComposePolicy } from "../deploy/compose-safety";
+import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions, evaluateComposePolicy, exceptionGivesHost } from "../deploy/compose-safety";
 import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
 import { parseAppCarry, parseCarryServices, sameCarry, type ComposeCarry } from "../deploy/compose-carry";
 import { foreignOwnedImage } from "../deploy/owned-image";
 import { appNetworkNames, authorizeNetworks, authorizeNetworksIn } from "./network-grants";
 import { adoptedNetworkProof, projectMembers } from "./adopted-networks";
+import { assertOwnNames } from "./foreign-names";
 import { assertServingExceptionsActive, loadPolicyStance, usedPolicyExceptionIds } from "./policy-stance";
 import { classifyViolation, decideViolations, formatBlocking, STRICT_STANCE } from "../deploy/compose-policy-rules";
 import type { NetworkGrantRef } from "../deploy/network-grant-script";
@@ -209,6 +210,7 @@ import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
 import { cleanGitUrl, stripHttpsUserinfo } from "../deploy/git-url";
 import { isSkipUnchangedPushAvailable } from "./skip-unchanged-push";
+import { loadForeignRepos } from "../deploy/private-images";
 import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
 import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
@@ -1018,6 +1020,7 @@ export class ApplicationsService {
     // A copy would be a compose app with no file (the adopted files live on the host and belong to the one project).
     if (adoptedCompose(src)) throw new BadRequestException("a stack adopted in place can't be cloned");
     await this.access.requirePermission(userId, src.teamId, "apps:config");
+    if (src.templateSlug && isTrustedTemplateCompose(src)) await this.assertMayRunTemplate(userId, src.teamId, src.templateSlug);
     // Target environment: the source's own by default, or a chosen one that must be in the same team
     // (environment clone places the copy in a new environment).
     const environmentId = input.environmentId ?? src.environmentId;
@@ -1045,12 +1048,10 @@ export class ApplicationsService {
     // uses traefik.* labels deploys only after the instance owner allows them for the clone.
     let proxyOptionsDropped = false;
     if (!src.allowPrivilegedDockerOptions && src.allowProxyLabels && src.dockerOptions) {
-      try {
-        assertSafeDockerOptions(src.dockerOptions);
-      } catch {
-        proxyOptionsDropped = true;
-      }
+      proxyOptionsDropped = needsProxyLabelGrant(src.dockerOptions, { appId: src.id });
     }
+    const clonedOptions = src.allowPrivilegedDockerOptions || proxyOptionsDropped ? null : src.dockerOptions;
+    await assertOwnNames(this.prisma, userId, { serverId: server.id, teamId: src.teamId, environmentId, dockerOptions: null }, clonedOptions);
     if (proxyOptionsDropped || (src.allowProxyLabels && src.source === "COMPOSE")) warnings.push("proxy_labels_not_granted");
     // Custom container labels are not privilege-bearing, so (unlike dockerOptions) they carry over to a classic or
     // swarm clone. A COMPOSE app cannot hold them (labels live in its YAML), so a stray value is dropped with a flag.
@@ -1184,7 +1185,7 @@ export class ApplicationsService {
           buildSecretsEnc: src.buildSecretsEnc,
           // The clone resets to non-privileged (allowPrivilegedDockerOptions defaults false), so NEVER copy
           // host-privileged options into it — they'd be unrunnable (deploy re-validates) and a silent escalation.
-          dockerOptions: src.allowPrivilegedDockerOptions || proxyOptionsDropped ? null : src.dockerOptions,
+          dockerOptions: clonedOptions,
           // Node-local DB-network opt-in is an invariant with same-server managed-DB links (not cloned), so a
           // cross-server clone would hold dbNetwork=true with zero links on a server that may have no managed
           // DB — reset it (the operator re-enables it after linking a DB on the new server).
@@ -1352,6 +1353,7 @@ export class ApplicationsService {
     const server = await this.prisma.server.findUnique({ where: { id: input.serverId } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "apps:config");
+    if (!input.composeOverride) await this.assertMayRunTemplate(userId, server.teamId, slug);
     if (input.environmentId) await this.assertEnvInTeam(input.environmentId, server.teamId);
     const environmentId =
       input.environmentId ?? (await this.teamDefaults.resolveDefaultEnvironmentId(server.teamId));
@@ -1566,6 +1568,7 @@ export class ApplicationsService {
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);
     spec.buildCacheSalt = this.buildCacheSalt(app.id);
+    spec.foreignImageRepos = await loadForeignRepos(this.prisma, app);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
     const res = await this.agentWs.sendCommand(app.serverId, buildBuildOnlyScript(spec, "prebuild", app.disableBuildCache), "deploy", this.deployTimeoutMs(app), undefined, undefined, { sensitive: true });
@@ -2559,6 +2562,7 @@ export class ApplicationsService {
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);
     spec.buildCacheSalt = this.buildCacheSalt(app.id);
+    spec.foreignImageRepos = await loadForeignRepos(this.prisma, app);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
     return { script: buildBuildOnlyScript(spec, version, app.disableBuildCache), timeoutMs: this.deployTimeoutMs(app), nonce: spec.markNonce };
@@ -3225,6 +3229,8 @@ export class ApplicationsService {
       // Tenant isolation (compose-policy-rules.ts, network-grants.ts): the app's policy stance and its hub network grants. Only on the
       // dispatch path: claiming a grant writes, so the read-only spec rendering for a push decision never runs it.
       spec.composePolicy = await loadPolicyStance(this.prisma, app);
+      spec.foreignImageRepos = await loadForeignRepos(this.prisma, app);
+      assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id, foreignImageRepos: spec.foreignImageRepos });
       await this.attachNetworkGrants(app, spec);
       // Capture the pushed ref before it is cleared (build-server path nulls registryPush) so
       // the deployment records it → a later rollback can pull it even after local prune.
@@ -3402,7 +3408,7 @@ export class ApplicationsService {
         {
           const stance = spec.composePolicy ?? STRICT_STANCE;
           const decision = decideViolations(
-            evaluateComposePolicy(rendered.compose, { gitCloneRoot: composeGitCloneDir(spec), project: composeProject(spec), allowProxyLabels: !!spec.allowProxyLabels, hubNetworks: (spec.composeNetworks ?? []).map((r) => r.network) }),
+            evaluateComposePolicy(rendered.compose, { foreignImageRepos: spec.foreignImageRepos, gitCloneRoot: composeGitCloneDir(spec), project: composeProject(spec), allowProxyLabels: !!spec.allowProxyLabels, hubNetworks: (spec.composeNetworks ?? []).map((r) => r.network) }),
             stance,
           );
           if (decision.blocking.length > 0) throw new BadRequestException(formatBlocking(decision.blocking, stance));
@@ -3972,6 +3978,8 @@ export class ApplicationsService {
       // its entry from the app's record), on this server only, plus today's record; each still needs its service to declare the carried image
       if (isCompose) spec.composeCarry = { ...this.durableComposeCarry(app), ...parseAppCarry((target as { composeCarryApplied?: unknown }).composeCarryApplied, app.serverId) };
       spec.composePolicy = await loadPolicyStance(this.prisma, app);
+      spec.foreignImageRepos = await loadForeignRepos(this.prisma, app);
+      assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id, foreignImageRepos: spec.foreignImageRepos });
       await this.attachNetworkGrants(app, spec);
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
       await this.rememberRunSecrets(app, spec);
@@ -5296,6 +5304,7 @@ export class ApplicationsService {
       const hit = dockerOptionLabels(dockerOptions).find((l) => have.has(l.key.toLowerCase()));
       if (hit) throw new BadRequestException(`label "${hit.key}" is a custom label; remove it there first`);
     }
+    if (!app.allowPrivilegedDockerOptions) await assertOwnNames(this.prisma, userId, app, dockerOptions);
     await this.prisma.application.update({ where: { id }, data: { dockerOptions } });
     await this.audit.log({ actor: userId, action: "app.docker_options.update", target: id });
   }
@@ -5410,11 +5419,7 @@ export class ApplicationsService {
     if (!app) throw new NotFoundException("app not found");
     let clearedOptions = false;
     if (!allow && app.dockerOptions) {
-      try {
-        assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, appId: app.id });
-      } catch {
-        clearedOptions = true;
-      }
+      clearedOptions = needsProxyLabelGrant(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, appId: app.id });
     }
     await this.prisma.application.update({ where: { id }, data: { allowProxyLabels: allow, ...(clearedOptions ? { dockerOptions: null } : {}) } });
     await this.audit.log({ actor: ownerId, action: "app.allow_proxy_labels.update", target: id, meta: { allow, clearedOptions } });
@@ -5439,6 +5444,9 @@ export class ApplicationsService {
     const postDeployCommand = norm(post);
     const hooked = !!(preDeployCommand || postDeployCommand);
     const isCompose = app.source === "COMPOSE";
+    // a hook is a command inside the app's container: in one that holds the server, a shell on the server. By the template it came from, not by
+    // the stored file, which may have been edited since the containers started
+    if (hooked && isCompose && app.templateSlug) await this.assertMayRunTemplate(userId, app.teamId, app.templateSlug);
     // Hooks only execute on the single-server path (classic: preDeploySteps / buildPostDeployScript; compose: the
     // compose up script). Reject setting them where they'd silently never run — but always allow clearing (both
     // null) so stale values can be removed after an app is moved to a cluster.
@@ -5543,7 +5551,7 @@ export class ApplicationsService {
     if (app.source !== "COMPOSE") throw new BadRequestException("not a compose app");
     if (adoptedCompose(app)) throw new BadRequestException("this stack was adopted from files on the server; edit them there (Tugra runs them as they are)");
     // The volumes a converted stack keeps (an explicit `name:` of its old project's volume) are allowed exactly as the deploy allows them.
-    assertSafeCompose(composeFile, { keptVolumeNames: app.composeKeptVolumes ?? [], allowProxyLabels: app.allowProxyLabels });
+    assertSafeCompose(composeFile, { keptVolumeNames: app.composeKeptVolumes ?? [], allowProxyLabels: app.allowProxyLabels, allowHostBinds: !!app.allowPrivilegedDockerOptions });
     // A saved deploy hook targets one service: refuse a file that drops it (the hook would fail every deploy).
     if ((app.preDeployCommand || app.postDeployCommand) && app.composeHookService && !composeServiceNames(composeFile).includes(app.composeHookService)) {
       throw new BadRequestException(`the compose file removes service "${app.composeHookService}" used by a deploy hook`);
@@ -5879,7 +5887,7 @@ export class ApplicationsService {
       if (gitCompose) {
         // Display-only: the real assertSafeCompose still gates the deploy. A `${VAR}` bind can show a false warning.
         try {
-          assertSafeCompose(rendered.compose, { gitCloneRoot: composePreviewCloneRoot(app), project: composeProject({ id: app.id }), allowProxyLabels: app.allowProxyLabels, hubNetworks: [] });
+          assertSafeCompose(rendered.compose, { gitCloneRoot: composePreviewCloneRoot(app), project: composeProject({ id: app.id }), allowProxyLabels: app.allowProxyLabels, allowHostBinds: !!app.allowPrivilegedDockerOptions, hubNetworks: [] });
         } catch (e) {
           if (e instanceof BadRequestException) warnings.push(e.message);
           else throw e;
@@ -7606,6 +7614,14 @@ export class ApplicationsService {
     }
     spec.networkGrants = grants;
     if (spec.composeNetworks) spec.composeNetworks = spec.composeNetworks.map((r) => ({ ...r, grant: grants[r.network] }));
+  }
+
+  /**
+   * A template with exceptions (the Docker socket, `privileged`, a host namespace: Portainer, Dozzle...) gives whoever uses the app the server.
+   * So it takes the permission that already gives that, a shell, and not only the one to set up apps.
+   */
+  private async assertMayRunTemplate(userId: string, teamId: string, slug: string): Promise<void> {
+    if (this.templateExceptionsFor(slug).some(exceptionGivesHost)) await this.access.requirePermission(userId, teamId, "terminal");
   }
 
   /** The directives the CATALOG template for `slug` legitimately carries (see collectTemplateExceptions), memoised per catalog text. */

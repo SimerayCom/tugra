@@ -1,3 +1,5 @@
+import { isForeignPrivate } from "./private-images";
+import { logDriverProblem, logOptionProblem } from "./log-driver-safety";
 import { BadRequestException } from "@nestjs/common";
 import { SAFE_CAPS, isSensitivePath } from "./compose-safety";
 import { tokenizeDockerOptions, type HostMount } from "./deploy-script";
@@ -50,7 +52,7 @@ export function validateHostMounts(mounts: unknown): HostMount[] {
 const VALUE_FLAGS = new Set([
   "-v", "--volume", "--volumes-from", "--mount", "--device", "--device-cgroup-rule", "--cap-add",
   "--network", "--net", "--pid", "--ipc", "--uts", "--userns", "--cgroupns",
-  "--security-opt", "--cgroup-parent", "--label", "-l", "--volume-driver", "--env", "-e",
+  "--security-opt", "--cgroup-parent", "--label", "-l", "--volume-driver", "--env", "-e", "--log-driver", "--log-opt",
   // names the container answers to (see reserved-names.ts)
   "--hostname", "-h", "--network-alias", "--net-alias", "--link", "--add-host", "--domainname", "--dns-search",
 ]);
@@ -105,7 +107,7 @@ function checkVolumeSource(source: string, what: string, appId?: string): void {
 }
 
 /** The Tugra networks an app reaches through its own settings anyway (the shared app bridge, the managed-database network, the proxy's). */
-const APP_REACHABLE_NETWORKS: ReadonlySet<string> = new Set(["tugra-apps", "tugra-net", "tugra-proxy"]);
+export const APP_REACHABLE_NETWORKS: ReadonlySet<string> = new Set(["tugra-apps", "tugra-net", "tugra-proxy"]);
 
 /**
  * `--security-opt` values that replace or loosen the confinement Docker applies: the profile set to unconfined, SELinux labelling turned
@@ -278,6 +280,19 @@ export function dockerOptionBinds(raw: string | null | undefined): { path: strin
   return out;
 }
 
+/** The networks named by the `--network` / `--net` of raw dockerOptions, as Docker reads them. Never throws: what cannot be read is refused by the gate. */
+export function dockerOptionNetworks(raw: string | null | undefined): string[] {
+  const out = new Set<string>();
+  try {
+    for (const { name, val } of walkFlags(raw?.trim() ? tokenizeOrThrow(raw) : [])) {
+      if (name === "--network" || name === "--net") out.add(parseNetworkOpt(val).target);
+    }
+  } catch {
+    /* see above */
+  }
+  return [...out];
+}
+
 /** What raw dockerOptions mount: the volumes named in them and the folders of the server. `unreadable`: something in them cannot be read
  *  as a mount, so there may be more. Never throws. */
 export function dockerOptionMounts(raw: string | null | undefined): { volumes: string[]; hostPaths: string[]; unreadable: boolean } {
@@ -292,7 +307,7 @@ export function dockerOptionMounts(raw: string | null | undefined): { volumes: s
         if (source && target) add(source); // a path alone is a new, empty volume of every container
       } else if (name === "--mount") {
         const fields = csvRecord(val).map((f) => [f.split("=")[0].trim().toLowerCase(), f.slice(f.indexOf("=") + 1).trim()]);
-        if (fields.some(([k, v]) => k === "type" && v.toLowerCase() === "image")) continue; // the files of an image, pulled again there
+        if (fields.filter(([k]) => k === "type").pop()?.[1].toLowerCase() === "image") continue; // the files of an image, pulled again there (given twice, Docker takes the last)
         for (const [k, v] of fields) if ((k === "source" || k === "src") && v) add(v);
       } else if (name === "--volumes-from") unreadable = true; // the mounts of a container the hub does not know
     }
@@ -302,7 +317,20 @@ export function dockerOptionMounts(raw: string | null | undefined): { volumes: s
   return { volumes: [...volumes], hostPaths: [...hostPaths], unreadable };
 }
 
-export function assertSafeDockerOptions(raw: string | null | undefined, opts: { allowPrivileged?: boolean; allowProxyLabels?: boolean; appId?: string } = {}): void {
+/** Are these options accepted only because of the proxy-label grant? Options refused for another reason are not the grant's to clear. */
+export function needsProxyLabelGrant(raw: string | null | undefined, opts: { allowPrivileged?: boolean; appId?: string } = {}): boolean {
+  const accepted = (allowProxyLabels: boolean): boolean => {
+    try {
+      assertSafeDockerOptions(raw, { ...opts, allowProxyLabels });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return !accepted(false) && accepted(true);
+}
+
+export function assertSafeDockerOptions(raw: string | null | undefined, opts: { allowPrivileged?: boolean; allowProxyLabels?: boolean; appId?: string; /** private-images.ts, deploy time */ foreignImageRepos?: readonly string[] } = {}): void {
   if (!raw || !raw.trim()) return;
   // Host-escape / privilege class is RELAXED only when the INSTANCE OWNER opted this app in
   // (Application.allowPrivilegedDockerOptions). The owner owns the box, so --privileged/--device/--cap-add/
@@ -432,11 +460,19 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
           if (f.key === "source" || f.key === "src") {
             if (!image) checkVolumeSource(f.value, "mount", opts.appId);
             else if (foreignOwnedImage(f.value, opts.appId ?? null)) throw disallowed(`--mount of the private image "${showName(f.value)}" of Tugra or of another app (${OWNER_ONLY})`);
+            else if (isForeignPrivate(f.value, opts.foreignImageRepos)) throw disallowed(`--mount of the image "${showName(f.value)}", which another project uses a registry login for (${OWNER_ONLY})`);
           }
           // `type=none,o=bind,device=/` as driver options of the local driver IS a bind of any host path
           if (f.key === "volume-opt") throw disallowed(`--mount volume-opt (a volume driver option can bind any host path; ${OWNER_ONLY})`);
           if (f.key === "volume-driver" && f.value !== "local") throw disallowed(`--mount volume-driver (a volume driver can reach any storage of the server; ${OWNER_ONLY})`);
         }
+        break;
+      }
+      case "--log-driver":
+      case "--log-opt": {
+        if (allow) break;
+        const problem = name === "--log-driver" ? logDriverProblem(val) : logOptionProblem(val.split("=")[0]);
+        if (problem) throw disallowed(`${name}: ${problem}`);
         break;
       }
       case "--security-opt":

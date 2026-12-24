@@ -20,13 +20,13 @@ beforeEach(() => {
     writeFileSync(join(bin, n), `#!/bin/bash\n${b}\n`);
     chmodSync(join(bin, n), 0o755);
   };
-  // `docker ps -aq`: FAKE=none prints nothing, FAKE=fail exits 1 with an error, otherwise two ids
+  // `docker ps -a`: FAKE=none prints nothing, FAKE=fail exits 1 with an error, otherwise two containers of the stack and one of another app
   sh(
     "docker",
     [
       `echo "$@" >> "${tmp}/calls"`,
-      `if [ "$1 $2" = "ps -aq" ]; then`,
-      `  case "$FAKE" in none) exit 0;; fail) echo "Cannot connect to the Docker daemon" >&2; exit 1;; *) printf 'c1\\nc2\\n';; esac`,
+      `if [ "$1 $2" = "ps -a" ]; then`,
+      `  case "$FAKE" in none) exit 0;; fail) echo "Cannot connect to the Docker daemon" >&2; exit 1;; *) printf 'c1 tugra_abc-web-1\\nc3 tugra_other\\nc2 own-name\\n';; esac`,
       `fi`,
       `exit 0`,
     ].join("\n"),

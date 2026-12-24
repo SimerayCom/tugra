@@ -5,6 +5,7 @@
  * DB dump: `docker run --rm -v <vol>:/data alpine tar` streams to gzip → [gpg]
  * → sink, never through the 64KB exec channel.
  */
+import { composeMembersCmd } from "../common/compose-members";
 import { mcHostEnv, mcTarget, MC_INSTALL, type DestinationSpec } from "../backups/destination";
 import { BOUND_FN, GPG_PREFLIGHT, boundedRun } from "../backups/backup-script";
 import { backupSizeLines } from "../backups/pg-cluster";
@@ -408,7 +409,7 @@ export function dumpBackupFilename(ts: string, dest: DestinationSpec): string {
 /** The running container of one service of a compose project (by compose's own labels), or the script stops: nothing was touched. */
 function findServiceContainer(project: string, service: string): string[] {
   return [
-    `C=$(docker ps -q --filter ${shq(`label=com.docker.compose.project=${project}`)} --filter ${shq(`label=com.docker.compose.service=${service}`)} | head -n 1)`,
+    `C=$(${composeMembersCmd(project, { service })} | head -n 1)`,
     `[ -n "$C" ] || { echo "TUGRA_DUMP_NO_CONTAINER service=${service}" >&2; exit 72; }`,
   ];
 }

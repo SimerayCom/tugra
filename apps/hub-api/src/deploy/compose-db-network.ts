@@ -1,3 +1,4 @@
+import { composeMembersCmd } from "../common/compose-members";
 import { DB_NET } from "../databases/database-script";
 
 /**
@@ -19,7 +20,7 @@ export function composeDbNetworkSteps(app: { dbNetwork?: boolean | null }, proje
   return [
     `docker network create ${DB_NET} 2>/dev/null || true`,
     // the list is read FIRST: a failure inside `for c in $(...)` is swallowed (the loop just sees nothing), and a deploy must not pass over it
-    `ids=$(docker ps -aq --filter label=com.docker.compose.project=${project} --filter label=com.docker.compose.oneoff=False) || { echo "TUGRA: could not list the stack's containers to attach them to ${DB_NET}" >&2; exit 1; }`,
+    `ids=$(${composeMembersCmd(project, { all: true, strict: true, flags: "--filter label=com.docker.compose.oneoff=False" })}) || { echo "TUGRA: could not list the stack's containers to attach them to ${DB_NET}" >&2; exit 1; }`,
     `for c in $ids; do`,
     `  out=$(docker network connect ${DB_NET} "$c" 2>&1) || case "$out" in *"already exists"*) ;; *) echo "TUGRA: could not attach a service container to ${DB_NET}: $out" >&2; exit 1;; esac`,
     "done",

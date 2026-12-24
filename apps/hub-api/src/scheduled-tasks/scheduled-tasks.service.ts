@@ -11,6 +11,8 @@ import { TeamAccessService } from "../common/team-access.service";
 import { loadProjectCtx } from "../common/resource-project";
 import { ScheduledTasksSchedulerService } from "./scheduled-tasks.scheduler.service";
 import { ScheduledTaskRunnerService } from "./scheduled-task-runner.service";
+import { TemplateCatalogService } from "../catalog/template-catalog.service";
+import { templateGivesHost } from "../deploy/compose-safety";
 import type { CreateTaskInput, UpdateTaskInput } from "./dto";
 
 export const TaskViewSchema = z.object({
@@ -49,6 +51,7 @@ export class ScheduledTasksService {
     private readonly scheduler: ScheduledTasksSchedulerService,
     private readonly audit: AuditService,
     private readonly runner: ScheduledTaskRunnerService,
+    private readonly catalog: TemplateCatalogService,
   ) {}
 
   async list(userId: string, appId: string): Promise<TaskView[]> {
@@ -62,7 +65,7 @@ export class ScheduledTasksService {
 
   /** `opts.id` is for an internal caller that must record the task's id before it exists (a move's hold row); never from the API body. */
   async create(userId: string, appId: string, dto: CreateTaskInput, opts: { id?: string } = {}): Promise<TaskView> {
-    await this.requireWrite(userId, appId);
+    await this.assertMayRunIn(userId, await this.requireWrite(userId, appId));
     const task = await this.prisma.scheduledTask.create({
       data: {
         ...(opts.id ? { id: opts.id } : {}),
@@ -82,9 +85,12 @@ export class ScheduledTasksService {
   }
 
   async update(userId: string, appId: string, taskId: string, dto: UpdateTaskInput): Promise<TaskView> {
-    await this.requireWrite(userId, appId);
+    const app = await this.requireWrite(userId, appId);
     const existing = await this.prisma.scheduledTask.findFirst({ where: { id: taskId, appId } });
     if (!existing) throw new NotFoundException("task not found");
+    // renaming a task or switching it off runs nothing new (the panel sends the whole form, so the values are compared)
+    const changed = (["command", "container", "timezone"] as const).some((k) => dto[k] !== undefined && dto[k] !== existing[k]) || (dto.schedule !== undefined && dto.schedule.trim() !== existing.schedule);
+    if (changed || (dto.enabled && !existing.enabled)) await this.assertMayRunIn(userId, app);
     const task = await this.prisma.scheduledTask.update({
       where: { id: taskId },
       data: {
@@ -119,7 +125,7 @@ export class ScheduledTasksService {
    *  to the runner's timeout, so we don't block the HTTP request on it; the outcome surfaces via the task's
    *  lastRunAt and the success/failure notification (and, later, run history). */
   async runNow(userId: string, appId: string, taskId: string): Promise<void> {
-    await this.requireWrite(userId, appId);
+    await this.assertMayRunIn(userId, await this.requireWrite(userId, appId));
     const task = await this.prisma.scheduledTask.findFirst({ where: { id: taskId, appId } });
     if (!task) throw new NotFoundException("task not found");
     await this.audit.log({ actor: userId, action: "task.run_now", target: appId, meta: { taskId } });
@@ -147,11 +153,7 @@ export class ScheduledTasksService {
     if (!(await this.access.teamRole(userId, app.teamId))) {
       throw new ForbiddenException("not a member of this team");
     }
-    // Per-resource scoping: a restricted member can't read tasks of an app they can't access.
-    await this.access.requireResourceAccess(userId, app.teamId, {
-      resourceId: app.id,
-      resolveProjectId: () => loadProjectCtx(this.prisma, app.environmentId).then((c) => c.projectId),
-    });
+    await this.requireInScope(userId, app);
     return app;
   }
 
@@ -159,7 +161,25 @@ export class ScheduledTasksService {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) throw new NotFoundException("application not found");
     await this.access.requirePermission(userId, app.teamId, 'apps:config');
+    await this.requireInScope(userId, app);
     return app;
+  }
+
+  /** Per-resource scoping: a restricted member reaches only the apps of their projects. */
+  private requireInScope(userId: string, app: Application): Promise<void> {
+    return this.access.requireResourceAccess(userId, app.teamId, {
+      resourceId: app.id,
+      resolveProjectId: () => loadProjectCtx(this.prisma, app.environmentId).then((c) => c.projectId),
+    });
+  }
+
+  /**
+   * A task is a command inside the app's container: in a template that holds the server (the Docker socket...) it is a shell on the server.
+   * Judged by the template the app came from, not by the stored file: an edit that is not deployed leaves the running container as it was.
+   */
+  private async assertMayRunIn(userId: string, app: Application): Promise<void> {
+    if (app.source !== "COMPOSE" || !app.templateSlug) return;
+    if (templateGivesHost(this.catalog.get(app.templateSlug)?.composeFile)) await this.access.requirePermission(userId, app.teamId, "terminal");
   }
 }
 

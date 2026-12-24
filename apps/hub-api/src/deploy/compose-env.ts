@@ -34,7 +34,7 @@ export function composeEnv(mlPrefix = ""): string {
  */
 export function trustedDotenv(env: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) if (!/^(COMPOSE_|DOCKER_)/i.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (!/^(COMPOSE_|DOCKER_|EXPERIMENTAL_BUILDKIT_)/i.test(k)) out[k] = v;
   return out;
 }
 

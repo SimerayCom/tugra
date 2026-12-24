@@ -352,6 +352,22 @@ describe("AppMovesService views", () => {
     expect((t.prisma.deployment.count as jest.Mock).mock.calls[0][0].where.status).toBe("RUNNING");
   });
 
+  it("Docker options naming a volume another project uses on the target block the move, but not for the instance owner or an undo", async () => {
+    const facts = async (o: { owner?: boolean; projectId?: string; undo?: boolean; granted?: boolean }) => {
+      const t = make({ owner: o.owner });
+      const other = { ...APP, id: "other", dockerOptions: "-v shop_data:/data", composeNetworks: null, composeKeptVolumes: [], composeAdopt: null, composeAdoptPrev: null, environment: { projectId: o.projectId ?? "p2" } };
+      (t.prisma.application.findMany as jest.Mock).mockImplementation(async ({ where }: { where: { serverId?: string } }) => (where.serverId === "s2" ? [other] : []));
+      (t.prisma.environment.findUnique as jest.Mock).mockResolvedValue({ name: "production", project: { id: "p1", name: "P" } });
+      const moved = { ...APP, dockerOptions: "-v shop_data:/x", allowPrivilegedDockerOptions: !!o.granted };
+      return (await t.pre.gatherFacts(moved as never, srv("s1") as never, srv("s2") as never, {}, "u1", undefined, o.undo)).db.optionNamesTaken;
+    };
+    expect(await facts({})).toBe(true);
+    expect(await facts({ projectId: "p1" })).toBe(false);
+    expect(await facts({ owner: true })).toBe(false);
+    expect(await facts({ granted: true })).toBe(false); // the options do not come along
+    expect(await facts({ undo: true })).toBe(false);
+  });
+
   it("a migration import that still provisions or may still stream data into the app blocks the move (migration_import_active); a finished, cancelled-away or rolled-back one does not", async () => {
     const future = new Date(Date.now() + 60_000);
     const task = (op: Record<string, unknown>) => ({ operation: { meta: {}, migrationTokenHash: null, migrationTokenExpiresAt: null, tasks: [{ status: "DONE" }], ...op } });
@@ -415,8 +431,10 @@ describe("AppMovesService.start", () => {
 
   it("r3 H4: a move that undoes a forward move names it in its stored plan; an ordinary move names none", async () => {
     const t = make();
+    const preflight = jest.spyOn(t.pre, "computePreflight");
     await t.svc.start("u1", "capp", startInput, { parentId: "pm1", undoOf: "mvFWD" });
     expect((t.prisma.appMove.create as jest.Mock).mock.calls[0][0].data.plan).toMatchObject({ undoOf: "mvFWD" });
+    expect(preflight.mock.calls[0][6]).toEqual({ fresh: true, undo: true });
     const plain = make();
     await plain.svc.start("u1", "capp", startInput);
     expect((plain.prisma.appMove.create as jest.Mock).mock.calls[0][0].data.plan).not.toHaveProperty("undoOf");

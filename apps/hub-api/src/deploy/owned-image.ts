@@ -19,7 +19,12 @@ export function normalizeImageRef(ref: string): string {
   return r.replace(/^library\//, "");
 }
 
-const LOCAL_IMAGE_ID = /^(?:sha256:[0-9a-f]{12,64}|[0-9a-f]{12,64})$/;
+const LOCAL_IMAGE_ID = /^(?:sha256:)?[0-9a-f]{1,64}$/;
+
+/** A bare image ID, whole or any part of its start: Docker looks it up among every image on the server. With a tag (`cafe:1`) it is a name. */
+export function isLocalImageId(ref: string): boolean {
+  return LOCAL_IMAGE_ID.test(normalizeImageRef(ref));
+}
 
 /**
  * True when `ref` is in a Tugra-owned LOCAL namespace and `ownAppId` is not the record that owns it. What the hub names locally (and nothing
@@ -29,8 +34,8 @@ const LOCAL_IMAGE_ID = /^(?:sha256:[0-9a-f]{12,64}|[0-9a-f]{12,64})$/;
  */
 export function foreignOwnedImage(ref: string, ownAppId: string | null): boolean {
   const r = normalizeImageRef(ref);
-  // a bare local image ID (`sha256:<hex>` or a hex prefix of 12+) names whatever the shared daemon has cached, whoever's it is: never from a tenant
-  if (LOCAL_IMAGE_ID.test(r)) return true;
+  // a bare local image ID (`sha256:<hex>` or a hex prefix) names whatever the shared daemon has cached, whoever's it is: never from a tenant
+  if (isLocalImageId(r)) return true;
   if (r.startsWith("localhost/tugra-exact/")) {
     const m = EXACT.exec(r);
     return !(m && ownAppId && m[1] === ownAppId.toLowerCase());

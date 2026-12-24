@@ -7,6 +7,7 @@ export const IMPORT_REASON_CODES = [
   "label_invalid_key",
   "label_reserved_traefik",
   "label_reserved_tugra",
+  "label_reserved_io_tugra",
   "label_reserved_compose",
   "label_reserved_swarm",
   "label_reserved_stack",

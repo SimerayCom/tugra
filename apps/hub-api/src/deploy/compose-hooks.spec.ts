@@ -41,10 +41,10 @@ describe("composeHookPlan", () => {
     expect(() => composeHookPlan({ ...base, composeHookService: "__proto__", postDeployCommand: "x" }, YAML)).toThrow(BadRequestException);
   });
 
-  it("prepare is build iff the service has a build: key", () => {
-    expect(composeHookPlan({ ...hooked, composeHookService: "api" }, YAML)!.prepare).toBe("pull");
-    expect(composeHookPlan({ ...hooked, composeHookService: "worker" }, YAML)!.prepare).toBe("build");
-    expect(composeHookPlan({ ...hooked, composeHookService: "api" }, YAML)).toEqual({ service: "api", pre: "npm run migrate", post: "npm run warm", prepare: "pull" });
+  it("profiled is set only for a service that a profile turns on", () => {
+    expect(composeHookPlan({ ...hooked, composeHookService: "api" }, YAML)!.profiled).toBe(false);
+    expect(composeHookPlan({ ...hooked, composeHookService: "job" }, "services:\n  job:\n    image: a\n    profiles: [tools]\n")!.profiled).toBe(true);
+    expect(composeHookPlan({ ...hooked, composeHookService: "api" }, YAML)).toEqual({ service: "api", pre: "npm run migrate", post: "npm run warm", profiled: false });
   });
 });
 
@@ -53,11 +53,11 @@ describe("pasted compose up script with hooks", () => {
   const lines = s.split("\n");
   const FILE = "/etc/tugra/compose/abc/docker-compose.next.yml";
 
-  it("orders: pre-hook (pull, rm, run) BEFORE up; logout and ps, then the post-hook", () => {
+  it("orders: the images, then the pre-hook (rm, run) BEFORE up; logout and ps, then the post-hook", () => {
     const run = idx(lines, "run --rm");
     const up = idx(lines, " up -d ");
-    expect(idx(lines, 'echo "TUGRA_PREDEPLOY: running"')).toBeLessThan(idx(lines, "pull --quiet"));
-    expect(idx(lines, "pull --quiet")).toBeLessThan(idx(lines, "docker rm -f tugra_abc_hook"));
+    expect(idx(lines, "refusing to run it")).toBeLessThan(idx(lines, 'echo "TUGRA_PREDEPLOY: running"'));
+    expect(idx(lines, 'echo "TUGRA_PREDEPLOY: running"')).toBeLessThan(idx(lines, "docker rm -f tugra_abc_hook"));
     expect(idx(lines, "docker rm -f tugra_abc_hook")).toBeLessThan(run);
     expect(run).toBeLessThan(up);
     expect(up).toBeLessThan(idx(lines, / ps$/));
@@ -66,16 +66,17 @@ describe("pasted compose up script with hooks", () => {
   });
 
   it("has the exact pre-hook fragment", () => {
-    expect(lines).toContain(`${composeEnv()}docker compose --progress plain -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env pull --quiet 'api'`);
+    // its images are on the server and checked by then: the hook itself pulls and builds nothing
+    expect(s.match(/ (pull|build) [^$]/g)).toBeNull();
     expect(lines).toContain("docker rm -f tugra_abc_hook >/dev/null 2>&1 || true");
     expect(lines).toContain(
-      `if ${composeEnv()}docker compose -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'npm run migrate'; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
+      `if ${composeEnv()}docker compose -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env run --rm -T --pull never -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'npm run migrate'; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
     );
   });
 
   it("the one-off container is never routable: -l traefik.enable=false on run, nothing on the post-hook exec", () => {
     const run = lines.find((l) => l.includes(" run --rm"))!;
-    expect(run).toContain(" run --rm -T -l traefik.enable=false --name tugra_abc_hook ");
+    expect(run).toContain(" run --rm -T --pull never -l traefik.enable=false --name tugra_abc_hook ");
     const exec = lines.find((l) => l.includes(" exec -T "))!;
     expect(exec).not.toContain("traefik.enable");
     expect(exec).toContain("exec -T 'api' sh -c 'npm run warm'");
@@ -121,7 +122,7 @@ describe("pasted compose up script with hooks", () => {
 
   it("the registry login precedes the pre-hook (private images pull); the logout follows up", () => {
     const withReg = buildComposeUpScript({ ...hooked, registryAuth: { url: "ghcr.io", user: "bot", token: "t" } }).split("\n");
-    expect(idx(withReg, "login")).toBeLessThan(idx(withReg, "pull --quiet"));
+    expect(idx(withReg, "login")).toBeLessThan(idx(withReg, "pull $TUGRA_NEED"));
     expect(idx(withReg, " up -d ")).toBeLessThan(idx(withReg, "logout"));
   });
 
@@ -148,13 +149,13 @@ describe("pasted compose up script with hooks", () => {
     // (the pre-existing trailing `ps` line of `up` does not carry --env-file; only the hook calls and `up` are asserted)
     const calls = t.split("\n").filter((l) => /docker compose/.test(l) && !/ ps$/.test(l));
     const pre = composeEnv('env PEM_KEY="$TUGRA_ML_0" ') + "docker compose";
-    expect(calls.length).toBe(5); // pull, run, up, ps -q, exec
+    expect(calls.length).toBe(7); // config, pull of what is missing, config --images, run, up, ps -q, exec
     for (const l of calls) {
       expect(l).toContain(pre);
       expect(l).toContain("-f /etc/tugra/compose/abc/docker-compose.tugra.yml");
       expect(l).toContain("--env-file /etc/tugra/compose/abc/.env");
     }
-    for (const sub of [" pull --quiet", " run --rm", " ps -q", " exec -T", " up -d"]) expect(t).toContain(sub);
+    for (const sub of [" config --images", " run --rm", " ps -q", " exec -T", " up -d"]) expect(t).toContain(sub);
   });
 
   it("the script-size preflight trips on a huge hook command", () => {
@@ -188,8 +189,8 @@ describe("git compose up script with hooks", () => {
   const s = buildComposeGitUpScript(app, SHA, false, plan);
   const lines = s.split("\n");
 
-  it("the plan from the rendered stack picks build for a built service", () => {
-    expect(plan.prepare).toBe("build");
+  it("the plan is read from the rendered stack", () => {
+    expect(plan.profiled).toBe(false);
   });
 
   it("contains exactly one git clone (the hook never re-clones) and the sha lock precedes the hook", () => {
@@ -202,7 +203,7 @@ describe("git compose up script with hooks", () => {
     const withReg = buildComposeGitUpScript({ ...app, registryAuth: { url: "ghcr.io", user: "bot", token: "t" } }, SHA, false, plan).split("\n");
     const order = [
       idx(withReg, "login"),
-      idx(withReg, " build 'api'"),
+      idx(withReg, / build --build-arg /),
       idx(withReg, "docker rm -f tugra_abc_hook"),
       idx(withReg, "run --rm -T"),
       idx(withReg, " up -d "),
@@ -212,19 +213,19 @@ describe("git compose up script with hooks", () => {
     ];
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(order.every((i) => i >= 0)).toBe(true);
-    expect(s).toContain(`-f '/etc/tugra/compose-git/abc/rendered.next.yml' --env-file /etc/tugra/compose-git/abc/.env run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'migrate'`);
+    expect(s).toContain(`-f '/etc/tugra/compose-git/abc/rendered.next.yml' --env-file /etc/tugra/compose-git/abc/.env run --rm -T --pull never -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'migrate'`);
   });
 
   it("carries the override file and env-file (even though ps only does with a prefix) on every hook call", () => {
     const e: AppSpec = { ...app, env: { A: "1" }, serviceDomains: [{ service: "api", hostname: "a.example.com", port: 80 } as never] };
     const t = buildComposeGitUpScript(e, SHA, true, plan);
-    const hookCalls = t.split("\n").filter((l) => /docker compose/.test(l) && /build (--no-cache )?'api'|run --rm|ps -q|exec -T/.test(l));
+    const hookCalls = t.split("\n").filter((l) => /docker compose/.test(l) && / build .*--build-arg |run --rm|ps -q|exec -T/.test(l));
     expect(hookCalls.length).toBe(4);
     for (const l of hookCalls) {
       expect(l).toContain("-f /etc/tugra/compose-git/abc/override.yml");
       expect(l).toContain("--env-file /etc/tugra/compose-git/abc/.env");
     }
-    expect(t).toContain(" build --no-cache 'api'");
+    expect(t).toContain(" build ${TUGRA_PULL:+--pull} --no-cache --build-arg ");
   });
 
   it("is byte-identical when hooks are unset / null", () => {
@@ -246,7 +247,7 @@ describe("hook step builders", () => {
 
   it("emit nothing for a missing command", () => {
     const o = { proj: "p", files: "-f f ", envArg: "", prefix: "", noCache: false };
-    expect(composeHookPreSteps(hooked, { service: "api", pre: null, post: "x", prepare: "pull" }, o)).toEqual([]);
-    expect(composeHookPostSteps(hooked, { service: "api", pre: "x", post: null, prepare: "pull" }, o)).toEqual([]);
+    expect(composeHookPreSteps(hooked, { service: "api", pre: null, post: "x", profiled: false }, o)).toEqual([]);
+    expect(composeHookPostSteps(hooked, { service: "api", pre: "x", post: null, profiled: false }, o)).toEqual([]);
   });
 });

@@ -7,6 +7,7 @@
 
 import { isReservedName } from "../deploy/reserved-names";
 import { pullOrLocalSteps } from "../deploy/image-fallback";
+import { containerHasImage, isForeignPrivate } from "../deploy/private-images";
 import { runSpecArgs, withManagedPassword, type DbRunSpec } from "./db-run-spec";
 
 export const DB_NET = "tugra-net";
@@ -260,6 +261,8 @@ export interface DbSpec {
   // user, health check and read-only mounts instead of Tugra's own (the managed login still wins). The caller sets it only for a database that runs
   // the image it was recorded on. Absent → byte-identical.
   runSpec?: DbRunSpec | null;
+  /** Repositories only other projects are known to have a login for (private-images.ts). */
+  foreignImageRepos?: string[];
   // Redis / KeyDB only: run with the append-only file on (`--appendonly yes` after the password), as a Coolify server without a custom config file does.
   // A config file or a recorded run spec decides on its own (the flag is not added). Absent/false → byte-identical.
   appendOnly?: boolean;
@@ -569,6 +572,7 @@ export function buildDatabaseRunScript(db: DbSpec): string {
   const name = dbContainerName(db);
   const vol = dbVolumeName(db);
   const legacyAnon = db.engine === "POSTGRES" && db.pgLayout === "legacy-anon";
+  const copyIsOwn = isForeignPrivate(db.image, db.foreignImageRepos) ? containerHasImage(name, db.image) : null;
   // User env FIRST, then credential env: later `-e` flags win in docker, so the managed credentials always
   // override a user var of the same name (defence-in-depth alongside the reserved-key reject in the service).
   const toEnvFlags = (env: Record<string, string>) =>
@@ -636,6 +640,8 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     // A recorded spec with its own log driver (Coolify's fluentd log drain) runs with that one, and only its options.
     spec?.host?.log ? "" : "--log-driver json-file --log-opt max-size=10m --log-opt max-file=3",
     `--network ${DB_NET}`,
+    // a database is never routed by the proxy, whatever labels a custom image carries
+    "--label traefik.enable=false",
     aliasFlags,
     `-v ${vol}:${dataMountFor(db.engine, db.pgLayout)}`,
     legacyAnon ? `\${PGANON:+-v \${PGANON}:${PG_PARENT_MOUNT}}` : "",
@@ -673,8 +679,8 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     // registry that no longer serves it (or is down) does not stop a start of the image already on the server. A Tugra-owned local tag (the exact
     // image a takeover kept) is never pulled: it must be on the server.
     ...(/@sha256:[0-9a-f]{64}$/.test(db.image)
-      ? [`if ! docker image inspect ${shq(db.image)} >/dev/null 2>&1; then`, ...pullOrLocalSteps(db.image).map((l) => `  ${l}`), "fi"]
-      : pullOrLocalSteps(db.image)),
+      ? [`if ! ${copyIsOwn ?? `docker image inspect ${shq(db.image)} >/dev/null 2>&1`}; then`, ...pullOrLocalSteps(db.image, { copyIsOwn }).map((l) => `  ${l}`), "fi"]
+      : pullOrLocalSteps(db.image, { copyIsOwn })),
     ...(legacyAnon ? legacyAnonRecreate(name, runArgs) : [`docker rm -f ${name} 2>/dev/null || true`, runArgs]),
     ...(pitr ? [`docker exec -u root ${name} chown postgres:postgres ${WAL_CONTAINER_DIR}`] : []),
     `docker ps --filter name=${name} --format '{{.Status}}'`,

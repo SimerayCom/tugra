@@ -1,3 +1,4 @@
+import { PROBE_NAME } from "../common/compose-members";
 import { dbContainerName, type DbSpec } from "../databases/database-script";
 import type { ExtEntry } from "./pg-inspect-script";
 
@@ -44,7 +45,7 @@ export function targetImageLines(image: string): string[] {
     `[ -n "$__id" ] || { docker pull -q ${ref} >/dev/null 2>&1 || true; __id=$(docker image inspect --format '{{.Id}}' ${ref} 2>/dev/null || true); }`,
     `[ -n "$__id" ] || { echo "TUGRA_NO_IMAGE" >&2; exit 5; }`,
     `echo "TUGRA_IMG $__id"`,
-    `docker run --rm --network none --entrypoint sh ${ref} -c ${shq(inner)}`,
+    `docker run --rm ${PROBE_NAME} --network none --entrypoint sh ${ref} -c ${shq(inner)}`,
   ];
 }
 

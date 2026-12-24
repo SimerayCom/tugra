@@ -110665,6 +110665,8 @@
                         "security-opt",
                         "host-bind",
                         "host-file-read",
+                        "log-driver",
+                        "network-address",
                         "foreign-network",
                         "foreign-volume",
                         "image-tag",

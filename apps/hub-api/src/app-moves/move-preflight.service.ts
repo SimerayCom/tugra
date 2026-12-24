@@ -1,3 +1,4 @@
+import { namesTakenOn } from "../applications/foreign-names";
 import { Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { isOffServerType } from "../backups/destination";
 import { ConfigService } from "@nestjs/config";
@@ -97,13 +98,13 @@ export class MovePreflightService {
   }
 
   /** The whole preflight for (app, target): gather DB facts, probe both agents, assemble. Also what `start` re-runs. */
-  async computePreflight(app: Application, target: Server, acks: Partial<MoveAckInput>, userId: string, probeLink: boolean, excludeMoveId?: string, opts: { fresh?: boolean } = {}): Promise<MoveAppPreflightResult> {
+  async computePreflight(app: Application, target: Server, acks: Partial<MoveAckInput>, userId: string, probeLink: boolean, excludeMoveId?: string, opts: { fresh?: boolean; undo?: boolean } = {}): Promise<MoveAppPreflightResult> {
     const source = await this.prisma.server.findUnique({ where: { id: app.serverId } });
     if (!source) throw new NotFoundException("server not found");
     const live = !!excludeMoveId;
     const cheap = app.status === "NEW";
     let state = live ? await this.moveState(excludeMoveId!) : null;
-    let facts = await this.gatherFacts(app, source, target, acks, userId, excludeMoveId);
+    let facts = await this.gatherFacts(app, source, target, acks, userId, excludeMoveId, opts.undo);
     const ctx = await this.readContext(app, source, target, facts, { cheap, live, moveId: excludeMoveId, probeLink, fresh: !!opts.fresh || live });
     let reads = await this.hostReads(ctx);
     let result = this.assemble(facts, ctx, reads, state);
@@ -122,7 +123,7 @@ export class MovePreflightService {
       if (state && (state.cancelRequested || state.terminal || (state.deadlineAt !== null && state.deadlineAt.getTime() <= Date.now()))) break;
       const remaining = this.retryBudgetMs - (Date.now() - started);
       if (remaining <= 0) break;
-      facts = await this.gatherFacts(app, source, target, acks, userId, excludeMoveId);
+      facts = await this.gatherFacts(app, source, target, acks, userId, excludeMoveId, opts.undo);
       reads = await this.hostReads(ctx, reads, remaining);
       result = this.assemble(facts, ctx, reads, state);
     }
@@ -456,7 +457,7 @@ export class MovePreflightService {
   }
 
   /** Everything the pure assembly needs that comes from the database (and the agents' liveness). */
-  async gatherFacts(app: Application, source: Server, target: Server, acks: Partial<MoveAckInput>, userId: string, excludeMoveId?: string): Promise<PreflightFacts> {
+  async gatherFacts(app: Application, source: Server, target: Server, acks: Partial<MoveAckInput>, userId: string, excludeMoveId?: string, undo = false): Promise<PreflightFacts> {
     const [previews, dbLinkCount, rolloutActive, deployActive, active, activeOnServer, latest, targetApps, targetDbs, archives, backupRows, recentDeploys, domainRows, serviceDomainCount, callerIsOwner, importActive] = await Promise.all([
       this.prisma.application.findMany({ where: { parentAppId: app.id }, select: { prNumber: true } }),
       this.prisma.appDatabaseLink.count({ where: { appId: app.id } }),
@@ -502,6 +503,9 @@ export class MovePreflightService {
     const networkAliasConflict =
       app.networkAliases.some((a) => otherNetworkAliases.has(a)) ||
       (app.networks.length > 0 && others.some((o) => o.teamId !== app.teamId && o.networks.some((n) => app.networks.includes(n))));
+    // an undo brings the app back to where it already ran with these names, and must not be stopped halfway
+    const optionNamesTaken =
+      !undo && !callerIsOwner && !app.allowPrivilegedDockerOptions && (await namesTakenOn(this.prisma, { serverId: target.id, teamId: app.teamId, environmentId: app.environmentId }, app.dockerOptions));
     const reserved = collectReservedPorts(targetApps, targetDbs, app.id);
 
     // LOCAL backups: no destination, or one on the server's own disk.
@@ -567,6 +571,7 @@ export class MovePreflightService {
         importActive,
         aliasConflict,
         networkAliasConflict,
+        optionNamesTaken,
         targetReservedPorts: [...reserved],
         priorArchiveDockerNames,
         targetHasDomainApps: others.some((o) => !!o.domain),

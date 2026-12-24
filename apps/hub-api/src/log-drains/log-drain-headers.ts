@@ -62,6 +62,22 @@ function originOf(url: string): string {
  * `input` undefined keeps the stored set; null or {} clears it; an object replaces it, where an empty value keeps the
  * stored value of that name. Stored values never follow the drain to another origin: those have to be typed again.
  */
+/** AWS's own CloudWatch endpoints: a drain that follows its region, or gives up a custom endpoint, keeps its key at AWS. */
+const AWS_LOGS_RE = /^https:\/\/logs\.[a-z0-9-]+\.amazonaws\.com(\.cn)?(:443)?$/;
+
+/** Where a token is sent. Only http(s) has an origin: every `tcp://` or `tls://` address reads as "null", so those are compared whole. */
+function destinationOf(endpoint: string): string {
+  const origin = originOf(endpoint);
+  return origin === "" || origin === "null" ? endpoint.trim().toLowerCase() : origin;
+}
+
+/** A stored token goes only to the host it was entered for: whoever may change the address must not be able to have it sent to their own. */
+export function assertTokenStays(a: { kept: boolean; storedEndpoint: string; endpoint: string }): void {
+  const to = destinationOf(a.endpoint);
+  if (!a.kept || to === destinationOf(a.storedEndpoint) || AWS_LOGS_RE.test(to)) return;
+  bad("the drain points at another host: enter the token again, or remove it");
+}
+
 export function headersWrite(
   crypto: CryptoService,
   a: {

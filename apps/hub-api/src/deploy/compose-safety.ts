@@ -1,3 +1,5 @@
+import { isForeignPrivate } from "./private-images";
+import { logDriverProblem, logOptionProblem } from "./log-driver-safety";
 import { posix } from "node:path";
 import { BadRequestException } from "@nestjs/common";
 import { parseComposeYaml } from "./compose-yaml";
@@ -5,6 +7,7 @@ import { reservedLabelNamespace } from "./label-namespaces";
 import { classifyViolation, type Violation } from "./compose-policy-rules";
 import { appIdOfProject, foreignOwnedImage } from "./owned-image";
 import { isPlainName, isReservedName, linkNames, PLAIN_NAME_WHY, RESERVED_NAME_WHY, showName, tenantNameProblem } from "./reserved-names";
+import { networkSubnets, subnetProblem } from "./compose-subnets";
 
 // A fork-free compose OVERRIDE is user-authored, written verbatim to the host, and run by the agent
 // (`docker compose up`) with the host docker socket — so `privileged`, a docker.sock bind, host
@@ -241,8 +244,15 @@ function checkVolume(v: unknown, gitCloneRoot: string | null, opts: SafeComposeO
   } else if (v && typeof v === "object") {
     // Long syntax: only a bind exposes a host path; a named volume / tmpfs / npipe does not.
     const type = (v as { type?: unknown }).type;
-    if (type != null && type !== "bind") return;
     source = (v as { source?: unknown }).source;
+    // The files of an image: another app's own image holds its code, like `image:` (see foreignOwnedImage).
+    if (type === "image" && typeof source === "string" && foreignOwnedImage(source, appIdOfProject(opts.project))) {
+      violate(`volume of the image "${showKey(source)}", a Tugra-owned image namespace (the private local image of the hub or of another app)`);
+    }
+    if (type === "image" && typeof source === "string" && isForeignPrivate(source, opts.foreignImageRepos)) {
+      violate(`volume of the image "${showKey(source)}", which another project uses a registry login for`);
+    }
+    if (type != null && type !== "bind") return;
   }
   if (typeof source !== "string" || source === "") return; // a named volume (no leading `/`) is fine
   // compose expands a leading `~` to the agent user's home: never a bind a tenant may name.
@@ -588,6 +598,17 @@ function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: 
     if (!SAFE_SECURITY_OPT.some((re) => re.test(v)) && !allow(`security_opt:${v}`)) violate("security_opt (only no-new-privileges, SELinux label user/role/type/level and the default AppArmor profile are accepted)");
   }
   for (const v of toArray(svc.volumes)) checkVolume(v, gitCloneRoot, opts, allow);
+  if (!opts.allowHostBinds) checkLogging(svc.logging);
+}
+
+/** `logging:` see log-driver-safety.ts. */
+function checkLogging(logging: unknown): void {
+  if (logging == null) return;
+  if (typeof logging !== "object" || Array.isArray(logging)) return violate("logging (unexpected shape)");
+  const { driver, options } = logging as { driver?: unknown; options?: unknown };
+  const names = options && typeof options === "object" ? (Array.isArray(options) ? options.map((o) => String(o).split("=")[0]) : Object.keys(options)) : [];
+  const problem = (driver == null || driver === "" ? null : logDriverProblem(String(driver))) ?? names.map(logOptionProblem).find(Boolean);
+  if (problem) violate(problem);
 }
 
 /** The KEY-LEVEL gate on its own (top-level allowlist + service-key allowlist + hook / develop checks), WITHOUT the
@@ -632,6 +653,13 @@ export function collectTemplateExceptions(catalogCompose: string): string[] {
   return [...new Set(collect)].sort();
 }
 
+/** Does this exception hand over the server (a container engine's socket, `privileged`, a host namespace, a strong capability)? A plain host file
+ *  or folder a template names (`/etc/localtime`) and NET_ADMIN, which stays inside the container's own network, do not. */
+export const exceptionGivesHost = (exception: string): boolean => !/^[^|]*\|(?:bind:(?!.*\.sock$)|cap_add:NET_ADMIN$)/.test(exception);
+
+/** Does a catalog template hand over the server? What installs, copies or runs commands in such an app takes the `terminal` permission. */
+export const templateGivesHost = (catalogCompose: string | undefined): boolean => !!catalogCompose && collectTemplateExceptions(catalogCompose).some(exceptionGivesHost);
+
 /** Options for assertSafeCompose. */
 export interface SafeComposeOpts {
   /** TEMPLATE EXCEPTIONS (see collectTemplateExceptions): `<service>|<directive>:<value>` entries a hub-verified catalog
@@ -652,6 +680,8 @@ export interface SafeComposeOpts {
   allowProxyLabels?: boolean;
   /** Hub-managed networks this app was granted (its `networks` setting): the only external networks a compose may name. */
   hubNetworks?: readonly string[];
+  /** Repositories other projects have a registry login for (private-images.ts, deploy time): no volume from an image of theirs. */
+  foreignImageRepos?: readonly string[];
   /** Volume names this app keeps from before Tugra held its compose (a stack converted from one adopted in place: its data stays in the
    *  volumes it always had). Recorded by the hub, never sent by a client; empty for every other app. Only exactly these names, only on a
    *  local volume (not external, no driver or driver options), and never a reserved Tugra name. */
@@ -750,6 +780,13 @@ function checkTopLevelResources(doc: Record<string, unknown>, gitCloneRoot: stri
         }
         if (driver != null || (opts2 != null && Object.keys(opts2 as object).length > 0)) violate(`driver settings on the granted ${what}`);
         continue;
+      }
+      if (kind === "networks") {
+        for (const range of networkSubnets(entry)) {
+          if (!gitCloneRoot && !opts.dataRoot && typeof range === "string" && hasInterpolation(range)) continue; // judged on the resolved text
+          const problem = subnetProblem(range);
+          if (problem) violate(`address range on ${what}: ${problem}`);
+        }
       }
       if (external) violate(`external ${what} (a volume must belong to this app; named volumes get the app's own project prefix)`);
       if (explicitName !== null && !gitCloneRoot && hasInterpolation(explicitName)) {

@@ -14,6 +14,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { TermExitMsg, TermOutputMsg } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
+import { loadProjectCtx } from "../common/resource-project";
 import { ApiTokensService } from "../api-tokens/api-tokens.service";
 import { scopeSatisfies } from "../api-tokens/scopes";
 import { AuditService } from "../audit/audit.service";
@@ -101,6 +102,11 @@ export class TerminalGateway
     this.logger.log("terminal WS listening on /terminal");
   }
 
+  /** Per-resource scoping, as on every other route: a restricted member opens a shell only in the apps and databases of their projects. */
+  private requireInScope(userId: string, r: { id: string; teamId: string; environmentId: string | null }): Promise<void> {
+    return this.access.requireResourceAccess(userId, r.teamId, { resourceId: r.id, resolveProjectId: () => loadProjectCtx(this.prisma, r.environmentId).then((c) => c.projectId) });
+  }
+
   private async onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> {
     const userId = await this.authenticate(this.extractToken(req), req);
     if (!userId) return ws.close(1008, "unauthorized");
@@ -117,6 +123,7 @@ export class TerminalGateway
         const app = await this.prisma.application.findUnique({ where: { id: appId } });
         if (!app) return ws.close(1008, "not found");
         await this.access.requirePermission(userId, app.teamId, 'terminal');
+        await this.requireInScope(userId, app);
         serverId = app.serverId;
         if (app.clusterId) {
           // Swarm app: exec into a RUNNING replica on whichever node hosts it (resolved via the manager) —
@@ -148,6 +155,7 @@ export class TerminalGateway
         const db = await this.prisma.database.findUnique({ where: { id: dbId } });
         if (!db) return ws.close(1008, "not found");
         await this.access.requirePermission(userId, db.teamId, 'terminal');
+        await this.requireInScope(userId, db);
         serverId = db.serverId;
         target = dbContainerName(db);
         auditTarget = db.id;

@@ -13,6 +13,7 @@
  *
  * A probe that fails is a warning (the move can still run; its own checks after the restore are the net), never a silent pass.
  */
+import { PROBE_NAME } from "../common/compose-members";
 import { Injectable, Logger } from "@nestjs/common";
 import type { PlanBlocker, Plan } from "./project-move-plan";
 import { PrismaService } from "../prisma/prisma.service";
@@ -243,7 +244,7 @@ export function redisModuleTargetLines(image: string, paths: string[]): string[]
     `__id=$(docker image inspect --format '{{.Id}}' ${ref} 2>/dev/null || true)`,
     `[ -n "$__id" ] || { docker pull -q ${ref} >/dev/null 2>&1 || true; __id=$(docker image inspect --format '{{.Id}}' ${ref} 2>/dev/null || true); }`,
     `[ -n "$__id" ] || { echo "TUGRA_NO_IMAGE" >&2; exit 5; }`,
-    `docker run --rm --network none --entrypoint sh ${ref} -c 'for p in "$@"; do if [ -f "$p" ]; then echo "TUGRA_MOD ok $p"; else echo "TUGRA_MOD missing $p"; fi; done' sh ${paths.map(shq).join(" ")}`,
+    `docker run --rm ${PROBE_NAME} --network none --entrypoint sh ${ref} -c 'for p in "$@"; do if [ -f "$p" ]; then echo "TUGRA_MOD ok $p"; else echo "TUGRA_MOD missing $p"; fi; done' sh ${paths.map(shq).join(" ")}`,
   ];
 }
 

@@ -91,7 +91,7 @@ describe("database-script — extra engines (Dilim 17)", () => {
 
   it("publishes the names the source answered to as network aliases, and never a reserved or malformed one", () => {
     const s = buildDatabaseRunScript(spec("POSTGRES", { networkAliases: ["kzq3x1m9a0c8v7b6n5l4p2o1", "db.internal", "tugra-evil", "a b; rm -rf /"] }));
-    expect(s).toContain("--network tugra-net --network-alias 'kzq3x1m9a0c8v7b6n5l4p2o1' --network-alias 'db.internal' -v ");
+    expect(s).toContain("--network tugra-net --label traefik.enable=false --network-alias 'kzq3x1m9a0c8v7b6n5l4p2o1' --network-alias 'db.internal' -v ");
     expect(s).not.toContain("tugra-evil");
     expect(s).not.toContain("rm -rf");
     // a project move's copy keeps answering to the source container's own name; any other tugra_ name stays refused
@@ -174,7 +174,9 @@ describe("database-script", () => {
       expect(s).toContain("-v tugra_dbv_db1:/var/lib/postgresql/data");
       expect(s).toContain("--name tugra_db_db1");
       expect(s).toContain("-e 'POSTGRES_PASSWORD=p@ss'");
-      expect(s).not.toContain("traefik");
+      // the one proxy label is the one that keeps the proxy away, whatever labels a custom image has
+      expect(s.replace("--label traefik.enable=false", "")).not.toContain("traefik");
+      expect(s).toContain("--label traefik.enable=false");
       expect(s).not.toContain("certresolver");
     });
 
@@ -413,14 +415,14 @@ exit 0
       "docker network create tugra-net 2>/dev/null || true\n" +
       `${pullOrLocalSteps("postgres:16").join("\n")}\n` +
       "docker rm -f tugra_db_db1 2>/dev/null || true\n" +
-      "docker run -d --name tugra_db_db1 --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-net -v tugra_dbv_db1:/var/lib/postgresql/data --cap-drop NET_RAW -e 'POSTGRES_USER=tugra' -e 'POSTGRES_PASSWORD=p@ss' -e 'POSTGRES_DB=appdb' 'postgres:16'\n" +
+      "docker run -d --name tugra_db_db1 --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-net --label traefik.enable=false -v tugra_dbv_db1:/var/lib/postgresql/data --cap-drop NET_RAW -e 'POSTGRES_USER=tugra' -e 'POSTGRES_PASSWORD=p@ss' -e 'POSTGRES_DB=appdb' 'postgres:16'\n" +
       "docker ps --filter name=tugra_db_db1 --format '{{.Status}}'";
     const REDIS_GOLDEN =
       "set -e\n" +
       "docker network create tugra-net 2>/dev/null || true\n" +
       `${pullOrLocalSteps("redis:7-alpine").join("\n")}\n` +
       "docker rm -f tugra_db_db1 2>/dev/null || true\n" +
-      "docker run -d --name tugra_db_db1 --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-net -v tugra_dbv_db1:/data --cap-drop NET_RAW 'redis:7-alpine' redis-server --requirepass 'p@ss'\n" +
+      "docker run -d --name tugra_db_db1 --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-net --label traefik.enable=false -v tugra_dbv_db1:/data --cap-drop NET_RAW 'redis:7-alpine' redis-server --requirepass 'p@ss'\n" +
       "docker ps --filter name=tugra_db_db1 --format '{{.Status}}'";
 
     it("a database stored on the exact image (postgres:16-alpine@sha256:...) pulls and runs that digest, on any server it is started on", () => {

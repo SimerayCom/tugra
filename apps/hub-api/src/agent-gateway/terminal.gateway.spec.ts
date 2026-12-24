@@ -9,6 +9,7 @@ function make(over: {
   validate?: jest.Mock;
   verifyAsync?: jest.Mock;
   requirePermission?: jest.Mock;
+  requireResourceAccess?: jest.Mock;
   application?: any;
   server?: any;
   isOnline?: boolean;
@@ -30,6 +31,7 @@ function make(over: {
   } as any;
   const access = {
     requirePermission: over.requirePermission ?? jest.fn().mockResolvedValue(undefined),
+    requireResourceAccess: over.requireResourceAccess ?? jest.fn().mockResolvedValue(undefined),
   } as any;
   const apiTokens = { validate: over.validate ?? jest.fn() } as any;
   const audit = { log: jest.fn() } as any;
@@ -53,6 +55,18 @@ describe("TerminalGateway", () => {
     const ws = fakeWs();
     await connect(gw, ws, req("/terminal?server=s1"));
     expect(ws.close).toHaveBeenCalledWith(1008, expect.any(String));
+    expect(agentWs.sendToAgent).not.toHaveBeenCalled();
+  });
+
+  it("a member restricted to other projects opens no shell in this app", async () => {
+    const { gw, agentWs } = make({
+      verifyAsync: jest.fn().mockResolvedValue({ sub: "u1", type: "access" }),
+      application: { id: "app1", serverId: "s1", teamId: "t1", source: "IMAGE", clusterId: null, environmentId: "e1" },
+      requireResourceAccess: jest.fn().mockRejectedValue(new ForbiddenException("no access")),
+    });
+    const ws = fakeWs();
+    await connect(gw, ws, req("/terminal?app=app1"));
+    expect(ws.close).toHaveBeenCalledWith(1008, "forbidden");
     expect(agentWs.sendToAgent).not.toHaveBeenCalled();
   });
 

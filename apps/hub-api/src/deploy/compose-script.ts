@@ -5,6 +5,8 @@
  * the whole stack. The project name namespaces the stack so it can't collide.
  */
 
+import { composeMembersCmd } from "../common/compose-members";
+import { composeImagesSteps } from "./image-label-guard";
 import { composeNetRawDropServices, NET_RAW } from "./net-raw";
 import { composeDbNetworkSteps } from "./compose-db-network";
 import { parseComposeYaml } from "./compose-yaml";
@@ -37,6 +39,8 @@ import { composeHookDbNetworkOverride, composeHookPlan, composeHookPostSteps, co
 import { composeRestartServices, DEFAULT_COMPOSE_RESTART } from "./compose-restart";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
 import { ADOPT_IMAGE_PRELUDE, adoptedComposeCmd, adoptedComposeScript, parseComposeAdopt, type ComposeAdopt } from "./compose-adopt";
+import { subnetRouteSteps } from "./compose-subnets";
+import { templateShellValues } from "../templates/template-shell-values";
 
 /** A named volume declared in a compose app's docker-compose.yml. `dockerName` is the real docker
  *  volume: `<project>_<key>` for a normal declaration, the explicit `name:` when set, or the key
@@ -440,7 +444,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   //  - A compose the HUB generated from a catalog template (provenance: slug + content hash, never a client claim) is resolved
   //    and validated the same way; it is excused ONLY the specific directives its catalog template carries
   //    (`composeExceptions`: e.g. docker.sock on that one service), nothing blanket.
-  const composeText = buildEffectiveCompose(app.composeFile ?? "", env, {
+  const composeText = buildEffectiveCompose(templateShellValues(app.composeFile ?? ""), env, {
     project: proj,
     dataRoot: dir,
     allowHostBinds: !!app.allowHostBinds,
@@ -448,6 +452,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     hubNetworks: (app.composeNetworks ?? []).map((r) => r.network),
     exceptions: new Set(app.composeExceptions ?? []),
     keptVolumeNames: app.composeKeptVolumes ?? [],
+    foreignImageRepos: app.foreignImageRepos,
   }, app.composePolicy ?? STRICT_STANCE);
   // Multiline / literal variables bypass the interpolating `.env` and ride the compose process environment
   // (decoded into unexported shell vars, attached to the one `docker compose ... up` by prefix assignment).
@@ -517,17 +522,20 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   // when the hook service is not in the stored file.
   const hooks = composeHookPlan(app, app.composeFile ?? "");
   // a legacy network (Tugra-made before grants, or Coolify-made) is checked again right before anything joins it: just before the
-  // pre-deploy hook's container runs (after its build or pull) and just before `up` (after a forced deploy's image refresh)
+  // pre-deploy hook's container runs and just before `up` (after a forced deploy's image refresh)
   const recheck = extraNetworks.filter((n) => (app.composeNetworks ?? []).find((r) => r.network === n)?.grant?.members).map((n) => `${adoptedRecheck(n)} || exit 1`);
   const hookDbYaml = hooks ? composeHookDbNetworkOverride(app, hooks.service, composeText) : null;
-  const hookOpts = { proj, files: `-f ${file} ${overrideArg}`, envArg, prefix: mlPrefix(plan.shell), noCache, dbNet: hookDbYaml ? { yaml: hookDbYaml, file: overridePath.replace(/\.yml$/, ".hook-db.yml") } : null };
-  const pre = hooks ? composeHookPreSteps(app, hooks, hookOpts) : [];
-  if (pre.length) lines.push(...pre.slice(0, -1), ...recheck, pre[pre.length - 1]);
+  const hookOpts = { proj, files: `-f ${file} ${overrideArg}`, envArg, prefix: mlPrefix(plan.shell), dbNet: hookDbYaml ? { yaml: hookDbYaml, file: overridePath.replace(/\.yml$/, ".hook-db.yml") } : null };
   // A forced deploy (`--pull always`) pulls each image on its own first: a registry that refuses an image that is already on the server
   // never fails the deploy (see image-fallback.ts). A plain deploy only pulls what is missing and is unchanged.
+  const stem = (global = "") => `${composeEnv(mlPrefix(plan.shell))}docker compose ${global}-p ${proj} -f ${file} ${overrideArg}${envArg}`;
   if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config`));
+  lines.push(...subnetRouteSteps(proj, composeText));
+  lines.push(...composeImagesSteps(stem, { forced: noCache, build: null, proxyLabels: app.allowProxyLabels, foreign: { project: proj, repos: app.foreignImageRepos }, hook: hooks?.pre ? hooks : null }));
+  const pre = hooks ? composeHookPreSteps(app, hooks, hookOpts) : [];
+  if (pre.length) lines.push(...pre.slice(0, -1), ...recheck, pre[pre.length - 1]);
   lines.push(...recheck);
-  const upCmd = `${composeEnv(mlPrefix(plan.shell))}docker compose --progress plain -p ${proj} -f ${file} ${overrideArg}${envArg}up -d ${noCache ? "$TUGRA_PULL " : ""}--remove-orphans`;
+  const upCmd = `${stem("--progress plain ")}up -d --pull never --remove-orphans`;
   lines.push(
     // `--progress plain`: emit clean, append-only pull/build status (no TTY `\r`-animated "Downloading
     // [===>] MB" bars) so the deploy log reads like a tidy build log, not hundreds of progress frames.
@@ -599,11 +607,8 @@ export interface ContainerInfo {
 
 /** List the app's containers (compose: all services by project label; else the one). */
 export function buildContainersScript(app: Pick<AppSpec, "id" | "source"> & { composeAdopt?: unknown }): string {
-  const filter =
-    app.source === "COMPOSE"
-      ? `--filter label=com.docker.compose.project=${composeProject(app)}`
-      : `--filter name=^${containerName(app)}$`;
-  return `docker ps -a ${filter} --format '{{.Names}}\t{{.State}}'`;
+  if (app.source === "COMPOSE") return composeMembersCmd(composeProject(app), { all: true, strict: true, state: true });
+  return `docker ps -a --filter name=^${containerName(app)}$ --format '{{.Names}}\t{{.State}}'`;
 }
 
 /** Parse `docker ps --format '{{.Names}}\t{{.State}}'` output into a list. */

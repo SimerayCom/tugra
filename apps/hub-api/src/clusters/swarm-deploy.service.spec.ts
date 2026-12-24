@@ -448,7 +448,7 @@ describe("SwarmDeployService custom container labels (D5)", () => {
     const script = send.mock.calls[0][1] as string;
     expect(script).toContain("--container-label 'team=core'");
     expect(script).toContain("--container-label-add 'team=core'");
-    expect(script).toContain("TUGRA_CL_KEEP=' team '");
+    expect(script).toContain("TUGRA_CL_KEEP=' traefik.enable team '");
   });
 
   it("scrub-only (labels reset) emits the removal block without any add flags", async () => {
@@ -456,13 +456,13 @@ describe("SwarmDeployService custom container labels (D5)", () => {
     await svc.deploy(app(), spec({ customLabels: null, customLabelsScrub: true }), "dep1", { timeoutMs: 300_000 });
     const script = send.mock.calls[0][1] as string;
     expect(script).toContain("--container-label-rm");
-    expect(script).not.toContain("--container-label-add");
+    expect(script.match(/--container-label-add \S+/g)).toEqual(["--container-label-add traefik.enable=false"]);
   });
 
   it("emits no label machinery when there are no labels and no scrub", async () => {
     const { svc, send } = make();
     await svc.deploy(app(), spec(), "dep1", { timeoutMs: 300_000 });
-    expect(send.mock.calls[0][1] as string).not.toContain("container-label");
+    expect((send.mock.calls[0][1] as string).replace(/--container-label(-add)? traefik\.enable=false/g, "")).not.toContain("container-label");
   });
 
   it("rollbackTo carries them too", async () => {

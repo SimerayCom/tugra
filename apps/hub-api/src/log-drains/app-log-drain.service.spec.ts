@@ -191,6 +191,23 @@ describe("AppLogDrainService: update", () => {
     expect(h.push.pushForApp).toHaveBeenCalledTimes(3);
   });
 
+  it("a stored token goes to the host it was entered for only", async () => {
+    const h = make({ existing: drain({ authTokenEnc: "enc:tok" }) });
+    await expect(h.svc.update("u1", "app1", "d1", { endpoint: "https://elsewhere.example.net/in" })).rejects.toThrow(/enter the token again/);
+    expect(h.update).not.toHaveBeenCalled();
+    await h.svc.update("u1", "app1", "d1", { endpoint: "https://logs.example.com/other" });
+    await h.svc.update("u1", "app1", "d1", { endpoint: "https://elsewhere.example.net/in", token: "new" });
+    await h.svc.update("u1", "app1", "d1", { endpoint: "https://elsewhere.example.net/in", token: null });
+    expect(h.update).toHaveBeenCalledTimes(3);
+    // a fluentd address is host:port, which has no origin to compare
+    for (const from of ["fluentd.example.com:24224", "203.0.113.7:24224"]) {
+      const f = make({ existing: drain({ type: "fluentd", endpoint: from, options: { proto: "tcp" }, authTokenEnc: "enc:key" }) });
+      await expect(f.svc.update("u1", "app1", "d1", { endpoint: "other.example.net:24224" })).rejects.toThrow(/enter the token again/);
+      await f.svc.update("u1", "app1", "d1", { name: "renamed", endpoint: from });
+      expect(f.update).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("validates containers per the app's source/cluster on update", async () => {
     await expect(make().svc.update("u1", "app1", "d1", { containers: ["web"] })).rejects.toThrow(/compose apps/);
     const ok = make({ app: { ...APP, source: "COMPOSE" } });

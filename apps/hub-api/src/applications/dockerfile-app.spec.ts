@@ -40,7 +40,7 @@ describe("Dockerfile app: deploy script", () => {
     const s = buildRunScript({ ...spec, baseDirectory: "apps/api", buildArgs: { A: "1" } } as AppSpec, "v1");
     expect(s).toContain(`rm -rf ${BD} && mkdir -p ${BD}\n`);
     expect(s).toContain(`( umask 077; printf %s`);
-    expect(s).toMatch(new RegExp(`docker build .*--build-arg 'A=1' -t tugra_abc:v1 -f '${BD}\\.args\\.Dockerfile' ${BD}(\\s|;|$)`, "m"));
+    expect(s).toMatch(new RegExp(`docker build .*--build-arg 'A=1' --build-arg 'BUILDKIT_CACHE_MOUNT_NS=abc' -t tugra_abc:v1 -f '${BD}\\.args\\.Dockerfile' ${BD}(\\s|;|$)`, "m"));
     expect(s).not.toMatch(/\bgit (clone|checkout|log|rev-parse|fetch|submodule)\b/);
     expect(s).not.toContain("TUGRA_COMMIT");
     expect(s).not.toContain("apps/api");
