@@ -4,6 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
+import { isDockerfileApp } from "../applications/dockerfile-app";
 import { canonicalOptionValue } from "./docker-run-names";
 import { hostBindGuardSteps } from "./host-bind-guard";
 import { netRawFlags } from "./net-raw";
@@ -1473,10 +1474,12 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     // only the build CONTEXT and the builder ROOT move to the subdirectory. `baseDirectory` is validated by
     // BASE_DIR on a request, but an import does not pass it: every use below is one shell word (`pathWord`). When it
     // is null `base === bd`, keeping every build command byte-identical to the pre-monorepo output.
-    const base = app.baseDirectory ? `${bd}/${app.baseDirectory}` : bd;
+    // A Dockerfile app has no repository: nothing is cloned and the context is a new, empty directory of its own.
+    const noRepo = isDockerfileApp(app);
+    const base = app.baseDirectory && !noRepo ? `${bd}/${app.baseDirectory}` : bd;
     const baseW = pathWord(base);
-    const steps = [...(bid !== app.id ? buildDirLockSteps(app.id, bid) : []), ...gitCloneSteps(app, bd)];
-    if (app.baseDirectory) {
+    const steps = [...(bid !== app.id ? buildDirLockSteps(app.id, bid) : []), ...(noRepo ? [`rm -rf ${bd} && mkdir -p ${bd}`] : gitCloneSteps(app, bd))];
+    if (app.baseDirectory && !noRepo) {
       // The clone is untrusted: a `baseDirectory` like `apps/api` could be a symlink to `/` or `/etc`, which
       // docker/nixpacks would then use as the build context and `COPY . .` would bake host files into the
       // image. The BASE_DIR regex can't catch a symlink, so resolve both paths (`pwd -P`, POSIX — no realpath

@@ -15,7 +15,8 @@ import { duplicateKeys, invalidKeys } from "../../../../lib/dotenv";
 import { gitUrlHost, isSshGitUrl } from "../../../../lib/git-host";
 import { gitWebUrls } from "../../../../lib/git-web-url";
 import { sourceKindLabel } from "../../../../lib/source-kind";
-import { INLINE_DOCKERFILE_MAX, inlineDockerfileBytes, inlineDockerfileProblem } from "../../../../lib/inline-dockerfile";
+import { inlineDockerfileProblem } from "../../../../lib/inline-dockerfile";
+import { DockerfileEditor, NO_REPO_PLACEHOLDER } from "../../../../components/dockerfile-editor";
 import { aliasRefPreview, registryRefPreview, validatePushName, validateTagTemplate } from "../../../../lib/push-ref";
 import { type AppSource, type BuildType, type SourceCommitMode } from "../../../../lib/types";
 import { BUILD_TYPE_LABEL, envField, normalizeBaseDir } from "./app-detail-shared";
@@ -195,7 +196,7 @@ export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, co
   );
 }
 
-export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTarget, inlineDockerfile = null, baseDirectory, buildCommand, outputDir, nixpacksInstallCmd, nixpacksBuildCmd, nixpacksStartCmd, gitSubmodules, gitLfs, gitShallowClone, disableBuildCache, injectEnvAsBuildArgs, sourceCommitMode }: { id: string; buildType: BuildType; dockerfilePath: string | null; dockerBuildTarget: string | null; inlineDockerfile?: string | null; baseDirectory: string | null; buildCommand: string | null; outputDir: string | null; nixpacksInstallCmd: string | null; nixpacksBuildCmd: string | null; nixpacksStartCmd: string | null; gitSubmodules: boolean; gitLfs: boolean; gitShallowClone: boolean; disableBuildCache: boolean; injectEnvAsBuildArgs: boolean; sourceCommitMode: SourceCommitMode }) {
+export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTarget, inlineDockerfile = null, baseDirectory, buildCommand, outputDir, nixpacksInstallCmd, nixpacksBuildCmd, nixpacksStartCmd, gitSubmodules, gitLfs, gitShallowClone, disableBuildCache, injectEnvAsBuildArgs, sourceCommitMode, noRepo = false }: { /** A Dockerfile app: no repository, so only the Dockerfile and its build options. */ noRepo?: boolean; id: string; buildType: BuildType; dockerfilePath: string | null; dockerBuildTarget: string | null; inlineDockerfile?: string | null; baseDirectory: string | null; buildCommand: string | null; outputDir: string | null; nixpacksInstallCmd: string | null; nixpacksBuildCmd: string | null; nixpacksStartCmd: string | null; gitSubmodules: boolean; gitLfs: boolean; gitShallowClone: boolean; disableBuildCache: boolean; injectEnvAsBuildArgs: boolean; sourceCommitMode: SourceCommitMode }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
@@ -205,7 +206,6 @@ export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTa
   // Dockerfile source: the repository file, or inline text (stored on the app, written outside the clone at deploy).
   const [inlineOn, setInlineOn] = useState(!!inlineDockerfile);
   const [inlineText, setInlineText] = useState(inlineDockerfile ?? "");
-  const inlineBytes = inlineDockerfileBytes(inlineText);
   const inlineProblem = inlineOn && type === "DOCKERFILE" ? inlineDockerfileProblem(inlineText) : null;
   const [base, setBase] = useState(baseDirectory ?? "");
   const [cmd, setCmd] = useState(buildCommand ?? "");
@@ -224,7 +224,7 @@ export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTa
       api.setAppBuild(id, {
         buildType: type,
         // Always sent (replace semantics): a monorepo base applies to every build type.
-        baseDirectory: normalizeBaseDir(base),
+        baseDirectory: noRepo ? null : normalizeBaseDir(base),
         ...(type === "DOCKERFILE" ? { dockerfilePath: dockerfile.trim() || null, dockerBuildTarget: target.trim() || null, ...(inlineOn ? { inlineDockerfile: inlineText } : {}) } : {}), // inline omitted = cleared (replace semantics)
         ...(type === "STATIC" ? { buildCommand: cmd.trim() || null, outputDir: out.trim() || null } : {}),
         ...(type === "NIXPACKS" ? { nixpacksInstallCmd: nixInstall.trim() || null, nixpacksBuildCmd: nixBuild.trim() || null, nixpacksStartCmd: nixStart.trim() || null } : {}),
@@ -245,16 +245,16 @@ export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTa
   return (
     <SectionCard title={t("apps.buildSettings")} desc={t("apps.buildSettingsDesc")}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <select style={{ ...envField, width: 200 }} value={type} onChange={(e) => setType(e.target.value as BuildType)} aria-label={t("apps.buildSettings")}>
+        {!noRepo && <select style={{ ...envField, width: 200 }} value={type} onChange={(e) => setType(e.target.value as BuildType)} aria-label={t("apps.buildSettings")}>
           {(["NIXPACKS", "DOCKERFILE", "STATIC", "RAILPACK", "HEROKU"] as BuildType[]).map((v) => (
             <option key={v} value={v}>{t(`apps.${BUILD_TYPE_LABEL[v]}`)}</option>
           ))}
-        </select>
+        </select>}
         {/* Monorepo base directory — applies to every build type, so it sits before the type-specific inputs. */}
-        <input style={{ ...envField, flex: "1 1 200px" }} placeholder={t("apps.buildBaseDirectory")} value={base} onChange={(e) => setBase(e.target.value)} aria-label={t("apps.buildBaseDirectory")} />
+        {!noRepo && <input style={{ ...envField, flex: "1 1 200px" }} placeholder={t("apps.buildBaseDirectory")} value={base} onChange={(e) => setBase(e.target.value)} aria-label={t("apps.buildBaseDirectory")} />}
         {type === "DOCKERFILE" && (
           <>
-            <input style={{ ...envField, flex: "1 1 240px" }} placeholder={t("apps.buildDockerfilePath")} value={dockerfile} onChange={(e) => setDockerfile(e.target.value)} disabled={inlineOn} aria-label={t("apps.buildDockerfilePath")} />
+            {!noRepo && <input style={{ ...envField, flex: "1 1 240px" }} placeholder={t("apps.buildDockerfilePath")} value={dockerfile} onChange={(e) => setDockerfile(e.target.value)} disabled={inlineOn} aria-label={t("apps.buildDockerfilePath")} />}
             <input style={{ ...envField, width: 160 }} placeholder={t("apps.buildTarget")} value={target} onChange={(e) => setTarget(e.target.value)} aria-label={t("apps.buildTarget")} />
           </>
         )}
@@ -275,43 +275,31 @@ export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTa
       </div>
       {type === "DOCKERFILE" && (
         <div style={{ marginTop: 10 }}>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, color: "var(--c-tx)" }}>
+          {!noRepo && <label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, color: "var(--c-tx)" }}>
             {t("apps.buildDockerfileSource")}
             <select style={{ ...envField, width: 200 }} value={inlineOn ? "inline" : "repo"} onChange={(e) => setInlineOn(e.target.value === "inline")} aria-label={t("apps.buildDockerfileSource")}>
               <option value="repo">{t("apps.buildDockerfileSourceRepo")}</option>
               <option value="inline">{t("apps.buildDockerfileSourceInline")}</option>
             </select>
-          </label>
+          </label>}
           {inlineOn && (
             <div style={{ marginTop: 8 }}>
-              <textarea
-                className="mono"
-                value={inlineText}
-                spellCheck={false}
-                onChange={(e) => setInlineText(e.target.value)}
-                aria-label={t("apps.buildInlineDockerfile")}
-                aria-invalid={!!inlineProblem && inlineText !== ""}
-                placeholder={"FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nRUN npm ci && npm run build\nCMD [\"npm\", \"start\"]"}
-                style={{ width: "100%", minHeight: 160, maxHeight: 420, resize: "vertical", fontSize: 12, lineHeight: 1.5, color: "var(--c-tx)", background: "var(--c-el)", border: `1px solid ${inlineProblem && inlineText !== "" ? "var(--c-r)" : "var(--c-bd)"}`, borderRadius: "var(--r1)", padding: 10, boxSizing: "border-box" }}
-              />
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 11, color: inlineBytes > INLINE_DOCKERFILE_MAX ? "var(--c-r)" : "var(--c-tx3)", marginTop: 4 }}>
-                <span>{t("apps.buildInlineDockerfileHint")}</span>
-                <span>{t("apps.buildInlineBytes", { used: inlineBytes, max: INLINE_DOCKERFILE_MAX })}</span>
-              </div>
-              <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4 }}>{t("apps.buildInlineOverrides")}</div>
-              {inlineProblem && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 4 }}>{t(inlineProblem === "too_large" ? "apps.buildInlineTooLarge" : "apps.buildInlineInvalid")}</div>}
+              <DockerfileEditor value={inlineText} onChange={setInlineText} hint={t(noRepo ? "apps.dockerfileNoRepoHint" : "apps.buildInlineDockerfileHint")} placeholder={noRepo ? NO_REPO_PLACEHOLDER : undefined} />
+              {!noRepo && <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4 }}>{t("apps.buildInlineOverrides")}</div>}
             </div>
           )}
         </div>
       )}
       {type === "NIXPACKS" && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("apps.nixpacksCmdHint")}</p>}
-      {/* Git group — how the repository is fetched. */}
-      <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx2)", margin: "16px 0 6px" }}>{t("apps.buildGitSection")}</div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <BuildToggle checked={shallow} onChange={setShallow} label={t("apps.buildGitShallow")} hint={t("apps.buildGitShallowHint")} />
-        <BuildToggle checked={submodules} onChange={setSubmodules} label={t("apps.buildGitSubmodules")} hint={t("apps.buildGitSubmodulesHint")} />
-        <BuildToggle checked={lfs} onChange={setLfs} label={t("apps.buildGitLfs")} hint={t("apps.buildGitLfsHint")} />
-      </div>
+      {!noRepo && <>
+        {/* Git group — how the repository is fetched. */}
+        <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx2)", margin: "16px 0 6px" }}>{t("apps.buildGitSection")}</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <BuildToggle checked={shallow} onChange={setShallow} label={t("apps.buildGitShallow")} hint={t("apps.buildGitShallowHint")} />
+          <BuildToggle checked={submodules} onChange={setSubmodules} label={t("apps.buildGitSubmodules")} hint={t("apps.buildGitSubmodulesHint")} />
+          <BuildToggle checked={lfs} onChange={setLfs} label={t("apps.buildGitLfs")} hint={t("apps.buildGitLfsHint")} />
+        </div>
+      </>}
       {/* Build group — cache, env injection, deployed-commit variable. */}
       <div style={{ fontSize: 12, fontWeight: 600, color: "var(--c-tx2)", margin: "16px 0 6px" }}>{t("apps.buildOptionsSection")}</div>
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -330,18 +318,20 @@ export function BuildSettingsCard({ id, buildType, dockerfilePath, dockerBuildTa
           hint={t("apps.buildInjectEnvHint")}
         />
         {type === "DOCKERFILE" && inject && <div role="alert" style={{ fontSize: 12, color: "var(--c-am)" }}>{t("apps.buildInjectEnvWarn")}</div>}
-        <label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, color: "var(--c-tx)" }}>
-          {t("apps.buildSourceCommit")}
-          <select style={{ ...envField, width: 160 }} value={commitMode} onChange={(e) => setCommitMode(e.target.value as SourceCommitMode)} aria-label={t("apps.buildSourceCommit")}>
-            <option value="OFF">{t("apps.buildSourceCommitOff")}</option>
-            <option value="RUNTIME">{t("apps.buildSourceCommitRuntime")}</option>
-            <option value="BUILD">{t("apps.buildSourceCommitBuild")}</option>
-          </select>
-        </label>
-        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: 0 }}>{t("apps.buildSourceCommitHint")}</p>
-        {commitMode === "BUILD" && (
-          <div role="note" style={{ fontSize: 12, color: "var(--c-am)" }}>{t(type === "STATIC" ? "apps.buildSourceCommitStaticNote" : type === "DOCKERFILE" ? "apps.buildSourceCommitBuildNote" : "apps.buildSourceCommitBuildEnvNote")}</div>
-        )}
+        {!noRepo && <>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, color: "var(--c-tx)" }}>
+            {t("apps.buildSourceCommit")}
+            <select style={{ ...envField, width: 160 }} value={commitMode} onChange={(e) => setCommitMode(e.target.value as SourceCommitMode)} aria-label={t("apps.buildSourceCommit")}>
+              <option value="OFF">{t("apps.buildSourceCommitOff")}</option>
+              <option value="RUNTIME">{t("apps.buildSourceCommitRuntime")}</option>
+              <option value="BUILD">{t("apps.buildSourceCommitBuild")}</option>
+            </select>
+          </label>
+          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: 0 }}>{t("apps.buildSourceCommitHint")}</p>
+          {commitMode === "BUILD" && (
+            <div role="note" style={{ fontSize: 12, color: "var(--c-am)" }}>{t(type === "STATIC" ? "apps.buildSourceCommitStaticNote" : type === "DOCKERFILE" ? "apps.buildSourceCommitBuildNote" : "apps.buildSourceCommitBuildEnvNote")}</div>
+          )}
+        </>}
       </div>
       {save.isSuccess && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.sourceRedeploy")}</div>}
     </SectionCard>

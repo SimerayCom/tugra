@@ -23,6 +23,7 @@ import {
 import { detectGitEvent, isSafePreviewBranch, hasWantedLabel, normalizePullRequest, type NormalizedPr, type PrProvider } from "./pr-events";
 import { isSkipUnchangedPushAvailable } from "../applications/skip-unchanged-push";
 import { parseChangedFiles, pushMatchesWatchPaths } from "./watch-paths";
+import { isDockerfileApp } from "../applications/dockerfile-app";
 import type { Application } from "@prisma/client";
 
 type Headers = Record<string, string | string[] | undefined>;
@@ -55,6 +56,7 @@ export class WebhooksService {
     rawBody: Buffer | string,
   ): Promise<WebhookResult> {
     const { app, githubSig } = await this.authenticate(token, headers, rawBody);
+    if (isDockerfileApp(app)) return { deployed: false, reason: "no repository (ignored)" };
     const ev = detectGitEvent(headers);
     if (ev.kind === "pr" && ev.provider) return this.handlePullRequest(app, ev.provider, ev.name, rawBody);
     // Gitea/Forgejo pull_request_* siblings (review, comment, label …) must not fall into handlePush.

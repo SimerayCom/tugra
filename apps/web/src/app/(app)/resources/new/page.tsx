@@ -23,6 +23,8 @@ import { useT } from "../../../../i18n/provider";
 import { BackLink, Btn, Card, Spinner, StatusPill } from "../../../../components/ui";
 import { Field, Select, TextInput } from "../../../../components/form";
 import { NEW_APP_HOST_PORT_LOCAL, newAppHostPortBind } from "./host-port-default";
+import { DockerfileEditor, NO_REPO_PLACEHOLDER } from "../../../../components/dockerfile-editor";
+import { inlineDockerfileProblem } from "../../../../lib/inline-dockerfile";
 
 const serverColor = (s: ServerStatus) =>
   s === "ONLINE" ? "var(--c-g)" : s === "PENDING" ? "var(--c-am)" : "var(--c-r)";
@@ -31,6 +33,7 @@ const ENGINES: DbEngine[] = ["POSTGRES", "MYSQL", "MARIADB", "REDIS", "KEYDB", "
 
 type Sel =
   | { group: "app"; source: "IMAGE" }
+  | { group: "app"; source: "DOCKERFILE" } // a pasted Dockerfile: created as source GIT with no repository
   | { group: "app"; source: "GIT"; build: "NIXPACKS" | "DOCKERFILE" }
   | { group: "service" }
   | { group: "db"; engine: DbEngine }
@@ -144,6 +147,7 @@ function Wizard() {
   const [buildCommand, setBuildCommand] = useState("");
   const [outputDir, setOutputDir] = useState("");
   const [composeFile, setComposeFile] = useState("");
+  const [dockerfileText, setDockerfileText] = useState("");
   // Docker Compose source: paste the YAML, or point at a compose file in a git repo (composePath).
   const [composeMode, setComposeMode] = useState<"paste" | "git">("paste");
   const [composePath, setComposePath] = useState("docker-compose.yml");
@@ -169,6 +173,7 @@ function Wizard() {
   });
 
   const noServer = servers.length === 0;
+  const dockerfileBlocked = sel?.group === "app" && sel.source === "DOCKERFILE" && inlineDockerfileProblem(dockerfileText) !== null;
 
   const projectParam = sp.get("project");
   const vg = visibleGroups(kindFilter);
@@ -234,9 +239,11 @@ function Wizard() {
         return done("app", a.id, deploy);
       }
       // app
+      const pasted = sel?.group === "app" && sel.source === "DOCKERFILE";
       const a = await api.createApp({
         name, serverId,
-        source: sel?.group === "app" ? sel.source : "IMAGE",
+        source: pasted ? "GIT" : sel?.group === "app" && sel.source === "GIT" ? "GIT" : "IMAGE",
+        inlineDockerfile: pasted ? dockerfileText : undefined,
         image: sel?.group === "app" && sel.source === "IMAGE" ? image : undefined,
         gitUrl: sel?.group === "app" && sel.source === "GIT" ? gitUrl : undefined,
         gitBranch: sel?.group === "app" && sel.source === "GIT" ? gitBranch || undefined : undefined,
@@ -408,6 +415,7 @@ function Wizard() {
                 <div>
                   <div style={subTitle}>{t("resources.dockerBased")}</div>
                   <div style={{ display: "grid", gap: 10 }}>
+                    {card("pasted-dockerfile", <SiDocker color="#2496ED" size={26} />, t("resources.pasteDockerfile"), t("resources.pasteDockerfileDesc"), () => pick({ group: "app", source: "DOCKERFILE" }))}
                     {card("img", <SiDocker color="#2496ED" size={26} />, t("resources.dockerImage"), t("resources.dockerImageDesc"), () => pick({ group: "app", source: "IMAGE" }))}
                     {card("compose", <SiDocker color="#2496ED" size={26} />, t("resources.compose"), t("resources.composeDesc"), () => pick({ group: "service" }))}
                   </div>
@@ -482,7 +490,7 @@ function Wizard() {
                   <button type="button" onClick={() => { setAutoServer(false); setServerId(""); }} style={{ ...backLinkBtn, fontSize: 12 }} aria-label={t("resources.changeServer")}>({t("resources.changeServerShort")})</button>
                 </span>
               </div>
-              <form onSubmit={(e) => { e.preventDefault(); if (name && serverId && projectId) create.mutate(); }}>
+              <form onSubmit={(e) => { e.preventDefault(); if (name && serverId && projectId && !dockerfileBlocked) create.mutate(); }}>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
                   <Field label={t("apps.name")} htmlFor="r-name">
                     <TextInput id="r-name" value={name} onChange={(e) => setName(e.target.value)} required />
@@ -491,6 +499,11 @@ function Wizard() {
                   {sel.group === "app" && sel.source === "IMAGE" && (
                     <Field label={t("apps.image")} style={{ gridColumn: "1 / -1" }}>
                       <TextInput value={image} onChange={(e) => setImage(e.target.value)} placeholder="nginx:alpine" required />
+                    </Field>
+                  )}
+                  {sel.group === "app" && sel.source === "DOCKERFILE" && (
+                    <Field label={t("apps.buildInlineDockerfile")} style={{ gridColumn: "1 / -1" }}>
+                      <DockerfileEditor value={dockerfileText} onChange={setDockerfileText} hint={t("apps.dockerfileNoRepoHint")} placeholder={NO_REPO_PLACEHOLDER} />
                     </Field>
                   )}
                   {sel.group === "app" && sel.source === "GIT" && (
@@ -644,7 +657,7 @@ function Wizard() {
                     </div>
                   ) : (
                     <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-                      <Btn type="submit" disabled={create.isPending || !name || !serverId || !projectId}>{create.isPending ? (
+                      <Btn type="submit" disabled={create.isPending || !name || !serverId || !projectId || dockerfileBlocked}>{create.isPending ? (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                             <Spinner /> {deployNow ? t("resources.deployingLabel") : t("resources.creatingLabel")}
                           </span>

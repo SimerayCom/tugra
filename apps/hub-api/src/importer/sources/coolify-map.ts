@@ -748,8 +748,8 @@ function coolifyNotCarried(app: CoolifyApp, realGit: boolean, kind: ForeignApp["
   const history = typeof app.deployments_count === "number" && app.deployments_count > 0 ? Math.trunc(app.deployments_count) : 0;
   if (history) out.push({ field: "deployHistory", level: "info", ...why("coolify_deploy_history", { count: history }) });
   // watch_paths are carried (ForeignApp.watchPaths), and so is the www / non-www redirect (ForeignApp.domainRedirect).
-  // The planner's `app.git.missing` blocker case: a Dockerfile app with no real repo (and no image to fall back to).
-  if (app.build_pack === "dockerfile" && !realGit && kind !== "image") {
+  // The planner's `app.git.missing` blocker case: a Dockerfile app with no real repo, no image and no Dockerfile text to read.
+  if (app.build_pack === "dockerfile" && !realGit && kind !== "image" && !rowHas(app, "dockerfile") && !nonEmpty(app.dockerfile_raw)) {
     out.push({ field: "inlineDockerfile", level: "warn", ...why("coolify_inline_dockerfile") });
   }
   return out;

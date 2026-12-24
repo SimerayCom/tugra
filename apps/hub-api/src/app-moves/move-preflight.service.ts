@@ -37,6 +37,7 @@ import {
 import { adoptedCompose } from "../deploy/compose-script";
 import { GitSourcesService } from "../git-sources/git-sources.service";
 import { MAX_IMAGE_BYTES, localImageRefsIn } from "../image-carry/image-carry.service";
+import { isDockerfileApp } from "../applications/dockerfile-app";
 import { isGitSourced, movePrebuildEligible, stagedPrebuildVersion } from "../applications/move-build";
 import { ApplicationsService } from "../applications/applications.service";
 import { MOVE_EXTRA_TOOLS, decideImageStrategy, evaluateFit, hostArch, pickGitToken, registryHostOf, tolerantDecrypt, type FitApp, type FitFacts, type FitServer, type GitFit } from "./move-preflight-fit";
@@ -520,6 +521,7 @@ export class MovePreflightService {
       clusterId: app.clusterId,
       isPreview: app.isPreview,
       adoptedCompose: adoptedCompose(app) !== null,
+      ...(isDockerfileApp(app) ? { dockerfileApp: true } : {}),
       dbNetwork: !!app.dbNetwork,
       hostPort: app.hostPort,
       extraPorts: parseExtraPorts(app.extraPorts),

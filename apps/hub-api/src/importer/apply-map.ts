@@ -16,6 +16,8 @@ import { CUTOVER_HOSTNAME_RE, isGeneratedHost } from "../cutover/cutover.logic";
 
 /** Options for turning a discovered foreign app into a Tugra app to create. */
 export interface AppCreateOptions {
+  /** The Dockerfile text of an app with no repository (see isRepolessDockerfile). */
+  inlineDockerfile?: string;
   serverId: string; // the target Tugra server/cluster the app is created on
   environmentId?: string;
   sourceTag?: string; // e.g. "coolify" — added alongside "imported" for traceability
@@ -61,6 +63,16 @@ export function primaryDomain(app: Pick<ForeignApp, "domains">): ForeignDomain |
 /** The folder a static site is served from. Its root (`/`, `.`) is a place of its own (`.`); only one that was never set is left to Tugra's default (`dist`). */
 const outDir = (v: string | undefined): string | undefined => (v?.trim() ? relPath(v.trim()) ?? "." : undefined);
 
+/** An inline-Dockerfile app with no repository whose text the source can show: it becomes a Dockerfile app. */
+export const isRepolessDockerfile = (app: Pick<ForeignApp, "buildPack" | "git" | "sourceExtras">): boolean => app.buildPack === "dockerfile" && !app.git && !!app.sourceExtras?.dockerfile;
+
+/** Why the source's Dockerfile text cannot become an app (null = it can). Fixed texts only, never the content. */
+export function repolessDockerfileProblem(text: string | undefined): string | null {
+  if (text === undefined) return "the inline Dockerfile could not be read from the source";
+  if (Buffer.byteLength(text, "utf8") > INLINE_DOCKERFILE_MAX) return "the Dockerfile is larger than 48 KiB";
+  return inlineDockerfileProblem(text);
+}
+
 export function foreignAppToCreateInput(
   app: ForeignApp,
   env: Record<string, string>,
@@ -90,7 +102,10 @@ export function foreignAppToCreateInput(
   };
   if (opts.templateSlug) input.templateSlug = opts.templateSlug;
 
-  if (build.source === "IMAGE") {
+  if (isRepolessDockerfile(app)) {
+    input.inlineDockerfile = opts.inlineDockerfile; // no repository, so no branch, path or base directory
+    input.buildType = "DOCKERFILE";
+  } else if (build.source === "IMAGE") {
     input.image = opt(app.image);
   } else if (build.source === "COMPOSE") {
     // A compose is EITHER pasted (composeFile) OR cloned from git (gitUrl + composePath) — the DTO forbids both.
@@ -314,8 +329,8 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
   if (app.triggerType === "tag") {
     out.autoDeploy = false;
     skip("triggerType", why("trigger_tag"));
-  } else if (app.autoDeploy !== undefined) {
-    out.autoDeploy = app.autoDeploy;
+  } else if (app.autoDeploy !== undefined && !isRepolessDockerfile(app)) {
+    out.autoDeploy = app.autoDeploy; // (a Dockerfile app has no push to deploy on)
   }
   if (app.triggerType && app.triggerType !== "tag" && app.triggerType !== "push") skip("triggerType", why("trigger_unknown", { trigger: app.triggerType }));
 

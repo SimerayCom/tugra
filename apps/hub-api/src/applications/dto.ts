@@ -63,6 +63,18 @@ export const BASE_DIR = REPO_PATH.refine(
 // no `..`, no shell metacharacters) that must name a YAML file. Defaulted to docker-compose.yml server-side.
 export const COMPOSE_PATH = REPO_PATH.refine((s) => /\.ya?ml$/i.test(s), "compose path must end in .yml or .yaml");
 
+export const INLINE_DOCKERFILE_MAX = 48 * 1024;
+/** Dockerfile text stored on an app: 48 KiB (bytes) so its base64 fits SCRIPT_MAX_BYTES. */
+const DOCKERFILE_TEXT = z
+  .string()
+  .min(1)
+  .max(INLINE_DOCKERFILE_MAX)
+  .superRefine((s, ctx) => {
+    const why = Buffer.byteLength(s, "utf8") > INLINE_DOCKERFILE_MAX ? "Dockerfile is larger than 48 KiB" : inlineDockerfileProblem(s);
+    if (why) ctx.addIssue({ code: "custom", message: why });
+  });
+/** What a Dockerfile app (no repository) cannot be created with. */
+const REPOSITORY_FIELDS = ["gitUrl", "gitBranch", "gitSourceId", "gitToken", "baseDirectory", "dockerfilePath", "composeFile", "composePath", "image", "buildCommand", "outputDir"] as const;
 // Lenient hostname: labels split by dots, at least one dot, no scheme/port/path.
 export const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 
@@ -96,6 +108,8 @@ export const CreateAppSchema = z
     buildCommand: z.string().min(1).optional(),
     outputDir: z.string().min(1).optional(),
     composeFile: z.string().min(1).optional(),
+    // A Dockerfile app: source GIT with this text and no repository. The build context is an empty directory.
+    inlineDockerfile: DOCKERFILE_TEXT.optional(),
     // COMPOSE-from-git: with source=COMPOSE + gitUrl, the compose file lives in the repo at this path
     // (default docker-compose.yml) instead of being pasted into composeFile. The two are exclusive.
     composePath: COMPOSE_PATH.optional(),
@@ -119,7 +133,7 @@ export const CreateAppSchema = z
         ? // COMPOSE is either pasted (composeFile) or from git (gitUrl) — exactly one, never both.
           (!!d.composeFile || !!d.gitUrl) && !(d.composeFile && d.gitUrl)
         : d.source === "GIT"
-          ? !!d.gitUrl
+          ? !!d.gitUrl || !!d.inlineDockerfile
           : !!d.image,
     {
       message:
@@ -127,6 +141,10 @@ export const CreateAppSchema = z
       path: ["source"],
     },
   )
+  .refine((d) => d.inlineDockerfile === undefined || (d.source === "GIT" && REPOSITORY_FIELDS.every((k) => d[k] === undefined) && (d.buildType ?? "DOCKERFILE") === "DOCKERFILE"), {
+    message: `inlineDockerfile creates an app without a repository: use source GIT, buildType DOCKERFILE (or none) and leave out ${REPOSITORY_FIELDS.join(", ")}`,
+    path: ["inlineDockerfile"],
+  })
   .refine((d) => !d.composePath || (d.source === "COMPOSE" && !!d.gitUrl), {
     message: "composePath is only valid for a COMPOSE app sourced from git (gitUrl)",
     path: ["composePath"],
@@ -699,7 +717,6 @@ export function inlineDockerfileProblem(text: string): string | null {
   }
   return "the Dockerfile has no FROM instruction";
 }
-export const INLINE_DOCKERFILE_MAX = 48 * 1024;
 
 const BUILD_CMD = z.string().min(1).max(1000).refine((s) => !/[\r\n\0]/.test(s), "must be a single line");
 
@@ -735,16 +752,7 @@ export const SetBuildSchema = z
     nixpacksStartCmd: BUILD_CMD.nullable().optional(),
     // DOCKERFILE build only: Dockerfile text used with `-f` (written outside the clone; the repo is still the build
     // context). null/absent = the repository's Dockerfile. Replace semantics. 48 KiB so the base64 fits SCRIPT_MAX_BYTES.
-    inlineDockerfile: z
-      .string()
-      .min(1)
-      .max(INLINE_DOCKERFILE_MAX)
-      .superRefine((s, ctx) => {
-        const why = Buffer.byteLength(s, "utf8") > INLINE_DOCKERFILE_MAX ? "Dockerfile is larger than 48 KiB" : inlineDockerfileProblem(s);
-        if (why) ctx.addIssue({ code: "custom", message: why });
-      })
-      .nullable()
-      .optional(),
+    inlineDockerfile: DOCKERFILE_TEXT.nullable().optional(),
     // Monorepo build root — valid for every build type, so no type-gated refine (unlike the fields above).
     baseDirectory: BASE_DIR.nullable().optional(),
     // Git clone + build behaviour. All optional: omitted = keep the stored value (importer / old clients).

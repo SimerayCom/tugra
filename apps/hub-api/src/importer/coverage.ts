@@ -1,5 +1,5 @@
 import type { ForeignApp, ForeignFleet, ImportCoverage, ImportCoverageApp, ImportOptions } from "./foreign-fleet";
-import { foreignAppToIngressPlan, foreignAppToPostCreateConfig } from "./apply-map";
+import { foreignAppToIngressPlan, foreignAppToPostCreateConfig, isRepolessDockerfile } from "./apply-map";
 import { why } from "./reason";
 import { mapBuildPack } from "./buildpack-map";
 import { analyzeService, ns } from "./import-planner";
@@ -108,7 +108,7 @@ function coverageFor(app: ForeignApp): Entry[] {
         : { field: "customLabels", level: "info", ...why("custom_labels_deferred") },
     );
   }
-  if (app.sourceExtras?.dockerfile && app.git?.url && !isCompose) {
+  if (app.sourceExtras?.dockerfile && (app.git?.url || isRepolessDockerfile(app)) && !isCompose) {
     all.push({ field: "inlineDockerfile", level: "info", ...why("dockerfile_deferred") });
   }
   // De-duplicate by field (first wins), then order deterministically: warn first, then field name.

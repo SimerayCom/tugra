@@ -8,6 +8,7 @@
  * and the `ConfigCardId` union forces every card to have a group at compile time.
  */
 
+import { isDockerfileApp } from "./apps";
 export const CONFIG_GROUPS = [
   { key: "general", labelKey: "apps.cfgGroupGeneral" },
   { key: "build", labelKey: "apps.cfgGroupBuild" },
@@ -84,6 +85,9 @@ export interface ConfigGatingFacts {
   composePath: string | null; // set → a COMPOSE app sourced from git (editable source), vs a pasted compose
   /** Set → a compose stack still adopted from Coolify (its files and networks stay as they are): no database link until it is taken over. */
   composeAdopt?: unknown;
+  /** With hasInlineDockerfile and no gitUrl: a Dockerfile app, which has no repository cards. */
+  gitUrl?: string | null;
+  hasInlineDockerfile?: boolean;
   /** TUGRA_PROXY_CIDR is turned on: its card stays reachable (to turn it off) even after the app's domain is removed. */
   proxyCidrEnv?: boolean;
   /** The app's stored extra ports (a swarm app keeps the card only to clear them: a swarm service never publishes them). */
@@ -91,6 +95,9 @@ export interface ConfigGatingFacts {
 }
 
 const notCompose = (a: ConfigGatingFacts) => a.source !== "COMPOSE";
+
+/** An app built from a repository (a Dockerfile app is a GIT source without one). */
+const hasRepo = (a: ConfigGatingFacts) => a.source === "GIT" && !isDockerfileApp(a);
 
 /** A volume the backup card lists. `optional` marks a compose volume: it is backed up only once the owner chooses it (`chosen`). */
 export interface BackupVolumeChoice {
@@ -130,7 +137,7 @@ export const CONFIG_CARDS: { id: ConfigCardId; group: ConfigGroupKey; visible: (
   { id: "tags", group: "general", visible: (a) => !a.isPreview },
   // Build
   // Edit where the code/image comes from (GIT repo+branch / IMAGE ref) after create; COMPOSE edits via its file.
-  { id: "source", group: "build", visible: (a) => (notCompose(a) || isGitCompose(a)) && a.canWrite && !a.isPreview },
+  { id: "source", group: "build", visible: (a) => (notCompose(a) || isGitCompose(a)) && !isDockerfileApp(a) && a.canWrite && !a.isPreview },
   // Edit how a Git app is built (build pack + its fields). GIT only.
   { id: "build", group: "build", visible: (a) => a.source === "GIT" && a.canWrite && !a.isPreview },
   { id: "buildConfig", group: "build", visible: notCompose },
@@ -145,7 +152,7 @@ export const CONFIG_CARDS: { id: ConfigCardId; group: ConfigGroupKey; visible: (
   { id: "containerCommand", group: "build", visible: (a) => notCompose(a) && a.canWrite && !a.isPreview && !a.clusterId },
   // Docker restart policy — classic docker-run apps only (compose/swarm declare their own), writer, not preview.
   { id: "restartPolicy", group: "build", visible: (a) => notCompose(a) && a.canWrite && !a.isPreview && !a.clusterId },
-  { id: "credentials", group: "build", visible: () => true },
+  { id: "credentials", group: "build", visible: (a) => !isDockerfileApp(a) },
   // Environment
   { id: "env", group: "environment", visible: () => true },
   // Database links inject a managed DB's connection URI into the app's env; v1 is same-server, non-swarm apps: classic ones
@@ -196,8 +203,8 @@ export const CONFIG_CARDS: { id: ConfigCardId; group: ConfigGroupKey; visible: (
   { id: "deployHooks", group: "automation", visible: (a) => (notCompose(a) || a.source === "COMPOSE") && !a.clusterId && !a.isPreview },
   { id: "webhooks", group: "automation", visible: (a) => !!a.webhookToken },
   // Watch paths gate which pushes deploy — git-sourced apps only (a GIT build or a compose-from-git app).
-  { id: "watchPaths", group: "automation", visible: (a) => (a.source === "GIT" || isGitCompose(a)) && a.canWrite && !a.isPreview },
-  { id: "preview", group: "automation", visible: (a) => !a.isPreview && a.source === "GIT" },
+  { id: "watchPaths", group: "automation", visible: (a) => (hasRepo(a) || isGitCompose(a)) && a.canWrite && !a.isPreview },
+  { id: "preview", group: "automation", visible: (a) => !a.isPreview && hasRepo(a) },
   // Danger zone — a labelled red area holding Delete, where a Coolify migrant looks for it. The header
   // "…" menu keeps a Delete shortcut too. Writers only (the whole Configuration tab is writer-gated).
   { id: "danger", group: "danger", visible: (a) => a.canWrite },

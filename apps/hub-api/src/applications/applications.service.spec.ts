@@ -12311,3 +12311,67 @@ describe("ApplicationsService hostname claims", () => {
     expect(w.find("app1").gpus).toBe("device=0,1");
   });
 });
+
+describe("ApplicationsService: a Dockerfile app (no repository)", () => {
+  const text = "FROM alpine:3.20\nRUN echo hi\n";
+  const row = { id: "app1", teamId: "t1", serverId: "s1", name: "df", source: "GIT", image: null, gitUrl: null, gitBranch: null, buildType: "DOCKERFILE", inlineDockerfile: text, domain: "df.example.com", isPreview: false, clusterId: null, disableBuildCache: false };
+  const mk = (over: Record<string, unknown> = {}) => {
+    const update = jest.fn().mockResolvedValue({});
+    const create = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ ...row, ...data, id: "new1", createdAt: new Date() }));
+    const prisma = {
+      server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
+      application: { findUnique: jest.fn().mockResolvedValue({ ...row, ...over }), update, create },
+      deployment: { findFirst: jest.fn().mockResolvedValue(null) },
+    } as unknown as PrismaService;
+    return { svc: make(prisma, accessWith({}), {} as AgentWsServer), update, create };
+  };
+
+  it("is created with no branch, no webhook, no push-to-deploy and no commit hand-out", async () => {
+    const m = mk();
+    await m.svc.create("u1", { name: "df", serverId: "s1", source: "GIT", inlineDockerfile: text });
+    expect(m.create.mock.calls[0][0].data).toMatchObject({ source: "GIT", gitUrl: null, gitBranch: null, buildType: "DOCKERFILE", inlineDockerfile: text, autoDeploy: false, sourceCommitMode: "OFF", webhookToken: null, webhookSecret: null });
+  });
+
+  it.each([
+    ["a source change", (s: ApplicationsService) => s.setSource("u1", "app1", { gitUrl: "https://github.com/o/r.git" })],
+    ["push-to-deploy", (s: ApplicationsService) => s.setAutoDeploy("u1", "app1", true)],
+    ["watch paths", (s: ApplicationsService) => s.setWatchPaths("u1", "app1", ["src/**"])],
+    ["previews", (s: ApplicationsService) => s.setPreviewEnabled("u1", "app1", true)],
+    ["a new webhook", (s: ApplicationsService) => s.regenerateWebhook("u1", "app1")],
+    ["a Git token", (s: ApplicationsService) => s.setCredentials("u1", "app1", { gitToken: "t" })],
+    ["clearing the Dockerfile", (s: ApplicationsService) => s.setBuild("u1", "app1", { buildType: "DOCKERFILE" })],
+    ["another build type", (s: ApplicationsService) => s.setBuild("u1", "app1", { buildType: "NIXPACKS" })],
+    ["a base directory", (s: ApplicationsService) => s.setBuild("u1", "app1", { buildType: "DOCKERFILE", inlineDockerfile: text, baseDirectory: "a" })],
+    ["SOURCE_COMMIT", (s: ApplicationsService) => s.setBuild("u1", "app1", { buildType: "DOCKERFILE", inlineDockerfile: text, sourceCommitMode: "BUILD" })],
+  ])("refuses %s with a clear message and writes nothing", async (_name, act) => {
+    const m = mk();
+    await expect(act(m.svc)).rejects.toThrow(/no repository/);
+    expect(m.update).not.toHaveBeenCalled();
+  });
+
+  it("is built by Tugra, so it gets the 30 minute default deploy timeout", () => {
+    const { defaultDeployTimeoutSec } = jest.requireActual("./applications.service") as typeof import("./applications.service");
+    expect(defaultDeployTimeoutSec({ source: "GIT", gitUrl: null, inlineDockerfile: text })).toBe(1800);
+  });
+
+  it("records no commit from build output, having no repository to emit one", async () => {
+    const depUpdate = jest.fn().mockResolvedValue({});
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue({}) },
+      deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1" }), findFirst: jest.fn().mockResolvedValue(null) },
+      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "TUGRA_COMMIT=0123456789abcdef\nTUGRA_COMMIT_MSG_B64=Zm9yZ2Vk\ndeployed" });
+    await make(prisma, accessWith({}), { sendCommand } as unknown as AgentWsServer).deploy("u1", "app1");
+    expect(sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "deploy", 1_800_000, expect.any(Function), expect.any(Function), { sensitive: true });
+    const done = depUpdate.mock.calls.map((c) => c[0].data).find((d) => d.status === "SUCCESS");
+    expect(done).toBeDefined();
+    expect(done.commitSha ?? null).toBeNull();
+  });
+
+  it("saves an edited Dockerfile as the web card sends it", async () => {
+    const m = mk();
+    await m.svc.setBuild("u1", "app1", { buildType: "DOCKERFILE", inlineDockerfile: "FROM busybox\n", dockerfilePath: null, baseDirectory: null, gitSubmodules: false, gitLfs: false, gitShallowClone: true, sourceCommitMode: "OFF" });
+    expect(m.update.mock.calls[0][0].data.inlineDockerfile).toBe("FROM busybox\n");
+  });
+});

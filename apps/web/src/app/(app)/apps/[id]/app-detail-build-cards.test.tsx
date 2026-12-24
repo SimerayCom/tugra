@@ -768,3 +768,19 @@ describe("ContainerPortCard: host port on this server only", () => {
     expect(screen.getByText(/cannot be limited to this server/)).toBeTruthy();
   });
 });
+
+describe("BuildSettingsCard: a Dockerfile app (no repository)", () => {
+  const props = { id: "a1", noRepo: true, buildType: "DOCKERFILE" as const, dockerfilePath: null, dockerBuildTarget: null, inlineDockerfile: "FROM alpine\n", baseDirectory: null, buildCommand: null, outputDir: null, nixpacksInstallCmd: null, nixpacksBuildCmd: null, nixpacksStartCmd: null, gitSubmodules: false, gitLfs: false, gitShallowClone: true, disableBuildCache: false, injectEnvAsBuildArgs: false, sourceCommitMode: "OFF" as const };
+
+  it("edits the Dockerfile with no repository controls, and saves it", async () => {
+    const set = vi.spyOn(api, "setAppBuild").mockResolvedValue({ ok: true });
+    wrap(<BuildSettingsCard {...props} />);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByLabelText(/Dockerfile path/)).toBeNull();
+    expect(screen.getByText(/There are no repository files/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Dockerfile"), { target: { value: "FROM busybox\n" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalled());
+    expect(set.mock.calls[0][1]).toMatchObject({ buildType: "DOCKERFILE", inlineDockerfile: "FROM busybox\n", baseDirectory: null });
+  });
+});

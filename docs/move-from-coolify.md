@@ -9,7 +9,7 @@ Start with [Move off Coolify](move-off-coolify.md). It covers the whole move: re
 1. **A Tugra server for the apps.** A new, online server in Tugra: see [Add a server](add-a-server.md). It needs enough disk for your data (a database copy can need about twice its size while it runs).
 2. **A way to read Coolify.** Either the Tugra agent on the Coolify server (**Connect through the agent**, see [Move off Coolify](move-off-coolify.md#2-read-coolify-through-the-agent)), or a Coolify API token:
    - In Coolify open **Keys & Tokens, API tokens** and create one as a team **admin or owner**, for the **whole team** (not limited to some projects).
-   - Give it **read** and **read:sensitive**. Without `read:sensitive`, Coolify hides build commands, labels, Dockerfile text and variable values, so they cannot move.
+   - Give it **read** and **read:sensitive**. Without `read:sensitive`, Coolify hides build commands, labels, Dockerfile text and variable values, so they cannot move. An app built from a pasted Dockerfile (no Git repository) moves with that text.
    - Add **deploy** only if you want Tugra to stop and restart the source through the API.
    - In Coolify open **Settings, Advanced** and turn on the API. If **Allowed IPs** is set, add your Tugra hub's address or clear the list (Tugra shows the address when Coolify refuses).
 3. **A supported Coolify.** Version 4.1.2 or newer, tested up to 4.7.5.

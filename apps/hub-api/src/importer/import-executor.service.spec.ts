@@ -1501,6 +1501,33 @@ describe("ImportExecutorService — custom labels + inline Dockerfile (G3-C)", (
     expect(r.output).toMatch(/config not carried: .*customLabel:traefik\.enable/);
   });
 
+  const noRepo = () => dockerApp({ git: undefined, dockerBuildTarget: undefined, sourceExtras: { dockerfile: true }, autoDeploy: true });
+
+  it("an app with no repository is created WITH its Dockerfile, and reads the source once", async () => {
+    const f = noRepo();
+    const h = harness({ fleet: f, appExtras: async () => ({ unmapped: [], dockerfile: LEAK_DF }) });
+    await run(h, f);
+    expect(h.apps.create).toHaveBeenCalledWith("user-1", expect.objectContaining({ source: "GIT", buildType: "DOCKERFILE", inlineDockerfile: LEAK_DF }));
+    expect(h.apps.create.mock.calls[0][1]).not.toHaveProperty("gitUrl");
+    expect(h.source.fetchAppExtras).toHaveBeenCalledTimes(1);
+    expect(h.apps.setAutoDeploy).not.toHaveBeenCalled();
+    expect(JSON.stringify(doneTask(h))).not.toContain("LEAK-DOCKERFILE-TEXT");
+  });
+
+  it.each([
+    ["unreadable", undefined, "could not be read"],
+    ["invalid", "RUN echo LEAK-DOCKERFILE-TEXT", "must be FROM"],
+    ["oversized", `FROM a\n#${"x".repeat(49 * 1024)}`, "larger than 48 KiB"],
+  ])("an app with no repository and an %s Dockerfile creates nothing and says why", async (_name, dockerfile, why) => {
+    const f = noRepo();
+    const h = harness({ fleet: f, appExtras: async () => ({ unmapped: [], ...(dockerfile ? { dockerfile } : {}) }) });
+    await run(h, f);
+    expect(h.apps.create).not.toHaveBeenCalled();
+    const failed = h.prisma.bulkTask.update.mock.calls.map((c: unknown[]) => (c[0] as { data: { status?: string; output?: string } }).data).find((d: { status?: string }) => d.status === "FAILED");
+    expect(failed?.output).toContain(why);
+    expect(failed?.output).not.toContain("LEAK-DOCKERFILE-TEXT");
+  });
+
   it("a rejected setBuild names the inlineDockerfile field with the fixed reason (task still DONE, no duplicate app)", async () => {
     const f = dockerApp();
     const h = harness({ fleet: f, appExtras: extrasFull });

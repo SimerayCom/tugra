@@ -17,7 +17,7 @@ From a fresh install to your first running app, in about ten minutes.
 5. **Email (optional).** Needed for password reset and invites. Skip it now and set it later under **Settings, Email**. Without it, the panel still works and invite links can be copied by hand.
 6. **Secure your account.** Turn on two-factor authentication. You can also require it for owners and admins under **Settings, Account**.
 7. **Connect your first server.** This machine connects itself, so there is no command to run. To add another server, see [Add a server](add-a-server.md).
-8. **Launch your first workload.** Deploy from a Git repository, or install an app from the app store in one click. For a private repository, [connect GitHub](connect-github.md) first.
+8. **Launch your first workload.** Deploy from a Git repository, build a Dockerfile you paste in (no repository needed), or install an app from the app store in one click. For a private repository, [connect GitHub](connect-github.md) first.
 9. **Review.** The last step shows what you set up. Everything on it can be changed later in **Settings**.
 
 Moving from Coolify? Do steps 1 to 7, then follow [Move off Coolify](move-off-coolify.md).

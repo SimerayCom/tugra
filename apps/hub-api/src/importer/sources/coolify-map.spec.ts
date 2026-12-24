@@ -366,8 +366,8 @@ describe("mapApplication — extras markers + notCarried", () => {
     expect(none.notCarried).toBeUndefined();
   });
 
-  it("a repo-less inline-Dockerfile app (the planner blocker case) gets an inlineDockerfile warn; the blocker itself is unchanged", () => {
-    const placeholder = { uuid: "d", name: "df", build_pack: "dockerfile", git_repository: "coollabsio/coolify", git_branch: "main", dockerfile: "FROM x" };
+  it("a repo-less Dockerfile app whose text cannot be read (the planner blocker case) gets an inlineDockerfile warn and the blocker", () => {
+    const placeholder = { uuid: "d", name: "df", build_pack: "dockerfile", git_repository: "coollabsio/coolify", git_branch: "main" };
     const a = mapApplication(placeholder, ctx);
     expect(a.notCarried).toEqual([expect.objectContaining({ field: "inlineDockerfile", level: "warn" })]);
     const plan = planImport({ servers: [], apps: [a], databases: [], services: [], volumes: [], sharedEnv: [], warnings: [] }, { sourceKind: "coolify" });

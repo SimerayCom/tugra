@@ -29,6 +29,8 @@
   "publicRepoDesc": "Auto-build with Nixpacks from a public repo",
   "dockerfile": "Dockerfile",
   "dockerfileDesc": "Build from a Dockerfile in a Git repo",
+  "pasteDockerfile": "Dockerfile without Git",
+  "pasteDockerfileDesc": "Paste a Dockerfile and build it, no repository needed",
   "compose": "Docker Compose",
   "composeDesc": "A multi-container docker-compose stack",
   "changeType": "change type",

@@ -47,6 +47,8 @@ export interface MoveAppFacts {
   isPreview: boolean;
   /** A compose project adopted in place: its files and containers belong to the source host, so it cannot move. */
   adoptedCompose: boolean;
+  /** Built from the stored Dockerfile: no repository. */
+  dockerfileApp?: boolean;
   dbNetwork: boolean;
   hostPort: number | null;
   extraPorts: { hostPort: number }[];
@@ -540,7 +542,7 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
 
     if (app.status === "STOPPED" || app.status === "FAILED") warn("stopped_app_started_briefly");
     if (app.source === "IMAGE") warn("image_may_differ");
-    if (app.source === "GIT" && !app.pushToRegistry) warn("git_rebuild");
+    if (app.source === "GIT" && !app.pushToRegistry) warn(app.dockerfileApp ? "dockerfile_rebuild" : "git_rebuild");
     if (totalBytes > 0) warn("xattrs_acl_not_preserved");
     warn("history_splits");
   }

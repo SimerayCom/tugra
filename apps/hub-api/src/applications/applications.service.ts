@@ -65,6 +65,7 @@ import type { PushAlias } from "../deploy/push-ref";
 import { injectableBuildArgs } from "../deploy/build-args";
 import { buildLogHistoryScript, LOG_HISTORY_MAX_LINES, normaliseLogHistory, type LogHistoryQuery } from "./log-history";
 import { MOVE_SHA_RE, isGitSourced, moveForwardKeyId, movePrebuildEligible, movePrebuildVersion, type MoveBuildPlan, type MovePin } from "./move-build";
+import { NO_REPOSITORY, assertDockerfileAppBuild, isDockerfileApp } from "./dockerfile-app";
 import { moveImagePull } from "./move-image-pin";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names";
 import type { SetPlacementInput } from "./dto";
@@ -847,6 +848,7 @@ export class ApplicationsService {
     }
 
     const source = dto.source ?? "IMAGE";
+    const dockerfileApp = isDockerfileApp({ ...dto, source });
     // Per-variable flags + the line-break/NUL invariant, validated against the real source (zod ran context-free).
     const createMeta = normalizeFlags(dto.envFlags ?? {}, Object.keys(dto.env ?? {}));
     const createIssues = validateEnvFlags(dto.env ?? {}, createMeta, { source, mode: "write" });
@@ -910,6 +912,8 @@ export class ApplicationsService {
         tags: normalizeTags(dto.tags ?? []),
         webhookToken: generateWebhookToken(),
         webhookSecret: this.crypto.encrypt(generateWebhookSecret()),
+        // A Dockerfile app has no repository: no branch, no push webhook, no commit to hand out.
+        ...(dockerfileApp ? { inlineDockerfile: dto.inlineDockerfile, buildType: "DOCKERFILE" as const, gitBranch: null, autoDeploy: false, sourceCommitMode: "OFF" as const, webhookToken: null, webhookSecret: null } : {}),
       },
     });
     // a user's domain is a claim (a generated one is not)
@@ -1215,8 +1219,8 @@ export class ApplicationsService {
           tags: src.tags,
           iconUpdatedAt: icon ? new Date() : null,
           // A fresh webhook (the token is unique; sharing it would double-trigger + collide on the unique index).
-          webhookToken: generateWebhookToken(),
-          webhookSecret: this.crypto.encrypt(generateWebhookSecret()),
+          webhookToken: isDockerfileApp(src) ? null : generateWebhookToken(),
+          webhookSecret: isDockerfileApp(src) ? null : this.crypto.encrypt(generateWebhookSecret()),
           volumeBackupIntervalHours: src.volumeBackupIntervalHours,
           volumeBackupRetention: src.volumeBackupRetention,
           volumeBackupDestinationId: src.volumeBackupDestinationId,
@@ -2060,6 +2064,7 @@ export class ApplicationsService {
     rules: { ttlHours?: number | null; labels?: string[] } = {},
   ): Promise<void> {
     const app = await this.requireWrite(userId, id);
+    if (enabled && isDockerfileApp(app)) throw new BadRequestException(`${NO_REPOSITORY}: previews are built from pull requests`);
     if (enabled && app.source !== "GIT") {
       throw new BadRequestException("previews need a Git-built app");
     }
@@ -2772,7 +2777,7 @@ export class ApplicationsService {
     log("building on the build server; the image is carried to this server afterwards");
     const br = await this.agentWs.sendCommand(buildServerId, buildBuildOnlyScript(spec, carryVersion, noCache), "deploy", this.deployTimeoutMs(app), (chunk) => this.deployLogs.push(app.id, chunk), undefined, { sensitive: true });
     if (br.exitCode !== 0) throw new BuildFailedError(br.exitCode, br.output, "image build failed on the build server");
-    const commit = app.source === "GIT" ? parseCommit(br.output) : null;
+    const commit = app.source === "GIT" && !isDockerfileApp(app) ? parseCommit(br.output) : null;
     let ref: string | null = null;
     try {
       const idOut = await this.agentWs.sendCommand(buildServerId, builtImageIdScript(app, carryVersion), "deploy", MOVE_TIMEOUTS.stat);
@@ -3227,7 +3232,7 @@ export class ApplicationsService {
                 isGitCompose: false,
                 hadPrev: false,
                 swarm: true,
-                gitSourced: app.source === "GIT",
+                gitSourced: isGitSourced(app),
                 runTag: null, // no local retag on a swarm — the registry ref is the artifact
                 registryRef,
                 wasRunning,
@@ -3254,7 +3259,7 @@ export class ApplicationsService {
         });
         const ok = sd.exitCode === 0;
         const rolledBack = sd.exitCode === 3; // Swarm's native --update-failure-action rollback restored the previous live spec
-        const sc = app.source === "GIT" ? parseCommit(sd.output) : null; // only GIT emits a real marker; gating blocks forged ones
+        const sc = app.source === "GIT" && !isDockerfileApp(app) ? parseCommit(sd.output) : null; // only GIT emits a real marker; gating blocks forged ones
         const swarmFailure = this.failureOf(app.id, ok, sd.output, markNonce);
         // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
         // change together, so nothing that holds the lock ever sees one without the other.
@@ -3326,7 +3331,7 @@ export class ApplicationsService {
         // Surface the real build error in the persisted record, not just a generic message.
         if (br.exitCode !== 0) throw new BuildFailedError(br.exitCode, br.output, "image build failed on the build server");
         // The deploy server only pulls (no clone there), so hand it the built SHA for the runtime SOURCE_COMMIT env.
-        const bc = app.source === "GIT" ? parseCommit(br.output) : null; // marker is hex-validated; gated on GIT so output can't forge one
+        const bc = app.source === "GIT" && !isDockerfileApp(app) ? parseCommit(br.output) : null; // marker is hex-validated; gated on GIT so output can't forge one
         if (bc) spec.sourceCommit = bc.sha;
         // The deploy server pulls the just-pushed image instead of building it.
         spec.registryPull = { auth: spec.registryPush.auth, ref: spec.registryPush.tag };
@@ -3431,7 +3436,7 @@ export class ApplicationsService {
                   isCompose,
                   isGitCompose,
                   hadPrev,
-                  gitSourced: app.source === "GIT" || isGitCompose,
+                  gitSourced: isGitSourced(app),
                   runTag: isCompose ? null : runTag(app, dep.id),
                   registryRef,
                   wasRunning,
@@ -3505,7 +3510,7 @@ export class ApplicationsService {
       const combinedOutput = buildLog ? `${buildLog}\n${r.output}` : r.output;
       // GIT (and git-compose) deploys echo the deployed commit right after the clone; gate on those so a
       // pasted-IMAGE/COMPOSE build (or a hook) can't forge a marker — no real one is emitted there.
-      const cc = app.source === "GIT" || isGitCompose ? parseCommit(combinedOutput) : null;
+      const cc = isGitSourced(app) ? parseCommit(combinedOutput) : null;
       const failure = this.failureOf(app.id, ok, combinedOutput, markNonce);
       // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
       // change together, so nothing that holds the lock ever sees one without the other.
@@ -3606,10 +3611,8 @@ export class ApplicationsService {
         }
       }
       // Best-effort: a build-server / git-compose failure throws with output that may still carry the commit
-      // marker. GIT or git-compose only, so a pasted-IMAGE/COMPOSE failure message can't forge one. (isGitCompose
-      // lives in the try scope, so the discriminator is inlined here.)
-      const gitSourced = app.source === "GIT" || (app.source === "COMPOSE" && !!app.composePath && !!app.gitUrl);
-      const cc = gitSourced && e instanceof Error ? parseCommit(e.message) : null;
+      // marker. Only an app with a repository, so a pasted IMAGE/COMPOSE/Dockerfile failure message can't forge one.
+      const cc = isGitSourced(app) && e instanceof Error ? parseCommit(e.message) : null;
       // A cancel can surface here too (the killed command dropped the socket / threw) — record CANCELLED,
       // leave the app status untouched, and send no failure notification.
       if (this.cancelRequested.has(dep.id)) {
@@ -4187,6 +4190,7 @@ export class ApplicationsService {
   async regenerateWebhook(userId: string, id: string): Promise<AppView> {
     // The webhook secret is a deploy trigger, so rotating it is an apps:deploy action.
     const app = await this.requireWrite(userId, id, "apps:deploy");
+    if (isDockerfileApp(app)) throw new BadRequestException(`${NO_REPOSITORY}: it has no push webhook`);
     const updated = await this.prisma.application.update({
       where: { id },
       data: {
@@ -5498,6 +5502,7 @@ export class ApplicationsService {
   async setSource(userId: string, id: string, input: SetSourceInput): Promise<{ warnings: string[] }> {
     const app = await this.requireMutate(userId, id);
     if (app.isPreview) throw new BadRequestException("a preview app's source is controlled by its parent");
+    if (isDockerfileApp(app)) throw new BadRequestException(`${NO_REPOSITORY}: edit the Dockerfile in its build settings`);
     // A git-sourced compose app edits its repo/branch/path here (like a GIT app); a PASTED compose edits its
     // YAML via the compose-file endpoint instead.
     const gitCompose = app.source === "COMPOSE" && !!app.composePath && !!app.gitUrl;
@@ -5620,6 +5625,7 @@ export class ApplicationsService {
     const app = await this.requireMutate(userId, id);
     if (app.isPreview) throw new BadRequestException("a preview app's build is controlled by its parent");
     if (app.source !== "GIT") throw new BadRequestException("build settings apply only to Git apps");
+    if (isDockerfileApp(app)) assertDockerfileAppBuild(input);
     await this.ensureNoActiveDeploy(id);
     // Persisted-state guard: Railpack has no cache-bypass flag wired, so a stored disableBuildCache must be turned off first.
     const effNoCache = input.disableBuildCache ?? app.disableBuildCache;
@@ -5667,7 +5673,8 @@ export class ApplicationsService {
   /** Toggle the per-app push-to-deploy switch (a matching git push auto-deploys). Off acknowledges the push
    *  but skips the deploy — pause without deleting the webhook. Applies to the next push. */
   async setAutoDeploy(userId: string, id: string, enabled: boolean): Promise<void> {
-    await this.requireWrite(userId, id);
+    const app = await this.requireWrite(userId, id);
+    if (enabled && isDockerfileApp(app)) throw new BadRequestException(`${NO_REPOSITORY}: there is no push to deploy on`);
     await this.prisma.application.update({ where: { id }, data: { autoDeploy: enabled } });
     await this.audit.log({ actor: userId, action: "app.auto_deploy.update", target: id, meta: { enabled } });
   }
@@ -5951,6 +5958,7 @@ export class ApplicationsService {
   async setWatchPaths(userId: string, id: string, watchPaths: string[]): Promise<void> {
     const app = await this.requireWrite(userId, id);
     const gitSourced = app.source === "GIT" || (app.source === "COMPOSE" && !!app.gitUrl);
+    if (isDockerfileApp(app)) throw new BadRequestException(`${NO_REPOSITORY}: watch paths filter pushes`);
     if (!gitSourced) throw new BadRequestException("watch paths apply only to a git-sourced app (a Git build or a compose-from-git app)");
     await this.prisma.application.update({ where: { id }, data: { watchPaths } });
     await this.audit.log({ actor: userId, action: "app.watch_paths.update", target: id, meta: { count: watchPaths.length } });
@@ -6217,7 +6225,8 @@ export class ApplicationsService {
     id: string,
     creds: { gitToken?: string | null; registry?: RegistryAuth | null },
   ): Promise<void> {
-    await this.requireMutate(userId, id);
+    const app = await this.requireMutate(userId, id);
+    if (creds.gitToken && isDockerfileApp(app)) throw new BadRequestException(`${NO_REPOSITORY}: a Git token does not apply`);
     const data: Prisma.ApplicationUpdateInput = {};
     if (creds.gitToken !== undefined) {
       data.gitTokenEnc = creds.gitToken ? this.crypto.encrypt(creds.gitToken) : null;
@@ -6303,7 +6312,7 @@ export class ApplicationsService {
       if (bad) throw new BadRequestException(`invalid image name (${bad})`);
     }
     if (settingTag) {
-      const bad = validateTagTemplate(cfg.pushImageTag as string, app.source);
+      const bad = validateTagTemplate(cfg.pushImageTag as string, isDockerfileApp(app) ? "IMAGE" : app.source); // no commit or branch to name
       if (bad) throw new BadRequestException(`invalid alias tag (${bad})`);
     }
     if (cfg.pushImageName !== undefined) data.pushImageName = cfg.pushImageName;
@@ -8145,7 +8154,7 @@ export const SWARM_EXTRA_PORTS_REFUSAL = "a swarm service publishes only the app
  * one passed). An app that only pulls an image keeps 5 minutes.
  */
 export function defaultDeployTimeoutSec(app: Parameters<typeof isGitSourced>[0]): number {
-  return isGitSourced(app) ? 1800 : 300;
+  return isGitSourced(app) || isDockerfileApp(app) ? 1800 : 300; // a Dockerfile app is built too
 }
 
 /**

@@ -13,7 +13,7 @@ import type {
 } from "./foreign-fleet";
 import { mapBuildPack } from "./buildpack-map";
 import { validContainerPrefix } from "./container-prefix";
-import { foreignAppToIngressPlan, primaryDomain, foreignAppToVolumes } from "./apply-map";
+import { foreignAppToIngressPlan, primaryDomain, foreignAppToVolumes, isRepolessDockerfile } from "./apply-map";
 import { transformServiceCompose, type ServiceTransformResult } from "./import-service-map";
 import type { ForeignService } from "./foreign-fleet";
 import { TEMPLATES } from "../templates/catalog";
@@ -175,7 +175,7 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
   if (build.note) risks.push({ level: "warn", code: "app.buildpack", message: build.note });
 
   // Un-importable: nothing to deploy from.
-  if (build.source === "GIT" && !app.git) risks.push({ level: "blocker", code: "app.git.missing", message: "a Git build has no repository URL (e.g. a git-push-only source) — connect a repo or import as an image" });
+  if (build.source === "GIT" && !app.git && !isRepolessDockerfile(app)) risks.push({ level: "blocker", code: "app.git.missing", message: "a Git build has no repository URL (e.g. a git-push-only source) — connect a repo or import as an image" });
   if (build.source === "IMAGE" && !app.image && app.imageOrigin === "local") risks.push({ level: "warn", code: "app.image.transfer", message: "image is local-only on the source — it must be shipped (docker save/load or a registry)" });
   if (build.source === "IMAGE" && !app.image && app.imageOrigin !== "local") risks.push({ level: "blocker", code: "app.image.missing", message: "nothing to deploy — no image and no git repository" });
   if (app.git?.hostAssumed) risks.push({ level: "warn", code: "app.git.host-assumed", message: `the source did not say which server the repository is on, so ${app.git.url} is assumed: correct the address before the first deploy if it is a self-hosted one, or another project at that address is built` });

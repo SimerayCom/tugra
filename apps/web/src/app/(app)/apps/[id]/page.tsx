@@ -5,7 +5,7 @@ import { TruncatedValue } from "../../../../components/truncated-value";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../../../../lib/api";
-import { appStatusDisplay, appSourceSummary, deleteCleanupOptions, deployErrorKey, quickRollbackTarget, webhookUrl } from "../../../../lib/apps";
+import { appStatusDisplay, appSourceSummary, deleteCleanupOptions, deployErrorKey, isDockerfileApp, quickRollbackTarget, webhookUrl } from "../../../../lib/apps";
 import { statusLabel } from "../../../../lib/status";
 import { linkServices } from "../../../../lib/log-container";
 import { useDeployLogStream } from "../../../../hooks/useDeployLogStream";
@@ -311,9 +311,9 @@ export default function AppDetailPage() {
     move: () => <MoveAppCard app={appData} />,
     tags: () => <TagsCard tags={appData.tags} canWrite={appData.canWrite} onSave={(next) => tags.mutate(next)} saving={tags.isPending} />,
     source: () => <SourceCard id={id} source={appData.source} gitUrl={appData.gitUrl} gitBranch={appData.gitBranch} gitCommit={appData.gitCommit} image={appData.image} composePath={appData.composePath} gitSubmodules={appData.gitSubmodules} gitSourceId={appData.gitSourceId} teamId={appData.teamId} hasGitToken={appData.hasGitToken} isPreview={appData.isPreview} />,
-    build: () => <BuildSettingsCard id={id} buildType={appData.buildType} dockerfilePath={appData.dockerfilePath} dockerBuildTarget={appData.dockerBuildTarget} inlineDockerfile={appData.inlineDockerfile} baseDirectory={appData.baseDirectory} buildCommand={appData.buildCommand} outputDir={appData.outputDir} nixpacksInstallCmd={appData.nixpacksInstallCmd} nixpacksBuildCmd={appData.nixpacksBuildCmd} nixpacksStartCmd={appData.nixpacksStartCmd} gitSubmodules={appData.gitSubmodules} gitLfs={appData.gitLfs} gitShallowClone={appData.gitShallowClone} disableBuildCache={appData.disableBuildCache} injectEnvAsBuildArgs={appData.injectEnvAsBuildArgs} sourceCommitMode={appData.sourceCommitMode} />,
+    build: () => <BuildSettingsCard id={id} buildType={appData.buildType} dockerfilePath={appData.dockerfilePath} dockerBuildTarget={appData.dockerBuildTarget} inlineDockerfile={appData.inlineDockerfile} baseDirectory={appData.baseDirectory} buildCommand={appData.buildCommand} outputDir={appData.outputDir} nixpacksInstallCmd={appData.nixpacksInstallCmd} nixpacksBuildCmd={appData.nixpacksBuildCmd} nixpacksStartCmd={appData.nixpacksStartCmd} gitSubmodules={appData.gitSubmodules} gitLfs={appData.gitLfs} gitShallowClone={appData.gitShallowClone} disableBuildCache={appData.disableBuildCache} injectEnvAsBuildArgs={appData.injectEnvAsBuildArgs} sourceCommitMode={appData.sourceCommitMode} noRepo={isDockerfileApp(appData)} />,
     buildConfig: () => (
-      <BuildConfigCard id={id} teamId={appData.teamId} registryId={appData.registryId} pushToRegistry={appData.pushToRegistry} buildServerId={appData.buildServerId} source={appData.source} gitBranch={appData.gitBranch} pushImageName={appData.pushImageName} pushImageTag={appData.pushImageTag} />
+      <BuildConfigCard id={id} teamId={appData.teamId} registryId={appData.registryId} pushToRegistry={appData.pushToRegistry} buildServerId={appData.buildServerId} source={isDockerfileApp(appData) ? "IMAGE" : appData.source} gitBranch={appData.gitBranch} pushImageName={appData.pushImageName} pushImageTag={appData.pushImageTag} />
     ),
     buildArgs: () => <BuildArgsCard id={id} source={appData.source} buildType={appData.buildType} />,
     buildSecrets: () => <BuildSecretsCard id={id} buildType={appData.buildType} source={appData.source} />,

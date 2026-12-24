@@ -4,6 +4,8 @@
  * NOW (never the branch head), and its image is built on the target BEFORE the source is stopped.
  */
 
+import { isDockerfileApp } from "./dockerfile-app";
+
 /** A commit SHA as the deploy markers record it (7-64 hex: sha1 or sha256 repositories). */
 export const MOVE_SHA_RE = /^[0-9a-fA-F]{7,64}$/;
 
@@ -24,19 +26,20 @@ export interface MoveBuildPlan {
 interface BuildShape {
   source: string;
   gitUrl?: string | null;
+  inlineDockerfile?: string | null;
   composePath?: string | null;
   buildServerId?: string | null;
   clusterId?: string | null;
 }
 
 export function isGitSourced(app: BuildShape): boolean {
-  return app.source === "GIT" || (app.source === "COMPOSE" && !!app.composePath && !!app.gitUrl);
+  return (app.source === "GIT" && !isDockerfileApp(app)) || (app.source === "COMPOSE" && !!app.composePath && !!app.gitUrl);
 }
 
 /** Only a plain GIT build is pre-built: a compose stack builds inside `compose up`, and a build server / swarm app does
  *  not build on the deploy server at all. */
 export function movePrebuildEligible(app: BuildShape): boolean {
-  return app.source === "GIT" && !app.buildServerId && !app.clusterId;
+  return app.source === "GIT" && !isDockerfileApp(app) && !app.buildServerId && !app.clusterId;
 }
 
 /** The image tag version of the move's pre-built image (`tugra_<appId>:<version>`). Derived from the move id, so a

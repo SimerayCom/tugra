@@ -168,7 +168,8 @@ export class CutoverWorld {
     const sourceIds = [...new Set(rows.map((r) => r.gitSourceId).filter((x): x is string => !!x))];
     const sources = sourceIds.length > 0 ? await this.prisma.gitSource.findMany({ where: { id: { in: sourceIds } }, select: { id: true, provider: true, webhookSecretEnc: true } }) : [];
     const shared = new Map(sources.map((x) => [x.id, { provider: x.provider, receiver: !!x.webhookSecretEnc }]));
-    return rows.map((r) => {
+    // a Dockerfile app has no repository to repoint
+    return rows.filter((r) => r.gitUrl !== null).map((r) => {
       const src = r.gitSourceId ? shared.get(r.gitSourceId) : undefined;
       const github = !!src && src.receiver && src.provider === "github";
       return { appId: r.id, name: r.name, kind: github ? ("github-app" as const) : ("deploy-token" as const), repo: sanitizeRepo(r.gitUrl), sourceId: github ? r.gitSourceId : null, autoDeploy: r.autoDeploy };

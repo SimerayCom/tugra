@@ -24,7 +24,7 @@ import { labelGate } from "./label-gate";
 import { mapBuildPack } from "./buildpack-map";
 import { IMPORT_REASON_CODES, type ImportReasonCode } from "@tugra/shared";
 import { why, type Reasoned, type Unmapped } from "./reason";
-import { foreignAppToCreateInput, foreignAppToIngressPlan, foreignAppToPostCreateConfig, foreignAppToVolumes, foreignDbToCreateInput } from "./apply-map";
+import { foreignAppToCreateInput, isRepolessDockerfile, repolessDockerfileProblem, foreignAppToIngressPlan, foreignAppToPostCreateConfig, foreignAppToVolumes, foreignDbToCreateInput } from "./apply-map";
 import { MIGRATOR_ENGINES } from "./migrator-recipe";
 import { seedTasks, deriveOpStatus, isAcked, isRunnable, skipReason, hasUnackedBlocker, type TaskSeed, type TaskStatus } from "./import-executor.logic";
 import { MigrationTokenService } from "./migration-token.service";
@@ -924,7 +924,13 @@ export class ImportExecutorService {
       const createApp: ForeignApp = link?.status === "linked" && link.rewriteUrl && app.git ? { ...app, git: { ...app.git, url: link.rewriteUrl } } : app;
       // Flags that could not be carried are reported by key name (never silently dropped); mapped once, used for both.
       const mappedFlags = mapSourceEnvFlags(values, flags, mapBuildPack(app).source);
-      const createInput = foreignAppToCreateInput(createApp, values, { serverId: targetServerId, environmentId, sourceTag: sourceKind, gitSourceId, ...(eff ? { name: eff.name } : {}) }, flags, mappedFlags);
+      // A Dockerfile app with no repository is nothing but its text: read and checked BEFORE the app exists.
+      const early = isRepolessDockerfile(app) ? await this.readExtras(source, app) : undefined;
+      if (isRepolessDockerfile(app)) {
+        const problem = repolessDockerfileProblem(early?.dockerfile);
+        if (problem) throw new Error(`no app was created: ${problem}`);
+      }
+      const createInput = foreignAppToCreateInput(createApp, values, { serverId: targetServerId, environmentId, sourceTag: sourceKind, gitSourceId, ...(eff ? { name: eff.name } : {}), ...(early?.dockerfile ? { inlineDockerfile: early.dockerfile } : {}) }, flags, mappedFlags);
       const flagWarnings = mappedFlags.warnings;
       // The exact image the source runs, when one was given for this app and it is a pin of the app's own image (never another repository).
       if (exactImage && createInput.source === "IMAGE" && createInput.image && isExactPinFor(createInput.image, exactImage)) createInput.image = exactImage;
@@ -953,7 +959,7 @@ export class ImportExecutorService {
       }
       // Post-create config the create schema cannot carry (build target, watch paths, auto-deploy, limits, exec-form
       // command, replicas). Same best-effort contract as setVolumes: a setter failure NEVER reaches the outer catch.
-      const extras = await this.readExtras(source, app); // never throws; secret text stays in memory, source → setter
+      const extras = early ?? (await this.readExtras(source, app)); // never throws; secret text stays in memory, source → setter
       const postCreate = await this.applyPostCreateConfig(userId, created.id, app, targetServerId, extras);
       // R36: the first build is the commit the source runs, not the branch head of move day (never for an in-place takeover: nothing is built)
       const pin = inPlace ? undefined : await this.applyCommitPin(userId, created.id, app);

@@ -128,6 +128,7 @@ export const APP_MOVE_WARNING_CODES = [
   "history_splits",
   "image_may_differ",
   "git_rebuild",
+  "dockerfile_rebuild",
   "downtime_estimate",
   "tunnel_resync",
   "xattrs_acl_not_preserved",

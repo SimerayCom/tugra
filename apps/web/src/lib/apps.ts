@@ -42,13 +42,21 @@ export function appUrl(app: { domain: string | null; https: boolean }): string |
   return app.domain ? `${app.https ? "https" : "http"}://${app.domain}` : null;
 }
 
-/** Short source label for lists: image ref or git:branch. */
+/** A Dockerfile app: built from the Dockerfile text stored on it, no repository (the text itself is writer-only). */
+export function isDockerfileApp(app: { source: string; gitUrl?: string | null; hasInlineDockerfile?: boolean }): boolean {
+  return app.source === "GIT" && !app.gitUrl && !!app.hasInlineDockerfile;
+}
+
+/** Short source label for lists: image ref, git:branch, compose or dockerfile. */
 export function appSourceSummary(app: {
   source: "IMAGE" | "GIT" | "COMPOSE";
+  gitUrl?: string | null;
+  hasInlineDockerfile?: boolean;
   image: string | null;
   gitBranch: string | null;
 }): string {
   if (app.source === "COMPOSE") return "compose";
+  if (isDockerfileApp(app)) return "dockerfile";
   return app.source === "GIT" ? `git:${app.gitBranch ?? "main"}` : (app.image ?? "");
 }
 

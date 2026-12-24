@@ -131,7 +131,7 @@ export const REASON_EN: Record<ImportReasonCode, string> = {
   coolify_log_drain: "the source ships this app's logs to a log drain, which is not carried: add one in the app's Log drains card",
   coolify_db_log_drain: "the source ships this database's logs to a log drain, which is not carried: add one in the server's Log drains card",
   coolify_service_log_drain: "the source ships the logs of {members} to a log drain, which is not carried: add one in the imported app's Log drains card",
-  coolify_inline_dockerfile: "an inline-Dockerfile app has no git repository; Tugra builds Dockerfile apps from a repo, so this app cannot be imported yet (repo-less Dockerfile apps are a planned feature)",
+  coolify_inline_dockerfile: "an inline-Dockerfile app with no git repository whose Dockerfile text cannot be read (it needs a token with read:sensitive, or the consent for Dockerfiles), so this app cannot be imported",
   dokploy_registry: "the registry credential is not carried; add the registry in Tugra before deploying a private image",
   dokploy_build_secrets: "build secret values are not read; re-add them as Tugra build secrets",
   dokploy_swarm_labels: "Dokploy Swarm service labels are not carried (Tugra custom labels are container labels)",

@@ -227,7 +227,7 @@
   "reason_coolify_backup_schedule": "the source runs a scheduled backup of this database ({frequency}, kept on its server); it is carried with the settings (Database backups): a guided move carries it on its own and switches it on when Tugra takes over",
   "reason_coolify_backup_schedule_s3": "the source runs a scheduled backup of this database ({frequency}) that uploads to the S3 target {target}; the schedule is carried with the settings (Database backups) and uploads to {target} once that S3 storage is carried too (its key is read with your consent)",
   "reason_coolify_valkey": "the source runs Valkey, which Tugra has no engine for: it is created as Redis (same protocol) with the source image kept so its dump loads; if that image cannot be carried, a stock Redis is created and a Valkey 9 dump will not load into it",
-  "reason_coolify_inline_dockerfile": "an inline-Dockerfile app has no git repository; Tugra builds Dockerfile apps from a repo, so this app cannot be imported yet (repo-less Dockerfile apps are a planned feature)",
+  "reason_coolify_inline_dockerfile": "an inline-Dockerfile app with no git repository whose Dockerfile text cannot be read (it needs a token with read:sensitive, or the consent for Dockerfiles), so this app cannot be imported",
   "reason_dokploy_registry": "the registry credential is not carried; add the registry in Tugra before deploying a private image",
   "reason_dokploy_build_secrets": "build secret values are not read; re-add them as Tugra build secrets",
   "reason_dokploy_swarm_labels": "Dokploy Swarm service labels are not carried (Tugra custom labels are container labels)",

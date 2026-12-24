@@ -2054,6 +2054,7 @@ export const api = {
     name: string;
     serverId: string;
     source?: "IMAGE" | "GIT" | "COMPOSE";
+    inlineDockerfile?: string; // source GIT with no repository
     image?: string;
     gitUrl?: string;
     gitBranch?: string;
