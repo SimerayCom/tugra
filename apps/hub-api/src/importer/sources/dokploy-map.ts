@@ -48,6 +48,10 @@ export interface DokployDomain {
   serviceName?: string | null; // compose: the member service this domain targets
   enabled?: boolean | null;
   domainType?: string | null; // "application" | "compose" | "preview"
+  forwardAuthEnabled?: boolean | null; // only for who is logged in at Dokploy's identity provider
+  middlewares?: string[] | null; // names of Traefik middlewares set by hand
+  customEntrypoint?: string | null; // a Traefik entrypoint other than web/websecure
+  internalPath?: string | null; // path prefix added before the app
 }
 
 export interface DokployMount {
@@ -80,7 +84,20 @@ export interface DokploySecurity {
   enabled?: boolean | null;
 }
 
-export interface DokployApplication {
+/** Swarm settings of an application, as the import names them. */
+const SWARM_SETTINGS = {
+  healthCheckSwarm: "health check",
+  restartPolicySwarm: "restart policy",
+  placementSwarm: "placement",
+  updateConfigSwarm: "update order",
+  rollbackConfigSwarm: "rollback",
+  modeSwarm: "service mode",
+  networkSwarm: "networks",
+  endpointSpecSwarm: "endpoint mode",
+  ulimitsSwarm: "ulimits",
+} as const;
+
+export interface DokployApplication extends Partial<Record<keyof typeof SWARM_SETTINGS, unknown>> {
   applicationId: string;
   name?: string | null;
   appName: string; // swarm service name + internal DNS host (unique); read, never parsed
@@ -566,8 +583,30 @@ function dokployNotCarried(app: DokployApplication, kind: ForeignApp["kind"]): N
   const ls = app.labelsSwarm;
   const hasSwarmLabels = Array.isArray(ls) ? ls.length > 0 : !!ls && typeof ls === "object" && Object.keys(ls).length > 0;
   if (hasSwarmLabels) out.push({ field: "customLabels", level: "info", ...why("dokploy_swarm_labels") });
+  const isSet = (v: unknown) => !!v && (typeof v !== "object" || Object.keys(v).length > 0);
+  const swarm = (Object.keys(SWARM_SETTINGS) as Array<keyof typeof SWARM_SETTINGS>).filter((k) => isSet(app[k])).map((k) => SWARM_SETTINGS[k]);
+  if (swarm.length) out.push({ field: "swarmSettings", level: "warn", ...why("dokploy_swarm_settings", { fields: swarm.join(", ") }) }); // presence only: a health check command can hold a password
   if ((app.domains ?? []).some((d) => !!d.host && mapDomain(d) === undefined)) out.push({ field: "domains", level: "info", ...why("dokploy_domains") });
   return out;
+}
+
+/** What stands in front of an app on its domains and has no counterpart here. Names and hosts only. */
+function domainExtras(rows: DokployDomain[] | null | undefined, compose = false): { accessGate?: string[]; notCarried: NonNullable<ForeignApp["notCarried"]> } {
+  const domains = (rows ?? []).filter((d) => mapDomain(d) !== undefined);
+  const list = (all: Array<string | null | undefined>) => {
+    const names = [...new Set(all.map((n) => n?.trim()).filter((n): n is string => !!n))].sort(); // the API gives the rows in no set order, and the plan hash must not move
+    return names.length > 10 ? `${names.slice(0, 10).join(", ")}, ...` : names.join(", ");
+  };
+  const hosts = (test: (d: DokployDomain) => boolean) => list(domains.filter(test).map((d) => d.host));
+  const notCarried: NonNullable<ForeignApp["notCarried"]> = [];
+  const names = list(domains.flatMap((d) => d.middlewares ?? []).filter((n) => n && !/^redirect-to-https(@|$)/.test(n)));
+  if (names) notCarried.push({ field: "domainMiddlewares", level: "warn", ...why("dokploy_middlewares", { names }) });
+  const own = hosts((d) => !!d.customEntrypoint?.trim() && !/^(web|websecure)$/.test(d.customEntrypoint.trim()));
+  if (own) notCarried.push({ field: "domainEntrypoint", level: "warn", ...why("dokploy_entrypoint", { hosts: own }) });
+  const inner = hosts((d) => !!d.internalPath?.trim() && d.internalPath.trim() !== "/" && (compose || d.internalPath !== d.path)); // for an application Dokploy skips one that equals the path
+  if (inner) notCarried.push({ field: "domainInternalPath", level: "warn", ...why("dokploy_internal_path", { hosts: inner }) });
+  const gated = [...new Set(domains.filter((d) => d.forwardAuthEnabled === true).map((d) => d.host as string))].sort();
+  return { ...(gated.length ? { accessGate: gated } : {}), notCarried };
 }
 
 /** Built by Nixpacks, then one folder of the result served by nginx. */
@@ -583,7 +622,8 @@ export function mapApplication(app: DokployApplication, serverRef?: string): For
     return !v || REF_RE.test(v) || VAULT_REF_RE.test(v) || v.startsWith("enc:v1:") || /[\r\n]/.test(v) || commandLooksSecret(v.split(/\s+/)) || secretAssignment(v) ? undefined : v;
   };
   const nixBuild = nixVar("NIXPACKS_BUILD_CMD");
-  const notCarried = dokployNotCarried(app, kind);
+  const front = domainExtras(app.domains);
+  const notCarried = [...dokployNotCarried(app, kind), ...front.notCarried];
   const image = kind === "image" ? app.dockerImage ?? undefined : undefined;
   const domains = withPrimary((app.domains ?? []).map(mapDomain).filter((d): d is ForeignDomain => !!d));
   const cmd = mapCommand(app.command, app.args);
@@ -626,6 +666,7 @@ export function mapApplication(app: DokployApplication, serverRef?: string): For
     dockerContextPath: app.dockerContextPath || undefined,
     staticSpa: buildPack === "static" ? app.isStaticSpa ?? undefined : undefined,
     serverRef,
+    ...(front.accessGate ? { accessGate: front.accessGate } : {}),
     ...(notCarried.length ? { notCarried } : {}),
   };
 }
@@ -675,7 +716,8 @@ export function mapCompose(c: DokployCompose, serverRef?: string): ForeignApp {
   // composePath is the compose FILE's path in the repo (Dokploy default "./docker-compose.yml"). Not a build-context dir (Dokploy compose has
   // none), so baseDirectory is deliberately left unset.
   const git = from && { url: from.url, ...(from.hostAssumed ? { hostAssumed: from.hostAssumed } : {}), branch: from.branch, composePath: normalizeRepoFilePath(c.composePath), provider: from.provider };
-  const notCarried: NonNullable<ForeignApp["notCarried"]> = [];
+  const front = domainExtras(c.domains, true);
+  const notCarried = [...front.notCarried];
   if (c.composeType === "stack") notCarried.push({ field: "composeStack", level: "warn", ...why("dokploy_compose_stack") });
   if (c.randomize && c.suffix && !c.isolatedDeployment) notCarried.push({ field: "composeNames", level: "warn", ...why("dokploy_compose_randomize") });
   if (c.command?.trim()) notCarried.push({ field: "composeCommand", level: "warn", ...why("dokploy_compose_command") }); // presence only: the text can hold a secret
@@ -697,6 +739,7 @@ export function mapCompose(c: DokployCompose, serverRef?: string): ForeignApp {
     gitProviderRef: git ? gitProviderRefOf(c) : undefined,
     triggerType: c.triggerType || undefined,
     serverRef,
+    ...(front.accessGate ? { accessGate: front.accessGate } : {}),
     ...(notCarried.length ? { notCarried } : {}),
   };
 }

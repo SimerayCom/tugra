@@ -196,6 +196,38 @@ describe("dokploy-map — L1 widened fields", () => {
     expect(at({ publishDirectory: "public" })).toBe("public");
   });
 
+  it("a domain behind Dokploy's login gate marks the app; middlewares, an own entrypoint and an added path are named", () => {
+    const domains = [
+      { host: "in.example.com", https: true, forwardAuthEnabled: true },
+      { host: "a.example.com", middlewares: ["ip-allow@file", "redirect-to-https@file"], customEntrypoint: "tailnet", internalPath: "/app" },
+      { host: "off.example.com", enabled: false, forwardAuthEnabled: true, middlewares: ["x"] },
+      { host: "b.example.com", internalPath: "/", middlewares: [] },
+    ];
+    for (const a of [mapApplication(baseApp({ domains })), mapCompose({ composeId: "c", appName: "stack-1", composeFile: "services: {}", sourceType: "raw", domains } as never)]) {
+      expect(a.accessGate).toEqual(["in.example.com"]);
+      const said = Object.fromEntries((a.notCarried ?? []).map((n) => [n.reasonCode, [n.level, n.reasonParams]]));
+      expect(said).toMatchObject({
+        dokploy_middlewares: ["warn", { names: "ip-allow@file" }],
+        dokploy_entrypoint: ["warn", { hosts: "a.example.com" }],
+        dokploy_internal_path: ["warn", { hosts: "a.example.com" }],
+      });
+    }
+    // rows in another order say the same; a compose app gets a path equal to its own, an application does not
+    const same = mapApplication(baseApp({ domains: [{ host: "z.example.com", middlewares: ["b"], forwardAuthEnabled: true }, { host: "y.example.com", middlewares: ["a"], forwardAuthEnabled: true }] }));
+    expect([same.accessGate, same.notCarried![0].reasonParams]).toEqual([["y.example.com", "z.example.com"], { names: "a, b" }]);
+    const eq = [{ host: "e.example.com", path: "/v1", internalPath: "/v1" }];
+    expect(mapApplication(baseApp({ domains: eq })).notCarried).toBeUndefined();
+    expect(mapCompose({ composeId: "c", appName: "stack-1", composeFile: "services: {}", sourceType: "raw", domains: eq } as never).notCarried).toHaveLength(1);
+    const plain = mapApplication(baseApp({ domains: [{ host: "b.example.com" }] }));
+    expect([plain.accessGate, plain.notCarried]).toEqual([undefined, undefined]);
+  });
+
+  it("Swarm settings that are set are named, never their values; empty ones are not", () => {
+    const a = mapApplication(baseApp({ healthCheckSwarm: { Test: ["CMD", "curl", "http://u:pw@h"] }, restartPolicySwarm: {}, placementSwarm: null, ulimitsSwarm: [{ Name: "nofile" }] } as never));
+    expect(a.notCarried).toEqual([expect.objectContaining({ field: "swarmSettings", level: "warn", reasonCode: "dokploy_swarm_settings", reasonParams: { fields: "health check, ulimits" } })]);
+    expect(JSON.stringify(a)).not.toContain("u:pw");
+  });
+
   it("a Nixpacks app with a publish directory is a built static site: Dokploy builds it, then serves that folder with nginx", () => {
     const at = (o: object) => mapApplication(baseApp({ buildType: "nixpacks", owner: "o", repository: "r", ...o }));
     const a = at({ publishDirectory: "dist", isStaticSpa: false });

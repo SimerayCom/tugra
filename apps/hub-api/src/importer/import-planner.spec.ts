@@ -69,6 +69,12 @@ describe("planImport", () => {
     expect(a3.risks.map((r) => r.code)).toEqual(expect.arrayContaining(["app.buildpack", "app.installCommand"]));
   });
 
+  it("an app the source shows only after its own login is held back, like one whose password gate cannot be read", () => {
+    const at = (extra: object) => planImport({ ...fleet, apps: [{ sourceRef: "s1", name: "site", kind: "image", image: "nginx:1", serverRef: "srv1", ...extra } as never] }, opts).items.find((i) => i.itemRef === "app:srv1:s1")!.risks;
+    expect(at({ accessGate: ["in.example.com"] })).toContainEqual(expect.objectContaining({ level: "blocker", code: "app.accessGate", message: expect.stringContaining("in.example.com") }));
+    expect(at({}).some((x) => x.code === "app.accessGate")).toBe(false);
+  });
+
   it("an install command that goes to the app's build settings is no warning; one Tugra has no place for still is", () => {
     const at = (extra: object) => planImport({ ...fleet, apps: [{ sourceRef: "s1", name: "site", kind: "git", buildPack: "nixpacks", serverRef: "srv1", git: { url: "https://github.com/o/r.git" }, installCommand: "npm ci", ...extra }] }, opts).items.find((i) => i.itemRef === "app:srv1:s1")!.risks.map((x) => x.code);
     expect(at({ ownCommands: true })).not.toContain("app.installCommand");

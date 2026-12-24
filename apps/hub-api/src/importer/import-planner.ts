@@ -191,6 +191,10 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
     risks.push({ level: "info", code: "app.basicAuth.carried", message: "the HTTP basic-auth gate is carried with the same user name and password" });
   }
 
+  if (app.accessGate?.length) {
+    risks.push({ level: "blocker", code: "app.accessGate", message: `the source shows ${app.accessGate.slice(0, 5).join(", ")} only to people who are logged in there (forward auth). That login cannot be carried: the moved app would be open to everyone. Create this app in Tugra by hand, with protection of its own (forward auth, basic auth or an IP list) before its domain points to it. If it was imported earlier, add that protection now` });
+  }
+
   // Coolify deploys this app to other servers too: a move of one server would run it half here, half there, with diverging config.
   if (app.additionalServers?.length) {
     risks.push({ level: "blocker", code: "app.multiServer", message: why("coolify_multi_server", { servers: app.additionalServers.join(", ") }).reason });

@@ -188,6 +188,7 @@ export interface ForeignApp {
   // ── Carried for honesty only — Tugra has NO target for these yet (apply reports them, never drops silently).
   triggerType?: string; // Dokploy "push" | "tag" — Tugra deploys on push only
   dockerContextPath?: string; // Dokploy docker build context dir (Tugra has baseDirectory only)
+  accessGate?: string[]; // hosts the source shows only after a login of its own (forward auth), which no other server can ask for
   ownCommands?: true; // the source's builder runs `installCommand` / `buildCommand` / `startCommand` instead of what it finds in the repository
   staticBuildUnknown?: true; // a static site the source builds by itself (Nixpacks/Railpack) and names no build command for: `buildCommand` is the usual one
   staticSpa?: boolean; // Dokploy isStaticSpa — Tugra's static builds always serve an SPA fallback

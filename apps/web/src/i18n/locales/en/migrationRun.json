@@ -934,6 +934,7 @@
     "steps-unavailable": "This hub is missing a part the move needs. Update the hub, then try again."
   },
   "risk": {
+    "app_accessGate": "a login gate of Dokploy (forward auth) that Tugra cannot carry",
     "app_basicAuth_unreadable": "a password gate (basic auth) Tugra cannot read yet",
     "app_env_consentRequired": "variable values Tugra may not read yet (allow reading secret values)",
     "app_env_tokenReadOnly": "variable values the API token cannot read",
