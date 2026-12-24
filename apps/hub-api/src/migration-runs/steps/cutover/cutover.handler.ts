@@ -75,6 +75,8 @@ import { FrozenWriterGuard } from "../data/writer-guard.service";
 import { reverseSourceSteps, sourceLeftOff } from "./source-left-off";
 
 /** After the flip/swap, how long CUTOVER keeps re-verifying hosts (DNS propagation, certificates) before it fails (retryable). */
+/** How long a host the checks right before its switch refuse is tried again before the step fails and says why. */
+export const REFUSED_DEADLINE_MS = 10 * 60 * 1000;
 export const VERIFY_DEADLINE_MS = 30 * 60 * 1000;
 /** After the proxy swap, how long the hosts get to answer through Tugra's proxy. */
 export const SWAP_VERIFY_DEADLINE_MS = 5 * 60 * 1000;
@@ -611,6 +613,15 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     // 2. The next flip group: one target server (and tier) at a time. Held hosts and manual-DNS hosts are not part of it.
     const ready = entries.filter((e) => e.state === "READY");
     const flippable = ready.filter((e) => !isManualDns(e) && !obs.holds.has(e.hostname));
+    // A host refused right before its switch is READY again, with the reason: tried again for a while (an app may just be restarting), never forever.
+    const refused = flippable.filter((e) => e.lastError);
+    const refusedAt = retry ? null : compDate(ctx.step.compensation, "flipRefusedAt");
+    if (refused.length === 0) {
+      if (typeof ctx.step.compensation?.flipRefusedAt === "string") await ctx.recordCompensation({ flipRefusedAt: null });
+    } else if (!refusedAt) await ctx.recordCompensation({ flipRefusedAt: iso(now) });
+    else if (now.getTime() - refusedAt.getTime() > REFUSED_DEADLINE_MS) {
+      throw new StepFailure("cutover.host-refused", { hosts: capHosts(refused.map((e) => e.hostname)), reason: [...new Set(refused.map((e) => e.lastError!.slice(0, 80)))].join(", "), minutes: Math.round(REFUSED_DEADLINE_MS / 60_000) }, true);
+    }
     if (flippable.length > 0) {
       const started = await this.flipNextGroup(ctx, obs, flippable);
       if (started) return { outcome: "continue", pollAfterMs: FLIP_POLL_MS };

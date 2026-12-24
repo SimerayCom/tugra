@@ -1357,6 +1357,7 @@
     "cutover_flip-started": "Flip started for {hosts} hosts on {server}.",
     "cutover_hosts-blocked": "These hosts are blocked and will not be flipped: {hosts}.",
     "cutover_host-conflict": "These hosts are in conflict and must be resolved first: {hosts}.",
+    "cutover_host-refused": "The check right before the switch refused these hosts for {minutes} minutes: {hosts} ({reason}). Their DNS was not changed. Open the host in the cutover list, fix what it says, then retry.",
     "cutover_host-not-verified": "The host has not been verified to answer through Tugra yet.",
     "cutover_host-verified": "The host answers through Tugra.",
     "cutover_host-pre-existing": "The host does not answer healthily through Tugra, but its app was already unhealthy at the source. Reported, not a new failure.",

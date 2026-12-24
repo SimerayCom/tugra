@@ -908,18 +908,20 @@ export class CutoverService {
     const facts = await this.serverFacts(app.serverId);
     if (!facts.acmeEmailOk) return "acme-email";
     if (facts.proxyBind !== "public") return "proxy-not-public";
-    if (!e.precheckAt || Date.now() - e.precheckAt.getTime() > PRECHECK_FRESH_MS) {
-      // stale precheck: re-run it inline, then re-read the row
+    const healthy = (r: CutoverDomain) => {
+      const { health } = (r.precheck ?? {}) as { health?: string };
+      return ["ok", "redirect", "auth", "app-404"].includes(health ?? "") || ((r.warnings ?? []).includes(SOURCE_DEGRADED_TAG) && isExcusableHealth(health));
+    };
+    if (!e.precheckAt || Date.now() - e.precheckAt.getTime() > PRECHECK_FRESH_MS || !healthy(e)) {
+      // a stale precheck, or a fresh one that refused the last try: re-run it inline, then re-read the row
       await this.checkOne(userId, e, app, facts.ips, "hub", "/").catch(() => undefined);
       const fresh = await this.prisma.cutoverDomain.findUnique({ where: { id: e.id } });
       if (!fresh || fresh.state !== "SWITCHING") return "precheck-stale";
       Object.assign(e, fresh);
       if (!e.precheckAt || Date.now() - e.precheckAt.getTime() > PRECHECK_FRESH_MS) return "precheck-stale";
     }
-    const pre = (e.precheck ?? {}) as { health?: string };
     if (!(e.certState === "ready" || (e.challenge === "http01" && params.acceptHttp01Gap))) return "cert-not-ready";
-    const excusedHealth = (e.warnings ?? []).includes(SOURCE_DEGRADED_TAG) && isExcusableHealth(pre.health);
-    if (!["ok", "redirect", "auth", "app-404"].includes(pre.health ?? "") && !excusedHealth) return "health-failed";
+    if (!healthy(e)) return "health-failed";
     if (!params.skipTtlWait && e.earliestFlipAt && e.earliestFlipAt.getTime() > Date.now()) return "ttl-not-waited";
     if (e.proxied && params.keepProxied) {
       if (e.dnsCredentialId && e.zoneId) {

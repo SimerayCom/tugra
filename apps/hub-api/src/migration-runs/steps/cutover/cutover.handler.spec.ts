@@ -211,6 +211,39 @@ describe("CUTOVER two-box: failures", () => {
     expect(rig.prisma.cutoverRun.rows).toHaveLength(runs);
   });
 
+  it("a host the check right before its switch keeps refusing fails by name after a while, with no DNS written; one that recovers is switched", async () => {
+    for (const recovers of [false, true]) {
+      const rig = await twoBoxReady({ options: { ttlPolicy: "skip-ack" } });
+      rig.sim.httpStatus = 502;
+      for (const r of rig.prisma.cutoverDomain.rows) r.precheckAt = new Date(0);
+      let t = await rig.driver.tick(rig.handlers.cut, "tick");
+      let n = 0;
+      for (; n < 60 && t.status === "RUNNING"; n++) {
+        await rig.cutover.idle();
+        if (recovers && n === 3) rig.sim.httpStatus = 200;
+        rig.driver.advance(30_000);
+        t = await rig.driver.tick(rig.handlers.cut, "tick");
+      }
+      if (recovers) {
+        expect(t.status).toBe("PASSED");
+        continue;
+      }
+      expect(t.status).toBe("FAILED");
+      expect(n).toBeGreaterThan(5);
+      expect(t.fail).toMatchObject({ code: "cutover.host-refused", retryable: true, params: { reason: "health-failed" } });
+      expect(rig.writes.filter((w) => w.phase !== "setup")).toEqual([]);
+      // the retry starts a new window, and the check is made again although the last one is fresh
+      rig.sim.httpStatus = 200;
+      t = await rig.driver.tick(rig.handlers.cut, "retry");
+      for (let i = 0; i < 12 && t.status === "RUNNING"; i++) {
+        await rig.cutover.idle();
+        rig.driver.advance(30_000);
+        t = await rig.driver.tick(rig.handlers.cut, "tick");
+      }
+      expect(t.status).toBe("PASSED");
+    }
+  });
+
   it("hosts that stay unverified past the deadline fail with a code", async () => {
     const rig = await twoBoxReady({ options: { ttlPolicy: "skip-ack" } });
     await rig.driver.tick(rig.handlers.cut);
