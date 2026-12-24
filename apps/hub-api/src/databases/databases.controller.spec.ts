@@ -32,7 +32,7 @@ async function mcp(scopes: string[], tool: string, data: unknown): Promise<strin
   const none = {} as never;
   const databases = { get: async () => data, list: async () => [data] } as never;
   const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
-  const svc = new McpService(none, none, none, none, none, none, none, databases, none, none, none, none, none, none, none, none, none, none, none, audit);
+  const svc = new McpService(none, none, none, none, none, none, none, databases, none, none, none, none, none, none, none, none, none, none, none, none, audit);
   const res = (await svc.handle({ userId: "u1", scopes }, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: { id: "db1" } } })) as {
     result: { content: { text: string }[] };
   };
