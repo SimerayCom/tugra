@@ -1,4 +1,5 @@
 import { keepsNetRaw } from "../deploy/net-raw";
+import { isForeignPrivate } from "../deploy/private-images";
 import { BuildFailedError } from "../deploy/build-failed.error";
 import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import type { Application } from "@prisma/client";
@@ -25,6 +26,7 @@ import {
   parseImageEntrypointCmd,
   parseServiceImageDigest,
   serviceName,
+  foreignServiceImageScript,
   updateMonitorSec,
   type AppEnvSecret,
 } from "../deploy/service-script";
@@ -164,6 +166,10 @@ export class SwarmDeployService {
       // IMAGE source: the upstream image is already registry-hosted; the manager logs in (if private) and
       // --with-registry-auth distributes the token to task nodes.
       ref = imageRef(spec);
+      if (isForeignPrivate(ref, spec.foreignImageRepos)) {
+        const own = await this.agentWs.sendCommand(managerId, foreignServiceImageScript(serviceName(app), ref, auth), "swarm", 300_000, opts.onChunk, undefined, { sensitive: true });
+        if (own.exitCode !== 0) throw new BuildFailedError(own.exitCode, own.output, "image not available to this app");
+      }
     }
 
     // A routed (domain) swarm app needs the cluster's swarm-mode Traefik up before its service labels can be

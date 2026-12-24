@@ -1,3 +1,4 @@
+import { isForeignPrivate } from "./private-images";
 import { logDriverProblem, logOptionProblem } from "./log-driver-safety";
 import { posix } from "node:path";
 import { BadRequestException } from "@nestjs/common";
@@ -247,6 +248,9 @@ function checkVolume(v: unknown, gitCloneRoot: string | null, opts: SafeComposeO
     // The files of an image: another app's own image holds its code, like `image:` (see foreignOwnedImage).
     if (type === "image" && typeof source === "string" && foreignOwnedImage(source, appIdOfProject(opts.project))) {
       violate(`volume of the image "${showKey(source)}", a Tugra-owned image namespace (the private local image of the hub or of another app)`);
+    }
+    if (type === "image" && typeof source === "string" && isForeignPrivate(source, opts.foreignImageRepos)) {
+      violate(`volume of the image "${showKey(source)}", which another project uses a registry login for`);
     }
     if (type != null && type !== "bind") return;
   }
@@ -676,6 +680,8 @@ export interface SafeComposeOpts {
   allowProxyLabels?: boolean;
   /** Hub-managed networks this app was granted (its `networks` setting): the only external networks a compose may name. */
   hubNetworks?: readonly string[];
+  /** Repositories other projects have a registry login for (private-images.ts, deploy time): no volume from an image of theirs. */
+  foreignImageRepos?: readonly string[];
   /** Volume names this app keeps from before Tugra held its compose (a stack converted from one adopted in place: its data stays in the
    *  volumes it always had). Recorded by the hub, never sent by a client; empty for every other app. Only exactly these names, only on a
    *  local volume (not external, no driver or driver options), and never a reserved Tugra name. */

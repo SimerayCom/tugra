@@ -18,6 +18,7 @@ import { adoptedRecheck, networkGrantSteps, type NetworkGrantRef } from "./netwo
 import type { ComposeCarry } from "./compose-carry";
 import type { ComposePolicyStance } from "./compose-policy-rules";
 import { pullOrLocalSteps } from "./image-fallback";
+import { appHasImage, isForeignPrivate } from "./private-images";
 import { createHash } from "node:crypto";
 import { DB_NET } from "../databases/database-script"; // single source for the managed-DB network name
 import { injectableBuildArgs, looksSensitiveKey } from "./build-args";
@@ -348,6 +349,8 @@ export interface AppSpec {
   /** The enforcement stance of this app (see compose-policy-rules.ts): new app = strict; an existing app = its admin exceptions
    *  and the warning grace date. Absent = strict (the safe default). */
   composePolicy?: ComposePolicyStance;
+  /** Repositories only other projects are known to have a login for (private-images.ts). Set at dispatch: never part of the input fingerprint. */
+  foreignImageRepos?: string[];
   /** A COMPOSE app that an app move carried images for (durable: every deploy on that server, see compose-carry.ts): service -> the move-owned
    *  ref (`localhost/tugra-exact/app-<id>:<12 hex>`) its image sits under, and the ref the compose declared for it. The deploy layers a per-service override over the stack that runs each of those services
    *  from that ref with pulling off, so no shared ref (another app's `nginx:1.25`) is ever retagged and `pull_policy: always` cannot
@@ -1683,7 +1686,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     ...registryLoginPrelude(app.registryAuth),
     // `-q` keeps the pull output to a single line so the TUGRA_DIGEST marker below can never be pushed
     // past the agent's 64KB head-capped output buffer by a large multi-layer image's progress noise.
-    ...pullOrLocalSteps(imageRef(app), { quiet: true }),
+    ...pullOrLocalSteps(imageRef(app), { quiet: true, copyIsOwn: isForeignPrivate(imageRef(app), app.foreignImageRepos) ? appHasImage(app.id, imageRef(app)) : null }),
     // Record the immutable upstream digest of what we just pulled (provenance + byte-exact rollback).
     // Best-effort + set-e-safe: a locally-loaded image with no RepoDigests just emits nothing.
     `TUGRA_D=$(docker inspect --format '{{index .RepoDigests 0}}' ${shq(imageRef(app))} 2>/dev/null || true)`,

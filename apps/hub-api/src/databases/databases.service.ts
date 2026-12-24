@@ -49,6 +49,8 @@ import {
   type DbSpec,
   type DbVolume,
 } from "./database-script";
+import { loadForeignRepos } from "../deploy/private-images";
+import { foreignOwnedImage, isLocalImageId } from "../deploy/owned-image";
 import { sameImageRef, specDiff, specDigest, validRunSpec, withManagedPassword, type DbRunSpec } from "./db-run-spec";
 import { normalizeSince, normalizeSearch, clampTail } from "../common/log-filters";
 import { LOG_TAIL_ALL, logFileName } from "../common/log-download";
@@ -175,10 +177,10 @@ const DB_IMAGE_RE =
   /^([a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?\/)?[a-z0-9][a-z0-9._/-]{0,200}(:[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?$/;
 /** Is this a database image reference the hub accepts (shell-safe OCI ref)? */
 export function isValidDbImage(image: string): boolean {
-  return image.length <= 255 && DB_IMAGE_RE.test(image);
+  return image.length <= 255 && DB_IMAGE_RE.test(image) && !isLocalImageId(image);
 }
 function assertValidDbImage(image: string): string {
-  if (image.length > 255 || !DB_IMAGE_RE.test(image)) throw new BadRequestException("invalid database image reference");
+  if (!isValidDbImage(image)) throw new BadRequestException("invalid database image reference");
   return image;
 }
 
@@ -311,6 +313,8 @@ export class DatabasesService {
       input.environmentId ?? (await this.teamDefaults.resolveDefaultEnvironmentId(server.teamId));
     const version = input.version ?? defaultVersion(input.engine);
     if (!DB_VERSION_RE.test(version)) throw new BadRequestException("invalid database version");
+    // the image Tugra built for an app, or kept for another record, is nobody else's to run
+    if (input.image && foreignOwnedImage(input.image, null)) throw new BadRequestException("invalid database image reference");
     const image = input.image ? assertValidDbImage(input.image) : resolveImage(input.engine, version);
     const creds: DbCredentials = {
       username: input.username,
@@ -690,6 +694,8 @@ export class DatabasesService {
         // DBs are persisted with pitrEnabled=false (never set) and never pass an override, so their run script
         // stays byte-identical. Only an explicitly-enabled real DB provisions with WAL archiving on.
         buildDatabaseRunScript({
+          // Docker Hub's official images (no `/`) are never listed
+          foreignImageRepos: db.image.includes("/") ? await loadForeignRepos(this.prisma, db) : [],
           ...this.toSpec(db),
           env: this.dbEnv(db),
           volumes: this.dbVolumes(db),

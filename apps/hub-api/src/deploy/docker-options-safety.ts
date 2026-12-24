@@ -1,3 +1,4 @@
+import { isForeignPrivate } from "./private-images";
 import { logDriverProblem, logOptionProblem } from "./log-driver-safety";
 import { BadRequestException } from "@nestjs/common";
 import { SAFE_CAPS, isSensitivePath } from "./compose-safety";
@@ -316,7 +317,7 @@ export function needsProxyLabelGrant(raw: string | null | undefined, opts: { all
   return !accepted(false) && accepted(true);
 }
 
-export function assertSafeDockerOptions(raw: string | null | undefined, opts: { allowPrivileged?: boolean; allowProxyLabels?: boolean; appId?: string } = {}): void {
+export function assertSafeDockerOptions(raw: string | null | undefined, opts: { allowPrivileged?: boolean; allowProxyLabels?: boolean; appId?: string; /** private-images.ts, deploy time */ foreignImageRepos?: readonly string[] } = {}): void {
   if (!raw || !raw.trim()) return;
   // Host-escape / privilege class is RELAXED only when the INSTANCE OWNER opted this app in
   // (Application.allowPrivilegedDockerOptions). The owner owns the box, so --privileged/--device/--cap-add/
@@ -446,6 +447,7 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
           if (f.key === "source" || f.key === "src") {
             if (!image) checkVolumeSource(f.value, "mount", opts.appId);
             else if (foreignOwnedImage(f.value, opts.appId ?? null)) throw disallowed(`--mount of the private image "${showName(f.value)}" of Tugra or of another app (${OWNER_ONLY})`);
+            else if (isForeignPrivate(f.value, opts.foreignImageRepos)) throw disallowed(`--mount of the image "${showName(f.value)}", which another project uses a registry login for (${OWNER_ONLY})`);
           }
           // `type=none,o=bind,device=/` as driver options of the local driver IS a bind of any host path
           if (f.key === "volume-opt") throw disallowed(`--mount volume-opt (a volume driver option can bind any host path; ${OWNER_ONLY})`);

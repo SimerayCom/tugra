@@ -7,6 +7,7 @@
  */
 
 import { isLocalExactRef } from "../importer/exact-image";
+import { IMAGE_NOT_YOURS_FMT } from "./private-images";
 
 /** Printed when a failed pull was replaced by the copy already on the server. */
 export const IMAGE_LOCAL_MARK = "TUGRA_IMAGE_LOCAL";
@@ -29,6 +30,8 @@ export interface PullOrLocalOpts {
   exitCode?: number;
   /** The worded lines go to stderr. */
   stderr?: boolean;
+  /** Another project's private image (private-images.ts): the copy on the server counts only when this shell test says it is what the app has. */
+  copyIsOwn?: string | null;
 }
 
 /**
@@ -44,6 +47,7 @@ export function pullOrLocalSteps(ref: string, opts: PullOrLocalOpts = {}): strin
   return [
     `if docker pull ${opts.quiet ? "-q " : ""}${q}${opts.silent ? " >/dev/null 2>&1" : ""}; then`,
     "  :",
+    ...(opts.copyIsOwn ? [`elif ! ${opts.copyIsOwn}; then`, `  printf '${IMAGE_NOT_YOURS_FMT}' ${q}${to}`, `  exit ${opts.exitCode ?? 1}`] : []),
     `elif docker image inspect ${q} >/dev/null 2>&1; then`,
     `  printf '${LOCAL_FMT}' ${q}${to}`,
     "else",

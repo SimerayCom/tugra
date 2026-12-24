@@ -17,6 +17,7 @@
 import { PROBE_NAME } from "../common/compose-members";
 import { DROP_NET_RAW_FLAG } from "./net-raw";
 import { pullOrLocalSteps } from "./image-fallback";
+import { IMAGE_NOT_YOURS_FMT } from "./private-images";
 import { customContainerLabelFlags, assertSafeCustomLabels } from "./custom-labels";
 import { RegistryAuth, containerName, registryLoginPrelude, registryLogoutSteps, envFileB64, envFilePath, ENV_DIR } from "./deploy-script";
 
@@ -462,6 +463,21 @@ export function buildServiceRestartScript(name: string, replicas: number, pollSe
 
 /** Remove the service cluster-wide (Swarm tears down every task immediately) AND prune every version of its
  *  env secret — mirrors the swarm-proxy teardown's unconditional secret prune. */
+/** Another project's private image (private-images.ts) on a swarm: the manager asks the registry before any node may start its own copy. The image the
+ *  service already runs is not asked for again. */
+export function foreignServiceImageScript(name: string, ref: string, auth?: RegistryAuth | null): string {
+  // the way the service keeps it: no Docker Hub prefix, `latest` when there is no tag
+  const hub = ref.replace(/^(?:index\.docker\.io|registry-1\.docker\.io|docker\.io)\//, "").replace(/^library\//, "");
+  const kept = /[:@]/.test(hub.slice(hub.lastIndexOf("/") + 1)) ? hub : `${hub}:latest`;
+  return [
+    "set -e",
+    `case "$(docker service inspect -f '{{.Spec.TaskTemplate.ContainerSpec.Image}}' ${shq(name)} 2>/dev/null)" in ${shq(kept)}|${shq(`${kept}@`)}*) exit 0;; esac`,
+    ...registryLoginPrelude(auth),
+    `docker pull -q ${shq(ref)} >/dev/null || { printf '${IMAGE_NOT_YOURS_FMT}' ${shq(ref)}; exit 1; }`,
+    ...registryLogoutSteps(auth),
+  ].join("\n");
+}
+
 export function buildServiceRemoveScript(name: string): string {
   const prefix = appEnvSecretPrefix(name);
   return `docker service rm ${shq(name)} 2>/dev/null || true; for s in $(docker secret ls --filter name=${shq(prefix)} --format '{{.Name}}' 2>/dev/null); do docker secret rm "$s" >/dev/null 2>&1 || true; done`;

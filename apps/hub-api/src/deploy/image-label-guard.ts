@@ -6,6 +6,7 @@
  */
 import { shq } from "./deploy-script";
 import { composeUpGuard } from "./image-fallback";
+import { foreignStackImageSteps } from "./private-images";
 import { buildPolicyWriteSteps, cacheNamespaceArg } from "./build-isolation";
 
 const KEYS = `{{range $k, $v := .Config.Labels}}{{println $k}}{{end}}`;
@@ -42,6 +43,12 @@ const PULLED_AWK = [
   "END { if (s) flush() }",
 ].join(" ");
 
+/** The compose project and the repositories of private-images.ts. */
+export interface ForeignImages {
+  project: string;
+  repos?: string[];
+}
+
 /** A stack that builds: `cmd` is the same command with the source policy at `policy` in its environment (see build-isolation.ts). */
 export interface ComposeBuild {
   app: { id: string; buildCacheSalt?: string };
@@ -57,7 +64,7 @@ export interface ComposeBuild {
  * pre-deploy hook. Its image is pulled again on every deploy, so a migration runs in what its tag names now; one that only a profile turns on
  * is not in a plain `config` and is asked for by name.
  */
-export function composeImagesSteps(cmd: (global?: string) => string, o: { forced: boolean; build: ComposeBuild | null; proxyLabels?: boolean; hook?: { service: string; profiled: boolean } | null }): string[] {
+export function composeImagesSteps(cmd: (global?: string) => string, o: { forced: boolean; build: ComposeBuild | null; proxyLabels?: boolean; foreign?: ForeignImages; hook?: { service: string; profiled: boolean } | null }): string[] {
   if (o.hook?.profiled) {
     // the whole stack first, then the one service a plain `config` leaves out, with what it depends on
     return [...composeImagesSteps(cmd, { ...o, hook: null }), ...stackSteps(cmd, o, ` ${shq(o.hook.service)}`)];
@@ -65,7 +72,7 @@ export function composeImagesSteps(cmd: (global?: string) => string, o: { forced
   return stackSteps(cmd, o, "");
 }
 
-function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; build: ComposeBuild | null; proxyLabels?: boolean; hook?: { service: string } | null }, only: string): string[] {
+function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; build: ComposeBuild | null; proxyLabels?: boolean; foreign?: ForeignImages; hook?: { service: string } | null }, only: string): string[] {
   const pull = `${cmd("--progress plain ")}pull $TUGRA_NEED`;
   return [
     'TUGRA_NEED=""',
@@ -74,6 +81,7 @@ function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; buil
     `for TUGRA_I in $(printf '%s\\n' "$TUGRA_STACK" | awk '${PULLED_AWK}' | tr -d ' '); do`,
     "  TUGRA_S=${TUGRA_I%%|*}; TUGRA_P=${TUGRA_I##*|}; TUGRA_I=${TUGRA_I#*|}; TUGRA_I=${TUGRA_I%|*}",
     '  case "$TUGRA_I" in localhost/tugra-exact/*) continue;; esac',
+    ...(o.foreign ? foreignStackImageSteps(o.foreign.project, o.foreign.repos) : []),
     `  case "$TUGRA_P" in never) continue;; ""|missing|if_not_present) ;; *) ${o.forced ? ":" : 'TUGRA_NEED="$TUGRA_NEED $TUGRA_S"; continue'};; esac`,
     `  if ${o.hook ? `[ "$TUGRA_S" = ${shq(o.hook.service)} ] || ` : ""}${o.forced ? '[ -n "$TUGRA_PULL" ] || ' : ""}! docker image inspect "$TUGRA_I" >/dev/null 2>&1; then TUGRA_NEED="$TUGRA_NEED $TUGRA_S"; fi`,
     "done",

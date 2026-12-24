@@ -450,6 +450,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     hubNetworks: (app.composeNetworks ?? []).map((r) => r.network),
     exceptions: new Set(app.composeExceptions ?? []),
     keptVolumeNames: app.composeKeptVolumes ?? [],
+    foreignImageRepos: app.foreignImageRepos,
   }, app.composePolicy ?? STRICT_STANCE);
   // Multiline / literal variables bypass the interpolating `.env` and ride the compose process environment
   // (decoded into unexported shell vars, attached to the one `docker compose ... up` by prefix assignment).
@@ -528,7 +529,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   const stem = (global = "") => `${composeEnv(mlPrefix(plan.shell))}docker compose ${global}-p ${proj} -f ${file} ${overrideArg}${envArg}`;
   if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config`));
   lines.push(...subnetRouteSteps(proj, composeText));
-  lines.push(...composeImagesSteps(stem, { forced: noCache, build: null, proxyLabels: app.allowProxyLabels, hook: hooks?.pre ? hooks : null }));
+  lines.push(...composeImagesSteps(stem, { forced: noCache, build: null, proxyLabels: app.allowProxyLabels, foreign: { project: proj, repos: app.foreignImageRepos }, hook: hooks?.pre ? hooks : null }));
   const pre = hooks ? composeHookPreSteps(app, hooks, hookOpts) : [];
   if (pre.length) lines.push(...pre.slice(0, -1), ...recheck, pre[pre.length - 1]);
   lines.push(...recheck);

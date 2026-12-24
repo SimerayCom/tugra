@@ -213,7 +213,7 @@ export function buildComposeGitUpScript(
   // after the app's own variables: the last one of a name wins
   const build = { app, policy, cmd: stemIn(buildPolicyEnv(policy)) };
   if (renderedCompose) lines.push(...subnetRouteSteps(proj, renderedCompose));
-  lines.push(...composeImagesSteps(stem, { forced: noCache, build, proxyLabels: app.allowProxyLabels, hook: hooks?.pre ? hooks : null }));
+  lines.push(...composeImagesSteps(stem, { forced: noCache, build, proxyLabels: app.allowProxyLabels, foreign: { project: proj, repos: app.foreignImageRepos }, hook: hooks?.pre ? hooks : null }));
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
   const upCmd = `${stem("--progress plain ")}up -d --pull never --force-recreate --remove-orphans`;
   lines.push(

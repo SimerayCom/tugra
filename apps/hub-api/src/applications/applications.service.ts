@@ -209,6 +209,7 @@ import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
 import { cleanGitUrl, stripHttpsUserinfo } from "../deploy/git-url";
 import { isSkipUnchangedPushAvailable } from "./skip-unchanged-push";
+import { loadForeignRepos } from "../deploy/private-images";
 import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
 import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
@@ -3223,6 +3224,8 @@ export class ApplicationsService {
       // Tenant isolation (compose-policy-rules.ts, network-grants.ts): the app's policy stance and its hub network grants. Only on the
       // dispatch path: claiming a grant writes, so the read-only spec rendering for a push decision never runs it.
       spec.composePolicy = await loadPolicyStance(this.prisma, app);
+      spec.foreignImageRepos = await loadForeignRepos(this.prisma, app);
+      assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id, foreignImageRepos: spec.foreignImageRepos });
       await this.attachNetworkGrants(app, spec);
       // Capture the pushed ref before it is cleared (build-server path nulls registryPush) so
       // the deployment records it → a later rollback can pull it even after local prune.
@@ -3400,7 +3403,7 @@ export class ApplicationsService {
         {
           const stance = spec.composePolicy ?? STRICT_STANCE;
           const decision = decideViolations(
-            evaluateComposePolicy(rendered.compose, { gitCloneRoot: composeGitCloneDir(spec), project: composeProject(spec), allowProxyLabels: !!spec.allowProxyLabels, hubNetworks: (spec.composeNetworks ?? []).map((r) => r.network) }),
+            evaluateComposePolicy(rendered.compose, { foreignImageRepos: spec.foreignImageRepos, gitCloneRoot: composeGitCloneDir(spec), project: composeProject(spec), allowProxyLabels: !!spec.allowProxyLabels, hubNetworks: (spec.composeNetworks ?? []).map((r) => r.network) }),
             stance,
           );
           if (decision.blocking.length > 0) throw new BadRequestException(formatBlocking(decision.blocking, stance));
@@ -3970,6 +3973,8 @@ export class ApplicationsService {
       // its entry from the app's record), on this server only, plus today's record; each still needs its service to declare the carried image
       if (isCompose) spec.composeCarry = { ...this.durableComposeCarry(app), ...parseAppCarry((target as { composeCarryApplied?: unknown }).composeCarryApplied, app.serverId) };
       spec.composePolicy = await loadPolicyStance(this.prisma, app);
+      spec.foreignImageRepos = await loadForeignRepos(this.prisma, app);
+      assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id, foreignImageRepos: spec.foreignImageRepos });
       await this.attachNetworkGrants(app, spec);
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
       await this.rememberRunSecrets(app, spec);
