@@ -5,6 +5,8 @@ import { BulkController } from "../bulk/bulk.controller";
 import { AppMovesController } from "../app-moves/app-moves.controller";
 import { ProjectMovesController } from "../project-moves/project-moves.controller";
 import { ProvisioningController } from "../cloud/provisioning.controller";
+import { CoolifyCleanupController } from "../coolify-cleanup/coolify-cleanup.controller";
+import { OobController } from "../cloud/oob.controller";
 import { ServersController } from "../servers/servers.controller";
 import { ApplicationsController } from "../applications/applications.controller";
 
@@ -23,6 +25,9 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["roll a project move back", ProjectMovesController, "rollback", ["deploy"]],
   ["delete a project move's safety copy", ProjectMovesController, "purge", ["admin"]],
   ["create a billable cloud server", ProvisioningController, "provision", ["deploy"]],
+  ["roll a server back to a provider snapshot", OobController, "rollbackSnapshot", ["admin"]],
+  ["archive and delete the last Coolify folders", CoolifyCleanupController, "leftovers", ["admin"]],
+  ["delete a provider snapshot", OobController, "deleteSnapshot", ["admin"]],
   ["add a server (answer carries its enroll token)", ServersController, "create", ["write", "read:secrets"]],
   ["add many servers (answers carry enroll tokens)", ServersController, "createBulk", ["write", "read:secrets"]],
   ["docker options (run at the next deploy)", ApplicationsController, "setDockerOptions", ["deploy"]],
@@ -35,6 +40,11 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["TUGRA_PROXY_CIDR (the container's environment at the next deploy)", ApplicationsController, "setProxyCidrEnv", ["deploy"]],
   ["stored logs (masked unless the token reads secrets)", ApplicationsController, "appLogHistory", ["read:logs"]],
   ["container logs (masked unless the token reads secrets)", ApplicationsController, "appLogs", ["read:logs"]],
+  ["deployment list with its logs (masked unless the token reads secrets)", ApplicationsController, "deployments", ["read:logs"]],
+  ["one deployment's log (masked unless the token reads secrets)", ApplicationsController, "deploymentDetail", ["read:logs"]],
+  ["a kept source build log (masked unless the token reads secrets)", ApplicationsController, "archivedDeploymentLog", ["read:logs"]],
+  ["live build logs stay raw-only", ApplicationsController, "streamLogs", ["read:secrets"]],
+  ["AI analysis of a build log stays raw-only", ApplicationsController, "analyzeDeployment", ["write", "read:secrets"]],
   ["live container logs stay raw-only", ApplicationsController, "streamContainerLogs", ["read:secrets"]],
   ["log download stays raw-only", ApplicationsController, "downloadLogs", ["read:secrets"]],
 ];
@@ -104,7 +114,7 @@ describe("the delete scope (T184): a narrow token for the resource deletes that 
     expect(found.sort()).toEqual([
       "applications/applications.controller.ts:1",
       "backups/backups.controller.ts:1",
-      "databases/databases.controller.ts:1",
+      "databases/databases.controller.ts:2", // delete, and reset (it erases the data)
       "monitors/monitors.controller.ts:1",
       "scheduled-tasks/scheduled-tasks.controller.ts:1",
     ]);

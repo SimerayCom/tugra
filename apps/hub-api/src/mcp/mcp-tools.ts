@@ -7,6 +7,7 @@ import type { ApplicationsService } from "../applications/applications.service";
 import { SetCustomLabelsSchema, SetExtraDomainsSchema, SetServiceDomainsSchema } from "../applications/dto";
 import { toPublicDeployment } from "../applications/deployment-view";
 import type { AppDatabaseLinksService } from "../applications/app-database-links.service";
+import type { DeploymentLogsService } from "../applications/deployment-logs.service";
 import type { ServersService } from "../servers/servers.service";
 import type { ClustersService } from "../clusters/clusters.service";
 import type { SwarmService } from "../clusters/swarm.service";
@@ -49,6 +50,7 @@ import {
 export interface McpDeps {
   apps: ApplicationsService;
   dbLinks: AppDatabaseLinksService;
+  deploymentLogs: DeploymentLogsService;
   servers: ServersService;
   serverReboot: RebootService;
   oob: OobService;
@@ -263,12 +265,26 @@ export const MCP_TOOLS: McpTool[] = [
     inputSchema: idSchema,
     // Strip the raw build `logs` blob — deployment logs can hold secrets and must never reach the LLM
     // context; the metadata (status/image/timestamps/configChanges/rollbackable) is what a list needs.
-    execute: async (d, userId, a) => {
-      const rows = (await d.apps.deployments(userId, reqStr(a, "id"))) as Array<Record<string, unknown>>;
+    execute: async (d, userId, a, ctx) => {
+      // configChanges carry the values before and after a change (a compose file, build settings): only the names of what changed, unless the caller may read secrets
+      const secrets = canReadSecrets(ctx?.scopes ?? []);
+      const from = secrets ? d.apps : d.deploymentLogs;
+      const rows = (await from.deployments(userId, reqStr(a, "id"))) as Array<Record<string, unknown>>;
       // Drop the raw `logs` blob (may hold secrets) and commitMessage (third-party commit subject → prompt
       // injection); commitSha/trigger/durationMs are safe metadata.
-      return rows.map(({ logs: _logs, commitMessage: _cm, ...rest }) => rest);
+      return rows.map(({ logs: _logs, commitMessage: _cm, ...rest }) =>
+        secrets || !Array.isArray(rest.configChanges) ? rest : { ...rest, configChanges: (rest.configChanges as Array<Record<string, unknown>>).map(({ before: _b, after: _a, ...c }) => c) },
+      );
     },
+  },
+  {
+    name: "get_deployment_log",
+    description:
+      "The newest lines of one deployment's build/deploy log (`tail`, default 200, max 1000), with the deployment's status and exit code. Take deploymentId from list_deployments. Requires write access + read:logs; without read:secrets the app's known secret values, URL credentials and values assigned to secret-looking names are shown as ••••.",
+    scope: "read:logs",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, deploymentId: { type: "string" }, tail: { type: "integer", minimum: 1, maximum: 1000 } }, required: ["id", "deploymentId"] },
+    execute: (d, userId, a, ctx) =>
+      d.deploymentLogs.tail(userId, reqStr(a, "id"), reqStr(a, "deploymentId"), clampInt(a.tail, 1, 1000, 200), { mask: !canReadSecrets(ctx?.scopes ?? []) }),
   },
   {
     name: "get_app_logs",

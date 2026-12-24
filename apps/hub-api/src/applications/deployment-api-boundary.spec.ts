@@ -38,9 +38,9 @@ function expectPublicOnly(out: unknown) {
 }
 
 describe("deployment rows at the API boundary", () => {
-  const user = { userId: "u1" } as never;
+  const user = { userId: "u1", scopes: ["*"] } as never;
   function controller(apps: Record<string, unknown>) {
-    return new ApplicationsController(apps as never, {} as never, {} as never, {} as never);
+    return new ApplicationsController(apps as never, {} as never, {} as never, {} as never, {} as never);
   }
 
   it("deploy returns the public fields only", async () => {

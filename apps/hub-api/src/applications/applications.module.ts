@@ -19,6 +19,7 @@ import { ApplicationsService } from "./applications.service";
 import { AppDatabaseLinksService } from "./app-database-links.service";
 import { AppSecretRefsService } from "./app-secret-refs.service";
 import { FaviconService } from "./favicon.service";
+import { DeploymentLogsService } from "./deployment-logs.service";
 import { DeploymentReconcileService } from "./deployment-reconcile.service";
 import { DeployLeaseService } from "./deploy-lease.service";
 import { DeployRecoveryService } from "./deploy-recovery.service";
@@ -48,6 +49,7 @@ import { AGENT_ENDPOINTS_SERVICE, APPLICATIONS_SERVICE, PROXY_SERVICE } from "./
     AppDatabaseLinksService,
     AppSecretRefsService,
     FaviconService,
+    DeploymentLogsService,
     DeploymentReconcileService,
     DeployLeaseService,
     DeployRecoveryService,
@@ -70,7 +72,7 @@ import { AGENT_ENDPOINTS_SERVICE, APPLICATIONS_SERVICE, PROXY_SERVICE } from "./
     { provide: PROXY_SERVICE, useExisting: ProxyService },
     { provide: AGENT_ENDPOINTS_SERVICE, useExisting: AgentEndpointsService },
   ],
-  exports: [ApplicationsService, ProxyService, AgentEndpointsService, AGENT_ENDPOINTS_SERVICE, AppDatabaseLinksService, AppSecretRefsService, APPLICATIONS_SERVICE, PortAllocatorService, DeployLeaseService],
+  exports: [ApplicationsService, ProxyService, AgentEndpointsService, AGENT_ENDPOINTS_SERVICE, AppDatabaseLinksService, AppSecretRefsService, DeploymentLogsService, APPLICATIONS_SERVICE, PortAllocatorService, DeployLeaseService],
 })
 export class ApplicationsModule implements OnModuleInit {
   constructor(

@@ -20,6 +20,7 @@ import { DnsCredentialsService } from "../dns/dns-credentials.service";
 import { TunnelService } from "../tunnel/tunnel.service";
 import { MetricsService } from "../metrics/metrics.service";
 import { CoolifyMoveService } from "../coolify-move/coolify-move.service";
+import { DeploymentLogsService } from "../applications/deployment-logs.service";
 import { MCP_TOOLS, type McpDeps, type McpTool } from "./mcp-tools";
 import { MCP_PROMPTS, type McpPrompt } from "./mcp-prompts";
 import { sanitizeToolResult } from "./tool-result-sanitizer";
@@ -73,9 +74,10 @@ export class McpService {
     tunnel: TunnelService,
     @Inject(MIGRATION_RUNS_FACADE) migrationRuns: MigrationRunsFacade,
     coolifyMove: CoolifyMoveService,
+    deploymentLogs: DeploymentLogsService,
     private readonly audit: AuditService,
   ) {
-    this.deps = { apps, dbLinks, servers, serverReboot, oob, clusters, swarm, databases, backups, monitors, importer, executor, license, metrics, secretProviders, dnsCredentials, tunnel, migrationRuns, coolifyMove };
+    this.deps = { apps, dbLinks, deploymentLogs, servers, serverReboot, oob, clusters, swarm, databases, backups, monitors, importer, executor, license, metrics, secretProviders, dnsCredentials, tunnel, migrationRuns, coolifyMove };
   }
 
   /** Handle one JSON-RPC message. Returns the response object, or null for notifications (no body). */

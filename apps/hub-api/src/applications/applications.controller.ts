@@ -24,6 +24,7 @@ import { ImageUpdateCheckResultSchema } from "./image-update";
 import { ComposePreviewResultSchema } from "../deploy/compose-preview";
 import { AppDatabaseLinksService } from "./app-database-links.service";
 import { AppSecretRefsService } from "./app-secret-refs.service";
+import { DeploymentLogsService } from "./deployment-logs.service";
 import { FaviconService } from "./favicon.service";
 import { CreateSecretRefInput, CreateSecretRefSchema, SecretPathFieldsInput, SecretPathFieldsSchema } from "../secret-providers/dto";
 import { RequireEdition, RequireEditionGuard } from "../common/edition";
@@ -150,7 +151,14 @@ export class ApplicationsController {
     private readonly dbLinks: AppDatabaseLinksService,
     private readonly secretRefs: AppSecretRefsService,
     private readonly favicons: FaviconService,
+    private readonly deploymentLogs: DeploymentLogsService,
   ) {}
+
+  /** A deployment row as an action answers it: without read:secrets its log and commit subject are masked, like the deployment list. */
+  private actionRow(user: AuthUser, id: string, row: Parameters<typeof toPublicDeployment>[0]) {
+    const shown = toPublicDeployment(row);
+    return canReadSecrets(user.scopes) ? shown : this.deploymentLogs.actionRow(id, shown);
+  }
 
   @Get()
   @ApiZodResponse(AppViewSchema, { isArray: true })
@@ -214,12 +222,13 @@ export class ApplicationsController {
   }
 
   @Get(":id/deployments")
-  @RequireScopes("read:secrets") // rows carry raw build/deploy logs (may contain secrets)
+  @RequireScopes("read:logs") // build/deploy logs: raw with read:secrets, secrets masked with read:logs alone
   @ApiZodResponse(DeploymentRowSchema, { isArray: true })
   @ApiQuery({ name: "slim", required: false, schema: { type: "string", enum: ["0", "1", "true", "false"] }, description: "1/true omits each row's logs (the panel's list view)." })
   deployments(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("slim") slim?: string) {
     // ?slim=1 omits each row's `logs` (the panel's list view; the detail endpoint serves one row's full log).
-    return this.apps.deployments(user.userId, id, { slim: queryFlag(slim) || queryFlag(slim) });
+    const opts = { slim: queryFlag(slim) || queryFlag(slim) };
+    return canReadSecrets(user.scopes) ? this.apps.deployments(user.userId, id, opts) : this.deploymentLogs.deployments(user.userId, id, opts);
   }
 
   // The source platform's deployment history a move kept (no log text in the list: readable with the plain read scope).
@@ -231,10 +240,10 @@ export class ApplicationsController {
   }
 
   @Get(":id/archived-deployments/:depId/log")
-  @RequireScopes("read:secrets") // a kept build log may contain secrets, like Tugra's own
+  @RequireScopes("read:logs") // a kept build log: raw with read:secrets, masked with read:logs alone, like Tugra's own
   @ApiZodResponse(ArchivedDeploymentLogSchema)
   archivedDeploymentLog(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("depId") depId: string) {
-    return this.apps.archivedDeploymentLog(user.userId, id, depId);
+    return canReadSecrets(user.scopes) ? this.apps.archivedDeploymentLog(user.userId, id, depId) : this.deploymentLogs.archivedDeploymentLog(user.userId, id, depId);
   }
 
   @Post(":id/deployments/:depId/analyze")
@@ -335,10 +344,10 @@ export class ApplicationsController {
   /** One deployment with its full log, diff and derived facts (detail page). Declared AFTER the SSE route
    *  above on purpose: an earlier `:depId` would capture "stream" and silently break live logs. */
   @Get(":id/deployments/:depId")
-  @RequireScopes("read:secrets") // the full build/deploy log may contain secrets
+  @RequireScopes("read:logs") // the full build/deploy log: raw with read:secrets, secrets masked with read:logs alone
   @ApiZodResponse(DeploymentDetailSchema)
   deploymentDetail(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("depId") depId: string) {
-    return this.apps.deploymentDetail(user.userId, id, depId);
+    return canReadSecrets(user.scopes) ? this.apps.deploymentDetail(user.userId, id, depId) : this.deploymentLogs.deploymentDetail(user.userId, id, depId);
   }
 
   /**
@@ -399,7 +408,7 @@ export class ApplicationsController {
     // service, which survives a Redis flush / hub crash. A blank/absent header → null key → today's behavior.
     @Headers("idempotency-key") idempotencyKey?: string,
   ) {
-    return this.apps.deploy(user.userId, id, body, idempotencyKey).then(toPublicDeployment);
+    return this.apps.deploy(user.userId, id, body, idempotencyKey).then((d) => this.actionRow(user, id, d));
   }
 
   // Cancel a deploy: a QUEUED one (CAS) or a RUNNING one (kills its build on the agent → CANCELLED). A swarm
@@ -408,7 +417,7 @@ export class ApplicationsController {
   @RequireScopes("deploy")
   @HttpCode(200)
   cancelDeployment(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("depId") depId: string) {
-    return this.apps.cancelDeployment(user.userId, id, depId).then(toPublicDeployment);
+    return this.apps.cancelDeployment(user.userId, id, depId).then((d) => this.actionRow(user, id, d));
   }
 
   @Get(":id/env")
@@ -1317,7 +1326,7 @@ export class ApplicationsController {
     @Param("id") id: string,
     @Param("deploymentId") deploymentId: string,
   ) {
-    return this.apps.rollback(user.userId, id, deploymentId).then(toPublicDeployment);
+    return this.apps.rollback(user.userId, id, deploymentId).then((d) => this.actionRow(user, id, d));
   }
 
   @Post(":id/stop")
