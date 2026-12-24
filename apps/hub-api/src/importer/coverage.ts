@@ -10,7 +10,7 @@ import { serviceVolumeStreamable, validServiceMountPath } from "./volume-stream/
 type Entry = ImportCoverageApp["notCarried"][number];
 
 /** Post-create fields that deserve a review (a behavioural difference after import); everything else is a note. */
-const WARN_POST_CREATE = new Set(["accessControl", "dockerBuildTarget", "gitSubmodules", "gitLfs", "buildCommands", "limits", "watchPaths", "containerCommand", "triggerType", "healthcheck", "restartPolicy", "dockerOptions", "deployHooks", "networkAliases"]);
+const WARN_POST_CREATE = new Set(["accessControl", "dockerBuildTarget", "gitSubmodules", "gitLfs", "buildCommands", "limits", "watchPaths", "containerCommand", "triggerType", "healthcheck", "restartPolicy", "dockerOptions", "deployHooks", "networkAliases", "gpus", "gpuOptions"]);
 /** Domain differences a visitor or a client can notice (an http-only host that becomes https, a redirect that is gone). */
 const WARN_INGRESS = /^(basicAuth|domain:\S+ (https|redirect)$)/;
 
@@ -41,6 +41,7 @@ export function buildCoverage(fleet: ForeignFleet, options: ImportOptions): Impo
     // R33: an object store's buckets are never copied with the service: Object migration moves them
     if (isMinioService(svc)) entries.push({ field: "objectData", reason: "the store's data volume is not streamed with the service; its buckets move only through an Object migration attached to the run (or keep the store external)", level: "warn" });
     for (const f of r.neededFiles) entries.push({ field: `file:${f}`, reason: "config file needed from the source; the service is not imported without it", level: "warn" });
+    if (svc.logDrainMembers?.length) entries.push({ field: "logDrain", level: "warn", ...why("coolify_service_log_drain", { members: svc.logDrainMembers.slice(0, 10).join(", ") }) });
     if (r.configMounts.length) entries.push({ field: "configMounts", reason: `${r.configMounts.length} config file(s) are carried as Tugra config mounts`, level: "info" });
     if (!entries.length) continue;
     entries.sort((x, y) => (x.level === y.level ? (x.field < y.field ? -1 : x.field > y.field ? 1 : 0) : x.level === "warn" ? -1 : 1));

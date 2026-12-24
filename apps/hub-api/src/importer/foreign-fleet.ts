@@ -232,6 +232,10 @@ export interface ForeignApp {
   /** The other servers the source deploys this same app to (Coolify's additional destinations), by name. A move takes one copy of an app,
    *  so the planner holds such an app back: the other copies would keep being deployed by the source, two configs for one app. */
   additionalServers?: string[];
+  /** GPU access switched on at the source (Coolify's GPU settings); `options` = it also sets driver options. */
+  gpu?: { driver?: string; count?: string; deviceIds?: string; options?: true };
+  /** The compose service the source's deploy commands run in, when it is known for certain. */
+  composeHookService?: string;
   /** Fields PRESENT on the source that no Tugra setter carries. Field NAMES + FIXED reasons only, never values.
    *  Feeds the plan-time coverage report. NOT copied into `proposed`; no new `risks`; planHash unchanged. */
   notCarried?: Array<Unmapped & { level: "warn" | "info" }>;
@@ -309,6 +313,8 @@ export interface ForeignProject {
 /** A multi-container stack (Coolify "service", a compose project): a group of member apps/dbs with their own
  *  compose file and per-member domains. */
 export interface ForeignService {
+  /** Members the source ships to its log drain, by name. */
+  logDrainMembers?: string[];
   sourceRef: string;
   name: string;
   templateSlug?: string;

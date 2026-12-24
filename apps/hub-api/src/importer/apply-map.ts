@@ -10,6 +10,7 @@ import type { ForeignApp, ForeignDb, ForeignDomain } from "./foreign-fleet";
 import type { SourceAppExtras } from "./import-source";
 import { REASON_EN, why, type Reasoned, type Unmapped } from "./reason";
 import { mapBuildPack } from "./buildpack-map";
+import { withoutGpusFlag } from "./sources/coolify-run-options";
 import { mapSourceEnvFlags, type SourceEnvFlags } from "./env-auto-flags";
 import { CUTOVER_HOSTNAME_RE, isGeneratedHost } from "../cutover/cutover.logic";
 
@@ -261,7 +262,9 @@ export interface PostCreateConfig {
   /** `setDockerOptions`: the source's custom docker run options, as written (Tugra's own safety check still applies). */
   dockerOptions?: string;
   /** `setDeployHooks`: the source's pre / post deployment commands, as written. */
-  deployHooks?: { before: string | null; after: string | null };
+  deployHooks?: { before: string | null; after: string | null; service?: string };
+  /** `setLimits({ gpus })`: the GPU access of the source app. */
+  gpus?: string;
   /** `setClusterConfig.replicas` — only meaningful when the import targets a swarm cluster. */
   replicas?: number;
   /** `setNetworkAliases` — each source alias (`from`) and the single DNS label Tugra answers to (`to`). */
@@ -279,6 +282,20 @@ export function importAliasOf(alias: string): string | undefined {
   const a = alias.trim().toLowerCase();
   if (!a || a.length > 253 || isReservedName(a)) return undefined;
   return a.split(".").every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) ? a : undefined;
+}
+
+/** The `gpus` value of an app's GPU settings (`all`, a count, or `device=<ids>`); what cannot be carried is reported. */
+function gpuValueOf(app: ForeignApp, gpu: NonNullable<ForeignApp["gpu"]>, source: string, skip: (field: string, reason: Reasoned) => void): string | undefined {
+  const refuse = (reason: Reasoned): undefined => void skip("gpus", reason);
+  if (source === "COMPOSE") return refuse(why("coolify_gpu_compose"));
+  if (gpu.driver && gpu.driver.toLowerCase() !== "nvidia") return refuse(why("coolify_gpu_driver", { driver: gpu.driver.slice(0, 40) }));
+  if (app.replicas !== undefined && app.replicas > 1) return refuse(why("coolify_gpu_cluster"));
+  // a count wins over device ids, and neither means every GPU (as the source reads them)
+  const ids = (gpu.deviceIds ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const value = gpu.count ? gpu.count.toLowerCase() : ids.length ? `device=${ids.join(",")}` : "all";
+  if (!SetLimitsSchema.safeParse({ gpus: value }).success) return refuse(why("coolify_gpu_invalid"));
+  if (gpu.options) skip("gpuOptions", why("coolify_gpu_options"));
+  return value;
 }
 
 /**
@@ -453,10 +470,23 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
     }
   }
 
+  // GPU access: the app's GPU settings win over a `--gpus` in its run options, as on the source.
+  const gpus = app.gpu ? gpuValueOf(app, app.gpu, build.source, skip) : undefined;
+  if (gpus) out.gpus = gpus;
   // Custom docker run options and the pre / post deployment commands, as written on the source (the text is read at apply time).
-  if (extras?.runOptions && build.source !== "COMPOSE") out.dockerOptions = extras.runOptions;
-  if (extras?.hooks && build.source !== "COMPOSE" && (extras.hooks.before || extras.hooks.after)) {
-    out.deployHooks = { before: extras.hooks.before ?? null, after: extras.hooks.after ?? null };
+  if (extras?.runOptions && build.source !== "COMPOSE") {
+    let options = extras.runOptions;
+    const rest = withoutGpusFlag(options);
+    // without settings, only a list of several devices moves to the GPU setting; any other `--gpus` stays the raw flag it was
+    if (out.gpus || (rest.several && !app.gpu)) {
+      out.gpus ??= rest.several;
+      options = rest.flags;
+    }
+    if (options) out.dockerOptions = options;
+  }
+  const service = build.source === "COMPOSE" ? app.composeHookService : undefined;
+  if (extras?.hooks && (build.source !== "COMPOSE" || service) && (extras.hooks.before || extras.hooks.after)) {
+    out.deployHooks = { before: extras.hooks.before ?? null, after: extras.hooks.after ?? null, ...(service ? { service } : {}) };
   }
 
   // The names other containers reach this app by on the source: its Coolify uuid (the hostname every `*_URL` / `*_HOST` of a neighbour

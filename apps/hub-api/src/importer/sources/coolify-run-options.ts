@@ -29,9 +29,11 @@ export function coolifyEffectiveRunOptions(raw: string): { flags: string; ignore
       continue;
     }
     if (option === "--gpus") {
-      const d = /device=([0-9A-Za-z-,]+)/.exec(text);
+      // the whole text is searched, so Docker's quoted forms ('"device=0,1"', "2") read the same as the bare ones
+      const d = /device=([0-9A-Za-z-,]+)/.exec(text)?.[1];
+      const n = /--gpus(?:=|\s+)["']*([1-9]\d*)(?=["'\s]|$)/.exec(text)?.[1];
       const list = (values.get(option) as string[] | undefined) ?? [];
-      values.set(option, [...new Set([...list, d?.[1] ?? "all"])]);
+      values.set(option, [...new Set([...list, d ? `device=${d}` : (n ?? "all")])]);
       continue;
     }
     if (option === "--hostname") {
@@ -80,7 +82,7 @@ export function coolifyEffectiveRunOptions(raw: string): { flags: string; ignore
       continue;
     }
     if (option === "--gpus") {
-      out.push(`--gpus ${shellWord(v[0] === "all" ? "all" : `device=${v[0]}`)}`);
+      out.push(`--gpus ${shellWord(v[0])}`);
       continue;
     }
     if (option === "--init" || option === "--privileged") {
@@ -90,4 +92,13 @@ export function coolifyEffectiveRunOptions(raw: string): { flags: string; ignore
     for (const x of v) out.push(`${option} ${shellWord(x)}`);
   }
   return { flags: out.join(" "), ignored: [...ignored].sort(), unsupported: [...unsupported] };
+}
+
+/**
+ * Take `--gpus` out of a flag string built above. A list of several devices cannot stay a raw flag (Docker reads its commas as separate
+ * fields), so the caller sets it as the app's GPU setting. `several` = that list, when the flag holds one.
+ */
+export function withoutGpusFlag(flags: string): { flags: string; several?: string } {
+  const several = /(?:^| )--gpus (device=[A-Za-z0-9_.:-]+(?:,[A-Za-z0-9_.:-]+)+)(?= |$)/.exec(flags)?.[1];
+  return { flags: flags.replace(/(^| )--gpus [^ ]+/g, "").trim(), ...(several ? { several } : {}) };
 }

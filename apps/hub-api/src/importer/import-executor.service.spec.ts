@@ -1683,3 +1683,66 @@ describe("ImportExecutorService — exact images (the image the source runs) in 
     expect(h.apps.create).not.toHaveBeenCalled();
   });
 });
+
+describe("ImportExecutorService: GPU and compose deploy hooks", () => {
+  const appWith = (over: Record<string, unknown>): ForeignFleet => {
+    const base = fleet();
+    return { ...base, databases: [], apps: [{ ...base.apps[0], ...over } as never] };
+  };
+  const outcome = (h: ReturnType<typeof harness>) => {
+    const calls = (h.prisma.bulkTask.update as jest.Mock).mock.calls.map((c) => c[0].data).filter((d) => d.resourceType === "application");
+    return calls[calls.length - 1].result.postCreate as { applied: string[]; unmapped: Array<{ field: string; reasonCode?: string; reasonParams?: Record<string, string> }> } | undefined;
+  };
+  const team = (h: ReturnType<typeof harness>, clusterId: string | null = null) => {
+    Object.assign(h.prisma.application, { findUnique: jest.fn().mockResolvedValue({ clusterId, gpus: null }) });
+  };
+
+  it("sets the GPU access of the source through the limits setter", async () => {
+    const f = appWith({ gpu: { deviceIds: "0,1" } });
+    const h = harness({ fleet: f });
+    team(h);
+    await run(h, f);
+    expect(h.apps.setLimits).toHaveBeenCalledWith("user-1", "app-new", { gpus: "device=0,1" });
+    expect(outcome(h)!.applied).toContain("gpus");
+  });
+
+  it("does not store GPU access on a clustered app", async () => {
+    const f = appWith({ gpu: {} });
+    const h = harness({ fleet: f });
+    team(h, "cluster-1");
+    await run(h, f);
+    expect(h.apps.setLimits).not.toHaveBeenCalled();
+    expect(outcome(h)!.unmapped).toEqual([expect.objectContaining({ field: "gpus", reasonCode: "coolify_gpu_cluster" })]);
+  });
+
+  it("a back-fill keeps a GPU value set by hand (or one it cannot read), and fills an empty one", async () => {
+    const f = appWith({ sourceExtras: { runOptions: true } });
+    for (const [read, set] of [
+      [() => Promise.resolve({ clusterId: null, gpus: "2" }), false],
+      [() => Promise.reject(new Error("db")), false],
+      [() => Promise.resolve({ clusterId: null, gpus: null }), true],
+    ] as const) {
+      const h = harness({ fleet: f });
+      team(h);
+      Object.assign(h.prisma.application, { findUnique: jest.fn().mockImplementation(read) });
+      const res = await (h.svc as unknown as { applyPostCreateConfig: (...a: unknown[]) => Promise<{ unmapped: Array<{ field: string; reasonCode?: string }> }> }).applyPostCreateConfig(
+        "user-1", "app-new", f.apps[0], "srv-1", { unmapped: [], runOptions: "--gpus device=0,1" }, new Set(["gpus"]),
+      );
+      if (set) expect(h.apps.setLimits).toHaveBeenCalledWith("user-1", "app-new", { gpus: "device=0,1" });
+      else {
+        expect(h.apps.setLimits).not.toHaveBeenCalled();
+        expect(res.unmapped).toContainEqual(expect.objectContaining({ field: "gpus", reasonCode: "coolify_gpu_kept" }));
+      }
+    }
+  });
+
+  it("applies the deploy hooks of a compose app in its known service, carrying nothing else of the extras", async () => {
+    const f = appWith({ kind: "compose", buildPack: "dockercompose", image: undefined, composeFile: "services:\n  web:\n    image: nginx\n", composeHookService: "web", sourceExtras: { hooks: true } });
+    const h = harness({ fleet: f, appExtras: async () => ({ unmapped: [], runOptions: "--init", labels: [{ key: "a", value: "b" }], hooks: { before: "migrate" } }) });
+    team(h);
+    await run(h, f);
+    expect(h.apps.setDeployHooks).toHaveBeenCalledWith("user-1", "app-new", "migrate", null, "web");
+    expect(h.apps.setDockerOptions).not.toHaveBeenCalled();
+    expect(outcome(h)).toEqual({ applied: expect.arrayContaining(["deployHooks"]), unmapped: [] });
+  });
+});

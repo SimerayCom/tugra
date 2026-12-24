@@ -239,6 +239,11 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     if (st) {
       const settings: Record<string, unknown> = {};
       for (const k of ["is_static", "is_spa", "custom_container_name_prefix", "is_preview_deployments_enabled", "is_stripprefix_enabled", "is_force_https_enabled", "is_gzip_enabled"]) if (k in st) settings[k] = st[k];
+      // only when switched on: a source that uses neither reads exactly as before
+      if (st.is_gpu_enabled === true) {
+        for (const k of ["is_gpu_enabled", "gpu_driver", "gpu_count", "gpu_device_ids", "gpu_options_present"]) if (k in st) settings[k] = st[k];
+      }
+      if (st.is_log_drain_enabled === true) settings.is_log_drain_enabled = true;
       out.settings = settings;
     }
     const extra = extraServersOf.get(key(a.id));
@@ -275,9 +280,9 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     return { row: out, id: key(s.id), uuid, server, environmentId: s.environment_id };
   });
   const memberApps = (serviceId: string) =>
-    serviceApps.filter((m) => key(m.service_id) === serviceId).map((m) => ({ uuid: m.uuid, name: m.name, fqdn: m.fqdn ?? null, image: m.image ?? null, ...(m.is_removed_from_compose === true ? { is_removed_from_compose: true } : {}) }));
+    serviceApps.filter((m) => key(m.service_id) === serviceId).map((m) => ({ uuid: m.uuid, name: m.name, fqdn: m.fqdn ?? null, image: m.image ?? null, ...(m.is_log_drain_enabled === true ? { is_log_drain_enabled: true } : {}), ...(m.is_removed_from_compose === true ? { is_removed_from_compose: true } : {}) }));
   const memberDbs = (serviceId: string) =>
-    serviceDbs.filter((m) => key(m.service_id) === serviceId).map((m) => ({ uuid: m.uuid, name: m.name, image: m.image ?? null, ...(m.is_removed_from_compose === true ? { is_removed_from_compose: true } : {}) }));
+    serviceDbs.filter((m) => key(m.service_id) === serviceId).map((m) => ({ uuid: m.uuid, name: m.name, image: m.image ?? null, ...(m.is_log_drain_enabled === true ? { is_log_drain_enabled: true } : {}), ...(m.is_removed_from_compose === true ? { is_removed_from_compose: true } : {}) }));
 
   // ── projects, environments, teams ────────────────────────────────────────────────────────────────
   const teamRows = rows("teams");

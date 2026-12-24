@@ -134,7 +134,7 @@ export interface ApplyOpts {
 /** Engines whose data carries users apart from the login a database is created with (a copy does not bring them). */
 const ROLE_ENGINES: ReadonlySet<string> = new Set(["POSTGRES", "MYSQL", "MARIADB", "MONGO"]);
 /** What a back-fill set: the carried app fields (the limits, health check, run options, hooks and network aliases) and the ingress ones (published ports, the basic-auth gate, path routing / compression / canonical host). */
-const BACKFILL_POST_FIELDS: ReadonlySet<string> = new Set(["limits", "healthcheck", "dockerOptions", "deployHooks", "networkAliases"]);
+const BACKFILL_POST_FIELDS: ReadonlySet<string> = new Set(["limits", "healthcheck", "dockerOptions", "deployHooks", "networkAliases", "gpus"]);
 const BACKFILL_INGRESS_FIELDS: ReadonlySet<string> = new Set(["extraPorts", "basicAuth", "domainOptions"]);
 
 /** The outcome of {@link ImportExecutorService.backfillCarry}. `session` / `consent` / `source`: the source could not be read again (nothing was changed). Names and counts only. */
@@ -1218,9 +1218,13 @@ export class ImportExecutorService {
    *  outer catch (an orphan app + FAILED task would make a retry create a duplicate, see the setters' comment), so it
    *  becomes a FIXED unmapped note — never the error text (it can carry a URL). */
   private async readExtras(source: ImportSource, app: ForeignApp): Promise<SourceAppExtras | undefined> {
-    if (!source.fetchAppExtras || !app.sourceExtras || mapBuildPack(app).source === "COMPOSE") return undefined;
+    if (!source.fetchAppExtras || !app.sourceExtras) return undefined;
+    // a compose app is read for its deploy commands only, and only when the service they run in is known
+    const compose = mapBuildPack(app).source === "COMPOSE";
+    if (compose && !(app.sourceExtras.hooks && app.composeHookService)) return undefined;
     try {
-      return await source.fetchAppExtras(app.sourceRef);
+      const extras = await source.fetchAppExtras(app.sourceRef);
+      return compose && extras ? { ...(extras.hooks ? { hooks: extras.hooks } : {}), unmapped: [] } : extras;
     } catch {
       return { unmapped: [{ field: "sourceExtras", ...why("extras_read_failed") }] };
     }
@@ -1282,7 +1286,17 @@ export class ImportExecutorService {
     if (cfg.healthCheck) await run("healthcheck", () => this.apps.setHealthCheck(userId, appId, cfg.healthCheck!), why("healthcheck_invalid"));
     if (cfg.restartPolicy) await run("restartPolicy", () => this.apps.setRestartPolicy(userId, appId, cfg.restartPolicy!.restartPolicy, cfg.restartPolicy!.maxRetries));
     if (cfg.dockerOptions) await run("dockerOptions", () => this.apps.setDockerOptions(userId, appId, cfg.dockerOptions!), why("docker_options_rejected"));
-    if (cfg.deployHooks) await run("deployHooks", () => this.apps.setDeployHooks(userId, appId, cfg.deployHooks!.before, cfg.deployHooks!.after), why("deploy_hooks_rejected"));
+    if (cfg.deployHooks) {
+      const { before, after, service } = cfg.deployHooks;
+      await run("deployHooks", () => (service ? this.apps.setDeployHooks(userId, appId, before, after, service) : this.apps.setDeployHooks(userId, appId, before, after)), why("deploy_hooks_rejected"));
+    }
+    if (cfg.gpus && (!only || only.has("gpus"))) {
+      // a swarm service takes no GPUs, and the limits setter would store the value without a word; a back-fill never writes over a value it finds or cannot read
+      const row = await this.prisma.application.findUnique({ where: { id: appId }, select: { clusterId: true, gpus: true } }).catch(() => null);
+      if (only && (!row || row.gpus)) unmapped.push({ field: "gpus", ...why("coolify_gpu_kept") });
+      else if (row?.clusterId) unmapped.push({ field: "gpus", ...why("coolify_gpu_cluster") });
+      else await run("gpus", () => this.apps.setLimits(userId, appId, { gpus: cfg.gpus }));
+    }
     if (cfg.containerCommand) await run("containerCommand", () => this.apps.setContainerCommand(userId, appId, cfg.containerCommand!));
     if (cfg.networkAliases) {
       await run("networkAliases", () => this.apps.setNetworkAliases(userId, appId, cfg.networkAliases!.map((a) => a.to)));
@@ -2041,9 +2055,10 @@ export class ImportExecutorService {
     }
     // a gate that cannot be read stops the move of this app: it would arrive open to everyone
     if (app.basicAuth?.unreadable) return { applied: [], unmapped: [], blocked: "basicAuth" };
-    const extras = await this.readExtras(source, app);
+    // a compose app's hooks and an app's GPU settings are not back-filled: either may have been set by hand since the import
+    const extras = mapBuildPack(app).source === "COMPOSE" ? undefined : await this.readExtras(source, app);
     if (extras?.unmapped.some((u) => u.field === "sourceExtras")) return { applied: [], unmapped: [], failed: true };
-    const post = await this.applyPostCreateConfig(userId, appId, app, serverId, extras, BACKFILL_POST_FIELDS);
+    const post = await this.applyPostCreateConfig(userId, appId, { ...app, gpu: undefined }, serverId, extras, BACKFILL_POST_FIELDS);
     const ingress = await this.applyIngress(userId, appId, app, source, BACKFILL_INGRESS_FIELDS);
     if (ingress.unmapped.some((u) => u.field === "basicAuth")) return { applied: [], unmapped: [], blocked: "basicAuth" };
     return { applied: [...post.applied, ...ingress.applied, ...build.applied], unmapped: [...[...post.unmapped, ...ingress.unmapped].map((u) => u.field), ...build.unmapped], ...(post.aliases ? { aliases: post.aliases } : {}) };

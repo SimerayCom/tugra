@@ -52,7 +52,7 @@ const APP_PLAIN = [
   "id", "uuid", "name", "description", "fqdn", "git_repository", "git_branch", "git_commit_sha", "build_pack", "ports_exposes", "ports_mappings",
   "base_directory", "publish_directory", "install_command", "build_command", "start_command", "dockerfile_location", "dockerfile_target_build",
   "docker_compose_location", "docker_compose_domains", "docker_compose_custom_start_command", "docker_compose_custom_build_command", "watch_paths",
-  "custom_network_aliases", "docker_registry_image_name", "docker_registry_image_tag", "redirect", "is_http_basic_auth_enabled", "http_basic_auth_username",
+  "custom_network_aliases", "pre_deployment_command_container", "post_deployment_command_container", "docker_registry_image_name", "docker_registry_image_tag", "redirect", "is_http_basic_auth_enabled", "http_basic_auth_username",
   "health_check_enabled", "health_check_path", "health_check_port", "health_check_host", "health_check_method", "health_check_return_code", "health_check_scheme",
   "health_check_interval", "health_check_timeout", "health_check_retries", "health_check_start_period",
   // the text an HTTP check expects in the answer (a match string, config like the path): carried with the rest of the check
@@ -65,6 +65,7 @@ const APP_PLAIN = [
 const SETTINGS_PLAIN = [
   "application_id", "is_static", "is_spa", "custom_container_name_prefix", "is_force_https_enabled", "is_gzip_enabled", "is_auto_deploy_enabled",
   "is_preview_deployments_enabled", "is_git_submodules_enabled", "is_git_lfs_enabled", "is_git_shallow_clone_enabled", "disable_build_cache", "is_gpu_enabled", "is_stripprefix_enabled", "is_permanent_redirect_enabled",
+  "gpu_driver", "gpu_count", "gpu_device_ids", "is_log_drain_enabled",
 ];
 
 const GIT_APP = (name: string, table: string): SectionSpec => ({
@@ -117,7 +118,7 @@ const REPLACED: SectionSpec[] = [
     limit: 2000,
   },
   { name: "applications", table: "applications", plain: APP_PLAIN, scrubUrl: ["git_repository", "fqdn"], present: [...APP_TEXT_PRESENT], limit: 20000 },
-  { name: "app_settings", table: "application_settings", plain: SETTINGS_PLAIN, limit: 20000 },
+  { name: "app_settings", table: "application_settings", plain: SETTINGS_PLAIN, present: ["gpu_options"], limit: 20000 },
   ...DB_TABLES.map(([table, type]): SectionSpec => ({ name: `db_${type}`, table, plain: [...DB_BASE, ...DB_IDENTITY], present: DB_TEXT_PRESENT, literal: { type }, limit: 20000 })),
   {
     name: "services",
@@ -126,8 +127,8 @@ const REPLACED: SectionSpec[] = [
     present: ["docker_compose_raw", "docker_compose"],
     limit: 20000,
   },
-  { name: "service_apps", table: "service_applications", plain: ["id", "uuid", "name", "fqdn", "image", "service_id", "status", "is_removed_from_compose"], scrubUrl: ["fqdn"], limit: 50000 },
-  { name: "service_dbs", table: "service_databases", plain: ["id", "uuid", "name", "image", "service_id", "status", "is_removed_from_compose"], limit: 50000 },
+  { name: "service_apps", table: "service_applications", plain: ["id", "uuid", "name", "fqdn", "image", "service_id", "status", "is_removed_from_compose", "is_log_drain_enabled"], scrubUrl: ["fqdn"], limit: 50000 },
+  { name: "service_dbs", table: "service_databases", plain: ["id", "uuid", "name", "image", "service_id", "status", "is_removed_from_compose", "is_log_drain_enabled"], limit: 50000 },
   {
     name: "env_vars",
     table: "environment_variables",

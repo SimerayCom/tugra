@@ -1,4 +1,5 @@
 import { staticBuildCommand } from "../static-build";
+import { composeServiceNames } from "../../deploy/compose-script";
 import { why } from "../reason";
 import { ns } from "../import-planner";
 import { isSensitiveVisible } from "./coolify-sensitive";
@@ -119,6 +120,9 @@ export interface CoolifyApp {
   custom_docker_run_options?: string | null;
   pre_deployment_command?: string | null;
   post_deployment_command?: string | null;
+  /** The compose service each command runs in. */
+  pre_deployment_command_container?: string | null;
+  post_deployment_command_container?: string | null;
   limits_memory?: string | number | null;
   limits_cpus?: string | number | null;
   limits_memory_swap?: string | number | null;
@@ -171,6 +175,14 @@ export interface CoolifyApp {
     /** What Coolify fetches besides the branch itself; both are on unless the owner switched them off. */
     is_git_submodules_enabled?: boolean | null;
     is_git_lfs_enabled?: boolean | null;
+    is_gpu_enabled?: boolean | null;
+    gpu_driver?: string | null;
+    gpu_count?: string | number | null;
+    gpu_device_ids?: string | null;
+    gpu_options?: string | null;
+    /** Agent read: the options text is withheld, only whether there is one. */
+    gpu_options_present?: boolean | null;
+    is_log_drain_enabled?: boolean | null;
   } | null;
   /** The other servers Coolify deploys this app to (its additional destinations; the agent read). */
   additional_servers?: Array<{ uuid?: string | null; name?: string | null }> | null;
@@ -194,6 +206,7 @@ export interface CoolifyApp {
   presence?: Record<string, boolean> | null;
 }
 export interface CoolifyDatabase {
+  is_log_drain_enabled?: boolean | null;
   uuid: string;
   name?: string | null;
   database_type?: string | null; // "standalone-postgresql" … (ABSENT for keydb — Coolify bug)
@@ -249,8 +262,8 @@ export interface CoolifyService {
   // Members: older list rows eager-load them; from 4.7 only `GET /services/{uuid}` does (the list rows carry no `applications` /
   // `databases`). `image` on a member is the compose image, not the running one. A member the compose file no longer declares
   // stays in the table with `is_removed_from_compose: true`: it is not part of the service and is skipped.
-  applications?: Array<{ uuid: string; name?: string | null; fqdn?: string | null; image?: string | null; is_removed_from_compose?: boolean | null }>;
-  databases?: Array<{ uuid: string; name?: string | null; image?: string | null; is_removed_from_compose?: boolean | null }>;
+  applications?: Array<{ uuid: string; name?: string | null; fqdn?: string | null; image?: string | null; is_removed_from_compose?: boolean | null; is_log_drain_enabled?: boolean | null }>;
+  databases?: Array<{ uuid: string; name?: string | null; image?: string | null; is_removed_from_compose?: boolean | null; is_log_drain_enabled?: boolean | null }>;
   /** Only on rows that load the destination (the detail read, and only for a read:sensitive token); older list rows carried it. */
   server?: { uuid?: string | null; name?: string | null } | null;
   destination?: { server?: { uuid?: string | null; name?: string | null } | null } | null;
@@ -698,7 +711,7 @@ export function coolifyExtraServers(app: Pick<CoolifyApp, "additional_servers">)
 }
 
 /** Fixed-reason coverage rows for what is PRESENT on a Coolify app but has no Tugra carry path. Presence only. */
-function coolifyNotCarried(app: CoolifyApp, realGit: boolean, kind: ForeignApp["kind"]): NonNullable<ForeignApp["notCarried"]> {
+function coolifyNotCarried(app: CoolifyApp, realGit: boolean, kind: ForeignApp["kind"], hookService: string | undefined): NonNullable<ForeignApp["notCarried"]> {
   const out: NonNullable<ForeignApp["notCarried"]> = [];
   // The HTTP basic-auth gate is carried (user name here, password through the sealed read at apply time). Only a gate whose user name is not on
   // the row cannot be carried: the plan says so and holds the app back.
@@ -706,11 +719,20 @@ function coolifyNotCarried(app: CoolifyApp, realGit: boolean, kind: ForeignApp["
   const ports = coolifyPublishedPorts(app.ports_mappings);
   if (ports.leftover.length) out.push({ field: "publishedPorts", level: "warn", ...why("coolify_published_ports", { ports: ports.leftover.join(", ") }) });
   // Run options and deploy hooks are carried as written (read at apply time); their presence is stated so the owner knows they ride along.
-  // A compose app is never re-read for extras (its options and hooks live in its compose file and a hook service), so those are stated, not promised.
+  // A compose app's options live in its compose file; its hooks are carried only when the service they run in is known.
   if (kind !== "compose" && rowHas(app, "custom_docker_run_options")) out.push({ field: "dockerOptions", level: "info", ...why("coolify_docker_options") });
   if (rowHas(app, "pre_deployment_command") || rowHas(app, "post_deployment_command")) {
-    out.push({ field: "deployHooks", level: kind === "compose" ? "warn" : "info", ...why(kind === "compose" ? "coolify_deploy_hooks_compose" : "coolify_deploy_hooks") });
+    const unknown = kind === "compose" && !hookService;
+    out.push({ field: "deployHooks", level: unknown ? "warn" : "info", ...why(unknown ? "coolify_deploy_hooks_compose" : "coolify_deploy_hooks") });
   }
+  // A Git build with an image name is pushed there after each build. Never switched on by the import: the copy would overwrite the
+  // image the source still runs from (and a registry login that may only pull would fail the first deploy).
+  const pushName = kind === "git" ? app.docker_registry_image_name?.trim() : undefined;
+  if (pushName) {
+    const tag = app.docker_registry_image_tag?.trim();
+    out.push({ field: "registryPush", level: "warn", ...why("coolify_registry_push", { image: `${pushName}${tag ? `:${tag}` : ""}`.slice(0, 300) }) });
+  }
+  if (app.settings?.is_log_drain_enabled === true) out.push({ field: "logDrain", level: "warn", ...why("coolify_log_drain") });
   const carriedLimits = coolifyAppLimits(app);
   if (carriedLimits.leftover.length) out.push({ field: "limits", level: "warn", ...why("coolify_limits", { fields: carriedLimits.leftover.join(", ") }) });
   // Coolify deploys this app to more servers than this one: a move takes one copy (the planner holds the app back, see `additionalServers`).
@@ -861,6 +883,36 @@ function coolifyDomainRedirect(app: CoolifyApp, kind: ForeignApp["kind"]): Forei
   return base && hosts.has(base) && hosts.has(`www.${base}`) ? mode : undefined;
 }
 
+/**
+ * The one compose service Tugra's deploy hooks can run in: the only service of the file, else the service every command of the source
+ * names. `undefined` when the names differ, one is missing or unknown, or there is no compose file to check them against.
+ */
+function composeHookServiceOf(app: CoolifyApp): string | undefined {
+  const services = composeServiceNames(app.docker_compose_raw);
+  if (services.length === 1) return services[0];
+  const named = (["pre_deployment_command", "post_deployment_command"] as const)
+    .filter((c) => rowHas(app, c))
+    .map((c) => app[`${c}_container`]?.trim() ?? "");
+  const [first] = named;
+  return first && named.every((n) => n === first) && services.includes(first) ? first : undefined;
+}
+
+/** The GPU settings of an app that has GPU access switched on. */
+function coolifyGpu(app: CoolifyApp): ForeignApp["gpu"] {
+  const s = app.settings;
+  if (s?.is_gpu_enabled !== true) return undefined;
+  const text = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
+  const driver = text(s.gpu_driver);
+  const count = text(s.gpu_count);
+  const deviceIds = text(s.gpu_device_ids);
+  return {
+    ...(driver ? { driver } : {}),
+    ...(count ? { count } : {}),
+    ...(deviceIds ? { deviceIds } : {}),
+    ...(nonEmpty(s.gpu_options) || s.gpu_options_present === true ? { options: true as const } : {}),
+  };
+}
+
 export function mapApplication(
   app: CoolifyApp,
   ctx: { envs: CoolifyEnv[]; volumes: CoolifyVolume[]; serverRef?: string },
@@ -884,9 +936,12 @@ export function mapApplication(
   const sourceExtras: NonNullable<ForeignApp["sourceExtras"]> = {};
   if (rowHas(app, "custom_labels")) sourceExtras.labels = true;
   if (rowHas(app, "custom_docker_run_options")) sourceExtras.runOptions = true;
-  if (rowHas(app, "pre_deployment_command") || rowHas(app, "post_deployment_command")) sourceExtras.hooks = true;
+  const hasHooks = rowHas(app, "pre_deployment_command") || rowHas(app, "post_deployment_command");
+  const hookService = kind === "compose" && hasHooks ? composeHookServiceOf(app) : undefined;
+  if (hasHooks) sourceExtras.hooks = true;
+  const gpu = coolifyGpu(app);
   if (app.build_pack === "dockerfile" && (rowHas(app, "dockerfile") || nonEmpty(app.dockerfile_raw))) sourceExtras.dockerfile = true;
-  const notCarried = coolifyNotCarried(app, realGit, kind);
+  const notCarried = coolifyNotCarried(app, realGit, kind, hookService);
   // R34: a single-file mount (a config file, a credentials JSON) is kept by Coolify, not on a volume: the move names each one it does not carry
   const fileMounts = ctx.volumes.filter((v) => v.is_file && v.mount_path).map((v) => v.mount_path as string);
   if (fileMounts.length) notCarried.push({ field: "fileMounts", level: "warn", ...why("coolify_file_mounts", { paths: fileMounts.slice(0, 10).join(", ") + (fileMounts.length > 10 ? ", ..." : "") }) });
@@ -965,6 +1020,8 @@ export function mapApplication(
     ...(Object.keys(sourceExtras).length ? { sourceExtras } : {}),
     ...(coolifyExtraServers(app).length ? { additionalServers: coolifyExtraServers(app) } : {}),
     ...(notCarried.length ? { notCarried } : {}),
+    ...(gpu ? { gpu } : {}),
+    ...(hookService ? { composeHookService: hookService } : {}),
   };
 }
 
@@ -1012,6 +1069,7 @@ export function mapDatabase(
   // The restore loads the dump into such a server correctly (it turns the append-only file on only after the dump is loaded, see backup-script).
   const appendOnly = (engine === "REDIS" || engine === "KEYDB") && !hasConfigFile;
   if (rowHas(db, "init_scripts")) notCarried.push({ field: "initScripts", level: "warn", ...why("coolify_db_init_scripts") });
+  if (db.is_log_drain_enabled === true) notCarried.push({ field: "logDrain", level: "warn", ...why("coolify_db_log_drain") });
   // TLS: Coolify serves it with its own CA and a per-database certificate (plus `--tls-port 6380` for the Redis family, `--require-secure-transport`
   // for MySQL / MariaDB, a `--tlsMode` for MongoDB). A copy cannot carry those files: said out loud, with what a client sees, never dropped quietly
   if (db.enable_ssl === true) {
@@ -1121,6 +1179,7 @@ export function mapService(svc: CoolifyService, ctx: { serverRef?: string; serve
       domains: [],
     })),
   ].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const drained = [...liveApps, ...liveDbs].filter((m) => m.is_log_drain_enabled === true).map((m) => m.name ?? m.uuid).sort();
   return {
     sourceRef: svc.uuid,
     name: svc.name ?? svc.uuid,
@@ -1132,6 +1191,7 @@ export function mapService(svc: CoolifyService, ctx: { serverRef?: string; serve
     // read:sensitive detail read (`destination.server`).
     serverRef: ctx.serverRef ?? server?.uuid ?? undefined,
     members,
+    ...(drained.length ? { logDrainMembers: drained } : {}),
     ...(server?.name ?? ctx.serverName ? { serverName: server?.name ?? ctx.serverName } : {}),
   };
 }

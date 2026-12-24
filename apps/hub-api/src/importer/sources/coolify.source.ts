@@ -376,6 +376,10 @@ export class CoolifySource implements ImportSource {
           ...(typeof detail.settings.is_gzip_enabled === "boolean" ? { is_gzip_enabled: detail.settings.is_gzip_enabled } : {}),
           ...(typeof detail.settings.is_git_submodules_enabled === "boolean" ? { is_git_submodules_enabled: detail.settings.is_git_submodules_enabled } : {}),
           ...(typeof detail.settings.is_git_lfs_enabled === "boolean" ? { is_git_lfs_enabled: detail.settings.is_git_lfs_enabled } : {}),
+          ...(detail.settings.is_gpu_enabled === true
+            ? { is_gpu_enabled: true, gpu_driver: detail.settings.gpu_driver, gpu_count: detail.settings.gpu_count, gpu_device_ids: detail.settings.gpu_device_ids, gpu_options: detail.settings.gpu_options }
+            : {}),
+          ...(detail.settings.is_log_drain_enabled === true ? { is_log_drain_enabled: true } : {}),
         },
       };
     } catch {
