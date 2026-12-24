@@ -395,7 +395,7 @@ describe("Webhooks / auto-deploy (e2e)", () => {
       expect(res.body.deployed).toBe(false);
     });
 
-    // Last in the file, so no later test waits for a clone the deploys it queues may still send.
+    // Near the end of the file, so no other test waits for a clone the deploys it queues may still send; the one after it lets them end.
     it("deliveries that arrive together make one preview per PR, none failing: eight of one PR and four other PRs of the same app", async () => {
       const created = await request(app.getHttpServer())
         .post("/apps")
@@ -420,5 +420,28 @@ describe("Webhooks / auto-deploy (e2e)", () => {
         }, 60_000);
       }
     }, 120_000);
+
+    it("a delivery that arrives while a deploy of the same preview writes its result does not deadlock with it", async () => {
+      const parent = await prisma.application.findFirstOrThrow({ where: { name: "pvlock", teamId, isPreview: false } });
+      const preview = await prisma.application.findFirstOrThrow({ where: { parentAppId: parent.id, prNumber: 9045 } });
+      let delivery: Promise<unknown> | undefined;
+      // the deploys of the test before this one end first: one of them could hold the preview's row in the delivery's place
+      await waitFor(async () => (await prisma.deployment.count({ where: { application: { parentAppId: parent.id }, status: { in: ["QUEUED", "RUNNING"] } } })) === 0, 15_000);
+      // What the end of a deploy does: the preview's row locked, its status written, then what serves.
+      await prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "Application" WHERE id = ${preview.id} FOR UPDATE`;
+          await tx.application.update({ where: { id: preview.id }, data: { status: preview.status } });
+          const [me] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+          delivery = app.get(ApplicationsService).upsertPreview(parent, 9045, "feature-9045", { headSha: "f".repeat(40) });
+          delivery.catch(() => undefined); // looked at below
+          await waitFor(async () => (await prisma.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity WHERE ${me.pid} = ANY (pg_blocking_pids(pid)) AND query LIKE 'UPDATE%Application%'`).length > 0);
+          await tx.application.update({ where: { id: preview.id }, data: { servingDeploymentId: preview.servingDeploymentId } });
+        },
+        { timeout: 20_000 },
+      );
+      await delivery;
+      expect((await prisma.application.findUniqueOrThrow({ where: { id: preview.id } })).prHeadSha).toBe("f".repeat(40));
+    });
   });
 });

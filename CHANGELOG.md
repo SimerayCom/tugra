@@ -41,6 +41,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Less Coolify where it does not belong:** the marks an import leaves (`imported`, `coolify`) no longer show up as tags or tag filters, the empty dashboard offers an import from another platform, and the Import page points to the Coolify checklist only when a team has a Coolify server.
 - **Proxy files and the tunnel follow the agent:** while a server's agent is offline, its proxy configuration files can be read but not changed, and a Cloudflare Tunnel can be disconnected but not connected. Deleting a proxy file no longer drops it from the panel when it could not be removed from the server, and the file name is now checked on delete as it is on save.
 - **Deleting a server says what is left:** when its VM at the provider or its Cloudflare Tunnel could not be removed, the dialog names it instead of closing as if all were gone.
+- **A push to a preview is not lost** when a deploy of the same preview ends at that very moment: the two could block each other in the database, and the webhook was answered with an error.
 
 ## [0.1.0-beta.103] - 2026-12-24
 
