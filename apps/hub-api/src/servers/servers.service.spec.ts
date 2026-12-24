@@ -319,12 +319,12 @@ describe("ServersService.createServersBulk (fleet fan-out)", () => {
 });
 
 describe("ServersService.deleteForUser (destroy VM)", () => {
-  function svcForDelete(prisma: Partial<PrismaService>, destroyVm = jest.fn().mockResolvedValue(undefined)) {
+  function svcForDelete(prisma: Partial<PrismaService>, destroyVm = jest.fn().mockResolvedValue(undefined), releaseResources = jest.fn().mockResolvedValue(true)) {
     const mr = {
       get: jest.fn().mockImplementation((tok: string) =>
         tok === "PROVISIONING_SERVICE"
           ? { destroyVm }
-          : { releaseResources: jest.fn().mockResolvedValue(undefined), removeForServer: jest.fn().mockResolvedValue(undefined) },
+          : { releaseResources, removeForServer: jest.fn().mockResolvedValue(undefined) },
       ),
     } as unknown as import("@nestjs/core").ModuleRef;
     // No app move holds this server (the delete guard) unless a test says so.
@@ -346,8 +346,29 @@ describe("ServersService.deleteForUser (destroy VM)", () => {
   it("still deletes the row when destroyVm rejects (best-effort)", async () => {
     const prisma = { ...owner(), server: { findUnique: jest.fn().mockResolvedValue(provisioned), delete: jest.fn().mockResolvedValue(undefined) } } as unknown as PrismaService;
     const { svc } = svcForDelete(prisma, jest.fn().mockRejectedValue(new Error("provider down")));
-    await svc.deleteForUser("u1", "s1", { destroyVm: true });
+    // the VM is still there and still billed: the caller is told which one
+    await expect(svc.deleteForUser("u1", "s1", { destroyVm: true })).resolves.toEqual({ vmLeft: { provider: "hetzner", id: "42" }, tunnelLeft: false });
     expect(prisma.server!.delete as jest.Mock).toHaveBeenCalled();
+  });
+
+  it("reports a Cloudflare Tunnel that could not be removed, and still deletes the row", async () => {
+    for (const release of [jest.fn().mockResolvedValue(false), jest.fn().mockRejectedValue(new Error("db"))]) {
+      const prisma = { ...owner(), server: { findUnique: jest.fn().mockResolvedValue(provisioned), delete: jest.fn().mockResolvedValue(undefined) } } as unknown as PrismaService;
+      await expect(svcForDelete(prisma, undefined, release).svc.deleteForUser("u1", "s1")).resolves.toEqual({ vmLeft: null, tunnelLeft: true });
+      expect(prisma.server!.delete as jest.Mock).toHaveBeenCalled();
+    }
+  });
+
+  it("reports a VM it could not reach because the provider login is gone, and nothing when all went well", async () => {
+    const del = async (row: object, destroyVm: jest.Mock, opts = { destroyVm: true }) => {
+      const prisma = { ...owner(), server: { findUnique: jest.fn().mockResolvedValue(row), delete: jest.fn().mockResolvedValue(undefined) } } as unknown as PrismaService;
+      return svcForDelete(prisma, destroyVm).svc.deleteForUser("u1", "s1", opts);
+    };
+    const left = { provider: "hetzner", id: "42" };
+    expect((await del({ ...provisioned, cloudCredentialId: null }, jest.fn())).vmLeft).toEqual(left);
+    expect((await del(provisioned, jest.fn().mockResolvedValue(false))).vmLeft).toEqual(left);
+    expect((await del(provisioned, jest.fn().mockResolvedValue(true))).vmLeft).toBeNull();
+    expect((await del(provisioned, jest.fn(), { destroyVm: false })).vmLeft).toBeNull(); // kept on purpose
   });
 
   it("does NOT destroy a VM an operator linked by hand for out-of-band access (Tugra did not create it)", async () => {

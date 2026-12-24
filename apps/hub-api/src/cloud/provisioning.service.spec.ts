@@ -157,14 +157,14 @@ describe("ProvisioningService.provision", () => {
 describe("ProvisioningService.destroyVm", () => {
   it("no-ops when the credential is already gone", async () => {
     const { svc, client, prisma } = make({ credRow: null });
-    await svc.destroyVm("hetzner", "cc1", "42");
+    expect(await svc.destroyVm("hetzner", "cc1", "42")).toBe(false);
     expect(client.destroyServer as jest.Mock).not.toHaveBeenCalled();
     expect(prisma.cloudCredential!.findUnique as jest.Mock).toHaveBeenCalled();
   });
 
   it("destroys the VM with the decrypted token", async () => {
     const { svc, client, crypto } = make();
-    await svc.destroyVm("hetzner", "cc1", "42");
+    expect(await svc.destroyVm("hetzner", "cc1", "42")).toBe(true);
     expect(crypto.decrypt).toHaveBeenCalledWith("enc");
     expect(client.destroyServer as jest.Mock).toHaveBeenCalledWith(TOKEN, "42");
   });

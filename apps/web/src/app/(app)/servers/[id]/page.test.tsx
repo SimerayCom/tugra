@@ -846,6 +846,49 @@ describe("delete server: destroying the VM is offered only for a VM Tugra provis
     expect(screen.getByText(/Also destroy the VM at hetzner/)).toBeInTheDocument();
   });
 
+  const remove = async (result: unknown) => {
+    stubs.fns.getServer = async () => server({ provider: "hetzner", providerServerId: "42" });
+    stubs.fns.deleteServer = async () => result;
+    await open();
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByRole("textbox"), { target: { value: "box" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Delete server" }));
+  };
+
+  it("says the server is deleted", async () => {
+    await remove({ ok: true, vmLeft: null, tunnelLeft: false });
+    await waitFor(() => expect(toastTexts()).toContain("box is deleted"));
+  });
+
+  it("keeps the dialog open to name a VM and a tunnel that are left behind", async () => {
+    await remove({ ok: true, vmLeft: { provider: "hetzner", id: "42" }, tunnelLeft: true });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/The VM at hetzner \(ID 42\) could not be destroyed/);
+    expect(alert.textContent).toMatch(/Cloudflare Tunnel tugra-s1/);
+    expect(screen.getByRole("button", { name: "Go to servers" })).toBeEnabled();
+    expect(toastTexts()).not.toContain("box is deleted");
+  });
+
+  it("cannot be closed while the delete runs, so what is left behind is always shown", async () => {
+    let release: (v: unknown) => void = () => {};
+    await remove(new Promise((r) => { release = r; }));
+    await screen.findByRole("button", { name: "Deleting…" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await act(async () => release({ ok: true, vmLeft: { provider: "hetzner", id: "42" }, tunnelLeft: false }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/The VM at hetzner \(ID 42\)/);
+  });
+
+  it("tells it in a toast when the page was left meanwhile", async () => {
+    let release: (v: unknown) => void = () => {};
+    await remove(new Promise((r) => { release = r; }));
+    await screen.findByRole("button", { name: "Deleting…" });
+    cleanup();
+    await act(async () => release({ ok: true, vmLeft: { provider: "hetzner", id: "42" }, tunnelLeft: false }));
+    await waitFor(() => expect(toastTexts().join()).toMatch(/box is deleted The VM at hetzner \(ID 42\)/));
+  });
+
   it("a hand-linked VM (out-of-band only) never offers it", async () => {
     stubs.fns.getServer = async () => server({ provider: "hetzner", providerServerId: "42", providerManualLink: true });
     await open();

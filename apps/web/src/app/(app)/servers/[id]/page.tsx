@@ -1439,16 +1439,53 @@ function DeleteServerCard({ id, server }: { id: string; server: ServerView }) {
   const canForget = server.status !== "ONLINE";
   // Only a VM Tugra provisioned can be destroyed with the server: a hand-linked one (out-of-band access) is never ours to delete.
   const canDestroyVm = !!server.provider && !server.providerManualLink;
+  const qc = useQueryClient();
+  const toast = useToast();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const leftTexts = (r: Awaited<ReturnType<typeof api.deleteServer>>): string[] => [
+    ...(r.vmLeft ? [t("servers.deletedVmLeft", { provider: r.vmLeft.provider, id: r.vmLeft.id })] : []),
+    ...(r.tunnelLeft ? [t("servers.deletedTunnelLeft", { tunnel: `tugra-${id}` })] : []),
+  ];
+  const leave = () => {
+    void qc.invalidateQueries({ queryKey: ["servers"] });
+    router.replace("/servers");
+  };
   const del = useMutation({
     mutationFn: () => api.deleteServer(id, { destroyVm: canDestroyVm && destroyVm, gone: canForget && gone }),
-    onSuccess: () => router.replace("/servers"),
+    // With something left behind outside Tugra a dialog says what: nothing in the panel names it afterwards. This runs even when the
+    // person has moved to another tab meanwhile, where the dialog cannot show: then a long toast says it.
+    onSuccess: (r) => {
+      const texts = leftTexts(r);
+      if (texts.length > 0) {
+        if (!mounted.current) toast([t("servers.deleted", { name: server.name }), ...texts].join(" "), "error", { durationMs: 10 * 60_000 });
+        return;
+      }
+      toast(t("servers.deleted", { name: server.name }), "success");
+      leave();
+    },
   });
+  const left = del.data ? leftTexts(del.data) : [];
   const canDelete = !del.isPending && confirmName === server.name;
   return (
     <SectionCard title={t("servers.deleteServer")} desc={t("servers.deleteServerDesc")} style={{ marginTop: 20, borderColor: "var(--c-r)" }}>
       <Btn variant="dangerGhost" onClick={() => { setDestroyVm(true); setGone(false); setConfirmName(""); setOpen(true); }}>{t("servers.deleteServer")}</Btn>
-      {open && (
-        <Modal onClose={() => setOpen(false)} labelledBy="del-srv-title">
+      {left.length > 0 && (
+        <Modal onClose={leave} closeOnBackdrop={false} labelledBy="del-srv-title">
+          <h3 id="del-srv-title" style={{ margin: "0 0 8px", fontSize: 15 }}>{t("servers.deleted", { name: server.name })}</h3>
+          <div role="alert" style={{ fontSize: 13, color: "var(--c-tx2)", overflowWrap: "anywhere" }}>
+            {left.map((text) => <p key={text} style={{ margin: "0 0 12px" }}>{text}</p>)}
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <Btn onClick={leave}>{t("servers.deletedBack")}</Btn>
+          </div>
+        </Modal>
+      )}
+      {open && left.length === 0 && (
+        <Modal onClose={() => { if (!del.isPending) setOpen(false); }} labelledBy="del-srv-title">
           <h3 id="del-srv-title" style={{ margin: "0 0 8px", fontSize: 15 }}>{t("servers.deleteServer")}</h3>
           <p style={{ fontSize: 13, color: "var(--c-tx2)", margin: "0 0 12px" }}>{t("servers.deleteConfirm", { name: server.name })}</p>
           {canDestroyVm && (
@@ -1479,9 +1516,9 @@ function DeleteServerCard({ id, server }: { id: string; server: ServerView }) {
           />
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
             <Btn variant="ghost" onClick={() => setOpen(false)} disabled={del.isPending}>{t("common.cancel")}</Btn>
-            <Btn variant="danger" onClick={() => del.mutate()} disabled={!canDelete}>{del.isPending ? "…" : t("servers.deleteServer")}</Btn>
+            <Btn variant="danger" onClick={() => del.mutate()} loading={del.isPending} disabled={!canDelete}>{t(del.isPending ? "servers.deleting" : "servers.deleteServer")}</Btn>
           </div>
-          {del.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(del.error as Error).message}</div>}
+          {del.isError && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(del.error as Error).message}</div>}
         </Modal>
       )}
     </SectionCard>

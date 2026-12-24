@@ -100,11 +100,12 @@ export class ProvisioningService {
 
   /** Best-effort VM teardown, invoked by ServersService.deleteForUser via ModuleRef. Never throws on
    *  a missing credential; a provider error propagates to the caller, which wraps it in `.catch()`. */
-  async destroyVm(provider: string, cloudCredentialId: string, providerServerId: string): Promise<void> {
+  async destroyVm(provider: string, cloudCredentialId: string, providerServerId: string): Promise<boolean> {
     const cred = await this.prisma.cloudCredential.findUnique({ where: { id: cloudCredentialId } });
-    if (!cred) return; // credential already deleted — can't reach the provider, nothing more to do
+    if (!cred) return false; // credential already deleted — can't reach the provider: the VM is still there
     const token = this.crypto.decrypt(cred.apiTokenEnc);
     await this.providers.get(provider).destroyServer(token, providerServerId);
+    return true;
   }
 }
 

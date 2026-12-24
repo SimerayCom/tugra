@@ -1460,7 +1460,8 @@ export const api = {
     if (opts?.destroyVm) q.set("destroyVm", "true");
     if (opts?.gone) q.set("gone", "1");
     const qs = q.toString();
-    return apiFetch<{ ok: true }>(`/servers/${id}${qs ? `?${qs}` : ""}`, { method: "DELETE" });
+    /** `vmLeft`/`tunnelLeft`: what could not be removed at the provider or at Cloudflare (absent from an older hub). */
+    return apiFetch<{ ok: true; vmLeft?: { provider: string; id: string } | null; tunnelLeft?: boolean }>(`/servers/${id}${qs ? `?${qs}` : ""}`, { method: "DELETE" });
   },
   // Out-of-band (cloud provider) power, rescue and console — work while the server's agent is offline.
   getServerOob(id: string) {

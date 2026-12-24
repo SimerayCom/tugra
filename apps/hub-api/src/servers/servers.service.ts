@@ -206,6 +206,12 @@ export const HEAL_RECHECK_MS = 5 * 60_000;
  *  that reconnects within it (a network blip, a proxy idle reset) sends neither the offline nor the online alert. */
 export const OFFLINE_ALERT_GRACE_MS = 60_000;
 
+/** What a server delete could not remove outside Tugra (the server itself is gone from the panel either way). */
+export interface ServerDeleteResult {
+  vmLeft: { provider: string; id: string } | null;
+  tunnelLeft: boolean;
+}
+
 @Injectable()
 export class ServersService implements OnModuleInit, OnModuleDestroy {
   // serverId -> newest heartbeat/auth time (ms) not yet written to Server.lastSeenAt.
@@ -495,7 +501,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     return this.audit.listForTarget(id, filters);
   }
 
-  async deleteForUser(userId: string, id: string, opts?: { destroyVm?: boolean; gone?: boolean }): Promise<void> {
+  async deleteForUser(userId: string, id: string, opts?: { destroyVm?: boolean; gone?: boolean }): Promise<ServerDeleteResult> {
     const server = await this.prisma.server.findUnique({ where: { id } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "servers:manage");
@@ -545,18 +551,23 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     }
     // Release any Cloudflare Tunnel resources BEFORE the cascade drops the row, so a deleted
     // server never leaks a live CF tunnel + wildcard CNAME. Best-effort; lazy token avoids a cycle.
-    await this.moduleRef
+    const tunnelReleased = await this.moduleRef
       .get<TunnelService>(TUNNEL_SERVICE, { strict: false })
       .releaseResources(id)
-      .catch(() => undefined);
+      .catch(() => false);
     // Destroy the cloud VM too when asked — only for provider-created servers (never one an operator linked by
     // hand for out-of-band access: Tugra did not create it), and best-effort so a provider failure never blocks
     // removing the row (lazy token avoids a static module cycle).
-    if (opts?.destroyVm && !server.providerManualLink && server.provider && server.providerServerId && server.cloudCredentialId) {
-      await this.moduleRef
-        .get<ProvisioningService>(PROVISIONING_SERVICE, { strict: false })
-        .destroyVm(server.provider, server.cloudCredentialId, server.providerServerId)
-        .catch(() => undefined);
+    // What could not be removed is reported back: a VM left at the provider goes on costing money, and with the row gone nothing here names it.
+    let vmLeft: ServerDeleteResult["vmLeft"] = null;
+    if (opts?.destroyVm && !server.providerManualLink && server.provider && server.providerServerId) {
+      const destroyed = server.cloudCredentialId
+        ? await this.moduleRef
+            .get<ProvisioningService>(PROVISIONING_SERVICE, { strict: false })
+            .destroyVm(server.provider, server.cloudCredentialId, server.providerServerId)
+            .catch(() => false)
+        : false;
+      if (destroyed === false) vmLeft = { provider: server.provider, id: server.providerServerId };
     }
     // Remove the server's monitors (the auto disk monitor + any user-created METRIC monitors scoped to it):
     // Monitor.serverId has no FK cascade, so without this they would dangle with a live scheduler timer.
@@ -566,7 +577,8 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       .removeForServer(id)
       .catch(() => undefined);
     await this.prisma.server.delete({ where: { id } });
-    await this.audit.log({ actor: userId, action: "server.delete", target: id, meta: { destroyVm: !!opts?.destroyVm } });
+    await this.audit.log({ actor: userId, action: "server.delete", target: id, meta: { destroyVm: !!opts?.destroyVm, ...(vmLeft ? { vmLeft: `${vmLeft.provider} ${vmLeft.id}` } : {}), ...(tunnelReleased === false ? { tunnelLeft: true } : {}) } });
+    return { vmLeft, tunnelLeft: tunnelReleased === false };
   }
 
   async setTags(userId: string, id: string, tags: string[]): Promise<void> {
