@@ -296,7 +296,7 @@ describe("ProjectMovePanel: acknowledgements", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Acme" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Start the move" }));
-    expect(await screen.findByRole("checkbox", { name: /external \/ named compose volumes are NOT copied/ })).toBeTruthy();
+    expect(await screen.findByRole("checkbox", { name: /external \/ named compose volumes and volumes named in the Docker options are NOT copied/ })).toBeTruthy();
     expect(startBtn().disabled).toBe(true);
   });
 
