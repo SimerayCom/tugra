@@ -41,7 +41,7 @@ describe("ScheduledTasksService", () => {
 
   it("a task in a template that holds the server takes the shell permission; renaming it or switching it off does not", async () => {
     const composeFile = "services:\n  x:\n    image: x\n";
-    const run = async (slug: string, hashes: string[], dto?: Record<string, unknown>) => {
+    const run = async (slug: string, hashes: string[], dto?: Record<string, unknown> | "now") => {
       const row = { id: "k1", appId: "app1", name: "x", schedule: "0 2 * * *", command: "old", container: null, timezone: null, enabled: false, createdAt: new Date() };
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", templateSlug: slug, composeFile, templateComposeHashes: hashes }) },
@@ -54,12 +54,15 @@ describe("ScheduledTasksService", () => {
         requireResourceAccess: jest.fn().mockResolvedValue(undefined),
       } as unknown as TeamAccessService;
       const svc = make(prisma, access, { schedule: jest.fn(), unschedule: jest.fn() });
+      if (dto === "now") return svc.runNow("u1", "app1", "k1").then(() => "ran");
       return dto ? svc.update("u1", "app1", "k1", dto as never) : svc.create("u1", "app1", { name: "x", schedule: "0 2 * * *", command: "id" });
     };
     const own = [composeContentHash(composeFile)];
     await expect(run("portainer", own)).rejects.toThrow("terminal needed");
     for (const dto of [{ command: "id" }, { container: "x" }, { enabled: true }]) await expect(run("portainer", own, dto)).rejects.toThrow("terminal needed");
     for (const dto of [{ name: "y" }, { enabled: false }, { name: "y", schedule: "0 2 * * *", command: "old", timeoutSec: 60 }]) await expect(run("portainer", own, dto)).resolves.toBeDefined();
+    await expect(run("portainer", own, "now")).rejects.toThrow("terminal needed");
+    await expect(run("wordpress", own, "now")).resolves.toBe("ran");
     await expect(run("wordpress", own)).resolves.toBeDefined();
     await expect(run("portainer", [])).rejects.toThrow("terminal needed"); // the file was edited, the container that runs still holds the socket
   });

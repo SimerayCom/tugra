@@ -125,7 +125,7 @@ export class ScheduledTasksService {
    *  to the runner's timeout, so we don't block the HTTP request on it; the outcome surfaces via the task's
    *  lastRunAt and the success/failure notification (and, later, run history). */
   async runNow(userId: string, appId: string, taskId: string): Promise<void> {
-    await this.requireWrite(userId, appId);
+    await this.assertMayRunIn(userId, await this.requireWrite(userId, appId));
     const task = await this.prisma.scheduledTask.findFirst({ where: { id: taskId, appId } });
     if (!task) throw new NotFoundException("task not found");
     await this.audit.log({ actor: userId, action: "task.run_now", target: appId, meta: { taskId } });

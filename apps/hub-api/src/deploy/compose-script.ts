@@ -39,6 +39,7 @@ import { composeRestartServices, DEFAULT_COMPOSE_RESTART } from "./compose-resta
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
 import { ADOPT_IMAGE_PRELUDE, adoptedComposeCmd, adoptedComposeScript, parseComposeAdopt, type ComposeAdopt } from "./compose-adopt";
 import { subnetRouteSteps } from "./compose-subnets";
+import { templateShellValues } from "../templates/template-shell-values";
 
 /** A named volume declared in a compose app's docker-compose.yml. `dockerName` is the real docker
  *  volume: `<project>_<key>` for a normal declaration, the explicit `name:` when set, or the key
@@ -442,7 +443,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   //  - A compose the HUB generated from a catalog template (provenance: slug + content hash, never a client claim) is resolved
   //    and validated the same way; it is excused ONLY the specific directives its catalog template carries
   //    (`composeExceptions`: e.g. docker.sock on that one service), nothing blanket.
-  const composeText = buildEffectiveCompose(app.composeFile ?? "", env, {
+  const composeText = buildEffectiveCompose(templateShellValues(app.composeFile ?? ""), env, {
     project: proj,
     dataRoot: dir,
     allowHostBinds: !!app.allowHostBinds,

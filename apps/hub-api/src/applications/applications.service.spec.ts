@@ -17,6 +17,8 @@ import type { TemplateCatalogService } from "../catalog/template-catalog.service
 import { COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER } from "../deploy/compose-git";
 import { composeEnv } from "../deploy/compose-env";
 import { composeContentHash } from "../deploy/compose-effective";
+import { buildComposeUpScript } from "../deploy/compose-script";
+import type { AppSpec } from "../deploy/deploy-script";
 
 /** The project and environment variable tables of an app that inherits none. */
 const NO_ROWS = { findMany: jest.fn(async () => []) };
@@ -8832,6 +8834,23 @@ describe("ApplicationsService — git/build settings", () => {
     expect(create.mock.calls[0][0].data).toMatchObject(rest); // shallow / no-cache / build-args / source-commit copy
     // a preview builds a PR author's head: it must never clone submodules or pull LFS with the app's token
     expect(create.mock.calls[0][0].data).toMatchObject({ gitSubmodules: false, gitLfs: false });
+  });
+
+  it("a wireguard-easy app: what is sent has no password in its shell line, what a snapshot and a rollback get is the stored text with its exceptions", () => {
+    const svc = make({} as PrismaService, {}, {} as AgentWsServer);
+    const composeFile = TEMPLATES["wireguard-easy"].composeFile;
+    const spec = (svc as unknown as { toSpec: (a: unknown) => AppSpec }).toSpec({ ...app, source: "COMPOSE", templateSlug: "wireguard-easy", composeFile, templateComposeHashes: [composeContentHash(composeFile)] });
+    expect(spec.composeFile).toBe(composeFile);
+    expect(spec.composeExceptions).toContain("wg-easy|cap_add:SYS_MODULE");
+    const value = "a'; touch /x; '";
+    const sent = buildComposeUpScript({ ...spec, env: { PASSWORD_ADMIN: value } })
+      .match(/[A-Za-z0-9+/=]{200,}/g)!
+      .map((b) => Buffer.from(b, "base64").toString("utf8"))
+      .find((t) => t.includes("dumb-init"))!;
+    const line = sent.slice(sent.indexOf("entrypoint:"), sent.indexOf("dumb-init"));
+    expect(line).toContain("$$_PASSWORD");
+    expect(line).not.toContain("touch /x");
+    expect(sent.slice(0, sent.indexOf("entrypoint:"))).toContain("touch /x"); // the value is in the environment
   });
 
   it("toSpec maps the settings for GIT apps only; inject is DOCKERFILE-gated", () => {
