@@ -10,6 +10,7 @@ import { useT } from "../i18n/provider";
 import { Card, EmptyState, StatusDot } from "./ui";
 import { TeamDot } from "./team-scope";
 import { MeterBar } from "./meter-bar";
+import { PanelChips } from "./panel-chips";
 import { Server, Cpu, MemoryStick, HardDrive, ArrowDownUp, Thermometer, Gpu, BatteryMedium, Clock, type LucideIcon } from "lucide-react";
 
 const TONE_COLOR: Record<string, string> = { ok: "var(--c-tx)", warn: "var(--c-am)", crit: "var(--c-r)" };
@@ -104,6 +105,8 @@ export function FleetTable({
   );
 }
 
+const panelKey = (r: FleetRow) => (r.server.panels ?? []).map((p) => p.id).join();
+
 const pctColor = (value: number | null, stale: boolean) =>
   value === null || stale ? "var(--c-tx3)" : TONE_COLOR[metricTone(value)];
 
@@ -123,6 +126,7 @@ const FleetRowView = memo(
                 {row.stale && <span className="sr-only"> — {staleLabel}</span>}
               </Link>
               <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{s.hostname ?? s.publicIp ?? "—"}</div>
+              <PanelChips panels={s.panels} />
             </div>
           </div>
         </Td>
@@ -160,6 +164,7 @@ const FleetRowView = memo(
     a.staleLabel === b.staleLabel &&
     a.cluster?.id === b.cluster?.id &&
     a.cluster?.name === b.cluster?.name &&
+    panelKey(a.row) === panelKey(b.row) &&
     a.row.stale === b.row.stale &&
     a.row.cpu === b.row.cpu &&
     a.row.memPct === b.row.memPct &&
@@ -181,13 +186,14 @@ const FleetCardView = memo(
     const s = row.server;
     return (
       <li className="fleet-card" style={{ listStyle: "none", position: "relative", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 10 }}>
           <StatusDot status={s.status} stale={row.stale} />
           <TeamDot teamId={s.teamId} />
           <Link href={`/servers/${enc(s.id)}`} className="fleet-namelink" style={{ color: "var(--c-tx)", textDecoration: "none", fontWeight: 600, fontSize: 14, minWidth: 0 }}>
             {s.name}
             {row.stale && <span className="sr-only"> — {staleLabel}</span>}
           </Link>
+          <PanelChips panels={s.panels} />
           {cluster && (
             <Link href={`/clusters/${enc(cluster.id)}`} className="fleet-clusterlink" style={{ marginLeft: "auto", color: "var(--c-lapis)", textDecoration: "none", fontSize: 11 }}>
               {cluster.name}
@@ -217,6 +223,7 @@ const FleetCardView = memo(
     a.staleLabel === b.staleLabel &&
     a.cluster?.id === b.cluster?.id &&
     a.cluster?.name === b.cluster?.name &&
+    panelKey(a.row) === panelKey(b.row) &&
     a.row.stale === b.row.stale &&
     a.row.cpu === b.row.cpu &&
     a.row.memPct === b.row.memPct &&

@@ -1,3 +1,4 @@
+import { panelIdsOf } from "./server-scan-software";
 import { ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { sendFixed } from "./fixed-ops";
 import type { Prisma } from "@prisma/client";
@@ -131,6 +132,8 @@ export class ServerScanService {
           scanReport: report as unknown as Prisma.InputJsonValue,
           scannedAt,
           scanExposedCount: report.host.status === "ok" ? report.exposed.length : null,
+          // Half a scan, or a cut list, cannot say that a panel is gone.
+          ...(docker !== null && !report.docker.truncated && report.host.status === "ok" ? { scanPanels: panelIdsOf(report) } : {}),
         },
       });
       // Counts only: names, images and domains stay out of the audit trail.

@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight, ChevronUp, ChevronsUpDown, Power, RefreshCw,
 import type { ServerView, ServerStatus, FleetTrendRow } from "../lib/types";
 import { MiniUsageBars } from "./mini-usage-bars";
 import { CapabilityBadges } from "./capability-badges";
+import { PanelChips } from "./panel-chips";
 import { TeamChip } from "./team-chip";
 import { latestTrendPoint } from "../lib/fleet-view";
 import { agentVersionState } from "../lib/agent-version";
@@ -300,6 +301,7 @@ export function ServerTable({
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                             <Link href={`/servers/${s.id}`} style={{ color: "var(--c-tx)", textDecoration: "none" }}>{serverDisplayName(s, t)}</Link>
+                            <PanelChips panels={s.panels} />
                             <TagChips tags={s.tags} />
                           </div>
                           <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>

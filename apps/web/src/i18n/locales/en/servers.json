@@ -1,6 +1,8 @@
 {
   "title": "Servers",
   "readOnly": "Read-only",
+  "panelsAlso": "Other panels on this server",
+  "panelAlso": "{name} also manages apps or sites on this server (found by the last server scan)",
   "access": {
     "title": "Can't reach the server?",
     "ssh": "SSH with your key: ssh root@server-ip, then paste the command.",

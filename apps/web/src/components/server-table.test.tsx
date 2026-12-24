@@ -98,6 +98,18 @@ describe("ServerTable sorting", () => {
   });
 });
 
+describe("ServerTable other panels", () => {
+  it("names the panels found on a server, and nothing where Tugra is the only one", () => {
+    renderTable([mk({ id: "1", name: "alpha", panels: [{ id: "coolify", name: "Coolify", logo: "coolify" }, { id: "directadmin", name: "DirectAdmin", logo: null }] }), mk({ id: "2", name: "bravo", panels: [] }), mk({ id: "3", name: "older" })]);
+    const lists = screen.getAllByRole("list", { name: "Other panels on this server" });
+    expect(lists).toHaveLength(1);
+    expect(within(lists[0]).getAllByRole("listitem").map((li) => li.getAttribute("title"))).toEqual([
+      "Coolify also manages apps or sites on this server (found by the last server scan)",
+      "DirectAdmin also manages apps or sites on this server (found by the last server scan)",
+    ]);
+  });
+});
+
 describe("ServerTable text filter", () => {
   it("narrows rows by name/host case-insensitively and shows the no-results state with a clear action", () => {
     const onStatusChange = vi.fn();

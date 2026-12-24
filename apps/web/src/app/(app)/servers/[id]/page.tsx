@@ -54,6 +54,7 @@ import { useMetricsStream } from "../../../../hooks/useMetricsStream";
 import { useServerReconnect } from "../../../../hooks/useServerReconnect";
 import { MainIp, ServerAddresses } from "../../../../components/server-addresses";
 import { ipSourceKey } from "../../../../lib/server-addresses";
+import { PanelChips } from "../../../../components/panel-chips";
 import { serverDisplayName } from "../../../../lib/server-name";
 import { useStickToBottom } from "../../../../hooks/useStickToBottom";
 import { ScopedTeamBadge, useTeamContext } from "../../../../components/team-scope";
@@ -158,7 +159,7 @@ export default function ServerDetailPage() {
         breadcrumb={[{ label: t("nav.servers"), href: "/servers" }, { label: serverDisplayName(server, t) }]}
         title={serverDisplayName(server, t)}
         status={{ label: server.status, color: serverColor(server.status) }}
-        badge={<>{!server.canWrite && <Badge tone="muted">{t("servers.readOnly")}</Badge>}<ScopedTeamBadge teamId={server.teamId} /></>}
+        badge={<>{!server.canWrite && <Badge tone="muted">{t("servers.readOnly")}</Badge>}<ScopedTeamBadge teamId={server.teamId} /><PanelChips panels={server.panels} /></>}
         actions={server.canWrite ? (
           <>
             <Link href={`/resources/new?server=${id}`}><Btn icon={Plus}>{t("servers.addResource")}</Btn></Link>

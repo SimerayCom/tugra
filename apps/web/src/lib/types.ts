@@ -588,6 +588,8 @@ export interface ServerView {
   providerManualLink: boolean; // true = an operator linked an existing VM (out-of-band only; Tugra never destroys it)
   /** Public data-store / admin-UI / Docker-API ports in the last server scan (null/absent = never scanned or not checkable). */
   exposedServices?: number | null;
+  /** Other panels the last server scan found on it (Coolify, Dokploy, CloudPanel, cPanel...); absent on an older hub. */
+  panels?: { id: string; name: string; logo: string | null }[];
   canWrite: boolean;
   canOps: boolean; // servers:ops — gates host operations such as GPU re-detection
 }

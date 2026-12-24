@@ -118,6 +118,14 @@ describe("ServersService exposedServices (from the stored scan)", () => {
     expect(view.exposedServices).toBe(2);
     expect(findMany.mock.calls[0][0].omit).toMatchObject({ scanReport: true });
   });
+  it("names the other panels the last scan found; none for a server that was never scanned", async () => {
+    const prisma = {
+      membership: { findMany: jest.fn().mockResolvedValue([{ teamId: "teamA", role: Role.OWNER }]) },
+      server: { findMany: jest.fn().mockResolvedValue([{ ...row("s1", "teamA"), scanPanels: ["cloudpanel", "coolify"] }, row("s2", "teamA")]) },
+    } as unknown as PrismaService;
+    const views = await svcWith(prisma).listForUser("u1");
+    expect(views.map((v) => v.panels)).toEqual([[{ id: "cloudpanel", name: "CloudPanel", logo: "cloudpanel" }, { id: "coolify", name: "Coolify", logo: "coolify" }], []]);
+  });
 });
 
 describe("ServersService.getForUser (cluster membership exposed)", () => {

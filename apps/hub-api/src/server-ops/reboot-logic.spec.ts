@@ -5,12 +5,14 @@ import {
   evaluateVerification,
   failureReport,
   isExpectedBack,
+  REBOOT_FAILURE_REASONS,
   rebootTiming,
   snapshotContainers,
   type RebootSnapshot,
   type SnapshotContainer,
   type VerificationInput,
 } from "./reboot-logic";
+import en from "../notifications/locales/en.json";
 import type { DomainProbeRead, RebootContainerState, RebootStateRead } from "./reboot-script";
 
 const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
@@ -294,4 +296,8 @@ describe("failureReport + timing defaults", () => {
     expect(rebootTiming.verifyWindowMs).toBe(10 * 60_000);
     expect(rebootTiming.agentDeadlineMs).toBeGreaterThan(rebootTiming.noRebootGraceMs);
   });
+});
+
+it("every reason a reboot can fail for is said in words in the notification", () => {
+  expect(Object.keys(en.serverReboot.reason).sort()).toEqual([...REBOOT_FAILURE_REASONS].sort());
 });

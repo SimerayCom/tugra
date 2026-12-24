@@ -12,7 +12,7 @@ import {
   type DockerScan,
   type HostScanResult,
 } from "./server-scan";
-import { SOFTWARE, softwareForImage, softwareForUnit, imageSegments } from "./server-scan-software";
+import { panelIdsOf, SOFTWARE, softwareForImage, softwareForUnit, imageSegments } from "./server-scan-software";
 
 const NOW = new Date("2026-11-24T10:00:00Z");
 
@@ -346,4 +346,13 @@ describe("parseStoredReport", () => {
     expect(parseStoredReport({ v: 0 })).toBeNull();
     expect(parseStoredReport("x")).toBeNull();
   });
+});
+
+it("panelIdsOf names the other panels only", () => {
+  const sw = (id: string) => ({ id, kind: SOFTWARE[id].kind });
+  const software = [sw("nginx"), sw("coolify"), sw("docker"), sw("cloudpanel")];
+  expect(panelIdsOf({ software, containers: [{ managedBy: "coolify", platformInfra: true }] })).toEqual(["cloudpanel", "coolify"]);
+  // Only an app that still carries Coolify's labels: Coolify itself is gone.
+  expect(panelIdsOf({ software, containers: [{ managedBy: "coolify", platformInfra: false }] })).toEqual(["cloudpanel"]);
+  expect(panelIdsOf({ software: [], containers: [] })).toEqual([]);
 });

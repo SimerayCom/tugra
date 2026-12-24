@@ -53,6 +53,7 @@ import type { NetworkSettingsInput } from "./dto/servers.schemas";
 import { MAX_BULK_SERVERS } from "./dto/servers.schemas";
 import { cleanCloudHint } from "../costs/cost-size";
 import { teamHiddenByConfinement } from "../common/team-confinement";
+import { softwareById } from "../server-ops/server-scan-software";
 import { askAdmission, SERVER_ADMISSION, type ServerAdmission } from "./server-admission";
 
 const ENROLL_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -141,6 +142,7 @@ export const ServerViewSchema = z.object({
   providerServerId: z.string().nullable(), // provider-side id (present once created; enables destroy-VM)
   providerManualLink: z.boolean(), // true = an operator linked an existing VM (out-of-band only; never destroyed by Tugra)
   exposedServices: z.number().int().min(0).nullable(), // public data-store / admin-UI / Docker API ports in the last server scan (null = never scanned or scanned before the check existed)
+  panels: z.array(z.object({ id: z.string(), name: z.string(), logo: z.string().nullable() })), // other panels the last server scan found (Coolify, Dokploy, CloudPanel, cPanel...)
   canWrite: z.boolean(),
   canOps: z.boolean(), // servers:ops — may run host operations (e.g. re-run GPU detection); gates those UI actions
 });
@@ -1229,6 +1231,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       providerManualLink?: boolean;
       scanReport?: unknown;
       scanExposedCount?: number | null;
+      scanPanels?: string[];
     },
     canWrite: boolean,
     canOps: boolean,
@@ -1293,6 +1296,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       // scanReport is omitted from list/detail reads (memory); the count is stored beside it at scan time. A row loaded
       // with the report (older callers) still works through the JSON.
       exposedServices: s.scanExposedCount ?? exposedCountOf(s.scanReport),
+      panels: (s.scanPanels ?? []).map((id) => ({ id, name: softwareById(id)?.label ?? id, logo: softwareById(id)?.logo ?? null })),
       canWrite,
       canOps,
     };

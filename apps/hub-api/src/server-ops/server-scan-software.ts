@@ -60,6 +60,16 @@ export interface SoftwareRef extends SoftwareDef {
   id: string;
 }
 
+/**
+ * The other panels a scan found on the server (Coolify, Dokploy, CloudPanel, cPanel...), sorted. Coolify and Dokploy run in containers: one of
+ * their own must be there, since an app moved off them keeps their labels, and their folders stay behind.
+ */
+export const panelIdsOf = (report: { software: readonly { id: string; kind: SoftwareKind }[]; containers: readonly { managedBy: string | null; platformInfra?: boolean }[] }): string[] =>
+  report.software
+    .filter((s) => s.kind === "panel" || (s.kind === "platform" && report.containers.some((c) => c.platformInfra && c.managedBy === s.id)))
+    .map((s) => s.id)
+    .sort();
+
 export function softwareById(id: string): SoftwareRef | null {
   const d = SOFTWARE[id];
   return d ? { id, ...d } : null;

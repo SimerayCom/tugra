@@ -474,6 +474,8 @@ model Server {
   // Exposed-service count of the latest scan (null = host half not checked). Kept beside the JSON so server lists, which
   // never load scanReport, can show the fleet-wide warning cheaply.
   scanExposedCount         Int?
+  // Other panels the latest scan found on the server (server-scan-software.ts ids: "coolify", "cpanel"...), for the same reason.
+  scanPanels               String[]                  @default([])
   cleanupEnabled           Boolean                   @default(false)
   cleanupIntervalHours     Int?
   cleanupCron              String? // optional 5-field cron; when set, overrides cleanupIntervalHours
