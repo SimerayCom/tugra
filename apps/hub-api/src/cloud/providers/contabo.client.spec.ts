@@ -121,3 +121,70 @@ describe("ContaboApiClient", () => {
     for (const bad of ["", "null", "[]", "{}", JSON.stringify({ ...LOGIN, clientId: 7 })]) expect(parseLogin(bad)).toBeNull();
   });
 });
+
+describe("ContaboApiClient snapshots, firewalls and upgrade offers", () => {
+  const FW = "b943b25a-c8b5-4570-9135-4bbaa7615b81";
+  const original = global.fetch;
+  afterEach(() => {
+    global.fetch = original;
+  });
+  const sent = (s: ReturnType<typeof serve>) => s.api().map((r) => [r.method, r.url.replace("https://api.contabo.com/v1", ""), r.body === undefined ? undefined : JSON.parse(r.body)]);
+
+  it("lists, creates, rolls back and deletes snapshots at the documented paths", async () => {
+    const snap = { snapshotId: "snap1628603855", name: "before upgrade", description: "d", createdDate: "2026-01-02T03:04:05.000Z", autoDeleteDate: "2026-02-01T00:00:00.000Z", imageName: "ubuntu-24.04" };
+    const s = serve([{ body: { data: [snap, { name: "no id" }] } }]);
+    const c = new ContaboApiClient();
+    expect(await c.listSnapshots(CRED, "100")).toEqual([
+      { id: "snap1628603855", name: "before upgrade", description: "d", createdAt: "2026-01-02T03:04:05.000Z", autoDeleteAt: "2026-02-01T00:00:00.000Z", imageName: "ubuntu-24.04" },
+    ]);
+    await c.createSnapshot(CRED, "100", "nightly");
+    await c.rollbackSnapshot(CRED, "100", "snap1628603855");
+    await c.deleteSnapshot(CRED, "100", "snap1628603855");
+    expect(sent(s)).toEqual([
+      ["GET", "/compute/instances/100/snapshots?page=1&size=100", undefined],
+      ["POST", "/compute/instances/100/snapshots", { name: "nightly" }],
+      ["POST", "/compute/instances/100/snapshots/snap1628603855/rollback", {}],
+      ["DELETE", "/compute/instances/100/snapshots/snap1628603855", undefined],
+    ]);
+  });
+
+  it("an odd snapshot or firewall id never reaches the URL", async () => {
+    const s = serve([{ body: {} }]);
+    const c = new ContaboApiClient();
+    for (const bad of ["", "..", "a/b", "a?x=1", "a%2F"]) await expect(c.rollbackSnapshot(CRED, "100", bad)).rejects.toMatchObject({ status: 422 });
+    for (const bad of ["preset-rules", "audits", "..", `${FW}/x`]) await expect(c.assignFirewall(CRED, bad, "100")).rejects.toMatchObject({ status: 422 });
+    expect(s.api()).toHaveLength(0);
+  });
+
+  it("reads a firewall's rules defensively and assigns and unassigns the server", async () => {
+    const s = serve([
+      { body: { data: [{ firewallId: FW, name: "web", status: "active", instances: [{ instanceId: 100 }, {}], rules: { inbound: [{ protocol: "TCP", destPorts: ["22", 5], srcCidr: { ipv4: ["AnyIPv4"] }, action: "accept", status: "active", displayName: "ssh" }, {}] } }] } },
+    ]);
+    const c = new ContaboApiClient();
+    expect(await c.getFirewall(CRED, FW)).toEqual({
+      id: FW,
+      name: "web",
+      description: "",
+      active: true,
+      serverIds: ["100"],
+      rules: [
+        { name: "ssh", protocol: "tcp", ports: ["22"], sources: ["AnyIPv4"], action: "accept", active: true },
+        { name: "", protocol: "unknown", ports: [], sources: [], action: "", active: false },
+      ],
+    });
+    await c.assignFirewall(CRED, FW, "100");
+    await c.unassignFirewall(CRED, FW, "100");
+    expect(sent(s).slice(1)).toEqual([
+      ["POST", `/firewalls/${FW}/instances/100`, undefined],
+      ["DELETE", `/firewalls/${FW}/instances/100`, undefined],
+    ]);
+  });
+
+  it("lists the upgrade offers without the current plan, and never guesses a price", async () => {
+    const s = serve([{ body: { data: [{ productId: "V1", current: true, vsPrice: 1 }, { productId: "V5", name: "VPS M", cpuCores: 4, ramSizeGb: 8, diskSizeGb: 200, vsPrice: 4.99, priceDifferenceWithoutStorageExtension: "4.02" }] } }]);
+    expect(await new ContaboApiClient().listUpgradeOffers(CRED, "100")).toEqual([
+      { productId: "V5", name: "VPS M", category: null, cpuCores: 4, ramGb: 8, diskGb: 200, price: 4.99, priceDifference: null, priceDifferenceWithStorage: null, locationChangeRequired: false },
+    ]);
+    expect(sent(s)).toEqual([["GET", "/compute/instances/100/products/available", undefined]]);
+  });
+});

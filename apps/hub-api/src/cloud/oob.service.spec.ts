@@ -482,12 +482,124 @@ describe("OobService with a provider that offers power only", () => {
       sent.push(url);
       return new Response(JSON.stringify(url.includes("auth.contabo") ? { access_token: "t", expires_in: 300 } : { data: [{ instanceId: 42, name: "vmi42", status: "running" }] }));
     }) as never;
-    expect(await svc.status("u1", "s1")).toMatchObject({ linked: true, supported: true, features: { rescue: false, console: false }, state: { name: "vmi42", status: "running" } });
+    expect(await svc.status("u1", "s1")).toMatchObject({ linked: true, supported: true, features: { rescue: false, console: false, snapshots: true, firewalls: true, upgradeOffers: true }, state: { name: "vmi42", status: "running" } });
     await expect(svc.power("u1", "s1", { action: "reboot" })).rejects.toMatchObject({ response: { code: "oob_confirm_mismatch" } });
     await svc.power("u1", "s1", { action: "reboot", confirmName: "web-1" });
     expect(sent.at(-1)).toBe("https://api.contabo.com/v1/compute/instances/42/actions/restart");
     const [before, audited] = [sent.length, audit.log.mock.calls.length];
     for (const call of [svc.enableRescue("u1", "s1"), svc.disableRescue("u1", "s1"), svc.console("u1", "s1")]) await expect(call).rejects.toMatchObject({ status: 400, response: { code: "oob_not_offered" } });
     expect([sent.length, audit.log.mock.calls.length]).toEqual([before, audited]);
+  });
+});
+
+describe("snapshots, firewalls and upgrade offers", () => {
+  const FW = "b943b25a-c8b5-4570-9135-4bbaa7615b81";
+  const login = JSON.stringify({ clientId: "client-1", clientSecret: "SECRET-ONE", apiUser: "ops@example.com", apiPassword: "SECRET-TWO" });
+  const sshOnly = { protocol: "tcp", destPorts: ["22"], srcCidr: { ipv4: ["AnyIPv4"] }, action: "accept", status: "active", displayName: "ssh" };
+  const original = global.fetch;
+  afterEach(() => {
+    global.fetch = original;
+  });
+
+  /** A Contabo-linked server; `answer` is what every API call returns, `status` its HTTP status. */
+  function contabo(answer: unknown = {}, over: Parameters<typeof make>[0] = {}, status = 200) {
+    const c = make({ server: { provider: "contabo", providerManualLink: true }, cred: { ...cred, provider: "contabo", apiTokenEnc: "enc:" + login }, ...over });
+    c.api.uninstall();
+    const sent: string[] = [];
+    global.fetch = jest.fn(async (url: string, init: { method: string }) => {
+      if (url.includes("auth.contabo")) return new Response(JSON.stringify({ access_token: "ACCESS-TOKEN", expires_in: 300 }));
+      sent.push(`${init.method} ${url.replace("https://api.contabo.com/v1", "")}`);
+      c.order.push("provider");
+      return new Response(JSON.stringify(answer), { status });
+    }) as never;
+    return { ...c, sent };
+  }
+  const actions = (c: ReturnType<typeof contabo>) => c.audit.log.mock.calls.map((x) => (x[0] as { action: string }).action);
+
+  it("every read and write needs servers:ops: nothing is sent or audited without it", async () => {
+    const c = contabo({}, { perms: ["servers:manage"] });
+    for (const call of [
+      c.svc.snapshots("u1", "s1"),
+      c.svc.createSnapshot("u1", "s1", { name: "x" }),
+      c.svc.deleteSnapshot("u1", "s1", "snap1", { confirmName: "x" }),
+      c.svc.rollbackSnapshot("u1", "s1", "snap1", { confirmName: "web-1" }),
+      c.svc.firewalls("u1", "s1"),
+      c.svc.assignFirewall("u1", "s1", FW, { confirmName: "web-1", acceptAccessRisk: true }),
+      c.svc.unassignFirewall("u1", "s1", FW, { confirmName: "web-1" }),
+      c.svc.upgradeOffers("u1", "s1"),
+    ]) await expect(call).rejects.toBeInstanceOf(ForbiddenException);
+    expect(c.sent).toEqual([]);
+    expect(c.audit.log).not.toHaveBeenCalled();
+  });
+
+  it("Hetzner refuses all of them before anything is audited or sent", async () => {
+    const c = make();
+    for (const call of [c.svc.snapshots("u1", "s1"), c.svc.createSnapshot("u1", "s1", { name: "x" }), c.svc.firewalls("u1", "s1"), c.svc.upgradeOffers("u1", "s1")]) {
+      await expect(call).rejects.toMatchObject({ response: { code: "oob_not_offered" } });
+    }
+    expect(c.api.requests).toHaveLength(0);
+    expect(c.audit.log).not.toHaveBeenCalled();
+    c.api.uninstall();
+  });
+
+  it("a snapshot is created after its audit entry", async () => {
+    const c = contabo();
+    await c.svc.createSnapshot("u1", "s1", { name: "nightly" });
+    expect(c.order).toEqual(["audit:server.oob.snapshot.create", "provider"]);
+    expect(c.sent).toEqual(["POST /compute/instances/42/snapshots"]);
+  });
+
+  it("rollback needs the server's name; delete needs the snapshot's", async () => {
+    const c = contabo({ data: [{ snapshotId: "snap1", name: "nightly" }] });
+    await expect(c.svc.rollbackSnapshot("u1", "s1", "snap1", { confirmName: "nightly" })).rejects.toMatchObject({ response: { code: "oob_confirm_mismatch" } });
+    expect(c.sent).toEqual([]);
+    await expect(c.svc.deleteSnapshot("u1", "s1", "snap1", { confirmName: "web-1" })).rejects.toMatchObject({ response: { code: "oob_confirm_mismatch" } });
+    expect(c.audit.log).not.toHaveBeenCalled();
+    await c.svc.rollbackSnapshot("u1", "s1", "snap1", { confirmName: "web-1" });
+    await c.svc.deleteSnapshot("u1", "s1", "snap1", { confirmName: "nightly" });
+    expect(c.sent.filter((x) => !x.startsWith("GET"))).toEqual(["POST /compute/instances/42/snapshots/snap1/rollback", "DELETE /compute/instances/42/snapshots/snap1"]);
+    expect(actions(c)).toEqual(["server.oob.snapshot.rollback", "server.oob.snapshot.delete"]);
+  });
+
+  it("a missing snapshot is named as such, not as a missing server", async () => {
+    const c = contabo({}, {}, 404);
+    await expect(c.svc.rollbackSnapshot("u1", "s1", "snap1", { confirmName: "web-1" })).rejects.toThrow(/that snapshot no longer exists at contabo/);
+  });
+
+  it("a Contabo refusal (e.g. the snapshot limit) is a 409 with its words", async () => {
+    const c = contabo({ message: "snapshot limit reached" }, {}, 400);
+    await expect(c.svc.createSnapshot("u1", "s1", { name: "x" })).rejects.toMatchObject({ status: 409, response: { code: "oob_provider_refused", message: "contabo: snapshot limit reached" } });
+    expect(actions(c)).toEqual(["server.oob.snapshot.create", "server.oob.snapshot.create.failed"]);
+  });
+
+  it("lists firewalls with what each could cut, without naming the account's other servers", async () => {
+    const c = contabo({ data: [{ firewallId: FW, name: "web", status: "active", instances: [{ instanceId: 42, name: "vmi42" }, { instanceId: 7, name: "vmi7" }], rules: { inbound: [sshOnly] } }] });
+    const [fw] = await c.svc.firewalls("u1", "s1");
+    expect(fw).toMatchObject({ id: FW, assigned: true, serverCount: 2, risks: ["replies"] });
+    expect(JSON.stringify(fw)).not.toContain("vmi7");
+  });
+
+  it("a firewall that could cut access is assigned only with the server's name AND the accepted risk", async () => {
+    const c = contabo({ data: [{ firewallId: FW, name: "web", status: "active", rules: { inbound: [sshOnly] } }] });
+    await expect(c.svc.assignFirewall("u1", "s1", FW, { confirmName: "nope", acceptAccessRisk: true })).rejects.toMatchObject({ response: { code: "oob_confirm_mismatch" } });
+    await expect(c.svc.assignFirewall("u1", "s1", FW, { confirmName: "web-1" })).rejects.toMatchObject({ status: 409, response: { code: "oob_firewall_access_risk", risks: ["replies"] } });
+    expect(c.sent.filter((x) => x.startsWith("POST"))).toEqual([]);
+    expect(c.audit.log).not.toHaveBeenCalled();
+    await c.svc.assignFirewall("u1", "s1", FW, { confirmName: "web-1", acceptAccessRisk: true });
+    expect(c.sent.at(-1)).toBe(`POST /firewalls/${FW}/instances/42`);
+    expect(actions(c)).toEqual(["server.oob.firewall.assign"]);
+  });
+
+  it("unassign needs the server's name", async () => {
+    const c = contabo();
+    await expect(c.svc.unassignFirewall("u1", "s1", FW, { confirmName: "x" })).rejects.toMatchObject({ response: { code: "oob_confirm_mismatch" } });
+    await c.svc.unassignFirewall("u1", "s1", FW, { confirmName: "web-1" });
+    expect(c.sent).toEqual([`DELETE /firewalls/${FW}/instances/42`]);
+  });
+
+  it("the routes: reads and assignment need deploy, deleting or rolling back a snapshot needs admin", () => {
+    const scopes = (m: keyof OobController) => Reflect.getMetadata(REQUIRE_SCOPES, OobController.prototype[m] as object) as string[] | undefined;
+    for (const m of ["snapshots", "createSnapshot", "firewalls", "assignFirewall", "unassignFirewall", "upgradeOffers"] as const) expect(scopes(m)).toEqual(["deploy"]);
+    for (const m of ["deleteSnapshot", "rollbackSnapshot"] as const) expect(scopes(m)).toEqual(["admin"]);
   });
 });

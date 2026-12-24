@@ -5,15 +5,21 @@ import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { CloudProviderFactory } from "./providers/provider-factory.service";
-import type { CloudOobProvider, OobPowerAction, ProviderActionResult } from "./providers/cloud-provider.interface";
+import type { CloudOobProvider, OobPowerAction, ProviderActionResult, ProviderSnapshot, ProviderUpgradeOffer } from "./providers/cloud-provider.interface";
+import { firewallRisks } from "./firewall-access";
 import {
   OOB_DESTRUCTIVE_POWER_ACTIONS,
   type OobActionResult,
   type OobCandidate,
+  type OobConfirmInput,
   type OobConsoleResult,
+  type OobFirewallAssignInput,
+  type OobFirewallView,
   type OobLinkInput,
+  type OobOk,
   type OobPowerInput,
   type OobRescueResult,
+  type OobSnapshotCreateInput,
   type OobStatusView,
 } from "./oob.dto";
 
@@ -29,7 +35,7 @@ interface Resolved {
 }
 
 /**
- * Out-of-band actions on a cloud-linked server: power, rescue and the provider console. They talk straight to the
+ * Out-of-band actions on a cloud-linked server: power, rescue, the provider console, snapshots and firewalls. They talk straight to the
  * provider with the team's stored credential, so they work when the Tugra agent is offline (that is the point).
  *
  * Rules every action follows: authorise first (team permission `servers:ops`; the controller adds the PAT scope),
@@ -62,7 +68,7 @@ export class OobService {
       providerServerId: server.providerServerId ?? null,
       manual: server.providerManualLink,
       supported: false,
-      features: { rescue: false, console: false },
+      features: { rescue: false, console: false, snapshots: false, firewalls: false, upgradeOffers: false },
       credentialName: null,
       credentialMissing: false,
       canManage,
@@ -130,6 +136,90 @@ export class OobService {
       return res.action;
     });
     return { ok: true, action: "console", providerAction, ...session };
+  }
+
+  // ───────────────────────────── snapshots ─────────────────────────────
+
+  async snapshots(userId: string, serverId: string): Promise<ProviderSnapshot[]> {
+    const r = await this.resolve(userId, serverId);
+    const list = r.client.listSnapshots?.bind(r.client) ?? notOffered(r, "snapshots");
+    return read(r.client.name, () => list(r.token, r.providerServerId));
+  }
+
+  async createSnapshot(userId: string, serverId: string, body: OobSnapshotCreateInput): Promise<OobOk> {
+    const r = await this.resolve(userId, serverId);
+    const create = r.client.createSnapshot?.bind(r.client) ?? notOffered(r, "snapshots");
+    await this.run(userId, r, "snapshot.create", { name: body.name }, () => create(r.token, r.providerServerId, body.name, body.description));
+    return { ok: true };
+  }
+
+  /** `confirmName` is the snapshot's name (its id when it has none), as the provider has it now. */
+  async deleteSnapshot(userId: string, serverId: string, snapshotId: string, body: OobConfirmInput): Promise<OobOk> {
+    const r = await this.resolve(userId, serverId);
+    const get = r.client.getSnapshot?.bind(r.client) ?? notOffered(r, "snapshots");
+    const remove = r.client.deleteSnapshot?.bind(r.client) ?? notOffered(r, "snapshots");
+    const snap = await read(r.client.name, () => get(r.token, r.providerServerId, snapshotId), "snapshot");
+    if (body.confirmName !== (snap.name || snap.id)) {
+      throw new BadRequestException({ statusCode: 400, message: "confirmation name does not match the snapshot name", code: "oob_confirm_mismatch" });
+    }
+    await this.run(userId, r, "snapshot.delete", { snapshotId, name: snap.name }, () => remove(r.token, r.providerServerId, snapshotId), "snapshot");
+    return { ok: true };
+  }
+
+  /** Everything written since the snapshot is lost, so it needs the SERVER's name. */
+  async rollbackSnapshot(userId: string, serverId: string, snapshotId: string, body: OobConfirmInput): Promise<OobOk> {
+    const r = await this.resolve(userId, serverId);
+    const get = r.client.getSnapshot?.bind(r.client) ?? notOffered(r, "snapshots");
+    const rollback = r.client.rollbackSnapshot?.bind(r.client) ?? notOffered(r, "snapshots");
+    this.requireConfirm(r.server, body.confirmName);
+    const snap = await read(r.client.name, () => get(r.token, r.providerServerId, snapshotId), "snapshot");
+    await this.run(userId, r, "snapshot.rollback", { snapshotId, name: snap.name }, () => rollback(r.token, r.providerServerId, snapshotId), "snapshot");
+    return { ok: true };
+  }
+
+  // ───────────────────────────── firewalls ─────────────────────────────
+
+  async firewalls(userId: string, serverId: string): Promise<OobFirewallView[]> {
+    const r = await this.resolve(userId, serverId);
+    const list = r.client.listFirewalls?.bind(r.client) ?? notOffered(r, "firewalls");
+    const all = await read(r.client.name, () => list(r.token));
+    return all.map(({ serverIds, ...f }) => ({ ...f, assigned: serverIds.includes(r.providerServerId), serverCount: serverIds.length, risks: firewallRisks(f) }));
+  }
+
+  /** The rules are read again here: what could cut SSH or the agent's connection needs `acceptAccessRisk` on top of the name. */
+  async assignFirewall(userId: string, serverId: string, firewallId: string, body: OobFirewallAssignInput): Promise<OobOk> {
+    const r = await this.resolve(userId, serverId);
+    const get = r.client.getFirewall?.bind(r.client) ?? notOffered(r, "firewalls");
+    const assign = r.client.assignFirewall?.bind(r.client) ?? notOffered(r, "firewalls");
+    this.requireConfirm(r.server, body.confirmName);
+    const firewall = await read(r.client.name, () => get(r.token, firewallId), "firewall");
+    const risks = firewallRisks(firewall);
+    if (risks.length && body.acceptAccessRisk !== true) {
+      throw new ConflictException({
+        statusCode: 409,
+        message: "this firewall could cut SSH or the agent's connection; read its rules and accept that risk to assign it",
+        code: "oob_firewall_access_risk",
+        risks,
+      });
+    }
+    await this.run(userId, r, "firewall.assign", { firewallId, name: firewall.name, acceptedRisks: risks }, () => assign(r.token, firewallId, r.providerServerId), "firewall");
+    return { ok: true };
+  }
+
+  async unassignFirewall(userId: string, serverId: string, firewallId: string, body: OobConfirmInput): Promise<OobOk> {
+    const r = await this.resolve(userId, serverId);
+    const unassign = r.client.unassignFirewall?.bind(r.client) ?? notOffered(r, "firewalls");
+    this.requireConfirm(r.server, body.confirmName);
+    await this.run(userId, r, "firewall.unassign", { firewallId }, () => unassign(r.token, firewallId, r.providerServerId), "firewall");
+    return { ok: true };
+  }
+
+  // ───────────────────────────── upgrade offers (read only) ─────────────────────────────
+
+  async upgradeOffers(userId: string, serverId: string): Promise<ProviderUpgradeOffer[]> {
+    const r = await this.resolve(userId, serverId);
+    const offers = r.client.listUpgradeOffers?.bind(r.client) ?? notOffered(r, "upgrade offers");
+    return read(r.client.name, () => offers(r.token, r.providerServerId));
   }
 
   // ───────────────────────────── linking ─────────────────────────────
@@ -258,18 +348,30 @@ export class OobService {
   }
 
   /** Audit BEFORE the provider call; map a provider failure to a clear HTTP error (and note it in the audit). */
-  private async run(userId: string, r: Resolved, what: string, extra: Record<string, unknown>, call: () => Promise<ProviderActionResult>): Promise<ProviderActionResult> {
+  private async run<T = ProviderActionResult>(userId: string, r: Resolved, what: string, extra: Record<string, unknown>, call: () => Promise<T>, missing?: string): Promise<T> {
     const meta = { provider: r.server.provider, providerServerId: r.providerServerId, ...extra };
     await this.audit.log({ actor: userId, action: `server.oob.${what}`, target: r.server.id, meta });
     try {
       return await call();
     } catch (e) {
-      const mapped = oobHttpError(r.server.provider ?? "provider", e, true);
+      const mapped = missing && (e as { status?: unknown })?.status === 404 ? missingError(r.server.provider ?? "provider", missing) : oobHttpError(r.server.provider ?? "provider", e, true);
       await this.audit
         .log({ actor: userId, action: `server.oob.${what}.failed`, target: r.server.id, meta: { ...meta, httpStatus: mapped.getStatus() } })
         .catch(() => undefined);
       throw mapped;
     }
+  }
+}
+
+const missingError = (provider: string, what: string) => new NotFoundException(`that ${what} no longer exists at ${provider}, or is not this server's`);
+
+/** A provider read, mapped like every other failure. `missing` names what a 404 means (else: the server itself is gone). */
+async function read<T>(provider: string, call: () => Promise<T>, missing?: string): Promise<T> {
+  try {
+    return await call();
+  } catch (e) {
+    if (missing && (e as { status?: unknown })?.status === 404) throw missingError(provider, missing);
+    throw oobHttpError(provider, e);
   }
 }
 
@@ -306,6 +408,8 @@ export function oobHttpError(provider: string, e: unknown, mutating = false): Ht
     return new HttpException(body(424, "oob_credential_rejected", `${provider} rejected the stored ${provider === "contabo" ? "API login" : "API token (it needs Read & Write access)"}; update it under Cloud providers`), 424);
   }
   if (status === 403) return new HttpException(body(503, "oob_provider_maintenance", msg), 503);
+  // Contabo says why it will not do something (a snapshot limit, a missing firewall add-on): that is a refusal, not an outage.
+  if (provider === "contabo" && (status === 400 || status === 402 || status === 409)) return new HttpException(body(409, "oob_provider_refused", msg), 409);
   if (status === 404) return new HttpException(body(409, "oob_provider_server_missing", `the server no longer exists at ${provider} (or belongs to another project); link it again`), 409);
   if (status === 423) {
     return new HttpException(

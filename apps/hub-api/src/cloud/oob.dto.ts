@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { OOB_POWER_ACTIONS } from "./providers/cloud-provider.interface";
+import { FIREWALL_RISKS } from "./firewall-access";
 
 /** The power actions whose effect is a stop or a hard cut: they need the server's name typed as confirmation. */
 export const OOB_DESTRUCTIVE_POWER_ACTIONS = ["power_off", "reboot", "shutdown"] as const;
@@ -46,7 +47,7 @@ export const OobStatusSchema = z.object({
   /** The linked provider has an out-of-band client (Hetzner, Contabo). */
   supported: z.boolean(),
   /** What that provider offers besides power. */
-  features: z.object({ rescue: z.boolean(), console: z.boolean() }),
+  features: z.object({ rescue: z.boolean(), console: z.boolean(), snapshots: z.boolean(), firewalls: z.boolean(), upgradeOffers: z.boolean() }),
   credentialName: z.string().nullable(),
   /** The server still names a provider VM but its credential was deleted: link it again. */
   credentialMissing: z.boolean(),
@@ -89,3 +90,68 @@ export const OobCandidateSchema = ProviderStateSchema.extend({
 });
 export const OobCandidatesSchema = z.array(OobCandidateSchema);
 export type OobCandidate = z.infer<typeof OobCandidateSchema>;
+
+/** Contabo's own limits for a snapshot: letters, numbers, spaces and dashes, 30 characters; 255 for the description. */
+export const OobSnapshotCreateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(30).regex(/^[A-Za-z0-9 -]+$/, "use letters, numbers, spaces and dashes"),
+    description: z.string().trim().max(255).optional(),
+  })
+  .strict();
+export type OobSnapshotCreateInput = z.infer<typeof OobSnapshotCreateSchema>;
+
+export const OobConfirmSchema = z.object({ confirmName: z.string().min(1).max(300) }).strict();
+export type OobConfirmInput = z.infer<typeof OobConfirmSchema>;
+
+export const OobFirewallAssignSchema = z
+  .object({
+    confirmName: z.string().min(1).max(300),
+    // Needed when the firewall's rules could cut SSH or the agent's connection (`risks` in the list).
+    acceptAccessRisk: z.boolean().optional(),
+  })
+  .strict();
+export type OobFirewallAssignInput = z.infer<typeof OobFirewallAssignSchema>;
+
+export const OobOkSchema = z.object({ ok: z.literal(true) });
+export type OobOk = z.infer<typeof OobOkSchema>;
+
+export const OobSnapshotsSchema = z.array(
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string(),
+    createdAt: z.string().nullable(),
+    autoDeleteAt: z.string().nullable(),
+    imageName: z.string().nullable(),
+  }),
+);
+
+export const OobFirewallSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  active: z.boolean(),
+  /** Assigned to this server. */
+  assigned: z.boolean(),
+  /** How many servers of the account it is assigned to; which ones is not said. */
+  serverCount: z.number(),
+  rules: z.array(z.object({ name: z.string(), protocol: z.string(), ports: z.array(z.string()), sources: z.array(z.string()), action: z.string(), active: z.boolean() })),
+  risks: z.array(z.enum(FIREWALL_RISKS)),
+});
+export const OobFirewallsSchema = z.array(OobFirewallSchema);
+export type OobFirewallView = z.infer<typeof OobFirewallSchema>;
+
+export const OobUpgradeOffersSchema = z.array(
+  z.object({
+    productId: z.string(),
+    name: z.string(),
+    category: z.string().nullable(),
+    cpuCores: z.number().nullable(),
+    ramGb: z.number().nullable(),
+    diskGb: z.number().nullable(),
+    price: z.number().nullable(),
+    priceDifference: z.number().nullable(),
+    priceDifferenceWithStorage: z.number().nullable(),
+    locationChangeRequired: z.boolean(),
+  }),
+);

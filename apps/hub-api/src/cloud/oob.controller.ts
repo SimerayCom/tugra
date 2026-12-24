@@ -12,17 +12,27 @@ import { OobService } from "./oob.service";
 import {
   OobActionResultSchema,
   OobCandidatesSchema,
+  OobConfirmInput,
+  OobConfirmSchema,
   OobConsoleResultSchema,
+  OobFirewallAssignInput,
+  OobFirewallAssignSchema,
+  OobFirewallsSchema,
   OobLinkInput,
   OobLinkSchema,
+  OobOkSchema,
   OobPowerInput,
   OobPowerSchema,
   OobRescueResultSchema,
+  OobSnapshotCreateInput,
+  OobSnapshotCreateSchema,
+  OobSnapshotsSchema,
   OobStatusSchema,
+  OobUpgradeOffersSchema,
 } from "./oob.dto";
 
 /**
- * Out-of-band access to a cloud-linked server (power, rescue, provider console), usable while its agent is offline.
+ * Out-of-band access to a cloud-linked server (power, rescue, provider console, snapshots, firewalls), usable while its agent is offline.
  * Team permission `servers:ops` (linking: `servers:manage`) + PAT scope `deploy`; the two routes that return a
  * secret (rescue password, console session) also need `read:secrets` and are never cacheable and never stored for `Idempotency-Key` replay.
  */
@@ -78,6 +88,77 @@ export class OobController {
   @ApiZodResponse(OobConsoleResultSchema)
   console(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.oob.console(user.userId, id);
+  }
+
+  /** The server's snapshots at the provider (Contabo). Reading uses the team's credential, so it needs servers:ops. */
+  @Get("snapshots")
+  @RequireScopes("deploy")
+  @ApiZodResponse(OobSnapshotsSchema)
+  snapshots(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.oob.snapshots(user.userId, id);
+  }
+
+  @Post("snapshots")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodBody(OobSnapshotCreateSchema)
+  @ApiZodResponse(OobOkSchema)
+  createSnapshot(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(OobSnapshotCreateSchema)) body: OobSnapshotCreateInput) {
+    return this.oob.createSnapshot(user.userId, id, body);
+  }
+
+  /** `confirmName` = the snapshot's name. A delete, so it needs the admin scope. */
+  @Delete("snapshots/:snapshotId")
+  @RequireScopes("admin")
+  @HttpCode(200)
+  @ApiZodBody(OobConfirmSchema)
+  @ApiZodResponse(OobOkSchema)
+  deleteSnapshot(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("snapshotId") snapshotId: string, @Body(new ZodValidationPipe(OobConfirmSchema)) body: OobConfirmInput) {
+    return this.oob.deleteSnapshot(user.userId, id, snapshotId, body);
+  }
+
+  /** `confirmName` = the server's name. Destroys everything written since the snapshot, so it needs the admin scope. */
+  @Post("snapshots/:snapshotId/rollback")
+  @RequireScopes("admin")
+  @HttpCode(200)
+  @ApiZodBody(OobConfirmSchema)
+  @ApiZodResponse(OobOkSchema)
+  rollbackSnapshot(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("snapshotId") snapshotId: string, @Body(new ZodValidationPipe(OobConfirmSchema)) body: OobConfirmInput) {
+    return this.oob.rollbackSnapshot(user.userId, id, snapshotId, body);
+  }
+
+  /** The account's firewalls with their inbound rules, and what assigning each one here could cut. */
+  @Get("firewalls")
+  @RequireScopes("deploy")
+  @ApiZodResponse(OobFirewallsSchema)
+  firewalls(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.oob.firewalls(user.userId, id);
+  }
+
+  @Post("firewalls/:firewallId/assign")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodBody(OobFirewallAssignSchema)
+  @ApiZodResponse(OobOkSchema)
+  assignFirewall(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("firewallId") firewallId: string, @Body(new ZodValidationPipe(OobFirewallAssignSchema)) body: OobFirewallAssignInput) {
+    return this.oob.assignFirewall(user.userId, id, firewallId, body);
+  }
+
+  @Post("firewalls/:firewallId/unassign")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodBody(OobConfirmSchema)
+  @ApiZodResponse(OobOkSchema)
+  unassignFirewall(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("firewallId") firewallId: string, @Body(new ZodValidationPipe(OobConfirmSchema)) body: OobConfirmInput) {
+    return this.oob.unassignFirewall(user.userId, id, firewallId, body);
+  }
+
+  /** The plans the server could be upgraded to, read only: upgrading is done in the provider's own panel. */
+  @Get("upgrade-offers")
+  @RequireScopes("deploy")
+  @ApiZodResponse(OobUpgradeOffersSchema)
+  upgradeOffers(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.oob.upgradeOffers(user.userId, id);
   }
 
   /** The cloud servers a credential can see, to pick the one this server runs on. */

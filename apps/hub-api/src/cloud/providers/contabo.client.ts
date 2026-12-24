@@ -1,6 +1,15 @@
 import { Injectable } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
-import type { CloudAccount, CloudOobProvider, OobPowerAction, ProviderActionResult, ProviderServerState } from "./cloud-provider.interface";
+import type {
+  CloudAccount,
+  CloudOobProvider,
+  OobPowerAction,
+  ProviderActionResult,
+  ProviderFirewall,
+  ProviderServerState,
+  ProviderSnapshot,
+  ProviderUpgradeOffer,
+} from "./cloud-provider.interface";
 
 const CONTABO_API_BASE = "https://api.contabo.com/v1"; // fixed hosts, never user-supplied
 const CONTABO_TOKEN_URL = "https://auth.contabo.com/auth/realms/contabo/protocol/openid-connect/token";
@@ -42,14 +51,15 @@ interface ContaboInstance {
 }
 
 /**
- * Contabo API client: the servers of an account and their power. Ordering a server is left out on purpose (it starts a paid contract of at
- * least a month), so is cancelling one. The credential is the JSON of a ContaboLogin, passed to every method and never kept: only the access
+ * Contabo API client: the servers of an account, their power, snapshots and firewall assignment, and the upgrade offers (read only).
+ * Ordering a server is left out on purpose (it starts a paid contract of at least a month and the API names no price beforehand), so are
+ * upgrading and cancelling one. The credential is the JSON of a ContaboLogin, passed to every method and never kept: only the access
  * token it was traded for is, under the credential's hash, until it runs out. Nothing of either is put into a thrown message.
  */
 @Injectable()
 export class ContaboApiClient implements CloudAccount, CloudOobProvider {
   readonly name = "contabo";
-  readonly features = { rescue: false, console: false };
+  readonly features = { rescue: false, console: false, snapshots: true, firewalls: true, upgradeOffers: true };
   private readonly tokens = new Map<string, { token: Promise<string>; until: number }>();
 
   /** Signs in and reads one server: both the login and its access to the compute API must hold. */
@@ -72,13 +82,8 @@ export class ContaboApiClient implements CloudAccount, CloudOobProvider {
   }
 
   async listServers(credential: string): Promise<ProviderServerState[]> {
-    const out: ProviderServerState[] = [];
-    for (let page = 1; page <= LIST_MAX_PAGES; page++) {
-      const res = await this.request<{ data?: ContaboInstance[]; _pagination?: { totalPages?: number } }>("GET", `/compute/instances?page=${page}&size=${LIST_PER_PAGE}`, credential);
-      for (const i of res?.data ?? []) if (i?.instanceId) out.push(toState(i));
-      if (page >= (res?._pagination?.totalPages ?? 1)) break;
-    }
-    return out;
+    const rows = await this.pages<ContaboInstance>("/compute/instances", credential);
+    return rows.filter((i) => i?.instanceId).map(toState);
   }
 
   /** start | stop (cuts power) | restart (hard) | shutdown (graceful). Contabo confirms the order, not that it was carried out. */
@@ -88,13 +93,76 @@ export class ContaboApiClient implements CloudAccount, CloudOobProvider {
     return { id: "", status: "running", command };
   }
 
-  private async request<T = unknown>(method: string, path: string, credential: string): Promise<T> {
+  async listSnapshots(credential: string, providerServerId: string): Promise<ProviderSnapshot[]> {
+    const rows = await this.pages<unknown>(`/compute/instances/${pathId(providerServerId)}/snapshots`, credential);
+    return rows.map(toSnapshot).filter((s): s is ProviderSnapshot => s !== null);
+  }
+
+  async getSnapshot(credential: string, providerServerId: string, snapshotId: string): Promise<ProviderSnapshot> {
+    const res = await this.request<{ data?: unknown[] }>("GET", snapshotPath(providerServerId, snapshotId), credential);
+    const found = toSnapshot(res?.data?.[0]);
+    if (!found) throw new ContaboApiError("contabo did not return the snapshot", 502);
+    return found;
+  }
+
+  async createSnapshot(credential: string, providerServerId: string, name: string, description?: string): Promise<void> {
+    await this.request("POST", `/compute/instances/${pathId(providerServerId)}/snapshots`, credential, { name, ...(description ? { description } : {}) });
+  }
+
+  async deleteSnapshot(credential: string, providerServerId: string, snapshotId: string): Promise<void> {
+    await this.request("DELETE", snapshotPath(providerServerId, snapshotId), credential);
+  }
+
+  /** Contabo also deletes every snapshot newer than the one rolled back to. */
+  async rollbackSnapshot(credential: string, providerServerId: string, snapshotId: string): Promise<void> {
+    await this.request("POST", `${snapshotPath(providerServerId, snapshotId)}/rollback`, credential, {});
+  }
+
+  async listFirewalls(credential: string): Promise<ProviderFirewall[]> {
+    const rows = await this.pages<unknown>("/firewalls", credential);
+    return rows.map(toFirewall).filter((f): f is ProviderFirewall => f !== null);
+  }
+
+  async getFirewall(credential: string, firewallId: string): Promise<ProviderFirewall> {
+    const res = await this.request<{ data?: unknown[] }>("GET", `/firewalls/${uuid(firewallId)}`, credential);
+    const found = toFirewall(res?.data?.[0]);
+    if (!found) throw new ContaboApiError("contabo did not return the firewall", 502);
+    return found;
+  }
+
+  async assignFirewall(credential: string, firewallId: string, providerServerId: string): Promise<void> {
+    await this.request("POST", `/firewalls/${uuid(firewallId)}/instances/${pathId(providerServerId)}`, credential);
+  }
+
+  async unassignFirewall(credential: string, firewallId: string, providerServerId: string): Promise<void> {
+    await this.request("DELETE", `/firewalls/${uuid(firewallId)}/instances/${pathId(providerServerId)}`, credential);
+  }
+
+  /** What the server could be upgraded to. The upgrade itself is not offered here: it costs money, and the API documents no call for it. */
+  async listUpgradeOffers(credential: string, providerServerId: string): Promise<ProviderUpgradeOffer[]> {
+    const res = await this.request<{ data?: unknown[] }>("GET", `/compute/instances/${pathId(providerServerId)}/products/available`, credential);
+    return (Array.isArray(res?.data) ? res.data : []).map(toOffer).filter((o): o is ProviderUpgradeOffer => o !== null);
+  }
+
+  /** Every page of a list, bounded. */
+  private async pages<T>(path: string, credential: string): Promise<T[]> {
+    const out: T[] = [];
+    for (let page = 1; page <= LIST_MAX_PAGES; page++) {
+      const res = await this.request<{ data?: T[]; _pagination?: { totalPages?: number } }>("GET", `${path}?page=${page}&size=${LIST_PER_PAGE}`, credential);
+      if (Array.isArray(res?.data)) out.push(...res.data);
+      if (page >= (res?._pagination?.totalPages ?? 1)) break;
+    }
+    return out;
+  }
+
+  private async request<T = unknown>(method: string, path: string, credential: string, body?: object): Promise<T> {
     const key = keyOf(credential);
     for (let attempt = 1; ; attempt++) {
       const token = await this.accessToken(credential, key);
       const res = await send(`${CONTABO_API_BASE}${path}`, {
         method,
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-request-id": randomUUID() },
+        ...(body ? { body: JSON.stringify(body) } : {}),
       });
       if (res.ok) return res.json as T;
       if (res.status === 401) {
@@ -200,6 +268,80 @@ function toState(i: ContaboInstance): ProviderServerState {
     rescueEnabled: status === "rescue",
     publicIpv4: i.ipConfig?.v4?.ip || null,
     publicIpv6: i.ipConfig?.v6?.ip || null,
+  };
+}
+
+/** Snapshot ids are short words (e.g. "snap1628603855"): nothing that could leave its path segment gets through. */
+function snapshotPath(providerServerId: string, snapshotId: string): string {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(snapshotId)) throw new ContaboApiError("invalid contabo snapshot id", 422);
+  return `/compute/instances/${pathId(providerServerId)}/snapshots/${snapshotId}`;
+}
+
+/** Firewall ids are UUIDs. */
+function uuid(id: string): string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new ContaboApiError("invalid contabo firewall id", 422);
+  return id;
+}
+
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const strings = (v: unknown): string[] => list(v).filter((x): x is string => typeof x === "string");
+
+function toSnapshot(v: unknown): ProviderSnapshot | null {
+  const s = obj(v);
+  if (!str(s.snapshotId)) return null;
+  return {
+    id: str(s.snapshotId),
+    name: str(s.name),
+    description: str(s.description),
+    createdAt: str(s.createdDate) || null,
+    autoDeleteAt: str(s.autoDeleteDate) || null,
+    imageName: str(s.imageName) || null,
+  };
+}
+
+/** A missing field never reads as "open": a rule without a protocol, action or status lets nothing through here. */
+function toFirewall(v: unknown): ProviderFirewall | null {
+  const f = obj(v);
+  if (!str(f.firewallId)) return null;
+  return {
+    id: str(f.firewallId),
+    name: str(f.name),
+    description: str(f.description),
+    active: f.status === "active",
+    serverIds: list(f.instances).map((i) => String(obj(i).instanceId ?? "")).filter(Boolean),
+    rules: list(obj(f.rules).inbound).map((entry) => {
+      const r = obj(entry);
+      const src = obj(r.srcCidr);
+      return {
+        name: str(r.displayName),
+        protocol: typeof r.protocol === "string" ? r.protocol.toLowerCase() : "unknown",
+        ports: strings(r.destPorts),
+        sources: [...strings(src.ipv4), ...strings(src.ipv6)],
+        action: str(r.action),
+        active: r.status === "active",
+      };
+    }),
+  };
+}
+
+/** The server's own plan is in the answer too (`current`); it is not an offer. */
+function toOffer(v: unknown): ProviderUpgradeOffer | null {
+  const p = obj(v);
+  if (!str(p.productId) || p.current === true) return null;
+  return {
+    productId: str(p.productId),
+    name: str(p.frontendName) || str(p.name) || str(p.productId),
+    category: str(p.category) || null,
+    cpuCores: num(p.cpuCores),
+    ramGb: num(p.ramSizeGb),
+    diskGb: num(p.diskSizeGb),
+    price: num(p.vsPrice),
+    priceDifference: num(p.priceDifferenceWithoutStorageExtension),
+    priceDifferenceWithStorage: num(p.priceDifferenceWithStorageExtension),
+    locationChangeRequired: p.locationChangeRequired === true,
   };
 }
 

@@ -75,10 +75,60 @@ export interface ConsoleSession {
 export interface OobFeatures {
   rescue: boolean;
   console: boolean;
+  snapshots: boolean;
+  firewalls: boolean;
+  /** Read only: the hub never orders or upgrades anything through these offers. */
+  upgradeOffers: boolean;
+}
+
+export interface ProviderSnapshot {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string | null;
+  /** When the provider removes it by itself, if it says so. */
+  autoDeleteAt: string | null;
+  imageName: string | null;
+}
+
+/** One inbound rule of a provider firewall, as the provider words it. */
+export interface ProviderFirewallRule {
+  name: string;
+  /** tcp | udp | icmp | "" (any traffic). */
+  protocol: string;
+  /** Single ports ("80") or ranges ("80-90"). */
+  ports: string[];
+  sources: string[];
+  action: string;
+  active: boolean;
+}
+
+export interface ProviderFirewall {
+  id: string;
+  name: string;
+  description: string;
+  active: boolean;
+  /** The provider server ids it is assigned to. */
+  serverIds: string[];
+  rules: ProviderFirewallRule[];
+}
+
+/** A plan one VM could be upgraded to. Prices are the provider's numbers: its API names no currency or billing period. */
+export interface ProviderUpgradeOffer {
+  productId: string;
+  name: string;
+  category: string | null;
+  cpuCores: number | null;
+  ramGb: number | null;
+  diskGb: number | null;
+  price: number | null;
+  priceDifference: number | null;
+  priceDifferenceWithStorage: number | null;
+  locationChangeRequired: boolean;
 }
 
 /**
- * Providers that can act on a VM without its agent: power, and rescue and console where `features` says so. Same contract
+ * Providers that can act on a VM without its agent: power, and whatever else `features` says. Same contract
  * as CloudProvider (the token is an explicit argument, never kept, never in a thrown message). Hetzner and Contabo.
  */
 export interface CloudOobProvider {
@@ -92,6 +142,18 @@ export interface CloudOobProvider {
   enableRescue?(token: string, providerServerId: string): Promise<EnableRescueResult>;
   disableRescue?(token: string, providerServerId: string): Promise<ProviderActionResult>;
   requestConsole?(token: string, providerServerId: string): Promise<ConsoleSession>;
+  listSnapshots?(token: string, providerServerId: string): Promise<ProviderSnapshot[]>;
+  getSnapshot?(token: string, providerServerId: string, snapshotId: string): Promise<ProviderSnapshot>;
+  createSnapshot?(token: string, providerServerId: string, name: string, description?: string): Promise<void>;
+  deleteSnapshot?(token: string, providerServerId: string, snapshotId: string): Promise<void>;
+  /** Puts the disk back to the snapshot: everything written since is lost. */
+  rollbackSnapshot?(token: string, providerServerId: string, snapshotId: string): Promise<void>;
+  /** The firewalls of the whole account. */
+  listFirewalls?(token: string): Promise<ProviderFirewall[]>;
+  getFirewall?(token: string, firewallId: string): Promise<ProviderFirewall>;
+  assignFirewall?(token: string, firewallId: string, providerServerId: string): Promise<void>;
+  unassignFirewall?(token: string, firewallId: string, providerServerId: string): Promise<void>;
+  listUpgradeOffers?(token: string, providerServerId: string): Promise<ProviderUpgradeOffer[]>;
 }
 
 /** A provider plan (server type) with the resources it offers; the disk of an existing VM never shrinks. */
