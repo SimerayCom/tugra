@@ -43,7 +43,7 @@ describe("a deployment log", () => {
 
   it("masks every free-text field of a row and keeps ids, codes and dates", () => {
     const at = new Date(1);
-    const row = { id: value, status: "FAILED", logs: value, commitMessage: `fix ${value}`, idempotencyKey: value, createdAt: at, exitCode: 1, someNewField: value, configChanges: [{ field: "composeFile", kind: "changed", before: `x: ${value}`, after: "DB_PASSWORD: gone-since" }] };
-    expect(maskDeploymentRow(row, [value])).toEqual({ ...row, logs: MASK, commitMessage: `fix ${MASK}`, idempotencyKey: MASK, someNewField: MASK, configChanges: [{ field: "composeFile", kind: "changed", before: `x: ${MASK}`, after: `DB_PASSWORD: ${MASK}` }] });
+    const row = { id: value, status: "FAILED", logs: value, commitMessage: `fix ${value}`, idempotencyKey: value, createdAt: at, exitCode: 1, someNewField: value, configChanges: [{ field: "composeFile", kind: "changed", before: `x: ${value}`, after: "command: --requirepass gone-since" }, { field: "domain", kind: "changed", before: `x: ${value}`, after: "new.example.com" }] };
+    expect(maskDeploymentRow(row, [value])).toEqual({ ...row, logs: MASK, commitMessage: `fix ${MASK}`, idempotencyKey: MASK, someNewField: MASK, configChanges: [{ field: "composeFile", kind: "changed", before: MASK, after: MASK }, { field: "domain", kind: "changed", before: `x: ${MASK}`, after: "new.example.com" }] });
   });
 });

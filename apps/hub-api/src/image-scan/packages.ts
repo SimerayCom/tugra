@@ -63,7 +63,7 @@ export function buildPackageListScript(container: string): string {
     '  [ "${st[1]}" = 0 ] || { echo "could not keep the copy" >&2; exit 7; }',
     '  [ "${st[0]}" = 0 ] && return 0',
     // the daemon's, the older client's and the archive's words for a missing path; a missing socket says "no such file" too
-    "  grep -qiE 'dial |docker[.]sock' \"$T/err\" || { grep -qiE 'could not find the file|no such container:path|no such file or directory|not a directory' \"$T/err\" && return 1; }",
+    "  grep -qiE 'dial |/docker[.]sock' \"$T/err\" || { grep -qiE 'could not find the file|no such container:path|no such file or directory|not a directory' \"$T/err\" && return 1; }",
     '  echo "docker cp failed" >&2; exit 7',
     "}",
     'take() { fetch "$1" || return 1; tar -xOf "$T/tar" > "$T/$2" || exit 7; [ -s "$T/$2" ]; }',

@@ -79,13 +79,17 @@ export function maskDeploymentText(text: string, values: readonly string[]): str
  */
 const UNMASKED_FIELDS = new Set(["id", "appId", "status", "kind", "field", "commitSha", "treeSha", "runServerId", "trigger", "requestedBy", "rollout", "note", "code", "failureReason", "failureEvidence"]);
 
+/** Config changes whose value is a file or a command someone wrote: a secret in it need not look like one, so the values are hidden whole. */
+const WRITTEN_FIELDS = new Set(["composeFile", "buildCommand", "nixpacksInstallCmd", "nixpacksBuildCmd", "nixpacksStartCmd", "healthCmd", "preDeployHook", "postDeployHook"]);
+
 /** A deployment row (list or detail) with its free text masked: logs, commit message, config changes and the rest. */
 export function maskDeploymentRow<T>(row: T, values: readonly string[]): T {
   const walk = (v: unknown, key: string): unknown => {
     if (typeof v === "string") return UNMASKED_FIELDS.has(key) ? v : maskDeploymentText(v, values);
     if (Array.isArray(v)) return v.map((x) => walk(x, key));
     if (!v || typeof v !== "object" || v instanceof Date) return v;
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)]));
+    const written = key === "configChanges" && WRITTEN_FIELDS.has((v as { field?: string }).field ?? "");
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, written && (k === "before" || k === "after") && typeof x === "string" ? MASK : walk(x, k)]));
   };
   return walk(row, "") as T;
 }
