@@ -53,7 +53,7 @@ Every PAT carries a set of scopes; a request needs the scope its route requires.
 | `write` | Create and modify resources. |
 | `deploy` | Deploy, restart, run backups, apply updates, reboot or schedule a reboot of a server, power a cloud-linked server at its provider. |
 | `read:secrets` | Read decrypted secret values (env vars, connection strings) and an app's logs as they are. |
-| `read:logs` | Read an app's container logs (`GET /apps/{id}/logs`, `GET /apps/{id}/logs/history` and the matching MCP tools) with its known secret values shown as `••••`: the app's env, the team's shared variables, linked database URLs, build args and secrets, git and registry credentials, values from a secret store, and the password of any URL and bearer tokens. Values shorter than 8 characters are not hidden, and a secret the app prints in another form (encoded, split) is not recognised. Live log streams, log downloads and build logs still need `read:secrets`. `read:secrets` covers `read:logs`. |
+| `read:logs` | Read an app's container logs (`GET /apps/{id}/logs`, `GET /apps/{id}/logs/history` and the matching MCP tools) with its known secret values shown as `••••`: the app's env, the team's shared variables, linked database URLs, build args and secrets, git and registry credentials, values from a secret store, and the password of any URL and bearer tokens. Values shorter than 8 characters are not hidden, and a secret the app prints in another form (encoded, split) is not recognised. Build and deploy logs (`GET /apps/{id}/deployments`, `GET /apps/{id}/deployments/{depId}`, `GET /apps/{id}/archived-deployments/{depId}/log` and the `get_deployment_log` tool) are readable the same way; there the commit message and config changes are masked too, and so is whatever is assigned to a secret-looking name (`PASSWORD=…`, `token: …`). Live log streams, log downloads and the AI analysis of a log still need `read:secrets`. `read:secrets` covers `read:logs`. |
 | `delete` | Delete an app, a database, a backup, a monitor or a scheduled task. Every other delete still needs `admin`. Personal tokens only: an OAuth (MCP) client is never granted it. |
 | `admin` | Everything, including every delete. |
 
@@ -184,6 +184,37 @@ and unprefixed.
   (12+ characters) and returns a sealed key file as `contentBase64`; see
   [disaster recovery](disaster-recovery.md#recovering-destination-keys).
 
+## Cloud server operations (out of band)
+
+A server linked to its cloud server can be acted on through the provider, without its agent. All routes need the
+`servers:ops` team permission. `GET /servers/:id/oob` says in `features` what the provider offers: `rescue` and
+`console` (Hetzner), `snapshots`, `firewalls` and `upgradeOffers` (Contabo). An operation the provider does not offer
+is a `400` with code `oob_not_offered`.
+
+| Endpoint | Scope | Notes |
+| --- | --- | --- |
+| `GET /servers/:id/oob/snapshots` | `deploy` | The server's snapshots. |
+| `POST /servers/:id/oob/snapshots` | `deploy` | `name` (letters, numbers, spaces, dashes; up to 30), optional `description`. |
+| `DELETE /servers/:id/oob/snapshots/:snapshotId` | `admin` | `confirmName` = the snapshot's name (its id when it has none). |
+| `POST /servers/:id/oob/snapshots/:snapshotId/rollback` | `admin` | `confirmName` = the server's name. Everything written since the snapshot is lost, newer snapshots included. |
+| `GET /servers/:id/oob/firewalls` | `deploy` | The account's firewalls with their inbound rules; `assigned` says whether this server is on it, `risks` what it could cut (`ssh`, `replies`). |
+| `POST /servers/:id/oob/firewalls/:firewallId/assign` | `deploy` | `confirmName` = the server's name. With a risk also `acceptAccessRisk: true`, else `409` `oob_firewall_access_risk`. |
+| `POST /servers/:id/oob/firewalls/:firewallId/unassign` | `deploy` | `confirmName` = the server's name. |
+| `GET /servers/:id/oob/upgrade-offers` | `deploy` | Read only. The prices are the provider's numbers, without a currency or billing period. |
+
+Firewall rules are not created or changed through Tugra, and Tugra never orders, upgrades or cancels a server.
+
+## Image vulnerability scan
+
+Off until the owner turns it on in the panel's settings. Tugra then reads the package list of each app container (Debian
+and Alpine images) and compares it on the hub with the public OSV data; no package, image or app name leaves the install.
+
+| Endpoint | Scope | Notes |
+| --- | --- | --- |
+| `GET /image-scan/apps?teamId=` | `read` | Every scanned app you can see, with its counts by severity. |
+| `GET /image-scan/apps/:id` | `read` | One app's containers with their advisories. `status` is `ok`, `pending`, `uncovered` (no data for that distribution), `empty` (no system packages) or `failed`; only `ok` with no advisory means none is known. |
+| `POST /image-scan/apps/:id/scan` | `deploy` | Read the app's containers now; `409` while the scan is off. |
+
 ## DNS auto-setup (custom domains)
 
 Point a custom domain at an app in one call, using a team Cloudflare credential (Cloudflare only in this
@@ -238,7 +269,7 @@ Tugra also runs an [MCP](https://modelcontextprotocol.io) (Model Context Protoco
 plain HTTP (Streamable-HTTP transport, protocol version `2025-06-18`) — no SSE or stdio; `GET /api/v1/mcp`
 returns `405` with `Allow: POST`.
 
-- **Status:** read **and** write. 92 tools total — 50 read + 42 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
+- **Status:** read **and** write. 93 tools total — 51 read + 42 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
   guided-migration tools: dry-run by default, and a human approves the point of no return, see
   [guided migration](runbooks/guided-migration.md)). The server also
   exposes **guided prompts** (`prompts/list` + `prompts/get`: diagnose a failing deploy, fleet rollout, fleet
@@ -281,13 +312,13 @@ returns `405` with `Allow: POST`.
 - **Methods:** `initialize`, `ping`, `notifications/initialized`, `notifications/cancelled`, `tools/list`,
   `tools/call`, `prompts/list`, `prompts/get`. Requests may be batched (a JSON array, capped at 20 messages; each message is charged against
   the burst limit); notifications (no `id`) return no body (`202`).
-- **Read tools (25):** across applications, servers, clusters/swarm, databases, monitors, fleet rollups and files — e.g.
-  `list_applications`, `get_application`, `list_deployments`, `get_app_logs`, `search_app_logs`, `list_containers`,
+- **Read tools (26):** across applications, servers, clusters/swarm, databases, monitors, fleet rollups and files — e.g.
+  `list_applications`, `get_application`, `list_deployments`, `get_app_logs`, `search_app_logs`, `get_deployment_log`, `list_containers`,
   `get_app_env_keys`, `list_servers`, `get_server`, `get_server_capabilities`, `list_clusters`,
   `get_cluster`, `get_cluster_status`, `list_databases`, `get_database`, `list_backups`, `list_monitors`,
   `get_monitor`, `fleet_status`, `fleet_list_apps`, `fleet_health_rollup`, `list_files`, `get_license_status`,
   plus `verify_app_domain` (live public-DNS check for an app's custom domain). Most need only `read`;
-  `get_app_logs` and `search_app_logs` need `read:logs` (the app's secret values masked, those of its recent deploys included, unless the token
+  `get_app_logs`, `search_app_logs` and `get_deployment_log` need `read:logs` (the app's secret values masked, those of its recent deploys included, unless the token
   also has `read:secrets`), and `list_files` needs `read:secrets` (listings can expose sensitive data).
   `list_app_service_domains` lists a compose app's per-service hostnames; `get_app_labels` shows an app's
   container labels and needs `read:secrets` (custom values can be secrets).
