@@ -36,6 +36,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Server lists show the operating system and the provider** as small icons (Servers, Fleet and the dashboard), and the dashboard's *Hottest containers* shows each app's and database's own icon.
 - **Contabo servers can be switched on and off from Tugra.** Add your Contabo API login under Cloud providers and link a server to its Contabo machine: power on, shut down, hard reboot and power off then work even when the agent is offline. Tugra never orders or cancels a server there.
 - **Keyboard shortcuts.** `g` then a letter opens a page (`g s` servers, `g a` apps, `g p` projects), `c` starts a new resource, `/` searches and `?` lists them all. They stay quiet while you type and can be switched off in that list.
+- **Websites of a scanned server as cards:** each shows what it is built with and opens in a new tab; filter them by PHP version, app or static, and search by name.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

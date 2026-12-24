@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../lib/api";
 import { relativeTime } from "../lib/fleet";
-import type { ExposedService, OriginReport, ScanContainer, ScanReport, ScanSite, ScanSoftware } from "../lib/types";
+import type { ExposedService, OriginReport, ScanContainer, ScanReport, ScanSoftware } from "../lib/types";
 import { useT } from "../i18n/provider";
 import { TemplateLogo } from "../lib/template-icons";
 import { Box, TriangleAlert } from "lucide-react";
@@ -14,6 +14,7 @@ import { serverBlock, type CtaBlock } from "../lib/cta-readiness";
 import { scanSteps } from "../lib/scan-steps";
 import { BlockedNote, ImportLaunchBtn, PLATFORM_NAME, PlatformMoveBlock, TokenLink } from "./cta-parts";
 import { Pm2MovePanel } from "./pm2-move-panel";
+import { ScanSites } from "./scan-sites";
 import { Badge, Btn, LinkBtn, SectionCard } from "./ui";
 
 export const scanQueryKey = (serverId: string) => ["server-scan", serverId] as const;
@@ -50,13 +51,6 @@ function statusTone(state: string): "ok" | "warn" | "muted" {
 }
 
 const PLATFORM_LABEL = { coolify: "Coolify", dokploy: "Dokploy" } as const;
-
-function siteKindLabel(t: ReturnType<typeof useT>, s: ScanSite): string {
-  if (s.kind === "php") return s.php ? t("servers.serverScan.sitePhpVer", { v: s.php }) : t("servers.serverScan.sitePhp");
-  if (s.kind === "proxy") return s.port ? t("servers.serverScan.siteProxyPort", { port: s.port }) : t("servers.serverScan.siteProxy");
-  if (s.kind === "static") return t("servers.serverScan.siteStatic");
-  return t("servers.serverScan.siteOther");
-}
 
 const SEVERITY_TONE = { critical: "danger", high: "warn", medium: "muted" } as const;
 
@@ -449,18 +443,8 @@ function ScanResult({
 
       {sites.length > 0 && (
         <>
-          <h4 style={subHead}>{t("servers.serverScan.sites")}</h4>
-          <div>
-            {sites.map((s) => (
-              <div key={`${s.server}-${s.names[0]}`} style={rowStyle}>
-                <span style={nameStyle}>{s.names[0]}</span>
-                {s.names.length > 1 && <span style={{ ...dim, fontSize: 12 }}>{t("servers.serverScan.siteMore", { n: s.names.length - 1 })}</span>}
-                <Badge>{siteKindLabel(t, s)}</Badge>
-                {s.ssl && <Badge tone="ok">{t("servers.serverScan.siteSsl")}</Badge>}
-                <span style={{ ...dim, fontSize: 12 }}>{s.panel === "cloudpanel" ? "CloudPanel" : s.server === "nginx" ? "nginx" : "Apache"}</span>
-              </div>
-            ))}
-          </div>
+          <h4 style={subHead}>{t("servers.serverScan.sitesCount", { n: sites.length })}</h4>
+          <ScanSites sites={sites} />
         </>
       )}
 

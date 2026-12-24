@@ -133,8 +133,10 @@ describe("ServerScanCard", () => {
     expect(within(chips[3]).queryByText(/×/)).toBeNull(); // a single instance shows no count
     expect(screen.getByText("Containers (4)")).toBeTruthy();
     expect(screen.getByText("PM2 processes")).toBeTruthy();
-    expect(screen.getByText("a.example.com")).toBeTruthy();
-    expect(screen.getByText("PHP 8.2")).toBeTruthy();
+    expect(screen.getByText("Websites (1)")).toBeTruthy();
+    const site = within(screen.getByRole("list", { name: "Websites" })).getByRole("listitem");
+    expect(within(site).getByRole("link", { name: "a.example.com" }).getAttribute("rel")).toBe("noopener noreferrer");
+    expect(within(site).getByText("PHP 8.2")).toBeTruthy();
     expect(screen.getByText("Listening ports")).toBeTruthy();
     // a software logo is decorative: hidden from assistive tech, the label sits next to it
     expect(chips[2].querySelector("[aria-hidden]")).toBeTruthy();
