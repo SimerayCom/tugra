@@ -70,6 +70,10 @@ confirm() {
 }
 
 compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
+# stack_exec: `compose exec -T` that never picks an app's container (lib/snapshot.sh). A copy of this script on its own has no lib folder.
+# shellcheck source=lib/snapshot.sh
+if [ -f "$SCRIPT_DIR/lib/snapshot.sh" ]; then . "$SCRIPT_DIR/lib/snapshot.sh"; fi
+declare -F stack_exec >/dev/null || stack_exec() { compose exec -T "$@"; }
 # The value of the first KEY= line as docker compose reads it: quotes and escapes removed, outer blanks and a " #" comment
 # dropped. A $VAR compose would substitute stays as written. Never fails (nothing for a missing file or key).
 env_get() {
@@ -156,7 +160,7 @@ pg_major() { printf '%s' "$HELPER_IMAGE" | sed -nE 's#.*postgres:([0-9]+).*#\1#p
 # unless --allow-incomplete-keys, because that file is the only copy outside the database. Sets DEST_KEYS.
 export_destination_keys() { # <bundle-dir>
   _bd="$1"; DEST_KEYS=0; _dk_rc=0
-  (umask 077; compose exec -T hub-api node dist/scripts/export-destination-keys.js > "$_bd/destination-keys.json") 2>/dev/null || _dk_rc=$?
+  (umask 077; stack_exec hub-api node dist/scripts/export-destination-keys.js > "$_bd/destination-keys.json") 2>/dev/null || _dk_rc=$?
   if [ "$_dk_rc" = 0 ]; then
     chmod 600 "$_bd/destination-keys.json" 2>/dev/null || true
     DEST_KEYS=1; ok "Destination encryption keys exported (destination-keys.json)."
@@ -226,7 +230,7 @@ cmd_pack() {
 
   # Warn when the hub's own "This machine" server hosts apps — those containers/volumes are NOT in this bundle.
   LOCAL_APPS=0
-  LOCAL_APPS="$(compose exec -T postgres psql -U tugra -d tugra -tAc \
+  LOCAL_APPS="$(stack_exec postgres psql -U tugra -d tugra -tAc \
     'select count(*) from "Application" a join "Server" s on s.id = a."serverId" where s."isLocal" = true' 2>/dev/null | tr -d '[:space:]' || true)"
   case "$LOCAL_APPS" in ''|*[!0-9]*) LOCAL_APPS=0 ;; esac
 
@@ -407,11 +411,11 @@ cmd_unpack() {
   # pass for any password): a password-authenticated query + a row in _prisma_migrations (empty DB has none).
   log "Starting Postgres and verifying the restore…"
   compose up -d postgres >/dev/null 2>&1 || die "could not start Postgres"
-  i=0; until compose exec -T postgres pg_isready -U tugra >/dev/null 2>&1; do
+  i=0; until stack_exec postgres pg_isready -U tugra >/dev/null 2>&1; do
     i=$((i + 1)); [ "$i" -ge 60 ] && die "Postgres did not become ready — check: docker compose ... logs postgres"; sleep 2
   done
   _pw="$(env_get POSTGRES_PASSWORD)"
-  _mig="$(compose exec -T -e PGPASSWORD="$_pw" postgres psql -h postgres -U tugra -d tugra -tAc 'select count(*) from _prisma_migrations' 2>/dev/null | tr -d '[:space:]' || true)"
+  _mig="$(stack_exec postgres env PGPASSWORD="$_pw" psql -h postgres -U tugra -d tugra -tAc 'select count(*) from _prisma_migrations' 2>/dev/null | tr -d '[:space:]' || true)"
   case "$_mig" in
     ''|*[!0-9]*) die "restore verification failed — the restored .env credentials do not match the data, or the DB is empty (the bundle's .env must be intact)" ;;
     0) die "restore verification failed — the Postgres volume is empty (no migrations). The bundle's data did not restore." ;;

@@ -1173,9 +1173,9 @@ if [ "$FORCE_BUILD" -eq 0 ] && { [ -z "$DISK_TARGET" ] || [ "$DISK_TARGET" = lat
     abort_untouched "$(disk_short_text)." "Nothing was pulled."
   fi
 fi
-pg_running() { [ -n "$(compose ps -q postgres 2>/dev/null | head -n1)" ]; }
+pg_running() { [ -n "$(compose ps -q postgres 2>/dev/null | stack_own postgres | head -n1)" ]; }
 pg_exists() {
-  [ -n "$(compose ps -aq postgres 2>/dev/null | head -n1)" ] && return 0
+  [ -n "$(compose ps -aq postgres 2>/dev/null | stack_own postgres | head -n1)" ] && return 0
   grep -Eq '(^|_)tugra_pg$' < <(docker volume ls -q 2>/dev/null)  # not a pipe: grep -q exiting early would SIGPIPE docker under pipefail
 }
 # Start ONLY postgres (--no-deps) and wait, bounded, until its docker healthcheck passes.
@@ -1183,7 +1183,7 @@ start_postgres() {
   compose up -d --no-deps postgres >"$LOGDIR/pg-start.log" 2>&1 || return 1
   _n=0
   while [ "$_n" -lt "${TUGRA_PG_TRIES:-30}" ]; do
-    _pc="$(compose ps -q postgres 2>/dev/null | head -n1 || true)"
+    _pc="$(compose ps -q postgres 2>/dev/null | stack_own postgres | head -n1 || true)"
     if [ -n "$_pc" ]; then
       _ps="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$_pc" 2>/dev/null || true)"
       case "$_ps" in healthy|running) return 0 ;; esac
@@ -1306,7 +1306,7 @@ hub_healthy_once() {
     return 1
   fi
   if command -v docker >/dev/null 2>&1; then
-    _cid="$(compose ps -q hub-api 2>/dev/null | head -n1 || true)"
+    _cid="$(compose ps -q hub-api 2>/dev/null | stack_own hub-api | head -n1 || true)"
     [ -n "$_cid" ] || return 2
     _hs="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$_cid" 2>/dev/null || true)"
     case "$_hs" in healthy|running) return 0 ;; "") return 2 ;; *) return 1 ;; esac
@@ -1349,7 +1349,7 @@ if [ -n "$CHANNEL" ]; then
     ON CONFLICT (\"id\") DO UPDATE SET \"updateChannel\" = EXCLUDED.\"updateChannel\", \"updatedAt\" = EXCLUDED.\"updatedAt\",
       \"updateLastCheckedAt\" = CASE WHEN s.\"updateChannel\" = EXCLUDED.\"updateChannel\" THEN s.\"updateLastCheckedAt\" END"
   # </dev/null: exec would otherwise read the rest of a piped `curl | sh`
-  if compose exec -T postgres psql -U tugra -d tugra -v ON_ERROR_STOP=1 -qc "$_sql" </dev/null >"$LOGDIR/channel.log" 2>&1; then
+  if stack_exec postgres psql -U tugra -d tugra -v ON_ERROR_STOP=1 -qc "$_sql" </dev/null >"$LOGDIR/channel.log" 2>&1; then
     ok "Release channel: $CHANNEL (change it anytime under Settings -> Updates)."
   else
     CHANNEL_FAILED=1

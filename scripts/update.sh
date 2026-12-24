@@ -364,7 +364,7 @@ wait_healthy() {
   while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
     all_ok=1
     for svc in $services; do
-      cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q "$svc" 2>/dev/null | head -n1 || true)"
+      cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q "$svc" 2>/dev/null | stack_own "$svc" | head -n1 || true)"
       if [ -z "$cid" ]; then all_ok=0; break; fi
       state="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null || true)"
       case "$state" in
@@ -501,7 +501,7 @@ UPDATER_REFRESH_SCHEDULED=0
 refresh_updater_self() {
   local cid src image want
   if [ "$DRY" -eq 1 ]; then printf 'RUN: refresh tugra-updater via a one-shot helper container\n'; return 0; fi
-  cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q tugra-updater 2>/dev/null | head -n1 || true)"
+  cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q tugra-updater 2>/dev/null | stack_own tugra-updater | head -n1 || true)"
   [ -n "$cid" ] || { log "warning: could not find the updater container; it will be refreshed on the next installer run"; return 0; }
   src="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/repo"}}{{.Source}}{{end}}{{end}}' "$cid" 2>/dev/null || true)"
   image="$(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null || true)"
@@ -570,7 +570,7 @@ updater_expected_image() {
 # A local image the free-space probe can run `df` in: the image the running updater container was created from.
 updater_image_ref() {
   local cid
-  cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q tugra-updater 2>/dev/null | head -n1 || true)"
+  cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q tugra-updater 2>/dev/null | stack_own tugra-updater | head -n1 || true)"
   [ -n "$cid" ] || return 0
   docker inspect -f '{{.Image}}' "$cid" 2>/dev/null || true
 }
@@ -582,7 +582,7 @@ updater_image_ref() {
 updater_image_stale() {
   local cid want have running_id want_id
   [ "$DRY" -eq 1 ] && return 1
-  cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q tugra-updater 2>/dev/null | head -n1 || true)"
+  cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q tugra-updater 2>/dev/null | stack_own tugra-updater | head -n1 || true)"
   [ -n "$cid" ] || return 1
   want="$(updater_expected_image)"
   [ -n "$want" ] || return 1
@@ -743,7 +743,7 @@ stack_verified_consistent() {
     [ "${running#v}" = "${envv#v}" ] || return 1
   fi
   for svc in hub-api web; do
-    cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q "$svc" 2>/dev/null | head -n1 || true)"
+    cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q "$svc" 2>/dev/null | stack_own "$svc" | head -n1 || true)"
     [ -n "$cid" ] || return 1
     state="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null || true)"
     case "$state" in healthy|running) ;; *) return 1 ;; esac
@@ -1009,7 +1009,7 @@ _do_update() {
   # an old agent working meanwhile) and pre-pull the updater image. Both are best-effort — a failure here must
   # never fail an otherwise good update. `--no-deps` + an explicit service name: postgres/redis/updater are
   # never recreated here (the updater can't recreate itself mid-run; refresh_updater_self does it detached, last).
-  if [ "$DRY" -eq 1 ] || [ -n "$(compose ps -q agent 2>/dev/null | head -n1)" ]; then
+  if [ "$DRY" -eq 1 ] || [ -n "$(compose ps -q agent 2>/dev/null | stack_own agent | head -n1)" ]; then
     if refresh_local_agent "$target" "$agentAmd64" "$agentArm64"; then
       log "local agent refreshed to $target"
     else
