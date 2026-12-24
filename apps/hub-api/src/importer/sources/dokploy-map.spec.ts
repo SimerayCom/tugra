@@ -211,6 +211,12 @@ describe("dokploy-map — L1 widened fields", () => {
     const ref = at({ publishDirectory: "dist", env: "NIXPACKS_BUILD_CMD=${{project.CMD}}" });
     expect(ref.buildCommand).toMatch(/npm run build --if-present; fi$/);
     expect(ref.staticBuildUnknown).toBe(true);
+    // neither is one that carries a credential (a build command is stored and shown as text) or spans lines
+    expect(at({ publishDirectory: "dist", env: "NIXPACKS_BUILD_CMD=NODE_ENV=production NPM_TOKEN=$T npm run site" }).buildCommand).toMatch(/NPM_TOKEN=\$T npm run site$/);
+    for (const v of ["NPM_TOKEN=npm_abcdefghijklmnop1234 npm run site", '"npm ci\nnpm run site"']) {
+      const s = at({ publishDirectory: "dist", env: `NIXPACKS_BUILD_CMD=${v}` });
+      expect([v, s.buildCommand!.includes("npm run site"), s.staticBuildUnknown]).toEqual([v, false, true]);
+    }
   });
 
   it("carries autoDeploy, watchPaths, dockerBuildStage (dockerfile only), publishDirectory, buildPath, isStaticSpa (static only), triggerType, dockerContextPath", () => {

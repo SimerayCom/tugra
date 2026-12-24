@@ -22,7 +22,8 @@ const installs = (cmd: string): boolean =>
 
 /** The one command: the source's own install and build command where it has them, what its builder would find where it has not. */
 export function staticBuildCommand(install?: string | null, build?: string | null): string {
-  const one = (c: string) => (/[;|&\n]/.test(c) ? `(${c})` : c); // a list of its own must not lose its tail to the `&&`
+  // a list of its own must not lose its tail to the `&&`, nor a comment take what follows it
+  const one = (c: string) => (c.includes("#") ? `sh -c '${c.replace(/'/g, "'\\''")}'` : /[;|&\n]/.test(c) ? `(${c})` : c);
   const own = { install: install?.trim(), build: build?.trim() };
   const run = own.build ? (own.install || !installs(own.build) ? one(own.build) : own.build) : own.install ? one(NODE_BUILD) : NODE_BUILD;
   const all = own.install ? `${one(own.install)} && ${run}` : own.build && installs(own.build) ? run : `${NODE_INSTALL} && ${run}`;

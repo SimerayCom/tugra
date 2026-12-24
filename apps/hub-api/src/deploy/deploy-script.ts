@@ -1726,7 +1726,7 @@ function buildFlagNote(app: AppSpec): string[] {
   if (keys.length) {
     out.push(`echo ${shq(`TUGRA_BUILD_ENV: ${keys.length} variable(s) passed to the build (Build time flag): ${keys.join(", ")}`)}`);
     if (app.buildType === "STATIC") {
-      const sensitive = keys.filter(looksSensitiveKey);
+      const sensitive = keys.filter((k) => looksSensitiveKey(k) && !isSecretBuildVar(k, app.buildArgs?.[k] ?? "")); // those are mounted, not build arguments
       if (sensitive.length) {
         out.push(`echo ${shq(`TUGRA: WARNING - build variables are baked into the image history (docker history); use Build secrets for secrets: ${sensitive.join(", ")}`)}`);
       }

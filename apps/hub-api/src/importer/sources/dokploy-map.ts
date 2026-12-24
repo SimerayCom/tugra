@@ -441,6 +441,9 @@ export function commandLooksSecret(tokens: string[]): boolean {
   });
 }
 
+/** `NPM_TOKEN=abc npm run build`: a variable with a secret's name, set to a value in the command (`$NAME` is not one). */
+const secretAssignment = (cmd: string): boolean => [...cmd.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=["']?([^\s"'$])/g)].some((m) => SECRET_KEY_RE.test(m[1]));
+
 /** Dokploy's runtime Command/Args override → Tugra's exec-form argv. Swarm ContainerSpec semantics:
  *  `command` (split on whitespace) is the ENTRYPOINT, `args` is the CMD. Also yields the legacy single-string
  *  `startCommand`. `withheld` = a credential-looking token was found, so NOTHING is carried (never a leak). */
@@ -573,10 +576,11 @@ export const dokployBuiltStatic = (app: Pick<DokployApplication, "sourceType" | 
 
 export function mapApplication(app: DokployApplication, serverRef?: string): ForeignApp {
   const { kind, buildPack } = dokployBuildPack(app);
-  // a command its variables name is Nixpacks' own way to set one (the last line of a name wins); a reference is not a command
+  // a command its variables name is Nixpacks' own way to set one (the last line of a name wins). A reference is not
+  // a command, and one that carries a credential or spans lines is not taken: a build command is stored and shown as text
   const nixVar = (name: string): string | undefined => {
     const v = parseDokployEnv(app.env).filter((e) => e.key === name && !e.fragment).pop()?.value.trim();
-    return !v || REF_RE.test(v) || VAULT_REF_RE.test(v) || v.startsWith("enc:v1:") ? undefined : v;
+    return !v || REF_RE.test(v) || VAULT_REF_RE.test(v) || v.startsWith("enc:v1:") || /[\r\n]/.test(v) || commandLooksSecret(v.split(/\s+/)) || secretAssignment(v) ? undefined : v;
   };
   const nixBuild = nixVar("NIXPACKS_BUILD_CMD");
   const notCarried = dokployNotCarried(app, kind);

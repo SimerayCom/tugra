@@ -3346,7 +3346,7 @@ describe("per-variable env flags — docker run transport", () => {
         expect(buildRunScript({ ...git, ...f, buildType: bt }, "v1", true)).toContain("--env 'NEXT_PUBLIC_X=v 1'");
       }
     });
-    it("the TUGRA_BUILD_ENV marker names keys only; a DOCKERFILE build hides the secret one, STATIC still warns", () => {
+    it("the TUGRA_BUILD_ENV marker names keys only; a DOCKERFILE and a STATIC build hide the secret one", () => {
       const f = { buildArgs: { API_TOKEN: "TOPSECRETVALUE", PLAIN: "p" }, buildFlagKeys: ["API_TOKEN", "PLAIN"] };
       const d = buildRunScript({ ...git, ...f }, "v1", true);
       expect(d).toContain("TUGRA_BUILD_ENV: 2 variable(s) passed to the build (Build time flag): API_TOKEN, PLAIN");
@@ -3355,7 +3355,11 @@ describe("per-variable env flags — docker run transport", () => {
       expect(d).toContain("--build-arg 'PLAIN=p'");
       expect(d).toContain('--secret "id=API_TOKEN,src=$sd/ba_API_TOKEN"');
       expect(d.split("\n").find((l) => l.includes("docker build "))).not.toContain("TOPSECRETVALUE");
-      expect(buildRunScript({ ...git, ...f, buildType: "STATIC" }, "v1", true)).toContain("WARNING - build variables are baked into the image history (docker history); use Build secrets for secrets: API_TOKEN");
+      const st = buildRunScript({ ...git, ...f, buildType: "STATIC", buildCommand: "npm run build" }, "v1", true);
+      expect(st).toContain("TUGRA_BUILD_ENV: 2 variable(s) passed to the build (Build time flag): API_TOKEN, PLAIN");
+      expect(st).not.toContain("WARNING - build variables are baked"); // it is mounted, not a build argument
+      expect(st).toContain('--secret "id=API_TOKEN,src=$sd/ba_API_TOKEN"');
+      expect(st.split("\n").find((l) => l.includes("docker build "))).not.toMatch(/TOPSECRETVALUE|API_TOKEN/);
       expect(d.match(/echo [^\n]*/g)!.filter((l) => l.includes("TUGRA_BUILD_ENV") || l.includes("WARNING")).join("")).not.toContain("TOPSECRETVALUE");
       expect(buildRunScript({ ...git, ...f, buildType: "NIXPACKS" }, "v1", true)).not.toContain("WARNING - build variables");
     });
