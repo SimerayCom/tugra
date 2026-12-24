@@ -151,6 +151,12 @@ export class FleetController {
     return this.patch.startApplyJob(user.userId, body.serverIds, body.scope);
   }
 
+  // The caller's own fleet jobs of the last day (summaries only), so a run can be found again after its window was closed.
+  @Get("jobs")
+  listJobs(@CurrentUser() user: AuthUser) {
+    return this.jobs.list(user.userId);
+  }
+
   // A fleet job's live state: one line per server (pending / running / done / failed) and its result. Only its starter sees it.
   @Get("jobs/:id")
   getJob(@CurrentUser() user: AuthUser, @Param("id") id: string) {

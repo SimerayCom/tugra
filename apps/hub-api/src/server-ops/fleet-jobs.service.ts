@@ -30,7 +30,12 @@ export interface FleetJob {
   haltedReason?: string;
 }
 
+/** A job in the list: what it is and how far it got, without the per-server lines and results. */
+export type FleetJobSummary = Pick<FleetJob, "id" | "kind" | "createdAt" | "finishedAt" | "total" | "done" | "failed" | "haltedReason">;
+
 const JOB_TTL_S = 24 * 3600;
+const LIST_MAX = 20;
+const userKey = (userId: string) => `fleet:jobs:user:${userId}`;
 const key = (id: string) => `fleet:job:${id}`;
 
 /**
@@ -70,6 +75,7 @@ export class FleetJobsService {
     };
     if (job.total === 0) job.finishedAt = job.createdAt;
     await this.save(job);
+    await this.index(job);
     const answer = structuredClone(job); // the state as started: the run below keeps changing `job`
     if (job.total > 0) void this.drive(job, opts);
     return answer;
@@ -105,6 +111,7 @@ export class FleetJobsService {
     };
     if (job.total === 0) job.finishedAt = job.createdAt;
     await this.save(job);
+    await this.index(job);
     const answer = structuredClone(job);
     if (job.total > 0) void this.driveStaged(job, stages, opts);
     return answer;
@@ -164,6 +171,37 @@ export class FleetJobsService {
     // A job is only ever shown to the user who started it (it lists that user's servers and their results).
     if (!job || job.userId !== userId) throw new NotFoundException("job not found");
     return job;
+  }
+
+  /** The caller's own jobs, newest first: the same rule as get(). Expired ones drop out of the index. */
+  async list(userId: string): Promise<FleetJobSummary[]> {
+    const ids = await this.redis.smembers(userKey(userId));
+    const jobs: FleetJob[] = [];
+    await Promise.all(
+      ids.map(async (id) => {
+        const raw = await this.redis.get(key(id));
+        if (!raw) {
+          await this.redis.srem(userKey(userId), id);
+          return;
+        }
+        const job = JSON.parse(raw) as FleetJob;
+        if (job.userId === userId) jobs.push(job);
+      }),
+    );
+    return jobs
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, LIST_MAX)
+      .map(({ id, kind, createdAt, finishedAt, total, done, failed, haltedReason }) => ({ id, kind, createdAt, finishedAt, total, done, failed, haltedReason }));
+  }
+
+  /** Remember the job under its starter so it can be found again. A failure here never stops the job itself. */
+  private async index(job: FleetJob): Promise<void> {
+    try {
+      await this.redis.sadd(userKey(job.userId), job.id);
+      await this.redis.expire(userKey(job.userId), JOB_TTL_S);
+    } catch (e) {
+      this.log.warn(`fleet job ${job.id}: could not list it: ${String(e)}`);
+    }
   }
 
   private async drive<R>(job: FleetJob, opts: { targets: string[]; limit: number; run: (serverId: string) => Promise<R>; failed?: (result: R) => boolean }): Promise<void> {

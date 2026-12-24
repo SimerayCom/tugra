@@ -1,9 +1,11 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -13,6 +15,7 @@ import { CleanupSchedulerService } from "./cleanup.scheduler.service";
 import { buildDiskUsageScript, parseDiskUsage, type DiskUsage } from "./cleanup-script";
 import { planTargets } from "../bulk/bulk.service";
 import type { CleanupConfigInput } from "./dto";
+import { CleanupPreviewSchema, type CleanupPreview, type CleanupState } from "./cleanup-preview";
 import { DEFAULT_CLEANUP_CRON } from "./cleanup-defaults";
 
 
@@ -49,6 +52,47 @@ export class CleanupService {
     await this.requireWrite(userId, serverId);
     // A manual "Clean now" passes no opts → it always runs (no threshold / deploy skip). Forward the outcome.
     return this.runner.runCleanup(serverId, userId);
+  }
+
+  /** The server's cleanup mode and the preview that waits for approval, for any team member. */
+  async state(userId: string, serverId: string): Promise<CleanupState> {
+    const server = await this.requireRead(userId, serverId);
+    const askFirst = !!server.cleanupAskFirst;
+    // a protected server is left alone by the schedule, so nothing of it waits
+    const pending = askFirst && !server.bulkProtected ? CleanupPreviewSchema.safeParse(server.cleanupPending) : null;
+    return { askFirst, waiting: pending?.success ? pending.data : null };
+  }
+
+  /** What "Clean now" would remove. Read-only on the server. */
+  async preview(userId: string, serverId: string): Promise<CleanupPreview> {
+    const server = await this.requireWrite(userId, serverId);
+    try {
+      return await this.runner.preview(server);
+    } catch (e) {
+      throw new ServiceUnavailableException(e instanceof Error ? e.message : "agent unreachable");
+    }
+  }
+
+  /** Run the cleanup that waits for approval. `preparedAt` names the preview the person saw: a newer one needs a new look. */
+  async approve(userId: string, serverId: string, preparedAt: string): Promise<{ ok: boolean; reclaimed: string; output: string }> {
+    await this.requireWrite(userId, serverId);
+    // checked before the preview is taken off the server, so an offline agent does not lose it
+    if (!this.agentWs.isOnline(serverId)) throw new ServiceUnavailableException("the server's agent is offline");
+    // one approval runs once: the preview is taken off the server in the same step that checks it
+    const claimed = await this.prisma.server.updateMany({
+      where: { id: serverId, cleanupAskFirst: true, bulkProtected: false, cleanupPending: { path: ["preparedAt"], equals: preparedAt } },
+      data: { cleanupPending: Prisma.DbNull },
+    });
+    if (claimed.count !== 1) throw new ConflictException("no cleanup with this preview is waiting for approval; reload and look again");
+    await this.audit.log({ actor: userId, action: "server.cleanup.approve", target: serverId });
+    return this.runner.runCleanup(serverId, userId);
+  }
+
+  /** Drop the waiting preview; nothing is removed. The next scheduled run prepares a new one. */
+  async dismiss(userId: string, serverId: string): Promise<void> {
+    await this.requireWrite(userId, serverId);
+    await this.prisma.server.update({ where: { id: serverId }, data: { cleanupPending: Prisma.DbNull } });
+    await this.audit.log({ actor: userId, action: "server.cleanup.dismiss", target: serverId });
   }
 
   async setConfig(userId: string, serverId: string, cfg: CleanupConfigInput): Promise<void> {
@@ -105,6 +149,9 @@ export class CleanupService {
         cleanupEnabled: cfg.enabled,
         // An operator made this choice (UI, API or fleet bulk): never let a default-on backfill override it.
         cleanupExplicit: true,
+        ...(cfg.askFirst !== undefined ? { cleanupAskFirst: cfg.askFirst } : {}),
+        // a changed setting makes a waiting preview stale (it may now remove more than it showed): the next run prepares it again
+        cleanupPending: Prisma.DbNull,
         ...(cfg.intervalHours !== undefined ? { cleanupIntervalHours: cfg.intervalHours } : {}),
         ...(cfg.cron !== undefined ? { cleanupCron: cfg.cron } : {}),
         ...(cfg.thresholdPct !== undefined ? { cleanupThresholdPct: cfg.thresholdPct } : {}),
@@ -127,17 +174,19 @@ export class CleanupService {
     }
   }
 
-  private async requireWrite(userId: string, serverId: string): Promise<void> {
+  private async requireWrite(userId: string, serverId: string) {
     const server = await this.prisma.server.findUnique({ where: { id: serverId } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "servers:ops");
+    return server;
   }
 
-  private async requireRead(userId: string, serverId: string): Promise<void> {
+  private async requireRead(userId: string, serverId: string) {
     const server = await this.prisma.server.findUnique({ where: { id: serverId } });
     if (!server) throw new NotFoundException("server not found");
     if (!(await this.access.teamRole(userId, server.teamId))) {
       throw new ForbiddenException("not a member of this team");
     }
+    return server;
   }
 }

@@ -27,6 +27,7 @@ import { ScopesGuard } from "../api-tokens/scopes.guard";
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { CleanupService } from "./cleanup.service";
+import { CleanupPreviewSchema, CleanupStateSchema } from "./cleanup-preview";
 import { GpuInventoryService } from "./gpu-inventory.service";
 import { GpuReportSchema } from "./gpu-inventory";
 import { ServerScanService } from "./server-scan.service";
@@ -41,6 +42,8 @@ import { ContainerLogStreamGuard } from "./container-log-stream.guard";
 import {
   CleanupConfigInput,
   CleanupConfigSchema,
+  CleanupApproveInput,
+  CleanupApproveSchema,
   ContainerActionInput,
   ContainerActionSchema,
   CreateLogDrainInput,
@@ -399,6 +402,38 @@ export class ServerOpsController {
   @HttpCode(200)
   cleanupNow(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.cleanup.cleanupNow(user.userId, id);
+  }
+
+  // "Ask first" mode and the preview that waits for approval; any team member, like disk-usage.
+  @Get("cleanup/state")
+  @ApiZodResponse(CleanupStateSchema)
+  cleanupState(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.cleanup.state(user.userId, id);
+  }
+
+  // What "Clean now" would remove; runs read-only commands on the server.
+  @Post("cleanup/preview")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodResponse(CleanupPreviewSchema)
+  cleanupPreview(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.cleanup.preview(user.userId, id);
+  }
+
+  @Post("cleanup/approve")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodBody(CleanupApproveSchema)
+  cleanupApprove(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(CleanupApproveSchema)) body: CleanupApproveInput) {
+    return this.cleanup.approve(user.userId, id, body.preparedAt);
+  }
+
+  @Post("cleanup/dismiss")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  async cleanupDismiss(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    await this.cleanup.dismiss(user.userId, id);
+    return { ok: true };
   }
 
   // Read-only disk-usage breakdown (docker system df); any team member, no special scope — like proxy status.

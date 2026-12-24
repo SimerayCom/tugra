@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { Prisma, type Server } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
@@ -6,6 +7,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { scrubRestoreOutput } from "../backups/backup-script";
 import { buildCleanupScript, cleanupPruneArgs, buildJournalVacuumScript, journalVacuumArgs } from "./cleanup-script";
 import { onHostNamespaces } from "../common/host-exec";
+import { buildCleanupPreviewScript, buildJournalUsageScript, toCleanupPreview, type CleanupPreview } from "./cleanup-preview";
 
 const CLEANUP_TIMEOUT_MS = 300_000;
 
@@ -25,6 +27,38 @@ export class CleanupRunnerService {
       .catch(() => null);
     if (!m || m.diskTotal <= 0n) return null;
     return (Number(m.diskUsed) / Number(m.diskTotal)) * 100;
+  }
+
+  /** What a cleanup of this server would remove now. Read-only; throws when docker cannot be asked. */
+  async preview(server: Pick<Server, "id" | "cleanupVolumes" | "cleanupCacheKeepGb" | "cleanupJournalKeepMb">, now: Date = new Date()): Promise<CleanupPreview> {
+    const r = await this.agentWs.sendCommand(server.id, buildCleanupPreviewScript({ volumes: server.cleanupVolumes }), "cleanup", 60_000);
+    if (r.exitCode !== 0) throw new Error("could not read what a cleanup would remove");
+    // the journal lives on the host; when it cannot be read its estimate is left unknown
+    const journal = await this.agentWs
+      .sendCommand(server.id, onHostNamespaces(buildJournalUsageScript(), { deadlineSec: 55 }), "cleanup", 60_000)
+      .then((j) => (j.exitCode === 0 ? j.output : null))
+      .catch(() => null);
+    return toCleanupPreview({ output: r.output, journalOutput: journal, volumes: server.cleanupVolumes, cacheKeepGb: server.cleanupCacheKeepGb, journalKeepMb: server.cleanupJournalKeepMb, now });
+  }
+
+  private async prepareApproval(server: Server, actor: string): Promise<{ ok: boolean; reclaimed: string; output: string }> {
+    let preview: CleanupPreview;
+    try {
+      preview = await this.preview(server);
+    } catch {
+      // told like a cleanup that failed: a disk that fills up must not go unnoticed because the server asks first
+      const output = "could not prepare the cleanup for approval; nothing was removed";
+      await this.audit.log({ actor, action: "server.cleanup", target: server.id, meta: { ok: false, skipped: false, reclaimed: "", error: output } });
+      await this.notifications
+        .fireForEvent(server.teamId, "docker_cleanup_failed", { serverId: server.id, serverName: server.name, reclaimed: "", errorTail: output })
+        .catch(() => undefined);
+      return { ok: false, reclaimed: "", output };
+    }
+    // only while the server is still in "ask first"
+    await this.prisma.server.updateMany({ where: { id: server.id, cleanupAskFirst: true }, data: { cleanupPending: preview } });
+    // recorded once, not at every tick that refreshes the figures
+    if (!server.cleanupPending) await this.audit.log({ actor, action: "server.cleanup.waiting", target: server.id });
+    return { ok: true, reclaimed: "", output: "skipped: waiting for approval" };
   }
 
   /**
@@ -47,6 +81,8 @@ export class CleanupRunnerService {
     if (!server) throw new Error("server not found");
     // A protected server is cleaned only when someone asks for it on its page.
     if ((actor === "scheduler" || actor === "threshold") && server.bulkProtected) return { ok: true, reclaimed: "", output: "skipped: this server is protected from automatic cleanup" };
+    // "Ask first": the schedule and the disk trigger remove nothing, they prepare what a person then approves or dismisses.
+    if ((actor === "scheduler" || actor === "threshold") && server.cleanupAskFirst) return this.prepareApproval(server, actor);
     if (opts.respectThreshold && server.cleanupThresholdPct != null) {
       const pct = await this.currentDiskPct(serverId);
       if (pct != null && pct < server.cleanupThresholdPct) {
@@ -96,7 +132,8 @@ export class CleanupRunnerService {
     // actually ran — a failed or errored attempt leaves the previous timestamp intact.
     if (ok) {
       await this.prisma.server
-        .update({ where: { id: serverId }, data: { lastCleanupAt: new Date() } })
+        // a cleanup that ran leaves nothing to approve
+        .update({ where: { id: serverId }, data: { lastCleanupAt: new Date(), ...(server.cleanupPending ? { cleanupPending: Prisma.DbNull } : {}) } })
         .catch(() => undefined);
     }
     // Record every real attempt with its outcome, so there is a per-run history (ok / reclaimed / error tail).

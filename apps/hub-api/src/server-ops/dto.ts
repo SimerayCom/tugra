@@ -16,6 +16,8 @@ export const CleanupConfigSchema = z.object({
   // Extra trigger: a cleanup also runs when disk usage % reaches this (at most hourly), on top of the schedule; null clears it.
   thresholdPct: z.number().int().min(1).max(100).nullable().optional(),
   volumes: z.boolean().optional(),
+  // true = the schedule and the disk trigger only prepare a preview and wait for a person to approve it; absent = unchanged.
+  askFirst: z.boolean().optional(),
   // The server's own limits; null = the defaults (10 GB of build cache, 500 MB of journal); absent = unchanged.
   cacheKeepGb: z.number().int().min(1).max(500).nullable().optional(),
   journalKeepMb: z.number().int().min(50).max(20_000).nullable().optional(),
@@ -23,6 +25,10 @@ export const CleanupConfigSchema = z.object({
   imagesKeep: z.number().int().min(2).max(20).nullable().optional(),
 });
 export type CleanupConfigInput = z.infer<typeof CleanupConfigSchema>;
+
+/** Approve the waiting cleanup: the time of the preview the person saw. */
+export const CleanupApproveSchema = z.object({ preparedAt: z.string().datetime() });
+export type CleanupApproveInput = z.infer<typeof CleanupApproveSchema>;
 
 // Apply the same cleanup schedule to many servers at once (fleet bulk op).
 export const CleanupConfigBulkSchema = CleanupConfigSchema.extend({

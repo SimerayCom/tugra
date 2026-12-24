@@ -74,3 +74,37 @@ describe("FleetJobsService staged runs", () => {
     expect(end.haltedReason).toMatch(/failed/);
   });
 });
+
+describe("FleetJobsService list", () => {
+  function setRedis() {
+    const base = memRedis();
+    const sets = new Map<string, Set<string>>();
+    return {
+      ...base,
+      sadd: async (k: string, v: string) => void (sets.get(k) ?? sets.set(k, new Set()).get(k)!).add(v),
+      srem: async (k: string, v: string) => void sets.get(k)?.delete(v),
+      smembers: async (k: string) => [...(sets.get(k) ?? [])],
+      expire: async () => undefined,
+    };
+  }
+
+  it("lists only the caller's own jobs, without server lines or results", async () => {
+    const svc = new FleetJobsService(setRedis() as never);
+    const mine = await svc.start({ kind: "patch-check", userId: "u1", targets: ["a"], skipped: [], limit: 1, run: async () => ({ secret: "x" }) });
+    await svc.startStaged({ kind: "patch-apply", userId: "u2", stages: [["b"]], skipped: [], run: async () => 1, gate: async () => null });
+    await tick();
+    const list = await svc.list("u1");
+    expect(list.map((j) => j.id)).toEqual([mine.id]);
+    expect(list[0]).toMatchObject({ kind: "patch-check", total: 1, done: 1, failed: 0 });
+    expect(list[0]).not.toHaveProperty("items");
+    expect(list[0]).not.toHaveProperty("userId");
+  });
+
+  it("drops a job that has expired from the list", async () => {
+    const redis = setRedis();
+    const svc = new FleetJobsService(redis as never);
+    await redis.sadd("fleet:jobs:user:u1", "gone");
+    expect(await svc.list("u1")).toEqual([]);
+    expect(await redis.smembers("fleet:jobs:user:u1")).toEqual([]);
+  });
+});
