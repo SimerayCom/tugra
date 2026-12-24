@@ -108015,6 +108015,7 @@
                         "security-opt",
                         "host-bind",
                         "host-file-read",
+                        "log-driver",
                         "foreign-network",
                         "foreign-volume",
                         "image-tag",

@@ -1,3 +1,4 @@
+import { logDriverProblem, logOptionProblem } from "./log-driver-safety";
 import { BadRequestException } from "@nestjs/common";
 import { SAFE_CAPS, isSensitivePath } from "./compose-safety";
 import { tokenizeDockerOptions, type HostMount } from "./deploy-script";
@@ -50,7 +51,7 @@ export function validateHostMounts(mounts: unknown): HostMount[] {
 const VALUE_FLAGS = new Set([
   "-v", "--volume", "--volumes-from", "--mount", "--device", "--device-cgroup-rule", "--cap-add",
   "--network", "--net", "--pid", "--ipc", "--uts", "--userns", "--cgroupns",
-  "--security-opt", "--cgroup-parent", "--label", "-l", "--volume-driver", "--env", "-e",
+  "--security-opt", "--cgroup-parent", "--label", "-l", "--volume-driver", "--env", "-e", "--log-driver", "--log-opt",
   // names the container answers to (see reserved-names.ts)
   "--hostname", "-h", "--network-alias", "--net-alias", "--link", "--add-host", "--domainname", "--dns-search",
 ]);
@@ -302,6 +303,19 @@ export function dockerOptionMounts(raw: string | null | undefined): { volumes: s
   return { volumes: [...volumes], hostPaths: [...hostPaths], unreadable };
 }
 
+/** Are these options accepted only because of the proxy-label grant? Options refused for another reason are not the grant's to clear. */
+export function needsProxyLabelGrant(raw: string | null | undefined, opts: { allowPrivileged?: boolean; appId?: string } = {}): boolean {
+  const accepted = (allowProxyLabels: boolean): boolean => {
+    try {
+      assertSafeDockerOptions(raw, { ...opts, allowProxyLabels });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return !accepted(false) && accepted(true);
+}
+
 export function assertSafeDockerOptions(raw: string | null | undefined, opts: { allowPrivileged?: boolean; allowProxyLabels?: boolean; appId?: string } = {}): void {
   if (!raw || !raw.trim()) return;
   // Host-escape / privilege class is RELAXED only when the INSTANCE OWNER opted this app in
@@ -437,6 +451,13 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
           if (f.key === "volume-opt") throw disallowed(`--mount volume-opt (a volume driver option can bind any host path; ${OWNER_ONLY})`);
           if (f.key === "volume-driver" && f.value !== "local") throw disallowed(`--mount volume-driver (a volume driver can reach any storage of the server; ${OWNER_ONLY})`);
         }
+        break;
+      }
+      case "--log-driver":
+      case "--log-opt": {
+        if (allow) break;
+        const problem = name === "--log-driver" ? logDriverProblem(val) : logOptionProblem(val.split("=")[0]);
+        if (problem) throw disallowed(`${name}: ${problem}`);
         break;
       }
       case "--security-opt":

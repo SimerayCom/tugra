@@ -69716,7 +69716,7 @@ export interface operations {
             content: {
                 "application/json": {
                     appId: string;
-                    rules: ("docker-socket" | "host-plugin" | "privileged" | "host-namespace" | "dangerous-cap" | "host-device" | "security-opt" | "host-bind" | "host-file-read" | "foreign-network" | "foreign-volume" | "image-tag" | "reserved-label" | "build-escape")[];
+                    rules: ("docker-socket" | "host-plugin" | "privileged" | "host-namespace" | "dangerous-cap" | "host-device" | "security-opt" | "host-bind" | "host-file-read" | "log-driver" | "foreign-network" | "foreign-volume" | "image-tag" | "reserved-label" | "build-escape")[];
                     reason: string;
                     days: number;
                 };

@@ -170,6 +170,17 @@ describe("LogDrainService", () => {
     expect(JSON.stringify(out)).not.toMatch(/secret|enc:k|options|containers/);
   });
 
+  it("a stored token does not follow the drain to another host; a CloudWatch key follows its region", async () => {
+    const run = (existing: Record<string, unknown>, dto: Record<string, unknown>) => {
+      const update = jest.fn(async ({ data }: { data: object }) => ({ ...row(existing), ...data }));
+      const prisma = { logDrain: { findUnique: jest.fn().mockResolvedValue(row(existing)), findFirst: jest.fn().mockResolvedValue(row(existing)), update, findMany: jest.fn().mockResolvedValue([]) }, server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) } };
+      return make(prisma as never, okAccess()).svc.update("u1", "d1", dto as never);
+    };
+    await expect(run({ authTokenEnc: "enc:k" }, { endpoint: "https://y" })).rejects.toThrow(/enter the token again/);
+    const cw = { type: "cloudwatch", endpoint: "https://logs.eu-west-1.amazonaws.com", authTokenEnc: "enc:k", options: { region: "eu-west-1", logGroup: "/tugra/prod", accessKeyId: "AKIDEXAMPLE" } };
+    await expect(run(cw, { options: { ...cw.options, region: "us-east-1" } })).resolves.toBeDefined();
+  });
+
   it("listApps needs servers:ops", async () => {
     const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) } } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockRejectedValue(new ForbiddenException("nope")) } as unknown as TeamAccessService;

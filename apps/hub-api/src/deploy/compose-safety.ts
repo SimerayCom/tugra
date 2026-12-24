@@ -1,3 +1,4 @@
+import { logDriverProblem, logOptionProblem } from "./log-driver-safety";
 import { posix } from "node:path";
 import { BadRequestException } from "@nestjs/common";
 import { parseComposeYaml } from "./compose-yaml";
@@ -241,8 +242,12 @@ function checkVolume(v: unknown, gitCloneRoot: string | null, opts: SafeComposeO
   } else if (v && typeof v === "object") {
     // Long syntax: only a bind exposes a host path; a named volume / tmpfs / npipe does not.
     const type = (v as { type?: unknown }).type;
-    if (type != null && type !== "bind") return;
     source = (v as { source?: unknown }).source;
+    // The files of an image: another app's own image holds its code, like `image:` (see foreignOwnedImage).
+    if (type === "image" && typeof source === "string" && foreignOwnedImage(source, appIdOfProject(opts.project))) {
+      violate(`volume of the image "${showKey(source)}", a Tugra-owned image namespace (the private local image of the hub or of another app)`);
+    }
+    if (type != null && type !== "bind") return;
   }
   if (typeof source !== "string" || source === "") return; // a named volume (no leading `/`) is fine
   // compose expands a leading `~` to the agent user's home: never a bind a tenant may name.
@@ -588,6 +593,17 @@ function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: 
     if (!SAFE_SECURITY_OPT.some((re) => re.test(v)) && !allow(`security_opt:${v}`)) violate("security_opt (only no-new-privileges, SELinux label user/role/type/level and the default AppArmor profile are accepted)");
   }
   for (const v of toArray(svc.volumes)) checkVolume(v, gitCloneRoot, opts, allow);
+  if (!opts.allowHostBinds) checkLogging(svc.logging);
+}
+
+/** `logging:` see log-driver-safety.ts. */
+function checkLogging(logging: unknown): void {
+  if (logging == null) return;
+  if (typeof logging !== "object" || Array.isArray(logging)) return violate("logging (unexpected shape)");
+  const { driver, options } = logging as { driver?: unknown; options?: unknown };
+  const names = options && typeof options === "object" ? (Array.isArray(options) ? options.map((o) => String(o).split("=")[0]) : Object.keys(options)) : [];
+  const problem = (driver == null || driver === "" ? null : logDriverProblem(String(driver))) ?? names.map(logOptionProblem).find(Boolean);
+  if (problem) violate(problem);
 }
 
 /** The KEY-LEVEL gate on its own (top-level allowlist + service-key allowlist + hook / develop checks), WITHOUT the
@@ -631,6 +647,10 @@ export function collectTemplateExceptions(catalogCompose: string): string[] {
   }
   return [...new Set(collect)].sort();
 }
+
+/** Does this exception hand over the server (a container engine's socket, `privileged`, a host namespace, a strong capability)? A plain host file
+ *  or folder a template names (`/etc/localtime`) and NET_ADMIN, which stays inside the container's own network, do not. */
+export const exceptionGivesHost = (exception: string): boolean => !/^[^|]*\|(?:bind:(?!.*\.sock$)|cap_add:NET_ADMIN$)/.test(exception);
 
 /** Options for assertSafeCompose. */
 export interface SafeComposeOpts {

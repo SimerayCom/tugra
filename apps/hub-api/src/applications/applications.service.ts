@@ -122,7 +122,7 @@ import {
 } from "../deploy/deploy-script";
 import { parseCustomCert, certCoversHost } from "./custom-cert";
 import { carriedSshKey, generateEd25519DeployKey, type CarriedSshKey } from "../git-sources/ssh-keygen";
-import { assertSafeDockerOptions, dockerOptionLabels, validateHostMounts } from "../deploy/docker-options-safety";
+import { assertSafeDockerOptions, dockerOptionLabels, needsProxyLabelGrant, validateHostMounts } from "../deploy/docker-options-safety";
 import { hostBindsOf, nestedHostBind } from "../deploy/host-bind-guard";
 import { assertSafeCustomLabels } from "../deploy/custom-labels";
 import { buildAppliedLabels } from "./applied-labels";
@@ -160,7 +160,7 @@ import { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { publicManifest, toManifest, validateConfigMountServiceName, validateConfigMountTarget, validateInstallFields, type FormField, type PublicManifest } from "../templates/template-manifest";
 import { resolveVariables } from "../templates/template-resolver";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
-import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions, evaluateComposePolicy } from "../deploy/compose-safety";
+import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions, evaluateComposePolicy, exceptionGivesHost } from "../deploy/compose-safety";
 import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
 import { parseAppCarry, parseCarryServices, sameCarry, type ComposeCarry } from "../deploy/compose-carry";
 import { foreignOwnedImage } from "../deploy/owned-image";
@@ -1018,6 +1018,7 @@ export class ApplicationsService {
     // A copy would be a compose app with no file (the adopted files live on the host and belong to the one project).
     if (adoptedCompose(src)) throw new BadRequestException("a stack adopted in place can't be cloned");
     await this.access.requirePermission(userId, src.teamId, "apps:config");
+    if (src.templateSlug && isTrustedTemplateCompose(src)) await this.assertMayRunTemplate(userId, src.teamId, src.templateSlug);
     // Target environment: the source's own by default, or a chosen one that must be in the same team
     // (environment clone places the copy in a new environment).
     const environmentId = input.environmentId ?? src.environmentId;
@@ -1045,11 +1046,7 @@ export class ApplicationsService {
     // uses traefik.* labels deploys only after the instance owner allows them for the clone.
     let proxyOptionsDropped = false;
     if (!src.allowPrivilegedDockerOptions && src.allowProxyLabels && src.dockerOptions) {
-      try {
-        assertSafeDockerOptions(src.dockerOptions);
-      } catch {
-        proxyOptionsDropped = true;
-      }
+      proxyOptionsDropped = needsProxyLabelGrant(src.dockerOptions, { appId: src.id });
     }
     if (proxyOptionsDropped || (src.allowProxyLabels && src.source === "COMPOSE")) warnings.push("proxy_labels_not_granted");
     // Custom container labels are not privilege-bearing, so (unlike dockerOptions) they carry over to a classic or
@@ -1352,6 +1349,7 @@ export class ApplicationsService {
     const server = await this.prisma.server.findUnique({ where: { id: input.serverId } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "apps:config");
+    if (!input.composeOverride) await this.assertMayRunTemplate(userId, server.teamId, slug);
     if (input.environmentId) await this.assertEnvInTeam(input.environmentId, server.teamId);
     const environmentId =
       input.environmentId ?? (await this.teamDefaults.resolveDefaultEnvironmentId(server.teamId));
@@ -5410,11 +5408,7 @@ export class ApplicationsService {
     if (!app) throw new NotFoundException("app not found");
     let clearedOptions = false;
     if (!allow && app.dockerOptions) {
-      try {
-        assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, appId: app.id });
-      } catch {
-        clearedOptions = true;
-      }
+      clearedOptions = needsProxyLabelGrant(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, appId: app.id });
     }
     await this.prisma.application.update({ where: { id }, data: { allowProxyLabels: allow, ...(clearedOptions ? { dockerOptions: null } : {}) } });
     await this.audit.log({ actor: ownerId, action: "app.allow_proxy_labels.update", target: id, meta: { allow, clearedOptions } });
@@ -5543,7 +5537,7 @@ export class ApplicationsService {
     if (app.source !== "COMPOSE") throw new BadRequestException("not a compose app");
     if (adoptedCompose(app)) throw new BadRequestException("this stack was adopted from files on the server; edit them there (Tugra runs them as they are)");
     // The volumes a converted stack keeps (an explicit `name:` of its old project's volume) are allowed exactly as the deploy allows them.
-    assertSafeCompose(composeFile, { keptVolumeNames: app.composeKeptVolumes ?? [], allowProxyLabels: app.allowProxyLabels });
+    assertSafeCompose(composeFile, { keptVolumeNames: app.composeKeptVolumes ?? [], allowProxyLabels: app.allowProxyLabels, allowHostBinds: !!app.allowPrivilegedDockerOptions });
     // A saved deploy hook targets one service: refuse a file that drops it (the hook would fail every deploy).
     if ((app.preDeployCommand || app.postDeployCommand) && app.composeHookService && !composeServiceNames(composeFile).includes(app.composeHookService)) {
       throw new BadRequestException(`the compose file removes service "${app.composeHookService}" used by a deploy hook`);
@@ -5879,7 +5873,7 @@ export class ApplicationsService {
       if (gitCompose) {
         // Display-only: the real assertSafeCompose still gates the deploy. A `${VAR}` bind can show a false warning.
         try {
-          assertSafeCompose(rendered.compose, { gitCloneRoot: composePreviewCloneRoot(app), project: composeProject({ id: app.id }), allowProxyLabels: app.allowProxyLabels, hubNetworks: [] });
+          assertSafeCompose(rendered.compose, { gitCloneRoot: composePreviewCloneRoot(app), project: composeProject({ id: app.id }), allowProxyLabels: app.allowProxyLabels, allowHostBinds: !!app.allowPrivilegedDockerOptions, hubNetworks: [] });
         } catch (e) {
           if (e instanceof BadRequestException) warnings.push(e.message);
           else throw e;
@@ -7609,6 +7603,14 @@ export class ApplicationsService {
   }
 
   /** The directives the CATALOG template for `slug` legitimately carries (see collectTemplateExceptions), memoised per catalog text. */
+  /**
+   * A template with exceptions (the Docker socket, `privileged`, a host namespace: Portainer, Dozzle...) gives whoever uses the app the server.
+   * So it takes the permission that already gives that, a shell, and not only the one to set up apps.
+   */
+  private async assertMayRunTemplate(userId: string, teamId: string, slug: string): Promise<void> {
+    if (this.templateExceptionsFor(slug).some(exceptionGivesHost)) await this.access.requirePermission(userId, teamId, "terminal");
+  }
+
   private templateExceptionsFor(slug: string): string[] {
     const src = this.catalog.get(slug)?.composeFile;
     if (!src) return [];

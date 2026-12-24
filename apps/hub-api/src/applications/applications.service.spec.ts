@@ -2758,6 +2758,10 @@ describe("ApplicationsService", () => {
       const keep = setup({ allowProxyLabels: true, dockerOptions: "--dns 1.1.1.1" });
       await keep.svc.setAllowProxyLabels("owner", "app1", false);
       expect(keep.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowProxyLabels: false } });
+      // refused for a reason of its own: not this grant's to delete (the next deploy says why)
+      const other = setup({ allowProxyLabels: true, dockerOptions: "--log-driver syslog" });
+      await other.svc.setAllowProxyLabels("owner", "app1", false);
+      expect(other.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowProxyLabels: false } });
       const on = setup({ allowProxyLabels: false, dockerOptions: null });
       await on.svc.setAllowProxyLabels("owner", "app1", true);
       expect(on.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowProxyLabels: true } });
@@ -2768,6 +2772,14 @@ describe("ApplicationsService", () => {
       const t = setup({ allowPrivilegedDockerOptions: true, allowProxyLabels: true, dockerOptions: route });
       await t.svc.setAllowPrivilegedDockerOptions("owner", "app1", false);
       expect(t.update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { allowPrivilegedDockerOptions: false } });
+    });
+
+    it("a compose file with another log driver is saved only with the owner's grant; the grant still lets no host directive in", async () => {
+      const compose = "services:\n  web:\n    image: nginx:1\n    logging: { driver: syslog }\n";
+      const base = { source: "COMPOSE", composeAdopt: null, preDeployCommand: null, postDeployCommand: null };
+      await expect(setup({ ...base, allowPrivilegedDockerOptions: false }).svc.setComposeFile("u1", "app1", compose)).rejects.toThrow(/log driver/);
+      await expect(setup({ ...base, allowPrivilegedDockerOptions: true }).svc.setComposeFile("u1", "app1", compose)).resolves.toBeUndefined();
+      await expect(setup({ ...base, allowPrivilegedDockerOptions: true }).svc.setComposeFile("u1", "app1", `${compose}    privileged: true\n`)).rejects.toThrow(/privileged/);
     });
 
     it("a compose file with traefik.* labels is saved only with the grant (tugra.* never)", async () => {
@@ -4140,6 +4152,26 @@ describe("ApplicationsService", () => {
     await expect(svc.createFromTemplate("u1", "nope", { name: "x", serverId: "s1" })).rejects.toThrow(
       /template not found/,
     );
+  });
+
+  it("a template that hands over the server takes the shell permission as well, installed or cloned", async () => {
+    const create = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ ...app, ...data, id: "n1", createdAt: new Date() }));
+    const find = jest.fn();
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http", proxyBind: "public" }) }, application: { create, findUnique: find } } as unknown as PrismaService;
+    const requirePermission = jest.fn(async (_u: string, _t: string, p: string) => {
+      if (p === "terminal") throw new ForbiddenException("terminal needed");
+    });
+    const access = { requirePermission, membershipPermissions: jest.fn().mockResolvedValue(OWNER_PERMS()) } as unknown as TeamAccessService;
+    const svc = make(prisma, access, {} as AgentWsServer);
+    await expect(svc.createFromTemplate("u1", "portainer", { name: "p", serverId: "s1" })).rejects.toThrow("terminal needed");
+    expect(create).not.toHaveBeenCalled();
+    await svc.createFromTemplate("u1", "wordpress", { name: "blog", serverId: "s1" });
+    await svc.createFromTemplate("u1", "immich", { name: "photos", serverId: "s1" }); // binds /etc/localtime only
+    expect(create).toHaveBeenCalledTimes(2);
+    // the copy keeps the provenance of the template, so it keeps its exceptions
+    const composeFile = "services:\n  portainer:\n    image: x\n";
+    find.mockResolvedValue({ ...app, source: "COMPOSE", templateSlug: "portainer", composeFile, templateComposeHashes: [composeContentHash(composeFile)] });
+    await expect(svc.clone("u1", "app1", {})).rejects.toThrow("terminal needed");
   });
 
   it("creates a COMPOSE app from a template with generated secrets in env", async () => {

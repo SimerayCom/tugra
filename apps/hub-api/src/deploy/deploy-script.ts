@@ -402,6 +402,19 @@ export function dockerfileArgSteps(src: string, out: string, keys: string[]): st
 }
 
 /**
+ * The Dockerfile of an untrusted clone must be a file OF the clone. A committed symlink, the file itself or a folder on its way
+ * (`docs -> /etc/tugra`), would otherwise have the agent read a file of the server as a Dockerfile and print it in the build log.
+ * Resolved the way the base directory is; a path that cannot be resolved stops the build. `cloneDir` is the repository root.
+ */
+export function dockerfileInCloneSteps(src: string, cloneDir: string): string[] {
+  return [
+    `TUGRA_DF=$(readlink -f ${shq(src)} 2>/dev/null || realpath ${shq(src)} 2>/dev/null) || TUGRA_DF=""`,
+    `if [ -z "$TUGRA_DF" ] || [ ! -f "$TUGRA_DF" ]; then echo "TUGRA: Dockerfile not found"; exit 1; fi`,
+    `case "$TUGRA_DF" in "$(cd ${shq(cloneDir)} && pwd -P)"/*) ;; *) echo "TUGRA: the Dockerfile resolves outside the repository - refusing to read it"; exit 1;; esac`,
+  ];
+}
+
+/**
  * BuildKit looks for `<dockerfile>.dockerignore` next to the file given with `-f`. A copy of the Dockerfile therefore needs its
  * own copy of that file: without it, what the file excludes from the build context goes into the image. A symlink is refused
  * like a symlinked Dockerfile.
@@ -1546,6 +1559,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...(hasHidden && !secretKeys.length ? secretsDirPrelude() : []),
         ...injNote,
         ...inlineWrite,
+        ...(ip ? [] : dockerfileInCloneSteps(srcDf, bd)),
         ...argWrite,
         ...ignoreWrite,
         ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
