@@ -37,7 +37,22 @@ describe("moveOffStageOf", () => {
   });
 });
 
+describe("a server with nothing of Coolify left", () => {
+  it("is done after a verified takeover, never before one, and only while that check is the newest state", () => {
+    expect(moveOffStageOf(row({ takeover: "VERIFIED", cleanup: "READY", nothingLeft: true }))).toBe("done");
+    expect(moveOffStageOf(row({ takeover: "VERIFIED", cleanup: "READY" }))).toBe("cleanup");
+    expect(moveOffStageOf(row({ takeover: "SWAPPED", cleanup: "READY", nothingLeft: true }))).toBe("takeover");
+    expect(moveOffStageOf(row({ takeover: "VERIFIED", cleanup: "INCOMPLETE", nothingLeft: true }))).toBe("cleanup");
+  });
+});
+
 describe("moveOffSteps", () => {
+  it("Coolify is not ready to be shut down while it manages a server Tugra does not know", () => {
+    const done = [row({ stage: "done" })];
+    expect(moveOffSteps(done, noMoves, "x", { host: 0, runs: 0, unlinked: 2 })[3].done).toBe(0);
+    expect(moveOffSteps(done, noMoves, "x", { host: 0, runs: 0, unlinked: 0 })[3].done).toBe(1);
+  });
+
   it("counts only Coolify servers that are not the hub", () => {
     const rows = [
       row({ stage: "done" }),

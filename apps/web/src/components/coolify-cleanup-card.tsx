@@ -127,8 +127,55 @@ export function CoolifyCleanupCard({ serverId, serverName, online, teamId }: { s
   };
 
   if (!shown) return null;
+  // once the server is cleaned, what was checked and removed is history: folded away. What is still on the server stays in view
+  const cleaned = v?.status === "CLEANED";
+  const checklist = (
+    <>
+      {v && v.completeness.length > 0 && (
+        <>
+          <h4 style={{ margin: "16px 0 4px", fontSize: 13 }}>{t("coolifyCleanup.checklistTitle")}</h4>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>{v.completeness.map((r) => <ChecklistRow key={r.kind} row={r} busy={busy} onWaive={online ? (items) => check.mutate(items) : undefined} />)}</ul>
+          <p style={{ ...dim, margin: "8px 0 0", color: v.complete ? "var(--c-g)" : "var(--c-am)" }}>{v.complete ? t("coolifyCleanup.complete") : t("coolifyCleanup.incompleteNote")}</p>
+        </>
+      )}
+    </>
+  );
+  const keptList = kept.length > 0 && (
+    <>
+      <div style={{ ...dim, marginTop: 10 }}>{t("coolifyCleanup.keptTitle")}</div>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>{kept.map((r) => <RemnantRow key={`${r.kind}:${r.name}`} r={r} />)}</ul>
+    </>
+  );
+  const lists = (
+    <>
+      {v && v.status !== "CHECKING" && v.completeness.length > 0 && (
+        <>
+          <h4 style={{ margin: "16px 0 4px", fontSize: 13 }}>{t("coolifyCleanup.listTitle")}</h4>
+          {v.remnants.length === 0 && <p style={dim}>{t("coolifyCleanup.listNone")}</p>}
+          {removable.length > 0 && (
+            <>
+              <div style={{ ...dim, marginTop: 6 }}>{t("coolifyCleanup.removeTitle")}</div>
+              <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>{removable.map((r) => <RemnantRow key={`${r.kind}:${r.name}`} r={r} />)}</ul>
+            </>
+          )}
+          {!cleaned && keptList}
+        </>
+      )}
+
+      {v && v.results.length > 0 && (
+        <ul style={{ listStyle: "none", margin: "12px 0 0", padding: 0 }}>
+          {v.results.map((r) => (
+            <li key={`${r.kind}:${r.name}`} style={li}>
+              <Badge tone={RESULT_TONE[r.code]}>{t(`coolifyCleanup.result.${r.code}`)}</Badge>
+              <span className="mono" style={mono}>{r.name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
   return (
-    <SectionCard title={t("coolifyCleanup.title")} desc={t("coolifyCleanup.subtitle")} right={v ? needsRead ? <Badge tone="muted">{t("coolifyCleanup.needsRead")}</Badge> : <Badge tone={STATUS_TONE[v.status]}>{t(`coolifyCleanup.status.${v.status}`)}</Badge> : undefined}>
+    <SectionCard title={t("coolifyCleanup.title")} desc={cleaned ? undefined : t("coolifyCleanup.subtitle")} right={v ? needsRead ? <Badge tone="muted">{t("coolifyCleanup.needsRead")}</Badge> : <Badge tone={STATUS_TONE[v.status]}>{t(`coolifyCleanup.status.${v.status}`)}</Badge> : undefined}>
       <p style={{ ...dim, margin: "0 0 10px" }}>{t("coolifyCleanup.intro")}</p>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <Btn variant={v ? "ghost" : "primary"} disabled={!online || busy || !!guard} loading={check.isPending} onClick={() => check.mutate([])} style={{ minHeight: 44 }}>
@@ -166,44 +213,15 @@ export function CoolifyCleanupCard({ serverId, serverName, online, teamId }: { s
       )}
       {v?.failureCode && !needsRead && <p role="alert" style={{ color: "var(--c-r)", fontSize: 12.5, margin: "10px 0 0" }}>{t(cleanupFailureKey(v.failureCode) ?? "coolifyCleanup.failure.conflict")}</p>}
 
-      {v && v.completeness.length > 0 && (
-        <>
-          <h4 style={{ margin: "16px 0 4px", fontSize: 13 }}>{t("coolifyCleanup.checklistTitle")}</h4>
-          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>{v.completeness.map((r) => <ChecklistRow key={r.kind} row={r} busy={busy} onWaive={online ? (items) => check.mutate(items) : undefined} />)}</ul>
-          <p style={{ ...dim, margin: "8px 0 0", color: v.complete ? "var(--c-g)" : "var(--c-am)" }}>{v.complete ? t("coolifyCleanup.complete") : t("coolifyCleanup.incompleteNote")}</p>
-        </>
-      )}
-
+      {!cleaned && checklist}
       {v && (v.complete || v.status === "CLEANED") && <CoolifyRetireSection serverId={serverId} serverName={serverName} online={online} />}
-
-      {v && v.status !== "CHECKING" && v.completeness.length > 0 && (
-        <>
-          <h4 style={{ margin: "16px 0 4px", fontSize: 13 }}>{t("coolifyCleanup.listTitle")}</h4>
-          {v.remnants.length === 0 && <p style={dim}>{t("coolifyCleanup.listNone")}</p>}
-          {removable.length > 0 && (
-            <>
-              <div style={{ ...dim, marginTop: 6 }}>{t("coolifyCleanup.removeTitle")}</div>
-              <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>{removable.map((r) => <RemnantRow key={`${r.kind}:${r.name}`} r={r} />)}</ul>
-            </>
-          )}
-          {kept.length > 0 && (
-            <>
-              <div style={{ ...dim, marginTop: 10 }}>{t("coolifyCleanup.keptTitle")}</div>
-              <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>{kept.map((r) => <RemnantRow key={`${r.kind}:${r.name}`} r={r} />)}</ul>
-            </>
-          )}
-        </>
-      )}
-
-      {v && v.results.length > 0 && (
-        <ul style={{ listStyle: "none", margin: "12px 0 0", padding: 0 }}>
-          {v.results.map((r) => (
-            <li key={`${r.kind}:${r.name}`} style={li}>
-              <Badge tone={RESULT_TONE[r.code]}>{t(`coolifyCleanup.result.${r.code}`)}</Badge>
-              <span className="mono" style={mono}>{r.name}</span>
-            </li>
-          ))}
-        </ul>
+      {cleaned ? keptList : lists}
+      {cleaned && (
+        <details data-testid="cleanup-details" style={{ marginTop: 12 }}>
+          <summary style={{ cursor: "pointer", fontSize: 12.5, minHeight: 44, display: "flex", alignItems: "center" }}>{t("coolifyCleanup.details")}</summary>
+          {checklist}
+          {lists}
+        </details>
       )}
     </SectionCard>
   );

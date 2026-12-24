@@ -123,6 +123,15 @@ describe("CoolifyHostCard", () => {
     expect(screen.getByTestId("line-takeover").querySelector("a")?.getAttribute("href")).toBe("/import/inplace?serverId=s1");
   });
 
+  it("a server that is done is one line", async () => {
+    vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue(view([row({ stage: "done", takeover: "VERIFIED", cleanup: "CLEANED" })]));
+    show();
+    const card = await screen.findByTestId("coolify-host-card");
+    expect(card.querySelectorAll("li")).toHaveLength(1);
+    expect(card.textContent).toMatch(/Coolify is cleaned off this server/);
+    expect(screen.queryByText(/Where this server stands/)).toBeNull();
+  });
+
   it("an offline agent is shown as such", async () => {
     vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue(view([row({ agentOnline: false, stage: "agent" })], hub({ serverId: "hubid" })));
     show();

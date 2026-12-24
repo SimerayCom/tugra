@@ -37,6 +37,7 @@
   "needsReadLink": "Read this Coolify",
   "check": "Check this server",
   "recheck": "Check again",
+  "details": "What was checked and removed",
   "checking": "Checking...",
   "intro": "Nothing is removed by checking. Docker volumes are never listed for removal. In Coolify, never delete a moved resource with \"Delete volumes\" ticked: Tugra runs on that data.",
   "listNone": "Coolify left nothing to remove here.",

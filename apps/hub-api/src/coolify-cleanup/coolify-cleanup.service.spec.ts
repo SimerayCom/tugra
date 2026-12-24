@@ -464,6 +464,14 @@ describe("CoolifyCleanupService.confirm", () => {
     expect(t.scans.refresh).toHaveBeenCalledWith("s1", "cleanup");
   });
 
+  it("an unreadable scan after the removal is never CLEANED, and what was removed is still in the audit log", async () => {
+    const { t, v } = await ready({ scripts: afterRemoval("TUGRA_CU_R|container|coolify-proxy|ok\nTUGRA_CU_R|network|coolify|ok\nTUGRA_CU_DONE\n", "TUGRA_CU_BEGIN\n") });
+    await t.svc.confirm("u1", v.id, { confirm: "edge-box", listHash: v.listHash! });
+    await t.svc.settled(v.id);
+    expect(await t.svc.get("u1", v.id)).toMatchObject({ status: "FAILED", failureCode: "scan_unreadable" });
+    expect(t.audits.filter((a) => a.action === "coolify.cleanup.remove")).toHaveLength(2);
+  });
+
   // Tugra runs on an alias of Coolify's volume (an in-place takeover): removing Coolify's last container would leave the volume unused, so Coolify's
   // own cleanup (`docker volume prune -af`) or "Delete volumes" would delete the data under Tugra. The volume is pinned first; a pin that cannot be
   // made removes nothing.

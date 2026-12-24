@@ -87,8 +87,8 @@ function ManagedLines({ row, teamId, hubServerId, hubTeamId }: { row: MoveOffSer
           {t("coolifyCleanup.needsRead")}
         </Line>
       ) : (
-        <Line testId="line-cleanup" name={t("coolifyMove.line.cleanup.label")} tone={row.cleanup === "none" ? "muted" : row.cleanup === "CLEANED" ? "ok" : row.cleanup === "FAILED" ? "danger" : "warn"}>
-          {row.cleanup === "none" ? t("coolifyMove.line.cleanup.none") : t(`coolifyCleanup.status.${row.cleanup}`)}
+        <Line testId="line-cleanup" name={t("coolifyMove.line.cleanup.label")} tone={row.cleanup === "none" ? "muted" : row.cleanup === "CLEANED" || (row.cleanup === "READY" && row.nothingLeft) ? "ok" : row.cleanup === "FAILED" ? "danger" : "warn"}>
+          {row.cleanup === "none" ? t("coolifyMove.line.cleanup.none") : row.cleanup === "READY" && row.nothingLeft ? t("coolifyMove.line.cleanup.nothingLeft") : t(`coolifyCleanup.status.${row.cleanup}`)}
         </Line>
       )}
       <Line testId="line-next" name={t("coolifyMove.line.next.label")} tone={STAGE_TONE[row.stage]}>
@@ -111,7 +111,7 @@ export function CoolifyHostCard({ serverId, serverName, teamId, role }: { server
   if (!allowed || !q.data || !row || (!row.coolify && !row.isCoolifyHub)) return null;
   const hub = q.data.hub && q.data.hub.serverId === serverId ? q.data.hub : null;
   return (
-    <SectionCard title={t("coolifyMove.card.title")} desc={t("coolifyMove.card.desc")} right={<LinkBtn href={MOVE_OFF_HREF} variant="ghost">{t("coolifyMove.card.open")}</LinkBtn>}>
+    <SectionCard title={t("coolifyMove.card.title")} desc={row.stage === "done" ? undefined : t("coolifyMove.card.desc")} right={<LinkBtn href={MOVE_OFF_HREF} variant={row.stage === "done" ? "ghost" : "primary"}>{t("coolifyMove.card.open")}</LinkBtn>}>
       <ul style={{ listStyle: "none", margin: 0, padding: 0 }} data-testid="coolify-host-card">
         {row.isCoolifyHub ? (
           hub ? (
@@ -121,6 +121,10 @@ export function CoolifyHostCard({ serverId, serverName, teamId, role }: { server
               {t("coolifyMove.line.hubLast")}
             </Line>
           )
+        ) : row.stage === "done" ? (
+          <Line testId="line-next" name={t("coolifyMove.line.next.label")} tone={STAGE_TONE.done}>
+            {t("coolifyMove.stage.done")}
+          </Line>
         ) : (
           <ManagedLines row={row} teamId={teamId} hubServerId={q.data.hub?.serverId ?? null} hubTeamId={q.data.hub?.teamId ?? null} />
         )}

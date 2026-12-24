@@ -153,7 +153,7 @@ export class CoolifyMoveService {
       this.prisma.server.findMany({ where: { teamId }, select: { id: true, name: true, status: true }, orderBy: { name: "asc" } }),
       this.readableInventories(userId),
       this.prisma.coolifyTakeover.findMany({ where: { teamId }, select: { serverId: true, status: true }, orderBy: { createdAt: "desc" }, distinct: ["serverId"] }),
-      this.prisma.coolifyCleanup.findMany({ where: { teamId }, select: { serverId: true, status: true, failureCode: true }, orderBy: { createdAt: "desc" }, distinct: ["serverId"] }),
+      this.prisma.coolifyCleanup.findMany({ where: { teamId }, select: { serverId: true, status: true, failureCode: true, remnants: true }, orderBy: { createdAt: "desc" }, distinct: ["serverId"] }),
       this.prisma.migrationCampaign.findMany({ where: ownSessions.length > 0 ? { OR: [{ teamId }, { actorId: userId, sessionId: { in: ownSessions.map((x) => x.id) } }] } : { teamId }, select: { id: true, teamId: true, label: true, status: true, plan: true, createdAt: true }, orderBy: { createdAt: "desc" }, take: CAMPAIGN_SCAN }),
       this.prisma.projectMove.findMany({ where: { teamId }, select: { phase: true }, orderBy: { createdAt: "desc" }, take: MOVE_SCAN }),
     ]);
@@ -179,6 +179,8 @@ export class CoolifyMoveService {
     const cleanupOf = new Map(cleanups.map((c) => [c.serverId, c.status]));
     const cleanupFailureOf = new Map(cleanups.map((c) => [c.serverId, c.status === "FAILED" ? (c.failureCode ?? null) : null]));
 
+    const nothingLeft = new Set(cleanups.filter((c) => c.status === "READY" && Array.isArray(c.remnants) && c.remnants.length === 0).map((c) => c.serverId));
+
     const rows: MoveOffServerRow[] = servers.map((s) => {
       const base = {
         serverId: s.id,
@@ -188,6 +190,7 @@ export class CoolifyMoveService {
         isCoolifyHub: hubIds.has(s.id),
         takeover: (takeoverOf.get(s.id) ?? "none") as MoveOffServerRow["takeover"],
         cleanup: (cleanupOf.get(s.id) ?? "none") as MoveOffServerRow["cleanup"],
+        ...(nothingLeft.has(s.id) && { nothingLeft: true }),
       };
       return { ...base, cleanupFailure: cleanupFailureOf.get(s.id) ?? null, stage: moveOffStageOf(base) };
     });
@@ -210,7 +213,7 @@ export class CoolifyMoveService {
     }));
 
     const hub = hubInv ? await this.hubOf(hubInv, rows, unlinked, now, knownBy) : null;
-    const left: MoveOffLeft = { host: hubInv ? await this.hostLeft(hubInv) : null, runs: await this.runsLeft(campaignRows) };
+    const left: MoveOffLeft = { host: hubInv ? await this.hostLeft(hubInv) : null, runs: await this.runsLeft(campaignRows), unlinked: hub?.unlinkedServers || undefined };
     return { teamId, hub, servers: rows, campaigns: campaignsOut, projectMoves, left, steps: moveOffSteps(rows, projectMoves, hub?.readAt ?? null, left) };
   }
 

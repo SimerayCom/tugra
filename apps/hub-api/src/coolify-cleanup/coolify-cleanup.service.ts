@@ -166,7 +166,9 @@ export class CoolifyCleanupService {
     // A fresh look: the checklist must still be complete and the list the very one the owner confirmed.
     const found = await this.resolveCoolify(userId, server);
     const knownUuids = found.knownUuids;
-    const raw = await this.scan(row.serverId);
+    const raw = await this.scan(row.serverId).catch((e: unknown) => {
+      throw e instanceof ScanError ? conflict("scan_unreadable", "the list could not be read from the server: nothing was removed") : e;
+    });
     // what the owner left out on purpose at the check stays left out
     const waived = ((row.completeness as unknown as CompletenessRow[] | null) ?? []).flatMap((r) => (r.waived ?? []).map((w) => `${r.kind}:${w}`)).filter(isWaivable);
     const { rows, complete, completeUuids } = await this.judge(server, found, raw, waived);
@@ -218,8 +220,8 @@ export class CoolifyCleanupService {
         return { removal, verify };
       });
       results = items.length ? parseRemoveOutput(out.removal.output, items) : [];
-      after = classifyScan(parseScan(out.verify.output), { knownUuids, completeUuids }).remnants;
       for (const r of results) await this.audit.log({ actor: userId, action: "coolify.cleanup.remove", target: serverId, meta: { cleanupId: id, kind: r.kind, name: r.name, code: r.code } });
+      after = classifyScan(parseScan(out.verify.output), { knownUuids, completeUuids }).remnants;
       const confirmed = new Set(items.map((i) => `${i.kind}:${i.name}`));
       const left = removable(after);
       if (results.some((r) => r.code !== "ok" && r.code !== "absent") || left.some((r) => confirmed.has(`${r.kind}:${r.name}`))) failureCode = "partial";

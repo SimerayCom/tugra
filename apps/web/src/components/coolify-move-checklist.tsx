@@ -72,8 +72,8 @@ function ServerList({ rows, step, teamId, hubServerId, hubTeamId }: { rows: Move
               {r.takeover === "none" ? t("coolifyMove.line.takeover.none") : t(`coolifyInPlace.status.${r.takeover}`)}
             </Badge>
           ) : (
-            <Badge tone={r.cleanup === "none" ? "muted" : r.cleanup === "CLEANED" ? "ok" : r.cleanup === "FAILED" ? "danger" : "warn"}>
-              {r.cleanup === "none" ? t("coolifyMove.line.cleanup.none") : t(`coolifyCleanup.status.${r.cleanup}`)}
+            <Badge tone={r.cleanup === "none" ? "muted" : r.cleanup === "CLEANED" || (r.cleanup === "READY" && r.nothingLeft) ? "ok" : r.cleanup === "FAILED" ? "danger" : "warn"}>
+              {r.cleanup === "none" ? t("coolifyMove.line.cleanup.none") : r.cleanup === "READY" && r.nothingLeft ? t("coolifyMove.line.cleanup.nothingLeft") : t(`coolifyCleanup.status.${r.cleanup}`)}
             </Badge>
           )}
           <span style={{ fontSize: 12, color: "var(--c-tx3)", flexBasis: "100%" }}>{t(`coolifyMove.stage.${r.stage}`)}</span>

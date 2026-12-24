@@ -55,12 +55,13 @@ export function currentStep(v: MoveOffStatusView): MoveOffStep {
 }
 
 /** What still stands between the owner and shutting Coolify down, in the order to deal with it. Empty = ready. Counts only, never names. */
-export type ShutdownBlocker = { kind: "servers"; count: number } | { kind: "host"; count: number } | { kind: "hostUnread" } | { kind: "runs"; count: number } | { kind: "moves"; count: number };
+export type ShutdownBlocker = { kind: "servers"; count: number } | { kind: "unlinked"; count: number } | { kind: "host"; count: number } | { kind: "hostUnread" } | { kind: "runs"; count: number } | { kind: "moves"; count: number };
 
 export function shutdownBlockers(v: MoveOffStatusView): ShutdownBlocker[] {
   const out: ShutdownBlocker[] = [];
   const servers = coolifyRows(v.servers).filter((r) => r.stage !== "done").length;
   if (servers > 0) out.push({ kind: "servers", count: servers });
+  if (v.hub?.unlinkedServers) out.push({ kind: "unlinked", count: v.hub.unlinkedServers });
   // apps and databases on the Coolify host's own machine have no row above and no in-place takeover: they are copied to another server first
   if (v.left.host === null) out.push({ kind: "hostUnread" });
   else if (v.left.host > 0) out.push({ kind: "host", count: v.left.host });
@@ -69,7 +70,7 @@ export function shutdownBlockers(v: MoveOffStatusView): ShutdownBlocker[] {
   return out;
 }
 
-/** Shutting Coolify down is offered only when every managed server is cleaned, nothing runs on the Coolify host any more and every campaign run is complete. */
+/** Shutting Coolify down is offered only when every managed server is known here and cleaned, nothing runs on the Coolify host any more and every campaign run is complete. */
 export function readyToShutDown(v: MoveOffStatusView): boolean {
   return v.hub !== null && v.hub.readAt !== null && shutdownBlockers(v).length === 0;
 }

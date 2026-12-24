@@ -56,6 +56,7 @@
     "cleanup": {
       "label": "Clean up Coolify",
       "none": "Not checked",
+      "nothingLeft": "Nothing left",
       "open": "Open"
     },
     "agent": {
@@ -148,6 +149,7 @@
     "blocker": {
       "servers": "{count} servers still need work in steps A and B.",
       "host": "{count} apps, databases or services still run on the Coolify host itself. Copy them to another server first.",
+      "unlinked": "{count} of Coolify's servers are not matched to a server here, so Tugra cannot say whether they were moved.",
       "hostUnread": "Read the Coolify again so Tugra can see what still runs on the host.",
       "runs": "{count} campaign runs are not complete yet.",
       "moves": "{count} project moves are still running."

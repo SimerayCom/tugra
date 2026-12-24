@@ -157,6 +157,26 @@ describe("CoolifyCleanupCard", () => {
     off();
   });
 
+  it("a cleaned server folds away what was checked and removed; before that everything is open", async () => {
+    vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(view({ status: "CLEANED" }));
+    show();
+    const details = (await screen.findByTestId("cleanup-details")) as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(details.querySelector("ul")).toBeTruthy();
+    expect(details.querySelector('[data-testid="coolify-retire"]')).toBeNull();
+    // what is still on the server, and the warning about Coolify's own delete, stay in view
+    expect(details.textContent).not.toContain("/data/coolify/backups");
+    expect(screen.getByText("/data/coolify/backups")).toBeTruthy();
+    expect(screen.getByText(/Tugra runs on/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+    cleanup();
+    qc.clear();
+    vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(view());
+    show();
+    await screen.findByRole("button", { name: "Remove" });
+    expect(screen.queryByTestId("cleanup-details")).toBeNull();
+  });
+
   it("cancelling the dialog sends nothing", async () => {
     vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(view());
     const confirm = vi.spyOn(api, "coolifyCleanupConfirm").mockResolvedValue(view());

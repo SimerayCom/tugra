@@ -23,6 +23,21 @@ describe("the scan script", () => {
   });
 });
 
+describe("the scan script when Docker does not answer", () => {
+  it("a failed listing is unreadable, never a server with nothing left", () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "scan-fail-")));
+    try {
+      writeFileSync(join(base, "docker"), '#!/bin/sh\ncase "$*" in "$FAIL"*) exit 1;; esac\nexit 0\n');
+      chmodSync(join(base, "docker"), 0o755);
+      const scanOf = (FAIL: string) => spawnSync("sh", ["-c", buildScanScript().split("/data/coolify").join(join(base, "none"))], { env: { PATH: `${base}:/usr/bin:/bin`, FAIL }, encoding: "utf8" }).stdout;
+      expect(parseScan(scanOf("nothing"))).toEqual(scan());
+      for (const f of ["ps -a --format", "network ls", "volume ls --format", "image ls", "ps -aq", "volume ls -q"]) expect(() => parseScan(scanOf(f))).toThrow(ScanError);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the scan script on a fake /data/coolify: what counts as the owner's data", () => {
   it("marks a resource directory as data when it holds anything besides compose files and .env", () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), "scan-lab-")));

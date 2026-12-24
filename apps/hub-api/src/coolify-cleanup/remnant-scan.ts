@@ -38,14 +38,15 @@ export function buildScanScript(): string {
     "# Tugra: list what Coolify left on this server. Read-only: it changes nothing.",
     `command -v docker >/dev/null 2>&1 || { echo ${SCAN_NO_DOCKER}; exit 0; }`,
     `echo ${SCAN_BEGIN}`,
-    `docker ps -a --format 'TUGRA_CU_C|{{.Names}}|{{.Image}}|{{.State}}|{{.Label "coolify.managed"}}' 2>/dev/null`,
-    `for n in $(docker network ls --format '{{.Name}}' 2>/dev/null); do c=$(docker network inspect -f '{{len .Containers}}' "$n" 2>/dev/null); echo "TUGRA_CU_N|$n|\${c:-?}"; done`,
-    `docker volume ls --format 'TUGRA_CU_V|{{.Name}}' 2>/dev/null`,
-    `docker image ls --format 'TUGRA_CU_I|{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}' 2>/dev/null`,
-    `for id in $(docker ps -aq 2>/dev/null); do docker inspect -f 'TUGRA_CU_M|{{.Name}}|{{range .Mounts}}{{.Source}};{{end}}' "$id" 2>/dev/null; done`,
+    // A listing Docker did not answer ends the script before its last line, which makes the whole scan unreadable: an empty list means nothing is there.
+    `docker ps -a --format 'TUGRA_CU_C|{{.Names}}|{{.Image}}|{{.State}}|{{.Label "coolify.managed"}}' 2>/dev/null || exit 1`,
+    `l=$(docker network ls --format '{{.Name}}' 2>/dev/null) || exit 1; for n in $l; do c=$(docker network inspect -f '{{len .Containers}}' "$n" 2>/dev/null); echo "TUGRA_CU_N|$n|\${c:-?}"; done`,
+    `docker volume ls --format 'TUGRA_CU_V|{{.Name}}' 2>/dev/null || exit 1`,
+    `docker image ls --format 'TUGRA_CU_I|{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}' 2>/dev/null || exit 1`,
+    `l=$(docker ps -aq 2>/dev/null) || exit 1; for id in $l; do docker inspect -f 'TUGRA_CU_M|{{.Name}}|{{range .Mounts}}{{.Source}};{{end}}' "$id" 2>/dev/null; done`,
     // A local volume that is a bind on a host folder (the in-place takeover makes one of every folder a Coolify container bound): a container
     // using it shows the volume's own mountpoint, not the folder, so the folder behind it is read here and counts as in use.
-    `for v in $(docker volume ls -q 2>/dev/null); do d=$(docker volume inspect -f '{{index .Options "device"}}' "$v" 2>/dev/null); case "$d" in /*) echo "TUGRA_CU_B|$v|$d";; esac; done`,
+    `l=$(docker volume ls -q 2>/dev/null) || exit 1; for v in $l; do d=$(docker volume inspect -f '{{index .Options "device"}}' "$v" 2>/dev/null); case "$d" in /*) echo "TUGRA_CU_B|$v|$d";; esac; done`,
     `if [ -d ${COOLIFY_ROOT} ]; then`,
     `  for d in ${COOLIFY_ROOT}/* ${COOLIFY_ROOT}/applications/* ${COOLIFY_ROOT}/services/* ${COOLIFY_ROOT}/databases/*; do`,
     `    [ -e "$d" ] || [ -L "$d" ] || continue`,

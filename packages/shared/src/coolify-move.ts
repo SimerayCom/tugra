@@ -24,6 +24,8 @@ export interface MoveOffServerRow {
   cleanup: CleanupStatus | "none";
   /** The stored failure code of that newest cleanup when it failed (a stable code, never a message); null otherwise. */
   cleanupFailure?: string | null;
+  /** The newest cleanup check is complete and found nothing of Coolify left on the server: there is nothing to clean. */
+  nothingLeft?: boolean;
   stage: MoveOffServerStage;
 }
 
@@ -80,12 +82,14 @@ export interface MoveOffStepProgress {
 
 /**
  * What can still depend on Coolify besides the servers it manages: the apps, databases and services that still run on the Coolify host's own
- * machine (read from the last Coolify read; null = it could not be read, so nobody can say none is left), and the campaign runs that are not
- * COMPLETED (a campaign that planned runs counts the ones that never started too).
+ * machine (read from the last Coolify read; null = it could not be read, so nobody can say none is left), the servers it manages that Tugra
+ * does not know, and the campaign runs that are not COMPLETED (a campaign that planned runs counts the ones that never started too).
  */
 export interface MoveOffLeft {
   host: number | null;
   runs: number;
+  /** Servers Coolify manages that are not matched to one here, so nobody can say they were moved. Absent on an older hub. */
+  unlinked?: number;
 }
 
 export interface MoveOffStatusView {
@@ -105,10 +109,10 @@ const TAKEN_OVER: readonly string[] = ["VERIFIED"];
 const MOVE_ACTIVE: readonly string[] = ["QUEUED", "PRECHECK", "MOVING", "VERIFYING", "CUTOVER", "ROLLING_BACK"];
 
 /** Where a server stands. Pure: the hub and the tests share it. */
-export function moveOffStageOf(r: Pick<MoveOffServerRow, "agentOnline" | "coolify" | "isCoolifyHub" | "takeover" | "cleanup">): MoveOffServerStage {
+export function moveOffStageOf(r: Pick<MoveOffServerRow, "agentOnline" | "coolify" | "isCoolifyHub" | "takeover" | "cleanup" | "nothingLeft">): MoveOffServerStage {
   if (r.isCoolifyHub) return "hub";
   if (!r.coolify) return "not_coolify";
-  if (r.cleanup === "CLEANED") return "done";
+  if (r.cleanup === "CLEANED" || (r.cleanup === "READY" && r.nothingLeft && TAKEN_OVER.includes(r.takeover))) return "done";
   if (!r.agentOnline) return "agent";
   if (TAKEN_OVER.includes(r.takeover)) return "cleanup";
   return "takeover";
@@ -120,7 +124,7 @@ export function moveOffSteps(servers: readonly MoveOffServerRow[], moves: MoveOf
   const taken = movers.filter((s) => s.stage === "cleanup" || s.stage === "done").length;
   const cleaned = movers.filter((s) => s.stage === "done").length;
   // A host-only Coolify (no managed server) has no row to clean: it settles once nothing is left on the host and no campaign run is open.
-  const settled = hubReadAt !== null && cleaned === movers.length && left.host === 0 && left.runs === 0;
+  const settled = hubReadAt !== null && cleaned === movers.length && left.host === 0 && left.runs === 0 && !left.unlinked;
   return [
     { step: "takeover", done: taken, total: movers.length, complete: movers.length > 0 && taken === movers.length },
     { step: "cleanup", done: cleaned, total: movers.length, complete: movers.length > 0 && cleaned === movers.length },

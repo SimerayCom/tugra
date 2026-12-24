@@ -61,6 +61,14 @@ describe("CoolifyMoveChecklist", () => {
     await waitFor(() => expect(spy.mock.calls.map((c) => c[0]).sort()).toEqual(["t1", "t2"]));
   });
 
+  it("a checked server with nothing of Coolify left says so, and an unmatched server keeps the shutdown closed", async () => {
+    const v = view();
+    vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue({ ...v, hub: { ...v.hub!, unlinkedServers: 2 }, servers: [row({ serverId: "a", name: "alpha", stage: "done", takeover: "VERIFIED", cleanup: "READY", nothingLeft: true })] });
+    wrap(<CoolifyMoveChecklist />);
+    expect(within(await screen.findByTestId("row-cleanup-a")).getByText("Nothing left")).toBeTruthy();
+    expect(screen.getByTestId("shutdown-blocker-unlinked").textContent).toMatch(/^2 of Coolify's servers are not matched/);
+  });
+
   it("walks the four steps A to D with a count for each and marks the one to work on", async () => {
     vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue(view());
     wrap(<CoolifyMoveChecklist />);

@@ -13,7 +13,7 @@ interface Fx {
   /** Teams the user is an owner or admin of besides t1 (where another team's Coolify host may sit). */
   otherTeams?: string[];
   takeovers?: Array<{ serverId: string; status: string }>;
-  cleanups?: Array<{ serverId: string; status: string; failureCode?: string | null }>;
+  cleanups?: Array<{ serverId: string; status: string; failureCode?: string | null; remnants?: unknown[] }>;
   sessions?: Array<{ id: string }>;
   campaigns?: Array<{ id: string; teamId?: string; label: string; status: string; plan: unknown; createdAt: Date }>;
   moves?: Array<{ phase: string }>;
@@ -95,6 +95,13 @@ describe("CoolifyMoveService.status", () => {
     expect(stage).toEqual({ hub: "hub", a: "done", b: "takeover", c: "agent", d: "not_coolify", e: "not_coolify" });
     expect(v.steps.map((s) => [s.step, s.done, s.total])).toEqual([["takeover", 1, 3], ["cleanup", 1, 3], ["consolidate", 0, 0], ["shutdown", 0, 1]]);
     expect(v.hub).toMatchObject({ serverId: "hub", name: "coolify-hub", knownServers: 5, secrets: "none", secretsExpiresAt: null, ssh: null });
+  });
+
+  it("a check that found nothing of Coolify left counts as cleaned; one that found something does not", async () => {
+    const servers = [{ id: "a", name: "a", status: "ONLINE" }, { id: "b", name: "b", status: "ONLINE" }];
+    const takeovers = [{ serverId: "a", status: "VERIFIED" }, { serverId: "b", status: "VERIFIED" }];
+    const v = await make({ servers, takeovers, cleanups: [{ serverId: "a", status: "READY", failureCode: null, remnants: [] }, { serverId: "b", status: "READY", failureCode: null, remnants: [{ kind: "network", name: "coolify" }] }] }).svc.status("u1", "t1", NOW);
+    expect(v.servers.map((s) => s.stage)).toEqual(["done", "cleanup"]);
   });
 
   it("carries the stored failure code of a failed cleanup so the screen can tell 'read the Coolify first' from a real failure", async () => {
@@ -188,7 +195,7 @@ describe("CoolifyMoveService.status", () => {
     it("counts the apps and databases that still run on the Coolify host itself (the box that is shut down), not those on managed servers", async () => {
       const m = make({ servers: hubServers, inventories: inv(snapOf()) });
       const v = await m.svc.status("u1", "t1", NOW);
-      expect(v.left).toEqual({ host: 2, runs: 0 });
+      expect(v.left).toEqual({ host: 2, runs: 0, unlinked: 1 });
       expect(v.steps.find((s) => s.step === "shutdown")?.done).toBe(0);
     });
     it("one that was copied to another server no longer counts; a copy on the host's own machine still does", async () => {
@@ -201,7 +208,13 @@ describe("CoolifyMoveService.status", () => {
       });
       const v = await m.svc.status("u1", "t1", NOW);
       expect(v.left.host).toBe(1);
-      const done = await make({ servers: hubServers, inventories: inv(snapOf()), tasks: [{ itemRef: `app:srv:${uuidA}`, resourceId: "ta", resourceType: "application" }, { itemRef: `database:srv:${uuidB}`, resourceId: "tb", resourceType: "database" }], tugraApps: [{ id: "ta", serverId: "elsewhere" }], tugraDbs: [{ id: "tb", serverId: "elsewhere" }] }).svc.status("u1", "t1", NOW);
+      const gone = (snapshot: unknown) =>
+        make({ servers: hubServers, inventories: inv(snapshot), tasks: [{ itemRef: `app:srv:${uuidA}`, resourceId: "ta", resourceType: "application" }, { itemRef: `database:srv:${uuidB}`, resourceId: "tb", resourceType: "database" }], tugraApps: [{ id: "ta", serverId: "elsewhere" }], tugraDbs: [{ id: "tb", serverId: "elsewhere" }] }).svc.status("u1", "t1", NOW);
+      // Coolify still manages a server that is not here: it is not shut down yet
+      const open = await gone(snapOf());
+      expect(open.left).toEqual({ host: 0, runs: 0, unlinked: 1 });
+      expect(open.steps.find((s) => s.step === "shutdown")?.done).toBe(0);
+      const done = await gone(snapOf({ servers: [{ id: "1", ip: "10.0.0.1", isLocal: true }] }));
       expect(done.left).toEqual({ host: 0, runs: 0 });
       // a host-only Coolify (no managed server) with nothing left on the host settles step D
       expect(done.steps.find((s) => s.step === "shutdown")?.done).toBe(1);
@@ -223,7 +236,7 @@ describe("CoolifyMoveService.status", () => {
         completedRuns: [{ teamId: "t1", campaign: "wave-1" }, { teamId: "t1", campaign: "wave-1" }],
       });
       const v = await m.svc.status("u1", "t1", NOW);
-      expect(v.left).toEqual({ host: 0, runs: 2 }); // wave-1: 3 planned, 2 complete -> 1; wave-3: never run -> 1
+      expect(v.left).toEqual({ host: 0, runs: 2, unlinked: 1 }); // wave-1: 3 planned, 2 complete -> 1; wave-3: never run -> 1
       expect(v.steps.find((s) => s.step === "shutdown")?.done).toBe(0);
       expect(m.prisma.migrationRun.findMany.mock.calls[0][0].where).toMatchObject({ dryRun: false, status: "COMPLETED" });
     });
@@ -301,7 +314,7 @@ describe("CoolifyMoveService.status", () => {
     expect(selected(m.prisma.server.findMany)).toEqual(["id", "name", "status"]);
     expect(selected(m.prisma.coolifyInventory.findMany)).toEqual(["serverId", "teamId", "readAt", "counts", "serverLinks", "snapshot", "server"]);
     expect(selected(m.prisma.coolifyTakeover.findMany)).toEqual(["serverId", "status"]);
-    expect(selected(m.prisma.coolifyCleanup.findMany)).toEqual(["serverId", "status", "failureCode"]);
+    expect(selected(m.prisma.coolifyCleanup.findMany)).toEqual(["serverId", "status", "failureCode", "remnants"]);
     expect(selected(m.prisma.coolifySshTarget.findMany)).toEqual(["state"]);
     for (const c of m.prisma.coolifyHostGrant.findFirst.mock.calls) {
       const sel = Object.keys(c[0].select);
