@@ -5,6 +5,7 @@
  * Nothing silently disappears: a flag Tugra cannot carry for this app is DROPPED and reported by key name; a line
  * break on a name that cannot be a multiline variable FAILS the task loudly (it used to corrupt the env file).
  */
+import { BUILD_FLAG_TOTAL_MAX_BYTES } from "../common/env-flags";
 import { BUILD_KEY_RE, isHostExportSafeKey } from "../common/env-key";
 
 export interface SourceEnvFlags {
@@ -64,6 +65,19 @@ export function mapSourceEnvFlags(
       // a value that really has a line break is handled (loudly) by autoFlagMultiline below
     }
     if (Object.keys(kept).length) out[k] = kept;
+  }
+  // Over the total a build takes, create() refuses the whole app: variables stay at runtime only, and are named: the
+  // largest first, those the source gives to the build alone last.
+  const size = (k: string) => Buffer.byteLength(`${k}=${values[k]}`, "utf8");
+  const atBuild = Object.keys(out).filter((k) => out[k].buildTime).sort((a, b) => Number(out[a].runtime !== false) - Number(out[b].runtime !== false) || size(a) - size(b));
+  let total = atBuild.reduce((n, k) => n + size(k), 0);
+  while (total > BUILD_FLAG_TOTAL_MAX_BYTES) {
+    const k = atBuild.pop() as string;
+    total -= size(k);
+    const { buildTime: _build, runtime, ...rest } = out[k]; // off at runtime needs the build flag
+    if (Object.keys(rest).length) out[k] = rest;
+    else delete out[k];
+    drop(k, "build time", `build-time variables total at most ${BUILD_FLAG_TOTAL_MAX_BYTES / 1024} KiB${runtime === false ? "; it was build-only and is now set in the container instead" : ""}`);
   }
   return { flags: autoFlagMultiline(values, out), warnings };
 }

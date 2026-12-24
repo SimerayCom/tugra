@@ -1,3 +1,4 @@
+import { normalizeFlags, validateEnvFlags } from "../common/env-flags";
 import { autoFlagMultiline, mapSourceEnvFlags } from "./env-auto-flags";
 
 describe("autoFlagMultiline", () => {
@@ -58,5 +59,27 @@ describe("mapSourceEnvFlags", () => {
   it("flags for keys without a value are ignored; no flags and no line breaks is empty", () => {
     expect(mapSourceEnvFlags({ A: "1" }, { GONE: { multiline: true } }, "GIT")).toEqual({ flags: {}, warnings: [] });
     expect(mapSourceEnvFlags({ A: "1" }, undefined, "GIT")).toEqual({ flags: {}, warnings: [] });
+  });
+});
+
+describe("mapSourceEnvFlags: more build-time text than a build can take", () => {
+  it("the largest variables stay runtime-only and are named, instead of the whole app being refused", () => {
+    const values = { BIG: "x".repeat(40 * 1024), BIG2: "y".repeat(20 * 1024), VITE_A: "1", ONLY: "2" };
+    const all = { BIG: { buildTime: true, runtime: false }, BIG2: { buildTime: true, literal: true }, VITE_A: { buildTime: true }, ONLY: { buildTime: true, runtime: false } };
+    const r = mapSourceEnvFlags(values, all, "GIT");
+    // BIG is for the build alone: one the container has anyway gives way first
+    expect(r.flags).toEqual({ BIG: { buildTime: true, runtime: false }, BIG2: { literal: true }, VITE_A: { buildTime: true }, ONLY: { buildTime: true, runtime: false } });
+    expect(r.warnings).toEqual(['env var "BIG2": build time flag not carried (build-time variables total at most 48 KiB)']);
+    expect(validateEnvFlags(values, normalizeFlags(r.flags, Object.keys(values)), { source: "GIT", mode: "write" })).toEqual([]);
+  });
+  it("a build-only variable that has to give way says that the container has it now", () => {
+    const only = { buildTime: true, runtime: false };
+    const r = mapSourceEnvFlags({ A: "x".repeat(30 * 1024), B: "y".repeat(31 * 1024) }, { A: only, B: only }, "GIT");
+    expect(r.flags).toEqual({ A: only });
+    expect(r.warnings).toEqual(['env var "B": build time flag not carried (build-time variables total at most 48 KiB; it was build-only and is now set in the container instead)']);
+  });
+  it("at the limit nothing is dropped", () => {
+    const values = { A: "x".repeat(48 * 1024 - 2) };
+    expect(mapSourceEnvFlags(values, { A: { buildTime: true } }, "GIT")).toEqual({ flags: { A: { buildTime: true } }, warnings: [] });
   });
 });
