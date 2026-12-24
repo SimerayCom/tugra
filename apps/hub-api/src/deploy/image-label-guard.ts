@@ -6,6 +6,7 @@
  */
 import { shq } from "./deploy-script";
 import { composeUpGuard } from "./image-fallback";
+import { buildPolicyWriteSteps, cacheNamespaceArg } from "./build-isolation";
 
 const KEYS = `{{range $k, $v := .Config.Labels}}{{println $k}}{{end}}`;
 /** A classic container has the image's compose labels as its own; compose itself always sets them. The value is what matters: any image built by
@@ -41,6 +42,13 @@ const PULLED_AWK = [
   "END { if (s) flush() }",
 ].join(" ");
 
+/** A stack that builds: `cmd` is the same command with the source policy at `policy` in its environment (see build-isolation.ts). */
+export interface ComposeBuild {
+  app: { id: string; buildCacheSalt?: string };
+  policy: string;
+  cmd: (global?: string) => string;
+}
+
 /**
  * Puts every image of a stack on the server and checks its labels, so the `up` that follows runs with `--pull never` and no build: a registry
  * could answer the pull of `up` itself with another image than the one that was checked.
@@ -49,7 +57,7 @@ const PULLED_AWK = [
  * pre-deploy hook. Its image is pulled again on every deploy, so a migration runs in what its tag names now; one that only a profile turns on
  * is not in a plain `config` and is asked for by name.
  */
-export function composeImagesSteps(cmd: (global?: string) => string, o: { forced: boolean; build: boolean; proxyLabels?: boolean; hook?: { service: string; profiled: boolean } | null }): string[] {
+export function composeImagesSteps(cmd: (global?: string) => string, o: { forced: boolean; build: ComposeBuild | null; proxyLabels?: boolean; hook?: { service: string; profiled: boolean } | null }): string[] {
   if (o.hook?.profiled) {
     // the whole stack first, then the one service a plain `config` leaves out, with what it depends on
     return [...composeImagesSteps(cmd, { ...o, hook: null }), ...stackSteps(cmd, o, ` ${shq(o.hook.service)}`)];
@@ -57,7 +65,7 @@ export function composeImagesSteps(cmd: (global?: string) => string, o: { forced
   return stackSteps(cmd, o, "");
 }
 
-function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; build: boolean; proxyLabels?: boolean; hook?: { service: string } | null }, only: string): string[] {
+function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; build: ComposeBuild | null; proxyLabels?: boolean; hook?: { service: string } | null }, only: string): string[] {
   const pull = `${cmd("--progress plain ")}pull $TUGRA_NEED`;
   return [
     'TUGRA_NEED=""',
@@ -72,7 +80,7 @@ function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; buil
     `if [ -n "$TUGRA_NEED" ]; then`,
     o.forced ? composeUpGuard(pull) : `  ${pull}`,
     "fi",
-    ...(o.build ? [`${cmd("--progress plain ")}build${o.forced ? " ${TUGRA_PULL:+--pull} --no-cache" : ""}${only}`] : []),
+    ...(o.build ? [...buildPolicyWriteSteps(o.build.app.id, o.build.policy), `${o.build.cmd("--progress plain ")}build${o.forced ? " ${TUGRA_PULL:+--pull} --no-cache" : ""} ${cacheNamespaceArg(o.build.app).trimEnd()}${only && ` --with-dependencies${only}`}`] : []),
     `TUGRA_IMGS=$(${cmd()}config --images${only})`,
     ...imageLabelSteps("$TUGRA_IMGS", o),
   ];

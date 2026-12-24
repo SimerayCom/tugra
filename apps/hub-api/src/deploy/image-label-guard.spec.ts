@@ -93,7 +93,7 @@ describe("an app's image is checked before its running version is touched", () =
 describe("composeImagesSteps", () => {
   const cmd = (g = "") => `docker compose ${g}-p p -f f `;
   const go = (o: { forced?: boolean; build?: boolean; proxyLabels?: boolean } = {}) =>
-    run(["set -e", ...(o.forced ? composeRefreshSteps(`${cmd()}config`) : []), ...composeImagesSteps(cmd, { forced: !!o.forced, build: !!o.build, proxyLabels: o.proxyLabels }), `${cmd()}up -d --pull never`].join("\n"));
+    run(["set -e", ...(o.forced ? composeRefreshSteps(`${cmd()}config`) : []), ...composeImagesSteps(cmd, { forced: !!o.forced, build: o.build ? { app: { id: "a1" }, policy: join(d, "policy.json"), cmd } : null, proxyLabels: o.proxyLabels }), `${cmd()}up -d --pull never`].join("\n"));
   const stack = (...svc: [string, string, string?][]) => writeFileSync(join(d, "stack"), `name: p\nservices:\n${svc.map(([n, i, p]) => `  ${n}:\n    image: ${i}\n${p ? `    pull_policy: ${p}\n` : ""}`).join("")}networks:\n  default: {}\n`);
   const pulls = (log: string) => log.split("\n").filter((l) => / pull /.test(` ${l}`) && !/ up /.test(l));
 
@@ -170,7 +170,7 @@ describe("composeImagesSteps", () => {
       has(image);
       has("b:1");
       rmSync(join(d, "log"), { force: true });
-      return run(["set -e", ...composeImagesSteps(cmd, { forced: false, build: false, hook: { service: "web", profiled: false } }), `${cmd()}up`].join("\n"));
+      return run(["set -e", ...composeImagesSteps(cmd, { forced: false, build: null, hook: { service: "web", profiled: false } }), `${cmd()}up`].join("\n"));
     };
     served("a:1");
     expect(pulls(hook().log)).toEqual(["compose --progress plain -p p -f f pull web"]);
@@ -183,8 +183,9 @@ describe("composeImagesSteps", () => {
     expect(hook().log).not.toContain(" up");
   });
   it("a hook service that only a profile turns on is asked for by name, after the stack", () => {
-    const s = composeImagesSteps(cmd, { forced: false, build: true, hook: { service: "job", profiled: true } }).join("\n");
-    for (const part of ["config", "build", "config --images"]) expect(s.indexOf(`-f f ${part} 'job'`)).toBeGreaterThan(s.indexOf(`-f f ${part}${part === "build" ? "\n" : ")"}`));
+    const NS = " --build-arg 'BUILDKIT_CACHE_MOUNT_NS=a1'";
+    const s = composeImagesSteps(cmd, { forced: false, build: { app: { id: "a1" }, policy: "/p", cmd }, hook: { service: "job", profiled: true } }).join("\n");
+    for (const part of ["config", "build", "config --images"]) expect(s.indexOf(`-f f ${part}${part === "build" ? `${NS} --with-dependencies` : ""} 'job'`)).toBeGreaterThan(s.indexOf(`-f f ${part}${part === "build" ? `${NS}\n` : ")"}`));
   });
 });
 
@@ -200,7 +201,7 @@ describe("the compose identity of an image that `docker run` starts", () => {
     expect(check("panel", "panel").status).toBe(1);
   });
   it("compose sets these labels itself, so there they are not looked at", () => {
-    expect(composeImagesSteps((g = "") => `docker compose ${g}`, { forced: false, build: true }).join("\n")).not.toContain("com.docker.compose");
+    expect(composeImagesSteps((g = "") => `docker compose ${g}`, { forced: false, build: { app: { id: "a1" }, policy: "/p", cmd: () => "docker compose " } }).join("\n")).not.toContain("com.docker.compose");
     expect(buildRunScript({ id: "abc", name: "a", source: "GIT", gitUrl: null, buildType: "DOCKERFILE", env: {}, exposeMode: "none" } as unknown as AppSpec, "v1", false)).toContain('"com.docker.compose.project"');
   });
   it("io.tugra.* is Tugra's too", () => {

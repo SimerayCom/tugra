@@ -3749,7 +3749,7 @@ describe("ApplicationsService", () => {
     } as unknown as AgentWsServer;
     await make(prisma, access, agentWs).deploy("u1", "app1");
     expect(sentCmd).toContain('--secret id=NPM_TOKEN,src="$sd/bs_NPM_TOKEN"');
-    expect(sentCmd).toContain("DOCKER_BUILDKIT=1 docker build");
+    expect(sentCmd).toMatch(/DOCKER_BUILDKIT=1\n[^]*^docker build /m);
     expect(sentCmd).not.toContain("--build-arg 'NPM_TOKEN");
     expect(sentCmd).not.toContain("npm_x");
   });
@@ -7156,7 +7156,7 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
     // The up re-clones, re-renders and refuses unless the sha matches what the hub validated.
     const sha = createHash("sha256").update(compose, "utf8").digest("hex");
     expect(deployCalls[1].cmd).toContain(`[ "$TUGRA_SHA" = '${sha}' ]`);
-    expect(deployCalls[1].cmd).toMatch(/docker compose --progress plain -p tugra_app1 .*\/\.env build\n/);
+    expect(deployCalls[1].cmd).toMatch(/docker compose --progress plain -p tugra_app1 .*\/\.env build --build-arg 'BUILDKIT_CACHE_MOUNT_NS=[0-9a-z]+'\n/);
     expect(deployCalls[1].cmd).toContain("up -d --pull never --force-recreate");
     expect(d.depUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", commitSha: "a".repeat(40) }) }),

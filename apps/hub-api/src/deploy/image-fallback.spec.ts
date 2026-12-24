@@ -258,7 +258,7 @@ d("pull with a local fallback (real bash + fake docker)", () => {
       const g = { id: "abc", source: "COMPOSE", composePath: "docker-compose.yml", gitUrl: "https://github.com/u/r.git", gitBranch: "main", env: {}, hostPort: null, containerPort: null } as unknown as AppSpec;
       const s = buildComposeGitUpScript(g, "a".repeat(64), true);
       expect(s).toContain("TUGRA_IMGS=");
-      expect(s).toContain("build ${TUGRA_PULL:+--pull} --no-cache\n");
+      expect(s).toContain("build ${TUGRA_PULL:+--pull} --no-cache --build-arg ");
       expect(s).toContain("up -d --pull never --force-recreate --remove-orphans");
       expect(s).toContain(IMAGE_UNAVAILABLE_MARK);
       expect(buildComposeGitUpScript(g, "a".repeat(64), false)).not.toContain("TUGRA_MISSING=");

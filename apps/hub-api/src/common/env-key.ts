@@ -87,7 +87,7 @@ const HOST_DENY_EXACT = new Set([
 ]);
 
 /** Upper-cased prefixes with the same meaning (bash internals, locale, BuildKit/buildx, XDG dirs, git config injection). */
-const HOST_DENY_PREFIX = ["BASH", "LC_", "BUILDKIT_", "BUILDX_", "XDG_", "GIT_CONFIG"];
+const HOST_DENY_PREFIX = ["BASH", "LC_", "BUILDKIT_", "BUILDX_", "EXPERIMENTAL_BUILDKIT_", "XDG_", "GIT_CONFIG"];
 
 /**
  * A name that may be placed in the environment of the root `docker` / `docker compose` process (multiline and

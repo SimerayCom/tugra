@@ -203,7 +203,7 @@ describe("git compose up script with hooks", () => {
     const withReg = buildComposeGitUpScript({ ...app, registryAuth: { url: "ghcr.io", user: "bot", token: "t" } }, SHA, false, plan).split("\n");
     const order = [
       idx(withReg, "login"),
-      idx(withReg, / build$/),
+      idx(withReg, / build --build-arg /),
       idx(withReg, "docker rm -f tugra_abc_hook"),
       idx(withReg, "run --rm -T"),
       idx(withReg, " up -d "),
@@ -219,13 +219,13 @@ describe("git compose up script with hooks", () => {
   it("carries the override file and env-file (even though ps only does with a prefix) on every hook call", () => {
     const e: AppSpec = { ...app, env: { A: "1" }, serviceDomains: [{ service: "api", hostname: "a.example.com", port: 80 } as never] };
     const t = buildComposeGitUpScript(e, SHA, true, plan);
-    const hookCalls = t.split("\n").filter((l) => /docker compose/.test(l) && / build( .*--no-cache)?$|run --rm|ps -q|exec -T/.test(l));
+    const hookCalls = t.split("\n").filter((l) => /docker compose/.test(l) && / build .*--build-arg |run --rm|ps -q|exec -T/.test(l));
     expect(hookCalls.length).toBe(4);
     for (const l of hookCalls) {
       expect(l).toContain("-f /etc/tugra/compose-git/abc/override.yml");
       expect(l).toContain("--env-file /etc/tugra/compose-git/abc/.env");
     }
-    expect(t).toContain(" build ${TUGRA_PULL:+--pull} --no-cache\n");
+    expect(t).toContain(" build ${TUGRA_PULL:+--pull} --no-cache --build-arg ");
   });
 
   it("is byte-identical when hooks are unset / null", () => {

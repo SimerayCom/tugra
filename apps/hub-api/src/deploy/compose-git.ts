@@ -38,6 +38,7 @@ import { renderGuardSteps } from "./compose-render-guard";
 import { composeFileDiscoverySteps, composeFileNote, isAutoComposePath, NO_COMPOSE_FILE_MESSAGE, forFoundComposeFile, type ComposeFileChoice } from "./compose-files";
 import { COMPOSE_RENDERED_MARKER, renderedPayloadSteps } from "./compose-render";
 import { composeHookDbNetworkOverride, composeHookPostSteps, composeHookPreSteps, type ComposeHookPlan } from "./compose-hooks";
+import { buildPolicyEnv } from "./build-isolation";
 
 // Re-export the shared path helpers (defined in compose-script.ts so the lifecycle builders there can reuse
 // them without a circular import) for this module's callers and tests.
@@ -205,8 +206,12 @@ export function buildComposeGitUpScript(
   const hookOpts = { proj, files: `-f ${shq(file)} ${overrideArg}`, envArg, prefix, dbNet: hookDbYaml ? { yaml: hookDbYaml, file: overridePath.replace(/\.yml$/, ".hook-db.yml") } : null };
   // A forced deploy (`--pull always`): each image is pulled on its own first, and a registry that refuses one that is on the server never fails it.
   if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(prefix)}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}config`));
-  const stem = (global = "") => `${composeEnv(prefix)}docker compose ${global}-p ${proj} -f ${shq(file)} ${overrideArg}${envArg}`;
-  lines.push(...composeImagesSteps(stem, { forced: noCache, build: true, proxyLabels: app.allowProxyLabels, hook: hooks?.pre ? hooks : null }));
+  const stemIn = (env: string) => (global = "") => `${composeEnv(prefix)}${env}docker compose ${global}-p ${proj} -f ${shq(file)} ${overrideArg}${envArg}`;
+  const stem = stemIn("");
+  const policy = `${composeGitDir(app)}/build-sources.json`;
+  // after the app's own variables: the last one of a name wins
+  const build = { app, policy, cmd: stemIn(buildPolicyEnv(policy)) };
+  lines.push(...composeImagesSteps(stem, { forced: noCache, build, proxyLabels: app.allowProxyLabels, hook: hooks?.pre ? hooks : null }));
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
   const upCmd = `${stem("--progress plain ")}up -d --pull never --force-recreate --remove-orphans`;
   lines.push(

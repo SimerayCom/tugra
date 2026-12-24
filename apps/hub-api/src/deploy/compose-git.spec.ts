@@ -98,7 +98,7 @@ describe("buildComposeGitUpScript", () => {
 
   it("force (noCache) adds --pull always --no-cache", () => {
     const forced = buildComposeGitUpScript(base, sha, true);
-    expect(forced).toContain("build ${TUGRA_PULL:+--pull} --no-cache\n");
+    expect(forced).toContain("build ${TUGRA_PULL:+--pull} --no-cache --build-arg ");
     expect(forced).toContain("up -d --pull never --force-recreate --remove-orphans");
     expect(forced).toContain('TUGRA_PULL="--pull always"');
     expect(s).not.toContain("--no-cache");
@@ -201,7 +201,7 @@ describe("compose-git — per-variable env flags", () => {
 
   it("when every variable moved out of .env the git-compose .env is rewritten EMPTY (never removed, always passed)", () => {
     const all = buildComposeGitUpScript({ ...base, env: { PEM: "x\ny" }, envMeta: { PEM: { multiline: true } } }, "a".repeat(64));
-    expect(all).not.toContain("rm -f");
+    expect(all).not.toMatch(/rm -f \S*\.env/);
     expect(all).toContain("printf %s '' | base64 -d > /etc/tugra/compose-git/abc/.env");
     expect(all).toContain("--env-file /etc/tugra/compose-git/abc/.env");
   });
