@@ -70,7 +70,7 @@
   "moveServerCurrent": "(current)",
   "moveServerDone": "Moved. Deploy it on the new server when ready.",
   "iconTitle": "Custom icon",
-  "iconHint": "A square PNG (32–512px). Overrides the engine logo across the panel.",
+  "iconHint": "PNG, JPG, WebP or SVG (up to 512 KB). Saved as a small square PNG; it replaces the engine logo across the panel.",
   "iconUpload": "Upload icon",
   "iconReplace": "Replace icon",
   "iconRemove": "Remove",

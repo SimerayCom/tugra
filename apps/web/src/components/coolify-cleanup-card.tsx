@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CleanupRemnant, CompletenessRow } from "@tugra/shared";
+import type { CleanupRemnant, CleanupResultCode, CompletenessRow } from "@tugra/shared";
 import { api, ApiError } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { cleanupGuard } from "../lib/launch-guards";
@@ -12,11 +12,12 @@ import { Badge, Btn, SectionCard } from "./ui";
 import { useConfirm } from "./confirm";
 import { useToast } from "./toast";
 import { CoolifyRetireSection } from "./coolify-retire-section";
+import { CoolifyLeftoversSection } from "./coolify-leftovers-section";
 import { scanQueryKey } from "./server-scan-card";
 import { scanSteps } from "../lib/scan-steps";
 
 const STATUS_TONE = { CHECKING: "muted", INCOMPLETE: "warn", READY: "ok", CLEANING: "lapis", CLEANED: "ok", FAILED: "danger" } as const;
-const RESULT_TONE = { ok: "ok", absent: "muted", in_use: "warn", running: "warn", mounted: "warn", refused: "muted", failed: "danger" } as const;
+const RESULT_TONE = { ok: "ok", absent: "muted", in_use: "warn", running: "warn", mounted: "warn", changed: "warn", refused: "muted", failed: "danger" } as const satisfies Record<CleanupResultCode, string>;
 
 const li: React.CSSProperties = { borderTop: "1px solid var(--c-bd)", padding: "8px 0", display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "center", minWidth: 0, fontSize: 13 };
 const mono: React.CSSProperties = { fontSize: 12, overflowWrap: "anywhere", minWidth: 0 };
@@ -216,6 +217,7 @@ export function CoolifyCleanupCard({ serverId, serverName, online, teamId }: { s
       {!cleaned && checklist}
       {v && (v.complete || v.status === "CLEANED") && <CoolifyRetireSection serverId={serverId} serverName={serverName} online={online} />}
       {cleaned ? keptList : lists}
+      {v && (cleaned || (v.status === "READY" && v.complete && v.remnants.every((r) => r.keep))) && <CoolifyLeftoversSection view={v} serverName={serverName} online={online} teamId={teamId} />}
       {cleaned && (
         <details data-testid="cleanup-details" style={{ marginTop: 12 }}>
           <summary style={{ cursor: "pointer", fontSize: 12.5, minHeight: 44, display: "flex", alignItems: "center" }}>{t("coolifyCleanup.details")}</summary>

@@ -14,6 +14,13 @@ describe("out-of-band card i18n", () => {
     expect([...used].filter((k) => typeof lookup(en, k) !== "string")).toEqual([]);
   });
 
+  it("every literal oob.* key used by the snapshot, firewall and offer sections exists too", () => {
+    const extras = readFileSync(path.resolve(__dirname, "../components/server-oob-extras.tsx"), "utf8");
+    const used = [...extras.matchAll(/["'`](oob\.[A-Za-z0-9_.]+)["'`]/g)].map((m) => m[1]);
+    expect(used.length).toBeGreaterThan(30);
+    expect(used.filter((k) => typeof lookup(en, k) !== "string")).toEqual([]);
+  });
+
   it("every provider power word the card can render has a label (the dynamic oob.power.<status> keys)", () => {
     const known = /new Set\(\["running", "off"([^\]]*)\]\)/.exec(SRC)![0].match(/"[a-z]+"/g)!.map((w) => w.replace(/"/g, ""));
     for (const w of known) expect(typeof lookup(en, `oob.power.${w}`), w).toBe("string");

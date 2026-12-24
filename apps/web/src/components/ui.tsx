@@ -183,6 +183,7 @@ export function ActivitySpinner({ size = 12 }: { size?: number }) {
     <span
       aria-hidden
       data-testid="activity-spinner"
+      className="tg-activity-spin"
       style={{
         display: "inline-block",
         width: size,

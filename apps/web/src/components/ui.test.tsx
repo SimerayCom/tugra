@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { FolderTree } from "lucide-react";
-import { Btn, EmptyState, Badge } from "./ui";
+import { Btn, EmptyState, Badge, ActivitySpinner } from "./ui";
 
 afterEach(cleanup);
 
@@ -108,5 +108,12 @@ describe("Btn", () => {
     const svgs = Array.from(container.querySelectorAll("svg")) as SVGElement[];
     expect(svgs).toHaveLength(2);
     for (const svg of svgs) expect(svg.style.color).toBe(""); // inherits currentColor (--c-on-a / --c-on-danger)
+  });
+});
+
+describe("ActivitySpinner", () => {
+  it("carries the class the reduced-motion rule stops it by", () => {
+    render(<ActivitySpinner />);
+    expect(screen.getByTestId("activity-spinner").className).toBe("tg-activity-spin");
   });
 });

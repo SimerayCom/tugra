@@ -73,6 +73,14 @@ describe("ServerScanCard", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("shows progress while a scan runs", async () => {
+    vi.spyOn(api, "getServerScan").mockResolvedValue({ report: null });
+    vi.spyOn(api, "runServerScan").mockReturnValue(new Promise(() => undefined));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Scan this server" }));
+    expect(await screen.findByRole("progressbar", { name: "Scan running" })).toBeTruthy();
+  });
+
   it("offers the scan when the server was never scanned, and runs it on click", async () => {
     vi.spyOn(api, "getServerScan").mockResolvedValue({ report: null });
     const run = vi.spyOn(api, "runServerScan").mockResolvedValue({ report: report() });
@@ -158,6 +166,14 @@ describe("ServerScanCard", () => {
     expect(plain.querySelector("img")).toBeNull();
     expect(plain.querySelector("svg")).not.toBeNull();
     expect((await row("cache-a")).querySelector("img")?.getAttribute("width")).toBe("20");
+  });
+
+  it("shows containers as cards, stopped ones first and in red", async () => {
+    vi.spyOn(api, "getServerScan").mockResolvedValue({ report: report() });
+    show();
+    const cards = within(await screen.findByRole("list", { name: "Containers" })).getAllByRole("listitem");
+    expect(cards.map((c) => c.querySelector(".mono")?.textContent)).toEqual(["cache-b", "coolify", "cache-a", "db"]);
+    expect(within(cards[0]).getByText("Exited").getAttribute("style")).toContain("var(--c-r)");
   });
 
   it("filters the lists to one software when its chip is clicked, and clears", async () => {

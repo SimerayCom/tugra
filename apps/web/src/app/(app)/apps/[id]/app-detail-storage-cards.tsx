@@ -7,6 +7,7 @@ import { X } from "lucide-react";
 import { BackupRunModal } from "../../../../components/backup-run-modal";
 import { useConfirm } from "../../../../components/confirm";
 import { useToast } from "../../../../components/toast";
+import { OpProgress } from "../../../../components/progress-view";
 import { BackupPolicyCard } from "../../../../components/backups/backup-policy-card";
 import { ComposeDumpsEditor } from "../../../../components/backups/compose-dumps-editor";
 import { VolumePolicyTable, type PolicyVolume } from "../../../../components/backups/volume-policy-table";
@@ -184,6 +185,8 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
   // Run-detail modal: keep only the id so the open modal tracks the polled row (e.g. RUNNING → FAILED).
   const [runDetailId, setRunDetailId] = useState<string | null>(null);
   const runDetail = backups.find((b) => b.id === runDetailId) ?? null;
+  // a run keeps going in the hub: its row brings the live view back after a reload
+  const running = backups.find((b) => b.status === "RUNNING");
   const save = useMutation({
     mutationFn: () => {
       const r = retentionToFields(retention);
@@ -228,6 +231,8 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
       <div role="note" style={{ fontSize: 11, color: "var(--c-am)", marginBottom: 12, lineHeight: 1.5 }}>
         {t("apps.volBackupsWarn")}
       </div>
+      {(backupNow.isPending || running) && <OpProgress title={t("progressRun.backupRunning")} since={running?.createdAt ?? backupNow.submittedAt} />}
+      {restore.isPending && <OpProgress title={t("progressRun.restoreRunning")} since={restore.submittedAt} />}
       {runDetail && (
         <BackupRunModal
           run={runDetail}

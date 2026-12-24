@@ -8,6 +8,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, databaseIconUrl } from "../../../../lib/api";
 import { cropToPngBase64 } from "../../../../lib/icon";
+import { ICON_ACCEPT, svgErrorKey } from "../../../../lib/svg-icon";
 import { Menu } from "../../../../components/menu";
 import { dbColor, engineLabel, fromDatetimeLocal, isDbTransitional, pitrAvailable, pitrPickerBounds, pitrState, toDatetimeLocal } from "../../../../lib/databases";
 import type { Database, DestType, PitrState } from "../../../../lib/types";
@@ -39,6 +40,7 @@ import { RenameModal } from "../../../../components/rename-modal";
 import { TerminalPanel } from "../../../../components/terminal-panel";
 import { useConfirm } from "../../../../components/confirm";
 import { useToast } from "../../../../components/toast";
+import { OpProgress } from "../../../../components/progress-view";
 import { Modal } from "../../../../components/modal";
 import { Select } from "../../../../components/form";
 import { BlockedNote } from "../../../../components/cta-parts";
@@ -480,6 +482,16 @@ export default function DatabaseDetailPage() {
             </div>
           }
         >
+          {/* runs keep going in the hub: their rows bring the live view back after a reload */}
+          {(backupNow.isPending || backups.some((b) => b.status === "RUNNING")) && (
+            <OpProgress title={t("progressRun.backupRunning")} since={backups.find((b) => b.status === "RUNNING")?.createdAt ?? backupNow.submittedAt} />
+          )}
+          {(restore.isPending || restoreToMut.isPending || importMut.isPending || restores.some((r) => r.kind !== "PITR" && r.status === "RUNNING")) && (
+            <OpProgress
+              title={t("progressRun.restoreRunning")}
+              since={restores.find((r) => r.kind !== "PITR" && r.status === "RUNNING")?.createdAt ?? [restore, restoreToMut, importMut].find((m) => m.isPending)?.submittedAt}
+            />
+          )}
 
           <BackupPolicyCard
             enabled={schedEnabled}
@@ -1143,8 +1155,8 @@ function DatabaseIconCard({ id, iconUpdatedAt, iconKey, image, engine, canWrite,
       }
       if (data.length * 0.75 > 64 * 1024) { toast(t("databases.iconTooLarge"), "error"); return; }
       save.mutate(data);
-    } catch {
-      toast(t("databases.iconReadFailed"), "error");
+    } catch (e) {
+      toast(t(svgErrorKey(e) ?? "databases.iconReadFailed"), "error");
     } finally {
       setProcessing(false);
     }
@@ -1185,7 +1197,7 @@ function DatabaseIconCard({ id, iconUpdatedAt, iconKey, image, engine, canWrite,
           <IconKeyPicker value={iconKey} onChange={(k) => pick.mutate(k)} disabled={busy} hasUpload={!!url} />
         </div>
       )}
-      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" style={{ display: "none" }}
+      <input ref={fileRef} type="file" accept={ICON_ACCEPT} style={{ display: "none" }}
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void onPick(f); }} />
     </Card>
   );

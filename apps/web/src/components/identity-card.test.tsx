@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Users } from "lucide-react";
 import { IdentityCard, type IdentityLabels } from "./identity-card";
 import { I18nProvider } from "../i18n/provider";
+import { SvgIconError } from "../lib/svg-icon";
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
@@ -70,6 +71,15 @@ describe("IdentityCard", () => {
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith("boom", "error"));
     expect(props.onChanged).not.toHaveBeenCalled();
     expect(screen.queryByText("Use the color from your icon?")).toBeNull();
+  });
+
+  it("accepts SVG and says why a refused one was not used", async () => {
+    mocks.crop.mockRejectedValueOnce(new SvgIconError("unsafe"));
+    const { props, view } = draw();
+    expect((view.container.querySelector("input[type=file]") as HTMLInputElement).accept).toContain("image/svg+xml");
+    pick(view.container);
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining("This SVG was not used"), "error"));
+    expect(props.onSaveIcon).not.toHaveBeenCalled();
   });
 
   it("is read-only for viewers: no upload, no colour picker", () => {

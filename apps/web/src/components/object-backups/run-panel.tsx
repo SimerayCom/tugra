@@ -5,6 +5,7 @@ import { relativeTime } from "../../lib/fleet";
 import { errorKey, issueKey, progressPct, statusKey, statusTone } from "../../lib/object-backup";
 import type { ObkRunView } from "../../lib/types";
 import { BucketResults } from "./bucket-results";
+import { ProgressBar } from "../progress-view";
 
 /** One run: status, who started it, live progress while it runs, the fixed-code reason when it failed, and its per-bucket results. */
 export function RunPanel({ run }: { run: ObkRunView }) {
@@ -30,9 +31,7 @@ export function RunPanel({ run }: { run: ObkRunView }) {
           {prog ? (
             <>
               <div style={{ fontSize: 12, color: "var(--c-tx2)", marginBottom: 4 }}>{t("objectBackups.detail.progress", { bucket: prog.bucket, done: prog.done.toLocaleString(), total: prog.total.toLocaleString() })}</div>
-              <div style={{ height: 6, borderRadius: 3, background: "var(--c-el)", overflow: "hidden" }}>
-                <div data-testid="obk-progress-bar" style={{ width: `${pct ?? 0}%`, height: "100%", background: "var(--c-a)" }} />
-              </div>
+              <ProgressBar value={pct ?? 0} max={100} color="var(--c-a)" fillTestId="obk-progress-bar" label={t("objectBackups.detail.progress", { bucket: prog.bucket, done: prog.done.toLocaleString(), total: prog.total.toLocaleString() })} />
             </>
           ) : (
             <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("objectBackups.detail.progressWaiting")}</div>

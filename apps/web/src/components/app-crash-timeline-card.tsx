@@ -11,6 +11,7 @@ import { formatDateTime } from "../lib/format-time";
 import { containerBadges } from "../lib/container-badges";
 import { friendlyContainer } from "../lib/log-container";
 import { TERMINAL_PRE_STYLE } from "../lib/terminal-theme";
+import { LevelLog } from "./level-log";
 
 // Frozen pre-crash log tail: the shared terminal look with this card's own tighter sizing and a bounded
 // height (the tail is already clamped server-side). Colours/surface come from the one shared source.
@@ -125,7 +126,7 @@ function CrashRow({ e }: { e: ContainerCrashEvent }) {
         <details style={{ marginTop: 6 }}>
           <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--c-lapis)" }}>{t("apps.crash.showLog")}</summary>
           {/* tabIndex+role: the tail scrolls, so keyboard-only users must be able to focus it (WCAG 2.1.1). */}
-          <pre className="mono" tabIndex={0} role="region" aria-label={t("apps.crash.logRegion")} style={LOG_PRE_STYLE}>{e.logTail}</pre>
+          <pre className="mono" tabIndex={0} role="region" aria-label={t("apps.crash.logRegion")} style={LOG_PRE_STYLE}><LevelLog text={e.logTail} /></pre>
         </details>
       ) : e.logRedacted ? (
         <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 6 }}>{t("apps.crash.logRedacted")}</div>

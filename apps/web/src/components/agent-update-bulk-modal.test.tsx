@@ -76,6 +76,18 @@ describe("AgentUpdateBulkModal with work in flight", () => {
   });
 });
 
+describe("AgentUpdateBulkModal while the request runs", () => {
+  it("shows every selected server as running in the shared progress view", async () => {
+    vi.spyOn(api, "bulkUpdateAgent").mockReturnValue(new Promise<AgentUpdateResponse>(() => undefined));
+    renderIt();
+    fireEvent.click(screen.getByRole("button", { name: "Update agent" }));
+    expect(await screen.findByRole("progressbar")).toBeTruthy();
+    expect(screen.getByText("edge-a")).toBeTruthy();
+    expect(screen.getByText("edge-b")).toBeTruthy();
+    expect(screen.getAllByText("Running…")).toHaveLength(2);
+  });
+});
+
 describe("AgentUpdateBulkModal with a protected server", () => {
   it("names a protected server as left out on purpose", async () => {
     vi.spyOn(api, "bulkUpdateAgent").mockResolvedValue(

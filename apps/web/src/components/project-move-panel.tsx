@@ -18,6 +18,7 @@ import { ProjectMoveDowntimeReport } from "./project-move-downtime";
 import { ProjectMoveDbPorts } from "./project-move-db-ports";
 import { MoveRollbackReport } from "./move-rollback-report";
 import { ProjectMoveDns } from "./project-move-dns";
+import { SponsorThanks } from "./sponsor-thanks";
 
 const PHASE_TONE = { QUEUED: "muted", PRECHECK: "lapis", MOVING: "lapis", VERIFYING: "lapis", CUTOVER: "lapis", COMPLETED: "ok", ROLLING_BACK: "warn", ROLLED_BACK: "muted", FAILED: "danger" } as const;
 const li: React.CSSProperties = { borderTop: "1px solid var(--c-bd)", padding: "8px 0", display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "center", minWidth: 0, fontSize: 13 };
@@ -364,6 +365,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
     <SectionCard title={t("projectMove.title")} desc={t("projectMove.subtitle")}>
       {moves.data && !last && <p data-testid="project-move-none" style={{ ...dim, margin: "0 0 10px" }}>{t("projectMove.none")}</p>}
       {last && <Progress move={last} />}
+      {last?.phase === "COMPLETED" && !last.report?.checks.some((c) => !c.ok) && <SponsorThanks subject={`project-move:${last.id}`} />}
       {last && FINISHED.has(last.phase) && <MoveRecord key={last.id} move={last} />}
       {last && moveCanCancel(last) && (
         <div style={{ marginTop: 10 }}>

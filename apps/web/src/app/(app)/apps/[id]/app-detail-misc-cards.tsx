@@ -21,6 +21,7 @@ import { statusLabel } from "../../../../lib/status";
 import { relativeTime } from "../../../../lib/fleet";
 import { safeExternalUrl } from "../../../../lib/external-link";
 import { cropToPngBase64 } from "../../../../lib/icon";
+import { ICON_ACCEPT, svgErrorKey } from "../../../../lib/svg-icon";
 import { TERMINAL_PRE_STYLE } from "../../../../lib/terminal-theme";
 import { type Application, type ComposePreviewResult, type Deployment, type PrProvider, type ScheduledTask } from "../../../../lib/types";
 import { linkKindText } from "./app-links-menu";
@@ -132,8 +133,8 @@ export function AppIconCard({ app, onChanged }: { app: Application; onChanged: (
       }
       if (data.length * 0.75 > 64 * 1024) { toast(t("apps.iconTooLarge"), "error"); return; }
       save.mutate(data);
-    } catch {
-      toast(t("apps.iconReadFailed"), "error");
+    } catch (e) {
+      toast(t(svgErrorKey(e) ?? "apps.iconReadFailed"), "error");
     } finally {
       setProcessing(false);
     }
@@ -161,7 +162,7 @@ export function AppIconCard({ app, onChanged }: { app: Application; onChanged: (
       <input
         ref={fileRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept={ICON_ACCEPT}
         style={{ display: "none" }}
         onChange={(e) => {
           const f = e.target.files?.[0];

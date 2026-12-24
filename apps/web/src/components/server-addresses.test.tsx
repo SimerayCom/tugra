@@ -52,6 +52,11 @@ describe("ServerAddresses", () => {
     expect(screen.getByText("10.0.0.5")).toBeTruthy();
     expect(screen.getAllByText("Main").length).toBe(2);
   });
+  it("badges each address with its family", () => {
+    const { container } = render(wrap(<ServerAddresses server={server()} />));
+    expect(container.querySelectorAll('[data-family="4"]')).toHaveLength(3);
+    expect([...container.querySelectorAll('[data-family="6"]')].map((e) => e.textContent)).toEqual(["IPv6"]);
+  });
   it("lets a writer make another public address the main one, pinned per family", async () => {
     const spy = vi.spyOn(api, "setServerNetwork").mockResolvedValue({ ok: true });
     render(wrap(<ServerAddresses server={server()} />));

@@ -15,6 +15,7 @@ import { Require2faCard } from "./require-2fa-card";
 import { SecretsKeyCard } from "./secrets-key-card";
 import { LicenseCard } from "./license-card";
 import { SsoConfigCard } from "./sso-config-card";
+import { ImageScanCard } from "./image-scan-card";
 import { TelemetryCard } from "./telemetry-card";
 import { BrandingCard } from "./branding-card";
 import { EmailSettingsCard } from "./email-settings-card";
@@ -186,6 +187,7 @@ export default function SettingsPage() {
                 <SettingsGrid>
                   <InstanceApiAccessCard />
                   <Require2faCard />
+                  <ImageScanCard />
                   <Wide><SsoConfigCard /></Wide>
                   <Wide><SecretsKeyCard /></Wide>
                 </SettingsGrid>

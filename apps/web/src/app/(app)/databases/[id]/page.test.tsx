@@ -75,6 +75,14 @@ describe("DatabaseDetailPage — backup feedback", () => {
     await waitFor(() => expect(toasts).toContain("Backup completed"));
   });
 
+  it("a backup or restore that still runs shows its progress, also when the page is opened again", async () => {
+    vi.spyOn(api, "listBackups").mockResolvedValue([{ id: "b1", status: "RUNNING", createdAt: new Date().toISOString() }] as never);
+    vi.spyOn(api, "listRestores").mockResolvedValue([{ id: "r1", kind: "FULL", status: "RUNNING", createdAt: new Date().toISOString() }] as never);
+    show();
+    expect(await screen.findByRole("progressbar", { name: "Backup running" })).toBeTruthy();
+    expect(await screen.findByRole("progressbar", { name: "Restore running" })).toBeTruthy();
+  });
+
   it("saving the backup policy toasts", async () => {
     vi.spyOn(api, "setBackupConfig").mockResolvedValue({} as never);
     show();

@@ -12,6 +12,7 @@ import { formatDateTime } from "../../../lib/format-time";
 import { TextInput } from "../../../components/form";
 import { useTeamScope } from "../../../components/team-scope";
 import { useToast } from "../../../components/toast";
+import { FleetRuns } from "../../../components/fleet-runs";
 import { Skeleton, SkeletonTable } from "../../../components/skeleton";
 
 function fmt(iso: string) {
@@ -79,6 +80,8 @@ export default function AuditPage() {
         <ScrollText size={20} color="var(--c-a)" /> {t("audit.title")}
       </h1>
       <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("audit.subtitle")}</p>
+
+      <FleetRuns />
 
       {isError && entries.length === 0 ? (
         <ErrorState onRetry={() => refetch()} />

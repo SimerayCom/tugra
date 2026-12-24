@@ -62,6 +62,7 @@ import { SourceCard, BuildSettingsCard, BuildArgsCard, BuildSecretsCard, DeployS
 import { ExtraDomainsCard, ServiceDomainsCard, DomainOptionsCard, CustomCertCard, RedirectsCard, BasicAuthCard, NetworkAliasesCard, NetworkingCard } from "./app-detail-domain-cards";
 import { VolumesCard, HostMountsCard, VolumeBackupsCard } from "./app-detail-storage-cards";
 import { ImageUpdateBadge, ImageUpdateCard } from "./image-update-card";
+import { AppImageScanCard } from "../../../../components/image-scan-card";
 import { PendingChangesBadge } from "../../../../components/pending-changes-badge";
 import { DeployChecks } from "../../../../components/deploy-checks";
 import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, ComposeOpenPortsNotice, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
@@ -607,6 +608,7 @@ export default function AppDetailPage() {
               {appData.imageUpdate && (
                 <ImageUpdateCard app={appData} canWrite={appData.canWrite} canDeploy={appData.canDeploy} onRedeploy={() => onDeploy({ noCache: true })} />
               )}
+              <AppImageScanCard id={id} />
             </>
           );
         if (!appData.canWrite) return overviewPanel;

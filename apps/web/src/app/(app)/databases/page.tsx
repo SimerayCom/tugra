@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Database } from "lucide-react";
 import { api, databaseIconUrl } from "../../../lib/api";
 import { dbColor, engineLabel } from "../../../lib/databases";
 import { useT } from "../../../i18n/provider";
-import { Btn, EmptyState, Spinner } from "../../../components/ui";
+import { Btn, EmptyState, Spinner, StatusPill } from "../../../components/ui";
+import { SortBar } from "../../../components/sort-bar";
+import { sortDatabases, toggleSort, defaultDbSortDir, readListSort, saveListSort, type DbSortKey, type SortState } from "../../../lib/list-sort";
+import { statusLabel } from "../../../lib/status";
 import { ErrorState } from "../../../components/error-state";
 import { TagChips, TagFilter, userTags } from "../../../components/tags";
 import { TextInput } from "../../../components/form";
@@ -35,9 +38,13 @@ export default function DatabasesPage() {
   const scoped = scopeByTeam(databases, teamId);
   const allTags = [...new Set(scoped.flatMap((d) => userTags(d.tags)))].sort();
   const ql = q.trim().toLowerCase();
-  const visible = scoped.filter(
+  const [sort, setSort] = useState<SortState<DbSortKey>>(null);
+  // Load the choice after mount so SSR and hydration match.
+  useEffect(() => setSort(readListSort<DbSortKey>("databases", ["name", "status", "created"])), []);
+  const filtered = scoped.filter(
     (d) => selectedTags.every((tag) => userTags(d.tags).includes(tag)) && (ql === "" || d.name.toLowerCase().includes(ql) || engineLabel(d.engine).toLowerCase().includes(ql)),
   );
+  const visible = sort ? sortDatabases(filtered, sort.key, sort.dir) : filtered;
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showBackup, setShowBackup] = useState(false);
@@ -71,6 +78,19 @@ export default function DatabasesPage() {
         <>
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
             <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("databases.searchDatabases")} aria-label={t("databases.searchDatabases")} style={{ maxWidth: 260 }} />
+            <SortBar
+              options={[
+                { key: "name", label: t("apps.sortName") },
+                { key: "status", label: t("apps.sortStatus") },
+                { key: "created", label: t("projects.sortCreated") },
+              ]}
+              sort={sort}
+              onSort={(key) => {
+                const next = toggleSort(sort, key, defaultDbSortDir(key));
+                setSort(next);
+                saveListSort("databases", next);
+              }}
+            />
             <TagFilter all={allTags} selected={selectedTags} onChange={setSelectedTags} />
           </div>
           {visible.length > 0 && (
@@ -93,16 +113,17 @@ export default function DatabasesPage() {
                         style={{ flexShrink: 0 }}
                       />
                       <Link href={`/databases/${d.id}`} style={{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0, textDecoration: "none", color: "var(--c-tx)" }}>
-                        <span style={{ width: 9, height: 9, borderRadius: "50%", background: dbColor(d.status), flexShrink: 0 }} />
+                        <span style={{ width: 36, height: 36, borderRadius: 8, background: "var(--c-tile)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                         <ResourceIcon
                           iconUrl={databaseIconUrl(d.id, d.iconUpdatedAt)}
                           iconKey={d.iconKey}
                           image={d.image}
                           brand={{ logo: ENGINE_LOGO[d.engine], slug: d.engine }}
                           name={engineLabel(d.engine)}
-                          size={22}
+                          size={18}
                           fallback={null}
                         />
+                        </span>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontWeight: 600, fontSize: 14, display: "flex", alignItems: "center", gap: 8 }}>
                             {d.name}
@@ -117,7 +138,7 @@ export default function DatabasesPage() {
                             {d.projectName} / {d.environmentName}
                           </span>
                         )}
-                        <span style={{ fontSize: 12, color: dbColor(d.status), fontWeight: 600 }}>{d.status}</span>
+                        <StatusPill label={statusLabel(t, d.status)} color={dbColor(d.status)} />
                       </Link>
                     </div>
                     );

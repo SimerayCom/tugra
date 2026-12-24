@@ -15,7 +15,9 @@ import { scanSteps } from "../lib/scan-steps";
 import { BlockedNote, ImportLaunchBtn, PLATFORM_NAME, PlatformMoveBlock, TokenLink } from "./cta-parts";
 import { Pm2MovePanel } from "./pm2-move-panel";
 import { ScanSites } from "./scan-sites";
+import { ScanServices, scanCard, scanGrid } from "./scan-services";
 import { Badge, Btn, LinkBtn, SectionCard } from "./ui";
+import { OpProgress } from "./progress-view";
 
 export const scanQueryKey = (serverId: string) => ["server-scan", serverId] as const;
 
@@ -44,11 +46,16 @@ function SoftwareIcon({ s, size = 20 }: { s: Pick<ScanSoftware, "id" | "label" |
   );
 }
 
-function statusTone(state: string): "ok" | "warn" | "muted" {
+function statusTone(state: string): "ok" | "warn" | "danger" | "muted" {
   if (state === "running" || state === "online") return "ok";
   if (state === "restarting" || state === "paused") return "warn";
-  return "muted";
+  return isStopped(state) ? "danger" : "muted";
 }
+
+const isStopped = (state: string) => state === "exited" || state === "dead" || state === "stopped";
+
+/** Stopped first, running last, the in-between states in the middle (the order within each is the scan's). */
+const stateRank = (state: string) => (isStopped(state) ? 0 : state === "running" || state === "online" ? 2 : 1);
 
 const PLATFORM_LABEL = { coolify: "Coolify", dokploy: "Dokploy" } as const;
 
@@ -205,6 +212,7 @@ export function ServerScanCard({
 
   return (
     <SectionCard title={t("servers.serverScan.title")} right={right} style={{ marginTop: 16 }}>
+      {run.isPending && <OpProgress title={t("progressRun.scanRunning")} since={run.submittedAt} />}
       {q.isError && <p role="alert" style={noteStyle("var(--c-am)")}>{t("servers.serverScan.errGeneric")}</p>}
       {run.isError && <p role="alert" style={noteStyle("var(--c-r)")}>{t(`servers.serverScan.${scanErrorKey(run.error)}`)}</p>}
       {!report && !q.isLoading && !q.isError && (
@@ -255,7 +263,7 @@ function ScanResult({
   const { user } = useAuth();
   const isOwner = !!user?.isInstanceOwner;
   const active = filter ? report.software.find((s) => s.id === filter) ?? null : null;
-  const containers = report.containers.filter((c) => inFilter(c, active?.id ?? null));
+  const containers = report.containers.filter((c) => inFilter(c, active?.id ?? null)).sort((a, b) => stateRank(a.state) - stateRank(b.state));
   const sites = report.sites.filter((s) => !active || s.server === active.id || (active.id === "cloudpanel" && s.panel === "cloudpanel"));
   const showPm2 = report.pm2.length > 0 && (!active || active.id === "pm2");
   const showServices = !active && report.services.length > 0;
@@ -398,9 +406,9 @@ function ScanResult({
       {containers.length > 0 && (
         <>
           <h4 style={subHead}>{t("servers.serverScan.containersCount", { n: containers.length })}</h4>
-          <div>
+          <ul aria-label={t("servers.serverScan.containers")} style={scanGrid}>
             {containers.map((c) => (
-              <div key={c.name} style={rowStyle}>
+              <li key={c.name} style={scanCard(isStopped(c.state))}>
                 <span aria-hidden style={{ width: 20, height: 20, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                   <ResourceIcon image={c.image} brand={c.software ? { slug: c.software } : null} name={c.name} size={20} fallback={<Box size={14} style={{ color: "var(--c-tx3)" }} />} />
                 </span>
@@ -411,9 +419,9 @@ function ScanResult({
                 {c.managedBy && (c.platformInfra || /^(coolify|dokploy)([-_]|$)/.test(c.name)) && <span style={{ ...dim, fontSize: 12 }}>{t("servers.cta.infraRow", { platform: PLATFORM_LABEL[c.managedBy] })}</span>}
                 {c.project && <span style={{ ...dim, fontSize: 12 }}>{t("servers.serverScan.composeProject", { name: c.project })}</span>}
                 {c.adoptable && canWrite && <Badge tone="gold">{t("servers.serverScan.adoptable")}</Badge>}
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         </>
       )}
 
@@ -426,7 +434,7 @@ function ScanResult({
                 <span>{u.procs.length === 1 ? t("servers.serverScan.pm2UserOne", { user: u.user }) : t("servers.serverScan.pm2User", { user: u.user, n: u.procs.length })}</span>
                 <Badge tone={u.daemon ? "ok" : "muted"}>{u.daemon ? t("servers.serverScan.pm2Daemon") : t("servers.serverScan.pm2NoDaemon")}</Badge>
               </div>
-              {u.procs.map((p) => (
+              {[...u.procs].sort((a, b) => stateRank(a.status) - stateRank(b.status)).map((p) => (
                 <div key={p.name} style={rowStyle}>
                   <span style={nameStyle}>{p.name}</span>
                   <Badge tone={statusTone(p.status)}>{t(`servers.serverScan.status.${p.status}`)}</Badge>
@@ -451,19 +459,7 @@ function ScanResult({
       {showServices && (
         <>
           <h4 style={subHead}>{t("servers.serverScan.services")}</h4>
-          <div>
-            {report.services.map((s) => (
-              <div key={s.unit} style={rowStyle}>
-                <span className="mono" style={nameStyle}>{s.unit}</span>
-                {s.kind === "app" && <Badge tone="lapis">{t("servers.serverScan.serviceApp")}</Badge>}
-                {s.running !== undefined ? (
-                  <Badge tone={s.running ? "ok" : "muted"}>{s.running ? t("servers.serverScan.serviceRunning") : t("servers.serverScan.serviceStopped")}</Badge>
-                ) : (
-                  s.enabled && <Badge>{t("servers.serverScan.serviceEnabled")}</Badge>
-                )}
-              </div>
-            ))}
-          </div>
+          <ScanServices services={report.services} />
         </>
       )}
 

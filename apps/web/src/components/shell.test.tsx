@@ -80,6 +80,25 @@ describe("sidebar brand mark", () => {
 
 describe("sidebar help links", () => {
   afterEach(() => mocks.useQuery.mockReturnValue({ data: [] }));
+  const onEdition = (edition: string) =>
+    mocks.useQuery.mockImplementation((opts: unknown) => {
+      const key = (opts as { queryKey: unknown[] }).queryKey[0];
+      return key === "instanceStatus" ? { data: { edition } } : { data: [] };
+    });
+
+  it("lets the Sponsor pill glow once a day on a Community instance, never on a licensed one", () => {
+    const pill = () => screen.getByTestId("help-sponsor").className;
+    onEdition("pro");
+    render(<I18nProvider><Sidebar openPalette={() => {}} /></I18nProvider>);
+    expect(pill()).not.toContain("tg-sponsor-glow");
+    cleanup();
+    onEdition("community");
+    render(<I18nProvider><Sidebar openPalette={() => {}} /></I18nProvider>);
+    expect(pill()).toContain("tg-sponsor-glow");
+    cleanup();
+    render(<I18nProvider><Sidebar openPalette={() => {}} /></I18nProvider>);
+    expect(pill()).not.toContain("tg-sponsor-glow");
+  });
   const withVersion = () =>
     mocks.useQuery.mockImplementation((opts: unknown) => {
       const key = (opts as { queryKey: unknown[] }).queryKey[0];

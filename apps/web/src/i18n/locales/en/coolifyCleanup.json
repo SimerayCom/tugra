@@ -65,6 +65,7 @@
     "in_use": "Still in use",
     "running": "Still running",
     "mounted": "A container still uses it",
+    "changed": "Changed after it was archived, so it was kept",
     "refused": "Not Coolify's, left alone",
     "failed": "Could not remove"
   },
@@ -72,7 +73,7 @@
     "control_plane": "This server runs Coolify itself. It is retired separately.",
     "no_coolify_link": "Read the Coolify first: no stored read knows this server.",
     "agent_offline": "The agent is offline.",
-    "agent_error": "The agent could not run it.",
+    "agent_error": "The agent could not run it, or the hub restarted meanwhile. If folders were being archived, a temporary copy may be left in /root/tugra-backups/coolify-leftovers on the server; the next try removes it.",
     "scan_unreadable": "The list from the server was cut short, so nothing was trusted.",
     "box_unreadable": "Tugra could not read the containers and volumes on this server, so it could not tell which volumes it runs on. Nothing was removed. Try again in a minute.",
     "volume_pin_failed": "Tugra runs on data that lives in Coolify's volumes, and it could not keep those volumes in use. Nothing was removed. Check that the server's agent is up to date, then try again.",
@@ -80,6 +81,9 @@
     "partial": "Some of it could not be removed. Look at the list.",
     "recheck": "What you confirmed is removed. More is free to remove now: check again to see it.",
     "read_stale": "The stored Coolify read is too old. Read the Coolify again first.",
+    "archive_unverified": "The archive did not read back the same, so no folder was removed. Check the destination and try again.",
+    "archive_no_space": "The archive would not fit on the server's free disk space, so nothing was written and no folder was removed. Free some space and try again.",
+    "leftovers_partial": "The archive is stored, but some folders could not be removed. Look at the list.",
     "conflict": "Something changed."
   },
   "error": {
@@ -95,6 +99,12 @@
     "no_coolify_link": "Read the Coolify first.",
     "read_stale": "The stored Coolify read is too old. Read the Coolify again first.",
     "confirm_name_mismatch": "That is not the server's name.",
+    "not_cleaned": "Clean up Coolify on this server first.",
+    "no_leftovers": "Nothing under /data/coolify can be removed: what is left is in use.",
+    "coolify_running": "A container Coolify manages still runs on this server.",
+    "destination_unusable": "Choose an S3 destination of this server's team with encryption on.",
+    "scan_unreadable": "The list from the server was cut short, so nothing was removed.",
+    "agent_update_required": "Update the agent on this server first. Nothing was removed.",
     "generic": "That did not work. Try again."
   },
   "confirmBody": "This removes the {n} items listed as \"Will be removed\" from {server}. Your Docker volumes are not touched. \"Give back to Coolify\" stops working afterwards.",
@@ -171,6 +181,16 @@
         "FAILED": "Failed"
       }
     }
+  },
+  "leftovers": {
+    "title": "Last Coolify folders",
+    "intro": "Folders under /data/coolify that the cleanup kept. They are archived to your encrypted destination and the archive is read back before anything is removed. Folders still in use stay. Docker volumes are not touched.",
+    "destination": "Archive destination",
+    "noDestination": "Add an S3 backup destination with encryption on first.",
+    "button": "Archive and remove",
+    "confirmTitle": "Remove the last Coolify folders from {server}?",
+    "confirmBody": "These folders may hold your data. They are archived and checked first, then removed from {server}.",
+    "archived": "Archive on your destination: {name}"
   },
   "waive": "Leave out on purpose",
   "waived": "Left out on purpose: {list}",

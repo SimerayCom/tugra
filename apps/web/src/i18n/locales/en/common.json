@@ -41,6 +41,7 @@
   "typeToConfirm": "Type {text} to confirm.",
   "status": {
     "NEW": "New",
+    "PROVISIONING": "Provisioning",
     "RUNNING": "Running",
     "STOPPED": "Stopped",
     "FAILED": "Failed",

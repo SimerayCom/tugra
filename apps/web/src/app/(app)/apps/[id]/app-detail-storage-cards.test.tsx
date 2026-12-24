@@ -148,6 +148,14 @@ describe("VolumeBackupsCard (rebuilt on the shared policy components)", () => {
       expect(toasts.map((x) => x.message)).not.toContain("Volume restored");
     });
 
+    it("shows progress while a backup runs", async () => {
+      vi.spyOn(api, "volumeBackupNow").mockReturnValue(new Promise(() => undefined));
+      show();
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      fireEvent.click(await screen.findByRole("button", { name: "Backup now" }));
+      expect(await screen.findByRole("progressbar", { name: "Backup running" })).toBeTruthy();
+    });
+
     it("Backup now toasts the outcome of the finished run", async () => {
       vi.spyOn(api, "volumeBackupNow").mockResolvedValue([BK] as never);
       show();

@@ -22,7 +22,7 @@ import { ViewSwitch } from "../../../components/view-switch";
 import { readListView, saveListView, type ListView } from "../../../lib/list-view";
 import { clickedInteractive } from "../../../lib/row-nav";
 import type { Project } from "../../../lib/types";
-import { sortProjects, toggleSort, defaultProjectSortDir, type ProjectSortKey, type SortState } from "../../../lib/list-sort";
+import { sortProjects, toggleSort, defaultProjectSortDir, readListSort, saveListSort, type ProjectSortKey, type SortState } from "../../../lib/list-sort";
 import { scopeByTeam, defaultTeamId } from "../../../lib/team-scope";
 
 const field: React.CSSProperties = {
@@ -80,6 +80,7 @@ export default function ProjectsPage() {
   // Load the choice after mount so SSR and hydration match.
   const [view, setView] = useState<ListView>("rows");
   useEffect(() => setView(readListView("projects")), []);
+  useEffect(() => setSort(readListSort<ProjectSortKey>("projects", ["name", "resources", "created"])), []);
   const [createTeam, setCreateTeam] = useState("");
   const target = createTeam || defaultTeamId(scope, teams);
   useEffect(() => setCreateTeam(""), [scope]);
@@ -133,7 +134,11 @@ export default function ProjectsPage() {
                 { key: "created", label: t("projects.sortCreated") },
               ]}
               sort={sort}
-              onSort={(key) => setSort((prev) => toggleSort(prev, key, defaultProjectSortDir(key)))}
+              onSort={(key) => {
+                const next = toggleSort(sort, key, defaultProjectSortDir(key));
+                setSort(next);
+                saveListSort("projects", next);
+              }}
             /> : <span />}
             <ViewSwitch view={view} onChange={(v) => { setView(v); saveListView("projects", v); }} />
           </div>

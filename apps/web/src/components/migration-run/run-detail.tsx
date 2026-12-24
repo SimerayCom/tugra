@@ -28,6 +28,7 @@ import { SnapshotCard } from "./snapshot-card";
 import { VerifyReportCard } from "./verify-report-card";
 import { StepTimeline } from "./step-timeline";
 import { RunStepper } from "./run-stepper";
+import { SponsorThanks } from "../sponsor-thanks";
 import { RunSettingsCard } from "./run-settings-card";
 import { RunConsentPanel, runNeedsConsent, useRunConsent } from "./run-consent";
 import { runQueryKey } from "./use-run-actions";
@@ -95,6 +96,7 @@ export function RunDetail({ id }: { id: string }) {
             <div id="mr-next-action">
               <NextActionCard run={run} />
             </div>
+            {run.status === "COMPLETED" && !run.dryRun && <SponsorThanks subject={`run:${run.id}`} />}
             <RunBody run={run} events={events} error={error} settled={settled} />
           </>
         )}

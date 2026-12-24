@@ -30,6 +30,7 @@ import { ImportServicesPanel } from "./import-services-panel";
 import { ConnectionStatus, useConnectionTest } from "./import/connection-test";
 import { AgentConnectPanel } from "./import/agent-connect";
 import { ResumeNote } from "./import/resume-note";
+import { ProgressBar } from "./progress-view";
 import { coolifyTeams, settingsTeamOf, teamScope } from "../lib/import-team";
 import { TeamMapStep } from "./import/team-map-step";
 import { AgentMatchStep } from "./import/agent-match-step";
@@ -1109,10 +1110,8 @@ function Timeline({ opId, onReset, settings }: { opId: string; onReset: () => vo
         {prog.settled && <Btn variant="ghost" onClick={onReset}>{t("import.startOver")}</Btn>}
       </div>
 
-      <div role="progressbar" aria-valuenow={prog.pct} aria-valuemin={0} aria-valuemax={100} style={{ height: 8, background: "var(--c-sur)", borderRadius: 4, overflow: "hidden", marginBottom: 6 }}>
-        <div style={{ width: `${prog.pct}%`, height: "100%", background: prog.failed > 0 ? "var(--c-am)" : "var(--c-g)", transition: "width .4s" }} />
-      </div>
-      <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 14 }}>
+      <ProgressBar value={prog.pct} max={100} height={8} track="var(--c-sur)" color={prog.failed > 0 ? "var(--c-am)" : "var(--c-g)"} label={t("import.timelineTitle")} style={{ marginBottom: 6 }} />
+      <div role="status" aria-live="polite" style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 14 }}>
         {prog.done}/{prog.total} · {prog.pct}%{prog.failed > 0 ? ` · ${t("import.failedCount", { n: prog.failed })}` : ""}
       </div>
 

@@ -248,3 +248,66 @@ describe("linking an existing server", () => {
     expect((screen.getByRole("button", { name: "Link" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe("snapshots, firewalls and upgrade offers", () => {
+  const contabo = () => status({ provider: "contabo", manual: true, features: { rescue: false, console: false, snapshots: true, firewalls: true, upgradeOffers: true } });
+  const snap = { id: "snap1", name: "nightly", description: "", createdAt: null, autoDeleteAt: null, imageName: null };
+  const firewall = { id: "fw1", name: "web", description: "", active: true, assigned: false, serverCount: 0, rules: [], risks: ["replies" as const] };
+
+  it("are offered only where the provider has them, and read nothing until opened", async () => {
+    stub(status());
+    wrap(card());
+    await screen.findByTestId("oob-actions");
+    for (const name of ["Snapshots", "Firewalls", "Upgrade offers"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    cleanup();
+    qc.clear();
+    stub(contabo());
+    const read = vi.spyOn(api, "oobSnapshots").mockResolvedValue([snap]);
+    wrap(card());
+    const open = await screen.findByRole("button", { name: "Snapshots" });
+    expect(read).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    expect(await screen.findByText("nightly")).toBeTruthy();
+  });
+
+  it("roll back says what is lost and needs the server's name", async () => {
+    stub(contabo());
+    vi.spyOn(api, "oobSnapshots").mockResolvedValue([snap]);
+    const send = vi.spyOn(api, "oobRollbackSnapshot").mockResolvedValue({ ok: true });
+    wrap(card());
+    fireEvent.click(await screen.findByRole("button", { name: "Snapshots" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Roll back to nightly" }));
+    const dlg = await screen.findByRole("dialog");
+    expect(within(dlg).getByText(/Everything written since is lost/)).toBeTruthy();
+    const confirm = within(dlg).getByRole("button", { name: "Roll back" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(within(dlg).getByLabelText(/Type the server name \(web-1\)/), { target: { value: "web-1" } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(send).toHaveBeenCalledWith("s1", "snap1", "web-1"));
+  });
+
+  it("a risky firewall needs the box ticked as well as the server's name", async () => {
+    stub(contabo());
+    vi.spyOn(api, "oobFirewalls").mockResolvedValue([firewall]);
+    const send = vi.spyOn(api, "oobAssignFirewall").mockResolvedValue({ ok: true });
+    wrap(card());
+    fireEvent.click(await screen.findByRole("button", { name: "Firewalls" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Assign firewall web" }));
+    const dlg = await screen.findByRole("dialog");
+    const confirm = within(dlg).getByRole("button", { name: "Assign" }) as HTMLButtonElement;
+    fireEvent.change(within(dlg).getByLabelText(/Type the server name/), { target: { value: "web-1" } });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(within(dlg).getByRole("checkbox"));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(send).toHaveBeenCalledWith("s1", "fw1", { confirmName: "web-1", acceptAccessRisk: true }));
+  });
+
+  it("upgrade offers are read only and link to the provider's panel", async () => {
+    stub(contabo());
+    vi.spyOn(api, "oobUpgradeOffers").mockResolvedValue([{ productId: "V5", name: "VPS M", category: null, cpuCores: 4, ramGb: 8, diskGb: 200, price: 4.99, priceDifference: null, priceDifferenceWithStorage: null, locationChangeRequired: false }]);
+    wrap(card());
+    fireEvent.click(await screen.findByRole("button", { name: "Upgrade offers" }));
+    expect(await screen.findByText("VPS M")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Contabo's panel/ }).getAttribute("href")).toBe("https://my.contabo.com/");
+  });
+});

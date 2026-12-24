@@ -21,6 +21,7 @@ describe("LogHistoryCard", () => {
     fireEvent.change(screen.getByLabelText("Contains"), { target: { value: " ERROR " } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(screen.getByText(/ERROR login failed/)).toBeTruthy());
+    expect(screen.getByText(/ERROR login failed/).getAttribute("data-level")).toBe("error");
     const [id, q] = get.mock.calls[0];
     expect(id).toBe("a1");
     expect(q.q).toBe("ERROR");

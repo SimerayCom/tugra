@@ -7,6 +7,7 @@ import { useT } from "../i18n/provider";
 import type { BulkTransferResult } from "../lib/server-transfer";
 import type { ServerView } from "../lib/types";
 import { Modal } from "./modal";
+import { ProgressView, type ProgressData, type ProgressItem } from "./progress-view";
 import { Btn } from "./ui";
 
 /**
@@ -17,6 +18,7 @@ export function TeamMoveBulkModal({ servers, selectedIds, onClose }: { servers: 
   const t = useT();
   const qc = useQueryClient();
   const [teamId, setTeamId] = useState("");
+  const [doneAt, setDoneAt] = useState<string>();
   const { data: teams = [] } = useQuery({ queryKey: ["teams"], queryFn: () => api.listTeams() });
   const picked = servers.filter((s) => selectedIds.includes(s.id));
   const moving = teamId ? picked.filter((s) => s.canWrite !== false && s.teamId !== teamId) : [];
@@ -24,6 +26,7 @@ export function TeamMoveBulkModal({ servers, selectedIds, onClose }: { servers: 
   const apply = useMutation({
     mutationFn: () => api.changeServersTeam(moving.map((s) => s.id), teamId),
     onSuccess: () => {
+      setDoneAt(new Date().toISOString());
       void qc.invalidateQueries({ queryKey: ["servers"] });
       void qc.invalidateQueries({ queryKey: ["fleet"] });
     },
@@ -34,6 +37,23 @@ export function TeamMoveBulkModal({ servers, selectedIds, onClose }: { servers: 
     r.status === "blocked" && r.blockers?.length
       ? t("servers.teamMoveBulk.blockedBy", { what: r.blockers.map((b) => t(`servers.teamMoveBulk.kind_${b.kind}`, { n: b.count })).join(", ") })
       : t(`servers.teamMoveBulk.status_${r.status}`);
+  // One request moves every server, so while it runs they all read as running.
+  const progress = (): ProgressData | null => {
+    const startedAt = apply.submittedAt ? new Date(apply.submittedAt).toISOString() : undefined;
+    if (apply.isPending) {
+      const items: ProgressItem[] = moving.map((s) => ({ id: s.id, name: s.name, state: "running" }));
+      return { items, total: items.length, done: 0, failed: 0, startedAt };
+    }
+    if (!results) return null;
+    const items: ProgressItem[] = results.map((r) => ({
+      id: r.serverId,
+      name: nameOf(r.serverId),
+      state: r.status === "moved" || r.status === "unchanged" ? "done" : "failed",
+      result: { text: resultLabel(r), tone: r.status === "moved" ? "ok" : r.status === "unchanged" ? "muted" : "warn" },
+    }));
+    return { items, total: items.length, done: items.length, failed: items.filter((i) => i.state === "failed").length, startedAt, finishedAt: doneAt ?? startedAt };
+  };
+  const view = progress();
   const rowStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12, padding: "5px 0", borderTop: "1px solid var(--c-bd)" };
 
   return (
@@ -46,6 +66,11 @@ export function TeamMoveBulkModal({ servers, selectedIds, onClose }: { servers: 
     >
       <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 6px" }}>{t("servers.teamMoveBulk.title", { n: selectedIds.length })}</h2>
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 14px" }}>{t("servers.teamMoveBulk.hint")}</p>
+      {view && (
+        <div style={{ marginBottom: 14 }}>
+          <ProgressView data={view} keepOrder indeterminate={apply.isPending} />
+        </div>
+      )}
 
       {!results ? (
         <>
@@ -78,16 +103,8 @@ export function TeamMoveBulkModal({ servers, selectedIds, onClose }: { servers: 
         </>
       ) : (
         <div>
-          <div role="status" style={{ fontSize: 13, marginBottom: 12 }}>
+          <div style={{ fontSize: 13, marginBottom: 12 }}>
             {t("servers.teamMoveBulk.done", { ok: apply.data?.moved ?? 0, total: results.length })}
-          </div>
-          <div style={{ marginBottom: 14, maxHeight: 240, overflowY: "auto" }}>
-            {results.map((r) => (
-              <div key={r.serverId} style={rowStyle}>
-                <span style={{ fontWeight: 600 }}>{nameOf(r.serverId)}</span>
-                <span style={{ color: r.status === "moved" ? "var(--c-g)" : r.status === "unchanged" ? "var(--c-tx3)" : "var(--c-am)" }}>{resultLabel(r)}</span>
-              </div>
-            ))}
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <Btn variant="ghost" onClick={onClose}>{t("bulk.close")}</Btn>

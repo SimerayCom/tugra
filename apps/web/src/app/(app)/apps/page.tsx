@@ -25,6 +25,7 @@ import { scopeByTeam } from "../../../lib/team-scope";
 import { TeamBadge, useTeamContext, useTeamScope } from "../../../components/team-scope";
 import { TeamGroups } from "../../../components/team-groups";
 import { ProjectDot } from "../../../components/project-dot";
+import { ManagedBySign, useAppSigns } from "../../../components/managed-by";
 
 export default function AppsPage() {
   const t = useT();
@@ -37,6 +38,7 @@ export default function AppsPage() {
     refetchInterval: 8000,
   });
 
+  const signs = useAppSigns(apps, teams);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const scoped = scopeByTeam(apps, teamId);
@@ -90,8 +92,9 @@ export default function AppsPage() {
                       <AppLogo {...appLogoProps(a)} size={18} />
                     </span>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: 14, display: "flex", alignItems: "center", gap: 8 }}>
+                      <div style={{ fontWeight: 600, fontSize: 14, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, minWidth: 0 }}>
                         <Link href={`/apps/${a.id}`} style={{ color: "var(--c-tx)", textDecoration: "none" }}>{a.name}</Link>
+                        {signs.has(a.id) && <ManagedBySign sign={signs.get(a.id)!} />}
                         <TagChips tags={a.tags} onSelect={toggleTag} selected={selectedTags} />
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>

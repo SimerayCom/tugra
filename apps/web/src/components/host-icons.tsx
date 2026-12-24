@@ -42,6 +42,9 @@ export function osOf(os: string | null | undefined): { name: string; icon: Icon 
   return own(OS, id) ?? (id.startsWith("opensuse") ? OS.opensuse : { name: os!.trim(), icon: SiLinux });
 }
 
+/** The provider's logo, a cloud when the icon set has none. */
+export const providerIcon = (runsOn: string | null | undefined): Icon => (runsOn && own(PROVIDER, runsOn)) || Cloud;
+
 type Host = Pick<ServerView, "os" | "osVersion" | "runsOn">;
 
 /** What the icons show, for a memoised row's comparison. */
@@ -53,7 +56,7 @@ export function HostIcons({ server, size = 12 }: { server: Host; size?: number }
   const os = osOf(server.os);
   const provider = providerName(server.runsOn);
   if (!os && !provider) return null;
-  const Provider: Icon = (server.runsOn && own(PROVIDER, server.runsOn)) || Cloud;
+  const Provider = providerIcon(server.runsOn);
   const box = { display: "inline-flex", color: "var(--c-tx2)" } as const;
   const osLabel = os && [os.name, server.osVersion].filter(Boolean).join(" ");
   const label = provider && t("servers.runsOnProvider", { name: provider });

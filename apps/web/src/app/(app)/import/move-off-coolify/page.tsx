@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspense } from "react";
 import Link from "next/link";
 import { useT } from "../../../../i18n/provider";
 import { CoolifyMoveChecklist } from "../../../../components/coolify-move-checklist";
@@ -17,7 +18,10 @@ export default function MoveOffCoolifyPage() {
         <HelpLink guide="move-off-coolify" />
       </div>
       <p style={{ fontSize: 13, color: "var(--c-tx3)", margin: "0 0 20px" }}>{t("coolifyMove.subtitle")}</p>
-      <CoolifyMoveChecklist />
+      {/* the checklist reads the query (which server to show) */}
+      <Suspense fallback={null}>
+        <CoolifyMoveChecklist />
+      </Suspense>
     </div>
   );
 }

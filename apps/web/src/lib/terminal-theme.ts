@@ -10,6 +10,8 @@ export const TERM_BG = "#0b0e14";
 export const TERM_FG = "#cdd3de";
 export const TERM_MUTE = "#8089a0"; // placeholder / empty text on the terminal surface (AA on TERM_BG)
 export const TERM_SEL = "#33343b";
+export const TERM_ERR = "#ff4d4f"; // error lines on the terminal surface (--c-r of the dark theme)
+export const TERM_WARN = "#f5a623"; // warning lines on the terminal surface (--c-am of the dark theme)
 
 /**
  * Full 16-colour ANSI theme for the interactive xterm shell so `ls --color`, prompts and TUIs render
@@ -54,4 +56,7 @@ export const TERMINAL_PRE_STYLE: CSSProperties = {
   wordBreak: "break-word",
   borderRadius: "var(--r1)",
   overflow: "auto",
+  // The surface is dark in both themes, so error and warn lines on it take the dark theme's red and amber: the light theme's darker
+  // pair is hard to read here.
+  ...({ "--c-r": TERM_ERR, "--c-am": TERM_WARN } as CSSProperties),
 };

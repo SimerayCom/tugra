@@ -71,6 +71,12 @@ describe("AppCrashTimelineCard", () => {
     await waitFor(() => expect(screen.getByText(injection)).toBeTruthy());
   });
 
+  it("tints the error lines of the log tail", async () => {
+    vi.spyOn(api, "getAppRuntimeState").mockResolvedValue({ containers: [], events: [event({ logTail: "starting\nERROR: out of memory" })] });
+    wrap(<AppCrashTimelineCard id="app1" />);
+    await waitFor(() => expect(screen.getByText(/out of memory/).getAttribute("data-level")).toBe("error"));
+  });
+
   it("shows a redacted note instead of the log when the caller may not read it", async () => {
     vi.spyOn(api, "getAppRuntimeState").mockResolvedValue({ containers: [], events: [event({ logTail: null, logRedacted: true })] });
     wrap(<AppCrashTimelineCard id="app1" />);

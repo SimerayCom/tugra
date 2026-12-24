@@ -75,5 +75,7 @@
   "docs": "Documentation",
   "sourceCode": "Source code",
   "sponsor": "Sponsor",
-  "sponsorHint": "Sponsor Tugra's development on GitHub"
+  "sponsorHint": "Sponsor Tugra's development on GitHub",
+  "sponsorThanks": "Your move is done. Thank you for using Tugra. If it helps you, you can support its development.",
+  "sponsorThanksDismiss": "Dismiss this note"
 }

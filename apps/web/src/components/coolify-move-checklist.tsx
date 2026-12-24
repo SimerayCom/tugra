@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { MoveOffServerRow, MoveOffStatusView, MoveOffStep, MoveOffStepProgress } from "@tugra/shared";
 import { api, ApiError } from "../lib/api";
@@ -18,12 +20,14 @@ type T = ReturnType<typeof useT>;
 
 const li: React.CSSProperties = { borderTop: "1px solid var(--c-bd)", padding: "8px 0", display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "center", minWidth: 0, fontSize: 13 };
 const dim: React.CSSProperties = { fontSize: 12.5, color: "var(--c-tx2)", lineHeight: 1.5, margin: 0 };
+/** The row or card a server page asked for. */
+const focused: React.CSSProperties = { outline: "2px solid var(--c-lapis)", outlineOffset: 2, borderRadius: "var(--r1)" };
 
-function StepCard({ step, progress, current, children }: { step: MoveOffStep; progress: MoveOffStepProgress; current: boolean; children: React.ReactNode }) {
+function StepCard({ step, progress, current, focus, children }: { step: MoveOffStep; progress: MoveOffStepProgress; current: boolean; focus?: boolean; children: React.ReactNode }) {
   const t = useT();
   const optional = step === "consolidate" && progress.total === 0;
   return (
-    <div data-testid={`step-${step}`} data-current={current ? "true" : "false"}>
+    <div data-testid={`step-${step}`} data-current={current ? "true" : "false"} data-focus={focus ? "true" : undefined} tabIndex={focus ? -1 : undefined} style={focus ? focused : undefined}>
       <SectionCard
         title={t(`coolifyMove.step.${step}.title`)}
         desc={t(`coolifyMove.step.${step}.desc`)}
@@ -56,13 +60,13 @@ function RowAction({ row, step, t, teamId, hubServerId, hubTeamId }: { row: Move
   );
 }
 
-function ServerList({ rows, step, teamId, hubServerId, hubTeamId }: { rows: MoveOffServerRow[]; step: "takeover" | "cleanup"; teamId: string; hubServerId: string | null; hubTeamId: string | null }) {
+function ServerList({ rows, step, teamId, hubServerId, hubTeamId, focus }: { rows: MoveOffServerRow[]; step: "takeover" | "cleanup"; teamId: string; hubServerId: string | null; hubTeamId: string | null; focus: string | null }) {
   const t = useT();
   if (rows.length === 0) return <p style={dim}>{t("coolifyMove.step.noRows")}</p>;
   return (
     <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
       {rows.map((r) => (
-        <li key={r.serverId} style={li} data-testid={`row-${step}-${r.serverId}`}>
+        <li key={r.serverId} style={r.serverId === focus ? { ...li, ...focused, padding: 8 } : li} data-testid={`row-${step}-${r.serverId}`} data-focus={r.serverId === focus ? "true" : undefined} aria-current={r.serverId === focus ? "true" : undefined} tabIndex={r.serverId === focus ? -1 : undefined}>
           <Link href={`/servers/${encodeURIComponent(r.serverId)}`} className="tg-link" style={{ fontWeight: 600, flex: "1 1 140px", minWidth: 0, overflowWrap: "anywhere" }}>
             {r.name}
           </Link>
@@ -145,7 +149,25 @@ export function agentsLine(t: (k: string, p?: Record<string, string | number>) =
   return parts.join(", ");
 }
 
-export function MoveOffBody({ v, teamId }: { v: MoveOffStatusView; teamId: string }) {
+function Summary({ s }: { s: NonNullable<MoveOffStatusView["summary"]> }) {
+  const t = useT();
+  return (
+    <div data-testid="moved-off">
+      <SectionCard title={t("coolifyMove.summary.title")} desc={t("coolifyMove.summary.desc", { when: formatDateTime(s.finishedAt) })}>
+        <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+          {(["servers", "apps", "databases"] as const).map((k) => (
+            <li key={k} style={li}>
+              <span style={{ fontWeight: 600, flex: "1 1 150px" }}>{t(`coolifyMove.summary.${k}`)}</span>
+              <span>{s[k]}</span>
+            </li>
+          ))}
+        </ul>
+      </SectionCard>
+    </div>
+  );
+}
+
+export function MoveOffBody({ v, teamId, focus = null }: { v: MoveOffStatusView; teamId: string; focus?: string | null }) {
   const t = useT();
   const movers = sortRows(coolifyRows(v.servers));
   const others = v.servers.filter((s) => !s.coolify && !s.isCoolifyHub);
@@ -153,16 +175,31 @@ export function MoveOffBody({ v, teamId }: { v: MoveOffStatusView; teamId: strin
   const cleaned = stepOf(v, "cleanup");
   const ready = readyToShutDown(v);
   const blockers = shutdownBlockers(v);
+  // the server a server page asked for: its row in the step it is in (the Coolify host: step D)
+  const target = v.servers.find((s) => s.serverId === focus);
+  const focusStep: MoveOffStep | null = !target ? null : target.isCoolifyHub ? "shutdown" : target.stage === "agent" || target.stage === "takeover" ? "takeover" : "cleanup";
+  const root = useRef<HTMLDivElement>(null);
+  const shown = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focus || !focusStep || shown.current === focus) return;
+    const el = root.current?.querySelector<HTMLElement>('[data-focus="true"]');
+    if (!el) return;
+    shown.current = focus;
+    el.scrollIntoView?.({ block: "center" });
+    el.focus({ preventScroll: true });
+  }, [focus, focusStep]);
+  const focusIn = (step: MoveOffStep) => (focusStep === step ? focus : null);
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div ref={root} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {v.summary && <Summary s={v.summary} />}
       {cleaned.total > 0 && <p data-testid="overall" style={{ ...dim, fontSize: 13 }}>{t("coolifyMove.overall", { done: cleaned.done, total: cleaned.total })}</p>}
-      <Prelude v={v} />
-      {movers.length === 0 && <p data-testid="no-movers" style={dim}>{hostOnly(v) ? t("coolifyMove.hostOnly") : t("coolifyMove.noServers")}</p>}
+      {!v.hostRemovedAt && <Prelude v={v} />}
+      {movers.length === 0 && !v.summary && <p data-testid="no-movers" style={dim}>{hostOnly(v) ? t("coolifyMove.hostOnly") : t("coolifyMove.noServers")}</p>}
       <StepCard step="takeover" progress={stepOf(v, "takeover")} current={cur === "takeover"}>
-        <ServerList rows={movers} step="takeover" teamId={teamId} hubServerId={v.hub?.serverId ?? null} hubTeamId={v.hub?.teamId ?? null} />
+        <ServerList rows={movers} step="takeover" teamId={teamId} hubServerId={v.hub?.serverId ?? null} hubTeamId={v.hub?.teamId ?? null} focus={focusIn("takeover")} />
       </StepCard>
       <StepCard step="cleanup" progress={cleaned} current={cur === "cleanup"}>
-        <ServerList rows={movers} step="cleanup" teamId={teamId} hubServerId={v.hub?.serverId ?? null} hubTeamId={v.hub?.teamId ?? null} />
+        <ServerList rows={movers} step="cleanup" teamId={teamId} hubServerId={v.hub?.serverId ?? null} hubTeamId={v.hub?.teamId ?? null} focus={focusIn("cleanup")} />
       </StepCard>
       <StepCard step="consolidate" progress={stepOf(v, "consolidate")} current={false}>
         <p style={dim}>{v.projectMoves.total === 0 ? t("coolifyMove.consolidate.none") : t("coolifyMove.consolidate.counts", { total: v.projectMoves.total, completed: v.projectMoves.completed, active: v.projectMoves.active, failed: v.projectMoves.failed })}</p>
@@ -170,8 +207,14 @@ export function MoveOffBody({ v, teamId }: { v: MoveOffStatusView; teamId: strin
           <LinkBtn href="/projects" variant="ghost">{t("coolifyMove.consolidate.openProjects")}</LinkBtn>
         </div>
       </StepCard>
-      <StepCard step="shutdown" progress={stepOf(v, "shutdown")} current={cur === "shutdown"}>
-        {!v.hub || ready ? (
+      <StepCard step="shutdown" progress={stepOf(v, "shutdown")} current={cur === "shutdown" && !v.hostRemovedAt} focus={focusStep === "shutdown"}>
+        {v.hostRemovedAt ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
+            <p data-testid="shutdown-state" style={dim}>{t("coolifyMove.shutdown.removed", { when: formatDateTime(v.hostRemovedAt) })}</p>
+            {/* removed from Tugra is not shut down: the way to connect it again stays */}
+            <LinkBtn href="/import/coolify-host" variant="ghost">{t("coolifyMove.prelude.connect")}</LinkBtn>
+          </div>
+        ) : !v.hub || ready ? (
           <p data-testid="shutdown-state" style={dim}>{!v.hub ? t("coolifyMove.shutdown.noHub") : t("coolifyMove.shutdown.ready")}</p>
         ) : (
           <div data-testid="shutdown-state" style={{ display: "grid", gap: 4 }}>
@@ -239,6 +282,16 @@ export function CoolifyMoveChecklist() {
   const { teams } = useTeamContext();
   const { teamId: scope, setTeamId } = useTeamScope();
   const eligible = teams.filter((tm) => tm.role === "OWNER" || tm.role === "ADMIN");
+  const params = useSearchParams();
+  const focus = params.get("server");
+  // opened from a server page: show that server's team once; the picker works as usual afterwards
+  const wanted = eligible.find((tm) => tm.id === params.get("team"))?.id;
+  const picked = useRef(false);
+  useEffect(() => {
+    if (!wanted || picked.current) return;
+    picked.current = true;
+    setTeamId(wanted);
+  }, [wanted, setTeamId]);
   const teamId = eligible.find((tm) => tm.id === scope)?.id ?? eligible[0]?.id ?? "";
   const q = useQuery({ queryKey: ["coolify-move", teamId], queryFn: () => api.coolifyMoveStatus(teamId), enabled: !!teamId, refetchInterval: 10_000 });
   // The same status per team (same cache keys), for the per-team overview; a team that cannot be read is simply left out of it.
@@ -255,7 +308,7 @@ export function CoolifyMoveChecklist() {
       {teams.length > 0 && eligible.length === 0 && <p role="alert" style={{ ...dim, color: "var(--c-r)" }}>{t("coolifyMove.error.forbidden")}</p>}
       {q.isLoading && !!teamId && <Spinner />}
       {q.isError && <p role="alert" style={{ ...dim, color: "var(--c-r)" }}>{forbidden ? t("coolifyMove.error.forbidden") : t("coolifyMove.error.generic")}</p>}
-      {q.data && <MoveOffBody v={q.data} teamId={teamId} />}
+      {q.data && <MoveOffBody v={q.data} teamId={teamId} focus={focus} />}
     </div>
   );
 }

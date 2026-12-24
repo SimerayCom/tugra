@@ -49,7 +49,7 @@ describe("CoolifyHostCard", () => {
     expect(screen.getByTestId("line-hub-last").textContent).toMatch(/shut down last/);
     expect(screen.getByTestId("line-read").querySelector("a")?.getAttribute("href")).toBe("/import/coolify-host?server=s1");
     expect(screen.getByTestId("line-agents").querySelector("a")?.getAttribute("href")).toBe("/import/coolify-host?server=s1");
-    expect(screen.getByRole("link", { name: "Open the checklist" }).getAttribute("href")).toBe("/import/move-off-coolify");
+    expect(screen.getByRole("link", { name: "Open the checklist" }).getAttribute("href")).toBe("/import/move-off-coolify?server=s1&team=t1");
   });
 
   it("says when the consent to read secrets is active and until when", async () => {

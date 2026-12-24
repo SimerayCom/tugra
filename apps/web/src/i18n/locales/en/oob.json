@@ -1,7 +1,7 @@
 {
   "title": "Out-of-band access",
   "desc": "Power, rescue and console straight from your cloud provider. These work even when this server's agent is offline or its operating system is down.",
-  "descPower": "Power straight from your cloud provider. It works even when this server's agent is offline or its operating system is down.",
+  "descPower": "Act on this server straight from your cloud provider. It works even when this server's agent is offline or its operating system is down.",
   "provider": "Cloud server at {provider}: {name}",
   "credential": "Credential: {name}",
   "linkedBy": {
@@ -58,7 +58,8 @@
     "rescueConfirm": "Enable rescue",
     "consoleTitle": "Open a console for {server}?",
     "consoleBody": "The provider gives you a one-minute websocket address and a VNC password, shown once. Anyone with them sees the screen and types on the keyboard of this server.",
-    "consoleConfirm": "Request console"
+    "consoleConfirm": "Request console",
+    "typeSnapshot": "Type the snapshot name ({name}) to confirm"
   },
   "done": {
     "powerOn": "Power on was sent to the cloud provider.",
@@ -83,7 +84,7 @@
   },
   "link": {
     "title": "Link to a cloud server",
-    "desc": "This server is not linked to a cloud server. Link it to switch its power without the agent. Works with Hetzner Cloud (also rescue and console) and Contabo.",
+    "desc": "This server is not linked to a cloud server. Link it to switch its power without the agent. Works with Hetzner Cloud (also rescue and console) and Contabo (also snapshots and firewalls).",
     "button": "Link to a cloud server…",
     "dialogTitle": "Link {server} to a cloud server",
     "credential": "Cloud credential",
@@ -107,5 +108,68 @@
   },
   "errors": {
     "generic": "The cloud provider could not do that."
-  }
+  },
+  "snapshots": {
+    "title": "Snapshots",
+    "intro": "A snapshot keeps the disk as it is now. The provider removes old snapshots by itself and limits how many a plan can hold.",
+    "none": "No snapshots yet.",
+    "created": "Taken {date}",
+    "autoDelete": "Removed by the provider on {date}",
+    "name": "Snapshot name",
+    "nameHint": "Letters, numbers, spaces and dashes, up to 30 characters.",
+    "description": "Description (optional)",
+    "create": "Create snapshot",
+    "createSent": "The snapshot was requested. It can take a few minutes to appear.",
+    "rollback": "Roll back",
+    "rollbackLabel": "Roll back to {name}",
+    "delete": "Delete",
+    "deleteLabel": "Delete snapshot {name}",
+    "rollbackTitle": "Roll {server} back to {name}?",
+    "rollbackBody": "The disk goes back to how it was when the snapshot was taken. Everything written since is lost: files, databases, uploads and settings. Snapshots newer than this one are deleted too. This cannot be undone.",
+    "rollbackSent": "The rollback was sent to the cloud provider.",
+    "deleteTitle": "Delete snapshot {name}?",
+    "deleteBody": "The snapshot is removed at the provider and cannot be brought back. The server itself does not change.",
+    "deleted": "Snapshot deleted."
+  },
+  "firewalls": {
+    "title": "Firewalls",
+    "intro": "Firewalls of your cloud account. They filter incoming traffic only. Create and edit their rules in the provider's panel.",
+    "none": "This account has no firewall.",
+    "active": "Active",
+    "inactive": "Inactive",
+    "assigned": "On this server",
+    "servers": "Servers using it: {count}",
+    "rules": "Inbound rules",
+    "noRules": "No inbound rules.",
+    "rule": "{protocol} {ports} from {sources}",
+    "ruleOff": "(off)",
+    "anyProtocol": "any traffic",
+    "anyPort": "all ports",
+    "noSource": "no source",
+    "assign": "Assign",
+    "assignLabel": "Assign firewall {name}",
+    "unassign": "Unassign",
+    "unassignLabel": "Unassign firewall {name}",
+    "assignTitle": "Assign {name} to {server}?",
+    "assignBody": "The provider starts filtering incoming traffic to this server with these rules once the firewall is active.",
+    "assignSent": "The assignment was sent to the cloud provider.",
+    "unassignTitle": "Remove {name} from {server}?",
+    "unassignBody": "The ports this firewall kept closed can become reachable from the internet.",
+    "unassignSent": "The removal was sent to the cloud provider.",
+    "riskSsh": "SSH on port 22 is not open to every IPv4 address: you could be locked out. If this server uses another SSH port, check that one in the rules.",
+    "riskReplies": "Ports 32768-60999 are not open for TCP and UDP. The provider does not say whether answers to outgoing connections are let through anyway. If they are not, the Tugra agent loses the hub, and downloads and name lookups fail.",
+    "acceptRisk": "I have read the rules and accept that this can cut off the server."
+  },
+  "offers": {
+    "title": "Upgrade offers",
+    "intro": "Plans this server could move to. Upgrading costs money and is done in the provider's own panel. The prices are the provider's figures; it does not say the currency or billing period.",
+    "none": "The provider offers no upgrade for this server.",
+    "size": "{cpu} vCPU, {ram} GB RAM, {disk} GB disk",
+    "price": "Listed price: {value}",
+    "difference": "Difference: {value}",
+    "differenceStorage": "Difference with storage extension: {value}",
+    "location": "Needs a move to another location",
+    "panel": "Upgrade in Contabo's panel"
+  },
+  "loading": "Loading…"
 }

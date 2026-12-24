@@ -18,7 +18,8 @@ vi.mock("next/navigation", () => ({
 
 // Every api method not stubbed by a test stays pending forever, so unrelated cards on the page just idle.
 const stubs = vi.hoisted(() => ({ fns: {} as Record<string, (...a: unknown[]) => unknown> }));
-vi.mock("../../../../lib/api", () => ({
+vi.mock("../../../../lib/api", async (original) => ({
+  ApiError: (await original<typeof import("../../../../lib/api")>()).ApiError,
   api: new Proxy({}, { get: (_t, k: string) => stubs.fns[k] ?? (() => new Promise(() => {})) }),
 }));
 
@@ -1111,5 +1112,28 @@ describe("server patching: update without restarting Docker", () => {
     expect(await screen.findByText("curl")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Update all" })).toBeEnabled();
     expect(screen.queryByText("Kernel (needs reboot)")).toBeNull();
+  });
+});
+
+describe("server header: a move from Coolify", () => {
+  const status = (takeover: string) => async () => ({ servers: [{ serverId: "s1", takeover, coolify: false, isCoolifyHub: false }] });
+
+  it("shows Coolify → Tugra while the takeover of this server is running", async () => {
+    stubs.fns.listTeams = async () => [{ id: "t1", name: "Team", role: "OWNER" }];
+    stubs.fns.coolifyMoveStatus = status("TESTING");
+    mount();
+    expect((await screen.findByTestId("managed-by")).textContent).toBe("Coolify → Tugra");
+  });
+
+  it("shows nothing once the takeover is verified", async () => {
+    let asked = false;
+    stubs.fns.listTeams = async () => [{ id: "t1", name: "Team", role: "OWNER" }];
+    stubs.fns.coolifyMoveStatus = async () => {
+      asked = true;
+      return status("VERIFIED")();
+    };
+    mount();
+    await waitFor(() => expect(asked).toBe(true));
+    expect(screen.queryByTestId("managed-by")).toBeNull();
   });
 });

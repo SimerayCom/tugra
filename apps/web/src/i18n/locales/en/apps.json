@@ -1,5 +1,8 @@
 {
   "title": "Apps",
+  "managedByCoolify": "Managed by Coolify",
+  "movingFromCoolify": "Coolify → Tugra",
+  "movingFromCoolifyHint": "A move from Coolify to Tugra is running",
   "subtitle": "Deploy a Docker image or a Git repo to a server.",
   "forceDeploy": "Force deploy",
   "forceDeployHint": "Rebuild without cache (pull fresh images)",
@@ -268,7 +271,7 @@
   "overviewHint": "Use Deploy to build and start this app. The sections on the left hold environment variables, limits, volumes and more.",
   "readOnlyHint": "You have read-only access to this app.",
   "iconTitle": "App icon",
-  "iconHint": "A square icon shown across the dashboard. Upload a PNG, JPG or WebP — it is cropped to a square PNG (up to 128px) and stored on your own instance.",
+  "iconHint": "A square icon shown across the dashboard. Upload a PNG, JPG, WebP or SVG (up to 512 KB): it is saved as a square PNG (up to 128px) on your own instance.",
   "iconUpload": "Upload icon",
   "iconReplace": "Replace icon",
   "iconRemove": "Remove",

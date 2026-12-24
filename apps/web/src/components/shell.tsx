@@ -12,6 +12,8 @@ import { DOCS_URL, SPONSOR_URL, sourceCodeUrl, whatsNewUrl } from "../lib/help-l
 import { navForMode, uiMode, isHomeAllowed } from "../lib/ui-mode";
 import { hasClientTeam, isPortalOnly } from "../lib/portal";
 import { useT } from "../i18n/provider";
+import { useIsPro } from "../hooks/useIsPro";
+import { useSponsorGlow } from "../lib/sponsor";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useMoveOffVisible } from "../hooks/useMoveOffVisible";
 import { MOVE_OFF_HREF } from "../lib/coolify-move";
@@ -266,6 +268,9 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
 
   // On mobile the sidebar is a full-width off-canvas drawer (never icon-collapsed).
   const col = mobile ? false : collapsed;
+  // Community only, and only where the pill is on screen (a closed mobile drawer must not use up the day's one glow)
+  const edition = useIsPro();
+  const sponsorGlow = useSponsorGlow(edition.ready && !edition.isPro && !(mobile && !open));
 
   return (
     <aside
@@ -375,7 +380,8 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
             data-testid="help-sponsor"
             title={t("nav.sponsorHint")}
             aria-label={t("nav.sponsor")}
-            className="tg-foot-sponsor"
+            className={sponsorGlow.glow ? "tg-foot-sponsor tg-sponsor-glow" : "tg-foot-sponsor"}
+            onAnimationEnd={sponsorGlow.done}
             style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, flex: col ? undefined : 1, minWidth: 0, height: 30, padding: col ? 0 : "0 10px", width: col ? 32 : undefined, borderRadius: "var(--r1)", background: "color-mix(in srgb, var(--c-a) 12%, transparent)", border: "1px solid color-mix(in srgb, var(--c-a) 35%, transparent)", color: "var(--c-tx)", fontSize: 12.5, fontWeight: 600, textDecoration: "none", whiteSpace: "nowrap" }}
           >
             <Heart size={14} aria-hidden style={{ flexShrink: 0, color: "var(--c-a)" }} />

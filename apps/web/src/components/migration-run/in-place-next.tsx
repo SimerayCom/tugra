@@ -21,6 +21,7 @@ import { OperatorTools } from "./operator-tools";
 import { SourceSessionForm } from "./source-session-card";
 import { useRunPlumbing } from "./use-run-actions";
 import { useStartRun } from "./run-actions";
+import { SponsorThanks } from "../sponsor-thanks";
 
 /** Re-render once a second while a countdown is shown. */
 function useNow(active: boolean): number {
@@ -49,6 +50,7 @@ function DoneBody({ run }: { run: MigrationRunView }) {
           </LinkBtn>
         )}
       </div>
+      <SponsorThanks subject={`run:${run.id}`} />
     </div>
   );
 }

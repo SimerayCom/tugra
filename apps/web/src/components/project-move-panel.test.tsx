@@ -429,6 +429,15 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
     await screen.findByText("Removed 1, kept 0");
   });
 
+  it("thanks once under a move that finished well on a Community instance", async () => {
+    localStorage.clear();
+    vi.spyOn(api, "getInstanceStatus").mockResolvedValue({ edition: "community" } as Awaited<ReturnType<typeof api.getInstanceStatus>>);
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED" })]);
+    show();
+    expect(await screen.findByTestId("sponsor-thanks")).toBeTruthy();
+    localStorage.clear();
+  });
+
   it("the report says what the copy of a database was compared with: exact counts, estimates (labelled), accounts, rewritten definers", async () => {
     const base = { objects: 5, exactObjects: 5, estimatedObjects: 0, rows: 1234, schemaChecked: true, usersChecked: true, users: 3, definersRewritten: 0 };
     const report = (c: typeof base) => ({

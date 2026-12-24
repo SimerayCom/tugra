@@ -5,6 +5,7 @@ import { useMutation } from "@tanstack/react-query";
 import { CloudUpload, Trash2, type LucideIcon } from "lucide-react";
 import { useT } from "../i18n/provider";
 import { cropToPngBase64, suggestColorFromImage } from "../lib/icon";
+import { ICON_ACCEPT, svgErrorKey } from "../lib/svg-icon";
 import { Btn, Card } from "./ui";
 import { useToast } from "./toast";
 import { EntityTile } from "./entity-identity";
@@ -75,8 +76,9 @@ export function IdentityCard({
       if (data.length * 0.75 > 64 * 1024) { toast(labels.tooLarge, "error"); return; }
       const suggested = await suggestColorFromImage(file);
       await save.mutateAsync(data).then(() => setSuggestion(suggested), () => undefined);
-    } catch {
-      toast(labels.readFailed, "error");
+    } catch (e) {
+      const svgKey = svgErrorKey(e);
+      toast(svgKey ? t(svgKey) : labels.readFailed, "error");
     } finally {
       setProcessing(false);
     }
@@ -112,7 +114,7 @@ export function IdentityCard({
           />
         </div>
       )}
-      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" style={{ display: "none" }}
+      <input ref={fileRef} type="file" accept={ICON_ACCEPT} style={{ display: "none" }}
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void onPick(f); }} />
     </Card>
   );

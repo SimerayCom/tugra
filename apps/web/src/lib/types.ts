@@ -621,8 +621,8 @@ export interface OobStatus {
   providerServerId: string | null;
   manual: boolean; // linked by hand (Tugra did not create the VM and never destroys it)
   supported: boolean;
-  /** What the provider offers besides power; an older hub (Hetzner only) does not say. */
-  features?: { rescue: boolean; console: boolean };
+  /** What the provider offers besides power; an older hub (Hetzner only) does not say, and has none of the later ones. */
+  features?: { rescue: boolean; console: boolean; snapshots?: boolean; firewalls?: boolean; upgradeOffers?: boolean };
   credentialName: string | null;
   credentialMissing: boolean;
   canManage: boolean;
@@ -649,6 +649,38 @@ export interface OobConsoleResult extends OobActionResult {
 export interface OobCandidate extends OobProviderState {
   matchesIp: boolean;
   taken: boolean;
+}
+export interface OobSnapshot {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string | null;
+  autoDeleteAt: string | null;
+  imageName: string | null;
+}
+export type OobFirewallRisk = "ssh" | "replies";
+export interface OobFirewall {
+  id: string;
+  name: string;
+  description: string;
+  active: boolean;
+  assigned: boolean;
+  serverCount: number;
+  rules: { name: string; protocol: string; ports: string[]; sources: string[]; action: string; active: boolean }[];
+  risks: OobFirewallRisk[];
+}
+/** The prices are the provider's numbers; its API names no currency or billing period. */
+export interface OobUpgradeOffer {
+  productId: string;
+  name: string;
+  category: string | null;
+  cpuCores: number | null;
+  ramGb: number | null;
+  diskGb: number | null;
+  price: number | null;
+  priceDifference: number | null;
+  priceDifferenceWithStorage: number | null;
+  locationChangeRequired: boolean;
 }
 
 // A team's cloud-provider API credential. The token itself is never returned.
@@ -887,6 +919,8 @@ export interface FleetJob<R = unknown> {
   stages?: string[][];
   haltedReason?: string;
 }
+/** One row of GET /fleet/jobs: a job the caller started, without its per-server lines. */
+export type FleetJobSummary = Pick<FleetJob, "id" | "kind" | "createdAt" | "finishedAt" | "total" | "done" | "failed" | "haltedReason">;
 export interface FleetPatchCheckRow {
   serverId: string;
   online: boolean; // false → the agent wasn't connected, so no check ran
@@ -1551,6 +1585,7 @@ export interface BulkTask {
   status: BulkTaskStatus;
   exitCode: number | null;
   output: string | null;
+  finishedAt?: string | null;
 }
 
 export interface BulkOperation {
@@ -2931,6 +2966,15 @@ export interface Restore {
   backupId: string | null;
   createdAt: string;
   completedAt: string | null;
+}
+
+/** What a cleanup would remove (POST /servers/:id/cleanup/preview): estimates, null = not counted or not known. */
+export interface CleanupPreview {
+  preparedAt: string;
+  items: { kind: "images" | "buildCache" | "volumes" | "journal"; count: number | null; bytes: number | null }[];
+  totalBytes: number;
+  cacheKeepGb: number;
+  journalKeepMb: number;
 }
 
 /** `docker system df` breakdown (GET /servers/:id/disk-usage) — docker's own human sizes, surfaced as-is. */

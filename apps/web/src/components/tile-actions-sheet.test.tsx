@@ -41,6 +41,13 @@ describe("TileActionsSheet", () => {
     expect(screen.getByText("Update")).toBeTruthy();
   });
 
+  it("tints the error lines of the container log", async () => {
+    vi.spyOn(api, "getAppLogs").mockResolvedValue({ output: "ready\nERROR: connection refused" });
+    wrap(<TileActionsSheet tile={tile()} onClose={vi.fn()} onExpose={vi.fn()} />);
+    fireEvent.click(screen.getByText("Logs"));
+    expect((await screen.findByText(/connection refused/)).getAttribute("data-level")).toBe("error");
+  });
+
   it("Update redeploys via the deploy endpoint", async () => {
     const deploy = vi.spyOn(api, "deployApp").mockResolvedValue({} as never);
     wrap(<TileActionsSheet tile={tile()} onClose={vi.fn()} onExpose={vi.fn()} />);

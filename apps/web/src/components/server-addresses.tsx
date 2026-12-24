@@ -1,11 +1,18 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Network } from "lucide-react";
+import type { CSSProperties } from "react";
 import { api } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { addressRows, ipSourceKey } from "../lib/server-addresses";
 import type { ServerView } from "../lib/types";
 import { Btn } from "./ui";
+
+const familyBadge = (family: 4 | 6): CSSProperties => {
+  const color = family === 6 ? "var(--c-a)" : "var(--c-lapis)";
+  return { fontSize: "var(--fs-xs)", fontWeight: 700, padding: "1px 7px", borderRadius: 6, color, background: `color-mix(in srgb, ${color} 15%, transparent)`, whiteSpace: "nowrap" };
+};
 
 /** The server's main IP with where it came from, or an honest "unknown". */
 export function MainIp({ server }: { server: Pick<ServerView, "publicIp" | "publicIpv6" | "ipSource"> & Partial<Pick<ServerView, "ipv6Source">> }) {
@@ -49,7 +56,8 @@ export function ServerAddresses({ server }: { server: ServerView }) {
   if (rows.length === 0) return null;
   return (
     <details style={{ margin: "-8px 0 20px", fontSize: 13 }}>
-      <summary style={{ cursor: "pointer", minHeight: 44, display: "flex", alignItems: "center", color: "var(--c-tx2)" }}>
+      <summary style={{ cursor: "pointer", minHeight: 44, display: "flex", alignItems: "center", gap: 8, color: "var(--c-tx2)" }}>
+        <Network size={15} aria-hidden style={{ flexShrink: 0 }} />
         {t("servers.allIps", { n: rows.length })}
       </summary>
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column" }}>
@@ -59,8 +67,9 @@ export function ServerAddresses({ server }: { server: ServerView }) {
             style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "6px 0", borderTop: "1px solid var(--c-bd)", minHeight: 44 }}
           >
             <code className="mono" style={{ fontSize: 13, wordBreak: "break-all" }}>{r.ip}</code>
+            <span data-family={r.family} style={familyBadge(r.family)}>{t(r.family === 6 ? "servers.ipv6" : "servers.ipv4")}</span>
             <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>
-              {t(r.family === 6 ? "servers.ipv6" : "servers.ipv4")} · {t(r.kind === "public" ? "servers.ipPublic" : "servers.ipPrivate")}
+              {t(r.kind === "public" ? "servers.ipPublic" : "servers.ipPrivate")}
               {r.main && r.source ? ` · ${t(ipSourceKey(r.source))}` : ""}
             </span>
             {r.main ? (

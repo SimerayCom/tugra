@@ -111,4 +111,18 @@ describe("apps list: team context", () => {
     await screen.findByText("alpha");
     expect(screen.queryByRole("button", { name: /Acme/ })).toBeNull();
   });
+
+  it("marks an app whose server is moving off Coolify, and no other", async () => {
+    vi.spyOn(api, "listApps").mockResolvedValue([mk("a", "moving", { serverId: "s1" }), mk("b", "ours", { serverId: "s2" })]);
+    vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "t1", name: "Team", role: "OWNER" }] as never);
+    vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue({ servers: [{ serverId: "s1", takeover: "SWAPPED" }, { serverId: "s2", takeover: "none" }] } as never);
+    const list = vi.spyOn(api, "listInPlace").mockResolvedValue([{ status: "SWAPPED", items: [{ itemRef: "1", name: "moving", appId: "a" }] }] as never);
+    show();
+    const sign = await screen.findByTestId("managed-by");
+    expect(sign.textContent).toBe("Coolify → Tugra");
+    expect(sign.closest(".tg-row")?.textContent).toContain("moving");
+    expect(screen.getAllByTestId("managed-by")).toHaveLength(1);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledWith("s1");
+  });
 });

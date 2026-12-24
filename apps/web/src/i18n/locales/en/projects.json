@@ -40,7 +40,7 @@
   "envDeleteConfirm": "Delete the empty environment {name}? This cannot be undone.",
   "envDeleteConfirmVariables": "The environment {name} has no apps or databases, but it holds shared variables ({n}). They are deleted with it. This cannot be undone.",
   "rename": "Rename",
-  "iconHint": "A square PNG (32–512px). Shown next to this project across the panel.",
+  "iconHint": "PNG, JPG, WebP or SVG (up to 512 KB). Saved as a small square PNG and shown next to this project across the panel.",
   "iconUpload": "Upload icon",
   "iconReplace": "Replace icon",
   "iconRemove": "Remove",

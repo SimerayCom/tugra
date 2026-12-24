@@ -27,6 +27,17 @@ const open = () =>
   );
 
 describe("TeamMoveBulkModal", () => {
+  it("shows the servers being moved in the shared progress view while the request runs", async () => {
+    vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "t2", name: "Beta" }] as never);
+    vi.spyOn(api, "changeServersTeam").mockReturnValue(new Promise<never>(() => undefined));
+    open();
+    await screen.findByRole("option", { name: "Beta" });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "t2" } });
+    fireEvent.click(screen.getByRole("button", { name: /Move 1 servers/ }));
+    expect(await screen.findByRole("progressbar")).toBeTruthy();
+    expect(screen.getByText("Running…")).toBeTruthy();
+  });
+
   it("sends only writable servers that are not already in the target team, then shows each outcome", async () => {
     vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "t1", name: "Acme" }, { id: "t2", name: "Beta" }] as never);
     const spy = vi.spyOn(api, "changeServersTeam").mockResolvedValue({

@@ -9,6 +9,7 @@ import type { AgentUpdateItem, AgentUpdateResponse, InFlightItem, ServerView } f
 import { Modal } from "./modal";
 import { Btn } from "./ui";
 import { InFlightList } from "./in-flight-list";
+import { ProgressView, type ProgressData, type ProgressItem } from "./progress-view";
 import { heldSummary } from "../lib/in-flight";
 
 /**
@@ -34,6 +35,7 @@ export function AgentUpdateBulkModal({
   // confirmed pass over just those, with force (owner/admin of their team); the two results are shown together.
   const [first, setFirst] = useState<AgentUpdateResponse | null>(null);
   const [confirmForce, setConfirmForce] = useState(false);
+  const [doneAt, setDoneAt] = useState<string>();
   const apply = useMutation({
     mutationFn: async (force: boolean): Promise<AgentUpdateResponse> => {
       if (!force || !first) return api.bulkUpdateAgent(selectedIds);
@@ -44,6 +46,7 @@ export function AgentUpdateBulkModal({
       return { ...second, results, total: results.length, sent: results.filter((r) => r.status === "sent").length, offline: results.filter((r) => r.status === "offline").length, skipped: results.filter((r) => r.status === "skipped").length, held: results.filter((r) => r.status === "held").length };
     },
     onSuccess: (res) => {
+      setDoneAt(new Date().toISOString());
       setFirst(res);
       setConfirmForce(false);
       void qc.invalidateQueries({ queryKey: ["servers"] });
@@ -69,9 +72,27 @@ export function AgentUpdateBulkModal({
     };
     return t(reasons[r.reason ?? ""] ?? "bulk.agentSkipped");
   };
-  const rowColor = (r: AgentUpdateItem) => (r.status === "sent" ? "var(--c-g)" : "var(--c-am)");
-
-  const rowStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12, padding: "5px 0", borderTop: "1px solid var(--c-bd)" };
+  const rowItem = (r: AgentUpdateItem): ProgressItem => ({
+    id: r.serverId,
+    name: nameOf(r.serverId),
+    state: r.status === "sent" ? "done" : "halted",
+    result: { text: rowLabel(r), tone: r.status === "sent" ? "ok" : "warn" },
+  });
+  // One request covers every server, so while it runs they all read as running (a second, forced pass: only the held ones).
+  const progress = (): ProgressData | null => {
+    const startedAt = apply.submittedAt ? new Date(apply.submittedAt).toISOString() : undefined;
+    if (apply.isPending) {
+      const forced = apply.variables === true && first ? first.results.filter((r) => r.status === "held" && r.reason !== "force-not-permitted").map((r) => r.serverId) : null;
+      const sending = forced ?? selectedIds.filter((id) => servers.find((s) => s.id === id)?.canWrite !== false);
+      const kept = forced && first ? first.results.filter((r) => !forced.includes(r.serverId)) : [];
+      const items: ProgressItem[] = [...kept.map(rowItem), ...sending.map((id): ProgressItem => ({ id, name: nameOf(id), state: "running" }))];
+      return { items, total: items.length, done: kept.filter((r) => r.status === "sent").length, failed: 0, startedAt };
+    }
+    if (apply.data?.status !== "ok") return null;
+    const { results } = apply.data;
+    return { items: results.map(rowItem), total: results.length, done: results.filter((r) => r.status === "sent").length, failed: 0, startedAt, finishedAt: doneAt ?? startedAt };
+  };
+  const view = progress();
 
   return (
     <Modal
@@ -83,6 +104,11 @@ export function AgentUpdateBulkModal({
     >
       <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 6px" }}>{t("bulk.agentUpdateTitle", { n: selectedIds.length })}</h2>
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 14px" }}>{t("bulk.agentUpdateHint")}</p>
+      {view && (
+        <div style={{ marginBottom: 14 }}>
+          <ProgressView data={view} keepOrder indeterminate={apply.isPending && view.done === 0} />
+        </div>
+      )}
 
       {!apply.data ? (
         <>
@@ -111,14 +137,6 @@ export function AgentUpdateBulkModal({
           <div style={{ fontSize: 13, marginBottom: 12 }}>
             {t("bulk.agentUpdateResult", { sent: apply.data.sent, offline: apply.data.offline, skipped: apply.data.skipped })}
             {apply.data.held > 0 && <> {t("bulk.agentHeldResult", { n: apply.data.held })}</>}
-          </div>
-          <div style={{ marginBottom: 14, maxHeight: 240, overflowY: "auto" }}>
-            {apply.data.results.map((r) => (
-              <div key={r.serverId} style={rowStyle}>
-                <span style={{ fontWeight: 600 }}>{nameOf(r.serverId)}</span>
-                <span style={{ color: rowColor(r) }}>{rowLabel(r)}</span>
-              </div>
-            ))}
           </div>
           {heldRows.length > 0 && (
             <div role="status" data-testid="agent-update-held" style={{ margin: "0 0 14px", padding: 10, border: "1px solid var(--c-bd)", borderLeft: "3px solid var(--c-am)", borderRadius: "var(--r1)" }}>

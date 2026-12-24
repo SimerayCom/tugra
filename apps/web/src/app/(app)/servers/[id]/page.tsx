@@ -10,10 +10,11 @@ import { filterAudit } from "../../../../lib/audit";
 import { ErrorState } from "../../../../components/error-state";
 import { installPhase } from "../../../../lib/server-install";
 import { useTabState } from "../../../../hooks/useTabState";
+import { CleanupNow } from "../../../../components/cleanup-now";
 import { CopyBtn } from "../../../../components/copy-row";
 import { InstallTransportNote } from "../../../../components/install-transport-note";
 import { useConfirm } from "../../../../components/confirm";
-import { pct, fmtBytesStr, formatUptime } from "../../../../lib/fleet";
+import { pct } from "../../../../lib/fleet";
 import { diskPctSeries, humanizeRatePair } from "../../../../lib/metrics";
 import type { MetricsRange, PatchInfo, PatchScope, ServerStatus, ServerView, AgentUpdateResponse, InFlightItem } from "../../../../lib/types";
 import { InFlightList } from "../../../../components/in-flight-list";
@@ -56,7 +57,8 @@ import { useServerReconnect } from "../../../../hooks/useServerReconnect";
 import { MainIp, ServerAddresses } from "../../../../components/server-addresses";
 import { ipSourceKey } from "../../../../lib/server-addresses";
 import { PanelChips } from "../../../../components/panel-chips";
-import { providerName } from "../../../../lib/costs";
+import { ServerFacts } from "../../../../components/server-facts";
+import { ServerMoveSign } from "../../../../components/managed-by";
 import { serverDisplayName } from "../../../../lib/server-name";
 import { useStickToBottom } from "../../../../hooks/useStickToBottom";
 import { ScopedTeamBadge, useTeamContext } from "../../../../components/team-scope";
@@ -161,7 +163,7 @@ export default function ServerDetailPage() {
         breadcrumb={[{ label: t("nav.servers"), href: "/servers" }, { label: serverDisplayName(server, t) }]}
         title={serverDisplayName(server, t)}
         status={{ label: server.status, color: serverColor(server.status) }}
-        badge={<>{!server.canWrite && <Badge tone="muted">{t("servers.readOnly")}</Badge>}<ScopedTeamBadge teamId={server.teamId} /><PanelChips panels={server.panels} /></>}
+        badge={<>{!server.canWrite && <Badge tone="muted">{t("servers.readOnly")}</Badge>}<ScopedTeamBadge teamId={server.teamId} /><PanelChips panels={server.panels} /><ServerMoveSign serverId={id} teamId={server.teamId} role={teamOf(server.teamId)?.role} /></>}
         actions={server.canWrite ? (
           <>
             <Link href={`/resources/new?server=${id}`}><Btn icon={Plus}>{t("servers.addResource")}</Btn></Link>
@@ -230,18 +232,7 @@ export default function ServerDetailPage() {
             )}
           </Card>
           <ServerAddresses server={server} />
-          {(server.os || server.arch || server.cpuCores || server.agentVersion) && (
-            <Card style={{ padding: 16, display: "flex", gap: 28, flexWrap: "wrap" }}>
-              <Info label={t("servers.os")} value={server.os ? `${server.os} ${server.osVersion ?? ""}`.trim() : "—"} />
-              {server.runsOn && <Info label={t("servers.runsOn")} value={providerName(server.runsOn) ?? "—"} />}
-              <Info label={t("servers.arch")} value={server.arch ?? "—"} />
-              <Info label={t("servers.kernel")} value={server.kernel ?? "—"} />
-              <Info label={t("servers.agentVersion")} value={server.agentVersion ?? "—"} />
-              <Info label={t("servers.cpuCores")} value={server.cpuCores != null ? String(server.cpuCores) : "—"} />
-              <Info label={t("servers.ramTotal")} value={fmtBytesStr(server.memTotalBytes)} />
-              <Info label={t("servers.uptime")} value={formatUptime(server.uptimeSeconds)} />
-            </Card>
-          )}
+          <ServerFacts server={server} />
           <ServerScanCard
             serverId={id}
             canOps={server.canOps}
@@ -1304,18 +1295,10 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [server.id]);
 
-  const confirm = useConfirm();
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["server", id] });
     qc.invalidateQueries({ queryKey: ["server-disk-usage", id] });
     qc.invalidateQueries({ queryKey: ["metrics", id] }); // the disk gauge reads metrics — refresh after a prune
-  };
-  const clean = useMutation({ mutationFn: () => api.cleanupServer(id), onSuccess: invalidate });
-  // Confirm only the destructive path: a plain prune reclaims dangling layers + build cache (safe), but with
-  // "Also unused volumes" on it can delete volumes, so gate that behind a danger confirm (error prevention).
-  const runClean = async () => {
-    if (server.cleanupVolumes && !(await confirm({ title: t("servers.cleanNow"), body: t("servers.cleanConfirmVolumes"), danger: true, confirmLabel: t("servers.cleanNow") }))) return;
-    clean.mutate();
   };
   // Read-only disk-usage breakdown so the operator can see WHAT is filling the disk; refreshed after a clean.
   const diskUsage = useQuery({ queryKey: ["server-disk-usage", id], queryFn: () => api.diskUsage(id), staleTime: 30_000, retry: false });
@@ -1336,24 +1319,9 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
 
   return (
     <Card id="cleanup-card" style={{ padding: 16, marginTop: 20 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
-        <div style={{ fontSize: 12, color: "var(--c-tx3)", flex: 1 }}>{t("servers.cleanup")}</div>
-        {/* a cleanup runs on the server; its settings below are the hub's and stay editable while the agent is away */}
-        <Btn onClick={runClean} disabled={clean.isPending || server.status !== "ONLINE"} title={server.status === "ONLINE" ? undefined : t("servers.cleanOffline")}>
-          {clean.isPending ? t("servers.cleaning") : t("servers.cleanNow")}
-        </Btn>
-      </div>
-      {(clean.data || clean.isError) && (
-        <div role="status" aria-live="polite" style={{ fontSize: 12, margin: "0 0 8px", color: !clean.isError && clean.data?.ok ? "var(--c-g, var(--c-tx2))" : "var(--c-r)" }}>
-          {clean.isError
-            ? t("servers.cleanFailed")
-            : clean.data?.ok
-              ? clean.data.reclaimed && clean.data.reclaimed !== "0B"
-                ? t("servers.cleanOk", { reclaimed: clean.data.reclaimed })
-                : t("servers.cleanOkNothing")
-              : `${t("servers.cleanFailed")}${clean.data?.output ? ` — ${clean.data.output.slice(-200)}` : ""}`}
-        </div>
-      )}
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 8 }}>{t("servers.cleanup")}</div>
+      {/* a cleanup runs on the server; the settings below are the hub's and stay editable while the agent is away */}
+      <CleanupNow server={server} />
       <div role="status" data-testid="cleanup-state" style={{ margin: "0 0 12px", fontSize: 12, color: "var(--c-tx2)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, color: server.cleanupEnabled ? "var(--c-g, var(--c-tx))" : "var(--c-tx)" }}>
           <span aria-hidden style={{ width: 8, height: 8, borderRadius: "50%", background: server.cleanupEnabled ? "var(--c-g, currentColor)" : "var(--c-tx3)" }} />

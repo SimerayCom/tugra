@@ -10,11 +10,13 @@ import { TeamScopeProvider } from "./team-scope";
 import { CampaignReportList, TeamCampaignReportList } from "./campaign-report-list";
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: nav.push, replace: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }));
+const query = vi.hoisted(() => ({ value: "" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: nav.push, replace: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams(query.value) }));
 
 afterEach(cleanup);
 beforeEach(() => {
   nav.push.mockClear();
+  query.value = "";
   window.sessionStorage.clear();
 });
 
@@ -53,6 +55,44 @@ beforeEach(() => {
 const wrap = (ui: React.ReactNode) => render(<QueryClientProvider client={qc}><I18nProvider><TeamScopeProvider>{ui}</TeamScopeProvider></I18nProvider></QueryClientProvider>);
 
 describe("CoolifyMoveChecklist", () => {
+  it("opened for one server, highlights its row in the step it is in and scrolls to it", async () => {
+    query.value = "server=b&team=t1";
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue(view());
+    wrap(<CoolifyMoveChecklist />);
+    const li = await screen.findByTestId("row-cleanup-b");
+    expect(li.getAttribute("aria-current")).toBe("true");
+    expect(screen.getByTestId("row-takeover-b").getAttribute("aria-current")).toBeNull();
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(document.activeElement).toBe(li);
+  });
+
+  it("with the Coolify host removed and every step done, sums up the move", async () => {
+    const at = "2026-12-01T10:00:00Z";
+    vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue(view({
+      hub: null,
+      hostRemovedAt: at,
+      summary: { servers: 2, apps: 7, databases: 3, finishedAt: at },
+      servers: [row({ serverId: "a", name: "alpha", stage: "done", takeover: "VERIFIED", cleanup: "CLEANED" })],
+      steps: [
+        { step: "takeover", done: 1, total: 1, complete: true },
+        { step: "cleanup", done: 1, total: 1, complete: true },
+        { step: "consolidate", done: 0, total: 0, complete: false },
+        { step: "shutdown", done: 1, total: 1, complete: true },
+      ],
+    }));
+    wrap(<CoolifyMoveChecklist />);
+    const box = await screen.findByTestId("moved-off");
+    expect(within(box).getByText("Moved off Coolify")).toBeTruthy();
+    expect(box.textContent).toContain("Apps moved7");
+    expect(screen.getByTestId("shutdown-state").textContent).toContain("was removed from Tugra");
+    expect(within(screen.getByTestId("step-shutdown")).getByText("Complete")).toBeTruthy();
+    expect(screen.queryByTestId("prelude-lines")).toBeNull();
+    // removed from Tugra is not shut down: connecting it again stays one click away
+    expect(within(screen.getByTestId("step-shutdown")).getByRole("link", { name: "Connect Coolify" }).getAttribute("href")).toBe("/import/coolify-host");
+  });
+
   it("the campaign list also reads the other teams the move made a campaign in (one campaign per team)", async () => {
     vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue(view({ campaigns: [{ id: "c1", teamId: "t1", label: "move", status: "running", runs: 1, createdAt: "2026-11-26T10:00:00Z" }, { id: "c2", teamId: "t2", label: "move", status: "draft", runs: 2, createdAt: "2026-11-26T10:00:00Z" }] }));
     const spy = vi.spyOn(api, "listCampaigns").mockResolvedValue([]);

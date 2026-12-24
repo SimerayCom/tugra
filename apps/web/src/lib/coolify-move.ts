@@ -15,6 +15,8 @@ export const readFirstHref = (hubServerId: string | null | undefined): string =>
 /** The takeover screen of one server (it shows the newest takeover; planning a new one starts from a run). */
 export const takeoverHref = (serverId: string, opId?: string): string => `/import/inplace?serverId=${encodeURIComponent(serverId)}${opId ? `&opId=${encodeURIComponent(opId)}` : ""}`;
 export const MOVE_OFF_HREF = "/import/move-off-coolify";
+/** The checklist opened on one server's row (in that server's team). */
+export const moveOffServerHref = (serverId: string, teamId: string): string => `${MOVE_OFF_HREF}?server=${encodeURIComponent(serverId)}&team=${encodeURIComponent(teamId)}`;
 
 /**
  * Rows whose step-A action is the "Take over in place" button, which starts the right flow itself (see lib/coolify-take-over.ts): the

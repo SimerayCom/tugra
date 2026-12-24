@@ -14,6 +14,7 @@ import { useToast } from "./toast";
 import { useOptionalConfirm } from "./confirm";
 import type { OobConsoleResult, OobPowerAction, OobRescueResult, OobStatus } from "../lib/types";
 import { TypedConfirmField } from "./typed-confirm-field";
+import { ServerOobExtras } from "./server-oob-extras";
 
 export const OOB_QUERY_KEY = (id: string) => ["server-oob", id] as const;
 
@@ -156,6 +157,7 @@ export function ServerOobCard({ id, serverName }: { id: string; serverName: stri
       )}
 
       {err && <div role="alert" style={{ fontSize: 12, color: "var(--c-r)", marginTop: 10 }}>{err.message}</div>}
+      {canAct && <ServerOobExtras id={id} serverName={serverName} features={features} />}
       {s.manual && s.canManage && (
         <div style={{ marginTop: 14 }}>
           <Btn

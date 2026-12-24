@@ -12,7 +12,7 @@ import { LIST_LIMIT, limitRows } from "../../lib/dashboard-lists";
 import { CERT_WARN_DAYS, certsExpiringSoon, checkUpdatesBatched, migrationDigest, osUpdateDigest, outdatedAgents, uptimeSummary } from "../../lib/dashboard-health";
 import type { DashboardBackupRow, DashboardDeployRow, DomainView, Monitor, ServerView } from "../../lib/types";
 import { useT } from "../../i18n/provider";
-import { Btn, StatusPill } from "../ui";
+import { ActivitySpinner, Btn, StatusPill } from "../ui";
 import { ListCard, ListRow } from "../list";
 import { ErrorState } from "../error-state";
 import { Skeleton } from "../skeleton";
@@ -256,7 +256,13 @@ export function DeploysCard({ teamId }: { teamId: string | null }) {
           <ListCard>
             {shown.map((d, i) => (
               <ListRow key={d.id} index={i} href={`/apps/${d.appId}`} style={rowPad}>
-                <Rocket size={15} color="var(--c-tx3)" aria-hidden style={{ flexShrink: 0 }} />
+                {d.status === "RUNNING" || d.status === "QUEUED" ? (
+                  <span style={{ display: "inline-flex", color: deployColor(d.status), flexShrink: 0 }}>
+                    <ActivitySpinner size={15} />
+                  </span>
+                ) : (
+                  <Rocket size={15} color="var(--c-tx3)" aria-hidden style={{ flexShrink: 0 }} />
+                )}
                 <div style={grow}>
                   <div style={{ fontWeight: 600, fontSize: 13, ...ellipsis }}>{d.appName}</div>
                   <div style={sub}>{relativeTime(d.createdAt)}{d.durationMs != null ? ` · ${formatDuration(d.durationMs)}` : ""}</div>

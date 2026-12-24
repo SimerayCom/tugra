@@ -7,6 +7,7 @@ import { useT } from "../i18n/provider";
 import { Field, Select, TextInput, useFieldId } from "./form";
 import { Btn, SectionCard } from "./ui";
 import { TERMINAL_PRE_STYLE } from "../lib/terminal-theme";
+import { LevelLog } from "./level-log";
 
 /** The windows offered (hours back from now); the store keeps 7 days. */
 const WINDOWS = [1, 6, 24, 72, 168] as const;
@@ -51,7 +52,7 @@ export function LogHistoryCard({ id }: { id: string }) {
       {lines.length > 0 && (
         <>
           <p style={{ fontSize: 12.5, color: "var(--c-tx3)", margin: "12px 0 6px" }}>{t("apps.logHistoryCount", { n: lines.length })}</p>
-          <pre className="mono" style={{ ...TERMINAL_PRE_STYLE, maxHeight: 480 }}>{lines.join("\n")}</pre>
+          <pre className="mono" style={{ ...TERMINAL_PRE_STYLE, maxHeight: 480 }}><LevelLog text={lines.join("\n")} /></pre>
         </>
       )}
     </SectionCard>

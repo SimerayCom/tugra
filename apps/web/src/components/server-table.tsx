@@ -26,6 +26,7 @@ import { CapabilitiesBulkModal } from "./capabilities-bulk-modal";
 import { TeamMoveBulkModal } from "./team-move-bulk-modal";
 import { serverDisplayName } from "../lib/server-name";
 import { scannable, useBulkScan } from "./scan-bulk";
+import { ScanProgress } from "./scan-progress";
 import { useToast } from "./toast";
 
 /** Rows per page by default, and the choices offered. Selection persists across pages; the header select-all acts on the visible page only. */
@@ -407,6 +408,7 @@ export function ServerTable({
         </nav>
       )}
 
+      {bulkScan.report && <ScanProgress report={bulkScan.report} onClose={bulkScan.clear} />}
       {selected.size > 0 && (
         <div style={{ position: "sticky", bottom: 16, marginTop: 16, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, padding: "10px 16px", background: "var(--c-sb)", border: "1px solid var(--c-a)", borderRadius: "var(--r2)", boxShadow: "0 10px 30px rgba(0,0,0,0.4)" }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>

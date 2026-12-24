@@ -154,7 +154,15 @@
       "runs": "{count} campaign runs are not complete yet.",
       "moves": "{count} project moves are still running."
     },
-    "noHub": "Connect the Coolify host first."
+    "noHub": "Connect the Coolify host first.",
+    "removed": "The Coolify host was removed from Tugra on {when}."
+  },
+  "summary": {
+    "title": "Moved off Coolify",
+    "desc": "Every server Tugra followed in this move is done. Finished {when}.",
+    "servers": "Servers moved",
+    "apps": "Apps moved",
+    "databases": "Databases moved"
   },
   "campaigns": {
     "title": "Campaign reports",

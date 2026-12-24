@@ -16,5 +16,21 @@
   "state_halted": "Not started (the run stopped)",
   "canary": "Canary",
   "stage": "Group {n}",
-  "halted": "Stopped before the remaining servers: {reason}. Nothing was done to them."
+  "halted": "Stopped before the remaining servers: {reason}. Nothing was done to them.",
+  "timeLeft": "about {time} left",
+  "log": "Log of {name}",
+  "cleanupRunning": "Cleanup running",
+  "scanRunning": "Scan running",
+  "backupRunning": "Backup running",
+  "restoreRunning": "Restore running",
+  "scanned": "Scanned",
+  "scanStaysOpen": "Keep this page open: the scan stops if you leave it.",
+  "runsTitle": "Your fleet runs from the last day",
+  "show": "Show",
+  "hide": "Hide",
+  "showRun": "Show run: {name}",
+  "hideRun": "Hide run: {name}",
+  "runGone": "This run is no longer available.",
+  "kind_patch-check": "Check for OS updates",
+  "kind_patch-apply": "Install OS updates"
 }

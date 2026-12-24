@@ -324,6 +324,15 @@ describe("TakeoverPanel", () => {
     mount();
     expect((await screen.findByTestId("takeover-proxy-files")).textContent).toContain("Tugra does not carry: nas.yaml (nas.example.com).");
   });
+  it("says whether Coolify's error page for unknown hosts is carried", async () => {
+    const spy = vi.spyOn(api, "listInPlace").mockResolvedValue([{ ...view("TESTING", [item({})]), proxyConfig: { files: [], extraFlags: [], catchall: { kind: "503", errorPage: true, pageCarried: true } } }]);
+    mount();
+    expect((await screen.findByTestId("takeover-proxy-files")).textContent).toContain("Tugra serves a copy of that page.");
+    cleanup();
+    spy.mockResolvedValue([{ ...view("TESTING", [item({})]), proxyConfig: { files: [], extraFlags: [], catchall: { kind: "503", errorPage: true, pageCarried: false } } }]);
+    mount();
+    await waitFor(() => expect(screen.getByTestId("takeover-proxy-files").textContent).toContain("could not carry that page, so they get a plain 503."));
+  });
   it("a domain whose Coolify certificate is still valid shows it kept (renewed before it ends) and counts it as done", async () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([view("VERIFIED", [item({ domains: [dom({ host: "web.example.com", tempCheck: "ok", finalCheck: "ok", cert: "kept" })] })])]);
     mount();

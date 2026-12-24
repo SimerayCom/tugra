@@ -9,7 +9,7 @@ import { useT } from "../i18n/provider";
 import { formatDateTime } from "../lib/format-time";
 import { relativeTime } from "../lib/fleet";
 import { cleanupNeedsRead } from "../lib/coolify-cleanup";
-import { GRANT_TONE, MOVE_OFF_HREF, STAGE_TONE, connectHref, readFirstHref, startsTakeoverFlow, takeoverHref, type Tone } from "../lib/coolify-move";
+import { GRANT_TONE, STAGE_TONE, connectHref, moveOffServerHref, readFirstHref, startsTakeoverFlow, takeoverHref, type Tone } from "../lib/coolify-move";
 import { Badge, Btn, LinkBtn, SectionCard } from "./ui";
 import { CoolifySecretsConsent } from "./coolify-secrets-consent";
 import { CoolifyTakeOverButton } from "./coolify-take-over-button";
@@ -111,7 +111,7 @@ export function CoolifyHostCard({ serverId, serverName, teamId, role }: { server
   if (!allowed || !q.data || !row || (!row.coolify && !row.isCoolifyHub)) return null;
   const hub = q.data.hub && q.data.hub.serverId === serverId ? q.data.hub : null;
   return (
-    <SectionCard title={t("coolifyMove.card.title")} desc={row.stage === "done" ? undefined : t("coolifyMove.card.desc")} right={<LinkBtn href={MOVE_OFF_HREF} variant={row.stage === "done" ? "ghost" : "primary"}>{t("coolifyMove.card.open")}</LinkBtn>}>
+    <SectionCard title={t("coolifyMove.card.title")} desc={row.stage === "done" ? undefined : t("coolifyMove.card.desc")} right={<LinkBtn href={moveOffServerHref(serverId, teamId)} variant={row.stage === "done" ? "ghost" : "primary"}>{t("coolifyMove.card.open")}</LinkBtn>}>
       <ul style={{ listStyle: "none", margin: 0, padding: 0 }} data-testid="coolify-host-card">
         {row.isCoolifyHub ? (
           hub ? (

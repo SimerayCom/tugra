@@ -13,6 +13,7 @@ import { AppLogo } from "./app-logo";
 import { appLogoProps } from "../lib/app-icon";
 import { useToast } from "./toast";
 import { useConfirm } from "./confirm";
+import { LevelLog } from "./level-log";
 
 /** Manage an installed app from the Home launcher (open/start/stop/restart/domain/uninstall). */
 export function TileActionsSheet({
@@ -136,7 +137,7 @@ export function TileActionsSheet({
             <div style={{ fontSize: 13, color: "var(--c-r)", padding: 8 }}>{t("home.logsError")}</div>
           ) : (
             <pre tabIndex={0} aria-label={t("home.action_logs")} style={{ maxHeight: 320, overflow: "auto", fontSize: 11, lineHeight: 1.45, background: "var(--c-bg)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-              {logs.data?.output?.trim() || t("home.logsEmpty")}
+              {logs.data?.output?.trim() ? <LevelLog text={logs.data.output.trim()} /> : t("home.logsEmpty")}
             </pre>
           )}
           <div style={{ display: "flex", gap: 10 }}>

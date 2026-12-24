@@ -1,0 +1,160 @@
+"use client";
+
+import { useEffect } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "../lib/api";
+import { formatDateTime } from "../lib/format-time";
+import { formatBytes } from "../lib/import";
+import type { CleanupPreview, ServerView } from "../lib/types";
+import { useT } from "../i18n/provider";
+import { Btn } from "./ui";
+import { OpProgress } from "./progress-view";
+
+const panel: React.CSSProperties = { border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 12, margin: "8px 0 0", background: "var(--c-el)", fontSize: 12, color: "var(--c-tx2)" };
+const actions: React.CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 };
+
+/** The preview's lines: what goes, how much of it, and the total. */
+function PreviewList({ preview }: { preview: CleanupPreview }) {
+  const t = useT();
+  return (
+    <>
+      <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0 }}>
+        {preview.items.map((i) => (
+          <li key={i.kind} style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "2px 0" }}>
+            <span>
+              {t(`servers.cleanupKind_${i.kind}`, { gb: preview.cacheKeepGb, mb: preview.journalKeepMb })}
+              {i.count !== null ? ` · ${t("servers.cleanupItemCount", { count: i.count })}` : ""}
+            </span>
+            <span>{i.bytes === null ? t("servers.cleanupUnknownSize") : formatBytes(i.bytes)}</span>
+          </li>
+        ))}
+      </ul>
+      <p style={{ margin: "8px 0 0", fontWeight: 600, color: "var(--c-tx)" }}>{t("servers.cleanupPreviewTotal", { size: formatBytes(preview.totalBytes) })}</p>
+      <p style={{ margin: "4px 0 0", color: "var(--c-tx3)" }}>{t("servers.cleanupPreviewNote")}</p>
+    </>
+  );
+}
+
+/**
+ * "Clean now" with a look first: the button asks the server what would be removed, and nothing goes until the person confirms. It also
+ * holds the server's mode (automatic or ask first) and the scheduled cleanup that waits for approval.
+ */
+export function CleanupNow({ server }: { server: ServerView }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const id = server.id;
+  const online = server.status === "ONLINE";
+  const state = useQuery({ queryKey: ["server-cleanup-state", id], queryFn: () => api.cleanupState(id), retry: false, refetchInterval: 60_000 });
+  const preview = useMutation({ mutationFn: () => api.cleanupPreview(id) });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["server-cleanup-state", id] });
+    qc.invalidateQueries({ queryKey: ["server", id] });
+    qc.invalidateQueries({ queryKey: ["server-disk-usage", id] });
+    qc.invalidateQueries({ queryKey: ["metrics", id] });
+  };
+  const run = useMutation({
+    mutationFn: (approve: string | null) => (approve ? api.approveCleanup(id, approve) : api.cleanupServer(id)),
+    onSuccess: () => preview.reset(),
+    onSettled: refresh,
+  });
+  const dismiss = useMutation({ mutationFn: () => api.dismissCleanup(id), onSettled: refresh });
+  const mode = useMutation({ mutationFn: (askFirst: boolean) => api.setCleanupConfig(id, { enabled: server.cleanupEnabled, askFirst }), onSettled: refresh });
+  // The settings decide what a cleanup removes: a list shown before they changed no longer tells the truth, and the hub drops a waiting one.
+  const settings = `${server.cleanupVolumes}|${server.cleanupCacheKeepGb}|${server.cleanupJournalKeepMb}`;
+  const resetPreview = preview.reset;
+  useEffect(() => {
+    resetPreview();
+    void qc.invalidateQueries({ queryKey: ["server-cleanup-state", id] });
+  }, [settings, id, qc, resetPreview]);
+  const waiting = state.data?.waiting ?? null;
+  const askFirst = mode.isPending ? mode.variables : (state.data?.askFirst ?? false);
+  const removesVolumes = (p: CleanupPreview) => p.items.some((i) => i.kind === "volumes");
+  const offlineTitle = online ? undefined : t("servers.cleanOffline");
+  const failed = mode.error ?? dismiss.error;
+
+  return (
+    <div style={{ margin: "0 0 12px" }}>
+      <Btn
+        onClick={() => {
+          run.reset();
+          preview.mutate();
+        }}
+        disabled={!online || run.isPending}
+        loading={preview.isPending}
+        title={offlineTitle}
+      >
+        {run.isPending ? t("servers.cleaning") : t("servers.cleanNow")}
+      </Btn>
+      {run.isPending && <OpProgress title={t("progressRun.cleanupRunning")} since={run.submittedAt} />}
+      <div role="status" aria-live="polite">
+        {preview.isPending && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.cleanupPreviewing")}</p>}
+        {preview.isError && <p style={{ fontSize: 12, color: "var(--c-r)", margin: "6px 0 0" }}>{t("servers.cleanupPreviewFailed", { error: (preview.error as Error).message })}</p>}
+        {/* a full or slow disk can fail the look first; that must not stop the cleanup it needs */}
+        {preview.isError && online && (
+          <>
+            {server.cleanupVolumes && <p style={{ fontSize: 12, margin: "6px 0 0", color: "var(--c-r)" }}>{t("servers.cleanConfirmVolumes")}</p>}
+            <div style={actions}>
+              <Btn variant={server.cleanupVolumes ? "danger" : undefined} onClick={() => run.mutate(null)} loading={run.isPending}>{t("servers.cleanupWithoutPreview")}</Btn>
+            </div>
+          </>
+        )}
+        {(run.data || run.isError) && (
+          <p style={{ fontSize: 12, margin: "6px 0 0", color: !run.isError && run.data?.ok ? "var(--c-g, var(--c-tx2))" : "var(--c-r)" }}>
+            {run.isError
+              ? `${t("servers.cleanFailed")}: ${(run.error as Error).message}`
+              : run.data?.ok
+                ? run.data.reclaimed && run.data.reclaimed !== "0B"
+                  ? t("servers.cleanOk", { reclaimed: run.data.reclaimed })
+                  : t("servers.cleanOkNothing")
+                : `${t("servers.cleanFailed")}${run.data?.output ? `: ${run.data.output.slice(-200)}` : ""}`}
+          </p>
+        )}
+      </div>
+
+      {preview.data && (
+        <section aria-label={t("servers.cleanupPreviewTitle")} style={panel}>
+          <strong style={{ color: "var(--c-tx)" }}>{t("servers.cleanupPreviewTitle")}</strong>
+          <PreviewList preview={preview.data} />
+          {removesVolumes(preview.data) && <p style={{ margin: "6px 0 0", color: "var(--c-r)" }}>{t("servers.cleanConfirmVolumes")}</p>}
+          <div style={actions}>
+            <Btn variant={removesVolumes(preview.data) ? "danger" : "primary"} onClick={() => run.mutate(null)} disabled={!online} loading={run.isPending}>
+              {t("servers.cleanupConfirm")}
+            </Btn>
+            <Btn variant="ghost" onClick={() => preview.reset()} disabled={run.isPending}>
+              {t("common.cancel")}
+            </Btn>
+          </div>
+        </section>
+      )}
+
+      {waiting && !preview.data && (
+        <section aria-label={t("servers.cleanupApprove")} style={{ ...panel, borderColor: "var(--c-am)" }}>
+          <strong style={{ color: "var(--c-tx)" }}>{t("servers.cleanupWaiting", { time: formatDateTime(waiting.preparedAt) })}</strong>
+          <PreviewList preview={waiting} />
+          {removesVolumes(waiting) && <p style={{ margin: "6px 0 0", color: "var(--c-r)" }}>{t("servers.cleanConfirmVolumes")}</p>}
+          <div style={actions}>
+            <Btn variant={removesVolumes(waiting) ? "danger" : "primary"} onClick={() => run.mutate(waiting.preparedAt)} disabled={!online} loading={run.isPending} title={offlineTitle}>
+              {t("servers.cleanupApprove")}
+            </Btn>
+            <Btn variant="ghost" onClick={() => dismiss.mutate()} disabled={run.isPending} loading={dismiss.isPending}>
+              {t("servers.cleanupDismiss")}
+            </Btn>
+          </div>
+        </section>
+      )}
+
+      {state.data && (
+        <fieldset style={{ border: 0, margin: "10px 0 0", padding: 0, fontSize: 13, color: "var(--c-tx2)" }}>
+          <legend style={{ fontSize: 12, color: "var(--c-tx3)", padding: 0, marginBottom: 4 }}>{t("servers.cleanupModeLegend")}</legend>
+          {([false, true] as const).map((ask) => (
+            <label key={String(ask)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "2px 0" }}>
+              <input type="radio" name={`cleanup-mode-${id}`} checked={askFirst === ask} onChange={() => mode.mutate(ask)} disabled={mode.isPending} />
+              {t(ask ? "servers.cleanupModeAsk" : "servers.cleanupModeAuto")}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {failed && <p role="alert" style={{ fontSize: 12, color: "var(--c-r)", margin: "6px 0 0" }}>{(failed as Error).message}</p>}
+    </div>
+  );
+}

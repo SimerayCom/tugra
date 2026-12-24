@@ -1,3 +1,4 @@
+import type { AppImageScan, ImageScanSettings, ImageScanSummary } from "./image-scan";
 import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView, RetireView } from "@tugra/shared";
 import type { SettingsApplyBody, SettingsApplyResult, SettingsPreview } from "./import-settings";
 import type { BulkTransferResponse, TransferPlan } from "./server-transfer";
@@ -126,6 +127,9 @@ import type {
   OobActionResult,
   OobCandidate,
   OobConsoleResult,
+  OobFirewall,
+  OobSnapshot,
+  OobUpgradeOffer,
   OobPowerAction,
   OobRescueResult,
   OobStatus,
@@ -146,6 +150,7 @@ import type {
   FleetPatchCheckRow,
   FleetPatchApplyRow,
   FleetJob,
+  FleetJobSummary,
   FleetPatchApplyResult,
   AgentUpdateResponse,
   AgentFleetStatus,
@@ -203,6 +208,7 @@ import type {
   ImportRemapResult,
   Template,
   DiskUsage,
+  CleanupPreview,
   GpuReport,
   ScanView,
   Pm2MoveChoice,
@@ -815,6 +821,22 @@ export const api = {
   getInstanceVersion() {
     return apiFetch<InstanceVersionSummary>("/instance/version");
   },
+  // Known vulnerabilities in app images (off until the owner turns the scan on).
+  getAppImageScan(id: string) {
+    return apiFetch<AppImageScan>(`/image-scan/apps/${id}`);
+  },
+  scanAppImages(id: string) {
+    return apiFetch<AppImageScan>(`/image-scan/apps/${id}/scan`, { method: "POST" });
+  },
+  getImageScanSummary(teamId?: string | null) {
+    return apiFetch<ImageScanSummary>(`/image-scan/apps${teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""}`);
+  },
+  getImageScanSettings() {
+    return apiFetch<ImageScanSettings>("/instance/image-scan");
+  },
+  setImageScan(enabled: boolean) {
+    return apiFetch<ImageScanSettings>("/instance/image-scan", { method: "PUT", body: JSON.stringify({ enabled }) });
+  },
   // Owner-only: the hub's own heap / event loop / restarts / Postgres / Redis / queue figures.
   getHubHealth() {
     return apiFetch<HubHealth>("/instance/hub-health");
@@ -1222,6 +1244,18 @@ export const api = {
   cleanupServer(id: string) {
     return apiFetch<{ ok: boolean; reclaimed: string; output: string }>(`/servers/${id}/cleanup`, { method: "POST" });
   },
+  cleanupState(id: string) {
+    return apiFetch<{ askFirst: boolean; waiting: CleanupPreview | null }>(`/servers/${id}/cleanup/state`);
+  },
+  cleanupPreview(id: string) {
+    return apiFetch<CleanupPreview>(`/servers/${id}/cleanup/preview`, { method: "POST" });
+  },
+  approveCleanup(id: string, preparedAt: string) {
+    return apiFetch<{ ok: boolean; reclaimed: string; output: string }>(`/servers/${id}/cleanup/approve`, { method: "POST", body: JSON.stringify({ preparedAt }) });
+  },
+  dismissCleanup(id: string) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/cleanup/dismiss`, { method: "POST" });
+  },
   diskUsage(id: string) {
     return apiFetch<DiskUsage>(`/servers/${id}/disk-usage`);
   },
@@ -1372,7 +1406,7 @@ export const api = {
   upgradePhased(id: string, pkg: string) {
     return apiFetch<{ output: string; exitCode: number }>(`/servers/${id}/updates/apply/${pkg}/phased`, { method: "POST" });
   },
-  setCleanupConfig(id: string, cfg: { enabled: boolean; intervalHours?: number; cron?: string | null; thresholdPct?: number | null; volumes?: boolean; cacheKeepGb?: number | null; journalKeepMb?: number | null; imagesKeep?: number | null }) {
+  setCleanupConfig(id: string, cfg: { enabled: boolean; intervalHours?: number; cron?: string | null; thresholdPct?: number | null; volumes?: boolean; cacheKeepGb?: number | null; journalKeepMb?: number | null; imagesKeep?: number | null; askFirst?: boolean }) {
     return apiFetch<{ ok: true }>(`/servers/${id}/cleanup-config`, {
       method: "PUT",
       body: JSON.stringify(cfg),
@@ -1409,6 +1443,9 @@ export const api = {
   },
   startUpgradeAllJob(serverIds: string[], scope: PatchScope = "all") {
     return apiFetch<FleetJob<FleetPatchApplyRow>>(`/fleet/updates/apply/start`, { method: "POST", body: JSON.stringify({ serverIds, scope }) });
+  },
+  listFleetJobs() {
+    return apiFetch<FleetJobSummary[]>("/fleet/jobs");
   },
   getFleetJob<R>(id: string) {
     return apiFetch<FleetJob<R>>(`/fleet/jobs/${encodeURIComponent(id)}`);
@@ -1490,6 +1527,30 @@ export const api = {
   /** The response carries the console websocket URL + VNC password (one minute): never cache it. */
   oobConsole(id: string) {
     return apiFetch<OobConsoleResult>(`/servers/${id}/oob/console`, { method: "POST" });
+  },
+  oobSnapshots(id: string) {
+    return apiFetch<OobSnapshot[]>(`/servers/${id}/oob/snapshots`);
+  },
+  oobCreateSnapshot(id: string, body: { name: string; description?: string }) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/oob/snapshots`, { method: "POST", body: JSON.stringify(body) });
+  },
+  oobDeleteSnapshot(id: string, snapshotId: string, confirmName: string) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/oob/snapshots/${encodeURIComponent(snapshotId)}`, { method: "DELETE", body: JSON.stringify({ confirmName }) });
+  },
+  oobRollbackSnapshot(id: string, snapshotId: string, confirmName: string) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/oob/snapshots/${encodeURIComponent(snapshotId)}/rollback`, { method: "POST", body: JSON.stringify({ confirmName }) });
+  },
+  oobFirewalls(id: string) {
+    return apiFetch<OobFirewall[]>(`/servers/${id}/oob/firewalls`);
+  },
+  oobAssignFirewall(id: string, firewallId: string, body: { confirmName: string; acceptAccessRisk?: boolean }) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/oob/firewalls/${encodeURIComponent(firewallId)}/assign`, { method: "POST", body: JSON.stringify(body) });
+  },
+  oobUnassignFirewall(id: string, firewallId: string, confirmName: string) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/oob/firewalls/${encodeURIComponent(firewallId)}/unassign`, { method: "POST", body: JSON.stringify({ confirmName }) });
+  },
+  oobUpgradeOffers(id: string) {
+    return apiFetch<OobUpgradeOffer[]>(`/servers/${id}/oob/upgrade-offers`);
   },
   oobCandidates(id: string, cloudCredentialId: string) {
     return apiFetch<OobCandidate[]>(`/servers/${id}/oob/candidates?cloudCredentialId=${encodeURIComponent(cloudCredentialId)}`);
@@ -1724,6 +1785,9 @@ export const api = {
   },
   coolifyCleanupGet(id: string) {
     return apiFetch<CleanupView>(`/coolify-cleanup/${id}`);
+  },
+  coolifyCleanupLeftovers(id: string, body: { confirm: string; destinationId: string }) {
+    return apiFetch<CleanupView>(`/coolify-cleanup/${id}/leftovers`, { method: "POST", body: JSON.stringify(body) });
   },
   coolifyCleanupConfirm(id: string, body: { confirm: string; listHash: string }) {
     return apiFetch<CleanupView>(`/coolify-cleanup/${id}/confirm`, { method: "POST", body: JSON.stringify(body) });

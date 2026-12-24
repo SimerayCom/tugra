@@ -174,6 +174,35 @@ body {
 .tg-foot-sponsor:hover {
   filter: brightness(1.12);
 }
+/* Once a day the Sponsor pill glows briefly. Only shadow and transform move, so nothing around it shifts. */
+.tg-sponsor-glow {
+  animation: tg-sponsor-glow 1.6s ease-out 2;
+}
+.tg-sponsor-glow svg {
+  animation: tg-sponsor-beat 1.6s ease-out 2;
+}
+@keyframes tg-sponsor-glow {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--c-a) 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}
+@keyframes tg-sponsor-beat {
+  0%, 40%, 100% {
+    transform: scale(1);
+  }
+  20% {
+    transform: scale(1.3);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tg-sponsor-glow,
+  .tg-sponsor-glow svg {
+    animation: none;
+  }
+}
 /* Live feedback on every Btn (component adds class "tg-btn"): brighten on hover, press down on click.
    Coolify-style affordance so actions don't feel dead. Disabled buttons stay inert. */
 .tg-btn:not(:disabled):hover {
@@ -181,6 +210,12 @@ body {
 }
 .tg-btn:not(:disabled):active {
   transform: translateY(1px);
+}
+/* The in-progress spinner stands still for people who ask for less motion (it sets its animation inline, hence !important). */
+@media (prefers-reduced-motion: reduce) {
+  .tg-activity-spin {
+    animation: none !important;
+  }
 }
 /* Global spin keyframe so inline spinners (e.g. Btn loading) animate even where no Spinner is mounted. */
 @keyframes spin {

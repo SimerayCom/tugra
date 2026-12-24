@@ -394,6 +394,17 @@ describe("the one card of an in-place run", () => {
     expect(screen.getByRole("timer").textContent).toMatch(/remaining/);
   });
 
+  it("thanks once inside the finished move on a Community instance", async () => {
+    localStorage.clear();
+    vi.spyOn(api, "getInstanceStatus").mockResolvedValue({ edition: "community" } as Awaited<ReturnType<typeof api.getInstanceStatus>>);
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ status: "COMPLETED" }));
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ status: "VERIFIED", verified: true }));
+    wrap();
+    const card = await screen.findByTestId("in-place-done");
+    expect(await within(card).findByTestId("sponsor-thanks")).toBeTruthy();
+    localStorage.clear();
+  });
+
   it("when it is over: one sentence of what was moved and one button to bring the next server", async () => {
     vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ status: "COMPLETED", currentStep: null, finishedAt: "2026-11-16T10:30:00.000Z", campaign: "Moving off Coolify", nextAction: { kind: "none", stepKey: null, code: "run.completed", since: "2026-11-16T10:30:00.000Z" } }));
     const done = { host: "a.example.com", tempCheck: "ok" as const, finalCheck: "ok" as const, cert: "issued" as const };

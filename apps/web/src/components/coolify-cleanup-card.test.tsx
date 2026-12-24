@@ -306,3 +306,36 @@ describe("what the hub would refuse is said before the check", () => {
     expect(await screen.findByText("Tugra does not take over the Docker socket; the container keeps running as is: beszel-agent")).toBeTruthy();
   });
 });
+
+describe("CoolifyCleanupCard: the last Coolify folders", () => {
+  it("after a cleanup, archives and removes them only with a destination and the typed server name", async () => {
+    vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(view({ status: "CLEANED" }));
+    // another team's destination comes first and must not be picked: the hub would refuse it
+    vi.spyOn(api, "listDestinations").mockResolvedValue([{ id: "d0", name: "theirs", type: "S3", teamId: "t2", encryptionEnabled: true }, { id: "d1", name: "offsite", type: "S3", teamId: "t1", encryptionEnabled: true }] as never);
+    vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue({ teamId: "t1", hub: null, servers: [], campaigns: [], projectMoves: {}, steps: [] } as never);
+    vi.spyOn(api, "getServerScan").mockResolvedValue({ report: { containers: [] } } as never);
+    const run = vi.spyOn(api, "coolifyCleanupLeftovers").mockResolvedValue(view({ status: "CLEANING" }));
+    show({ teamId: "t1" });
+    const box = await screen.findByTestId("coolify-leftovers");
+    const button = within(box).getByRole("button", { name: "Archive and remove" }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog");
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "edge-box" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Archive and remove" }));
+    await waitFor(() => expect(run).toHaveBeenCalledWith("c1", { confirm: "edge-box", destinationId: "d1" }));
+  });
+
+  it("still offers them after a later check that found nothing else to remove, and names every archive", async () => {
+    const kept = view().remnants.filter((r) => r.keep);
+    const results = ["one", "two"].map((n) => ({ kind: "directory" as const, name: `/data/coolify/${n}`, code: "ok" as const, archive: `b/${n}.tar.gz.gpg` }));
+    vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(view({ remnants: kept, results }));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    vi.spyOn(api, "getServerScan").mockResolvedValue({ report: { containers: [] } } as never);
+    show({ teamId: "t1" });
+    const box = await screen.findByTestId("coolify-leftovers");
+    expect(within(box).getByText(/one\.tar\.gz\.gpg/)).toBeTruthy();
+    expect(within(box).getByText(/two\.tar\.gz\.gpg/)).toBeTruthy();
+  });
+});

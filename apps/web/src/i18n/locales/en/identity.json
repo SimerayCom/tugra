@@ -13,6 +13,9 @@
   "hexInvalid": "Enter a color like #3e63dd.",
   "contrastNote": "Text on this color is adjusted per theme so it stays readable.",
   "preview": "Preview",
+  "svgTooLarge": "This SVG file is larger than 512 KB. Pick a smaller one.",
+  "svgUnsafe": "This SVG was not used: it has a DOCTYPE, scripts, event handlers or links to outside files. Save it as a plain SVG, or upload a PNG.",
+  "svgUnreadable": "This SVG could not be read. Check that it is a valid SVG with a viewBox or a width and height.",
   "presets": {
     "red": "Red",
     "orange": "Orange",
