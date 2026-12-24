@@ -538,6 +538,7 @@ export class MovePreflightService {
       gpus: app.gpus,
       cpusetCpus: app.cpusetCpus,
       allowPrivilegedDockerOptions: !!app.allowPrivilegedDockerOptions,
+      dockerOptions: app.dockerOptions,
       domain: app.domain,
       domainKind: app.domainKind,
       certType: app.certType,

@@ -36,7 +36,7 @@ const NETWORK_KEYS: ReadonlySet<string> = new Set(["name", "alias", "ip", "ip6",
  * Go's `encoding/csv` for ONE record (no `LazyQuotes`, no `TrimLeadingSpace`). A line break is refused: a quoted word can hold one, and
  * Docker would read the first line only, so what stands after it must not count here either.
  */
-function csvRecord(text: string): string[] {
+export function csvRecord(text: string): string[] {
   if (/[\r\n]/.test(text)) throw new DockerOptionSyntaxError("a line break");
   const fields: string[] = [];
   let i = 0;

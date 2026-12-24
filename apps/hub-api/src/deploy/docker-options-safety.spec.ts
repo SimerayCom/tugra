@@ -1,4 +1,4 @@
-import { assertSafeDockerOptions, dockerOptionLabels, validateHostMounts } from "./docker-options-safety";
+import { assertSafeDockerOptions, dockerOptionLabels, dockerOptionMounts, validateHostMounts } from "./docker-options-safety";
 
 const ok = (s: string) => expect(() => assertSafeDockerOptions(s)).not.toThrow();
 const bad = (s: string, re?: RegExp) => expect(() => assertSafeDockerOptions(s)).toThrow(re ?? /disallowed flag|unterminated/);
@@ -375,5 +375,23 @@ describe("assertSafeDockerOptions: the ways around the mount, socket and network
     for (const o of [`--mount "type=bind,src=/,dst=/h${nl}q,type=image"`, `--mount "type=bind,src=/mnt/x,dst=/x${nl}q,readonly"`, `--network "name=tugra-net${nl}q,alias=x"`]) {
       expect(() => assertSafeDockerOptions(o)).toThrow();
     }
+  });
+});
+
+describe("dockerOptionMounts", () => {
+  const read = (raw: string | null) => {
+    const m = dockerOptionMounts(raw);
+    return [m.volumes, m.hostPaths, m.unreadable];
+  };
+  it("reads every form of a named volume and of a server folder", () => {
+    expect(read("-v a:/a --volume=b:/b:ro -vc:/c -itv d:/d --mount type=volume,source=e,target=/e --mount 'Type=volume,\"src=f\",dst=/f'")).toEqual([["a", "b", "c", "d", "e", "f"], [], false]);
+    expect(read("-v /srv/x:/x --mount type=bind,src=/srv/y,dst=/y -v ./z:/z")).toEqual([[], ["/srv/x", "/srv/y", "./z"], false]);
+  });
+  it("leaves out what holds nothing to keep: a new volume of the container, memory, other flags", () => {
+    expect(read("-v /cache --mount type=volume,dst=/new --mount type=tmpfs,dst=/t --mount type=image,source=nginx:1.27,target=/i --tmpfs /run --label a=b:c -e X=y:/z")).toEqual([[], [], false]);
+    expect(read(null)).toEqual([[], [], false]);
+  });
+  it("says so when it cannot read them, and never throws", () => {
+    for (const raw of ["-v 'a:/a", "--volumes-from other", "-v a:/a -Z b:/b", '--mount src="a,dst=/a']) expect(dockerOptionMounts(raw).unreadable).toBe(true);
   });
 });

@@ -4,7 +4,7 @@ import { tokenizeDockerOptions, type HostMount } from "./deploy-script";
 import { foreignOwnedImage } from "./owned-image";
 import { LABEL_NAMESPACE_WHY, reservedLabelNamespace } from "./label-namespaces";
 import { isPlainName, isReservedName, PLAIN_NAME_WHY, RESERVED_NAME_WHY, showName, tenantNameProblem } from "./reserved-names";
-import { DockerOptionSyntaxError, dockerFlagNameUse, parseMountOpt, parseNetworkOpt } from "./docker-run-names";
+import { csvRecord, DockerOptionSyntaxError, dockerFlagNameUse, parseMountOpt, parseNetworkOpt } from "./docker-run-names";
 
 /** Max host bind-mounts per app — a sane cap so one app can't attach an unbounded number of host dirs. */
 export const MAX_HOST_MOUNTS = 20;
@@ -276,6 +276,30 @@ export function dockerOptionBinds(raw: string | null | undefined): { path: strin
     }
   }
   return out;
+}
+
+/** What raw dockerOptions mount: the volumes named in them and the folders of the server. `unreadable`: something in them cannot be read
+ *  as a mount, so there may be more. Never throws. */
+export function dockerOptionMounts(raw: string | null | undefined): { volumes: string[]; hostPaths: string[]; unreadable: boolean } {
+  const volumes = new Set<string>();
+  const hostPaths = new Set<string>();
+  const add = (source: string): void => void (/^[/.~]/.test(source) ? hostPaths : volumes).add(source);
+  let unreadable = false;
+  try {
+    for (const { name, val } of walkFlags(raw?.trim() ? tokenizeOrThrow(raw) : [])) {
+      if (name === "-v" || name === "--volume") {
+        const [source, target] = val.split(":");
+        if (source && target) add(source); // a path alone is a new, empty volume of every container
+      } else if (name === "--mount") {
+        const fields = csvRecord(val).map((f) => [f.split("=")[0].trim().toLowerCase(), f.slice(f.indexOf("=") + 1).trim()]);
+        if (fields.some(([k, v]) => k === "type" && v.toLowerCase() === "image")) continue; // the files of an image, pulled again there
+        for (const [k, v] of fields) if ((k === "source" || k === "src") && v) add(v);
+      } else if (name === "--volumes-from") unreadable = true; // the mounts of a container the hub does not know
+    }
+  } catch {
+    unreadable = true;
+  }
+  return { volumes: [...volumes], hostPaths: [...hostPaths], unreadable };
 }
 
 export function assertSafeDockerOptions(raw: string | null | undefined, opts: { allowPrivileged?: boolean; allowProxyLabels?: boolean; appId?: string } = {}): void {

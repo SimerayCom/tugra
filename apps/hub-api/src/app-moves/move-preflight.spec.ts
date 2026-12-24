@@ -231,6 +231,8 @@ describe("assemblePreflight — acknowledgement blockers", () => {
   const ackCases: [string, Parameters<typeof facts>[0], string, string][] = [
     ["host_mounts", { app: { hostMounts: [{ hostPath: "/mnt/media", containerPath: "/m" }] } }, "host_mounts", "hostMounts"],
     ["external_volume", { app: { source: "COMPOSE", volumes: [], composeFile: "services:\n  a:\n    image: x\n    volumes:\n      - shared:/d\nvolumes:\n  shared:\n    external: true\n" } }, "external_volume", "externalVolumes"],
+    ["external_volume (Docker options)", { app: { dockerOptions: "--cap-drop ALL -v media:/media" } }, "external_volume", "externalVolumes"],
+    ["host_mounts (Docker options)", { app: { dockerOptions: "--mount type=bind,src=/srv/media,dst=/media" } }, "host_mounts", "hostMounts"],
     ["gpus_unavailable", { app: { gpus: "all" } }, "gpus_unavailable", "dropGpus"],
     ["cpuset_exceeds", { app: { cpusetCpus: "0-15" }, target: { cpuCores: 4 } }, "cpuset_exceeds", "resetCpuset"],
     ["host_port_changed", { app: { hostPort: 8080 }, db: { targetReservedPorts: [8080] } }, "host_port_changed", "hostPortChanged"],
@@ -342,6 +344,17 @@ describe("assemblePreflight — volumes", () => {
       ["shared", "shared", "external_skip"],
       ["named", "somewhere_else", "external_skip"],
     ]);
+  });
+
+  it("a volume named in the Docker options is listed as not copied, the app's own one is copied once", () => {
+    const app = { id: "capp", source: "IMAGE" as const, volumes: [{ name: "data", path: "/data" }], composeFile: null };
+    const own = declaredVolumes(app).vols[0].dockerName;
+    const r = declaredVolumes({ ...app, dockerOptions: `-v ${own}:/again -v media:/media:ro -v /cache` });
+    expect(r.hasExternal).toBe(true);
+    expect(r.vols.map((v) => [v.dockerName, v.state])).toEqual([[own, "move"], ["media", "external_skip"]]);
+    expect(declaredVolumes({ ...app, dockerOptions: `-v ${own}:/again` }).hasExternal).toBe(false);
+    // not read by a compose app
+    expect(declaredVolumes({ ...app, source: "COMPOSE", volumes: [], dockerOptions: "-v media:/media" })).toEqual({ vols: [], hasExternal: false });
   });
 
   it("a declared volume that does not exist on the source is absent_skip + warning (nothing to move)", () => {

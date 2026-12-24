@@ -1624,7 +1624,9 @@ export class ProjectMoveRunnerService {
         if (!app) continue;
         if (u.stage === "unlinked") {
           if (app.serverId === row.targetServerId) {
-            const started = await this.appMoves.start(actor, appId, { targetServerId: row.sourceServerId, acknowledge: plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: app.name }, { parentId: row.id, ...(st.moveId ? { undoOf: st.moveId } : {}) });
+            // what the way here did not copy is still on the source: the way back never waits for a yes the owner can no longer give (a move made
+            // by a release that did not ask has none stored)
+            const started = await this.appMoves.start(actor, appId, { targetServerId: row.sourceServerId, acknowledge: { ...plan.acks, externalVolumes: true, hostMounts: true }, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: app.name }, { parentId: row.id, ...(st.moveId ? { undoOf: st.moveId } : {}) });
             u.moveId = started.moveId;
             u.stage = "moving";
             await save();

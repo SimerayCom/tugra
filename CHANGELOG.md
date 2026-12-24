@@ -45,6 +45,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Docker volumes of a server** are listed on its Containers tab with what uses each one, their sizes on request, and a way for the team's owner or admin to remove one nothing uses (its name is typed first). A volume that belongs to an app or database, or that another volume reads through a link, is kept.
 - **Deleting a server says what is left:** when its VM at the provider or its Cloudflare Tunnel could not be removed, the dialog names it instead of closing as if all were gone.
 - **A push to a preview is not lost** when a deploy of the same preview ends at that very moment: the two could block each other in the database, and the webhook was answered with an error.
+- **Moving an app to another server** names the volumes and server folders its custom Docker options mount and asks first: they are not copied. The app used to start with empty ones on the new server without a word.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

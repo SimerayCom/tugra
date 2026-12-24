@@ -8,6 +8,7 @@
  */
 import { APP_MOVE_ACK_BLOCKERS, type AppMoveAck, type AppMoveBlockerCode, type AppMoveWarningCode } from "@tugra/shared";
 import { appVolumeName } from "../deploy/deploy-script";
+import { dockerOptionMounts } from "../deploy/docker-options-safety";
 import { composeVolumes } from "../deploy/compose-script";
 import { magicDomain } from "../applications/magic-domain";
 import {
@@ -66,6 +67,8 @@ export interface MoveAppFacts {
   gpus: string | null;
   cpusetCpus: string | null;
   allowPrivilegedDockerOptions: boolean;
+  /** Raw `docker run` flags; what they mount is not Tugra's to copy. */
+  dockerOptions?: string | null;
   domain: string | null;
   domainKind: string;
   certType: string;
@@ -304,8 +307,9 @@ export interface PlannedVolume {
 }
 
 /** The volumes the app declares: Tugra-owned app volumes + Tugra-owned compose volumes (tugra_<id>_<key>). A compose
- *  `external:`/`name:` volume is NOT transferred (external_skip) and needs the externalVolumes acknowledgement. */
-export function declaredVolumes(app: Pick<MoveAppFacts, "id" | "source" | "volumes" | "composeFile">): { vols: PlannedVolume[]; hasExternal: boolean } {
+ *  `external:`/`name:` volume, and one named in the app's Docker options, is NOT transferred (external_skip) and needs the externalVolumes
+ *  acknowledgement: the name is free text, so it can be the volume of another app, and a move ends with removing what it copied. */
+export function declaredVolumes(app: Pick<MoveAppFacts, "id" | "source" | "volumes" | "composeFile" | "dockerOptions">): { vols: PlannedVolume[]; hasExternal: boolean } {
   const vols: PlannedVolume[] = [];
   let hasExternal = false;
   for (const v of app.volumes ?? []) {
@@ -319,6 +323,14 @@ export function declaredVolumes(app: Pick<MoveAppFacts, "id" | "source" | "volum
       } else {
         vols.push({ name: cv.key, dockerName: cv.dockerName, kind: "compose", sizeBytes: null, state: "move" });
       }
+    }
+  } else {
+    const mounts = dockerOptionMounts(app.dockerOptions);
+    if (mounts.unreadable) hasExternal = true;
+    for (const name of mounts.volumes) {
+      if (vols.some((v) => v.dockerName === name)) continue; // the app's own volume, mounted a second time
+      hasExternal = true;
+      vols.push({ name, dockerName: name, kind: "app", sizeBytes: null, state: "external_skip" });
     }
   }
   return { vols, hasExternal };
@@ -383,10 +395,11 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
   for (const v of vols) {
     if (!isValidDockerName(v.dockerName)) hard("bad_volume_name", "A volume name is not safe to hand to docker.", { volume: v.name });
   }
-  if (hasExternal) needAck("external_volume", "Compose external/named volumes are not transferred; compose will create them empty on the target.");
-  if (hasHostMounts(app.hostMounts)) {
+  if (hasExternal) needAck("external_volume", "Compose external/named volumes and volumes named in the Docker options are not transferred; they start empty on the target.");
+  const optionPaths = app.source === "COMPOSE" ? [] : dockerOptionMounts(app.dockerOptions).hostPaths;
+  if (hasHostMounts(app.hostMounts) || optionPaths.length) {
     const missing = hostMountPaths(app.hostMounts).filter((h) => f.targetProbe?.hostPaths[probeHostPathKey(h)] === false);
-    needAck("host_mounts", "Host bind-mount data is not transferred.", { count: (app.hostMounts as unknown[]).length, ...(missing.length ? { missingOnTarget: missing } : {}) });
+    needAck("host_mounts", "Host bind-mount data is not transferred.", { count: (hasHostMounts(app.hostMounts) ? (app.hostMounts as unknown[]).length : 0) + optionPaths.length, ...(missing.length ? { missingOnTarget: missing } : {}) });
   }
 
   // ── host-bound settings ──

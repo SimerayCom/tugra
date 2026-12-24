@@ -2998,7 +2998,9 @@ describe("ProjectMoveRunnerService: one absolute freeze deadline and the project
     t.w.apps.get("a1")!.serverId = "s2";
     t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
     await t.svc.run("pm1");
-    const back = (t.appMoves.start.mock.calls as unknown as Array<[string, string, { targetServerId: string }, { parentId?: string }]>).find((c) => c[2].targetServerId === "s1");
+    const back = (t.appMoves.start.mock.calls as unknown as Array<[string, string, { targetServerId: string; acknowledge: object }, { parentId?: string }]>).find((c) => c[2].targetServerId === "s1");
+    // nobody can tick a box here: what the way there left behind on the source must not stop the way back
+    expect(back?.[2].acknowledge).toMatchObject({ externalVolumes: true, hostMounts: true });
     // r3 H4: the undo names the forward move it reverses, so its DNS step restores that move's ledger and no other
     expect(back?.[3]).toEqual({ parentId: "pm1", undoOf: "mv-a1" });
     const forward = (t.appMoves.start.mock.calls as unknown as Array<[string, string, { targetServerId: string }, { parentId?: string; undoOf?: string }]>).filter((c) => c[2].targetServerId !== "s1");
