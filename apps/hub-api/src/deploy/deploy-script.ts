@@ -794,6 +794,11 @@ export function isSshGitUrl(url: string): boolean {
   return /^ssh:\/\//i.test(url) || /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:/.test(url);
 }
 
+/** An address of another host. `git clone` runs as root on the server: a path or a `file://` address would copy a repository that lies there. */
+export function isRemoteGitUrl(url: string): boolean {
+  return /^(?:https?|git):\/\/[^/]/i.test(url) || isSshGitUrl(url);
+}
+
 /** Lower-cased host of a git URL (https://, ssh://, or scp-style user@host:path); null if unparseable.
  *  Used to decide whether a repo-URL edit crosses a host boundary — which must drop stored credentials
  *  so a token/key can't be sent to a different server. */
@@ -1143,8 +1148,8 @@ export function gitRemoteHeadScript(app: AppSpec, nonce: string): string {
   if (useSsh) {
     env = `GIT_SSH_COMMAND="ssh -F /dev/null -i $sd/id -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${SSH_DIR}/known_hosts" GIT_TERMINAL_PROMPT=0`;
     steps.push(...secretsDirPrelude(), `printf %s ${shq(b64(app.gitSshKey!))} | base64 -d > "$sd/id"`, 'chmod 600 "$sd/id"', `mkdir -p ${SSH_DIR}`);
-  } else if (ssh) {
-    // an SSH repo with no deploy key cannot be asked: no answer (the caller deploys)
+  } else if (ssh || !isRemoteGitUrl(url)) {
+    // an SSH repo with no deploy key cannot be asked, and a local address is not read: no answer (the caller deploys)
     return [...steps, `echo "TUGRA_HEAD=:${nonce}"`].join("\n");
   } else if (useToken) {
     env = `GIT_ASKPASS="$sd/askpass" GIT_TERMINAL_PROMPT=0`;
@@ -1194,6 +1199,7 @@ export function gitCloneSteps(app: AppSpec, dir: string): string[] {
   const ssh = isSshGitUrl(url);
   const useSsh = !!app.gitSshKey && ssh;
   const useToken = !!gitTokenValue && /^https:\/\//i.test(url);
+  if (!isRemoteGitUrl(url)) return ['echo "TUGRA: the git address must be a remote one (https, http, git or ssh) with its host - set it in the app settings"; exit 1'];
   const steps = [`rm -rf ${dir} && mkdir -p ${dir}`];
   if (lfsManaged) {
     // Never let a host-global smudge filter pull LFS during clone/checkout/submodule update; deterministic across hosts.

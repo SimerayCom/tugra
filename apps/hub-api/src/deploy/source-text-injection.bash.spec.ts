@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildComposeGitRenderScript } from "./compose-git";
-import { buildBuildOnlyScript, gitCloneSteps, type AppSpec } from "./deploy-script";
+import { buildBuildOnlyScript, gitCloneSteps, gitRemoteHeadScript, isRemoteGitUrl, type AppSpec } from "./deploy-script";
 
 const bashAvailable = spawnSync("bash", ["-c", "echo ok"]).stdout?.toString().trim() === "ok";
 const d = bashAvailable ? describe : describe.skip;
@@ -48,6 +48,28 @@ d("text from the source is never a command in the deploy script (real bash)", ()
     expect(r.stdout).toContain("docker compose could not render");
     expect(hit()).toBe(false);
   });
+
+  // `git clone` runs as root: a local address would copy a repository that lies on the server, maybe another team's checkout
+  it("an imported app with a local git address is not cloned", () => {
+    for (const gitUrl of ["/etc/tugra/compose-git/other/src", "file:///etc/tugra/x"]) {
+      const r = run(gitCloneSteps(app({ gitUrl }), "/etc/tugra/c").join("\n"));
+      expect([r.status, r.stdout]).toEqual([1, expect.stringContaining("TUGRA: the git address must be a remote one")]);
+      expect(existsSync(join(dir, "t", "c", "x"))).toBe(false);
+    }
+  });
+
+  it("the branch head of a local address is not read either: no answer", () => {
+    const n = "0123456789abcdef0123456789abcdef";
+    expect(gitRemoteHeadScript(app({ gitUrl: "/etc/tugra/x" }), n)).toBe(`set -e\necho "TUGRA_HEAD=:${n}"`);
+    expect(gitRemoteHeadScript(app({}), n)).toContain("git ls-remote");
+  });
+
+  it.each([
+    ["https://github.com/acme/r.git", true], ["http://gitea.lan:3000/acme/r.git", true], ["git://example.com/r.git", true], ["ssh://git@example.com:22/r.git", true],
+    ["git@github.com:acme/r.git", true], ["https://[::1]/r.git", true],
+    ["/etc/x", false], [" /etc/x", false], ["FILE:///x", false], ["../x", false], ["ext::sh -c id", false], ["-u", false], ["git@/x", false],
+    ["grp/proj", false], // what Coolify gives for a GitLab app (no host): it is imported as it is, and says so at its first deploy
+  ])("%j is a remote address: %s", (url, want) => expect(isRemoteGitUrl(url)).toBe(want));
 
   it("plain names keep the script as it was", () => {
     expect(buildBuildOnlyScript(app({ buildType: "STATIC", baseDirectory: "apps/web" }), "v1")).toContain("rm -f /etc/tugra/builds/cmx1abc/apps/web/Dockerfile.tugra /etc/tugra/builds/cmx1abc/apps/web/tugra-nginx.conf");

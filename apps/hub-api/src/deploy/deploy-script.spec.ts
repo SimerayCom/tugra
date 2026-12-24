@@ -520,8 +520,10 @@ describe("tree marker (a push of the tree that already runs is not rebuilt)", ()
       git2(["commit", "-q", "-m", "one"]);
       const tree1 = git2(["rev-parse", "HEAD^{tree}"]).stdout.trim();
       const clone = (dst: string) => {
-        const script = ["set -e", ...gitCloneSteps({ ...git, gitUrl: `file://${repo}`, gitBranch: "main" }, dst)].join("\n");
-        return spawnSync("bash", ["-c", script], { env, encoding: "utf8" });
+        const script = ["set -e", ...gitCloneSteps({ ...git, gitUrl: "https://git.invalid/repo.git", gitBranch: "main" }, dst)].join("\n");
+        // a local address is refused, so git itself is told where this remote one lies
+        const at = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.file://${repo}.insteadOf`, GIT_CONFIG_VALUE_0: "https://git.invalid/repo.git" };
+        return spawnSync("bash", ["-c", script], { env: { ...env, ...at }, encoding: "utf8" });
       };
       const r1 = clone(join(work, "c1"));
       expect(r1.status).toBe(0);
@@ -555,16 +557,18 @@ describe("what the branch points at on the remote (the push-skip's stale-deliver
       spawnSync("git", ["add", "."], { cwd: repo, env });
       spawnSync("git", ["commit", "-q", "-m", "one"], { cwd: repo, env });
       const sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, env, encoding: "utf8" }).stdout.trim();
-      const run = (spec: AppSpec) => spawnSync("bash", ["-c", gitRemoteHeadScript(spec, NONCE)], { env, encoding: "utf8" });
-      const ok = run({ ...git, gitUrl: `file://${repo}` });
+      // a local address is not read, so git itself is told where this remote one lies
+      const at = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.file://${work}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://git.invalid/" };
+      const run = (spec: AppSpec) => spawnSync("bash", ["-c", gitRemoteHeadScript(spec, NONCE)], { env: { ...env, ...at }, encoding: "utf8" });
+      const ok = run({ ...git, gitUrl: "https://git.invalid/repo" });
       expect(ok.status).toBe(0);
       expect(parseRemoteHead(ok.stdout, NONCE)).toBe(sha);
       // another branch name: no answer (an empty head), not an error
-      const other = run({ ...git, gitUrl: `file://${repo}`, gitBranch: "nope" });
+      const other = run({ ...git, gitUrl: "https://git.invalid/repo", gitBranch: "nope" });
       expect(other.stdout.trim()).toBe(`TUGRA_HEAD=:${NONCE}`);
       expect(parseRemoteHead(other.stdout, NONCE)).toBeNull();
       // an unreachable remote: no answer either
-      expect(parseRemoteHead(run({ ...git, gitUrl: `file://${work}/missing` }).stdout, NONCE)).toBeNull();
+      expect(parseRemoteHead(run({ ...git, gitUrl: "https://git.invalid/missing" }).stdout, NONCE)).toBeNull();
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
