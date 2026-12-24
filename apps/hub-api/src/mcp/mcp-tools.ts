@@ -4,6 +4,7 @@ import { normalizeTags } from "../common/tags";
 import { ENV_KEY_RE, ENV_KEY_DENY } from "../common/env-key";
 import { canReadSecrets, type Scope } from "../api-tokens/scopes";
 import type { ApplicationsService } from "../applications/applications.service";
+import { SetCustomLabelsSchema, SetExtraDomainsSchema, SetServiceDomainsSchema } from "../applications/dto";
 import { toPublicDeployment } from "../applications/deployment-view";
 import type { AppDatabaseLinksService } from "../applications/app-database-links.service";
 import type { ServersService } from "../servers/servers.service";
@@ -150,6 +151,15 @@ function clampInt(v: unknown, min: number, max: number, def: number): number {
   if (!Number.isFinite(n)) return def;
   return Math.min(max, Math.max(min, n));
 }
+/** A hostname the way the hub stores it (lowercase, no trailing dot), for matching against stored rows. */
+const hostKey = (h: string): string => h.trim().replace(/\.+$/, "").toLowerCase();
+function optStrList(args: Record<string, unknown>, key: string): string[] {
+  const v = args[key];
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) throw new Error(`invalid argument: ${key} (expected a list of strings)`);
+  return v as string[];
+}
+
 /** Like reqStr but for a REQUIRED integer: throws on a missing/non-numeric value (never silently substitutes a
  *  default the way clampInt does), then clamps an in-range-but-out-of-bounds valid number into [min,max]. Use for
  *  a required, state-defining count (e.g. replicas) — clampInt's default-on-garbage is only for optional args. */
@@ -704,6 +714,109 @@ export const MCP_TOOLS: McpTool[] = [
       const cluster = (await d.clusters.get(userId, clusterId)) as { name: string }; // read-gated; yields the name to confirm
       requireConfirmName(a, cluster.name, "cluster");
       return { ok: true, action: "dissolve_swarm", swarm: await d.swarm.dissolve(userId, clusterId) };
+    },
+  },
+
+  // ── app extra domains, compose service domains, custom labels ──────────────────────────
+  // The service methods replace the whole list, so each setter reads, changes only what it was told to and writes:
+  // an agent cannot drop entries by omission. The HTTP routes' schemas are applied here too (the services trust their
+  // input for hostname characters). Certificate upload is deliberately absent: a private key must not enter a model's context.
+  {
+    name: "set_app_extra_domains",
+    description:
+      "Add and/or remove an application's extra domains (hostnames served next to the primary domain; classic and compose apps). Every domain not named is kept. Read the current ones with get_application (extraDomains). Applied on the next deploy.",
+    scope: "write",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, add: { type: "array", items: { type: "string", maxLength: 253 }, maxItems: 10 }, remove: { type: "array", items: { type: "string", maxLength: 253 }, maxItems: 10 } },
+      required: ["id"],
+    },
+    execute: async (d, userId, a) => {
+      const id = reqId(a, "id");
+      const add = parseWith(SetExtraDomainsSchema, { domains: optStrList(a, "add") }).domains;
+      const remove = new Set(optStrList(a, "remove").map(hostKey));
+      if (!add.length && !remove.size) throw new Error("pass add and/or remove");
+      const current = ((await d.apps.get(userId, id)) as { extraDomains: string[] }).extraDomains;
+      const next = current.filter((h) => !remove.has(hostKey(h)));
+      for (const h of add) if (!next.some((x) => hostKey(x) === h)) next.push(h);
+      const changed = next.length !== current.length || next.some((h, i) => h !== current[i]);
+      if (changed) await d.apps.setExtraDomains(userId, id, parseWith(SetExtraDomainsSchema, { domains: next }).domains);
+      return { ok: true, action: "set_app_extra_domains", changed, domains: next };
+    },
+  },
+  {
+    name: "list_app_service_domains",
+    description: "List a compose application's service domains (service, hostname, container port). Requires write access to the app.",
+    scope: "read",
+    inputSchema: idSchema,
+    execute: async (d, userId, a) => ({ serviceDomains: await d.apps.listServiceDomains(userId, reqId(a, "id")) }),
+  },
+  {
+    name: "set_app_service_domains",
+    description:
+      "Change a compose application's service domains: `set` adds rows or changes the row with the same hostname, `remove` drops rows by hostname. Every other row is kept. Applied on the next deploy.",
+    scope: "write",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        set: {
+          type: "array",
+          maxItems: 20,
+          items: { type: "object", properties: { service: { type: "string", maxLength: 63 }, hostname: { type: "string", maxLength: 253 }, port: { type: "integer", minimum: 1, maximum: 65535 } }, required: ["service", "hostname", "port"] },
+        },
+        remove: { type: "array", items: { type: "string", maxLength: 253 }, maxItems: 20 },
+      },
+      required: ["id"],
+    },
+    execute: async (d, userId, a) => {
+      const id = reqId(a, "id");
+      const set = parseWith(SetServiceDomainsSchema, { domains: a.set ?? [] }).domains;
+      const remove = new Set(optStrList(a, "remove").map(hostKey));
+      if (!set.length && !remove.size) throw new Error("pass set and/or remove");
+      const current = await d.apps.listServiceDomains(userId, id);
+      const next = current.filter((r) => !remove.has(hostKey(r.hostname)));
+      for (const row of set) {
+        const i = next.findIndex((r) => hostKey(r.hostname) === row.hostname);
+        if (i < 0) next.push(row);
+        else next[i] = row;
+      }
+      const same = (x: (typeof next)[number], y: (typeof next)[number]) => x.service === y.service && x.hostname === y.hostname && x.port === y.port;
+      const changed = next.length !== current.length || next.some((r, i) => !same(r, current[i]));
+      if (changed) await d.apps.setServiceDomains(userId, id, parseWith(SetServiceDomainsSchema, { domains: next }).domains);
+      return { ok: true, action: "set_app_service_domains", changed, serviceDomains: next };
+    },
+  },
+  {
+    name: "get_app_labels",
+    description:
+      "An application's container labels: the ones Tugra applies (read-only) and the custom ones. Custom values can be secrets, so this needs write access + read:secrets.",
+    scope: "read:secrets",
+    inputSchema: idSchema,
+    execute: (d, userId, a) => d.apps.getAppLabels(userId, reqId(a, "id")),
+  },
+  {
+    name: "set_app_labels",
+    description:
+      "Change an application's custom container labels: `set` adds or overwrites keys, `remove` drops keys (matched without case). Every other label is kept and values are never returned. The traefik.*, tugra.* and com.docker.* prefixes are reserved; compose apps declare labels in the compose file. Applied on the next deploy.",
+    scope: "write",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, set: { type: "object", additionalProperties: { type: "string" } }, remove: { type: "array", items: { type: "string" }, maxItems: 100 } },
+      required: ["id"],
+    },
+    sensitiveArgs: ["set"], // label values can be tokens
+    execute: async (d, userId, a) => {
+      const id = reqId(a, "id");
+      const set = Object.entries(parseWith(SetCustomLabelsSchema, { labels: a.set ?? {} }).labels);
+      const remove = optStrList(a, "remove");
+      if (!set.length && !remove.length) throw new Error("pass set and/or remove");
+      const view = await d.apps.getAppLabels(userId, id);
+      const touched = new Set([...remove, ...set.map(([k]) => k)].map((k) => k.toLowerCase()));
+      const next = Object.fromEntries([...view.custom.filter((l) => !touched.has(l.key.toLowerCase())).map((l) => [l.key, l.value]), ...set]);
+      const changed = Object.keys(next).length !== view.custom.length || view.custom.some((l) => next[l.key] !== l.value);
+      if (changed) await d.apps.setCustomLabels(userId, id, parseWith(SetCustomLabelsSchema, { labels: next }));
+      return { ok: true, action: "set_app_labels", changed, keys: Object.keys(next) };
     },
   },
 

@@ -13,6 +13,7 @@ import * as api from "./commands/api";
 import * as objects from "./commands/objects";
 import * as version from "./commands/version";
 import * as policy from "./commands/policy";
+import * as appDomains from "./commands/app-domains";
 
 const program = new Command();
 program
@@ -22,6 +23,7 @@ program
 
 auth.register(program);
 resources.register(program);
+appDomains.register(program);
 reboot.register(program);
 oob.register(program);
 api.register(program);

@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Files:** a text file can be opened to read when the volume or container is not writable (a deploy is running, or file changes are not enabled on the server).
 - **Log drains:** a drain limited to one service of a compose stack adopted in place now ships that service's lines.
 - **Container files, logs and terminal** reach every container of a compose app, also a stack adopted under its own project name and a service with its own `container_name:`. A container is accepted by its compose project; file access to those containers needs an updated agent.
+- **Domains, certificates and labels from the CLI and MCP.** `tugra apps extra-domains`, `tugra apps service-domains` and `tugra apps cert` manage extra hostnames, compose service hostnames and an app's own certificate (read from files, the key is never printed). MCP gets `set_app_extra_domains`, `list_app_service_domains`, `set_app_service_domains`, `get_app_labels` and `set_app_labels`; a change keeps every entry it does not name.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

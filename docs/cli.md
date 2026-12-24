@@ -21,6 +21,17 @@ Add `--json` to any command for scriptable output.
 The complete command list, configuration and token-security notes live in the package README:
 **[packages/cli/README.md](../packages/cli/README.md)**.
 
+## Domains and certificates
+
+```bash
+tugra apps extra-domains add <appId> shop.example.org      # also: ls, rm
+tugra apps service-domains set <appId> api api.example.com 3000   # compose apps; also: ls, rm <hostname>
+tugra apps cert upload <appId> --cert fullchain.pem --key privkey.pem   # also: show, rm
+```
+
+`add`, `set` and `rm` keep every other entry. The certificate and key are read from files and the key is never
+printed. `cert rm` asks you to type the app name (or pass `--yes`) and needs the `admin` scope.
+
 ## Migrating from Coolify / Dokploy
 
 Step by step in the panel: [Move from Coolify](move-from-coolify.md), [Move from Dokploy](move-from-dokploy.md).

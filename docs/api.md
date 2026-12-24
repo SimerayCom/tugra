@@ -233,7 +233,7 @@ Tugra also runs an [MCP](https://modelcontextprotocol.io) (Model Context Protoco
 plain HTTP (Streamable-HTTP transport, protocol version `2025-06-18`) — no SSE or stdio; `GET /api/v1/mcp`
 returns `405` with `Allow: POST`.
 
-- **Status:** read **and** write. 87 tools total — 48 read + 39 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
+- **Status:** read **and** write. 92 tools total — 50 read + 42 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
   guided-migration tools: dry-run by default, and a human approves the point of no return, see
   [guided migration](runbooks/guided-migration.md)). The server also
   exposes **guided prompts** (`prompts/list` + `prompts/get`: diagnose a failing deploy, fleet rollout, fleet
@@ -284,6 +284,8 @@ returns `405` with `Allow: POST`.
   plus `verify_app_domain` (live public-DNS check for an app's custom domain). Most need only `read`;
   `get_app_logs` and `search_app_logs` need `read:logs` (the app's secret values masked, those of its recent deploys included, unless the token
   also has `read:secrets`), and `list_files` needs `read:secrets` (listings can expose sensitive data).
+  `list_app_service_domains` lists a compose app's per-service hostnames; `get_app_labels` shows an app's
+  container labels and needs `read:secrets` (custom values can be secrets).
 - **Mutate/ops tools (21):** each is a thin wrapper over the same service method + team-permission check +
   domain audit the REST API uses, so no new authorization path is introduced. **`deploy` scope:** app
   lifecycle (`deploy_application`, `restart_application`, `stop_application`, `start_application`,
@@ -293,7 +295,8 @@ returns `405` with `Allow: POST`.
   cluster's apps, preview-then-confirm, 25-app cap), and `restore_backup` (replaces a database's data with one of its
   backups; requires echoing the database's exact name). **`write` scope:**
   `set_env_var`, `delete_env_var` (safe single-key merge — values are never returned), `create_backup` (back a
-  database up now). **`admin` scope:**
+  database up now), `set_app_extra_domains`, `set_app_service_domains`, `set_app_labels` (each changes only the
+  entries you name and keeps the rest; there is no tool that uploads a certificate or key). **`admin` scope:**
   the irreversible `dissolve_swarm`, `remove_application` (each requires echoing the resource's exact name to
   confirm), and `remove_swarm_manager`, `leave_swarm_node`. `tools/list` returns only the tools the token's
   scopes satisfy; `tools/call` re-checks the scope server-side regardless — a `read`-only token sees and can

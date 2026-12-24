@@ -14,7 +14,7 @@ const MIGRATION_READ_TOOLS = ["migration_run_list", "migration_run_status", "mig
 const MIGRATION_DEPLOY_TOOLS = ["migration_run_create", "migration_run_start", "migration_run_set_inputs", "migration_run_approve", "migration_run_retry", "migration_run_pause", "migration_run_resume", "migration_run_abort"];
 const MIGRATION_ADMIN_TOOLS = ["migration_run_cleanup", "migration_run_reverse"];
 const DEPLOY_TOOLS = [...LIFECYCLE_TOOLS, "form_swarm", "join_swarm_node", "add_swarm_manager", "set_ingress_replicas", "fleet_app_action", "setup_app_domain", "import_apply", "import_mapping_put", "reboot_server", "cancel_server_reboot", "server_power", "disable_server_rescue", "restore_backup", ...MIGRATION_DEPLOY_TOOLS];
-const WRITE_TOOLS = ["set_env_var", "delete_env_var", "import_connect", "create_backup"];
+const WRITE_TOOLS = ["set_env_var", "delete_env_var", "import_connect", "create_backup", "set_app_extra_domains", "set_app_service_domains", "set_app_labels"];
 const ADMIN_TOOLS = ["dissolve_swarm", "remove_application", "remove_swarm_manager", "leave_swarm_node", "import_rollback", ...MIGRATION_ADMIN_TOOLS];
 
 describe("MCP_TOOLS catalog", () => {
@@ -30,7 +30,7 @@ describe("MCP_TOOLS catalog", () => {
   it("has the expected tool count — keep docs (README/api.md) in sync when this changes", () => {
     // A drift guard: the MCP tool count is referenced in prose in README.md + docs/api.md. When you add or
     // remove a tool, bump this number AND those docs in the same commit.
-    expect(MCP_TOOLS).toHaveLength(87);
+    expect(MCP_TOOLS).toHaveLength(92);
     // Names are unique.
     expect(new Set(MCP_TOOLS.map((t) => t.name)).size).toBe(MCP_TOOLS.length);
   });
@@ -66,7 +66,7 @@ describe("MCP_TOOLS catalog", () => {
       else if (WRITE_TOOLS.includes(t.name)) expect(t.scope).toBe("write");
       else expect(["read", "read:secrets", "read:logs"]).toContain(t.scope);
     }
-    // the write-scoped tools are EXACTLY the env-config ones + import_connect (store an encrypted session)
+    // the write-scoped tools are EXACTLY the env-config, domain and label ones + import_connect and create_backup
     expect(MCP_TOOLS.filter((t) => t.scope === "write").map((t) => t.name).sort()).toEqual([...WRITE_TOOLS].sort());
     // the destructive/admin tier must not be reachable with a mere deploy/write token
     for (const name of ADMIN_TOOLS) expect(tool(name).scope).toBe("admin");

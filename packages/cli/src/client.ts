@@ -20,6 +20,22 @@ export interface AppLabelsView {
   [k: string]: unknown;
 }
 
+/** The subset of GET /apps/:id the domain and certificate commands read. */
+export interface AppDomainsView {
+  name: string;
+  domain: string | null;
+  extraDomains: string[];
+  certType: string | null;
+  hasCustomCert: boolean;
+  certDomains: string[];
+  certNotAfter: string | null;
+}
+export interface ServiceDomainRow {
+  service: string;
+  hostname: string;
+  port: number;
+}
+
 /** The subset of GET /import/operations/:opId/volumes the CLI reads (the full object flows through `--json`). */
 export interface ImportVolumesView {
   enabled: boolean;
@@ -329,6 +345,26 @@ export class TugraClient {
   /** PUT /apps/:id/custom-labels — replaces the FULL custom-label map; `{}` resets to defaults. */
   setAppCustomLabels(id: string, labels: Record<string, string>): Promise<Row> {
     return this.request("PUT", `/apps/${encodeURIComponent(id)}/custom-labels`, { labels });
+  }
+  getApp(id: string): Promise<AppDomainsView> {
+    return this.request("GET", `/apps/${encodeURIComponent(id)}`);
+  }
+  /** PUT /apps/:id/extra-domains — replaces the FULL list. */
+  setAppExtraDomains(id: string, domains: string[]): Promise<Row> {
+    return this.request("PUT", `/apps/${encodeURIComponent(id)}/extra-domains`, { domains });
+  }
+  getAppServiceDomains(id: string): Promise<ServiceDomainRow[]> {
+    return this.request("GET", `/apps/${encodeURIComponent(id)}/service-domains`);
+  }
+  /** PUT /apps/:id/service-domains — replaces the FULL list. */
+  setAppServiceDomains(id: string, domains: ServiceDomainRow[]): Promise<Row> {
+    return this.request("PUT", `/apps/${encodeURIComponent(id)}/service-domains`, { domains });
+  }
+  setAppCert(id: string, cert: string, key: string): Promise<{ domains: string[]; notAfter: string }> {
+    return this.request("PUT", `/apps/${encodeURIComponent(id)}/cert`, { cert, key });
+  }
+  clearAppCert(id: string): Promise<Row> {
+    return this.request("DELETE", `/apps/${encodeURIComponent(id)}/cert`);
   }
   listDatabases(): Promise<Row[]> {
     return this.request("GET", "/databases");
