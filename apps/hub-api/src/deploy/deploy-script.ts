@@ -1220,7 +1220,6 @@ export function gitCloneSteps(app: AppSpec, dir: string): string[] {
   if (lfsManaged) {
     // Never let a host-global smudge filter pull LFS during clone/checkout/submodule update; deterministic across hosts.
     steps.push("export GIT_LFS_SKIP_SMUDGE=1");
-    if (wantLfs) steps.push(`command -v git-lfs >/dev/null 2>&1 || { echo "TUGRA: this agent image has no git-lfs - update the agent or turn Git LFS off"; exit 1; }`);
   }
   let authEnv = "GIT_TERMINAL_PROMPT=0"; // env for the follow-up git commands (submodules / lfs); replaced per branch below
   if (useSsh) {
@@ -1283,16 +1282,32 @@ esac
   // --recurse-submodules on the clone is not used). file/ext transports are refused: a hostile .gitmodules must not
   // reach local paths or run commands.
   if (wantSub) {
-    const sub = `${authEnv} git -C ${dir} -c protocol.file.allow=never -c protocol.ext.allow=never submodule update --init --recursive`;
+    // a clone over https has no ssh key: a submodule named by the ssh address of the same or a public host is fetched over https, as Coolify does
+    // (the repository's own host only when it answers on the usual https port: the ssh address does not say another one)
+    const own = /^https:\/\/(?:[^@/]+@)?([a-z0-9.-]+)\//i.exec(url)?.[1].toLowerCase();
+    const hosts = ssh ? [] : [...new Set([...(own ? [own] : []), "github.com", "gitlab.com", "bitbucket.org"])];
+    const https = hosts.map((h) => ` -c url.https://${h}/.insteadOf=git@${h}: -c url.https://${h}/.insteadOf=ssh://git@${h}/`).join("");
+    const sub = `${authEnv} git -C ${dir} -c protocol.file.allow=never -c protocol.ext.allow=never${https} submodule update --init --recursive`;
     steps.push(
+      // a nested repository committed by mistake is a submodule no .gitmodules names: git refuses it, and there is nothing to fetch
+      `if [ -f ${dir}/.gitmodules ]; then`,
       shallow
         ? `${sub} --depth 1 || ${sub} || { echo "TUGRA: submodule clone failed"; exit 1; }` // some servers refuse a shallow fetch of an unadvertised SHA
         : `${sub} || { echo "TUGRA: submodule clone failed"; exit 1; }`,
+      "fi",
     );
   }
   if (wantLfs) {
-    steps.push(`${authEnv} git -C ${dir} lfs pull || { echo "TUGRA: git lfs pull failed"; exit 1; }`);
-    if (wantSub) steps.push(`${authEnv} git -C ${dir} submodule foreach --recursive 'git lfs pull' || { echo "TUGRA: git lfs pull failed in a submodule"; exit 1; }`);
+    // only a repository that tracks files with LFS is asked for them: the setting comes on by default from an import, and `git lfs pull` opens a
+    // session with the host (and needs git-lfs in the agent) even where there is nothing to fetch
+    const uses = `grep -qI "filter=lfs" -- "*.gitattributes"`;
+    steps.push(
+      `if git -C ${dir} ${uses}; then`,
+      `command -v git-lfs >/dev/null 2>&1 || { echo "TUGRA: this agent image has no git-lfs - update the agent or turn Git LFS off"; exit 1; }`,
+      `${authEnv} git -C ${dir} lfs pull || { echo "TUGRA: git lfs pull failed"; exit 1; }`,
+      "fi",
+    );
+    if (wantSub) steps.push(`[ ! -f ${dir}/.gitmodules ] || ${authEnv} git -C ${dir} submodule foreach --recursive 'if git ${uses}; then git lfs pull; fi' || { echo "TUGRA: git lfs pull failed in a submodule"; exit 1; }`);
   } else if (lfsManaged) {
     steps.push(`grep -qs 'filter=lfs' ${dir}/.gitattributes && echo "TUGRA: this repository uses Git LFS but LFS is off - large files are pointer stubs; enable Git LFS in Build settings" || true`);
   }

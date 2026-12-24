@@ -257,6 +257,14 @@ describe("foreignAppToPostCreateConfig", () => {
     expect(on({ buildPack: "dockerfile", dockerBuildTarget: "prod", git: { url: "g" } }).build).toEqual({ buildType: "DOCKERFILE", dockerfilePath: null, dockerBuildTarget: "prod", baseDirectory: null, gitSubmodules: true });
   });
 
+  it("Git LFS goes to the build settings too, alone or with the submodules", () => {
+    const at = (o: Partial<ForeignApp>) => foreignAppToPostCreateConfig(base({ buildPack: "nixpacks", git: { url: "g" }, ...o }));
+    expect(at({ gitLfs: true }).build).toEqual({ buildType: "NIXPACKS", baseDirectory: null, gitLfs: true });
+    expect(at({ gitLfs: true, gitSubmodules: true }).build).toEqual({ buildType: "NIXPACKS", baseDirectory: null, gitLfs: true, gitSubmodules: true });
+    const bad = foreignAppToPostCreateConfig(base({ gitLfs: true, gitSubmodules: true, buildPack: "static", buildCommand: "a\nb", git: { url: "g" } }));
+    expect(bad.unmapped.map((u) => [u.field, u.reasonCode])).toEqual([["gitSubmodules", "dokploy_submodules"], ["gitLfs", "git_lfs"]]);
+  });
+
   it("a refused build target does not take the git submodules setting with it", () => {
     const cfg = foreignAppToPostCreateConfig(base({ gitSubmodules: true, buildPack: "dockerfile", dockerBuildTarget: "bad target!", git: { url: "g" } }));
     expect(cfg.build).toEqual({ buildType: "DOCKERFILE", dockerfilePath: null, baseDirectory: null, gitSubmodules: true });

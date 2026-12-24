@@ -167,6 +167,9 @@ export interface CoolifyApp {
     is_force_https_enabled?: boolean | null;
     is_gzip_enabled?: boolean | null;
     is_preview_deployments_enabled?: boolean | null;
+    /** What Coolify fetches besides the branch itself; both are on unless the owner switched them off. */
+    is_git_submodules_enabled?: boolean | null;
+    is_git_lfs_enabled?: boolean | null;
   } | null;
   /** The other servers Coolify deploys this app to (its additional destinations; the agent read). */
   additional_servers?: Array<{ uuid?: string | null; name?: string | null }> | null;
@@ -955,6 +958,8 @@ export function mapApplication(
     buildCommand: staticPack ? undefined : staticBuild ?? app.build_command ?? undefined,
     startCommand: app.start_command ?? undefined,
     publishDirectory,
+    ...(realGit && app.settings?.is_git_submodules_enabled === true ? { gitSubmodules: true as const } : {}),
+    ...(realGit && kind === "git" && app.settings?.is_git_lfs_enabled === true ? { gitLfs: true as const } : {}),
     ...(buildPack === "static" && !staticPack && !app.build_command?.trim() ? { staticBuildUnknown: true as const } : {}),
     // A static site that does not fall back to index.html: Tugra's static builds always do (reported at apply).
     ...(buildPack === "static" && appStaticFlags(app).isSpa === false ? { staticSpa: false } : {}),

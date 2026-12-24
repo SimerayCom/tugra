@@ -363,7 +363,7 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
   }
 
   if (app.gitSubmodules && build.source === "COMPOSE" && app.git?.url && !opt(app.composeFile)) out.composeSubmodules = true;
-  if (app.gitSubmodules && isGit) {
+  if ((app.gitSubmodules || app.gitLfs) && isGit) {
     const parsed = SetBuildSchema.safeParse({
       ...(out.build ?? {
         buildType: build.buildType,
@@ -371,10 +371,14 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
         ...(build.buildType === "DOCKERFILE" ? { dockerfilePath: relPath(app.git?.dockerfilePath) ?? null } : {}),
         ...(build.buildType === "STATIC" ? { buildCommand: opt(app.buildCommand) ?? null, outputDir: outDir(app.publishDirectory) ?? null } : {}),
       }),
-      gitSubmodules: true,
+      ...(app.gitSubmodules ? { gitSubmodules: true } : {}),
+      ...(app.gitLfs ? { gitLfs: true } : {}),
     });
     if (parsed.success) out.build = parsed.data;
-    else skip("gitSubmodules", why("dokploy_submodules"));
+    else {
+      if (app.gitSubmodules) skip("gitSubmodules", why("dokploy_submodules"));
+      if (app.gitLfs) skip("gitLfs", why("git_lfs"));
+    }
   }
 
   // Custom container labels. Skipped for a compose app (its labels live in its compose file).

@@ -270,6 +270,18 @@ describe("CoolifySource", () => {
       expect(client.calls.filter((c) => /^\/applications\/[a-z]$/.test(c)).sort()).toEqual(["/applications/d", "/applications/i", "/applications/r", "/applications/s"]);
     });
 
+    it("reads what Coolify fetches with the branch (submodules, LFS) from the same detail GET", async () => {
+      const client = new FakeClient({
+        ...base,
+        "/applications": [row475],
+        "/applications/app-1": { ...row475, settings: { is_static: false, is_spa: false, custom_container_name_prefix: null, is_git_submodules_enabled: true, is_git_lfs_enabled: true } },
+        "/applications/app-1/envs": [],
+        "/applications/app-1/storages": [],
+        "/services": [],
+      });
+      expect((await new CoolifySource(client).discover()).apps[0]).toMatchObject({ gitSubmodules: true, gitLfs: true });
+    });
+
     describe("custom container name prefix (settings.custom_container_name_prefix)", () => {
       const detail = (over: Record<string, unknown>) => ({ ...row475, settings: { is_static: false, is_spa: false, ...over } });
       const routesFor = (apps: unknown[], extra: Record<string, unknown> = {}) => {

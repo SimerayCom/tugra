@@ -577,6 +577,19 @@ describe("static site, redirect mode and redis conf (R18 / R19 / R48)", () => {
     expect(run(["package.json", "package-lock.json"], "npm")).toEqual(["npm ci"]);
   });
 
+  it("carries that Coolify fetches the submodules and the LFS files, only where it says so", () => {
+    const on = mapApplication({ ...git, build_pack: "nixpacks", settings: { is_git_submodules_enabled: true, is_git_lfs_enabled: true } }, ctx);
+    expect(on).toMatchObject({ gitSubmodules: true, gitLfs: true });
+    for (const settings of [undefined, null, {}, { is_git_submodules_enabled: false, is_git_lfs_enabled: false }]) {
+      const off = mapApplication({ ...git, build_pack: "nixpacks", settings }, ctx);
+      expect(["gitSubmodules" in off, "gitLfs" in off]).toEqual([false, false]);
+    }
+    const compose = mapApplication({ ...git, build_pack: "dockercompose", settings: { is_git_submodules_enabled: true, is_git_lfs_enabled: true } }, ctx);
+    expect([compose.gitSubmodules, "gitLfs" in compose]).toEqual([true, false]);
+    const image = mapApplication({ uuid: "i", name: "i", build_pack: "dockerimage", docker_registry_image_name: "nginx", settings: { is_git_submodules_enabled: true, is_git_lfs_enabled: true } }, ctx);
+    expect(["gitSubmodules" in image, "gitLfs" in image]).toEqual([false, false]);
+  });
+
   it("a static app Nixpacks builds with no command of its own is marked, so the plan can say it; one with a command or on the static pack is not", () => {
     const marked = (row: object) => "staticBuildUnknown" in mapApplication({ ...git, build_pack: "nixpacks", is_static: true, publish_directory: "/dist", ...row }, ctx);
     expect(marked({})).toBe(true);

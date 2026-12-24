@@ -107,6 +107,7 @@ export const IMPORT_REASON_CODES = [
   "dokploy_build_secrets",
   "dokploy_swarm_labels",
   "dokploy_domains",
+  "git_lfs",
   "dokploy_submodules",
   "dokploy_compose_submodules",
   "dokploy_compose_command",

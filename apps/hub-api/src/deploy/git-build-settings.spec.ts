@@ -57,17 +57,17 @@ describe("gitCloneSteps: LFS", () => {
   it("gitLfs:true checks for git-lfs, then pulls after the pin checkout", () => {
     const s = joined({ ...git, gitLfs: true, gitCommit: "abc1234" });
     expect(s).toContain("command -v git-lfs");
-    expect(s.indexOf("command -v git-lfs")).toBeLessThan(s.indexOf("git clone"));
+    expect(s.indexOf("command -v git-lfs")).toBeGreaterThan(s.indexOf("checkout 'abc1234'")); // asked only of a repository that has LFS files
     expect(s.indexOf("checkout 'abc1234'")).toBeLessThan(s.indexOf(`git -C ${BD} lfs pull`));
     expect(s.indexOf(`git -C ${BD} lfs pull`)).toBeLessThan(s.indexOf("TUGRA_C="));
-    expect(s).not.toContain("filter=lfs");
+    expect(s).not.toContain("LFS is off");
   });
 });
 
 describe("gitCloneSteps: submodules", () => {
   it("runs after the pin and before the commit markers, with file/ext transports refused", () => {
     const s = joined({ ...git, gitSubmodules: true, gitCommit: "abc1234" });
-    expect(s).toContain("-c protocol.file.allow=never -c protocol.ext.allow=never submodule update --init --recursive");
+    expect(s).toMatch(/-c protocol\.file\.allow=never -c protocol\.ext\.allow=never(?: -c url\.https:\S+)* submodule update --init --recursive/);
     expect(s.indexOf("checkout 'abc1234'")).toBeLessThan(s.indexOf("submodule update"));
     expect(s.indexOf("submodule update")).toBeLessThan(s.indexOf("TUGRA_C="));
     expect(s).toContain("TUGRA: submodule clone failed");
@@ -87,7 +87,7 @@ describe("gitCloneSteps: submodules", () => {
     expect(pub).toContain(`GIT_TERMINAL_PROMPT=0 git -C ${BD} -c protocol.file.allow=never`);
   });
   it("submodules + LFS also pulls LFS inside each submodule", () => {
-    expect(joined({ ...git, gitSubmodules: true, gitLfs: true })).toContain("submodule foreach --recursive 'git lfs pull'");
+    expect(joined({ ...git, gitSubmodules: true, gitLfs: true })).toMatch(/submodule foreach --recursive '[^']*git lfs pull/);
     expect(joined({ ...git, gitLfs: true })).not.toContain("submodule foreach");
   });
 });
@@ -259,5 +259,62 @@ describe("runContainerArgs: runtime SOURCE_COMMIT", () => {
     const s = buildBuildOnlyScript({ ...git, gitSubmodules: true, gitLfs: false }, "v1");
     expect(s).toContain("submodule update");
     expect(s).toContain("export GIT_LFS_SKIP_SMUDGE=1");
+  });
+});
+
+// both settings are on by default in Coolify, so an import brings them to repositories that have neither
+describe("gitCloneSteps: LFS and submodules on a real repository (real git, a fake git-lfs)", () => {
+  const ID = { GIT_AUTHOR_NAME: "Ömer AYDINOĞLU", GIT_AUTHOR_EMAIL: "o.aydinoglu@simeray.com", GIT_COMMITTER_NAME: "Ömer AYDINOĞLU", GIT_COMMITTER_EMAIL: "o.aydinoglu@simeray.com" };
+  const lab = (files: Record<string, string>, over: Partial<AppSpec>, lfs: boolean, gitlink = false) => {
+    const work = mkdtempSync(join(tmpdir(), "tugra-lfs-"));
+    try {
+      const repo = join(work, "repo");
+      const env = { ...process.env, ...ID, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.file://${repo}.insteadOf`, GIT_CONFIG_VALUE_0: "https://git.invalid/app.git" };
+      spawnSync("git", ["init", "-q", "-b", "main", repo], { env });
+      for (const [f, text] of Object.entries(files)) {
+        spawnSync("mkdir", ["-p", join(repo, f, "..")]);
+        writeFileSync(join(repo, f), text);
+      }
+      spawnSync("git", ["add", "."], { cwd: repo, env });
+      if (gitlink) spawnSync("git", ["update-index", "--add", "--cacheinfo", `160000,${"a".repeat(40)},nested`], { cwd: repo, env });
+      spawnSync("git", ["commit", "-q", "-m", "one"], { cwd: repo, env });
+      // a `git-lfs` that says what it was asked; "missing" is played by hiding it from `command -v`
+      const hide = lfs ? "" : 'command() { [ "$2" = git-lfs ] && return 1; builtin command "$@"; }\n';
+      writeFileSync(join(work, "git-lfs"), '#!/bin/sh\necho "LFS $*"\n', { mode: 0o755 });
+      const script = `set -e\n${hide}${gitCloneSteps({ ...git, gitUrl: "https://git.invalid/app.git", ...over }, join(work, "c")).join("\n")}\necho CLONED`;
+      const r = spawnSync("bash", ["-c", script], { env: { ...env, PATH: `${work}:${process.env.PATH}` }, encoding: "utf8" });
+      return { status: r.status, out: r.stdout };
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  };
+  it("a repository with no LFS files needs no git-lfs and asks nothing of it", () => {
+    for (const has of [true, false]) {
+      const r = lab({ "a.txt": "x" }, { gitLfs: true, gitSubmodules: true }, has);
+      expect([r.status, r.out.includes("CLONED"), r.out.includes("LFS")]).toEqual([0, true, false]);
+    }
+  });
+  it("a nested repository committed by mistake (no .gitmodules names it) does not stop the clone, as in Coolify", () => {
+    const r = lab({ "a.txt": "x" }, { gitSubmodules: true, gitLfs: true }, true, true);
+    expect([r.status, r.out.includes("CLONED")]).toEqual([0, true]);
+  });
+  it("a submodule .gitmodules names but that cannot be fetched stops it", () => {
+    const r = lab({ ".gitmodules": '[submodule "nested"]\n\tpath = nested\n\turl = https://git.invalid/none.git\n' }, { gitSubmodules: true }, true, true);
+    expect([r.status, r.out.includes("TUGRA: submodule clone failed"), r.out.includes("CLONED")]).toEqual([1, true, false]);
+  });
+  it.each([[".gitattributes"], ["assets/.gitattributes"]])("one that tracks files with LFS in %s pulls them, and stops when the agent has no git-lfs", (file) => {
+    const files = { [file]: "*.bin filter=lfs diff=lfs merge=lfs -text\n", "a.txt": "x" };
+    const ok = lab(files, { gitLfs: true }, true);
+    expect([ok.status, ok.out.includes("LFS pull")]).toEqual([0, true]);
+    const none = lab(files, { gitLfs: true }, false);
+    expect([none.status, none.out.includes("this agent image has no git-lfs"), none.out.includes("CLONED")]).toEqual([1, true, false]);
+  });
+  it("an https clone fetches submodules named by an ssh address of a known host over https; an ssh clone leaves them", () => {
+    const s = joined({ ...git, gitUrl: "https://git.example.com/a/b.git", gitSubmodules: true });
+    for (const h of ["git.example.com", "github.com", "gitlab.com", "bitbucket.org"]) {
+      expect(s).toContain(`-c url.https://${h}/.insteadOf=git@${h}: -c url.https://${h}/.insteadOf=ssh://git@${h}/`);
+    }
+    expect(joined({ ...git, gitUrl: "git@github.com:a/b.git", gitSshKey: "K", gitSubmodules: true })).not.toContain("insteadOf");
+    expect(joined({ ...git, gitUrl: "https://git.example.com:8443/a/b.git", gitSubmodules: true })).not.toContain("git@git.example.com");
   });
 });

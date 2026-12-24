@@ -1261,6 +1261,10 @@ export class ImportExecutorService {
         if (applied.includes("build")) applied.push("gitSubmodules");
         else unmapped.push({ field: "gitSubmodules", ...why("dokploy_submodules") });
       }
+      if (cfg.build.gitLfs && !only) {
+        if (applied.includes("build")) applied.push("gitLfs");
+        else unmapped.push({ field: "gitLfs", ...why("git_lfs") });
+      }
     }
     if (cfg.composeSubmodules) await run("gitSubmodules", () => this.apps.setSource(userId, appId, { gitSubmodules: true }), why("dokploy_compose_submodules"));
     if (cfg.customLabels) await run("customLabels", () => this.apps.setCustomLabels(userId, appId, cfg.customLabels!));
