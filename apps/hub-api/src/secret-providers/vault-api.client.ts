@@ -42,26 +42,36 @@ export function parseVaultLocator(remoteKey: string): VaultLocator {
     throw new VaultApiError(`invalid Vault key "${remoteKey}" — expected "<mount>/<path>#<field>"`, 0);
   }
   const field = remoteKey.slice(hash + 1).trim();
-  const locator = remoteKey.slice(0, hash).trim().replace(/^\/+|\/+$/g, "");
   if (!field) throw new VaultApiError(`invalid Vault key "${remoteKey}" — missing field after "#"`, 0);
+  // The field names one key and must not contain a slash.
+  return { ...splitMountPath(remoteKey, remoteKey.slice(0, hash), "<mount>/<path>#<field>", field), field };
+}
+
+/** Parse a whole-secret locator "<mount>/<path>" (no "#<field>"): every field of that secret is read. */
+export function parseVaultPath(remoteKey: string): Omit<VaultLocator, "field"> {
+  return splitMountPath(remoteKey, remoteKey, "<mount>/<path>");
+}
+
+function splitMountPath(remoteKey: string, raw: string, shape: string, field?: string): { mount: string; path: string } {
+  const locator = raw.trim().replace(/^\/+|\/+$/g, "");
   const slash = locator.indexOf("/");
   if (slash <= 0 || slash >= locator.length - 1) {
-    throw new VaultApiError(`invalid Vault key "${remoteKey}" — expected "<mount>/<path>#<field>"`, 0);
+    throw new VaultApiError(`invalid Vault key "${remoteKey}" — expected "${shape}"`, 0);
   }
   const mount = locator.slice(0, slash);
   const path = locator.slice(slash + 1);
   // The mount/path are interpolated into the request URL, so reject anything that could escape the
   // "/v1/<mount>/data/<path>" prefix: non-path characters (?, #, %, control chars) and "." / ".." segments
-  // (path traversal to another Vault endpoint). The field names one key and must not contain a slash.
+  // (path traversal to another Vault endpoint).
   const SAFE_PATH = /^[A-Za-z0-9_.\-/]+$/;
   const SAFE_FIELD = /^[A-Za-z0-9_.\-]+$/;
-  if (!SAFE_PATH.test(mount) || !SAFE_PATH.test(path) || !SAFE_FIELD.test(field)) {
-    throw new VaultApiError(`invalid Vault key "${remoteKey}" — illegal character in mount/path/field`, 0);
+  if (!SAFE_PATH.test(mount) || !SAFE_PATH.test(path) || (field !== undefined && !SAFE_FIELD.test(field))) {
+    throw new VaultApiError(`invalid Vault key "${remoteKey}" — illegal character in ${field !== undefined ? "mount/path/field" : "mount/path"}`, 0);
   }
   if (mount === "." || mount === ".." || path.split("/").some((s) => s === "" || s === "." || s === "..")) {
     throw new VaultApiError(`invalid Vault key "${remoteKey}" — "." / ".." path segments are not allowed`, 0);
   }
-  return { mount, path, field };
+  return { mount, path };
 }
 
 /**
@@ -85,14 +95,7 @@ export class VaultApiClient {
    *  token is rejected, the path is missing, or the field is absent/non-scalar. */
   async fetchSecret(address: string, token: string, remoteKey: string): Promise<string> {
     const loc = parseVaultLocator(remoteKey);
-    const r = await this.request(address, `${loc.mount}/data/${loc.path}`, token);
-    if (r.status === 404) {
-      throw new VaultApiError(`Vault secret not found at "${loc.mount}/${loc.path}"`, 404);
-    }
-    if (r.status !== 200) {
-      throw new VaultApiError(`Vault read failed for "${loc.mount}/${loc.path}" (status ${r.status})`, r.status);
-    }
-    const data = (r.body as { data?: { data?: Record<string, unknown> } })?.data?.data;
+    const data = await this.readData(address, token, loc);
     const value = data ? data[loc.field] : undefined;
     if (value === undefined || value === null) {
       throw new VaultApiError(`Vault secret "${loc.mount}/${loc.path}" has no field "${loc.field}"`, 200);
@@ -100,6 +103,27 @@ export class VaultApiClient {
     if (typeof value === "string") return value;
     if (typeof value === "number" || typeof value === "boolean") return String(value);
     throw new VaultApiError(`Vault field "${loc.field}" at "${loc.mount}/${loc.path}" is not a scalar value`, 200);
+  }
+
+  /** Every field of one KV-v2 secret ("<mount>/<path>"), unconverted: the caller decides what is usable. */
+  async fetchSecretFields(address: string, token: string, remotePath: string): Promise<Record<string, unknown>> {
+    const loc = parseVaultPath(remotePath);
+    const data: unknown = await this.readData(address, token, loc);
+    if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).length === 0) {
+      throw new VaultApiError(`Vault secret "${loc.mount}/${loc.path}" has no fields`, 200);
+    }
+    return data as Record<string, unknown>;
+  }
+
+  private async readData(address: string, token: string, loc: { mount: string; path: string }): Promise<Record<string, unknown> | undefined> {
+    const r = await this.request(address, `${loc.mount}/data/${loc.path}`, token);
+    if (r.status === 404) {
+      throw new VaultApiError(`Vault secret not found at "${loc.mount}/${loc.path}"`, 404);
+    }
+    if (r.status !== 200) {
+      throw new VaultApiError(`Vault read failed for "${loc.mount}/${loc.path}" (status ${r.status})`, r.status);
+    }
+    return (r.body as { data?: { data?: Record<string, unknown> } })?.data?.data;
   }
 
   /** One GET to {address}/v1/{apiPath} with the token header, a timeout, and no token in any error text. */

@@ -34,7 +34,17 @@ export type UpdateSecretProviderInput = z.infer<typeof UpdateSecretProviderSchem
  *  "<mount>/<path>#<field>"), validated against the provider's kind when the ref is created. */
 export const CreateSecretRefSchema = z.object({
   providerId: z.string().min(1).max(64),
-  envVar: z.string().min(1).max(128), // the service additionally enforces the strict env-key policy
+  envVar: z.string().min(1).max(128).optional(), // required for one variable; the service enforces the strict env-key policy
   remoteKey: z.string().min(1).max(512),
+  wholePath: z.boolean().optional(), // remoteKey is "<mount>/<path>" and every field of that secret is injected
+  prefix: z.string().max(64).optional(), // whole path only: put in front of each field name
 });
 export type CreateSecretRefInput = z.infer<typeof CreateSecretRefSchema>;
+
+/** Ask which fields a whole-path binding would inject (names only). */
+export const SecretPathFieldsSchema = z.object({
+  providerId: z.string().min(1).max(64),
+  remoteKey: z.string().min(1).max(512),
+  prefix: z.string().max(64).optional(),
+});
+export type SecretPathFieldsInput = z.infer<typeof SecretPathFieldsSchema>;

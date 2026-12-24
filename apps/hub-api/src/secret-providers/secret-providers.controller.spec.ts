@@ -27,6 +27,7 @@ describe("secret-store Pro gating", () => {
 
   it("gates binding a secret to an app (bindSecret) to Pro", () => {
     assertProGated(ApplicationsController.prototype, "bindSecret");
+    assertProGated(ApplicationsController.prototype, "secretPathFields");
   });
 
   it("leaves list/delete/unbind OPEN (a downgraded instance can still see + remove)", () => {

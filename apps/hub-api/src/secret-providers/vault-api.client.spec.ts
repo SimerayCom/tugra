@@ -112,3 +112,26 @@ describe("VaultApiClient SSRF guard", () => {
     expect(f).not.toHaveBeenCalled(); // the token is never put on the wire to a blocked host
   });
 });
+
+describe("VaultApiClient.fetchSecretFields (whole path)", () => {
+  it("returns every field from the KV v2 data path", async () => {
+    const f = mockFetch(200, { data: { data: { A: "1", N: 2 }, metadata: {} } });
+    await expect(vault.fetchSecretFields("https://10.1.2.3", "tok", "kv/team/app")).resolves.toEqual({ A: "1", N: 2 });
+    expect(f.mock.calls[0][0]).toBe("https://10.1.2.3/v1/kv/data/team/app");
+  });
+
+  it("refuses a field, a traversal and a mount without a path before any request", async () => {
+    const f = mockFetch(200, {});
+    for (const bad of ["secret/app#X", "secret/../sys", "secret", "secret/app?list=true"]) {
+      await expect(vault.fetchSecretFields("https://10.1.2.3", "tok", bad)).rejects.toBeInstanceOf(VaultApiError);
+    }
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("throws on a refused read and on a secret with no data", async () => {
+    mockFetch(403, {});
+    await expect(vault.fetchSecretFields("https://10.1.2.3", "tok", "secret/app")).rejects.toThrow(/status 403/);
+    mockFetch(200, { data: { data: null } });
+    await expect(vault.fetchSecretFields("https://10.1.2.3", "tok", "secret/app")).rejects.toThrow(/no fields/);
+  });
+});

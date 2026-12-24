@@ -86,6 +86,7 @@ import type {
   DatabaseLinkView,
   SecretProvider,
   SecretRefView,
+  SecretPathField,
   GitSource,
   GithubManifestStart,
   SourceRepo,
@@ -2302,8 +2303,11 @@ export const api = {
   getAppSecretRefs(id: string) {
     return apiFetch<SecretRefView[]>(`/apps/${id}/secret-refs`);
   },
-  bindAppSecret(id: string, input: { providerId: string; envVar: string; remoteKey: string }) {
+  bindAppSecret(id: string, input: { providerId: string; remoteKey: string; envVar?: string; wholePath?: boolean; prefix?: string }) {
     return apiFetch<SecretRefView>(`/apps/${id}/secret-refs`, { method: "POST", body: JSON.stringify(input) });
+  },
+  getAppSecretPathFields(id: string, input: { providerId: string; remoteKey: string; prefix?: string }) {
+    return apiFetch<{ fields: SecretPathField[] }>(`/apps/${id}/secret-refs/fields`, { method: "POST", body: JSON.stringify(input) });
   },
   unbindAppSecret(id: string, refId: string) {
     return apiFetch<{ ok: true }>(`/apps/${id}/secret-refs/${refId}`, { method: "DELETE" });

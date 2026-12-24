@@ -13,9 +13,12 @@ import { Select, fieldStyle } from "./form";
 const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // Light client check for a Vault KV v2 locator "<mount>/<path>#<field>" — the hub is authoritative.
 const locatorOk = (s: string) => s.includes("/") && /#[^#]+$/.test(s);
+const pathOk = (s: string) => s.includes("/") && !s.includes("#");
+const inputStyle = { ...fieldStyle, width: "100%", boxSizing: "border-box" } as const;
+const FIELD_STATUS = { invalid: "apps.secretRefsFieldInvalid", single: "apps.secretRefsFieldSingle", database: "apps.secretRefsFieldDatabase" } as const;
 
 /**
- * Bind an external secret-store value into an app's env on every deploy (Pro). Only the locator is stored
+ * Bind an external secret-store value, or every field of a secret, into an app's env on every deploy (Pro). Only the locator is stored
  * here, never the value. Refs resolve on classic, compose AND swarm deploys, so this card is shown for all
  * non-preview apps (config-groups), unlike database-links which is classic-only.
  */
@@ -29,6 +32,8 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
   const [providerId, setProviderId] = useState("");
   const [envVar, setEnvVar] = useState("");
   const [remoteKey, setRemoteKey] = useState("");
+  const [wholePath, setWholePath] = useState(false);
+  const [prefix, setPrefix] = useState("");
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["appSecretRefs", id] });
@@ -36,9 +41,18 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
     qc.invalidateQueries({ queryKey: ["app", id] });
   };
   const bind = useMutation({
-    mutationFn: () => api.bindAppSecret(id, { providerId, envVar: envVar.trim(), remoteKey: remoteKey.trim() }),
-    onSuccess: () => { setProviderId(""); setEnvVar(""); setRemoteKey(""); invalidate(); },
+    mutationFn: () =>
+      api.bindAppSecret(
+        id,
+        wholePath
+          ? { providerId, remoteKey: remoteKey.trim(), wholePath: true, prefix: prefix.trim() }
+          : { providerId, envVar: envVar.trim(), remoteKey: remoteKey.trim() },
+      ),
+    onSuccess: () => { setProviderId(""); setEnvVar(""); setRemoteKey(""); setPrefix(""); fields.reset(); invalidate(); },
     meta: { successMessage: t("apps.secretRefsBound") },
+  });
+  const fields = useMutation({
+    mutationFn: (input: { providerId: string; remoteKey: string; prefix: string }) => api.getAppSecretPathFields(id, input),
   });
   const unbind = useMutation({
     mutationFn: (refId: string) => api.unbindAppSecret(id, refId),
@@ -50,7 +64,12 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
   // The hub requires a same-team provider the caller can write; never offer cross-team/unusable names.
   const eligible = (providers.data ?? []).filter((p) => p.teamId === teamId && p.canWrite);
   const envInvalid = envVar.trim().length > 0 && (!ENV_RE.test(envVar.trim()) || envVar.trim().length > 128);
-  const locInvalid = remoteKey.trim().length > 0 && !locatorOk(remoteKey.trim());
+  const locInvalid = remoteKey.trim().length > 0 && !(wholePath ? pathOk : locatorOk)(remoteKey.trim());
+  const prefixInvalid = prefix.trim().length > 0 && (!ENV_RE.test(prefix.trim()) || prefix.trim().length > 64);
+  const incomplete = !providerId || !remoteKey.trim() || locInvalid || (wholePath ? prefixInvalid : !envVar.trim() || envInvalid);
+  // The names shown belong to the input they were read for; any edit hides them.
+  const asked = fields.variables;
+  const current = !!asked && asked.providerId === providerId && asked.remoteKey === remoteKey.trim() && asked.prefix === prefix.trim();
   const gate = !ready || !isPro;
 
   return (
@@ -72,6 +91,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
               <span style={{ fontSize: 12, fontWeight: 600 }}>{r.providerName}</span>
               <Badge>{r.kind}</Badge>
               <code style={{ fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{r.remoteKey}</code>
+              {r.wholePath && <Badge>{t("apps.secretRefsWholePath")}</Badge>}
               {r.overridesAppEnv && <span style={{ fontSize: 11, color: "var(--c-am)" }}>{t("apps.secretRefsOverrides")}</span>}
               <span style={{ flex: 1 }} />
               {canWrite && (
@@ -100,20 +120,36 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
                 disabled={gate}
                 style={{ minWidth: 200 }}
               />
+              <div role="radiogroup" aria-label={t("apps.secretRefsMode")} style={{ display: "flex", flexWrap: "wrap", gap: 16, fontSize: 13 }}>
+                {[false, true].map((whole) => (
+                  <label key={String(whole)} style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", minHeight: 32 }}>
+                    <input
+                      type="radio"
+                      name="secretRefMode"
+                      checked={wholePath === whole}
+                      onChange={() => { setWholePath(whole); setRemoteKey(""); bind.reset(); fields.reset(); }}
+                      disabled={gate}
+                    />
+                    {t(whole ? "apps.secretRefsModePath" : "apps.secretRefsModeOne")}
+                  </label>
+                ))}
+              </div>
+              {!wholePath && (
+                <input
+                  style={inputStyle}
+                  placeholder={t("apps.secretRefsEnvVarPlaceholder")}
+                  value={envVar}
+                  onChange={(e) => setEnvVar(e.target.value)}
+                  aria-label={t("apps.secretRefsEnvVar")}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={gate}
+                />
+              )}
+              {!wholePath && envInvalid && <span style={{ fontSize: 11, color: "var(--c-r)" }}>{t("apps.secretRefsEnvVarInvalid")}</span>}
               <input
-                style={{ ...fieldStyle, width: "100%", boxSizing: "border-box" }}
-                placeholder={t("apps.secretRefsEnvVarPlaceholder")}
-                value={envVar}
-                onChange={(e) => setEnvVar(e.target.value)}
-                aria-label={t("apps.secretRefsEnvVar")}
-                autoComplete="off"
-                spellCheck={false}
-                disabled={gate}
-              />
-              {envInvalid && <span style={{ fontSize: 11, color: "var(--c-r)" }}>{t("apps.secretRefsEnvVarInvalid")}</span>}
-              <input
-                style={{ ...fieldStyle, width: "100%", boxSizing: "border-box", fontFamily: "var(--font-mono, monospace)" }}
-                placeholder={t("apps.secretRefsLocatorPlaceholder")}
+                style={{ ...inputStyle, fontFamily: "var(--font-mono, monospace)" }}
+                placeholder={t(wholePath ? "apps.secretRefsPathPlaceholder" : "apps.secretRefsLocatorPlaceholder")}
                 value={remoteKey}
                 onChange={(e) => setRemoteKey(e.target.value)}
                 aria-label={t("apps.secretRefsLocator")}
@@ -121,16 +157,51 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
                 spellCheck={false}
                 disabled={gate}
               />
-              <span style={{ fontSize: 11, color: locInvalid ? "var(--c-r)" : "var(--c-tx3)" }}>{locInvalid ? t("apps.secretRefsLocatorInvalid") : t("apps.secretRefsLocatorHint")}</span>
-              <div style={{ display: "flex" }}>
-                <div style={{ flex: 1 }} />
-                <Btn
-                  onClick={() => bind.mutate()}
-                  disabled={gate || bind.isPending || !providerId || !envVar.trim() || !remoteKey.trim() || envInvalid || locInvalid}
-                >
+              <span style={{ fontSize: 11, color: locInvalid ? "var(--c-r)" : "var(--c-tx3)", lineHeight: 1.5 }}>
+                {wholePath
+                  ? t(locInvalid ? "apps.secretRefsPathInvalid" : "apps.secretRefsPathHint")
+                  : t(locInvalid ? "apps.secretRefsLocatorInvalid" : "apps.secretRefsLocatorHint")}
+              </span>
+              {wholePath && (
+                <>
+                  <input
+                    style={inputStyle}
+                    placeholder={t("apps.secretRefsPrefixPlaceholder")}
+                    value={prefix}
+                    onChange={(e) => setPrefix(e.target.value)}
+                    aria-label={t("apps.secretRefsPrefix")}
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={gate}
+                  />
+                  {prefixInvalid && <span style={{ fontSize: 11, color: "var(--c-r)" }}>{t("apps.secretRefsEnvVarInvalid")}</span>}
+                </>
+              )}
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
+                {wholePath && (
+                  <Btn
+                    variant="ghost"
+                    onClick={() => fields.mutate({ providerId, remoteKey: remoteKey.trim(), prefix: prefix.trim() })}
+                    disabled={gate || fields.isPending || incomplete}
+                  >
+                    {t("apps.secretRefsShowFields")}
+                  </Btn>
+                )}
+                <Btn onClick={() => bind.mutate()} disabled={gate || bind.isPending || incomplete}>
                   {t("apps.secretRefsBind")}
                 </Btn>
               </div>
+              {wholePath && current && fields.data && (
+                <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+                  {fields.data.fields.map((f) => (
+                    <li key={f.field} style={{ display: "flex", flexWrap: "wrap", gap: 8, fontSize: 11 }}>
+                      <code style={{ overflowWrap: "anywhere" }}>{f.envVar}</code>
+                      {f.status !== "ok" && <span style={{ color: f.status === "single" ? "var(--c-am)" : "var(--c-r)" }}>{t(FIELD_STATUS[f.status])}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {wholePath && current && fields.isError && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{(fields.error as Error).message}</div>}
               {bind.isError && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{(bind.error as Error).message}</div>}
             </div>
           </fieldset>

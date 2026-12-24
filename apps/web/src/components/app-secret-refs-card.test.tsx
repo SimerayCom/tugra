@@ -115,6 +115,41 @@ describe("AppSecretRefsCard", () => {
     expect((screen.getByRole("button", { name: "Add secret" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("whole path: shows the field names, then binds the path with a prefix", async () => {
+    edition("pro");
+    vi.spyOn(api, "getAppSecretRefs").mockResolvedValue([]);
+    vi.spyOn(api, "listSecretProviders").mockResolvedValue([provider()]);
+    const names = vi.spyOn(api, "getAppSecretPathFields").mockResolvedValue({
+      fields: [{ field: "TOKEN", envVar: "APP_TOKEN", status: "ok" }, { field: "a-b", envVar: "APP_a-b", status: "invalid" }],
+    });
+    const bind = vi.spyOn(api, "bindAppSecret").mockResolvedValue(ref());
+    wrap(<AppSecretRefsCard id="a1" teamId="t1" canWrite />);
+    await screen.findByText(/no external secrets/i);
+    await waitFor(() => expect(screen.getByRole("option", { name: /prod-vault/ })).toBeTruthy());
+    fireEvent.click(screen.getByLabelText("Whole path"));
+    expect(screen.queryByLabelText("Environment variable")).toBeNull();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "p1" } });
+    fireEvent.change(screen.getByLabelText("Location in the store"), { target: { value: "secret/app#X" } });
+    expect(screen.getByText(/without a #field/i)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Location in the store"), { target: { value: "secret/app" } });
+    fireEvent.change(screen.getByLabelText("Name prefix (optional)"), { target: { value: "APP_" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show field names" }));
+    expect(await screen.findByText("APP_TOKEN")).toBeTruthy();
+    expect(screen.getByText(/not an allowed name/i)).toBeTruthy();
+    expect(names).toHaveBeenCalledWith("a1", { providerId: "p1", remoteKey: "secret/app", prefix: "APP_" });
+    fireEvent.click(screen.getByRole("button", { name: "Add secret" }));
+    await waitFor(() => expect(bind).toHaveBeenCalledWith("a1", { providerId: "p1", remoteKey: "secret/app", wholePath: true, prefix: "APP_" }));
+  });
+
+  it("marks a whole-path row in the list", async () => {
+    edition("pro");
+    vi.spyOn(api, "getAppSecretRefs").mockResolvedValue([ref({ envVar: "APP_*", remoteKey: "secret/app", wholePath: true, prefix: "APP_" })]);
+    vi.spyOn(api, "listSecretProviders").mockResolvedValue([provider()]);
+    wrap(<AppSecretRefsCard id="a1" teamId="t1" canWrite />);
+    expect(await screen.findByText("APP_*")).toBeTruthy();
+    expect(screen.getByText("whole path")).toBeTruthy();
+  });
+
   it("Pro with no eligible provider: links to the secret-stores page", async () => {
     edition("pro");
     vi.spyOn(api, "getAppSecretRefs").mockResolvedValue([]);

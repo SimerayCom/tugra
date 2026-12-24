@@ -25,7 +25,7 @@ import { ComposePreviewResultSchema } from "../deploy/compose-preview";
 import { AppDatabaseLinksService } from "./app-database-links.service";
 import { AppSecretRefsService } from "./app-secret-refs.service";
 import { FaviconService } from "./favicon.service";
-import { CreateSecretRefInput, CreateSecretRefSchema } from "../secret-providers/dto";
+import { CreateSecretRefInput, CreateSecretRefSchema, SecretPathFieldsInput, SecretPathFieldsSchema } from "../secret-providers/dto";
 import { RequireEdition, RequireEditionGuard } from "../common/edition";
 import { ContainerLogStreamGuard } from "./log-stream.guard";
 import {
@@ -493,6 +493,20 @@ export class ApplicationsController {
     @Body(new ZodValidationPipe(CreateSecretRefSchema)) body: CreateSecretRefInput,
   ) {
     return this.secretRefs.create(user.userId, id, body);
+  }
+
+  // Field names of a secret, for a whole-path binding. Never a value. Gated like binding one.
+  @Post(":id/secret-refs/fields")
+  @HttpCode(200)
+  @RequireEdition("pro")
+  @UseGuards(RequireEditionGuard)
+  @ApiZodBody(SecretPathFieldsSchema)
+  secretPathFields(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(SecretPathFieldsSchema)) body: SecretPathFieldsInput,
+  ) {
+    return this.secretRefs.fields(user.userId, id, body);
   }
 
   @Delete(":id/secret-refs/:refId")

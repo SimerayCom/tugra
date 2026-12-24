@@ -2587,6 +2587,16 @@ export interface SecretRefView {
   remoteKey: string;
   overridesAppEnv: boolean;
   createdAt: string;
+  // present on a whole-path binding only (envVar then reads "<prefix>*")
+  wholePath?: boolean;
+  prefix?: string;
+}
+
+/** One field of a secret as POST /apps/:id/secret-refs/fields names it — never a value. */
+export interface SecretPathField {
+  field: string;
+  envVar: string;
+  status: "ok" | "invalid" | "single" | "database";
 }
 
 /** One app<->database link as returned by GET /apps/:id/database-links — never carries a secret. */

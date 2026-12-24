@@ -2027,6 +2027,9 @@ model SecretRef {
   providerId String
   envVar     String // env var name the fetched secret value is injected under
   remoteKey  String // provider-specific locator; Vault: "<mount>/<path>#<field>" e.g. "secret/myapp#DB_PASSWORD"
+  // NULL = one variable. Set (may be "") = whole path: remoteKey is "<mount>/<path>", every field is injected as
+  // <pathPrefix><field>, and envVar is "<pathPrefix>* <hash of the path>" (the space keeps it apart from any variable).
+  pathPrefix String?
   createdBy  String? // user id who created the ref (audit convenience)
   createdAt  DateTime       @default(now())
 
