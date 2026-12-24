@@ -5456,6 +5456,18 @@ describe("ApplicationsService", () => {
       expect(legacy.create.mock.calls[0][0].data).toMatchObject({ prProvider: null, prHeadSha: null, domain: "pr7.x.com" });
     });
 
+    it("a preview name another app already answers for gets the parent's id, so two apps on one domain do not share a preview address", async () => {
+      const t = previewSvc(null);
+      const find = jest.fn().mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (where.OR ? { id: "other" } : null));
+      (t.svc as unknown as { prisma: { application: { findFirst: unknown } } }).prisma.application.findFirst = find;
+      await t.svc.upsertPreview({ ...parentApp, id: "cmabcdef12345678" } as never, 7, "feat");
+      expect(t.create.mock.calls[0][0].data.domain).toBe("pr7-12345678.x.com");
+      const asked = find.mock.calls.map((c) => c[0].where).find((w) => w.OR);
+      expect(JSON.stringify(asked)).toContain("pr7.x.com");
+      // two webhooks of one push, for two apps, ask one after the other
+      expect(JSON.stringify(t.executeRaw.mock.calls)).toContain("preview-host:pr7.x.com");
+    });
+
     it("onlyIfHeadChanged with an equal stored sha neither updates nor deploys", async () => {
       const t = previewSvc({ id: "prev1", prHeadSha: "abc1234", prProvider: "bitbucket" });
       const r = await t.svc.upsertPreview(parentApp as never, 5, "feat", { provider: "bitbucket", headSha: "abc1234", onlyIfHeadChanged: true });
@@ -5486,10 +5498,9 @@ describe("ApplicationsService", () => {
     it("takes a per-(parent, PR) advisory xact lock before re-finding the preview", async () => {
       const t = previewSvc(null);
       await t.svc.upsertPreview(parentApp as never, 5, "feat", { provider: "gitlab" });
-      expect(t.executeRaw).toHaveBeenCalledTimes(1);
-      const strings = (t.executeRaw.mock.calls[0][0] as TemplateStringsArray).join("?");
-      expect(strings).toContain("pg_advisory_xact_lock");
-      expect(t.executeRaw.mock.calls[0][1]).toBe("preview:parent1:5");
+      expect(t.executeRaw).toHaveBeenCalledTimes(2);
+      for (const c of t.executeRaw.mock.calls) expect((c[0] as TemplateStringsArray).join("?")).toContain("pg_advisory_xact_lock");
+      expect(t.executeRaw.mock.calls.map((c) => c[1])).toEqual(["preview:parent1:5", "preview-host:pr5.x.com"]);
     });
 
     it("skips (and audits) a COMPOSE or IMAGE parent instead of building a broken preview", async () => {

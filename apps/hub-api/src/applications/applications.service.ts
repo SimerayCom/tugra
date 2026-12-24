@@ -1869,14 +1869,17 @@ export class ApplicationsService {
         }
       }
     }
-    // generated from the parent's own domain, so no hostname claim check (hostname-claims.ts)
-    const previewDomain = `pr${prNumber}.${this.baseDomain(parent.domain)}`;
+    // generated from the parent's own domain, so no hostname claim check (hostname-claims.ts); a name in use gets the parent's id below
+    const parentBase = this.baseDomain(parent.domain);
+    const previewDomain = `pr${prNumber}.${parentBase}`;
     const headSha = opts?.headSha ?? null;
     const refLabel = opts?.provider === "gitlab" ? "MR !" : "PR #";
     // Two near-simultaneous deliveries for the SAME PR would both miss `existing` and both create. A per-(parent, PR)
     // advisory xact lock serialises just that pair (unrelated PRs don't wait): the loser re-finds the winner's row.
     const { preview, skip } = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`preview:${parent.id}:${prNumber}`}))`;
+      // Two apps on one domain (path prefixes) or on its bare and www names ask for one preview name, often at once: one push, two webhooks.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`preview-host:${previewDomain.toLowerCase()}`}))`;
       // The move check above is only a first look: a move that starts after it inserts its row under the app's row lock (FOR UPDATE), and
       // counts the previews there. NO KEY UPDATE still waits for that lock and for another delivery holding this one, but not for the key-share
       // lock a deploy that finishes a preview takes on its parent while it holds the preview's row: FOR UPDATE here, held while the update below
@@ -1905,6 +1908,16 @@ export class ApplicationsService {
         });
         return { preview: updated, skip: false };
       }
+      const nameTaken = await tx.application.findFirst({
+        where: {
+          OR: [
+            { domain: { equals: previewDomain, mode: "insensitive" } },
+            { extraDomains: { has: previewDomain.toLowerCase() } },
+            { serviceDomains: { some: { hostname: { equals: previewDomain, mode: "insensitive" } } } },
+          ],
+        },
+        select: { id: true },
+      });
       // Copy the parent's env MINUS any keys it marks preview-excluded, so prod secrets never land in an
       // ephemeral preview. No exclusions → reuse the parent blob verbatim (byte-identical to before).
       const exclude = parent.previewExcludeKeys ?? [];
@@ -1985,7 +1998,7 @@ export class ApplicationsService {
           envEnc: previewEnvEnc,
           envMetaEnc: previewEnvMetaEnc,
           containerPort: parent.containerPort,
-          domain: previewDomain,
+          domain: nameTaken ? `pr${prNumber}-${parent.id.slice(-8)}.${parentBase}` : previewDomain,
           https: parent.https,
           // Mirror the parent's exposure so a preview of an HTTPS custom-domain app
           // keeps certType le-http (a subdomain cert) instead of falling to the
