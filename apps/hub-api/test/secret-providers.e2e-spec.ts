@@ -4,6 +4,7 @@ import request from "supertest";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { VaultApiClient } from "../src/secret-providers/vault-api.client";
+import { InfisicalApiClient } from "../src/secret-providers/infisical-api.client";
 
 describe("Secret providers (e2e)", () => {
   let app: INestApplication;
@@ -30,6 +31,8 @@ describe("Secret providers (e2e)", () => {
         verify: async () => ({ valid: true }),
         fetchSecret: async () => "stub-value",
       })
+      .overrideProvider(InfisicalApiClient)
+      .useValue({ verify: async (_a: string, id: string) => ({ valid: id === "machine-1" }) })
       .compile();
     app = moduleRef.createNestApplication();
     prisma = app.get(PrismaService);
@@ -112,6 +115,24 @@ describe("Secret providers (e2e)", () => {
     const list = await request(app.getHttpServer()).get(`/apps/${appId}/secret-refs`).set("Authorization", `Bearer ${token}`).expect(200);
     expect(list.body).toHaveLength(1);
     expect(list.body[0]).toMatchObject({ envVar: "DB_PASSWORD", remoteKey: "secret/myapp#DB_PASSWORD", overridesAppEnv: false });
+  });
+
+  it("connects Infisical with a machine identity and binds one of its secrets", async () => {
+    const post = (body: object) => request(app.getHttpServer()).post("/secret-providers").set("Authorization", `Bearer ${token}`).send({ teamId, name: "prod-infisical", kind: "infisical", address: "https://app.infisical.com", ...body });
+    await post({ token: "SUPER_CLIENT_SECRET" }).expect(400); // no client ID
+    await post({ token: "SUPER_CLIENT_SECRET", clientId: "machine-2" }).expect(400); // refused by the store
+    const res = await post({ token: "SUPER_CLIENT_SECRET", clientId: "machine-1" }).expect(201);
+    expect(res.body).toMatchObject({ kind: "infisical", refCount: 0 });
+    expect(JSON.stringify(res.body)).not.toMatch(/SUPER_CLIENT_SECRET|machine-1/);
+    const stored = await prisma.secretProvider.findUniqueOrThrow({ where: { id: res.body.id } });
+    expect(stored.tokenEnc).not.toMatch(/SUPER_CLIENT_SECRET|machine-1/);
+
+    const bind = (remoteKey: string) => request(app.getHttpServer()).post(`/apps/${appId}/secret-refs`).set("Authorization", `Bearer ${token}`).send({ providerId: res.body.id, envVar: "INF_KEY", remoteKey });
+    await bind("secret#KEY").expect(400);
+    const ok = await bind("p1/prod/web#KEY").expect(201);
+    expect(ok.body).toMatchObject({ envVar: "INF_KEY", kind: "infisical", remoteKey: "p1/prod/web#KEY" });
+    await request(app.getHttpServer()).delete(`/apps/${appId}/secret-refs/${ok.body.refId}`).set("Authorization", `Bearer ${token}`).expect(200);
+    await request(app.getHttpServer()).delete(`/secret-providers/${res.body.id}`).set("Authorization", `Bearer ${token}`).expect(200);
   });
 
   it("rejects a malformed Vault locator (400) and a duplicate env var (409)", async () => {

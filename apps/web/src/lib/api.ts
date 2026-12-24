@@ -85,6 +85,7 @@ import type {
   Database,
   DatabaseLinkView,
   SecretProvider,
+  SecretStoreKind,
   DeployChecksView,
   SecretRefView,
   SecretPathField,
@@ -1518,14 +1519,14 @@ export const api = {
   deleteDnsCredential(id: string) {
     return apiFetch<{ ok: true }>(`/dns-credentials/${id}`, { method: "DELETE" });
   },
-  // External secret stores (HashiCorp Vault). The access token is write-only — sent on create/update, never read back.
+  // External secret stores (HashiCorp Vault, Infisical). The access token (Infisical: client secret) is write-only — sent on create/update, never read back.
   listSecretProviders() {
     return apiFetch<SecretProvider[]>("/secret-providers");
   },
-  createSecretProvider(input: { teamId: string; name: string; kind: "vault"; address: string; token: string }) {
+  createSecretProvider(input: { teamId: string; name: string; kind: SecretStoreKind; address: string; token: string; clientId?: string }) {
     return apiFetch<SecretProvider>("/secret-providers", { method: "POST", body: JSON.stringify(input) });
   },
-  updateSecretProvider(id: string, input: { name?: string; address?: string; token?: string }) {
+  updateSecretProvider(id: string, input: { name?: string; address?: string; token?: string; clientId?: string }) {
     return apiFetch<SecretProvider>(`/secret-providers/${id}`, { method: "PUT", body: JSON.stringify(input) });
   },
   testSecretProvider(id: string) {

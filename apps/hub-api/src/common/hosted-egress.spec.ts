@@ -22,6 +22,7 @@ import { dnsCheck, httpCheck, pingCheck, tcpCheck } from "../monitors/checkers";
 import { assertSafeUrl, safeRequest } from "../notifications/safe-url";
 import * as observedIp from "./observed-ip";
 import { VaultApiClient } from "../secret-providers/vault-api.client";
+import { InfisicalApiClient } from "../secret-providers/infisical-api.client";
 import { getProvider } from "../notifications/providers";
 
 /**
@@ -148,6 +149,7 @@ describe("outbound requests of a hosted hub", () => {
   it("does not send a secret store's token to a private address", async () => {
     const f = jest.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
     await expect(new VaultApiClient().verify("http://10.0.0.5:8200", "tok")).rejects.toThrow(/not allowed/);
+    await expect(new InfisicalApiClient().verify("http://10.0.0.5:8080", "cid", "sec")).rejects.toThrow(/not allowed/);
     expect(f).not.toHaveBeenCalled();
   });
 
@@ -196,6 +198,8 @@ describe("outbound requests of a hosted hub", () => {
     });
     await expect(new VaultApiClient().verify("https://vault.example.com", "tok")).rejects.toThrow();
     expect(dial.mock.calls[0][0]).toMatchObject({ host: "93.184.215.14", servername: "vault.example.com" });
+    await expect(new InfisicalApiClient().verify("https://app.infisical.com", "cid", "sec")).rejects.toThrow();
+    expect(dial.mock.calls[1][0]).toMatchObject({ host: "93.184.215.14", servername: "app.infisical.com", method: "POST" });
     expect(plain).not.toHaveBeenCalled();
 
     const mail = jest.spyOn(nodemailer, "createTransport").mockReturnValue({ sendMail: async () => ({}) } as never);

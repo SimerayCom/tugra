@@ -16,7 +16,7 @@ import {
   UpdateSecretProviderSchema,
 } from "./dto";
 
-/** Team-scoped external secret-store providers (HashiCorp Vault in v1). Behind ApiAuthGuard+ScopesGuard so
+/** Team-scoped external secret-store providers (HashiCorp Vault, Infisical). Behind ApiAuthGuard+ScopesGuard so
  *  BOTH a browser session (web UI) and a PAT (CLI/API) can manage them (scope defaults: GET=read, POST/PUT=write,
  *  DELETE=admin); the service additionally enforces the `integrations` team permission. The token is never
  *  returned. CONFIGURING a provider (create/update/test) is PRO-EDITION ONLY (RequireEditionGuard → 403 on

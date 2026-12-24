@@ -6,6 +6,8 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { VaultApiClient, parseVaultLocator } from "../secret-providers/vault-api.client";
+import { InfisicalApiClient } from "../secret-providers/infisical-api.client";
+import { SecretStoresService } from "../secret-providers/secret-stores.service";
 import { CreateSecretRefSchema } from "../secret-providers/dto";
 import { maskLogText, maskableValues } from "./log-mask";
 
@@ -58,7 +60,7 @@ function make(rows: Row[] = [], links: string[] = []) {
     },
   } as unknown as PrismaService;
   const vault = new VaultApiClient();
-  return { svc: new AppSecretRefsService(prisma, access, audit, crypto, vault), prisma, access, audit, created, vault };
+  return { svc: new AppSecretRefsService(prisma, access, audit, crypto, new SecretStoresService(vault, new InfisicalApiClient())), prisma, access, audit, created, vault };
 }
 
 const failure = async (p: Promise<unknown>): Promise<string> => {
@@ -246,5 +248,53 @@ describe("whole-path secret bindings: create, list, field names", () => {
     const { svc, audit } = make();
     await failure(svc.fields("u1", "a1", { providerId: "sp1", remoteKey: "secret/none" }));
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.secret_ref.fields", target: "a1" }));
+  });
+});
+
+describe("AppSecretRefsService: Infisical", () => {
+  const infisical = { ...provider, id: "sp2", name: "prod-infisical", kind: "infisical" };
+  const credential = JSON.stringify({ clientId: "cid", clientSecret: "SEC" });
+  const answers = (folder: Record<string, string>) => {
+    const list = Object.entries(folder).map(([secretKey, secretValue]) => ({ secretKey, secretValue, type: "shared" }));
+    const fn = jest.fn().mockImplementation(async (raw: string) => {
+      const { pathname } = new URL(raw);
+      const name = pathname.replace("/api/v4/secrets/", "");
+      const body = pathname.endsWith("/login") ? { accessToken: "ACCESS" } : pathname === "/api/v4/secrets" ? { secrets: list } : name in folder ? { secret: list.find((x) => x.secretKey === name) } : undefined;
+      return { status: body ? 200 : 404, json: async () => body };
+    });
+    global.fetch = fn as unknown as typeof fetch;
+    return fn;
+  };
+  const setup = (rows: Row[] = []) => {
+    const m = make(rows.map((r) => ({ ...r, provider: infisical, providerId: "sp2" })));
+    (m.prisma.secretProvider.findFirst as jest.Mock).mockResolvedValue(infisical);
+    const service = m.svc as unknown as { crypto: { decrypt: jest.Mock } };
+    service.crypto.decrypt.mockReturnValue(credential);
+    return m;
+  };
+
+  it("a deploy with one secret and a whole folder signs in once and injects both", async () => {
+    const f = answers({ DB_PASSWORD: "pw", API_KEY: "key" });
+    const { svc } = setup([single("MAIN_DB", "p1/prod#DB_PASSWORD"), whole("p1/prod/web", "APP_")]);
+    expect({ ...(await svc.resolveSecretEnv(app)) }).toEqual({ MAIN_DB: "pw", APP_DB_PASSWORD: "pw", APP_API_KEY: "key" });
+    expect(f.mock.calls.filter(([u]) => String(u).endsWith("/login"))).toHaveLength(1);
+  });
+
+  it("a secret that is gone fails the deploy and names the binding, never the credential", async () => {
+    answers({});
+    const { svc } = setup([single("MAIN_DB", "p1/prod#DB_PASSWORD")]);
+    const msg = await failure(svc.resolveSecretEnv(app));
+    expect(msg).toMatch(/could not resolve MAIN_DB from secret provider "prod-infisical": .*was not found/);
+    expect(msg).not.toMatch(/SEC|ACCESS|cid/);
+  });
+
+  it("binds in one spelling, shows the names and refuses a Vault-style location", async () => {
+    answers({ API_KEY: "key" });
+    const { svc, created } = setup();
+    await svc.create("u1", "a1", { providerId: "sp2", remoteKey: "/p1/prod/web/", wholePath: true });
+    await svc.create("u1", "a1", { providerId: "sp2", remoteKey: "p1/prod/#API_KEY", envVar: "API_KEY" });
+    expect(created.map((c) => c.remoteKey)).toEqual(["p1/prod/web", "p1/prod#API_KEY"]);
+    await expect(svc.fields("u1", "a1", { providerId: "sp2", remoteKey: "p1/prod/web" })).resolves.toEqual({ fields: [{ field: "API_KEY", envVar: "API_KEY", status: "ok" }] });
+    expect(await failure(svc.create("u1", "a1", { providerId: "sp2", remoteKey: "p1#API_KEY", envVar: "OTHER" }))).toMatch(/invalid Infisical key/);
   });
 });

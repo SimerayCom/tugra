@@ -5,6 +5,8 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { VaultApiClient } from "./vault-api.client";
+import { InfisicalApiClient } from "./infisical-api.client";
+import { SecretStoresService } from "./secret-stores.service";
 
 const row = {
   id: "sp1",
@@ -36,6 +38,8 @@ function make(
     ? jest.fn().mockRejectedValue(new Error("unreachable"))
     : jest.fn().mockResolvedValue({ valid: over.verifyValid ?? true });
   const vault = { verify } as unknown as VaultApiClient;
+  const infisicalVerify = jest.fn().mockResolvedValue({ valid: over.verifyValid ?? true });
+  const infisical = { verify: infisicalVerify } as unknown as InfisicalApiClient;
   const access =
     over.access ??
     ({ requirePermission: jest.fn().mockResolvedValue(undefined), permissionsByTeam: jest.fn() } as unknown as TeamAccessService);
@@ -51,8 +55,8 @@ function make(
       },
       secretRef: { count: jest.fn().mockResolvedValue(over.refCount ?? 0) },
     } as unknown as PrismaService);
-  const svc = new SecretProvidersService(prisma as PrismaService, access as TeamAccessService, audit, crypto, vault);
-  return { svc, prisma, access, crypto, vault, verify, audit };
+  const svc = new SecretProvidersService(prisma as PrismaService, access as TeamAccessService, audit, crypto, new SecretStoresService(vault, infisical));
+  return { svc, prisma, access, crypto, vault, verify, audit, infisicalVerify };
 }
 
 describe("SecretProvidersService", () => {
@@ -142,5 +146,52 @@ describe("SecretProvidersService", () => {
     await expect(svc.update("u1", "nope", { name: "x" })).rejects.toBeInstanceOf(NotFoundException);
     await expect(svc.remove("u1", "nope")).rejects.toBeInstanceOf(NotFoundException);
     await expect(svc.test("u1", "nope")).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe("SecretProvidersService: Infisical", () => {
+  const address = "https://app.infisical.com";
+  const stored = { ...row, kind: "infisical", address, tokenEnc: `enc(${JSON.stringify({ clientId: "cid", clientSecret: "OLD" })})` };
+  const withStored = () => {
+    const m = make();
+    (m.prisma.secretProvider!.findUnique as jest.Mock).mockResolvedValue(stored);
+    (m.prisma.secretProvider!.update as jest.Mock).mockResolvedValue(stored);
+    return m;
+  };
+
+  it("create signs in with the client ID and secret first, and keeps both only encrypted", async () => {
+    const m = make();
+    (m.prisma.secretProvider!.create as jest.Mock).mockResolvedValue(stored);
+    const v = await m.svc.create("u1", { teamId: "t1", name: "inf", kind: "infisical", address, clientId: "cid", token: "SEC" });
+    expect(m.infisicalVerify).toHaveBeenCalledWith(address, "cid", "SEC");
+    expect(m.verify).not.toHaveBeenCalled();
+    expect((m.prisma.secretProvider!.create as jest.Mock).mock.calls[0][0].data.tokenEnc).toBe(`enc(${JSON.stringify({ clientId: "cid", clientSecret: "SEC" })})`);
+    expect(JSON.stringify(v)).not.toMatch(/SEC|OLD|clientId/);
+  });
+
+  it("refuses a missing client ID, a client ID for Vault and refused credentials, and stores nothing", async () => {
+    const m = make({ verifyValid: false });
+    await expect(m.svc.create("u1", { teamId: "t1", name: "inf", kind: "infisical", address, token: "SEC" })).rejects.toThrow(/client ID/);
+    await expect(m.svc.create("u1", { teamId: "t1", name: "v", kind: "vault", address, token: "SEC", clientId: "cid" })).rejects.toThrow(/Infisical only/);
+    await expect(m.svc.create("u1", { teamId: "t1", name: "inf", kind: "infisical", address, clientId: "cid", token: "SEC" })).rejects.toThrow(/rejected this client ID or secret/);
+    expect(m.prisma.secretProvider!.create).not.toHaveBeenCalled();
+  });
+
+  it("a new secret keeps the stored client ID; a new address needs both", async () => {
+    const m = withStored();
+    await m.svc.update("u1", "sp1", { token: "NEW" });
+    expect(m.infisicalVerify).toHaveBeenCalledWith(address, "cid", "NEW");
+    m.infisicalVerify.mockClear();
+    await expect(m.svc.update("u1", "sp1", { address: "https://other.example.com", token: "NEW" })).rejects.toThrow(/client ID/);
+    await expect(m.svc.update("u1", "sp1", { clientId: "cid2" })).rejects.toThrow(/together/);
+    expect(m.infisicalVerify).not.toHaveBeenCalled();
+    await m.svc.update("u1", "sp1", { address: "https://other.example.com", clientId: "cid2", token: "NEW" });
+    expect(m.infisicalVerify).toHaveBeenCalledWith("https://other.example.com", "cid2", "NEW");
+  });
+
+  it("test signs in again with what is stored", async () => {
+    const m = withStored();
+    await m.svc.test("u1", "sp1");
+    expect(m.infisicalVerify).toHaveBeenCalledWith(address, "cid", "OLD");
   });
 });

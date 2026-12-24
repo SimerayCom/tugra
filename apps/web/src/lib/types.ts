@@ -647,7 +647,9 @@ export interface CloudCredential {
   canWrite: boolean;
 }
 
-// A team's external secret store (HashiCorp Vault). The access token is write-only — never returned by the API.
+export type SecretStoreKind = "vault" | "infisical";
+
+// A team's external secret store (HashiCorp Vault, Infisical). The credential is write-only — never returned by the API.
 export interface SecretProvider {
   id: string;
   name: string;

@@ -4,7 +4,8 @@ import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { filterByQuery } from "../common/query-filter";
-import { VaultApiClient, VaultApiError } from "./vault-api.client";
+import { SecretStoreError } from "./store-request";
+import { SecretStoresService, isSecretStoreKind, type SecretStoreKind } from "./secret-stores.service";
 import type { CreateSecretProviderInput, UpdateSecretProviderInput } from "./dto";
 
 export interface SecretProviderView {
@@ -31,8 +32,8 @@ interface SecretProviderRow {
 /**
  * Team-scoped external secret-store providers (mirrors DnsCredentialsService). The access token is verified
  * against the store BEFORE it is encrypted+persisted, is NEVER returned by any view, and management is gated
- * by the `integrations` team permission. v1 supports HashiCorp Vault (KV v2) only; other kinds are rejected
- * at create until they get a client. The deploy env resolver (AppSecretRefsService) fetches referenced
+ * by the `integrations` team permission. SecretStoresService knows the supported kinds (HashiCorp Vault KV v2,
+ * Infisical). The deploy env resolver (AppSecretRefsService) fetches referenced
  * secrets through these providers at deploy time — this service never returns a secret value.
  */
 @Injectable()
@@ -42,7 +43,7 @@ export class SecretProvidersService {
     private readonly access: TeamAccessService,
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
-    private readonly vault: VaultApiClient,
+    private readonly stores: SecretStoresService,
   ) {}
 
   private view(r: SecretProviderRow, refCount: number, canWrite: boolean): SecretProviderView {
@@ -77,14 +78,15 @@ export class SecretProvidersService {
 
   async create(userId: string, dto: CreateSecretProviderInput): Promise<SecretProviderView> {
     await this.access.requirePermission(userId, dto.teamId, "integrations");
-    await this.verify(dto.kind, dto.address, dto.token); // verify BEFORE persisting anything
+    const credential = this.stores.credential(this.kind(dto.kind), dto);
+    await this.verify(dto.kind, dto.address, credential); // verify BEFORE persisting anything
     const r = await this.prisma.secretProvider.create({
       data: {
         teamId: dto.teamId,
         name: dto.name,
         kind: dto.kind,
         address: dto.address,
-        tokenEnc: this.crypto.encrypt(dto.token),
+        tokenEnc: this.crypto.encrypt(credential),
         lastVerifiedAt: new Date(),
       },
     });
@@ -106,8 +108,13 @@ export class SecretProvidersService {
     if (dto.address && dto.address !== existing.address && !dto.token) {
       throw new BadRequestException("re-supply the access token when changing the store address");
     }
+    if (dto.clientId !== undefined && !dto.token) throw new BadRequestException("enter the client secret together with the client ID");
+    const movedAddress = dto.address !== undefined && dto.address !== existing.address;
+    let credential: string | undefined;
     if (dto.token) {
-      await this.verify(existing.kind, dto.address ?? existing.address, dto.token);
+      const current = movedAddress || dto.clientId !== undefined || existing.kind === "vault" ? undefined : this.crypto.decrypt(existing.tokenEnc);
+      credential = this.stores.credential(this.kind(existing.kind), { token: dto.token, clientId: dto.clientId }, current);
+      await this.verify(existing.kind, dto.address ?? existing.address, credential);
     }
     const r = await this.prisma.secretProvider.update({
       where: { id },
@@ -115,7 +122,7 @@ export class SecretProvidersService {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         ...(dto.address !== undefined ? { address: dto.address } : {}),
         // The token is write-only: only re-encrypt (and refresh lastVerifiedAt) when a new one is supplied.
-        ...(dto.token ? { tokenEnc: this.crypto.encrypt(dto.token), lastVerifiedAt: new Date() } : {}),
+        ...(credential !== undefined ? { tokenEnc: this.crypto.encrypt(credential), lastVerifiedAt: new Date() } : {}),
       },
     });
     await this.audit.log({ actor: userId, action: "secret_provider.update", target: id });
@@ -148,15 +155,20 @@ export class SecretProvidersService {
   /** Verify a credential against its store. A rejected token → BadRequest; an unreachable store → BadRequest
    *  (the client distinguishes them internally, but both are a 400 to the caller: the credential is unusable). */
   private async verify(kind: string, address: string, token: string): Promise<void> {
-    if (kind !== "vault") throw new BadRequestException(`unsupported secret provider kind: ${kind}`);
+    const known = this.kind(kind);
     let valid = false;
     try {
-      ({ valid } = await this.vault.verify(address, token));
+      ({ valid } = await this.stores.verify(known, address, token));
     } catch (e) {
       // The client's messages are secret-free (address/status only), so surfacing them gives a precise 400
       // ("address is not allowed" / "could not reach …") without leaking the token.
-      throw new BadRequestException(e instanceof VaultApiError ? e.message : "could not reach the secret store at the given address");
+      throw new BadRequestException(e instanceof SecretStoreError || e instanceof BadRequestException ? e.message : "could not reach the secret store at the given address");
     }
-    if (!valid) throw new BadRequestException("the secret store rejected this token");
+    if (!valid) throw new BadRequestException(known === "infisical" ? "Infisical rejected this client ID or secret" : "the secret store rejected this token");
+  }
+
+  private kind(kind: string): SecretStoreKind {
+    if (!isSecretStoreKind(kind)) throw new BadRequestException(`unsupported secret provider kind: ${kind}`);
+    return kind;
   }
 }

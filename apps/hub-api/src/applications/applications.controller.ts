@@ -473,7 +473,7 @@ export class ApplicationsController {
     return { ok: true };
   }
 
-  // Secret refs: bind an external secret store value (Vault in v1) so it is fetched at deploy and injected
+  // Secret refs: bind an external secret store value (Vault, Infisical) so it is fetched at deploy and injected
   // into the app's env. The list carries NO secret values (only the env var + locator), so no read:secrets
   // scope. BINDING a secret is Pro-gated (open-core governance); list + unbind stay open so a downgraded
   // instance can still see and remove bindings, and the deploy-time resolver keeps working.

@@ -111,6 +111,44 @@ describe("SecretProvidersPage", () => {
     expect(callArgs).toMatchObject({ name: "prod-vault-2", address: "https://vault.x" });
   });
 
+  it("Infisical: asks for a client ID and secret, and sends both", async () => {
+    vi.spyOn(api, "getInstanceStatus").mockResolvedValue({ edition: "pro" } as never);
+    vi.spyOn(api, "listSecretProviders").mockResolvedValue([]);
+    const create = vi.spyOn(api, "createSecretProvider").mockResolvedValue(provider({ kind: "infisical" }));
+    wrap(<SecretProvidersPage />);
+    await waitFor(() => expect(screen.getByText(/No secret stores yet/i)).toBeTruthy());
+    expect(screen.queryByLabelText("Client ID")).toBeNull();
+    await waitFor(() => expect((screen.getByLabelText("Store") as HTMLSelectElement).disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText("Store"), { target: { value: "infisical" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "inf" } });
+    fireEvent.change(screen.getByLabelText("Store address"), { target: { value: "https://app.infisical.com" } });
+    fireEvent.change(screen.getByLabelText("Client secret"), { target: { value: "s3cret" } });
+    expect((screen.getByRole("button", { name: "Connect store" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: " cid " } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect store" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ teamId: "t1", name: "inf", kind: "infisical", address: "https://app.infisical.com", token: "s3cret", clientId: "cid" }));
+  });
+
+  it("Infisical edit: a new address needs both; the secret alone can be replaced", async () => {
+    vi.spyOn(api, "getInstanceStatus").mockResolvedValue({ edition: "pro" } as never);
+    vi.spyOn(api, "listSecretProviders").mockResolvedValue([provider({ kind: "infisical", canWrite: true })]);
+    const update = vi.spyOn(api, "updateSecretProvider").mockResolvedValue(provider());
+    wrap(<SecretProvidersPage />);
+    await waitFor(() => expect(screen.getByText("prod-vault")).toBeTruthy());
+    fireEvent.click(screen.getByLabelText("Edit"));
+    const form = screen.getByRole("button", { name: "Save" }).closest("form")!;
+    const secret = form.querySelector('input[type="password"]')!;
+    const addr = form.querySelector('input[type="url"]')!;
+    fireEvent.change(secret, { target: { value: "new" } });
+    fireEvent.change(addr, { target: { value: "https://other.x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/Changing the store address needs both/)).toBeTruthy();
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.change(addr, { target: { value: "https://vault.x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith("p1", { name: "prod-vault", address: "https://vault.x", token: "new" }));
+  });
+
   it("a row the caller cannot write shows no action buttons", async () => {
     vi.spyOn(api, "getInstanceStatus").mockResolvedValue({ edition: "pro" } as never);
     vi.spyOn(api, "listSecretProviders").mockResolvedValue([provider({ canWrite: false })]);

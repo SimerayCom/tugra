@@ -10,10 +10,16 @@ import { Badge, Btn, Card, EmptyState, Spinner } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { IconBtn } from "../../../components/icon-btn";
 import { useConfirm } from "../../../components/confirm";
-import { Field, TextInput } from "../../../components/form";
+import { Field, Select, TextInput } from "../../../components/form";
 import { TeamPicker } from "../../../components/team-picker";
-import type { SecretProvider } from "../../../lib/types";
+import type { SecretProvider, SecretStoreKind } from "../../../lib/types";
 import { formatDate } from "../../../lib/format-time";
+
+const KINDS: { value: SecretStoreKind; label: string }[] = [
+  { value: "vault", label: "secretProviders.kindVault" },
+  { value: "infisical", label: "secretProviders.kindInfisical" },
+];
+const kindLabel = (kind: string) => KINDS.find((k) => k.value === kind)?.label;
 
 export default function SecretProvidersPage() {
   const t = useT();
@@ -26,14 +32,18 @@ export default function SecretProvidersPage() {
   const activeTeam = teamId || teams.find((tm) => tm.role !== "VIEWER")?.id || teams[0]?.id || "";
   const canCreate = teams.some((tm) => tm.id === activeTeam && tm.role !== "VIEWER");
   const [name, setName] = useState("");
+  const [kind, setKind] = useState<SecretStoreKind>("vault");
   const [address, setAddress] = useState("");
+  const [clientId, setClientId] = useState("");
   const [token, setToken] = useState("");
+  const infisical = kind === "infisical";
+  const complete = !!(name && address && token && activeTeam && (!infisical || clientId.trim()));
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["secretProviders"] });
   // Closure mutationFn (NOT mutate(vars)) so the token is never retained in react-query's mutation cache.
   const create = useMutation({
-    mutationFn: () => api.createSecretProvider({ teamId: activeTeam, name, kind: "vault", address, token }),
-    onSuccess: () => { setName(""); setAddress(""); setToken(""); invalidate(); },
+    mutationFn: () => api.createSecretProvider({ teamId: activeTeam, name, kind, address, token, ...(infisical ? { clientId: clientId.trim() } : {}) }),
+    onSuccess: () => { setName(""); setAddress(""); setClientId(""); setToken(""); invalidate(); },
   });
 
   const httpWarn = address.trim().toLowerCase().startsWith("http://");
@@ -69,22 +79,29 @@ export default function SecretProvidersPage() {
       {canCreate && (
         <Card style={{ padding: 16 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 12 }}>{t("secretProviders.create")}</div>
-          <form onSubmit={(e) => { e.preventDefault(); if (isPro && name && address && token && activeTeam) create.mutate(); }}>
+          <form onSubmit={(e) => { e.preventDefault(); if (isPro && complete) create.mutate(); }}>
             <fieldset disabled={!isPro} style={{ border: "none", padding: 0, margin: 0, opacity: isPro ? 1 : 0.55 }}>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
                 <Field label={t("secretProviders.name")} htmlFor="sp-name"><TextInput id="sp-name" value={name} onChange={(e) => setName(e.target.value)} required disabled={!isPro} /></Field>
                 <Field label={t("secretProviders.team")}><TeamPicker value={activeTeam} onChange={setTeamId} teams={teams} disabled={!isPro} /></Field>
-                <Field label={t("secretProviders.kind")}><div style={{ paddingTop: 6 }}><Badge tone="gold">{t("secretProviders.kindVault")}</Badge></div></Field>
-                <Field label={t("secretProviders.address")} htmlFor="sp-addr">
-                  <TextInput id="sp-addr" type="url" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={t("secretProviders.addressPlaceholder")} required disabled={!isPro} />
+                <Field label={t("secretProviders.kind")} htmlFor="sp-kind">
+                  <Select id="sp-kind" value={kind} onChange={(v) => { setKind(v as SecretStoreKind); setClientId(""); setToken(""); create.reset(); }} options={KINDS.map((k) => ({ value: k.value, label: t(k.label) }))} disabled={!isPro} />
                 </Field>
-                <Field label={t("secretProviders.token")} htmlFor="sp-token" hint={t("secretProviders.tokenHint")}>
+                <Field label={t("secretProviders.address")} htmlFor="sp-addr">
+                  <TextInput id="sp-addr" type="url" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={t(infisical ? "secretProviders.addressPlaceholderInfisical" : "secretProviders.addressPlaceholder")} required disabled={!isPro} />
+                </Field>
+                {infisical && (
+                  <Field label={t("secretProviders.clientId")} htmlFor="sp-client">
+                    <TextInput id="sp-client" autoComplete="off" spellCheck={false} value={clientId} onChange={(e) => setClientId(e.target.value)} required disabled={!isPro} />
+                  </Field>
+                )}
+                <Field label={t(infisical ? "secretProviders.clientSecret" : "secretProviders.token")} htmlFor="sp-token" hint={t(infisical ? "secretProviders.clientSecretHint" : "secretProviders.tokenHint")}>
                   <TextInput id="sp-token" type="password" autoComplete="new-password" spellCheck={false} value={token} onChange={(e) => setToken(e.target.value)} required disabled={!isPro} />
                 </Field>
               </div>
               {httpWarn && <div style={{ color: "var(--c-am)", fontSize: 12, marginTop: 8 }}>{t("secretProviders.addressHttpWarn")}</div>}
               <div style={{ marginTop: 12 }}>
-                <Btn type="submit" disabled={!isPro || create.isPending || !name || !address || !token || !activeTeam}>{create.isPending ? "…" : t("secretProviders.add")}</Btn>
+                <Btn type="submit" disabled={!isPro || create.isPending || !complete}>{create.isPending ? "…" : t("secretProviders.add")}</Btn>
               </div>
             </fieldset>
             {create.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(create.error as Error).message}</div>}
@@ -104,21 +121,26 @@ function SecretProviderRow({ provider, proReady, isPro }: { provider: SecretProv
   const [eName, setEName] = useState(provider.name);
   const [eAddr, setEAddr] = useState(provider.address);
   const [eToken, setEToken] = useState("");
+  const [eClientId, setEClientId] = useState("");
+  const infisical = provider.kind === "infisical";
   const [editErr, setEditErr] = useState("");
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["secretProviders"] });
   const test = useMutation({ mutationFn: () => api.testSecretProvider(provider.id) });
   const update = useMutation({
     // Token is write-only: only send it when the operator typed a new one (blank keeps the current token).
-    mutationFn: () => api.updateSecretProvider(provider.id, { name: eName, address: eAddr, ...(eToken ? { token: eToken } : {}) }),
-    onSuccess: () => { setEditing(false); setEToken(""); invalidate(); },
+    mutationFn: () => api.updateSecretProvider(provider.id, { name: eName, address: eAddr, ...(eToken ? { token: eToken, ...(eClientId.trim() ? { clientId: eClientId.trim() } : {}) } : {}) }),
+    onSuccess: () => { setEditing(false); setEToken(""); setEClientId(""); invalidate(); },
   });
   const del = useMutation({ mutationFn: () => api.deleteSecretProvider(provider.id), onSuccess: invalidate, meta: { successMessage: t("common.deletedNamed", { name: provider.name }) } });
 
-  const openEdit = () => { setEName(provider.name); setEAddr(provider.address); setEToken(""); setEditErr(""); setEditing(true); };
+  const openEdit = () => { setEName(provider.name); setEAddr(provider.address); setEToken(""); setEClientId(""); setEditErr(""); setEditing(true); };
   const submitEdit = () => {
     // Mirror the hub: changing the store address requires re-supplying the token (never re-send the old one).
-    if (eAddr !== provider.address && !eToken) { setEditErr(t("secretProviders.tokenRequiredOnAddressChange")); return; }
+    if (infisical ? (eAddr !== provider.address && !(eToken && eClientId.trim())) || (!!eClientId.trim() && !eToken) : eAddr !== provider.address && !eToken) {
+      setEditErr(t(infisical ? "secretProviders.clientRequired" : "secretProviders.tokenRequiredOnAddressChange"));
+      return;
+    }
     setEditErr("");
     if (eName && eAddr) update.mutate();
   };
@@ -134,7 +156,7 @@ function SecretProviderRow({ provider, proReady, isPro }: { provider: SecretProv
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <span style={{ fontWeight: 600, fontSize: 14 }}>{provider.name}</span>
-            <Badge tone="gold">{provider.kind}</Badge>
+            <Badge tone="gold">{kindLabel(provider.kind) ? t(kindLabel(provider.kind)!) : provider.kind}</Badge>
           </div>
           <div style={{ fontSize: 12, color: "var(--c-tx3)", fontFamily: "var(--font-mono, monospace)", overflowWrap: "anywhere", marginTop: 4 }}>{provider.address}</div>
           <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4, display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -155,7 +177,10 @@ function SecretProviderRow({ provider, proReady, isPro }: { provider: SecretProv
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
             <Field label={t("secretProviders.name")}><TextInput value={eName} onChange={(e) => setEName(e.target.value)} required /></Field>
             <Field label={t("secretProviders.address")}><TextInput type="url" value={eAddr} onChange={(e) => setEAddr(e.target.value)} required /></Field>
-            <Field label={t("secretProviders.token")} hint={t("secretProviders.tokenKeep")}><TextInput type="password" autoComplete="new-password" spellCheck={false} value={eToken} onChange={(e) => setEToken(e.target.value)} placeholder="••••••" /></Field>
+            {infisical && (
+              <Field label={t("secretProviders.clientId")} hint={t("secretProviders.clientIdKeep")}><TextInput autoComplete="off" spellCheck={false} value={eClientId} onChange={(e) => setEClientId(e.target.value)} /></Field>
+            )}
+            <Field label={t(infisical ? "secretProviders.clientSecret" : "secretProviders.token")} hint={t(infisical ? "secretProviders.clientSecretKeep" : "secretProviders.tokenKeep")}><TextInput type="password" autoComplete="new-password" spellCheck={false} value={eToken} onChange={(e) => setEToken(e.target.value)} placeholder="••••••" /></Field>
           </div>
           <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
             <Btn type="submit" disabled={update.isPending || !eName || !eAddr}>{update.isPending ? "…" : t("common.save")}</Btn>

@@ -64,6 +64,20 @@ describe("AppSecretRefsCard", () => {
     await waitFor(() => expect(bind).toHaveBeenCalledWith("a1", { providerId: "p1", envVar: "DB_PASSWORD", remoteKey: "secret/app#DB_PASSWORD" }));
   });
 
+  it("explains the location in the words of the chosen store", async () => {
+    edition("pro");
+    vi.spyOn(api, "getAppSecretRefs").mockResolvedValue([]);
+    vi.spyOn(api, "listSecretProviders").mockResolvedValue([provider(), provider({ id: "p2", name: "inf", kind: "infisical" })]);
+    wrap(<AppSecretRefsCard id="a1" teamId="t1" canWrite />);
+    await waitFor(() => expect(screen.getByRole("option", { name: /inf/ })).toBeTruthy());
+    expect(screen.getByText(/Vault KV v2 path/)).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "p2" } });
+    expect(screen.queryByText(/Vault KV v2 path/)).toBeNull();
+    expect(screen.getByText(/project ID is in the project's settings/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Whole path"));
+    expect(screen.getByText(/every secret of the folder becomes a variable/)).toBeTruthy();
+  });
+
   it("Community: shows the upsell, disables the form and never binds, but Unbind still works", async () => {
     edition("community");
     vi.spyOn(api, "getAppSecretRefs").mockResolvedValue([ref()]);

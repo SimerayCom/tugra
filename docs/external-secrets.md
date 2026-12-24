@@ -1,33 +1,43 @@
 # External secrets
 
-Tugra can read secrets from a HashiCorp Vault (KV secrets engine v2) at each deploy and pass them to an app as
-environment variables. Only the location is stored in Tugra; values are never saved, shown or written to the
+Tugra can read secrets from HashiCorp Vault (KV secrets engine v2) or Infisical (cloud or self-hosted) at each
+deploy and pass them to an app as environment variables. Only the location is stored in Tugra; values are never saved, shown or written to the
 audit log. Adding a binding is a Pro feature; bindings that exist keep working without a license.
 
 ## Connect a store
 
-Add the Vault address and a token under **Secret stores**. The token needs `read` on the data paths you bind
-(`<mount>/data/<path>`). Private network addresses are allowed; loopback, link-local and cloud metadata
-addresses are not.
+Add the store under **Secret stores**. Private network addresses are allowed; loopback, link-local and cloud
+metadata addresses are not.
+
+- **Vault**: the address and a token. The token needs `read` on the data paths you bind (`<mount>/data/<path>`).
+- **Infisical**: the address (`https://app.infisical.com`, `https://eu.infisical.com` or your own server) and the
+  client ID and client secret of a machine identity with universal auth. Add the identity to each project you
+  bind, with a role that may read secret values. Tugra signs in once per deploy.
 
 ## Bind to an app
 
 Open the app's **External secrets** card. You need permission to change the app's configuration and the
 `integrations` permission on the team. Then choose what to inject:
 
-- **One variable**: a name and `<mount>/<path>#<field>`, for example `secret/myapp#DB_PASSWORD`.
-- **Whole path**: `<mount>/<path>`, for example `secret/myapp`, and optionally a prefix. Every field of the
-  secret becomes a variable named prefix + field. **Show field names** reads the names (never the values) so you
-  can see what will be injected.
+- **One variable**: a name and a location. In Vault `<mount>/<path>#<field>`, for example
+  `secret/myapp#DB_PASSWORD`. In Infisical `<project id>/<environment>/<folder>#<secret name>`; the environment
+  is its slug (`prod`) and the folder is optional.
+- **Whole path**: the same location without `#…`, for example `secret/myapp`, and optionally a prefix. Every
+  field of the Vault secret, or every secret of the Infisical folder, becomes a variable named prefix + field.
+  **Show field names** reads the names (never the values) so you can see what will be injected.
 
-Redeploy to apply a change, in Tugra or in Vault. Preview deployments get no external secrets. An app with a
+In Infisical, references (`${OTHER}`) are resolved, and a folder brings what it imports: its own secret wins over
+an imported one, and the last import wins over earlier ones. Folders inside the folder are not read, and personal
+overrides are ignored.
+
+Redeploy to apply a change, in Tugra or in the store. Preview deployments get no external secrets. An app with a
 binding is never skipped as unchanged.
 
 ## Which value wins
 
 From lowest to highest: team shared variables, linked databases, the app's own variables, external secrets.
 
-- A single binding wins over a whole path for the same name; that field of the path is ignored.
+- A single binding wins over a whole path for the same name; that field of the path is ignored. The whole path must still be readable: one Infisical secret whose value the machine identity may not see stops the deploy.
 - Two whole paths that give the same name fail the deploy. Give one of them a prefix.
 - A whole path that gives the name of a linked database's variable fails the deploy.
 
@@ -35,7 +45,8 @@ From lowest to highest: team shared variables, linked databases, the app's own v
 
 A deploy, rollback or redeploy stops with a message naming the binding (and the field, never a value) when:
 
-- the store cannot be reached, refuses the token or has no such secret;
+- the store cannot be reached, refuses the token or the machine identity, or has no such secret;
+- Infisical: the machine identity may see the secret but not its value;
 - a value contains a line break or a NUL character;
 - for a whole path: the secret has no fields, a value is empty (`null`) or an object or list, or a name is not
   allowed. Names are letters, digits and `_`, not starting with a digit, and not reserved (`PATH`, `HOME`,
@@ -46,5 +57,5 @@ Numbers and booleans are passed as text. A variable that comes from a secret can
 
 ## Rolling the hub back
 
-A hub from before whole-path bindings cannot read them: deploys of an app that has one fail until the binding is
-removed (or the hub is upgraded again).
+A hub from before Infisical support refuses to deploy an app that has an Infisical binding, and one from before
+whole-path bindings an app that has such a binding, until the binding is removed or the hub is upgraded again.

@@ -6,6 +6,8 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { VaultApiClient } from "../secret-providers/vault-api.client";
+import { InfisicalApiClient } from "../secret-providers/infisical-api.client";
+import { SecretStoresService } from "../secret-providers/secret-stores.service";
 
 const provider = { id: "sp1", teamId: "t1", name: "prod-vault", kind: "vault", address: "https://vault.example.com", tokenEnc: "enc(VTOK)" };
 const app = { id: "a1", teamId: "t1", isPreview: false, environmentId: "e1", envEnc: null } as unknown as Application;
@@ -44,7 +46,7 @@ function make(
     },
     appDatabaseLink: { findUnique: over.findDbLink ?? jest.fn().mockResolvedValue(null) },
   } as unknown as PrismaService;
-  const svc = new AppSecretRefsService(prisma, access, audit, crypto, vault);
+  const svc = new AppSecretRefsService(prisma, access, audit, crypto, new SecretStoresService(vault, new InfisicalApiClient()));
   return { svc, prisma, access, crypto, vault, fetchSecret, audit };
 }
 

@@ -7,7 +7,7 @@ import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { loadProjectCtx } from "../common/resource-project";
 import { ENV_KEY_RE, isLinkEnvKeyAllowed, isSafeEnvValue } from "../common/env-key";
-import { VaultApiClient, parseVaultLocator, parseVaultPath } from "../secret-providers/vault-api.client";
+import { SecretStoresService, isSecretStoreKind, type SecretStoreReader } from "../secret-providers/secret-stores.service";
 import type { CreateSecretRefInput, SecretPathFieldsInput } from "../secret-providers/dto";
 
 /** Limits of ONE whole-path binding: how many fields, and the utf8 bytes of their names and values together. */
@@ -48,7 +48,7 @@ export interface SecretRefView {
 /**
  * App<->external-secret bindings: attach an external secret store value to an app so it is fetched and
  * injected into the app's runtime env at deploy time (recomputed fresh each deploy), without ever storing
- * the value in Tugra. v1 resolves HashiCorp Vault (KV v2) hub-side — no agent-protocol change. The fetched
+ * the value in Tugra. HashiCorp Vault (KV v2) and Infisical are read hub-side — no agent-protocol change. The fetched
  * values take the HIGHEST env precedence (an external managed secret wins over a possibly-stale literal in
  * the app's plain env); a ref that cannot be fetched FAILS the deploy loudly rather than deploying without it.
  */
@@ -59,7 +59,7 @@ export class AppSecretRefsService {
     private readonly access: TeamAccessService,
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
-    private readonly vault: VaultApiClient,
+    private readonly stores: SecretStoresService,
   ) {}
 
   // ---- deploy-time resolution ----------------------------------------------
@@ -84,17 +84,24 @@ export class AppSecretRefsService {
     });
     if (refs.length === 0) return out;
 
+    // one reader per store and deploy: a store that signs in does so once
+    const readers = new Map<string, SecretStoreReader>();
+    const reader = (p: SecretProvider): SecretStoreReader => {
+      const known = readers.get(p.id) ?? this.reader(p);
+      readers.set(p.id, known);
+      return known;
+    };
     for (const ref of refs.filter((r) => r.pathPrefix == null)) {
       const provider = this.usableProvider(app, ref);
-      out[ref.envVar] = await this.fetchValue(provider.kind, provider.address, provider.tokenEnc, ref.remoteKey, ref.envVar, provider.name);
+      out[ref.envVar] = await this.fetchValue(provider, reader, ref.remoteKey, ref.envVar);
     }
     const paths = refs.filter((r) => r.pathPrefix != null);
-    if (paths.length > 0) await this.resolvePaths(app, paths, out);
+    if (paths.length > 0) await this.resolvePaths(app, paths, out, reader);
     return out;
   }
 
   /** Add the fields of every whole-path ref to `out`, which already holds the single refs. */
-  private async resolvePaths(app: Application, refs: BoundRef[], out: Record<string, string>): Promise<void> {
+  private async resolvePaths(app: Application, refs: BoundRef[], out: Record<string, string>, reader: (p: SecretProvider) => SecretStoreReader): Promise<void> {
     const singles = new Set(Object.keys(out));
     const linked = await this.linkedEnvVars(app.id);
     const from = new Map<string, string>(); // env var -> the path that gave it
@@ -102,7 +109,7 @@ export class AppSecretRefsService {
       const prefix = ref.pathPrefix ?? "";
       const label = `${prefix}* (whole path "${ref.remoteKey}")`;
       const provider = this.usableProvider(app, { ...ref, envVar: label });
-      const fields = await this.readFields(provider, ref.remoteKey, label);
+      const fields = await this.readFields(provider, reader, ref.remoteKey, label);
       const fail = (field: string, why: string): never => {
         throw new BadRequestException(`could not resolve ${label} from secret provider "${provider.name}": field ${JSON.stringify(field.slice(0, 80))} ${why}`);
       };
@@ -124,15 +131,14 @@ export class AppSecretRefsService {
   }
 
   /** The fields of one secret, sorted by name, within the per-path limits. */
-  private async readFields(provider: SecretProvider, remoteKey: string, label: string): Promise<[string, unknown][]> {
+  private async readFields(provider: SecretProvider, reader: (p: SecretProvider) => SecretStoreReader, remoteKey: string, label: string): Promise<[string, unknown][]> {
     const refuse = (why: string): never => {
       throw new BadRequestException(`could not resolve ${label} from secret provider "${provider.name}": ${why}`);
     };
-    if (provider.kind !== "vault") refuse(`unsupported secret provider kind "${provider.kind}"`);
-    const token = this.crypto.decrypt(provider.tokenEnc);
+    if (!isSecretStoreKind(provider.kind)) refuse(`unsupported secret provider kind "${provider.kind}"`);
     let data: Record<string, unknown> = {};
     try {
-      data = await this.vault.fetchSecretFields(provider.address, token, remoteKey);
+      data = await reader(provider).fields(remoteKey);
     } catch (e) {
       refuse(e instanceof Error ? e.message : "unknown error"); // the client's errors are secret-free
     }
@@ -155,19 +161,17 @@ export class AppSecretRefsService {
     return new Set(links.map((l) => l.envVar));
   }
 
-  private async fetchValue(
-    kind: string,
-    address: string,
-    tokenEnc: string,
-    remoteKey: string,
-    envVar: string,
-    providerName: string,
-  ): Promise<string> {
-    if (kind !== "vault") throw new BadRequestException(`cannot resolve ${envVar}: unsupported secret provider kind "${kind}"`);
-    const token = this.crypto.decrypt(tokenEnc);
+  private reader(provider: SecretProvider): SecretStoreReader {
+    if (!isSecretStoreKind(provider.kind)) throw new BadRequestException(`unsupported secret provider kind "${provider.kind}"`);
+    return this.stores.reader(provider.kind, provider.address, this.crypto.decrypt(provider.tokenEnc));
+  }
+
+  private async fetchValue(provider: SecretProvider, reader: (p: SecretProvider) => SecretStoreReader, remoteKey: string, envVar: string): Promise<string> {
+    const { kind, name: providerName } = provider;
+    if (!isSecretStoreKind(kind)) throw new BadRequestException(`cannot resolve ${envVar}: unsupported secret provider kind "${kind}"`);
     let value: string;
     try {
-      value = await this.vault.fetchSecret(address, token, remoteKey);
+      value = await reader(provider).one(remoteKey);
     } catch (e) {
       // The client's errors are already secret-free (address + locator only); re-wrap with the env var +
       // provider so the deploy log says WHICH binding failed, never the value or the token.
@@ -220,7 +224,7 @@ export class AppSecretRefsService {
    * Requires apps:config + resource access on the app AND the `integrations` permission on the provider's team
    * (using a secret store is gated like managing it). The provider must be in the app's team — a miss is 404,
    * not 403, so a caller can't probe other teams' ids. The env var name follows the link-injection policy, and
-   * a Vault locator is format-checked up front so a malformed binding fails here, not at deploy. The store is
+   * a locator is format-checked up front so a malformed binding fails here, not at deploy. The store is
    * not read here.
    */
   async create(userId: string, appId: string, input: CreateSecretRefInput): Promise<SecretRefView> {
@@ -240,16 +244,8 @@ export class AppSecretRefsService {
 
     const provider = await this.bindableProvider(userId, app, input.providerId);
 
-    // Fail fast on a malformed locator for the kinds we can validate (Vault).
-    let remoteKey = input.remoteKey;
-    if (provider.kind === "vault") {
-      if (whole) {
-        const loc = this.vaultPath(input.remoteKey);
-        remoteKey = `${loc.mount}/${loc.path}`;
-      } else {
-        this.badRequest(() => parseVaultLocator(input.remoteKey));
-      }
-    }
+    // Fail fast on a malformed locator.
+    const remoteKey = this.locator(provider, input.remoteKey, whole);
 
     // For a path the stored name only keeps (app, prefix, path) unique; the space keeps it apart from any variable.
     const envVar = whole ? `${prefix}* ${createHash("sha256").update(remoteKey).digest("hex").slice(0, 16)}` : (input.envVar as string);
@@ -286,10 +282,9 @@ export class AppSecretRefsService {
     const prefix = input.prefix ?? "";
     this.assertPrefix(prefix);
     const provider = await this.bindableProvider(userId, app, input.providerId);
-    if (provider.kind !== "vault") throw new BadRequestException(`unsupported secret provider kind "${provider.kind}"`);
-    const loc = this.vaultPath(input.remoteKey);
+    const remoteKey = this.locator(provider, input.remoteKey, true);
     await this.audit.log({ actor: userId, action: "app.secret_ref.fields", target: appId, meta: { providerId: provider.id, kind: provider.kind } });
-    const read = await this.readFields(provider, `${loc.mount}/${loc.path}`, `${prefix}*`);
+    const read = await this.readFields(provider, (p) => this.reader(p), remoteKey, `${prefix}*`);
     const refs = await this.prisma.secretRef.findMany({ where: { appId } });
     const singles = new Set(refs.filter((r) => r.pathPrefix == null).map((r) => r.envVar));
     const linked = await this.linkedEnvVars(appId);
@@ -334,14 +329,11 @@ export class AppSecretRefsService {
     }
   }
 
-  private vaultPath(remoteKey: string): { mount: string; path: string } {
-    return this.badRequest(() => parseVaultPath(remoteKey));
-  }
-
-  // The parsers throw a VaultApiError (not an HttpException): map it to a 400 rather than a 500.
-  private badRequest<T>(parse: () => T): T {
+  // The parsers throw a SecretStoreError (not an HttpException): map it to a 400 rather than a 500.
+  private locator(provider: SecretProvider, remoteKey: string, whole: boolean): string {
+    if (!isSecretStoreKind(provider.kind)) throw new BadRequestException(`unsupported secret provider kind "${provider.kind}"`);
     try {
-      return parse();
+      return this.stores.locator(provider.kind, remoteKey, whole);
     } catch (e) {
       throw new BadRequestException(e instanceof Error ? e.message : "invalid secret locator");
     }

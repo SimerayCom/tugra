@@ -28,6 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A stopped or lost SFTP backup leaves no half-written file:** Tugra removes that run's own `.part` from your server, right away or at the next backup if the server could not be reached then.
 - **Deploy only when the checks pass.** An app connected through a GitHub App can hold each push until every GitHub check of its commit has passed, and then deploys exactly that commit (off by default, in the app's webhook settings, or `PUT /apps/{id}/deploy-checks`). A push with a failed check, or with none, is not deployed, and the app says why; a re-run that passes deploys it. A GitHub App made before this version needs the *Checks* read permission first.
 - **A deployment shows where its time went:** building the image, and starting the new version and switching to it, next to the queue and the total.
+- **Infisical as a secret store:** connect Infisical, cloud or self-hosted, with a machine identity and bind one secret or a whole folder to an app, next to HashiCorp Vault. Values are read at each deploy and never stored.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

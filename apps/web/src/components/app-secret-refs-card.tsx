@@ -11,7 +11,8 @@ import { Badge, Btn, EmptyState, SectionCard } from "./ui";
 import { Select, fieldStyle } from "./form";
 
 const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-// Light client check for a Vault KV v2 locator "<mount>/<path>#<field>" — the hub is authoritative.
+// Light client check for a locator, Vault "<mount>/<path>#<field>" or Infisical "<project id>/<environment>/<folder>#<name>" — the hub is
+// authoritative.
 const locatorOk = (s: string) => s.includes("/") && /#[^#]+$/.test(s);
 const pathOk = (s: string) => s.includes("/") && !s.includes("#");
 const inputStyle = { ...fieldStyle, width: "100%", boxSizing: "border-box" } as const;
@@ -71,6 +72,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
   const asked = fields.variables;
   const current = !!asked && asked.providerId === providerId && asked.remoteKey === remoteKey.trim() && asked.prefix === prefix.trim();
   const gate = !ready || !isPro;
+  const infisical = eligible.find((p) => p.id === providerId)?.kind === "infisical";
 
   return (
     <SectionCard
@@ -149,7 +151,7 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
               {!wholePath && envInvalid && <span style={{ fontSize: 11, color: "var(--c-r)" }}>{t("apps.secretRefsEnvVarInvalid")}</span>}
               <input
                 style={{ ...inputStyle, fontFamily: "var(--font-mono, monospace)" }}
-                placeholder={t(wholePath ? "apps.secretRefsPathPlaceholder" : "apps.secretRefsLocatorPlaceholder")}
+                placeholder={t(infisical ? (wholePath ? "apps.secretRefsPathPlaceholderInfisical" : "apps.secretRefsLocatorPlaceholderInfisical") : wholePath ? "apps.secretRefsPathPlaceholder" : "apps.secretRefsLocatorPlaceholder")}
                 value={remoteKey}
                 onChange={(e) => setRemoteKey(e.target.value)}
                 aria-label={t("apps.secretRefsLocator")}
@@ -158,9 +160,11 @@ export function AppSecretRefsCard({ id, teamId, canWrite }: { id: string; teamId
                 disabled={gate}
               />
               <span style={{ fontSize: 11, color: locInvalid ? "var(--c-r)" : "var(--c-tx3)", lineHeight: 1.5 }}>
-                {wholePath
-                  ? t(locInvalid ? "apps.secretRefsPathInvalid" : "apps.secretRefsPathHint")
-                  : t(locInvalid ? "apps.secretRefsLocatorInvalid" : "apps.secretRefsLocatorHint")}
+                {infisical
+                  ? t(wholePath ? "apps.secretRefsPathHintInfisical" : "apps.secretRefsLocatorHintInfisical")
+                  : wholePath
+                    ? t(locInvalid ? "apps.secretRefsPathInvalid" : "apps.secretRefsPathHint")
+                    : t(locInvalid ? "apps.secretRefsLocatorInvalid" : "apps.secretRefsLocatorHint")}
               </span>
               {wholePath && (
                 <>

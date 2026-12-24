@@ -1,27 +1,7 @@
 import { Injectable } from "@nestjs/common";
-import { isHostedHub } from "../common/public-ip";
-import { assertSafeUrl, safeRequest, SsrfError } from "../notifications/safe-url";
+import { SecretStoreError as VaultApiError, storeRequest } from "./store-request";
 
-const VAULT_TIMEOUT_MS = 15_000;
-
-// A secret store commonly lives on an internal/private network, so RFC1918 targets are allowed; loopback,
-// link-local and cloud-metadata (169.254.169.254) are always blocked by assertSafeUrl. Re-resolved on every
-// call so a DNS record that flips to an internal address is caught (a narrow TOCTOU remains vs fetch's own
-// resolve — pinning the socket like notifications/safeSend is a follow-up hardening for the GET path).
-const VAULT_SSRF_OPTS = { allowPrivate: true } as const;
-const VAULT_MAX_BYTES = 2 * 1024 * 1024; // Vault itself refuses a secret over 1 MiB
-
-/** A Vault API failure. `status` 0 = network/timeout (the request never completed). The token is NEVER
- *  interpolated into the message — a leaked exception must not reveal the credential from the request. */
-export class VaultApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-    this.name = "VaultApiError";
-  }
-}
+export { VaultApiError };
 
 /** A Vault KV-v2 locator parsed from a SecretRef.remoteKey of the form "<mount>/<path>#<field>". */
 export interface VaultLocator {
@@ -126,61 +106,9 @@ export class VaultApiClient {
     return (r.body as { data?: { data?: Record<string, unknown> } })?.data?.data;
   }
 
-  /** One GET to {address}/v1/{apiPath} with the token header, a timeout, and no token in any error text. */
-  private async request(
-    address: string,
-    apiPath: string,
-    token: string,
-  ): Promise<{ status: number; body: unknown }> {
+  /** One GET to {address}/v1/{apiPath} with the token header. */
+  private request(address: string, apiPath: string, token: string): Promise<{ status: number; body: unknown }> {
     const base = address.replace(/\/+$/, "");
-    const url = `${base}/v1/${apiPath}`;
-    // SSRF guard: resolve + classify the target host (loopback/link-local/metadata blocked, private allowed)
-    // BEFORE sending the credentialed request, so an operator with `integrations` cannot point the store at
-    // an internal/metadata endpoint and use it as a blind scanner.
-    try {
-      await assertSafeUrl(url, VAULT_SSRF_OPTS);
-    } catch (e) {
-      if (e instanceof SsrfError) throw new VaultApiError("the store address is not allowed (loopback/link-local/metadata are blocked)", 0);
-      throw new VaultApiError(`could not reach the Vault store at ${base}`, 0);
-    }
-    if (isHostedHub()) {
-      // Dial the address that was checked, so the name cannot point somewhere else a moment later.
-      try {
-        const res = await safeRequest(url, "", { "X-Vault-Token": token, Accept: "application/json" }, { ...VAULT_SSRF_OPTS, method: "GET", maxBytes: VAULT_MAX_BYTES, signal: AbortSignal.timeout(VAULT_TIMEOUT_MS) });
-        let body: unknown;
-        try {
-          body = JSON.parse(res.body);
-        } catch {
-          body = undefined;
-        }
-        return { status: res.status, body };
-      } catch {
-        throw new VaultApiError(`could not reach the Vault store at ${base}`, 0);
-      }
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), VAULT_TIMEOUT_MS);
-    try {
-      const res = await fetch(url, {
-        method: "GET",
-        headers: { "X-Vault-Token": token, Accept: "application/json" },
-        signal: controller.signal,
-        // Never follow redirects: undici keeps a custom header (X-Vault-Token) across a cross-origin redirect,
-        // so a 3xx to an attacker/internal host would leak the token. A 3xx is treated as a failure status.
-        redirect: "manual",
-      });
-      let body: unknown = undefined;
-      try {
-        body = await res.json();
-      } catch {
-        body = undefined; // non-JSON (e.g. a 404 html) — status still drives the decision
-      }
-      return { status: res.status, body };
-    } catch {
-      // Network error / timeout / abort — never surface the underlying error (it can embed the URL + headers).
-      throw new VaultApiError(`could not reach the Vault store at ${base}`, 0);
-    } finally {
-      clearTimeout(timer);
-    }
+    return storeRequest("Vault", base, `${base}/v1/${apiPath}`, { method: "GET", headers: { "X-Vault-Token": token } });
   }
 }
