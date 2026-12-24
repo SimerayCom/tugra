@@ -29,6 +29,16 @@ type stuckConn struct {
 	frame  byte
 	closed chan struct{}
 	once   sync.Once
+	// lateRead is how long the reader takes to notice that the connection failed (a busy machine).
+	lateRead time.Duration
+}
+
+func (c *stuckConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if err != nil {
+		time.Sleep(c.lateRead)
+	}
+	return n, err
 }
 
 func (c *stuckConn) Write(b []byte) (int, error) {
@@ -99,6 +109,22 @@ func TestUnsentPingIsTheReasonTheSessionEnded(t *testing.T) {
 	shrinkKeepalive(t)
 	keepalive.idleTimeout, keepalive.writeTimeout = time.Minute, time.Minute // only the ping can end this session
 	stickFrame(t, wirePing)
+	k := newHubKeys(t)
+	got := sessionEndOf(t, newLiveHub(t, k, hubHealthy).url, k)
+	if strings.Contains(got, "closed by hub") || !strings.Contains(got, "a ping could not be sent") {
+		t.Fatalf("reason = %q, want the unsent ping", got)
+	}
+}
+
+// The next ping is due as soon as the unsent one gave up, and it finds the socket closed. A reader that is slow to notice must
+// still name the ping that could not be sent.
+func TestUnsentPingIsTheReasonWhenTheReaderNoticesLate(t *testing.T) {
+	ka := shrinkKeepalive(t)
+	keepalive.idleTimeout, keepalive.writeTimeout = time.Minute, time.Minute
+	testConnHook = func(c net.Conn) net.Conn {
+		return &stuckConn{Conn: c, frame: wirePing, closed: make(chan struct{}), lateRead: 6 * ka.checkEvery}
+	}
+	t.Cleanup(func() { testConnHook = nil })
 	k := newHubKeys(t)
 	got := sessionEndOf(t, newLiveHub(t, k, hubHealthy).url, k)
 	if strings.Contains(got, "closed by hub") || !strings.Contains(got, "a ping could not be sent") {

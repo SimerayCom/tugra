@@ -148,6 +148,7 @@ func (l *liveness) watch(ctx context.Context, conn *websocket.Conn, ka keepalive
 			continue
 		}
 		lastPing = time.Now()
+		prev := l.ping.Load() // finished: only one ping runs at a time
 		try := &pingTry{done: make(chan struct{})}
 		l.ping.Store(try)
 		go func() {
@@ -160,6 +161,11 @@ func (l *liveness) watch(ctx context.Context, conn *websocket.Conn, ka keepalive
 			start := time.Now()
 			try.err = conn.Ping(pctx)
 			try.took = time.Since(start)
+			// A ping that finds the socket already closed says nothing new. When the one before it could not be written in
+			// time, that is what closed the socket, and the reader may not have looked yet: keep that result.
+			if errors.Is(try.err, net.ErrClosed) && prev != nil && errors.Is(prev.err, context.DeadlineExceeded) {
+				try.err, try.took = prev.err, prev.took
+			}
 		}()
 	}
 }
