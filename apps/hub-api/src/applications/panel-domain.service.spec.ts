@@ -192,6 +192,7 @@ describe("PanelDomainService.set", () => {
     expect(served.proxy.ensureProxy).not.toHaveBeenCalled();
 
     const m = make();
+    m.svc.timing = { ...m.svc.timing, ackTimeout: 60_000 }; // the first change stays in flight, however slow the machine is
     await m.svc.set("u1", { domain: "panel.example.com" });
     await m.svc.set("u1", { domain: "panel.example.com" }); // a retry / double click
     await m.runner();
