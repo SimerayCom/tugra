@@ -25,6 +25,12 @@ export function imageRepo(ref: string): string | null {
   return /^[a-z0-9][a-z0-9._:-]*(\/[a-z0-9][a-z0-9._-]*)*$/.test(repo) ? repo : null;
 }
 
+/** The registry host of a repository as imageRepo() writes it ("" is Docker Hub), told from a namespace the way Docker does. */
+export function repoHost(repo: string): string {
+  const first = repo.split("/")[0];
+  return repo.includes("/") && (/[.:]/.test(first) || first === "localhost") ? first : "";
+}
+
 function composeImageRefs(text: string | null): string[] {
   try {
     const services = (parseComposeYaml(text ?? "") as { services?: Record<string, { image?: unknown } | null> } | null)?.services ?? {};
@@ -68,6 +74,22 @@ export function isForeignPrivate(ref: string, repos: readonly string[] | null | 
   return !!repos?.length && repo !== null && repos.includes(repo);
 }
 
+/**
+ * Shell test: the registry serves the image to the login in use (`$DOCKER_CONFIG`). `word` is the reference as a shell word. For a tag `docker pull`
+ * asks the registry, but one with a digest that is already on the server may be answered from the server's own store: there the engine's registry
+ * lookup, which always asks, comes first. Anything that keeps the question from being asked counts as "no".
+ */
+export function registryPull(word: string, out = " >/dev/null", quiet = true): string {
+  return [
+    `( case ${word} in *@*)`,
+    `  TUGRA_H=${word}; TUGRA_H=\${TUGRA_H%%/*}; case "$TUGRA_H" in docker.io|index.docker.io|registry-1.docker.io) TUGRA_H=https://index.docker.io/v1/;; localhost|*.*|*:*) ;; *) TUGRA_H=https://index.docker.io/v1/;; esac`,
+    `  case ${word} in */*) ;; *) TUGRA_H=https://index.docker.io/v1/;; esac`,
+    `  TUGRA_A=$(jq -r --arg h "$TUGRA_H" '(.auths[$h].auth // "") | if . == "" then {} else (@base64d | index(":") as $i | {username: .[:$i], password: .[$i + 1:], serveraddress: $h}) end | @base64 | gsub("[+]"; "-") | gsub("/"; "_")' "\${DOCKER_CONFIG:-$HOME/.docker}/config.json" 2>/dev/null) || TUGRA_A=""`,
+    `  printf 'X-Registry-Auth: %s\\n' "\${TUGRA_A:-e30=}" | curl -sf -o /dev/null --max-time 60 --unix-socket /var/run/docker.sock -H @- "http://docker/distribution/"${word}/json || exit 1;;`,
+    `esac; docker pull ${quiet ? "-q " : ""}${word}${out} )`,
+  ].join("\n");
+}
+
 /** Shell test: the image `ref` names now is one of the app's own versions, or what its container runs (an app taken over has no version yet). */
 export function appHasImage(appId: string, ref: string): string {
   const own = shq(`tugra_${appId}`);
@@ -79,16 +101,22 @@ export function containerHasImage(name: string, ref: string): string {
   return `{ TUGRA_ID=$(docker image inspect -f '{{.Id}}' ${shq(ref)} 2>/dev/null) && [ "$(docker inspect -f '{{.Image}}' ${shq(name)} 2>/dev/null)" = "$TUGRA_ID" ]; }`;
 }
 
+/** `$TUGRA_R` = the repository of `$TUGRA_I` in one spelling, as imageRepo() writes it. */
+export function shellImageRepo(): string[] {
+  return [
+    "  TUGRA_R=${TUGRA_I%%@*}; case ${TUGRA_R##*/} in *:*) TUGRA_R=${TUGRA_R%:*};; esac",
+    "  TUGRA_R=${TUGRA_R#index.docker.io/}; TUGRA_R=${TUGRA_R#registry-1.docker.io/}; TUGRA_R=${TUGRA_R#docker.io/}; TUGRA_R=${TUGRA_R#library/}",
+  ];
+}
+
 /** Lines for the loop over the images of a stack (`$TUGRA_I`): one of `repos` that the stack does not run yet is asked of the registry. */
 export function foreignStackImageSteps(project: string, repos: readonly string[] | null | undefined): string[] {
   if (!repos?.length) return [];
   return [
-    // the repository in one spelling, as imageRepo() writes it
-    "  TUGRA_R=${TUGRA_I%%@*}; case ${TUGRA_R##*/} in *:*) TUGRA_R=${TUGRA_R%:*};; esac",
-    "  TUGRA_R=${TUGRA_R#index.docker.io/}; TUGRA_R=${TUGRA_R#registry-1.docker.io/}; TUGRA_R=${TUGRA_R#docker.io/}; TUGRA_R=${TUGRA_R#library/}",
+    ...shellImageRepo(),
     `  case "$TUGRA_R" in ${repos.map(shq).join("|")})`,
     `    TUGRA_ID=$(docker image inspect -f '{{.Id}}' "$TUGRA_I" 2>/dev/null) || TUGRA_ID=none`,
-    `    if ! { ${composeMembersCmd(project, { all: true })} | while read -r TUGRA_N; do docker inspect -f '{{.Image}}' "$TUGRA_N" 2>/dev/null; done | grep -qxF "$TUGRA_ID"; } && ! docker pull -q "$TUGRA_I" >/dev/null; then printf '${IMAGE_NOT_YOURS_FMT}' "$TUGRA_I"; exit 1; fi;;`,
+    `    if ! { ${composeMembersCmd(project, { all: true })} | while read -r TUGRA_N; do docker inspect -f '{{.Image}}' "$TUGRA_N" 2>/dev/null; done | grep -qxF "$TUGRA_ID"; } && ! ${registryPull('"$TUGRA_I"')}; then printf '${IMAGE_NOT_YOURS_FMT}' "$TUGRA_I"; exit 1; fi;;`,
     "  esac",
   ];
 }

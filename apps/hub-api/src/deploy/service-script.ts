@@ -17,7 +17,7 @@
 import { PROBE_NAME } from "../common/compose-members";
 import { DROP_NET_RAW_FLAG } from "./net-raw";
 import { pullOrLocalSteps } from "./image-fallback";
-import { IMAGE_NOT_YOURS_FMT } from "./private-images";
+import { IMAGE_NOT_YOURS_FMT, registryPull } from "./private-images";
 import { customContainerLabelFlags, assertSafeCustomLabels } from "./custom-labels";
 import { RegistryAuth, containerName, registryLoginPrelude, registryLogoutSteps, envFileB64, envFilePath, ENV_DIR } from "./deploy-script";
 
@@ -473,7 +473,7 @@ export function foreignServiceImageScript(name: string, ref: string, auth?: Regi
     "set -e",
     `case "$(docker service inspect -f '{{.Spec.TaskTemplate.ContainerSpec.Image}}' ${shq(name)} 2>/dev/null)" in ${shq(kept)}|${shq(`${kept}@`)}*) exit 0;; esac`,
     ...registryLoginPrelude(auth),
-    `docker pull -q ${shq(ref)} >/dev/null || { printf '${IMAGE_NOT_YOURS_FMT}' ${shq(ref)}; exit 1; }`,
+    `${registryPull(shq(ref))} || { printf '${IMAGE_NOT_YOURS_FMT}' ${shq(ref)}; exit 1; }`,
     ...registryLogoutSteps(auth),
   ].join("\n");
 }

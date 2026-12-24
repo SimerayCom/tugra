@@ -86,7 +86,8 @@ D=$(dirname "$0"); IMG=$(cat "$D/img") # compose runs with a clean environment
 echo "$*" >> "$D/log"
 ref="\${@: -1}"
 case "$1" in
-  pull) [ -z "$PULL_FAIL" ] || { echo unauthorized >&2; exit 1; }; exit 0;;
+  pull) case "$ref" in *@*) exit 0;; esac # a digest that is on the server: the engine does not ask the registry
+    [ -z "$PULL_FAIL" ] || { echo unauthorized >&2; exit 1; }; exit 0;;
   image) for l in $LOCAL; do if [ "\${l%%=*}" = "$ref" ]; then case "$*" in *'{{.Id}}'*) echo "\${l#*=}";; esac; exit 0; fi; done; exit 1;;
   images) for i in $TAGS; do echo "$i"; done; exit 0;;
   ps) [ -z "$RUNS" ] || echo "c1 tugra_a1-web-1"; exit 0;;
@@ -104,7 +105,8 @@ describe("a copy on the server that another project got with its login (real bas
     dir = mkdtempSync(join(tmpdir(), "tugra-priv-"));
     log = join(dir, "log");
     writeFileSync(join(dir, "docker"), FAKE);
-    chmodSync(join(dir, "docker"), 0o755);
+    writeFileSync(join(dir, "curl"), '#!/bin/bash\ncat >/dev/null; echo "curl ${@: -1}" >> "$(dirname "$0")/log"; [ -z "$PULL_FAIL" ]\n'); // the engine\'s registry lookup
+    for (const f of ["docker", "curl"]) chmodSync(join(dir, f), 0o755);
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const run = (script: string, env: Record<string, string>) => {
@@ -119,7 +121,7 @@ describe("a copy on the server that another project got with its login (real bas
   // up to the tag the container is started from
   const classic = (a: AppSpec) => {
     const s = buildRunScript(a, "v1").split("\n");
-    return ["set -e", ...s.slice(s.findIndex((l) => l.startsWith("if docker pull")), s.findIndex((l) => l.startsWith("docker tag")) + 1)].join("\n");
+    return ["set -e", ...s.slice(s.findIndex((l) => /^if (docker pull|\( case)/.test(l)), s.findIndex((l) => l.startsWith("docker tag")) + 1)].join("\n");
   };
 
   it("app: refused when the registry refuses it, before anything is tagged", () => {
@@ -171,11 +173,24 @@ describe("a copy on the server that another project got with its login (real bas
     for (const image of ["acme/web:16", `acme/web@sha256:${"a".repeat(64)}`]) {
       const db = { id: "d1", name: "db", engine: "POSTGRES", version: "16", image, port: 5432, hostPort: null, credentials: { user: "u", password: "p", database: "d" }, foreignImageRepos: REPOS };
       const s = buildDatabaseRunScript(db as never).split("\n");
-      const script = ["set -e", ...s.slice(s.findIndex((l) => /^if (!|docker pull)/.test(l)), s.findIndex((l) => l.startsWith("docker rm -f")))].join("\n");
+      const script = ["set -e", ...s.slice(s.findIndex((l) => /^if (!|docker pull|\( case)/.test(l)), s.findIndex((l) => l.startsWith("docker rm -f")))].join("\n");
       const no = run(script, { PULL_FAIL: "1", LOCAL: `${image}=sha256:x`, RUNS: "sha256:other" });
       expect([no.status, no.out.includes(NO)]).toEqual([1, true]);
       expect(run(script, { PULL_FAIL: "1", LOCAL: `${image}=sha256:x`, RUNS: "sha256:x" }).status).toBe(0);
       expect(run(script, { LOCAL: `${image}=sha256:x` }).status).toBe(0);
+    }
+  });
+
+  it("a digest that is on the server is still asked of the registry: app, stack, swarm", () => {
+    const D = `ghcr.io/acme/api@sha256:${"a".repeat(64)}`;
+    const LOCAL = `${D}=sha256:x`;
+    const all = [classic(app({ image: D })), steps(stack(D)), foreignServiceImageScript("tugra_a1", D)];
+    for (const [i, script] of all.entries()) {
+      const no = run(script, { PULL_FAIL: "1", IMG: D, LOCAL, TAGS: "sha256:other" });
+      expect([i, no.status, no.out.includes(NO)]).toEqual([i, 1, true]);
+      expect(no.log).toContain(`curl http://docker/distribution/${D}/json`);
+      expect(no.log).not.toMatch(/^(pull|tag) /m);
+      expect([i, run(script, { IMG: D, LOCAL, TAGS: "sha256:other" }).status]).toEqual([i, 0]);
     }
   });
 

@@ -6,7 +6,7 @@
 
 import { hubComposeProject } from "../common/compose-members";
 import { imageLabelSteps } from "./image-label-guard";
-import { buildPolicyEnv, buildPolicyWriteSteps, cacheNamespaceArg } from "./build-isolation";
+import { buildPolicyEnv, buildPolicyWriteSteps, cacheNamespaceArg, privateImageBuild } from "./build-isolation";
 import { isDockerfileApp } from "../applications/dockerfile-app";
 import { canonicalOptionValue, parseNetworkOpt } from "./docker-run-names";
 import { APP_REACHABLE_NETWORKS } from "./docker-options-safety";
@@ -1527,7 +1527,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     // what this build may read of other apps (see build-isolation.ts); BuildKit is asked for by name, the old builder knows neither rule
     const policy = `/etc/tugra/builds/${bid}.sources.json`;
     const cacheNs = cacheNamespaceArg(app);
-    if (app.buildType !== "RAILPACK" && app.buildType !== "HEROKU") steps.push(...buildPolicyWriteSteps(app.id, policy), `export ${buildPolicyEnv(policy)}DOCKER_BUILDKIT=1`);
+    if (app.buildType !== "RAILPACK" && app.buildType !== "HEROKU") steps.push(...buildPolicyWriteSteps(app.id, policy, app.foreignImageRepos), `export ${buildPolicyEnv(policy)}DOCKER_BUILDKIT=1`);
     if (app.buildType === "DOCKERFILE") {
       // shq the -f path: dockerfilePath is caller/importer-supplied; unquoted it was a host-root shell
       // injection (e.g. `Dockerfile; curl evil|sh`). The `--` before each clone URL likewise stops a
@@ -1586,7 +1586,12 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...argWrite,
         ...ignoreWrite,
         ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
-        `docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}${hasHidden ? SECRET_ARG_FLAGS : ""}${cacheNs}-t ${tag} -f ${dfFlag} ${baseW}${inlineFail}`,
+        privateImageBuild(`docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}${hasHidden ? SECRET_ARG_FLAGS : ""}${cacheNs}-t ${tag} -f ${dfFlag} ${baseW}`, {
+          appId: app.id,
+          policy,
+          foreignRepos: app.foreignImageRepos,
+          login: registryLoginPrelude(app.registryAuth),
+        }) + inlineFail,
       );
       if (tidy) steps.push(`rm -f ${tidy}`);
       steps.push(...buildMeasureSteps(tag, app.markNonce ?? undefined));

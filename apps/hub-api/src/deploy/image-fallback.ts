@@ -7,7 +7,7 @@
  */
 
 import { isLocalExactRef } from "../importer/exact-image";
-import { IMAGE_NOT_YOURS_FMT } from "./private-images";
+import { IMAGE_NOT_YOURS_FMT, registryPull } from "./private-images";
 
 /** Printed when a failed pull was replaced by the copy already on the server. */
 export const IMAGE_LOCAL_MARK = "TUGRA_IMAGE_LOCAL";
@@ -44,8 +44,9 @@ export function pullOrLocalSteps(ref: string, opts: PullOrLocalOpts = {}): strin
   const to = opts.stderr ? " >&2" : "";
   const fail = [`  printf '${UNAVAILABLE_FMT}' ${q}${to}`, `  exit ${opts.exitCode ?? 1}`];
   if (isLocalExactRef(ref)) return [`if ! docker image inspect ${q} >/dev/null 2>&1; then`, ...fail, "fi"];
+  const out = opts.silent ? " >/dev/null 2>&1" : "";
   return [
-    `if docker pull ${opts.quiet ? "-q " : ""}${q}${opts.silent ? " >/dev/null 2>&1" : ""}; then`,
+    `if ${opts.copyIsOwn ? registryPull(q, out, opts.quiet) : `docker pull ${opts.quiet ? "-q " : ""}${q}${out}`}; then`,
     "  :",
     ...(opts.copyIsOwn ? [`elif ! ${opts.copyIsOwn}; then`, `  printf '${IMAGE_NOT_YOURS_FMT}' ${q}${to}`, `  exit ${opts.exitCode ?? 1}`] : []),
     `elif docker image inspect ${q} >/dev/null 2>&1; then`,

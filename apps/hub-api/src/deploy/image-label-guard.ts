@@ -7,7 +7,7 @@
 import { shq } from "./deploy-script";
 import { composeUpGuard } from "./image-fallback";
 import { foreignStackImageSteps } from "./private-images";
-import { buildPolicyWriteSteps, cacheNamespaceArg } from "./build-isolation";
+import { buildPolicyWriteSteps, cacheNamespaceArg, privateImageBuild } from "./build-isolation";
 
 const KEYS = `{{range $k, $v := .Config.Labels}}{{println $k}}{{end}}`;
 /** A classic container has the image's compose labels as its own; compose itself always sets them. The value is what matters: any image built by
@@ -88,8 +88,14 @@ function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; buil
     `if [ -n "$TUGRA_NEED" ]; then`,
     o.forced ? composeUpGuard(pull) : `  ${pull}`,
     "fi",
-    ...(o.build ? [...buildPolicyWriteSteps(o.build.app.id, o.build.policy), `${o.build.cmd("--progress plain ")}build${o.forced ? " ${TUGRA_PULL:+--pull} --no-cache" : ""} ${cacheNamespaceArg(o.build.app).trimEnd()}${only && ` --with-dependencies${only}`}`] : []),
+    ...(o.build ? buildSteps(o.build, o.forced, only, o.foreign?.repos) : []),
     `TUGRA_IMGS=$(${cmd()}config --images${only})`,
     ...imageLabelSteps("$TUGRA_IMGS", o),
   ];
+}
+
+function buildSteps(b: ComposeBuild, forced: boolean, only: string, foreignRepos?: string[]): string[] {
+  const cmd = `${b.cmd("--progress plain ")}build ${forced ? "${TUGRA_PULL:+--pull} --no-cache " : ""}${cacheNamespaceArg(b.app).trimEnd()}${only && ` --with-dependencies${only}`}`;
+  // the app's registry login is in effect for the whole script here
+  return [...buildPolicyWriteSteps(b.app.id, b.policy, foreignRepos), privateImageBuild(cmd, { appId: b.app.id, policy: b.policy, foreignRepos })];
 }
