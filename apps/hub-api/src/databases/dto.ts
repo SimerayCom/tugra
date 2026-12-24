@@ -86,6 +86,10 @@ export const CloneDatabaseSchema = z.object({
 });
 export type CloneDatabaseInput = z.infer<typeof CloneDatabaseSchema>;
 
+// Erase a database's data and start it empty: the caller repeats the database's name.
+export const ResetDatabaseSchema = z.object({ confirm: z.string().min(1).max(120) });
+export type ResetDatabaseInput = z.infer<typeof ResetDatabaseSchema>;
+
 // A base64-encoded PNG icon (≈ 4/3 of the 64KB byte cap). Structure/size are validated server-side.
 export const SetIconSchema = z.object({
   data: z.string().min(1).max(96_000),

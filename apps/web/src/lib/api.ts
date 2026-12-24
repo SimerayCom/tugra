@@ -2687,6 +2687,9 @@ export const api = {
   stopDatabase(id: string) {
     return apiFetch<{ ok: true }>(`/databases/${id}/stop`, { method: "POST" });
   },
+  resetDatabase(id: string, confirm: string) {
+    return apiFetch<Database>(`/databases/${id}/reset`, { method: "POST", body: JSON.stringify({ confirm }) });
+  },
   deleteDatabase(id: string, keepVolume = false) {
     return apiFetch<{ ok: true }>(`/databases/${id}${keepVolume ? "?keepVolume=1" : ""}`, { method: "DELETE" });
   },

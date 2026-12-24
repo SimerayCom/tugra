@@ -18,6 +18,8 @@ import {
   sslPrepareScript,
   reservedDbEnvKeys,
   buildDbRemoveScript,
+  buildDbResetScript,
+  parseDbReset,
   buildDbStopScript,
   connectionInfo,
   publicConnectionUri,
@@ -215,6 +217,67 @@ describe("database-script", () => {
       expect(s).toContain("-v tugra_dbv_db1:/var/lib/postgresql/data"); // managed data volume
       expect(s).toContain("-v tugra_dbv_db1_cache:/cache");
       expect(s).toContain("-v tugra_dbv_db1_cfg:/etc/x");
+    });
+  });
+
+  describe("buildDbResetScript", () => {
+    // a fake docker that keeps its volumes and containers in files
+    const FAKE = `#!/bin/sh
+echo "$*" >> "$BOX/calls"
+case "$*" in "$FAIL"*) [ -n "$FAIL" ] && exit 1;; esac
+case "$*" in
+  "volume ls -q") cat "$BOX/vols";;
+  *".Mountpoint"*) echo /docker/volumes/tugra_dbv_db1/_data;;
+  "volume inspect "*" tugra_dbv_db1") cat "$BOX/device";;
+  "volume inspect "*) cat "$BOX/devices";;
+  "ps -a --filter "*) cat "$BOX/users";;
+  "rm -f "*) : > "$BOX/users";;
+  "volume rm "*) [ -s "$BOX/users" ] && exit 1; grep -Fxv -- "$3" "$BOX/vols" > "$BOX/v2"; mv "$BOX/v2" "$BOX/vols";;
+esac
+exit 0
+`;
+    const run = (o: { vols?: string[]; device?: string; devices?: string[]; users?: string[]; fail?: string } = {}) => {
+      const d = mkdtempSync(join(tmpdir(), "db-reset-"));
+      try {
+        writeFileSync(join(d, "docker"), FAKE);
+        chmodSync(join(d, "docker"), 0o755);
+        const put = (f: string, l: string[] = []) => writeFileSync(join(d, f), l.map((x) => `${x}\n`).join(""));
+        put("vols", o.vols ?? ["tugra_dbv_db1", "tugra_dbv_db1_extra"]);
+        put("device", [o.device ?? ""]);
+        put("devices", o.devices ?? ["", ""]);
+        put("users", o.users ?? ["tugra_db_db1"]);
+        const r = spawnSync("sh", ["-c", buildDbResetScript({ id: "db1" })], { env: { PATH: `${d}:/usr/bin:/bin`, BOX: d, FAIL: o.fail ?? "" }, encoding: "utf8" });
+        return { result: parseDbReset(r.stdout), vols: readFileSync(join(d, "vols"), "utf8").split("\n").filter(Boolean), calls: readFileSync(join(d, "calls"), "utf8") };
+      } finally {
+        rmSync(d, { recursive: true, force: true });
+      }
+    };
+
+    it("removes the container and the data volume only, and reports done once the volume is gone", () => {
+      expect(run()).toMatchObject({ result: "done", vols: ["tugra_dbv_db1_extra"] });
+      expect(run({ vols: ["tugra_dbv_db1_extra"], users: [] }).result).toBe("done"); // a second run after a half-finished one
+    });
+
+    it("touches nothing when the volume is an alias, is shared, or Docker does not answer", () => {
+      const cases: Array<[Parameters<typeof run>[0], string]> = [
+        [{ device: "/var/lib/docker/volumes/abc-data/_data" }, "linked"],
+        [{ users: ["tugra_db_db1", "other"] }, "shared"],
+        [{ devices: ["", "/docker/volumes/tugra_dbv_db1/_data"] }, "shared"],
+        [{ fail: "volume ls" }, "unsure"],
+        [{ fail: "volume inspect" }, "unsure"],
+        [{ fail: "ps -a" }, "unsure"],
+      ];
+      for (const [o, want] of cases) {
+        const r = run(o);
+        expect([r.result, r.vols.length]).toEqual([want, 2]);
+        expect(r.calls).not.toMatch(/^(rm|volume rm) /m);
+      }
+    });
+
+    it("a volume that is still there afterwards is a failure, and so is an answer that was cut", () => {
+      expect(run({ fail: "volume rm" })).toMatchObject({ result: "failed" });
+      expect(run({ fail: "rm -f" })).toMatchObject({ result: "failed" });
+      expect(parseDbReset("")).toBe("failed");
     });
   });
 

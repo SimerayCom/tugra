@@ -692,6 +692,42 @@ export function buildDbStopScript(db: { id: string }, opts: { graceSec?: number;
   return `docker stop${t} ${dbContainerName(db)} 2>/dev/null || true`;
 }
 
+export type DbResetResult = "done" | "linked" | "shared" | "unsure" | "failed";
+const RESET = "TUGRA_DB_RESET";
+
+/**
+ * Erase a database's data: its container and its data volume, nothing else (extra volumes, backups and the custom config stay). Every check runs
+ * before anything is removed: a volume that is an alias of another one (a database taken over in place) would come back with the same data, and
+ * a volume another container or volume uses is not this database's alone. `done` is printed only once the volume is proven gone.
+ */
+export function buildDbResetScript(db: { id: string }): string {
+  const name = dbContainerName(db);
+  const vol = dbVolumeName(db);
+  const say = (r: DbResetResult) => `{ echo "${RESET} ${r}"; exit 0; }`;
+  return [
+    `A=$(docker volume ls -q) || ${say("unsure")}`,
+    `if printf '%s\n' "$A" | grep -Fxq -- ${vol}; then`,
+    `  D=$(docker volume inspect -f '{{index .Options "device"}}' ${vol}) || ${say("unsure")}`,
+    `  case "$D" in ""|"<no value>") ;; *) ${say("linked")};; esac`,
+    // another volume can be an alias of this one's folder
+    `  M=$(docker volume inspect -f '{{.Mountpoint}}' ${vol}) || ${say("unsure")}`,
+    `  P=$(docker volume inspect -f '{{index .Options "device"}}' $A) || ${say("unsure")}`,
+    `  M=\${M%/_data}; case "$M" in /*) if printf '%s\\n' "$P" | { while IFS= read -r p; do case "$p" in "$M"|"$M"/*) exit 0;; esac; done; exit 1; }; then ${say("shared")}; fi;; esac`,
+    `  U=$(docker ps -a --filter volume=${vol} --format '{{.Names}}') || ${say("unsure")}`,
+    `  printf '%s\n' "$U" | grep -v '^$' | grep -Fxvq -- ${name} && ${say("shared")}`,
+    `fi`,
+    `docker rm -f ${name} >/dev/null 2>&1`,
+    `docker volume rm ${vol} >/dev/null 2>&1`,
+    `A=$(docker volume ls -q) || ${say("failed")}`,
+    `if printf '%s\n' "$A" | grep -Fxq -- ${vol}; then echo "${RESET} failed"; else echo "${RESET} done"; fi`,
+  ].join("\n");
+}
+
+export function parseDbReset(output: string): DbResetResult {
+  const m = new RegExp(`^${RESET} (done|linked|shared|unsure|failed)\\r?$`, "m").exec(output);
+  return m ? (m[1] as DbResetResult) : "failed";
+}
+
 /** Destroy: remove the container AND its volumes (the data is intentionally dropped). */
 export function buildDbRemoveScript(
   db: { id: string; volumes?: DbVolume[] | null },

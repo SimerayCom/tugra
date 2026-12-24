@@ -8,11 +8,12 @@ import { api } from "../../../../lib/api";
 import { emitToast, subscribeToast } from "../../../../lib/toast-bus";
 import type { Backup, Database } from "../../../../lib/types";
 
+const tab = vi.hoisted(() => ({ now: "tab=backups" }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "d1" }),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   usePathname: () => "/databases/d1",
-  useSearchParams: () => new URLSearchParams("tab=backups"),
+  useSearchParams: () => new URLSearchParams(tab.now),
 }));
 
 import DatabaseDetailPage from "./page";
@@ -50,6 +51,7 @@ beforeEach(() => {
   vi.spyOn(api, "previewSchedule").mockResolvedValue({ valid: true, timezone: "UTC", nextRuns: [], minGapSeconds: 86400 });
 });
 afterEach(() => {
+  tab.now = "tab=backups";
   off();
   vi.restoreAllMocks();
 });
@@ -106,5 +108,38 @@ describe("DatabaseDetailPage — SFTP destinations and point-in-time recovery", 
     expect(await screen.findByRole("option", { name: "Bucket" })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "Box" })).toBeNull();
     expect(screen.getByText(/SFTP storage is not offered/)).toBeTruthy();
+  });
+});
+
+describe("DatabaseDetailPage: erase all data", () => {
+  const settings = { ...DB, teamId: "t1", serverId: "s1", hostPort: null, volumes: [], env: {}, configFileSupported: false, healthCmd: null, memoryMb: null, cpus: null } as unknown as Database;
+  beforeEach(() => {
+    tab.now = "tab=settings";
+  });
+
+  it("asks for the database's name, names the last backup and sends the name along", async () => {
+    vi.spyOn(api, "getDatabase").mockResolvedValue(settings);
+    const reset = vi.spyOn(api, "resetDatabase").mockResolvedValue({ ...settings, status: "RUNNING" });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Erase data" }));
+    expect(await screen.findByText(/This database has no backup/)).toBeTruthy();
+    fireEvent.change(screen.getByRole("dialog").querySelector("input")!, { target: { value: "main-db" } });
+    const buttons = screen.getByRole("dialog").querySelectorAll("button");
+    fireEvent.click(buttons[buttons.length - 1]);
+    await waitFor(() => expect(reset).toHaveBeenCalledWith("d1", "main-db"));
+    await waitFor(() => expect(toasts).toContain("The data is erased and the database is running"));
+  });
+
+  it("is off with the reason while point-in-time recovery is on, and absent for a database that was never started", async () => {
+    vi.spyOn(api, "getDatabase").mockResolvedValue({ ...settings, pitrEnabled: true });
+    show();
+    expect(((await screen.findByRole("button", { name: "Erase data" })) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Turn point-in-time recovery off first.")).toBeTruthy();
+    cleanup();
+    qc.clear();
+    vi.spyOn(api, "getDatabase").mockResolvedValue({ ...settings, status: "NEW" });
+    show();
+    expect(await screen.findByText("Delete this database")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Erase data" })).toBeNull();
   });
 });

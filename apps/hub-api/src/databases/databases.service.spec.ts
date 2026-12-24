@@ -1128,6 +1128,98 @@ describe("DatabasesService.stop: the grace of a stop", () => {
   });
 });
 
+describe("DatabasesService.reset", () => {
+  const run = (over: object = {}, answers: Array<string | Error> = ["TUGRA_DB_RESET done"], online = true, busy: Record<string, unknown> = {}) => {
+    const count = (k: string) => ({ count: jest.fn().mockImplementation(() => Promise.resolve(busy[k] ? 1 : 0)) });
+    const row = { ...db, status: "RUNNING", pitrEnabled: false, runSpecEnc: null, pgParentMount: false, volumes: null, networkAliases: [], tags: [], ...over };
+    const update = jest.fn().mockImplementation(({ data }: { data: object }) => Promise.resolve({ ...row, ...data }));
+    const prisma = { database: { findUnique: jest.fn().mockResolvedValue(row), update }, server: { findUnique: jest.fn().mockResolvedValue(null) }, environment: { findUnique: jest.fn().mockResolvedValue(null) },
+      backup: count("backup"), baseBackup: count("baseBackup"), restore: count("restore"), projectMove: count("projectMove"), migrationRun: count("migrationRun"), migrationVolumeTransfer: count("transfer"),
+      bulkTask: { ...count("task"), findMany: jest.fn().mockResolvedValue(busy.op ? [{ opId: "op1" }] : []) } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue("OWNER") } as unknown as TeamAccessService;
+    const scripts: string[] = [];
+    const sendCommand = jest.fn().mockImplementation((_s: string, script: string) => {
+      scripts.push(script);
+      const a = answers[scripts.length - 1] ?? "";
+      return a instanceof Error ? Promise.reject(a) : Promise.resolve({ exitCode: 0, output: `${a}\n` });
+    });
+    return { svc: make(prisma, access, { sendCommand, isOnline: () => online } as unknown as AgentWsServer), update, scripts };
+  };
+
+  it("erases the data volume, then starts the database again with the same login", async () => {
+    const t = run();
+    await expect(t.svc.reset("u1", "db1", "main")).resolves.toMatchObject({ id: "db1", status: "RUNNING" });
+    expect(t.scripts).toHaveLength(2);
+    expect(t.scripts[0]).toContain("docker volume rm tugra_dbv_db1");
+    expect(t.scripts[1]).toContain("docker run -d");
+    expect(t.update.mock.calls.every(([a]) => !("credentials" in a.data))).toBe(true);
+  });
+
+  it("refuses before anything is sent: wrong name, never started, PITR on, taken-over data, PostgreSQL 18 without the managed volume, agent offline", async () => {
+    const cases: Array<[ReturnType<typeof run>, string, RegExp]> = [
+      [run(), "Main", /name does not match/],
+      [run({ status: "NEW" }), "main", /never started/],
+      [run({ pitrEnabled: true }), "main", /point-in-time/],
+      [run({ runSpecEnc: "enc:{}" }), "main", /create a new database/],
+      [run({ version: "18", image: "postgres:18" }), "main", /create a new database/],
+      [run({}, [], false), "main", /agent offline/],
+    ];
+    for (const [t, name, why] of cases) {
+      await expect(t.svc.reset("u1", "db1", name)).rejects.toThrow(why);
+      expect(t.scripts).toHaveLength(0);
+      expect(t.svc.isUnderMaintenance("db1")).toBe(false);
+    }
+  });
+
+  it("refuses while a backup, a restore, a project move or the migration that brought it is at work, and says which", async () => {
+    const cases: Array<[Record<string, unknown>, RegExp]> = [
+      [{ backup: 1 }, /a backup of this database is running/],
+      [{ baseBackup: 1 }, /a backup of this database is running/],
+      [{ restore: 1 }, /a restore of this database is running/],
+      [{ projectMove: 1 }, /a project is being moved/],
+      [{ op: 1, task: 1 }, /import or migration/],
+      [{ op: 1, transfer: 1 }, /import or migration/],
+      [{ op: 1, migrationRun: 1 }, /import or migration/],
+    ];
+    for (const [busy, why] of cases) {
+      const t = run({}, undefined, true, busy);
+      await expect(t.svc.reset("u1", "db1", "main")).rejects.toThrow(why);
+      expect(t.scripts).toHaveLength(0);
+      expect(t.svc.isErasing("db1")).toBe(false);
+    }
+    // a finished import does not hold it
+    await expect(run({}, undefined, true, { op: 1 }).svc.reset("u1", "db1", "main")).resolves.toMatchObject({ status: "RUNNING" });
+  });
+
+  it("says it is erasing before it looks for running backups, until the database is started again", async () => {
+    const t = run();
+    const seen: boolean[] = [];
+    const count = (t.svc as unknown as { prisma: { backup: { count: jest.Mock } } }).prisma.backup.count;
+    count.mockImplementation(() => { seen.push(t.svc.isErasing("db1")); return Promise.resolve(0); });
+    await t.svc.reset("u1", "db1", "main");
+    expect(seen).toEqual([true]);
+    expect(t.svc.isErasing("db1")).toBe(false);
+  });
+
+  it("a volume that is not this database's own is refused and the status stays", async () => {
+    for (const a of ["linked", "shared", "unsure"]) {
+      const t = run({}, [`TUGRA_DB_RESET ${a}`]);
+      await expect(t.svc.reset("u1", "db1", "main")).rejects.toMatchObject({ status: 409 });
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.scripts).toHaveLength(1);
+    }
+  });
+
+  it("a reset that did not finish never starts the database on its own and says so", async () => {
+    for (const a of ["TUGRA_DB_RESET failed", "", new Error("timeout")]) {
+      const t = run({}, [a]);
+      await expect(t.svc.reset("u1", "db1", "main")).rejects.toMatchObject({ status: 503 });
+      expect(t.update).toHaveBeenCalledWith({ where: { id: "db1" }, data: { status: "FAILED" } });
+      expect(t.scripts).toHaveLength(1);
+    }
+  });
+});
+
 describe("DatabasesService.setLogin: the login Coolify's container has", () => {
   const rowOf = (engine: string, creds: Record<string, string>, status = "NEW") => ({ ...db, engine, status, credentials: `enc:${JSON.stringify(creds)}` });
   const run = (row: Record<string, unknown>) => {

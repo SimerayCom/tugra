@@ -1,4 +1,4 @@
-import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { BadGatewayException, ConflictException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
 import { destinationSecrets } from "./destination";
 import { randomBytes } from "crypto";
 import { Backup, Database, Restore, RestoreKind, RestoreStatus } from "@prisma/client";
@@ -84,6 +84,11 @@ export class BackupRunnerService {
       },
     });
     opts.onRecord?.(rec.id);
+    if (this.databases.isErasing(db.id)) {
+      await this.failRestore(rec.id, db, null, "the data of this database is being erased");
+      await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "FAILED" } });
+      throw new ConflictException("the data of this database is being erased: restore again when that is done");
+    }
 
     let r: { exitCode: number; output: string };
     try {
@@ -312,6 +317,7 @@ export class BackupRunnerService {
     const sizeNonce = newSizeNonce();
     try {
       if (destError) throw new Error(destError);
+      if (this.databases.isErasing(db.id)) throw new Error("the data of this database is being erased");
       const r = await this.agentWs.sendCommand(
         db.serverId,
         buildBackupScript(this.toSpec(db), filename, dest, sizeNonce, ((b) => (b !== undefined ? { deadlineSec: b } : {}))(dispatchBudget(limit.deadlineAt))),

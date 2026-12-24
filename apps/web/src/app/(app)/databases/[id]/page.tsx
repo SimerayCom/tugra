@@ -3,7 +3,7 @@
 import { usableDestinations } from "../../../../lib/destinations";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Trash2, LayoutDashboard, ScrollText, Activity, DatabaseBackup, Settings2, Rocket, RotateCw, Play, Square, Terminal, Pencil, Copy, X, Database as DatabaseIcon, CloudUpload } from "lucide-react";
+import { Trash2, Eraser, LayoutDashboard, ScrollText, Activity, DatabaseBackup, Settings2, Rocket, RotateCw, Play, Square, Terminal, Pencil, Copy, X, Database as DatabaseIcon, CloudUpload } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, databaseIconUrl } from "../../../../lib/api";
@@ -116,6 +116,18 @@ export default function DatabaseDetailPage() {
     if (!db || del.isPending) return; // guard both entry points (header "…" menu + Settings Danger-zone card) against a double-fire
     keepVolume.current = false;
     if (await confirm({ title: t("databases.delete"), body: t("databases.deleteConfirm"), danger: true, confirmText: db.name, checkbox: { label: t("databases.keepVolume"), ref: keepVolume } })) del.mutate();
+  };
+  const reset = useMutation({
+    mutationFn: (name: string) => api.resetDatabase(id, name),
+    onSuccess: (d) => toast(d.status === "RUNNING" ? t("databases.resetDone") : t("databases.resetNotStarted"), d.status === "RUNNING" ? "success" : "error"),
+    onError: (e) => toast(errMsg(e), "error"),
+    onSettled: invalidate,
+  });
+  const confirmAndReset = async () => {
+    if (!db || reset.isPending) return;
+    const last = backups.find((b) => b.status === "SUCCESS");
+    const backup = !db.backupSupported ? "" : `\n\n${last ? t("databases.resetLastBackup", { time: formatDateTime(last.createdAt) }) : t("databases.resetNoBackup")}`;
+    if (await confirm({ title: t("databases.resetTitle"), body: `${t("databases.resetConfirm")}${backup}`, danger: true, confirmLabel: t("databases.resetAction"), confirmText: db.name })) reset.mutate(db.name);
   };
   // backupNow returns once the run has finished: report the outcome (a FAILED run is a 201, not an HTTP error).
   const backupNow = useMutation({
@@ -424,6 +436,14 @@ export default function DatabaseDetailPage() {
           <div style={{ marginTop: 16 }}>
             <TagsCard tags={db.tags} canWrite={db.canWrite} onSave={(next) => tags.mutate(next)} saving={tags.isPending} />
           </div>
+          {db.status !== "NEW" && (
+            <div style={{ marginTop: 16 }}>
+              <SectionCard title={t("databases.resetTitle")} desc={t("databases.resetDesc")} style={{ marginBottom: 0, borderColor: "var(--c-r)" }}>
+                <Btn icon={Eraser} variant="dangerGhost" loading={reset.isPending} disabled={db.pitrEnabled || isDbTransitional(db.status)} onClick={() => void confirmAndReset()}>{t("databases.resetAction")}</Btn>
+                {db.pitrEnabled && <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--c-tx3)" }}>{t("databases.resetPitr")}</p>}
+              </SectionCard>
+            </div>
+          )}
           <div style={{ marginTop: 16 }}>
             <SectionCard title={t("databases.dangerDeleteTitle")} desc={t("databases.dangerDeleteDesc")} style={{ marginBottom: 0, borderColor: "var(--c-r)" }}>
               <Btn icon={Trash2} variant="dangerGhost" loading={del.isPending} onClick={() => void confirmAndDelete()}>{t("databases.delete")}</Btn>

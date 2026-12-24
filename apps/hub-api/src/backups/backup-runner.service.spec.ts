@@ -14,7 +14,7 @@ import { sized } from "./size-fixture";
 const noAlerts = () =>
   ({ shouldNotifyFailure: jest.fn().mockResolvedValue(true), recover: jest.fn().mockResolvedValue(false) }) as unknown as BackupAlertsService;
 /** Databases stub for the backup/prune paths that never touch the throwaway seam. */
-const noDbs = () => ({}) as unknown as DatabasesService;
+const noDbs = (erasing = false) => ({ isErasing: () => erasing }) as unknown as DatabasesService;
 
 const db = {
   id: "db1", name: "shop", teamId: "t1", serverId: "s1", engine: "POSTGRES",
@@ -500,7 +500,7 @@ describe("BackupRunnerService.verifyBackup — restore-verify drill", () => {
       if (opts.provisionFails) throw new ServiceUnavailableException("could not provision the verification target — try again");
       return fn(ephDb);
     });
-    const databases = { withSystemThrowaway } as unknown as DatabasesService;
+    const databases = { withSystemThrowaway, isErasing: () => false } as unknown as DatabasesService;
     const alerts = { shouldNotifyFailure: jest.fn().mockResolvedValue(true), recover: jest.fn().mockResolvedValue(false) } as unknown as BackupAlertsService;
     const svc = new BackupRunnerService(
       prisma,
@@ -667,5 +667,34 @@ describe("BackupRunnerService.runBackup — a caller's deadline (a project move'
     expect(commandTimeoutMs(1_000_000, undefined)).toBe(1_000_000);
     expect(commandTimeoutMs(1_000_000, 10)).toBe(70_000);
     expect(commandTimeoutMs(50_000, 10)).toBe(50_000);
+  });
+});
+
+describe("BackupRunnerService while the database's data is being erased", () => {
+  const setup = () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = {
+      database: { findUnique: jest.fn().mockResolvedValue(db) },
+      backup: { create: jest.fn().mockResolvedValue({ id: "b1" }), update, findUnique: jest.fn().mockResolvedValue({ id: "b1" }), findMany: jest.fn().mockResolvedValue([]), delete: jest.fn() },
+      restore: { create: jest.fn().mockResolvedValue({ id: "r1" }), update },
+    } as unknown as PrismaService;
+    const send = jest.fn();
+    const crypto = { decrypt: () => JSON.stringify({ username: "u", password: "p", database: "d" }) } as unknown as CryptoService;
+    const svc = new BackupRunnerService(prisma, { log: jest.fn() } as unknown as AuditService, crypto, { sendCommand: send } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService, noAlerts(), noDbs(true));
+    return { svc, update, send };
+  };
+
+  it("a backup is recorded as failed with the reason and never runs", async () => {
+    const t = setup();
+    await t.svc.runBackup("db1", "u1");
+    expect(t.send).not.toHaveBeenCalled();
+    expect(t.update.mock.calls[0][0].data).toMatchObject({ status: "FAILED", errorTail: expect.stringContaining("being erased") });
+  });
+
+  it("a restore is recorded as failed, answers 409 and never runs", async () => {
+    const t = setup();
+    await expect(t.svc.runRestore({ db: db as never, command: "cmd", kind: "RESTORE" as never, createdBy: "u1", backupId: "bk", auditAction: "database.restore" })).rejects.toMatchObject({ status: 409 });
+    expect(t.send).not.toHaveBeenCalled();
+    expect(t.update.mock.calls[0][0].data).toMatchObject({ status: "FAILED" });
   });
 });

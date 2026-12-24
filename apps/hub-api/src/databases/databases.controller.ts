@@ -22,6 +22,8 @@ import { DatabaseLogStreamGuard } from "./log-stream.guard";
 import {
   CloneDatabaseInput,
   CloneDatabaseSchema,
+  ResetDatabaseInput,
+  ResetDatabaseSchema,
   CreateDatabaseInput,
   CreateDatabaseSchema,
   SetDatabaseEnvInput,
@@ -265,6 +267,15 @@ export class DatabasesController {
   ) {
     await this.databases.setVolumes(user.userId, id, body.volumes);
     return { ok: true };
+  }
+
+  @Post(":id/reset")
+  @RequireScopes("delete") // drops the data, as a delete does
+  @HttpCode(200)
+  @ApiZodBody(ResetDatabaseSchema)
+  @ApiZodResponse(DatabaseViewSchema)
+  reset(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(ResetDatabaseSchema)) body: ResetDatabaseInput) {
+    return this.databases.reset(user.userId, id, body.confirm);
   }
 
   @Post(":id/clone")

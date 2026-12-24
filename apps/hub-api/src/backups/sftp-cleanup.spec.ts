@@ -79,7 +79,7 @@ describe("SFTP .part sweep by the runners", () => {
       throw new Error("agent disconnected");
     });
     const db = { id: "db1", engine: "REDIS", serverId: "s1", teamId: "t", backupDestinationId: "d1", backupRetention: 7 };
-    const runner = new BackupRunnerService({ database: { findUnique: async () => db }, backup } as never, quiet as never, { decrypt: () => "{}" } as never, { sendCommand: send } as never, quiet as never, quiet as never, {} as never);
+    const runner = new BackupRunnerService({ database: { findUnique: async () => db }, backup } as never, quiet as never, { decrypt: () => "{}" } as never, { sendCommand: send } as never, quiet as never, quiet as never, { isErasing: () => false } as never);
     jest.spyOn(runner, "destinationSpecById").mockResolvedValue(dest);
     jest.spyOn(runner, "toSpec").mockReturnValue({ id: "db1", engine: "REDIS", image: "redis:7", port: 6379, hostPort: null, credentials: { username: "u", password: "p", database: "0" } });
     for (let i = 1; i <= 2; i++) {

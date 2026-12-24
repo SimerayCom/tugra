@@ -27,6 +27,8 @@ import {
   DB_CONFIG_MAX_BYTES,
   supportsConfigFile,
   buildDbRemoveScript,
+  buildDbResetScript,
+  parseDbReset,
   buildDbStopScript,
   connectionInfo,
   reservedDbEnvKeys,
@@ -53,6 +55,8 @@ import { LOG_TAIL_ALL, logFileName } from "../common/log-download";
 import { normalizeTags } from "../common/tags";
 import type { CreateDatabaseInput, SetDatabaseLimitsInput } from "./dto";
 import { teamHiddenByConfinement } from "../common/team-confinement";
+import { IMPORT_TASK_ACTIVE, ORPHAN_MS, PROJECT_MOVE_ACTIVE, RUN_ACTIVE, VOLUME_TRANSFER_ACTIVE } from "../in-flight/in-flight.service";
+import { TERMINAL_RUN_STATUSES } from "../migration-runs/core/run-contract";
 
 const PROVISION_TIMEOUT_MS = 300_000; // image pull can be slow
 
@@ -136,6 +140,7 @@ export interface ReapOutcome {
   reason?: "agent" | "links";
 }
 const REAP_TIMEOUT_MS = 120_000; // rm -rf of a seeded multi-GB volume + up to 64 GiB of staged WAL
+const RESET_TIMEOUT_MS = 120_000;
 
 // A clone returns the new database as a flat view (so RedactSecretsInterceptor, which only nulls top-level
 // fields, masks its credentials for scope-limited PATs) plus the non-fatal warnings the UI surfaces.
@@ -521,6 +526,14 @@ export class DatabasesService {
     return () => this.maintenance.delete(id);
   }
 
+  /** Databases whose data is being erased right now. A backup or restore records its row first and looks here second, and {@link reset} the
+   *  other way round, so one of the two always sees the other. */
+  private readonly erasing = new Set<string>();
+
+  isErasing(id: string): boolean {
+    return this.erasing.has(id);
+  }
+
   isUnderMaintenance(id: string): boolean {
     return this.maintenance.has(id);
   }
@@ -732,6 +745,72 @@ export class DatabasesService {
     } finally {
       release();
     }
+  }
+
+  /**
+   * Erase the data and start the database empty, with the same login, address, settings and links, so nothing that connects to it changes. The
+   * backups stay. Refused where an empty volume would not do that: with point-in-time recovery on (the archived WAL belongs to the old
+   * cluster), for a database that runs with what it had on the platform it was taken over from, and for a PostgreSQL 18 whose data is not in
+   * the managed volume.
+   */
+  async reset(userId: string, id: string, confirm: string): Promise<DatabaseView> {
+    const db = await this.requireWrite(userId, id);
+    if (confirm !== db.name) throw new BadRequestException("the name does not match this database");
+    const release = this.acquireMaintenance(id);
+    let updated: Database;
+    try {
+      const cur = (await this.prisma.database.findUnique({ where: { id } })) ?? db;
+      if (cur.status === DbStatus.NEW) throw new ConflictException("this database was never started: it has no data yet");
+      if (cur.pitrEnabled) throw new ConflictException("turn point-in-time recovery off first: its archive belongs to the data that would be erased");
+      if (cur.runSpecEnc || pgDataLayout(cur) === "legacy-anon") throw new ConflictException("this database does not keep its data in a volume Tugra created: create a new database instead");
+      if (!this.agentWs.isOnline(cur.serverId)) throw new ServiceUnavailableException("agent offline");
+      this.erasing.add(id);
+      await this.assertNothingUsesData(cur);
+      const r = await this.agentWs.sendCommand(cur.serverId, buildDbResetScript(cur), "database", RESET_TIMEOUT_MS).then(
+        (x) => parseDbReset(x.output),
+        () => "failed" as const,
+      );
+      if (r === "linked") throw new ConflictException("this database's volume points at data another platform created: create a new database instead");
+      if (r === "shared") throw new ConflictException("another container or volume uses this database's volume");
+      if (r === "unsure") throw new ConflictException("Docker did not answer on the server; nothing was changed");
+      await this.audit.log({ actor: userId, action: "database.reset", target: id, meta: { result: r } });
+      if (r === "failed") {
+        // the container may be gone while the data is still there, or the command may still be at work: a second reset finishes it
+        await this.prisma.database.update({ where: { id }, data: { status: DbStatus.FAILED } });
+        throw new ServiceUnavailableException("the server did not confirm that the data is erased: wait a minute, then erase it again. Starting the database keeps what is still there");
+      }
+      updated = await this.provisionRow(cur, userId);
+    } finally {
+      this.erasing.delete(id);
+      release();
+    }
+    return this.view(updated, (await this.access.teamRole(userId, db.teamId))!, true);
+  }
+
+  /**
+   * Refuse while something reads or writes this database's data: a running backup would be cut short, a restore would write the old data into
+   * the empty database after it was reported erased, a project move or a migration holds it stopped or fills it.
+   */
+  private async assertNothingUsesData(db: Database): Promise<void> {
+    const since = (ms: number) => ({ status: { in: [...RUN_ACTIVE] }, createdAt: { gt: new Date(Date.now() - ms) } });
+    const [backup, base, restore] = await Promise.all([
+      this.prisma.backup.count({ where: { databaseId: db.id, ...since(ORPHAN_MS.runner) } }),
+      this.prisma.baseBackup.count({ where: { databaseId: db.id, ...since(ORPHAN_MS.runner) } }),
+      this.prisma.restore.count({ where: { OR: [{ databaseId: db.id }, { targetDatabaseId: db.id }], ...since(ORPHAN_MS.pitr) } }),
+    ]);
+    if (backup || base) throw new ConflictException("a backup of this database is running: wait until it is done");
+    if (restore) throw new ConflictException("a restore of this database is running: wait until it is done");
+    const moves = await this.prisma.projectMove.count({ where: { phase: { in: PROJECT_MOVE_ACTIVE }, OR: [{ sourceServerId: db.serverId }, { targetServerId: db.serverId }] } });
+    if (moves) throw new ConflictException("a project is being moved from or to this server: wait until it is done");
+    // the import that created this database, and the migration run it belongs to, whatever step it waits at
+    const ops = [...new Set((await this.prisma.bulkTask.findMany({ where: { resourceId: db.id }, select: { opId: true } })).map((t) => t.opId))];
+    if (ops.length === 0) return;
+    const [tasks, transfers, runs] = await Promise.all([
+      this.prisma.bulkTask.count({ where: { opId: { in: ops }, status: { in: [...IMPORT_TASK_ACTIVE] }, operation: { createdAt: { gt: new Date(Date.now() - ORPHAN_MS.import) } } } }),
+      this.prisma.migrationVolumeTransfer.count({ where: { opId: { in: ops }, state: { in: VOLUME_TRANSFER_ACTIVE } } }),
+      this.prisma.migrationRun.count({ where: { dryRun: false, status: { notIn: [...TERMINAL_RUN_STATUSES] }, OR: [{ opId: { in: ops } }, { opHistory: { hasSome: ops } }] } }),
+    ]);
+    if (tasks || transfers || runs) throw new ConflictException("the import or migration that brought this database is not finished yet: finish or abort it first");
   }
 
   /** Removal core (no RBAC): refuse while apps link it, tear the container/volumes down, delete the row, audit.
