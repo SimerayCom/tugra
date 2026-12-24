@@ -239,6 +239,8 @@ export interface PostCreateConfig {
    *  whose git submodules are fetched (the build fields create can't carry). setBuild is a FULL replace, so they all live in
    *  this ONE input (never two calls), next to the build fields the create already carried. */
   build?: SetBuildInput;
+  /** Build arguments of the created app (the commands of a Railpack app). */
+  buildArgs?: Record<string, string>;
   /** `setSource`: a compose app from a repository whose git submodules are fetched (it has no build settings). */
   composeSubmodules?: true;
   /** `setCustomLabels` — the filtered, Tugra-safe subset of the source's container labels. */
@@ -363,22 +365,25 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
   }
 
   if (app.gitSubmodules && build.source === "COMPOSE" && app.git?.url && !opt(app.composeFile)) out.composeSubmodules = true;
-  // the commands the source's builder runs in place of the ones it finds in the repository
+  // the commands the source's builder runs in place of the ones it finds in the repository: Nixpacks has a setting for each, Railpack reads a variable
   const commands: { nixpacksInstallCmd?: string; nixpacksBuildCmd?: string; nixpacksStartCmd?: string } = {};
-  if (app.ownCommands && isGit) {
-    if (build.buildType === "NIXPACKS") {
-      const cmds = [["nixpacksInstallCmd", app.installCommand], ["nixpacksBuildCmd", app.buildCommand], ["nixpacksStartCmd", app.startCommand]] as const;
-      const bad = cmds.filter(([k, v]) => {
-        const cmd = v?.trim();
-        if (!cmd) return false;
-        const ok = SetBuildSchema.safeParse({ buildType: "NIXPACKS", [k]: cmd }).success;
-        if (ok) commands[k] = cmd;
-        return !ok;
-      });
-      if (bad.length) skip("buildCommands", why("build_commands"));
-    } else if (build.buildType === "RAILPACK") {
-      skip("buildCommands", why("build_commands_railpack"));
+  if (app.ownCommands && isGit && (build.buildType === "NIXPACKS" || build.buildType === "RAILPACK")) {
+    const all = [
+      ["nixpacksInstallCmd", "RAILPACK_INSTALL_CMD", app.installCommand],
+      ["nixpacksBuildCmd", "RAILPACK_BUILD_CMD", app.buildCommand],
+      ["nixpacksStartCmd", "RAILPACK_START_CMD", app.startCommand],
+    ] as const;
+    const vars: Record<string, string> = {};
+    let refused = false;
+    for (const [key, name, v] of all) {
+      const cmd = v?.trim();
+      if (!cmd) continue;
+      if (!SetBuildSchema.safeParse({ buildType: "NIXPACKS", [key]: cmd }).success) refused = true;
+      else if (build.buildType === "NIXPACKS") commands[key] = cmd;
+      else vars[name] = cmd;
     }
+    if (Object.keys(vars).length) out.buildArgs = vars;
+    if (refused) skip("buildCommands", why("build_commands"));
   }
   if ((app.gitSubmodules || app.gitLfs || Object.keys(commands).length) && isGit) {
     const parsed = SetBuildSchema.safeParse({

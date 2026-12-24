@@ -64,7 +64,7 @@ function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref:
   const access = { requirePermission: jest.fn().mockResolvedValue(undefined) };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const importer = { openSession: jest.fn().mockResolvedValue({ source, session: { id: "sess-1", teamId: "team-1", ...(over.session ?? {}) } }) };
-  const apps = { create: jest.fn().mockResolvedValue({ id: "app-new", name: "web" }), setVolumes: jest.fn().mockResolvedValue(undefined), setBuild: jest.fn().mockResolvedValue(undefined), setSource: jest.fn().mockResolvedValue({ warnings: [] }), setWatchPaths: jest.fn().mockResolvedValue(undefined), setAutoDeploy: jest.fn().mockResolvedValue(undefined), setLimits: jest.fn().mockResolvedValue(undefined), setContainerCommand: jest.fn().mockResolvedValue(undefined), setClusterConfig: jest.fn().mockResolvedValue(undefined), setExtraDomains: jest.fn().mockResolvedValue(undefined), setDomainOptions: jest.fn().mockResolvedValue(undefined), setContainerPort: jest.fn().mockResolvedValue(undefined), setExtraPorts: jest.fn().mockResolvedValue(undefined), setServiceDomains: jest.fn().mockResolvedValue(undefined), setRedirects: jest.fn().mockResolvedValue(undefined), setBasicAuth: jest.fn().mockResolvedValue(undefined), setCustomLabels: jest.fn().mockResolvedValue(undefined), setHealthCheck: jest.fn().mockResolvedValue(undefined), setRestartPolicy: jest.fn().mockResolvedValue(undefined), setDockerOptions: jest.fn().mockResolvedValue(undefined), setDeployHooks: jest.fn().mockResolvedValue(undefined) };
+  const apps = { create: jest.fn().mockResolvedValue({ id: "app-new", name: "web" }), setVolumes: jest.fn().mockResolvedValue(undefined), setBuildArgs: jest.fn(async () => undefined), setBuild: jest.fn().mockResolvedValue(undefined), setSource: jest.fn().mockResolvedValue({ warnings: [] }), setWatchPaths: jest.fn().mockResolvedValue(undefined), setAutoDeploy: jest.fn().mockResolvedValue(undefined), setLimits: jest.fn().mockResolvedValue(undefined), setContainerCommand: jest.fn().mockResolvedValue(undefined), setClusterConfig: jest.fn().mockResolvedValue(undefined), setExtraDomains: jest.fn().mockResolvedValue(undefined), setDomainOptions: jest.fn().mockResolvedValue(undefined), setContainerPort: jest.fn().mockResolvedValue(undefined), setExtraPorts: jest.fn().mockResolvedValue(undefined), setServiceDomains: jest.fn().mockResolvedValue(undefined), setRedirects: jest.fn().mockResolvedValue(undefined), setBasicAuth: jest.fn().mockResolvedValue(undefined), setCustomLabels: jest.fn().mockResolvedValue(undefined), setHealthCheck: jest.fn().mockResolvedValue(undefined), setRestartPolicy: jest.fn().mockResolvedValue(undefined), setDockerOptions: jest.fn().mockResolvedValue(undefined), setDeployHooks: jest.fn().mockResolvedValue(undefined) };
   const gitSources = { upsertForImport: over.upsert ?? jest.fn().mockResolvedValue("gs-new") };
   // Visibility resolver: tests that exercise linking inject rows; default = nothing resolved (apps are created unlinked).
   const gitLinks = { resolve: over.gitLinkRows ?? jest.fn().mockResolvedValue(new Map()) };
@@ -659,6 +659,15 @@ describe("ImportExecutorService — post-create setters (L2-APPLY)", () => {
     const un = lastResult(h2).result.postCreate!.unmapped as Array<{ field: string; reasonCode?: string }>;
     expect(un).toEqual(expect.arrayContaining([expect.objectContaining({ field: "gitSubmodules", reasonCode: "dokploy_submodules" })]));
     expect(lastResult(h2).result.postCreate!.applied).not.toContain("gitSubmodules");
+  });
+
+  it("a Railpack app's own commands reach the app's build arguments", async () => {
+    const base = fleet();
+    const f: ForeignFleet = { ...base, databases: [], apps: [{ ...base.apps[0], buildPack: "railpack", ownCommands: true, startCommand: "node a.js" } as never] };
+    const h = harness({ fleet: f });
+    await run(h, f);
+    expect(h.apps.setBuildArgs).toHaveBeenCalledWith("user-1", "app-new", { RAILPACK_START_CMD: "node a.js" });
+    expect(lastResult(h).result.postCreate!.applied).toContain("buildCommands");
   });
 
   it("the builder's own commands reach the app's build settings, and are named when the call is refused", async () => {

@@ -274,9 +274,17 @@ describe("foreignAppToPostCreateConfig", () => {
     expect(one.build).toMatchObject({ nixpacksStartCmd: "node a.js" });
     expect(one.build).not.toHaveProperty("nixpacksBuildCmd");
     expect(one.unmapped.map((u) => [u.field, u.reasonCode])).toEqual([["buildCommands", "build_commands"]]);
-    const rail = foreignAppToPostCreateConfig(base({ buildPack: "railpack", git: { url: "g" }, ownCommands: true, startCommand: "node a.js" }));
-    expect(rail.build).toBeUndefined();
-    expect(rail.unmapped.map((u) => [u.field, u.reasonCode])).toEqual([["buildCommands", "build_commands_railpack"]]);
+  });
+
+  it("the commands of a Railpack app go to the variables Railpack reads them from", () => {
+    const at = (o: Partial<ForeignApp>) => foreignAppToPostCreateConfig(base({ buildPack: "railpack", git: { url: "g" }, ownCommands: true, ...o }));
+    expect(at({ installCommand: "npm ci", buildCommand: "npm run b", startCommand: "node a.js" })).toEqual({
+      buildArgs: { RAILPACK_INSTALL_CMD: "npm ci", RAILPACK_BUILD_CMD: "npm run b", RAILPACK_START_CMD: "node a.js" },
+      unmapped: [],
+    });
+    const bad = at({ buildCommand: "a\nb", startCommand: "node a.js" });
+    expect(bad.buildArgs).toEqual({ RAILPACK_START_CMD: "node a.js" });
+    expect(bad.unmapped.map((u) => [u.field, u.reasonCode])).toEqual([["buildCommands", "build_commands"]]);
   });
 
   it("Git LFS goes to the build settings too, alone or with the submodules", () => {
