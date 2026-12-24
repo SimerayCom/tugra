@@ -84,3 +84,6 @@ export const volField: React.CSSProperties = {
   fontSize: 12,
   fontFamily: "inherit",
 };
+
+/** The stored compose path that means "not chosen": the deploy finds the file (hub: deploy/compose-files.ts). */
+export const AUTO_COMPOSE_PATH = "docker-compose.yml";

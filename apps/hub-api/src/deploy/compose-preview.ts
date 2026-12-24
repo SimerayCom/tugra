@@ -18,6 +18,7 @@ import { renderGuardSteps } from "./compose-render-guard";
 import { RENDER_IMAGE_PRELUDE, renderInContainerExpr, symlinkGuardSteps } from "./compose-git";
 import { renderedPayloadSteps } from "./compose-render";
 import { composeProject, isGitCompose } from "./compose-script";
+import { composeFileDiscoverySteps, isAutoComposePath, NO_COMPOSE_FILE_MESSAGE, forFoundComposeFile } from "./compose-files";
 
 /** The endpoint response. `resolvedCompose` is the REDACTED text; variables are shown unresolved. */
 export const ComposePreviewResultSchema = z.object({
@@ -27,6 +28,8 @@ export const ComposePreviewResultSchema = z.object({
   redactions: z.number().int(),
   warnings: z.array(z.string()),
   generatedAt: z.string(),
+  /** Git stack with no chosen path: the file that was found and rendered. */
+  composeFile: z.string().optional(),
 });
 export type ComposePreviewResult = z.infer<typeof ComposePreviewResultSchema>;
 
@@ -62,17 +65,21 @@ export function buildComposePreviewScript(app: AppSpec): string {
   if (isGitCompose(app)) {
     const clone = `${pv}/c`;
     const rel = (app.composePath as string).replace(/^\/+/, "");
+    const discover = isAutoComposePath(app.composePath);
+    const fileExpr = discover ? '"$CLONE/$TUGRA_CF"' : shq(`${clone}/${rel}`);
+    const render = (fileWord: string | null) => `TUGRA_R=$(${renderInContainerExpr(app, { envPath: `${pv}/env`, prefix: "", mlFlags: "", clone, file: `${clone}/${rel}`, fileWord, noInterpolate: true, stderr: '"$PV/err"' })}) || ${fail}`;
     lines.push(
       `CLONE=${shq(clone)}`,
       ...gitCloneSteps(app, clone), // hub-built cuid path: no metacharacters (same as the deploy clone)
       ...symlinkGuardSteps(),
       // Same static pre-check as the deploy render: nothing is read by `config` before it passes. Its reason (a fixed
       // vocabulary) rides the same error marker as a compose error.
-      ...renderGuardSteps('$CLONE', shq(`${clone}/${rel}`)).map((l, i) => (i === 1 ? `tugra_render_guard "$CLONE" ${shq(`${clone}/${rel}`)} >"$PV/err" 2>&1 || ${fail}` : l)),
+      ...(discover ? composeFileDiscoverySteps(`{ echo ${shq(NO_COMPOSE_FILE_MESSAGE)} >"$PV/err"; ${fail}; }`) : []),
+      ...renderGuardSteps('$CLONE', fileExpr).map((l, i) => (i === 1 ? `tugra_render_guard "$CLONE" ${fileExpr} >"$PV/err" 2>&1 || ${fail}` : l)),
       // The preview of a git stack renders in the same isolated throwaway container as the deploy (only the checkout and an empty trusted dotenv mounted, read-only, no network, no socket).
       `: > ${shq(`${pv}/env`)}`,
       ...RENDER_IMAGE_PRELUDE,
-      `TUGRA_R=$(${renderInContainerExpr(app, { envPath: `${pv}/env`, prefix: "", mlFlags: "", clone, file: `${clone}/${rel}`, noInterpolate: true, stderr: '"$PV/err"' })}) || ${fail}`,
+      discover ? forFoundComposeFile(render) : render(null),
     );
   } else {
     lines.push(
@@ -113,6 +120,7 @@ export function classifyPreviewError(raw: string): string {
   // sanitized to a safe charset and is the repo's own text).
   const large = /^TUGRA: (the rendered compose is \d{1,12} bytes, above the limit of \d{1,12} bytes)$/m.exec(raw);
   if (large) return large[1]!;
+  if (raw.includes(NO_COMPOSE_FILE_MESSAGE)) return NO_COMPOSE_FILE_MESSAGE.slice("TUGRA: ".length);
   const g = /TUGRA_GUARD: ([^\n]{1,200})/.exec(raw);
   if (g) return `the compose was refused before rendering: ${g[1]}`;
   if (/env[_ -]?file|dotenv|failed to read|no such file|permission denied|unexpected character|\.env\b/i.test(raw)) {

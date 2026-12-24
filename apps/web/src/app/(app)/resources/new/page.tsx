@@ -150,7 +150,7 @@ function Wizard() {
   const [dockerfileText, setDockerfileText] = useState("");
   // Docker Compose source: paste the YAML, or point at a compose file in a git repo (composePath).
   const [composeMode, setComposeMode] = useState<"paste" | "git">("paste");
-  const [composePath, setComposePath] = useState("docker-compose.yml");
+  const [composePath, setComposePath] = useState(""); // empty = found in the repository
   const [hostPort, setHostPort] = useState("");
   const [hostPortLoopback, setHostPortLoopback] = useState(NEW_APP_HOST_PORT_LOCAL);
   const [containerPort, setContainerPort] = useState("");
@@ -586,7 +586,7 @@ function Wizard() {
                             <TextInput value={gitBranch} onChange={(e) => setGitBranch(e.target.value)} placeholder="main" />
                           </Field>
                           <Field label={t("apps.composePath")} hint={t("apps.composePathHint")}>
-                            <TextInput value={composePath} onChange={(e) => setComposePath(e.target.value)} placeholder="docker-compose.yml" />
+                            <TextInput value={composePath} onChange={(e) => setComposePath(e.target.value)} placeholder={t("apps.composePathAuto")} />
                           </Field>
                         </>
                       )}

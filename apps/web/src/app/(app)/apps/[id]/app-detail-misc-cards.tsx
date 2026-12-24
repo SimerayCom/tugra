@@ -24,7 +24,7 @@ import { cropToPngBase64 } from "../../../../lib/icon";
 import { TERMINAL_PRE_STYLE } from "../../../../lib/terminal-theme";
 import { type Application, type ComposePreviewResult, type Deployment, type PrProvider, type ScheduledTask } from "../../../../lib/types";
 import { linkKindText } from "./app-links-menu";
-import { envField, taskRunColor } from "./app-detail-shared";
+import { AUTO_COMPOSE_PATH, envField, taskRunColor } from "./app-detail-shared";
 import { formatDateTime } from "../../../../lib/format-time";
 
 /** At-a-glance summary for a non-compose app's Overview tab: the live URL plus a compact stat grid
@@ -245,6 +245,7 @@ export function ComposePreviewPanel({ id }: { id: string }) {
             {state.result.services.map((svc) => (
               <Badge key={svc}>{svc}</Badge>
             ))}
+            {state.result.composeFile && <span className="mono">{t("apps.composePreviewFile", { file: state.result.composeFile })}</span>}
             {state.result.redactions > 0 && <span>{t("apps.composePreviewRedactions", { count: state.result.redactions })}</span>}
             <div style={{ flex: 1 }} />
             <Btn variant="ghost" onClick={() => void copyText(state.result.resolvedCompose).then((ok) => ok && toast(t("apps.copy"), "success"))}>{t("apps.composePreviewCopy")}</Btn>
@@ -273,7 +274,10 @@ export function GitComposeSourceCard({ app }: { app: Application }) {
   const rows: { label: string; value: string }[] = [
     { label: t("apps.gitUrl"), value: app.gitUrl ?? "—" },
     { label: t("apps.branch"), value: app.gitBranch ?? "main" },
-    { label: t("apps.composePath"), value: app.composePath ?? "docker-compose.yml" },
+    {
+      label: t("apps.composePath"),
+      value: (app.composePath ?? AUTO_COMPOSE_PATH) !== AUTO_COMPOSE_PATH ? app.composePath! : app.composeFileUsed ? `${t("apps.composePathAuto")} (${app.composeFileUsed})` : t("apps.composePathAuto"),
+    },
   ];
   return (
     <>

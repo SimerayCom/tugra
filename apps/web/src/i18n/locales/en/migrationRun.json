@@ -2066,7 +2066,7 @@
       "privileged": "{count} apps run privileged or use the Docker socket: {items}.",
       "privilegedHint": "Importing them needs an explicit acknowledgement. Accepting here records that you know.",
       "composePath": "The compose file path is unknown for {items}.",
-      "composePathHint": "Tugra looks for docker-compose.yml at the repository root. Set the path in the app's Git settings if it lives elsewhere.",
+      "composePathHint": "Tugra looks for docker-compose.yml, compose.yaml, compose.yml or docker-compose.yaml at the repository root. Set the path in the app's Git settings if it lives elsewhere.",
       "dbCreds": "No credentials were found for {items}.",
       "dbCredsHint": "Connection strings of the apps that use these databases must be rewritten by hand.",
       "dbVersion": "The version of {items} is not known.",

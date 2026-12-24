@@ -2287,6 +2287,8 @@ export interface Application {
   outputDir: string | null;
   composeFile: string | null;
   composePath: string | null;
+  /** Automatic compose path only: the file the serving deploy found. */
+  composeFileUsed?: string;
   /** A compose project adopted in place from the server (host paths; writer-only). null = Tugra's own compose. */
   composeAdopt?: { project: string; workingDir: string; files: string[]; services: { name: string; image: string; ports: number[] }[] } | null;
   healthCmd: string | null;
@@ -3281,6 +3283,8 @@ export interface ComposePreviewResult {
   redactions: number;
   warnings: string[];
   generatedAt: string;
+  /** Git stack with an automatic compose path: the file that was rendered. */
+  composeFile?: string;
 }
 
 // ── App move (relocate an app + its data to another server) ──

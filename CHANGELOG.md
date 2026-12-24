@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Log drains reach Amazon CloudWatch Logs** (or a compatible service): region, log group and an access key; the group must exist, streams are created per server and container.
 - **HTTP, Loki, Datadog and OTLP log drains take custom request headers**, such as an API key or a dataset. Values are stored encrypted and never shown again. Both need the server's agent to be updated.
 - **Dockerfile without Git:** create an app from a pasted Dockerfile (*New resource*, or `POST /apps` with `source: "GIT"` and `inlineDockerfile`), edit it, deploy and roll back with no repository. The build starts in an empty directory, so only `COPY --from` and `ADD <url>` bring files in. The Coolify import carries these apps instead of skipping them.
+- **Compose apps from Git find their file.** With no compose path set, a repository that has `compose.yaml`, `compose.yml` or `docker-compose.yaml` now deploys (`docker-compose.yml` still wins when it exists). The deploy log, the source settings and the compose preview say which file was used; a path you set yourself is used exactly as given.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

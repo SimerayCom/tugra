@@ -34,6 +34,7 @@ import { publishArtifactSteps } from "./lifecycle-script";
 import { composeRestartServices } from "./compose-restart";
 import { composeEnv, trustedDotenv } from "./compose-env";
 import { renderGuardSteps } from "./compose-render-guard";
+import { composeFileDiscoverySteps, composeFileNote, isAutoComposePath, NO_COMPOSE_FILE_MESSAGE, forFoundComposeFile, type ComposeFileChoice } from "./compose-files";
 import { COMPOSE_RENDERED_MARKER, renderedPayloadSteps } from "./compose-render";
 import { composeHookDbNetworkOverride, composeHookPostSteps, composeHookPreSteps, type ComposeHookPlan } from "./compose-hooks";
 
@@ -69,7 +70,7 @@ export function symlinkGuardSteps(): string[] {
 /** Shared head: clone into `$CLONE`, run the symlink guard and the static pre-check, and write the hub's dotenv OUTSIDE the
  *  clone (always: an explicit trusted env file, empty when the app has none, and never a COMPOSE_* / DOCKER_* key in it).
  *  Used by both the render and up scripts so they produce an identical rendered config (same clone, same env → same sha). */
-function cloneAndEnvSteps(app: AppSpec): { lines: string[]; envArg: string; envPath: string; prefix: string; mlFlags: string; fits: boolean } {
+function cloneAndEnvSteps(app: AppSpec, file: string, discover: boolean): { lines: string[]; envArg: string; envPath: string; prefix: string; mlFlags: string; fits: boolean } {
   const clone = composeGitCloneDir(app);
   const env = app.env && typeof app.env === "object" ? app.env : {};
   // Literal / multiline variables ride the compose process environment instead of the interpolating `.env`. BOTH
@@ -84,7 +85,8 @@ function cloneAndEnvSteps(app: AppSpec): { lines: string[]; envArg: string; envP
     ...symlinkGuardSteps(),
     // Second line of defence: refuse BEFORE the render when the compose names `include:` or an env_file / extends / label_file
     // outside the checkout (see compose-render-guard.ts). The first is the isolation of the render itself (renderInContainer).
-    ...renderGuardSteps('$CLONE', shq(composeFileArg(app))),
+    ...(discover ? composeFileDiscoverySteps(`{ echo ${shq(NO_COMPOSE_FILE_MESSAGE)}; exit 1; }`) : []),
+    ...renderGuardSteps('$CLONE', discover ? '"$CLONE/$TUGRA_CF"' : shq(file)),
     `printf %s ${shq(envFileB64(trustedDotenv(plan.fileEnv)))} | base64 -d > ${envPath}`,
     `chmod 600 ${envPath}`,
     ...mlPrelude(plan.shell),
@@ -103,7 +105,7 @@ function cloneAndEnvSteps(app: AppSpec): { lines: string[]; envArg: string; envP
  */
 export function renderInContainerExpr(
   app: AppSpec,
-  o: { envPath: string; prefix: string; mlFlags: string; clone: string; file: string; noInterpolate?: boolean; stderr?: string },
+  o: { envPath: string; prefix: string; mlFlags: string; clone: string; file: string; /** The `-f` shell word, when it is not `file` itself (a found file in `file`'s directory). */ fileWord?: string | null; noInterpolate?: boolean; stderr?: string },
 ): string {
   const dir = shq(posix.dirname(o.file));
   const ro = (p: string) => `-v ${shq(`${p}:${p}:ro`)}`;
@@ -111,7 +113,7 @@ export function renderInContainerExpr(
     `${composeEnv(o.prefix)}docker run --rm --pull never --network none --read-only --tmpfs /tmp:rw,mode=1777,size=64m`,
     `--cap-drop ALL --security-opt no-new-privileges --security-opt label=disable --pids-limit 256 --memory 1g --label tugra.role=compose-render`,
     `${o.mlFlags ? `${o.mlFlags} ` : ""}-e HOME=/tmp -e DOCKER_CONFIG=/tmp/.docker ${ro(o.clone)} ${ro(o.envPath)} -w ${dir}`,
-    `--entrypoint docker "$TUGRA_AGENT_IMAGE" compose --project-directory ${dir} -p ${composeProject(app)} -f ${shq(o.file)} --env-file ${shq(o.envPath)} config ${o.noInterpolate ? "--no-interpolate " : ""}2>${o.stderr ?? "/dev/null"}`,
+    `--entrypoint docker "$TUGRA_AGENT_IMAGE" compose --project-directory ${dir} -p ${composeProject(app)} -f ${o.fileWord ?? shq(o.file)} --env-file ${shq(o.envPath)} config ${o.noInterpolate ? "--no-interpolate " : ""}2>${o.stderr ?? "/dev/null"}`,
   ].join(" ");
 }
 
@@ -127,11 +129,15 @@ export const RENDER_IMAGE_PRELUDE: string[] = [
  * deployment log (see stripRenderedMarkers).
  */
 export function buildComposeGitRenderScript(app: AppSpec): string {
-  const { lines, envPath, prefix, mlFlags, fits } = cloneAndEnvSteps(app);
+  const clone = composeGitCloneDir(app);
+  // With no chosen path the file is found in the checkout and rendered by the same command an explicit path gets.
+  const discover = isAutoComposePath(app.composePath);
+  const { lines, envPath, prefix, mlFlags, fits } = cloneAndEnvSteps(app, composeFileArg(app), discover);
+  const render = (fileWord: string | null) => `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone, file: composeFileArg(app), fileWord })})`;
   lines.push(
     ...RENDER_IMAGE_PRELUDE,
-    `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone: composeGitCloneDir(app), file: composeFileArg(app) })})`,
-    `[ -n "$TUGRA_RENDERED" ] || { echo "TUGRA: docker compose could not render ${sayName(composeFileArg(app))} — check the compose path and the file's validity"; exit 1; }`,
+    discover ? forFoundComposeFile(render) : render(null),
+    `[ -n "$TUGRA_RENDERED" ] || { echo "TUGRA: docker compose could not render ${discover ? `'${clone}/$TUGRA_CF'` : sayName(composeFileArg(app))} — check the compose path and the file's validity"; exit 1; }`,
     ...renderedPayloadSteps("TUGRA_RENDERED", (message) => `{ echo "${message}"; exit 1; }`),
   );
   const script = lines.join("\n");
@@ -158,8 +164,11 @@ export function buildComposeGitUpScript(
   noCache = false,
   hooks: ComposeHookPlan | null = null,
   renderedCompose: string | null = null,
+  found: ComposeFileChoice | null = null,
 ): string {
-  const { lines, envArg, envPath, prefix, mlFlags, fits } = cloneAndEnvSteps(app);
+  // The file the render step found and the hub validated: this script never looks for one itself.
+  const source = found ? `${composeGitCloneDir(app)}/${found.file}` : composeFileArg(app);
+  const { lines, envArg, envPath, prefix, mlFlags, fits } = cloneAndEnvSteps(app, source, false);
   const proj = composeProject(app);
   const art = composeArtifact(app);
   const file = art.next; // published (renamed into place + hashed) only after the deploy succeeded
@@ -173,8 +182,9 @@ export function buildComposeGitUpScript(
   const writeOverride = rows.length > 0 || restartServices.length > 0 || Object.keys(carry).length > 0 || netRawServices.length > 0;
   const overridePath = `${composeGitDir(app)}/override.yml`;
   lines.push(
+    ...(found ? [`echo ${shq(composeFileNote(found))}`] : []),
     ...RENDER_IMAGE_PRELUDE,
-    `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone: composeGitCloneDir(app), file: composeFileArg(app) })})`,
+    `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone: composeGitCloneDir(app), file: source })})`,
     `TUGRA_SHA=$(printf %s "$TUGRA_RENDERED" | sha256sum | cut -d' ' -f1)`,
     // TOCTOU lock: the repo must still render to exactly what the hub validated. A mismatch means the branch
     // moved (or the render was non-deterministic) between validation and run → refuse rather than run unvetted.

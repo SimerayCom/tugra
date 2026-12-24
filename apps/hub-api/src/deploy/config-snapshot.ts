@@ -37,6 +37,8 @@ export interface ConfigSnapshot {
   outputDir?: string | null;
   composeFile?: string | null;
   composePath?: string | null;
+  /** Git compose with no chosen path: the file the deploy found. A record of what ran, not a setting, so it is never diffed. */
+  composeFileUsed?: string;
   healthCmd?: string | null;
   memoryMb?: number | null;
   cpus?: number | null;

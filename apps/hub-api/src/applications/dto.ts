@@ -60,7 +60,7 @@ export const BASE_DIR = REPO_PATH.refine(
   "must be a clean relative subdirectory (no ./, trailing /, or .git)",
 );
 // COMPOSE-from-git: repo-relative path to the compose file in the clone (REPO_PATH charset — no leading /,
-// no `..`, no shell metacharacters) that must name a YAML file. Defaulted to docker-compose.yml server-side.
+// no `..`, no shell metacharacters) that must name a YAML file. Defaulted to docker-compose.yml server-side, which means "find it" (deploy/compose-files.ts).
 export const COMPOSE_PATH = REPO_PATH.refine((s) => /\.ya?ml$/i.test(s), "compose path must end in .yml or .yaml");
 
 export const INLINE_DOCKERFILE_MAX = 48 * 1024;

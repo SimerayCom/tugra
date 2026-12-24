@@ -187,6 +187,7 @@ import {
   buildComposeGitUpScript,
   composeGitCloneDir,
 } from "../deploy/compose-git";
+import { COMPOSE_FILE_MARKER, composeFileNote, isAutoComposePath, parseComposeFileChoice } from "../deploy/compose-files";
 import { RenderedComposeReader } from "../deploy/compose-render";
 import { maskLogText, maskableValues } from "./log-mask";
 import { readRunSecrets, recordRunSecrets } from "./run-secrets";
@@ -255,6 +256,7 @@ interface ViewExtras {
   health?: AppContainerHealth;
   /** The app's live (latest successful) deploy digest, for the image-update state; absent = no baseline. */
   imageLive?: LiveImage | null;
+  composeFileUsed?: string;
   /** The app's live (non-terminal) move, when the caller loaded it; absent = no move. */
   move?: { id: string; phase: string } | null;
   /** The detail view only: ports the stored compose file publishes on every address (see compose-open-ports.ts). */
@@ -300,6 +302,7 @@ export const AppViewSchema = z.object({
   outputDir: z.string().nullable(),
   composeFile: z.string().nullable(),
   composePath: z.string().nullable(), // COMPOSE-from-git: repo-relative path to the compose file (null = pasted compose)
+  composeFileUsed: z.string().optional(), // get only: the file the serving deploy found when composePath is the automatic default
   composeAdopt: z
     .object({
       project: z.string(),
@@ -1518,7 +1521,15 @@ export class ApplicationsService {
     // Per-service domains are non-secret routing facts every viewer sees as links; reading them is not write-gated
     // (only the dedicated service-domains endpoint is). Only a compose app can have any.
     const serviceDomains = app.source === "COMPOSE" ? await this.loadServiceDomains(app.id) : [];
-    return this.view(app, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, ctx, await this.serverIp(app.serverId), { serviceDomains, health: await this.loadHealth(app), imageLive: await this.loadImageLive(app), move: await findActiveMove(this.prisma, app.id), originPull: await originPullState(this.prisma, app, serviceDomains.map((d) => d.hostname), (rows) => this.readableApps(userId, rows)), ...(app.source === "COMPOSE" ? { composeOpenPorts: composeOpenPorts(app.composeFile), composeBackupOptIn: composeOptInOf(await this.prisma.volumeBackupPolicy.findMany({ where: { appId: app.id } })) } : {}) });
+    const composeFileUsed = await this.servingComposeFile(app);
+    return this.view(app, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, ctx, await this.serverIp(app.serverId), { serviceDomains, health: await this.loadHealth(app), imageLive: await this.loadImageLive(app), move: await findActiveMove(this.prisma, app.id), originPull: await originPullState(this.prisma, app, serviceDomains.map((d) => d.hostname), (rows) => this.readableApps(userId, rows)), ...(app.source === "COMPOSE" ? { composeOpenPorts: composeOpenPorts(app.composeFile), composeBackupOptIn: composeOptInOf(await this.prisma.volumeBackupPolicy.findMany({ where: { appId: app.id } })) } : {}), ...(composeFileUsed ? { composeFileUsed } : {}) });
+  }
+
+  /** The compose file the serving deploy found, for a git compose app with no chosen path (undefined when there is none on record). */
+  private async servingComposeFile(app: Application): Promise<string | undefined> {
+    if (app.source !== "COMPOSE" || !app.gitUrl || !isAutoComposePath(app.composePath) || !app.servingDeploymentId) return undefined;
+    const d = await this.prisma.deployment.findFirst({ where: { id: app.servingDeploymentId, appId: app.id }, select: { configSnapshot: true } });
+    return (d?.configSnapshot as ConfigSnapshot | null | undefined)?.composeFileUsed;
   }
 
   async deploy(userId: string, id: string, opts?: { noCache?: boolean }, idempotencyKey?: string) {
@@ -3195,9 +3206,10 @@ export class ApplicationsService {
       // excluding it) so a label removal/reset strips the stale container labels exactly once.
       if (app.clusterId && !isCompose) spec.customLabelsScrub = await this.prevSnapshotHadCustomLabels(app.id, dep.id);
       // Record a redacted config snapshot so the Deployments view can diff it.
+      const configSnapshot = buildConfigSnapshot(spec);
       await this.prisma.deployment.update({
         where: { id: dep.id },
-        data: { configSnapshot: buildConfigSnapshot(spec) as object, ...(noCache !== noCacheRequested ? { noCache } : {}) },
+        data: { configSnapshot: configSnapshot as object, ...(noCache !== noCacheRequested ? { noCache } : {}) },
       });
       // ── Swarm service deploy: the app targets a cluster's swarm, not a single server. Delegate
       // the command build + dispatch (to the manager) + async-rollout classification to SwarmDeployService,
@@ -3352,7 +3364,8 @@ export class ApplicationsService {
         const rr = await this.agentWs.sendCommand(app.serverId, buildComposeGitRenderScript(spec), "deploy", this.deployTimeoutMs(app), reader.onChunk, undefined, {
           sensitive: true, // clones with the app's git credential
         });
-        if (rr.exitCode !== 0) throw new Error(`could not clone/render the compose from the repository\n${stripRenderedMarkers(rr.output)}`);
+        const chosen = isAutoComposePath(spec.composePath) ? "" : ` (compose file path: ${spec.composePath})`;
+        if (rr.exitCode !== 0) throw new Error(`could not clone/render the compose from the repository${chosen}\n${stripRenderedMarkers(rr.output)}`);
         const rendered = reader.read(rr.output);
         if (rendered.problem !== undefined) throw new Error(`could not read the rendered compose from the repository: ${rendered.problem}`);
         // Throws BadRequestException (→ FAILED) if the rendered stack would escape the host; the clone dir is
@@ -3368,6 +3381,12 @@ export class ApplicationsService {
           if (decision.blocking.length > 0) throw new BadRequestException(formatBlocking(decision.blocking, stance));
         }
         this.deployLogs.push(app.id, "Compose validated.\n");
+        // No chosen path: the up script is pinned to the file the render found, and the deployment keeps its name for the panel.
+        const found = isAutoComposePath(spec.composePath) ? parseComposeFileChoice(reader.line(COMPOSE_FILE_MARKER, rr.output)) : null;
+        if (found) {
+          this.deployLogs.push(app.id, `${composeFileNote(found)}\n`);
+          await this.prisma.deployment.update({ where: { id: dep.id }, data: { configSnapshot: { ...configSnapshot, composeFileUsed: found.file } as object } });
+        }
         this.warnOpenComposePorts(app.id, rendered.compose);
         // Route only services that actually exist in the rendered stack; drop (and note) any stale rows.
         if (spec.serviceDomains?.length) {
@@ -3381,7 +3400,7 @@ export class ApplicationsService {
         // COMPOSE pre/post-deploy hooks: validate the hook service against the RENDERED stack (hard gate; a missing
         // service throws -> FAILED with the message in the deploy log). The up script is sha-locked to this render.
         const hooks = composeHookPlan(spec, rendered.compose);
-        gitComposeUp = buildComposeGitUpScript(spec, rendered.sha, noCache, hooks, rendered.compose);
+        gitComposeUp = buildComposeGitUpScript(spec, rendered.sha, noCache, hooks, rendered.compose, found);
       }
       const command = isGitCompose
         ? gitComposeUp!
@@ -5810,7 +5829,9 @@ export class ApplicationsService {
         warnings.push("the app environment could not be read; only literal environment and build-arg values were redacted");
       }
       const red = redactResolvedCompose(rendered.compose, known);
+      const found = gitCompose && isAutoComposePath(app.composePath) ? parseComposeFileChoice(reader.line(COMPOSE_FILE_MARKER, r.output)) : null;
       const result: ComposePreviewResult = {
+        ...(found ? { composeFile: found.file } : {}),
         resolvedCompose: red.yaml,
         services: composeServiceNames(red.yaml),
         sha256: createHash("sha256").update(red.yaml, "utf8").digest("hex"),
@@ -7981,6 +8002,7 @@ export class ApplicationsService {
       outputDir: app.outputDir,
       composeFile: canWrite ? app.composeFile : null,
       composePath: app.composePath,
+      ...(extras?.composeFileUsed ? { composeFileUsed: extras.composeFileUsed } : {}),
       composeAdopt: canWrite ? adoptedView(app) : null,
       hasConfigMounts: this.appConfigMounts(app).length > 0,
       healthCmd: app.healthCmd,

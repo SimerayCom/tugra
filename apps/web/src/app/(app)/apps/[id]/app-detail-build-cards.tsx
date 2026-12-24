@@ -19,7 +19,7 @@ import { inlineDockerfileProblem } from "../../../../lib/inline-dockerfile";
 import { DockerfileEditor, NO_REPO_PLACEHOLDER } from "../../../../components/dockerfile-editor";
 import { aliasRefPreview, registryRefPreview, validatePushName, validateTagTemplate } from "../../../../lib/push-ref";
 import { type AppSource, type BuildType, type SourceCommitMode } from "../../../../lib/types";
-import { BUILD_TYPE_LABEL, envField, normalizeBaseDir } from "./app-detail-shared";
+import { AUTO_COMPOSE_PATH, BUILD_TYPE_LABEL, envField, normalizeBaseDir } from "./app-detail-shared";
 
 /** Edit a git-sourced app's watch paths: one glob per line (leading `!` = exclude). Empty = deploy on every
  *  push. When set, only a push that touches a matching file triggers a deploy (monorepo-friendly). */
@@ -60,7 +60,7 @@ const NO_SOURCE = "__none__"; // Select sentinel for "no linked Git provider" (t
 // Edit WHERE the app's code/image comes from, after create. GIT -> repo URL + branch; IMAGE -> image ref.
 // (Git credentials themselves live in the Credentials card.) Applies on the next deploy; a host change that
 // resets a stored credential is reported back as a warning.
-export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, composePath, gitSubmodules = false, gitSourceId, teamId, hasGitToken, isPreview }: { id: string; gitSubmodules?: boolean; source: AppSource; gitUrl: string | null; gitBranch: string | null; gitCommit: string | null; image: string | null; composePath: string | null; gitSourceId: string | null; teamId: string; hasGitToken: boolean; isPreview: boolean }) {
+export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, composePath, composeFileUsed, gitSubmodules = false, gitSourceId, teamId, hasGitToken, isPreview }: { id: string; gitSubmodules?: boolean; source: AppSource; gitUrl: string | null; gitBranch: string | null; gitCommit: string | null; image: string | null; composePath: string | null; composeFileUsed?: string; gitSourceId: string | null; teamId: string; hasGitToken: boolean; isPreview: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
@@ -68,13 +68,15 @@ export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, co
   const [branch, setBranch] = useState(gitBranch ?? "");
   const [commit, setCommit] = useState(gitCommit ?? "");
   const [img, setImg] = useState(image ?? "");
-  const [path, setPath] = useState(composePath ?? "docker-compose.yml");
+  // the default path means "find the file": shown as an empty field
+  const savedPath = composePath === AUTO_COMPOSE_PATH ? "" : (composePath ?? "");
+  const [path, setPath] = useState(savedPath);
   const [submodules, setSubmodules] = useState(gitSubmodules);
   // A COMPOSE-from-git app (composePath set) edits its repo/branch/path here, like a GIT app plus the path.
   const isGitCompose = source === "COMPOSE" && composePath != null;
   const gitLike = source === "GIT" || isGitCompose;
   const dirty = gitLike
-    ? url.trim() !== (gitUrl ?? "") || branch.trim() !== (gitBranch ?? "") || commit.trim() !== (gitCommit ?? "") || (isGitCompose && (path.trim() !== (composePath ?? "") || submodules !== gitSubmodules))
+    ? url.trim() !== (gitUrl ?? "") || branch.trim() !== (gitBranch ?? "") || commit.trim() !== (gitCommit ?? "") || (isGitCompose && (path.trim() !== savedPath || submodules !== gitSubmodules))
     : img.trim() !== (image ?? "");
   const save = useMutation({
     mutationFn: () =>
@@ -83,7 +85,7 @@ export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, co
             gitUrl: url.trim(),
             ...(branch.trim() ? { gitBranch: branch.trim() } : {}),
             gitCommit: commit.trim() || null, // empty → unpin (deploy branch HEAD); else pin to this SHA
-            ...(isGitCompose && path.trim() ? { composePath: path.trim() } : {}),
+            ...(isGitCompose ? { composePath: path.trim() || AUTO_COMPOSE_PATH } : {}),
             ...(isGitCompose && submodules !== gitSubmodules ? { gitSubmodules: submodules } : {}),
           })
         : api.setAppSource(id, { image: img.trim() }),
@@ -128,7 +130,13 @@ export function SourceCard({ id, source, gitUrl, gitBranch, gitCommit, image, co
           <input style={{ ...envField, width: 180 }} placeholder={t("apps.sourceBranch")} value={branch} onChange={(e) => setBranch(e.target.value)} aria-label={t("apps.sourceBranch")} />
           <input className="mono" style={{ ...envField, width: 180 }} placeholder={t("apps.sourceCommit")} value={commit} onChange={(e) => setCommit(e.target.value)} aria-label={t("apps.sourceCommit")} />
           {isGitCompose && (
-            <input style={{ ...envField, flex: "1 1 240px" }} placeholder={t("apps.composePath")} value={path} onChange={(e) => setPath(e.target.value)} aria-label={t("apps.composePath")} />
+            <input style={{ ...envField, flex: "1 1 240px" }} placeholder={t("apps.composePathAuto")} value={path} onChange={(e) => setPath(e.target.value)} aria-label={t("apps.composePath")} />
+          )}
+          {isGitCompose && (
+            <div style={{ flexBasis: "100%", fontSize: 11, color: "var(--c-tx3)" }}>
+              {t("apps.composePathHint")}
+              {composeFileUsed && !savedPath && ` ${t("apps.composeFileUsed", { file: composeFileUsed })}`}
+            </div>
           )}
         </div>
       ) : (

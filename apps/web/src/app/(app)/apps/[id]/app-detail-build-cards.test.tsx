@@ -784,3 +784,22 @@ describe("BuildSettingsCard: a Dockerfile app (no repository)", () => {
     expect(set.mock.calls[0][1]).toMatchObject({ buildType: "DOCKERFILE", inlineDockerfile: "FROM busybox\n", baseDirectory: null });
   });
 });
+
+describe("SourceCard — automatic compose path", () => {
+  afterEach(() => cleanup());
+  const base = {
+    id: "a1", source: "COMPOSE" as const, gitUrl: "https://github.com/acme/app.git", gitBranch: "main", gitCommit: null, image: null,
+    composePath: "docker-compose.yml", gitSourceId: null, teamId: "t1", hasGitToken: false, isPreview: false,
+  };
+
+  it("shows the default as an empty field with the file in use, and saving empty keeps it automatic", async () => {
+    vi.spyOn(api, "listGitSources").mockResolvedValue([]);
+    const set = vi.spyOn(api, "setAppSource").mockResolvedValue({ warnings: [] });
+    wrap(<SourceCard {...base} composeFileUsed="compose.yaml" />);
+    expect((screen.getByLabelText("Compose file path") as HTMLInputElement).value).toBe("");
+    expect(screen.getByText(/Last deploy used compose\.yaml\./)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Branch"), { target: { value: "release" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { gitUrl: base.gitUrl, gitBranch: "release", gitCommit: null, composePath: "docker-compose.yml" }));
+  });
+});

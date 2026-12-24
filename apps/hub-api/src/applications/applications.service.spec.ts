@@ -7115,6 +7115,34 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
     );
   });
 
+  it("pins the up to the compose file the render found, says so, and records it without touching the fingerprint", async () => {
+    const compose = "services:\n  web:\n    image: nginx\n";
+    const d = deployDeps(compose);
+    const inner = (d.agentWs.sendCommand as jest.Mock).getMockImplementation()!;
+    (d.agentWs.sendCommand as jest.Mock).mockImplementation(async (...args: unknown[]) => {
+      const r = (await inner(...args)) as { exitCode: number; output: string };
+      return String(args[1]).includes("config 2>/dev/null") ? { ...r, output: `TUGRA_COMPOSE_FILE=compose.yaml,docker-compose.yaml\n${r.output}` } : r;
+    });
+    const logs = makeDeployLogs();
+    await make(d.prisma, d.access, d.agentWs, logs).deploy("u1", "app1");
+    await flushMicrotasks();
+    const up = d.calls.filter((c) => c.cap === "deploy")[1].cmd;
+    expect(up).toContain("/src/compose.yaml' --env-file");
+    expect(up).not.toContain("/src/docker-compose.yml");
+    expect(JSON.stringify((logs.push as jest.Mock).mock.calls)).toContain("compose file compose.yaml (found automatically; also in the repository and not used: docker-compose.yaml)");
+    const snapshots = d.depUpdate.mock.calls.map((c) => (c[0] as { data?: { configSnapshot?: { composePath?: string; composeFileUsed?: string } } }).data?.configSnapshot).filter(Boolean);
+    expect(snapshots.at(-1)).toMatchObject({ composePath: "docker-compose.yml", composeFileUsed: "compose.yaml" });
+  });
+
+  it("an explicit compose path is used as given, whatever the output claims, and is named when the render fails", async () => {
+    const d = deployDeps("services: {}\n", { ...gitComposeApp, composePath: "deploy/stack.yml" });
+    (d.agentWs.sendCommand as jest.Mock).mockResolvedValue({ exitCode: 1, output: "TUGRA_COMPOSE_FILE=compose.yaml\n" });
+    await make(d.prisma, d.access, d.agentWs).deploy("u1", "app1");
+    await flushMicrotasks();
+    expect(JSON.stringify(d.depUpdate.mock.calls)).toContain("(compose file path: deploy/stack.yml)");
+    expect(JSON.stringify(d.depUpdate.mock.calls)).not.toContain("composeFileUsed");
+  });
+
   it("never streams the render output to the deployment log (it carries every interpolated value); the up is streamed as before", async () => {
     const compose = "services:\n  web:\n    image: nginx\n    environment:\n      TOKEN: hunter2-secret-value\n";
     const d = deployDeps(compose);

@@ -72,6 +72,11 @@ export class RenderedComposeReader {
     this.parts.push(chunk);
   };
 
+  /** The value of a `MARKER=` line of the command, from the live chunks or else the finished output. */
+  line(marker: string, finalOutput: string): string | null {
+    return firstMarker(this.parts.join(""), marker) ?? firstMarker(finalOutput, marker);
+  }
+
   /**
    * The stack, or why it could not be read (a sentence without any of its content). The finished output only stands in for the chunks when they
    * do not hold the stack. Either way it is used only when its sha256 is the one the agent computed.
