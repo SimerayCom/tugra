@@ -836,7 +836,7 @@ describe("docker cleanup card (default-on, what it does and does not delete)", (
 
   it("a server's own build cache and journal limits are shown and saved; blank means the defaults", async () => {
     nav.tab = "maintenance";
-    stubs.fns.getServer = async () => server({ canWrite: true, cleanupEnabled: true, cleanupCron: "0 3 * * *", cleanupCacheKeepGb: 30, cleanupJournalKeepMb: null });
+    stubs.fns.getServer = async () => server({ canWrite: true, cleanupEnabled: true, cleanupCron: "0 3 * * *", cleanupCacheKeepGb: 30, cleanupJournalKeepMb: null, cleanupImagesKeep: 3 });
     const set = vi.fn(async () => ({ ok: true }));
     stubs.fns.setCleanupConfig = set;
     mount();
@@ -845,10 +845,14 @@ describe("docker cleanup card (default-on, what it does and does not delete)", (
     await waitFor(() => expect(cache.value).toBe("30"));
     expect(journal.value).toBe("");
     expect(journal.placeholder).toBe("500");
+    const images = screen.getByLabelText("Rollback images kept per app") as HTMLInputElement;
+    expect(images.value).toBe("3");
+    expect(images.placeholder).toBe("5");
+    fireEvent.change(images, { target: { value: "1" } }); // one to go back to is always kept
     fireEvent.change(journal, { target: { value: "2000" } });
     fireEvent.change(cache, { target: { value: "" } });
     fireEvent.click(screen.getAllByRole("button", { name: "Save" }).find((b) => b.closest("#cleanup-card"))!);
-    await waitFor(() => expect(set).toHaveBeenCalledWith("s1", expect.objectContaining({ cacheKeepGb: null, journalKeepMb: 2000 })));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("s1", expect.objectContaining({ cacheKeepGb: null, journalKeepMb: 2000, imagesKeep: 2 })));
   });
 
   it("an interval-only schedule and a missing threshold are described honestly", async () => {
@@ -876,7 +880,7 @@ describe("docker cleanup card (default-on, what it does and does not delete)", (
     mount();
     await stateText();
     expect(screen.getByText(/dangling image layers and build cache older than 7 days/)).toBeInTheDocument();
-    expect(screen.getByText(/Never deleted: app images \(including rollback versions\), stopped containers, networks and volumes/)).toBeInTheDocument();
+    expect(screen.getByText(/A cleanup never deletes app images \(including rollback versions\), stopped containers, networks and volumes/)).toBeInTheDocument();
     expect(screen.getByText("Defaults for every server: on, daily at 03:00, and also whenever disk usage reaches 80%.")).toBeInTheDocument();
   });
 

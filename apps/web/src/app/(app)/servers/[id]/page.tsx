@@ -1282,9 +1282,10 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
   const [cron, setCron] = useState("");
   const [threshold, setThreshold] = useState("");
   const [volumes, setVolumes] = useState(false);
-  // the server's own limits; blank = the defaults (10 GB of build cache, 500 MB of journal)
+  // the server's own limits; blank = the defaults (10 GB of build cache, 500 MB of journal, 5 rollback images per app)
   const [cacheGb, setCacheGb] = useState("");
   const [journalMb, setJournalMb] = useState("");
+  const [images, setImages] = useState("");
   useEffect(() => {
     setEnabled(server.cleanupEnabled);
     setIntervalH(String(server.cleanupIntervalHours ?? 24));
@@ -1293,6 +1294,7 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
     setVolumes(server.cleanupVolumes);
     setCacheGb(server.cleanupCacheKeepGb != null ? String(server.cleanupCacheKeepGb) : "");
     setJournalMb(server.cleanupJournalKeepMb != null ? String(server.cleanupJournalKeepMb) : "");
+    setImages(server.cleanupImagesKeep != null ? String(server.cleanupImagesKeep) : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [server.id]);
 
@@ -1314,7 +1316,7 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
   const save = useMutation({
     // A cron expression (when given) overrides the plain interval server-side; blank clears it. thresholdPct
     // (when set) is an extra trigger: a cleanup also runs when disk usage reaches it; blank clears it.
-    mutationFn: () => api.setCleanupConfig(id, { enabled, intervalHours: Number(interval) || 24, cron: cron.trim() || null, thresholdPct: threshold.trim() ? Math.min(100, Math.max(1, Number(threshold) || 0)) : null, volumes, cacheKeepGb: cacheGb.trim() ? Math.min(500, Math.max(1, Math.trunc(Number(cacheGb) || 0))) : null, journalKeepMb: journalMb.trim() ? Math.min(20000, Math.max(50, Math.trunc(Number(journalMb) || 0))) : null }),
+    mutationFn: () => api.setCleanupConfig(id, { enabled, intervalHours: Number(interval) || 24, cron: cron.trim() || null, thresholdPct: threshold.trim() ? Math.min(100, Math.max(1, Number(threshold) || 0)) : null, volumes, cacheKeepGb: cacheGb.trim() ? Math.min(500, Math.max(1, Math.trunc(Number(cacheGb) || 0))) : null, journalKeepMb: journalMb.trim() ? Math.min(20000, Math.max(50, Math.trunc(Number(journalMb) || 0))) : null, imagesKeep: images.trim() ? Math.min(20, Math.max(2, Math.trunc(Number(images) || 0))) : null }),
     onSuccess: invalidate,
   });
 
@@ -1400,6 +1402,10 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
           {t("servers.cleanupJournalKeep")}
           <input style={cleanupField} type="number" min={50} max={20000} placeholder="500" value={journalMb} onChange={(e) => setJournalMb(e.target.value)} aria-label={t("servers.cleanupJournalKeep")} />
         </label>
+        <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", alignItems: "center", gap: 6 }}>
+          {t("servers.cleanupImagesKeep")}
+          <input style={cleanupField} type="number" min={2} max={20} placeholder="5" value={images} onChange={(e) => setImages(e.target.value)} aria-label={t("servers.cleanupImagesKeep")} />
+        </label>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
           <input type="checkbox" checked={volumes} onChange={(e) => setVolumes(e.target.checked)} />
           {t("servers.cleanupVolumes")}
@@ -1408,6 +1414,7 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
       </div>
       {cron.trim() && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("servers.cleanupCronHint")}</p>}
       {threshold.trim() && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.cleanupThresholdHint")}</p>}
+      {images.trim() && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.cleanupImagesHint")}</p>}
       {save.isError && <div style={{ fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>{(save.error as Error).message}</div>}
     </Card>
   );

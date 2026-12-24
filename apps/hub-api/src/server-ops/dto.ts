@@ -19,6 +19,8 @@ export const CleanupConfigSchema = z.object({
   // The server's own limits; null = the defaults (10 GB of build cache, 500 MB of journal); absent = unchanged.
   cacheKeepGb: z.number().int().min(1).max(500).nullable().optional(),
   journalKeepMb: z.number().int().min(50).max(20_000).nullable().optional(),
+  // Rollback images each app keeps when it sets no number of its own; null = 5. At least 2: the running version and one to go back to.
+  imagesKeep: z.number().int().min(2).max(20).nullable().optional(),
 });
 export type CleanupConfigInput = z.infer<typeof CleanupConfigSchema>;
 

@@ -588,6 +588,7 @@ model Server {
   @@index([dnsCredentialId])
   cleanupCacheKeepGb   Int? // the server's own build cache limit for a cleanup (GB); null = 10
   cleanupJournalKeepMb Int? // the server's own systemd journal limit for a cleanup (MB); null = 500
+  cleanupImagesKeep    Int? // rollback images an app on this server keeps when it sets no number of its own; null = 5
   bulkProtected Boolean @default(false) // fleet-wide operations (bulk commands, OS updates, scheduled cleanup, agent rollouts) leave this server alone
   // The last OS update check (manual, fleet or the daily scheduled one): when, how many updates and how many of them security updates
   // (null where the package manager does not say), and why it could not tell (a short code) when it failed. Read-only facts, nothing applied.

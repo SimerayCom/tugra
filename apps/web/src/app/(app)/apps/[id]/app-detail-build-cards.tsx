@@ -445,7 +445,7 @@ export function DeploySettingsCard({ id, deployStrategy, rollbackOnFailure, imag
   const qc = useQueryClient();
   const [strategy, setStrategy] = useState<"ROLLING" | "RECREATE">(deployStrategy === "RECREATE" ? "RECREATE" : "ROLLING");
   const [rollback, setRollback] = useState(rollbackOnFailure);
-  const [keep, setKeep] = useState(imagesToKeep == null ? "" : String(imagesToKeep)); // blank = default (5)
+  const [keep, setKeep] = useState(imagesToKeep == null ? "" : String(imagesToKeep)); // blank = the server's number (5 unless set)
   const [soak, setSoak] = useState(String(postCutoverSoakSec)); // 0 shows "0" (off); blank still saves as 0
   const [grace, setGrace] = useState(stopGracePeriodSec == null ? "" : String(stopGracePeriodSec)); // blank = Docker default (10s)
   const [drain, setDrain] = useState(drainSec ? String(drainSec) : ""); // blank = off
@@ -487,7 +487,7 @@ export function DeploySettingsCard({ id, deployStrategy, rollbackOnFailure, imag
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx)" }}>
           {t("apps.imagesToKeep")}
-          <input type="number" min={1} max={20} placeholder="5" style={{ ...envField, width: 72 }} value={keep} onChange={(e) => setKeep(e.target.value)} aria-label={t("apps.imagesToKeep")} />
+          <input type="number" min={1} max={20} style={{ ...envField, width: 72 }} value={keep} onChange={(e) => setKeep(e.target.value)} aria-label={t("apps.imagesToKeep")} />
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx)" }}>
           {t("apps.postCutoverSoak")}

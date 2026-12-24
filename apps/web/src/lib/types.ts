@@ -571,6 +571,7 @@ export interface ServerView {
   patchWindow?: { enabled: boolean; hour: number; reboot?: boolean; lastAppliedAt: string | null };
   cleanupCacheKeepGb?: number | null; // the server's own build cache limit for a cleanup (GB); null = 10
   cleanupJournalKeepMb?: number | null; // the server's own journal limit (MB); null = 500
+  cleanupImagesKeep?: number | null; // rollback images an app without its own number keeps; null = 5
   cleanupVolumes: boolean;
   description: string | null;
   timezone: string | null;

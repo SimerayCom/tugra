@@ -126,6 +126,7 @@ export const ServerViewSchema = z.object({
   /** The server's own cleanup limits; null = the defaults (10 GB of build cache, 500 MB of journal). */
   cleanupCacheKeepGb: z.number().int().nullable(),
   cleanupJournalKeepMb: z.number().int().nullable(),
+  cleanupImagesKeep: z.number().int().nullable(),
   maxConcurrentBuilds: z.number().int().nullable(), // the operator's upper limit of builds at once (null = automatic, by free memory)
   description: z.string().nullable(),
   timezone: z.string().nullable(),
@@ -1215,6 +1216,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       patchAutoAppliedAt?: Date | null;
       cleanupCacheKeepGb?: number | null;
       cleanupJournalKeepMb?: number | null;
+      cleanupImagesKeep?: number | null;
       maxConcurrentBuilds?: number | null;
       description?: string | null;
       timezone?: string | null;
@@ -1280,6 +1282,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       patchCheck: s.patchCheckedAt ? { checkedAt: s.patchCheckedAt.toISOString(), count: s.patchCount ?? null, security: s.patchSecurity ?? null, reboot: s.patchReboot ?? null, error: s.patchError ?? null } : null,
       cleanupCacheKeepGb: s.cleanupCacheKeepGb ?? null,
       cleanupJournalKeepMb: s.cleanupJournalKeepMb ?? null,
+      cleanupImagesKeep: s.cleanupImagesKeep ?? null,
       maxConcurrentBuilds: s.maxConcurrentBuilds ?? null,
       description: s.description ?? null,
       timezone: s.timezone ?? null,

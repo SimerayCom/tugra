@@ -1,5 +1,6 @@
 import { ForbiddenException } from "@nestjs/common";
 import { CleanupService } from "./cleanup.service";
+import { CleanupConfigSchema } from "./dto";
 import { CleanupRunnerService } from "./cleanup-runner.service";
 import { CleanupSchedulerService } from "./cleanup.scheduler.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
@@ -82,11 +83,18 @@ describe("CleanupService", () => {
     const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server), update } } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), scheduleCron: jest.fn(), unschedule: jest.fn() } as unknown as CleanupSchedulerService;
-    await make(prisma, access, {}, scheduler).setConfig("u1", "s1", { enabled: true, cacheKeepGb: 30, journalKeepMb: 1000 });
-    expect(update.mock.calls[0][0].data).toMatchObject({ cleanupCacheKeepGb: 30, cleanupJournalKeepMb: 1000 });
+    await make(prisma, access, {}, scheduler).setConfig("u1", "s1", { enabled: true, cacheKeepGb: 30, journalKeepMb: 1000, imagesKeep: 3 });
+    expect(update.mock.calls[0][0].data).toMatchObject({ cleanupCacheKeepGb: 30, cleanupJournalKeepMb: 1000, cleanupImagesKeep: 3 });
     await make(prisma, access, {}, scheduler).setConfig("u1", "s1", { enabled: true, cacheKeepGb: null });
     expect(update.mock.calls.at(-1)![0].data).toMatchObject({ cleanupCacheKeepGb: null });
     expect("cleanupJournalKeepMb" in update.mock.calls.at(-1)![0].data).toBe(false); // not sent: kept
+    expect("cleanupImagesKeep" in update.mock.calls.at(-1)![0].data).toBe(false);
+  });
+
+  it("takes 2 to 20 rollback images per app, or null for the default", () => {
+    const ok = (imagesKeep: unknown) => CleanupConfigSchema.safeParse({ enabled: true, imagesKeep }).success;
+    expect([2, 20, null, undefined].map(ok)).toEqual([true, true, true, true]);
+    expect([0, 1, 21, 2.5, "3"].map(ok)).toEqual([false, false, false, false, false]);
   });
 
   it("schedules when enabled, unschedules otherwise", async () => {

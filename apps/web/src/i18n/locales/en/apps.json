@@ -896,7 +896,7 @@
   "rollbackOnFailure": "Auto-rollback on a failed health check",
   "rollbackOnFailureDesc": "Off: a failed deploy stays down instead of restoring the previous version.",
   "imagesToKeep": "Rollback images to keep",
-  "imagesToKeepDesc": "How many past versions to keep for rollback (1–20; blank = 5). Lowering it prunes the extra images on the next deploy; the running version is always kept.",
+  "imagesToKeepDesc": "How many past versions to keep for rollback (1–20; blank = the server's number, 5 unless its cleanup settings say otherwise). Lowering it prunes the extra images on the next deploy; the running version is always kept.",
   "postCutoverSoak": "Post-cutover soak (seconds)",
   "postCutoverSoakDesc": "Zero-downtime rolling deploys only. After cutover Tugra keeps the previous version for this many seconds and reverts automatically if the new one fails 3 health checks in a row. New apps default to 30; 0 turns it off. Use at least 3x your health-check interval.",
   "postCutoverSoakInactive": "Not active: this app does not use a zero-downtime rolling deploy, so there is nothing to revert to.",

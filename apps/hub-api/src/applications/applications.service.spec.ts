@@ -7413,13 +7413,14 @@ describe("ApplicationsService.pruneImages (keep-N, aliasing-safe)", () => {
   const prune = (svc: ReturnType<typeof make>) =>
     (svc as unknown as { pruneImages: (a: unknown) => Promise<void> }).pruneImages.bind(svc);
   const theApp = { ...app, id: "app1", serverId: "s1" };
+  const NO_SERVER_LIMIT = { findUnique: jest.fn().mockResolvedValue({ cleanupImagesKeep: null }) };
   // newest-first rows d0..d(n-1), each with its own local tag.
   const rows = (n: number) =>
     Array.from({ length: n }, (_, i) => ({ id: `d${i}`, status: "SUCCESS", imageTag: `tugra_app1:d${i}`, registryImage: null, createdAt: new Date(n - i) }));
 
   it("rmi's the stale (beyond newest-5) tags and nulls their records on success; keeps the newest 5", async () => {
     const update = jest.fn().mockResolvedValue({});
-    const prisma = { deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(rows(7)), update } } as unknown as PrismaService;
+    const prisma = { server: NO_SERVER_LIMIT, deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(rows(7)), update } } as unknown as PrismaService;
     const sent: string[] = [];
     const agentWs = { sendCommand: jest.fn().mockImplementation((_s: string, cmd: string) => { sent.push(cmd); return Promise.resolve({ exitCode: 0, output: "" }); }) } as unknown as AgentWsServer;
     await prune(make(prisma, {} as TeamAccessService, agentWs))(theApp);
@@ -7432,7 +7433,7 @@ describe("ApplicationsService.pruneImages (keep-N, aliasing-safe)", () => {
 
   it("never touches the row the app's serving pointer names, however old (an older-created deploy can be the one serving)", async () => {
     const update = jest.fn().mockResolvedValue({});
-    const prisma = { deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(rows(7)), update } } as unknown as PrismaService;
+    const prisma = { server: NO_SERVER_LIMIT, deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(rows(7)), update } } as unknown as PrismaService;
     const sent: string[] = [];
     const agentWs = { sendCommand: jest.fn().mockImplementation((_s: string, cmd: string) => { sent.push(cmd); return Promise.resolve({ exitCode: 0, output: "" }); }) } as unknown as AgentWsServer;
     await prune(make(prisma, {} as TeamAccessService, agentWs))({ ...theApp, servingDeploymentId: "d6" });
@@ -7446,6 +7447,7 @@ describe("ApplicationsService.pruneImages (keep-N, aliasing-safe)", () => {
     const update = jest.fn().mockResolvedValue({});
     const deployments = rows(7).map((r) => (r.id === "d5" ? { ...r, imageTag: "tugra_app1:d6" } : r)); // d5 and the serving d6 share one tag
     const prisma = {
+      server: NO_SERVER_LIMIT,
       application: { findUnique: jest.fn().mockResolvedValue({ servingDeploymentId: "d6" }) },
       deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(deployments), update },
     } as unknown as PrismaService;
@@ -7459,7 +7461,7 @@ describe("ApplicationsService.pruneImages (keep-N, aliasing-safe)", () => {
 
   it("does NOT null the record when the rmi fails — keeps the rollback record, retries next prune", async () => {
     const update = jest.fn().mockResolvedValue({});
-    const prisma = { deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(rows(6)), update } } as unknown as PrismaService;
+    const prisma = { server: NO_SERVER_LIMIT, deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(rows(6)), update } } as unknown as PrismaService;
     const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 1, output: "boom" }) } as unknown as AgentWsServer;
     await prune(make(prisma, {} as TeamAccessService, agentWs))(theApp);
     expect(update).not.toHaveBeenCalled();
@@ -7468,7 +7470,7 @@ describe("ApplicationsService.pruneImages (keep-N, aliasing-safe)", () => {
   it("never rmi's a tag a RETAINED row still references (rollback aliasing) but still forgets the stale record", async () => {
     const deployments = [...rows(5), { id: "d5", status: "SUCCESS", imageTag: "tugra_app1:d0", registryImage: null, createdAt: new Date(0) }];
     const update = jest.fn().mockResolvedValue({});
-    const prisma = { deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(deployments), update } } as unknown as PrismaService;
+    const prisma = { server: NO_SERVER_LIMIT, deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(deployments), update } } as unknown as PrismaService;
     const send = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
     await prune(make(prisma, {} as TeamAccessService, { sendCommand: send } as unknown as AgentWsServer))(theApp);
     expect(send).not.toHaveBeenCalled(); // d0's tag is protected by the kept window → no rmi
@@ -7478,7 +7480,7 @@ describe("ApplicationsService.pruneImages (keep-N, aliasing-safe)", () => {
   it("also rmi's the registry ref (frees layers) while keeping registryImage in the DB for rollback-pull", async () => {
     const deployments = [...rows(5), { id: "d5", status: "SUCCESS", imageTag: "tugra_app1:d5", registryImage: "ghcr.io/org/tugra_app1:d5", createdAt: new Date(0) }];
     const update = jest.fn().mockResolvedValue({});
-    const prisma = { deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(deployments), update } } as unknown as PrismaService;
+    const prisma = { server: NO_SERVER_LIMIT, deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(deployments), update } } as unknown as PrismaService;
     let sent = "";
     const agentWs = { sendCommand: jest.fn().mockImplementation((_s: string, cmd: string) => { sent = cmd; return Promise.resolve({ exitCode: 0, output: "" }); }) } as unknown as AgentWsServer;
     await prune(make(prisma, {} as TeamAccessService, agentWs))(theApp);
@@ -7489,7 +7491,7 @@ describe("ApplicationsService.pruneImages (keep-N, aliasing-safe)", () => {
 
   it("honours a per-app imagesToKeep (keeps 2 instead of the default 5)", async () => {
     const update = jest.fn().mockResolvedValue({});
-    const prisma = { deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(rows(4)), update } } as unknown as PrismaService;
+    const prisma = { server: NO_SERVER_LIMIT, deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(rows(4)), update } } as unknown as PrismaService;
     const sent: string[] = [];
     const agentWs = { sendCommand: jest.fn().mockImplementation((_s: string, cmd: string) => { sent.push(cmd); return Promise.resolve({ exitCode: 0, output: "" }); }) } as unknown as AgentWsServer;
     await prune(make(prisma, {} as TeamAccessService, agentWs))({ ...theApp, imagesToKeep: 2 });
@@ -7503,11 +7505,31 @@ describe("ApplicationsService.pruneImages (keep-N, aliasing-safe)", () => {
     const findMany = jest.fn().mockResolvedValue(rows(7));
     const update = jest.fn().mockResolvedValue({});
     const send = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
-    const prisma = { deployment: { count: jest.fn().mockResolvedValue(1), findMany, update } } as unknown as PrismaService;
+    const prisma = { server: NO_SERVER_LIMIT, deployment: { count: jest.fn().mockResolvedValue(1), findMany, update } } as unknown as PrismaService;
     await prune(make(prisma, {} as TeamAccessService, { sendCommand: send } as unknown as AgentWsServer))(theApp);
     expect(findMany).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the server's number for an app without its own", { cleanupImagesKeep: 3 }, null, ["d3", "d4", "d5", "d6"]],
+    ["more than the default when the server says so", { cleanupImagesKeep: 6 }, null, ["d6"]],
+    ["the app's own number first", { cleanupImagesKeep: 3 }, 6, ["d6"]],
+    ["the default when the server has none", { cleanupImagesKeep: null }, null, ["d5", "d6"]],
+  ])("keeps %s", async (_name, server, imagesToKeep, removed) => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) }, deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(rows(7)), update } } as unknown as PrismaService;
+    const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }) } as unknown as AgentWsServer;
+    await prune(make(prisma, {} as TeamAccessService, agentWs))({ ...theApp, imagesToKeep });
+    expect(update.mock.calls.map((c) => c[0].where.id).sort()).toEqual(removed);
+  });
+
+  it("removes nothing when the server's number cannot be read (it may be higher than the default)", async () => {
+    const sendCommand = jest.fn();
+    const prisma = { server: { findUnique: jest.fn().mockRejectedValue(new Error("db down")) }, deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(rows(7)), update: jest.fn() } } as unknown as PrismaService;
+    await prune(make(prisma, {} as TeamAccessService, { sendCommand } as unknown as AgentWsServer))(theApp);
+    expect(sendCommand).not.toHaveBeenCalled();
   });
 });
 
@@ -10795,7 +10817,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       const rows = Array.from({ length: 6 }, (_, i) => ({ id: `d${i}`, status: "SUCCESS", imageTag: `tugra_app1:d${i}`, registryImage: i === 5 ? "ghcr.io/org/team/web:d5" : `ghcr.io/org/team/web:d${i}`, createdAt: new Date(6 - i) }));
       const findMany = jest.fn().mockImplementation((args: { select?: unknown }) => Promise.resolve(args?.select ? rows.map((r) => ({ id: r.id })) : rows));
       const update = jest.fn().mockResolvedValue({});
-      const prisma = { deployment: { count: jest.fn().mockResolvedValue(0), findMany, update } } as unknown as PrismaService;
+      const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ cleanupImagesKeep: null }) }, deployment: { count: jest.fn().mockResolvedValue(0), findMany, update } } as unknown as PrismaService;
       const sent: string[] = [];
       const agentWs = { sendCommand: jest.fn().mockImplementation((_s: string, cmd: string) => { sent.push(cmd); return Promise.resolve({ exitCode: 0, output: "" }); }) } as unknown as AgentWsServer;
       const svc = make(prisma, {} as TeamAccessService, agentWs);
@@ -10816,7 +10838,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       const rows = Array.from({ length: 6 }, (_, i) => ({ id: `d${i}`, status: "SUCCESS", imageTag: `tugra_app1:d${i}`, registryImage: `ghcr.io/org/team/web:d${i}`, createdAt: new Date(6 - i) }));
       const findMany = jest.fn().mockImplementation((args: { select?: unknown }) => Promise.resolve(args?.select ? rows.map((r) => ({ id: r.id })) : rows));
       const update = jest.fn().mockResolvedValue({});
-      const prisma = { deployment: { count: jest.fn().mockResolvedValue(0), findMany, update } } as unknown as PrismaService;
+      const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ cleanupImagesKeep: null }) }, deployment: { count: jest.fn().mockResolvedValue(0), findMany, update } } as unknown as PrismaService;
       const sent: string[] = [];
       const agentWs = { sendCommand: jest.fn().mockImplementation((_s: string, cmd: string) => { sent.push(cmd); return Promise.resolve({ exitCode: 0, output: "" }); }) } as unknown as AgentWsServer;
       await prune(make(prisma, {} as TeamAccessService, agentWs))({ ...app, id: "app1", serverId: "s1", pushImageName: null });

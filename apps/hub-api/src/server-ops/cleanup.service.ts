@@ -111,6 +111,7 @@ export class CleanupService {
         ...(cfg.volumes !== undefined ? { cleanupVolumes: cfg.volumes } : {}),
         ...(cfg.cacheKeepGb !== undefined ? { cleanupCacheKeepGb: cfg.cacheKeepGb } : {}),
         ...(cfg.journalKeepMb !== undefined ? { cleanupJournalKeepMb: cfg.journalKeepMb } : {}),
+        ...(cfg.imagesKeep !== undefined ? { cleanupImagesKeep: cfg.imagesKeep } : {}),
       },
     });
     if (server.cleanupEnabled && !server.cleanupCron && !server.cleanupIntervalHours) {

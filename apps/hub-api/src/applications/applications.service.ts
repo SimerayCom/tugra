@@ -4143,7 +4143,7 @@ export class ApplicationsService {
     return this.prisma.deployment.findUnique({ where: { id: dep.id } });
   }
 
-  /** Keep the newest N rollback images (per-app imagesToKeep, else DEFAULT_DEPLOY_IMAGE_KEEP); remove older. */
+  /** Keep the newest N rollback images (the app's imagesToKeep, else its server's cleanupImagesKeep, else DEFAULT_DEPLOY_IMAGE_KEEP); remove older. */
   private async pruneImages(app: Application): Promise<void> {
     // Don't prune while a deploy or rollback is in flight for this app: the prune works off a snapshot, and a
     // concurrent rollback could start running a tag this prune is about to rmi. At most one RUNNING row per
@@ -4151,7 +4151,14 @@ export class ApplicationsService {
     const inFlight = await this.prisma.deployment.count({ where: { appId: app.id, status: "RUNNING" } }).catch(() => 1);
     if (inFlight > 0) return;
     // Operator-tunable retention, clamped to 1..20 (1 is safe: the live version is always the newest SUCCESS row).
-    const keep = Math.min(20, Math.max(1, app.imagesToKeep ?? DEFAULT_DEPLOY_IMAGE_KEEP));
+    let wanted = app.imagesToKeep;
+    if (wanted == null) {
+      // The server may ask for more than the default: when it cannot be read nothing is removed, the next deploy prunes.
+      const server = await this.prisma.server.findUnique({ where: { id: app.serverId }, select: { cleanupImagesKeep: true } }).catch(() => undefined);
+      if (server === undefined) return;
+      wanted = server?.cleanupImagesKeep ?? DEFAULT_DEPLOY_IMAGE_KEEP;
+    }
+    const keep = Math.min(20, Math.max(1, wanted));
     const kept = await this.prisma.deployment.findMany({
       where: { appId: app.id, status: "SUCCESS", imageTag: { not: null } },
       orderBy: { createdAt: "desc" },
