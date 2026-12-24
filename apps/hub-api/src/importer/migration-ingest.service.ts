@@ -31,16 +31,16 @@ import {
   ArtifactTooLargeError,
   assertDiskHeadroom,
   stagingFullMessage,
-  cleanupArtifact,
+  cleanupUsed,
+  commitStaged,
   DEFAULT_MAX_ARTIFACT_BYTES,
   discardPart,
-  finalizePart,
+  inTurn,
   looksGzip,
   openStagedArtifact,
   readStagedMeta,
   stageToPart,
   stagedSize,
-  writeStagedMeta,
   type StagedMeta,
 } from "./migration-staging";
 
@@ -266,15 +266,9 @@ export class MigrationIngestService {
         await discardPart(part.partPath);
         throw e;
       }
-      await finalizePart(part.partPath, op.opId, ctx.task.id);
       const pgFormat = ctx.engine === "POSTGRES" ? (opts.format === "sql" ? "sql" : "custom") : undefined; // Coolify .dmp = custom
       const meta: StagedMeta = { sha256: part.sha256, bytes: part.bytes, gzip: opts.gzip, engine: ctx.engine, pgFormat, stagedAt: new Date().toISOString() };
-      try {
-        await writeStagedMeta(op.opId, ctx.task.id, meta);
-      } catch (e) {
-        await cleanupArtifact(op.opId, ctx.task.id); // keep no half-committed bin without its meta
-        throw e;
-      }
+      await commitStaged(part.partPath, op.opId, ctx.task.id, meta);
       await this.audit.log({ actor: op.actorId, action: "import.migration.ingest", target: op.opId, meta: { itemRef, bytes: part.bytes, sha256: part.sha256, step: "staged" } });
       return { itemRef, bytes: part.bytes, sha256: part.sha256, gzip: opts.gzip, pgFormat };
     } finally {
@@ -293,6 +287,10 @@ export class MigrationIngestService {
     const ctx = await this.resolveTarget(op, itemRef);
     if (ctx.dbVolumeMode) throw new ConflictException(VX_409.dbVolumeMode);
     const base = this.agentBase(ctx.hubBase); // resolve + validate BEFORE the claim (a bad base never locks the item)
+    return inTurn(op.opId, ctx.task.id, () => this.claimRestore(ctx, op, itemRef, base, opts));
+  }
+
+  private async claimRestore(ctx: Target, op: MigrationTokenContext, itemRef: string, base: string, opts: { resync: boolean }): Promise<unknown> {
     const meta = await readStagedMeta(op.opId, ctx.task.id);
     if (!meta) throw new ConflictException("nothing staged for this item — upload the artifact first");
     const size = await stagedSize(op.opId, ctx.task.id);
@@ -387,7 +385,7 @@ export class MigrationIngestService {
       const won = await settle({ status: "DONE", exitCode: 0, finishedAt: new Date(), steps, result: { sha256: meta.sha256, bytes: meta.bytes, status: "SUCCESS", restoreId: row?.id } });
       if (won) {
         await this.audit.log({ actor: ctx.actorId, action: "import.migration.ingest", target: ctx.opId, meta: { itemRef, resourceId: ctx.db.id, status: "SUCCESS", bytes: meta.bytes } });
-        await cleanupArtifact(ctx.opId, ctx.task.id); // only a WON success removes staging (also closes the dl window)
+        await cleanupUsed(ctx.opId, ctx.task.id, meta, () => this.dataRunning(ctx.opId, itemRef)); // only a WON success removes staging (also closes the dl window)
       }
     } catch (e) {
       if (steps.length && steps[steps.length - 1].status === "RUNNING") steps[steps.length - 1].status = "FAILED";
@@ -553,7 +551,6 @@ export class MigrationIngestService {
         await discardPart(part.partPath);
         throw e;
       }
-      await finalizePart(part.partPath, op.opId, stageTaskId);
       const meta: StagedMeta = {
         sha256: part.sha256,
         bytes: part.bytes,
@@ -564,12 +561,7 @@ export class MigrationIngestService {
         appId: ctx.app.id,
         stagedAt: new Date().toISOString(),
       };
-      try {
-        await writeStagedMeta(op.opId, stageTaskId, meta);
-      } catch (e) {
-        await cleanupArtifact(op.opId, stageTaskId);
-        throw e;
-      }
+      await commitStaged(part.partPath, op.opId, stageTaskId, meta);
       await this.audit.log({ actor: op.actorId, action: "import.migration.ingest", target: op.opId, meta: { itemRef: stageRef, bytes: part.bytes, sha256: part.sha256, step: "staged-volume" } });
       return { itemRef: stageRef, volume: volumeName, bytes: part.bytes, sha256: part.sha256, gzip: opts.gzip };
     } finally {
@@ -585,7 +577,10 @@ export class MigrationIngestService {
     const stageRef = volStageRef(ctx.appTaskItemRef, volumeName);
     const stageRow = await this.prisma.bulkTask.findFirst({ where: { opId: op.opId, itemRef: stageRef }, select: { id: true } });
     if (!stageRow) throw new ConflictException("nothing staged for this item — upload the artifact first");
-    const stageTaskId = stageRow.id;
+    return inTurn(op.opId, stageRow.id, () => this.claimVolumeRestore(ctx, op, stageRef, stageRow.id, base, opts));
+  }
+
+  private async claimVolumeRestore(ctx: VolumeTarget, op: MigrationTokenContext, stageRef: string, stageTaskId: string, base: string, opts: { resync: boolean }): Promise<unknown> {
     const meta = await readStagedMeta(op.opId, stageTaskId);
     if (!meta) throw new ConflictException("nothing staged for this item — upload the artifact first");
     const size = await stagedSize(op.opId, stageTaskId);
@@ -691,7 +686,7 @@ export class MigrationIngestService {
       });
       if (won) {
         await this.audit.log({ actor: ctx.actorId, action: "import.migration.ingest", target: ctx.opId, meta: { itemRef: stageRef, resourceId: ctx.app.id, status: "SUCCESS", bytes: meta.bytes } });
-        await cleanupArtifact(ctx.opId, stageTaskId); // only a WON success removes staging (closes the dl window)
+        await cleanupUsed(ctx.opId, stageTaskId, meta, () => this.dataRunning(ctx.opId, stageRef)); // only a WON success removes staging (closes the dl window)
       }
     } catch (e) {
       await fail(e instanceof Error ? e.message : "restore failed", null);

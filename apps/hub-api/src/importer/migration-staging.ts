@@ -119,6 +119,47 @@ export async function stageToPart(
   return { bytes: counter.bytes, sha256: counter.digest(), head: counter.head, partPath };
 }
 
+const turns = new Map<string, Promise<unknown>>();
+
+/** One at a time per artifact: a new upload, the claim of a restore and the clean-up of the restore before it may meet. Not to be nested. */
+export async function inTurn<T>(opId: string, taskId: string, fn: () => Promise<T>): Promise<T> {
+  const key = `${opId}:${taskId}`;
+  const mine = (turns.get(key) ?? Promise.resolve()).then(fn, fn);
+  const settled = mine.catch(() => undefined);
+  turns.set(key, settled);
+  try {
+    return await mine;
+  } finally {
+    if (turns.get(key) === settled) turns.delete(key);
+  }
+}
+
+/** Make a validated .part the staged artifact, with its meta. A failure leaves neither. */
+export async function commitStaged(partPath: string, opId: string, taskId: string, meta: StagedMeta): Promise<void> {
+  await inTurn(opId, taskId, async () => {
+    await finalizePart(partPath, opId, taskId);
+    try {
+      await writeStagedMeta(opId, taskId, meta);
+    } catch (e) {
+      await cleanupArtifact(opId, taskId); // keep no half-committed bin without its meta
+      throw e;
+    }
+  });
+}
+
+/**
+ * Delete the artifact a restore has used. The host may see "restored" and go on before this runs, so nothing is deleted that is in use again
+ * (`restoring`), nor a newer upload than the one `used` describes.
+ */
+export async function cleanupUsed(opId: string, taskId: string, used: StagedMeta, restoring: () => Promise<boolean>): Promise<void> {
+  await inTurn(opId, taskId, async () => {
+    if (await restoring()) return;
+    const now = await readStagedMeta(opId, taskId);
+    if (now?.sha256 !== used.sha256 || now.stagedAt !== used.stagedAt) return;
+    await cleanupArtifact(opId, taskId);
+  });
+}
+
 /** Atomically promote a validated .part to the canonical `<op>/<task>.bin` (replaces any prior staging). */
 export async function finalizePart(partPath: string, opId: string, taskId: string): Promise<void> {
   await rename(partPath, binPath(opId, taskId));
@@ -159,7 +200,7 @@ export function openStagedArtifact(opId: string, taskId: string): Readable {
   return createReadStream(binPath(opId, taskId));
 }
 
-/** Delete one artifact's bin + meta (best-effort) — called after a terminal restore result or on abort. */
+/** Delete one artifact's bin + meta (best-effort), whichever upload they are of. After a restore: {@link cleanupUsed}. */
 export async function cleanupArtifact(opId: string, taskId: string): Promise<void> {
   await rm(binPath(opId, taskId), { force: true }).catch(() => undefined);
   await rm(metaPath(opId, taskId), { force: true }).catch(() => undefined);

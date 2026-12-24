@@ -21,6 +21,8 @@ import {
   stagingFullMessage,
   cleanupArtifact,
   cleanupOpStaging,
+  cleanupUsed,
+  commitStaged,
   discardPart,
   finalizePart,
   looksGzip,
@@ -93,5 +95,39 @@ describe("migration-staging", () => {
     await finalizePart(r2.partPath, "op-z", "task-3");
     await cleanupOpStaging("op-z");
     expect(await stagedSize("op-z", "task-3")).toBeNull();
+  });
+
+  it("the clean-up of a finished restore deletes only the upload it used, never a newer one or one in use again", async () => {
+    const put = async (text: string, stagedAt: string) => {
+      const r = await stageToPart("op-u", "task-u", Readable.from(Buffer.from(text)), 1024);
+      const meta = { sha256: r.sha256, bytes: r.bytes, gzip: false, engine: "POSTGRES", stagedAt };
+      await commitStaged(r.partPath, "op-u", "task-u", meta);
+      return meta;
+    };
+    const idle = async () => false;
+    const old = await put("same", "2026-12-24T10:00:00.000Z");
+    const again = await put("same", "2026-12-24T10:00:01.000Z"); // the same bytes, uploaded again
+    await cleanupUsed("op-u", "task-u", old, idle);
+    expect(await stagedSize("op-u", "task-u")).toBe(4);
+    expect(await readStagedMeta("op-u", "task-u")).toEqual(again);
+    await cleanupUsed("op-u", "task-u", again, async () => true); // a second restore reads it
+    expect(await stagedSize("op-u", "task-u")).toBe(4);
+    await cleanupUsed("op-u", "task-u", again, idle);
+    expect(await stagedSize("op-u", "task-u")).toBeNull();
+    expect(await readStagedMeta("op-u", "task-u")).toBeNull();
+  });
+
+  it("an upload that meets the clean-up stays whole, whichever comes first", async () => {
+    const used = { sha256: "0", bytes: 3, gzip: false, engine: "POSTGRES", stagedAt: "2026-12-24T10:00:00.000Z" };
+    for (let i = 0; i < 20; i++) {
+      const first = await stageToPart("op-m", "task-m", Readable.from(Buffer.from("old")), 1024);
+      await commitStaged(first.partPath, "op-m", "task-m", used); // what the clean-up is for is there each time
+      const r = await stageToPart("op-m", "task-m", Readable.from(Buffer.from("new")), 1024);
+      const meta = { sha256: r.sha256, bytes: r.bytes, gzip: false, engine: "POSTGRES", stagedAt: `2026-12-24T11:00:00.${String(i).padStart(3, "0")}Z` };
+      const both = [() => commitStaged(r.partPath, "op-m", "task-m", meta), () => cleanupUsed("op-m", "task-m", used, async () => false)];
+      await Promise.all((i % 2 ? both : both.reverse()).map((f) => f()));
+      expect(await readStagedMeta("op-m", "task-m")).toEqual(meta);
+      expect(await stagedSize("op-m", "task-m")).toBe(3);
+    }
   });
 });

@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
+import { AuditService } from "../src/audit/audit.service";
 import { configureApp } from "../src/app-config";
 import { PrismaService } from "../src/prisma/prisma.service";
 
@@ -232,6 +233,42 @@ describe("Importer migration DATA ingest (e2e)", () => {
     await waitState("restored");
   });
 
+  /** Runs `upload` after the restore shows as "restored" and before its clean-up, which the audit entry of the success is held for. */
+  async function uploadBeforeCleanup(restored: () => Promise<void>, upload: () => Promise<unknown>): Promise<void> {
+    const audit = app.get(AuditService);
+    const log = audit.log.bind(audit);
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const spy = jest.spyOn(audit, "log").mockImplementation(async (e) => {
+      if ((e.meta as { status?: string } | undefined)?.status === "SUCCESS" && e.action === "import.migration.ingest") await gate;
+      return log(e);
+    });
+    try {
+      await restored();
+      await upload();
+    } finally {
+      release();
+      await sleep(300); // the clean-up of the first restore runs now
+      spy.mockRestore();
+    }
+  }
+
+  it("an upload that arrives right after 'restored' survives the clean-up of that restore", async () => {
+    const same = Buffer.from("PGDMP\x00\x01 custom dump");
+    const restore = (q = "") => request(api()).post(`/api/v1/import/migration/artifacts/${encodeURIComponent(ITEM)}/restore${q}`).set(H());
+    await put(same).expect(201);
+    await uploadBeforeCleanup(
+      async () => {
+        await restore("?resync=1").expect(202);
+        await waitState("restored");
+      },
+      () => put(same).expect(201),
+    );
+    expect((await restore().expect(202)).body).toMatchObject({ state: "restored", alreadyRestored: true });
+    await restore("?resync=1").expect(202); // the file is there to be restored again
+    await waitState("restored");
+  });
+
   it("surfaces a failed restore as state 'failed' with no leaked detail, then allows a fresh retry", async () => {
     await put(Buffer.from("PGDMP\x00 will fail")).expect(201);
     reply.exitCode = 1;
@@ -388,6 +425,20 @@ describe("Importer migration DATA ingest (e2e)", () => {
       const gz2 = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 9, 9, 9, 9]);
       await putVol("data", gz2).expect(201);
       await restoreVol("data").expect(409); // different sha, no resync
+      await restoreVol("data", "?resync=1").expect(202);
+      await waitVol("data", "restored");
+    });
+
+    it("an upload that arrives right after 'restored' survives the clean-up of that restore", async () => {
+      await putVol("data", gz).expect(201);
+      await uploadBeforeCleanup(
+        async () => {
+          await restoreVol("data", "?resync=1").expect(202);
+          await waitVol("data", "restored");
+        },
+        () => putVol("data", gz).expect(201),
+      );
+      expect((await restoreVol("data").expect(202)).body).toMatchObject({ state: "restored", alreadyRestored: true });
       await restoreVol("data", "?resync=1").expect(202);
       await waitVol("data", "restored");
     });
