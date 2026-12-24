@@ -39,6 +39,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Websites of a scanned server as cards:** each shows what it is built with and opens in a new tab; filter them by PHP version, app or static, and search by name.
 - **Rollback images per server:** the cleanup settings of a server say how many old versions its apps keep (2 to 20, 5 when blank); an app's own number still wins.
 - **Less Coolify where it does not belong:** the marks an import leaves (`imported`, `coolify`) no longer show up as tags or tag filters, the empty dashboard offers an import from another platform, and the Import page points to the Coolify checklist only when a team has a Coolify server.
+- **Proxy files and the tunnel follow the agent:** while a server's agent is offline, its proxy configuration files can be read but not changed, and a Cloudflare Tunnel can be disconnected but not connected. Deleting a proxy file no longer drops it from the panel when it could not be removed from the server, and the file name is now checked on delete as it is on save.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

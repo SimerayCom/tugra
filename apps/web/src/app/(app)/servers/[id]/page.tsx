@@ -365,7 +365,7 @@ export default function ServerDetailPage() {
           <ServerOobCard id={id} serverName={server.name} />
           <ProxyCard id={id} canWrite={server.canWrite} online={server.status === "ONLINE"} />
           <TrafficAnalyticsCard id={id} enabled={server.trafficAnalytics} canWrite={server.canWrite} />
-          <ProxyDynamicCard id={id} canWrite={server.canWrite} />
+          <ProxyDynamicCard id={id} canWrite={server.canWrite} online={server.status === "ONLINE"} />
           {server.canWrite && <NetworkCard id={id} server={server} />}
           <TunnelCard id={id} server={server} />
           {server.canWrite && <CapabilitiesCard id={id} server={server} />}
@@ -1701,8 +1701,9 @@ function ProxyCard({ id, canWrite, online = true }: { id: string; canWrite: bool
 // Operator-authored Traefik dynamic-config files (Coolify "Proxy > Dynamic Configurations" parity).
 const DYN_TA: React.CSSProperties = { width: "100%", boxSizing: "border-box", minHeight: 96, fontFamily: "monospace", fontSize: 12, padding: 8, borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-el)", color: "var(--c-tx)", resize: "vertical" };
 
-function ProxyDynamicCard({ id, canWrite }: { id: string; canWrite: boolean }) {
+function ProxyDynamicCard({ id, canWrite, online = true }: { id: string; canWrite: boolean; /** The agent is connected: the files are written on the server. */ online?: boolean }) {
   const t = useT();
+  const offTitle = online ? undefined : t("servers.proxyDynamicOffline");
   const qc = useQueryClient();
   const list = useQuery({ queryKey: ["proxy-dynamic", id], queryFn: () => api.listProxyDynamicConfigs(id) });
   const [newName, setNewName] = useState("");
@@ -1718,7 +1719,7 @@ function ProxyDynamicCard({ id, canWrite }: { id: string; canWrite: boolean }) {
       {configs.length === 0 && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.proxyDynamicEmpty")}</div>}
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {configs.map((c) => (
-          <DynamicConfigRow key={c.name} id={id} name={c.name} initial={c.content} canWrite={canWrite} onChanged={refresh} />
+          <DynamicConfigRow key={c.name} id={id} name={c.name} initial={c.content} canWrite={canWrite} online={online} onChanged={refresh} />
         ))}
       </div>
       {canWrite && (
@@ -1727,15 +1728,16 @@ function ProxyDynamicCard({ id, canWrite }: { id: string; canWrite: boolean }) {
           <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("servers.proxyDynamicName")} aria-label={t("servers.proxyDynamicName")} className="mono" style={{ ...DYN_TA, minHeight: 0, marginBottom: 8 }} />
           <textarea value={newContent} onChange={(e) => setNewContent(e.target.value)} placeholder={"http:\n  middlewares:\n    my-rate:\n      rateLimit:\n        average: 100"} aria-label={t("servers.proxyDynamicContent")} style={DYN_TA} />
           {create.isError && <div style={{ fontSize: 12, color: "var(--c-r)", marginTop: 6 }}>{(create.error as Error).message}</div>}
-          <div style={{ marginTop: 8 }}><Btn onClick={() => create.mutate()} disabled={create.isPending || !newName.trim() || !newContent.trim()}>{t("servers.proxyDynamicCreate")}</Btn></div>
+          <div style={{ marginTop: 8 }}><Btn onClick={() => create.mutate()} disabled={create.isPending || !online || !newName.trim() || !newContent.trim()} title={offTitle}>{t("servers.proxyDynamicCreate")}</Btn></div>
         </div>
       )}
     </SectionCard>
   );
 }
 
-function DynamicConfigRow({ id, name, initial, canWrite, onChanged }: { id: string; name: string; initial: string; canWrite: boolean; onChanged: () => void }) {
+function DynamicConfigRow({ id, name, initial, canWrite, online, onChanged }: { id: string; name: string; initial: string; canWrite: boolean; online: boolean; onChanged: () => void }) {
   const t = useT();
+  const offTitle = online ? undefined : t("servers.proxyDynamicOffline");
   const confirm = useConfirm();
   const [content, setContent] = useState(initial);
   const saveFeedback = useSaveFeedback("servers.proxyDynamicSaved");
@@ -1748,8 +1750,8 @@ function DynamicConfigRow({ id, name, initial, canWrite, onChanged }: { id: stri
       {save.isError && <div style={{ fontSize: 12, color: "var(--c-r)", marginTop: 6 }}>{(save.error as Error).message}</div>}
       {canWrite && (
         <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-          <Btn onClick={() => save.mutate()} loading={save.isPending} disabled={save.isPending || content === initial}>{t("servers.proxyDynamicSave")}</Btn>
-          <Btn variant="dangerGhost" onClick={async () => { if (await confirm({ body: t("servers.proxyDynamicDeleteConfirm", { name }), danger: true })) del.mutate(); }} disabled={del.isPending}>{t("servers.proxyDynamicDelete")}</Btn>
+          <Btn onClick={() => save.mutate()} loading={save.isPending} disabled={save.isPending || !online || content === initial} title={offTitle}>{t("servers.proxyDynamicSave")}</Btn>
+          <Btn variant="dangerGhost" onClick={async () => { if (await confirm({ body: t("servers.proxyDynamicDeleteConfirm", { name }), danger: true })) del.mutate(); }} disabled={del.isPending || !online} title={offTitle}>{t("servers.proxyDynamicDelete")}</Btn>
         </div>
       )}
     </div>
@@ -1781,6 +1783,8 @@ function TunnelCard({ id, server }: { id: string; server: ServerView }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const canWrite = server.canWrite;
+  // Connecting starts cloudflared on the server; disconnecting also has to work for a server that is gone, so it stays available.
+  const online = server.status === "ONLINE";
   const status = useQuery({ queryKey: ["tunnel", id], queryFn: () => api.getTunnelStatus(id) });
   const tun = status.data;
   const [apiToken, setApiToken] = useState("");
@@ -1875,7 +1879,8 @@ function TunnelCard({ id, server }: { id: string; server: ServerView }) {
               variant="ghost"
               onClick={() => setup.mutate()}
               loading={setup.isPending}
-              disabled={setup.isPending || !apiToken.trim() || !cfAccountId.trim() || !zoneName.trim()}
+              disabled={setup.isPending || !online || !apiToken.trim() || !cfAccountId.trim() || !zoneName.trim()}
+              title={online ? undefined : t("servers.tunnelOffline")}
             >
               {setup.isPending ? t("servers.tunnelConnectingBtn") : t("servers.tunnelConnect")}
             </Btn>

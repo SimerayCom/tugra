@@ -313,6 +313,39 @@ describe("server detail feedback", () => {
     expect(screen.getAllByRole("button").some((b) => (b.getAttribute("title") ?? "").includes("the proxy can be started"))).toBe(true);
   });
 
+  it("with the agent offline, proxy files can be read but not changed", async () => {
+    nav.tab = "maintenance";
+    stubs.fns.getServer = async () => server({ canWrite: true, status: "OFFLINE", lastSeenAt: new Date(Date.now() - 3_600_000).toISOString() });
+    stubs.fns.listProxyDynamicConfigs = async () => ({ configs: [{ name: "rl", content: "a: 1" }] });
+    mount();
+    const ta = await screen.findByLabelText("user-rl.yml");
+    fireEvent.change(ta, { target: { value: "a: 2" } });
+    fireEvent.change(screen.getByLabelText("Name (lowercase, e.g. my-middlewares)"), { target: { value: "new" } });
+    fireEvent.change(screen.getByLabelText("Traefik dynamic configuration (YAML)"), { target: { value: "b: 1" } });
+    const row = within(ta.parentElement as HTMLElement);
+    for (const b of [row.getByRole("button", { name: "Save" }), row.getByRole("button", { name: "Delete" }), screen.getByRole("button", { name: "Create" })]) {
+      expect(b).toBeDisabled();
+      expect(b.getAttribute("title")).toMatch(/agent is offline/);
+    }
+  });
+
+  it("with the agent offline, a tunnel can be disconnected but not connected", async () => {
+    nav.tab = "maintenance";
+    stubs.fns.getServer = async () => server({ canWrite: true, status: "OFFLINE", lastSeenAt: new Date(Date.now() - 3_600_000).toISOString() });
+    stubs.fns.getTunnelStatus = async () => ({ configured: false, status: null });
+    mount();
+    fireEvent.change(await screen.findByLabelText(/Cloudflare API token/), { target: { value: "tok" } });
+    fireEvent.change(screen.getByLabelText(/Cloudflare account ID/), { target: { value: "acc" } });
+    fireEvent.change(screen.getByLabelText(/Zone \(your Cloudflare domain\)/), { target: { value: "example.com" } });
+    const connect = screen.getByRole("button", { name: "Connect Cloudflare" });
+    expect(connect).toBeDisabled();
+    expect(connect.getAttribute("title")).toMatch(/agent is offline/);
+    cleanup();
+    stubs.fns.getTunnelStatus = async () => ({ configured: true, status: "connected", zoneName: "example.com", wildcardDomain: null, lastError: null });
+    mount();
+    expect(await screen.findByRole("button", { name: "Disconnect tunnel" })).toBeEnabled();
+  });
+
   it("with the agent offline, a cleanup is not run from the card (and it says why); its schedule settings stay editable", async () => {
     nav.tab = "maintenance";
     stubs.fns.getServer = async () => server({ canWrite: true, status: "OFFLINE", lastSeenAt: new Date(Date.now() - 3_600_000).toISOString() });

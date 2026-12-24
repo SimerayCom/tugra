@@ -255,8 +255,12 @@ export class ProxyOpsService {
 
   async deleteDynamicConfig(userId: string, serverId: string, name: string): Promise<void> {
     await this.requireWrite(userId, serverId);
+    // The name is part of a shell command below; nothing else has checked it on this route.
+    if (!PROXY_DYNAMIC_NAME_RE.test(name)) throw new BadRequestException("invalid config name");
+    // Off the proxy FIRST, as in putDynamicConfig: with the agent offline the file would stay live while the panel no longer lists it.
+    const r = await this.agentWs.sendCommand(serverId, buildProxyDynamicRemoveScript(name), "deploy", PROXY_TIMEOUT_MS);
+    if (r.exitCode !== 0) throw new BadRequestException(`removing the dynamic config failed: ${r.output.trim().slice(-500)}`);
     await this.prisma.proxyDynamicConfig.deleteMany({ where: { serverId, name } });
-    await this.agentWs.sendCommand(serverId, buildProxyDynamicRemoveScript(name), "deploy", PROXY_TIMEOUT_MS);
     await this.audit.log({ actor: userId, action: "server.proxy.dynamic.delete", target: serverId, meta: { name } });
   }
 

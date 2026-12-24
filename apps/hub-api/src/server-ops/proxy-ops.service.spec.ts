@@ -238,6 +238,25 @@ describe("ProxyOpsService dynamic configs", () => {
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "server.proxy.dynamic.delete" }));
   });
 
+  it("delete refuses a name that is not a plain slug and sends nothing to the server", async () => {
+    const send = jest.fn();
+    const { svc, prisma } = makeDyn(Role.OWNER, send);
+    for (const name of ["x;id", "../x", "x y", "$(id)", "x\n", ""]) {
+      await expect(svc.deleteDynamicConfig("u1", "s1", name)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(prisma.proxyDynamicConfig.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("keeps the row when the file could not be removed from the server", async () => {
+    const offline = makeDyn(Role.OWNER, jest.fn().mockRejectedValue(new Error("agent offline")));
+    await expect(offline.svc.deleteDynamicConfig("u1", "s1", "mw")).rejects.toThrow("agent offline");
+    expect(offline.prisma.proxyDynamicConfig.deleteMany).not.toHaveBeenCalled();
+    const failed = makeDyn(Role.OWNER, jest.fn().mockResolvedValue({ exitCode: 1, output: "read-only file system" }));
+    await expect(failed.svc.deleteDynamicConfig("u1", "s1", "mw")).rejects.toThrow(/read-only file system/);
+    expect(failed.prisma.proxyDynamicConfig.deleteMany).not.toHaveBeenCalled();
+  });
+
   it("forbids a viewer from writing a dynamic config", async () => {
     await expect(makeDyn(Role.VIEWER, jest.fn()).svc.putDynamicConfig("u1", "s1", "mw", "http: {}")).rejects.toThrow(/insufficient role/);
   });
