@@ -32,7 +32,7 @@ d("purging a kept container (real bash, stub docker)", () => {
         "  ps)",
         '    for a in "$@"; do case "$a" in name=*) n=${a#name=^/}; ;; label=com.docker.compose.project=*) p=${a#label=com.docker.compose.project=}; ;; esac; done',
         '    for f in "$STATE"/*; do [ -f "$f" ] || continue; read -r cn cp < "$f"; id=$(basename "$f")',
-        '      if [ -n "$n" ] && case "$cn" in "$n"*) true;; *) false;; esac; then echo "$id"; elif [ -n "$p" ] && [ "$cp" = "$p" ]; then echo "$id"; fi',
+        '      if [ -n "$n" ] && case "$cn" in "$n"*) true;; *) false;; esac; then echo "$id $cn"; elif [ -n "$p" ] && [ "$cp" = "$p" ]; then echo "$id $cn"; fi',
         "    done ;;",
         '  rm) [ -n "$RM_FAILS" ] && exit 0; for a in "$@"; do case "$a" in -*|rm) ;; *) rm -f "$STATE/$a" ;; esac; done ;;',
         "esac",
@@ -57,7 +57,7 @@ d("purging a kept container (real bash, stub docker)", () => {
   it("removes the app's own containers by name, and says so", () => {
     put("c1", `tugra_${APP}`);
     put("c2", `tugra_${APP}__rollout`);
-    put("other", "tugra_someoneelse000000000000");
+    put("other", "tugra_someoneelse000000000000", `tugra_${APP}`); // its image has the labels of this app's stack
     const r = run(script());
     expect(r.out).toContain("TUGRA_VX_CONTAINER removed");
     expect(readdirSync(state)).toEqual(["other"]);

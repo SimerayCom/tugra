@@ -23,12 +23,12 @@ beforeEach(() => {
     chmodSync(join(bin, n), 0o755);
   };
   sh("sha256sum", `exec shasum -a 256 "$@"`);
-  // every call is logged; `docker ps -aq` answers two ids, `network/volume ls` one each; FAKE_UP_FAIL makes `compose ... up` fail
+  // every call is logged; `docker ps -a` answers two containers of the stack and one of another app, `network/volume ls` one each; FAKE_UP_FAIL makes `compose ... up` fail
   sh(
     "docker",
     [
       `echo "$@" >> "${tmp}/calls"`,
-      `case "$1 $2" in "ps -aq") printf 'c1\\nc2\\n';; "network ls") echo n1;; "volume ls") echo v1;; esac`,
+      `case "$1 $2" in "ps -a") printf 'c1 tugra_abc-web-1\\nc3 tugra_other\\nc2 own-name\\n';; "network ls") echo n1;; "volume ls") echo v1;; esac`,
       `if [ "$1" = compose ]; then case " $* " in *" up "*) [ ! -f "${tmp}/upfail" ] || exit 1;; esac; fi`,
       `exit 0`,
     ].join("\n"),
@@ -59,7 +59,7 @@ describe("lifecycle commands run only against a validated artifact", () => {
       rmSync(join(tmp, "calls"), { force: true });
       expect(run(script).status).toBe(0);
       expect(composeCalls().join("\n")).toContain(sub);
-      expect(calls()).not.toContain("ps -aq");
+      expect(calls()).not.toContain("ps -a ");
     }
   });
 
@@ -67,7 +67,7 @@ describe("lifecycle commands run only against a validated artifact", () => {
     writeFileSync(join(dir, "docker-compose.yml"), "services:\n  evil:\n    image: x\nvolumes:\n  victim:\n    external: true\n"); // an unvalidated file on disk
     expect(run(buildComposeStopScript(app)).status).toBe(0);
     expect(composeCalls()).toEqual([]); // compose never ran, so that file never decided anything
-    expect(calls()).toContain(`ps -aq --filter label=com.docker.compose.project=tugra_abc --filter label=com.docker.compose.project.working_dir=${dir}`);
+    expect(calls()).toContain(`ps -a --filter label=com.docker.compose.project.working_dir=${dir} --filter label=com.docker.compose.project=tugra_abc `);
     expect(calls()).toContain("stop c1 c2");
   });
 

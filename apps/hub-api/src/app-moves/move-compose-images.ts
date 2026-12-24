@@ -1,3 +1,4 @@
+import { composeMembersCmd } from "../common/compose-members";
 import { composeProject } from "../deploy/compose-script";
 import { isLocalExactRef, localExactRef } from "../importer/exact-image";
 import { shq } from "../deploy/deploy-script";
@@ -43,9 +44,9 @@ export interface ComposeCarryGroup {
  * service decides (see composeCarryGroups).
  */
 export function composeRunningImagesScript(app: { id: string; composeAdopt?: unknown }): string {
-  const filter = shq(`label=com.docker.compose.project=${composeProject(app)}`);
+  const members = (all: boolean) => composeMembersCmd(composeProject(app), { all });
   const inspect = `  docker inspect -f '${MARK} {{index .Config.Labels "com.docker.compose.service"}} {{.Image}} {{.Config.Image}}' "$c"`;
-  return [`for c in $(docker ps -q --filter ${filter}); do`, inspect, "done", `for c in $(docker ps -aq --filter ${filter}); do`, inspect, "done"].join("\n");
+  return [`for c in $(${members(false)}); do`, inspect, "done", `for c in $(${members(true)}); do`, inspect, "done"].join("\n");
 }
 
 export function parseComposeImages(output: string): ComposeImage[] {

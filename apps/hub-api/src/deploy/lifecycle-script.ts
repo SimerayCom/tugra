@@ -11,9 +11,10 @@
  *     found by the labels Compose itself stamped on them (project name, and the project's working directory for a stored
  *     compose), until the first validated deploy.
  *
- * The label fallback is as strong as Compose's own labels: a tenant cannot give a container `com.docker.compose.*` labels (the
- * policy refuses the namespace), so the objects it finds are the stack's own.
+ * A tenant cannot give a container `com.docker.compose.*` labels (the policy refuses the namespace). One that has them from its image is told
+ * apart by its name (see composeMembersCmd), so the objects found are the stack's own.
  */
+import { composeMembersCmd } from "../common/compose-members";
 
 function shq(v: string): string {
   return `'${v.replaceAll("'", "'\\''")}'`;
@@ -33,12 +34,13 @@ export function artifactGate(file: string, marker: string): string {
 
 /** The same operation on the stack's Docker objects, found by Compose's own labels (no compose file is read). */
 export function labelLifecycleSteps(project: string, workingDir: string | null, op: LifecycleOp): string[] {
-  const filters = `--filter label=com.docker.compose.project=${project}${workingDir ? ` --filter label=com.docker.compose.project.working_dir=${shq(workingDir)}` : ""}`;
-  const ids = `TUGRA_IDS=$(docker ps -aq ${filters} 2>/dev/null)`;
+  const flags = workingDir ? `--filter label=com.docker.compose.project.working_dir=${shq(workingDir)}` : undefined;
+  const members = composeMembersCmd(project, { all: true, strict: true, flags });
+  const ids = `TUGRA_IDS=$({ ${members}; } 2>/dev/null)`;
   // START / RESTART must find the stack: an empty match (the stack is gone) or a failed Docker lookup is a FAILURE, never "nothing to do"
   // (the API would otherwise mark a missing stack RUNNING). stop / logs / down stay idempotent.
   const found = (verb: string): string[] => [
-    `TUGRA_IDS=$(docker ps -aq ${filters}) || { echo "TUGRA: could not look up this stack's containers (the Docker lookup failed)" >&2; exit 1; }`,
+    `TUGRA_IDS=$(${members}) || { echo "TUGRA: could not look up this stack's containers (the Docker lookup failed)" >&2; exit 1; }`,
     `[ -n "$TUGRA_IDS" ] || { echo "TUGRA: no container of this stack was found on this server, so nothing was ${verb}ed" >&2; exit 1; }`,
     `docker ${verb} $TUGRA_IDS`,
   ];

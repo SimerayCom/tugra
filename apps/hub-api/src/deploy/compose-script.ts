@@ -5,6 +5,7 @@
  * the whole stack. The project name namespaces the stack so it can't collide.
  */
 
+import { composeMembersCmd } from "../common/compose-members";
 import { composeImagesSteps } from "./image-label-guard";
 import { composeNetRawDropServices, NET_RAW } from "./net-raw";
 import { composeDbNetworkSteps } from "./compose-db-network";
@@ -606,11 +607,8 @@ export interface ContainerInfo {
 
 /** List the app's containers (compose: all services by project label; else the one). */
 export function buildContainersScript(app: Pick<AppSpec, "id" | "source"> & { composeAdopt?: unknown }): string {
-  const filter =
-    app.source === "COMPOSE"
-      ? `--filter label=com.docker.compose.project=${composeProject(app)}`
-      : `--filter name=^${containerName(app)}$`;
-  return `docker ps -a ${filter} --format '{{.Names}}\t{{.State}}'`;
+  if (app.source === "COMPOSE") return composeMembersCmd(composeProject(app), { all: true, strict: true, state: true });
+  return `docker ps -a --filter name=^${containerName(app)}$ --format '{{.Names}}\t{{.State}}'`;
 }
 
 /** Parse `docker ps --format '{{.Names}}\t{{.State}}'` output into a list. */

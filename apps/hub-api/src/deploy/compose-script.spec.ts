@@ -29,7 +29,7 @@ const opCmd = (sub: string): string => `${composeEnv()}docker compose -p tugra_a
 // A file-driven lifecycle command runs ONLY against a validated artifact (marker = the file's sha256); otherwise it acts on the
 // stack's Docker objects by their Compose labels. Both branches are in every lifecycle script.
 const GATE = `if [ -f '/etc/tugra/compose/abc/.validated' ] && [ -f '/etc/tugra/compose/abc/docker-compose.yml' ] && [ "$(sha256sum '/etc/tugra/compose/abc/docker-compose.yml' 2>/dev/null | cut -d' ' -f1)" = "$(cat '/etc/tugra/compose/abc/.validated' 2>/dev/null)" ]; then`;
-const LABELS = "docker ps -aq --filter label=com.docker.compose.project=tugra_abc --filter label=com.docker.compose.project.working_dir='/etc/tugra/compose/abc'";
+const LABELS = "docker ps -a --filter label=com.docker.compose.project.working_dir='/etc/tugra/compose/abc' --filter 'label=com.docker.compose.project=tugra_abc'";
 const op = (sub: string): string => `${ENVF_PRE}\n${GATE}\n  ${opCmd(sub)}`;
 
 // The suite is about the OTHER override features: its apps use an owner who opted in to raw sockets (no NET_RAW drop is stamped, see net-raw.ts and net-raw.spec.ts for the default path).
@@ -279,7 +279,7 @@ describe("compose-script", () => {
   });
 
   it("buildContainersScript: compose by project label, single by exact name", () => {
-    expect(buildContainersScript(base)).toContain("--filter label=com.docker.compose.project=tugra_abc");
+    expect(buildContainersScript(base)).toContain("--filter 'label=com.docker.compose.project=tugra_abc'");
     const img: AppSpec = { ...base, source: "IMAGE", composeFile: undefined };
     expect(buildContainersScript(img)).toContain("--filter name=^tugra_abc$");
   });
@@ -442,7 +442,7 @@ describe("lifecycle ops target the right compose file (pasted vs git)", () => {
     // (deployed before this existed) is acted on by its Compose labels, never by reading the repository's own file
     const stop = buildComposeStopScript(git);
     expect(stop).toContain("[ -f '/etc/tugra/compose-git/abc/.validated' ] && [ -f '/etc/tugra/compose-git/abc/rendered.yml' ]");
-    expect(stop).toContain("docker ps -aq --filter label=com.docker.compose.project=tugra_abc");
+    expect(stop).toContain("docker ps -a --filter 'label=com.docker.compose.project=tugra_abc'");
     expect(stop).not.toContain("src/deploy/stack.yaml");
   });
 });

@@ -45,8 +45,8 @@ export function healTargetsFor(apps: { id: string; composeFile: string | null; g
 export function buildComposeRestartHealScript(targets: HealTarget[]): string {
   const lines = [
     "set -u",
-    // heal <project> <service>: every non-one-off container of that member whose restart policy is "no"/empty.
-    `heal() { for c in $(docker ps -aq --filter "label=com.docker.compose.project=$1" --filter "label=com.docker.compose.service=$2" --filter "label=com.docker.compose.oneoff=False" 2>/dev/null); do p=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$c" 2>/dev/null) || continue; case "$p" in ""|no) docker update --restart ${DEFAULT_COMPOSE_RESTART} "$c" >/dev/null 2>&1 && echo "${HEAL_MARKER} $1 $2";; esac; done; }`,
+    // heal <project> <service> (a `tugra_` name of another app is no member, whatever labels its image has: see composeMembersCmd): every non-one-off container of that member whose restart policy is "no"/empty.
+    `heal() { for c in $(docker ps -a --filter "label=com.docker.compose.project=$1" --filter "label=com.docker.compose.service=$2" --filter "label=com.docker.compose.oneoff=False" --format '{{.ID}} {{.Names}}' 2>/dev/null | awk -v p="$1" 'index($2, "tugra_") != 1 || index($2, p "-") == 1 || index($2, p "_") == 1 { print $1 }'); do p=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$c" 2>/dev/null) || continue; case "$p" in ""|no) docker update --restart ${DEFAULT_COMPOSE_RESTART} "$c" >/dev/null 2>&1 && echo "${HEAL_MARKER} $1 $2";; esac; done; }`,
   ];
   for (const t of targets) {
     if (!PROJECT_RE.test(t.project)) continue;

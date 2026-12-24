@@ -4,6 +4,7 @@
  * interpolated (a hostile name throws) and every value is `shq()`-quoted on top, so nothing a user typed can reach
  * a shell unquoted. Only the markers documented per builder are parsed; exit codes are authoritative.
  */
+import { composeMembersCmd } from "../common/compose-members";
 import { randomBytes } from "node:crypto";
 import { BACKUP_HELPER_IMAGE, SNAPSHOT_DATA_DIR, safeWipeExtract } from "../volume-backups/volume-backup-script";
 import { scrubRunOutput } from "../backups/backup-script";
@@ -771,7 +772,7 @@ export function buildMoveArchivePurgeScript(dockerNames: string[], opts: { keptC
     lines.push(
       "look() {",
       `  A=$(docker ps -aq --filter 'name=^/tugra_${id}') || return 1`,
-      `  B=$(docker ps -aq --filter 'label=com.docker.compose.project=${project}') || return 1`,
+      `  B=$(${composeMembersCmd(project, { all: true, strict: true })}) || return 1`,
       `  IDS=$(printf '%s %s' "$A" "$B" | tr -s ' ' '\\n' | sort -u | tr '\\n' ' ')`,
       "  return 0",
       "}",
@@ -832,7 +833,7 @@ function appContainersLookup(appId: string, project: string | undefined): string
   return [
     "look() {",
     `  A=$(docker ps $1 -q --filter 'name=^/tugra_${appId}') || return 1`,
-    `  B=$(docker ps $1 -q --filter 'label=com.docker.compose.project=${p}') || return 1`,
+    `  B=$(${composeMembersCmd(p, { strict: true, flags: "$1" })}) || return 1`,
     `  IDS=$(printf '%s %s' "$A" "$B" | tr -s ' ' '\\n' | sort -u | tr '\\n' ' ')`,
     "  return 0",
     "}",

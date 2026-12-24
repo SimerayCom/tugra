@@ -22,8 +22,11 @@ export const PROBE_NAME = "--name tugra_x-probe-$$-$(date +%s)-x";
  * image can carry the project and service of another stack. Its NAME cannot be chosen that way. For the hub's own stack the name must be the one
  * compose gives that service (apps may not take a `tugra-` name). For an app's stack, which may name its containers itself, a `tugra_` name is
  * a member only when this project gives it: every other app, database, cluster task and probe has one.
+ *
+ * `strict`: the command fails when Docker does not answer, instead of listing nothing. `flags`: more words for `docker ps`, as shell text.
+ * `state`: prints `<name>\t<state>` in place of the ID.
  */
-export function composeMembersCmd(project: string, o: { service?: string | null; all?: boolean } = {}): string {
+export function composeMembersCmd(project: string, o: { service?: string | null; all?: boolean; strict?: boolean; flags?: string; state?: boolean } = {}): string {
   if (!PROJECT.test(project)) throw new Error("invalid compose project name");
   if (o.service && !SERVICE.test(o.service)) throw new Error("invalid compose service name");
   const filters = [`label=com.docker.compose.project=${project}`, ...(o.service ? [`label=com.docker.compose.service=${o.service}`] : [])];
@@ -35,5 +38,7 @@ export function composeMembersCmd(project: string, o: { service?: string | null;
   } else {
     rule = `$2 !~ /^tugra_/${project.startsWith("tugra_") ? ` || $2 ~ /^${project}[-_]/` : ""}`;
   }
-  return `docker ps ${o.all ? "-a " : ""}${filters.map((f) => `--filter ${shq(f)}`).join(" ")} --format '{{.ID}} {{.Names}}' | awk '${rule} { print $1 }'`;
+  const ps = `docker ps ${o.all ? "-a " : ""}${o.flags ? `${o.flags} ` : ""}${filters.map((f) => `--filter ${shq(f)}`).join(" ")} --format '{{.ID}} {{.Names}}${o.state ? " {{.State}}" : ""}'`;
+  const awk = `awk '${o.strict ? `NF && (${rule})` : rule} { print ${o.state ? '$2 "\t" $3' : "$1"} }'`;
+  return o.strict ? `TUGRA_PS=$(${ps}) && printf '%s\n' "$TUGRA_PS" | ${awk}` : `${ps} | ${awk}`;
 }

@@ -10,6 +10,7 @@
  * before anything is returned, and nothing is stored.
  */
 
+import { composeMembersCmd } from "../common/compose-members";
 import { stringify } from "yaml";
 import { parseComposeYaml } from "./compose-yaml";
 import { evaluateComposePolicy } from "./compose-safety";
@@ -163,7 +164,7 @@ export function planAdoptConversion(resolvedYaml: string, project: string, adopt
  * same data. Volumes, networks and the app's directory are left alone, and a project that has no container is already done.
  */
 export function buildProjectTeardownScript(project: string): string {
-  const list = `docker ps -aq --filter ${shq(`label=com.docker.compose.project=${project}`)}`;
+  const list = composeMembersCmd(project, { all: true, strict: true });
   return [
     "set -u",
     `TUGRA_C=$(${list}) || exit 1`,

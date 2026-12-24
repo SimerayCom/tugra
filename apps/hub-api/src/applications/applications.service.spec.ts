@@ -6530,7 +6530,7 @@ describe("ApplicationsService compose container membership (container files and 
   it("a `container_name:` of this app's compose file is found in its own label-filtered list", async () => {
     const h = build({ listed: ["tugra_app1-web-1", "my-database"] });
     await expect(resolve(h.svc, "my-database")).resolves.toMatchObject({ subject: "my-database", composeProject: "tugra_app1" });
-    expect(h.sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("--filter label=com.docker.compose.project=tugra_app1 "), "deploy", 30_000);
+    expect(h.sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("--filter 'label=com.docker.compose.project=tugra_app1' "), "deploy", 30_000);
   });
 
   it("another app's or team's container is refused with the same generic message", async () => {
