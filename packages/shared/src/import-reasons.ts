@@ -111,6 +111,8 @@ export const IMPORT_REASON_CODES = [
   "dokploy_entrypoint",
   "dokploy_internal_path",
   "dokploy_swarm_settings",
+  "dokploy_db_replica_set",
+  "dokploy_db_env",
   "git_lfs",
   "build_commands",
   "dokploy_submodules",

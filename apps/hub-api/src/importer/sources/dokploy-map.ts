@@ -84,7 +84,7 @@ export interface DokploySecurity {
   enabled?: boolean | null;
 }
 
-/** Swarm settings of an application, as the import names them. */
+/** Swarm settings of an application or a database, as the import names them. */
 const SWARM_SETTINGS = {
   healthCheckSwarm: "health check",
   restartPolicySwarm: "restart policy",
@@ -97,7 +97,9 @@ const SWARM_SETTINGS = {
   ulimitsSwarm: "ulimits",
 } as const;
 
-export interface DokployApplication extends Partial<Record<keyof typeof SWARM_SETTINGS, unknown>> {
+type SwarmSettings = Partial<Record<keyof typeof SWARM_SETTINGS, unknown>>;
+
+export interface DokployApplication extends SwarmSettings {
   applicationId: string;
   name?: string | null;
   appName: string; // swarm service name + internal DNS host (unique); read, never parsed
@@ -196,7 +198,7 @@ export interface DokployCompose extends DokployGitColumns {
   mounts?: DokployMount[] | null;
 }
 
-export interface DokployDatabase {
+export interface DokployDatabase extends SwarmSettings {
   // id column name differs per engine (postgresId/mysqlId/…) — the source tracks it; the mapper uses appName.
   name?: string | null;
   appName: string;
@@ -205,6 +207,7 @@ export interface DokployDatabase {
   dockerImage?: string | null;
   externalPort?: number | null;
   env?: string | null;
+  replicaSets?: boolean | null; // MongoDB: runs as the replica set rs0 with one member
   serverId?: string | null;
   mounts?: DokployMount[] | null;
   // Swarm resource limits (raw Swarm units as text: memory bytes, cpu NanoCPUs). Tugra's Database has
@@ -574,6 +577,13 @@ function withPrimary(domains: ForeignDomain[]): ForeignDomain[] {
   return domains;
 }
 
+/** Presence only: a health check command can hold a password. */
+function swarmNotCarried(row: SwarmSettings): NonNullable<ForeignApp["notCarried"]> {
+  const isSet = (v: unknown) => !!v && (typeof v !== "object" || Object.keys(v).length > 0);
+  const fields = (Object.keys(SWARM_SETTINGS) as Array<keyof typeof SWARM_SETTINGS>).filter((k) => isSet(row[k])).map((k) => SWARM_SETTINGS[k]);
+  return fields.length ? [{ field: "swarmSettings", level: "warn", ...why("dokploy_swarm_settings", { fields: fields.join(", ") }) }] : [];
+}
+
 /** Presence-only coverage rows for Dokploy app fields no Tugra setter carries. FIXED reasons, never values.
  *  Deliberately NOT discover `warnings` (those stay byte-identical). */
 function dokployNotCarried(app: DokployApplication, kind: ForeignApp["kind"]): NonNullable<ForeignApp["notCarried"]> {
@@ -583,9 +593,7 @@ function dokployNotCarried(app: DokployApplication, kind: ForeignApp["kind"]): N
   const ls = app.labelsSwarm;
   const hasSwarmLabels = Array.isArray(ls) ? ls.length > 0 : !!ls && typeof ls === "object" && Object.keys(ls).length > 0;
   if (hasSwarmLabels) out.push({ field: "customLabels", level: "info", ...why("dokploy_swarm_labels") });
-  const isSet = (v: unknown) => !!v && (typeof v !== "object" || Object.keys(v).length > 0);
-  const swarm = (Object.keys(SWARM_SETTINGS) as Array<keyof typeof SWARM_SETTINGS>).filter((k) => isSet(app[k])).map((k) => SWARM_SETTINGS[k]);
-  if (swarm.length) out.push({ field: "swarmSettings", level: "warn", ...why("dokploy_swarm_settings", { fields: swarm.join(", ") }) }); // presence only: a health check command can hold a password
+  out.push(...swarmNotCarried(app));
   if ((app.domains ?? []).some((d) => !!d.host && mapDomain(d) === undefined)) out.push({ field: "domains", level: "info", ...why("dokploy_domains") });
   return out;
 }
@@ -751,6 +759,12 @@ function dbLimits(db: DokployDatabase): ForeignDb["limits"] {
 }
 
 export function mapDatabase(db: DokployDatabase, engine: TugraDbEngine, serverRef?: string): ForeignDb {
+  const names = [...new Set(parseDokployEnv(db.env).filter((e) => !e.fragment).map((e) => e.key))];
+  const notCarried: NonNullable<ForeignDb["notCarried"]> = [
+    ...(db.replicaSets === true && engine === "MONGO" ? [{ field: "replicaSet", level: "warn" as const, ...why("dokploy_db_replica_set") }] : []),
+    ...(names.length ? [{ field: "environment", level: "warn" as const, ...why("dokploy_db_env", { names: names.slice(0, 10).join(", ") + (names.length > 10 ? ", ..." : "") }) }] : []),
+    ...swarmNotCarried(db),
+  ];
   return {
     sourceRef: db.appName,
     name: db.name ?? db.appName,
@@ -767,6 +781,7 @@ export function mapDatabase(db: DokployDatabase, engine: TugraDbEngine, serverRe
     limits: dbLimits(db),
     volumes: (db.mounts ?? []).map((m) => mapMount(m, db.appName)).filter((v): v is ForeignVolume => !!v),
     serverRef,
+    ...(notCarried.length ? { notCarried } : {}),
   };
 }
 

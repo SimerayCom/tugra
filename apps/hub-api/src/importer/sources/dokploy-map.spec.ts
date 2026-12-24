@@ -222,6 +222,17 @@ describe("dokploy-map — L1 widened fields", () => {
     expect([plain.accessGate, plain.notCarried]).toEqual([undefined, undefined]);
   });
 
+  it("a database says what stays behind: a MongoDB replica set, its variables (names only) and its Swarm settings", () => {
+    const m = mapDatabase({ appName: "m1", dockerImage: "mongo:8", replicaSets: true, env: "TZ=UTC\nMONGO_X=s3cret", ulimitsSwarm: [{ Name: "nofile" }] }, "MONGO");
+    expect((m.notCarried ?? []).map((n) => [n.field, n.level, n.reasonCode, n.reasonParams])).toEqual([
+      ["replicaSet", "warn", "dokploy_db_replica_set", undefined],
+      ["environment", "warn", "dokploy_db_env", { names: "TZ, MONGO_X" }],
+      ["swarmSettings", "warn", "dokploy_swarm_settings", { fields: "ulimits" }],
+    ]);
+    expect(JSON.stringify(m)).not.toContain("s3cret");
+    expect(mapDatabase({ appName: "p1", dockerImage: "postgres:17", env: "" }, "POSTGRES").notCarried).toBeUndefined();
+  });
+
   it("Swarm settings that are set are named, never their values; empty ones are not", () => {
     const a = mapApplication(baseApp({ healthCheckSwarm: { Test: ["CMD", "curl", "http://u:pw@h"] }, restartPolicySwarm: {}, placementSwarm: null, ulimitsSwarm: [{ Name: "nofile" }] } as never));
     expect(a.notCarried).toEqual([expect.objectContaining({ field: "swarmSettings", level: "warn", reasonCode: "dokploy_swarm_settings", reasonParams: { fields: "health check, ulimits" } })]);
