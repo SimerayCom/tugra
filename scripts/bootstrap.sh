@@ -15,6 +15,10 @@
 #
 # By default it installs the newest PUBLISHED release (the highest vX.Y.Z tag; a stable release wins over
 # pre-releases, and while there is no stable release yet the newest beta is used) with its prebuilt images.
+# --channel stable installs the newest STABLE release instead (it stops if none is published yet; on an existing install
+# it never picks a release older than the installed one). --channel beta / auto pick as without the flag. TUGRA_REF and
+# TUGRA_VERSION always win over the channel:
+#   curl -fsSL https://tugra.io/install | sh -s -- --channel stable
 # Pin what you run: TUGRA_REF may be a branch, a tag or a full commit SHA (TUGRA_REF=main installs the
 # development branch), and TUGRA_SHA256=<hex> additionally verifies scripts/install.sh before it is executed:
 #   curl -fsSL https://tugra.io/install | TUGRA_REF=v0.1.0 TUGRA_SHA256=<hex> sh
@@ -37,14 +41,44 @@ die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 # --- which ref: the newest published release unless TUGRA_REF says otherwise ---
 # latest_release: the highest release tag on the remote. Only vMAJOR.MINOR.PATCH[-alpha|beta|rc.N] tags count;
 # a stable release sorts above every pre-release of the same version (rank 9 vs 1-3). Pure git + awk, no API.
-latest_release() {
-  git ls-remote --tags --refs "$REPO_URL" 'v*' 2>/dev/null | awk '{ sub("^refs/tags/", "", $2); print $2 }' | awk '
+release_tags() { git ls-remote --tags --refs "$REPO_URL" 'v*' 2>/dev/null | awk '{ sub("^refs/tags/", "", $2); print $2 }'; }
+newest_tag() { # the highest release tag on stdin
+  awk '
     /^v[0-9]+[.][0-9]+[.][0-9]+(-(alpha|beta|rc)[.][0-9]+)?$/ {
       n = split(substr($0, 2), part, "-"); split(part[1], v, ".")
       rank = 9; num = 0
       if (n > 1) { split(part[2], p, "."); rank = (p[1] == "alpha") ? 1 : (p[1] == "beta") ? 2 : 3; num = p[2] }
       printf "%06d%06d%06d%d%06d %s\n", v[1], v[2], v[3], rank, num, $0
     }' | sort | tail -n 1 | cut -d' ' -f2
+}
+latest_release() { release_tags | newest_tag; }
+
+# --- --channel (install.sh stores it): checked here, before anything is installed or fetched ---
+_channel=""; _channel_set=0; _envfile=".env"; _prev=""
+for _a in "$@"; do
+  case "$_prev" in --channel) _channel="$_a" ;; --env-file) _envfile="$_a" ;; esac
+  case "$_a" in --channel) _channel_set=1; _channel="" ;; --channel=*) _channel_set=1; _channel="${_a#--channel=}" ;; esac
+  _prev="$_a"
+done
+if [ "$_channel_set" = 1 ]; then
+  case "$_channel" in stable|beta|auto) ;; *) die "--channel must be one of: stable, beta, auto (got: $_channel). Nothing was changed." ;; esac
+fi
+
+# --channel stable: the newest stable release, unless that would be older than what is installed here (the hub's database
+# migrations do not go back). Where it cannot be told, the release stays the one a run without the flag would pick.
+pick_stable() {
+  _stable="$(release_tags | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | newest_tag)"
+  case "$_envfile" in /*) _envpath="$_envfile" ;; *) _envpath="$DIR/$_envfile" ;; esac
+  if [ ! -f "$_envpath" ]; then # a fresh install
+    [ -n "$_stable" ] || die "there is no stable Tugra release yet: use --channel beta or --channel auto, or leave the flag out. Nothing was installed."
+    REPO_REF="$_stable"
+    return 0
+  fi
+  _have="v$(grep '^TUGRA_VERSION=' "$_envpath" | head -n 1 | cut -d= -f2- | tr -d "\"' \r")"
+  if [ -n "$_stable" ] && [ -n "$(printf '%s\n' "$_have" | newest_tag)" ] \
+     && [ "$(printf '%s\n%s\n' "$_have" "$_stable" | newest_tag)" = "$_stable" ]; then
+    REPO_REF="$_stable"
+  fi
 }
 
 # --- --doctor is READ-ONLY: it must not install git, move an existing checkout to another release or clone into ./tugra ---
@@ -106,6 +140,7 @@ if [ -z "$REPO_REF" ]; then
   say "Looking up the latest Tugra release…"
   REPO_REF="$(latest_release)" || REPO_REF=""
   [ -n "$REPO_REF" ] || die "could not find a published Tugra release at $REPO_URL — check your network, or set TUGRA_REF=main to install the development branch"
+  if [ "$_channel" = stable ] && [ -z "${TUGRA_VERSION:-}" ]; then pick_stable; fi
   say "Latest release: $REPO_REF"
 fi
 

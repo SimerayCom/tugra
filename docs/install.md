@@ -244,6 +244,7 @@ card shows at the provider: `https://<host>/auth/oidc/callback` on a single-orig
 | `--keep-raw-ports` | Don't move the published hub/web ports from `0.0.0.0` to `127.0.0.1` when the install turns https / bundled TLS (also `TUGRA_KEEP_RAW_PORTS=1`). |
 | `--hub-url <url>` | Explicit public hub URL (overrides `--domain`). |
 | `--web-url <url>` | Explicit public web (browser) origin. |
+| `--channel <stable\|beta\|auto>` | Which releases the hub offers (see [Release channel](#release-channel)). `auto`, the default, follows the running build. |
 | `--build` | Force building images from your checkout (skip pulling published images). |
 | `--pull` | Force pulling published images (no source fallback). |
 | `--env-file <path>` | Write the env file elsewhere (default `<repo>/.env`). |
@@ -258,6 +259,29 @@ card shows at the provider: `https://<host>/auth/oidc/callback` on a single-orig
 | `--yes`, `-y` | Assume yes for confirmation prompts. |
 | `--dry-run` | Generate `.env` and exit — touch no Docker. |
 | `-h`, `--help` | Print usage. |
+
+### Release channel
+
+```bash
+curl -fsSL https://tugra.io/install | sh -s -- --channel stable
+```
+
+`--channel` sets the same value as **Settings → Updates**. The run that names it writes it once to the hub's settings,
+after the hub is up; nothing is added to `.env`. A later choice in the panel therefore stays, over restarts, image
+rollbacks and re-runs without the flag. Running the installer with `--channel` again sets it again. An unknown value
+stops the installer before it changes anything. If the value cannot be written, the installer says so and exits `1`.
+
+Which release a **fresh** install through the one line above gets:
+
+| Flag | Release |
+|---|---|
+| none, `--channel auto`, `--channel beta` | The highest published version, pre-releases included (a stable release wins over pre-releases of the same version). |
+| `--channel stable` | The highest stable release. While there is none, the install stops and nothing is installed. |
+
+`TUGRA_REF` and `TUGRA_VERSION` always win over the channel. On an existing install `--channel stable` never picks a
+release older than the installed one: in that case the release is chosen as without the flag. When you run
+`./scripts/install.sh` from your own checkout, `--channel` only sets the channel: the images are those of
+`TUGRA_VERSION` (from the environment or `.env`), else `latest`, which only stable releases move.
 
 ### Published ports, binds and re-runs
 

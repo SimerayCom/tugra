@@ -38,6 +38,10 @@
 #                       loopback on that transition, since only the proxy needs to reach the raw ports.
 #   --hub-url <url>     Explicit public hub URL (agents dial <url>/agent). Overrides --domain.
 #   --web-url <url>     Explicit public web URL (the browser origin).
+#   --channel <name>    Which releases the hub offers: stable, beta, or auto (follow the running build; the default).
+#                       Written to the hub's settings once, by this run: a later choice under Settings -> Updates stays,
+#                       over restarts and re-runs without the flag. This script installs the same release either way;
+#                       through the one-line installer (bootstrap.sh), stable also picks the newest stable release.
 #   --build             Force build-from-source (skip pulling published images).
 #   --pull              Force pulling published images (no source fallback).
 #   --env-file <path>   Write the env file here (default: <repo>/.env). Used by tests.
@@ -99,6 +103,7 @@ RESTORE_FROM=""
 RESTORE_SET=0
 SYNC_CHECKOUT_ONLY=0
 ASSUME_YES=0
+CHANNEL=""; CHANNEL_SET=0   # --channel: the release channel to store in the hub's settings; unset = leave it alone
 DOCTOR=0   # --doctor: read-only network + stack health check (lib/netcheck.sh), then exit
 UNINSTALL=0     # --uninstall: remove Tugra's own stack from this host (lib/uninstall.sh), then exit
 DELETE_DATA=0   # --delete-data: with --uninstall, also delete the stack's volumes and .env
@@ -186,6 +191,8 @@ while [ $# -gt 0 ]; do
     --hub-url)  HUB_URL="${2:-}"; shift 2 ;;
     --web-url)  WEB_URL="${2:-}"; shift 2 ;;
     --env-file) ENV_FILE="${2:-}"; shift 2 ;;
+    --channel)   CHANNEL="${2:-}"; CHANNEL_SET=1; shift; [ $# -eq 0 ] || shift ;;
+    --channel=*) CHANNEL="${1#--channel=}"; CHANNEL_SET=1; shift ;;
     --build)    FORCE_BUILD=1; shift ;;
     --pull)     FORCE_PULL=1; shift ;;
     --prune-images) PRUNE_IMAGES=1; shift ;;
@@ -230,6 +237,9 @@ fi
 if [ "$NO_SWAP" = "1" ] && [ "$ENABLE_SWAP" = "1" ]; then
   err "--no-swap and --enable-swap are mutually exclusive"; exit 1
 fi
+if [ "$CHANNEL_SET" = "1" ]; then
+  case "$CHANNEL" in stable|beta|auto) ;; *) err "--channel must be one of: stable, beta, auto (got: $CHANNEL). Nothing was changed."; exit 1 ;; esac
+fi
 case "$PROFILE_ARG" in ""|tiny|small|standard|auto) ;; *) err "--profile must be one of: tiny, small, standard, auto (got: $PROFILE_ARG)"; exit 1 ;; esac
 if [ "$NO_UPDATE_CHECKS" = "1" ] && [ "$ENABLE_UPDATE_CHECKS" = "1" ]; then
   err "--no-update-checks and --enable-update-checks are mutually exclusive"; exit 1
@@ -253,6 +263,7 @@ trap '[ -n "$_setup" ] && rm -f "$_setup"; [ -n "${ENV_BEFORE:-}" ] && rm -f "$E
 if [ "$RESTORE_SET" = "1" ]; then
   [ -n "$RESTORE_FROM" ] || { err "--restore-from needs a bundle path"; exit 1; }
   [ "$DRY_RUN" = "1" ] && { err "--restore-from cannot be combined with --dry-run (restore is a real, destructive operation)"; exit 1; }
+  [ -z "$CHANNEL" ] || { err "--restore-from cannot be combined with --channel (the restored hub keeps its own setting; change it under Settings -> Updates)"; exit 1; }
   [ -f "$SCRIPT_DIR/hub-migrate.sh" ] || { err "scripts/hub-migrate.sh not found next to this installer"; exit 1; }
   log "Restoring a hub bundle onto this host (via hub-migrate.sh)…"
   exec env ASSUME_YES="$ASSUME_YES" "$SCRIPT_DIR/hub-migrate.sh" unpack "$RESTORE_FROM"
@@ -992,6 +1003,7 @@ log "Wrote configuration to $ENV_FILE"
 
 if [ "$DRY_RUN" -eq 1 ]; then
   log "Dry run — skipping Docker. Review $ENV_FILE and run without --dry-run to start."
+  [ -z "$CHANNEL" ] || note "--channel $CHANNEL is stored in the hub's database, so a dry run does not apply it."
   exit 0
 fi
 
@@ -1257,6 +1269,24 @@ else
   log "Tugra is up."
 fi
 
+# --channel: written straight into the hub's settings row, by this run only. Nothing goes into .env, so no restart, image
+# rollback or later flag-less run can apply it again over a choice made in the panel; every hub release reads these values.
+# The value is one of the three checked above. A changed channel also makes the hub check for releases again.
+CHANNEL_FAILED=0
+if [ -n "$CHANNEL" ]; then
+  _sql="INSERT INTO \"InstanceSettings\" AS s (\"id\", \"updateChannel\", \"updatedAt\") VALUES ('singleton', '$CHANNEL', now() AT TIME ZONE 'UTC')
+    ON CONFLICT (\"id\") DO UPDATE SET \"updateChannel\" = EXCLUDED.\"updateChannel\", \"updatedAt\" = EXCLUDED.\"updatedAt\",
+      \"updateLastCheckedAt\" = CASE WHEN s.\"updateChannel\" = EXCLUDED.\"updateChannel\" THEN s.\"updateLastCheckedAt\" END"
+  # </dev/null: exec would otherwise read the rest of a piped `curl | sh`
+  if compose exec -T postgres psql -U tugra -d tugra -v ON_ERROR_STOP=1 -qc "$_sql" </dev/null >"$LOGDIR/channel.log" 2>&1; then
+    ok "Release channel: $CHANNEL (change it anytime under Settings -> Updates)."
+  else
+    CHANNEL_FAILED=1
+    warn "The release channel was NOT changed: $(tail -n 2 "$LOGDIR/channel.log" | tr '\n' ' ')"
+    note "Re-run with --channel $CHANNEL once the hub is healthy, or choose it under Settings -> Updates."
+  fi
+fi
+
 # --- Panel proxy: Tugra's own Traefik in front of the panel (reads the persisted .env) -----------------------------
 # Two flavours, both through the hub image's print-proxy-setup (single source of the Traefik flags):
 #   - bundled HTTPS (PANEL_TLS=1): https://<domain>, Let's Encrypt HTTP-01 (or the optional DNS-01 token).
@@ -1439,4 +1469,5 @@ fi
 
 # Exit non-zero if the hub never became healthy, so `curl … | sh` and CI can detect a failed install.
 [ "$HEALTHY" = "0" ] && exit 1
+[ "$CHANNEL_FAILED" = "1" ] && exit 1
 exit 0

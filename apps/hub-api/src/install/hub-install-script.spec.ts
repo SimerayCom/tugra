@@ -765,7 +765,8 @@ case "$1" in
             *) echo "cid-$last" ;;
           esac
           exit 0 ;;
-      exec) case "$*" in *pg_dump*) [ -n "$SHIM_DUMP_FAIL" ] && exit 1; printf 'PGDMP-fake-dump'; exit 0 ;; esac; exit 0 ;;
+      exec) case "$*" in *InstanceSettings*) if [ -n "$SHIM_CHANNEL_FAIL" ]; then echo "psql: connection refused" >&2; exit 1; fi; exit 0 ;; esac
+          case "$*" in *pg_dump*) [ -n "$SHIM_DUMP_FAIL" ] && exit 1; printf 'PGDMP-fake-dump'; exit 0 ;; esac; exit 0 ;;
       run) echo "exit 0"; exit 0 ;;
     esac ;;
 esac
@@ -1057,6 +1058,65 @@ exec ${REAL_CP} "$@"
         reset();
         install(p, HTTP, {}); // the status call fails: nothing is known, nothing changes
         expect(readEnv(p).SETUP_CODE).toBe(code);
+      });
+    });
+
+    describe("--channel: the release channel, stored in the hub's settings by the run that names it", () => {
+      const writes = (): string[] => calls().split("\n").filter((l) => l.includes('INSERT INTO "InstanceSettings"'));
+
+      it("an unknown, empty or missing value stops before anything is written or run", () => {
+        for (const [i, args] of [["--channel", "nightly"], ["--channel="], ["--channel"], ["--channel", "beta';--"]].entries()) {
+          const p = join(work, `ch-bad-${i}.env`); reset();
+          const r = install(p, [...HTTP, ...args]);
+          expect(r.code).toBe(1);
+          expect(r.out).toContain("--channel must be one of: stable, beta, auto");
+          expect(existsSync(p)).toBe(false);
+          expect(calls()).toBe("");
+        }
+      });
+
+      it.each([["stable", ["--channel", "stable"]], ["beta", ["--channel=beta"]], ["auto", ["--channel", "auto"]]])(
+        "%s is written once, after the hub is up, and never to .env",
+        (value, args) => {
+          const p = join(work, `ch-${value}.env`); reset();
+          const r = install(p, [...HTTP, ...args]);
+          expect(r.code).toBe(0);
+          expect(r.out).toContain(`Release channel: ${value}`);
+          expect(writes()).toHaveLength(1);
+          expect(writes()[0]).toContain("exec -T postgres psql -U tugra -d tugra -v ON_ERROR_STOP=1");
+          expect(writes()[0]).toContain(`VALUES ('singleton', '${value}'`);
+          expect(calls().indexOf("/health")).toBeLessThan(calls().indexOf('INSERT INTO "InstanceSettings"'));
+          expect(readFileSync(p, "utf8")).not.toMatch(/CHANNEL/);
+        },
+      );
+
+      it("a later run without the flag leaves the channel alone (a choice made in the panel stays)", () => {
+        const p = join(work, "ch-rerun.env"); reset();
+        install(p, [...HTTP, "--channel", "beta"]);
+        reset();
+        const r = install(p, []);
+        expect(r.code).toBe(0);
+        expect(r.out).not.toContain("Release channel");
+        expect(calls()).not.toContain("InstanceSettings");
+      });
+
+      it("a write that fails says so and exits 1, after the rest of the closing report", () => {
+        const p = join(work, "ch-fail.env"); reset();
+        const r = install(p, [...HTTP, "--channel", "stable"], { env: { SHIM_CHANNEL_FAIL: "1" } });
+        expect(r.code).toBe(1);
+        expect(r.out).toContain("The release channel was NOT changed: psql: connection refused");
+        expect(r.out).toContain("owner account setup code");
+      });
+
+      it("a dry run applies nothing, and a restore refuses the flag", () => {
+        const p = join(work, "ch-dry.env"); reset();
+        const r = install(p, [...HTTP, "--channel", "beta", "--dry-run"]);
+        expect(r.code).toBe(0);
+        expect(r.out).toContain("a dry run does not apply it");
+        expect(calls()).toBe("");
+        const restore = install(p, ["--channel", "beta", "--restore-from", join(work, "bundle.tar")]);
+        expect(restore.code).toBe(1);
+        expect(restore.out).toContain("cannot be combined with --channel");
       });
     });
 

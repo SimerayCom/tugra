@@ -230,6 +230,69 @@ describe("scripts/bootstrap.sh", () => {
       }
     });
 
+    describe("--channel picks the release of a --channel stable install", () => {
+      const STABLE = ["--channel", "stable"];
+      const installed = (name: string, version: string): string => {
+        const cwd = join(root, name);
+        mkdirSync(cwd);
+        git(cwd, "clone", "-q", `file://${upstream}`, "tugra");
+        writeFileSync(join(cwd, "tugra", ".env"), `TUGRA_VERSION=${version}\n`);
+        return cwd;
+      };
+
+      it("an unknown value or a missing one stops before anything is fetched", () => {
+        for (const args of [["--channel", "nightly"], ["--channel="], ["--channel"]]) {
+          const r = boot({}, args);
+          expect(r.code).not.toBe(0);
+          expect(r.out).toContain("--channel must be one of: stable, beta, auto");
+          expect(existsSync(join(r.cwd, "tugra"))).toBe(false);
+        }
+      });
+
+      it("no stable release yet: a fresh stable install stops and leaves nothing; beta and auto install as without the flag", () => {
+        const r = boot({}, STABLE);
+        expect(r.code).not.toBe(0);
+        expect(r.out).toContain("there is no stable Tugra release yet");
+        expect(existsSync(join(r.cwd, "tugra"))).toBe(false);
+        for (const c of ["beta", "auto"]) expect(boot({}, ["--channel", c]).out).toContain(`args:--channel ${c} ver:0.1.0-beta.10`);
+      });
+
+      it("no stable release yet: an existing install is not stopped, it only gets the channel", () => {
+        const r = boot({}, STABLE, { cwd: installed("ch-nostable", "0.1.0-beta.9") });
+        expect(r.code).toBe(0);
+        expect(r.out).toContain("ver:0.1.0-beta.10");
+      });
+
+      describe("with a stable release older than the newest beta", () => {
+        beforeAll(() => {
+          git(upstream, "tag", "v0.0.9", firstSha);
+          signList("v0.0.9");
+        });
+        afterAll(() => void git(upstream, "tag", "-d", "v0.0.9"));
+
+        it("a fresh install gets the stable one, in both flag forms; without the flag it is the newest release as before", () => {
+          for (const args of [STABLE, ["--channel=stable"]]) {
+            const r = boot({}, args);
+            expect(r.code).toBe(0);
+            expect(r.out).toContain("INSTALLED:first");
+            expect(r.out).toContain("ver:0.0.9");
+          }
+          expect(boot({}).out).toContain("ver:0.1.0-beta.10");
+        });
+
+        it("an explicit TUGRA_VERSION or TUGRA_REF wins", () => {
+          expect(boot({ TUGRA_VERSION: "9.9.9" }, STABLE).out).toContain("INSTALLED:main args:--channel stable ver:9.9.9");
+          expect(boot({ TUGRA_REF: "v0.1.0-beta.9" }, STABLE).out).toContain("ver:0.1.0-beta.9");
+        });
+
+        it("an existing install is never moved to an older release than it runs", () => {
+          expect(boot({}, STABLE, { cwd: installed("ch-newer", "0.1.0-beta.9") }).out).toContain("ver:0.1.0-beta.10");
+          expect(boot({}, STABLE, { cwd: installed("ch-older", "0.0.8") }).out).toContain("ver:0.0.9");
+          expect(boot({}, STABLE, { cwd: installed("ch-custom", "my-build") }).out).toContain("ver:0.1.0-beta.10");
+        });
+      });
+    });
+
     it("an explicit TUGRA_VERSION is kept; a branch ref (TUGRA_REF=main) pins nothing", () => {
       expect(boot({ TUGRA_VERSION: "9.9.9" }).out).toContain("ver:9.9.9");
       expect(boot({ TUGRA_REF: "main" }).out).toContain("INSTALLED:main args: ver:none");

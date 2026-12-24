@@ -9,7 +9,8 @@ Update checks are **on by default**: once an hour, and whenever someone opens th
 publisher-signed manifest (`versions.json` + `.sig`, ~2 KB, no identifiers). Turn them off with
 `install.sh --no-update-checks` or `TUGRA_UPDATE_CHECKS=0` in `.env` (restart hub-api); with checks off, upgrade
 manually by re-running the installer and watch GitHub releases for security advisories. The channel is automatic:
-a beta build tracks beta, a release build tracks stable; pin one in Settings → Updates.
+a beta build tracks beta, a release build tracks stable; pin one in Settings → Updates,
+or with `install.sh --channel stable|beta|auto` (see [Release channel](install.md#release-channel)).
 
 (Separate from update checks: anonymous usage stats are on by default — counts plus your version, edition and OS, signed with your hub's own key; no names, IPs, domains or secrets, and the receiver doesn't store your IP — and you can turn them off anytime with `--no-stats`, `TUGRA_STATS=0`, or in Settings. **Upgrading from a release before the usage stats?** They turn on with this upgrade; opt out in Settings → Anonymous usage stats, or set `TUGRA_STATS=0`.)
 
