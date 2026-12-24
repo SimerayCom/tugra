@@ -505,7 +505,8 @@ export interface TakeoverProxyConfigView {
   files: Array<{ file: string; state: "catchall" | "carried" | "not_carried" | "unreadable"; routers: Array<{ name: string; hosts: string[] }>; middlewares: string[]; certs: number }>;
   /** Option names the owner added to Coolify's proxy (not carried; Tugra's proxy runs its own). */
   extraFlags: string[];
-  catchall: { kind: "503"; errorPage?: true } | { kind: "redirect"; url: string } | null;
+  /** `errorPage`: Coolify answered unknown hosts with its own page; `pageCarried`: Tugra serves that page too (false = a plain 503). */
+  catchall: { kind: "503"; errorPage?: true; pageCarried?: boolean } | { kind: "redirect"; url: string } | null;
 }
 
 export interface TakeoverView {
@@ -659,12 +660,14 @@ export interface CleanupRemnant {
 }
 
 /** Fixed per-remnant outcome codes of a removal. */
-export const CLEANUP_RESULT_CODES = ["ok", "absent", "in_use", "running", "mounted", "refused", "failed"] as const;
+export const CLEANUP_RESULT_CODES = ["ok", "absent", "in_use", "running", "mounted", "changed", "refused", "failed"] as const;
 export type CleanupResultCode = (typeof CLEANUP_RESULT_CODES)[number];
 export interface CleanupResult {
   kind: RemnantKind;
   name: string;
   code: CleanupResultCode;
+  /** Removed with the last Coolify folders: the full object path (bucket and key) of the encrypted archive that holds it on the chosen destination. */
+  archive?: string;
 }
 
 export interface CleanupView {

@@ -236,7 +236,7 @@ describe("checklist and generate (nothing runs)", () => {
     const edge = view.rows.find((r) => r.name === "edge")!;
     expect(edge).toMatchObject({ state: "waiting", teamId: "t1" });
     expect(edge.installCommand).toContain("install/agent.sh");
-    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "coolify.takeover.servers_generate", meta: { created: 2, adopted: 0 } }));
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "coolify.takeover.servers_generate", meta: { created: 2, adopted: 0, serverIds: [expect.any(String), expect.any(String)] } }));
   });
 
   it("never creates the Coolify host again, and is safe to repeat", async () => {
@@ -256,7 +256,7 @@ describe("checklist and generate (nothing runs)", () => {
     expect(getRow()!.serverLinks).toEqual({ "1": { teamId: "t1", serverId: "existing", linkedBy: "auto", evidence: [{ kind: "ip", equal: true }] } });
     expect(JSON.stringify(getRow()!.serverLinks)).not.toContain("198.51.100");
     expect(view.rows.find((r) => r.name === "edge")).toMatchObject({ state: "already_added", tugraServerId: "existing" });
-    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ meta: { created: 0, adopted: 1 } }));
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ meta: { created: 0, adopted: 1, serverIds: ["existing"] } }));
   });
 
   it("marks an already-added row that is matched only by an address as probable, so the owner can check it", async () => {
@@ -317,7 +317,7 @@ describe("checklist and generate (nothing runs)", () => {
     expect(servers.createServersBulk).not.toHaveBeenCalled();
     expect(getRow()!.serverLinks).toEqual({});
     expect(view.rows.find((r) => r.name === "edge")?.state).toBe("ambiguous");
-    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ meta: { created: 0, adopted: 0, ambiguous: 1 } }));
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ meta: { created: 0, adopted: 0, ambiguous: 1, serverIds: [] } }));
   });
 
   it("rejects a server that is not in the inventory, and a target team without servers:manage", async () => {

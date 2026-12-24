@@ -1,6 +1,7 @@
 import { unwrapHostScript } from "../common/host-exec";
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { CoolifyCleanupService } from "./coolify-cleanup.service";
+import * as resolver from "../backups/destination-resolver";
 import { listHash } from "./remnant-scan";
 import { CensusReplies } from "../coolify-inplace/inplace-guard.testing";
 import type { CoolifyInventoryData } from "../coolify-takeover/coolify-inventory";
@@ -63,7 +64,7 @@ function make(o: Opts = {}) {
   const calls: string[] = [];
   const audits: Array<{ action: string; meta?: Record<string, unknown> }> = [];
   const caps: boolean[] = [];
-  const sent: Array<{ script: string; capability: string }> = [];
+  const sent: Array<{ script: string; capability: string; raw: string; sensitive?: boolean }> = [];
   const pinLooks: string[] = [];
   const census = new CensusReplies();
   const pinScripts: string[] = [];
@@ -109,9 +110,11 @@ function make(o: Opts = {}) {
   const audit = { log: jest.fn(async (a: { action: string; meta?: Record<string, unknown> }) => void audits.push(a)) };
   const agentWs = {
     isOnline: jest.fn(() => o.online !== false),
-    sendCommand: jest.fn(async (_id: string, raw: string, capability: string) => {
-      // /data/coolify is the HOST's: every script travels in the host namespaces; the specs read the script inside
-      expect(raw).toContain("nsenter -t 1 -m");
+    agentSupports: jest.fn(() => true),
+    sendCommand: jest.fn(async (_id: string, raw: string, capability: string, _timeout?: number, _onChunk?: unknown, _onStart?: unknown, opts?: { sensitive?: boolean }) => {
+      // /data/coolify is the HOST's: every script travels in the host namespaces; the specs read the script inside.
+      // The one exception is the upload of the leftover archive, which carries secrets and stays outside the host helper.
+      if (!raw.includes("TUGRA_LO_VERIFY")) expect(raw).toContain("nsenter -t 1 -m");
       const script = unwrapHostScript(raw);
       // the pins of the volumes Tugra runs on, made before anything is removed (see inplace-guard): a box with no alias needs none
       if (script.includes("TUGRA_IP_BOX_END")) pinLooks.push(capability);
@@ -123,7 +126,7 @@ function make(o: Opts = {}) {
         pinScripts.push(script);
         return { exitCode: 0, output: o.pins ? o.pins(script) : "" };
       }
-      sent.push({ script, capability });
+      sent.push({ script, capability, raw, sensitive: opts?.sensitive });
       const r = o.scripts ? o.scripts(script, sent.length) : { exitCode: 0, output: SCAN_OK() };
       if (r instanceof Error) throw r;
       return r;
@@ -617,5 +620,142 @@ describe("composeDerivedEnvNames", () => {
     ].join("\n");
     expect(composeDerivedEnvNames(file).sort()).toEqual(["DATABASE_URL", "MINIO_ROOT_PASSWORD", "MINIO_ROOT_USER"]);
     expect(composeDerivedEnvNames(null)).toEqual([]);
+  });
+});
+
+describe("CoolifyCleanupService.removeLeftovers", () => {
+  const SHA = "a".repeat(64);
+  const DIRS = ["TUGRA_CU_D|/data/coolify/backups|4|data", "TUGRA_CU_D|/data/coolify/applications/uuidapp1uuidapp1uuidapp1|4|data", "TUGRA_CU_D|/data/coolify/services/used|4|data"];
+  const BOUND = "TUGRA_CU_B|tugra-vol|/data/coolify/services/used/data";
+  const scan = (extra: string[]) => ["TUGRA_CU_BEGIN", ...extra, "TUGRA_CU_END"].join("\n");
+  const dest = { teamId: "t1", type: "S3", encryptionEnabled: true };
+
+  /** A cleaned server, with the destination the archive goes to; `verify` is the sha read back. */
+  async function cleaned(verify: string, over: Partial<typeof dest> = {}, packed = `TUGRA_LO_SINCE 1766500000\nTUGRA_LO_FILE 10 ${SHA}`) {
+    let removed = false;
+    const t = make({
+      scripts: (script) => {
+        if (script.includes("TUGRA_LO_NOSPACE")) return { exitCode: 0, output: packed };
+        if (script.includes("TUGRA_LO_VERIFY")) return { exitCode: 0, output: `TUGRA_LO_VERIFY ${verify}` };
+        if (script.includes("rm_leftover ")) {
+          removed = true;
+          return { exitCode: 0, output: "TUGRA_CU_R|directory|/data/coolify/backups|ok\nTUGRA_CU_R|directory|/data/coolify/applications/uuidapp1uuidapp1uuidapp1|ok\nTUGRA_CU_DONE" };
+        }
+        return { exitCode: 0, output: removed ? scan([DIRS[2], BOUND]) : scan([...DIRS, BOUND]) };
+      },
+    });
+    Object.assign(t.prisma, { backupDestination: { findUnique: jest.fn(async () => ({ ...dest, ...over })) } });
+    jest.spyOn(resolver, "resolveDestinationSpec").mockResolvedValue({ type: "S3", s3: { endpoint: "https://s3.example.com", region: "auto", bucket: "b", prefix: "", accessKey: "AK", secretKey: "SK" }, encryption: { enabled: true, key: "k".repeat(32) } } as never);
+    const row = await t.prisma.coolifyCleanup.create({ data: { teamId: "t1", serverId: "s1", actorId: "u1", status: "CLEANED" } });
+    return { ...t, id: row.id as string };
+  }
+  const ran = (t: { sent: Array<{ script: string }> }) => t.sent.filter((s) => s.script.includes("rm_leftover "));
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("archives what nothing uses, reads it back, and only then removes exactly those folders", async () => {
+    const t = await cleaned(SHA);
+    await t.svc.removeLeftovers("u1", t.id, { confirm: "edge-box", destinationId: "d1" });
+    await t.svc.settled(t.id);
+    const pack = t.sent.findIndex((s) => s.script.includes("TUGRA_LO_NOSPACE"));
+    const archive = t.sent.findIndex((s) => s.script.includes("TUGRA_LO_VERIFY"));
+    const removal = t.sent.findIndex((s) => s.script.includes("rm_leftover "));
+    expect(archive).toBeGreaterThan(-1);
+    expect(removal).toBeGreaterThan(archive);
+    // the folder a volume binds is neither archived nor removed
+    expect(t.sent[pack].script).not.toContain("services/used");
+    expect(ran(t)[0].script).not.toContain("services/used");
+    const row = t.rows.get(t.id)!;
+    expect(row).toMatchObject({ status: "CLEANED", failureCode: null });
+    expect((row.results as Array<{ code: string; archive?: string }>).map((r) => [r.code, /^b\/coolify-leftovers\/s1\/\d{8}T\d{6}Z-coolify-leftovers\.tar\.gz\.gpg$/.test(r.archive ?? "")])).toEqual([["ok", true], ["ok", true]]);
+  });
+
+  it("is offered again after a later check that found nothing to confirm, not while something is missing", async () => {
+    const t = await cleaned(SHA);
+    const input = { confirm: "edge-box", destinationId: "d1" };
+    const app = { kind: "application", coolify: 1, tugra: 1, missing: [] };
+    const kept = { kind: "directory", name: "/data/coolify/backups", sizeBytes: 1, keep: true, reason: "user_data" };
+    const checked = (over: object) => Object.assign(t.rows.get(t.id)!, { status: "READY", cleanedAt: null, completeness: [app], remnants: [kept], ...over });
+    for (const over of [
+      { completeness: [{ ...app, coolify: 2, missing: ["blog"] }] },
+      { completeness: [] },
+      { remnants: [kept, { kind: "container", name: "coolify-proxy", sizeBytes: null }] },
+      { status: "INCOMPLETE" },
+    ]) {
+      checked(over);
+      await expect(t.svc.removeLeftovers("u1", t.id, input)).rejects.toMatchObject({ response: expect.objectContaining({ code: "not_cleaned" }) });
+    }
+    expect(ran(t)).toHaveLength(0);
+    checked({});
+    await t.svc.removeLeftovers("u1", t.id, input);
+    // the boot sweep recognises an interrupted run by this
+    expect(t.rows.get(t.id)!.cleanedAt).toBeInstanceOf(Date);
+    await t.svc.settled(t.id);
+    expect(ran(t)).toHaveLength(1);
+    expect(t.rows.get(t.id)).toMatchObject({ status: "CLEANED", failureCode: null });
+  });
+
+  it("the storage keys and the passphrase travel only in the sensitive upload, never in a host helper's arguments", async () => {
+    const t = await cleaned(SHA);
+    await t.svc.removeLeftovers("u1", t.id, { confirm: "edge-box", destinationId: "d1" });
+    await t.svc.settled(t.id);
+    const upload = t.sent.find((s) => s.script.includes("TUGRA_LO_VERIFY"))!;
+    expect(upload.sensitive).toBe(true);
+    expect(upload.raw).not.toContain("nsenter");
+    expect(upload.raw).toContain("MC_HOST_");
+    expect(upload.raw).toContain("--log-driver none"); // the reader's output is the plain archive
+    for (const s of t.sent.filter((x) => x !== upload)) {
+      for (const secret of ["MC_HOST_", "k".repeat(32), "TUGRA_GPG_KEY"]) {
+        expect(s.raw).not.toContain(secret);
+        expect(s.script).not.toContain(secret);
+      }
+    }
+    // the plain copy goes afterwards
+    expect(t.sent.some((s) => s.script.startsWith("rm -f /root/tugra-backups/coolify-leftovers/"))).toBe(true);
+  });
+
+  it("an archive that does not fit on the disk uploads and removes nothing", async () => {
+    const t = await cleaned(SHA, {}, "TUGRA_LO_NOSPACE 5000000000 1000");
+    await t.svc.removeLeftovers("u1", t.id, { confirm: "edge-box", destinationId: "d1" });
+    await t.svc.settled(t.id);
+    expect(t.sent.some((s) => s.script.includes("TUGRA_LO_VERIFY"))).toBe(false);
+    expect(ran(t)).toEqual([]);
+    expect(t.rows.get(t.id)).toMatchObject({ status: "CLEANED", failureCode: "archive_no_space" });
+  });
+
+  it("an agent that cannot keep secrets off a command line is refused before anything runs", async () => {
+    const t = await cleaned(SHA);
+    t.agentWs.agentSupports.mockReturnValue(false);
+    await expect(t.svc.removeLeftovers("u1", t.id, { confirm: "edge-box", destinationId: "d1" })).rejects.toMatchObject({ response: expect.objectContaining({ code: "agent_update_required" }) });
+    expect(t.sent).toEqual([]);
+  });
+
+  it("a removal the hub did not see end goes back to CLEANED at boot", async () => {
+    const t = make({});
+    const updateMany = jest.fn(async () => ({ count: 1 }));
+    Object.assign(t.prisma.coolifyCleanup, { updateMany });
+    await t.svc.onModuleInit();
+    expect(updateMany).toHaveBeenCalledWith({ where: { status: "CLEANING", cleanedAt: { not: null } }, data: { status: "CLEANED", failureCode: "agent_error" } });
+  });
+
+  it("an archive that does not read back the same removes nothing", async () => {
+    const t = await cleaned("b".repeat(64));
+    await t.svc.removeLeftovers("u1", t.id, { confirm: "edge-box", destinationId: "d1" });
+    await t.svc.settled(t.id);
+    expect(ran(t)).toEqual([]);
+    expect(t.rows.get(t.id)).toMatchObject({ status: "CLEANED", failureCode: "archive_unverified" });
+  });
+
+  it("needs the owner, the typed name and an encrypted destination of the server's team", async () => {
+    const t = await cleaned(SHA);
+    await expect(t.svc.removeLeftovers("u1", t.id, { confirm: "wrong", destinationId: "d1" })).rejects.toBeInstanceOf(BadRequestException);
+    for (const over of [{ teamId: "t2" }, { type: "SFTP" }, { encryptionEnabled: false }]) {
+      const u = await cleaned(SHA, over);
+      await expect(u.svc.removeLeftovers("u1", u.id, { confirm: "edge-box", destinationId: "d1" })).rejects.toMatchObject({ response: expect.objectContaining({ code: "destination_unusable" }) });
+      expect(u.sent).toEqual([]);
+    }
+    t.access.teamRole.mockResolvedValue("ADMIN");
+    await expect(t.svc.removeLeftovers("u1", t.id, { confirm: "edge-box", destinationId: "d1" })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(t.sent).toEqual([]);
   });
 });

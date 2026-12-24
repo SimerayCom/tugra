@@ -19,7 +19,7 @@ function host() {
   mkdirSync(join(root, "etc/tugra"), { recursive: true });
   writeFileSync(join(root, "etc/tugra/host-facts.json"), "{}");
   const st = (f: string) => join(dir, f);
-  writeFileSync(st("containers"), ["tugra-hub-api-1|tugra", "tugra-postgres-1|tugra", "tugra-agent-1|tugra", "tugra-proxy|", "tugra_app1|", "owners-own-db|"].join("\n") + "\n");
+  writeFileSync(st("containers"), ["tugra-hub-api-1|tugra", "tugra-postgres-1|tugra", "tugra-agent-1|tugra", "tugra-proxy|", "tugra-error-page|", "tugra_app1|", "owners-own-db|"].join("\n") + "\n");
   writeFileSync(st("volumes"), ["tugra_tugra_pg|tugra", "tugra_tugra_redis|tugra", "app1-data|"].join("\n") + "\n");
   writeFileSync(st("networks"), "tugra-panel\nbridge\n");
   writeFileSync(st("calls"), "");
@@ -35,6 +35,7 @@ case "$1" in
   ps) f="$*"
       case "$f" in
         *"label=com.docker.compose.project=tugra"*) awk -F'|' '$2=="tugra"{print $1}' "$D/containers" ;;
+        *"name=^/tugra-proxy\\$"*"name=^/tugra-error-page\\$"*) awk -F'|' '$1=="tugra-proxy" || $1=="tugra-error-page"{print $1}' "$D/containers" ;;
         *"name=^/tugra-proxy\\$"*) awk -F'|' '$1=="tugra-proxy"{print $1}' "$D/containers" ;;
         *) cat "$D/containers" ;;
       esac; exit 0 ;;
@@ -72,7 +73,7 @@ describe("scripts/lib/uninstall.sh: install.sh --uninstall", () => {
     try {
       const r = h.lib("0 1");
       expect(r.code).toBe(0);
-      for (const c of ["tugra-hub-api-1", "tugra-postgres-1", "tugra-agent-1", "tugra-proxy"]) expect(r.out).toContain(`remove   container ${c}`);
+      for (const c of ["tugra-hub-api-1", "tugra-postgres-1", "tugra-agent-1", "tugra-proxy", "tugra-error-page"]) expect(r.out).toContain(`remove   container ${c}`);
       expect(r.out).toContain("remove   network   tugra-panel");
       expect(r.out).toContain("keep     volume    tugra_tugra_pg");
       expect(r.out).toContain(`keep     file      ${h.envFile}`);
@@ -120,7 +121,7 @@ describe("scripts/lib/uninstall.sh: install.sh --uninstall", () => {
       const r = h.lib("1 0");
       expect(r.code).toBe(1);
       expect(r.out).toContain("Nothing was changed: run again with --yes");
-      expect(h.names("containers")).toHaveLength(6);
+      expect(h.names("containers")).toHaveLength(7);
       expect(h.names("volumes")).toHaveLength(3);
       expect(existsSync(h.envFile)).toBe(true);
     } finally {

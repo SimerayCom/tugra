@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { blockingFiles, buildCatchallInstallScript, buildProxyConfigReadScript, parseProxyConfig, ruleHosts } from "./proxy-dynamic";
+import { blockingFiles, buildCatchallInstallScript, buildCatchallRemoveScript, buildErrorPageInstallScript, buildProxyConfigReadScript, parseProxyConfig, ruleHosts } from "./proxy-dynamic";
 
 const ID = "a".repeat(64);
 
@@ -95,7 +95,8 @@ describe("what Coolify's proxy serves from its own files", () => {
     mkdirSync(join(dir, "proxy", "dynamic"), { recursive: true });
     writeFileSync(
       join(bin, "docker"),
-      `#!/bin/sh\ncase "$3" in *Mounts*) echo "${join(dir, "proxy")}";; *Config.Cmd*) printf '%s\\n' --ping=true --entrypoints.http.address=:80 --providers.file.directory=/traefik/dynamic/ --certificatesresolvers.letsencrypt.acme.storage=/traefik/acme.json --entrypoints.https.forwardedheaders.trustedips=173.245.48.0/20 ;; esac\n`,
+      // `docker cp <ctr>:/www/503.html -` streams a tar of the page, when the box has one
+      `#!/bin/sh\nif [ "$1" = cp ]; then [ -f "${join(dir, "page", "503.html")}" ] && tar -cf - -C "${join(dir, "page")}" 503.html; exit 0; fi\ncase "$3" in *Mounts*) echo "${join(dir, "proxy")}";; *Config.Cmd*) printf '%s\\n' --ping=true --entrypoints.http.address=:80 --providers.file.directory=/traefik/dynamic/ --certificatesresolvers.letsencrypt.acme.storage=/traefik/acme.json --entrypoints.https.forwardedheaders.trustedips=173.245.48.0/20 ;; esac\n`,
     );
     chmodSync(join(bin, "docker"), 0o755);
   });
@@ -118,7 +119,7 @@ describe("what Coolify's proxy serves from its own files", () => {
     expect(blockingFiles(cfg)).toEqual([]);
   });
 
-  it("Coolify's catch-all with its custom error pages on (two routers behind an error-pages middleware) is its own too, and says the page is not carried", () => {
+  it("Coolify's catch-all with its custom error pages on (two routers behind an error-pages middleware) is its own too, and a page that cannot be read is not carried", () => {
     put(
       "default_redirect_503.yaml",
       [
@@ -163,8 +164,59 @@ describe("what Coolify's proxy serves from its own files", () => {
       ].join("\n"),
     );
     const { cfg } = read();
-    expect(cfg?.catchall).toEqual({ kind: "503", errorPage: true });
+    expect(cfg?.catchall).toEqual({ kind: "503", errorPage: true, pageCarried: false });
     expect(blockingFiles(cfg)).toEqual([]);
+  });
+
+  it("Coolify's error page is carried only when it can be read, is HTML and is within the size limit", () => {
+    put("default_redirect_503.yaml", "http:\n  routers:\n    catchall:\n      rule: PathPrefix(`/`)\n      middlewares:\n        - error-pages\n  middlewares:\n    error-pages:\n      errors:\n        query: /503.html\n");
+    const page = (text: string) => {
+      mkdirSync(join(dir, "page"), { recursive: true });
+      writeFileSync(join(dir, "page", "503.html"), text);
+      return read().cfg?.catchall;
+    };
+    expect(page("<!DOCTYPE html>\n<html><body>secret-page-text</body></html>\n")).toEqual({ kind: "503", errorPage: true, pageCarried: true });
+    // the page itself never leaves the box
+    expect(read().out).not.toContain("secret-page-text");
+    expect(page("not a page\n")).toEqual({ kind: "503", errorPage: true, pageCarried: false });
+    expect(page(`<html>${"x".repeat(262_144)}</html>`)).toEqual({ kind: "503", errorPage: true, pageCarried: false });
+  });
+
+  it("the carried page is served by a locked-down container behind an errors middleware; nothing of it goes into the YAML", () => {
+    const yaml = (script: string) => Buffer.from(/printf %s '([A-Za-z0-9+/=]+)'/.exec(script)![1], "base64").toString("utf8");
+    const carried = yaml(buildCatchallInstallScript({ kind: "503", errorPage: true, pageCarried: true }));
+    expect(carried).toContain("middlewares: [coolify-catchall-page]");
+    expect(carried).toContain("query: /503.html");
+    expect(carried).toContain("url: 'http://tugra-error-page:8080'");
+    expect(yaml(buildCatchallInstallScript({ kind: "503", errorPage: true, pageCarried: false }))).not.toContain("coolify-catchall-page");
+
+    const run = buildErrorPageInstallScript().split("\n").find((l) => l.startsWith("docker run "))!;
+    for (const flag of ["--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--user 65534:65534", "--memory 32m", "--pids-limit 32", "--network tugra-proxy", "--label tugra.managed=true", "'/etc/tugra/error-page:/www:ro'"]) expect(run).toContain(flag);
+    expect(run).toMatch(/busybox:1\.37@sha256:[0-9a-f]{64}' httpd -f -p 8080 -h \/www/);
+    expect(run).not.toMatch(/ -p \d+:|--publish|docker\.sock|--privileged/);
+    expect(spawnSync("bash", ["-n"], { input: buildErrorPageInstallScript() }).status).toBe(0);
+    const remove = buildCatchallRemoveScript();
+    expect(remove).toContain("docker rm -f tugra-error-page");
+    expect(remove).toContain("rm -rf '/etc/tugra/error-page'");
+  });
+
+  it("an error page server that exits at once is not reported as up", () => {
+    const run = (state: string) => {
+      const bin = mkdtempSync(join(tmpdir(), "errpage-"));
+      writeFileSync(join(bin, "503.html"), "<html>gone</html>\n");
+      const fake = (name: string, body: string) => {
+        writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+        chmodSync(join(bin, name), 0o755);
+      };
+      fake("docker", `case "$1" in cp) tar -C ${bin} -cf - 503.html;; inspect) echo "${state}";; esac`);
+      fake("sleep", ":");
+      const script = buildErrorPageInstallScript().split("/etc/tugra/error-page").join(join(bin, "page"));
+      const r = spawnSync("bash", ["-c", script], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+      rmSync(bin, { recursive: true, force: true });
+      return r.stdout;
+    };
+    expect(run("true false 0")).toContain("TUGRA_IP_ERRPAGE_OK");
+    for (const state of ["false false 0", "true true 3"]) expect(run(state)).not.toContain("TUGRA_IP_ERRPAGE_OK");
   });
 
   it("a catch-all file that also routes a named host is the owner's: it blocks", () => {

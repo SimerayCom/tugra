@@ -2,7 +2,7 @@
 # `install.sh --uninstall`: take Tugra's own stack off this host (sourced by scripts/install.sh).
 #
 # Removed: the containers and networks of the `tugra` compose project (hub, web, Postgres, Redis, the local agent, the updater),
-# Tugra's proxy container (tugra-proxy), the tugra-panel network and the host facts the installer wrote (/etc/tugra).
+# Tugra's proxy container (tugra-proxy) with its error page server (tugra-error-page), the tugra-panel network and the host facts the installer wrote (/etc/tugra).
 # Kept unless --delete-data: the stack's volumes (the hub's database, Redis, the agent's state) and .env (its secrets), so running the
 # installer again brings the same hub back. Never removed: any other container (the apps and databases Tugra deployed keep running,
 # without Tugra's proxy in front of them), any image, swap, the backups directory and this checkout.
@@ -15,12 +15,12 @@ UNINSTALL_PROJECT="tugra"
 _un_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
 _un_stack_containers() { docker ps -a --filter "label=com.docker.compose.project=$UNINSTALL_PROJECT" --format '{{.Names}}' 2>/dev/null | sort; }
 _un_stack_volumes() { docker volume ls --filter "label=com.docker.compose.project=$UNINSTALL_PROJECT" --format '{{.Name}}' 2>/dev/null | sort; }
-_un_proxy() { docker ps -a --filter 'name=^/tugra-proxy$' --format '{{.Names}}' 2>/dev/null; }
+_un_proxy() { docker ps -a --filter 'name=^/tugra-proxy$' --filter 'name=^/tugra-error-page$' --format '{{.Names}}' 2>/dev/null; }
 _un_panel_net() { docker network ls --filter 'name=^tugra-panel$' --format '{{.Name}}' 2>/dev/null; }
 _un_others() {
   # every container that is neither in the stack nor the proxy: never touched
   docker ps -a --format '{{.Names}}|{{.Label "com.docker.compose.project"}}' 2>/dev/null |
-    awk -F'|' -v p="$UNINSTALL_PROJECT" '$2 != p && $1 != "tugra-proxy" {n++} END {print n + 0}'
+    awk -F'|' -v p="$UNINSTALL_PROJECT" '$2 != p && $1 != "tugra-proxy" && $1 != "tugra-error-page" {n++} END {print n + 0}'
 }
 
 # Prints the plan. $1 = 1 when data is deleted too.

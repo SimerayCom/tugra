@@ -19,6 +19,7 @@ import {
   type MoveOffMoves,
   type MoveOffServerRow,
   type MoveOffStatusView,
+  type MoveOffSummary,
   type ProjectMovePhase,
   type ProjectMoveView,
   type TakeoverView,
@@ -214,7 +215,77 @@ export class CoolifyMoveService {
 
     const hub = hubInv ? await this.hubOf(hubInv, rows, unlinked, now, knownBy) : null;
     const left: MoveOffLeft = { host: hubInv ? await this.hostLeft(hubInv) : null, runs: await this.runsLeft(campaignRows), unlinked: hub?.unlinkedServers || undefined };
-    return { teamId, hub, servers: rows, campaigns: campaignsOut, projectMoves, left, steps: moveOffSteps(rows, projectMoves, hub?.readAt ?? null, left) };
+    const movers = rows.filter((r) => r.coolify && !r.isCoolifyHub);
+    const removed = hubInv ? null : await this.hostRemovedAt(userId, teamId);
+    const hostRemovedAt = removed?.at ?? null;
+    // every step done: the servers are cleaned and the host is gone (consolidating projects is optional)
+    const summary = removed && movers.every((r) => r.stage === "done") ? await this.summaryOf(userId, teamId, movers.length, removed) : null;
+    return { teamId, hub, servers: rows, campaigns: campaignsOut, projectMoves, left, hostRemovedAt, summary, steps: moveOffSteps(rows, projectMoves, hub?.readAt ?? null, left, !!hostRemovedAt) };
+  }
+
+  /**
+   * When the Coolify host of THIS team's move was removed from Tugra: a server whose Coolify was read (audit) no longer exists, its deletion
+   * is on record, and it is tied to the team (read in it, or the source of one of its imports or takeovers). Positive evidence only: a host
+   * some other readable team removed says nothing about this one.
+   */
+  private async hostRemovedAt(userId: string, teamId: string): Promise<{ at: string; hosts: string[] } | null> {
+    const readable = await this.readableTeamIds(userId);
+    const reads = await this.prisma.auditLog.findMany({ where: { action: "coolify.takeover.read", teamId: { in: readable }, target: { not: null } }, select: { target: true, teamId: true } });
+    const read = [...new Set(reads.flatMap((r) => (r.target ? [r.target] : [])))];
+    if (read.length === 0) return null;
+    const still = new Set((await this.prisma.server.findMany({ where: { id: { in: read } }, select: { id: true } })).map((s) => s.id));
+    const gone = read.filter((h) => !still.has(h));
+    if (gone.length === 0) return null;
+    const takeovers = await this.prisma.coolifyTakeover.findMany({ where: { teamId, sessionId: { not: null } }, select: { sessionId: true } });
+    const sessionIds = takeovers.flatMap((t) => (t.sessionId ? [t.sessionId] : []));
+    const sessions = await this.prisma.importSession.findMany({ where: { transport: "agent", agentServerId: { in: gone }, OR: [{ teamId }, { id: { in: sessionIds } }] }, select: { agentServerId: true } });
+    const tied = new Set([...reads.flatMap((r) => (r.teamId === teamId && r.target ? [r.target] : [])), ...sessions.flatMap((s) => (s.agentServerId ? [s.agentServerId] : []))]);
+    const hosts = gone.filter((h) => tied.has(h));
+    if (hosts.length === 0) return null;
+    const deleted = await this.prisma.auditLog.findFirst({ where: { action: "server.delete", target: { in: hosts } }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+    return deleted ? { at: deleted.createdAt.toISOString(), hosts } : null;
+  }
+
+  private async readableTeamIds(userId: string): Promise<string[]> {
+    const roles = await this.access.roleByTeam(userId);
+    return [...roles].filter(([, r]) => READ_ROLES.includes(r)).map(([id]) => id);
+  }
+
+  /**
+   * "Moved off Coolify": what a Coolify import made and is still here. Null when nothing shows that anything moved, or when the removed host
+   * linked a server (audit) that was never taken over: deleting the host removed its list, not those servers. An audit row written before the
+   * servers were named in it only gives a number to compare.
+   */
+  private async summaryOf(userId: string, teamId: string, servers: number, removed: { at: string; hosts: string[] }): Promise<MoveOffSummary | null> {
+    const generated = await this.prisma.auditLog.findMany({ where: { action: "coolify.takeover.servers_generate", target: { in: removed.hosts } }, select: { meta: true } });
+    let linked = 0;
+    const named = new Set<string>();
+    for (const g of generated) {
+      const m = g.meta as { created?: unknown; adopted?: unknown; serverIds?: unknown } | null;
+      if (Array.isArray(m?.serverIds)) for (const id of m.serverIds) named.add(String(id));
+      else linked += (typeof m?.created === "number" ? m.created : 0) + (typeof m?.adopted === "number" ? m.adopted : 0);
+    }
+    if (linked > 0 || named.size > 0) {
+      const takeovers = await this.prisma.coolifyTakeover.findMany({ where: { teamId: { in: await this.readableTeamIds(userId) } }, select: { serverId: true, status: true }, orderBy: { createdAt: "desc" }, distinct: ["serverId"] });
+      const verified = new Set(takeovers.filter((t) => t.status === "VERIFIED").map((t) => t.serverId));
+      // a linked server that was itself removed from Tugra since has nothing left to take over
+      const present = named.size ? (await this.prisma.server.findMany({ where: { id: { in: [...named] } }, select: { id: true } })).map((s) => s.id) : [];
+      if (present.some((id) => !verified.has(id)) || verified.size < linked) return null;
+    }
+    const [apps, dbs] = await Promise.all([
+      this.prisma.application.findMany({ where: { teamId, isPreview: false }, select: { id: true } }),
+      this.prisma.database.findMany({ where: { teamId }, select: { id: true } }),
+    ]);
+    const ids = [...apps, ...dbs].map((r) => r.id);
+    const tasks = ids.length
+      ? await this.prisma.bulkTask.findMany({ where: { status: "DONE", resourceId: { in: ids }, operation: { kind: "import", meta: { path: ["sourceKind"], equals: "coolify" } } }, select: { resourceId: true } })
+      : [];
+    const moved = new Set(tasks.map((t) => t.resourceId));
+    const movedApps = apps.filter((a) => moved.has(a.id)).length;
+    const databases = dbs.filter((d) => moved.has(d.id)).length;
+    // a Coolify that managed no other server: only an imported app or database shows that anything moved
+    if (servers === 0 && movedApps + databases === 0) return null;
+    return { servers, apps: movedApps, databases, finishedAt: removed.at };
   }
 
   /**

@@ -31,7 +31,7 @@ import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names"
 import { dbContainerName, managedEnvNames, type DbEngine } from "../databases/database-script";
 import { sourceProof, tugraServes, type SourceProof } from "./inplace-source";
 import { UNREADABLE_SURFACE_MS, type SourceNote } from "./source-note";
-import { blockingFiles, buildCatchallInstallScript, buildCatchallRemoveScript, buildProxyConfigReadScript, parseProxyConfig, type ProxyConfig } from "./proxy-dynamic";
+import { blockingFiles, buildCatchallInstallScript, buildCatchallRemoveScript, buildErrorPageInstallScript, buildProxyConfigReadScript, parseProxyConfig, type ProxyConfig } from "./proxy-dynamic";
 import { classifyEnv, hashDiffering } from "./env-integrity";
 import { isTugraName, namesHost, namesSameResources, ownHostsIn, type OwnScope } from "./env-guard";
 import { buildDbRunSpecReadScript, liveDiff, parseDbRunSpecRead, specFromRead, type DbRunSpec } from "../databases/db-run-spec";
@@ -2974,6 +2974,14 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
     // Coolify's answer for an unknown host (a 503 or its redirect) comes along, before Tugra's proxy takes the ports
     const catchall = this.planOf(row).proxyConfig?.catchall;
+    // its error page first, when it can be carried; one that cannot be served now leaves the plain 503, and the plan says so
+    if (catchall?.kind === "503" && catchall.pageCarried) {
+      const served = await this.run(server.id, buildErrorPageInstallScript(), (o) => (o.includes("TUGRA_IP_ERRPAGE_OK") ? true : null), { hostNamespaces: true });
+      if (!served) {
+        catchall.pageCarried = false;
+        await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { plan: this.planOf(row) as unknown as Prisma.InputJsonValue } });
+      }
+    }
     if (catchall && !(await this.run(server.id, buildCatchallInstallScript(catchall), (o) => (o.includes("TUGRA_IP_CATCHALL_OK") ? true : null), { hostNamespaces: true }))) return this.abandon(userId, row, items, "swap_error");
 
     // 3. the proxies: Coolify's stops (restart policy first), Tugra's publishes :80/:443

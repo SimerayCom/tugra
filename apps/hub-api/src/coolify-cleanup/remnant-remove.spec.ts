@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CleanupRemnant } from "@tugra/shared";
-import { assertRemovable, buildRemoveScript, parseRemoveOutput, UnsafeRemnantError } from "./remnant-remove";
+import { assertRemovable, buildLeftoverPackScript, buildLeftoverRemoveScript, buildRemoveScript, isLeftoverPath, leftoverArchiveVerified, parseRemoveOutput, UnsafeRemnantError } from "./remnant-remove";
 
 const rem = (kind: CleanupRemnant["kind"], name: string): CleanupRemnant => ({ kind, name, sizeBytes: null });
 const UUID = "abcd1234efgh5678ijkl9012";
@@ -297,5 +297,82 @@ describe("the removal script on a fake host", () => {
     expect(calls).not.toMatch(/volume|prune|system/);
     expect(calls).not.toMatch(/rmi -f|rm -\w*v/);
     expect(calls).toMatch(/^rm coolify-proxy$/m);
+  });
+});
+
+describe("the last Coolify folders", () => {
+  it("accepts only folders under /data/coolify, never the tree or a parent of many", () => {
+    for (const p of ["/data/coolify/backups", "/data/coolify/databases/abc", "/data/coolify/applications/app1"]) expect(isLeftoverPath(p)).toBe(true);
+    for (const p of ["/data/coolify", "/data/coolify/databases", "/data/coolify/applications", "/data/coolify/../etc", "/data/coolify/a/b", "/etc", "/var/lib/docker/volumes/x"]) {
+      expect(isLeftoverPath(p)).toBe(false);
+      expect(() => buildLeftoverRemoveScript([p], 1_700_000_000)).toThrow(UnsafeRemnantError);
+    }
+    const script = buildLeftoverRemoveScript(["/data/coolify/backups"], 1_700_000_000);
+    expect(spawnSync("sh", ["-n"], { input: script }).status).toBe(0);
+    expect(script).not.toMatch(/docker volume (rm|prune)/);
+  });
+  it("verified only when the sha read back is the sha written", () => {
+    const sha = "a".repeat(64);
+    expect(leftoverArchiveVerified(`TUGRA_LO_FILE 10 ${sha}\nTUGRA_LO_VERIFY ${sha}\n`)).toBe(true);
+    for (const out of [`TUGRA_LO_FILE 0 ${sha}\nTUGRA_LO_VERIFY ${sha}`, `TUGRA_LO_FILE 10 ${sha}\nTUGRA_LO_VERIFY ${"b".repeat(64)}`, `TUGRA_LO_FILE 10 ${sha}`, ""]) expect(leftoverArchiveVerified(out)).toBe(false);
+  });
+  it("on a host, removes a free folder and keeps one a container holds, also through a parent", () => {
+    const l = L((x) => {
+      x.dir("backups");
+      x.dir("databases/held");
+      x.dir("services/child");
+    });
+    // one container mounts something inside the first folder, another the parent of the second
+    for (const [name, source] of [["pg", "databases/held/data"], ["app", "services"]]) writeFileSync(join(l.st, "c", name), `image=x\nlabel=\nrunning=false\nmounts=${join(l.root, source)}\n`);
+    const paths = ["/data/coolify/backups", "/data/coolify/databases/held", "/data/coolify/services/child"];
+    const script = buildLeftoverRemoveScript(paths, Math.floor(Date.now() / 1000) + 60).split("/data/coolify").join(l.root);
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${l.bin}:/usr/bin:/bin`, FAKE_STATE: l.st }, encoding: "utf8" });
+    expect(r.status).toBe(0);
+    const items = paths.map((name) => rem("directory", name));
+    expect(codes(parseRemoveOutput(r.stdout.split(l.root).join("/data/coolify"), items))).toEqual({
+      "directory:/data/coolify/backups": "ok",
+      "directory:/data/coolify/databases/held": "mounted",
+      "directory:/data/coolify/services/child": "mounted",
+    });
+    expect(existsSync(join(l.root, "databases/held"))).toBe(true);
+  });
+
+  it("on a host, keeps a folder something was written into after it was archived", () => {
+    const l = L((x) => {
+      x.dir("backups");
+    });
+    writeFileSync(join(l.root, "backups", "late.dump"), "x");
+    const script = buildLeftoverRemoveScript(["/data/coolify/backups"], Math.floor(Date.now() / 1000) - 60).split("/data/coolify").join(l.root);
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${l.bin}:/usr/bin:/bin`, FAKE_STATE: l.st }, encoding: "utf8" });
+    expect(codes(parseRemoveOutput(r.stdout.split(l.root).join("/data/coolify"), [rem("directory", "/data/coolify/backups")]))).toEqual({ "directory:/data/coolify/backups": "changed" });
+    expect(existsSync(join(l.root, "backups", "late.dump"))).toBe(true);
+    // a find that does not know the question (BusyBox) proves nothing: the folder stays
+    writeFileSync(join(l.bin, "find"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const other = spawnSync("bash", ["-c", script], { env: { PATH: `${l.bin}:/usr/bin:/bin`, FAKE_STATE: l.st }, encoding: "utf8" });
+    expect(codes(parseRemoveOutput(other.stdout.split(l.root).join("/data/coolify"), [rem("directory", "/data/coolify/backups")]))).toEqual({ "directory:/data/coolify/backups": "failed" });
+    expect(existsSync(join(l.root, "backups", "late.dump"))).toBe(true);
+  });
+});
+
+describe("buildLeftoverPackScript", () => {
+  const script = buildLeftoverPackScript("20261224T100000Z", ["/data/coolify/backups"]);
+
+  it("measures the archive and refuses one larger than the free disk before writing anything", () => {
+    expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0);
+    const bin = mkdtempSync(join(tmpdir(), "lo-"));
+    const fake = (name: string, body: string) => {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    };
+    const wrote = join(bin, "wrote");
+    fake("tar", "printf 0123456789");
+    fake("rm", ":");
+    fake("df", 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\\nx 1 1 8 1%% /\\n"');
+    fake("mkdir", `touch ${wrote}`);
+    const r = spawnSync("bash", ["-c", script], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+    expect(r.stdout).toContain("TUGRA_LO_NOSPACE 10 8192");
+    expect(r.stdout).not.toContain("TUGRA_LO_FILE");
+    expect(existsSync(wrote)).toBe(false);
+    rmSync(bin, { recursive: true, force: true });
   });
 });

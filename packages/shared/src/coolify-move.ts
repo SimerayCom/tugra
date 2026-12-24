@@ -102,6 +102,17 @@ export interface MoveOffStatusView {
   /** What still depends on Coolify besides the managed servers. Shutting Coolify down is offered only when both are zero. */
   left: MoveOffLeft;
   steps: MoveOffStepProgress[];
+  /** When the Coolify host was removed from Tugra and no other one is connected (step D is then done). Absent on an older hub. */
+  hostRemovedAt?: string | null;
+  /** Set once every step is done: what moved. Absent before that and on an older hub. */
+  summary?: MoveOffSummary | null;
+}
+
+export interface MoveOffSummary {
+  servers: number;
+  apps: number;
+  databases: number;
+  finishedAt: string;
 }
 
 /** Only a VERIFIED takeover is far enough for the cleanup: the hub refuses one before (a swapped takeover may still need Coolify to give back to). */
@@ -119,7 +130,7 @@ export function moveOffStageOf(r: Pick<MoveOffServerRow, "agentOnline" | "coolif
 }
 
 /** Progress per step from the rows. Consolidating projects is optional, so it only counts as complete once a move ran and none is running or failed. */
-export function moveOffSteps(servers: readonly MoveOffServerRow[], moves: MoveOffMoves, hubReadAt: string | null, left: MoveOffLeft = { host: null, runs: 0 }): MoveOffStepProgress[] {
+export function moveOffSteps(servers: readonly MoveOffServerRow[], moves: MoveOffMoves, hubReadAt: string | null, left: MoveOffLeft = { host: null, runs: 0 }, hostRemoved = false): MoveOffStepProgress[] {
   const movers = servers.filter((s) => s.coolify && !s.isCoolifyHub);
   const taken = movers.filter((s) => s.stage === "cleanup" || s.stage === "done").length;
   const cleaned = movers.filter((s) => s.stage === "done").length;
@@ -129,7 +140,8 @@ export function moveOffSteps(servers: readonly MoveOffServerRow[], moves: MoveOf
     { step: "takeover", done: taken, total: movers.length, complete: movers.length > 0 && taken === movers.length },
     { step: "cleanup", done: cleaned, total: movers.length, complete: movers.length > 0 && cleaned === movers.length },
     { step: "consolidate", done: moves.completed, total: moves.total, complete: moves.total > 0 && moves.active === 0 && moves.failed === 0 },
-    { step: "shutdown", done: settled ? 1 : 0, total: 1, complete: false },
+    // ready to shut down counts as done 1; complete only once the host really is gone from Tugra
+    { step: "shutdown", done: settled || hostRemoved ? 1 : 0, total: 1, complete: hostRemoved },
   ];
 }
 

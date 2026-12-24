@@ -8,7 +8,7 @@ import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ApiZodBody } from "../openapi/openapi";
 import { CoolifyCleanupService } from "./coolify-cleanup.service";
-import { CheckSchema, ConfirmSchema, type CheckInput, type ConfirmInput } from "./dto";
+import { CheckSchema, ConfirmSchema, LeftoversSchema, type CheckInput, type ConfirmInput, type LeftoversInput } from "./dto";
 
 /**
  * The completeness checklist and the removal of Coolify's leftovers on one server. Team OWNER only for everything that acts; the
@@ -48,5 +48,14 @@ export class CoolifyCleanupController {
   @ApiZodBody(ConfirmSchema)
   confirm(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(ConfirmSchema)) body: ConfirmInput) {
     return this.cleanup.confirm(user.userId, id, body);
+  }
+
+  /** After a cleanup: archive what is left under /data/coolify (encrypted, read back), then remove it (202: it runs in the background). */
+  @Post(":id/leftovers")
+  @HttpCode(202)
+  @RequireScopes("admin") // it deletes folders that may hold data
+  @ApiZodBody(LeftoversSchema)
+  leftovers(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(LeftoversSchema)) body: LeftoversInput) {
+    return this.cleanup.removeLeftovers(user.userId, id, body);
   }
 }

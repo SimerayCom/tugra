@@ -84,6 +84,11 @@ describe("moveOffSteps", () => {
     expect(moveOffSteps(done, noMoves, "x", { host: 0, runs: 1 })[3].done).toBe(0);
     expect(moveOffSteps(done, noMoves, "x")[3].done).toBe(0);
   });
+  it("step D is complete once the Coolify host is gone, not while it is only ready", () => {
+    const done = [row({ stage: "done" })];
+    expect(moveOffSteps(done, noMoves, "x", { host: 0, runs: 0 })[3]).toMatchObject({ done: 1, complete: false });
+    expect(moveOffSteps(done, noMoves, null, { host: null, runs: 0 }, true)[3]).toMatchObject({ done: 1, complete: true });
+  });
   it("a Coolify host with no managed server settles once its own apps are moved", () => {
     const hubOnly = [row({ stage: "hub", isCoolifyHub: true })];
     expect(moveOffSteps(hubOnly, noMoves, "x", { host: 3, runs: 0 })[3].done).toBe(0);

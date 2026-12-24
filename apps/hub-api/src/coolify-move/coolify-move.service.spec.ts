@@ -28,11 +28,16 @@ interface Fx {
   tasks?: Array<{ itemRef: string; resourceId: string; resourceType: string }>;
   tugraApps?: Array<{ id: string; serverId: string }>;
   tugraDbs?: Array<{ id: string; serverId: string }>;
+  /** Audit entries: hosts whose Coolify was read, and the deletion of one of them. */
+  hostReads?: Array<{ target: string; teamId?: string }>;
+  hostDeleted?: { createdAt: Date } | null;
+  /** What "Add all Coolify servers" recorded for that host. */
+  generated?: Array<{ meta: { created: number; adopted: number; serverIds?: string[] } }>;
 }
 
 function make(fx: Fx = {}) {
   const prisma = {
-    server: { findMany: jest.fn().mockResolvedValue(fx.servers ?? []), findUnique: jest.fn() },
+    server: { findMany: jest.fn().mockImplementation(async (q?: { where?: { id?: { in?: string[] } } }) => ((fx.servers ?? []) as Array<{ id: string }>).filter((s) => !q?.where?.id?.in || q.where.id.in.includes(s.id))), findUnique: jest.fn() },
     coolifyInventory: { findMany: jest.fn().mockResolvedValue((fx.inventories ?? []).map((i) => ({ teamId: "t1", ...i }))) },
     coolifyTakeover: { findMany: jest.fn().mockResolvedValue(fx.takeovers ?? []) },
     coolifyCleanup: { findMany: jest.fn().mockResolvedValue(fx.cleanups ?? []) },
@@ -47,6 +52,7 @@ function make(fx: Fx = {}) {
     bulkTask: { findMany: jest.fn().mockResolvedValue(fx.tasks ?? []) },
     application: { findMany: jest.fn().mockResolvedValue(fx.tugraApps ?? []) },
     database: { findMany: jest.fn().mockResolvedValue(fx.tugraDbs ?? []) },
+    auditLog: { findMany: jest.fn().mockImplementation(async ({ where }: { where: { action: string } }) => (where.action === "coolify.takeover.servers_generate" ? (fx.generated ?? []) : (fx.hostReads ?? []))), findFirst: jest.fn().mockResolvedValue(fx.hostDeleted ?? null) },
   };
   const access = {
     roleByTeam: jest.fn().mockResolvedValue(new Map([["t1", "OWNER"], ...(fx.otherTeams ?? []).map((t) => [t, "OWNER"] as [string, string]), ["viewer-team", "VIEWER"]])),
@@ -67,6 +73,76 @@ function make(fx: Fx = {}) {
 }
 
 describe("CoolifyMoveService.status", () => {
+  it("a removed Coolify host finishes step D, and with every server cleaned the move is summed up", async () => {
+    const fx: Fx = {
+      servers: [{ id: "a", name: "a", status: "ONLINE" }],
+      takeovers: [{ serverId: "a", status: "VERIFIED" }],
+      cleanups: [{ serverId: "a", status: "CLEANED" }],
+      hostReads: [{ target: "gone-host", teamId: "t1" }],
+      hostDeleted: { createdAt: earlier },
+      tugraApps: [{ id: "app1", serverId: "a" }],
+      tugraDbs: [{ id: "db1", serverId: "a" }],
+      tasks: [{ itemRef: "app:1:u", resourceId: "app1", resourceType: "application" }, { itemRef: "database:1:v", resourceId: "db1", resourceType: "database" }],
+    };
+    const v = await make(fx).svc.status("u1", "t1", NOW);
+    expect(v.hostRemovedAt).toBe(earlier.toISOString());
+    expect(v.steps[3]).toEqual({ step: "shutdown", done: 1, total: 1, complete: true });
+    expect(v.summary).toEqual({ servers: 1, apps: 1, databases: 1, finishedAt: earlier.toISOString() });
+  });
+
+  it("no deletion on record, or a host that still exists, leaves step D open and no summary", async () => {
+    const base: Fx = { servers: [{ id: "a", name: "a", status: "ONLINE" }], takeovers: [{ serverId: "a", status: "VERIFIED" }], cleanups: [{ serverId: "a", status: "CLEANED" }] };
+    for (const fx of [{ ...base, hostReads: [{ target: "gone-host", teamId: "t1" }] }, { ...base, hostReads: [{ target: "a", teamId: "t1" }], hostDeleted: { createdAt: earlier } }]) {
+      const v = await make(fx).svc.status("u1", "t1", NOW);
+      expect(v.hostRemovedAt).toBeNull();
+      expect(v.summary).toBeNull();
+      expect(v.steps[3].complete).toBe(false);
+    }
+  });
+
+  it("a removed host with nothing that moved is not summed up", async () => {
+    const v = await make({ hostReads: [{ target: "gone-host", teamId: "t1" }], hostDeleted: { createdAt: earlier } }).svc.status("u1", "t1", NOW);
+    expect(v.hostRemovedAt).toBe(earlier.toISOString());
+    expect(v.summary).toBeNull();
+  });
+
+  it("Coolify servers that were linked but never taken over keep the move from being summed up", async () => {
+    const v = await make({
+      servers: [{ id: "a", name: "a", status: "ONLINE" }, { id: "b", name: "b", status: "ONLINE" }],
+      takeovers: [{ serverId: "a", status: "VERIFIED" }],
+      cleanups: [{ serverId: "a", status: "CLEANED" }],
+      hostReads: [{ target: "gone-host", teamId: "t1" }],
+      hostDeleted: { createdAt: earlier },
+      generated: [{ meta: { created: 1, adopted: 1 } }],
+    }).svc.status("u1", "t1", NOW);
+    expect(v.summary).toBeNull();
+  });
+
+  it("another move's takeovers do not stand in for a linked server that was never taken over", async () => {
+    const fx = {
+      servers: [{ id: "a", name: "a", status: "ONLINE" }, { id: "b", name: "b", status: "ONLINE" }, { id: "c", name: "c", status: "ONLINE" }],
+      takeovers: [{ serverId: "a", status: "VERIFIED" }, { serverId: "c", status: "VERIFIED" }],
+      cleanups: [{ serverId: "a", status: "CLEANED" }, { serverId: "c", status: "CLEANED" }],
+      hostReads: [{ target: "gone-host", teamId: "t1" }],
+      hostDeleted: { createdAt: earlier },
+    };
+    expect((await make({ ...fx, generated: [{ meta: { created: 2, adopted: 0, serverIds: ["a", "b"] } }] }).svc.status("u1", "t1", NOW)).summary).toBeNull();
+    expect((await make({ ...fx, generated: [{ meta: { created: 2, adopted: 0, serverIds: ["a", "c"] } }] }).svc.status("u1", "t1", NOW)).summary).not.toBeNull();
+  });
+
+  it("a host removed by another team says nothing about this one", async () => {
+    const v = await make({
+      otherTeams: ["t2"],
+      servers: [{ id: "a", name: "a", status: "ONLINE" }],
+      takeovers: [{ serverId: "a", status: "VERIFIED" }],
+      cleanups: [{ serverId: "a", status: "CLEANED" }],
+      hostReads: [{ target: "gone-host", teamId: "t2" }],
+      hostDeleted: { createdAt: earlier },
+    }).svc.status("u1", "t1", NOW);
+    expect(v.hostRemovedAt).toBeNull();
+    expect(v.summary).toBeNull();
+  });
+
   it("is for a team owner or admin only, and reads nothing before the check passes", async () => {
     const m = make({ role: null });
     await expect(m.svc.status("u1", "t1", NOW)).rejects.toBeInstanceOf(ForbiddenException);

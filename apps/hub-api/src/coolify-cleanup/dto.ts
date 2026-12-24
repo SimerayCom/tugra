@@ -39,3 +39,12 @@ export const CheckSchema = z
   .strict()
   .default({}); // a check with no body (every caller before this) leaves nothing out
 export type CheckInput = z.infer<typeof CheckSchema>;
+
+/** Remove the last Coolify folders: the server's exact name, and the S3 destination (of the server's team, encrypted) the archive goes to. */
+export const LeftoversSchema = z
+  .object({
+    confirm: z.string().min(1).max(200),
+    destinationId: z.string().min(1).max(64),
+  })
+  .strict();
+export type LeftoversInput = z.infer<typeof LeftoversSchema>;

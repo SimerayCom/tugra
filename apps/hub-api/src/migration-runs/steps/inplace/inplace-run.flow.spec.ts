@@ -134,7 +134,8 @@ describe("DEPLOY_DARK of an in-place run", () => {
     expect(c.comp.inPlace).toBe(true);
     // the box never published a port and nothing was removed or copied: only Tugra's proxy started dark and images were tagged
     expect(r.box.proxyBinds).toEqual(["none"]);
-    expect(r.box.scripts.some((x) => /docker (rm|rmi|volume rm|system prune|cp)\b/.test(x))).toBe(false);
+    // (reading Coolify's unknown-host page to stdout, to see whether it can be carried, writes nothing anywhere)
+    expect(r.box.scripts.some((x) => /docker (rm|rmi|volume rm|system prune|cp)\b/.test(x.split("docker cp coolify-proxy-error-pages:/www/503.html - ").join("")))).toBe(false);
     expect(s.dark.postGate(await s.dark.state(c.ctx)).passed).toBe(true);
   });
   it("a host Coolify's proxy serves from its own file keeps DEPLOY_DARK from passing, named on the page; options the owner added are named as a warning", async () => {

@@ -1,13 +1,13 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, type OnModuleInit, Optional } from "@nestjs/common";
 import { ServerScanService } from "../server-ops/server-scan.service";
 import { Prisma, Role, type CoolifyCleanup, type Server } from "@prisma/client";
 import type { CleanupRemnant, CleanupResult, CleanupStatus, CleanupView, CompletenessRow } from "@tugra/shared";
-import { isWaivable } from "@tugra/shared";
+import { AGENT_FEATURE_CMD_SENSITIVE, isWaivable } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
-import { AgentOfflineException } from "../agent-gateway/agent-offline.exception";
+import { AgentOfflineException, AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
 import { ServersService } from "../servers/servers.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { composeServiceNames, composeVolumes } from "../deploy/compose-script";
@@ -20,8 +20,11 @@ import { DnsLookupService } from "../dns/dns-lookup.service";
 import { NetProbe } from "../cutover/net-probe";
 import { checkTraffic } from "./traffic-check";
 import { aliasedVolumes, buildPinScript, parsePins, readBoxCensus } from "../coolify-inplace/inplace-guard";
-import { buildRemoveScript, parseRemoveOutput } from "./remnant-remove";
-import type { ConfirmInput } from "./dto";
+import { buildLeftoverDiscardScript, buildLeftoverPackScript, buildLeftoverRemoveScript, buildLeftoverUploadScript, buildRemoveScript, isLeftoverPath, LEFTOVER_NO_SPACE, leftoverArchivePath, leftoverArchiveVerified, leftoverPackedAt, parseRemoveOutput } from "./remnant-remove";
+import { resolveDestinationSpec } from "../backups/destination-resolver";
+import type { DestinationSpec } from "../backups/destination";
+import { retireStamp } from "./retire-scripts";
+import type { ConfirmInput, LeftoversInput } from "./dto";
 
 const CAPABILITY = "coolify_cleanup" as const;
 const SCAN_TIMEOUT_MS = 60_000;
@@ -29,6 +32,9 @@ const REMOVE_TIMEOUT_MS = 240_000;
 // /data/coolify is on the HOST: both scripts run in the host's namespaces (see common/host-exec), bounded just under the command's own timeout.
 const SCAN_DEADLINE_SEC = 55;
 const REMOVE_DEADLINE_SEC = 235;
+// packing and uploading are two commands, each well under STALE_MS; the row is touched after each, so a running removal never looks abandoned
+const ARCHIVE_TIMEOUT_MS = 10 * 60_000;
+const ARCHIVE_DEADLINE_SEC = 10 * 60 - 10;
 /** A CHECKING or CLEANING row nobody finished (hub restarted) stops blocking a new check after this long. The removal is idempotent. */
 const STALE_MS = 15 * 60_000;
 /**
@@ -57,7 +63,7 @@ const remnantsOf = (row: CoolifyCleanup): CleanupRemnant[] => (Array.isArray(row
 class PinRefused extends Error {}
 
 @Injectable()
-export class CoolifyCleanupService {
+export class CoolifyCleanupService implements OnModuleInit {
   private readonly log = new Logger(CoolifyCleanupService.name);
   /** Removals in flight in this process (tests await them through {@link settled}). */
   private readonly running = new Map<string, Promise<void>>();
@@ -74,6 +80,18 @@ export class CoolifyCleanupService {
     // the server's stored scan is refreshed once Coolify's leftovers are gone (it would still list them)
     @Optional() private readonly scans?: ServerScanService,
   ) {}
+
+  /**
+   * A leftover removal the hub did not see end (restart, update) would leave its finished cleanup at CLEANING for good. Only that run
+   * claims a row that already has `cleanedAt`, so such a row goes back to CLEANED and says it did not finish.
+   */
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.prisma.coolifyCleanup.updateMany({ where: { status: "CLEANING", cleanedAt: { not: null } }, data: { status: "CLEANED", failureCode: "agent_error" } });
+    } catch (e) {
+      this.log.warn(`stale cleanup recovery failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
+    }
+  }
 
   // ───────────────────────────── authorization ─────────────────────────────
 
@@ -194,6 +212,125 @@ export class CoolifyCleanupService {
     this.running.set(id, job);
     void job.finally(() => this.running.delete(id));
     return this.toView(await this.loadRow(id));
+  }
+
+  // ───────────────────────────── the last folders ─────────────────────────────
+
+  /**
+   * POST: after a cleanup, the folders it kept under /data/coolify. Owner only, with the server's name typed. They are archived to an
+   * encrypted S3 destination of the server's team, and removed only when the archive reads back identical. Docker volumes are never touched,
+   * and a folder a container, a volume, a mount or a Tugra resource uses stays.
+   */
+  async removeLeftovers(userId: string, id: string, input: LeftoversInput): Promise<CleanupView> {
+    const row = await this.loadRow(id);
+    await this.requireOwner(userId, row.teamId);
+    // a later check of a clean server (nothing missing, nothing left to confirm) is as good as the cleanup before it
+    const now = this.toView(row);
+    const clean = now.status === "CLEANED" || (now.status === "READY" && now.complete && removable(now.remnants).length === 0);
+    if (!clean) throw conflict("not_cleaned", "clean up Coolify on this server first");
+    const server = await this.loadServer(row.serverId);
+    if (server.teamId !== row.teamId) throw new NotFoundException("cleanup not found");
+    if (input.confirm !== server.name) throw new BadRequestException({ statusCode: 400, message: "type the server's exact name to confirm", code: "confirm_name_mismatch" });
+    const hosts = await this.prisma.coolifyInventory.findMany({ where: { teamId: { in: await this.access.teamIds(userId) } }, select: { serverId: true } });
+    if (hosts.some((h) => h.serverId === server.id)) throw conflict("control_plane", "this server is the Coolify host: it is retired separately");
+    const dest = await this.leftoverDestination(input.destinationId, server.teamId);
+    if (!this.agentWs.isOnline(server.id)) throw new AgentOfflineException();
+    // the upload carries the storage keys and the passphrase: an agent that cannot keep them off a command line is refused before anything runs
+    if (!this.agentWs.agentSupports(server.id, AGENT_FEATURE_CMD_SENSITIVE)) throw new AgentUpdateRequiredException();
+    await this.assertNoActive(server.id);
+    await this.assertServerFree(server);
+
+    const raw = await this.scan(server.id).catch((e: unknown) => {
+      throw e instanceof ScanError ? conflict("scan_unreadable", "the list could not be read from the server: nothing was removed") : e;
+    });
+    if (classifyScan(raw, { knownUuids: [] }).controlPlane) throw conflict("control_plane", "this server is the Coolify host: it is retired separately");
+    if (raw.containers.some((c) => c.managed && c.state === "running" && !c.name.startsWith("tugra"))) throw conflict("coolify_running", "a container Coolify manages still runs here");
+    const targets = await this.leftoverTargets(server.id, raw);
+    if (targets.length === 0) throw conflict("no_leftovers", "nothing under /data/coolify can be removed: what is left is in use");
+
+    const claimed = await this.prisma.coolifyCleanup.updateMany({ where: { id, status: row.status }, data: { status: "CLEANING", failureCode: null, cleanedAt: row.cleanedAt ?? new Date() } });
+    if (claimed.count !== 1) throw conflict("not_cleaned", "another removal is running on this server");
+    await this.audit.log({ actor: userId, action: "coolify.cleanup.leftovers", target: server.id, meta: { cleanupId: id, directories: targets.length, destinationId: input.destinationId } });
+
+    const before = (Array.isArray(row.results) ? row.results : []) as unknown as CleanupResult[];
+    const job = this.archiveAndRemove(id, userId, server.id, dest, targets, before).catch((e: unknown) => this.log.error(`leftover removal failed: ${e instanceof Error ? e.constructor.name : "unknown"}`));
+    this.running.set(id, job);
+    void job.finally(() => this.running.delete(id));
+    return this.toView(await this.loadRow(id));
+  }
+
+  private async leftoverDestination(id: string, teamId: string): Promise<DestinationSpec> {
+    const d = await this.prisma.backupDestination.findUnique({ where: { id }, select: { teamId: true, type: true, encryptionEnabled: true } });
+    if (!d || d.teamId !== teamId || d.type !== "S3" || !d.encryptionEnabled) throw conflict("destination_unusable", "choose an S3 destination of this server's team with encryption on");
+    return resolveDestinationSpec(this.prisma, this.crypto, id);
+  }
+
+  /** The folders under /data/coolify nothing uses: no container, volume or mount from the scan, and no Tugra resource names them. */
+  private async leftoverTargets(serverId: string, raw: ScanResult): Promise<string[]> {
+    const [apps, dbs] = await Promise.all([
+      this.prisma.application.findMany({ where: { serverId }, select: { volumes: true, hostMounts: true, composeFile: true, dockerOptions: true } }),
+      this.prisma.database.findMany({ where: { serverId }, select: { volumes: true } }),
+    ]);
+    const named = JSON.stringify([apps, dbs]).match(/\/data\/coolify(?:\/[A-Za-z0-9._-]+)*/g) ?? [];
+    const used = [...raw.mounts.flatMap((m) => m.sources), ...named];
+    const touches = (s: string, p: string) => s === p || s.startsWith(`${p}/`) || p.startsWith(`${s}/`);
+    return raw.dirs.filter((d) => !d.link && isLeftoverPath(d.path) && !used.some((s) => touches(s, d.path))).map((d) => d.path).sort();
+  }
+
+  private async archiveAndRemove(id: string, userId: string, serverId: string, dest: DestinationSpec, targets: string[], before: CleanupResult[]): Promise<void> {
+    const stamp = retireStamp(new Date());
+    const nsId = `coolify-leftovers/${serverId}`;
+    const archive = leftoverArchivePath(nsId, stamp, dest);
+    const touch = () => this.prisma.coolifyCleanup.update({ where: { id }, data: { updatedAt: new Date() } });
+    let results: CleanupResult[] = [];
+    let after: CleanupRemnant[] | null = null;
+    let failureCode: string | null = null;
+    try {
+      await this.withCapability(serverId, async () => {
+        const send = async (script: string, deadlineSec: number, timeoutMs: number): Promise<string> =>
+          (await this.agentWs.sendCommand(serverId, onHostNamespaces(script, { deadlineSec }), CAPABILITY, timeoutMs)).output ?? "";
+        let packed: string;
+        let uploaded = "";
+        try {
+          packed = await send(buildLeftoverPackScript(stamp, targets), ARCHIVE_DEADLINE_SEC, ARCHIVE_TIMEOUT_MS);
+          await touch();
+          if (packed.split("\n").some((l) => l.startsWith(`${LEFTOVER_NO_SPACE} `))) {
+            failureCode = "archive_no_space";
+            return;
+          }
+          // the storage keys and the passphrase: not wrapped for the host (the helper's arguments are readable there), and marked sensitive
+          if (/^TUGRA_LO_FILE /m.test(packed)) uploaded = (await this.agentWs.sendCommand(serverId, buildLeftoverUploadScript(stamp, nsId, dest), CAPABILITY, ARCHIVE_TIMEOUT_MS, undefined, undefined, { sensitive: true })).output ?? "";
+          await touch();
+        } finally {
+          await send(buildLeftoverDiscardScript(stamp), SCAN_DEADLINE_SEC, SCAN_TIMEOUT_MS).catch(() => undefined);
+        }
+        const packedAt = leftoverPackedAt(packed);
+        if (packedAt === null || !leftoverArchiveVerified(`${packed}\n${uploaded}`)) {
+          failureCode = "archive_unverified";
+          return;
+        }
+        await this.audit.log({ actor: userId, action: "coolify.cleanup.archive", target: serverId, meta: { cleanupId: id, archive } });
+        const items: CleanupRemnant[] = targets.map((name) => ({ kind: "directory", name, sizeBytes: null }));
+        results = parseRemoveOutput(await send(buildLeftoverRemoveScript(targets, packedAt), REMOVE_DEADLINE_SEC, REMOVE_TIMEOUT_MS), items).map((r) => ({ ...r, archive }));
+        if (results.some((r) => r.code !== "ok" && r.code !== "absent")) failureCode = "leftovers_partial";
+        after = classifyScan(parseScan(await send(buildScanScript(), SCAN_DEADLINE_SEC, SCAN_TIMEOUT_MS)), { knownUuids: [] }).remnants;
+      });
+    } catch (e) {
+      failureCode = "agent_error";
+      this.log.warn(`leftover removal failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
+    }
+    for (const r of results) await this.audit.log({ actor: userId, action: "coolify.cleanup.remove", target: serverId, meta: { cleanupId: id, kind: r.kind, name: r.name, code: r.code } });
+    const redone = new Set(results.map((r) => `${r.kind}:${r.name}`));
+    // the cleanup itself stays done whatever happened to the folders
+    await this.prisma.coolifyCleanup.update({
+      where: { id },
+      data: {
+        status: "CLEANED",
+        results: [...before.filter((r) => !redone.has(`${r.kind}:${r.name}`)), ...results] as unknown as Prisma.InputJsonValue,
+        ...(after ? { remnants: after as unknown as Prisma.InputJsonValue } : {}),
+        failureCode,
+      },
+    });
   }
 
   /** Test hook: resolves when a removal started here has ended. */

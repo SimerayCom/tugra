@@ -921,6 +921,26 @@ describe("verify: new certificates", () => {
     await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
     expect(t.box.catchall).toBe(false);
   });
+  const catchallPageCfg = ["TUGRA_IP_PXCFG|file|default_redirect_503.yaml|yaml", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|http:", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|  routers:", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|    catchall:", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|      rule: PathPrefix(`/`)", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|      middlewares:", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|        - error-pages", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|  middlewares:", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|    error-pages:", "TUGRA_IP_PXCFG|errorpage|ok", "TUGRA_IP_PXCFG_END"].join("\n");
+  it("Coolify's own error page for unknown hosts is served by Tugra after the switch and removed at the give-back", async () => {
+    const t = build({ apps: [web] });
+    t.box.proxyCfg = catchallPageCfg;
+    const p = await swapOk(t);
+    expect(t.box.errorPage).toBe(true);
+    expect(t.box.events.indexOf("errorpage:install")).toBeLessThan(t.box.events.indexOf("catchall:install"));
+    expect(p.proxyConfig?.catchall).toEqual({ kind: "503", errorPage: true, pageCarried: true });
+    await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(t.box.errorPage).toBe(false);
+  });
+  it("an error page whose server does not start leaves the plain 503, the switch goes on and the plan says so", async () => {
+    const t = build({ apps: [web] });
+    t.box.proxyCfg = catchallPageCfg;
+    t.box.errorPageFails = true;
+    const p = await swapOk(t);
+    expect(p.status).toBe("SWAPPED");
+    expect(t.box.catchall).toBe(true);
+    expect(p.proxyConfig?.catchall).toEqual({ kind: "503", errorPage: true, pageCarried: false });
+  });
   it("Coolify's certificate that is valid for weeks is kept: nothing is taken away, so no client ever sees the proxy's default certificate", async () => {
     const t = build({ apps: [web] });
     t.box.certEnds.set("web.example.com", "Jan 30 10:00:00 2027 GMT"); // 65 days after the clock

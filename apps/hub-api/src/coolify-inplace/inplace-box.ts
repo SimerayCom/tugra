@@ -266,6 +266,9 @@ export class Box implements InPlaceWorld {
   /** What the read of Coolify's proxy files prints (default: an empty dynamic directory), and whether Tugra's copy of the catch-all is in place. */
   proxyCfg = "TUGRA_IP_PXCFG_END";
   catchall = false;
+  /** Coolify's unknown-host page served by Tugra; `errorPageFails` makes its server not start. */
+  errorPage = false;
+  errorPageFails = false;
   /** When Coolify's certificate of a host ends, in openssl's notation (`Mar  1 12:00:00 2027 GMT`); absent = the box prints no end date (an older hub's line). */
   certEnds = new Map<string, string>();
   /** hosts whose page differs through Tugra, and hosts whose page changes on every request */
@@ -805,6 +808,12 @@ export class Box implements InPlaceWorld {
     }
     // a read changes nothing on the box: no event
     if (s.includes("TUGRA_IP_PXCFG")) return this.proxyCfg;
+    if (s.includes("TUGRA_IP_ERRPAGE_OK")) {
+      if (this.errorPageFails) return "";
+      this.events.push("errorpage:install");
+      this.errorPage = true;
+      return "TUGRA_IP_ERRPAGE_OK";
+    }
     if (s.includes("TUGRA_IP_CATCHALL_OK")) {
       this.events.push("catchall:install");
       this.catchall = true;
@@ -813,6 +822,7 @@ export class Box implements InPlaceWorld {
     if (s.includes("TUGRA_IP_CATCHALL_REMOVED")) {
       this.events.push("catchall:remove");
       this.catchall = false;
+      this.errorPage = false;
       return "TUGRA_IP_CATCHALL_REMOVED";
     }
     if (s.includes("TUGRA_IP_APPENV")) return this.appEnvOut(s);

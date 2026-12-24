@@ -261,6 +261,7 @@ export class CoolifyTakeoverService {
     const verdicts = new Map((await this.hostMatch.verdicts(userId, [...wanted.keys()].map((id) => this.hostInput(byId.get(id)!)), { localServerId: serverId })).map((v) => [v.coolifyServerUuid, v] as const));
     let adopted = 0;
     let ambiguous = 0;
+    const linkedIds: string[] = [];
     const toCreate = new Map<string, InvServer[]>();
     for (const [csId, teamId] of wanted) {
       const cs = byId.get(csId)!;
@@ -268,6 +269,7 @@ export class CoolifyTakeoverService {
       const link = verdict ? linkOf(verdict) : null;
       if (link) {
         links[csId] = link;
+        linkedIds.push(link.serverId);
         adopted++;
         continue;
       }
@@ -285,13 +287,14 @@ export class CoolifyTakeoverService {
       const res = await this.servers.createServersBulk(userId, uniqueNames(list.map((s) => s.name)), teamId, publicUrl);
       res.servers.forEach((made, i) => {
         links[list[i].id] = { teamId, serverId: made.server.id, linkedBy: "user" };
+        linkedIds.push(made.server.id);
         created++;
       });
       // Persist after every team so a later failure never orphans the servers that were created.
       await this.prisma.coolifyInventory.update({ where: { id: row.id }, data: { serverLinks: links as unknown as Prisma.InputJsonValue } });
     }
     await this.prisma.coolifyInventory.update({ where: { id: row.id }, data: { serverLinks: links as unknown as Prisma.InputJsonValue } });
-    await this.audit.log({ actor: userId, action: "coolify.takeover.servers_generate", target: serverId, meta: { created, adopted, ...(ambiguous ? { ambiguous } : {}) } });
+    await this.audit.log({ actor: userId, action: "coolify.takeover.servers_generate", target: serverId, meta: { created, adopted, serverIds: linkedIds, ...(ambiguous ? { ambiguous } : {}) } });
     return this.buildChecklist(userId, row.teamId, row.serverId, row.snapshot, links, publicUrl);
   }
 
