@@ -1495,7 +1495,10 @@ describe("deploy-script", () => {
 
   it("passes --gpus (shell-quoted) when set, and omits it otherwise", () => {
     expect(buildRunScript({ ...base, gpus: "all" }, "v1")).toContain("--gpus 'all'");
-    expect(buildRunScript({ ...base, gpus: "device=0,1" }, "v1")).toContain("--gpus 'device=0,1'");
+    // Docker parses the value as CSV: a device list carries literal quotes, a single device does not
+    expect(buildRunScript({ ...base, gpus: "device=0,1" }, "v1")).toContain(`--gpus '"device=0,1"'`);
+    expect(buildRunScript({ ...base, gpus: "device=0" }, "v1")).toContain("--gpus 'device=0'");
+    expect(buildRunScript({ ...base, gpus: "2" }, "v1")).toContain("--gpus '2'");
     expect(buildRunScript(base, "v1")).not.toContain("--gpus");
   });
 

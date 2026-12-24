@@ -374,7 +374,7 @@ export default function AppDetailPage() {
     ),
     limits: () => (
       <>
-        <LimitsCard id={id} memoryMb={appData.memoryMb} cpus={appData.cpus} reserveMemoryMb={appData.reserveMemoryMb} reserveCpus={appData.reserveCpus} memorySwapMb={appData.memorySwapMb} pidsLimit={appData.pidsLimit} shmSizeMb={appData.shmSizeMb} cpuShares={appData.cpuShares} cpusetCpus={appData.cpusetCpus} gpus={appData.gpus} deployTimeoutSec={appData.deployTimeoutSec} clusterId={appData.clusterId} serverId={appData.serverId} />
+        <LimitsCard id={id} memoryMb={appData.memoryMb} cpus={appData.cpus} reserveMemoryMb={appData.reserveMemoryMb} reserveCpus={appData.reserveCpus} memorySwapMb={appData.memorySwapMb} pidsLimit={appData.pidsLimit} shmSizeMb={appData.shmSizeMb} cpuShares={appData.cpuShares} cpusetCpus={appData.cpusetCpus} gpus={appData.gpus} deployTimeoutSec={appData.deployTimeoutSec} clusterId={appData.clusterId} serverId={appData.serverId} source={appData.source} />
         <ReadOnlyRootfsCard
           id={id}
           readOnlyRootfs={appData.readOnlyRootfs ?? false}

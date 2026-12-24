@@ -201,3 +201,29 @@ describe("LimitsCard — detected GPU hints (advisory)", () => {
     expect(await screen.findByText(/needs the 'bulk' capability/)).toBeTruthy();
   });
 });
+
+describe("LimitsCard — apps where nothing applies GPUs", () => {
+  it("offers no GPU field to a compose or swarm app and says why", () => {
+    const get = vi.spyOn(api, "getServerGpus");
+    wrap(<LimitsCard {...base} source="COMPOSE" serverId="s1" />);
+    expect(screen.queryByLabelText(/GPUs/)).toBeNull();
+    expect(screen.getByText("GPUs for a compose app are declared in its compose file.")).toBeTruthy();
+    expect(get).not.toHaveBeenCalled();
+    cleanup();
+    wrap(<LimitsCard {...base} clusterId="c1" />);
+    expect(screen.queryByLabelText(/GPUs/)).toBeNull();
+    expect(screen.getByText("GPUs aren't supported for swarm apps.")).toBeTruthy();
+  });
+
+  it("saves other limits without re-sending an old value, and removes it on request", async () => {
+    const set = vi.spyOn(api, "setAppLimits").mockResolvedValue({ ok: true });
+    wrap(<LimitsCard {...base} source="COMPOSE" gpus="all" />);
+    fireEvent.change(screen.getByLabelText("Memory (MB)"), { target: { value: "512" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalledTimes(1));
+    expect(set.mock.calls[0][1]).not.toHaveProperty("gpus");
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith("a1", expect.objectContaining({ gpus: null })));
+  });
+});

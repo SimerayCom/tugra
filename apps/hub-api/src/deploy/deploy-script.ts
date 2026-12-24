@@ -2018,7 +2018,8 @@ function runContainerArgs(app: AppSpec, version: string, name: string, opts: { n
   const shm = boundedInt(app.shmSizeMb, 1, 1048576);
   if (shm != null) limitArgs.push(`--shm-size ${shm}m`);
   // GPU passthrough — the value is validated at the DTO (all | count | device=…) and shell-quoted here.
-  if (app.gpus) limitArgs.push(`--gpus ${shq(app.gpus)}`);
+  // Docker reads it as CSV, so a device list needs its own literal quotes or "1" becomes a separate field.
+  if (app.gpus) limitArgs.push(`--gpus ${shq(app.gpus.startsWith("device=") && app.gpus.includes(",") ? `"${app.gpus}"` : app.gpus)}`);
   limitArgs.push(...readOnlyRootfsArgs(app));
   // Graceful-stop window baked into the container so a plain stop/restart/remove honours it. Bounded int.
   const stopT = boundedInt(app.stopGracePeriodSec, 1, 3600);

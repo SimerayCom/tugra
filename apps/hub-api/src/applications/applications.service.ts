@@ -22,6 +22,7 @@ import type { FsEntry, TeamPermission } from "@tugra/shared";
 import { AGENT_FEATURE_CMD_JOURNAL, CLOUDFLARE_ALLOWLIST_ENTRY, hasCloudflareLock, isResourceIconKey } from "@tugra/shared";
 import { composeOpenPorts, type ComposeOpenPort } from "../deploy/compose-open-ports";
 import { asksFixedAddress } from "../deploy/proxy-network";
+import { claimHosts } from "./hostname-claims";
 import { CLOUDFLARE_LOCK_CLUSTER_REFUSAL, originLockOutdated, originLockRecordAfter, originLockTagOf } from "./origin-lock-guard";
 import { OriginPullStateSchema, originPullState, type OriginPullState } from "./origin-pull-state";
 import { AOP_CA_MAX_CERTS, normalizeAopCa } from "../deploy/origin-lock-labels";
@@ -868,7 +869,7 @@ export class ApplicationsService {
     const sshAuto = (source === "GIT" || isGitCompose) && isSshGitUrl(dto.gitUrl ?? "");
     const sshKey = sshAuto ? generateEd25519DeployKey() : null;
 
-    const app = await this.prisma.application.create({
+    const insert = (db: Prisma.TransactionClient) => db.application.create({
       data: {
         name: dto.name,
         templateSlug: dto.templateSlug ?? null,
@@ -910,6 +911,10 @@ export class ApplicationsService {
         webhookSecret: this.crypto.encrypt(generateWebhookSecret()),
       },
     });
+    // a user's domain is a claim (a generated one is not)
+    const app = expose.domainKind === "custom"
+      ? await claimHosts(this.prisma, { teamId: server.teamId, source }, { domain: expose.domain }, insert, { sameTeamShares: dto.tags?.includes("imported") })
+      : await insert(this.prisma);
     // Skip the first deploy for an auto-keyed ssh repo — the user must add the public key to the repo first.
     return this.finishCreate(app, userId, server.teamId, dto.deploy && !sshAuto, server.publicIp ?? server.publicIpv6);
   }
@@ -1836,6 +1841,7 @@ export class ApplicationsService {
         }
       }
     }
+    // generated from the parent's own domain, so no hostname claim check (hostname-claims.ts)
     const previewDomain = `pr${prNumber}.${this.baseDomain(parent.domain)}`;
     const headSha = opts?.headSha ?? null;
     const refLabel = opts?.provider === "gitlab" ? "MR !" : "PR #";
@@ -6088,6 +6094,11 @@ export class ApplicationsService {
     // — refuse (clearing with null is always allowed).
     if (extraSet && app.source === "COMPOSE") throw new BadRequestException("set these limits in the compose file instead");
     if (extraSet && app.clusterId) throw new BadRequestException("swap, PID, shm, CPU weight and CPU pinning limits aren't supported for swarm apps");
+    // Nothing applies `gpus` to a compose or swarm app. An unchanged value from an old row passes, and clearing it always does.
+    if (limits.gpus && limits.gpus !== app.gpus) {
+      if (app.source === "COMPOSE") throw new BadRequestException("declare the GPU in the compose file instead");
+      if (app.clusterId) throw new BadRequestException("GPUs aren't supported for swarm apps");
+    }
     // Validate the MERGED state: Docker rejects --memory-swap without --memory, and a swap below the memory limit.
     const effMem = limits.memoryMb !== undefined ? limits.memoryMb : app.memoryMb;
     const effSwap = limits.memorySwapMb !== undefined ? limits.memorySwapMb : app.memorySwapMb;
@@ -6560,8 +6571,9 @@ export class ApplicationsService {
     const data: Prisma.ApplicationUpdateInput = domain
       ? { domain, domainKind: "custom", certType: "le-http", https: true }
       : { domain: null, domainKind: "none", extraDomains: [] }; // no primary → alias domains are meaningless
-    await this.clearCertIfLeavingCustom(app, data);
-    await this.prisma.application.update({ where: { id }, data });
+    const removeCertFiles = this.clearCertIfLeavingCustom(app, data);
+    await claimHosts(this.prisma, app, { domain, ...(domain ? {} : { extraDomains: [] }) }, (db) => db.application.update({ where: { id }, data }));
+    await removeCertFiles();
     await this.syncMonitor(id).catch(() => undefined); // keep the auto uptime monitor's target in step
     // A tunnel-exposed app's CF ingress rule keys off its hostname — rebuild it when the domain changes/clears.
     if (app.tunnelExposed) await this.syncTunnelIngress(app.serverId);
@@ -6600,16 +6612,14 @@ export class ApplicationsService {
         }
       }
     }
-    // Cross-app claim: no other app may already use any of these hosts as its primary or an alias. Generic
-    // message so another team's app name isn't leaked.
-    if (hosts.length) {
-      const clash = await this.prisma.application.findFirst({
-        where: { id: { not: id }, OR: [{ domain: { in: hosts, mode: "insensitive" } }, { extraDomains: { hasSome: hosts } }] },
-        select: { id: true },
-      });
-      if (clash) throw new BadRequestException("one of those hostnames is already in use by another application");
+    // Cross-app claim (and this app's own service domains: one Host, one router).
+    const added = hosts.filter((h) => !(app.extraDomains ?? []).includes(h));
+    if (app.source === "COMPOSE" && added.length) {
+      const own = await this.prisma.appServiceDomain.findMany({ where: { applicationId: id }, select: { hostname: true } });
+      const taken = added.find((h) => own.some((r) => r.hostname.toLowerCase() === h));
+      if (taken) throw new BadRequestException(`${taken} is already a service domain of this app`);
     }
-    await this.prisma.application.update({ where: { id }, data: { extraDomains: hosts } });
+    await claimHosts(this.prisma, app, { extraDomains: hosts }, (db) => db.application.update({ where: { id }, data: { extraDomains: hosts } }));
     await this.audit.log({ actor: userId, action: "app.extra_domains.update", target: id, meta: { count: hosts.length } });
   }
 
@@ -6666,18 +6676,10 @@ export class ApplicationsService {
         throw new BadRequestException(`the uploaded certificate does not cover ${row.hostname}`);
       }
     }
-    // Cross-app claim across every app's primary domain, its aliases, and other apps' service domains.
-    if (hosts.length) {
-      const [appClash, svcClash] = await Promise.all([
-        this.prisma.application.findFirst({ where: { id: { not: id }, OR: [{ domain: { in: hosts, mode: "insensitive" } }, { extraDomains: { hasSome: hosts } }] }, select: { id: true } }),
-        this.prisma.appServiceDomain.findFirst({ where: { applicationId: { not: id }, hostname: { in: hosts } }, select: { id: true } }),
-      ]);
-      if (appClash || svcClash) throw new BadRequestException("one of those hostnames is already in use by another application");
-    }
-    await this.prisma.$transaction([
-      this.prisma.appServiceDomain.deleteMany({ where: { applicationId: id } }),
-      this.prisma.appServiceDomain.createMany({ data: rows.map((r) => ({ applicationId: id, service: r.service, hostname: r.hostname, port: r.port })) }),
-    ]);
+    await claimHosts(this.prisma, app, { serviceHosts: hosts }, async (db) => {
+      await db.appServiceDomain.deleteMany({ where: { applicationId: id } });
+      await db.appServiceDomain.createMany({ data: rows.map((r) => ({ applicationId: id, service: r.service, hostname: r.hostname, port: r.port })) });
+    });
     await this.audit.log({ actor: userId, action: "app.service_domains.update", target: id, meta: { count: rows.length } });
   }
 
@@ -6741,8 +6743,10 @@ export class ApplicationsService {
       composeWebService,
     );
     const data: Prisma.ApplicationUpdateInput = { domain: e.domain, https: e.https, exposeMode: e.exposeMode, domainKind: e.domainKind, certType: e.certType };
-    await this.clearCertIfLeavingCustom(app, data); // drop a stale custom cert when re-exposing off "custom"
-    await this.prisma.application.update({ where: { id }, data });
+    const removeCertFiles = this.clearCertIfLeavingCustom(app, data); // drop a stale custom cert when re-exposing off "custom"
+    if (e.domainKind === "custom") await claimHosts(this.prisma, app, { domain: e.domain }, (db) => db.application.update({ where: { id }, data }));
+    else await this.prisma.application.update({ where: { id }, data });
+    await removeCertFiles();
     await this.syncMonitor(id).catch(() => undefined);
     // Rebuild tunnel ingress when the app is routed through a tunnel and its hostname just changed/cleared.
     if (app.tunnelExposed) await this.syncTunnelIngress(app.serverId);
@@ -6789,7 +6793,12 @@ export class ApplicationsService {
     if (opts.pathPrefix !== undefined) data.pathPrefix = opts.pathPrefix;
     if (opts.stripPrefix !== undefined) data.stripPrefix = opts.stripPrefix;
     if (opts.rateLimit !== undefined) data.rateLimit = opts.rateLimit === null ? Prisma.JsonNull : (opts.rateLimit as unknown as Prisma.InputJsonValue);
-    await this.prisma.application.update({ where: { id }, data });
+    const write = (db: Prisma.TransactionClient) => db.application.update({ where: { id }, data });
+    // the www/bare pair and the path prefix change which routes the app holds
+    if (opts.domainRedirect !== undefined || opts.pathPrefix !== undefined) {
+      const next = { ...(opts.domainRedirect !== undefined ? { domainRedirect: opts.domainRedirect } : {}), ...(opts.pathPrefix !== undefined ? { pathPrefix: opts.pathPrefix } : {}) };
+      await claimHosts(this.prisma, app, next, write);
+    } else await write(this.prisma);
     await this.audit.log({ actor: userId, action: "app.domainOptions.update", target: id, ...(opts.dnsChallenge !== undefined ? { meta: { dnsChallenge: opts.dnsChallenge } } : {}) });
     // a gate (forward auth, an IP allowlist incl. the Cloudflare lock) decides whether the app's uptime monitor keeps its strict 2xx/3xx rule
     if (opts.forwardAuth !== undefined || opts.ipAllowlist !== undefined) await this.syncMonitor(id).catch(() => undefined);
@@ -6984,8 +6993,12 @@ export class ApplicationsService {
     id: string,
     input: { domain: string; credentialId?: string; includeWww?: boolean; overwrite?: boolean; dryRun?: boolean },
   ): Promise<{ dryRun: boolean; hostname: string; status?: string; apex?: boolean; sslMode?: string; records: unknown[] }> {
-    await this.requireMutate(userId, id); // apps:config — we will set the domain; fail before any DNS mutation
+    const app = await this.requireMutate(userId, id); // apps:config — we will set the domain; fail before any DNS mutation
     await this.assertDomainNotReserved(input.domain); // fail before creating DNS records for the panel's host
+    // ...and before creating them for a host (or its www record) another app holds
+    const withWww = (input.includeWww ?? true) && !/^www\./i.test(input.domain);
+    // without one, setDomain below still claims what the app's current redirect serves
+    await claimHosts(this.prisma, app, { domain: input.domain, domainRedirect: withWww ? "both" : app.domainRedirect }, async () => undefined);
     const opts = { domain: input.domain, credentialId: input.credentialId, includeWww: input.includeWww, overwrite: input.overwrite };
     if (input.dryRun) {
       const plan = await this.dns.previewRecords(userId, id, opts);
@@ -7407,18 +7420,21 @@ export class ApplicationsService {
   /** When an app that carries an uploaded custom cert is moved OFF certType "custom" (a domain or expose
    *  change), drop the stored cert + key from the row AND remove it from the proxy's /dynamic, so no stale
    *  cert or private key lingers (and the old SNI stops being served). Mutates `data` in place; call BEFORE
-   *  the prisma update. No-op for an app without a stored cert. */
-  private async clearCertIfLeavingCustom(app: Application, data: Prisma.ApplicationUpdateInput): Promise<void> {
-    if (!app.certPem) return;
-    if (data.certType === "custom") return; // staying custom — keep it
+   *  the prisma update, and run the returned step only AFTER the write: a refused one must leave the server
+   *  as it was. No-op for an app without a stored cert. */
+  private clearCertIfLeavingCustom(app: Application, data: Prisma.ApplicationUpdateInput): () => Promise<void> {
+    const keep = async (): Promise<void> => undefined;
+    if (!app.certPem) return keep;
+    if (data.certType === "custom") return keep; // staying custom — keep it
     data.certPem = null;
     data.certKeyEnc = null;
     data.certDomains = [];
     data.certNotAfter = null;
     if (data.certType === undefined) data.certType = "http"; // domainless app: don't leave certType "custom"
-    if (!app.clusterId) {
+    if (app.clusterId) return keep;
+    return async () => {
       await this.agentWs.sendCommand(app.serverId, buildCustomCertRemoveScript(app.id), "deploy").catch(() => undefined);
-    }
+    };
   }
 
   /** Decrypt an app's uploaded custom-cert private key for the deploy spec. Null when none is stored or the

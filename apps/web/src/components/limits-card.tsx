@@ -13,7 +13,7 @@ import { ConfigCard, Field, NumberInput, TextInput, useSaveFeedback } from "./fo
  * carries a visible label — the inputs used to be placeholder-only, so they had no accessible name
  * at all — and Save is gated until something actually changes.
  */
-export function LimitsCard({ id, memoryMb, cpus, reserveMemoryMb, reserveCpus, memorySwapMb, pidsLimit, shmSizeMb, cpuShares, cpusetCpus, gpus, deployTimeoutSec, clusterId, serverId }: {
+export function LimitsCard({ id, memoryMb, cpus, reserveMemoryMb, reserveCpus, memorySwapMb, pidsLimit, shmSizeMb, cpuShares, cpusetCpus, gpus, deployTimeoutSec, clusterId, serverId, source }: {
   id: string;
   memoryMb: number | null;
   cpus: number | null;
@@ -29,6 +29,8 @@ export function LimitsCard({ id, memoryMb, cpus, reserveMemoryMb, reserveCpus, m
   clusterId: string | null;
   /** The app's server — enables the advisory "detected GPUs" hints. Optional: the card works without it. */
   serverId?: string | null;
+  /** The app's source: a compose app declares its GPU in the compose file. */
+  source?: string | null;
 }) {
   const t = useT();
   const qc = useQueryClient();
@@ -45,6 +47,9 @@ export function LimitsCard({ id, memoryMb, cpus, reserveMemoryMb, reserveCpus, m
   const [cpuset, setCpuset] = useState(cpusetCpus ?? "");
   const [gpu, setGpu] = useState(gpus ?? "");
   const [timeout, setTimeoutS] = useState(numStr(deployTimeoutSec));
+
+  // Nothing applies `gpus` to a compose or swarm app: no field there, only a way to remove a value saved earlier.
+  const noGpu = source === "COMPOSE" || !!clusterId;
 
   // Dirty vs the current server values, so Save enables on a real edit and settles after a save.
   const dirty =
@@ -86,7 +91,8 @@ export function LimitsCard({ id, memoryMb, cpus, reserveMemoryMb, reserveCpus, m
         shmSizeMb: !clusterId && shm ? Number(shm) : null,
         cpuShares: !clusterId && shares ? Number(shares) : null,
         cpusetCpus: !clusterId && cpusetTrim ? cpusetTrim : null,
-        gpus: gpu.trim() || null,
+        // an old value left in place is not re-sent; removing it sends null
+        ...(noGpu && gpu ? {} : { gpus: gpu.trim() || null }),
         deployTimeoutSec: timeout ? Number(timeout) : null,
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["app", id] }),
@@ -114,14 +120,28 @@ export function LimitsCard({ id, memoryMb, cpus, reserveMemoryMb, reserveCpus, m
             </Field>
           </>
         )}
-        <Field label={t("apps.gpus")} style={{ flex: "1 1 220px", minWidth: 0 }}>
-          <TextInput value={gpu} onChange={(e) => setGpu(e.target.value)} spellCheck={false} autoComplete="off" />
-        </Field>
+        {!noGpu && (
+          <Field label={t("apps.gpus")} style={{ flex: "1 1 220px", minWidth: 0 }}>
+            <TextInput value={gpu} onChange={(e) => setGpu(e.target.value)} spellCheck={false} autoComplete="off" />
+          </Field>
+        )}
         <Field label={t("apps.deployTimeout")} style={item}>
           <NumberInput min={0} value={timeout} onChange={(e) => setTimeoutS(e.target.value)} />
         </Field>
       </div>
-      {serverId && !clusterId && <GpuHints serverId={serverId} value={gpu} onPick={setGpu} />}
+      {noGpu ? (
+        <div style={{ marginTop: 8, fontSize: 12.5, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>
+          <p style={{ margin: 0 }}>{t(source === "COMPOSE" ? "apps.gpusCompose" : "apps.gpusSwarm")}</p>
+          {gpu && (
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>
+              <span>{t("apps.gpusUnused", { value: gpu })}</span>
+              <button type="button" style={chipStyle} onClick={() => setGpu("")}>{t("apps.gpusRemove")}</button>
+            </div>
+          )}
+        </div>
+      ) : (
+        serverId && <GpuHints serverId={serverId} value={gpu} onPick={setGpu} />
+      )}
       {!clusterId && (
         <>
           <div style={{ margin: "16px 0 8px", fontSize: 12, fontWeight: 600, color: "var(--c-tx3)" }}>{t("apps.limitsAdvanced")}</div>

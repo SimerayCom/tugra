@@ -2812,9 +2812,10 @@ describe("ApplicationsService", () => {
     const composeApp = { ...app, source: "COMPOSE", domain: null, clusterId: null, tunnelExposed: false, certType: "le-http", certPem: null, certDomains: [], extraDomains: [], composeFile: "services:\n  api:\n    image: nginx\n  worker:\n    image: busybox" };
     function svcFor(appOver: Record<string, unknown> = {}) {
       const prisma = {
-        application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, ...appOver }), findFirst: jest.fn().mockResolvedValue(null) },
-        appServiceDomain: { findFirst: jest.fn().mockResolvedValue(null), deleteMany: jest.fn().mockResolvedValue({}), createMany: jest.fn().mockResolvedValue({}) },
-        $transaction: jest.fn().mockResolvedValue([]),
+        application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, ...appOver }), findMany: jest.fn().mockResolvedValue([]) },
+        appServiceDomain: { findMany: jest.fn().mockResolvedValue([]), deleteMany: jest.fn().mockResolvedValue({}), createMany: jest.fn().mockResolvedValue({}) },
+        $executeRaw: jest.fn(),
+        $transaction: jest.fn((cb: (tx: unknown) => unknown): unknown => cb(prisma)),
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       return { svc: make(prisma, access, {} as AgentWsServer), prisma };
@@ -2834,7 +2835,7 @@ describe("ApplicationsService", () => {
     });
     it("rejects a host already used by another app (service-domain clash)", async () => {
       const { svc, prisma } = svcFor();
-      (prisma.appServiceDomain.findFirst as jest.Mock).mockResolvedValue({ id: "other" });
+      (prisma.application as unknown as { findMany: jest.Mock }).findMany = jest.fn().mockResolvedValue([{ teamId: "other", source: "COMPOSE", domain: null, serviceDomains: [{ hostname: "api.example.com" }] }]);
       await expect(svc.setServiceDomains("u1", "app1", [row()])).rejects.toBeInstanceOf(BadRequestException);
     });
     it("rejects a host equal to the primary domain", async () => {
@@ -2848,11 +2849,11 @@ describe("ApplicationsService", () => {
 
   describe("setExtraDomains", () => {
     const domApp = { ...app, domain: "x.com", clusterId: null, tunnelExposed: false, certType: "le-http", certPem: null, certDomains: [], extraDomains: [] };
-    function svcFor(appOver: Record<string, unknown>, findFirst = jest.fn().mockResolvedValue(null)) {
+    function svcFor(appOver: Record<string, unknown>, findMany = jest.fn().mockResolvedValue([])) {
       const update = jest.fn().mockResolvedValue({});
-      const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...domApp, ...appOver }), findFirst, update } } as unknown as PrismaService;
+      const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...domApp, ...appOver }), findMany, update } } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-      return { svc: make(prisma, access, {} as AgentWsServer), update, findFirst };
+      return { svc: make(prisma, access, {} as AgentWsServer), update };
     }
 
     it("persists lowercased, deduped hosts and audits", async () => {
@@ -2879,7 +2880,7 @@ describe("ApplicationsService", () => {
     });
 
     it("rejects a host already claimed by another app", async () => {
-      const { svc } = svcFor({}, jest.fn().mockResolvedValue({ id: "other" }));
+      const { svc } = svcFor({}, jest.fn().mockResolvedValue([{ teamId: "other", domain: "b.com", extraDomains: [] }]));
       await expect(svc.setExtraDomains("u1", "app1", ["b.com"])).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -12014,5 +12015,235 @@ describe("ApplicationsService: removing image tags through the agent's operation
     const old = make({}, {}, { sendOp, sendCommand, supportsOp: () => false } as never);
     await (old as unknown as { removeImages: (...a: unknown[]) => Promise<unknown> }).removeImages("s1", "app1", ["tugra_app1:d1"]);
     expect(sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("docker rmi 'tugra_app1:d1'"), "cleanup");
+  });
+});
+
+describe("ApplicationsService hostname claims", () => {
+  type Row = Record<string, unknown> & { id: string; teamId: string };
+  const row = (id: string, over: Record<string, unknown> = {}): Row => ({
+    id, name: id, teamId: "t1", serverId: "s1", source: "IMAGE", status: "RUNNING", domain: null, domainKind: "none", domainRedirect: null, pathPrefix: null,
+    extraDomains: [], clusterId: null, tunnelExposed: false, certType: "le-http", certPem: null, certDomains: [], composeFile: null, ipAllowlist: [], gpus: null, environmentId: "e1", ...over,
+  });
+  const theirs = (over: Record<string, unknown> = {}) => row("other", { teamId: "t2", domain: "shop.example.com", ...over });
+  const COMPOSE = { source: "COMPOSE", composeFile: "services:\n  api:\n    image: nginx" };
+
+  /** An in-memory fleet. `services` = AppServiceDomain rows. The advisory lock is a real one, held to the end of its transaction. */
+  function world(apps: Row[], services: { applicationId: string; hostname: string }[] = [], dns: Record<string, jest.Mock> = {}) {
+    const sendCommand = jest.fn().mockResolvedValue("");
+    let held: Promise<void> = Promise.resolve();
+    const find = (id: string) => apps.find((a) => a.id === id) ?? null;
+    const rowsOf = (id: string) => services.filter((s) => s.applicationId === id);
+    const tick = () => new Promise((r) => setImmediate(r));
+    const prisma: Record<string, unknown> = {
+      environment: { findUnique: jest.fn().mockResolvedValue(null) },
+      application: {
+        findUnique: jest.fn(async ({ where }: { where: { id: string } }) => find(where.id)),
+        // the old per-path queries, answered truthfully for the fields they asked about
+        findFirst: jest.fn(async ({ where }: { where?: { id?: { not?: string }; OR?: [{ domain?: { in: string[] } }, { extraDomains?: { hasSome: string[] } }] } } = {}) => {
+          const hosts = where?.OR?.[0]?.domain?.in ?? [];
+          return apps.find((a) => a.id !== where?.id?.not && (hosts.includes(String(a.domain).toLowerCase()) || (a.extraDomains as string[]).some((h) => hosts.includes(h)))) ?? null;
+        }),
+        findMany: jest.fn(async ({ where }: { where?: { id?: { not?: string } } } = {}) => {
+          const snapshot = apps.filter((a) => a.id !== where?.id?.not).map((a) => ({ ...a, serviceDomains: rowsOf(a.id) }));
+          await tick();
+          return snapshot;
+        }),
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const made = row(`new${apps.length}`, data);
+          apps.push(made);
+          return made;
+        }),
+        update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => Object.assign(find(where.id)!, data)),
+      },
+      appServiceDomain: {
+        findMany: jest.fn(async ({ where }: { where: { applicationId: string } }) => rowsOf(where.applicationId)),
+        findFirst: jest.fn(async ({ where }: { where: { applicationId: { not: string }; hostname: { in: string[] } } }) => services.find((s) => s.applicationId !== where.applicationId.not && where.hostname.in.includes(s.hostname)) ?? null),
+        deleteMany: jest.fn(async ({ where }: { where: { applicationId: string } }) => {
+          for (const s of rowsOf(where.applicationId)) services.splice(services.indexOf(s), 1);
+        }),
+        createMany: jest.fn(async ({ data }: { data: typeof services }) => void services.push(...data)),
+      },
+      server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", publicIp: "203.0.113.7", publicIpv6: null, wildcardDomain: null, magicSuffix: null, proxyBind: "public", certMode: "le-http" }) },
+      $transaction: jest.fn(async (arg: ((tx: unknown) => Promise<unknown>) | Promise<unknown>[]) => {
+        if (Array.isArray(arg)) return Promise.all(arg);
+        let release: () => void = () => undefined;
+        const tx = {
+          ...prisma,
+          $executeRaw: async () => {
+            const before = held;
+            held = new Promise<void>((r) => (release = r));
+            await before;
+          },
+        };
+        try {
+          return await arg(tx);
+        } finally {
+          release();
+        }
+      }),
+    };
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), membershipPermissions: jest.fn().mockResolvedValue(OWNER_PERMS()) } as unknown as TeamAccessService;
+    const svc = make(prisma as unknown as PrismaService, access, { sendCommand } as unknown as AgentWsServer, undefined, undefined, undefined, undefined, undefined, undefined, dns);
+    return { svc, apps, services, sendCommand, prisma, find: (id: string) => find(id)! };
+  }
+  const taken = { status: 400, message: expect.stringContaining("already in use by another application") };
+  const create = (domain: string | undefined, over: Record<string, unknown> = {}) => ({ name: "web", serverId: "s1", source: "IMAGE" as const, image: "nginx", domain, ...over });
+
+  it.each([
+    ["primary", theirs(), []],
+    ["extra", theirs({ domain: "x.example.net", extraDomains: ["shop.example.com"] }), []],
+    ["service", theirs({ domain: null, source: "COMPOSE" }), [{ applicationId: "other", hostname: "shop.example.com" }]],
+  ])("create refuses a host another app holds (%s domain)", async (_kind, holder, rows) => {
+    const w = world([holder as Row], rows);
+    await expect(w.svc.create("u1", create("Shop.Example.com."))).rejects.toMatchObject(taken);
+    expect(w.apps).toHaveLength(1);
+  });
+
+  it("create never names the other app, and lets a free host and a generated one through", async () => {
+    const w = world([theirs({ name: "secret-app" })]);
+    await expect(w.svc.create("u1", create("shop.example.com"))).rejects.not.toThrow(/secret-app/);
+    await w.svc.create("u1", create("free.example.com"));
+    await w.svc.create("u1", create(undefined));
+    expect(w.apps).toHaveLength(3);
+  });
+
+  it("an import carries one team's shared host, never another team's", async () => {
+    const mine = world([row("a", { domain: "shop.example.com" })]);
+    await mine.svc.create("u1", create("shop.example.com", { tags: ["imported"] }));
+    expect(mine.apps).toHaveLength(2);
+    await expect(world([theirs()]).svc.create("u1", create("shop.example.com", { tags: ["imported"] }))).rejects.toMatchObject(taken);
+  });
+
+  it("setDomain refuses a taken host, including the www name a redirect serves", async () => {
+    const w = world([row("app1"), theirs({ domainRedirect: "root" })]);
+    await expect(w.svc.setDomain("u1", "app1", "www.shop.example.com")).rejects.toMatchObject(taken);
+    // the claimant's own redirect would answer for the other name of the pair too
+    const pair = world([row("app1", { domain: "a.example.net", domainRedirect: "www" }), theirs({ domain: "www.shop.example.com" })]);
+    await expect(pair.svc.setDomain("u1", "app1", "shop.example.com")).rejects.toMatchObject(taken);
+    expect(pair.find("app1").domain).toBe("a.example.net");
+    // without a redirect the primary serves one name only
+    await world([row("app1"), theirs()]).svc.setDomain("u1", "app1", "www.shop.example.com");
+  });
+
+  it("expose(custom) refuses a taken host", async () => {
+    const w = world([row("app1"), theirs()]);
+    await expect(w.svc.expose("u1", "app1", { mode: "custom", domain: "shop.example.com" })).rejects.toMatchObject(taken);
+    expect(w.find("app1").domain).toBeNull();
+  });
+
+  // an uploaded certificate's files leave the proxy only with a write that happens
+  const certApp = () => row("app1", { domain: "mine.example.com", domainKind: "custom", certType: "custom", certPem: "PEM", certKeyEnc: "KEY", certDomains: ["mine.example.com"] });
+  const moves: [string, (w: ReturnType<typeof world>) => Promise<unknown>][] = [
+    ["setDomain", (w) => w.svc.setDomain("u1", "app1", "shop.example.com")],
+    ["expose(custom)", (w) => w.svc.expose("u1", "app1", { mode: "custom", domain: "shop.example.com" })],
+  ];
+
+  it.each(moves)("a refused %s leaves the uploaded certificate on the server", async (_name, move) => {
+    const w = world([certApp(), theirs()]);
+    await expect(move(w)).rejects.toMatchObject(taken);
+    expect(w.sendCommand).not.toHaveBeenCalled();
+    expect(w.find("app1")).toMatchObject({ domain: "mine.example.com", certType: "custom", certPem: "PEM" });
+  });
+
+  it.each(moves)("an accepted %s removes the certificate files after the row is written", async (_name, move) => {
+    const w = world([certApp()]);
+    await move(w);
+    expect(w.sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("app1.key"), "deploy");
+    const update = (w.prisma.application as { update: jest.Mock }).update;
+    expect(update.mock.invocationCallOrder[0]).toBeLessThan(w.sendCommand.mock.invocationCallOrder[0]!);
+    expect(w.find("app1")).toMatchObject({ domain: "shop.example.com", certPem: null });
+  });
+
+  it.each([
+    ["shop.example.com", "www.shop.example.com"],
+    ["www.shop.example.com", "shop.example.com"],
+  ])("autoSetupDomain without a www record checks what the app's redirect would serve for %s, before any DNS write", async (domain, held) => {
+    const applyRecords = jest.fn();
+    const w = world([row("app1", { domain: "a.example.net", domainRedirect: "root" }), theirs({ domain: held })], [], { applyRecords });
+    await expect(w.svc.autoSetupDomain("u1", "app1", { domain, includeWww: false })).rejects.toMatchObject(taken);
+    expect(applyRecords).not.toHaveBeenCalled();
+  });
+
+  it("expose(magic) still works for an app next to a taken host", async () => {
+    const w = world([row("app1"), theirs()]);
+    await w.svc.expose("u1", "app1", { mode: "magic" });
+    expect(w.find("app1").domain).toMatch(/sslip\.io$/);
+  });
+
+  it("turning a www/bare redirect on claims the counterpart", async () => {
+    const w = world([row("app1", { domain: "shop.example.com" }), theirs({ domain: "www.shop.example.com" })]);
+    await expect(w.svc.setDomainOptions("u1", "app1", { domainRedirect: "both" })).rejects.toMatchObject(taken);
+    await w.svc.setDomainOptions("u1", "app1", { gzip: true });
+    expect(w.find("app1").domainRedirect).toBeNull();
+  });
+
+  it("one team shares a host under different path prefixes", async () => {
+    const w = world([row("a", { domain: "shop.example.com" }), row("app1", { pathPrefix: "/api" })]);
+    await w.svc.setDomain("u1", "app1", "shop.example.com");
+    await expect(w.svc.setDomainOptions("u1", "app1", { pathPrefix: null })).rejects.toMatchObject(taken);
+    await w.svc.setDomainOptions("u1", "app1", { pathPrefix: "/v2" });
+    expect(w.find("app1").pathPrefix).toBe("/v2");
+  });
+
+  it("another team cannot take a path on a host", async () => {
+    await expect(world([row("app1", { pathPrefix: "/api" }), theirs()]).svc.setDomain("u1", "app1", "shop.example.com")).rejects.toMatchObject(taken);
+  });
+
+  it("an app keeps and re-saves what it already holds, even where old data has a duplicate", async () => {
+    const w = world([row("app1", { domain: "shop.example.com", extraDomains: ["b.example.com"] }), theirs({ extraDomains: ["b.example.com"] })]);
+    await w.svc.setDomain("u1", "app1", "shop.example.com");
+    await w.svc.expose("u1", "app1", { mode: "custom", domain: "shop.example.com" });
+    await w.svc.setDomainOptions("u1", "app1", { pathPrefix: "/api" });
+    await w.svc.setExtraDomains("u1", "app1", ["b.example.com", "new.example.com"]);
+    expect(w.find("app1").extraDomains).toEqual(["b.example.com", "new.example.com"]);
+    const c = world([row("app1", COMPOSE), theirs()], [{ applicationId: "app1", hostname: "shop.example.com" }]);
+    await c.svc.setServiceDomains("u1", "app1", [{ service: "api", hostname: "shop.example.com", port: 80 }]);
+    expect(c.services).toHaveLength(1);
+  });
+
+  it("setExtraDomains refuses another app's service domain", async () => {
+    const w = world([row("app1", { domain: "mine.example.com" }), theirs({ source: "COMPOSE" })], [{ applicationId: "other", hostname: "api.example.com" }]);
+    await expect(w.svc.setExtraDomains("u1", "app1", ["api.example.com"])).rejects.toMatchObject(taken);
+  });
+
+  it("setExtraDomains refuses the app's own service domain", async () => {
+    const w = world([row("app1", { ...COMPOSE, domain: "mine.example.com" })], [{ applicationId: "app1", hostname: "api.example.com" }]);
+    await expect(w.svc.setExtraDomains("u1", "app1", ["api.example.com"])).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("setServiceDomains refuses another team's host, whatever its stored case", async () => {
+    const w = world([row("app1", COMPOSE), theirs({ domain: "SHOP.example.com." })]);
+    await expect(w.svc.setServiceDomains("u1", "app1", [{ service: "api", hostname: "shop.example.com", port: 80 }])).rejects.toMatchObject(taken);
+    expect(w.services).toHaveLength(0);
+  });
+
+  it.each(["shop.example.com", "www.shop.example.com"])("autoSetupDomain refuses before any DNS write when another app holds %s", async (held) => {
+    const applyRecords = jest.fn();
+    const w = world([row("app1"), theirs({ domain: held })], [], { applyRecords });
+    await expect(w.svc.autoSetupDomain("u1", "app1", { domain: "shop.example.com" })).rejects.toMatchObject(taken);
+    expect(applyRecords).not.toHaveBeenCalled();
+  });
+
+  it("two concurrent claims of one host: only one wins", async () => {
+    const w = world([row("a"), row("b", { teamId: "t2" })]);
+    const got = await Promise.allSettled([w.svc.setDomain("u1", "a", "shop.example.com"), w.svc.setDomain("u2", "b", "shop.example.com")]);
+    expect(got.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(w.apps.filter((x) => x.domain === "shop.example.com")).toHaveLength(1);
+  });
+
+  it.each([{ source: "COMPOSE" }, { clusterId: "c1" }])("setLimits refuses a new GPU value for %o and keeps an old row editable", async (over) => {
+    const fresh = world([row("app1", over)]);
+    await expect(fresh.svc.setLimits("u1", "app1", { gpus: "all" })).rejects.toMatchObject({ status: 400 });
+    const old = world([row("app1", { ...over, gpus: "all" })]);
+    await old.svc.setLimits("u1", "app1", { gpus: "all", memoryMb: 512 });
+    await expect(old.svc.setLimits("u1", "app1", { gpus: "2" })).rejects.toMatchObject({ status: 400 });
+    await old.svc.setLimits("u1", "app1", { gpus: null });
+    expect(old.find("app1")).toMatchObject({ gpus: null, memoryMb: 512 });
+  });
+
+  it("setLimits still takes a GPU value for a classic app", async () => {
+    const w = world([row("app1")]);
+    await w.svc.setLimits("u1", "app1", { gpus: "device=0,1" });
+    expect(w.find("app1").gpus).toBe("device=0,1");
   });
 });
