@@ -261,7 +261,7 @@ describe("ImporterService: the agent session around connect and revoke", () => {
   it("the source of an agent session is built for THAT session as the run, with the chosen team", async () => {
     const m = make({ session: { sourceTeamRef: "2" } });
     await m.svc.plan("u1", { sourceKind: "coolify", sessionId: "sess-a" });
-    expect(m.sources.createAgent).toHaveBeenCalledWith("srv-agent", { run: { sessionId: "sess-a", userId: "u1" }, teamRef: "2" });
+    expect(m.sources.createAgent).toHaveBeenCalledWith("srv-agent", { run: { sessionId: "sess-a", userId: "u1" }, teamRef: "2", readMode: "keep" });
   });
 
   it("the plan names the team the owner picked (ref) and the Coolify team of each server, and no team when none was picked", async () => {

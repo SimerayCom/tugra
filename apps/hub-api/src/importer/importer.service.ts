@@ -9,6 +9,7 @@ import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { MigratorService } from "../migrator/migrator.service";
 import { LocalDockerSource } from "./sources/local-docker.source";
+import type { AgentReadMode } from "./sources/agent-read-reuse";
 import { ImportSourceFactory } from "./sources/import-source.factory";
 import { assertAllowedUrl } from "./sources/ssrf-guard";
 import { ns, planImport } from "./import-planner";
@@ -265,7 +266,7 @@ export class ImporterService {
     }
 
     // remote source: resolve the owned, unexpired session → discover over the SSRF-safe client.
-    const { source, session } = await this.openSession(userId, input.sessionId, input.sourceKind);
+    const { source, session } = await this.openSession(userId, input.sessionId, input.sourceKind, { readMode: "keep" });
     try {
       const t0 = Date.now();
       const fleet = await source.discover();
@@ -451,7 +452,7 @@ export class ImporterService {
    *  planHash, then resolve the document against the target server's team. Read-only. */
   async resolveMapping(userId: string, input: ImportMappingResolveInput): Promise<ResolvedMapping> {
     if (!this.mappings) throw new Error("mapping service unavailable");
-    const { source, session } = await this.openSession(userId, input.sessionId, input.sourceKind);
+    const { source, session } = await this.openSession(userId, input.sessionId, input.sourceKind, { readMode: "keep" });
     try {
       const fleet = await source.discover();
       const plan = planImport(fleet, { sourceKind: input.sourceKind, ...(input.dbDataModes && Object.keys(input.dbDataModes).length ? { dbDataModes: input.dbDataModes } : {}) });
@@ -553,7 +554,8 @@ export class ImporterService {
    * that names something the plan does not have is a 400 (the same validation the apply runs).
    */
   async previewServices(userId: string, input: ImportServicesPreviewInput): Promise<{ services: ServicePreview[] }> {
-    const { source, session } = await this.openSession(userId, input.sessionId, input.sourceKind);
+    // Asked again on every choice: an agent session answers from the read the plan made instead of reading the whole Coolify each time.
+    const { source, session } = await this.openSession(userId, input.sessionId, input.sourceKind, { readMode: "reuse" });
     try {
       // Only the stacks asked for (and the ones the operator made a choice for) are looked at: a source that reads sealed text reads their compose text and nothing else.
       const only = input.itemRefs ? new Set(input.itemRefs) : null;
@@ -594,7 +596,7 @@ export class ImporterService {
     userId: string,
     sessionId: string,
     expectedKind?: RemoteSourceKind,
-    opts: { renew?: boolean } = {},
+    opts: { renew?: boolean; readMode?: AgentReadMode } = {},
   ): Promise<{ source: ImportSource; session: MappingSession & { sourceKind: RemoteSourceKind; agentServerId: string | null; hostLinks: HostLinks; /** The Coolify team the agent session was made for (the one the owner picked), when it was. */ sourceTeamRef?: string | null; /** The owner's Coolify team to Tugra team mapping, when saved. */ teamMap?: TeamMap } }> {
     const session = await this.prisma.importSession.findUnique({ where: { id: sessionId } });
     const kind = session?.sourceKind;
@@ -615,7 +617,7 @@ export class ImporterService {
       await this.access.requireRole(userId, session.teamId, [Role.OWNER, Role.ADMIN]);
       await this.requireAgentConsent(session.agentServerId, session.teamId);
       // The session is the run the owner's consent for secrets belongs to: its values come from that consent and from no other.
-      const source = this.sources.createAgent(session.agentServerId, { run: { sessionId: session.id, userId }, teamRef: session.sourceTeamRef });
+      const source = this.sources.createAgent(session.agentServerId, { run: { sessionId: session.id, userId }, teamRef: session.sourceTeamRef, ...(opts.readMode ? { readMode: opts.readMode } : {}) });
       return { source, session: { ...info, agentServerId: session.agentServerId, hostLinks: parseHostLinks(session.hostLinks), sourceTeamRef: session.sourceTeamRef, teamMap: parseTeamMap(session.teamMap) } };
     }
     const token = this.crypto.decrypt(session.tokenEnc);

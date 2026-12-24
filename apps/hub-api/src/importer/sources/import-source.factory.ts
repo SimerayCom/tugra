@@ -5,6 +5,7 @@ import { AgentSecretsAdapter } from "../agent-secrets.adapter";
 import { CoolifySource } from "./coolify.source";
 import { AgentCoolifyClient } from "./agent-coolify.client";
 import { AgentCoolifySource } from "./agent-coolify.source";
+import { AgentReadCache, type AgentReadMode } from "./agent-read-reuse";
 import { CoolifyClientFactory } from "./coolify-client.factory";
 import { DokploySource } from "./dokploy.source";
 import { DokployClientFactory } from "./dokploy-client.factory";
@@ -23,6 +24,9 @@ import type { RemoteSourceKind } from "../dto";
  */
 @Injectable()
 export class ImportSourceFactory {
+  /** The read each agent session last made, for its service previews. */
+  private readonly reads = new AgentReadCache();
+
   constructor(
     private readonly coolifyClients: CoolifyClientFactory,
     private readonly dokployClients: DokployClientFactory,
@@ -38,11 +42,12 @@ export class ImportSourceFactory {
    * The Coolify source for an AGENT session: the same adapter as the token path over a client that answers from one agent read of
    * Coolify's own database on `agentServerId`. Only Coolify has one (`sourceKind` stays "coolify"; the session's `transport` says how).
    */
-  createAgent(agentServerId: string, ctx: { run?: { sessionId: string; userId: string }; teamRef?: string | null } = {}): ImportSource {
+  createAgent(agentServerId: string, ctx: { run?: { sessionId: string; userId: string }; teamRef?: string | null; /** What to do with this session's kept read (see AgentReadCache); "fresh" when left out. */ readMode?: AgentReadMode } = {}): ImportSource {
     if (!this.agentReads) throw new Error("agent reads are not available");
     // The import session is the run the owner's consent belongs to: its secrets come from that consent and from no other.
     const store = ctx.run && this.agentSecrets ? this.agentSecrets.stores.forRun(agentServerId, ctx.run.sessionId, ctx.run.userId) : undefined;
-    return new AgentCoolifySource(new AgentCoolifyClient(this.agentReads, agentServerId, ctx.teamRef ? { teamRef: ctx.teamRef } : {}), store);
+    const port = ctx.run ? this.reads.portFor(this.agentReads, ctx.run.sessionId, ctx.readMode ?? "fresh") : this.agentReads;
+    return new AgentCoolifySource(new AgentCoolifyClient(port, agentServerId, ctx.teamRef ? { teamRef: ctx.teamRef } : {}), store);
   }
 
   /** The secret classes the owner's consent for this agent session covers right now (empty when none stands, or without the sealed pipeline). */
@@ -52,6 +57,7 @@ export class ImportSourceFactory {
 
   /** An agent import session ended (revoked, applied): end the consent of its run. A no-op without the sealed pipeline. */
   async finishAgentRun(agentServerId: string, sessionId: string): Promise<void> {
+    this.reads.drop(agentServerId, sessionId);
     await this.agentSecrets?.stores.finish(agentServerId, sessionId);
   }
 
