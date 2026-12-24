@@ -2028,6 +2028,12 @@ export interface FileEntry {
   size: number;
   mode: string; // rwx permission string
   mtime: number; // unix seconds
+  // Absent from an older agent: no uid means "owner unknown".
+  perm?: string; // octal with setuid/setgid/sticky
+  uid?: number;
+  gid?: number;
+  uname?: string;
+  gname?: string;
 }
 export interface FileListing {
   entries: FileEntry[];

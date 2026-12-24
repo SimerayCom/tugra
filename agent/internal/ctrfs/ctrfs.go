@@ -28,6 +28,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/SimerayCom/tugra/agent/internal/fsd"
 	"github.com/SimerayCom/tugra/agent/internal/protocol"
@@ -37,6 +39,7 @@ const (
 	maxPathLen   = 4096
 	maxCmdOutput = 4 << 10 // exec / cp stderr + stdout capture
 	maxErrMsg    = 200     // stderr characters surfaced in a `failed` message
+	maxOwnerName = 64      // bytes of a user/group name from an archive header
 )
 
 // Listing budgets (vars so tests can shrink them): whichever is hit first ends the scan with truncated=true.
@@ -231,6 +234,21 @@ func fsType(h *tar.Header) string {
 	}
 }
 
+// ownerName makes a user/group name from an archive header safe to show: control and format characters are
+// stripped, and an over-long name is dropped (the id is shown) rather than cut into another name.
+func ownerName(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+	if len(s) > maxOwnerName {
+		return ""
+	}
+	return s
+}
+
 func statFromHeader(name string, h *tar.Header) protocol.FsStat {
 	st := protocol.FsStat{
 		Name:    name,
@@ -241,8 +259,8 @@ func statFromHeader(name string, h *tar.Header) protocol.FsStat {
 		MtimeNs: h.ModTime.UnixNano(),
 		UID:     h.Uid,
 		GID:     h.Gid,
-		Uname:   h.Uname,
-		Gname:   h.Gname,
+		Uname:   ownerName(h.Uname),
+		Gname:   ownerName(h.Gname),
 	}
 	if st.Type != "file" {
 		st.Size = 0 // a dir/link/special header's size field is not a content size
@@ -443,6 +461,9 @@ func listOnce(ctx context.Context, name, src string) (entries []protocol.FsEntry
 		if e.Type == "file" {
 			e.Size = h.Size
 		}
+		uid, gid := h.Uid, h.Gid
+		e.Perm, e.UID, e.GID = fmt.Sprintf("%04o", h.Mode&0o7777), &uid, &gid
+		e.Uname, e.Gname = ownerName(h.Uname), ownerName(h.Gname)
 		out = append(out, e)
 	}
 	if wctx.Err() != nil && ctx.Err() == nil {

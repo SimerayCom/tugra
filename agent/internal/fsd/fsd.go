@@ -131,6 +131,11 @@ func List(rootPath, rel string) ([]protocol.FsEntry, bool, error) {
 				e.Size = di.Size()
 				e.Mode = di.Mode().Perm().String()
 				e.Mtime = di.ModTime().Unix()
+				e.Perm = fmt.Sprintf("%04o", unixMode(di.Mode()))
+				// Numeric ids only: the helper's passwd file is not the app's, so a name from it could be wrong.
+				if uid, gid, ok := listOwner(di); ok {
+					e.UID, e.GID = &uid, &gid
+				}
 			}
 			out = append(out, e)
 		}
@@ -173,3 +178,6 @@ func RunCLI(args []string) int {
 		return 2
 	}
 }
+
+// listOwner is ownerOf as the listing sees it (a seam for tests off Linux).
+var listOwner = ownerOf

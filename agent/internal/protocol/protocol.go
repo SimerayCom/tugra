@@ -488,6 +488,13 @@ type FsEntry struct {
 	Size  int64  `json:"size"`
 	Mode  string `json:"mode"`  // rwx permission string
 	Mtime int64  `json:"mtime"` // unix seconds
+	// Additive, absent from an older agent (UID/GID are pointers so uid 0 is not "unknown"). Perm is the 4-digit octal
+	// mode with setuid/setgid/sticky, which Mode does not carry. Uname/Gname only where the source itself names them.
+	Perm  string `json:"perm,omitempty"`
+	UID   *int   `json:"uid,omitempty"`
+	GID   *int   `json:"gid,omitempty"`
+	Uname string `json:"uname,omitempty"`
+	Gname string `json:"gname,omitempty"`
 }
 
 // FsResult: Agent -> Hub, the result of an fs_req.

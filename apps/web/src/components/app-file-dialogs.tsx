@@ -129,6 +129,7 @@ const COL_KEY = ["r", "w", "x"] as const;
 export function ChmodDialog({
   name,
   initialMode,
+  owner,
   busy,
   error,
   onSubmit,
@@ -136,6 +137,8 @@ export function ChmodDialog({
 }: {
   name: string;
   initialMode: string;
+  /** Current "user:group", when the agent reports it. */
+  owner?: string;
   busy?: boolean;
   error?: string;
   onSubmit: (mode: string) => void;
@@ -163,6 +166,7 @@ export function ChmodDialog({
         </>
       }
     >
+      {owner && <p style={{ fontSize: 12, color: "var(--c-tx2)", margin: "0 0 10px", overflowWrap: "anywhere" }}>{t("apps.files.currentOwner", { owner })}</p>}
       <table style={{ borderCollapse: "collapse", fontSize: 13, marginBottom: 12 }}>
         <thead>
           <tr>

@@ -370,6 +370,12 @@ export interface FsEntry {
   size: number;
   mode: string; // rwx permission string, e.g. "rwxr-xr-x"
   mtime: number; // unix seconds
+  // Additive, absent from an older agent: no uid means "owner unknown", never root.
+  perm?: string; // octal with setuid/setgid/sticky, e.g. "2775"
+  uid?: number;
+  gid?: number;
+  uname?: string; // only where the listing source names it (container archive), never for volumes
+  gname?: string;
 }
 /** Hub -> Agent: a signed file operation (list/stat/read) scoped to one app volume. */
 export interface FsReqMsg {

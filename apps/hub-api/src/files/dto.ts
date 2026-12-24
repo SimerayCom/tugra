@@ -100,7 +100,7 @@ export const Fs2StatSchema = z.object({
 export const FsWriteResultSchema = z.object({ path: z.string(), bytes: z.number(), sha256: z.string(), etag: z.string() });
 
 export const FsContainerListingSchema = z.object({
-  entries: z.array(z.object({ name: z.string(), type: z.enum(["file", "dir", "symlink", "other"]), size: z.number(), mode: z.string(), mtime: z.number() })),
+  entries: z.array(z.object({ name: z.string(), type: z.enum(["file", "dir", "symlink", "other"]), size: z.number(), mode: z.string(), mtime: z.number(), perm: z.string().optional(), uid: z.number().optional(), gid: z.number().optional(), uname: z.string().optional(), gname: z.string().optional() })),
   truncated: z.boolean(),
 });
 

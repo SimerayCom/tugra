@@ -41,6 +41,8 @@ export interface FsStat {
   gid: number;
   etag: string;
   linkTarget?: string;
+  uname?: string;
+  gname?: string;
 }
 
 export interface FsWriteResult {

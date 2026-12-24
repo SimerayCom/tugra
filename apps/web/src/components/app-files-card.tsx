@@ -8,6 +8,7 @@ import { api, ApiError } from "../lib/api";
 import type { AppVolume, FileEntry } from "../lib/types";
 import { fmtBytes } from "../lib/fleet";
 import { FS_PART_PREFIX, joinPath, pathSegments, pathUpTo } from "../lib/file-utils";
+import { modeLabel, ownerLabel } from "../lib/file-owner";
 import { downloadHref, filesApi, fsErrorKey, type FsScope, type FsTarget } from "../lib/files-api";
 import { useT } from "../i18n/provider";
 import { Spinner, EmptyState, Badge, Btn } from "./ui";
@@ -21,7 +22,7 @@ import { formatDateTime } from "../lib/format-time";
 type Dialog =
   | { kind: "new"; type: "file" | "folder" }
   | { kind: "rename"; entry: FileEntry }
-  | { kind: "chmod"; entry: FileEntry; mode: string }
+  | { kind: "chmod"; entry: FileEntry; mode: string; owner?: string }
   | { kind: "delete"; entry: FileEntry; notEmpty?: boolean }
   | { kind: "edit"; name: string; isNew: boolean; readOnly?: boolean };
 
@@ -59,6 +60,7 @@ export function AppFilesCard({
   const [dialogError, setDialogError] = useState<string | undefined>();
   const [actionError, setActionError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [detailsFor, setDetailsFor] = useState<string | null>(null); // full path of the row showing mode and owner
   const [ackAsk, setAckAsk] = useState<{ resolve: (ok: boolean) => void } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   // After a navigation we move keyboard focus to the active breadcrumb crumb, so keyboard/SR users don't
@@ -214,7 +216,7 @@ export function AppFilesCard({
     setActionError(null);
     try {
       const st = await filesApi.statFile(id, target, pathOf(entry.name));
-      setDialog({ kind: "chmod", entry, mode: st.mode });
+      setDialog({ kind: "chmod", entry, mode: st.mode, owner: ownerLabel(st) });
     } catch (e) {
       setActionError(describeError(e));
     }
@@ -228,12 +230,23 @@ export function AppFilesCard({
       else if (!writable && canDownload && entry.size <= (limits?.maxEditBytes ?? 0)) items.push({ key: "view", label: t("apps.files.view"), onSelect: () => setDialog({ kind: "edit", name: entry.name, isNew: false, readOnly: true }) });
       if (canDownload) items.push({ key: "download", label: t("apps.files.download"), onSelect: () => startDownload(entry) });
     }
+    // Narrow screens drop the mode and owner columns; this shows them under the row.
+    if (entry.perm !== undefined || entry.uid !== undefined) {
+      const full = pathOf(entry.name);
+      items.push({ key: "details", label: t(detailsFor === full ? "apps.files.detailsHide" : "apps.files.details"), onSelect: () => setDetailsFor(detailsFor === full ? null : full) });
+    }
     if (writable) {
       items.push({ key: "rename", label: t("apps.files.rename"), onSelect: () => setDialog({ kind: "rename", entry }) });
       if (entry.type === "file" || entry.type === "dir") items.push({ key: "chmod", label: t("apps.files.permissions"), onSelect: () => void openChmod(entry) });
       items.push({ key: "delete", label: t("apps.files.delete"), danger: true, onSelect: () => setDialog({ kind: "delete", entry }) });
     }
     return items;
+  };
+
+  const detailsText = (entry: FileEntry) => {
+    const mode = modeLabel(entry);
+    const owner = ownerLabel(entry);
+    return [mode && t("apps.files.detailMode", { mode: mode.octal ? `${mode.text} (${mode.octal})` : mode.text }), owner && t("apps.files.detailOwner", { owner })].filter(Boolean).join(", ");
   };
 
   // A file dragged onto the list must never fall through to the browser (which would navigate away and open it), so
@@ -437,7 +450,7 @@ export function AppFilesCard({
           {entries.length === 0 ? (
             <EmptyState icon={Folder}>{t("apps.files.empty")}</EmptyState>
           ) : (
-            <div style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", overflow: "hidden" }}>
+            <div className="file-list" style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)" }}>
               {entries.map((e, i) => (
                 <FileRow
                   key={e.name}
@@ -447,6 +460,7 @@ export function AppFilesCard({
                   symlinkLabel={t("apps.files.symlink")}
                   menu={menuFor(e)}
                   menuLabel={t("apps.files.actionsFor", { name: e.name })}
+                  details={detailsFor === pathOf(e.name) ? detailsText(e) : undefined}
                 />
               ))}
             </div>
@@ -485,6 +499,7 @@ export function AppFilesCard({
         <ChmodDialog
           name={dialog.entry.name}
           initialMode={dialog.mode}
+          owner={dialog.owner}
           busy={busy}
           error={dialogError}
           onClose={closeDialog}
@@ -636,6 +651,7 @@ function FileRow({
   symlinkLabel,
   menu,
   menuLabel,
+  details,
 }: {
   entry: FileEntry;
   first: boolean;
@@ -643,8 +659,11 @@ function FileRow({
   symlinkLabel: string;
   menu: MenuItem[];
   menuLabel: string;
+  details?: string;
 }) {
   const Icon = entry.type === "dir" ? Folder : entry.type === "symlink" ? Link2 : FileIcon;
+  const mode = modeLabel(entry);
+  const owner = ownerLabel(entry);
   const inner = (
     <>
       <Icon size={16} color={entry.type === "dir" ? "var(--c-a)" : "var(--c-tx3)"} aria-hidden style={{ flexShrink: 0 }} />
@@ -655,6 +674,12 @@ function FileRow({
             <Badge>{symlinkLabel}</Badge>
           </span>
         )}
+      </span>
+      <span aria-hidden title={mode && (mode.octal ? `${mode.text} (${mode.octal})` : mode.text)} className="mono file-col-wide" style={{ fontSize: 12, color: "var(--c-tx3)", flexShrink: 0, width: 82 }}>
+        {mode?.text}
+      </span>
+      <span aria-hidden title={owner} className="mono file-col-wide" style={{ fontSize: 12, color: "var(--c-tx3)", flexShrink: 0, width: 110, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        {owner}
       </span>
       <span aria-hidden className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", flexShrink: 0, width: 72, textAlign: "right" }}>
         {entry.type === "dir" ? "—" : fmtBytes(entry.size)}
@@ -691,9 +716,10 @@ function FileRow({
     <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>{inner}</div>
   );
   return (
-    <div style={rowStyle}>
+    <div style={{ ...rowStyle, flexWrap: "wrap" }}>
       {body}
       {menu.length > 0 && <Menu items={menu} label={menuLabel} />}
+      {details && <div role="status" className="mono" style={{ flexBasis: "100%", fontSize: 12, color: "var(--c-tx2)", overflowWrap: "anywhere" }}>{details}</div>}
     </div>
   );
 }

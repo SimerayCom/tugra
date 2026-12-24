@@ -106,7 +106,7 @@ export function TileActionsSheet({
   };
 
   return (
-    <Modal onClose={onClose} ariaLabel={tile.name}>
+    <Modal onClose={onClose} ariaLabel={tile.name} cardStyle={showFiles ? { width: "100%" } : undefined /* the file list does not size the card */}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
         <span style={{ width: 34, height: 34, borderRadius: 9, background: "color-mix(in srgb, var(--c-tx) 8%, transparent)", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
           <AppLogo {...appLogoProps(tile)} size={20} />

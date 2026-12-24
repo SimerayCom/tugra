@@ -191,6 +191,18 @@ body {
 .mono {
   font-family: var(--font-mono);
 }
+/* The file browser's mode and owner columns need a wide list (measured on the list: it also sits in a narrow sheet). */
+.file-list {
+  container-type: inline-size;
+}
+.file-col-wide {
+  display: none;
+}
+@container (min-width: 700px) {
+  .file-col-wide {
+    display: inline-block;
+  }
+}
 /* Hide a non-essential column on narrow screens (e.g. the file-browser modified-time column). */
 @media (max-width: 480px) {
   .hide-narrow {
