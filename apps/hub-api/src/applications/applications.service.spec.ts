@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException, HttpException } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6429,6 +6429,70 @@ describe("ApplicationsService resolveFsTarget / fsContext (file manager targets)
     expect(b).toMatchObject({ canTerminal: false, volumeKeys: ["data"], deployInProgress: false });
     const c = await build({ ...single, clusterId: "c1", constraintServerId: null }, { perms: null }).svc.fsContext("u1", "app1");
     expect(c).toMatchObject({ canTerminal: false, volumeServerId: null });
+  });
+});
+
+describe("ApplicationsService compose container membership (container files and logs)", () => {
+  const row = { id: "app1", teamId: "t1", serverId: "s1", source: "COMPOSE", status: "RUNNING", composeFile: "services:\n  web:\n    image: nginx\n", volumes: [], envVars: [], clusterId: null, constraintServerId: null, composeAdopt: null as unknown };
+  const composeAdopt = { v: 1, project: "shop", workingDir: "/srv/shop", files: [{ path: "/srv/shop/docker-compose.yml", sha256: "a".repeat(64), bytes: 1 }], services: [{ name: "web", image: "nginx", ports: [], volumes: [] }], adoptedAt: "x" };
+  const read = { mutating: false };
+
+  function build(o: { adopted?: boolean; listed?: string[]; agentNew?: boolean; online?: boolean } = {}) {
+    const appRow = { ...row, ...(o.adopted ? { composeAdopt } : {}) };
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(appRow) }, deployment: { findFirst: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: (o.listed ?? []).map((n) => `${n}\trunning`).join("\n") });
+    const assertCtrProjectReady = jest.fn(() => {
+      if (o.agentNew === false) throw new HttpException({ statusCode: 409, code: "agent_too_old", message: "update the agent" }, 409);
+    });
+    const agentWs = { isOnline: jest.fn().mockReturnValue(o.online ?? true), sendCommand, assertCtrProjectReady };
+    return { svc: make(prisma, access, agentWs as unknown as AgentWsServer), sendCommand, assertCtrProjectReady };
+  }
+  const resolve = (svc: ReturnType<typeof build>["svc"], container: string) => svc.resolveFsTarget("u1", "app1", { container }, read);
+
+  it("a name with Tugra's own project prefix needs no lookup, no agent flag and no compose project", async () => {
+    const h = build({ agentNew: false });
+    const t = await resolve(h.svc, "tugra_app1-web-1");
+    expect(t).toMatchObject({ subject: "tugra_app1-web-1" });
+    expect(t).not.toHaveProperty("composeProject");
+    expect(h.sendCommand).not.toHaveBeenCalled();
+    expect(h.assertCtrProjectReady).not.toHaveBeenCalled();
+  });
+
+  it("an adopted stack's service container carries the project the row proves, without a lookup", async () => {
+    const h = build({ adopted: true });
+    await expect(resolve(h.svc, "shop-web-1")).resolves.toMatchObject({ subject: "shop-web-1", composeProject: "shop" });
+    expect(h.sendCommand).not.toHaveBeenCalled();
+  });
+
+  it("a `container_name:` of this app's compose file is found in its own label-filtered list", async () => {
+    const h = build({ listed: ["tugra_app1-web-1", "my-database"] });
+    await expect(resolve(h.svc, "my-database")).resolves.toMatchObject({ subject: "my-database", composeProject: "tugra_app1" });
+    expect(h.sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("--filter label=com.docker.compose.project=tugra_app1 "), "deploy", 30_000);
+  });
+
+  it("another app's or team's container is refused with the same generic message", async () => {
+    for (const [adopted, name] of [[false, "their-db"], [false, "shop-web-1"], [true, "shop-admin-web-1"], [true, "shop"], [false, "tugra_app2-web-1"], [false, "-it"]] as const) {
+      const h = build({ adopted, listed: ["shop-web-1x"] });
+      await expect(resolve(h.svc, name)).rejects.toThrow("invalid container for this app");
+    }
+  });
+
+  it("an older agent keeps serving Tugra's names and asks for an update for the others", async () => {
+    for (const [adopted, name] of [[true, "shop-web-1"], [false, "my-database"]] as const) {
+      const e = await resolve(build({ adopted, listed: [name], agentNew: false }).svc, name).catch((x: unknown) => x);
+      expect((e as HttpException).getResponse()).toMatchObject({ code: "agent_too_old" });
+    }
+  });
+
+  it("logs reach a `container_name:` container of the app and never a sibling project of an adopted stack", async () => {
+    const h = build({ listed: ["my-database"] });
+    const logStream = (h.svc as unknown as { logStream: { stream: jest.Mock } }).logStream;
+    await h.svc.streamContainerLogs("u1", "app1", { container: "my-database" });
+    expect(logStream.stream).toHaveBeenLastCalledWith("s1", "my-database", expect.anything());
+    const a = build({ adopted: true, listed: ["shop-web-1"] });
+    await expect(a.svc.streamContainerLogs("u1", "app1", { container: "shop-admin-web-1" })).rejects.toThrow("invalid container for this app");
+    await expect(a.svc.downloadLogs("u1", "app1", { container: "shop-admin-web-1" })).rejects.toThrow("invalid container for this app");
   });
 });
 

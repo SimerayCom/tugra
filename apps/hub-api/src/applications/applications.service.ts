@@ -149,6 +149,7 @@ import {
   parseContainers,
 } from "../deploy/compose-script";
 import { parseComposeAdopt, type ComposeAdopt } from "../deploy/compose-adopt";
+import { INVALID_CONTAINER, needsComposeProject, resolveComposeContainer } from "./compose-container";
 import {
   generateWebhookSecret,
   generateWebhookToken,
@@ -4703,25 +4704,31 @@ export class ApplicationsService {
    * Volume branch = the listFiles resolution verbatim (permission, browsable-compose rule, declared volumes,
    * clustered pin, offline). Container branch additionally needs the team permission `terminal` (the terminal's
    * gate; the daemon-side reads and writes are container-root, see ContainerFilesController), refuses clustered apps and never-deployed apps, and only resolves containers that
-   * belong to this app (single container: derived; compose: the `tugra_<id>` project prefix + charset).
+   * belong to this app (single container: derived; compose: see resolveComposeContainer).
    */
   async resolveFsTarget(
     userId: string,
     id: string,
     target: { volume?: string; container?: string },
     opts: { mutating: boolean },
-  ): Promise<{ app: Application; serverId: string; scope: "volume" | "container"; subject: string }> {
+  ): Promise<{ app: Application; serverId: string; scope: "volume" | "container"; subject: string; composeProject?: string }> {
     const app = await this.requireWrite(userId, id);
     let serverId: string;
+    let project: string | undefined;
     let scope: "volume" | "container";
     let subject: string;
     if (target.container !== undefined) {
       await this.access.requirePermission(userId, app.teamId, "terminal");
       if (app.clusterId) throw new BadRequestException({ statusCode: 400, message: "the container filesystem is not available for clustered apps", code: "unsupported_clustered" });
       if (app.status === AppStatus.NEW) throw new ConflictException({ statusCode: 409, message: "app has not been deployed yet", code: "not_deployed" });
-      subject = app.source === "COMPOSE" ? this.resolveLogTarget(app, target.container) : containerName(app);
-      if (/__(rollout|prev)$/.test(subject)) throw new BadRequestException("invalid container for this app");
+      if (/__(rollout|prev)$/.test(target.container) && app.source === "COMPOSE") throw new BadRequestException(INVALID_CONTAINER);
+      subject = await this.resolveLogTarget(app, target.container);
       if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
+      // Only ever the project the app row proves, and only when the agent needs it (classic and Tugra-named requests are unchanged).
+      if (app.source === "COMPOSE" && needsComposeProject(app, subject)) {
+        this.agentWs.assertCtrProjectReady(app.serverId);
+        project = composeProject(app);
+      }
       serverId = app.serverId;
       scope = "container";
     } else {
@@ -4730,7 +4737,7 @@ export class ApplicationsService {
       scope = "volume";
     }
     if (opts.mutating) await this.assertNoActiveDeploy(app.id);
-    return { app, serverId, scope, subject };
+    return { app, serverId, scope, subject, ...(project ? { composeProject: project } : {}) };
   }
 
   /**
@@ -4771,7 +4778,7 @@ export class ApplicationsService {
   /**
    * Live `docker logs --follow` stream over the signed "logs" capability. Writer-only (logs can
    * contain secrets, like appLogs). The container name is derived/validated server-side — for a
-   * compose app the caller picks a container that MUST belong to this app's `tugra_<id>` project;
+   * compose app the caller picks a container that MUST belong to this app's compose project;
    * for a single-container app the client value is ignored entirely.
    */
   async streamContainerLogs(
@@ -4790,7 +4797,7 @@ export class ApplicationsService {
       await this.audit.log({ actor: userId, action: "app.logs.stream", target: id });
       return this.logStream.stream(managerId, serviceName(app), { tail, follow: opts.follow ?? true, since, search, service: true });
     }
-    const target = this.resolveLogTarget(app, opts.container);
+    const target = await this.resolveLogTarget(app, opts.container);
     if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
     // tail/since/search are SIGNED fields (canonicalLogStart) that also reach docker/grep on the
     // agent — normalize a malformed value to a safe default here so the signature verifies and no
@@ -4837,7 +4844,7 @@ export class ApplicationsService {
       await this.audit.log({ actor: userId, action: "app.logs.download", target: id });
       return { stream: this.logStream.stream(managerId, serviceName(app), { tail: LOG_TAIL_ALL, follow: false, since, search: "", service: true }), name: logFileName(app.name) };
     }
-    const target = this.resolveLogTarget(app, opts.container);
+    const target = await this.resolveLogTarget(app, opts.container);
     if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
     await this.audit.log({ actor: userId, action: "app.logs.download", target: id });
     return { stream: this.logStream.stream(app.serverId, target, { tail: LOG_TAIL_ALL, follow: false, since, search: "" }), name: logFileName(opts.container || app.name) };
@@ -4863,19 +4870,10 @@ export class ApplicationsService {
     if (app.status === "NEW") throw new ConflictException("app has not been deployed yet — no container logs");
   }
 
-  /** Resolve + validate the target container for a log op (writer already checked by requireWrite).
-   *  Compose: the client-picked container MUST belong to this app's `tugra_<id>` project AND be a
-   *  plain docker name — the download path interpolates this into a shell command, so the charset
-   *  check (no shell metacharacters, spaces, `;`, `|`, `$`…) prevents command injection there. */
-  private resolveLogTarget(app: Application, container?: string): string {
-    if (app.source !== "COMPOSE") return containerName(app);
-    const prefix = composeProject(app); // `tugra_${app.id}`
-    const picked = container ?? "";
-    const membership = picked === prefix || picked.startsWith(`${prefix}-`);
-    if (!membership || !/^[a-zA-Z0-9._-]+$/.test(picked)) {
-      throw new BadRequestException("invalid container for this app");
-    }
-    return picked;
+  /** The target container for a log or file op (writer already checked by requireWrite): derived for a single-container
+   *  app; for a compose app the client's pick, proven to belong to this app. */
+  private async resolveLogTarget(app: Application, container?: string): Promise<string> {
+    return app.source === "COMPOSE" ? resolveComposeContainer(this.agentWs, app, container ?? "") : containerName(app);
   }
 
   /**

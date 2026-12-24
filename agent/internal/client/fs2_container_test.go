@@ -184,3 +184,73 @@ func TestContainerGateEndToEndThroughHandle(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestContainerComposeProjectActsOnTheResolvedID(t *testing.T) {
+	g := gateForCtr(t)
+	id := strings.Repeat("ab", 32)
+	var seen []string
+	r := newCtrRec()
+	r.api.Resolve = func(ctx context.Context, name, project string) (string, error) {
+		seen = append(seen, "resolve "+name+" "+project)
+		if project != "shop" {
+			return "", &fsd.Error{Code: fsd.CodeDenied, Msg: "no"}
+		}
+		return id, nil
+	}
+	r.api.Stat = func(ctx context.Context, name, p string) (protocol.FsStat, error) {
+		seen = append(seen, "stat "+name)
+		return protocol.FsStat{}, nil
+	}
+	msg := func(project string) protocol.ServerMsg {
+		return ctrMsg("stat", func(m *protocol.ServerMsg) { m.Subject, m.ComposeProject = "shop-web-1", project })
+	}
+	if res := runContainer(context.Background(), msg("shop"), g, r.api); !res.OK {
+		t.Fatalf("%+v", res)
+	}
+	if res := runContainer(context.Background(), msg("other"), g, r.api); res.OK || res.Code != fsd.CodeDenied {
+		t.Fatalf("%+v", res)
+	}
+	want := "resolve shop-web-1 shop|stat " + id + "|resolve shop-web-1 other"
+	if got := strings.Join(seen, "|"); got != want {
+		t.Fatalf("calls %q", got)
+	}
+	// without the field the rule is unchanged: a non-Tugra name is refused and nothing is resolved
+	seen = nil
+	if res := runContainer(context.Background(), msg(""), g, r.api); res.OK || res.Code != fsd.CodeBadRequest || len(seen) != 0 {
+		t.Fatalf("%+v %v", res, seen)
+	}
+}
+
+func TestFs2ComposeProjectIsSigned(t *testing.T) {
+	h := newFs2Harness(t, allFiles, "")
+	ran := make(chan protocol.ServerMsg, 4)
+	h.g.container = func(ctx context.Context, m protocol.ServerMsg, g *fs2Gate) protocol.Fs2Result {
+		ran <- m
+		return protocol.Fs2Result{OK: true}
+	}
+	msg := func() protocol.ServerMsg {
+		return h.msg("container", "stat", func(m *protocol.ServerMsg) { m.ComposeProject = "shop" })
+	}
+	for _, tampered := range []string{"other", ""} {
+		m := msg()
+		m.ComposeProject = tampered
+		h.g.handle(context.Background(), m)
+		h.expectSilence()
+	}
+	added := h.msg("container", "stat", nil)
+	added.ComposeProject = "shop" // not signed
+	h.g.handle(context.Background(), added)
+	h.expectSilence()
+	h.g.handle(context.Background(), msg())
+	if res := h.expectReply(); !res.OK {
+		t.Fatalf("%+v", res)
+	}
+	if m := <-ran; m.ComposeProject != "shop" || len(ran) != 0 {
+		t.Fatalf("ran %+v", m)
+	}
+	vol := h.msg("volume", "stat", func(m *protocol.ServerMsg) { m.ComposeProject = "shop" })
+	h.g.handle(context.Background(), vol)
+	if res := h.expectReply(); res.OK || res.Code != fsd.CodeBadRequest {
+		t.Fatalf("volume scope: %+v", res)
+	}
+}

@@ -1423,6 +1423,26 @@ describe("AgentWsServer fs2 (write-capable file ops)", () => {
     await expect(p).resolves.toMatchObject({ ok: true, created: true, bytes: 5 });
   });
 
+  it("signs composeProject for an agent that checks it, and never sends it to one that cannot", async () => {
+    const req = { ...base, scope: "container", subject: "shop-web-1", composeProject: "shop" };
+    const caps = ["files", "terminal"];
+    const old = fs2Harness(caps);
+    const e = await old.server.sendFs2("s1", req as any, 5000).catch((x: unknown) => x);
+    expect((e as any).getResponse()).toMatchObject({ code: "agent_too_old" });
+    expect(old.socket.send).not.toHaveBeenCalled();
+
+    const h = fs2Harness(caps, ["fs2_v1", "ctr_compose_project_v1"]);
+    const p = h.server.sendFs2("s1", req as any, 5000);
+    await flush();
+    const sent = h.lastSent();
+    expect(sent.composeProject).toBe("shop");
+    const { type: _t, sig: _s, ...fields } = sent;
+    expect(h.sign).toHaveBeenLastCalledWith(canonicalFs2(fields));
+    expect(canonicalFs2(fields).endsWith("\n4:shop")).toBe(true);
+    await h.deliver({ type: "fs2_result", reqId: sent.reqId, ok: true });
+    await p;
+  });
+
   it("refuses in order: offline, then a too-old agent (409 agent_too_old), then every capability in the set", async () => {
     const off = fs2Harness(["files"]);
     await expect(off.server.sendFs2("ghost", base as any, 5000)).rejects.toBeInstanceOf(AgentOfflineException);

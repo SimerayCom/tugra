@@ -19,26 +19,34 @@ import (
 
 // ctrAPI is the container-filesystem driver as the gate sees it (a seam so the gate's dispatch is unit-testable).
 type ctrAPI struct {
-	Stat   func(ctx context.Context, name, p string) (protocol.FsStat, error)
-	List   func(ctx context.Context, name, dir string) ([]protocol.FsEntry, bool, error)
-	ReadTo func(ctx context.Context, name, p string, size int64, w io.Writer) error
-	Write  func(ctx context.Context, name, p string, o ctrfs.WriteOpts, src io.Reader) (ctrfs.WriteResult, error)
-	Mkdir  func(ctx context.Context, name, p string, mode fs.FileMode, parents bool) error
-	Exec   func(ctx context.Context, name, op, a, b, mode string, recursive bool) error
+	// Resolve turns a picked name into the ID of a container proven to belong to the compose project.
+	Resolve func(ctx context.Context, name, project string) (string, error)
+	Stat    func(ctx context.Context, name, p string) (protocol.FsStat, error)
+	List    func(ctx context.Context, name, dir string) ([]protocol.FsEntry, bool, error)
+	ReadTo  func(ctx context.Context, name, p string, size int64, w io.Writer) error
+	Write   func(ctx context.Context, name, p string, o ctrfs.WriteOpts, src io.Reader) (ctrfs.WriteResult, error)
+	Mkdir   func(ctx context.Context, name, p string, mode fs.FileMode, parents bool) error
+	Exec    func(ctx context.Context, name, op, a, b, mode string, recursive bool) error
 }
 
-var realCtr = ctrAPI{Stat: ctrfs.Stat, List: ctrfs.List, ReadTo: ctrfs.ReadTo, Write: ctrfs.Write, Mkdir: ctrfs.Mkdir, Exec: ctrfs.ExecOp}
+var realCtr = ctrAPI{Resolve: ctrfs.ResolveMember, Stat: ctrfs.Stat, List: ctrfs.List, ReadTo: ctrfs.ReadTo, Write: ctrfs.Write, Mkdir: ctrfs.Mkdir, Exec: ctrfs.ExecOp}
 
 // containerFs2 runs one container-scope fs2 request through the ctrfs driver. The gate already verified the
 // signature, expiry, replay, the full capability set (files + files_write + terminal) and the field shapes; the
-// driver re-validates the container name and path itself.
+// driver re-validates the container name and path itself. With a signed composeProject the name is resolved to an ID first.
 func containerFs2(ctx context.Context, m protocol.ServerMsg, g *fs2Gate) protocol.Fs2Result {
 	return runContainer(ctx, m, g, realCtr)
 }
 
 func runContainer(ctx context.Context, m protocol.ServerMsg, g *fs2Gate, c ctrAPI) protocol.Fs2Result {
 	res := protocol.Fs2Result{ReqID: m.ReqID}
-	if err := ctrfs.ValidateName(m.Subject); err != nil {
+	if m.ComposeProject != "" {
+		id, err := c.Resolve(ctx, m.Subject, m.ComposeProject)
+		if err != nil {
+			return fs2Err(m.ReqID, err)
+		}
+		m.Subject = id // every step below acts on the inspected container, not on the name
+	} else if err := ctrfs.ValidateName(m.Subject); err != nil {
 		return fs2Err(m.ReqID, &fsd.Error{Code: fsd.CodeBadRequest, Msg: err.Error()})
 	}
 	fail := func(err error) protocol.Fs2Result { return fs2Err(m.ReqID, err) }

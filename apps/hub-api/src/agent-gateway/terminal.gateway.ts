@@ -3,6 +3,7 @@ import {
   Logger,
   OnApplicationBootstrap,
   OnModuleDestroy,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { HttpAdapterHost, ModuleRef } from "@nestjs/core";
@@ -24,7 +25,7 @@ import { parseCookies, TG_ACCESS } from "../common/cookies";
 import { webBaseUrl } from "../common/web-url";
 import type { AccessTokenPayload } from "../auth/strategies/jwt.strategy";
 import { containerName } from "../deploy/deploy-script";
-import { adoptedCompose, composeProject } from "../deploy/compose-script";
+import { resolveComposeContainer } from "../applications/compose-container";
 import { dbContainerName } from "../databases/database-script";
 import { AgentWsServer, type TerminalDelegate } from "./agent-ws.server";
 import { SwarmDeployService } from "../clusters/swarm-deploy.service";
@@ -132,19 +133,11 @@ export class TerminalGateway
         } else if (app.source === "COMPOSE") {
           // Compose stacks have multiple containers — the caller picks one.
           // Validate it belongs to THIS app's project (can't exec into others).
-          const container = url.searchParams.get("container") ?? "";
-          const prefix = composeProject(app); // an adopted stack keeps its own project name
-          if (container !== prefix && !container.startsWith(`${prefix}-`)) {
-            return ws.close(1008, "invalid container");
+          try {
+            target = await resolveComposeContainer(this.agentWs, app, url.searchParams.get("container") ?? "");
+          } catch (e) {
+            return e instanceof ServiceUnavailableException ? ws.close(1011, "agent offline") : ws.close(1008, "invalid container");
           }
-          // An adopted project's name is the user's own (`shop` also prefixes `shop-admin`'s containers): only
-          // `<project>-<one of the adopted services>-<n>` is this app's.
-          const adopted = adoptedCompose(app);
-          if (adopted) {
-            const svc = container.slice(prefix.length + 1).replace(/-\d+$/, "");
-            if (!adopted.services.some((s) => s.name === svc)) return ws.close(1008, "invalid container");
-          }
-          target = container;
         } else {
           target = containerName(app);
         }
@@ -183,9 +176,11 @@ export class TerminalGateway
     const sessionId = randomUUID();
     const cols = toSize(url.searchParams.get("cols"), 80);
     const rows = toSize(url.searchParams.get("rows"), 24);
+    await this.audit.log({ actor: userId, action: "terminal.open", target: auditTarget, meta: { kind } });
+    // The client may have left during the lookups above, before anything listened for it: no shell nobody would close.
+    if (ws.readyState !== WebSocket.OPEN) return;
     this.sessions.set(sessionId, { ws, serverId, userId });
     (this.byServer.get(serverId) ?? this.addServerSet(serverId)).add(sessionId);
-    await this.audit.log({ actor: userId, action: "terminal.open", target: auditTarget, meta: { kind } });
     this.agentWs.sendToAgent(serverId, { type: "term_start", sessionId, target, cols, rows, capability: "terminal" });
 
     ws.on("message", (raw) => this.onClientMessage(sessionId, serverId, raw.toString()));

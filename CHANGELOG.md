@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Coolify import keeps more app settings:** GPU access and the deploy commands of compose apps. What is left to you, such as pushing builds to a registry and log drains, is listed in the plan.
 - **Files:** a text file can be opened to read when the volume or container is not writable (a deploy is running, or file changes are not enabled on the server).
 - **Log drains:** a drain limited to one service of a compose stack adopted in place now ships that service's lines.
+- **Container files, logs and terminal** reach every container of a compose app, also a stack adopted under its own project name and a service with its own `container_name:`. A container is accepted by its compose project; file access to those containers needs an updated agent.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

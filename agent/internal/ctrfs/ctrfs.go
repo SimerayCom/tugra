@@ -55,10 +55,22 @@ func ValidateName(name string) error {
 	if !nameRe.MatchString(name) {
 		return errors.New("invalid container name")
 	}
-	if strings.HasSuffix(name, "__rollout") || strings.HasSuffix(name, "__prev") {
+	if transient(name) {
 		return errors.New("transient container")
 	}
 	return nil
+}
+
+func transient(name string) bool {
+	return strings.HasSuffix(name, "__rollout") || strings.HasSuffix(name, "__prev")
+}
+
+// validTarget is what the driver acts on: a Tugra name, or the full ID ResolveMember returned.
+func validTarget(target string) error {
+	if containerIDRe.MatchString(target) {
+		return nil
+	}
+	return ValidateName(target)
 }
 
 // ValidatePath requires a clean absolute in-container path outside /proc, /sys and /dev (reads included).
@@ -280,7 +292,7 @@ func kill(ctx context.Context, pr *proc, cancel context.CancelFunc) {
 // Stat reports one container path from its FIRST tar header only (then kills the CLI). A symlink is reported,
 // never dereferenced.
 func Stat(ctx context.Context, name, p string) (protocol.FsStat, error) {
-	if err := ValidateName(name); err != nil {
+	if err := validTarget(name); err != nil {
 		return protocol.FsStat{}, bad("%s", err.Error())
 	}
 	if err := ValidatePath(p, false); err != nil {
@@ -323,7 +335,7 @@ func norm(name string) (string, bool) {
 // symlink (/app -> /usr/src/app, usr-merged /bin) comes back from docker cp as a bare symlink header; it is retried
 // once with a trailing "/.", which makes docker resolve the link and archive the directory's contents.
 func List(ctx context.Context, name, dir string) ([]protocol.FsEntry, bool, error) {
-	if err := ValidateName(name); err != nil {
+	if err := validTarget(name); err != nil {
 		return nil, false, bad("%s", err.Error())
 	}
 	if err := ValidatePath(dir, false); err != nil {
@@ -445,7 +457,7 @@ func listOnce(ctx context.Context, name, src string) (entries []protocol.FsEntry
 // (else not_regular / is_dir / changed); the body is copied through a LimitReader and the CLI is killed as soon as
 // the bytes are out. Nothing touches the agent's disk.
 func ReadTo(ctx context.Context, name, p string, size int64, w io.Writer) error {
-	if err := ValidateName(name); err != nil {
+	if err := validTarget(name); err != nil {
 		return bad("%s", err.Error())
 	}
 	if err := ValidatePath(p, false); err != nil {

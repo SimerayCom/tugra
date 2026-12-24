@@ -271,6 +271,12 @@ export function canonicalLogDrains(serverId: string, rev: number, drainsJson: st
  */
 export const AGENT_FEATURE_FS2 = "fs2_v1";
 /**
+ * `ctr_compose_project_v1`: the agent honours the signed `composeProject` field of a container-scope `fs2_req`, so a container
+ * without a Tugra name (an adopted stack, a `container_name:`) is reachable by its compose project label. An older agent
+ * would drop the signed frame: the hub refuses such a request with 409 `agent_too_old` instead of sending it.
+ */
+export const AGENT_FEATURE_CTR_PROJECT = "ctr_compose_project_v1";
+/**
  * `hub_origin_env_v1`: the agent exports `TUGRA_HUB_ORIGIN` (derived from its OWN configured hub URL) to commands
  * of the `backup` capability only, so a hub-built script can pull/push a signed relay path without the hub ever
  * naming a host. The app-move preflight refuses a server whose agent lacks it (`agent_too_old`).
@@ -438,6 +444,8 @@ export interface Fs2Fields {
   /** unix seconds; the agent rejects a request past it */
   exp: number;
   capability: string;
+  /** Container scope only: the compose project the subject must belong to. Signed when set; absent otherwise. */
+  composeProject?: string;
 }
 
 // This package compiles without DOM/node typings (lib ES2022) yet runs in node and the browser, where
@@ -449,7 +457,7 @@ function fs2Field(v: string | number): string {
   return `${FS2_ENC.encode(s).length}:${s}`;
 }
 /**
- * Signed payload for an fs2 file operation: "fs2\n" + the 15 fields in EXACT interface order, each rendered as
+ * Signed payload for an fs2 file operation: "fs2\n" + the 15 fields (and `composeProject` when set) in EXACT interface order, each rendered as
  * `<utf8ByteLength>:<value>` and joined by "\n". Length-prefixing means a value containing a newline can never
  * forge or shift another field (no reliance on rejecting bytes). `capability` is last and binds the grant into
  * the signature. Must stay byte-identical to the Go `protocol.CanonicalFs2`.
@@ -460,6 +468,7 @@ export function canonicalFs2(f: Fs2Fields): string {
     [
       f.reqId, f.op, f.scope, f.subject, f.path, f.path2, f.mode, f.flags,
       f.size, f.sha256, f.ifMatch, f.xfer, f.timeoutMs, f.exp, f.capability,
+      ...(f.composeProject ? [f.composeProject] : []),
     ]
       .map(fs2Field)
       .join("\n")

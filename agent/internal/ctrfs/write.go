@@ -175,7 +175,7 @@ func baseName(p string) (string, error) {
 // ephemeral (lost when the container is recreated).
 func Write(ctx context.Context, name, p string, o WriteOpts, src io.Reader) (WriteResult, error) {
 	var zero WriteResult
-	if err := ValidateName(name); err != nil {
+	if err := validTarget(name); err != nil {
 		return zero, bad("%s", err.Error())
 	}
 	if err := ValidatePath(p, true); err != nil {
@@ -286,7 +286,7 @@ func statDir(ctx context.Context, name, p string) (protocol.FsStat, error) {
 
 // Mkdir creates a directory with one tar dir entry per missing level, each owned like its nearest existing ancestor.
 func Mkdir(ctx context.Context, name, p string, mode fs.FileMode, parents bool) error {
-	if err := ValidateName(name); err != nil {
+	if err := validTarget(name); err != nil {
 		return bad("%s", err.Error())
 	}
 	if err := ValidatePath(p, true); err != nil {
@@ -387,7 +387,7 @@ func resolveForExec(ctx context.Context, name, p string) (isDir bool, err error)
 // shell) as the image's default user. A missing binary (exit 126/127) is `no_binary`; a stopped container is
 // `not_running`. a is the path (rename: the source), b the rename destination.
 func ExecOp(ctx context.Context, name, op, a, b, mode string, recursive bool) error {
-	if err := ValidateName(name); err != nil {
+	if err := validTarget(name); err != nil {
 		return bad("%s", err.Error())
 	}
 	if err := ValidatePath(a, true); err != nil {

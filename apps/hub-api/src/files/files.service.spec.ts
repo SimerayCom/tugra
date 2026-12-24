@@ -119,6 +119,24 @@ describe("FilesService", () => {
     return { svc, apps, agentWs, audit, limiter, take, app };
   }
 
+  it("sends the compose project only when the resolved target carries one (other frames are unchanged)", async () => {
+    const frame = { op: "stat", scope: "container", subject: "tugra_app1", path: "/etc/x", path2: "", mode: "", flags: "", size: 0, sha256: "", ifMatch: "", xfer: "" };
+    const plain = build({ scope: "container" });
+    await plain.svc.stat("u1", "app1", { container: "" }, "/etc/x");
+    expect(JSON.stringify(plain.agentWs.sendFs2.mock.calls[0])).toBe(JSON.stringify(["s1", frame, 30_000]));
+
+    const adopted = build({ scope: "container" });
+    adopted.apps.resolveFsTarget.mockResolvedValue({ app: adopted.app, serverId: "s1", scope: "container", subject: "shop-web-1", composeProject: "shop" } as never);
+    await adopted.svc.stat("u1", "app1", { container: "shop-web-1" }, "/etc/x");
+    await adopted.svc.listContainer("u1", "app1", { container: "shop-web-1" }, "/etc");
+    await adopted.svc.remove("u1", "app1", { container: "shop-web-1" }, { path: "/etc/x" });
+    expect(adopted.agentWs.sendFs2.mock.calls.map((c) => c[1])).toEqual([
+      expect.objectContaining({ op: "stat", composeProject: "shop" }),
+      expect.objectContaining({ op: "list", composeProject: "shop" }),
+      expect.objectContaining({ op: "delete", composeProject: "shop" }),
+    ]);
+  });
+
   // ── the mutation pipeline ───────────────────────────────────────────────────────────────────────────────────
 
   it("runs resolve -> ready -> limiter -> write-ahead audit -> dispatch, in that order", async () => {

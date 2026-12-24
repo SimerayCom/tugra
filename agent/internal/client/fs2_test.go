@@ -102,7 +102,7 @@ func (h *fs2Harness) sign(m *protocol.ServerMsg) {
 	f := protocol.Fs2Fields{
 		ReqID: m.ReqID, Op: m.Op, Scope: m.Scope, Subject: m.Subject, Path: m.Path, Path2: m.Path2, Mode: m.Mode,
 		Flags: m.Flags, Size: m.Size, Sha256: m.Sha256, IfMatch: m.IfMatch, Xfer: m.Xfer, TimeoutMs: m.TimeoutMs,
-		Exp: m.Exp, Capability: m.Capability,
+		Exp: m.Exp, Capability: m.Capability, ComposeProject: m.ComposeProject,
 	}
 	m.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(h.priv, []byte(protocol.CanonicalFs2(f))))
 }

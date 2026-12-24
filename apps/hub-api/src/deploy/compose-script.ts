@@ -598,7 +598,7 @@ export interface ContainerInfo {
 }
 
 /** List the app's containers (compose: all services by project label; else the one). */
-export function buildContainersScript(app: AppSpec): string {
+export function buildContainersScript(app: Pick<AppSpec, "id" | "source"> & { composeAdopt?: unknown }): string {
   const filter =
     app.source === "COMPOSE"
       ? `--filter label=com.docker.compose.project=${composeProject(app)}`

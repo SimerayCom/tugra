@@ -172,6 +172,9 @@ func validateFs2Fields(m protocol.ServerMsg) string {
 	if m.IfMatch != "" && !fs2EtagRe.MatchString(m.IfMatch) {
 		return "invalid ifMatch"
 	}
+	if m.ComposeProject != "" && m.Scope != "container" {
+		return "unexpected compose project"
+	}
 	switch m.Op {
 	case "write":
 		if m.Sha256 == "" {
@@ -200,7 +203,7 @@ func (g *fs2Gate) handle(ctx context.Context, m protocol.ServerMsg) {
 	f := protocol.Fs2Fields{
 		ReqID: m.ReqID, Op: m.Op, Scope: m.Scope, Subject: m.Subject, Path: m.Path, Path2: m.Path2, Mode: m.Mode,
 		Flags: m.Flags, Size: m.Size, Sha256: m.Sha256, IfMatch: m.IfMatch, Xfer: m.Xfer, TimeoutMs: m.TimeoutMs,
-		Exp: m.Exp, Capability: m.Capability,
+		Exp: m.Exp, Capability: m.Capability, ComposeProject: m.ComposeProject,
 	}
 	if !protocol.VerifySig(g.hubPub, protocol.CanonicalFs2(f), m.Sig) {
 		fmt.Fprintln(os.Stderr, "rejected fs2_req: invalid or missing hub signature")

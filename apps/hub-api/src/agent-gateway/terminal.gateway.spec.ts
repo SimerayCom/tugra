@@ -199,6 +199,23 @@ describe("TerminalGateway", () => {
     );
   });
 
+  it("opens a shell in a `container_name:` container only when the app's own list has it", async () => {
+    for (const [name, listed, ok] of [["my-database", "my-database\trunning", true], ["their-database", "my-database\trunning", false]] as const) {
+      const { gw, agentWs } = make({
+        verifyAsync: jest.fn().mockResolvedValue({ sub: "u1", type: "access" }),
+        application: { id: "app1", teamId: "t1", serverId: "s1", source: "COMPOSE" },
+      });
+      agentWs.sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: listed });
+      const ws = fakeWs();
+      await connect(gw, ws, req(`/terminal?app=app1&container=${name}`));
+      if (ok) expect(agentWs.sendToAgent).toHaveBeenCalledWith("s1", expect.objectContaining({ type: "term_start", target: name }));
+      else {
+        expect(ws.close).toHaveBeenCalledWith(1008, "invalid container");
+        expect(agentWs.sendToAgent).not.toHaveBeenCalled();
+      }
+    }
+  });
+
   it("an adopted stack's terminal matches its own project name and services, not a sibling project", async () => {
     const composeAdopt = { v: 1, project: "shop", workingDir: "/srv/shop", files: [{ path: "/srv/shop/docker-compose.yml", sha256: "a".repeat(64), bytes: 1 }], services: [{ name: "web", image: "nginx", ports: [], volumes: [] }], adoptedAt: "x" };
     const mk = () =>
@@ -250,6 +267,18 @@ describe("TerminalGateway", () => {
     await connect(gw, ws, req("/terminal?server=s1"));
     expect(ws.close).toHaveBeenCalledWith(1011, "agent offline");
     expect(agentWs.sendToAgent).not.toHaveBeenCalled();
+  });
+
+  it("starts no shell for a client that left while the connection was being checked", async () => {
+    const { gw, agentWs } = make({ verifyAsync: jest.fn().mockResolvedValue({ sub: "u1", type: "access" }), server: { id: "s1", teamId: "t1" } });
+    const ws = fakeWs();
+    agentWs.isCapabilityGranted.mockImplementation(async () => {
+      ws.readyState = 3; // CLOSED
+      return true;
+    });
+    await connect(gw, ws, req("/terminal?server=s1"));
+    expect(agentWs.sendToAgent).not.toHaveBeenCalled();
+    expect((gw as any).sessions.size).toBe(0);
   });
 
   it("relays agent term_output to the right web socket and closes on term_exit", async () => {

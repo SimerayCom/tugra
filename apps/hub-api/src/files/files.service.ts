@@ -84,6 +84,8 @@ interface Resolved {
   serverId: string;
   scope: Fs2Scope;
   subject: string;
+  /** Set when the agent has to check the container's compose project. */
+  composeProject?: string;
 }
 
 /** An admitted mutation: it holds an fs2 slot (and, for an upload, a concurrent-upload seat) until `release()`. */
@@ -202,14 +204,14 @@ export class FilesService {
 
   // ── reads ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private req(scope: Fs2Scope, op: Fs2Op, subject: string, path: string, extra: Partial<ReqFields> = {}): ReqFields {
-    return { op, scope, subject, path, path2: "", mode: "", flags: "", size: 0, sha256: "", ifMatch: "", xfer: "", ...extra };
+  private req({ scope, subject, composeProject }: Pick<Resolved, "scope" | "subject" | "composeProject">, op: Fs2Op, path: string, extra: Partial<ReqFields> = {}): ReqFields {
+    return { op, scope, subject, path, path2: "", mode: "", flags: "", size: 0, sha256: "", ifMatch: "", xfer: "", ...extra, ...(composeProject ? { composeProject } : {}) };
   }
 
   async stat(userId: string, appId: string, target: FsTarget, path: string): Promise<Fs2Stat> {
     const t = await this.apps.resolveFsTarget(userId, appId, target, { mutating: false });
     const p = pathFor(t.scope, path, { allowRoot: true });
-    const r = await this.agentWs.sendFs2(t.serverId, this.req(t.scope, "stat", t.subject, p), 30_000);
+    const r = await this.agentWs.sendFs2(t.serverId, this.req(t, "stat", p), 30_000);
     if (!r.stat) throw new FsRemoteException("failed", "the agent returned no stat");
     return r.stat;
   }
@@ -218,7 +220,7 @@ export class FilesService {
   async listContainer(userId: string, appId: string, target: { container: string }, path: string): Promise<{ entries: FsEntry[]; truncated: boolean }> {
     const t = await this.apps.resolveFsTarget(userId, appId, target, { mutating: false });
     const p = assertSafeCtrPath(path);
-    const r = await this.agentWs.sendFs2(t.serverId, this.req("container", "list", t.subject, p), 20_000);
+    const r = await this.agentWs.sendFs2(t.serverId, this.req(t, "list", p), 20_000);
     return { entries: r.entries ?? [], truncated: r.truncated ?? false };
   }
 
@@ -330,26 +332,26 @@ export class FilesService {
   async mkdir(userId: string, appId: string, target: FsTarget, b: { path: string; mode?: string; parents?: boolean; acknowledgeRisk?: boolean }): Promise<Fs2Stat> {
     const flags = b.parents ? "p" : "";
     const t = await this.prepare(userId, appId, target, "mkdir", { acknowledgeRisk: b.acknowledgeRisk, paths: [b.path], meta: { path: b.path, ...(b.mode ? { mode: b.mode } : {}), flags } });
-    const r = await this.dispatch(userId, t, "mkdir", () => this.agentWs.sendFs2(t.serverId, this.req(t.scope, "mkdir", t.subject, b.path, { mode: b.mode ?? "", flags }), 30_000, { reservation: t.slot }));
+    const r = await this.dispatch(userId, t, "mkdir", () => this.agentWs.sendFs2(t.serverId, this.req(t, "mkdir", b.path, { mode: b.mode ?? "", flags }), 30_000, { reservation: t.slot }));
     return this.statOrNominal(r, b.path, "dir");
   }
 
   async rename(userId: string, appId: string, target: FsTarget, b: { from: string; to: string; acknowledgeRisk?: boolean }): Promise<Fs2Stat> {
     const t = await this.prepare(userId, appId, target, "rename", { acknowledgeRisk: b.acknowledgeRisk, paths: [b.from, b.to], meta: { path: b.from, path2: b.to, flags: "" } });
-    const r = await this.dispatch(userId, t, "rename", () => this.agentWs.sendFs2(t.serverId, this.req(t.scope, "rename", t.subject, b.from, { path2: b.to }), 30_000, { reservation: t.slot }));
+    const r = await this.dispatch(userId, t, "rename", () => this.agentWs.sendFs2(t.serverId, this.req(t, "rename", b.from, { path2: b.to }), 30_000, { reservation: t.slot }));
     return this.statOrNominal(r, b.to, "other");
   }
 
   async chmod(userId: string, appId: string, target: FsTarget, b: { path: string; mode: string; acknowledgeRisk?: boolean }): Promise<Fs2Stat> {
     const t = await this.prepare(userId, appId, target, "chmod", { acknowledgeRisk: b.acknowledgeRisk, paths: [b.path], meta: { path: b.path, mode: b.mode, flags: "" } });
-    const r = await this.dispatch(userId, t, "chmod", () => this.agentWs.sendFs2(t.serverId, this.req(t.scope, "chmod", t.subject, b.path, { mode: b.mode }), 30_000, { reservation: t.slot }));
+    const r = await this.dispatch(userId, t, "chmod", () => this.agentWs.sendFs2(t.serverId, this.req(t, "chmod", b.path, { mode: b.mode }), 30_000, { reservation: t.slot }));
     return this.statOrNominal(r, b.path, "other");
   }
 
   async remove(userId: string, appId: string, target: FsTarget, b: { path: string; recursive?: boolean; acknowledgeRisk?: boolean }): Promise<void> {
     const flags = b.recursive ? "r" : "";
     const t = await this.prepare(userId, appId, target, "delete", { acknowledgeRisk: b.acknowledgeRisk, paths: [b.path], meta: { path: b.path, recursive: !!b.recursive, flags } });
-    await this.dispatch(userId, t, "delete", () => this.agentWs.sendFs2(t.serverId, this.req(t.scope, "delete", t.subject, b.path, { flags }), b.recursive ? 5 * 60_000 : 30_000, { reservation: t.slot }));
+    await this.dispatch(userId, t, "delete", () => this.agentWs.sendFs2(t.serverId, this.req(t, "delete", b.path, { flags }), b.recursive ? 5 * 60_000 : 30_000, { reservation: t.slot }));
   }
 
   /**
@@ -415,7 +417,7 @@ export class FilesService {
         xferId = reg.id;
         const r = await this.agentWs.sendFs2(
           t.serverId,
-          this.req(t.scope, "write", t.subject, q.path, {
+          this.req(t, "write", q.path, {
             mode: q.mode ?? "",
             flags: q.overwrite ? "o" : "",
             size: len,
@@ -451,7 +453,7 @@ export class FilesService {
     await this.agentWs.assertFs2Ready(t.serverId, t.scope, "read");
     await this.audit.log({ actor: userId, action: fsAuditAction(t.scope, "read"), target: t.app.id, meta: { scope: t.scope, subject: t.subject, path: p, flags: "" } });
     await this.dispatch(userId, t, "read", async () => {
-      const st = await this.agentWs.sendFs2(t.serverId, this.req(t.scope, "stat", t.subject, p), 30_000);
+      const st = await this.agentWs.sendFs2(t.serverId, this.req(t, "stat", p), 30_000);
       const stat = st.stat;
       if (!stat) throw new FsRemoteException("failed", "the agent returned no stat");
       if (stat.type !== "file") throw new FsRemoteException(stat.type === "dir" ? "is_dir" : "not_regular", "only regular files can be downloaded");
@@ -473,7 +475,7 @@ export class FilesService {
           ETag: `"${stat.etag}"`,
         },
       });
-      const sent = this.agentWs.sendFs2(t.serverId, this.req(t.scope, "read", t.subject, p, { size: stat.size, xfer: reg.path }), transferTimeoutMs(stat.size));
+      const sent = this.agentWs.sendFs2(t.serverId, this.req(t, "read", p, { size: stat.size, xfer: reg.path }), transferTimeoutMs(stat.size));
       sent.catch(() => undefined); // observed below; never an unhandled rejection
       try {
         await Promise.all([sent, reg.done]);

@@ -313,6 +313,7 @@ func TestCanonicalFs2TamperEveryField(t *testing.T) {
 		func(f *Fs2Fields) { f.TimeoutMs = 30001 },
 		func(f *Fs2Fields) { f.Exp = 1800000001 },
 		func(f *Fs2Fields) { f.Capability = "files" },
+		func(f *Fs2Fields) { f.ComposeProject = "shop" },
 	}
 	if n := reflect.TypeOf(Fs2Fields{}).NumField(); n != len(mut) {
 		t.Fatalf("Fs2Fields has %d fields but %d tamper cases", n, len(mut))
@@ -323,6 +324,15 @@ func TestCanonicalFs2TamperEveryField(t *testing.T) {
 		if CanonicalFs2(f) == base {
 			t.Fatalf("tamper case %d left the canonical string unchanged", i)
 		}
+	}
+}
+
+// Pinned identically in packages/shared: the optional field is one more length-prefixed part, absent when empty.
+func TestCanonicalFs2ComposeProject(t *testing.T) {
+	f := goldenFs2()
+	f.ComposeProject = "shop"
+	if got := CanonicalFs2(f); got != goldenFs2Canonical+"\n4:shop" {
+		t.Fatalf("CanonicalFs2 = %q", got)
 	}
 }
 
@@ -394,6 +404,16 @@ func TestServerMsgFs2JSONKeys(t *testing.T) {
 		Sha256: "h", IfMatch: "1-2", Xfer: "/x", TimeoutMs: 30000, Exp: 1800000000, Capability: "files_write"}
 	if f != want {
 		t.Fatalf("decoded %+v, want %+v", f, want)
+	}
+}
+
+func TestFeaturesAdvertiseCtrProject(t *testing.T) {
+	found := false
+	for _, f := range Features {
+		found = found || f == FeatureCtrProject
+	}
+	if !found || FeatureCtrProject != "ctr_compose_project_v1" {
+		t.Fatalf("Features must advertise ctr_compose_project_v1: %v", Features)
 	}
 }
 

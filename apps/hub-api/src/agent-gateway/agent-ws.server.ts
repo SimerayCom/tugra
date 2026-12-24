@@ -30,7 +30,7 @@ import type {
   TermOutputMsg,
 } from "@tugra/shared";
 import { sensitiveByDefault } from "./sensitive-command";
-import { PROTOCOL_VERSION, checkAgentCompat, canonicalCommand, canonicalCommandSensitive, canonicalOp, opArgsJson, AGENT_FEATURE_OP_CATALOG, agentOpFeature, AGENT_FEATURE_CMD_SENSITIVE, canonicalCommandCancel, canonicalCommandStatus, canonicalTermStart, canonicalLogStart, canonicalAgentUpdate, canonicalFs, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, AGENT_FEATURE_FS2, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySecrets, AGENT_FEATURE_COOLIFY_SECRETS, COOLIFY_SECRETS_REFUSAL_CODES, COOLIFY_SECRETS_MAX_REFS_PER_FRAME, COOLIFY_FRAME_MAX_EXP_SEC, canonicalCoolifySsh, AGENT_FEATURE_COOLIFY_SSH } from "@tugra/shared";
+import { PROTOCOL_VERSION, checkAgentCompat, canonicalCommand, canonicalCommandSensitive, canonicalOp, opArgsJson, AGENT_FEATURE_OP_CATALOG, agentOpFeature, AGENT_FEATURE_CMD_SENSITIVE, canonicalCommandCancel, canonicalCommandStatus, canonicalTermStart, canonicalLogStart, canonicalAgentUpdate, canonicalFs, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, AGENT_FEATURE_FS2, AGENT_FEATURE_CTR_PROJECT, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySecrets, AGENT_FEATURE_COOLIFY_SECRETS, COOLIFY_SECRETS_REFUSAL_CODES, COOLIFY_SECRETS_MAX_REFS_PER_FRAME, COOLIFY_FRAME_MAX_EXP_SEC, canonicalCoolifySsh, AGENT_FEATURE_COOLIFY_SSH } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
 import { HubSigningService } from "./hub-signing.service";
 import { AgentUpdateRequiredException, AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "./agent-offline.exception";
@@ -1028,6 +1028,16 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
     return required;
   }
 
+  /** 409 `agent_too_old` unless this server's agent can check a container's compose project. */
+  assertCtrProjectReady(serverId: string): void {
+    if (!this.agentSupports(serverId, AGENT_FEATURE_CTR_PROJECT)) {
+      throw new HttpException(
+        { statusCode: 409, code: "agent_too_old", message: "this server's agent is too old for the files of this container — update the agent" },
+        409,
+      );
+    }
+  }
+
   /** Number of fs2 operations currently awaiting an agent reply for this server. */
   fs2InFlight(serverId: string): number {
     let n = 0;
@@ -1070,6 +1080,8 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
     const required = await this.assertFs2Ready(serverId, req.scope, req.op);
     const socket = this.sockets.get(serverId);
     if (!socket || socket.readyState !== WebSocket.OPEN) throw new AgentOfflineException(); // the await above may have outlived it
+    // An agent without the flag signs-checks the frame without this field and drops it silently.
+    if (req.composeProject) this.assertCtrProjectReady(serverId);
     // A caller that reserved a slot up front (reserveFs2) was already admitted; everyone else is checked here.
     if (!opts.reservation && this.fs2InFlight(serverId) + (this.fs2Reserved.get(serverId) ?? 0) >= FS2_MAX_IN_FLIGHT_PER_SERVER) {
       throw new HttpException({ statusCode: 429, code: "busy", message: "too many file operations in flight for this server" }, 429);

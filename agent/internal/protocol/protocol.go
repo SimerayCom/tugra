@@ -111,6 +111,10 @@ const (
 // filesystem ops, bounded transfers). Mirrors AGENT_FEATURE_FS2 in packages/shared.
 const FeatureFs2 = "fs2_v1"
 
+// FeatureCtrProject: this agent honours the signed composeProject field of a container fs2_req (membership by the
+// compose project label). Mirrors AGENT_FEATURE_CTR_PROJECT in packages/shared.
+const FeatureCtrProject = "ctr_compose_project_v1"
+
 // FeatureHubOriginEnv: this agent exports TUGRA_HUB_ORIGIN (derived from its OWN configured hub URL) to commands of
 // the `backup` capability only, so a hub-built script can reach a signed relay path without the hub naming a host.
 // Mirrors AGENT_FEATURE_HUB_ORIGIN_ENV in packages/shared.
@@ -146,7 +150,7 @@ var CoolifyRunCapabilities = []string{CapCoolifySecrets, CapCoolifySSH, CapCooli
 // "op:<name>" for each operation it knows, so the hub sends an op only to an agent that can build it.
 const FeatureOpCatalog = "op_catalog_v1"
 
-var Features = []string{FeatureOpCatalog, FeatureCmdJournal, FeatureCmdSensitive, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureLogStore, FeatureFs2, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
+var Features = []string{FeatureOpCatalog, FeatureCmdJournal, FeatureCmdSensitive, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureLogStore, FeatureFs2, FeatureCtrProject, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
 
 // HubEndpointState: Agent -> Hub. Sent right after every successful handshake and as the reply to a "hub_endpoints"
 // frame. It tells the hub which list revision the agent holds and which endpoint this very session is on, so the hub
@@ -447,6 +451,8 @@ type ServerMsg struct {
 	IfMatch string `json:"ifMatch,omitempty"`
 	Xfer    string `json:"xfer,omitempty"`
 	Exp     int64  `json:"exp,omitempty"`
+	// ComposeProject (fs2_req, container scope): the compose project the subject must belong to. Signed when present.
+	ComposeProject string `json:"composeProject,omitempty"`
 	// coolify_secrets_req additions (see CoolifySecretsFields / CanonicalCoolifySecrets). reqId, exp, sig and capability reuse the
 	// fields above. Additive: every other message type leaves these empty.
 	RunID        string   `json:"runId,omitempty"`
@@ -708,15 +714,20 @@ type Fs2Fields struct {
 	TimeoutMs  int
 	Exp        int64
 	Capability string
+	// ComposeProject is optional: signed as a 16th part only when set, so a frame without it is unchanged.
+	ComposeProject string
 }
 
-// CanonicalFs2 mirrors @tugra/shared canonicalFs2: "fs2\n" + the 15 fields in order, each `<utf8ByteLength>:<value>`,
+// CanonicalFs2 mirrors @tugra/shared canonicalFs2: "fs2\n" + the 15 fields in order (and composeProject when set), each `<utf8ByteLength>:<value>`,
 // joined by "\n". Length-prefixing makes an embedded newline unable to forge or shift another field.
 func CanonicalFs2(f Fs2Fields) string {
 	parts := []string{
 		f.ReqID, f.Op, f.Scope, f.Subject, f.Path, f.Path2, f.Mode, f.Flags,
 		strconv.FormatInt(f.Size, 10), f.Sha256, f.IfMatch, f.Xfer,
 		strconv.Itoa(f.TimeoutMs), strconv.FormatInt(f.Exp, 10), f.Capability,
+	}
+	if f.ComposeProject != "" {
+		parts = append(parts, f.ComposeProject)
 	}
 	out := "fs2\n"
 	for i, p := range parts {

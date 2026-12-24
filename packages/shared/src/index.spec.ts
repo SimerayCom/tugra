@@ -233,6 +233,11 @@ describe("fs2 protocol", () => {
   const goldenCanonical =
     "fs2\n36:00000000-0000-4000-8000-000000000001\n5:write\n6:volume\n18:tugra_appv_c1_data\n15:dir/h\u00e9llo\n.txt\n0:\n4:0644\n1:o\n1:5\n64:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\n0:\n87:/api/v1/agent-fs/t/AAAAAAAAAAAAAAAAAAAAAAAA?exp=1800000000&sig=BBBBBBBBBBBBBBBBBBBBBBBB\n5:30000\n10:1800000000\n11:files_write";
 
+  it("appends composeProject as one more part only when set (same as the Go side)", () => {
+    expect(canonicalFs2({ ...golden, composeProject: "shop" })).toBe(`${goldenCanonical}\n4:shop`);
+    expect(canonicalFs2({ ...golden, composeProject: "" })).toBe(goldenCanonical);
+  });
+
   it("builds the pinned golden canonical string (byte-identical to the Go CanonicalFs2)", () => {
     expect(canonicalFs2(golden)).toBe(goldenCanonical);
   });
