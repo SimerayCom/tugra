@@ -56,6 +56,9 @@ export function primaryDomain(app: Pick<ForeignApp, "domains">): ForeignDomain |
   return real.find((d) => d.primary) ?? real[0];
 }
 
+/** The folder a static site is served from. Its root (`/`, `.`) is a place of its own (`.`); only one that was never set is left to Tugra's default (`dist`). */
+const outDir = (v: string | undefined): string | undefined => (v?.trim() ? relPath(v.trim()) ?? "." : undefined);
+
 export function foreignAppToCreateInput(
   app: ForeignApp,
   env: Record<string, string>,
@@ -110,7 +113,7 @@ export function foreignAppToCreateInput(
     input.dockerfilePath = relPath(app.git?.dockerfilePath);
     input.baseDirectory = relPath(app.git?.baseDirectory);
     input.buildCommand = opt(app.buildCommand);
-    input.outputDir = relPath(app.publishDirectory);
+    input.outputDir = outDir(app.publishDirectory);
     if (opts.gitSourceId) input.gitSourceId = opts.gitSourceId; // link a private GitHub-App repo to a connected GitSource
   }
   // Per-variable flags: the source's own (Coolify) mapped onto this app, plus Multiline auto-marked on any value with a
@@ -366,7 +369,7 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
         buildType: build.buildType,
         baseDirectory: relPath(app.git?.baseDirectory) ?? null,
         ...(build.buildType === "DOCKERFILE" ? { dockerfilePath: relPath(app.git?.dockerfilePath) ?? null } : {}),
-        ...(build.buildType === "STATIC" ? { buildCommand: opt(app.buildCommand) ?? null, outputDir: relPath(app.publishDirectory) ?? null } : {}),
+        ...(build.buildType === "STATIC" ? { buildCommand: opt(app.buildCommand) ?? null, outputDir: outDir(app.publishDirectory) ?? null } : {}),
       }),
       gitSubmodules: true,
     });

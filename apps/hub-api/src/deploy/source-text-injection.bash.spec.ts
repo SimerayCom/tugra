@@ -84,6 +84,18 @@ describe("the publish directory of a static site in its Dockerfile", () => {
     expect(copies(null, "/build/out")).toEqual(["COPY build/out /usr/share/nginx/html"]);
     expect(copies("npm run build", "dist")).toEqual(["COPY --from=build /app/dist /usr/share/nginx/html"]);
   });
+  it.each([[null], ["npm run build"]])("a site served from the root of the repository leaves out what is not the site (build command %j)", (cmd) => {
+    for (const root of [".", "./", "/.", "././"]) {
+      const lines = staticDockerfile(cmd, root).split("\n");
+      expect(lines).toContain(cmd ? "COPY --from=build /app/. /usr/share/nginx/html" : "COPY . /usr/share/nginx/html");
+      const rm = lines[lines.findIndex((l) => l.startsWith("COPY") && l.includes("nginx/html")) + 1];
+      expect(rm).toMatch(/^RUN cd \/usr\/share\/nginx\/html && rm -rf /);
+      for (const f of [".git", ".env", "Dockerfile", "Dockerfile.tugra", "tugra-nginx.conf", "docker-compose.yml", "compose.yaml", ".env.*", ".gitmodules"]) expect(rm.split(" ")).toContain(f);
+    }
+    // a pattern or a `..` can reach the root too
+    for (const out of ["*", "./*", "x/.."]) expect(staticDockerfile(cmd, out)).toContain("rm -rf .git .env");
+    expect(staticDockerfile(cmd, "dist")).not.toContain("rm -rf");
+  });
   it.each(["dist ", " dist", "dist\n", "\tdist"])("the space around %j is not part of the name", (out) => {
     expect(copies(null, out)).toEqual(["COPY dist /usr/share/nginx/html"]);
   });

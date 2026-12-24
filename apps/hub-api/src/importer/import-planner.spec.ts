@@ -69,6 +69,12 @@ describe("planImport", () => {
     expect(a3.risks.map((r) => r.code)).toEqual(expect.arrayContaining(["app.buildpack", "app.installCommand"]));
   });
 
+  it("a static site whose build the source finds by itself is said before the import", () => {
+    const at = (extra: object) => planImport({ ...fleet, apps: [{ sourceRef: "s1", name: "site", kind: "git", buildPack: "static", serverRef: "srv1", git: { url: "https://github.com/o/r.git" }, ...extra }] }, opts).items.find((i) => i.itemRef === "app:srv1:s1")!.risks;
+    expect(at({ staticBuildUnknown: true })).toContainEqual(expect.objectContaining({ level: "warn", code: "app.static.build" }));
+    expect(at({}).map((x) => x.code)).not.toContain("app.static.build");
+  });
+
   it("keeps a custom DB image and warns to match the Mongo name; never leaks secret values", () => {
     const d1 = plan.items.find((i) => i.itemRef === "database:srv1:d1")!;
     expect(d1.proposed).toMatchObject({ engine: "POSTGRES", image: "pgvector/pgvector:pg16" });

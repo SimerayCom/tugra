@@ -862,6 +862,12 @@ export function mapApplication(
   ctx: { envs: CoolifyEnv[]; volumes: CoolifyVolume[]; serverRef?: string },
 ): ForeignApp {
   const { kind, buildPack } = mapCoolifyBuildPack(app);
+  // Coolify's own static pack serves the whole base directory and reads neither the publish directory nor a build command. A Nixpacks/Railpack
+  // app marked static serves the root of its build when no directory is set; with no build command either, Nixpacks finds the build itself, which
+  // Tugra's static build does not: that one is left without a directory (never the unbuilt sources), and the plan says so.
+  const staticPack = buildPack === "static" && app.build_pack === "static";
+  const publishRoot = !app.publish_directory?.split("/").some((seg) => seg.trim() !== "" && seg !== ".");
+  const publishDirectory = staticPack ? "." : buildPack === "static" && publishRoot ? (app.build_command?.trim() ? "." : undefined) : app.publish_directory ?? undefined;
   const name = app.docker_registry_image_name ?? undefined;
   const image =
     kind === "image" && name
@@ -924,9 +930,10 @@ export function mapApplication(
     // install/build/start are app build CONFIG required to reproduce the build — carried as-is. Coolify 4.7+ gates them behind
     // read:sensitive (absent from the row otherwise: the fleet warning names it); 4.1.2 to 4.6 show them to any read token.
     installCommand: app.install_command ?? undefined,
-    buildCommand: app.build_command ?? undefined,
+    buildCommand: staticPack ? undefined : app.build_command ?? undefined,
     startCommand: app.start_command ?? undefined,
-    publishDirectory: app.publish_directory ?? undefined,
+    publishDirectory,
+    ...(buildPack === "static" && !staticPack && !app.build_command?.trim() ? { staticBuildUnknown: true as const } : {}),
     // A static site that does not fall back to index.html: Tugra's static builds always do (reported at apply).
     ...(buildPack === "static" && appStaticFlags(app).isSpa === false ? { staticSpa: false } : {}),
     ...(watchPaths.length ? { watchPaths } : {}),

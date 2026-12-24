@@ -1098,9 +1098,12 @@ export function serviceDomainLabels(
 
 /** Generated Dockerfile for a STATIC site: optional node build stage, then nginx. */
 export function staticDockerfile(buildCommand?: string | null, outputDir?: string | null): string {
-  const out = (outputDir?.trim() || "dist").replace(/^\/+/, "");
+  const dir = outputDir?.trim();
+  const out = dir ? dir.split("/").filter((seg) => seg !== "" && seg !== ".").join("/") || "." : "dist";
   // the words of a COPY split at a space: any other path takes the JSON form, where it is one string on one line
   const copy = (from: string) => (/^[\w./@+-]+$/.test(from) ? `${from} /usr/share/nginx/html` : JSON.stringify([from, "/usr/share/nginx/html"]));
+  // the root holds more than the site: the clone's history, its env files, and what the image itself is built from are not served
+  const tidy = out === "." || /[*?[]|(?:^|\/)\.\.(?:\/|$)/.test(out) ? ["RUN cd /usr/share/nginx/html && rm -rf .git .env .env.* .gitmodules .dockerignore Dockerfile Dockerfile.tugra tugra-nginx.conf nginx.conf docker-compose.yml docker-compose.yaml compose.yml compose.yaml"] : [];
   if (buildCommand) {
     return [
       "FROM node:20-alpine AS build",
@@ -1109,6 +1112,7 @@ export function staticDockerfile(buildCommand?: string | null, outputDir?: strin
       `RUN ${buildCommand}`,
       "FROM nginx:alpine",
       `COPY --from=build ${copy(`/app/${out}`)}`,
+      ...tidy,
       "COPY tugra-nginx.conf /etc/nginx/conf.d/default.conf",
     ].join("\n");
   }
@@ -1116,6 +1120,7 @@ export function staticDockerfile(buildCommand?: string | null, outputDir?: strin
   return [
     "FROM nginx:alpine",
     `COPY ${copy(out)}`,
+    ...tidy,
     "COPY tugra-nginx.conf /etc/nginx/conf.d/default.conf",
   ].join("\n");
 }

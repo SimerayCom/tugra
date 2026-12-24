@@ -515,6 +515,32 @@ describe("static site, redirect mode and redis conf (R18 / R19 / R48)", () => {
     expect(mapCoolifyBuildPack({ ...git, build_pack: "railpack", is_static: true })).toEqual({ kind: "git", buildPack: "static" });
   });
 
+  // Coolify's own static pack copies the whole base directory into the web server: it reads neither the publish directory nor a build command
+  it("a static pack app is served from its root, whatever publish directory or build command its row holds", () => {
+    for (const row of [{}, { publish_directory: null }, { publish_directory: "/" }, { publish_directory: "/dist", build_command: "npm run build" }]) {
+      const input = foreignAppToCreateInput(mapApplication({ ...git, build_pack: "static", ...row }, ctx), {}, { serverId: "srv" });
+      expect(input).toMatchObject({ buildType: "STATIC", outputDir: "." });
+      expect(input.buildCommand).toBeUndefined();
+    }
+  });
+
+  it("a built static app with no publish directory is served from the root of its build; with no build command either it is left to say so at its build", () => {
+    const at = (row: object) => foreignAppToCreateInput(mapApplication({ ...git, build_pack: "nixpacks", is_static: true, ...row }, ctx), {}, { serverId: "srv" }).outputDir;
+    expect(at({ build_command: "npm run build", publish_directory: "/" })).toBe(".");
+    expect(at({ build_command: "npm run build", publish_directory: null })).toBe(".");
+    expect(at({ publish_directory: null })).toBeUndefined(); // Nixpacks finds the build itself: Tugra must not publish the unbuilt sources
+    expect(at({ publish_directory: "/" })).toBeUndefined();
+  });
+
+  it("a static app Nixpacks builds with no command of its own is marked, so the plan can say it; one with a command or on the static pack is not", () => {
+    const marked = (row: object) => "staticBuildUnknown" in mapApplication({ ...git, build_pack: "nixpacks", is_static: true, publish_directory: "/dist", ...row }, ctx);
+    expect(marked({})).toBe(true);
+    expect(marked({ build_command: " " })).toBe(true);
+    expect(marked({ build_command: "npm run build" })).toBe(false);
+    expect(marked({ is_static: false })).toBe(false);
+    expect(marked({ build_pack: "static" })).toBe(false);
+  });
+
   it("is_static is ignored for any other pack, for a false flag and for an app without a real repo", () => {
     expect(mapCoolifyBuildPack({ ...git, build_pack: "nixpacks", is_static: false }).buildPack).toBe("nixpacks");
     expect(mapCoolifyBuildPack({ ...git, build_pack: "dockerfile", is_static: true }).buildPack).toBe("dockerfile");

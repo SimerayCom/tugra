@@ -585,7 +585,7 @@ export function mapApplication(app: DokployApplication, serverRef?: string): For
     startCommand: cmd.startCommand,
     containerEntrypoint: cmd.containerEntrypoint,
     containerCommand: cmd.containerCommand,
-    publishDirectory: app.publishDirectory ?? undefined,
+    publishDirectory: app.publishDirectory?.trim() ? app.publishDirectory : buildPack === "static" ? "." : undefined, // Dokploy: `COPY ${publishDirectory || "."}`
     ports: appPorts(app),
     publishedPorts: pub.length ? pub : undefined,
     domains,

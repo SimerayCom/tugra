@@ -1,3 +1,4 @@
+import { foreignAppToCreateInput } from "../apply-map";
 import {
   buildDokployFleet,
   dokployBuildPack,
@@ -189,6 +190,12 @@ describe("buildDokployFleet — assembly, links, secret-free", () => {
 });
 
 describe("dokploy-map — L1 widened fields", () => {
+  it("a static app with no publish directory is served from its build path, as Dokploy does", () => {
+    const at = (o: object) => foreignAppToCreateInput(mapApplication(baseApp({ buildType: "static", owner: "o", repository: "r", ...o })), {}, { serverId: "s" }).outputDir;
+    for (const none of [undefined, null, "", "/", "."]) expect(at({ publishDirectory: none })).toBe(".");
+    expect(at({ publishDirectory: "public" })).toBe("public");
+  });
+
   it("carries autoDeploy, watchPaths, dockerBuildStage (dockerfile only), publishDirectory, buildPath, isStaticSpa (static only), triggerType, dockerContextPath", () => {
     const a = mapApplication(
       baseApp({ buildType: "dockerfile", owner: "o", repository: "r", buildPath: "/svc", autoDeploy: false, watchPaths: ["src/**", " "], dockerBuildStage: "prod", dockerContextPath: "./ctx", triggerType: "tag", isStaticSpa: true, publishDirectory: "dist" }),
