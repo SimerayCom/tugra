@@ -3862,3 +3862,13 @@ describe("images.remove: the agent's catalog operation (protocol v3)", () => {
     expect(ds.imageRemoveOpArgs("abc", ["tugra_abc:v1", null, undefined])).toEqual({ appId: "abc", tags: "tugra_abc:v1", owned: "" });
   });
 });
+
+describe("traefikLabels: a stored domain that is not a hostname", () => {
+  it.each(["a.example.com`) || Host(`panel.example.com", "a.example.com`) || PathPrefix(`/", "a.example.com b.example.com", "a.example.com,b.example.com"])("never reaches a router rule: %s", (domain) => {
+    expect(() => traefikLabels({ id: "app1", name: "web", domain, certType: "le-http" } as unknown as Parameters<typeof traefikLabels>[0])).toThrow(/not a hostname/);
+  });
+  it("an older name outside today's grammar still routes", () => {
+    const rule = traefikLabels({ id: "app1", name: "web", domain: "my_app.example.com", certType: "le-http" } as unknown as Parameters<typeof traefikLabels>[0]);
+    expect(rule.join("\n")).toContain("Host(`my_app.example.com`)");
+  });
+});

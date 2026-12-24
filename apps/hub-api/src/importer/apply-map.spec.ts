@@ -780,3 +780,26 @@ describe("in-repo paths as the source writes them", () => {
     expect(CreateAppSchema.safeParse(foreignAppToCreateInput(git("./../other"), {}, { serverId: "s1" })).success).toBe(false);
   });
 });
+
+describe("a hostname the source holds that is not one", () => {
+  const RULE = "a.example.com`) || Host(`panel.example.com";
+  const d = (host: string, primary = false) => ({ host, https: true, port: 3000, certType: "le-http" as const, primary });
+  const app = (...domains: ReturnType<typeof d>[]) => base({ name: "web", kind: "image", image: "nginx", ports: [3000], domains });
+
+  it("never becomes the app's domain: the next real one does, and the refused one is named", () => {
+    const a = app(d(RULE, true), d("ok.example.com"), d("b.example.com"));
+    expect(foreignAppToCreateInput(a, {}, { serverId: "s" })).toMatchObject({ domain: "ok.example.com", exposeMode: "custom" });
+    const plan = foreignAppToIngressPlan(a);
+    expect(plan.extraDomains).toEqual(["b.example.com"]);
+    expect(plan.unmapped).toEqual([expect.objectContaining({ field: `domain:${RULE} host`, reasonCode: "domain_host_invalid" })]);
+  });
+  it("with no other hostname the app comes without a domain", () => {
+    const input = foreignAppToCreateInput(app(d(RULE, true)), {}, { serverId: "s" });
+    expect(input.domain).toBeUndefined();
+    expect(input.exposeMode).toBe("none");
+    expect(foreignAppToIngressPlan(app(d(RULE, true))).unmapped).toHaveLength(1);
+  });
+  it("a trailing dot or a space around a real hostname is not a refusal", () => {
+    expect(foreignAppToCreateInput(app(d(" web.example.com. ", true)), {}, { serverId: "s" }).domain).toBe("web.example.com");
+  });
+});

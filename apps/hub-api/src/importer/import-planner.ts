@@ -13,7 +13,7 @@ import type {
 } from "./foreign-fleet";
 import { mapBuildPack } from "./buildpack-map";
 import { validContainerPrefix } from "./container-prefix";
-import { foreignAppToIngressPlan, foreignAppToVolumes } from "./apply-map";
+import { foreignAppToIngressPlan, primaryDomain, foreignAppToVolumes } from "./apply-map";
 import { transformServiceCompose, type ServiceTransformResult } from "./import-service-map";
 import type { ForeignService } from "./foreign-fleet";
 import { TEMPLATES } from "../templates/catalog";
@@ -151,7 +151,7 @@ function planDatabase(db: ForeignDb, tree?: ImportRisk, volumeMode = false, sour
  */
 function multiDomainRisk(app: ForeignApp, domains: NonNullable<ForeignApp["domains"]>): ImportRisk {
   const lc = (h: string): string => h.trim().replace(/\.+$/, "").toLowerCase();
-  const primary = domains.find((d) => d.primary) ?? domains[0];
+  const primary = primaryDomain(app) ?? domains[0];
   let ingress: ReturnType<typeof foreignAppToIngressPlan>;
   try {
     ingress = foreignAppToIngressPlan(app);
@@ -270,7 +270,7 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
       // the commit fields stay out of the plan (and its hash): the running commit changes with every deploy at the source, and a plan bound by a run
       // must read the same until the source's configuration changes
       git: app.git ? gitOfPlan(app.git) : null,
-      domain: domains.find((d) => d.primary)?.host ?? domains[0]?.host ?? null,
+      domain: primaryDomain(app)?.host ?? null,
       ports: app.ports ?? [],
       envCount: (app.env ?? []).length, // count only — values are never in the plan
       replicas: app.replicas ?? 1,

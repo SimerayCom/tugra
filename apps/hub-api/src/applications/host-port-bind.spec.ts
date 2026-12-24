@@ -89,3 +89,13 @@ describe("config snapshot: host port bind", () => {
     expect(buildConfigSnapshot({ ...spec, hostPort: null, hostPortLoopback: true })).not.toHaveProperty("hostPortBind");
   });
 });
+
+describe("CreateAppSchema.domain", () => {
+  const app = { name: "web", serverId: "s1", image: "nginx" };
+  it("accepts a hostname, trimmed", () => {
+    expect(CreateAppSchema.parse({ ...app, domain: " web.example.com " }).domain).toBe("web.example.com");
+  });
+  it.each(["a.example.com`) || Host(`panel.example.com", "a.example.com`) || PathPrefix(`/", "https://a.example.com", "a.example.com/x", "a b.example.com", "localhost", `${"a".repeat(250)}.com`])("refuses %s, as the domain setting does", (domain) => {
+    expect(CreateAppSchema.safeParse({ ...app, domain }).success).toBe(false);
+  });
+});

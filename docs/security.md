@@ -171,6 +171,16 @@ Every container Tugra runs for an app shares Docker networks with other apps and
   as a compose service name, hostname, link or network alias, or through the Docker options `--hostname`, `-h`, `--network-alias`,
   `--link`, `--name` or the `alias=` field of `--network`, and a compose `container_name` is held to the same rule. The rule cannot be
   excused by an exception or a grace window.
+- **What an app's Docker options may not do.** The free-form Docker options of an app refuse `--device`, host namespaces, `--privileged`,
+  the Docker socket (`--use-api-socket` included), system folders (`/etc`, `/root`, `/home`, `/var` and the like), relative mount sources,
+  volume driver options, `--cidfile`, a `--security-opt` that turns confinement off, reads a seccomp profile from a file or changes the
+  SELinux type, a volume whose name starts with `tugra-` / `tugra_` unless it is the app's own, another app's private image, a word that
+  belongs to no flag, and Tugra-managed networks other than the ones an app reaches through its own settings. The check runs when the
+  options are saved and again at every deploy, so options stored earlier that it refuses stop the next deploy with the reason (a clone that
+  names a volume of the app it came from included). Only the instance owner can allow this class for an app, with the *Allow privileged host
+  options and raw sockets* setting. What stays allowed is a trust decision: any other volume name (volumes Tugra did not create carry no
+  owner Tugra could check) and any host folder outside the system folders. On a shared server, give the app configuration permission only to
+  people you trust with its files.
 - **Names must be plain ASCII.** Every name an app hands Docker (service, container and network names, hostnames, domain and DNS search
   names, network aliases, both halves of a link, extra-hosts hosts, `network_mode` targets and label keys) may only use ASCII letters,
   digits, `.`, `_` and `-` (label keys: printable ASCII). Docker reads these values with Go's Unicode rules and Tugra's checks run in

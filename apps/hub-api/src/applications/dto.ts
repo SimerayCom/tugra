@@ -63,6 +63,9 @@ export const BASE_DIR = REPO_PATH.refine(
 // no `..`, no shell metacharacters) that must name a YAML file. Defaulted to docker-compose.yml server-side.
 export const COMPOSE_PATH = REPO_PATH.refine((s) => /\.ya?ml$/i.test(s), "compose path must end in .yml or .yaml");
 
+// Lenient hostname: labels split by dots, at least one dot, no scheme/port/path.
+export const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
+
 export const CreateAppSchema = z
   .object({
     name: z.string().min(1),
@@ -105,7 +108,7 @@ export const CreateAppSchema = z
     // Where hostPort is published: every interface (default) or 127.0.0.1 only ("This server only"). See SetHostPortBindSchema.
     hostPortBind: z.enum(["public", "loopback"]).optional(),
     containerPort: z.number().int().min(1).max(65535).optional(),
-    domain: z.string().min(1).optional(),
+    domain: z.string().trim().min(1).max(253).regex(DOMAIN_RE, "invalid domain").optional(),
     https: z.boolean().optional(),
     exposeMode: z.enum(["magic", "port", "none", "custom"]).optional(),
     tags: z.array(z.string().max(40)).max(50).optional(),
@@ -910,8 +913,6 @@ export const SetContainerPortSchema = z.object({
 }).strict();
 export type SetContainerPortInput = z.infer<typeof SetContainerPortSchema>;
 
-// Lenient hostname: labels split by dots, at least one dot, no scheme/port/path.
-export const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 export const SetDomainSchema = z.object({
   domain: z.string().trim().min(1).max(253).regex(DOMAIN_RE, "invalid domain").nullable(),
 });

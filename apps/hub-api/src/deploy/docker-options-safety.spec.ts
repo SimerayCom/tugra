@@ -278,3 +278,96 @@ describe("assertSafeDockerOptions — owner-approved proxy labels", () => {
     expect(() => assertSafeDockerOptions("-v /:/host", { allowProxyLabels: true })).toThrow();
   });
 });
+
+describe("assertSafeDockerOptions: the ways around the mount, socket and network rules", () => {
+  const refused = (raw: string, why: RegExp) => expect(() => assertSafeDockerOptions(raw, { appId: "app1" })).toThrow(why);
+  const accepted = (raw: string) => expect(() => assertSafeDockerOptions(raw, { appId: "app1" })).not.toThrow();
+
+  it("a --mount volume cannot carry driver options (type=none,o=bind binds any host path)", () => {
+    refused("--mount type=volume,dst=/host,volume-opt=type=none,volume-opt=o=bind,volume-opt=device=/", /volume-opt/);
+    refused("--mount 'type=volume,src=v,dst=/host,\"volume-opt=o=bind\"'", /volume-opt/);
+    refused("--mount type=volume,src=v,dst=/x,Volume-Opt=device=/etc", /volume-opt/);
+    refused("--mount type=volume,src=v,dst=/x,volume-driver=nfs", /volume-driver/);
+    accepted("--mount type=volume,src=v,dst=/x,volume-driver=local,volume-nocopy,readonly");
+  });
+
+  it("a --mount is read as the CSV record Docker reads: a quoted field is still a source", () => {
+    refused("--mount 'type=bind,\"source=/\",dst=/host'", /sensitive host path/);
+    refused("--mount 'type=bind,\"src=/var/run/docker.sock\",dst=/s'", /docker socket/);
+    refused("--mount 'type=bind,\"source=/etc/a,b\",dst=/host'", /sensitive host path/);
+    refused("--mount 'type=bind,source=\"/mnt/x\",dst=/host'", /not one Docker accepts/);
+    refused("--mount type=bind,sourcé=/etc,dst=/x", /not one Docker accepts/);
+    refused("--mount type=bind,origin=/mnt/x,dst=/x", /not one Docker accepts/);
+    accepted("--mount 'type=bind,\"source=/mnt/a,b\",dst=/x'");
+    accepted("--mount type=tmpfs,destination=/tmp/x,tmpfs-size=64m,tmpfs-mode=1777");
+  });
+
+  it("a named volume of Tugra or of another app is refused, the app's own is accepted", () => {
+    for (const v of ["tugra-agent-data", "tugra_tugra_pg", "tugra_tugra-agent-data", "tugra_appv_app2_data", "tugra_dbv_db1", "TUGRA_dbv_db1", "tugra_appv_app1", "tugra_appv_app10_data"]) {
+      refused(`-v ${v}:/x`, /belongs to Tugra or to another app/);
+      refused(`--volume=${v}:/x:ro`, /belongs to Tugra or to another app/);
+      refused(`--mount type=volume,source=${v},target=/x`, /belongs to Tugra or to another app/);
+    }
+    accepted("-v tugra_appv_app1_data:/x");
+    accepted("--mount type=volume,src=tugra_appv_app1_data,dst=/x");
+    accepted("-v shared-cache:/cache -v /mnt/media:/media:ro -v /anonymous");
+    // without the app's id nothing under the reserved prefix can be the app's own
+    expect(() => assertSafeDockerOptions("-v tugra_appv_app1_data:/x")).toThrow(/belongs to Tugra or to another app/);
+  });
+
+  it("a source is an absolute host path or a plain volume name: Docker resolves a relative one from the agent's own directory, which is /", () => {
+    for (const src of ["./var/run", "./run", "./etc", "./root", "./var/lib/docker/volumes", "./data", ".hidden", "~/x", "data/sub", "vol$x"]) {
+      refused(`-v ${src}:/h`, /absolute host path|sensitive host path/);
+      refused(`-itv${src}:/h`, /absolute host path|sensitive host path/);
+      refused(`--mount type=bind,source=${src},target=/h`, /absolute host path|sensitive host path/);
+    }
+    refused("--mount type=image,type=bind,src=./etc,dst=/h", /absolute host path/);
+    accepted("--mount type=image,source=registry.example.com/team/assets:1.2,target=/assets");
+    for (const img of ["tugra_app2:v1", "docker.io/library/tugra_app2:v1", "localhost/tugra_app2:v1", "sha256:0123456789ab"]) {
+      refused(`--mount type=image,source=${img},target=/x`, /private image/);
+    }
+    accepted("--mount type=image,source=tugra_app1:v1,target=/x");
+  });
+
+  it("a flag left without its value is refused: Docker would give it what Tugra writes next, down to the app's own image", () => {
+    for (const raw of ["-e", "--label", "-p 80:80 --entrypoint", "--network mynet -e", "-ite", "--init --memory", "--"]) refused(raw, /has no value/);
+    accepted("--init");
+    accepted("-it");
+    accepted("--entrypoint=");
+  });
+
+  it("a word that belongs to no flag is refused: Docker would run it as the image, in place of the app's own", () => {
+    for (const raw of ["alpine", "tugra_app2:v1", "--init tugra_app2:v1", "-d alpine sh", "-it alpine", "--read-only=true alpine", "--memory 512m alpine", "-e A=1 alpine", "-eA=1 alpine", "--entrypoint sh alpine", "-- alpine", "--env --foo alpine"]) {
+      refused(raw, /belongs to no flag/);
+    }
+    accepted("--memory 512m --cpus 1.5 -e A=1 -eB=2 -u 1000:1000 --init --read-only --rm=false -itd --log-opt max-size=10m --entrypoint sh --ulimit nofile=1024 --tmpfs /tmp --stop-timeout 30 --gpus all");
+  });
+
+  it("the flags that hand over the Docker API, write a host file or replace the confinement are refused", () => {
+    refused("--use-api-socket", /--use-api-socket/);
+    refused("--use-api-socket=true", /--use-api-socket/);
+    refused("--cidfile /mnt/x", /--cidfile/);
+    refused("--cidfile=/etc/cron.d/x", /--cidfile/);
+    refused("--volume-driver rclone -v a:/b", /--volume-driver/);
+    refused("--security-opt seccomp=/mnt/allow-all.json", /security-opt/);
+    refused("--security-opt seccomp:/mnt/allow-all.json", /security-opt/);
+    refused("--security-opt label=type:spc_t", /security-opt/);
+    refused("--security-opt writable-cgroups=true", /security-opt/);
+    accepted("--volume-driver local");
+    accepted("--security-opt no-new-privileges --security-opt no-new-privileges:true --security-opt seccomp=builtin --security-opt apparmor=docker-default --security-opt label=level:s0:c1,c2");
+  });
+
+  it("a Tugra-managed network cannot be joined by name, the ones an app reaches through its own settings can", () => {
+    for (const n of ["tugra_default", "tugra-panel", "tugra_app2_default", "TUGRA_default", "tugra-swarm"]) {
+      refused(`--network ${n}`, /Tugra-managed network/);
+      refused(`--net=name=${n},alias=web`, /Tugra-managed network/);
+    }
+    for (const n of ["tugra-apps", "tugra-net", "tugra-proxy", "mynet", "bridge", "none"]) accepted(`--network ${n}`);
+  });
+
+  it("the instance owner's opt-in still covers the whole host-level class", () => {
+    for (const raw of ["--use-api-socket", "--cidfile=/run/x", "-v tugra-agent-data:/x", "--network tugra_default", "--security-opt seccomp=/x.json", "--mount type=volume,dst=/h,volume-opt=type=none,volume-opt=o=bind,volume-opt=device=/", "--volume-driver nfs", "alpine"]) {
+      expect(() => assertSafeDockerOptions(raw, { allowPrivileged: true })).not.toThrow();
+    }
+  });
+});

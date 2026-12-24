@@ -1,9 +1,10 @@
 import { BadRequestException } from "@nestjs/common";
 import { SAFE_CAPS, isSensitivePath } from "./compose-safety";
 import { tokenizeDockerOptions, type HostMount } from "./deploy-script";
+import { foreignOwnedImage } from "./owned-image";
 import { LABEL_NAMESPACE_WHY, reservedLabelNamespace } from "./label-namespaces";
-import { isPlainName, PLAIN_NAME_WHY, RESERVED_NAME_WHY, showName, tenantNameProblem } from "./reserved-names";
-import { DockerOptionSyntaxError, dockerFlagNameUse, parseNetworkOpt } from "./docker-run-names";
+import { isPlainName, isReservedName, PLAIN_NAME_WHY, RESERVED_NAME_WHY, showName, tenantNameProblem } from "./reserved-names";
+import { DockerOptionSyntaxError, dockerFlagNameUse, parseMountOpt, parseNetworkOpt } from "./docker-run-names";
 
 /** Max host bind-mounts per app — a sane cap so one app can't attach an unbounded number of host dirs. */
 export const MAX_HOST_MOUNTS = 20;
@@ -48,7 +49,7 @@ export function validateHostMounts(mounts: unknown): HostMount[] {
 const VALUE_FLAGS = new Set([
   "-v", "--volume", "--volumes-from", "--mount", "--device", "--device-cgroup-rule", "--cap-add",
   "--network", "--net", "--pid", "--ipc", "--uts", "--userns", "--cgroupns",
-  "--security-opt", "--cgroup-parent", "--label", "-l",
+  "--security-opt", "--cgroup-parent", "--label", "-l", "--volume-driver",
   // names the container answers to (see reserved-names.ts)
   "--hostname", "-h", "--network-alias", "--net-alias", "--link", "--add-host", "--domainname", "--dns-search",
 ]);
@@ -70,10 +71,41 @@ function isDockerSock(source: string): boolean {
   return source === "/var/run/docker.sock" || source === "/run/docker.sock" || /(^|\/)docker\.sock$/.test(source);
 }
 
-function checkVolumeSource(source: string, what: string): void {
+/** What a refusal of a host-level option says about the way out. */
+const OWNER_ONLY = "only the instance owner can allow host-level options for an app";
+
+/**
+ * The source of a `-v` or a `--mount`: an absolute host path (never a sensitive one) or a plain volume name, nothing else. A relative path
+ * (`./etc`) is refused: `docker run` resolves it from the directory the agent runs in, which is `/` (isSensitivePath accepts it because in
+ * a compose file it is relative to the app's own folder). A named volume under the reserved prefix
+ * holds the data of Tugra itself (the agent's key, the panel's database) or of another app or database; the only one an app may name is
+ * its own (`tugra_appv_<app id>_<name>`, see appVolumeName).
+ */
+function checkVolumeSource(source: string, what: string, appId?: string): void {
   if (!source) return;
   if (isDockerSock(source)) throw disallowed("docker socket bind");
   if (isSensitivePath(source)) throw disallowed(`${what} of sensitive host path ${source}`);
+  if (!source.startsWith("/") && !isPlainName(source)) {
+    throw disallowed(`${what} source "${showName(source)}" must be an absolute host path or a volume name`);
+  }
+  if (isReservedName(source) && !(appId && source.startsWith(`tugra_appv_${appId}_`))) {
+    throw disallowed(`${what} of the volume "${showName(source)}", which belongs to Tugra or to another app (${OWNER_ONLY})`);
+  }
+}
+
+/** The Tugra networks an app reaches through its own settings anyway (the shared app bridge, the managed-database network, the proxy's). */
+const APP_REACHABLE_NETWORKS: ReadonlySet<string> = new Set(["tugra-apps", "tugra-net", "tugra-proxy"]);
+
+/**
+ * `--security-opt` values that replace or loosen the confinement Docker applies: the profile set to unconfined, SELinux labelling turned
+ * off or given another type, a seccomp profile read from a file (it can allow everything), a writable cgroup tree.
+ */
+function loosensConfinement(val: string): boolean {
+  return (
+    /(seccomp|apparmor|systempaths)\s*[:=]\s*unconfined|label\s*[:=]\s*(disable|type\s*[:=])/i.test(val) ||
+    /^\s*seccomp\s*[:=](?!\s*builtin\s*$)/i.test(val) ||
+    /^\s*writable-cgroups\b(?!\s*[:=]\s*false\s*$)/i.test(val)
+  );
 }
 
 function reservedFlag(flag: string): BadRequestException {
@@ -143,6 +175,34 @@ function* walkFlags(tokens: string[]): Generator<{ name: string; val: string }> 
   }
 }
 
+/** The `docker run` flags that take no value (docker/cli opts.go, create.go, run.go); every other long flag owns the word after it. */
+const BOOL_LONG: ReadonlySet<string> = new Set([
+  "--detach", "--interactive", "--tty", "--rm", "--read-only", "--privileged", "--publish-all", "--init", "--no-healthcheck",
+  "--oom-kill-disable", "--quiet", "--sig-proxy", "--disable-content-trust", "--use-api-socket", "--help",
+]);
+
+/**
+ * What is wrong with the options read as pflag reads them (a value flag owns the next word whatever it looks like), or null: a word that
+ * belongs to no flag (Docker takes it as the image to run, and the app's own image as its command), or a last flag without its value
+ * (Docker gives it the next thing Tugra writes on the command line, down to the image).
+ */
+function commandLineProblem(tokens: string[]): string | null {
+  const stray = (word: string) => `the word "${showName(word)}" belongs to no flag (Docker would run it as the image; ${OWNER_ONLY})`;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok !== "--" && (!tok.startsWith("-") || tok === "-")) return stray(tok);
+    if (tok === "--" && i + 1 < tokens.length) return stray(tokens[i + 1]);
+    let needsNext: boolean;
+    if (tok.startsWith("--")) needsNext = !tok.includes("=") && !BOOL_LONG.has(tok);
+    else {
+      const at = [...tok.slice(1)].findIndex((ch) => !BOOL_SHORTS.has(ch));
+      needsNext = at !== -1 && at === tok.length - 2; // the value flag ends the cluster: its value is the next word
+    }
+    if (needsNext && ++i >= tokens.length) return `${showName(tok)} has no value`;
+  }
+  return null;
+}
+
 function tokenizeOrThrow(raw: string): string[] {
   try {
     return tokenizeDockerOptions(raw);
@@ -165,7 +225,7 @@ export function dockerOptionLabels(raw: string | null | undefined): { key: strin
   return out;
 }
 
-export function assertSafeDockerOptions(raw: string | null | undefined, opts: { allowPrivileged?: boolean; allowProxyLabels?: boolean } = {}): void {
+export function assertSafeDockerOptions(raw: string | null | undefined, opts: { allowPrivileged?: boolean; allowProxyLabels?: boolean; appId?: string } = {}): void {
   if (!raw || !raw.trim()) return;
   // Host-escape / privilege class is RELAXED only when the INSTANCE OWNER opted this app in
   // (Application.allowPrivilegedDockerOptions). The owner owns the box, so --privileged/--device/--cap-add/
@@ -178,6 +238,7 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
   const odd = INVISIBLE_OR_CONTROL.exec(raw);
   if (odd) throw disallowed(`a control or invisible character (${showName(odd[0])}) is not accepted in Docker options`);
   const tokens = tokenizeOrThrow(raw);
+  const lineProblem = allow ? null : commandLineProblem(tokens);
 
   for (const { name, val } of walkFlags(tokens)) {
     if (name.startsWith("--") && name !== "--" && !LONG_FLAG_NAME.test(name)) throw disallowed(`"${showName(name)}" is not a Docker flag name`);
@@ -227,8 +288,21 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
         if (allow) break;
         // `--network name=host` is the host network just like `--network host`: the namespace is judged on what Docker resolves
         if (dangerousNamespace(target) || dangerousNamespace(val)) throw disallowed(`${name} host/container`);
+        // the panel's own networks (its database and Redis sit on one) and another app's compose network are not joinable by name
+        if (isReservedName(target) && !APP_REACHABLE_NETWORKS.has(target)) {
+          throw disallowed(`${name} "${showName(target)}" is a Tugra-managed network (${OWNER_ONLY})`);
+        }
         break;
       }
+      case "--use-api-socket":
+        if (allow) break;
+        throw disallowed(`--use-api-socket (hands the Docker API, and with it the server, to the container; ${OWNER_ONLY})`);
+      case "--cidfile":
+        if (allow) break;
+        throw disallowed(`--cidfile (writes a file on the server; ${OWNER_ONLY})`);
+      case "--volume-driver":
+        if (allow || val.trim() === "local") break;
+        throw disallowed(`--volume-driver (a volume driver can reach any storage of the server; ${OWNER_ONLY})`);
       case "--pid":
       case "--ipc":
       case "--uts":
@@ -259,26 +333,36 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
       case "-v":
       case "--volume":
         if (allow) break;
-        // short syntax: source[:target[:opts]] — a bare name (no leading /) is a named volume (safe).
-        checkVolumeSource(val.split(":")[0], "bind");
+        // short syntax: source[:target[:opts]] (a lone path is an anonymous volume at that path)
+        checkVolumeSource(val.split(":")[0], "bind", opts.appId);
         break;
       case "--mount": {
         if (allow) break;
-        // CSV key=value list. The `type=` field is NOT trusted to decide whether to check: it can be cased
-        // (Type=bind), duplicated (type=volume,type=bind) or omitted to dodge a type-gated check. Instead
-        // check EVERY source/src value (case-insensitive, quote-tolerant) with checkVolumeSource — a named
-        // volume isn't an absolute path so it no-ops, while any bind of a sensitive host path / docker.sock
-        // throws regardless of the declared type.
-        const re = /(?:^|,)\s*(?:source|src)\s*=\s*"?([^,"]*)"?/gi;
-        let m: RegExpExecArray | null;
-        while ((m = re.exec(val)) !== null) checkVolumeSource(m[1].trim(), "mount");
+        // Read as Docker reads it (one CSV record: `"source=/"` in quotes is a source too), and every field is judged: the `type=` field is
+        // NOT trusted to decide whether to check (it can be cased, repeated or left out).
+        let fields: { key: string; value: string }[];
+        try {
+          fields = parseMountOpt(val);
+        } catch (e) {
+          if (e instanceof DockerOptionSyntaxError) throw disallowed(`--mount value is not one Docker accepts (${e.message})`);
+          throw e;
+        }
+        // the last `type=` wins, as in Docker; an image reference is neither a path nor a volume name
+        const image = fields.filter((f) => f.key === "type").pop()?.value.toLowerCase() === "image";
+        for (const f of fields) {
+          if (f.key === "source" || f.key === "src") {
+            if (!image) checkVolumeSource(f.value, "mount", opts.appId);
+            else if (foreignOwnedImage(f.value, opts.appId ?? null)) throw disallowed(`--mount of the private image "${showName(f.value)}" of Tugra or of another app (${OWNER_ONLY})`);
+          }
+          // `type=none,o=bind,device=/` as driver options of the local driver IS a bind of any host path
+          if (f.key === "volume-opt") throw disallowed(`--mount volume-opt (a volume driver option can bind any host path; ${OWNER_ONLY})`);
+          if (f.key === "volume-driver" && f.value !== "local") throw disallowed(`--mount volume-driver (a volume driver can reach any storage of the server; ${OWNER_ONLY})`);
+        }
         break;
       }
       case "--security-opt":
         if (allow) break;
-        if (/(seccomp|apparmor|systempaths)\s*[:=]\s*unconfined|label\s*[:=]\s*disable/i.test(val)) {
-          throw disallowed("--security-opt disabling confinement");
-        }
+        if (loosensConfinement(val)) throw disallowed(`--security-opt disabling confinement (${OWNER_ONLY})`);
         break;
       // ---- Tugra-integrity / cross-tenant class: ALWAYS blocked, even with `allow` ----
       case "--label":
@@ -318,4 +402,5 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
         throw disallowed("--env-file (could read an arbitrary host file into the container env)");
     }
   }
+  if (lineProblem !== null) throw disallowed(lineProblem);
 }

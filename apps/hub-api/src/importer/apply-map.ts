@@ -1,7 +1,7 @@
 import { isReservedName } from "../deploy/reserved-names";
 import type { CreateDatabaseInput } from "../databases/dto";
 import type { CreateAppInput, SetBuildInput, SetContainerCommandInput, SetCustomLabelsInput, SetHealthCheckInput, SetLimitsInput, SetRestartPolicyInput } from "../applications/dto";
-import { INLINE_DOCKERFILE_MAX, SetBuildSchema, SetContainerCommandSchema, SetCustomLabelsSchema, SetDomainOptionsSchema, SetExtraDomainsSchema, SetHealthCheckSchema, SetLimitsSchema, SetRedirectsSchema, SetRestartPolicySchema, SetVolumesSchema, SetWatchPathsSchema, inlineDockerfileProblem } from "../applications/dto";
+import { DOMAIN_RE, INLINE_DOCKERFILE_MAX, SetBuildSchema, SetContainerCommandSchema, SetCustomLabelsSchema, SetDomainOptionsSchema, SetExtraDomainsSchema, SetHealthCheckSchema, SetLimitsSchema, SetRedirectsSchema, SetRestartPolicySchema, SetVolumesSchema, SetWatchPathsSchema, inlineDockerfileProblem } from "../applications/dto";
 import type { AppVolume } from "../deploy/deploy-script";
 import { CUSTOM_LABEL_KEY_RE, CUSTOM_LABEL_LIMITS, reservedLabelNamespace } from "../deploy/label-namespaces";
 import type { ImportReasonCode } from "@tugra/shared";
@@ -48,6 +48,14 @@ const relPath = (v: string | undefined): string | undefined => {
   return v.split("/").filter((seg) => seg !== "" && seg !== ".").join("/") || undefined;
 };
 
+const hostOf = (d: ForeignDomain): string => d.host.trim().replace(/\.+$/, "");
+
+/** The domain an imported app is created with: the source's primary, or its first other one, that is a hostname at all. */
+export function primaryDomain(app: Pick<ForeignApp, "domains">): ForeignDomain | undefined {
+  const real = (app.domains ?? []).filter((d) => hostOf(d).length <= 253 && DOMAIN_RE.test(hostOf(d)));
+  return real.find((d) => d.primary) ?? real[0];
+}
+
 export function foreignAppToCreateInput(
   app: ForeignApp,
   env: Record<string, string>,
@@ -57,7 +65,7 @@ export function foreignAppToCreateInput(
   mappedFlags?: ReturnType<typeof mapSourceEnvFlags>,
 ): CreateAppInput {
   const build = mapBuildPack(app); // { source: IMAGE|GIT|COMPOSE, buildType? }
-  const domain = (app.domains ?? []).find((d) => d.primary) ?? (app.domains ?? [])[0];
+  const domain = primaryDomain(app);
   // What the source's runtime added to the container (Coolify's PORT / HOST / COOLIFY_*): only where the user's own env has no such name
   const runtime = build.source === "COMPOSE" ? [] : (app.runtimeEnv ?? []).filter((e) => !Object.prototype.hasOwnProperty.call(env, e.key));
   if (runtime.length) env = { ...env, ...Object.fromEntries(runtime.map((e) => [e.key, e.value])) };
@@ -71,7 +79,7 @@ export function foreignAppToCreateInput(
     deploy: false,
     tags: ["imported", ...(opts.sourceTag ? [opts.sourceTag] : [])],
     containerPort: app.ports?.[0],
-    domain: opts.serviceImport ? undefined : domain?.host,
+    domain: opts.serviceImport || !domain ? undefined : hostOf(domain),
     https: opts.serviceImport ? undefined : domain?.https,
     exposeMode: opts.serviceImport ? "none" : domain ? "custom" : "none",
   };
@@ -484,7 +492,7 @@ export function foreignAppToIngressPlan(app: ForeignApp, opts?: { noPrimary?: bo
   const domains = app.domains ?? [];
   // `noPrimary` (a service import): there is no create-time primary, so EVERY domain with a service binding and a port
   // becomes a service-domain row (otherwise the first would be picked as an unrouted primary and silently dropped).
-  const primary = opts?.noPrimary ? undefined : domains.find((d) => d.primary) ?? domains[0]; // same pick as foreignAppToCreateInput
+  const primary = opts?.noPrimary ? undefined : primaryDomain(app); // same pick as foreignAppToCreateInput; a host that is none is reported below
   const lc = (h: string) => h.trim().replace(/\.+$/, "").toLowerCase();
   const primaryHost = primary ? lc(primary.host) : undefined;
   const primaryBase = primaryHost?.replace(/^www\./, "");
@@ -521,8 +529,9 @@ export function foreignAppToIngressPlan(app: ForeignApp, opts?: { noPrimary?: bo
 
   // ── Canonical host: the source's www / bare redirect (or serve-both mode) becomes Tugra's own canonical-host redirect on the primary domain
   //    (it answers for both names and sends the other one to the chosen one). No primary host = nothing to redirect, no note.
-  if (app.domainRedirect && primaryHost) {
+  if (app.domainRedirect && domains.length) {
     const carriable =
+      primaryHost !== undefined &&
       !isGeneratedHost(primaryHost) &&
       CUTOVER_HOSTNAME_RE.test(primaryBase ?? "") &&
       !(isCompose && primary?.serviceRef) &&

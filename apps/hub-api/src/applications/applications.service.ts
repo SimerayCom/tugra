@@ -67,7 +67,7 @@ import { MOVE_SHA_RE, isGitSourced, moveForwardKeyId, movePrebuildEligible, move
 import { moveImagePull } from "./move-image-pin";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names";
 import type { SetPlacementInput } from "./dto";
-import { PlacementConstraintSchema } from "./dto";
+import { DOMAIN_RE, PlacementConstraintSchema } from "./dto";
 import { serviceName, parseServiceTasks, parseSwarmTasks, parseServiceImageDigest, type SwarmTask } from "../deploy/service-script";
 import { MonitorsService } from "../monitors/monitors.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -660,6 +660,9 @@ export class ApplicationsService {
    */
   private async assertDomainNotReserved(domain: string | null | undefined): Promise<void> {
     if (!domain) return;
+    // The name is written into the proxy's routing rule, so what is not a hostname could add a route for someone else's. The request
+    // schemas refuse it too, but an import from another panel calls the service directly.
+    if (domain.length > 253 || !DOMAIN_RE.test(domain.replace(/\.$/, ""))) throw new BadRequestException("invalid domain");
     // Fail-OPEN: any resolution hiccup (a partial test module, a missing provider) must not block a
     // legitimate domain change — it just means "nothing reserved". Only a genuine collision throws.
     let panelDomain: string | null = null;
@@ -1532,7 +1535,7 @@ export class ApplicationsService {
     if (app.source !== "GIT") return { built: false, reason: "not-git" };
     if (app.clusterId) return { built: false, reason: "swarm" };
     if (app.buildServerId) return { built: false, reason: "build-server" };
-    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
+    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
     this.assertStoredCustomLabels(app);
     const spec = this.toSpec(app);
     spec.markNonce = randomBytes(16).toString("hex"); // its own build cgroup: two early builds never share the `prebuild` version's
@@ -3137,7 +3140,7 @@ export class ApplicationsService {
       // Fail-closed: re-validate the STORED dockerOptions against the app's CURRENT privileged flag on every
       // deploy. If the owner revoked the override (or a path stored privileged options without the flag), the
       // deploy fails here instead of silently running --privileged/host binds again. No-op for COMPOSE/null.
-      assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
+      assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
       assertNoProxyNetworkAddress(app, app.dockerOptions); // a domained app's first network is the proxy's: no tenant-chosen address there
       if (app.source === "IMAGE" && app.image && foreignOwnedImage(app.image, app.id)) {
         throw new BadRequestException("this image is in a Tugra-owned local namespace (the private image of the hub or of another app): use an image from a registry");
@@ -3785,7 +3788,7 @@ export class ApplicationsService {
     // Fail-closed, same as executeDeploy: a rollback re-runs the stored dockerOptions via `docker run`, so
     // re-validate them against the app's CURRENT privileged flag (covers the classic AND swarm paths, since
     // the clusterId branch below is reached only after this). A revoked override can never run here.
-    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
+    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
     this.assertStoredCustomLabels(app);
     const target = await this.prisma.deployment.findFirst({
       where: { id: targetDeploymentId, appId: id, status: "SUCCESS" },
@@ -3817,7 +3820,7 @@ export class ApplicationsService {
       return prior;
     }
     await this.ensureNoActiveDeploy(appId);
-    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
+    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
     this.assertStoredCustomLabels(app);
     const target = await this.prisma.deployment.findFirst({ where: { id: targetDeploymentId, appId, status: "SUCCESS" } });
     const plan = await this.resolveRollbackSource(app, target);
@@ -4409,7 +4412,7 @@ export class ApplicationsService {
   async buildLocalRunScript(appId: string, version: string): Promise<string> {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) throw new NotFoundException("application not found");
-    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
+    assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
     this.assertStoredCustomLabels(app);
     const spec = this.toSpec(app);
     await this.attachNetworkGrants(app, spec);
@@ -5169,7 +5172,7 @@ export class ApplicationsService {
     // non-allowlisted --cap-add) — UNLESS the instance owner opted this app in (flag read from the DB row,
     // never the request, so a member can't self-grant). The traefik.*/--name/--env-file blocks still apply.
     // Shell-injection itself is neutralized at deploy time by dockerOptionsArgs.
-    assertSafeDockerOptions(dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels });
+    assertSafeDockerOptions(dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
     assertNoProxyNetworkAddress(app, dockerOptions);
     // A DB-network-linked app manages its own --network; a conflicting one here would be ambiguous.
     if (app.dbNetwork && hasNetworkOpt(dockerOptions)) {
@@ -5285,7 +5288,7 @@ export class ApplicationsService {
     if (!allow && app.dockerOptions) {
       try {
         // strict for the privileged class; the proxy-label grant is a separate switch and still counts
-        assertSafeDockerOptions(app.dockerOptions, { allowProxyLabels: app.allowProxyLabels });
+        assertSafeDockerOptions(app.dockerOptions, { allowProxyLabels: app.allowProxyLabels, appId: app.id });
       } catch {
         clearedOptions = true; // they're privileged → clear them so a later redeploy can't run them
       }
@@ -5309,7 +5312,7 @@ export class ApplicationsService {
     let clearedOptions = false;
     if (!allow && app.dockerOptions) {
       try {
-        assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
+        assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, appId: app.id });
       } catch {
         clearedOptions = true;
       }

@@ -359,6 +359,7 @@ describe("ApplicationsService", () => {
     const submitDeploy = jest
       .spyOn(svc as unknown as WithSubmitDeploy, "submitDeploy")
       .mockResolvedValue(undefined);
+    await expect(svc.create("u1", { name: "web", serverId: "s1", image: "nginx", domain: "a.example.com`) || Host(`panel.example.com" })).rejects.toThrow(/invalid domain/);
     await svc.create("u1", { name: "web", serverId: "s1", image: "nginx" });
     expect(submitDeploy).not.toHaveBeenCalled();
   });
@@ -4871,6 +4872,8 @@ describe("ApplicationsService", () => {
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const svc = make(prisma, access, {} as AgentWsServer, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "panel.example.com");
     await expect(svc.setDomain("u1", "app1", "panel.example.com")).rejects.toMatchObject({ status: 400 });
+    // a value that writes a second host into the router's rule is refused by the service itself, not only by the request schema
+    await expect(svc.setDomain("u1", "app1", "a.example.com`) || Host(`panel.example.com")).rejects.toThrow(/invalid domain/);
     expect(update).not.toHaveBeenCalled();
   });
 

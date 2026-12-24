@@ -844,6 +844,8 @@ function secretsDirPrelude(): string[] {
 
 export function traefikLabels(app: TraefikLabelInput, opts: { router?: string; explicitService?: boolean; composeDollarEscape?: boolean } = {}): string[] {
   if (!app.domain) return [];
+  // Every writer checks the hostname; a row stored before that check must not write a second host or path into the rule either.
+  if (/[^\p{L}\p{N}._*-]/u.test(app.domain)) throw new Error("the app's domain is not a hostname: set it again in the app's domain settings");
   // `router` overrides the router/service/middleware name prefix (per-service compose domains pass a hashed
   // one); `explicitService` emits `routers.*.service=` so routing stays unambiguous once a container carries
   // more than one Traefik service. Both default to today's single-router behaviour (byte-identical).

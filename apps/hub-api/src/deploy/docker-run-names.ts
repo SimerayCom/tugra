@@ -92,6 +92,31 @@ export function parseNetworkOpt(value: string): NetworkOpt {
   return { target, aliases };
 }
 
+/** The field keys docker/cli knows for `--mount` (`opts.MountOpt.Set`); any other key is an error there, and here. */
+const MOUNT_KEYS: ReadonlySet<string> = new Set([
+  "type", "source", "src", "target", "dst", "destination", "readonly", "ro", "consistency",
+  "bind-propagation", "bind-nonrecursive", "bind-recursive", "bind-create-src",
+  "volume-subpath", "volume-nocopy", "volume-label", "volume-driver", "volume-opt",
+  "image-subpath", "tmpfs-size", "tmpfs-mode",
+]);
+/** The keys that may stand without a value. */
+const MOUNT_FLAG_KEYS: ReadonlySet<string> = new Set(["readonly", "ro", "volume-nocopy", "bind-nonrecursive", "bind-create-src"]);
+
+/**
+ * Docker's reading of a `--mount` value: ONE CSV record (a field may be quoted: `"source=/"`), each field cut at the first `=`, the key
+ * lowercased. Every field is returned, a repeated key included, so the gate judges each of them and never the one it guesses Docker keeps.
+ * Throws {@link DockerOptionSyntaxError} where Docker would refuse the value.
+ */
+export function parseMountOpt(value: string): { key: string; value: string }[] {
+  return csvRecord(value.trim()).map((field) => {
+    const eq = field.indexOf("=");
+    const key = (eq === -1 ? field : field.slice(0, eq)).trim().toLowerCase();
+    if (!MOUNT_KEYS.has(key)) throw new DockerOptionSyntaxError(`unknown field "${key}"`);
+    if (eq === -1 && !MOUNT_FLAG_KEYS.has(key)) throw new DockerOptionSyntaxError(`field "${key}" must be a key=value pair`);
+    return { key, value: eq === -1 ? "" : field.slice(eq + 1).trim() };
+  });
+}
+
 /**
  * The names a `docker run` flag carries, for the flags that carry one (null for any other flag):
  *  - `answers`: names Docker's DNS will answer to for OTHER containers (an alias, the hostname, the container name, a link): each

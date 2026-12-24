@@ -115,7 +115,7 @@ export class PolicyImpactService {
     } else {
       // docker run apps: the options the owner-override gate already guards, and the host folders
       try {
-        assertSafeDockerOptions(row.dockerOptions, { allowProxyLabels: row.allowProxyLabels }); // the owner's proxy-label grant is not a finding
+        assertSafeDockerOptions(row.dockerOptions, { allowProxyLabels: row.allowProxyLabels, appId: row.id }); // the owner's proxy-label grant is not a finding
       } catch (e) {
         violations.push({
           rule: "privileged",
