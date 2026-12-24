@@ -31,12 +31,12 @@ describe("a big dump over a slow link (row 15)", () => {
   it("a dump that stops moving is stopped after the stall limit, fails, and its reason reads as one", () => {
     // data moves for more than a second (GNU dd reports its count once a second, so a burst shorter than that is judged by the first-byte
     // budget instead), then nothing more comes
-    lab.bin("mariadb-dump", `head -c 70000 /dev/zero; sleep 2; head -c 70000 /dev/zero; sleep 40`);
+    lab.bin("mariadb-dump", `head -c 70000 /dev/zero; sleep 2; head -c 70000 /dev/zero; sleep 90`);
     const t0 = Date.now();
     const r = lab.run(dumpScript(3));
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain("TUGRA_STALLED: no data moved for 3s");
-    expect((Date.now() - t0) / 1000).toBeLessThan(25);
+    expect((Date.now() - t0) / 1000).toBeLessThan(55); // stopped by the watcher: the lab itself ends a run at 60 s, the dump at 90 s
     expect(stallReason(r.stderr)).toBe("stalled, no data moved for 3s");
   });
 

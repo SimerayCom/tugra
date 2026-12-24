@@ -84,8 +84,9 @@ describe("watchTransfer", () => {
       { agentWs: { sendCommand: async () => { n++; if (n === 1) throw new Error("offline"); if (n === 2) return { exitCode: 1, output: "" }; return { exitCode: 0, output: "TUGRA_XFER_BYTES 7" }; } } },
       { serverId: "s1", nsId: "db1", everyMs: 3, onBytes: (b) => void got.push(b) },
     );
-    await new Promise((r) => setTimeout(r, 60));
+    for (const t0 = Date.now(); n < 5 && Date.now() - t0 < 4_000; ) await new Promise((r) => setTimeout(r, 5)); // the looks, not a time: a busy machine is slow
     await w.stop();
+    expect(n).toBeGreaterThanOrEqual(5);
     expect(got).toEqual([7]);
   });
 
