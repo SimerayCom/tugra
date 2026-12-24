@@ -57,6 +57,10 @@
   "paletteLoading": "Loading…",
   "paletteCount": "{n} results",
   "paletteListLabel": "Search results",
+  "shortcuts": "Keyboard shortcuts",
+  "shortcutsThen": "then",
+  "shortcutsClose": "Close",
+  "shortcutsUse": "Use single-key shortcuts in this browser",
   "paletteHint": "↑↓ navigate · ↵ open · esc close",
   "group": {
     "monitor": "Monitor",

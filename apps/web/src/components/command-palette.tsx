@@ -52,10 +52,13 @@ const statusColor = (s?: string): string | null =>
 export function CommandPalette({
   dests,
   onClose,
+  onShortcuts,
   fleet = true,
 }: {
   dests: CommandDest[];
   onClose: () => void;
+  /** Opens the list of single-key shortcuts. */
+  onShortcuts?: () => void;
   fleet?: boolean;
 }) {
   const push = useGuardedPush();
@@ -172,7 +175,12 @@ export function CommandPalette({
         {flat.length === 0 && q && <div role="status" style={{ padding: "16px 12px", color: "var(--c-tx3)", fontSize: 13 }}>{t("nav.paletteNoResults", { q })}</div>}
         {loading && <div style={{ padding: "8px 12px", color: "var(--c-tx3)", fontSize: 12 }}>{t("nav.paletteLoading")}</div>}
       </div>
-      {!isMobile && <div aria-hidden style={{ padding: "7px 14px", borderTop: "1px solid var(--c-bd)", color: "var(--c-tx3)", fontSize: 11 }}>{t("nav.paletteHint")}</div>}
+      {!isMobile && (
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "7px 14px", borderTop: "1px solid var(--c-bd)", color: "var(--c-tx3)", fontSize: 11 }}>
+          <span aria-hidden>{t("nav.paletteHint")}</span>
+          {onShortcuts && <button type="button" onClick={onShortcuts} style={{ background: "none", border: "none", padding: "5px 6px", margin: "-5px -6px", minHeight: 24, color: "var(--c-tx2)", font: "inherit", cursor: "pointer", textDecoration: "underline" }}>{t("nav.shortcuts")}</button>}
+        </div>
+      )}
     </Modal>
   );
 }

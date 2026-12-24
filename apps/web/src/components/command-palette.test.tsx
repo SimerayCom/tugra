@@ -48,6 +48,17 @@ describe("CommandPalette", () => {
     await waitFor(() => expect(push).toHaveBeenCalled());
   });
 
+  it("offers the shortcut list, only where the page has one", () => {
+    stubLists();
+    const open = vi.fn();
+    wrap(<CommandPalette dests={dests} onClose={() => {}} onShortcuts={open} />);
+    fireEvent.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    expect(open).toHaveBeenCalledTimes(1);
+    cleanup();
+    wrap(<CommandPalette dests={dests} onClose={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Keyboard shortcuts" })).toBeNull();
+  });
+
   it("fuzzy-filters to a live app and opens it", async () => {
     stubLists();
     wrap(<CommandPalette dests={dests} onClose={() => {}} />);

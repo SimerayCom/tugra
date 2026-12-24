@@ -35,6 +35,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Passkeys:** add a passkey under *Settings > Security* and sign in with a fingerprint, a face or a device PIN instead of password and 2FA code. Adding one asks for the password (and the 2FA code when 2FA is on) and is told by email. A passkey works on the panel address it was made on, which must be a domain name over https.
 - **Server lists show the operating system and the provider** as small icons (Servers, Fleet and the dashboard), and the dashboard's *Hottest containers* shows each app's and database's own icon.
 - **Contabo servers can be switched on and off from Tugra.** Add your Contabo API login under Cloud providers and link a server to its Contabo machine: power on, shut down, hard reboot and power off then work even when the agent is offline. Tugra never orders or cancels a server there.
+- **Keyboard shortcuts.** `g` then a letter opens a page (`g s` servers, `g a` apps, `g p` projects), `c` starts a new resource, `/` searches and `?` lists them all. They stay quiet while you type and can be switched off in that list.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

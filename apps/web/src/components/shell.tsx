@@ -19,6 +19,7 @@ import { nextThemeChoice, resolveThemeChoice, useAppearance, type ThemeChoice } 
 import { Spinner, ActivitySpinner, Btn } from "./ui";
 import { useToast } from "./toast";
 import { CommandPalette, type CommandDest } from "./command-palette";
+import { KeyboardShortcuts } from "./keyboard-shortcuts";
 import { TeamScopeSelect } from "./team-scope";
 import { BrandMark } from "./branding";
 import {
@@ -812,6 +813,7 @@ export function HubConnectionBanner() {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [palette, setPalette] = useState(false);
+  const [keys, setKeys] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const isMobile = useIsMobile();
   const { user } = useAuth();
@@ -823,6 +825,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         // Don't steal Ctrl+K from a focused terminal (readline kill-line / nano cut).
         if ((e.target as HTMLElement | null)?.closest?.(".xterm")) return;
         e.preventDefault();
+        setKeys(false);
         setPalette((p) => !p);
       }
       if (e.key === "Escape") { setPalette(false); setDrawer(false); }
@@ -848,7 +851,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main className="tg-main" style={{ flex: 1, overflowY: "auto" }}>{children}</main>
       </div>
       {/* In Home mode, ⌘K only offers Home-allowed destinations (a fleet route would just bounce to /home). */}
-      {palette && <CommandPalette dests={paletteDests(DESTS, isHome, moveOff)} fleet={!isHome} onClose={() => setPalette(false)} />}
+      {palette && <CommandPalette dests={paletteDests(DESTS, isHome, moveOff)} fleet={!isHome} onClose={() => setPalette(false)} onShortcuts={() => { setPalette(false); setKeys(true); }} />}
+      {/* Home mode has the home page and no fleet pages; the fleet has no home page. */}
+      <KeyboardShortcuts allowed={(href) => (isHome ? isHomeAllowed(href) : href !== "/home")} onSearch={() => setPalette(true)} help={keys} onHelp={setKeys} />
     </div>
   );
 }
