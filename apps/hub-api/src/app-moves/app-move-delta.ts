@@ -225,7 +225,9 @@ export function buildMoveDeltaApplyScript(i: DeltaApplyInput): string {
     `[ -f "$S/d/data.tar" ] && [ -f "$S/d/deleted" ] || { echo "invalid delta" >&2; exit 72; }`,
     // no name may leave the volume
     `if LC_ALL=C grep -Eq '^/|(^|/)[.][.](/|$)' "$S/d/deleted"; then echo "unsafe delta entry" >&2; exit 72; fi`,
-    `if tar -tf "$S/d/data.tar" | LC_ALL=C grep -Eq '^/|(^|/)[.][.](/|$)'; then echo "unsafe delta entry" >&2; exit 72; fi`,
+    // listed to a file first: `grep -q` leaves at the first hit, and under pipefail the tar it cuts off would turn that hit into "nothing found"
+    `tar -tf "$S/d/data.tar" > "$S/names" 2>/dev/null || { echo "invalid delta" >&2; exit 72; }`,
+    `if LC_ALL=C grep -Eq '^/|(^|/)[.][.](/|$)' "$S/names"; then echo "unsafe delta entry" >&2; exit 72; fi`,
     `set +e; docker run ${labels} --rm -v ${vol}:/data -v "$S/d":/tugra-delta:ro ${IMG} sh -c ${shq(apply)}; rc=$?; set -e`,
     `[ "$rc" = 3 ] && { echo "a path of the delta lies under a symlink on the target" >&2; exit 72; }`,
     `[ "$rc" = 0 ] || { echo "delta apply failed" >&2; exit 69; }`,

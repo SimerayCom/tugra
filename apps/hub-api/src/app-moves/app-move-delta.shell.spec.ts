@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -278,6 +279,29 @@ exec "\${out[@]}"
     utimesSync(t, st.atime, st.mtime);
     const d2 = delta(m);
     expect(m.dst.run(buildMoveDeltaApplyScript({ moveId: MOVE_ID, idx: 0, dockerVolume: VOL, parts: carry(m), verify: d2.packed!.verify })).code).toBe(69);
+  });
+
+  it("a delta that names a path outside the volume is refused (72) before the volume is touched, however long its list is", () => {
+    const l = lab();
+    seed(l.src.vol);
+    precopy(l);
+    const { packed } = delta(l);
+    carry(l);
+    // 1000 names of 200 characters: far more than a pipe holds, and the very first one already leaves the volume
+    const forged = join(root, "forged");
+    mkdirSync(join(forged, "in"), { recursive: true });
+    for (let i = 0; i < 1000; i++) writeFileSync(join(forged, "in", `${String(i).padStart(4, "0")}${"x".repeat(196)}`), "");
+    writeFileSync(join(forged, "deleted"), "");
+    const to = join(l.dst.staging, MOVE_ID, "0");
+    const part = readdirSync(to).filter((f) => f.startsWith("p.")).sort()[0];
+    const made = spawnSync("bash", ["-c", `set -e -o pipefail; tar -C "$1/in" -cPf "$1/data.tar" --transform 's|^[.]/|../|' . ; tar -C "$1" -cf - data.tar deleted | gzip > "$2"`, "sh", forged, join(to, part)], { encoding: "utf8" });
+    expect(made.status).toBe(0);
+    const bytes = readFileSync(join(to, part));
+    const before = tree(l.dst.vol);
+    const a = l.dst.run(buildMoveDeltaApplyScript({ moveId: MOVE_ID, idx: 0, dockerVolume: VOL, parts: [{ size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }], verify: packed!.verify }));
+    expect(a.out).toContain("unsafe delta entry");
+    expect(a.code).toBe(72);
+    expect(tree(l.dst.vol)).toEqual(before);
   });
 
   it("a path whose parent is a symlink on the target is never touched: refused (72) before anything changes", () => {
