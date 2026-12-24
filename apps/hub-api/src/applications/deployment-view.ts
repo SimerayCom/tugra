@@ -112,7 +112,7 @@ export function rollbackSourceKind(
  */
 export const PUBLIC_DEPLOYMENT_FIELDS = [
   "id", "appId", "status", "kind", "logs", "exitCode", "imageTag", "registryImage", "imageDigest", "durationMs", "runServerId", "trigger", "noCache",
-  "requestedBy", "startedAt", "commitSha", "commitMessage", "treeSha", "idempotencyKey", "buildPeakBytes", "imageBytes", "failureReason", "failureEvidence", "createdAt",
+  "requestedBy", "startedAt", "commitSha", "commitMessage", "treeSha", "idempotencyKey", "buildPeakBytes", "imageBytes", "failureReason", "failureEvidence", "createdAt", "buildFinishedAt",
 ] as const;
 
 /** A deployment row reduced to {@link PUBLIC_DEPLOYMENT_FIELDS}: what every endpoint that returns a deployment row (deploy, an idempotent replay,
@@ -148,6 +148,7 @@ export function toDeploymentRow(d: Deployment, opts: DeploymentRowOpts) {
     // the build guard's measurements stay as columns; why a queued build waits is shown only while it is queued
     buildPeakBytes: d.buildPeakBytes ?? null,
     imageBytes: d.imageBytes ?? null,
+    buildFinishedAt: d.buildFinishedAt ?? null,
     failureReason: d.failureReason ?? null,
     failureEvidence: d.failureEvidence ?? null,
     waitReason: d.status === "QUEUED" ? asBuildWait((d as { waitReason?: unknown }).waitReason) : null,
@@ -182,6 +183,8 @@ export const DeploymentRowSchema = z.object({
   noCache: z.boolean(),
   requestedBy: z.string().nullable(),
   startedAt: z.string().datetime().nullable(),
+  /** When the image build was over and the switch to the new version began; null = nothing was built, the build did not finish, or it is not known. */
+  buildFinishedAt: z.string().datetime().nullable(),
   commitSha: z.string().nullable(),
   commitMessage: z.string().nullable(),
   idempotencyKey: z.string().nullable(),

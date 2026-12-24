@@ -82,6 +82,7 @@ describe("DeploymentDetailPage", () => {
     expect(fact("Total time")).toBe("10s");
     expect(fact("In the queue")).toBe("2s");
     expect(fact("Running")).toBe("8s");
+    expect(screen.queryByText("Building the image")).toBeNull(); // nothing says when the build was over
     // actor + trigger
     expect(screen.getByText("Git webhook")).toBeTruthy();
     // commit links to the repo's commit page (https only, via gitWebUrls)
@@ -100,6 +101,16 @@ describe("DeploymentDetailPage", () => {
     // the current version offers no rollback; a SUCCESS offers no AI analysis
     expect(screen.queryByRole("button", { name: "Roll back to this version" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Analyze with AI" })).toBeNull();
+  });
+
+  it("says how long the image build and the switch took", async () => {
+    const d = dep();
+    vi.spyOn(api, "getDeployment").mockResolvedValue({ ...d, buildFinishedAt: new Date(Date.parse(d.startedAt!) + 6000).toISOString() });
+    wrap();
+    expect(await screen.findByText("Image built")).toBeTruthy();
+    const fact = (label: string) => screen.getByText(label, { exact: true }).nextElementSibling?.textContent;
+    expect(fact("Building the image")).toBe("6s");
+    expect(fact("Starting and switching")).toBe("2s");
   });
 
   it("renders env flag changes with a readable label and token chips, and a build-env change with the secret placeholder", async () => {

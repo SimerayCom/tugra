@@ -42,6 +42,13 @@ describe("deployment-view helpers", () => {
     expect(classifyActor(base({ requestedBy: null }), null)).toEqual({ kind: "unknown", name: null });
   });
 
+  it("a row says when its image build was over, and null when nothing recorded it", () => {
+    const at = new Date("2026-11-14T10:00:03Z");
+    const row = (over: object) => toDeploymentRow(base(over as never), { isCompose: false, prevSnapshot: null });
+    expect(row({ buildFinishedAt: at }).buildFinishedAt).toBe(at);
+    expect(row({}).buildFinishedAt).toBeNull();
+  });
+
   it("finishedAtOf = (startedAt ?? createdAt) + durationMs; null while queued/running or without a duration", () => {
     expect(finishedAtOf(base())?.toISOString()).toBe("2026-11-14T10:00:05.000Z");
     expect(finishedAtOf(base({ startedAt: null }))?.toISOString()).toBe("2026-11-14T10:00:04.000Z");

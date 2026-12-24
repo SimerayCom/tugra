@@ -53,4 +53,22 @@ describe("buildTimeline", () => {
   it("has no total while the run is not over", () => {
     expect(buildTimeline({ ...base, status: "RUNNING", durationMs: null, finishedAt: null }).totalMs).toBeNull();
   });
+
+  it("splits the run into the image build and the rest, with the build's end as a step", () => {
+    const t = buildTimeline({ ...base, buildFinishedAt: "2026-11-14T10:00:07.000Z" });
+    expect(t.steps.map((s) => s.key)).toEqual(["queued", "started", "built", "finished"]);
+    expect([t.buildMs, t.rolloutMs, t.runMs]).toEqual([5000, 3000, 8000]);
+    const live = buildTimeline({ ...base, status: "RUNNING", durationMs: null, finishedAt: null, buildFinishedAt: "2026-11-14T10:00:07.000Z" });
+    expect(live.steps.map((s) => s.state)).toEqual(["done", "done", "done", "active"]);
+    expect([live.buildMs, live.rolloutMs]).toEqual([5000, null]);
+  });
+
+  it("no build time when nothing was built, or when it is not from this run", () => {
+    for (const buildFinishedAt of [undefined, null, "2026-11-14T09:59:00.000Z", "2026-11-14T10:05:00.000Z"]) {
+      const t = buildTimeline({ ...base, buildFinishedAt });
+      expect(t.steps).toHaveLength(3);
+      expect([t.buildMs, t.rolloutMs]).toEqual([null, null]);
+    }
+    expect(buildTimeline({ ...base, startedAt: null, buildFinishedAt: "2026-11-14T10:00:07.000Z" }).buildMs).toBeNull();
+  });
 });

@@ -2536,6 +2536,7 @@ export interface Deployment {
   configChanges?: ConfigChange[];
   createdAt: string;
   startedAt?: string | null; // QUEUED → RUNNING moment; null while queued
+  buildFinishedAt?: string | null; // the image build was over; null when nothing was built or it is not known
   noCache?: boolean;
   /** QUEUED only: why the build waits (null = it does not, or an older hub). */
   waitReason?: BuildWait | null;

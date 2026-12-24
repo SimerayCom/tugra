@@ -95,6 +95,8 @@ export function DeploymentDetailView({
     ...(timeline.totalMs != null ? [{ label: t("apps.depTotalTime"), node: formatDuration(timeline.totalMs) }] : []),
     ...(timeline.queueWaitMs != null ? [{ label: t("apps.depQueueTime"), node: formatDuration(timeline.queueWaitMs) }] : []),
     ...(timeline.runMs != null ? [{ label: t("apps.depRunningTime"), node: formatDuration(timeline.runMs) }] : []),
+    ...(timeline.buildMs != null ? [{ label: t("apps.depBuildTime"), node: formatDuration(timeline.buildMs) }] : []),
+    ...(timeline.rolloutMs != null ? [{ label: t("apps.depRolloutTime"), node: formatDuration(timeline.rolloutMs) }] : []),
     ...(d.registryImage || d.imageTag ? [{ label: t("apps.imageLabel"), node: <span className="mono" style={{ wordBreak: "break-all" }}>{d.registryImage ?? d.imageTag}</span> }] : []),
     ...(d.imageDigest ? [{ label: t("apps.digestLabel"), node: <span className="mono" title={d.imageDigest} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Lock size={11} aria-hidden /> {shortDigest(d.imageDigest)}</span> }] : []),
     ...(d.commitSha

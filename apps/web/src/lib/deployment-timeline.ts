@@ -1,6 +1,6 @@
 import type { Deployment, DeploymentDetail } from "./types";
 
-export type TimelineStepKey = "queued" | "started" | "finished";
+export type TimelineStepKey = "queued" | "started" | "built" | "finished";
 export type TimelineStepState = "done" | "active" | "pending" | "skipped";
 
 export interface TimelineStep {
@@ -16,6 +16,10 @@ export interface DeploymentTimeline {
   queueWaitMs: number | null;
   /** startedAt → finishedAt (durationMs); null while not finished. */
   runMs: number | null;
+  /** startedAt → the image build was over; null when nothing was built or it is not known. */
+  buildMs: number | null;
+  /** The image build was over → finishedAt: starting the new version, its health check and the switch. Null until both are known. */
+  rolloutMs: number | null;
   /** From the moment it was asked for to the end (queue wait + run); null until both are known. */
   totalMs: number | null;
 }
@@ -23,11 +27,11 @@ export interface DeploymentTimeline {
 const TERMINAL = new Set(["SUCCESS", "FAILED", "CANCELLED"]);
 
 /**
- * The three-step status timeline of a deployment (queued → started → finished), as pure data for the detail
- * page. Deterministic; a legacy row without startedAt shows the start step as skipped (unknown), never as a
+ * The status timeline of a deployment (queued → started → image built, when one was → finished), as pure data for the
+ * detail page. Deterministic; a legacy row without startedAt shows the start step as skipped (unknown), never as a
  * fake timestamp, and a cancelled-while-queued row ends without a start.
  */
-export function buildTimeline(d: Pick<Deployment, "status" | "createdAt" | "startedAt" | "durationMs"> & Partial<Pick<DeploymentDetail, "finishedAt">>): DeploymentTimeline {
+export function buildTimeline(d: Pick<Deployment, "status" | "createdAt" | "startedAt" | "durationMs" | "buildFinishedAt"> & Partial<Pick<DeploymentDetail, "finishedAt">>): DeploymentTimeline {
   const terminal = TERMINAL.has(d.status);
   const startedAt = d.startedAt ?? null;
   const finishedAt = d.finishedAt ?? null;
@@ -48,5 +52,10 @@ export function buildTimeline(d: Pick<Deployment, "status" | "createdAt" | "star
   const queueWaitMs = Number.isFinite(createdMs) && Number.isFinite(startedMs) ? Math.max(0, startedMs - createdMs) : null;
   const runMs = terminal && d.durationMs != null ? d.durationMs : null;
   const totalMs = queueWaitMs != null && runMs != null ? queueWaitMs + runMs : null;
-  return { steps: [{ key: "queued", at: d.createdAt, state: "done" }, started, finished], queueWaitMs, runMs, totalMs };
+  // Only a time inside this run counts: a deploy that was put back on the queue and started again may carry the earlier run's.
+  const builtMs = d.buildFinishedAt ? Date.parse(d.buildFinishedAt) : NaN;
+  const buildMs = builtMs >= startedMs && (runMs == null || builtMs - startedMs <= runMs) ? builtMs - startedMs : null;
+  const rolloutMs = buildMs != null && runMs != null ? runMs - buildMs : null;
+  const built: TimelineStep[] = buildMs != null ? [{ key: "built", at: d.buildFinishedAt ?? null, state: "done" }] : [];
+  return { steps: [{ key: "queued", at: d.createdAt, state: "done" }, started, ...built, finished], queueWaitMs, runMs, buildMs, rolloutMs, totalMs };
 }
