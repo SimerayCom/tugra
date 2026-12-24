@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildComposeGitRenderScript } from "./compose-git";
-import { buildBuildOnlyScript, gitCloneSteps, gitRemoteHeadScript, isRemoteGitUrl, type AppSpec } from "./deploy-script";
+import { buildBuildOnlyScript, gitCloneSteps, gitRemoteHeadScript, isRemoteGitUrl, staticDockerfile, type AppSpec } from "./deploy-script";
 
 const bashAvailable = spawnSync("bash", ["-c", "echo ok"]).stdout?.toString().trim() === "ok";
 const d = bashAvailable ? describe : describe.skip;
@@ -74,5 +74,23 @@ d("text from the source is never a command in the deploy script (real bash)", ()
   it("plain names keep the script as it was", () => {
     expect(buildBuildOnlyScript(app({ buildType: "STATIC", baseDirectory: "apps/web" }), "v1")).toContain("rm -f /etc/tugra/builds/cmx1abc/apps/web/Dockerfile.tugra /etc/tugra/builds/cmx1abc/apps/web/tugra-nginx.conf");
     expect(gitCloneSteps(app({ gitBranch: "feat/x-1", gitCommit: "0123456789abcdef" }), "/d").join("\n")).toContain("pinned commit not found on branch 'feat/x-1'\"");
+  });
+});
+
+// an imported site's publish directory does not pass the settings form: a space broke the COPY line, a line break added a line to the Dockerfile
+describe("the publish directory of a static site in its Dockerfile", () => {
+  const copies = (cmd: string | null, out: string) => staticDockerfile(cmd, out).split("\n").filter((l) => l.includes("nginx/html"));
+  it("a plain one is written as before", () => {
+    expect(copies(null, "/build/out")).toEqual(["COPY build/out /usr/share/nginx/html"]);
+    expect(copies("npm run build", "dist")).toEqual(["COPY --from=build /app/dist /usr/share/nginx/html"]);
+  });
+  it.each(["dist ", " dist", "dist\n", "\tdist"])("the space around %j is not part of the name", (out) => {
+    expect(copies(null, out)).toEqual(["COPY dist /usr/share/nginx/html"]);
+  });
+  it("one with a space or a line break stays one path on one line", () => {
+    expect(copies(null, "my site")).toEqual(['COPY ["my site","/usr/share/nginx/html"]']);
+    expect(copies("npm run build", "my site")).toEqual(['COPY --from=build ["/app/my site","/usr/share/nginx/html"]']);
+    const lines = (out: string) => staticDockerfile(null, out).split("\n").length;
+    expect(lines("dist\nRUN id")).toBe(lines("dist"));
   });
 });
