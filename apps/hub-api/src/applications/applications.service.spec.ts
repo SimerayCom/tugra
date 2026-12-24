@@ -12403,3 +12403,60 @@ describe("ApplicationsService: a Dockerfile app (no repository)", () => {
     expect(m.update.mock.calls[0][0].data.inlineDockerfile).toBe("FROM busybox\n");
   });
 });
+
+describe("compose containers that do not carry the project name prefix", () => {
+  const happ = { ...app, id: "a1", clusterId: null, environmentId: null, domain: null, healthCmd: null, healthCheckType: null, source: "COMPOSE", composeAdopt: null };
+  const adopt = { v: 1, project: "shop", workingDir: "/srv/shop", files: [{ path: "/srv/shop/docker-compose.yml", sha256: "a".repeat(64), bytes: 1 }], services: [], adoptedAt: "x" };
+  const access = () => ({ membershipPermissions: jest.fn().mockResolvedValue(OWNER_PERMS()), accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: Role.OWNER, restrictedAccess: false, accessedProjects: [], accessedResources: [] }]])), teamRole: jest.fn().mockResolvedValue(Role.OWNER), requirePermission: jest.fn().mockResolvedValue(undefined) }) as unknown as TeamAccessService;
+  const row = (containerName: string, composeProject: string | null, health = "healthy") => ({ serverId: "s1", containerName, composeProject, composeProjectSince: new Date("2026-12-01T00:00:00Z"), status: "running", health, updatedAt: new Date() });
+  const listOne = async (application: object, rows: unknown[]) => {
+    const prisma = { application: { findMany: jest.fn().mockResolvedValue([application]) }, containerState: { findMany: jest.fn().mockResolvedValue(rows) } } as unknown as PrismaService;
+    return (await make(prisma, access(), {} as AgentWsServer).list("u1"))[0].containerHealth;
+  };
+
+  it("health counts a container_name of the app's own project", async () => {
+    expect(await listOne(happ, [row("my-app", "tugra_a1", "unhealthy"), row("other-app", "tugra_b2")])).toMatchObject({ state: "unhealthy", containers: 1 });
+  });
+
+  it("health of adopted `shop` never takes `shop-admin`'s containers, and counts a service with its own name", async () => {
+    const rows = [row("shop-web-1", "shop"), row("cache", "shop"), row("shop-admin-web-1", "shop-admin", "unhealthy")];
+    expect(await listOne({ ...happ, composeAdopt: adopt }, rows)).toMatchObject({ state: "healthy", containers: 2 });
+  });
+
+  it("a forged label does not move a tugra_ container into another app", async () => {
+    expect(await listOne(happ, [row("tugra_a1-web-1", "tugra_a1"), row("tugra_b2", "tugra_a1", "unhealthy")])).toMatchObject({ state: "healthy", containers: 1 });
+  });
+
+  it("rows without a label yet keep the name rule; a swarm app ignores labels", async () => {
+    expect(await listOne({ ...happ, composeAdopt: adopt }, [row("shop-web-1", null)])).toMatchObject({ containers: 1 });
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue({ ...happ, source: "IMAGE", clusterId: "c1" }) },
+      server: { findMany: jest.fn().mockResolvedValue([{ id: "s1" }]), findUnique: jest.fn().mockResolvedValue(null) },
+      containerState: { findMany: jest.fn().mockResolvedValue([row("tugra_a1.1.abc", "tugra_b2")]) },
+    } as unknown as PrismaService;
+    expect((await make(prisma, access(), {} as AgentWsServer).get("u1", "a1")).containerHealth).toMatchObject({ containers: 1 });
+  });
+
+  it("the timeline leaves another project's containers and events out, and asks for own-named ones", async () => {
+    const states = jest.fn().mockResolvedValue([row("cache", "shop"), row("shop-admin-web-1", "shop-admin")]);
+    const events = jest.fn().mockResolvedValue([]);
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...happ, composeAdopt: adopt }) }, containerState: { findMany: states }, containerEvent: { findMany: events } } as unknown as PrismaService;
+    const res = await make(prisma, access(), {} as AgentWsServer).runtimeState("u1", "a1", true);
+    expect(res.containers.map((c) => c.containerName)).toEqual(["cache"]);
+    const where = events.mock.calls[0][0].where;
+    expect(where.OR).toContainEqual({ composeProject: "shop", NOT: { containerName: { startsWith: "tugra_" } } });
+    expect(where.OR).toContainEqual({ AND: [{ containerName: { startsWith: "shop-" } }, { OR: [{ composeProject: "shop" }, { composeProject: null, containerName: { notIn: ["shop-admin-web-1"] } }] }] });
+  });
+
+  it("metrics claim own-named containers since they carry the project, and drop look-alikes", async () => {
+    const forApp = jest.fn().mockResolvedValue({ containers: [] });
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue({ ...happ, composeAdopt: adopt }) },
+      containerState: { findMany: jest.fn().mockResolvedValue([row("shop-web-1", "shop"), row("cache", "shop"), row("shop-admin-web-1", "shop-admin"), { ...row("gone-stale", "shop"), updatedAt: new Date(0) }]) },
+    } as unknown as PrismaService;
+    const svc = make(prisma, access(), {} as AgentWsServer);
+    (svc as unknown as { containerMetricsSvc: { forApp: jest.Mock } }).containerMetricsSvc.forApp = forApp;
+    await svc.containerMetrics("u1", "a1", "1h");
+    expect(forApp).toHaveBeenCalledWith("s1", "shop", "1h", false, { claimed: [{ name: "cache", since: new Date("2026-12-01T00:00:00Z") }], excluded: ["shop-admin-web-1"] });
+  });
+});

@@ -95,6 +95,7 @@ export interface ContainerSnap {
   startedAt: string | null;
   finishedAt: string | null;
   health: string | null; // healthy | unhealthy | starting | null
+  composeProject?: string | null; // com.docker.compose.project
 }
 export interface DockerEvt {
   ts: number; // epoch seconds
@@ -159,7 +160,7 @@ export function CONTAINER_HEALTH_SCRIPT(sinceEpoch: number): string {
   return [
     "ids=$(docker ps -aq)",
     "echo '##INSPECT'",
-    `[ -z "$ids" ] || docker inspect --format '{{.Name}}\t{{.Id}}\t{{.State.Status}}\t{{.State.ExitCode}}\t{{.State.OOMKilled}}\t{{.RestartCount}}\t{{.State.StartedAt}}\t{{.State.FinishedAt}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}' $ids`,
+    `[ -z "$ids" ] || docker inspect --format '{{.Name}}\t{{.Id}}\t{{.State.Status}}\t{{.State.ExitCode}}\t{{.State.OOMKilled}}\t{{.RestartCount}}\t{{.State.StartedAt}}\t{{.State.FinishedAt}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}\t{{json (printf "%.129s" (index .Config.Labels "com.docker.compose.project"))}}' $ids`,
     "echo '##EVENTS'",
     `timeout 10 docker events --since ${since} --until $(date +%s) --filter type=container --filter event=oom --filter event=die --format '{{.Time}}\t{{.Actor.Attributes.name}}\t{{.Action}}\t{{.Actor.Attributes.exitCode}}' 2>/dev/null || true`,
   ].join("\n");
@@ -169,6 +170,13 @@ const ZERO_TIME = "0001-01-01T00:00:00Z"; // docker's "never" timestamp → null
 function cleanTime(v: string): string | null {
   const t = (v ?? "").trim();
   return !t || t === ZERO_TIME ? null : t;
+}
+
+// A label is text the container's owner controls: it travels as a JSON string (no tab or newline can add a column or a row)
+// and only a compose project name is kept. "" = no such label, null = not reported.
+function cleanProject(v: string | undefined): string | null {
+  if (v === undefined) return null;
+  return /^"([a-z0-9][a-z0-9_-]{0,127})"$/.exec(v.trim())?.[1] ?? "";
 }
 
 /** Parse the two-section TSV output. Tolerant: strips leading "/", drops malformed/partial lines, and treats
@@ -204,6 +212,7 @@ export function parseHealthOutput(raw: string): { containers: ContainerSnap[]; e
       startedAt: cleanTime(parts[6] ?? ""),
       finishedAt: cleanTime(parts[7] ?? ""),
       health: ((parts[8] ?? "").trim() || null),
+      composeProject: cleanProject(parts[9]),
     });
   }
 

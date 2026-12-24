@@ -5,7 +5,7 @@ import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { LogStreamService, type LogStreamEvent } from "../agent-gateway/log-stream.service";
-import { ContainerMetricsService, resolveContainerLabel, type ContainerInventoryRow } from "../metrics/container-metrics.service";
+import { composeAppsByProject, ContainerMetricsService, resolveContainerLabel, type ContainerInventoryRow } from "../metrics/container-metrics.service";
 import { clampTail, normalizeSince, normalizeSearch } from "../common/log-filters";
 import { LOG_TAIL_ALL, logFileName } from "../common/log-download";
 import { sendFixed } from "./fixed-ops";
@@ -115,7 +115,7 @@ export class ContainerOpsService {
     const containers = await this.liveInventory(serverId);
     // Enrich with last-known crash/health state (exit code, OOM, restart count, health) from the
     // container-health poll so a stopped/crashed container can be badged. DB-only, best-effort: join in
-    // list() (NOT liveInventory — action() shares that path and doesn't need the extra query).
+    // list() (NOT liveInventory — action() shares that path and doesn't need these fields).
     const states = await this.prisma.containerState.findMany({
       where: { serverId },
       select: { containerName: true, exitCode: true, oomKilled: true, restartCount: true, health: true, finishedAt: true },
@@ -142,19 +142,23 @@ export class ContainerOpsService {
   private async liveInventory(serverId: string): Promise<HostContainer[]> {
     const r = await sendFixed(this.agentWs, serverId, "container.list", 15_000);
     if (r.exitCode !== 0) throw new ServiceUnavailableException(`could not list containers (exit ${r.exitCode})`);
-    const [apps, dbs] = await Promise.all([
-      this.prisma.application.findMany({ where: { serverId }, select: { id: true, name: true } }),
+    const [apps, dbs, states] = await Promise.all([
+      this.prisma.application.findMany({ where: { serverId }, select: { id: true, name: true, source: true, composeAdopt: true } }),
       this.prisma.database.findMany({ where: { serverId }, select: { id: true, name: true } }),
+      // The compose project the health poll read: an app's container under its own name is managed too, so it can't be removed here.
+      this.prisma.containerState.findMany({ where: { serverId, composeProject: { not: null } }, select: { containerName: true, composeProject: true } }),
     ]);
     const appsById = new Map(apps.map((a) => [a.id, a.name]));
     const dbsById = new Map(dbs.map((d) => [d.id, d.name]));
+    const projects = composeAppsByProject(apps);
+    const projectOf = new Map(states.map((s) => [s.containerName, s.composeProject]));
     return r.output
       .split("\n")
       .map((l) => l.trim())
       .filter(Boolean)
       .map((l) => {
         const [name, state] = l.split("\t");
-        const friendly = resolveContainerLabel(name ?? "", appsById, dbsById);
+        const friendly = resolveContainerLabel(name ?? "", appsById, dbsById, undefined, projects.get(projectOf.get(name ?? "") ?? ""));
         return { name: name ?? "", state: state ?? "", kind: friendly.kind, label: friendly.label, resourceId: friendly.resourceId };
       })
       .filter((c) => c.name);

@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import type { ContainerMetricsMsg } from "@tugra/shared";
 import { downsampleLTTB } from "../common/lttb";
 import { strided } from "../common/series-sampling";
+import { composeProject } from "../deploy/compose-script";
 import { PrismaService } from "../prisma/prisma.service";
 import { tierFor, type MetricKind, type MetricTier } from "./metric-tiers";
 import { BatchWriter, telemetryFlushMs, type BatchWriterStats } from "../common/batch-writer";
@@ -58,6 +59,7 @@ export function resolveContainerLabel(
   apps: Map<string, string>,
   dbs: Map<string, string>,
   labels?: ContainerLabelRow,
+  composeAppId?: string,
 ): { label: string; kind: ContainerInventoryRow["kind"]; resourceId?: string; service?: string; project?: string; environment?: string } {
   let m = /^tugra_db_([a-z0-9]+)$/i.exec(name);
   if (m) {
@@ -71,6 +73,12 @@ export function resolveContainerLabel(
     const service = m[2] || undefined;
     return { label: service ? `${appName} · ${service}` : appName, kind: "app", resourceId: m[1], service };
   }
+  // A compose app's container under its own name (see composeAppsByProject).
+  if (composeAppId && apps.has(composeAppId) && !name.startsWith("tugra_")) {
+    const appName = apps.get(composeAppId)!;
+    const service = labels?.service || undefined;
+    return { label: `${appName} · ${service ?? name}`, kind: "app", resourceId: composeAppId, ...(service && { service }) };
+  }
   // Tugra's own stack containers are named with a dash project ("tugra-hub-api-1"); strip the noise.
   if (/^tugra[-_]/i.test(name)) {
     return { label: name.replace(/^tugra[-_]/i, "").replace(/-\d+$/, "") || name, kind: "system" };
@@ -79,6 +87,23 @@ export function resolveContainerLabel(
   const named = labels ? nameFromLabels(labels) : null;
   if (named) return { ...named, kind: "other" };
   return { label: name, kind: "other" };
+}
+
+export interface ComposeAppRow {
+  id: string;
+  source?: string;
+  composeAdopt?: unknown;
+}
+
+/** Compose project → app id, for the compose apps among `apps` (all of one server: a label never names another server's app). */
+export function composeAppsByProject(apps: ComposeAppRow[]): Map<string, string> {
+  return new Map(apps.filter((a) => a.source === "COMPOSE").map((a) => [composeProject(a), a.id]));
+}
+
+/** What the container-health poll knows beyond the name prefix (compose apps): own-named containers, and prefix look-alikes. */
+export interface ContainerClaims {
+  claimed: { name: string; since: Date }[];
+  excluded: string[];
 }
 
 export interface ServerContainers {
@@ -285,6 +310,18 @@ export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
     return new Map(rows.map((r) => [`${r.serverId}\u0000${r.containerName}`, { name: r.name, resource: r.resource, project: r.project, environment: r.environment, service: r.service }]));
   }
 
+  /** The compose project the health poll read off each of these containers. Naming only: a failure yields none. */
+  private async composeLabelsFor(serverIds: string[], containerNames: string[]): Promise<{ serverId: string; containerName: string; composeProject: string | null }[]> {
+    try {
+      return await this.prisma.containerState.findMany({
+        where: { serverId: { in: serverIds }, containerName: { in: containerNames } },
+        select: { serverId: true, containerName: true, composeProject: true },
+      });
+    } catch {
+      return [];
+    }
+  }
+
   /**
    * Per-container history for an app over `range`, grouped by container name. namePrefix is the
    * app's `tugra_<id>` — a row matches if its name IS the prefix (single-container app) OR starts
@@ -294,7 +331,7 @@ export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
    * LTTB down-sampled to keep the visual shape. Metrics carry no secrets, so this is a read-level
    * query (any team member); BigInt byte fields widen to Number for the JSON wire.
    */
-  async forApp(serverId: string | string[], namePrefix: string, range?: string, swarm = false): Promise<AppContainerMetrics> {
+  async forApp(serverId: string | string[], namePrefix: string, range?: string, swarm = false, claims?: ContainerClaims): Promise<AppContainerMetrics> {
     const { sinceMs, tier } = rangeToMs(range, "container");
     // Swarm apps run as `docker service tugra_<id>`; their task containers are named
     // `tugra_<id>.<slot>.<taskid>` and scattered across the cluster's member nodes, so we match the `.`
@@ -302,7 +339,13 @@ export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
     // against a sibling app whose id merely starts with this one's (a bare startsWith would over-match).
     const serverIds = Array.isArray(serverId) ? serverId : [serverId];
     // starts_with, not LIKE: an app id may contain `_`, which LIKE treats as a wildcard.
-    const nameMatch = Prisma.sql`("containerName" = ${namePrefix} OR starts_with("containerName", ${`${namePrefix}-`})${swarm ? Prisma.sql` OR starts_with("containerName", ${`${namePrefix}.`})` : Prisma.empty})`;
+    const byPrefix = Prisma.sql`("containerName" = ${namePrefix} OR starts_with("containerName", ${`${namePrefix}-`})${swarm ? Prisma.sql` OR starts_with("containerName", ${`${namePrefix}.`})` : Prisma.empty})`;
+    // A claimed name is reusable (unlike `tugra_<id>`): only samples since it has carried this app's project count.
+    const column = Prisma.raw(tier === "raw" ? `"ts"` : `"bucket"`);
+    const own = claims?.claimed.length
+      ? Prisma.sql`(${byPrefix} OR ${Prisma.join(claims.claimed.map((c) => Prisma.sql`("containerName" = ${c.name} AND ${column} >= ${c.since})`), " OR ")})`
+      : byPrefix;
+    const nameMatch = claims?.excluded.length ? Prisma.sql`${own} AND NOT ("containerName" = ANY(${claims.excluded}::text[]))` : own;
     const byName = new Map<string, ContainerMetricSample[]>();
     const push = (name: string, s: ContainerMetricSample) => {
       let arr = byName.get(name);
@@ -375,23 +418,24 @@ export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
   async forServer(serverId: string): Promise<ServerContainers> {
     const [rows, apps, dbs, states, labels] = await Promise.all([
       this.latestPerContainer([serverId]),
-      this.prisma.application.findMany({ where: { serverId }, select: { id: true, name: true } }),
+      this.prisma.application.findMany({ where: { serverId }, select: { id: true, name: true, source: true, composeAdopt: true } }),
       this.prisma.database.findMany({ where: { serverId }, select: { id: true, name: true } }),
       // Last-known crash/health state so a crash-looping or unhealthy container can be badged. DB-only.
       this.prisma.containerState.findMany({
         where: { serverId },
-        select: { containerName: true, exitCode: true, oomKilled: true, restartCount: true, health: true, finishedAt: true },
+        select: { containerName: true, exitCode: true, oomKilled: true, restartCount: true, health: true, finishedAt: true, composeProject: true },
       }),
       this.labelsFor([serverId]),
     ]);
     const appsById = new Map(apps.map((a) => [a.id, a.name]));
     const dbsById = new Map(dbs.map((d) => [d.id, d.name]));
     const stateByName = new Map(states.map((s) => [s.containerName, s]));
+    const projects = composeAppsByProject(apps);
     // One (already newest) row per container name — see latestPerContainer.
     const latest = new Map<string, ContainerInventoryRow>();
     for (const r of rows) {
-      const friendly = resolveContainerLabel(r.containerName, appsById, dbsById, labels.get(`${serverId}\u0000${r.containerName}`));
       const st = stateByName.get(r.containerName);
+      const friendly = resolveContainerLabel(r.containerName, appsById, dbsById, labels.get(`${serverId}\u0000${r.containerName}`), projects.get(st?.composeProject ?? ""));
       latest.set(r.containerName, {
         name: r.containerName,
         containerId: r.containerId,
@@ -432,11 +476,14 @@ export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
     const rows = await this.latestPerContainer(serverIds, clampHottestLimit(limit));
     if (rows.length === 0) return [];
     const topServerIds = [...new Set(rows.map((r) => r.serverId))];
-    const [apps, dbs, labels] = await Promise.all([
-      this.prisma.application.findMany({ where: { serverId: { in: topServerIds } }, select: { id: true, name: true } }),
+    const [apps, dbs, labels, states] = await Promise.all([
+      this.prisma.application.findMany({ where: { serverId: { in: topServerIds } }, select: { id: true, name: true, serverId: true, source: true, composeAdopt: true } }),
       this.prisma.database.findMany({ where: { serverId: { in: topServerIds } }, select: { id: true, name: true } }),
       this.labelsFor(topServerIds, [...new Set(rows.map((r) => r.containerName))]),
+      this.composeLabelsFor(topServerIds, [...new Set(rows.map((r) => r.containerName))]),
     ]);
+    const projectOf = new Map(states.map((s) => [`${s.serverId}\u0000${s.containerName}`, s.composeProject]));
+    const projects = new Map(topServerIds.map((id) => [id, composeAppsByProject(apps.filter((a) => a.serverId === id))]));
     const nameById = new Map(servers.map((s) => [s.id, s.name]));
     const appsById = new Map(apps.map((a) => [a.id, a.name]));
     const dbsById = new Map(dbs.map((d) => [d.id, d.name]));
@@ -444,7 +491,13 @@ export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
       serverId: r.serverId,
       serverName: nameById.get(r.serverId) ?? r.serverId,
       containerName: r.containerName,
-      ...resolveContainerLabel(r.containerName, appsById, dbsById, labels.get(`${r.serverId}\u0000${r.containerName}`)),
+      ...resolveContainerLabel(
+        r.containerName,
+        appsById,
+        dbsById,
+        labels.get(`${r.serverId}\u0000${r.containerName}`),
+        projects.get(r.serverId)?.get(projectOf.get(`${r.serverId}\u0000${r.containerName}`) ?? ""),
+      ),
       cpu: r.cpu,
       memUsed: Number(r.memUsed),
       memTotal: Number(r.memTotal),

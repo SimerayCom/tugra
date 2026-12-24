@@ -4,7 +4,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { mapLimit } from "../importer/sources/map-limit";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
-import { resolveContainerLabel } from "../metrics/container-metrics.service";
+import { composeAppsByProject, resolveContainerLabel, type ComposeAppRow } from "../metrics/container-metrics.service";
 import {
   CONTAINER_HEALTH_SCRIPT,
   parseHealthOutput,
@@ -80,7 +80,7 @@ export class ContainerHealthRunnerService {
     const ids = servers.map((s) => s.id);
     const [stateRows, appRows, dbRows] = await Promise.all([
       this.prisma.containerState.findMany({ where: { serverId: { in: ids } } }),
-      this.prisma.application.findMany({ where: { serverId: { in: ids } }, select: { id: true, serverId: true, name: true, status: true, memoryMb: true } }),
+      this.prisma.application.findMany({ where: { serverId: { in: ids } }, select: { id: true, serverId: true, name: true, status: true, memoryMb: true, source: true, composeAdopt: true } }),
       this.prisma.database.findMany({ where: { serverId: { in: ids } }, select: { id: true, serverId: true, name: true, memoryMb: true } }),
     ]);
     const group = <T extends { serverId: string }>(rows: T[]): Map<string, T[]> => {
@@ -111,7 +111,7 @@ export class ContainerHealthRunnerService {
     server: { id: string; name: string; teamId: string; hostname: string | null },
     ctx: {
       prevRows: ContainerState[];
-      apps: { id: string; name: string; status: string; memoryMb: number | null }[];
+      apps: ({ id: string; name: string; status: string; memoryMb: number | null } & ComposeAppRow)[];
       dbs: { id: string; name: string; memoryMb: number | null }[];
     },
   ): Promise<string[]> {
@@ -130,6 +130,9 @@ export class ContainerHealthRunnerService {
 
     const appsById = new Map(apps.map((a) => [a.id, a.name]));
     const dbsById = new Map(dbs.map((d) => [d.id, d.name]));
+    // A compose container without a `tugra_` name (a `container_name:`, an adopted stack) is this server's app by its project label.
+    const projects = composeAppsByProject(apps);
+    const labelOf = (c: ContainerSnap) => resolveContainerLabel(c.name, appsById, dbsById, undefined, projects.get(c.composeProject ?? ""));
     const stoppedAppIds = new Set(apps.filter((a) => a.status === "STOPPED").map((a) => a.id));
     // resourceId → declared memory limit (MB). Only a resource with a memoryMb limit is a candidate; the
     // sample's own memTotal is then checked against it (below) so a COMPOSE/stale limit that isn't actually
@@ -146,7 +149,7 @@ export class ContainerHealthRunnerService {
     if (memLimitByResource.size > 0) {
       for (const snap of parsed.containers) {
         if (snap.status !== "running") continue;
-        const l = resolveContainerLabel(snap.name, appsById, dbsById);
+        const l = labelOf(snap);
         if ((l.kind === "app" || l.kind === "db") && l.resourceId && memLimitByResource.has(l.resourceId)) memCandidates.push(snap.name);
       }
     }
@@ -173,7 +176,7 @@ export class ContainerHealthRunnerService {
     for (const snap of parsed.containers) {
       const prevRow = prevByName.get(snap.name);
       if (seed) {
-        await this.persist(server.id, snap, this.seedState(snap, parsed.events, now));
+        await this.persist(server.id, snap, this.seedState(snap, parsed.events, now), prevRow);
         continue;
       }
       const prev: PrevState | undefined = prevRow
@@ -202,7 +205,7 @@ export class ContainerHealthRunnerService {
 
       // Don't alert on Tugra's own control-plane stack (noisy during self-update) or on an app the operator
       // deliberately stopped. A fired-but-suppressed death still persists `next` (so it isn't re-fired later).
-      const label = resolveContainerLabel(snap.name, appsById, dbsById);
+      const label = labelOf(snap);
       const suppressed = label.kind === "system" || (label.kind === "app" && !!label.resourceId && stoppedAppIds.has(label.resourceId));
       if (fire && !suppressed) {
         await this.notifications
@@ -240,10 +243,10 @@ export class ContainerHealthRunnerService {
           .catch(() => undefined);
       }
       // Write only a row that CHANGED; an unchanged one is only freshness-refreshed (batched, after the loop).
-      if (prevRow && sameState(prevRow, stateData(next))) {
+      if (prevRow && sameState(prevRow, stateData(next)) && (prevRow.composeProject ?? null) === (snap.composeProject ?? null)) {
         if (now - prevRow.updatedAt.getTime() >= STATE_REFRESH_MS) refreshNames.push(snap.name);
       } else {
-        await this.persist(server.id, snap, next);
+        await this.persist(server.id, snap, next, prevRow);
       }
 
       // Pre-OOM memory-pressure alert — only for a RUNNING managed app/db that genuinely runs under a memory
@@ -298,6 +301,7 @@ export class ContainerHealthRunnerService {
               restartDelta: event.restartDelta,
               reason: event.reason,
               logTail,
+              composeProject: snap.composeProject ?? null,
             },
           });
         } catch (e) {
@@ -324,7 +328,7 @@ export class ContainerHealthRunnerService {
     return parsed.containers
       .filter((c) => {
         if (!isSettling(c, now)) return false;
-        const label = resolveContainerLabel(c.name, appsById, dbsById);
+        const label = labelOf(c);
         return !(label.kind === "app" && !!label.resourceId && stoppedAppIds.has(label.resourceId));
       })
       .map((c) => c.name);
@@ -372,8 +376,10 @@ export class ContainerHealthRunnerService {
     };
   }
 
-  private async persist(serverId: string, snap: ContainerSnap, next: NextState): Promise<void> {
-    const data = stateData(next);
+  private async persist(serverId: string, snap: ContainerSnap, next: NextState, prev?: ContainerState): Promise<void> {
+    const composeProject = snap.composeProject ?? null;
+    const composeProjectSince = composeProject === null ? null : prev?.composeProject === composeProject ? (prev.composeProjectSince ?? new Date()) : new Date();
+    const data = { ...stateData(next), composeProject, composeProjectSince };
     await this.prisma.containerState.upsert({
       where: { serverId_containerName: { serverId, containerName: snap.name } },
       create: { serverId, containerName: snap.name, ...data },

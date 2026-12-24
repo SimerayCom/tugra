@@ -6,7 +6,7 @@ import { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService, isScoped } from "../common/team-access.service";
 import { CloudProviderFactory } from "../cloud/providers/provider-factory.service";
 import { oobHttpError } from "../cloud/oob.service";
-import { resolveContainerLabel } from "../metrics/container-metrics.service";
+import { composeAppsByProject, resolveContainerLabel } from "../metrics/container-metrics.service";
 import type { ContainerLabelRow } from "../metrics/container-labels";
 import { PRICE_SNAPSHOT_DATE, SIMILAR_PROVIDER, snapshotFor } from "./price-snapshot.data";
 import { estimateCost, noEstimateReason, planLabel, similarCost, toCents, type NoEstimateReason, type SimilarCost } from "./cost-estimate";
@@ -158,14 +158,16 @@ export class CostsService {
       this.access.accessByTeam(userId),
     ]);
     const serverIds = servers.map((s) => s.id);
-    const [disks, use, apps, dbs, labels, baselines] = await Promise.all([
+    const [disks, use, apps, dbs, labels, baselines, states] = await Promise.all([
       latestDiskTotals(this.prisma, serverIds),
       this.containerUse(serverIds),
-      this.prisma.application.findMany({ where: { serverId: { in: serverIds } }, select: { id: true, name: true, serverId: true } }),
+      this.prisma.application.findMany({ where: { serverId: { in: serverIds } }, select: { id: true, name: true, serverId: true, source: true, composeAdopt: true } }),
       this.prisma.database.findMany({ where: { serverId: { in: serverIds } }, select: { id: true, name: true, serverId: true } }),
       this.prisma.containerLabel.findMany({ where: { serverId: { in: serverIds } } }),
       this.prisma.costBaseline.findMany({ where: { teamId: { in: teamIds } }, orderBy: { createdAt: "desc" }, take: MAX_BASELINES * teamIds.length }),
+      this.prisma.containerState.findMany({ where: { serverId: { in: serverIds }, composeProject: { not: null } }, select: { serverId: true, containerName: true, composeProject: true } }),
     ]);
+    const projectOf = new Map(states.map((r) => [`${r.serverId}\u0000${r.containerName}`, r.composeProject]));
     const labelRows = new Map<string, ContainerLabelRow>(
       labels.map((r) => [`${r.serverId}\u0000${r.containerName}`, { name: r.name, resource: r.resource, project: r.project, environment: r.environment, service: r.service }]),
     );
@@ -187,6 +189,8 @@ export class CostsService {
                 new Map(apps.filter((a) => a.serverId === s.id).map((a) => [a.id, a.name])),
                 new Map(dbs.filter((d) => d.serverId === s.id).map((d) => [d.id, d.name])),
                 labelRows,
+                composeAppsByProject(apps.filter((a) => a.serverId === s.id)),
+                projectOf,
               );
         return {
           serverId: s.id,
@@ -286,11 +290,13 @@ export class CostsService {
     appNames: Map<string, string>,
     dbNames: Map<string, string>,
     labels: Map<string, ContainerLabelRow>,
+    projects: Map<string, string>,
+    projectOf: Map<string, string | null>,
   ) {
     if (!use.length) return [];
     const info = new Map<string, { key: string; kind: "app" | "db" | "system" | "other"; resourceId: string | null; name: string }>();
     const keyOf = (containerName: string): string => {
-      const r = resolveContainerLabel(containerName, appNames, dbNames, labels.get(`${serverId}\u0000${containerName}`));
+      const r = resolveContainerLabel(containerName, appNames, dbNames, labels.get(`${serverId}\u0000${containerName}`), projects.get(projectOf.get(`${serverId}\u0000${containerName}`) ?? ""));
       const resourceId = r.resourceId ?? null;
       const key = r.kind === "app" && resourceId ? `app:${resourceId}` : r.kind === "db" && resourceId ? `db:${resourceId}` : r.kind === "system" ? "system" : `other:${r.label}`;
       if (!info.has(key)) {

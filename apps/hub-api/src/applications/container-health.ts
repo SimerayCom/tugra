@@ -34,6 +34,17 @@ export function liveContainerOf(appId: string, clustered: boolean, name: string,
   return clustered && name.startsWith(`${prefix}.`);
 }
 
+/**
+ * Whether the container is this app's. A `tugra_` name is Tugra's to give, so the name alone decides it (a label can come
+ * from an image). Any other name of a compose app is decided by Docker's compose project label: a `container_name:`, an
+ * adopted stack's service, never `shop-admin`'s containers for `shop`. A label not read yet (null) leaves the name rule.
+ * `project` is set for compose apps only; swarm apps keep the name rule.
+ */
+export function memberOf(appId: string, clustered: boolean, name: string, label: string | null | undefined, project?: string): boolean {
+  if (project && !clustered && label != null && !name.startsWith("tugra_")) return label === project;
+  return liveContainerOf(appId, clustered, name, project);
+}
+
 export interface ContainerStateRow {
   status: string;
   health: string | null;

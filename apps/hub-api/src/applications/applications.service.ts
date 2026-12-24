@@ -50,7 +50,7 @@ import { validatePngIcon } from "../common/png-icon";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { DeployLogHub } from "../agent-gateway/deploy-log.hub";
 import { LogStreamService, type LogStreamEvent } from "../agent-gateway/log-stream.service";
-import { ContainerMetricsService, type AppContainerMetrics } from "../metrics/container-metrics.service";
+import { ContainerMetricsService, type AppContainerMetrics, type ContainerClaims } from "../metrics/container-metrics.service";
 import { normalizeSince, normalizeSearch, clampTail, sinceUnix } from "../common/log-filters";
 import { LOG_TAIL_ALL, logFileName } from "../common/log-download";
 import { assertSafeFsPath } from "../common/fs-path";
@@ -199,7 +199,7 @@ import { normalizeTags } from "../common/tags";
 import { appLinks, appUrl, primaryHostPort } from "../common/app-url";
 import { magicDomain } from "./magic-domain";
 import { inferComposeWeb } from "../deploy/compose-web";
-import { appIdOfContainer, liveContainerOf, reduceHealth, UNKNOWN_HEALTH, CONTAINER_STATE_MAX_AGE_MS, type AppContainerHealth } from "./container-health";
+import { appIdOfContainer, liveContainerOf, memberOf, reduceHealth, UNKNOWN_HEALTH, CONTAINER_STATE_MAX_AGE_MS, type AppContainerHealth } from "./container-health";
 import { purgeMoveSource } from "../app-moves/app-move-archive";
 import { cpusetExceedsTarget, gpusUnavailableOnTarget, hasHostMounts, privilegedOptionsCarried } from "../app-moves/move-target-fit";
 import { cpusetMax } from "./dto";
@@ -4912,7 +4912,30 @@ export class ApplicationsService {
       const members = await this.prisma.server.findMany({ where: { clusterId: app.clusterId }, select: { id: true } });
       return this.containerMetricsSvc.forApp(members.map((m) => m.id), composeProject(app), range, true);
     }
-    return this.containerMetricsSvc.forApp(app.serverId, composeProject(app), range);
+    const claims = app.source === "COMPOSE" ? await this.containerClaims(app) : undefined;
+    return this.containerMetricsSvc.forApp(app.serverId, composeProject(app), range, false, claims);
+  }
+
+  /** A compose app's own-named containers (by the project label the health poll read) and the prefix look-alikes of other
+   *  projects. Only a fresh row vouches for a name. Best-effort: nothing known leaves the name prefix alone. */
+  private async containerClaims(app: Application): Promise<ContainerClaims | undefined> {
+    const prefix = composeProject(app);
+    try {
+      const rows = await this.prisma.containerState.findMany({
+        where: { serverId: app.serverId, OR: [{ composeProject: prefix }, { containerName: prefix }, { containerName: { startsWith: `${prefix}-` } }] },
+        select: { containerName: true, composeProject: true, composeProjectSince: true, updatedAt: true },
+      });
+      const out: ContainerClaims = { claimed: [], excluded: [] };
+      for (const r of rows) {
+        const mine = memberOf(app.id, false, r.containerName, r.composeProject, prefix);
+        const prefixed = liveContainerOf(app.id, false, r.containerName, prefix);
+        if (mine && !prefixed && r.composeProjectSince && Date.now() - r.updatedAt.getTime() <= CONTAINER_STATE_MAX_AGE_MS) out.claimed.push({ name: r.containerName, since: r.composeProjectSince });
+        else if (!mine && prefixed) out.excluded.push(r.containerName);
+      }
+      return out.claimed.length || out.excluded.length ? out : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -4968,20 +4991,30 @@ export class ApplicationsService {
     // The `__rollout` candidate is the rolling-deploy's not-yet-live container — its crash/OOM is exactly
     // the "why did my new version fail to come up" case, so match it too (exact, so still sibling-safe).
     const nameMatch = this.containerNameFilter(app, { withRollout: true });
+    const project = app.source === "COMPOSE" ? composeProject(app) : undefined;
     const canLog = includeLog && ((await this.access.membershipPermissions(userId, app.teamId))?.has("apps:config") ?? false);
 
-    const [states, events] = await Promise.all([
-      this.prisma.containerState.findMany({
-        where: { serverId: { in: serverIds }, OR: nameMatch },
-        select: { containerName: true, status: true, exitCode: true, oomKilled: true, restartCount: true, health: true, startedAt: true, finishedAt: true },
-        orderBy: { containerName: "asc" }, // stable row order so the web badges don't reshuffle between polls
-      }),
-      this.prisma.containerEvent.findMany({
-        where: { serverId: { in: serverIds }, OR: nameMatch },
-        orderBy: [{ ts: "desc" }, { id: "desc" }], // id tiebreaker keeps same-timestamp episodes deterministic
-        take: 20,
-      }),
-    ]);
+    const rows = await this.prisma.containerState.findMany({
+      where: { serverId: { in: serverIds }, OR: nameMatch },
+      select: { containerName: true, status: true, exitCode: true, oomKilled: true, restartCount: true, health: true, startedAt: true, finishedAt: true, composeProject: true },
+      orderBy: { containerName: "asc" }, // stable row order so the web badges don't reshuffle between polls
+    });
+    const isMine = (s: { containerName: string; composeProject?: string | null }) =>
+      !project || s.containerName === `${project}__rollout` || memberOf(app.id, !!app.clusterId, s.containerName, s.composeProject, project);
+    const states = rows.filter(isMine);
+    // An adopted project's name is the user's own (`shop` prefixes `shop-admin`): an event's own label rules it out, and a row
+    // from before labels were recorded is left out when the name is another project's today.
+    const others = rows.filter((s) => !isMine(s)).map((s) => s.containerName);
+    const events = await this.prisma.containerEvent.findMany({
+      where: {
+        serverId: { in: serverIds },
+        OR: adoptedCompose(app)
+          ? nameMatch.map((m) => ("composeProject" in m ? m : { AND: [m, { OR: [{ composeProject: project }, { composeProject: null, containerName: { notIn: others } }] }] }))
+          : nameMatch,
+      },
+      orderBy: [{ ts: "desc" }, { id: "desc" }], // id tiebreaker keeps same-timestamp episodes deterministic
+      take: 20,
+    });
 
     return {
       containers: states.map((s) => ({
@@ -7833,13 +7866,15 @@ export class ApplicationsService {
 
   /** The airtight container-name match for one app (shared by the runtime view and the health loader so the
    *  prefix rules cannot drift). `withRollout` adds the rolling deploy's not-yet-live `__rollout` container. */
-  private containerNameFilter(app: Pick<Application, "id" | "clusterId"> & { composeAdopt?: unknown }, opts: { withRollout: boolean }) {
+  private containerNameFilter(app: Pick<Application, "id" | "clusterId" | "source"> & { composeAdopt?: unknown }, opts: { withRollout: boolean }) {
     const prefix = composeProject(app);
     return [
       { containerName: prefix },
       ...(opts.withRollout ? [{ containerName: `${prefix}__rollout` }] : []),
       { containerName: { startsWith: `${prefix}-` } },
       ...(app.clusterId ? [{ containerName: { startsWith: `${prefix}.` } }] : []),
+      // A compose container under its own name is found by its project label.
+      ...(app.source === "COMPOSE" && !app.clusterId ? [{ composeProject: prefix, NOT: { containerName: { startsWith: "tugra_" } } }] : []),
     ];
   }
 
@@ -7851,11 +7886,12 @@ export class ApplicationsService {
       const serverIds = app.clusterId
         ? (await this.prisma.server.findMany({ where: { clusterId: app.clusterId }, select: { id: true } })).map((s) => s.id)
         : [app.serverId];
+      const project = app.source === "COMPOSE" ? composeProject(app) : undefined;
       const rows = await this.prisma.containerState.findMany({
         where: { serverId: { in: serverIds }, OR: this.containerNameFilter(app, { withRollout: false }) },
-        select: { status: true, health: true, updatedAt: true },
+        select: { status: true, health: true, updatedAt: true, ...(project ? { containerName: true, composeProject: true } : {}) },
       });
-      return reduceHealth(rows, checkType, Date.now());
+      return reduceHealth(project ? rows.filter((r) => memberOf(app.id, !!app.clusterId, r.containerName, r.composeProject, project)) : rows, checkType, Date.now());
     } catch {
       return UNKNOWN_HEALTH(checkType);
     }
@@ -7878,25 +7914,33 @@ export class ApplicationsService {
       for (const a of apps) for (const id of serversOf(a)) allServers.add(id);
       // Adopted compose stacks run under their own project name, so their containers are not `tugra_*`.
       const adoptedProjects = [...new Set(apps.filter((a) => adoptedCompose(a)).map((a) => composeProject(a)))];
+      const composeProjects = [...new Set(apps.filter((a) => a.source === "COMPOSE" && !a.clusterId).map((a) => composeProject(a)))];
       const rows = await this.prisma.containerState.findMany({
         where: {
           serverId: { in: [...allServers] },
-          OR: [{ containerName: { startsWith: "tugra_" } }, ...adoptedProjects.map((p) => ({ containerName: { startsWith: `${p}-` } }))],
+          OR: [
+            { containerName: { startsWith: "tugra_" } },
+            ...adoptedProjects.map((p) => ({ containerName: { startsWith: `${p}-` } })),
+            ...(composeProjects.length ? [{ composeProject: { in: composeProjects } }] : []),
+          ],
           updatedAt: { gte: new Date(Date.now() - CONTAINER_STATE_MAX_AGE_MS) },
         },
-        select: { serverId: true, containerName: true, status: true, health: true, updatedAt: true },
+        select: { serverId: true, containerName: true, composeProject: true, status: true, health: true, updatedAt: true },
       });
       const byApp = new Map<string, typeof rows>();
+      const byProject = new Map<string, typeof rows>(); // own-named compose containers
       for (const r of rows) {
         const id = appIdOfContainer(r.containerName);
         if (id) byApp.set(id, [...(byApp.get(id) ?? []), r]);
+        else if (r.composeProject) byProject.set(r.composeProject, [...(byProject.get(r.composeProject) ?? []), r]);
       }
       const now = Date.now();
       for (const a of apps) {
         const servers = serversOf(a);
         const adopted = adoptedCompose(a) ? composeProject(a) : undefined;
-        const pool = adopted ? rows : (byApp.get(a.id) ?? []);
-        const mine = pool.filter((r) => servers.has(r.serverId) && liveContainerOf(a.id, !!a.clusterId, r.containerName, adopted));
+        const project = a.source === "COMPOSE" ? composeProject(a) : undefined;
+        const pool = adopted ? rows : [...(byApp.get(a.id) ?? []), ...(project ? (byProject.get(project) ?? []) : [])];
+        const mine = pool.filter((r) => servers.has(r.serverId) && memberOf(a.id, !!a.clusterId, r.containerName, r.composeProject, project));
         out.set(a.id, reduceHealth(mine, resolveHealthCheckType(a), now));
       }
     } catch {

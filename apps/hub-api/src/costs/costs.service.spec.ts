@@ -35,6 +35,7 @@ function make(o: { servers?: ReturnType<typeof baseServer>[]; perms?: string[]; 
     application: { findMany: jest.fn().mockResolvedValue([{ id: "app1", name: "Shop", serverId: "s1" }]) },
     database: { findMany: jest.fn().mockResolvedValue([]) },
     containerLabel: { findMany: jest.fn().mockResolvedValue([]) },
+    containerState: { findMany: jest.fn().mockResolvedValue([]) },
     containerMetricRollup5m: { groupBy: jest.fn().mockResolvedValue([]) },
     costBaseline: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0), create: jest.fn().mockResolvedValue({ id: "b1" }), findUnique: jest.fn(), delete: jest.fn() },
     serverCost: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}), deleteMany: jest.fn().mockResolvedValue({}) },

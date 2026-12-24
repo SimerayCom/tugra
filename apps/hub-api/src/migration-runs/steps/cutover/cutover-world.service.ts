@@ -336,12 +336,13 @@ export class CutoverWorld {
 
   /**
    * Crash/OOM episodes since `since` of the given containers. Each name matches the container itself AND its compose
-   * services (`<name>-<service>-<n>`, the project name is `tugra_<appId>`), which are the containers a compose app runs as.
+   * services (`<name>-<service>-<n>`, the project name is `tugra_<appId>`), which are the containers a compose app runs as,
+   * and, by their project label, the ones with a `container_name:` of their own.
    */
   async crashEventsSince(serverId: string, containerNames: readonly string[], since: Date): Promise<number> {
     if (containerNames.length === 0) return 0;
     const names = [...containerNames];
-    return this.prisma.containerEvent.count({ where: { serverId, ts: { gte: since }, OR: [{ containerName: { in: names } }, ...names.map((n) => ({ containerName: { startsWith: `${n}-` } }))] } });
+    return this.prisma.containerEvent.count({ where: { serverId, ts: { gte: since }, OR: [{ containerName: { in: names } }, ...names.map((n) => ({ containerName: { startsWith: `${n}-` } })), { composeProject: { in: names }, NOT: { containerName: { startsWith: "tugra_" } } }] } });
   }
 
   /**

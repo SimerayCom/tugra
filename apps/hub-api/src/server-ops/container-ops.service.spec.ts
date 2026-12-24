@@ -32,10 +32,11 @@ function make(over: {
   sendOp?: jest.Mock;
   features?: string[];
   stateFindMany?: jest.Mock;
+  apps?: unknown[];
 } = {}) {
   const prisma = {
     server: { findUnique: jest.fn().mockResolvedValue(server) },
-    application: { findMany: jest.fn().mockResolvedValue([]) },
+    application: { findMany: jest.fn().mockResolvedValue(over.apps ?? []) },
     database: { findMany: jest.fn().mockResolvedValue([]) },
     // list() joins ContainerState for crash/health badges; default empty so existing list() tests stay bare.
     containerState: { findMany: over.stateFindMany ?? jest.fn().mockResolvedValue([]) },
@@ -132,6 +133,16 @@ describe("ContainerOpsService", () => {
     expect(sendCommand).not.toHaveBeenCalledWith("s1", "docker rm -f tugra_db_x", "bulk", expect.any(Number)); // guard fired; action never ran
   });
 
+  it("treats a compose app's container under its own name as managed: not removable here, a foreign one still is", async () => {
+    const apps = [{ id: "a1", name: "Shop", source: "COMPOSE", composeAdopt: null }];
+    const stateFindMany = jest.fn().mockResolvedValue([{ containerName: "nginx", composeProject: "tugra_a1" }]);
+    const sendCommand = sendMock();
+    await expect(make({ apps, stateFindMany, sendCommand }).action("u1", "s1", "nginx", "remove", "nginx")).rejects.toThrow(BadRequestException);
+    expect(sendCommand).toHaveBeenCalledTimes(1); // the listing only
+    const foreign = jest.fn().mockResolvedValue([{ containerName: "nginx", composeProject: "blog" }]);
+    await expect(make({ apps, stateFindMany: foreign }).action("u1", "s1", "nginx", "remove", "nginx")).resolves.toBeUndefined();
+  });
+
   it("refuses remove without a matching name confirmation", async () => {
     const sendCommand = sendMock();
     await expect(make({ sendCommand }).action("u1", "s1", "nginx", "remove", "wrong")).rejects.toBeInstanceOf(BadRequestException);
@@ -191,7 +202,7 @@ describe("ContainerOpsService.list (host-wide incl. stopped)", () => {
       { containerName: "nginx", exitCode: 137, oomKilled: true, restartCount: 4, health: null, finishedAt },
     ]);
     const r = await make({ stateFindMany }).list("u1", "s1");
-    expect(stateFindMany.mock.calls[0][0].where).toEqual({ serverId: "s1" });
+    expect(stateFindMany.mock.calls.map(([q]) => q.where)).toContainEqual({ serverId: "s1" });
     const nginx = r.containers.find((c) => c.name === "nginx")!;
     expect(nginx).toMatchObject({ exitCode: 137, oomKilled: true, restartCount: 4 });
     expect(nginx.finishedAt).toBe(finishedAt.toISOString());

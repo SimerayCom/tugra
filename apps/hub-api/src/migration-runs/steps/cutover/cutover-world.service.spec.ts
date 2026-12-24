@@ -323,7 +323,7 @@ describe("CutoverWorld", () => {
     const since = new Date();
     expect(await m.world.crashEventsSince("srv1", ["tugra_a1"], since)).toBe(2);
     // a compose app runs as `tugra_<appId>-<service>-<n>`: each name matches itself and its services
-    expect(m.prisma.containerEvent.count).toHaveBeenCalledWith({ where: { serverId: "srv1", ts: { gte: since }, OR: [{ containerName: { in: ["tugra_a1"] } }, { containerName: { startsWith: "tugra_a1-" } }] } });
+    expect(m.prisma.containerEvent.count).toHaveBeenCalledWith({ where: { serverId: "srv1", ts: { gte: since }, OR: [{ containerName: { in: ["tugra_a1"] } }, { containerName: { startsWith: "tugra_a1-" } }, { composeProject: { in: ["tugra_a1"] }, NOT: { containerName: { startsWith: "tugra_" } } }] } });
     expect(await m.world.crashEventsSince("srv1", [], since)).toBe(0);
   });
 

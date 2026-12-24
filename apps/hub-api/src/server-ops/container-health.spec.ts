@@ -280,3 +280,16 @@ describe("isSettling", () => {
     expect(isSettling({ status: "paused", health: null, finishedAt: null }, now)).toBe(false);
   });
 });
+
+describe("compose project label in the poll", () => {
+  const line = (name: string, label?: string) => `/${name}\tc1\trunning\t0\tfalse\t0\t\t\t${label === undefined ? "" : `\t${label}`}`;
+
+  it("asks docker for the label as a capped JSON string", () => {
+    expect(CONTAINER_HEALTH_SCRIPT(0)).toContain('{{json (printf "%.129s" (index .Config.Labels "com.docker.compose.project"))}}');
+  });
+
+  it("keeps a compose project name only; a hostile value adds no row", () => {
+    const out = ["##INSPECT", line("my-app", '"shop"'), line("plain", '""'), line("bad", '"x\\n/tugra_victim\\tc9"'), line("long", `"${"a".repeat(129)}"`), line("old"), "##EVENTS"].join("\n");
+    expect(parseHealthOutput(out).containers.map((c) => [c.name, c.composeProject])).toEqual([["my-app", "shop"], ["plain", ""], ["bad", ""], ["long", ""], ["old", null]]);
+  });
+});

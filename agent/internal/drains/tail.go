@@ -115,7 +115,7 @@ var (
 // log name "<store>-<service>" (best-effort, empty on error).
 func dockerPsAdopted(ctx context.Context, adopt map[string]string) []psEntry {
 	out, err := exec.CommandContext(ctx, "docker", "ps", "--filter", "label=com.docker.compose.project", "--format",
-		`{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}`).Output()
+		labelledPsFormat).Output()
 	if err != nil {
 		return nil
 	}
@@ -131,7 +131,7 @@ func parseAdoptedPs(out string, adopt map[string]string) []psEntry {
 		if len(f) < 4 {
 			continue
 		}
-		id, name, project, service := f[0], f[1], f[2], f[3]
+		id, name, project, service := f[0], f[1], unquoteLabel(f[2]), unquoteLabel(f[3])
 		store, ok := adopt[project]
 		if !ok || strings.HasPrefix(name, "tugra_") || !serviceNameRe.MatchString(service) {
 			continue
@@ -141,25 +141,44 @@ func parseAdoptedPs(out string, adopt map[string]string) []psEntry {
 	return res
 }
 
-// dockerPs lists running tugra_ containers as ID + current name (best-effort, empty on error).
+// labelledPsFormat: labels are text a container's owner controls, so they travel as JSON strings (no tab or newline of theirs
+// can add a column or a row).
+const labelledPsFormat = `{{.ID}}\t{{.Names}}\t{{json (.Label "com.docker.compose.project")}}\t{{json (.Label "com.docker.compose.service")}}`
+
+// unquoteLabel strips the JSON quotes; an escaped value fails the name patterns it is matched against.
+func unquoteLabel(s string) string { return strings.TrimSuffix(strings.TrimPrefix(s, `"`), `"`) }
+
+// dockerPs lists the running containers Tugra's apps own as ID + log name (best-effort, empty on error).
 func dockerPs(ctx context.Context) []psEntry {
-	out, err := exec.CommandContext(ctx, "docker", "ps", "--format", "{{.ID}} {{.Names}}", "--filter", "name=tugra_").Output()
+	out, err := exec.CommandContext(ctx, "docker", "ps", "--format", labelledPsFormat).Output()
 	if err != nil {
 		return nil
 	}
 	return parsePs(string(out))
 }
 
+// parsePs keeps every container with tugra_ in its name under that name, and a compose service that has a container_name of its
+// own, in a project that is an app's, under the name compose would have given it: "<project>-<service>-1" (such a service has one
+// container), so a drain limited to that service matches it.
 func parsePs(out string) []psEntry {
 	var res []psEntry
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		f := strings.Fields(line)
+		f := strings.Split(line, "\t")
+		if len(f) < 2 {
+			f = strings.Fields(line)
+		}
 		if len(f) < 2 {
 			continue
 		}
 		name := f[1]
 		if i := strings.IndexByte(name, ','); i >= 0 { // a container with several names: use the first
 			name = name[:i]
+		}
+		if !strings.Contains(name, "tugra_") {
+			if len(f) < 4 || !appStoreRe.MatchString(unquoteLabel(f[2])) || !serviceNameRe.MatchString(unquoteLabel(f[3])) {
+				continue
+			}
+			name = unquoteLabel(f[2]) + "-" + unquoteLabel(f[3]) + "-1"
 		}
 		res = append(res, psEntry{ID: f[0], Name: name})
 	}

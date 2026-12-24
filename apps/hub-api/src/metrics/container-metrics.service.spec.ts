@@ -194,6 +194,22 @@ describe("ContainerMetricsService", () => {
     expect(typeof main.samples[0].memUsed).toBe("number");
   });
 
+  it("forApp: own-named containers count from their since mark, look-alikes of another project are dropped", async () => {
+    const since = new Date("2026-12-01T00:00:00Z");
+    const { svc, queryRaw } = make();
+    await svc.forApp("s1", "shop", "1h", false, { claimed: [{ name: "cache", since }], excluded: ["shop-admin-web-1"] });
+    const q = sqlOf(queryRaw);
+    expect(q.sql).toMatch(/OR \("containerName" = \? AND "ts" >= \?\)\) AND NOT \("containerName" = ANY\(\?::text\[\]\)\)/);
+    expect(q.values.slice(2, -1)).toEqual(["shop", "shop-", "cache", since, ["shop-admin-web-1"]]);
+  });
+
+  it("forServer: an own-named compose container is shown as its app's", async () => {
+    const live = row({ containerName: "my-app", containerId: "c1" });
+    const { svc, prisma } = make([], [], jest.fn().mockResolvedValue([{ containerName: "my-app", composeProject: "tugra_app1" }]), [live]);
+    prisma.application.findMany.mockResolvedValue([{ id: "app1", name: "Shop", source: "COMPOSE", composeAdopt: null }]);
+    expect((await svc.forServer("s1")).containers[0]).toMatchObject({ kind: "app", resourceId: "app1", label: "Shop · my-app" });
+  });
+
   it("forApp: 24h is past the 6 h container raw retention → the 1-minute rollup table", async () => {
     const { svc, queryRaw } = make([], [rollupRow({ containerName: "tugra_app1", avgCpu: 4 })]);
     const out = await svc.forApp("s1", "tugra_app1", "24h");

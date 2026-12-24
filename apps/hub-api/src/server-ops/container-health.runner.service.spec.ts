@@ -354,3 +354,30 @@ describe("ContainerHealthRunnerService write volume", () => {
     expect(max).toBe(4);
   });
 });
+
+describe("compose containers under their own name", () => {
+  const out = (label: string) => ["##INSPECT", `/my-app\tc1\trunning\t0\tfalse\t3\t2026-10-30T00:00:00Z\t0001-01-01T00:00:00Z\t\t"${label}"`, "##EVENTS", ""].join("\n");
+  const apps = [{ id: "app1", name: "Shop", status: "RUNNING", source: "COMPOSE" }];
+
+  it("alerts for the app its project label names, and records the label", async () => {
+    const since = new Date("2026-12-01T00:00:00Z");
+    const { svc, fireForEvent, create, upsert } = make({ apps, rows: [prevRow({ containerName: "my-app", composeProject: "tugra_app1", composeProjectSince: since })], output: out("tugra_app1") });
+    await svc.runTick();
+    expect(fireForEvent).toHaveBeenCalledWith("t1", "container_crashed", expect.objectContaining({ kind: "app", resourceId: "app1", label: "Shop · my-app" }));
+    expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({ composeProject: "tugra_app1" }) });
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ update: expect.objectContaining({ composeProject: "tugra_app1", composeProjectSince: since }) }));
+  });
+
+  it("restarts the since mark when the name moves to another project", async () => {
+    const since = new Date("2026-12-01T00:00:00Z");
+    const { svc, upsert } = make({ apps, rows: [prevRow({ containerName: "my-app", restartCount: 3, composeProject: "other", composeProjectSince: since })], output: out("tugra_app1") });
+    await svc.runTick();
+    expect(upsert.mock.calls[0][0].update.composeProjectSince.getTime()).toBeGreaterThan(since.getTime());
+  });
+
+  it("says nothing about an app for a label no app on the server has", async () => {
+    const { svc, fireForEvent } = make({ apps, rows: [prevRow({ containerName: "my-app" })], output: out("tugra_zzz") });
+    await svc.runTick();
+    expect(fireForEvent).toHaveBeenCalledWith("t1", "container_crashed", expect.objectContaining({ kind: "other" }));
+  });
+});
