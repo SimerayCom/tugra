@@ -1,3 +1,4 @@
+import { closedToVisitors } from "../common/nobody";
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Prisma, type CutoverDomain } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -15,9 +16,9 @@ import { validateAcmeEmail } from "../deploy/panel-router";
 import { isAlwaysBlockedIp, isIpv6, isPublicIp } from "../common/observed-ip";
 import { onHostNetwork } from "../common/host-exec";
 import { NetProbe } from "./net-probe";
-import { buildAcmeDiagScript, buildCutoverLoopbackProbeScript, parseAcmeDiagMarkers, parseCutoverProbeMarkers } from "./cutover-scripts";
+import { buildAcmeDiagScript, buildCutoverLoopbackProbeScript, buildLiveGateScript, parseAcmeDiagMarkers, parseCutoverProbeMarkers, parseLiveGate } from "./cutover-scripts";
 import {
-  canTransition, caaAllowsLetsEncrypt, classifyHealth, classifyObserved, counterpartOf, deriveEntries, earliestFlip, isStateful, planHash as computePlanHash, planRecords,
+  type HealthClass, canTransition, caaAllowsLetsEncrypt, classifyHealth, classifyObserved, counterpartOf, deriveEntries, earliestFlip, isStateful, planHash as computePlanHash, planRecords,
   REVERTIBLE, sanitizeText, sslModeVerdict, stepAction, ttlGuidance, classifyPort80, HEALTH_PRE_EXISTING_TAG, SOURCE_DEGRADED_TAG, isExcusableHealth,
   type CutoverState, type DnsObserved, type LedgerRecord, type ProviderRec, type TargetIps,
 } from "./cutover.logic";
@@ -37,6 +38,9 @@ const DEFAULT_TARGET_TTL = 60;
 const PRE_FLIP: CutoverState[] = ["PLANNED", "CERT_PENDING", "CERT_READY", "READY"];/** Block reasons that only exist because DNS-01 could not be used for the host. */
 const DNS01_BLOCK_REASONS = ["zone-not-covered", "no-dns-credential", "caa-blocks-letsencrypt"];
 
+/** Block reason of a host whose app lets no visitor in (what an import does with an app whose access gate it could not carry). */
+const APP_CLOSED = "app-closed";
+
 interface AppRow {
   id: string;
   name: string;
@@ -44,6 +48,7 @@ interface AppRow {
   serverId: string;
   clusterId: string | null;
   domain: string | null;
+  ipAllowlist: string[];
   extraDomains: string[];
   domainRedirect: string | null;
   dnsChallenge: boolean;
@@ -132,7 +137,7 @@ export class CutoverService {
   private async loadApps(ids: string[]): Promise<Map<string, AppRow>> {
     const rows = await this.prisma.application.findMany({
       where: { id: { in: ids } },
-      select: { id: true, name: true, teamId: true, serverId: true, clusterId: true, domain: true, extraDomains: true, domainRedirect: true, dnsChallenge: true },
+      select: { id: true, name: true, teamId: true, serverId: true, clusterId: true, domain: true, extraDomains: true, domainRedirect: true, dnsChallenge: true, ipAllowlist: true },
     });
     return new Map((rows as AppRow[]).map((a) => [a.id, a]));
   }
@@ -321,6 +326,8 @@ export class CutoverService {
           const v = sslModeVerdict(z.sslMode);
           if (v !== "ok") warnings.push(`ssl-mode-${v === "unknown" ? "unknown" : v === "bad" ? "bad" : "weak"}`);
         }
+        // (a generated host stays excluded, and a conflict keeps the ledger its revert needs)
+        if (closedToVisitors(app.ipAllowlist) && !d.excluded && existing?.state !== "CONFLICT") blockReason = blockReason ?? APP_CLOSED;
         if (app.clusterId) blockReason = "cluster-app";
         if (!existing) {
           if (blockReason) state = "BLOCKED";
@@ -329,8 +336,11 @@ export class CutoverService {
             blockReason = "generated-host";
           }
         } else if (blockReason && state !== "BLOCKED") state = "BLOCKED";
-        else if (!blockReason && state === "BLOCKED" && ["tunnel-routed", "no-target-ip", "cluster-app"].includes(existing.blockReason ?? "")) state = "PLANNED";
+        else if (!blockReason && state === "BLOCKED" && ["tunnel-routed", "no-target-ip", "cluster-app", APP_CLOSED].includes(existing.blockReason ?? "")) state = "PLANNED";
+        // opened since, but only in its settings: what runs still refuses everyone until a deploy
+        const opened = existing?.state === "BLOCKED" && existing.blockReason === APP_CLOSED && state === "PLANNED";
         await this.set(entry.id, {
+          ...(opened ? { needsDeploy: true } : {}),
           state, blockReason, dnsObserved: observed, proxied, viaWildcard, originalTtl, warnings,
           dnsMode: base.dnsMode, dnsCredentialId: base.dnsCredentialId, zoneId: base.zoneId, sslMode: base.sslMode, stateful, challenge: base.challenge,
           targetIps: ips as unknown as Prisma.InputJsonValue,
@@ -520,6 +530,7 @@ export class CutoverService {
   async check(userId: string, opId: string, input: CutoverCheckInput, opts: { degradedAtSource?: readonly string[] } = {}): Promise<CutoverView> {
     const c = await this.ctx(userId, opId);
     if (opts.degradedAtSource) await this.syncSourceDegraded(opId, opts.degradedAtSource);
+    await this.reopen(userId, opId, input.hostnames);
     const rows = (await this.entries(opId, input.hostnames)).filter((r) => !["EXCLUDED", "BLOCKED", "CONFLICT", "REVERTING", "ROLLED_BACK", "SWITCHING"].includes(r.state));
     const apps = await this.loadApps([...new Set(rows.map((r) => r.applicationId))]);
     await this.requireConfig(userId, apps.keys(), apps);
@@ -558,10 +569,35 @@ export class CutoverService {
     }
   }
 
+  /** The hosts held back only because their app let no visitor in, once it does: planned again, so the check that follows covers them. */
+  private async reopen(userId: string, opId: string, hostnames?: string[]): Promise<void> {
+    const held = (await this.entries(opId, hostnames, ["BLOCKED"])).filter((e) => e.blockReason === APP_CLOSED);
+    if (!held.length) return;
+    const apps = await this.loadApps([...new Set(held.map((e) => e.applicationId))]);
+    await this.requireConfig(userId, apps.keys(), apps);
+    for (const e of held) {
+      const app = apps.get(e.applicationId);
+      if (app && !closedToVisitors(app.ipAllowlist)) await this.cas(e.id, "BLOCKED", "PLANNED", { blockReason: null, needsDeploy: true }).catch(() => false);
+    }
+  }
+
+  /**
+   * What the container that runs says about who may open this host (see buildLiveGateScript). Asked when a host answers 403: an app that an
+   * import closed keeps refusing everyone until a deploy, however its settings read by then. `null`: could not be read.
+   */
+  async liveGate(serverId: string, hostname: string): Promise<"closed" | "open" | null> {
+    return parseLiveGate(await this.agentWs.sendCommand(serverId, buildLiveGateScript(hostname), "deploy", 20_000).catch(() => null));
+  }
+
   private async checkOne(userId: string, e: CutoverDomain, app: AppRow, ips: TargetIps, via: "hub" | "agent", path: string): Promise<void> {
     const ip = ips.v4[0] ?? ips.v6[0];
     if (!ip) {
       await this.cas(e.id, e.state as CutoverState, "BLOCKED", { blockReason: "no-target-ip" }).catch(() => false);
+      return;
+    }
+    // its 403 to everyone is not an answer a visitor can use; a host that already moved keeps its state (a block would hide its revert)
+    if (closedToVisitors(app.ipAllowlist) && PRE_FLIP.includes(e.state as CutoverState)) {
+      await this.cas(e.id, e.state as CutoverState, "BLOCKED", { blockReason: APP_CLOSED }).catch(() => false);
       return;
     }
     const patch: Prisma.CutoverDomainUncheckedUpdateInput = { targetIps: ips as unknown as Prisma.InputJsonValue };
@@ -604,10 +640,13 @@ export class CutoverService {
     }
     const classified = classifyHealth(h443.status, h443.traefik404);
     const excused = !classified.pass && (e.warnings ?? []).includes(SOURCE_DEGRADED_TAG) && isExcusableHealth(classified.kind);
-    const health = excused ? { ...classified, pass: true } : classified;
+    // before the switch a 403 is only good news when it is not the closed container's; one that could not be read is no answer
+    const gate403 = h443.status === 403 && (e.state === "SWITCHING" || PRE_FLIP.includes(e.state as CutoverState)) ? await this.liveGate(app.serverId, e.hostname) : "open";
+    const undeployed = gate403 === "closed";
+    const health: HealthClass = undeployed ? { pass: false, kind: "not-deployed" } : gate403 === null ? { pass: false, kind: "unreachable" } : excused ? { ...classified, pass: true } : classified;
     patch.warnings = [...new Set([...(e.warnings ?? []).filter((w) => w !== HEALTH_PRE_EXISTING_TAG), ...(excused ? [HEALTH_PRE_EXISTING_TAG] : [])])];
-    patch.needsDeploy = h443.traefik404 || (h443.status === null && !health.pass);
-    patch.precheck = { tls: ssl?.reason ?? (ssl?.ok ? "ok" : "none"), https: h443.status, http80: h80.status, port80Redirect: classifyPort80(h80.status, h80.location), probeVia: via, health: classified.kind, at: new Date().toISOString() } as unknown as Prisma.InputJsonValue;
+    patch.needsDeploy = undeployed || h443.traefik404 || (h443.status === null && !health.pass);
+    patch.precheck = { tls: ssl?.reason ?? (ssl?.ok ? "ok" : "none"), https: h443.status, http80: h80.status, port80Redirect: classifyPort80(h80.status, h80.location), probeVia: via, health: health.kind, at: new Date().toISOString() } as unknown as Prisma.InputJsonValue;
     patch.precheckAt = new Date();
     // stuck certificate: ask the proxy why (diagnostic only; never decides readiness)
     if (!certReady && e.challenge && !patch.needsDeploy && via === "hub") {
@@ -703,8 +742,9 @@ export class CutoverService {
     for (const e of rows) {
       const app = apps.get(e.applicationId);
       const ips = app && !app.clusterId ? await this.targetIps(app.serverId) : { v4: [], v6: [] };
+      const closed = closedToVisitors(app?.ipAllowlist);
       if (e.dnsMode !== "cloudflare" || !e.dnsCredentialId || !e.zoneId) {
-        out.push({ entry: e, steps: [], warnings: [], blocked: ips.v4.length === 0 ? "no-target-ip" : null, manual: true });
+        out.push({ entry: e, steps: [], warnings: [], blocked: closed ? APP_CLOSED : ips.v4.length === 0 ? "no-target-ip" : null, manual: true });
         continue;
       }
       const recs = await this.dnsAuto.listRecordsFor(userId, e.dnsCredentialId, e.zoneId, e.hostname);
@@ -721,7 +761,7 @@ export class CutoverService {
         const v = sslModeVerdict(e.sslMode);
         if (v !== "ok") warnings.push(`ssl-mode-${v}`);
       }
-      out.push({ entry: e, steps: p.steps, warnings: [...new Set(warnings)], blocked: p.blocked, manual: false });
+      out.push({ entry: e, steps: p.steps, warnings: [...new Set(warnings)], blocked: closed ? APP_CLOSED : p.blocked, manual: false });
     }
     return out;
   }
@@ -864,6 +904,7 @@ export class CutoverService {
   }
 
   private async gate(userId: string, e: CutoverDomain, app: AppRow, params: FlipParams): Promise<string | null> {
+    if (closedToVisitors((await this.loadApps([app.id])).get(app.id)?.ipAllowlist)) return APP_CLOSED;
     const facts = await this.serverFacts(app.serverId);
     if (!facts.acmeEmailOk) return "acme-email";
     if (facts.proxyBind !== "public") return "proxy-not-public";

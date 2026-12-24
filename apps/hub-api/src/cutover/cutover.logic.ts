@@ -325,7 +325,7 @@ export function planHash(opId: string, params: { targetTtl: number; keepProxied:
 
 // ── probes: classification + markers ─────────────────────────────────────────────────────────
 
-export interface HealthClass { pass: boolean; kind: "ok" | "redirect" | "auth" | "app-404" | "traefik-404" | "server-error" | "unreachable" | "other"; warn?: boolean }
+export interface HealthClass { pass: boolean; kind: "ok" | "redirect" | "auth" | "app-404" | "traefik-404" | "server-error" | "unreachable" | "not-deployed" | "other"; warn?: boolean }
 
 /** Pure: how a status from the target proxy (Host header + SNI, no redirect following) counts for readiness. */
 export function classifyHealth(status: number | null, traefik404: boolean): HealthClass {

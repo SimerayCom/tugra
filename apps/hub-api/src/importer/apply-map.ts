@@ -1,3 +1,4 @@
+import { NOBODY } from "../common/nobody";
 import { isReservedName } from "../deploy/reserved-names";
 import type { CreateDatabaseInput } from "../databases/dto";
 import type { CreateAppInput, SetBuildInput, SetContainerCommandInput, SetCustomLabelsInput, SetHealthCheckInput, SetLimitsInput, SetRestartPolicyInput } from "../applications/dto";
@@ -182,8 +183,6 @@ export interface MappedLabels {
 }
 
 // eslint-disable-next-line no-control-regex
-/** An IP allow-list only the server itself is on: no visitor gets in. */
-const NOBODY = "127.0.0.1/32";
 
 const LABEL_CONTROL_RE = /[\x00-\x1f\x7f]/;
 const MAX_DROPPED_LABELS = 20;

@@ -1,3 +1,4 @@
+import { closedToVisitors } from "../common/nobody";
 import { withHostContext, type HostContext } from "../common/host-exec";
 import { Injectable, Optional } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
@@ -329,6 +330,12 @@ export class InPlaceWorldService implements InPlaceWorld {
     const run = await this.prisma.migrationRun.findUnique({ where: { id: runId }, select: { sessionId: true } });
     const r = await this.importer.backfillCarry(userId, { opId, sessionId: run?.sessionId ?? null });
     return { state: r.state, carried: r.carried, apps: [...new Set([...r.blocked.map((b) => b.name), ...r.failed])].slice(0, 20) };
+  }
+
+  async closedApps(opId: string): Promise<string[]> {
+    const tasks = await this.prisma.bulkTask.findMany({ where: { opId, status: "DONE", resourceType: "application", resourceId: { not: null } }, select: { resourceId: true } });
+    const apps = await this.prisma.application.findMany({ where: { id: { in: tasks.map((t) => t.resourceId!) } }, select: { name: true, ipAllowlist: true }, orderBy: { name: "asc" } });
+    return apps.filter((a) => closedToVisitors(a.ipAllowlist)).map((a) => a.name);
   }
 
   async carryPending(opId: string): Promise<number> {

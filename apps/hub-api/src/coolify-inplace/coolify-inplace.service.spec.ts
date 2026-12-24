@@ -2301,6 +2301,20 @@ describe("settings carried onto an import made before this release", () => {
     expect(t.box.events.filter((e) => e.startsWith("coolify-proxy") || e.startsWith("bind:"))).toEqual([]);
   });
 
+  it("an app that lets no visitor in is refused by name before anything is planned, and again before the switch", async () => {
+    const t = build();
+    t.box.closed = ["shop-web"];
+    await expect(t.svc.runPrepare(ACTOR, ids)).rejects.toMatchObject({ response: { code: "takeover_carry", reason: "closed", apps: "shop-web" } });
+    expect(t.rows.size).toBe(0);
+    t.box.closed = [];
+    await t.svc.runPrepare(ACTOR, ids);
+    t.box.closed = ["shop-web"];
+    await expect(t.svc.runSwap(ACTOR, "run1")).rejects.toMatchObject({ response: { code: "takeover_carry", reason: "closed" } });
+    expect(t.box.events.filter((e) => e.startsWith("coolify-proxy"))).toEqual([]);
+    t.box.closed = [];
+    expect((await t.svc.runSwap(ACTOR, "run1")).status).toBe("SWAPPED");
+  });
+
   it("a swap on apps that were tested before their settings were carried is refused and stops nothing", async () => {
     const t = build();
     await t.svc.runPrepare(ACTOR, ids);

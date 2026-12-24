@@ -50,6 +50,35 @@ export function buildAcmeDiagScript(host: string): string {
   ].join("\n");
 }
 
+/**
+ * Does a running container that answers for this host let no visitor in (its own IP allow-list label admits only 127.0.0.1)? Read from the
+ * container, not from the app's settings: those can have been opened with no deploy since. During a rolling deploy the old container still
+ * counts. Read-only; a Docker that does not answer prints no result.
+ */
+export function buildLiveGateScript(host: string): string {
+  return [
+    "set -u",
+    `H=${shq(host)}`,
+    "ids=$(docker ps -q) || exit 3",
+    `[ -n "$ids" ] || { echo "TUGRA_LIVE_GATE closed=no"; exit 0; }`,
+    `all=$(docker inspect --format '{{println "TUGRA_CTR"}}{{range $k, $v := .Config.Labels}}{{println $k "=" $v}}{{end}}' $ids) || exit 3`,
+    `printf '%s\\n' "$all" | H="$H" awk '
+      function done() { if (routed && shut) closed = 1; routed = 0; shut = 0 }
+      BEGIN { want = "(\`" tolower(ENVIRON["H"]) "\`)" }
+      $0 == "TUGRA_CTR" { done(); next }
+      /^traefik\\.http\\.routers\\.[^ ]*\\.rule = / { if (index(tolower($0), want)) routed = 1; next }
+      /^traefik\\.http\\.middlewares\\.[^ ]*\\.ipallowlist\\.sourcerange = 127\\.0\\.0\\.1(\\/32)?(,127\\.0\\.0\\.1(\\/32)?)*$/ { shut = 1 }
+      END { done(); print "TUGRA_LIVE_GATE closed=" (closed ? "yes" : "no") }
+    '`,
+  ].join("\n");
+}
+
+/** `null`: not read. */
+export function parseLiveGate(r: { exitCode: number; output: string } | null): "closed" | "open" | null {
+  const m = r && r.exitCode === 0 ? /^TUGRA_LIVE_GATE closed=(yes|no)\s*$/m.exec(r.output) : null;
+  return m ? (m[1] === "yes" ? "closed" : "open") : null;
+}
+
 /** The agent caps a command's output at 64 KiB and appends this marker when it cuts (agent/internal/exec). */
 const AGENT_TRUNCATION_MARKER = "…(truncated)";
 

@@ -125,13 +125,19 @@ export class TlsPreissueHandler extends CutoverStepBase implements StepHandler<T
         obs.darkState = probe.state;
         // R52: an app that was already unhealthy at the source does not hold the certificate step back (its certificate is what this step is for)
         obs.dark = excuseDarkVerdicts(probe.verdicts, run.sourceBaseline, view.entries, apps);
+        // a 403 of a container that lets nobody in (its app was opened in the settings and not deployed) is not what visitors should get
+        for (const h of probe.refused) {
+          const v = obs.dark?.[h];
+          const live = v ? await this.cutover.liveGate(run.targetServerId, h) : "open";
+          if (live !== "open") obs.dark![h] = { tls: v!.tls, health: live === "closed" ? "not-deployed" : "unknown", ready: false };
+        }
       }
     }
     return obs;
   }
 
   /** One dark probe of the Tugra proxy on the swap host. Any transport trouble is `error` (unknown, never a pass). */
-  private async darkProbe(serverId: string, hosts: string[], path: string): Promise<{ state: TlsObs["darkState"]; verdicts: Record<string, DarkVerdict> | null }> {
+  private async darkProbe(serverId: string, hosts: string[], path: string): Promise<{ state: TlsObs["darkState"]; verdicts: Record<string, DarkVerdict> | null; refused: string[] }> {
     try {
       const batch = darkProbeChunks(hosts);
       const all = batch.flat();
@@ -140,14 +146,14 @@ export class TlsPreissueHandler extends CutoverStepBase implements StepHandler<T
         // On the box's own network: from the agent's bridge, tugra-proxy's isolated network never answers.
         const r = await this.world.exec(serverId, buildDarkProbeScript({ hosts: chunk, path }), 120_000, { hostNetwork: true });
         const parsed = parseDarkProbe(r.output, chunk);
-        if (!parsed) return { state: "error", verdicts: null };
-        if (parsed.kind !== "ok") return { state: parsed.kind, verdicts: null };
+        if (!parsed) return { state: "error", verdicts: null, refused: [] };
+        if (parsed.kind !== "ok") return { state: parsed.kind, verdicts: null, refused: [] };
         Object.assign(answers, parsed.hosts);
       }
-      return { state: "ok", verdicts: Object.fromEntries(all.map((h) => [h, classifyDarkHost(answers[h])])) };
+      return { state: "ok", verdicts: Object.fromEntries(all.map((h) => [h, classifyDarkHost(answers[h])])), refused: all.filter((h) => answers[h]?.status === 403) };
     } catch (e) {
       rethrowLeaseLost(e);
-      return { state: "error", verdicts: null };
+      return { state: "error", verdicts: null, refused: [] };
     }
   }
 
@@ -260,7 +266,7 @@ export class TlsPreissueHandler extends CutoverStepBase implements StepHandler<T
     // A held (or excluded) worker is never started before the cutover, whatever its router labels say (R26/C13): it is deployed
     // by the release after the point of no return, or not at all.
     const withheld = (await this.release?.withheldAppIds(ctx)) ?? new Set<string>();
-    const todo = trackedEntries(view.entries).filter((e) => e.needsDeploy && !done.has(e.applicationId) && !withheld.has(e.applicationId));
+    const todo = trackedEntries(view.entries).filter((e) => (e.needsDeploy || obs.dark?.[e.hostname]?.health === "not-deployed") && !done.has(e.applicationId) && !withheld.has(e.applicationId));
     const skipped = [...new Set(trackedEntries(view.entries).filter((e) => e.needsDeploy && withheld.has(e.applicationId)).map((e) => e.applicationId))];
     const noted = new Set(compStrings(ctx.step.compensation, "withheldNoted"));
     if (skipped.some((id) => !noted.has(id))) {
@@ -290,6 +296,13 @@ export class TlsPreissueHandler extends CutoverStepBase implements StepHandler<T
     if (decision.pending.length > 0 && !decision.progressing) {
       await ctx.recordCompensation({ gapWaitAt: iso(now) });
       return { outcome: "wait", wait: { kind: "operator", code: "tls-preissue.http01-gap-hosts", params: { hosts: capHosts(decision.pending, 200), count: decision.pending.length }, attest: [HTTP01_GAP_ATTEST, LEFT_OUT_ATTEST] } };
+    }
+
+    // An app that lets no visitor in: only its owner can say who may open it. A retry reads it again; the host can also be left out.
+    const shut = entries.filter((e) => e.state === "BLOCKED" && e.blockReason === "app-closed" && !this.leftOut(ctx, e.hostname)).map((e) => e.hostname);
+    if (shut.length > 0 && !decision.progressing) {
+      await ctx.recordCompensation({ gapWaitAt: iso(now) });
+      return { outcome: "wait", wait: { kind: "operator", code: "tls-preissue.app-closed-hosts", params: { hosts: capHosts(shut, 200), count: shut.length }, attest: [LEFT_OUT_ATTEST] } };
     }
 
     if (now.getTime() - pollStartedAt.getTime() > TLS_DEADLINE_MS) throw new StepFailure("tls-preissue.timeout", { minutes: Math.round(TLS_DEADLINE_MS / 60_000) }, true);
@@ -403,6 +416,10 @@ export class TlsPreissueHandler extends CutoverStepBase implements StepHandler<T
       if (e.state === "EXCLUDED" || e.state === "ROLLED_BACK") continue;
       if (this.leftOut(ctx, e.hostname)) {
         checks.push(chk("tls-preissue.host", "warn", "tls-preissue.host-left-out", { subject: e.hostname }));
+        continue;
+      }
+      if (e.state === "BLOCKED" && e.blockReason === "app-closed") {
+        checks.push(chk("tls-preissue.host", "fail", "tls-preissue.app-closed", { subject: e.hostname }));
         continue;
       }
       if (e.state === "BLOCKED") {

@@ -812,7 +812,7 @@ describe("codes", () => {
   });
   it("refusalOf gives each reason of a failed carry its own code and names the apps", () => {
     const e = (reason: string) => new ConflictException({ statusCode: 409, message: "takeover_carry", code: "takeover_carry", reason, apps: "shop-web" });
-    for (const reason of ["session", "consent", "source", "failed"]) {
+    for (const reason of ["session", "consent", "source", "failed", "closed"]) {
       expect(refusalOf("cutover", e(reason))).toEqual({ code: `cutover.inplace-carry-${reason}`, params: { apps: "shop-web" }, retryable: true });
       expect(refusalOf("deploy-dark", e(reason))?.code).toBe(`deploy-dark.inplace-carry-${reason}`);
     }

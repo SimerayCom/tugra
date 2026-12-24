@@ -16,7 +16,11 @@ const MIDDLEWARE_RE = /^traefik\.http\.middlewares\.([^.]+)\.([^.]+)\.?(.*)$/;
 const ROUTER_RE = /^traefik\.http\.routers\.([^.]+)\.(.+)$/;
 const GATES: ReadonlySet<string> = new Set(["basicauth", "digestauth", "forwardauth", "ipallowlist", "ipwhitelist"]);
 const CADDY_GATE_RE = /^caddy.*\.(?:\d+_)?(?:basic_?auth|forward_auth|remote_ip)\b/;
-/** A middleware of another container or a file is only known by its name. */
+/** A snippet of the Caddyfile, taken in by its name. */
+const CADDY_IMPORT_RE = /^caddy.*\.(?:\d+_)?import$/;
+/** Tugra has no IP list for a TCP route. */
+const TCP_GATE_RE = /^traefik\.tcp\.middlewares\.[^.]+\.ip(?:allow|white)list\./;
+/** A middleware of another container or a file, and a Caddy snippet, are only known by their name. */
 const GATE_NAME_RE = /auth|sso|login|oidc|allow|white-?list|restrict|private|internal|vpn/;
 
 const names = (value: string): string[] => value.split(",").map((n) => n.trim().toLowerCase().replace(/@docker$/, "")).filter(Boolean);
@@ -25,7 +29,8 @@ const names = (value: string): string[] => value.split(",").map((n) => n.trim().
 export function labelGate(entries: ReadonlyArray<{ key: string; value: string }>, ownPassword = false): LabelGate {
   const defined = new Map<string, { type: string; options: Map<string, string> }>();
   const routers = new Map<string, string[]>();
-  let caddy = false;
+  let gate = false;
+  let unknown = false;
   for (const { key: raw, value } of entries) {
     const key = raw.toLowerCase(); // Traefik reads label names without regard to case
     const mw = MIDDLEWARE_RE.exec(key);
@@ -42,7 +47,11 @@ export function labelGate(entries: ReadonlyArray<{ key: string; value: string }>
       const list = routers.get(router[1]) ?? [];
       if (router[2] === "middlewares") list.push(...names(value));
       routers.set(router[1], list);
-    } else if (CADDY_GATE_RE.test(key) && !ownPassword) caddy = true;
+    } else if (TCP_GATE_RE.test(key) || (CADDY_GATE_RE.test(key) && !ownPassword)) gate = true;
+    else if (CADDY_IMPORT_RE.test(key)) {
+      if (GATE_NAME_RE.test(value.toLowerCase())) gate = true;
+      else unknown = true;
+    }
   }
   const typesOf = (name: string) => [...defined].filter(([id]) => id.startsWith(`${name}/`)).map(([, d]) => d.type);
   // a chain stands for its members; a name is read once per router, however often chains repeat it
@@ -59,8 +68,6 @@ export function labelGate(entries: ReadonlyArray<{ key: string; value: string }>
 
   const out: LabelGate = {};
   const carried: Array<Pick<LabelGate, "ipAllowlist" | "forwardAuth">> = [];
-  let gate = caddy;
-  let unknown = false;
   // only what a router uses: a login server defines the middleware for the apps behind it, and is not behind it itself
   for (const name of new Set(used.flat())) {
     const types = typesOf(name);

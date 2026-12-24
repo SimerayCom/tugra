@@ -48,7 +48,8 @@ function make(o: Opts = {}) {
     httpAt: jest.fn(async (_ip: string, _h: string, op: { tls: boolean }) => ({ status: op.tls ? state.httpStatus : 301, traefik404: false, location: op.tls ? null : "https://x/" })),
   };
   const proxyConfig = { resolveFor: jest.fn(async () => ({ acmeEmail: "ops@realco.io", bind: "public", dnsProvider: "cloudflare", dnsCreds: { CF_DNS_API_TOKEN: "x" } })) };
-  const agentWs = { sendCommand: jest.fn(async () => ({ exitCode: 0, output: "" })) };
+  const live = { gate: "TUGRA_LIVE_GATE closed=no", exitCode: 0 };
+  const agentWs = { sendCommand: jest.fn(async (_s: string, script: string) => (script.includes("TUGRA_LIVE_GATE") ? { exitCode: live.exitCode, output: live.gate } : { exitCode: 0, output: "" })) };
   const apps = { setDomainOptions: jest.fn(async () => undefined) };
   const tasks = o.tasks ?? [];
   const executor = {
@@ -69,7 +70,7 @@ function make(o: Opts = {}) {
       },
     });
   const row = (host: string) => prisma.cutoverDomain.rows.find((r) => r.hostname === host)!;
-  return { svc, prisma, zone, cf, state, access, audit, creds, lookup, probe, proxyConfig, agentWs, apps, dnsAuto, addApp, appTask, seedEntry, row, tasks };
+  return { svc, prisma, zone, cf, state, access, audit, creds, lookup, probe, proxyConfig, agentWs, live, apps, dnsAuto, addApp, appTask, seedEntry, row, tasks };
 }
 
 async function planAndFlip(m: ReturnType<typeof make>, input: Record<string, unknown> = {}) {
@@ -219,6 +220,96 @@ describe("CutoverService.check", () => {
     expect(m.row("foo.other.net").state).toBe("VERIFIED");
     expect(m.cf.patchDnsRecord).not.toHaveBeenCalled();
     expect(m.cf.createDnsRecord).not.toHaveBeenCalled();
+  });
+});
+
+describe("an app that lets no visitor in", () => {
+  const closed = (over: Record<string, unknown> = {}) => {
+    const m = make({ zone: [rec("r1", H(1))], httpStatus: 403 });
+    m.addApp("a1", { domain: H(1), ipAllowlist: ["127.0.0.1/32"], ...over });
+    m.tasks.push(m.appTask("a1"));
+    return m;
+  };
+
+  it("is held back by the plan and by the check, and is checked again once it is open", async () => {
+    const m = closed();
+    await m.svc.init(U, OP, {});
+    expect(m.row(H(1))).toMatchObject({ state: "BLOCKED", blockReason: "app-closed" });
+    await m.svc.check(U, OP, {});
+    expect(m.row(H(1))).toMatchObject({ state: "BLOCKED", blockReason: "app-closed" });
+    // opened in the settings, but the container that runs still refuses everyone
+    m.addApp("a1", { domain: H(1), ipAllowlist: ["10.0.0.0/8"] });
+    m.live.gate = "TUGRA_LIVE_GATE closed=yes";
+    await m.svc.check(U, OP, {});
+    expect(m.row(H(1))).toMatchObject({ blockReason: null, needsDeploy: true, precheck: { health: "not-deployed" } });
+    expect(m.row(H(1)).state).not.toBe("READY");
+    // not known what runs: a 403 is no answer then, and nothing is deployed for it
+    Object.assign(m.live, { gate: "", exitCode: 3 });
+    await m.svc.check(U, OP, {});
+    expect(m.row(H(1))).toMatchObject({ needsDeploy: false, precheck: { health: "unreachable" } });
+    expect(m.row(H(1)).state).not.toBe("READY");
+    Object.assign(m.live, { gate: "TUGRA_LIVE_GATE closed=no", exitCode: 0 });
+    await m.svc.check(U, OP, {});
+    expect(m.row(H(1))).toMatchObject({ state: "READY", blockReason: null, needsDeploy: false });
+    m.addApp("a1", { domain: H(1), ipAllowlist: ["127.0.0.1"] });
+    await m.svc.check(U, OP, {});
+    expect(m.row(H(1))).toMatchObject({ state: "BLOCKED", blockReason: "app-closed" });
+  });
+
+  it("a host that already moved is not judged by it", async () => {
+    const m = closed({ ipAllowlist: ["10.0.0.0/8"] });
+    m.live.gate = "TUGRA_LIVE_GATE closed=yes";
+    await m.seedEntry("a1", H(1), { state: "VERIFIED" });
+    await m.svc.check(U, OP, {});
+    expect(m.row(H(1))).toMatchObject({ state: "VERIFIED", needsDeploy: false, precheck: { health: "auth" } });
+  });
+
+  it("opened before the plan is made again: the plan asks for the deploy", async () => {
+    const m = closed();
+    await m.svc.init(U, OP, {});
+    m.addApp("a1", { domain: H(1) });
+    await m.svc.init(U, OP, {});
+    expect(m.row(H(1))).toMatchObject({ state: "PLANNED", blockReason: null, needsDeploy: true });
+  });
+
+  it("the flip plan names it instead of offering it, a generated host stays left out, a conflict keeps its ledger", async () => {
+    const m = closed();
+    await m.seedEntry("a1", H(1));
+    const plan = await m.svc.flipPlan(U, OP, {});
+    expect(plan.entries).toEqual([]);
+    expect(plan.blocked).toEqual([{ hostname: H(1), reason: "app-closed" }]);
+    const gen = "app-ek8c4gk8s8kwk8go4kwc4skc.example.com";
+    const g = closed({ domain: gen });
+    await g.svc.init(U, OP, {});
+    expect(g.row(gen).state).toBe("EXCLUDED");
+    const c = closed();
+    await c.seedEntry("a1", H(1), { state: "CONFLICT", blockReason: "record-changed" });
+    await c.svc.init(U, OP, {});
+    expect(c.row(H(1)).state).toBe("CONFLICT");
+  });
+
+  it("is reopened only by someone who may configure the app", async () => {
+    const m = closed();
+    await m.svc.init(U, OP, {});
+    m.addApp("a1", { domain: H(1) });
+    m.access.requirePermission.mockRejectedValue(new ForbiddenException() as never);
+    await expect(m.svc.check(U, OP, {})).rejects.toThrow(ForbiddenException);
+    expect(m.row(H(1)).state).toBe("BLOCKED");
+  });
+
+  it("is not flipped when it was closed after its check, and a host that already moved keeps its state", async () => {
+    const m = closed({ ipAllowlist: [] });
+    await m.seedEntry("a1", H(1));
+    const plan = await m.svc.flipPlan(U, OP, {});
+    await m.svc.flip(U, OP, { confirmToken: plan.planHash } as never);
+    m.addApp("a1", { domain: H(1), ipAllowlist: ["127.0.0.1/32"] });
+    await m.svc.idle();
+    expect(m.row(H(1)).state).toBe("READY");
+    expect(m.zone.records.find((r) => r.name === H(1))!.content).toBe(OLD);
+    const moved = closed();
+    await moved.seedEntry("a1", H(1), { state: "SWITCHED" });
+    await moved.svc.check(U, OP, {});
+    expect(moved.row(H(1)).state).not.toBe("BLOCKED");
   });
 });
 

@@ -39,6 +39,21 @@ describe("labelGate", () => {
     ]) expect([labels.at(-1), labelGate(labels)]).toEqual([labels.at(-1), { lost: "gate" }]);
   });
 
+  it("a Caddy snippet is defined elsewhere too: a gate when it is named like one, and unknown otherwise", () => {
+    for (const [key, value] of [["caddy_0.import", "office_auth"], ["caddy.1_import", "Authelia /app"], ["caddy_0.handle_path.0_import", "vpn-only"]]) {
+      expect([value, labelGate(L({ caddy_0: "a.example.com", [key]: value }), true)]).toEqual([value, { lost: "gate" }]);
+    }
+    expect(labelGate(L({ "caddy_0.import": "common" }))).toEqual({ lost: "unknown" });
+    expect(labelGate(L({ "caddy_0.encode": "zstd gzip", "caddy_0.header": "-Server", "caddy_0.important": "auth" }))).toEqual({});
+  });
+
+  it("an IP list on a TCP route is a gate no setting can say", () => {
+    for (const type of ["ipallowlist", "IPWhiteList"]) {
+      expect(labelGate(L({ "traefik.tcp.routers.db.middlewares": "lan", [`traefik.tcp.middlewares.lan.${type}.sourcerange`]: "10.0.0.0/8" }))).toEqual({ lost: "gate" });
+    }
+    expect(labelGate(L({ "traefik.tcp.routers.db.rule": "HostSNI(`*`)", "traefik.tcp.middlewares.few.inflightconn.amount": "10" }))).toEqual({});
+  });
+
   it("a middleware defined elsewhere is a gate when it is named like one, and unknown otherwise", () => {
     for (const n of ["authelia@docker", "auth@file", "office-allowlist@file", "ip-whitelist@file", "sso@file", "authentik"]) expect([n, labelGate(with_(n))]).toEqual([n, { lost: "gate" }]);
     for (const n of ["secure-headers@file", "crowdsec@docker"]) expect([n, labelGate(with_(n))]).toEqual([n, { lost: "unknown" }]);

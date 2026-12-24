@@ -44,7 +44,7 @@ function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref:
       update: jest.fn().mockResolvedValue({}),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }), // claim succeeds
     },
-    application: { findMany: jest.fn().mockResolvedValue((over.liveAppIds ?? []).map((id) => ({ id }))), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    application: { findMany: jest.fn().mockResolvedValue((over.liveAppIds ?? []).map((id) => ({ id }))), findUnique: jest.fn().mockResolvedValue({ ipAllowlist: [] }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     database: {
       findMany: jest.fn().mockResolvedValue((over.liveDbIds ?? []).map((id) => ({ id }))),
       findFirst: jest.fn().mockImplementation(async ({ where }: { where: { hostPort: number } }) => ((over.takenHostPorts ?? []).includes(where.hostPort) ? { id: "db-other" } : null)),
@@ -938,7 +938,7 @@ describe("ImportExecutorService — ingress apply (L7)", () => {
       expect(h.apps.create).toHaveBeenCalledTimes(1);
       const r = lastResult(h);
       expect(r.result.ingress!.applied).toEqual([]);
-      expect(r.result.ingress!.unmapped).toMatchObject([{ field: "basicAuth", reason: "basic-auth not carried — re-protect the app before cutover" }]);
+      expect(r.result.ingress!.unmapped).toMatchObject([{ field: "basicAuth", reasonCode: "basic_auth_closed" }]);
       expect(r.output).toMatch(/ingress not carried: basicAuth/);
       expect(JSON.stringify(r)).not.toContain(PW);
       expect(JSON.stringify(r)).not.toContain("boom");
@@ -951,6 +951,38 @@ describe("ImportExecutorService — ingress apply (L7)", () => {
       await run(h, f);
       expect(h.apps.setBasicAuth).not.toHaveBeenCalled();
       expect(lastResult(h).result.ingress!.unmapped).toEqual([expect.objectContaining({ field: "basicAuth" })]);
+    });
+
+    it("an app whose password gate could not be carried arrives closed to visitors, and says so", async () => {
+      const f = fleetWith(gated);
+      const h = harness({ fleet: f, basicAuthCreds: async () => undefined });
+      await run(h, f);
+      expect(h.apps.setDomainOptions).toHaveBeenLastCalledWith("user-1", "app-new", { ipAllowlist: ["127.0.0.1/32"] });
+      expect(lastResult(h).result.ingress!.unmapped).toMatchObject([{ field: "basicAuth", reasonCode: "basic_auth_closed" }]);
+    });
+
+    it("a gated app that cannot be closed either keeps the plain warning; one whose gate was carried is not closed", async () => {
+      const f = fleetWith(gated);
+      const h = harness({ fleet: f, basicAuthCreds: async () => undefined });
+      h.apps.setDomainOptions.mockRejectedValue(new Error("no"));
+      await run(h, f);
+      expect(lastResult(h).result.ingress!.unmapped).toMatchObject([{ field: "basicAuth", reasonCode: "basic_auth_not_carried" }]);
+      const ok = harness({ fleet: f, basicAuthCreds: async () => [{ user: "admin", password: PW }] });
+      await run(ok, f);
+      expect(ok.apps.setDomainOptions).not.toHaveBeenCalled();
+    });
+
+    it("an IP list the closed app already had is named, so the owner can put it back; one that cannot be read does not keep the app open", async () => {
+      const f = fleetWith(gated);
+      const h = harness({ fleet: f, basicAuthCreds: async () => undefined });
+      h.prisma.application.findUnique.mockResolvedValue({ ipAllowlist: ["10.0.0.0/8", "192.0.2.4"] });
+      await run(h, f);
+      expect(h.apps.setDomainOptions).toHaveBeenLastCalledWith("user-1", "app-new", { ipAllowlist: ["127.0.0.1/32"] });
+      expect(lastResult(h).result.ingress!.unmapped).toContainEqual(expect.objectContaining({ field: "ipAllowlist (10.0.0.0/8, 192.0.2.4)", reasonCode: "ip_allowlist_set_aside" }));
+      const blind = harness({ fleet: f, basicAuthCreds: async () => undefined });
+      blind.prisma.application.findUnique.mockRejectedValue(new Error("db"));
+      await run(blind, f);
+      expect(blind.apps.setDomainOptions).toHaveBeenLastCalledWith("user-1", "app-new", { ipAllowlist: ["127.0.0.1/32"] });
     });
 
     it("keeps the Tugra-storable users and reports the rest (a ':' username would corrupt the htpasswd line)", async () => {
@@ -1481,6 +1513,42 @@ describe("ImportExecutorService — custom labels + inline Dockerfile (G3-C)", (
       result: { postCreate?: { applied: string[]; unmapped: Array<{ field: string; reason: string }> } } & Record<string, unknown>;
       output?: string;
     };
+
+  it("an IP list Tugra refuses leaves the app closed to visitors, not open", async () => {
+    const f = dockerApp();
+    const labels = [{ key: "traefik.http.routers.r.middlewares", value: "ips" }, { key: "traefik.http.middlewares.ips.ipallowlist.sourcerange", value: "10.0.0.0/8" }];
+    const h = harness({ fleet: f, appExtras: async () => ({ labels, unmapped: [] }) });
+    h.apps.setDomainOptions.mockRejectedValueOnce(new Error("refused"));
+    await run(h, f);
+    expect(h.apps.setDomainOptions.mock.calls.map((c: unknown[]) => c[2])).toEqual([{ ipAllowlist: ["10.0.0.0/8"] }, { ipAllowlist: ["127.0.0.1/32"] }]);
+    const r = doneTask(h);
+    expect(r.result.postCreate!.applied).not.toContain("accessControl");
+    expect(r.result.postCreate!.unmapped).toContainEqual(expect.objectContaining({ field: "accessControl", reasonCode: "access_control_closed" }));
+  });
+
+  it.each([
+    ["could not be read", async () => { throw new Error("boom"); }],
+    ["could not be parsed", async () => ({ unmapped: [{ field: "customLabels", reason: "x", reasonCode: "labels_unparsable" }] })],
+  ])("labels that %s leave the app closed to visitors: nobody knows whether they limit who may open it", async (_n, appExtras) => {
+    const f = dockerApp();
+    const h = harness({ fleet: f, appExtras: appExtras as never });
+    await run(h, f);
+    expect(h.apps.setDomainOptions).toHaveBeenLastCalledWith("user-1", "app-new", { ipAllowlist: ["127.0.0.1/32"] });
+    expect(doneTask(h).result.postCreate!.unmapped).toContainEqual(expect.objectContaining({ field: "accessControl", reasonCode: "access_control_unread" }));
+    const open = harness({ fleet: f, appExtras: appExtras as never });
+    open.apps.setDomainOptions.mockRejectedValue(new Error("no"));
+    await run(open, f);
+    expect(doneTask(open).result.postCreate!.unmapped).toContainEqual(expect.objectContaining({ field: "accessControl", reasonCode: "access_control_unread_open" }));
+  });
+
+  it("an app that could not be closed is never said to be closed", async () => {
+    const f = dockerApp();
+    const h = harness({ fleet: f, appExtras: async () => ({ labels: [{ key: "traefik.http.routers.r.middlewares", value: "authelia@docker" }], unmapped: [] }) });
+    h.apps.setDomainOptions.mockRejectedValue(new Error("no"));
+    await run(h, f);
+    const rows = doneTask(h).result.postCreate!.unmapped.filter((u) => u.field === "accessControl");
+    expect(rows).toMatchObject([{ reasonCode: "access_control_dropped" }]);
+  });
 
   it("a git+Dockerfile app gets ONE setBuild (inline + target + path + base) and setCustomLabels with only the filtered labels", async () => {
     const f = dockerApp();

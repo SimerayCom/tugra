@@ -97,6 +97,47 @@ describe("TLS_PREISSUE (two-box)", () => {
     expect(rig.prisma.cutoverDomain.rows.find((x) => x.hostname === H(1))).toMatchObject({ state: "READY", certState: "ready" });
   });
 
+  const shutApp = (rig: Rig) => {
+    const id = [...rig.prisma.__apps.keys()][0];
+    const app = rig.prisma.__apps.get(id)!;
+    rig.prisma.__apps.set(id, { ...app, ipAllowlist: ["127.0.0.1/32"] });
+    return () => rig.prisma.__apps.set(id, app);
+  };
+
+  it.each(["two-box", "swap-proxy"] as const)("%s: an app that lets no visitor in waits for its owner by name, and the retry deploys and checks it", async (topology) => {
+    const rig = makeRig({ apps: apps(1), zone: zoneFor(1), ...(topology === "swap-proxy" ? { run: { topology, mode: "takeover" } } : {}) } as never);
+    darkOk(rig, [H(1)]);
+    const open = shutApp(rig);
+    const r = await rig.driver.drive(rig.handlers.tls, { maxTicks: 5 });
+    expect(r.status).toBe("WAITING_OPERATOR");
+    expect(r.wait).toMatchObject({ code: "tls-preissue.app-closed-hosts", params: { hosts: [H(1)] }, attest: [LEFT_OUT_ATTEST] });
+    expect((await rig.driver.postGateOf(rig.handlers.tls)).checks.find((c) => c.code === "tls-preissue.app-closed")).toMatchObject({ status: "fail", subject: H(1) });
+    open();
+    rig.appsSvc.deploy.mockClear();
+    await rig.driver.tick(rig.handlers.tls, "retry");
+    expect((await rig.driver.drive(rig.handlers.tls)).status).toBe("PASSED");
+    expect(rig.appsSvc.deploy).toHaveBeenCalledTimes(1);
+  });
+
+  it("the host of a closed app can be left out of the run", async () => {
+    const rig = makeRig({ apps: apps(1), zone: zoneFor(1) });
+    shutApp(rig);
+    await rig.driver.drive(rig.handlers.tls, { maxTicks: 5 });
+    rig.driver.attest("TLS_PREISSUE", LEFT_OUT_ATTEST, H(1));
+    expect((await rig.driver.drive(rig.handlers.tls)).status).toBe("PASSED");
+  });
+
+  it("swap-proxy: a 403 of settings that were not deployed yet is no answer, and the app is deployed", async () => {
+    const rig = makeRig({ apps: apps(1), zone: zoneFor(1), run: { topology: "swap-proxy", mode: "takeover" } } as never);
+    rig.host.dark.set(H(1), { verify: 0, status: 403, traefik404: false });
+    rig.sim.liveClosed = true;
+    await rig.driver.drive(rig.handlers.tls, { maxTicks: 2 });
+    expect((await rig.driver.postGateOf(rig.handlers.tls)).checks.find((c) => c.subject === H(1))).toMatchObject({ status: "fail", params: { health: "not-deployed" } });
+    expect(rig.appsSvc.deploy).toHaveBeenCalledTimes(1);
+    rig.sim.liveClosed = false;
+    expect((await rig.driver.drive(rig.handlers.tls)).status).toBe("PASSED");
+  });
+
   it("a host DNS-01 cannot serve is a failing check naming the reason; the gap acceptance lifts it (per host, after the preparation too)", async () => {
     const rig = makeRig({ apps: apps(1), zone: zoneFor(1) });
     // the server's DNS-01 credential cannot see the zone, although the team credential can

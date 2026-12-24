@@ -75,6 +75,8 @@ export interface ServiceTransformResult {
   volumes: ServiceVolume[];
   /** What was not carried as-is. Field names + FIXED reasons only (a field is `<service>.<key>` or `volume:<key>`). */
   dropped: Array<{ field: string; reason: string; level: "warn" | "info" }>;
+  /** Services whose proxy labels limit who can open them (a password, an IP list, a login): none of it is carried. */
+  gated: string[];
   /** Apply time only: referenced keys with no value in the bundle (names). */
   missingEnv: string[];
   /** Plan time only (no bundle): keys the compose references that need a source value (names). */
@@ -181,6 +183,7 @@ function emptyResult(over: Partial<ServiceTransformResult>): ServiceTransformRes
     configMounts: [],
     volumes: [],
     dropped: [],
+    gated: [],
     missingEnv: [],
     unverifiedKeys: [],
     neededFiles: [],
@@ -350,6 +353,7 @@ export function transformServiceCompose(input: ServiceTransformInput): ServiceTr
   }
 
   const dropped: ServiceTransformResult["dropped"] = [];
+  const gated: string[] = [];
   const note = (field: string, reason: string, level: "warn" | "info" = "info") => {
     if (!dropped.some((d) => d.field === field && d.reason === reason)) dropped.push({ field, reason, level });
   };
@@ -370,8 +374,9 @@ export function transformServiceCompose(input: ServiceTransformInput): ServiceTr
       delete def.container_name;
       note(`${name}.container_name`, "container names are not carried; the service key is the DNS name on the app network", "warn");
     }
-    if (def.labels !== undefined) stripLabels(name, def, "labels", middlewares, note);
-    if (isObj(def.deploy) && def.deploy.labels !== undefined) stripLabels(name, def.deploy, "deploy.labels", middlewares, note);
+    const labelGated = def.labels !== undefined && stripLabels(name, def, "labels", middlewares, note);
+    const deployGated = isObj(def.deploy) && def.deploy.labels !== undefined && stripLabels(name, def.deploy, "deploy.labels", middlewares, note);
+    if (labelGated || deployGated) gated.push(name);
     if ("ports" in def) {
       delete def.ports;
       note(`${name}.ports`, "published ports are not carried; use service domains", "warn");
@@ -538,6 +543,7 @@ export function transformServiceCompose(input: ServiceTransformInput): ServiceTr
     configMounts: volOut.configMounts,
     volumes,
     dropped: sortBy(dropped, (d) => `${d.field}\u0000${d.reason}`),
+    gated: gated.sort(),
     missingEnv: missing,
     unverifiedKeys: unverified,
     neededFiles,
@@ -586,7 +592,7 @@ function labelEntries(labels: unknown): Array<{ key: string; value: string }> {
   return isObj(labels) ? Object.entries(labels).map(([k, v]) => ({ key: k.trim(), value: v !== null && typeof v === "object" ? "" : String(v ?? "") })) : [];
 }
 
-function stripLabels(service: string, host: Record<string, unknown>, field: string, middlewares: ReturnType<typeof labelEntries>, note: Note): void {
+function stripLabels(service: string, host: Record<string, unknown>, field: string, middlewares: ReturnType<typeof labelEntries>, note: Note): boolean {
   const labels = host.labels;
   let coolify = 0;
   let traefik = 0;
@@ -619,7 +625,9 @@ function stripLabels(service: string, host: Record<string, unknown>, field: stri
   }
   if (coolify) note(`${service}.${field}.coolify`, "Coolify bookkeeping labels are not carried");
   if (traefik) note(`${service}.${field}.traefik`, "Traefik routing labels are replaced by Tugra service domains", "warn");
-  if (defined || lost === "gate" || ipAllowlist || forwardAuth) note(`${service}.${field}.access-control`, "the proxy labels limited who can open this service (a password, an IP list or a login), and that is not carried; protect the service again before it goes live", "warn");
+  const gated = defined || lost === "gate" || !!ipAllowlist || !!forwardAuth;
+  if (gated) note(`${service}.${field}.access-control`, "the proxy labels limited who can open this service (a password, an IP list or a login), and that is not carried; protect the service again before it goes live", "warn");
+  return gated;
 }
 
 function processEnvironment(

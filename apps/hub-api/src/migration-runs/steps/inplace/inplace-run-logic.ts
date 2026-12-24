@@ -41,6 +41,7 @@ export const INPLACE_RUN_CODES = [
   "deploy-dark.inplace-carry-consent",
   "deploy-dark.inplace-carry-source",
   "deploy-dark.inplace-carry-gate",
+  "deploy-dark.inplace-carry-closed",
   "deploy-dark.inplace-carry-failed",
   "deploy-dark.inplace-carry-stale",
   "deploy-dark.inplace-db-login-same",
@@ -119,6 +120,7 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-carry-consent",
   "cutover.inplace-carry-source",
   "cutover.inplace-carry-gate",
+  "cutover.inplace-carry-closed",
   "cutover.inplace-carry-failed",
   "cutover.inplace-carry-stale",
   "cutover.inplace-service-not-ready",
@@ -186,7 +188,7 @@ const PROXY_ROUTES: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "d
 const PROXY_UNREAD: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-proxy-unread", cutover: "cutover.inplace-proxy-unread" };
 /** The code of a failed carry (see {@link CarryResult}): one per reason, so each has its own sentence. */
 const carryCode = (step: Step, reason: unknown): InPlaceRunCode => {
-  const r = reason === "session" || reason === "consent" || reason === "source" || reason === "failed" || reason === "stale" ? reason : "gate"; // `blocked` = a basic-auth gate that cannot be carried
+  const r = reason === "session" || reason === "consent" || reason === "source" || reason === "failed" || reason === "stale" || reason === "closed" ? reason : "gate"; // `blocked` = a basic-auth gate that cannot be carried
   return `${step}.inplace-carry-${r}` as InPlaceRunCode;
 };
 const BUSY: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-server-busy", cutover: "cutover.inplace-server-busy" };

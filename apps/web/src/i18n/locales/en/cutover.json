@@ -98,6 +98,7 @@
     "recordLine": "{type} {name} {content} (TTL {ttl})"
   },
   "block": {
+    "appClosed": "The app lets no visitor in (its IP allow-list is only 127.0.0.1), so visitors would get 403. Set its password, login or IP list, take 127.0.0.1 off the list, deploy the app, then check again",
     "counterpartNotServed": "The www or root counterpart is not served by this app",
     "tunnelRouted": "Routed through a tunnel; DNS is not flipped here",
     "clusterApp": "Cluster app; cutover is not supported",

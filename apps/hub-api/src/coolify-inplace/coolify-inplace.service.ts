@@ -2656,8 +2656,18 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     }
   }
 
+  /**
+   * An app the import closed (its gate could not be carried) would answer 403 to everyone the moment it is taken over. The page test does not
+   * always see it: an app with an IP list already refused the test at the source. Refused before anything is stopped, by name.
+   */
+  private async assertOpenToVisitors(opId: string): Promise<void> {
+    const closed = (await this.world.closedApps?.(opId)) ?? [];
+    if (closed.length) throw new ConflictException({ statusCode: 409, message: "takeover_carry", code: "takeover_carry", reason: "closed", apps: closed.join(", ").slice(0, 200) });
+  }
+
   private async swapSteps(userId: string, row: Row, server: { id: string; name: string }): Promise<TakeoverView> {
     const items = this.itemsOf(row);
+    await this.assertOpenToVisitors(this.planOf(row).opId);
     const gate = swapGate(items, this.latestTest(row), this.world.now());
     if (!gate.ok) throw new ConflictException({ statusCode: 409, message: `takeover_${gate.code}`, code: `takeover_${gate.code}`, ...(gate.itemRef ? { itemRef: gate.itemRef } : {}), ...(gate.host ? { host: gate.host } : {}) });
     // The proxy that will be stopped is the one recorded at the plan. One recreated since (an update, a restart policy, the owner) has another id: the
@@ -3738,6 +3748,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     if (carry && carry.state !== "current" && carry.state !== "carried") {
       throw new ConflictException({ statusCode: 409, message: "takeover_carry", code: "takeover_carry", reason: carry.state, apps: carry.apps.join(", ").slice(0, 200) });
     }
+    await this.assertOpenToVisitors(input.opId);
     let row = await this.rowOfRun(input.runId);
     if (row && (await this.world.server(row.serverId))?.teamId !== row.teamId) throw new NotFoundException("takeover-not-found"); // the server went to another team since
     // a takeover planned before apps with no domain were part of it left them out ("no_domain"): nothing was switched yet, so it is put back and

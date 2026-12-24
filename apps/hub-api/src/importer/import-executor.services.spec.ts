@@ -71,6 +71,7 @@ function harness(over: { fleet: ForeignFleet; bundle?: (ref: string) => ServiceB
   const access = { requirePermission: jest.fn().mockResolvedValue(undefined) };
   const apps = {
     create: jest.fn().mockImplementation(async (_u: string, input: { name: string }) => ({ id: `app-${input.name}`, name: input.name })),
+    setDomainOptions: jest.fn().mockResolvedValue(undefined),
     setServiceDomains: over.setServiceDomains ?? jest.fn().mockResolvedValue(undefined),
     setConfigMountsForImport: over.setConfigMounts ?? jest.fn().mockResolvedValue(undefined),
     setComposeNetworks: over.setNetworks ?? jest.fn().mockResolvedValue(undefined),
@@ -160,6 +161,46 @@ describe("ImportExecutorService — Coolify services as stopped compose apps (ru
     // a project the caller may not create is a hard failure (a misplaced import is worse), like an app or a database under a mapping
     findOrCreateProject.mockRejectedValueOnce(new Error("forbidden"));
     await expect(place({})).rejects.toThrow("forbidden");
+  });
+
+  describe("a service whose proxy labels limit who can open it", () => {
+    const gatedFleet = (labels: string) => {
+      const f = fleetOf(["alpha-meilisearch"]);
+      f.services[0] = { ...f.services[0], composeFile: `services:\n  meilisearch:\n    image: nginx:1.27\n    labels:\n${labels}` };
+      return f;
+    };
+    const IPS = "      - traefik.http.middlewares.o.ipallowlist.sourcerange=10.0.0.0/8\n";
+    const withDomain = (f: ForeignFleet) => input(f, { [itemRefOf("alpha-meilisearch")]: { serviceDomains: [{ service: "meilisearch", hostname: "a.example.test", port: 80 }] } });
+    const go = async (labels: string, refuse = false) => {
+      const f = gatedFleet(labels);
+      const h = harness({ fleet: f, bundle: () => ({ values: {}, unresolved: [] }) });
+      if (refuse) h.apps.setDomainOptions.mockRejectedValue(new Error("no"));
+      await h.svc.apply("u1", withDomain(f));
+      await flush();
+      return { h, done: finalUpdate(h, taskOf(h, "alpha-meilisearch").id).data as any };
+    };
+
+    it("is closed to visitors before its domains are set, and says so", async () => {
+      const { h, done } = await go(IPS);
+      expect(h.apps.setDomainOptions).toHaveBeenCalledWith("u1", "app-alpha-meilisearch", { ipAllowlist: ["127.0.0.1/32"] });
+      expect(h.apps.setServiceDomains).toHaveBeenCalledTimes(1);
+      expect(h.apps.setDomainOptions.mock.invocationCallOrder[0]).toBeLessThan(h.apps.setServiceDomains.mock.invocationCallOrder[0]);
+      expect(done.result.dropped).toContainEqual({ field: "accessControl", reason: expect.stringContaining("lets no visitor in") });
+      expect(done.output).toContain("accessControl");
+    });
+
+    it("gets no domain when it cannot be closed", async () => {
+      const { h, done } = await go(IPS, true);
+      expect(h.apps.setServiceDomains).not.toHaveBeenCalled();
+      expect(done.result.dropped).toContainEqual({ field: "accessControl", reason: expect.stringContaining("its domains were not set") });
+      expect(done.result.serviceDomains.unmapped).toEqual([]);
+    });
+
+    it("one with no gate stays open", async () => {
+      const { h } = await go("      - traefik.http.middlewares.gz.compress=true\n");
+      expect(h.apps.setDomainOptions).not.toHaveBeenCalled();
+      expect(h.apps.setServiceDomains).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("never deploys and never calls a deploy path", async () => {

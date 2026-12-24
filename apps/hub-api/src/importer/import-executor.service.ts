@@ -24,6 +24,7 @@ import { labelGate } from "./label-gate";
 import { mapBuildPack } from "./buildpack-map";
 import { IMPORT_REASON_CODES, type ImportReasonCode } from "@tugra/shared";
 import { why, type Reasoned, type Unmapped } from "./reason";
+import { NOBODY, closedToVisitors } from "../common/nobody";
 import { foreignAppToCreateInput, isRepolessDockerfile, repolessDockerfileProblem, foreignAppToIngressPlan, foreignAppToPostCreateConfig, foreignAppToVolumes, foreignDbToCreateInput } from "./apply-map";
 import { MIGRATOR_ENGINES } from "./migrator-recipe";
 import { seedTasks, deriveOpStatus, isAcked, isRunnable, skipReason, hasUnackedBlocker, type TaskSeed, type TaskStatus } from "./import-executor.logic";
@@ -579,14 +580,23 @@ export class ImportExecutorService {
       const unmapped: Array<{ field: string; reason: string }> = [];
       const steps: Array<{ name: string; status: string }> = [{ name: "prepare", status: "DONE" }, { name: "create", status: "DONE" }];
       const domains = { applied: 0, unmapped: [] as Array<{ field: string; reason: string }> };
+      // A service with a gate in its proxy labels gets no public name before the app is closed: the labels are not carried.
+      const gated = res.domains.some((d) => res.gated.includes(d.service));
+      const closed = gated && (await this.closeToVisitors(userId, created.id, []));
+      if (gated) {
+        const w = why(closed ? "access_control_closed" : "access_control_no_domains");
+        unmapped.push({ field: "accessControl", reason: w.reason });
+        res.dropped.push({ field: "accessControl", reason: w.reason, level: "warn" });
+      }
       try {
         const plan = foreignAppToIngressPlan(synthetic, { noPrimary: true });
         domains.unmapped.push(...plan.unmapped);
-        if (plan.serviceDomains.length) {
+        if (gated && !closed) steps.push({ name: "domains", status: "FAILED" });
+        else if (plan.serviceDomains.length) {
           await this.apps.setServiceDomains(userId, created.id, plan.serviceDomains);
           domains.applied = plan.serviceDomains.length;
         }
-        steps.push({ name: "domains", status: "DONE" });
+        if (!gated || closed) steps.push({ name: "domains", status: "DONE" });
       } catch {
         domains.unmapped.push({ field: "serviceDomains", reason: "Tugra rejected the service domains — set them in the app's domain settings" });
         steps.push({ name: "domains", status: "FAILED" });
@@ -1285,7 +1295,19 @@ export class ImportExecutorService {
     if (cfg.buildArgs) await run("buildCommands", () => this.apps.setBuildArgs(userId, appId, cfg.buildArgs!), why("build_commands"));
     if (cfg.composeSubmodules) await run("gitSubmodules", () => this.apps.setSource(userId, appId, { gitSubmodules: true }), why("dokploy_compose_submodules"));
     if (cfg.customLabels) await run("customLabels", () => this.apps.setCustomLabels(userId, appId, cfg.customLabels!));
-    if (cfg.accessControl) await run("accessControl", () => this.apps.setDomainOptions(userId, appId, cfg.accessControl!), why("access_control_dropped"));
+    if (cfg.accessControl) {
+      await run("accessControl", () => this.apps.setDomainOptions(userId, appId, cfg.accessControl!), why("access_control_dropped"));
+      if (!applied.includes("accessControl") && !only) {
+        const lost = unmapped.pop()!;
+        // what the plan said of a gate that was then refused no longer holds ("closed", "carried"): one line says how the app is now
+        for (let i = unmapped.length - 1; i >= 0; i--) if (unmapped[i].field === "accessControl") unmapped.splice(i, 1);
+        unmapped.push((await this.closeToVisitors(userId, appId, unmapped)) ? { field: lost.field, ...why("access_control_closed") } : lost);
+      }
+    }
+    // the labels could not be read, so whether they limit who can open the app is not known (a compose app's labels are in its file)
+    if (!only && app.sourceExtras?.labels && mapBuildPack(app).source !== "COMPOSE" && extras?.unmapped.some((u) => u.reasonCode === "extras_read_failed" || u.reasonCode === "labels_unparsable")) {
+      unmapped.push({ field: "accessControl", ...why((await this.closeToVisitors(userId, appId, unmapped)) ? "access_control_unread" : "access_control_unread_open") });
+    }
     if (cfg.watchPaths) await run("watchPaths", () => this.apps.setWatchPaths(userId, appId, cfg.watchPaths!));
     if (cfg.autoDeploy !== undefined) await run("autoDeploy", () => this.apps.setAutoDeploy(userId, appId, cfg.autoDeploy!));
     if (cfg.limits) await run("limits", () => this.apps.setLimits(userId, appId, cfg.limits!));
@@ -1408,9 +1430,32 @@ export class ImportExecutorService {
         },
         why("basic_auth_not_carried"),
       );
+      const lost = unmapped.find((u) => u.field === "basicAuth");
+      if (lost && !only && (await this.closeToVisitors(userId, appId, unmapped))) Object.assign(lost, why("basic_auth_closed"));
       if (dropped > 0) unmapped.push({ field: "basicAuth users", ...why("basic_auth_users_dropped") });
     }
     return { applied, unmapped };
+  }
+
+  /**
+   * A new app whose gate could not be set must not arrive open to everyone: no visitor gets in until its owner decides. The IP list it was
+   * already given is replaced by this, so it is named in `notes`: the owner puts it back when the rest of the gate is set. Never throws.
+   */
+  private async closeToVisitors(userId: string, appId: string, notes: Unmapped[]): Promise<boolean> {
+    let had: string[] = [];
+    try {
+      had = (await this.prisma.application.findUnique({ where: { id: appId }, select: { ipAllowlist: true } }))?.ipAllowlist ?? [];
+    } catch {
+      // not known what it had: closing it matters more than naming it
+    }
+    if (closedToVisitors(had)) return true;
+    try {
+      await this.apps.setDomainOptions(userId, appId, { ipAllowlist: [NOBODY] });
+      if (had.length) notes.push({ field: `ipAllowlist (${had.slice(0, 50).join(", ")})`, ...why("ip_allowlist_set_aside") });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**

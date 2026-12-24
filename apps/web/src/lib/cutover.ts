@@ -72,6 +72,7 @@ export const BLOCK_KEY: Record<string, string> = {
   "record-changed-since-flip": "cutover.block.recordChangedSinceFlip",
   "data-not-done": "cutover.block.dataNotDone",
   "no-target-ip": "cutover.block.noTargetIp",
+  "app-closed": "cutover.block.appClosed",
 };
 
 export const WARN_KEY: Record<string, string> = {

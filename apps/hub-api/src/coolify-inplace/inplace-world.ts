@@ -239,6 +239,8 @@ export interface InPlaceWorld {
   carryBackfill?(userId: string, runId: string, opId: string): Promise<CarryResult>;
   /** How many apps and databases of the import are still without what Coolify runs them with (read only, no source needed). OPTIONAL. */
   carryPending?(opId: string): Promise<number>;
+  /** Names of the apps and services of this import that let no visitor in (see closedToVisitors). */
+  closedApps?(opId: string): Promise<string[]>;
   /** Start Tugra's container for the database on its (aliased) data volume: the database's own provision. */
   runDatabase(userId: string, databaseId: string): Promise<{ ok: boolean }>;
   stopDatabase(userId: string, databaseId: string): Promise<void>;

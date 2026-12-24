@@ -1280,6 +1280,10 @@ export class Box implements InPlaceWorld {
     if (this.carry.state === "carried") this.carryPendingCount = 0;
     return { state: this.carry.state, carried: this.carry.state === "carried" ? 1 : 0, apps: this.carry.apps ?? [] };
   }
+  closed: string[] = [];
+  async closedApps(): Promise<string[]> {
+    return this.closed;
+  }
   async carryPending(): Promise<number> {
     return this.carryPendingCount;
   }
