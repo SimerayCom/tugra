@@ -1891,7 +1891,7 @@ describe("ApplicationsService", () => {
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", composeFile: "services: {}\n", composeAdoptConvertingAt: convertingAt }), update: jest.fn().mockResolvedValue({}) },
         deployment: { create, update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue(null) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       } as unknown as PrismaService;
       return { svc: make(prisma, accessWith({}), { sendCommand } as unknown as AgentWsServer), create, sendCommand };
     }
@@ -12387,7 +12387,7 @@ describe("ApplicationsService: a Dockerfile app (no repository)", () => {
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue({}) },
       deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1" }), findFirst: jest.fn().mockResolvedValue(null) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "TUGRA_COMMIT=0123456789abcdef\nTUGRA_COMMIT_MSG_B64=Zm9yZ2Vk\ndeployed" });
     await make(prisma, accessWith({}), { sendCommand } as unknown as AgentWsServer).deploy("u1", "app1");
