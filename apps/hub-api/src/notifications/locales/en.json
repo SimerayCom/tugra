@@ -169,6 +169,7 @@
       "agent_offline": "the server's agent was offline",
       "busy_patch": "an OS update was running",
       "busy_deploy": "a deploy was running",
+      "busy_work": "other work was running on it, such as a backup, a restore or a move",
       "unsupported": "the server has no systemd",
       "start_failed": "the reboot could not be armed on the server",
       "interrupted": "the hub was interrupted before the reboot started",

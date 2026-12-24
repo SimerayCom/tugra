@@ -54,6 +54,10 @@ export const EnvironmentViewSchema = z.object({
   isDefault: z.boolean(),
   appCount: z.number(),
   dbCount: z.number(),
+  // What the project's status is about (list only): databases and deployed apps, without PR previews; how many of them run, and how many failed.
+  statusCount: z.number().optional(),
+  runningCount: z.number().optional(),
+  failedCount: z.number().optional(),
   resources: z.array(ProjectResourceSchema).optional(),
   variableCount: z.number().optional(), // the environment's own shared variables (detail view only): deleting the environment deletes them
   createdAt: z.date(),
@@ -118,15 +122,19 @@ export class ProjectsService {
     const [apps, dbs] = await Promise.all([
       this.prisma.application.findMany({
         where: { teamId: { in: teamIds } },
-        select: { id: true, environmentId: true },
+        select: { id: true, environmentId: true, status: true, isPreview: true },
       }),
       this.prisma.database.findMany({
         where: { teamId: { in: teamIds } },
-        select: { id: true, environmentId: true },
+        select: { id: true, environmentId: true, status: true },
       }),
     ]);
     const appByEnv = countBy(apps);
     const dbByEnv = countBy(dbs);
+    const judged: { environmentId: string | null; status: string }[] = [...apps.filter((a) => !a.isPreview && a.status !== "NEW"), ...dbs.filter((d) => d.status !== "NEW")];
+    const judgedByEnv = countBy(judged);
+    const runningByEnv = countBy(judged.filter((r) => r.status === "RUNNING"));
+    const failedByEnv = countBy(judged.filter((r) => r.status === "FAILED"));
     const views = projects.map((p) => ({
       id: p.id,
       teamId: p.teamId,
@@ -142,6 +150,9 @@ export class ProjectsService {
         isDefault: e.isDefault,
         appCount: appByEnv.get(e.id) ?? 0,
         dbCount: dbByEnv.get(e.id) ?? 0,
+        statusCount: judgedByEnv.get(e.id) ?? 0,
+        runningCount: runningByEnv.get(e.id) ?? 0,
+        failedCount: failedByEnv.get(e.id) ?? 0,
         createdAt: e.createdAt,
       })),
       createdAt: p.createdAt,

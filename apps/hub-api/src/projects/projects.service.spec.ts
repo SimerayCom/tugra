@@ -183,6 +183,22 @@ describe("ProjectsService", () => {
     expect(out[0].canWrite).toBe(true);
   });
 
+  it("the list counts what runs and what failed per environment, databases included", async () => {
+    const env = (id: string) => ({ id, name: id, createdAt: new Date() });
+    const prisma = {
+      project: { findMany: jest.fn().mockResolvedValue([{ id: "p1", teamId: "t1", name: "web", environments: [env("e1"), env("e2")], createdAt: new Date() }]) },
+      application: { findMany: jest.fn().mockResolvedValue([{ id: "a1", environmentId: "e1", status: "RUNNING" }, { id: "a2", environmentId: "e1", status: "FAILED" }, { id: "a3", environmentId: "e1", status: "STOPPED" }, { id: "a4", environmentId: "e1", status: "FAILED", isPreview: true }, { id: "a5", environmentId: "e1", status: "NEW" }]) },
+      database: { findMany: jest.fn().mockResolvedValue([{ id: "d1", environmentId: "e1", status: "RUNNING" }, { id: "d2", environmentId: "e2", status: "PROVISIONING" }]) },
+    } as unknown as PrismaService;
+    const access = {
+      accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: Role.ADMIN, restrictedAccess: false, accessedProjects: [], accessedResources: [] }]])),
+      permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(ALL_PERMS)]])),
+    } as unknown as TeamAccessService;
+    const [e1, e2] = (await make(prisma, access).list("u1"))[0].environments;
+    expect([e1.appCount, e1.dbCount, e1.statusCount, e1.runningCount, e1.failedCount]).toEqual([5, 1, 4, 2, 1]); // neither the failed preview nor the app that was never deployed
+    expect([e2.appCount, e2.dbCount, e2.statusCount, e2.runningCount, e2.failedCount]).toEqual([0, 1, 1, 0, 0]);
+  });
+
   describe("removing a project or an environment that holds shared variables", () => {
     const setup = (variables: number, perms: string[]) => {
       const delProject = jest.fn().mockResolvedValue({});

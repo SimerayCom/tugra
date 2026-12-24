@@ -176,7 +176,7 @@ export class ServerTeamTransferService {
   private async plan(userId: string, serverId: string, toTeamId: string) {
     const server = await this.prisma.server.findUnique({
       where: { id: serverId },
-      select: { id: true, name: true, teamId: true, clusterId: true, swarmRole: true, cloudCredentialId: true, dnsCredentialId: true, dnsCredsEnc: true },
+      select: { id: true, name: true, teamId: true, clusterId: true, swarmRole: true, cloudCredentialId: true, dnsCredentialId: true, dnsCredsEnc: true, },
     });
     if (!server) throw new NotFoundException("server not found");
     const owner = await this.isInstanceOwner(userId);
@@ -218,6 +218,9 @@ export class ServerTeamTransferService {
               clusterId: null,
               cloudCredentialId: null,
               dnsCredentialId: null,
+              // Letting the nightly window restart the server was the old team's decision.
+              patchAutoReboot: false,
+              patchAutoRebootBy: null,
               // The copied DNS-01 token is the old team's secret: wipe it (and the wildcard-cert policy that needs it).
               ...(server.dnsCredsEnc ? { dnsCredsEnc: null, dnsProvider: null, certMode: "http" } : {}),
             },

@@ -18,6 +18,10 @@ import { TeamPicker } from "../../../components/team-picker";
 import { TeamGroups } from "../../../components/team-groups";
 import { EmptyDefaultsCard } from "../../../components/empty-defaults-card";
 import { SortBar } from "../../../components/sort-bar";
+import { ViewSwitch } from "../../../components/view-switch";
+import { readListView, saveListView, type ListView } from "../../../lib/list-view";
+import { clickedInteractive } from "../../../lib/row-nav";
+import type { Project } from "../../../lib/types";
 import { sortProjects, toggleSort, defaultProjectSortDir, type ProjectSortKey, type SortState } from "../../../lib/list-sort";
 import { scopeByTeam, defaultTeamId } from "../../../lib/team-scope";
 
@@ -45,6 +49,20 @@ const rowChip: React.CSSProperties = {
   flexShrink: 0,
 };
 
+const total = (p: Project, key: "appCount" | "dbCount" | "statusCount" | "runningCount" | "failedCount") => p.environments.reduce((n, e) => n + (e[key] ?? 0), 0);
+
+/** One badge for the whole project: what failed first, else how much of it runs. Nothing when nothing was deployed yet, or on an older hub. */
+function ProjectStatus({ project: p }: { project: Project }) {
+  const t = useT();
+  const all = total(p, "statusCount");
+  if (all === 0) return null;
+  const failed = total(p, "failedCount");
+  const running = total(p, "runningCount");
+  if (failed > 0) return <Badge tone="danger">{t("projects.statusFailed", { n: failed })}</Badge>;
+  if (running === all) return <Badge tone="ok">{t("projects.statusRunning")}</Badge>;
+  return <Badge tone={running ? "warn" : "muted"}>{running ? t("projects.statusPartly", { n: running, total: all }) : t("projects.statusStopped")}</Badge>;
+}
+
 export default function ProjectsPage() {
   const t = useT();
   const push = useGuardedPush();
@@ -59,6 +77,9 @@ export default function ProjectsPage() {
   const scoped = scopeByTeam(projects, scope);
   const [sort, setSort] = useState<SortState<ProjectSortKey>>(null);
   const visible = sort ? sortProjects(scoped, sort.key, sort.dir) : scoped;
+  // Load the choice after mount so SSR and hydration match.
+  const [view, setView] = useState<ListView>("rows");
+  useEffect(() => setView(readListView("projects")), []);
   const [createTeam, setCreateTeam] = useState("");
   const target = createTeam || defaultTeamId(scope, teams);
   useEffect(() => setCreateTeam(""), [scope]);
@@ -103,9 +124,9 @@ export default function ProjectsPage() {
         <SkeletonTable detailed />
       ) : (
         <>
-        {projects.length > 1 && (
-          <div style={{ marginBottom: 12 }}>
-            <SortBar
+        {projects.length > 0 && (
+          <div style={{ marginBottom: 12, display: "flex", gap: 12, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+            {projects.length > 1 ? <SortBar
               options={[
                 { key: "name", label: t("projects.sortName") },
                 { key: "resources", label: t("projects.sortResources") },
@@ -113,7 +134,8 @@ export default function ProjectsPage() {
               ]}
               sort={sort}
               onSort={(key) => setSort((prev) => toggleSort(prev, key, defaultProjectSortDir(key)))}
-            />
+            /> : <span />}
+            <ViewSwitch view={view} onChange={(v) => { setView(v); saveListView("projects", v); }} />
           </div>
         )}
         {visible.length > 0 ? (
@@ -121,11 +143,38 @@ export default function ProjectsPage() {
             items={visible}
             teams={teams}
             grouped={showTeam}
-            render={(rows) => (
+            render={(rows) => view === "cards" ? (
+              <div data-testid="project-cards" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 260px), 1fr))", gap: 12 }}>
+                {rows.map((p) => (
+                  // As in the rows: the whole card navigates on click, the name link is the keyboard path.
+                  <div
+                    key={p.id}
+                    className="tg-row"
+                    onClick={(e) => { if (!clickedInteractive(e)) push(`/projects/${p.id}`); }}
+                    style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r2)", padding: 16, display: "flex", flexDirection: "column", gap: 12, cursor: "pointer", minWidth: 0 }}
+                  >
+                    <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+                      <EntityTile color={p.color} size={44} iconUrl={projectIconUrl(p.id, p.iconUpdatedAt)} fallback={<FolderTree size={20} color="currentColor" aria-hidden />} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <Link href={`/projects/${p.id}`} style={{ fontWeight: 600, fontSize: 14, color: "var(--c-tx)", textDecoration: "none", overflowWrap: "anywhere" }}>{p.name}</Link>
+                        <div style={{ marginTop: 4, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          <ProjectStatus project={p} />
+                          {showTeam && <TeamBadge teamId={p.teamId} teams={teams} />}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>
+                      {[t("projects.envCount", { n: p.environments.length }), t("projects.appCount", { n: total(p, "appCount") }), t("projects.dbCount", { n: total(p, "dbCount") })].join(" · ")}
+                    </div>
+                    <div style={{ marginTop: "auto" }}>
+                      <Link href={`/resources/new?project=${p.id}&env=${p.environments[0]?.id ?? ""}`} style={rowChip}><Plus size={13} /> {t("dashboard.addResource")}</Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
               <ListCard>
                 {rows.map((p, i) => {
-                  const apps = p.environments.reduce((n, e) => n + e.appCount, 0);
-                  const dbs = p.environments.reduce((n, e) => n + e.dbCount, 0);
                   return (
                     // Whole row navigates on click; the name link below is the keyboard path, so no extra tab stop.
                     <ListRow key={p.id} index={i} onClick={() => push(`/projects/${p.id}`)} tabbable={false}>
@@ -134,8 +183,9 @@ export default function ProjectsPage() {
                         <Link href={`/projects/${p.id}`} style={{ fontWeight: 600, fontSize: 14, color: "var(--c-tx)", textDecoration: "none" }}>{p.name}</Link>
                         <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
                           <Badge>{t("projects.envCount", { n: p.environments.length })}</Badge>
-                          <Badge>{t("projects.appCount", { n: apps })}</Badge>
-                          <Badge>{t("projects.dbCount", { n: dbs })}</Badge>
+                          <Badge>{t("projects.appCount", { n: total(p, "appCount") })}</Badge>
+                          <Badge>{t("projects.dbCount", { n: total(p, "dbCount") })}</Badge>
+                          <ProjectStatus project={p} />
                           {showTeam && <TeamBadge teamId={p.teamId} teams={teams} />}
                         </div>
                       </div>

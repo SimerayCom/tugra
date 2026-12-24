@@ -2093,6 +2093,10 @@ export interface Environment {
   isDefault: boolean;
   appCount: number;
   dbCount: number;
+  /** Databases and deployed apps (no previews), how many of them run and how many failed; only the list sends them. */
+  statusCount?: number;
+  runningCount?: number;
+  failedCount?: number;
   resources?: ProjectResource[];
   /** Its own shared variables; only the detail view sends it. */
   variableCount?: number;

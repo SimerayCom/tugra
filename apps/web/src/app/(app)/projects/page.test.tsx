@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { I18nProvider } from "../../../i18n/provider";
@@ -111,5 +111,49 @@ describe("projects page: team context and first run", () => {
     renderPage();
     await screen.findByText("Shop");
     expect(screen.queryByRole("button", { name: /Acme/ })).toBeNull();
+  });
+});
+
+describe("projects page: rows or cards, and the project's status", () => {
+  const withStatus = (id: string, name: string, running: number | undefined, failed: number | undefined, apps = 3) => {
+    const p = proj(id, name, "2026-01-01T00:00:00Z", apps);
+    return { ...p, environments: p.environments.map((e) => ({ ...e, appCount: apps, dbCount: 0, statusCount: running === undefined ? undefined : apps, runningCount: running, failedCount: failed })) } as Project;
+  };
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(api, "listEmptyDefaultProjects").mockResolvedValue([]);
+    vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "t1", name: "Acme", role: "OWNER" }] as never);
+  });
+
+  it("switches to cards and keeps the choice for the next visit", async () => {
+    vi.spyOn(api, "listProjects").mockResolvedValue([withStatus("p1", "Shop", 3, 0)]);
+    const first = renderPage();
+    await screen.findByText("Shop");
+    expect(screen.queryByTestId("project-cards")).toBeNull();
+    expect(screen.getByRole("button", { name: "Rows" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Cards" }));
+    const card = within(screen.getByTestId("project-cards"));
+    expect(card.getByRole("link", { name: "Shop" }).getAttribute("href")).toBe("/projects/p1");
+    expect(card.getByText("All running")).toBeTruthy();
+    first.unmount();
+    renderPage();
+    await screen.findByTestId("project-cards");
+    expect(screen.getByRole("button", { name: "Cards" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("says what failed, what runs in part and what does not run; nothing for an empty project or an older hub", async () => {
+    vi.spyOn(api, "listProjects").mockResolvedValue([
+      withStatus("p1", "Broken", 1, 2),
+      withStatus("p2", "Half", 1, 0),
+      withStatus("p3", "Idle", 0, 0),
+      withStatus("p4", "Empty", 0, 0, 0),
+      withStatus("p5", "Old hub", undefined, undefined),
+    ]);
+    renderPage();
+    await screen.findByText("Broken");
+    expect(screen.getByText("2 failed")).toBeTruthy();
+    expect(screen.getByText("1 of 3 running")).toBeTruthy();
+    expect(screen.getAllByText("Not running")).toHaveLength(1);
+    expect(screen.queryByText("All running")).toBeNull();
   });
 });

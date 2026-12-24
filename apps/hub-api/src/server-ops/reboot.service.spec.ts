@@ -118,13 +118,14 @@ function makeWorld(over: Partial<World> = {}): World {
   };
 }
 
-function setup(over: { world?: Partial<World>; deployRunning?: boolean; apps?: unknown[]; server?: Partial<typeof SERVER>; table?: ReturnType<typeof makeTable> } = {}) {
+function setup(over: { world?: Partial<World>; deployRunning?: boolean; apps?: unknown[]; server?: Partial<typeof SERVER>; table?: ReturnType<typeof makeTable>; work?: { kind: string; serverIds: string[] }[] } = {}) {
   const world = makeWorld(over.world);
   const table = over.table ?? makeTable();
-  const server = { ...SERVER, ...over.server };
+  const server = { ...SERVER, patchAutoApply: true, patchAutoReboot: true, patchAutoRebootBy: "u1" as string | null, bulkProtected: false, ...over.server };
+  const inFlight = { list: jest.fn(async () => over.work ?? []) };
   const state = { deployRunning: over.deployRunning ?? false };
   const prisma = {
-    server: { findUnique: jest.fn().mockResolvedValue(server) },
+    server: { findUnique: jest.fn().mockImplementation(async () => server) },
     serverReboot: table,
     application: {
       findMany: jest.fn().mockResolvedValue(over.apps ?? [{ status: "RUNNING", domain: "app.example.com", https: true, extraDomains: [], pathPrefix: null, serviceDomains: [] }]),
@@ -173,8 +174,8 @@ function setup(over: { world?: Partial<World>; deployRunning?: boolean; apps?: u
   const queue = { scheduleAt: jest.fn().mockResolvedValue(undefined), unschedule: jest.fn().mockResolvedValue(undefined), start: jest.fn().mockResolvedValue(undefined) };
   const containerMetrics = { forServer: jest.fn().mockResolvedValue({ containers: [{ name: "a" }, { name: "b" }, { name: "c" }] }) };
   const make = () =>
-    new RebootService(prisma as never, access as never, audit as never, agentWs as never, notifications as never, queue as never, containerMetrics as never);
-  return { svc: make(), make, world, table, prisma, access, audit, sendCommand, sent, notifications, queue, order, state, server };
+    new RebootService(prisma as never, access as never, audit as never, agentWs as never, notifications as never, queue as never, containerMetrics as never, inFlight as never);
+  return { svc: make(), make, world, table, prisma, access, audit, sendCommand, sent, notifications, queue, order, state, server, inFlight };
 }
 
 const NOW = new Date("2026-11-27T12:00:00.000Z").getTime();
@@ -850,5 +851,87 @@ describe("status and preview", () => {
     expect(await t.svc.preview("u1", "s1")).toEqual({ containers: 3, domains: 1, hostsHub: true, agentOnline: true });
     t.world.online = false;
     expect((await t.svc.preview("u1", "s1")).agentOnline).toBe(false);
+  });
+});
+
+describe("a reboot the nightly window scheduled", () => {
+  const LEAD = 5 * 60_000;
+  const due = async (over: Parameters<typeof setup>[0] = {}) => {
+    const t = setup(over);
+    await t.svc.request("u1", "s1", { mode: "scheduled", at: new Date(NOW + LEAD).toISOString(), confirmName: "prod-1" }, { byWindow: true });
+    expect(t.table.rows[0]).toMatchObject({ state: "SCHEDULED", byWindow: true });
+    t.sent.length = 0;
+    return t;
+  };
+
+  it("runs when it is due and the consent still stands", async () => {
+    const t = await due();
+    advance(LEAD + 1000);
+    await t.svc.tick();
+    expect(t.table.rows[0].state).toBe("REBOOTING");
+  });
+
+  it.each([
+    ["the restart was turned off", { patchAutoReboot: false, patchAutoRebootBy: null }],
+    ["the window was turned off", { patchAutoApply: false }],
+    ["someone else allowed it since", { patchAutoRebootBy: "u2" }],
+    ["the server is protected", { bulkProtected: true }],
+  ])("is dropped, with nothing run on the host, when %s meanwhile", async (_n, change) => {
+    const t = await due();
+    Object.assign(t.server, change);
+    advance(LEAD + 1000);
+    await t.svc.tick();
+    expect(t.table.rows[0]).toMatchObject({ state: "DONE", result: "cancelled" });
+    expect(t.sent).toEqual([]);
+    expect(t.audit.log).toHaveBeenLastCalledWith({ actor: "system", action: "server.reboot.cancel", target: "s1", meta: { rebootId: "r1", reason: "window_consent_ended" } });
+  });
+
+  it("the same change does not touch a reboot a person scheduled", async () => {
+    const t = setup({ server: { patchAutoReboot: false } as never, work: [{ kind: "backup", serverIds: ["s1"] }] });
+    await t.svc.request("u1", "s1", { mode: "scheduled", at: new Date(NOW + LEAD).toISOString(), confirmName: "prod-1" });
+    await t.svc.cancelWindowReboot("s1");
+    expect(t.table.rows[0].state).toBe("SCHEDULED");
+    advance(LEAD + 1000);
+    await t.svc.tick();
+    expect(t.table.rows[0].state).toBe("REBOOTING");
+  });
+
+  it("waits while a backup, a move or a migration runs on the server, and gives up with that reason", async () => {
+    const work = [{ kind: "backup", serverIds: ["s1"] }];
+    const t = await due({ work });
+    advance(LEAD + 1000);
+    await t.svc.tick();
+    expect(t.table.rows[0].state).toBe("SCHEDULED");
+    expect(t.order).not.toContain("sendCommand:start");
+    advance(rebootTiming.busyRetryWindowMs);
+    await t.svc.tick();
+    expect(t.table.rows[0]).toMatchObject({ state: "DONE", result: "failed", report: { reason: "busy_work" } });
+    jest.setSystemTime(NOW);
+    const free = await due({ work });
+    advance(LEAD + 1000);
+    await free.svc.tick();
+    work.length = 0;
+    await free.svc.tick();
+    expect(free.table.rows[0].state).toBe("REBOOTING");
+  });
+
+  it("another server's work holds only the hub's own server", async () => {
+    const work = [{ kind: "restore", serverIds: ["s2"] }];
+    const other = await due({ work });
+    advance(LEAD + 1000);
+    await other.svc.tick();
+    expect(other.table.rows[0].state).toBe("REBOOTING");
+    jest.setSystemTime(NOW);
+    const hub = await due({ work, server: { isLocal: true } });
+    advance(LEAD + 1000);
+    await hub.svc.tick();
+    expect(hub.table.rows[0].state).toBe("SCHEDULED");
+  });
+
+  it("taking the consent back cancels it at once", async () => {
+    const t = await due();
+    await t.svc.cancelWindowReboot("s1");
+    expect(t.table.rows[0]).toMatchObject({ state: "DONE", result: "cancelled" });
+    expect(t.queue.unschedule).toHaveBeenCalledWith("r1");
   });
 });

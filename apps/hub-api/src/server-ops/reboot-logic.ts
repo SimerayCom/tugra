@@ -162,6 +162,7 @@ export const REBOOT_FAILURE_REASONS = [
   "agent_offline",
   "busy_patch",
   "busy_deploy",
+  "busy_work",
   "unsupported",
   "start_failed",
   "interrupted",

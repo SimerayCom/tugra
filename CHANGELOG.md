@@ -30,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A deployment shows where its time went:** building the image, and starting the new version and switching to it, next to the queue and the total.
 - **Infisical as a secret store:** connect Infisical, cloud or self-hosted, with a machine identity and bind one secret or a whole folder to an app, next to HashiCorp Vault. Values are read at each deploy and never stored.
 - **The nightly update can restart the server when an update needs it.** It is off by default and turned on per server by typing its name. The restart is scheduled about five minutes after a successful nightly update, at most once a week, waits for running work such as a deploy or a backup, can be cancelled, and is checked afterwards like any other.
+- **Projects as cards:** the Projects page can be shown as rows or cards, and each project says whether everything in it runs, runs in part or has failed.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

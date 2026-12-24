@@ -15,7 +15,7 @@ const SERVER = {
   clusterId: null as string | null,
   swarmRole: null,
   cloudCredentialId: null as string | null,
-  dnsCredentialId: null as string | null,
+  dnsCredentialId: null as string | null, patchAutoReboot: false, patchAutoRebootBy: null as string | null,
   dnsCredsEnc: null as string | null,
 };
 
@@ -117,7 +117,7 @@ describe("ServerTeamTransferService authorization", () => {
     await expect(svc.transfer("u1", "srv1", "teamB")).resolves.toEqual({ serverId: "srv1", fromTeamId: "teamA", toTeamId: "teamB" });
     expect(tx.server.updateMany).toHaveBeenCalledWith({
       where: { id: "srv1", teamId: "teamA" },
-      data: { teamId: "teamB", clusterId: null, cloudCredentialId: null, dnsCredentialId: null },
+      data: { teamId: "teamB", clusterId: null, cloudCredentialId: null, dnsCredentialId: null, patchAutoReboot: false, patchAutoRebootBy: null },
     });
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ actor: "u1", action: "server.team.change", target: "srv1", meta: { fromTeamId: "teamA", toTeamId: "teamB" } }));
     expect(servers.emitTeamChanged).toHaveBeenCalledWith("srv1");

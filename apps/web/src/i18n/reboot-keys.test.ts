@@ -28,7 +28,7 @@ describe("reboot i18n coverage", () => {
       "live.step": ["scheduled", "rebooting", "waiting", "verifying"],
       "live.hint": ["scheduled", "rebooting", "waiting", "verifying"],
       scheduleError: ["invalid", "past", "tooFar"],
-      reason: ["snapshot_failed", "agent_offline", "busy_patch", "busy_deploy", "unsupported", "start_failed", "interrupted", "host_did_not_reboot", "agent_never_returned", "docker_inactive", "state_unreadable", "missed", "unauthorized"],
+      reason: ["snapshot_failed", "agent_offline", "busy_patch", "busy_deploy", "busy_work", "unsupported", "start_failed", "interrupted", "host_did_not_reboot", "agent_never_returned", "docker_inactive", "state_unreadable", "missed", "unauthorized"],
     };
     for (const [prefix, members] of Object.entries(need)) for (const m of members) expect(keys, `${prefix}.${m}`).toContain(`${prefix}.${m}`);
   });
