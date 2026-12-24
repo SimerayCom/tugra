@@ -49,7 +49,8 @@ describe("SFTP commands", () => {
     expect(log("keymode").trim()).toBe("-rw-------");
     expect(readdirSync(dir).filter((f) => f.startsWith("tugra-sftp-key."))).toEqual([]);
     expect(log("args")).not.toContain("BEGIN");
-    expect(sftpPut(c, "db1/a")).not.toContain("trap ");
+    // the key file's EXIT trap stays inside the command's subshell: a script's own still runs, once
+    expect(run(`trap 'echo own' EXIT; ${sftpPut(c, "db1/a")} </dev/null`).stdout).toBe("own\n");
   });
 
   it("absolute and relative directories, an IPv6 host and a script variable in a name", () => {

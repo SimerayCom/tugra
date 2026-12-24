@@ -5,7 +5,7 @@ import { mainObjectSizeLines, parseMainSize } from "../project-moves/xfer-progre
 import { backupFilename, buildBackupScript, buildDeleteBackupScript, buildDumpUploadScript, buildRestoreScript, decodeChain, gpgKeyExport, storedObjectSourceCmd } from "./backup-script";
 import { newSizeNonce, parseSize } from "./backup-size";
 import type { DestinationSpec, SftpConfig } from "./destination";
-import { parseSftpHostKey, sftpHostKeyScript, sftpTestScript } from "./sftp-script";
+import { parseSftpHostKey, parseSftpSwept, sftpHostKeyScript, sftpSweepScript, sftpTestScript } from "./sftp-script";
 
 /**
  * The SFTP destination against a REAL sshd, with the curl the agent image ships (both containers are debian:bookworm-slim, its base). The
@@ -17,7 +17,8 @@ const have = process.env.TUGRA_REAL_SFTP === "1" && spawnSync("docker", ["info"]
 const FAKE_DOCKER = `#!/bin/bash
 case "$*" in
   *pg_dumpall*) echo "-- globals" ;;
-  *"pg_dump "*) if [ -e /tmp/fail-dump ]; then echo partial; echo "boom" >&2; exit 1; fi; echo "dump of \${@: -1}" ;;
+  *"pg_dump "*) if [ -e /tmp/slow-dump ]; then head -c 8000000 /dev/urandom; sleep 600; fi
+    if [ -e /tmp/fail-dump ]; then echo partial; echo "boom" >&2; exit 1; fi; echo "dump of \${@: -1}" ;;
   *pg_restore*) cat > "/tmp/restored.\${@: -1}" ;;
   *"datname <>"*) echo other ;;
   *"count(*) from pg_database"*) echo 2 ;;
@@ -131,6 +132,29 @@ chmod 600 /home/tugrabk/.ssh/authorized_keys
       expect(files().filter((f) => f.includes("failed.dump"))).toEqual([]);
     } finally {
       must(["exec", client, "rm", "-f", "/tmp/fail-dump"]);
+    }
+  });
+
+  it("a killed run's .part is left alone while it runs, and swept once it is dead", () => {
+    const d = dest({}, false);
+    const sweep = () => run(sftpSweepScript(d.sftp!, [{ key: "db1/killed.dump.gz", sidecars: true }]));
+    const parts = () => files().filter((f) => f.includes("killed.dump.gz"));
+    must(["exec", client, "touch", "/tmp/slow-dump"]);
+    try {
+      must(["exec", "-i", client, "bash", "-c", "cat > /tmp/killed.sh"], buildBackupScript(pg, "killed.dump.gz", d));
+      // its own process group, killed the way the agent kills a command
+      must(["exec", "-d", client, "bash", "-c", "setsid bash /tmp/killed.sh >/dev/null 2>&1 & echo $! > /tmp/killed.pid; wait"]);
+      for (let i = 0; i < 60 && !parts().length; i++) spawnSync("sleep", ["1"]);
+      expect(parts()).toEqual([expect.stringMatching(/killed\.dump\.gz\.part$/)]);
+      expect(parseSftpSwept(sweep().stdout)).toEqual([]);
+      expect(parts()).toHaveLength(1);
+      must(["exec", client, "bash", "-c", "kill -KILL -- -$(cat /tmp/killed.pid)"]);
+      spawnSync("sleep", ["1"]);
+      expect(parts()).toHaveLength(1);
+      expect(parseSftpSwept(sweep().stdout)).toEqual([0]);
+      expect(parts()).toEqual([]);
+    } finally {
+      must(["exec", client, "rm", "-f", "/tmp/slow-dump"]);
     }
   });
 

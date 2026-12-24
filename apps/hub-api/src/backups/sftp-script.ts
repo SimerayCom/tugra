@@ -1,8 +1,9 @@
 /**
  * Every shell command that talks to an SFTP backup destination: the agent's curl (libssh2), one connection per command. Each command is a
  * self-contained subshell. The credentials reach curl through a file descriptor (never an argument, so never `ps`), a private key through a
- * 0600 temporary file the same command removes (no EXIT trap: the scripts have their own). The server's host key is pinned by its SHA-256
- * fingerprint: a different key stops curl before it authenticates.
+ * 0600 temporary file the same command removes, also on TERM / INT (an EXIT trap local to its subshell, so the script's own traps are
+ * untouched; SIGKILL leaves the file for a later command's sweep). The server's host key is pinned by its SHA-256 fingerprint: a different
+ * key stops curl before it authenticates.
  *
  * A `key` is the object's name under the destination's directory. It may carry a shell variable of the script (`$__d`, `$__f`), expanded when
  * the command runs; everything else is quoted.
@@ -68,6 +69,7 @@ function curl(s: SftpConfig, args: string, maxSec: number | null = CONTROL_SEC, 
       // a run that was killed could not remove its key file: a key is only read while connecting, so an old one is nobody's
       `find ${TMP}" -maxdepth 1 -name '${KEY_PREFIX}*' -mmin +60 -delete 2>/dev/null || true`,
       `__k=$(mktemp ${TMP}/${KEY_PREFIX}XXXXXX") || exit 1`,
+      `trap 'rm -f "$__k"' EXIT`,
       `printf '%s' ${shq(Buffer.from(pem, "utf8").toString("base64"))} | base64 -d > "$__k" || { rm -f "$__k"; exit 1; }`,
     );
     lines.push(`"key = \\"$__k\\""`);
@@ -93,10 +95,13 @@ export function sftpPut(s: SftpConfig, key: string, maxSec: number | null = null
 const parentOf = (key: string): string => key.split("/").slice(0, -1).join("/");
 const nameOf = (key: string): string => key.split("/").pop() ?? key;
 
-/** `<key>.part` takes the final name. Run only after the whole pipeline succeeded. */
+/** `<key>.part` takes the final name. Run only after the whole pipeline succeeded. A failed rename removes the .part, unless the final name is there. */
 export function sftpCommit(s: SftpConfig, key: string): string {
   const rename = `-rename ${quoted(s, sftpPartKey(key))} ${quoted(s, key)}`;
-  return curl(s, `-Q ${word(rename)} -l -o /dev/null ${url(s, parentOf(key), true)} </dev/null`);
+  const move = curl(s, `-Q ${word(rename)} -l -o /dev/null ${url(s, parentOf(key), true)} </dev/null`);
+  // the .part goes only when the folder could be listed and the final name is not in it
+  const absent = `__names=$(${sftpList(s, parentOf(key))} 2>/dev/null) && ! printf '%s\\n' "$__names" | grep -Fx -- ${word(nameOf(key))} >/dev/null`;
+  return `{ ${move} || { __xrc=$?; ${absent} && ${sftpRemove(s, [sftpPartKey(key)])} >/dev/null 2>&1; exit "$__xrc"; }; }`;
 }
 
 /** `producer | upload`, as one group: a failure anywhere removes the partial object and keeps its status (pipefail). */
@@ -139,6 +144,68 @@ export function sftpRemoveDir(s: SftpConfig, dirKey: string): string {
     `for __f in $__lst; do case "$__f" in .|..|*[!A-Za-z0-9_.-]*) continue;; esac; __q+=(-Q ${shq(file)}"$__f"'"'); done`,
     `__q+=(-Q ${shq(`-*rmdir ${quoted(s, dirKey)}`)})`,
   ]);
+}
+
+/** The `.part` files in a backup's own `<file>.d/`, by the names the folder lists; nothing else in it is touched. */
+function sftpRemoveDirParts(s: SftpConfig, dirKey: string): string {
+  const { absolute, path } = remotePath(s, dirKey);
+  const file = `-*rm "${absolute ? "/" : ""}${path}/`;
+  return curl(s, `"\${__p[@]}" -l -o /dev/null ${url(s, "", true)} </dev/null`, CONTROL_SEC, [
+    `__lst=$(${sftpList(s, dirKey)} 2>/dev/null) || exit 1`,
+    `__p=()`,
+    `for __f in $__lst; do case "$__f" in *[!A-Za-z0-9_.-]*) continue;; *.part) __p+=(-Q ${shq(file)}"$__f"'"');; esac; done`,
+    `[ "\${#__p[@]}" -gt 0 ] || exit 0`,
+  ]);
+}
+
+/** What one run that ended without a stored object may have left behind. */
+export interface SftpLeftover {
+  /** `<namespace>/<filename>`: the run's main object. */
+  key: string;
+  /** Other objects the run names beside it (a cluster's manifest). */
+  extra?: string[];
+  /** The run may have stored files in `<key>.d/`. */
+  sidecars?: boolean;
+}
+
+const SWEPT = "TUGRA_PARTS_SWEPT";
+
+/**
+ * Remove the `.part` files of runs that are over, by the exact names each run used. A run with a process still naming its file (its upload,
+ * rename or restore: the file name is in curl's arguments) is left alone, and so is everything when the host cannot tell. Prints the indexes
+ * of the runs that were swept (see {@link parseSftpSwept}); non-zero when the server could not be reached.
+ */
+export function sftpSweepScript(s: SftpConfig, runs: SftpLeftover[]): string {
+  const lines = [
+    `command -v pgrep >/dev/null 2>&1 || { echo "TUGRA: pgrep (procps) is not installed on this host" >&2; exit 6; }`,
+    `__q=(); __swept=""`,
+  ];
+  runs.forEach((r, i) => {
+    const quotes = [r.key, ...(r.extra ?? [])].map((k) => `-Q ${word(`-*rm ${quoted(s, sftpPartKey(k))}`)}`).join(" ");
+    // pgrep: 1 = no such process; anything else (found, or an error) keeps the file
+    lines.push(`pgrep -f -- ${shq(nameOf(r.key).replace(/\./g, "\\."))} >/dev/null 2>&1; [ $? -ne 1 ] || { __q+=(${quotes}); __swept="$__swept ${i}"; }`);
+  });
+  lines.push(`[ -n "$__swept" ] || exit 0`, `${curl(s, `"\${__q[@]}" -l -o /dev/null ${url(s, "", true)} </dev/null`)} || exit $?`);
+  const listed = new Set<string>();
+  runs.forEach((r, i) => {
+    if (!r.sidecars) return;
+    const parent = parentOf(r.key);
+    if (!listed.has(parent)) {
+      listed.add(parent);
+      // 9 / 78: the server has no such folder, so there is nothing in it; any other failure ends the sweep, to be tried again
+      lines.push(`__rc=0; __top${listed.size}=$(${sftpList(s, parent)} 2>/dev/null) || __rc=$?`, `case "$__rc" in 0|9|78) ;; *) exit "$__rc" ;; esac`);
+    }
+    const top = `__top${[...listed].indexOf(parent) + 1}`;
+    const dir = `${r.key}.d`;
+    lines.push(`case " $__swept " in *" ${i} "*) if printf '%s\\n' "$${top}" | grep -Fx -- ${shq(nameOf(dir))} >/dev/null; then ${sftpRemoveDirParts(s, dir)} || exit $?; fi ;; esac`);
+  });
+  lines.push(`echo "${SWEPT}$__swept"`);
+  return lines.join("\n");
+}
+
+export function parseSftpSwept(output: string): number[] {
+  const m = new RegExp(`^${SWEPT}((?: \\d+)*)$`, "m").exec(output);
+  return m ? m[1].split(" ").filter(Boolean).map(Number) : [];
 }
 
 /** The connection test: a small object is written, renamed, seen and removed, which is everything a backup needs of the server. */

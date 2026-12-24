@@ -30,6 +30,7 @@ import { newSizeNonce, parseSize, resolveRunSize } from "./backup-size";
 import { LOCAL_DEST, objectKey, type DestinationSpec } from "./destination";
 import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
+import { sweepDatabaseParts } from "./sftp-parts";
 
 // A dump or restore runs while data moves and stops after XFER_STALL_SEC without a byte (see backup-script.ts), whatever the database's size: a
 // multi-day transfer of a huge database is fine, a true stall is not. This is only the outer ceiling (two weeks, below the 2^31 ms a timer can
@@ -410,6 +411,8 @@ export class BackupRunnerService {
         .catch(() => undefined);
     }
     await this.prune(db);
+    // not awaited: it changes nothing recorded, and a caller with a deadline must not wait for it
+    void sweepDatabaseParts(this.prisma, { agentWs: this.agentWs, serverId: db.serverId, spec: (id) => this.destinationSpecById(id), maxRunMs: BACKUP_TIMEOUT_MS }, db.id);
     return this.prisma.backup.findUnique({ where: { id: backup.id } }) as Promise<Backup>;
   }
 

@@ -15,6 +15,7 @@ import { newSizeNonce, resolveRunSize, type ResolvedSize } from "../backups/back
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention, type RetentionRow } from "../backups/retention";
 import { SHARED_POOL, isCarvedOut, policyAlertId, poolBudgetGb, poolKeyOf } from "./policy";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
+import { sweepVolumeParts } from "../backups/sftp-parts";
 import { AppMoveInProgressException, findActiveMove } from "../common/app-move-guard";
 import {
   buildComposeDumpScript,
@@ -233,6 +234,8 @@ export class VolumeBackupRunnerService {
     }
 
     await this.prune(app);
+    // maxRunMs: a safety copy's rows are swept here too, and its runs last longer than BACKUP_TIMEOUT_MS
+    void sweepVolumeParts(this.prisma, { agentWs: this.agentWs, serverId: app.serverId, spec: (id) => this.destinationSpecById(id), maxRunMs: 6 * BACKUP_TIMEOUT_MS }, app.id);
     await this.audit.log({ actor, action: "app.volume_backup", target: app.id });
     if (vols.length) {
       const ctx = {

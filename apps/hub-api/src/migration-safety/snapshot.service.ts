@@ -10,6 +10,7 @@ import { VolumeBackupsService } from "../volume-backups/volume-backups.service";
 import { backupFilename, backupPath, buildBackupScript, buildDeleteBackupScript, gpgMissingTail, scrubRunOutput } from "../backups/backup-script";
 import { objectKey, type DestinationSpec } from "../backups/destination";
 import { MIGRATION_SNAPSHOT_PREFIX } from "../backups/retention";
+import { sweepDatabaseParts, sweepVolumeParts, type SweepContext } from "../backups/sftp-parts";
 import { buildVolumeBackupScript, buildVolumeDeleteScript, volumeBackupFilename, volumeBackupPath } from "../volume-backups/volume-backup-script";
 import { appVolumeName, type AppVolume } from "../deploy/deploy-script";
 import { supportsBackup, type DbEngine } from "../databases/database-script";
@@ -188,6 +189,10 @@ export class SnapshotService {
     return n;
   }
 
+  private sweepContext(serverId: string, maxRunMs: number): SweepContext {
+    return { agentWs: this.agentWs, serverId, spec: (id) => this.backups.destinationSpecById(id), maxRunMs };
+  }
+
   private async copyDatabase(db: Awaited<ReturnType<PrismaService["database"]["findMany"]>>[number], dest: DestinationSpec, snap: { runId: string; destinationId: string | null }): Promise<SnapshotItem> {
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
     const filename = backupFilename(db.engine as DbEngine, ts, dest);
@@ -201,10 +206,12 @@ export class SnapshotService {
       const size = ok ? parseSize(r.output) : null;
       const error = ok ? null : (gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets)).slice(-300);
       await this.prisma.backup.update({ where: { id: row.id }, data: { status: ok ? "SUCCESS" : "FAILED", sizeBytes: size, exitCode: r.exitCode, errorTail: error, completedAt: new Date() } });
+      if (!ok) void sweepDatabaseParts(this.prisma, this.sweepContext(db.serverId, DB_TIMEOUT_MS), db.id);
       return { ...base, status: ok ? "SUCCESS" : "FAILED", sizeBytes: size != null ? size.toString() : null, error };
     } catch (e) {
       const error = scrubRunOutput(e instanceof Error ? e.message : String(e), secrets).slice(0, 300);
       await this.prisma.backup.update({ where: { id: row.id }, data: { status: "FAILED", errorTail: error, completedAt: new Date() } });
+      void sweepDatabaseParts(this.prisma, this.sweepContext(db.serverId, DB_TIMEOUT_MS), db.id);
       return { ...base, status: "FAILED", sizeBytes: null, error };
     }
   }
@@ -222,10 +229,12 @@ export class SnapshotService {
       const size = ok ? parseSize(r.output) : null;
       const error = ok ? null : (gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets)).slice(-300);
       await this.prisma.volumeBackup.update({ where: { id: row.id }, data: { status: ok ? "SUCCESS" : "FAILED", sizeBytes: size, exitCode: r.exitCode, errorTail: error, completedAt: new Date() } });
+      if (!ok) void sweepVolumeParts(this.prisma, this.sweepContext(app.serverId, VOLUME_TIMEOUT_MS), app.id);
       return { ...base, status: ok ? "SUCCESS" : "FAILED", sizeBytes: size != null ? size.toString() : null, error };
     } catch (e) {
       const error = scrubRunOutput(e instanceof Error ? e.message : String(e), secrets).slice(0, 300);
       await this.prisma.volumeBackup.update({ where: { id: row.id }, data: { status: "FAILED", errorTail: error, completedAt: new Date() } });
+      void sweepVolumeParts(this.prisma, this.sweepContext(app.serverId, VOLUME_TIMEOUT_MS), app.id);
       return { ...base, status: "FAILED", sizeBytes: null, error };
     }
   }

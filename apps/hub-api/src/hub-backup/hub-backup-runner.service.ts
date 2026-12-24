@@ -10,6 +10,7 @@ import { newSizeNonce, resolveRunSize } from "../backups/backup-size";
 import { backupPath, buildDeleteBackupScript } from "../backups/backup-script";
 import { destinationSecrets, objectKey, type DestinationSpec } from "../backups/destination";
 import { GIB, planRetention } from "../backups/retention";
+import { sweepHubParts } from "../backups/sftp-parts";
 import { gpgMissingTail, scrubRunOutput } from "../backups/backup-script";
 import {
   HUB_NS,
@@ -70,6 +71,8 @@ export class HubBackupRunnerService {
     if (cfg?.extraDestinationId && cfg.extraDestinationId !== (cfg.destinationId ?? null)) {
       await this.dumpTo(local, cfg.extraDestinationId, ts, actor).catch((e) => this.logger.warn(`hub backup extra copy failed: ${e instanceof Error ? e.message : e}`));
     }
+    // before the prune: it drops the oldest failed rows, which are the list of what to sweep
+    void sweepHubParts(this.prisma, { agentWs: this.agentWs, serverId: local.id, spec: (id) => this.backups.destinationSpecById(id), maxRunMs: HUB_BACKUP_TIMEOUT_MS }, HUB_NS);
     await this.prune({ retention: cfg?.retention ?? 7, retentionDays: cfg?.retentionDays ?? null, maxSizeGb: cfg?.maxSizeGb ?? null }, local.id);
     return (await this.prisma.hubBackup.findUnique({ where: { id: primary.id } })) as HubBackup;
   }

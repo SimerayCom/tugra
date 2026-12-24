@@ -25,6 +25,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Changing permissions in the file manager** keeps an entry's setuid, setgid and sticky bits, so a shared `2775` folder stays shared; the dialog names them and can remove them. In the API a 3 or 4 digit mode keeps them and `00755` (five digits) removes them, none can be added, and the live container view now reports them in `mode`.
 - **Values with `$`, ` #` or quotes in `.env`** (a DNS token, a password set by hand) now reach the containers unchanged: the installer quotes what Docker Compose would otherwise rewrite, and the scripts read quoted lines as Compose does. Lines of an existing install are not changed.
 - **SFTP backup destinations:** database, volume and hub backups to a directory on any SSH server, with a password or a private key (ed25519 or ECDSA; RSA only where the server still accepts ssh-rsa) and the server's host key pinned. Add one on the Backup storage page: read the server's host key, compare it on the server and confirm it before saving. Point-in-time recovery, export links, object backups and project moves still need S3 (or the server's disk, where they allowed it).
+- **A stopped or lost SFTP backup leaves no half-written file:** Tugra removes that run's own `.part` from your server, right away or at the next backup if the server could not be reached then.
 
 ## [0.1.0-beta.103] - 2026-12-24
 
