@@ -68,6 +68,16 @@ describe("apps list", () => {
     expect(screen.getByText("alpha")).toBeTruthy();
   });
 
+  it("the marks of an import are no filter, and filtering by an own tag of that name leaves imported apps out", async () => {
+    vi.spyOn(api, "listApps").mockResolvedValue([mk("a", "moved", { tags: ["imported", "coolify", "prod"] }), mk("b", "handmade", { tags: ["coolify"] })]);
+    show();
+    await screen.findByText("moved");
+    expect(screen.queryByRole("button", { name: "imported" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Filter by tag coolify" }));
+    expect(screen.getByText("handmade")).toBeTruthy();
+    expect(screen.queryByText("moved")).toBeNull();
+  });
+
   it("the app name is a real link (keyboard path into the app)", async () => {
     show();
     const link = (await screen.findByText("alpha")).closest("a") as HTMLAnchorElement;

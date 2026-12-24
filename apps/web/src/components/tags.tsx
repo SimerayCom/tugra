@@ -26,13 +26,20 @@ const chip: CSSProperties = {
   color: "var(--c-tx2)",
 };
 
+/** What an import marks the things it creates with (hub: apply-map.ts). */
+const IMPORT_TAGS: ReadonlySet<string> = new Set(["imported", "coolify", "dokploy", "caprover", "coolify-service"]);
+
+/** The tags people gave a resource: the importer's own marks are left out, but only on what it imported. */
+export const userTags = (tags: string[]): string[] => (tags.includes("imported") ? tags.filter((x) => !IMPORT_TAGS.has(x)) : tags);
+
 /**
  * Inline tag chips, e.g. on a list row. Read-only by default; pass `onSelect` to make each chip a real button
  * that toggles that tag as a list filter (`selected` marks the active ones). Only use the interactive form
  * where the chips are NOT nested inside a link.
  */
-export function TagChips({ tags, onSelect, selected = [] }: { tags: string[]; onSelect?: (tag: string) => void; selected?: string[] }) {
+export function TagChips({ tags: all, onSelect, selected = [] }: { tags: string[]; onSelect?: (tag: string) => void; selected?: string[] }) {
   const t = useT();
+  const tags = userTags(all);
   if (!tags.length) return null;
   return (
     <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
@@ -134,7 +141,8 @@ export function TagsCard({
 
   const add = () => {
     const c = clean(input);
-    if (c && !value.includes(c)) setValue([...value, c].slice(0, 20));
+    // "imported" is the importer's own mark: typed by hand it would hide itself and the tags next to it
+    if (c && c !== "imported" && !value.includes(c)) setValue([...value, c].slice(0, 20));
     setInput("");
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -147,8 +155,9 @@ export function TagsCard({
   return (
     <SectionCard title={t("tags.title")} desc={t("tags.desc")}>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
-        {value.length === 0 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("tags.none")}</span>}
-        {value.map((tag) => (
+        {userTags(value).length === 0 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("tags.none")}</span>}
+        {/* the hidden import marks stay in `value`, so saving keeps them */}
+        {userTags(value).map((tag) => (
           <span key={tag} style={chip}>
             {tag}
             {canWrite && (

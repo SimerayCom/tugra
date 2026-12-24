@@ -9,7 +9,7 @@ import { dbColor, engineLabel } from "../../../lib/databases";
 import { useT } from "../../../i18n/provider";
 import { Btn, EmptyState, Spinner } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
-import { TagChips, TagFilter } from "../../../components/tags";
+import { TagChips, TagFilter, userTags } from "../../../components/tags";
 import { TextInput } from "../../../components/form";
 import { ENGINE_LOGO } from "../../../lib/template-icons";
 import { ResourceIcon } from "../../../components/resource-icon";
@@ -33,10 +33,10 @@ export default function DatabasesPage() {
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const scoped = scopeByTeam(databases, teamId);
-  const allTags = [...new Set(scoped.flatMap((d) => d.tags))].sort();
+  const allTags = [...new Set(scoped.flatMap((d) => userTags(d.tags)))].sort();
   const ql = q.trim().toLowerCase();
   const visible = scoped.filter(
-    (d) => selectedTags.every((tag) => d.tags.includes(tag)) && (ql === "" || d.name.toLowerCase().includes(ql) || engineLabel(d.engine).toLowerCase().includes(ql)),
+    (d) => selectedTags.every((tag) => userTags(d.tags).includes(tag)) && (ql === "" || d.name.toLowerCase().includes(ql) || engineLabel(d.engine).toLowerCase().includes(ql)),
   );
 
   const [selected, setSelected] = useState<Set<string>>(new Set());

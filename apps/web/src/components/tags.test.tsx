@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { I18nProvider } from "../i18n/provider";
-import { TagChips, TagFilter, TagsCard } from "./tags";
+import { TagChips, TagFilter, TagsCard, userTags } from "./tags";
 
 afterEach(cleanup);
 
@@ -22,6 +22,26 @@ describe("TagFilter", () => {
   it("renders nothing when there are no tags", () => {
     const { container } = wrap(<TagFilter all={[]} selected={[]} onChange={vi.fn()} />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("the marks an import leaves", () => {
+  it("are no tags, but a tag of the same name on something else is", () => {
+    expect(userTags(["imported", "coolify", "coolify-service", "prod"])).toEqual(["prod"]);
+    expect(userTags(["coolify", "prod"])).toEqual(["coolify", "prod"]);
+    const { container } = wrap(<TagChips tags={["imported", "dokploy"]} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("are not shown in the editor and survive a save", () => {
+    const onSave = vi.fn();
+    wrap(<TagsCard tags={["imported", "coolify", "prod"]} canWrite onSave={onSave} />);
+    expect(screen.queryByText("imported")).toBeNull();
+    expect(screen.queryByText("coolify")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "remove prod" }));
+    expect(screen.getByText("No tags yet.")).toBeTruthy();
+    fireEvent.click(screen.getByText("Save"));
+    expect(onSave).toHaveBeenCalledWith(["imported", "coolify"]);
   });
 });
 

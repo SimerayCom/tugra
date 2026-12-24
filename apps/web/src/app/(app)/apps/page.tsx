@@ -18,7 +18,7 @@ import { AppLogo } from "../../../components/app-logo";
 import { appLogoProps } from "../../../lib/app-icon";
 import { TextInput } from "../../../components/form";
 import { ErrorState } from "../../../components/error-state";
-import { TagChips, TagFilter } from "../../../components/tags";
+import { TagChips, TagFilter, userTags } from "../../../components/tags";
 import { SortBar } from "../../../components/sort-bar";
 import { sortApps, toggleSort, defaultAppSortDir, type AppSortKey, type SortState } from "../../../lib/list-sort";
 import { scopeByTeam } from "../../../lib/team-scope";
@@ -40,11 +40,11 @@ export default function AppsPage() {
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const scoped = scopeByTeam(apps, teamId);
-  const allTags = [...new Set(scoped.flatMap((a) => a.tags))].sort();
+  const allTags = [...new Set(scoped.flatMap((a) => userTags(a.tags)))].sort();
   const ql = q.trim().toLowerCase();
   const [sort, setSort] = useState<SortState<AppSortKey>>(null);
   const filtered = scoped.filter(
-    (a) => selectedTags.every((tag) => a.tags.includes(tag)) && (ql === "" || a.name.toLowerCase().includes(ql)),
+    (a) => selectedTags.every((tag) => userTags(a.tags).includes(tag)) && (ql === "" || a.name.toLowerCase().includes(ql)),
   );
   const visibleApps = sort ? sortApps(filtered, sort.key, sort.dir) : filtered;
   const toggleTag = (tag: string) => setSelectedTags((cur) => (cur.includes(tag) ? cur.filter((x) => x !== tag) : [...cur, tag]));

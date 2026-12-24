@@ -299,10 +299,10 @@ describe("DashboardPage lists, cards and customization", () => {
     expect(within(card).getByText("Empty default projects in 3 teams")).toBeTruthy();
   });
 
-  it("offers Import from Coolify / Deploy your first app when there are no apps or databases", async () => {
+  it("offers Import from another platform / Deploy your first app when there are no apps or databases", async () => {
     mockApi();
     wrap(<DashboardPage />);
-    expect((await screen.findByRole("link", { name: "Import from Coolify" })).getAttribute("href")).toBe("/import");
+    expect((await screen.findByRole("link", { name: "Import from another platform" })).getAttribute("href")).toBe("/import");
     expect(screen.getByRole("link", { name: "Deploy your first app" }).getAttribute("href")).toBe("/resources/new");
   });
 
@@ -312,7 +312,7 @@ describe("DashboardPage lists, cards and customization", () => {
     await ready();
     await waitFor(() => expect(api.listDatabases).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 30));
-    expect(screen.queryByRole("link", { name: "Import from Coolify" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Import from another platform" })).toBeNull();
   });
 
   it("hides noisy automatic events behind 'Show system events', groups MCP calls, and writes sentences", async () => {
