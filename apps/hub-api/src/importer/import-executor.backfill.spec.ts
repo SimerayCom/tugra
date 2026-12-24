@@ -25,7 +25,7 @@ const app = (over: Partial<ForeignApp> = {}): ForeignApp =>
 const db = (over: Partial<ForeignDb> = {}): ForeignDb =>
   ({ sourceRef: DB_UUID, name: "shop-db", engine: "POSTGRES", version: "17", serverRef: "srv-a", hostInternal: DB_UUID, limits: { memoryMb: 1024 }, ...over }) as ForeignDb;
 
-function harness(over: { fleet?: Partial<ForeignFleet>; tasks?: Task[]; sourceKind?: string; sessionFails?: boolean; beginFails?: boolean; creds?: Array<{ user: string; password: string }> | undefined; extras?: unknown; rolledBack?: boolean; recordAliases?: string[] } = {}) {
+function harness(over: { fleet?: Partial<ForeignFleet>; tasks?: Task[]; sourceKind?: string; sessionFails?: boolean; beginFails?: boolean; creds?: Array<{ user: string; password: string }> | undefined; extras?: unknown; rolledBack?: boolean; recordAliases?: string[]; record?: Record<string, unknown> | null; buildArgs?: Record<string, string> } = {}) {
   const tasks: Task[] = over.tasks ?? [
     { id: "t-app", opId: "op-1", serverId: "tgt-1", itemRef: APP_REF, kind: "app", status: "DONE", resourceType: "application", resourceId: "app-1", result: { name: "shop-web", appId: "app-1" }, output: null },
     { id: "t-db", opId: "op-1", serverId: "tgt-1", itemRef: DB_REF, kind: "database", status: "DONE", resourceType: "database", resourceId: "db-1", result: { name: "shop-db", databaseId: "db-1" }, output: null },
@@ -41,7 +41,7 @@ function harness(over: { fleet?: Partial<ForeignFleet>; tasks?: Task[]; sourceKi
       }),
     },
     bulkOperation: { findUnique: jest.fn(async () => op) },
-    application: { findUnique: jest.fn(async () => ({ networkAliases: over.recordAliases ?? [APP_UUID] })) },
+    application: { findUnique: jest.fn(async () => over.record === null ? null : ({ networkAliases: over.recordAliases ?? [APP_UUID], ...over.record })) },
   };
   const fleet = { servers: [], apps: [app()], databases: [db()], services: [], volumes: [], warnings: [], ...over.fleet } as unknown as ForeignFleet;
   const source = {
@@ -64,6 +64,9 @@ function harness(over: { fleet?: Partial<ForeignFleet>; tasks?: Task[]; sourceKi
     setBasicAuth: jest.fn().mockResolvedValue(undefined),
     setAutoDeploy: jest.fn().mockResolvedValue(undefined),
     setBuild: jest.fn().mockResolvedValue(undefined),
+    setSource: jest.fn().mockResolvedValue({ warnings: [] }),
+    getBuildArgs: jest.fn(async () => over.buildArgs ?? {}),
+    setBuildArgs: jest.fn().mockResolvedValue(undefined),
     setExtraDomains: jest.fn().mockResolvedValue(undefined),
     setDomainOptions: jest.fn().mockResolvedValue(undefined),
   };
@@ -256,5 +259,92 @@ describe("ImportExecutorService.backfillCarry: a carry-3 import (custom network 
     const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
     expect(r.state).toBe("carried");
     expect(h.tasks[0].output).toContain("not carried: networkAliases");
+  });
+});
+
+describe("ImportExecutorService.backfillCarry: a carry-4 import (the builder's own commands, submodules and LFS were left behind)", () => {
+  const carry4 = (): Task[] => [
+    { id: "t-app", opId: "op-1", serverId: "tgt-1", itemRef: APP_REF, kind: "app", status: "DONE", resourceType: "application", resourceId: "app-1", result: { name: "shop-web", carry: 4 }, output: null },
+    { id: "t-db", opId: "op-1", serverId: "tgt-1", itemRef: DB_REF, kind: "database", status: "DONE", resourceType: "database", resourceId: "db-1", result: { name: "shop-db", carry: 4 }, output: null },
+  ];
+  const git = { kind: "git", image: undefined, git: { url: "https://github.com/o/r.git" }, buildPack: "nixpacks" } as const;
+  const row = {
+    source: "GIT", buildType: "NIXPACKS", baseDirectory: "apps/web", dockerfilePath: null, dockerBuildTarget: null, inlineDockerfile: null, buildCommand: null, outputDir: null,
+    nixpacksInstallCmd: null, nixpacksBuildCmd: null, nixpacksStartCmd: null, gitSubmodules: false, gitLfs: false,
+  };
+  const go = async (o: Parameters<typeof harness>[0]) => {
+    const h = harness({ tasks: carry4(), ...o });
+    return { h, r: await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" }) };
+  };
+  const OWN = { ...git, ownCommands: true as const, buildCommand: "npm run build:prod", startCommand: "npm run start:prod" };
+
+  it("fills what the record lacks, keeps what it has, and touches nothing else", async () => {
+    const { h, r } = await go({ record: { ...row, nixpacksStartCmd: "node by-hand.js" }, fleet: { apps: [app({ ...OWN, gitSubmodules: true })] } });
+    expect(r).toMatchObject({ state: "carried", carried: 2 });
+    expect(h.apps.setBuild).toHaveBeenCalledTimes(1);
+    expect(h.apps.setBuild).toHaveBeenCalledWith("user-1", "app-1", { buildType: "NIXPACKS", baseDirectory: "apps/web", nixpacksInstallCmd: null, nixpacksBuildCmd: "npm run build:prod", nixpacksStartCmd: "node by-hand.js", gitSubmodules: true });
+    for (const f of ["setLimits", "setHealthCheck", "setNetworkAliases", "setExtraPorts", "setBuildArgs", "setSource"] as const) expect(h.apps[f]).not.toHaveBeenCalled();
+    expect(h.tasks[0].output).toContain("carried from Coolify: buildCommands, gitSubmodules");
+    expect(h.tasks[0].result).toMatchObject({ carry: IMPORT_CARRY_VERSION });
+  });
+
+  it("the settings of a Dockerfile build are sent back as they are", async () => {
+    const { h } = await go({ record: { ...row, buildType: "DOCKERFILE", dockerfilePath: "Dockerfile.prod", dockerBuildTarget: "prod" }, fleet: { apps: [app({ ...git, buildPack: "dockerfile", gitLfs: true })] } });
+    expect(h.apps.setBuild).toHaveBeenCalledWith("user-1", "app-1", { buildType: "DOCKERFILE", baseDirectory: "apps/web", dockerfilePath: "Dockerfile.prod", dockerBuildTarget: "prod", inlineDockerfile: null, gitLfs: true });
+  });
+
+  it("nothing is written when the record has it all, or was given another build type since", async () => {
+    for (const record of [{ ...row, nixpacksBuildCmd: "a", nixpacksStartCmd: "b" }, { ...row, buildType: "DOCKERFILE" }, { ...row, source: "IMAGE", buildType: null }]) {
+      const { h, r } = await go({ record, fleet: { apps: [app(OWN)] } });
+      expect(r.state).toBe("carried");
+      expect(h.apps.setBuild).not.toHaveBeenCalled();
+      expect(h.tasks[0].output).toBeNull();
+    }
+  });
+
+  it("a Railpack app's commands join the build arguments it has; one set by hand stays", async () => {
+    const { h } = await go({ record: { ...row, buildType: "RAILPACK" }, buildArgs: { A: "1", RAILPACK_START_CMD: "by hand" }, fleet: { apps: [app({ ...OWN, buildPack: "railpack" })] } });
+    expect(h.apps.setBuildArgs).toHaveBeenCalledWith("user-1", "app-1", { A: "1", RAILPACK_START_CMD: "by hand", RAILPACK_BUILD_CMD: "npm run build:prod" });
+    expect(h.apps.setBuild).not.toHaveBeenCalled();
+  });
+
+  it("a refused call leaves the app to be tried again: its next build would run without its commands", async () => {
+    const h = harness({ tasks: carry4(), record: row, fleet: { apps: [app(OWN)] } });
+    h.apps.setBuild.mockRejectedValueOnce(new Error("a deploy is running"));
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r).toMatchObject({ state: "failed", failed: ["shop-web"] });
+    expect(h.tasks[0].result).toMatchObject({ carry: 4 });
+  });
+
+  it("an app that was deleted since, here or on the source, holds nothing back", async () => {
+    const here = await go({ record: null, fleet: { apps: [app({ ...OWN, gitSubmodules: true })] } });
+    expect(here.r).toMatchObject({ state: "carried", carried: 2, failed: [] });
+    expect(here.h.apps.setBuild).not.toHaveBeenCalled();
+    await expect(here.h.svc.carryPending("op-1")).resolves.toBe(0);
+    const there = await go({ record: row, fleet: { apps: [] } });
+    expect(there.r).toMatchObject({ state: "carried", carried: 2, failed: [] });
+    expect(there.h.tasks[0].output).toContain("not carried: build settings (the app is no longer on the source)");
+    // still there, but its server could not be read: not gone, so it is tried again
+    const unread = await go({ record: row, fleet: { apps: [app({ ...OWN, serverRef: undefined } as never)] } });
+    expect(unread.r).toMatchObject({ state: "failed", failed: ["shop-web"] });
+    expect(unread.h.tasks[0].result).toMatchObject({ carry: 4 });
+    // one that may still lack its basic-auth gate is not waved through
+    const tasks = carry4();
+    tasks[0].result = { name: "shop-web" };
+    expect((await go({ tasks, record: row, fleet: { apps: [] } })).r).toMatchObject({ state: "failed", failed: ["shop-web"] });
+  });
+
+  it("a compose app gets its submodules through its source settings", async () => {
+    const { h } = await go({ record: { ...row, source: "COMPOSE", buildType: null }, fleet: { apps: [app({ ...git, kind: "compose", buildPack: "dockercompose", gitSubmodules: true } as never)] } });
+    expect(h.apps.setSource).toHaveBeenCalledWith("user-1", "app-1", { gitSubmodules: true });
+    expect(h.apps.setBuild).not.toHaveBeenCalled();
+  });
+
+  it("an older import gets them along with the rest", async () => {
+    const tasks = carry4();
+    tasks[0].result = { name: "shop-web", carry: 3 };
+    const { h } = await go({ tasks, record: row, fleet: { apps: [app({ ...OWN, networkAliases: ["api.internal"] })] } });
+    expect(h.apps.setNetworkAliases).toHaveBeenCalledWith("user-1", "app-1", [APP_UUID, "api.internal"]);
+    expect(h.apps.setBuild).toHaveBeenCalledTimes(1);
   });
 });

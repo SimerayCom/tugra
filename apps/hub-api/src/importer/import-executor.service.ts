@@ -64,9 +64,10 @@ const CONCURRENCY = 5;
  * What an import carries from the source, as a number. A task made by this release says so in its result (`carry`); a task made before it
  * has no mark, which means "created without the basic-auth gate, limits, ports, health check, run options, hooks, host-name aliases and the routing options (path, compression, canonical host)".
  * 4: an app's custom network aliases as Coolify stores them (a JSON array), which carry 3 read as no alias at all.
+ * 5: the builder's own install / build / start commands, git submodules and Git LFS, which carry 4 left behind.
  * {@link ImportExecutorService.backfillCarry} brings such a task up to this number.
  */
-export const IMPORT_CARRY_VERSION = 4;
+export const IMPORT_CARRY_VERSION = 5;
 
 const STALE_RUNNING_MS = 10 * 60_000; // a RUNNING task older than this is treated as a dead worker's leftover
 /** Source kinds that create FRESH Tugra resources (copy-mode): rollback REMOVES them, and only these may
@@ -1973,12 +1974,13 @@ export class ImportExecutorService {
         const res = (typeof task.result === "object" && task.result ? task.result : {}) as Record<string, unknown>;
         const id = task.resourceId as string;
         try {
-          // carry 3 had everything but an app's custom network aliases: only those are set again (a database has none to set)
-          const aliasOnly = carryOf(task) === 3;
+          // carry 3 had everything but an app's custom network aliases and carry 4 everything but what its build needs: only the missing part is
+          // set again (a database has none to set)
+          const from = carryOf(task) ?? 0;
           const done =
             task.kind === "app"
-              ? await this.backfillApp(userId, id, appByRef.get(task.itemRef ?? ""), task.serverId ?? meta.serverId ?? "", source, aliasOnly)
-              : aliasOnly
+              ? await this.backfillApp(userId, id, appByRef.get(task.itemRef ?? "") ?? (fleet.apps.some((a) => task.itemRef?.endsWith(`:${a.sourceRef}`)) ? "unread" : undefined), task.serverId ?? meta.serverId ?? "", source, from)
+              : from >= 3
                 ? { applied: [], unmapped: [] }
                 : await this.backfillDb(userId, id, dbByRef.get(task.itemRef ?? ""));
           if (done.blocked) out.blocked.push({ name: label, field: done.blocked });
@@ -2008,19 +2010,28 @@ export class ImportExecutorService {
   }
 
   /**
-   * The fields a back-fill sets on an existing app: what this release newly carries. Never push-to-deploy, labels or the build. `aliasOnly`
-   * (a carry-3 task): the network aliases alone, so nothing else the record has (set by hand since the import, too) is touched.
+   * The fields a back-fill sets on an existing app: what this release newly carries. Never push-to-deploy or labels; of the build only
+   * what the record lacks. `from` is the carry the task was made with: 3 lacks the custom network aliases and the build part, 4 the build part
+   * alone, so nothing else the record has (set by hand since the import, too) is touched.
    */
   private async backfillApp(
     userId: string,
     appId: string,
-    app: ForeignApp | undefined,
+    app: ForeignApp | "unread" | undefined,
     serverId: string,
     source: ImportSource,
-    aliasOnly = false,
+    from = 0,
   ): Promise<{ applied: string[]; unmapped: string[]; blocked?: string; failed?: true; aliases?: Array<{ from: string; to: string }> }> {
-    if (!app) return { applied: [], unmapped: [], failed: true };
-    if (aliasOnly) return this.backfillCustomAliases(userId, appId, app);
+    if (app === "unread") return { applied: [], unmapped: [], failed: true }; // the source has it, but its server's list could not be read
+    // gone from the source since: from carry 3 on only names and build settings can be missing, before it the gate can
+    if (!app) return from >= 3 ? { applied: [], unmapped: ["build settings (the app is no longer on the source)"] } : { applied: [], unmapped: [], failed: true };
+    const build = await this.backfillBuild(userId, appId, app);
+    if (!build) return { applied: [], unmapped: [], failed: true };
+    if (from >= 4) return build;
+    if (from === 3) {
+      const names = await this.backfillCustomAliases(userId, appId, app);
+      return { ...names, applied: [...names.applied, ...build.applied], unmapped: [...names.unmapped, ...build.unmapped] };
+    }
     // a gate that cannot be read stops the move of this app: it would arrive open to everyone
     if (app.basicAuth?.unreadable) return { applied: [], unmapped: [], blocked: "basicAuth" };
     const extras = await this.readExtras(source, app);
@@ -2028,7 +2039,72 @@ export class ImportExecutorService {
     const post = await this.applyPostCreateConfig(userId, appId, app, serverId, extras, BACKFILL_POST_FIELDS);
     const ingress = await this.applyIngress(userId, appId, app, source, BACKFILL_INGRESS_FIELDS);
     if (ingress.unmapped.some((u) => u.field === "basicAuth")) return { applied: [], unmapped: [], blocked: "basicAuth" };
-    return { applied: [...post.applied, ...ingress.applied], unmapped: [...post.unmapped, ...ingress.unmapped].map((u) => u.field), ...(post.aliases ? { aliases: post.aliases } : {}) };
+    return { applied: [...post.applied, ...ingress.applied, ...build.applied], unmapped: [...[...post.unmapped, ...ingress.unmapped].map((u) => u.field), ...build.unmapped], ...(post.aliases ? { aliases: post.aliases } : {}) };
+  }
+
+  /**
+   * What the next build of an existing app needs and its record lacks: the commands the source's builder runs, git submodules, Git LFS. A value
+   * the record has stays, and so does an app that was given another build type since. `undefined`: refused (a deploy is running), to be tried
+   * again, because a build without them is not the app the source runs.
+   */
+  private async backfillBuild(userId: string, appId: string, app: ForeignApp): Promise<{ applied: string[]; unmapped: string[] } | undefined> {
+    const cfg = foreignAppToPostCreateConfig(app);
+    const unmapped = cfg.unmapped.some((u) => u.field === "buildCommands") ? ["buildCommands"] : [];
+    const want = cfg.build;
+    if (!cfg.buildArgs && !cfg.composeSubmodules && !want?.gitSubmodules && !want?.gitLfs && !want?.nixpacksInstallCmd && !want?.nixpacksBuildCmd && !want?.nixpacksStartCmd) return { applied: [], unmapped };
+    const applied: string[] = [];
+    try {
+      const row = await this.prisma.application.findUnique({
+        where: { id: appId },
+        select: {
+          source: true, buildType: true, baseDirectory: true, dockerfilePath: true, dockerBuildTarget: true, inlineDockerfile: true, buildCommand: true, outputDir: true,
+          nixpacksInstallCmd: true, nixpacksBuildCmd: true, nixpacksStartCmd: true, gitSubmodules: true, gitLfs: true,
+        },
+      });
+      if (!row) return { applied, unmapped: [] }; // deleted since: nothing left to build
+      if (cfg.composeSubmodules && row.source === "COMPOSE" && !row.gitSubmodules) {
+        await this.apps.setSource(userId, appId, { gitSubmodules: true });
+        applied.push("gitSubmodules");
+      }
+      if (row.source !== "GIT") return { applied, unmapped };
+      if (cfg.buildArgs && row.buildType === "RAILPACK") {
+        const have = await this.apps.getBuildArgs(userId, appId);
+        if (Object.keys(cfg.buildArgs).some((k) => !(k in have))) {
+          await this.apps.setBuildArgs(userId, appId, { ...cfg.buildArgs, ...have });
+          applied.push("buildCommands");
+        }
+      }
+      if (want && row.buildType === want.buildType) {
+        const commands = want.buildType === "NIXPACKS" ? (["nixpacksInstallCmd", "nixpacksBuildCmd", "nixpacksStartCmd"] as const).filter((k) => want[k] && !row[k]) : [];
+        const subs = !!want.gitSubmodules && !row.gitSubmodules;
+        const lfs = !!want.gitLfs && !row.gitLfs;
+        if (commands.length || subs || lfs) {
+          // setBuild replaces the settings of the build type as a whole: what the record has goes back with it
+          const kept =
+            row.buildType === "NIXPACKS"
+              ? { nixpacksInstallCmd: row.nixpacksInstallCmd, nixpacksBuildCmd: row.nixpacksBuildCmd, nixpacksStartCmd: row.nixpacksStartCmd }
+              : row.buildType === "DOCKERFILE"
+                ? { dockerfilePath: row.dockerfilePath, dockerBuildTarget: row.dockerBuildTarget, inlineDockerfile: row.inlineDockerfile }
+                : row.buildType === "STATIC"
+                  ? { buildCommand: row.buildCommand, outputDir: row.outputDir }
+                  : {};
+          await this.apps.setBuild(userId, appId, {
+            buildType: want.buildType,
+            baseDirectory: row.baseDirectory,
+            ...kept,
+            ...Object.fromEntries(commands.map((k) => [k, want[k]])),
+            ...(subs ? { gitSubmodules: true } : {}),
+            ...(lfs ? { gitLfs: true } : {}),
+          });
+          if (commands.length) applied.push("buildCommands");
+          if (subs) applied.push("gitSubmodules");
+          if (lfs) applied.push("gitLfs");
+        }
+      }
+      return { applied, unmapped };
+    } catch {
+      return undefined;
+    }
   }
 
   /**
