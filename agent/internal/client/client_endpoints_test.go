@@ -560,12 +560,30 @@ func TestUnreachableNewPrimaryDoesNotStrandTheAgent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go Supervise(ctx, config.Config{}, keys.New(), st, mgr)
-	hub.nextState(t) // first connect
-	hub.nextState(t) // list accepted
-	// The agent tried the dead primary first, then reconnected to the kept fallback and says so.
-	s := hub.nextState(t)
-	if s.Active != hub.url || s.Primary != dead {
-		t.Fatalf("the agent must stay reachable on the old address: %+v", s)
+	// The agent takes the list, tries the dead primary first, then signs in again on the kept fallback and says so.
+	for i := 0; i < 2; i++ {
+		select {
+		case <-hub.authed:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the agent must stay reachable on the old address: %d sign-ins", i)
+		}
+	}
+	// Both sessions report twice, on connect and for the pushed list. The test hub reads each connection on its own, so the reports of the two
+	// can arrive in any order: only the first session's connect report still knows the old list.
+	old := 0
+	for i := 0; i < 4; i++ {
+		s := hub.nextState(t)
+		if s.Active != hub.url || !s.Accepted {
+			t.Fatalf("the agent must say it is on the old address: %+v", s)
+		}
+		if s.Rev == 0 && s.Primary == hub.url {
+			old++
+		} else if s.Rev != 7 || s.Primary != dead {
+			t.Fatalf("unexpected report %+v", s)
+		}
+	}
+	if old != 1 {
+		t.Fatalf("%d reports with the old list, want 1", old)
 	}
 }
 
