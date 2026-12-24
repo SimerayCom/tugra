@@ -90,4 +90,27 @@ describe("sanitizeToolResult", () => {
     expect(sanitizeToolResult(null)).toBeNull();
     expect(sanitizeToolResult(undefined)).toBeUndefined();
   });
+
+  it("masks URL credentials and bearer tokens inside strings, whatever the field is called", () => {
+    const out = sanitizeToolResult({
+      endpoint: "postgresql://app:pw-1234567@203.0.113.9:15432/main",
+      lines: ["cache at redis://:pw-1234567@cache:6379", "Authorization: Bearer abcdefgh12345678"],
+      repo: "https://github.com/acme/web.git",
+      at: "git@github.com:acme/web.git",
+    }) as Record<string, unknown>;
+    expect(JSON.stringify(out)).not.toMatch(/pw-1234567|abcdefgh12345678/);
+    expect(out.endpoint).toBe("postgresql://app:••••@203.0.113.9:15432/main");
+    expect(out.repo).toBe("https://github.com/acme/web.git"); // an ordinary address is left alone
+    expect(out.at).toBe("git@github.com:acme/web.git");
+  });
+
+  it("masks before the length cut, so a credential on the boundary does not survive in part", () => {
+    const out = sanitizeToolResult("x".repeat(1970) + " postgres://app:longpassword-longpassword@db/main") as string;
+    expect(out).not.toContain("longpass");
+  });
+
+  it("keeps string values raw only when masking is turned off; named fields stay null either way", () => {
+    const out = sanitizeToolResult({ output: "redis://:pw-1234567@cache:6379", publicUri: "postgres://a:b@c/d" }, { maskCredentials: false });
+    expect(out).toEqual({ output: "redis://:pw-1234567@cache:6379", publicUri: null });
+  });
 });

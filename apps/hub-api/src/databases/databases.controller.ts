@@ -52,7 +52,7 @@ import {
 @ApiSecurity("pat")
 @Controller("databases")
 @UseGuards(ApiAuthGuard, ScopesGuard)
-@UseInterceptors(new RedactSecretsInterceptor(["password", "connectionUri", "username", "internalHost"]))
+@UseInterceptors(new RedactSecretsInterceptor(["password", "connectionUri", "publicUri", "username", "internalHost"]))
 export class DatabasesController {
   constructor(private readonly databases: DatabasesService) {}
 

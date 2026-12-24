@@ -168,6 +168,21 @@ describe("McpService.handle", () => {
     expect(JSON.stringify(auditCall![0])).not.toContain("sk_live_TOPSECRET");
   });
 
+  it("tools/call: result and error text go through the same sanitizer; a read:secrets token keeps the raw log text", async () => {
+    const { svc } = make();
+    const line = "connect postgres://app:pw-1234567@db:5432/main";
+    svc.tools = [
+      toolStub("logs", "read", async () => ({ output: line })),
+      toolStub("boom", "read", async () => { throw new Error(line); }),
+    ];
+    const run = async (scopes: string[], name: string) =>
+      ((await svc.handle(ctx(scopes), rpc("tools/call", { name }))) as { result: { content: { text: string }[] } }).result.content[0].text;
+    for (const name of ["logs", "boom"]) {
+      expect(await run(["read", "read:logs"], name)).not.toContain("pw-1234567");
+      expect(await run(["read:secrets"], name)).toContain("pw-1234567");
+    }
+  });
+
   it("tools/call: an executing tool that throws → isError content (not a JSON-RPC error) + audits", async () => {
     const { svc, audit } = make();
     svc.tools = [toolStub("boom", "read", async () => { throw new Error("kaboom"); })];

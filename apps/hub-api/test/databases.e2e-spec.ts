@@ -174,6 +174,16 @@ describe("Databases (e2e)", () => {
     expect(detail.body.publicHost).toBe("203.0.113.9");
     expect(detail.body.publicUri).toMatch(/^postgresql:\/\/.*@203\.0\.113\.9:15432\//);
 
+    // a read-scoped token sees the same shape, without the connection credentials
+    const pat = await request(app.getHttpServer()).post("/api-tokens").set("Authorization", `Bearer ${token}`).send({ name: "ro", scopes: ["read"] }).expect(201);
+    // (the list resolves no public address for anyone)
+    for (const [path, publicHost] of [[`/databases/${dbId}`, "203.0.113.9"], ["/databases", null]] as const) {
+      const ro = await request(app.getHttpServer()).get(path).set("Authorization", `Bearer ${pat.body.token}`).expect(200);
+      const seen = Array.isArray(ro.body) ? ro.body.find((d: { id: string }) => d.id === dbId) : ro.body;
+      expect(seen).toMatchObject({ hostPort: 15432, publicHost, publicUri: null, connectionUri: null, password: null });
+      expect(JSON.stringify(ro.body)).not.toContain(detail.body.password);
+    }
+
     commands.length = 0;
     await request(app.getHttpServer()).post(`/databases/${dbId}/provision`).set("Authorization", `Bearer ${token}`).expect(200);
     await sleep(100);
