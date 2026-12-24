@@ -21,6 +21,7 @@ import {
   type HealthClass, canTransition, caaAllowsLetsEncrypt, classifyHealth, classifyObserved, counterpartOf, deriveEntries, earliestFlip, isStateful, planHash as computePlanHash, planRecords,
   REVERTIBLE, sanitizeText, sslModeVerdict, stepAction, ttlGuidance, classifyPort80, HEALTH_PRE_EXISTING_TAG, SOURCE_DEGRADED_TAG, isExcusableHealth,
   type CutoverState, type DnsObserved, type LedgerRecord, type ProviderRec, type TargetIps,
+  PROBE_PATH_RE,
 } from "./cutover.logic";
 import type {
   CutoverCertPrepInput, CutoverCheckInput, CutoverExcludeInput, CutoverFinalizeInput, CutoverFixCounterpartInput, CutoverFlipInput, CutoverFlipPlanQuery,
@@ -60,6 +61,12 @@ interface OpCtx {
   names: Map<string, string>; // appId -> source name (from the import task)
   itemRefByApp: Map<string, string>;
 }
+
+/** The path the host was last checked on: the checks around its switch ask the same one, or an app healthy only there never moves. */
+const checkedPath = (e: Pick<CutoverDomain, "precheck">): string => {
+  const { path } = (e.precheck ?? {}) as { path?: unknown };
+  return typeof path === "string" && PROBE_PATH_RE.test(path) ? path : "/";
+};
 
 interface FlipParams {
   batchSize: number;
@@ -646,7 +653,7 @@ export class CutoverService {
     const health: HealthClass = undeployed ? { pass: false, kind: "not-deployed" } : gate403 === null ? { pass: false, kind: "unreachable" } : excused ? { ...classified, pass: true } : classified;
     patch.warnings = [...new Set([...(e.warnings ?? []).filter((w) => w !== HEALTH_PRE_EXISTING_TAG), ...(excused ? [HEALTH_PRE_EXISTING_TAG] : [])])];
     patch.needsDeploy = undeployed || h443.traefik404 || (h443.status === null && !health.pass);
-    patch.precheck = { tls: ssl?.reason ?? (ssl?.ok ? "ok" : "none"), https: h443.status, http80: h80.status, port80Redirect: classifyPort80(h80.status, h80.location), probeVia: via, health: health.kind, at: new Date().toISOString() } as unknown as Prisma.InputJsonValue;
+    patch.precheck = { tls: ssl?.reason ?? (ssl?.ok ? "ok" : "none"), https: h443.status, http80: h80.status, port80Redirect: classifyPort80(h80.status, h80.location), probeVia: via, path, health: health.kind, at: new Date().toISOString() } as unknown as Prisma.InputJsonValue;
     patch.precheckAt = new Date();
     // stuck certificate: ask the proxy why (diagnostic only; never decides readiness)
     if (!certReady && e.challenge && !patch.needsDeploy && via === "hub") {
@@ -660,7 +667,7 @@ export class CutoverService {
     const st = e.state as CutoverState;
     if (st === "SWITCHED" || st === "VERIFY_FAILED") {
       await this.set(e.id, patch);
-      await this.verifyAfterFlip(userId, e, app, ips, health.pass, certReady);
+      await this.verifyAfterFlip(userId, e, app, ips, health.pass, certReady, path);
       return;
     }
     await this.set(e.id, patch);
@@ -914,7 +921,7 @@ export class CutoverService {
     };
     if (!e.precheckAt || Date.now() - e.precheckAt.getTime() > PRECHECK_FRESH_MS || !healthy(e)) {
       // a stale precheck, or a fresh one that refused the last try: re-run it inline, then re-read the row
-      await this.checkOne(userId, e, app, facts.ips, "hub", "/").catch(() => undefined);
+      await this.checkOne(userId, e, app, facts.ips, "hub", checkedPath(e)).catch(() => undefined);
       const fresh = await this.prisma.cutoverDomain.findUnique({ where: { id: e.id } });
       if (!fresh || fresh.state !== "SWITCHING") return "precheck-stale";
       Object.assign(e, fresh);
@@ -988,7 +995,7 @@ export class CutoverService {
   }
 
   /** One verification pass: provider read-back, public resolvers + authoritative NS (unproxied), then cert + health through the target. */
-  private async verifyOnce(userId: string, e: CutoverDomain, app: AppRow, ips: TargetIps, steps: LedgerRecord[]): Promise<{ ok: boolean; reason: string }> {
+  private async verifyOnce(userId: string, e: CutoverDomain, app: AppRow, ips: TargetIps, steps: LedgerRecord[], path = checkedPath(e)): Promise<{ ok: boolean; reason: string }> {
     try {
       const ip = ips.v4[0] ?? ips.v6[0];
       if (!ip) return { ok: false, reason: "no-target-ip" };
@@ -1015,7 +1022,7 @@ export class CutoverService {
       }
       const ssl = await this.probe.sslAt(ip, e.hostname);
       if (!ssl.ok) return { ok: false, reason: `cert-${ssl.reason ?? "error"}` };
-      const h = await this.probe.httpAt(ip, e.hostname, { tls: true, path: "/" });
+      const h = await this.probe.httpAt(ip, e.hostname, { tls: true, path });
       const cls = classifyHealth(h.status, h.traefik404);
       if (!cls.pass && !((e.warnings ?? []).includes(SOURCE_DEGRADED_TAG) && isExcusableHealth(cls.kind))) return { ok: false, reason: `health-${cls.kind}` };
       return { ok: true, reason: "" };
@@ -1025,14 +1032,14 @@ export class CutoverService {
   }
 
   /** `check` on an already-switched host: one verification pass (no inline retries). */
-  private async verifyAfterFlip(userId: string, e: CutoverDomain, app: AppRow, ips: TargetIps, healthPass: boolean, certReady: boolean): Promise<void> {
+  private async verifyAfterFlip(userId: string, e: CutoverDomain, app: AppRow, ips: TargetIps, healthPass: boolean, certReady: boolean, path: string): Promise<void> {
     const steps = Array.isArray(e.ledger) ? (e.ledger as unknown as LedgerRecord[]) : [];
     if (e.dnsMode === "manual") {
       const o = await this.observe(userId, e, ips);
       if (o.observed === "target" && healthPass && certReady) await this.cas(e.id, e.state as CutoverState, e.state === "SWITCHED" ? "VERIFIED" : "SWITCHED", e.state === "SWITCHED" ? { verifiedAt: new Date(), lastError: null } : {});
       return;
     }
-    const v = await this.verifyOnce(userId, e, app, ips, steps);
+    const v = await this.verifyOnce(userId, e, app, ips, steps, path);
     if (v.ok) await this.cas(e.id, e.state as CutoverState, e.state === "VERIFY_FAILED" ? "SWITCHED" : "VERIFIED", e.state === "SWITCHED" ? { verifiedAt: new Date(), lastError: null } : {});
     else if (e.state === "SWITCHED") await this.cas(e.id, "SWITCHED", "VERIFY_FAILED", { lastError: v.reason });
     if (v.ok && e.state === "VERIFY_FAILED") await this.cas(e.id, "SWITCHED", "VERIFIED", { verifiedAt: new Date(), lastError: null });

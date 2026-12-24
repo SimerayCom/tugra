@@ -42,6 +42,7 @@ describe("request validation (zod)", () => {
   });
   it("probe path, ttl bounds, counterpart direction, seed acknowledgement", () => {
     expect(CutoverCheckSchema.safeParse({ healthPath: "/health" }).success).toBe(true);
+    expect(CutoverCheckSchema.safeParse({ healthPath: `/${"a".repeat(254)}` }).success).toBe(true); // as long as a guided run accepts
     expect(CutoverCheckSchema.safeParse({ healthPath: "health" }).success).toBe(false);
     expect(CutoverCheckSchema.safeParse({ healthPath: "/a b" }).success).toBe(false);
     expect(CutoverTtlSchema.safeParse({ ttl: 59 }).success).toBe(false);

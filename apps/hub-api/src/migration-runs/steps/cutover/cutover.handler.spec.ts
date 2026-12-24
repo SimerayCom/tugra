@@ -244,6 +244,23 @@ describe("CUTOVER two-box: failures", () => {
     }
   });
 
+  it("an app that answers only on the run's health path is switched and verified on that path", async () => {
+    for (const from of ["READY", "SWITCHED"]) {
+      const rig = await twoBoxReady({ options: { ttlPolicy: "skip-ack", healthPath: "/up" } });
+      rig.sim.healthyOnlyAt = "/up";
+      if (from === "READY") for (const r of rig.prisma.cutoverDomain.rows) r.precheckAt = new Date(0);
+      else {
+        // switched, its verification left to the step (the hub restarted in between)
+        await rig.driver.tick(rig.handlers.cut);
+        await rig.cutover.idle();
+        for (const r of rig.prisma.cutoverDomain.rows) Object.assign(r, { state: "SWITCHED", precheck: null });
+      }
+      const r = await rig.driver.drive(rig.handlers.cut, { between: () => rig.cutover.idle(), maxTicks: 40 });
+      expect([from, r.status]).toEqual([from, "PASSED"]);
+      expect(states(rig).every(([, s]) => s === "VERIFIED")).toBe(true);
+    }
+  });
+
   it("hosts that stay unverified past the deadline fail with a code", async () => {
     const rig = await twoBoxReady({ options: { ttlPolicy: "skip-ack" } });
     await rig.driver.tick(rig.handlers.cut);

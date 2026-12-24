@@ -377,7 +377,7 @@ export function classifyPort80(status: number | null, location: string | null): 
   return (status === 301 || status === 308 || status === 302 || status === 307) && !!location && /^https:\/\//i.test(location);
 }
 
-export const PROBE_PATH_RE = /^\/[\x21-\x7e]{0,200}$/;
+export const PROBE_PATH_RE = /^\/[\x21-\x7e]{0,254}$/;
 
 /** SSL mode of a Cloudflare zone vs what an origin with a valid certificate needs. */
 export function sslModeVerdict(mode: string | null | undefined): "ok" | "weak" | "bad" | "unknown" {

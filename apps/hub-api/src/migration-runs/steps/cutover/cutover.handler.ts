@@ -74,9 +74,9 @@ import { InPlaceCutover } from "./inplace-cutover";
 import { FrozenWriterGuard } from "../data/writer-guard.service";
 import { reverseSourceSteps, sourceLeftOff } from "./source-left-off";
 
-/** After the flip/swap, how long CUTOVER keeps re-verifying hosts (DNS propagation, certificates) before it fails (retryable). */
 /** How long a host the checks right before its switch refuse is tried again before the step fails and says why. */
 export const REFUSED_DEADLINE_MS = 10 * 60 * 1000;
+/** After the flip/swap, how long CUTOVER keeps re-verifying hosts (DNS propagation, certificates) before it fails (retryable). */
 export const VERIFY_DEADLINE_MS = 30 * 60 * 1000;
 /** After the proxy swap, how long the hosts get to answer through Tugra's proxy. */
 export const SWAP_VERIFY_DEADLINE_MS = 5 * 60 * 1000;
@@ -606,7 +606,7 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     if (switched.length > 0) {
       const since = await this.verifyWindowStart(ctx, compDate(ctx.step.compensation, "flipStartedAt") ?? now);
       if (now.getTime() - since.getTime() > VERIFY_DEADLINE_MS) throw new StepFailure("cutover.host-not-verified", { hosts: capHosts(switched.map((e) => e.hostname)), minutes: Math.round(VERIFY_DEADLINE_MS / 60_000) }, true);
-      await this.cutover.check(userId, opId, { hostnames: switched.map((e) => e.hostname) }, { degradedAtSource: await degradedAtSourceHosts(this.world, opId, ctx.run.sourceBaseline, entries) });
+      await this.cutover.check(userId, opId, { hostnames: switched.map((e) => e.hostname), ...(ctx.run.options.healthPath ? { healthPath: ctx.run.options.healthPath } : {}) }, { degradedAtSource: await degradedAtSourceHosts(this.world, opId, ctx.run.sourceBaseline, entries) });
       return { outcome: "continue", pollAfterMs: POLL_MS };
     }
 
@@ -710,7 +710,7 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     }
     if (todo.length === 0) {
       // Every manual host is confirmed and fresh: verify them against the resolvers now (the parked step does it on its own too).
-      await this.cutover.check(userId, opId, { hostnames: manual.map((e) => e.hostname).slice(0, 200) }, { degradedAtSource: await degradedAtSourceHosts(this.world, opId, ctx.run.sourceBaseline, obs.entries) });
+      await this.cutover.check(userId, opId, { hostnames: manual.map((e) => e.hostname).slice(0, 200), ...(ctx.run.options.healthPath ? { healthPath: ctx.run.options.healthPath } : {}) }, { degradedAtSource: await degradedAtSourceHosts(this.world, opId, ctx.run.sourceBaseline, obs.entries) });
       return { outcome: "continue", pollAfterMs: POLL_MS };
     }
     const hosts = todo.map((m) => m.hostname);

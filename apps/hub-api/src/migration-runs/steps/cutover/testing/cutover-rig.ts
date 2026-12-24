@@ -338,7 +338,7 @@ export function makeRig(o: RigOpts = {}) {
   const prisma = fakeCutoverPrisma();
   const { zone, cf } = fakeCloudflare(o.zone ?? []);
   prisma.__servers.set(SRV, { id: SRV, name: "target", proxyBind: "public", dnsCredentialId: "cred1", publicIp: IP, publicIpv6: null });
-  const sim = { sslOk: true, httpStatus: 200, traefik404: false, propagated: true, liveClosed: false };
+  const sim = { sslOk: true, httpStatus: 200, traefik404: false, propagated: true, liveClosed: false, healthyOnlyAt: null as string | null };
   const writes: Array<{ kind: string; phase: string; ponr: boolean }> = [];
   const phase = { current: "setup" };
   for (const k of ["createDnsRecord", "patchDnsRecord", "deleteDnsRecord"] as const) {
@@ -365,7 +365,7 @@ export function makeRig(o: RigOpts = {}) {
   };
   const net = {
     sslAt: jest.fn(async () => (sim.sslOk ? { ok: true, issuer: "R3", subjectCN: "x", sans: [], validTo: new Date(Date.now() + 80 * 864e5).toISOString(), daysRemaining: 80 } : { ok: false, reason: "default-cert", issuer: null, subjectCN: "TRAEFIK DEFAULT CERT", sans: [], validTo: null, daysRemaining: null })),
-    httpAt: jest.fn(async (_ip: string, _h: string, op: { tls: boolean }) => ({ status: op.tls ? sim.httpStatus : 301, traefik404: op.tls ? sim.traefik404 : false, location: op.tls ? null : "https://x/" })),
+    httpAt: jest.fn(async (_ip: string, _h: string, op: { tls: boolean; path?: string }) => ({ status: !op.tls ? 301 : sim.healthyOnlyAt && op.path !== sim.healthyOnlyAt ? 502 : sim.httpStatus, traefik404: op.tls ? sim.traefik404 : false, location: op.tls ? null : "https://x/" })),
   };
   const proxyConfig = { resolveFor: jest.fn(async () => ({ acmeEmail: "ops@realco.io", bind: "public", dnsProvider: "cloudflare", dnsCreds: { CF_DNS_API_TOKEN: "x" } })) };
   const agentWs = { sendCommand: jest.fn(async (_s: string, script: string) => ({ exitCode: 0, output: script.includes("TUGRA_LIVE_GATE") ? `TUGRA_LIVE_GATE closed=${sim.liveClosed ? "yes" : "no"}` : "" })) };
