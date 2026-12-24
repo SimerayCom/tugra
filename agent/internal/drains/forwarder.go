@@ -185,7 +185,10 @@ func postBatch(parent context.Context, client *http.Client, serverID string, d p
 		if err != nil {
 			return err
 		}
-		for k, v := range headers {
+		for k, v := range d.Headers {
+			req.Header.Set(k, v)
+		}
+		for k, v := range headers { // the drain's own headers (type, token) win
 			req.Header.Set(k, v)
 		}
 		resp, err := client.Do(req)

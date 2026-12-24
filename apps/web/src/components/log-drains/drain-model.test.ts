@@ -186,3 +186,59 @@ describe("editing across token groups", () => {
     expect(tokenDropsOnTypeChange(undefined, emptyDraft("syslog"))).toBe(false);
   });
 });
+
+describe("cloudwatch drafts", () => {
+  const draft = { ...emptyDraft("cloudwatch"), name: "cw", region: "eu-west-1", logGroup: "/tugra/prod", accessKeyId: "AKIDEXAMPLE", token: "sk" };
+
+  it("sends region, group and key id as options and the secret as the token", () => {
+    expect(validateDraft(draft, "server")).toBeNull();
+    expect(draftToPayload(draft, "server")).toMatchObject({
+      type: "cloudwatch",
+      endpoint: "",
+      token: "sk",
+      options: { region: "eu-west-1", logGroup: "/tugra/prod", accessKeyId: "AKIDEXAMPLE" },
+    });
+  });
+
+  it("saves a stored drain on the region's own endpoint with an empty one", () => {
+    const options = { region: "eu-west-1", logGroup: "/tugra/prod", accessKeyId: "AKIDEXAMPLE" };
+    const saved = { name: "cw", type: "cloudwatch", endpoint: "https://logs.eu-west-1.amazonaws.com", options, containers: [], hasToken: true } as unknown as LogDrain;
+    const edit = draftFromDrain(saved);
+    expect(validateDraft(edit, "server", saved)).toBeNull();
+    // the hub spec parses exactly this body with the update schema
+    expect(draftToPayload(edit, "server", saved)).toEqual({ name: "cw", type: "cloudwatch", endpoint: "", containers: [], options });
+  });
+
+  it("needs the secret unless a cloudwatch key is already stored", () => {
+    const blank = { ...draft, token: "" };
+    expect(validateDraft(blank, "server")).toBe("logdrains.validation_secretKey");
+    expect(validateDraft(blank, "server", { type: "http", hasToken: true })).toBe("logdrains.validation_secretKey");
+    expect(validateDraft(blank, "server", { type: "cloudwatch", hasToken: true })).toBeNull();
+    expect(validateDraft({ ...draft, region: "EU West" }, "server")).toBe("logdrains.validation_region");
+  });
+});
+
+describe("custom headers", () => {
+  const original = { type: "otlp", hasToken: false, headerNames: ["Api-Key"] };
+  const draft = { ...emptyDraft("otlp"), name: "o", endpoint: "https://o.example/v1/logs", headers: [{ name: "Api-Key", value: "", stored: true }] };
+
+  it("leaves untouched headers out, keeps a blank value and clears removed ones", () => {
+    expect("headers" in draftToPayload(draft, "server", original)).toBe(false);
+    const added = { ...draft, headers: [...draft.headers, { name: "X-Dataset", value: "prod" }] };
+    expect(draftToPayload(added, "server", original).headers).toEqual({ "Api-Key": "", "X-Dataset": "prod" });
+    expect(draftToPayload({ ...draft, headers: [] }, "server", original).headers).toBeNull();
+    expect("headers" in draftToPayload({ ...draft, headers: [] }, "server")).toBe(false);
+  });
+
+  it("keeps the rows when the type is switched to one without headers and back", () => {
+    const back = withType(withType(draft, "syslog"), "otlp");
+    expect(back.headers).toEqual(draft.headers);
+    expect("headers" in draftToPayload({ ...back, endpoint: draft.endpoint }, "server", original)).toBe(false);
+    expect("headers" in draftToPayload(withType(draft, "cloudwatch"), "server", original)).toBe(false);
+  });
+
+  it("asks for a value on a new or renamed header", () => {
+    expect(validateDraft(draft, "server", original)).toBeNull();
+    expect(validateDraft({ ...draft, headers: [{ name: "X-New", value: "" }] }, "server", original)).toBe("logdrains.validation_headers");
+  });
+});

@@ -74,7 +74,7 @@ export function DrainRow({ scope, drain, onChanged }: { scope: DrainScope; drain
     setEditing(false);
   };
   const save = useMutation({
-    mutationFn: () => calls.update(drain.id, draftToPayload(draft, scopeKind(scope), { type: drain.type, hasToken: drain.hasToken })),
+    mutationFn: () => calls.update(drain.id, draftToPayload(draft, scopeKind(scope), drain)),
     onSuccess: () => {
       setEditing(false);
       onChanged();
@@ -89,7 +89,7 @@ export function DrainRow({ scope, drain, onChanged }: { scope: DrainScope; drain
     onSuccess: () => { onChanged(); toast(t("common.deletedNamed", { name: drain.name }), "success"); },
   });
   const submit = () => {
-    const problem = validateDraft(draft, scopeKind(scope));
+    const problem = validateDraft(draft, scopeKind(scope), drain);
     setInvalid(problem);
     if (!problem) save.mutate();
   };
@@ -114,7 +114,7 @@ export function DrainRow({ scope, drain, onChanged }: { scope: DrainScope; drain
         <span style={{ fontWeight: 600, minWidth: 100, maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis" }}>{drain.name}</span>
         <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 5px" }}>{t(`logdrains.type_${drain.type.toLowerCase()}`)}</span>
         <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1, minWidth: 120, overflow: "hidden", textOverflow: "ellipsis" }}>{drain.endpoint}</span>
-        <IconBtn label={t("common.edit")} onClick={() => setEditing(true)}><Pencil size={14} /></IconBtn>
+        <IconBtn label={t("common.edit")} onClick={() => { reset(); setEditing(true); }}><Pencil size={14} /></IconBtn>
         <IconBtn label={t("common.delete")} danger loading={del.isPending} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) del.mutate(); }}>×</IconBtn>
       </div>
       <div style={{ paddingLeft: 26 }}>

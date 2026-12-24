@@ -6,8 +6,9 @@ import { TeamAccessService } from "../common/team-access.service";
 import { CryptoService } from "../crypto/crypto.service";
 import type { CreateAppLogDrainInput, UpdateAppLogDrainInput } from "../server-ops/dto";
 import type { LogDrainView } from "../server-ops/log-drain.service";
+import { headersWrite, readHeaders } from "./log-drain-headers";
 import { LogDrainPushService } from "./log-drain-push.service";
-import { validateContainers, validateDrainShape } from "./log-drain-shape";
+import { cloudWatchEndpoint, drainFamily, validateContainers, validateDrainShape } from "./log-drain-shape";
 
 /** At most this many drains on one app, and this many app drains anchored on one server (counted at create only). */
 export const MAX_DRAINS_PER_APP = 10;
@@ -48,7 +49,7 @@ export class AppLogDrainService {
     const perServer = await this.prisma.logDrain.count({ where: { serverId: app.serverId, appId: { not: null } } });
     if (perServer >= MAX_APP_DRAINS_PER_SERVER) throw new BadRequestException(`a server can carry at most ${MAX_APP_DRAINS_PER_SERVER} app log drains`);
 
-    const { options } = validateDrainShape({
+    const shaped = validateDrainShape({
       type: dto.type,
       endpoint: dto.endpoint,
       options: dto.options,
@@ -56,6 +57,9 @@ export class AppLogDrainService {
       allowPrivate,
       hasToken: !!dto.token,
     });
+    const options = shaped.options;
+    const endpoint = shaped.endpoint ?? dto.endpoint;
+    const headersEnc = headersWrite(this.crypto, { input: dto.headers, type: dto.type, endpoint, hasToken: !!dto.token });
     const containers = validateContainers("app", dto.containers ?? [], app);
     const d = await this.prisma.logDrain.create({
       data: {
@@ -63,7 +67,8 @@ export class AppLogDrainService {
         appId,
         name: dto.name,
         type: dto.type,
-        endpoint: dto.endpoint,
+        endpoint,
+        ...(headersEnc ? { headersEnc } : {}),
         authTokenEnc: dto.token ? this.crypto.encrypt(dto.token) : null,
         enabled: dto.enabled ?? true,
         containers,
@@ -81,7 +86,7 @@ export class AppLogDrainService {
     const existing = await this.requireDrain(appId, drainId);
 
     const touchesDestination =
-      dto.type !== undefined || dto.endpoint !== undefined || dto.options !== undefined || dto.token !== undefined || dto.containers !== undefined;
+      dto.type !== undefined || dto.endpoint !== undefined || dto.options !== undefined || dto.token !== undefined || dto.headers !== undefined || dto.containers !== undefined;
     if (dto.allowPrivate === true || (existing.allowPrivate && touchesDestination)) {
       await this.requireServerOps(userId, app.serverId);
     }
@@ -97,32 +102,53 @@ export class AppLogDrainService {
     };
 
     const mergedType = dto.type ?? existing.type;
+    const fromFamily = drainFamily(existing.type);
+    const toFamily = drainFamily(mergedType);
+    // A CloudWatch secret key and another type's token never turn into each other.
+    const dropsToken = dto.token === undefined && fromFamily !== toFamily && (fromFamily === "cloudwatch" || toFamily === "cloudwatch");
+    if (dropsToken) data.authTokenEnc = null;
+    const hasTokenAfter = dto.token !== undefined ? !!dto.token : !dropsToken && !!existing.authTokenEnc;
     if (dto.token && (mergedType === "syslog" || mergedType === "gelf")) {
       throw new BadRequestException(`${mergedType} has no authentication: remove the token`);
     }
     // Validate only what is being written. Dropping allowPrivate re-checks the stored destination too, so a
     // private address can never stay behind a drain that no longer carries the flag.
     const touchesShape =
-      dto.type !== undefined || dto.endpoint !== undefined || dto.options !== undefined || (dto.allowPrivate === false && existing.allowPrivate);
+      dto.type !== undefined || dto.endpoint !== undefined || dto.options !== undefined || (dto.token !== undefined && toFamily === "cloudwatch") || (dto.allowPrivate === false && existing.allowPrivate);
     if (touchesShape) {
-      const typeChanged = dto.type !== undefined && dto.type !== existing.type;
-      const isNet = (t: string) => t === "syslog" || t === "gelf" || t === "fluentd";
-      const crossesNet = typeChanged && (isNet(dto.type as string) || isNet(existing.type));
-      if (crossesNet) {
-        if (dto.endpoint === undefined) throw new BadRequestException("changing the drain type needs the new endpoint in the same request");
-        if (isNet(dto.type as string) && dto.options == null) throw new BadRequestException("changing to this drain type needs its options in the same request");
+      // any change into, out of or between the non-HTTP types needs what is specific to the new one
+      const crosses = dto.type !== undefined && dto.type !== existing.type && (fromFamily !== "http" || toFamily !== "http");
+      if (crosses) {
+        if (dto.endpoint === undefined && toFamily !== "cloudwatch") throw new BadRequestException("changing the drain type needs the new endpoint in the same request");
+        if (toFamily !== "http" && dto.options == null) throw new BadRequestException("changing to this drain type needs its options in the same request");
       }
-      const options = dto.options !== undefined ? dto.options : crossesNet ? null : ((existing.options as Record<string, unknown> | null) ?? null);
-      const hasTokenAfter = dto.token === undefined ? !!existing.authTokenEnc : !!dto.token;
+      const options = dto.options !== undefined ? dto.options : crosses ? null : ((existing.options as Record<string, unknown> | null) ?? null);
+      // An endpoint that was the region's own follows a region change.
+      const storedRegion = (existing.options as { region?: string } | null)?.region;
+      const ownDefault = fromFamily === "cloudwatch" && storedRegion !== undefined && existing.endpoint === cloudWatchEndpoint(storedRegion);
+      const endpoint = dto.endpoint ?? (toFamily === "cloudwatch" && (crosses || ownDefault) ? "" : existing.endpoint);
       const shaped = validateDrainShape({
         type: mergedType,
-        endpoint: dto.endpoint ?? existing.endpoint,
+        endpoint,
         options,
         scope: "app",
         allowPrivate: allowPrivateAfter,
         hasToken: hasTokenAfter,
       });
       data.options = shaped.options ? (shaped.options as Prisma.InputJsonValue) : Prisma.DbNull;
+      if (shaped.endpoint !== undefined) data.endpoint = shaped.endpoint;
+    }
+    // Checked when the headers, the token, the type or the destination change; a rename or a toggle never re-reads them.
+    if (dto.headers !== undefined || dto.token !== undefined || dto.type !== undefined || dto.endpoint !== undefined) {
+      const headersEnc = headersWrite(this.crypto, {
+        input: dto.headers,
+        storedEnc: existing.headersEnc,
+        storedEndpoint: existing.endpoint,
+        type: mergedType,
+        endpoint: (data.endpoint as string | undefined) ?? existing.endpoint,
+        hasToken: hasTokenAfter,
+      });
+      if (headersEnc !== undefined) data.headersEnc = headersEnc;
     }
     if (dto.containers !== undefined) data.containers = validateContainers("app", dto.containers, app);
 
@@ -173,6 +199,7 @@ export class AppLogDrainService {
       endpoint: d.endpoint,
       enabled: d.enabled,
       hasToken: !!d.authTokenEnc,
+      headerNames: Object.keys(readHeaders(this.crypto, d.headersEnc) ?? {}),
       createdAt: d.createdAt,
       scope: "app",
       appId: d.appId,

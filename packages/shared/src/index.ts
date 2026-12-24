@@ -253,6 +253,9 @@ export const AGENT_FEATURE_LOG_DRAINS_V2 = "log_drains_v2";
 export const AGENT_FEATURE_DRAIN_SYSLOG = "log_drain_syslog_v1";
 export const AGENT_FEATURE_DRAIN_GELF = "log_drain_gelf_v1";
 export const AGENT_FEATURE_DRAIN_FLUENTD = "log_drain_fluentd_v1";
+/** The "cloudwatch" sink, and custom request headers on the HTTP sinks: a drain needing one is withheld from an agent without it. */
+export const AGENT_FEATURE_DRAIN_CLOUDWATCH = "log_drain_cloudwatch_v1";
+export const AGENT_FEATURE_DRAIN_HEADERS = "log_drain_headers_v1";
 /** The agent keeps every Tugra app container's logs on disk (a built-in "file" drain), so an app's logs outlive its containers. */
 export const AGENT_FEATURE_LOG_STORE = "log_store_v1";
 /** The built-in local log store: its drain id, retention and the root it writes under on the server. */

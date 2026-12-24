@@ -14,8 +14,36 @@ containers). Logs go from the agent straight to your sink: they never pass throu
 | `syslog` | RFC 5424 over UDP, TCP or TLS | `host:port` | none |
 | `gelf` | GELF 1.1 JSON over UDP, TCP or TLS | `host:port` | none |
 | `fluentd` | fluentd Forward protocol (MessagePack) over TCP or TLS | `host:port` | optional shared key |
+| `otlp` | OpenTelemetry OTLP/HTTP JSON logs | a collector's `/v1/logs` URL | optional Bearer token |
+| `cloudwatch` | Amazon CloudWatch Logs (`PutLogEvents`, Signature Version 4) | optional: a compatible service's URL | access key ID and secret access key |
 
 The `host:port` endpoint accepts a host name, an IPv4 address or `[IPv6]:port`; no scheme and no path.
+
+### Amazon CloudWatch Logs
+
+Set `options` to `region`, `logGroup` and `accessKeyId`, and send the **secret access key as the `token`** (encrypted
+at rest, never returned, never in `options`). Leave `endpoint` empty for the region's own
+(`https://logs.<region>.amazonaws.com`).
+
+- **The log group must already exist**; Tugra does not create groups (that would set retention and cost for you). A
+  missing log stream is created. Streams are named `<server name>/<container name>`.
+- The key needs only `logs:PutLogEvents` and `logs:CreateLogStream` on that group. Temporary credentials (a session
+  token) are not supported.
+- Requests keep to the service limits (1 MiB and 10,000 events per batch, 24 hours per batch, chronological order).
+  Events the service rejects as too old or too new are counted as dropped. Throttling is retried; refused credentials
+  are not.
+
+### Custom headers (http, loki, datadog, otlp)
+
+`headers` adds request headers, for example `Api-Key` for New Relic or a dataset header for an OTLP vendor. Values are
+secrets: stored encrypted, never returned (a drain lists `headerNames` only) and never logged. At most 16 headers,
+8 KiB together, printable ASCII values. `Host`, `Content-Length`, `Content-Type`, `Content-Encoding`,
+`Transfer-Encoding`, `Connection`, `Keep-Alive`, `Expect`, `TE`, `Trailer`, `Upgrade` and `Proxy-*` are refused, as is
+the header the token already sets.
+
+On an edit, omit `headers` to keep them, send `null` to remove them, or send the whole set, where an empty value keeps
+that header's stored value. Pointing the drain at another host requires the values again. A drain with custom headers
+does not follow a redirect to another host or scheme.
 
 ### Options per transport
 
@@ -62,8 +90,10 @@ Drains run from the host, so where they may connect is restricted.
   address and multicast are blocked **for per-app drains and for server-wide syslog, GELF and fluentd drains**. The
   agent checks the address the name actually resolves to when it connects, so a DNS name or an HTTP redirect cannot
   reach them.
-- **Server-wide http, loki and datadog drains keep their previous, unguarded reach.** Only the literal-IP check made
-  when the drain is created applies to them: a host name that resolves to a metadata or link-local address, or a
+- A server-wide CloudWatch drain is guarded the same way, and never follows a redirect.
+- A server-wide http, loki, datadog or otlp drain **with custom headers** is guarded the same way too.
+- **Server-wide http, loki, datadog and otlp drains without custom headers keep their previous, unguarded reach.** Only the
+  literal-IP check made when the drain is created applies to them: a host name that resolves to a metadata or link-local address, or a
   redirect to one, is not blocked.
 - A **per-app** drain additionally cannot reach loopback, private (RFC 1918), `100.64.0.0/10` and unique-local
   addresses unless **Allow private network targets** (`allowPrivate`) is set. Setting it, or changing the
@@ -101,7 +131,9 @@ Upgrade the hub first. A hub pushes drains in a **signed** `log_drains_v2` frame
 capability (revoking `logs` now stops drain egress; `logs` is granted by default). An agent without the
 `log_drains_v2` feature only receives plain server-wide http/loki/datadog drains, exactly as before; anything
 else (per-app drains, a container filter, syslog/GELF/fluentd) is withheld and shows **Agent update required**.
-An agent newer than its hub keeps working with the legacy frame.
+CloudWatch drains and drains with custom headers each need an agent that announces support for them
+(`log_drain_cloudwatch_v1`, `log_drain_headers_v1`); an older agent is not sent them and the drain shows
+**Agent update required**. An agent newer than its hub keeps working with the legacy frame.
 
 ## API
 

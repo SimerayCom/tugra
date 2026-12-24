@@ -103,6 +103,10 @@ const (
 	FeatureDrainSyslog  = "log_drain_syslog_v1"
 	FeatureDrainGelf    = "log_drain_gelf_v1"
 	FeatureDrainFluentd = "log_drain_fluentd_v1"
+	// FeatureDrainCloudWatch / FeatureDrainHeaders: the "cloudwatch" sink, and custom request headers on the HTTP sinks. An agent
+	// without them is never sent such a drain (it could not build the first and would send the second without its headers).
+	FeatureDrainCloudWatch = "log_drain_cloudwatch_v1"
+	FeatureDrainHeaders    = "log_drain_headers_v1"
 	// FeatureLogStore: the agent keeps every Tugra app container's logs on disk (a "file" drain), so they outlive the container.
 	FeatureLogStore = "log_store_v1"
 )
@@ -150,7 +154,7 @@ var CoolifyRunCapabilities = []string{CapCoolifySecrets, CapCoolifySSH, CapCooli
 // "op:<name>" for each operation it knows, so the hub sends an op only to an agent that can build it.
 const FeatureOpCatalog = "op_catalog_v1"
 
-var Features = []string{FeatureOpCatalog, FeatureCmdJournal, FeatureCmdSensitive, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureLogStore, FeatureFs2, FeatureCtrProject, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
+var Features = []string{FeatureOpCatalog, FeatureCmdJournal, FeatureCmdSensitive, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureDrainCloudWatch, FeatureDrainHeaders, FeatureLogStore, FeatureFs2, FeatureCtrProject, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
 
 // HubEndpointState: Agent -> Hub. Sent right after every successful handshake and as the reply to a "hub_endpoints"
 // frame. It tells the hub which list revision the agent holds and which endpoint this very session is on, so the hub
@@ -552,6 +556,8 @@ type DrainCfg struct {
 	// Adopted (the local log store only): compose projects Tugra adopted in place, whose containers keep their own names. Their lines
 	// are tailed too, under the app's log name "<Store>-<service>", so the app's stored logs hold them.
 	Adopted []DrainAdopt `json:"adopted,omitempty"`
+	// Headers are extra request headers of an http/loki/datadog/otlp drain. The values are secrets, like Token.
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 // DrainAdopt maps an adopted compose project to its app's log name ("tugra_<app id>").
@@ -570,7 +576,7 @@ type DrainMatch struct {
 	Globs       []string `json:"globs,omitempty"`
 }
 
-// DrainOptions are the per-transport options of a syslog/gelf/fluentd drain (never a secret).
+// DrainOptions are the per-transport options of a syslog/gelf/fluentd/cloudwatch drain (never a secret).
 type DrainOptions struct {
 	Proto      string `json:"proto,omitempty"`      // udp | tcp | tls
 	Framing    string `json:"framing,omitempty"`    // syslog tcp/tls: octet | newline
@@ -583,6 +589,10 @@ type DrainOptions struct {
 	RequireAck *bool  `json:"requireAck,omitempty"` // fluentd: wait for the {"ack":chunk} reply (default true)
 	RetainDays *int   `json:"retainDays,omitempty"` // file (local log store): days kept (default 7)
 	MaxMB      *int   `json:"maxMb,omitempty"`      // file (local log store): MB kept per app (default 200)
+	Region     string `json:"region,omitempty"`     // cloudwatch
+	LogGroup   string `json:"logGroup,omitempty"`   // cloudwatch
+	// AccessKeyID identifies the cloudwatch key pair; the secret half travels in DrainCfg.Token.
+	AccessKeyID string `json:"accessKeyId,omitempty"`
 }
 
 // DrainStatus is one sink's delivery status (Agent -> Hub). No error text: only the enum class.

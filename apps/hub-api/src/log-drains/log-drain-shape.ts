@@ -24,6 +24,11 @@ export function isHttpDrainType(type: string): boolean {
 export function isNetDrainType(type: string): boolean {
   return (NET_DRAIN_TYPES as readonly string[]).includes(type);
 }
+/** Types of one family share the endpoint format, the options and what the token means. */
+export function drainFamily(type: string): "http" | "net" | "cloudwatch" {
+  if (type.toLowerCase() === "cloudwatch") return "cloudwatch";
+  return isNetDrainType(type) ? "net" : "http";
+}
 
 function bad(message: string): never {
   throw new BadRequestException(message);
@@ -187,8 +192,9 @@ function isEmptyObject(v: unknown): boolean {
  * Validate the (merged) type/endpoint/options of a drain and return the normalised options (defaults filled).
  * Throws BadRequestException with an actionable message. Pure: no I/O.
  */
-export function validateDrainShape(input: ShapeInput): { options: NormalizedOptions | null } {
+export function validateDrainShape(input: ShapeInput): { options: NormalizedOptions | null; endpoint?: string } {
   const type = input.type.toLowerCase();
+  if (type === "cloudwatch") return cloudWatchShape(input);
   if (isHttpDrainType(type)) {
     if (input.options != null && !isEmptyObject(input.options)) bad("options are not supported for http, loki and datadog drains");
     let url: URL;
@@ -208,6 +214,40 @@ export function validateDrainShape(input: ShapeInput): { options: NormalizedOpti
   const { host } = parseHostPort(input.endpoint);
   guardHost(normalizeHost(host), input.scope, input.allowPrivate);
   return { options: parseOptions(type, input.options) };
+}
+
+// ---- Amazon CloudWatch Logs ----
+
+const CloudWatchOptions = z
+  .object({
+    region: z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/, "lower-case letters, digits and hyphens"),
+    logGroup: z.string().regex(/^[._\/#A-Za-z0-9-]{1,512}$/, "letters, digits and _ - / . #"),
+    accessKeyId: z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/, "letters, digits and _ - ."),
+  })
+  .strict();
+
+/** The endpoint of a region when the drain names no compatible service of its own. */
+export function cloudWatchEndpoint(region: string): string {
+  return `https://logs.${region}.amazonaws.com${region.startsWith("cn-") ? ".cn" : ""}`;
+}
+
+function cloudWatchShape(input: ShapeInput): { options: NormalizedOptions; endpoint: string } {
+  if (!input.hasToken) bad("cloudwatch drains need the secret access key in the token field");
+  if (input.options == null) bad("cloudwatch drains need options (region, logGroup, accessKeyId)");
+  const r = CloudWatchOptions.safeParse(input.options);
+  if (!r.success) bad(zodMessage(r.error));
+  const o = r.data!;
+  const endpoint = input.endpoint || cloudWatchEndpoint(o.region);
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return bad("endpoint must be a valid http(s) URL");
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) bad("endpoint must be an http(s) URL");
+  if (url.username || url.password || url.search || url.hash) bad("a cloudwatch endpoint takes no credentials, query or fragment");
+  guardHost(url.hostname, input.scope, input.allowPrivate);
+  return { options: o, endpoint };
 }
 
 // ---- container filter ----

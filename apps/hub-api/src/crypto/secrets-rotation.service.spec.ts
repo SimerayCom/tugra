@@ -90,8 +90,8 @@ describe("keyring tables are never rewritten by the rotation job", () => {
 });
 
 describe("logDrain secrets (D7)", () => {
-  it("the only LogDrain ciphertext column is authTokenEnc: the per-transport `options` Json never holds a secret", () => {
-    expect(ENCRYPTED_COLUMNS.find((e) => e.model === "logDrain")?.columns).toEqual(["authTokenEnc"]);
+  it("the LogDrain ciphertext columns are authTokenEnc and headersEnc: the per-transport `options` Json never holds a secret", () => {
+    expect(ENCRYPTED_COLUMNS.find((e) => e.model === "logDrain")?.columns).toEqual(["authTokenEnc", "headersEnc"]);
   });
 });
 

@@ -7,7 +7,9 @@ import {
   LOG_STORE_DRAIN_ID,
   LOG_STORE_MAX_MB,
   LOG_STORE_RETAIN_DAYS,
+  AGENT_FEATURE_DRAIN_CLOUDWATCH,
   AGENT_FEATURE_DRAIN_GELF,
+  AGENT_FEATURE_DRAIN_HEADERS,
   AGENT_FEATURE_DRAIN_SYSLOG,
   AGENT_FEATURE_LOG_DRAINS_V2,
   DRAIN_ERR_CLASSES,
@@ -17,6 +19,7 @@ import {
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { CryptoService } from "../crypto/crypto.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { readHeaders, type DrainHeaders } from "./log-drain-headers";
 import { isHttpDrainType, isNetDrainType } from "./log-drain-shape";
 import { resolveAppMatch, resolveServerMatch, type DrainMatch } from "./log-drain-match";
 
@@ -68,10 +71,11 @@ const RANK: Record<DrainDelivery, number> = {
   disabled: 0,
 };
 
-const NET_FEATURE: Record<string, string> = {
+const TYPE_FEATURE: Record<string, string> = {
   syslog: AGENT_FEATURE_DRAIN_SYSLOG,
   gelf: AGENT_FEATURE_DRAIN_GELF,
   fluentd: AGENT_FEATURE_DRAIN_FLUENTD,
+  cloudwatch: AGENT_FEATURE_DRAIN_CLOUDWATCH,
 };
 
 /** Wire shape of one drain inside a `log_drains_v2` frame. Keys are omitted when default, never null. */
@@ -86,6 +90,7 @@ interface WireDrain {
   host: string;
   options?: Record<string, unknown>;
   egress?: "public" | "any";
+  headers?: DrainHeaders;
   /** The local store only: the compose projects adopted in place on the server (their containers keep their own names). */
   adopted?: { project: string; store: string }[];
 }
@@ -226,6 +231,19 @@ export class LogDrainPushService {
       usable.push(d);
     }
 
+    // Custom headers fail closed like a token: a drain that has them is never sent without them.
+    const headers = new Map<string, DrainHeaders>();
+    for (const d of usable.filter((u) => u.headersEnc)) {
+      const h = readHeaders(this.crypto, d.headersEnc);
+      if (h) {
+        headers.set(d.id, h);
+        continue;
+      }
+      this.logger.warn(`log drain ${d.id}: headers cannot be decrypted; skipping it`);
+      outcomes.set(d.id, "invalid");
+      usable.splice(usable.indexOf(d), 1);
+    }
+
     const v2 = this.agentWs.agentSupports(serverId, AGENT_FEATURE_LOG_DRAINS_V2);
     if (!v2) {
       // LEGACY path (old agent, or offline): ONLY plain server-wide http/loki/datadog drains, in exactly the
@@ -233,7 +251,7 @@ export class LogDrainPushService {
       // ship every tugra_ container (other apps, databases) to a per-app sink.
       const drains: { id: string; type: string; endpoint: string; token: string }[] = [];
       for (const d of usable) {
-        const plain = d.appId === null && isHttpDrainType(d.type) && d.containers.length === 0 && d.options == null;
+        const plain = d.appId === null && isHttpDrainType(d.type) && d.containers.length === 0 && d.options == null && !d.headersEnc;
         if (plain) {
           drains.push({ id: d.id, type: d.type, endpoint: d.endpoint, token: decrypted.get(d.id) ?? "" });
           outcomes.set(d.id, "sent");
@@ -248,8 +266,8 @@ export class LogDrainPushService {
 
     const eligible: LogDrain[] = [];
     for (const d of usable) {
-      const feature = NET_FEATURE[d.type.toLowerCase()];
-      if (feature && !this.agentWs.agentSupports(serverId, feature)) outcomes.set(d.id, "agent_outdated");
+      const needed = [TYPE_FEATURE[d.type.toLowerCase()], headers.has(d.id) ? AGENT_FEATURE_DRAIN_HEADERS : undefined];
+      if (needed.some((f) => f && !this.agentWs.agentSupports(serverId, f))) outcomes.set(d.id, "agent_outdated");
       else eligible.push(d);
     }
     // `logs` revoked: send NOTHING (the agent would reject a v2 frame). The agent clears its own v2 sinks when
@@ -263,7 +281,11 @@ export class LogDrainPushService {
     const store = this.agentWs.agentSupports(serverId, AGENT_FEATURE_LOG_STORE);
     const adopted = store ? await this.adoptedStacks(serverId) : []; // only such an agent tails adopted containers
     const adoptedStores = new Set(adopted.map((a) => a.store));
-    const wire = eligible.map((d) => this.toWire(d, decrypted.get(d.id) ?? "", host, adoptedStores.has(`tugra_${d.appId}`)));
+    const wire = eligible.map((d) => {
+      const w = this.toWire(d, decrypted.get(d.id) ?? "", host, adoptedStores.has(`tugra_${d.appId}`));
+      const h = headers.get(d.id);
+      return h ? { ...w, headers: h } : w; // last: a drain without headers keeps its bytes
+    });
     // The built-in local log store: every Tugra app container's lines kept on the server's disk for a week, so an app's logs outlive
     // its containers (a deploy, a restart, a move replace them). Nothing leaves the server. Only an agent that knows the "file" sink.
     if (store) wire.push(localStoreWire(host, adopted));
@@ -307,7 +329,7 @@ export class LogDrainPushService {
     w.host = host;
     if (d.options && typeof d.options === "object") w.options = d.options;
     if (d.appId) w.egress = d.allowPrivate ? "any" : "public";
-    else if (isNetDrainType(d.type.toLowerCase())) w.egress = "any"; // unguarded http stays omitted, as today
+    else if (isNetDrainType(d.type.toLowerCase()) || d.type === "cloudwatch") w.egress = "any"; // unguarded http stays omitted, as today
     return w as unknown as WireDrain;
   }
 

@@ -702,7 +702,7 @@ export interface DnsManualRecords {
 
 // The drain targets the agent can ship to: http = Tugra batch JSON, loki = Grafana Loki push, datadog = Datadog
 // intake, and (D7) the non-HTTP transports syslog (RFC 5424), gelf (GELF 1.1) and fluentd (Forward protocol).
-export type LogDrainType = "http" | "loki" | "datadog" | "otlp" | "syslog" | "gelf" | "fluentd";
+export type LogDrainType = "http" | "loki" | "datadog" | "otlp" | "syslog" | "gelf" | "fluentd" | "cloudwatch";
 
 /** Delivery state the hub derives for a drain (worst-of over the servers that ship it). */
 export type DrainDelivery = "disabled" | "offline" | "agent_outdated" | "capability_revoked" | "pending" | "ok" | "error" | "invalid";
@@ -717,6 +717,8 @@ export interface LogDrain {
   endpoint: string;
   enabled: boolean;
   hasToken: boolean;
+  /** Custom request header names (the values are never returned). */
+  headerNames?: string[];
   createdAt: string;
   // D7 (per-app drains): scope + container filter + per-transport options + egress flag + delivery.
   scope: "server" | "app";
@@ -746,6 +748,8 @@ export interface LogDrainInput {
   type?: LogDrainType;
   endpoint?: string;
   token?: string | null;
+  /** Omitted keeps the stored headers, null clears them; an empty value keeps that header's stored value. */
+  headers?: Record<string, string> | null;
   enabled?: boolean;
   containers?: string[];
   options?: Record<string, unknown> | null;

@@ -15,7 +15,7 @@ export const ENCRYPTED_COLUMNS: ReadonlyArray<{ model: string; columns: string[]
   { model: "projectVariable", columns: ["valueEnc"] },
   { model: "environmentVariable", columns: ["valueEnc"] },
   { model: "server", columns: ["dnsCredsEnc"] },
-  { model: "logDrain", columns: ["authTokenEnc"] },
+  { model: "logDrain", columns: ["authTokenEnc", "headersEnc"] },
   { model: "serverTunnel", columns: ["cfApiTokenEnc", "cfTunnelTokenEnc"] },
   { model: "notificationChannel", columns: ["configEnc"] },
   { model: "monitor", columns: ["httpOptionsEnc"] },

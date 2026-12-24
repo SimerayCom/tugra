@@ -5,7 +5,7 @@ import type { LogDrain, LogDrainInput, LogDrainType } from "../../lib/types";
 
 export const HTTP_TYPES: readonly LogDrainType[] = ["http", "loki", "datadog", "otlp"];
 export const NET_TYPES: readonly LogDrainType[] = ["syslog", "gelf", "fluentd"];
-export const ALL_TYPES: readonly LogDrainType[] = [...HTTP_TYPES, ...NET_TYPES];
+export const ALL_TYPES: readonly LogDrainType[] = [...HTTP_TYPES, ...NET_TYPES, "cloudwatch"];
 
 export type Proto = "udp" | "tcp" | "tls";
 /** Protocols each NET type offers (fluentd Forward has no UDP mode). */
@@ -39,6 +39,25 @@ export interface DrainDraft {
   serverName: string;
   containers: string[];
   allowPrivate: boolean;
+  /** cloudwatch: `token` is the secret access key and `endpoint` is only for a compatible service. */
+  region: string;
+  logGroup: string;
+  accessKeyId: string;
+  /** http types only. `stored`: the hub holds a value; blank = keep it. */
+  headers: DrainHeaderDraft[];
+}
+
+export interface DrainHeaderDraft {
+  name: string;
+  value: string;
+  stored?: boolean;
+}
+
+/** The stored drain an edit starts from. */
+export interface OriginalDrain {
+  type: string;
+  hasToken: boolean;
+  headerNames?: string[];
 }
 
 export function isNetType(type: string): type is "syslog" | "gelf" | "fluentd" {
@@ -65,14 +84,19 @@ export function emptyDraft(type: LogDrainType = "http"): DrainDraft {
     serverName: "",
     containers: [],
     allowPrivate: false,
+    region: "",
+    logGroup: "",
+    accessKeyId: "",
+    headers: [],
   };
 }
 
-/** Switch the type of a draft: keeps what is common (name, filter, token) and resets the type-specific fields. */
+/** Switch the type of a draft: keeps what is common (name, filter, token) and resets the type-specific fields. The header
+ *  rows stay (unsent for a type without them), so switching back does not clear the stored ones. */
 export function withType(draft: DrainDraft, type: LogDrainType): DrainDraft {
   const next = emptyDraft(type);
   const keepToken = HTTP_TYPES.includes(draft.type) && HTTP_TYPES.includes(type); // a bearer never turns into a shared key
-  return { ...next, name: draft.name, containers: draft.containers, allowPrivate: draft.allowPrivate, token: keepToken ? draft.token : "" };
+  return { ...next, name: draft.name, containers: draft.containers, allowPrivate: draft.allowPrivate, token: keepToken ? draft.token : "", headers: draft.headers };
 }
 
 /** `host:port`, `[v6]:port` or `ipv4:port` -> parts (empty strings when it does not parse). */
@@ -92,6 +116,11 @@ export function joinEndpoint(host: string, port: string): string {
   return `${needsBrackets ? `[${h}]` : h}:${port.trim()}`;
 }
 
+/** The endpoint the hub fills in for a region when none is given. */
+export function cloudWatchEndpoint(region: string): string {
+  return `https://logs.${region}.amazonaws.com${region.startsWith("cn-") ? ".cn" : ""}`;
+}
+
 /** Rebuild an editable draft from a stored drain (the token and shared key are never returned: blank = keep). */
 export function draftFromDrain(d: LogDrain): DrainDraft {
   const type = (ALL_TYPES as readonly string[]).includes(d.type.toLowerCase()) ? (d.type.toLowerCase() as LogDrainType) : "http";
@@ -99,7 +128,12 @@ export function draftFromDrain(d: LogDrain): DrainDraft {
   const o = (d.options ?? {}) as Record<string, unknown>;
   const str = (k: string): string | undefined => (typeof o[k] === "string" ? (o[k] as string) : undefined);
   const draft: DrainDraft = { ...base, name: d.name, containers: [...(d.containers ?? [])], allowPrivate: d.allowPrivate ?? false };
-  if (!isNetType(type)) return { ...draft, endpoint: d.endpoint };
+  if (type === "cloudwatch") {
+    const region = str("region") ?? "";
+    const own = d.endpoint === cloudWatchEndpoint(region);
+    return { ...draft, region, logGroup: str("logGroup") ?? "", accessKeyId: str("accessKeyId") ?? "", endpoint: own ? "" : d.endpoint };
+  }
+  if (!isNetType(type)) return { ...draft, endpoint: d.endpoint, headers: (d.headerNames ?? []).map((name) => ({ name, value: "", stored: true })) };
   const { host, port } = splitEndpoint(d.endpoint);
   return {
     ...draft,
@@ -120,6 +154,7 @@ export function draftFromDrain(d: LogDrain): DrainDraft {
 /** Per-type `options` object (never a secret: the token goes in the `token` field). Only meaningful values are
  *  sent; the hub fills the defaults. */
 export function buildOptions(draft: DrainDraft): Record<string, unknown> | undefined {
+  if (draft.type === "cloudwatch") return { region: draft.region.trim(), logGroup: draft.logGroup.trim(), accessKeyId: draft.accessKeyId.trim() };
   if (!isNetType(draft.type)) return undefined;
   const o: Record<string, unknown> = { proto: draft.proto };
   if (draft.type === "syslog") {
@@ -142,8 +177,9 @@ export function buildOptions(draft: DrainDraft): Record<string, unknown> | undef
 
 /** What a stored token MEANS per type: a bearer (http/loki/datadog), a fluentd shared key, or nothing (syslog/gelf).
  *  A stored token only stays valid inside one group. */
-export function tokenGroup(type: string): "bearer" | "sharedKey" | "none" {
+export function tokenGroup(type: string): "bearer" | "sharedKey" | "awsSecret" | "none" {
   if (type === "fluentd") return "sharedKey";
+  if (type === "cloudwatch") return "awsSecret";
   if (type === "syslog" || type === "gelf") return "none";
   return "bearer";
 }
@@ -154,6 +190,16 @@ export function tokenDropsOnTypeChange(original: { type: string; hasToken: boole
   return !!original?.hasToken && tokenGroup(original.type.toLowerCase()) !== tokenGroup(draft.type);
 }
 
+/** The `headers` field: undefined keeps what is stored, null clears it, else the whole set ("" keeps that value). */
+function headersPayload(draft: DrainDraft, original?: OriginalDrain): Record<string, string> | null | undefined {
+  if (!HTTP_TYPES.includes(draft.type)) return undefined; // the hub drops stored headers when the type leaves http
+  const rows = draft.headers.filter((h) => h.name.trim() || h.value.trim());
+  const before = original?.headerNames ?? [];
+  if (rows.length === 0) return before.length ? null : undefined;
+  const untouched = rows.length === before.length && rows.every((h) => h.stored && !h.value && before.includes(h.name));
+  return untouched ? undefined : Object.fromEntries(rows.map((h) => [h.name.trim(), h.value.trim()]));
+}
+
 /**
  * Request body for create (`mode: "create"`) or edit. Create omits an empty token; edit omits it too (blank = keep
  * the stored one) unless the type moves across token groups, which clears it (`token: null`). The container filter is always sent so a cleared filter clears on the hub. `allowPrivate` is
@@ -162,7 +208,7 @@ export function tokenDropsOnTypeChange(original: { type: string; hasToken: boole
 export function draftToPayload(
   draft: DrainDraft,
   scope: DrainScopeKind,
-  original?: { type: string; hasToken: boolean },
+  original?: OriginalDrain,
 ): LogDrainInput & { name: string; endpoint: string } {
   const net = isNetType(draft.type);
   const payload: LogDrainInput & { name: string; endpoint: string } = {
@@ -173,6 +219,8 @@ export function draftToPayload(
   };
   const options = buildOptions(draft);
   if (options) payload.options = options;
+  const headers = headersPayload(draft, original);
+  if (headers !== undefined) payload.headers = headers;
   const canHaveToken = !net || draft.type === "fluentd";
   if (canHaveToken && draft.token) payload.token = draft.token;
   // Edit across token groups: the stored secret is cleared explicitly (blank otherwise means "keep").
@@ -191,6 +239,20 @@ export function isValidContainerEntry(entry: string, scope: DrainScopeKind): boo
   return (scope === "app" ? APP_SERVICE : SERVER_GLOB).test(entry);
 }
 
+const CW_REGION = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
+const CW_LOG_GROUP = /^[._/#A-Za-z0-9-]{1,512}$/;
+const CW_KEY_ID = /^[A-Za-z0-9_.-]{1,128}$/;
+const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/;
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const u = new URL(value.trim());
+    return (u.protocol === "http:" || u.protocol === "https:") && !!u.hostname;
+  } catch {
+    return false;
+  }
+}
+
 function isHostLike(host: string): boolean {
   const h = host.trim();
   if (!h || /[\s/?#@]|:\/\//.test(h)) return false;
@@ -200,14 +262,20 @@ function isHostLike(host: string): boolean {
 
 /** The first problem with a draft as an i18n key (`logdrains.validation_*`), or null when it is fine. The hub
  *  re-validates everything (this only saves a round trip and explains what is wrong in plain words). */
-export function validateDraft(draft: DrainDraft, scope: DrainScopeKind): string | null {
+export function validateDraft(draft: DrainDraft, scope: DrainScopeKind, original?: OriginalDrain): string | null {
   if (!draft.name.trim()) return "logdrains.validation_name";
-  if (!isNetType(draft.type)) {
-    try {
-      const u = new URL(draft.endpoint.trim());
-      if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname) return "logdrains.validation_url";
-    } catch {
-      return "logdrains.validation_url";
+  if (draft.type === "cloudwatch") {
+    if (!CW_REGION.test(draft.region.trim())) return "logdrains.validation_region";
+    if (!CW_LOG_GROUP.test(draft.logGroup.trim())) return "logdrains.validation_logGroup";
+    if (!CW_KEY_ID.test(draft.accessKeyId.trim())) return "logdrains.validation_accessKeyId";
+    const stored = original?.hasToken && original.type.toLowerCase() === "cloudwatch";
+    if (!draft.token && !stored) return "logdrains.validation_secretKey";
+    if (draft.endpoint.trim() && !isHttpUrl(draft.endpoint)) return "logdrains.validation_url";
+  } else if (!isNetType(draft.type)) {
+    if (!isHttpUrl(draft.endpoint)) return "logdrains.validation_url";
+    for (const h of draft.headers) {
+      if (!h.name.trim() && !h.value.trim()) continue;
+      if (!HEADER_NAME.test(h.name.trim()) || (!h.value.trim() && !h.stored)) return "logdrains.validation_headers";
     }
   } else {
     if (!isHostLike(draft.host)) return "logdrains.validation_host";

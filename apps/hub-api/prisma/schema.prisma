@@ -642,6 +642,7 @@ model LogDrain {
   type         String       @default("HTTP")
   endpoint     String
   authTokenEnc String?
+  headersEnc   String? // custom request headers of an HTTP drain: encrypted JSON object, values never returned
   enabled      Boolean      @default(true)
   createdAt    DateTime     @default(now())
   // D7 per-app scope. appId NULL = a server-wide drain (every pre-D7 row). For an app drain serverId is the app's

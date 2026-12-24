@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Container files, logs and terminal** reach every container of a compose app, also a stack adopted under its own project name and a service with its own `container_name:`. A container is accepted by its compose project; file access to those containers needs an updated agent.
 - **Domains, certificates and labels from the CLI and MCP.** `tugra apps extra-domains`, `tugra apps service-domains` and `tugra apps cert` manage extra hostnames, compose service hostnames and an app's own certificate (read from files, the key is never printed). MCP gets `set_app_extra_domains`, `list_app_service_domains`, `set_app_service_domains`, `get_app_labels` and `set_app_labels`; a change keeps every entry it does not name.
 - **The installer takes `--channel stable|beta|auto`** to set the release channel (the same value as Settings → Updates). It is written once by the run that names it, so a later choice in the panel stays. A fresh one-line install with `--channel stable` installs the newest stable release, and stops while none is published.
+- **Log drains reach Amazon CloudWatch Logs** (or a compatible service): region, log group and an access key; the group must exist, streams are created per server and container.
+- **HTTP, Loki, Datadog and OTLP log drains take custom request headers**, such as an API key or a dataset. Values are stored encrypted and never shown again. Both need the server's agent to be updated.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

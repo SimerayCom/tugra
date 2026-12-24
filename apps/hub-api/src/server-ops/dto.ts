@@ -124,9 +124,11 @@ export type ContainerActionInput = z.infer<typeof ContainerActionSchema>;
 // are non-HTTP transports: "syslog" (RFC 5424 over UDP/TCP/TLS), "gelf" (GELF 1.1 over UDP/TCP/TLS) and "fluentd"
 // (Forward protocol over TCP/TLS); their `endpoint` is `host:port` and their per-transport `options` are required
 // and validated per type in log-drains/log-drain-shape.ts. For loki/datadog the `endpoint` is that provider's URL.
+// "cloudwatch" = Amazon CloudWatch Logs: `endpoint` is optional (the region's own, or a compatible service), `token` is
+// the secret access key and `options` carries region, log group and access key id.
 // "otlp" = OpenTelemetry OTLP/HTTP JSON logs (a collector's /v1/logs), one resource per container with its app id; the agent masks
 // credentials in every line before it is sent.
-export const LOG_DRAIN_TYPES = ["http", "loki", "datadog", "otlp", "syslog", "gelf", "fluentd"] as const;
+export const LOG_DRAIN_TYPES = ["http", "loki", "datadog", "otlp", "syslog", "gelf", "fluentd", "cloudwatch"] as const;
 export const HTTP_DRAIN_TYPES = ["http", "loki", "datadog", "otlp"] as const;
 export const NET_DRAIN_TYPES = ["syslog", "gelf", "fluentd"] as const;
 export type LogDrainType = (typeof LOG_DRAIN_TYPES)[number];
@@ -138,8 +140,11 @@ const containersField = z.array(z.string().min(1).max(128)).max(32);
 export const CreateLogDrainSchema = z.object({
   name: z.string().min(1),
   type: z.enum(LOG_DRAIN_TYPES).default("http"),
-  endpoint: z.string().min(1).max(2048),
+  // empty only for cloudwatch; every other type refuses it in validateDrainShape
+  endpoint: z.string().max(2048).default(""),
   token: z.string().min(1).max(4096).optional(),
+  // extra request headers of an HTTP drain; the values are secrets (see log-drains/log-drain-headers.ts)
+  headers: z.record(z.string(), z.string()).optional(),
   enabled: z.boolean().optional(),
   containers: containersField.optional(),
   options: z.record(z.string(), z.unknown()).optional(),
@@ -149,8 +154,11 @@ export type CreateLogDrainInput = z.infer<typeof CreateLogDrainSchema>;
 export const UpdateLogDrainSchema = z.object({
   name: z.string().min(1).optional(),
   type: z.enum(LOG_DRAIN_TYPES).optional(),
-  endpoint: z.string().min(1).max(2048).optional(),
+  // empty only for cloudwatch (back to the region's own), as on create
+  endpoint: z.string().max(2048).optional(),
   token: z.string().min(1).max(4096).nullable().optional(),
+  // omitted keeps the stored headers, null clears them; an empty value keeps that header's stored value
+  headers: z.record(z.string(), z.string()).nullable().optional(),
   enabled: z.boolean().optional(),
   containers: containersField.optional(),
   options: z.record(z.string(), z.unknown()).nullable().optional(),

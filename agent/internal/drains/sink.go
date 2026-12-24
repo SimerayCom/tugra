@@ -255,6 +255,8 @@ func newSender(cfg protocol.DrainCfg, serverID string) (Sender, error) {
 	switch strings.ToLower(cfg.Type) {
 	case "", "http", "loki", "datadog", "otlp":
 		return newHTTPSender(cfg, serverID)
+	case "cloudwatch":
+		return newCloudWatchSender(cfg, serverID)
 	case "syslog":
 		return newSyslogSender(cfg)
 	case "gelf":
@@ -277,14 +279,30 @@ type httpSender struct {
 
 func newHTTPSender(cfg protocol.DrainCfg, serverID string) (Sender, error) {
 	if cfg.Egress == "" { // legacy server-wide drain: unguarded, exactly as before
-		return &httpSender{client: defaultHTTPClient, serverID: serverID, cfg: cfg}, nil
+		if len(cfg.Headers) == 0 {
+			return &httpSender{client: defaultHTTPClient, serverID: serverID, cfg: cfg}, nil
+		}
+		cfg.Egress = egressAny // chosen headers could pass a metadata service's own check, so those addresses are blocked
 	}
 	u, err := url.Parse(cfg.Endpoint)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("bad http endpoint")
 	}
 	tr := guardedTransport(cfg.Egress)
-	return &httpSender{client: &http.Client{Timeout: 10 * time.Second, Transport: tr}, serverID: serverID, cfg: cfg, tr: tr}, nil
+	client := &http.Client{Timeout: 10 * time.Second, Transport: tr}
+	if len(cfg.Headers) > 0 {
+		client.CheckRedirect = sameOriginRedirect
+	}
+	return &httpSender{client: client, serverID: serverID, cfg: cfg, tr: tr}, nil
+}
+
+// sameOriginRedirect follows a redirect only within the configured scheme and host. The client would otherwise copy custom
+// headers (API keys) to whatever host an answer names; a refused redirect reads as a failed delivery.
+func sameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 || req.URL.Scheme != via[0].URL.Scheme || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
 
 func (h *httpSender) Send(ctx context.Context, lines []LogLine) error {
