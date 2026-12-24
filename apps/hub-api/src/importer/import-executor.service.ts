@@ -20,6 +20,7 @@ import { LocalDockerSource } from "./sources/local-docker.source";
 import { planImport, ns, ENV_RISK_UNRESOLVED, ENV_RISK_INVALID } from "./import-planner";
 import { isValidUserEnvKey } from "../common/env-key";
 import { mapSourceEnvFlags } from "./env-auto-flags";
+import { labelGate } from "./label-gate";
 import { mapBuildPack } from "./buildpack-map";
 import { IMPORT_REASON_CODES, type ImportReasonCode } from "@tugra/shared";
 import { why, type Reasoned, type Unmapped } from "./reason";
@@ -1274,6 +1275,7 @@ export class ImportExecutorService {
     if (cfg.buildArgs) await run("buildCommands", () => this.apps.setBuildArgs(userId, appId, cfg.buildArgs!), why("build_commands"));
     if (cfg.composeSubmodules) await run("gitSubmodules", () => this.apps.setSource(userId, appId, { gitSubmodules: true }), why("dokploy_compose_submodules"));
     if (cfg.customLabels) await run("customLabels", () => this.apps.setCustomLabels(userId, appId, cfg.customLabels!));
+    if (cfg.accessControl) await run("accessControl", () => this.apps.setDomainOptions(userId, appId, cfg.accessControl!), why("access_control_dropped"));
     if (cfg.watchPaths) await run("watchPaths", () => this.apps.setWatchPaths(userId, appId, cfg.watchPaths!));
     if (cfg.autoDeploy !== undefined) await run("autoDeploy", () => this.apps.setAutoDeploy(userId, appId, cfg.autoDeploy!));
     if (cfg.limits) await run("limits", () => this.apps.setLimits(userId, appId, cfg.limits!));
@@ -2027,6 +2029,11 @@ export class ImportExecutorService {
     if (!app) return from >= 3 ? { applied: [], unmapped: ["build settings (the app is no longer on the source)"] } : { applied: [], unmapped: [], failed: true };
     const build = await this.backfillBuild(userId, appId, app);
     if (!build) return { applied: [], unmapped: [], failed: true };
+    const gate = await this.backfillLabelGate(userId, appId, app, source, from);
+    if (!gate) return { applied: [], unmapped: [], failed: true };
+    if (gate === "lost") return { applied: [], unmapped: [], blocked: "accessControl" };
+    build.applied.push(...gate.applied);
+    build.unmapped.push(...gate.unmapped);
     if (from >= 4) return build;
     if (from === 3) {
       const names = await this.backfillCustomAliases(userId, appId, app);
@@ -2040,6 +2047,31 @@ export class ImportExecutorService {
     const ingress = await this.applyIngress(userId, appId, app, source, BACKFILL_INGRESS_FIELDS);
     if (ingress.unmapped.some((u) => u.field === "basicAuth")) return { applied: [], unmapped: [], blocked: "basicAuth" };
     return { applied: [...post.applied, ...ingress.applied, ...build.applied], unmapped: [...[...post.unmapped, ...ingress.unmapped].map((u) => u.field), ...build.unmapped], ...(post.aliases ? { aliases: post.aliases } : {}) };
+  }
+
+  /**
+   * The gate a Coolify app has in its proxy labels, for a record that has none: set when Tugra can say the same, `"lost"` when it cannot (the
+   * app is held: taken over, it would be open to everyone). A record with a gate of any kind is its owner's answer. `undefined`: not readable now.
+   */
+  private async backfillLabelGate(userId: string, appId: string, app: ForeignApp, source: ImportSource, from: number): Promise<{ applied: string[]; unmapped: string[] } | "lost" | undefined> {
+    const none = { applied: [], unmapped: [] };
+    if (!app.sourceExtras?.labels) return none;
+    const extras = await this.readExtras(source, app);
+    if (!extras?.labels?.length) return extras?.unmapped.some((u) => u.field === "sourceExtras") ? undefined : none;
+    const { lost, ...gate } = labelGate(extras.labels, !!app.basicAuth);
+    if (!gate.ipAllowlist && !gate.forwardAuth && !lost) return none;
+    try {
+      const row = await this.prisma.application.findUnique({ where: { id: appId }, select: { forwardAuth: true, ipAllowlist: true, basicAuthUsers: true } });
+      if (!row || row.forwardAuth || row.ipAllowlist?.length) return none;
+      const password = (from < 3 && !!app.basicAuth) || (Array.isArray(row.basicAuthUsers) && row.basicAuthUsers.length > 0);
+      if (lost === "gate" && !password) return "lost";
+      const unmapped = lost ? ["accessControl"] : [];
+      if (!gate.ipAllowlist && !gate.forwardAuth) return { applied: [], unmapped };
+      await this.apps.setDomainOptions(userId, appId, gate);
+      return { applied: ["accessControl"], unmapped };
+    } catch {
+      return undefined;
+    }
   }
 
   /**

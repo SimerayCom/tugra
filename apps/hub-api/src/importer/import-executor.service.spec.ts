@@ -1463,6 +1463,7 @@ describe("ImportExecutorService — custom labels + inline Dockerfile (G3-C)", (
     labels: [
       { key: "team", value: LEAK_VAL },
       { key: "traefik.http.middlewares.auth.basicauth.users", value: "admin:LEAK-HASH" },
+      { key: "traefik.http.routers.web.middlewares", value: "auth" },
       { key: "traefik.enable", value: "true" },
     ],
     dockerfile: LEAK_DF,
@@ -1495,6 +1496,8 @@ describe("ImportExecutorService — custom labels + inline Dockerfile (G3-C)", (
     // dropped key NAMES are in the result and the note; values never
     const fields = r.result.postCreate!.unmapped.map((u) => u.field);
     expect(fields).toEqual(expect.arrayContaining(["customLabel:traefik.enable", "accessControl"]));
+    // its password gate cannot be carried from a label: the app is closed to visitors instead of open to everyone
+    expect(h.apps.setDomainOptions).toHaveBeenCalledWith("user-1", "app-new", { ipAllowlist: ["127.0.0.1/32"] });
     expect(r.output).toMatch(/config not carried: .*customLabel:traefik\.enable/);
   });
 

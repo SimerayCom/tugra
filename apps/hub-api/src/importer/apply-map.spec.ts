@@ -582,15 +582,13 @@ describe("mapCustomLabels", () => {
       "customLabel:traefik.http.middlewares.basic-auth-abc.basicauth.users",
     ]);
     expect(r.dropped[0].reason).toContain("reserved traefik.* namespace");
-    expect(r.accessControlDropped).toBe(true);
     expect(JSON.stringify(r)).not.toContain("SECRETHASHVALUE");
   });
 
-  it("an all-Traefik block without access control yields empty labels and no accessControl flag", () => {
+  it("an all-Traefik block without access control yields empty labels", () => {
     const r = mapCustomLabels([kv("traefik.enable", "true"), kv("tugra.role", "x"), kv("com.docker.compose.project", "p")]);
     expect(r.labels).toEqual({});
     expect(r.dropped).toHaveLength(3);
-    expect(r.accessControlDropped).toBe(false);
   });
 
   it("an invalid key is reported JSON-quoted and truncated (never raw), without its value", () => {
@@ -680,8 +678,27 @@ describe("foreignAppToPostCreateConfig — extras (labels + inline Dockerfile)",
     expect(img.unmapped.map((u) => u.field)).toEqual(["inlineDockerfile"]);
   });
 
+  it("a gate made of labels is carried; one that cannot be closes the app until its owner decides, unless its password gate moves along", () => {
+    const at = (mw: string, more: Record<string, string>, o: Partial<ForeignApp> = {}) =>
+      foreignAppToPostCreateConfig(dockerApp(o), extras({ labels: Object.entries({ "traefik.http.routers.r.rule": "Host(`a.b`)", "traefik.http.routers.r.middlewares": mw, ...more }).map(([k, v]) => kv(k, v)) }));
+    const said = (c: ReturnType<typeof at>) => c.unmapped.filter((u) => u.field === "accessControl").map((u) => u.reasonCode);
+    const ip = at("o", { "traefik.http.middlewares.o.ipallowlist.sourcerange": "10.0.0.0/8" });
+    expect([ip.accessControl, said(ip)]).toEqual([{ ipAllowlist: ["10.0.0.0/8"] }, []]);
+    const fa = at("a", { "traefik.http.middlewares.a.forwardauth.address": "http://authelia:9091/verify" });
+    expect([fa.accessControl, said(fa)]).toEqual([{ forwardAuth: "http://authelia:9091/verify" }, ["access_control_forward"]]);
+    const lost = at("authelia@docker", {});
+    expect([lost.accessControl, said(lost)]).toEqual([{ ipAllowlist: ["127.0.0.1/32"] }, ["access_control_closed"]]);
+    // half a gate is not the gate: an open list next to a login that is lost
+    const half = at("o,authelia@docker", { "traefik.http.middlewares.o.ipallowlist.sourcerange": "0.0.0.0/0" });
+    expect([half.accessControl, said(half)]).toEqual([{ ipAllowlist: ["127.0.0.1/32"] }, ["access_control_closed"]]);
+    const kept = at("authelia@docker", {}, { basicAuth: { users: ["a"] } });
+    expect([kept.accessControl, said(kept)]).toEqual([undefined, ["access_control_dropped"]]);
+    const unknown = at("headers@file", {});
+    expect([unknown.accessControl, said(unknown)]).toEqual([undefined, ["access_control_elsewhere"]]);
+  });
+
   it("maps only the Tugra-safe labels, names the dropped ones and the dropped access control, and never echoes a value", () => {
-    const cfg = foreignAppToPostCreateConfig(dockerApp(), extras({ labels: coolifyTraefikBlock }));
+    const cfg = foreignAppToPostCreateConfig(dockerApp(), extras({ labels: [...coolifyTraefikBlock, kv("traefik.http.routers.r.middlewares", "basic-auth-abc")] }));
     expect(cfg.customLabels).toEqual({ labels: { caddy_0: "abc.example.com" } });
     const fields = cfg.unmapped.map((u) => u.field);
     expect(fields).toContain("customLabel:traefik.enable");

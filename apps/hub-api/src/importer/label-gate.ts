@@ -1,0 +1,103 @@
+/**
+ * Who may open an app, when the source says it with proxy labels: an IP list, a forward auth, a password. The labels themselves are not
+ * carried (Tugra writes its own routes), so a gate in them has to become a setting of the app, or be known as lost: an app that was closed
+ * must not arrive open. Pure; a label's value goes nowhere but into the setting it becomes.
+ */
+import { SetDomainOptionsSchema } from "../applications/dto";
+
+export interface LabelGate {
+  ipAllowlist?: string[];
+  forwardAuth?: string;
+  /** `gate`: something that limits who gets in cannot be carried. `unknown`: a middleware defined elsewhere, of a kind the labels do not say. */
+  lost?: "gate" | "unknown";
+}
+
+const MIDDLEWARE_RE = /^traefik\.http\.middlewares\.([^.]+)\.([^.]+)\.?(.*)$/;
+const ROUTER_RE = /^traefik\.http\.routers\.([^.]+)\.(.+)$/;
+const GATES: ReadonlySet<string> = new Set(["basicauth", "digestauth", "forwardauth", "ipallowlist", "ipwhitelist"]);
+const CADDY_GATE_RE = /^caddy.*\.(?:\d+_)?(?:basic_?auth|forward_auth|remote_ip)\b/;
+/** A middleware of another container or a file is only known by its name. */
+const GATE_NAME_RE = /auth|sso|login|oidc|allow|white-?list|restrict|private|internal|vpn/;
+
+const names = (value: string): string[] => value.split(",").map((n) => n.trim().toLowerCase().replace(/@docker$/, "")).filter(Boolean);
+
+/** `ownPassword`: the app's password gate is carried on its own, so the labels Coolify wrote for it say nothing new. */
+export function labelGate(entries: ReadonlyArray<{ key: string; value: string }>, ownPassword = false): LabelGate {
+  const defined = new Map<string, { type: string; options: Map<string, string> }>();
+  const routers = new Map<string, string[]>();
+  let caddy = false;
+  for (const { key: raw, value } of entries) {
+    const key = raw.toLowerCase(); // Traefik reads label names without regard to case
+    const mw = MIDDLEWARE_RE.exec(key);
+    if (mw) {
+      const [, name, type, option] = mw;
+      const id = `${name}/${type}`;
+      const known = defined.get(id) ?? { type, options: new Map<string, string>() };
+      known.options.set(option, value.trim());
+      defined.set(id, known);
+      continue;
+    }
+    const router = ROUTER_RE.exec(key);
+    if (router) {
+      const list = routers.get(router[1]) ?? [];
+      if (router[2] === "middlewares") list.push(...names(value));
+      routers.set(router[1], list);
+    } else if (CADDY_GATE_RE.test(key) && !ownPassword) caddy = true;
+  }
+  const typesOf = (name: string) => [...defined].filter(([id]) => id.startsWith(`${name}/`)).map(([, d]) => d.type);
+  // a chain stands for its members; a name is read once per router, however often chains repeat it
+  const expand = (list: readonly string[], seen: Set<string>): string[] =>
+    list.flatMap((name) => {
+      if (seen.has(name)) return [];
+      seen.add(name);
+      const members = defined.get(`${name}/chain`)?.options.get("middlewares");
+      return members === undefined ? [name] : expand(names(members), seen);
+    });
+  const used = [...routers.values()].map((list) => expand(list, new Set()));
+  // a router that only sends the visitor to https serves nothing
+  const serving = used.filter((list) => !list.some((n) => n.startsWith("redirect-to-https") || typesOf(n).includes("redirectscheme")));
+
+  const out: LabelGate = {};
+  const carried: Array<Pick<LabelGate, "ipAllowlist" | "forwardAuth">> = [];
+  let gate = caddy;
+  let unknown = false;
+  // only what a router uses: a login server defines the middleware for the apps behind it, and is not behind it itself
+  for (const name of new Set(used.flat())) {
+    const types = typesOf(name);
+    if (types.length === 0) {
+      if (name.startsWith("redirect-to-https") || name === "gzip") continue;
+      if (GATE_NAME_RE.test(name)) gate = true;
+      else unknown = true;
+    }
+    for (const type of types) {
+      const options = defined.get(`${name}/${type}`)!.options;
+      if (type === "plugin") {
+        if (GATE_NAME_RE.test(name) || [...options.keys()].some((k) => GATE_NAME_RE.test(k.split(".")[0]))) gate = true;
+        else unknown = true;
+      }
+      if (!GATES.has(type) || (type === "basicauth" && ownPassword && name.startsWith("http-basic-auth-"))) continue;
+      const set = serving.length > 0 && serving.every((list) => list.includes(name)) ? settingOf(type, options) : undefined;
+      if (!set) gate = true;
+      else carried.push(set);
+    }
+  }
+  for (const kind of ["ipAllowlist", "forwardAuth"] as const) {
+    const of = carried.filter((c) => c[kind]);
+    if (of.length === 1) Object.assign(out, of[0]);
+    else if (of.length > 1) gate = true; // two of one kind mean both at once, which one setting cannot say
+  }
+  return gate ? { ...out, lost: "gate" } : unknown ? { ...out, lost: "unknown" } : out;
+}
+
+function settingOf(type: string, options: ReadonlyMap<string, string>): Pick<LabelGate, "ipAllowlist" | "forwardAuth"> | undefined {
+  if (type === "ipallowlist" || type === "ipwhitelist") {
+    if ([...options.keys()].some((k) => k !== "sourcerange")) return undefined; // an address taken from a header, another answer
+    const ipAllowlist = (options.get("sourcerange") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    return ipAllowlist.length && SetDomainOptionsSchema.safeParse({ ipAllowlist }).success ? { ipAllowlist } : undefined;
+  }
+  if (type === "forwardauth") {
+    const forwardAuth = options.get("address") ?? "";
+    return /^https?:\/\/[^\s`$"'\\]+$/i.test(forwardAuth) && SetDomainOptionsSchema.safeParse({ forwardAuth }).success ? { forwardAuth } : undefined;
+  }
+  return undefined;
+}

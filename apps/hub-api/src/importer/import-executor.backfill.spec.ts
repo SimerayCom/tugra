@@ -340,6 +340,35 @@ describe("ImportExecutorService.backfillCarry: a carry-4 import (the builder's o
     expect(h.apps.setBuild).not.toHaveBeenCalled();
   });
 
+  it("a gate made of labels: carried to a record without one, never over one, and an app whose gate is lost is held", async () => {
+    const labels = (mw: string, more: Record<string, string> = {}) => ({ unmapped: [], labels: Object.entries({ "traefik.http.routers.r.rule": "x", "traefik.http.routers.r.middlewares": mw, ...more }).map(([key, value]) => ({ key, value })) });
+    const ip = labels("o", { "traefik.http.middlewares.o.ipallowlist.sourcerange": "10.0.0.0/8" });
+    const fleet = { apps: [app({ ...git, sourceExtras: { labels: true } })] };
+    const open = { ...row, forwardAuth: null, ipAllowlist: [], basicAuthUsers: null };
+    const set = await go({ record: open, fleet, extras: ip });
+    expect(set.r.state).toBe("carried");
+    expect(set.h.apps.setDomainOptions).toHaveBeenCalledWith("user-1", "app-1", { ipAllowlist: ["10.0.0.0/8"] });
+    const has = await go({ record: { ...open, ipAllowlist: ["1.2.3.4"] }, fleet, extras: labels("authelia@docker") });
+    expect(has.r.state).toBe("carried");
+    expect(has.h.apps.setDomainOptions).not.toHaveBeenCalled();
+    const lost = await go({ record: open, fleet, extras: labels("authelia@docker") });
+    expect(lost.r).toMatchObject({ state: "blocked", blocked: [{ name: "shop-web", field: "accessControl" }] });
+    expect(lost.h.apps.setDomainOptions).not.toHaveBeenCalled();
+    expect(lost.h.tasks[0].result).toMatchObject({ carry: 4 });
+    // with its password gate in place the list still comes along, and what is lost next to it is said
+    const both = await go({ record: { ...open, basicAuthUsers: [{ user: "a", hash: "h" }] }, fleet: { apps: [app({ ...git, sourceExtras: { labels: true }, basicAuth: { users: ["a"] } })] }, extras: labels("o,authelia@docker", { "traefik.http.middlewares.o.ipallowlist.sourcerange": "10.0.0.0/8" }) });
+    expect(both.h.apps.setDomainOptions).toHaveBeenCalledWith("user-1", "app-1", { ipAllowlist: ["10.0.0.0/8"] });
+    expect(both.h.tasks[0].output).toContain("carried from Coolify: accessControl; not carried: accessControl");
+    // Coolify has a password gate the record lacks: it does not stand in for the lost login
+    const bare = await go({ record: open, fleet: { apps: [app({ ...git, sourceExtras: { labels: true }, basicAuth: { users: ["a"] } })] }, extras: labels("authelia@docker") });
+    expect(bare.r.state).toBe("blocked");
+    const unknown = await go({ record: open, fleet, extras: labels("headers@file") });
+    expect([unknown.r.state, unknown.h.tasks[0].output]).toEqual(["carried", "not carried: accessControl"]);
+    const none = await go({ record: open, fleet, extras: labels("gzip", { "traefik.http.middlewares.gzip.compress": "true" }) });
+    expect(none.r.state).toBe("carried");
+    expect(none.h.apps.setDomainOptions).not.toHaveBeenCalled();
+  });
+
   it("an older import gets them along with the rest", async () => {
     const tasks = carry4();
     tasks[0].result = { name: "shop-web", carry: 3 };

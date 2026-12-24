@@ -3,6 +3,7 @@ import type { CreateDatabaseInput } from "../databases/dto";
 import type { CreateAppInput, SetBuildInput, SetContainerCommandInput, SetCustomLabelsInput, SetHealthCheckInput, SetLimitsInput, SetRestartPolicyInput } from "../applications/dto";
 import { DOMAIN_RE, INLINE_DOCKERFILE_MAX, SetBuildSchema, SetContainerCommandSchema, SetCustomLabelsSchema, SetDomainOptionsSchema, SetExtraDomainsSchema, SetHealthCheckSchema, SetLimitsSchema, SetRedirectsSchema, SetRestartPolicySchema, SetVolumesSchema, SetWatchPathsSchema, inlineDockerfileProblem } from "../applications/dto";
 import type { AppVolume } from "../deploy/deploy-script";
+import { labelGate } from "./label-gate";
 import { CUSTOM_LABEL_KEY_RE, CUSTOM_LABEL_LIMITS, reservedLabelNamespace } from "../deploy/label-namespaces";
 import type { ImportReasonCode } from "@tugra/shared";
 import type { ForeignApp, ForeignDb, ForeignDomain } from "./foreign-fleet";
@@ -162,12 +163,12 @@ export const REPLICAS_UNMAPPED_REASON = REASON_EN.replicas;
 export interface MappedLabels {
   labels: Record<string, string>;
   dropped: Unmapped[];
-  /** A DROPPED label looked like an access-control middleware (basic auth / IP allow-list / forward auth / digest). */
-  accessControlDropped: boolean;
 }
 
-const ACCESS_CONTROL_LABEL_RE = /\.(basicauth|ipallowlist|ipwhitelist|forwardauth|digestauth)\b/i;
 // eslint-disable-next-line no-control-regex
+/** An IP allow-list only the server itself is on: no visitor gets in. */
+const NOBODY = "127.0.0.1/32";
+
 const LABEL_CONTROL_RE = /[\x00-\x1f\x7f]/;
 const MAX_DROPPED_LABELS = 20;
 
@@ -182,13 +183,11 @@ export function mapCustomLabels(entries: ReadonlyArray<{ key: string; value: str
   const labels: Record<string, string> = {};
   const dropped: Unmapped[] = [];
   let droppedCount = 0;
-  let accessControlDropped = false;
   const seen = new Set<string>();
   let bytes = 0;
   let count = 0;
   const drop = (key: string, field: string, reason: Reasoned) => {
     droppedCount++;
-    if (ACCESS_CONTROL_LABEL_RE.test(key)) accessControlDropped = true;
     if (dropped.length < MAX_DROPPED_LABELS) dropped.push({ field, ...reason });
   };
   for (const { key, value } of entries) {
@@ -227,9 +226,9 @@ export function mapCustomLabels(entries: ReadonlyArray<{ key: string; value: str
   }
   if (droppedCount > dropped.length) dropped.push({ field: "customLabel:…", ...why("labels_more", { n: droppedCount - dropped.length }) });
   if (!SetCustomLabelsSchema.safeParse({ labels }).success) {
-    return { labels: {}, dropped: [{ field: "customLabels", ...why("labels_rejected") }], accessControlDropped };
+    return { labels: {}, dropped: [{ field: "customLabels", ...why("labels_rejected") }] };
   }
-  return { labels, dropped, accessControlDropped };
+  return { labels, dropped };
 }
 
 /** The post-create configuration an imported app needs beyond what `CreateAppSchema` can carry — each part is
@@ -245,6 +244,8 @@ export interface PostCreateConfig {
   composeSubmodules?: true;
   /** `setCustomLabels` — the filtered, Tugra-safe subset of the source's container labels. */
   customLabels?: SetCustomLabelsInput;
+  /** `setDomainOptions`: who may open the app, where the source's proxy labels said it. */
+  accessControl?: { ipAllowlist?: string[]; forwardAuth?: string };
   /** `setWatchPaths` */
   watchPaths?: string[];
   /** `setAutoDeploy` */
@@ -413,9 +414,13 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
       const mapped = mapCustomLabels(extras.labels);
       if (Object.keys(mapped.labels).length) out.customLabels = { labels: mapped.labels };
       out.unmapped.push(...mapped.dropped);
-      if (mapped.accessControlDropped) {
-        skip("accessControl", why("access_control_dropped"));
-      }
+      const { lost, ...gate } = labelGate(extras.labels, !!app.basicAuth);
+      const closed = lost === "gate" && !app.basicAuth;
+      // closed until the owner decides: an app that was limited must not arrive open to more people, half its gate missing
+      if (closed) out.accessControl = { ipAllowlist: [NOBODY] };
+      else if (gate.ipAllowlist || gate.forwardAuth) out.accessControl = gate;
+      if (lost) skip("accessControl", why(lost === "unknown" ? "access_control_elsewhere" : closed ? "access_control_closed" : "access_control_dropped"));
+      else if (gate.forwardAuth) skip("accessControl", why("access_control_forward"));
     }
   }
   if (extras?.unmapped.length) out.unmapped.push(...extras.unmapped);
