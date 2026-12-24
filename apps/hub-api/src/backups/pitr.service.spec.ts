@@ -52,6 +52,7 @@ function make(opts: {
   online?: boolean;
   locked?: boolean;
   inflight?: { base?: boolean; backup?: boolean; restore?: boolean };
+  destType?: string;
 } = {}) {
   const row: Row = { ...baseRow(), ...opts.row };
   const results = [...(opts.results ?? [])];
@@ -73,6 +74,7 @@ function make(opts: {
   const findMany = jest.fn().mockResolvedValue([]);
   const backupFindFirst = jest.fn().mockResolvedValue(opts.inflight?.backup ? { id: "b" } : null);
   const prisma = {
+    backupDestination: { findUnique: jest.fn().mockResolvedValue(opts.destType ? { type: opts.destType } : null) },
     database: { findUnique: jest.fn(() => Promise.resolve({ ...row })), findMany, updateMany, update },
     baseBackup: { findFirst: jest.fn().mockResolvedValue(opts.inflight?.base ? { id: "bb" } : null) },
     backup: { findFirst: backupFindFirst },
@@ -157,6 +159,15 @@ describe("PitrService.enable", () => {
     await svc.enable("u1", "db1");
     expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "databases");
     expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "backups");
+  });
+
+  it("refuses a database whose backups go to SFTP, before anything is touched", async () => {
+    const { svc, sendCommand, updateMany, reprovision, maintenance } = make({ row: { backupDestinationId: "d-sftp" } as never, destType: "SFTP" });
+    await expect(svc.enable("u1", "db1")).rejects.toMatchObject({ response: { code: "sftp_not_supported" } });
+    expect(sendCommand).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(reprovision).not.toHaveBeenCalled();
+    expect(maintenance.size).toBe(0);
   });
 
   it("rejects non-Postgres (400) with no agent call", async () => {

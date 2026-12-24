@@ -1,6 +1,6 @@
 /**
  * Pure builders for the shell scripts the agent runs to dump / restore a managed
- * database to/from a backup destination (the server's own disk, or an S3 bucket).
+ * database to/from a backup destination (the server's own disk, an S3 bucket or an SFTP server).
  *
  * Every engine dumps to stdout, then a uniform pipeline applies: gzip → optional
  * gpg (AES-256 symmetric) → sink (a local file, or `mc pipe` to S3). The dump is
@@ -24,6 +24,7 @@ import {
   type DestinationSpec,
   type S3Config,
 } from "./destination";
+import { sftpCat, sftpCommit, sftpExists, sftpRemove, sftpRemoveDir, sftpPartKey, sftpStore } from "./sftp-script";
 import { BOUND_FN, boundedRun } from "./bounded-run";
 import { CONTROL_CALL_SEC, CONTROL_KILL_GRACE_SEC, CONTROL_TIMEOUT_LINE } from "./control-timeout";
 import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines, pgClusterRestorePreflightLines, pgRestoreProbeCommand, pgRestoreCancelCommand, clusterManifestName } from "./pg-cluster";
@@ -415,6 +416,9 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
   ];
 }
 
+/** An SFTP object's name under the destination's directory. */
+const objectKeyOf = (nsId: string, filename: string): string => `${nsId}/${filename}`;
+
 /**
  * The check that an uploaded object is THERE: `mc stat` exits 0 (given 60 s; a hung stat is a failed check, not a hung run) / the file exists. It does
  * not read a size, so a destination that accepts uploads but will not answer a byte count does not fail the run.
@@ -427,6 +431,7 @@ export function storedObjectExistsLines(nsId: string, filename: string, dest: De
       `${mcHostEnv(dest.s3)} $__to mc stat ${mcTarget(dest.s3, nsId, filename)} >/dev/null 2>&1 || ${fail}`,
     ];
   }
+  if (dest.type === "SFTP" && dest.sftp) return [`${sftpExists(dest.sftp, objectKeyOf(nsId, filename))} >/dev/null 2>&1 || ${fail}`];
   return [`[ -f ${backupPath(nsId, filename)} ] || ${fail}`];
 }
 
@@ -486,6 +491,12 @@ export function buildDumpUploadScript(
     if (marks) lines.push(marks.start);
     lines.push(...boundedRun(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${pipe.join(" | ")} | mc --quiet pipe ${target}`)}`, { quiet: opts?.quiet }));
     if (marks) lines.push(marks.end); // the upload is confirmed (its pipeline succeeded): the transfer's budgets end here, the size is measured outside them
+  } else if (dest.type === "SFTP" && dest.sftp) {
+    // uploaded as `<name>.part`, renamed only once the whole pipeline succeeded: a failed dump leaves nothing at the final name
+    if (marks) lines.push(marks.start);
+    lines.push(...boundedRun(sftpStore(dest.sftp, objectKeyOf(nsId, filename), pipe.join(" | ")), { quiet: opts?.quiet }));
+    lines.push(...boundedRun(sftpCommit(dest.sftp, objectKeyOf(nsId, filename)), { quiet: opts?.quiet }));
+    if (marks) lines.push(marks.end);
   } else {
     const dir = backupDir(nsId);
     const file = backupPath(nsId, filename);
@@ -622,6 +633,7 @@ export function buildRestoreScript(
  *  stdout. `nsId` is the storage namespace (a db id, `<id>/base`, `<id>/wal`, "hub"…). Shared by every read path
  *  (logical restore, PITR base seed, WAL staging) so the source shape has one definition. */
 export function storedObjectSourceCmd(dest: DestinationSpec, nsId: string, filename: string): string {
+  if (dest.type === "SFTP" && dest.sftp) return sftpCat(dest.sftp, objectKeyOf(nsId, filename));
   return dest.type === "S3" && dest.s3 ? `${mcHostEnv(dest.s3)} mc cat ${mcTarget(dest.s3, nsId, filename)}` : `cat ${backupPath(nsId, filename)}`;
 }
 
@@ -894,6 +906,13 @@ export function buildDeleteBackupScript(
       `${mcHostEnv(dest.s3)} mc rm ${mcTarget(dest.s3, dbId, filename)} 2>/dev/null || true`,
       `${mcHostEnv(dest.s3)} mc rm --recursive --force ${mcTarget(dest.s3, dbId, clusterDir(filename))}/ 2>/dev/null || true`,
       `${mcHostEnv(dest.s3)} mc rm ${mcTarget(dest.s3, dbId, clusterManifestName(filename, dest))} 2>/dev/null || true`,
+    ].join("\n");
+  }
+  if (dest.type === "SFTP" && dest.sftp) {
+    const key = objectKeyOf(dbId, filename);
+    return [
+      `${sftpRemove(dest.sftp, [key, sftpPartKey(key), objectKeyOf(dbId, clusterManifestName(filename, dest)), sftpPartKey(objectKeyOf(dbId, clusterManifestName(filename, dest)))])} 2>/dev/null || true`,
+      `${sftpRemoveDir(dest.sftp, objectKeyOf(dbId, clusterDir(filename)))} 2>/dev/null || true`,
     ].join("\n");
   }
   return `rm -f ${backupPath(dbId, filename)} ${backupPath(dbId, clusterManifestName(filename, dest))} 2>/dev/null || true\nrm -rf ${backupPath(dbId, clusterDir(filename))} 2>/dev/null || true`;

@@ -9,6 +9,7 @@ import { DestinationKeyError } from "./destination-key-error";
  *  - no id, or the row is gone → the implicit LOCAL server disk (unencrypted — there is no row to hold a key).
  *  - LOCAL row → LOCAL with ITS encryption carried through (a LOCAL destination can be encrypted too).
  *  - S3 row → the decrypted S3 config + encryption.
+ *  - SFTP row → the decrypted SFTP config + encryption (never LOCAL, whatever is missing from it).
  *  - FAIL CLOSED: encryption enabled but the key is missing/undecryptable-empty → throw, never an empty
  *    `--passphrase ''` (which would write data "encrypted" with a guessable key). The failures are typed
  *    (DestinationKeyError, a 422) so the reason reaches the caller instead of a generic 500.
@@ -36,6 +37,19 @@ export async function resolveDestinationSpec(
   };
   if (encryption.enabled && encryption.key === "") {
     throw new DestinationKeyError("destination_key_missing", "destination encryption is enabled but its key is missing");
+  }
+  // never LOCAL for an SFTP row: a half-stored one fails closed instead of writing to the server's own disk
+  if (d.type === "SFTP") {
+    const password = d.sftpPassword ? open(d.sftpPassword) : "";
+    const privateKey = d.sftpPrivateKey ? open(d.sftpPrivateKey) : "";
+    if (!d.sftpHost || !d.sftpUsername || !d.sftpPath || !d.sftpHostKey || (!password && !privateKey)) {
+      throw new DestinationKeyError("destination_key_missing", "the SFTP destination is missing its server, directory, host key or credentials");
+    }
+    return {
+      type: "SFTP",
+      sftp: { host: d.sftpHost, port: d.sftpPort ?? 22, username: d.sftpUsername, password, privateKey, path: d.sftpPath, hostKey: d.sftpHostKey },
+      encryption,
+    };
   }
   if (d.type !== "S3") return { ...LOCAL_DEST, encryption };
   return {

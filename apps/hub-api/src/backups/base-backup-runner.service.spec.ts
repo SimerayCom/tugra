@@ -53,10 +53,18 @@ function make(opts: { sendResult?: { output: string; exitCode: number } | Error;
     alerts,
     new PitrClaimsService(),
   );
-  return { svc, create, update, findFirst, findMany, del, sendCommand, fireForEvent, alerts, backup };
+  return { svc, create, update, findFirst, findMany, del, sendCommand, fireForEvent, alerts, backup, runner };
 }
 
 describe("BaseBackupRunnerService.runBaseBackup", () => {
+  it("refuses an SFTP destination before a row is made or a command sent", async () => {
+    const { svc, create, sendCommand, runner } = make();
+    (runner.destinationSpecById as jest.Mock).mockResolvedValue({ type: "SFTP", encryption: { enabled: false, key: "" } });
+    await expect(svc.runBaseBackup("db1", "u1")).rejects.toMatchObject({ response: { code: "sftp_not_supported" } });
+    expect(create).not.toHaveBeenCalled();
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
   it("records RUNNING→SUCCESS with size + LSN + timeline, over the 'backup' capability at the base timeout", async () => {
     const { svc, update, sendCommand, fireForEvent, alerts } = make();
     await svc.runBaseBackup("db1", "u1");

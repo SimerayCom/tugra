@@ -1,4 +1,5 @@
 import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { isOffServerType } from "../backups/destination";
 import { randomUUID } from "crypto";
 import { z } from "zod";
 import { Application, Prisma, VolumeBackup } from "@prisma/client";
@@ -30,7 +31,7 @@ export const VolumeBackupViewSchema = z.object({
   sizeBytes: z.string().nullable(),
   sizeNote: z.string().nullable(), // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: z.string().nullable(), // which destination stored it (null = local disk)
-  destinationType: z.string().nullable(), // "S3" | "LOCAL" | null — only an S3 one can export a migration URL
+  destinationType: z.string().nullable(), // "S3" | "SFTP" | "LOCAL" | null — only an S3 one can export a migration URL
   hostServerId: z.string().nullable(), // LOCAL backups: the server whose disk holds the file; null = the app's current server
   onOtherServer: z.boolean(), // a LOCAL backup stranded on a previous server after an app move: it cannot be restored here
   createdBy: z.string(),
@@ -153,8 +154,8 @@ export class VolumeBackupsService {
       // Read from the backup's OWN destination, not the app's current one.
       const dest = await this.runner.destinationSpecById(backup.destinationId);
       // A LOCAL file lives on the disk of the server that ran the backup; after an app move that is no longer this
-      // app's server, so the file cannot be read here (an S3 backup is unaffected).
-      if (dest.type !== "S3" && onOtherServer(backup, app.serverId)) {
+      // app's server, so the file cannot be read here (an S3 or SFTP backup is unaffected).
+      if (!isOffServerType(dest.type) && onOtherServer(backup, app.serverId)) {
         throw new ConflictException({ statusCode: 409, message: `this local backup was made on another server (${backup.hostServerId}) and is not on this app's current server`, code: "backup_on_other_server" });
       }
       const restoreId = randomUUID().replace(/-/g, "");
@@ -474,7 +475,7 @@ export class VolumeBackupsService {
       destinationId: b.destinationId,
       destinationType,
       hostServerId: b.hostServerId ?? null,
-      onOtherServer: destinationType !== "S3" && onOtherServer(b, currentServerId),
+      onOtherServer: !isOffServerType(destinationType) && onOtherServer(b, currentServerId),
       createdBy: b.createdBy,
       createdAt: b.createdAt,
       completedAt: b.completedAt,

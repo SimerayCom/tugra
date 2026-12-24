@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, Logger } from "@nestjs/common";
+import { destinationSecrets } from "./destination";
 import { PrismaService } from "../prisma/prisma.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentOfflineException, AgentCommandTimeoutException } from "../agent-gateway/agent-offline.exception";
@@ -84,7 +85,7 @@ export class WalShipperRunnerService {
       } catch {
         /* undecryptable creds → nothing to redact; the ship below will surface its own error */
       }
-      const secrets = [dbPassword, dest.s3?.accessKey, dest.s3?.secretKey, dest.encryption?.key];
+      const secrets = [dbPassword, ...destinationSecrets(dest)];
       const ctx = {
         dbId: db.id,
         dbName: `${db.name} (WAL)`,

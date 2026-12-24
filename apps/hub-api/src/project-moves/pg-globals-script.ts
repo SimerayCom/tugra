@@ -1,4 +1,5 @@
 import { dbContainerName, type DbSpec } from "../databases/database-script";
+import { sftpCat, sftpExists } from "../backups/sftp-script";
 import { GPG_DECRYPT, gpgKeyExport } from "../backups/gpg-key";
 import { backupPath } from "../backups/backup-script";
 import { clusterDir } from "../backups/pg-cluster";
@@ -133,6 +134,9 @@ export function applyGlobalsLines(copy: DbSpec, storageDbId: string, filename: s
     const target = mcTarget(dest.s3, storageDbId, object);
     exists = `${mcHostEnv(dest.s3)} mc stat ${target} >/dev/null 2>&1`;
     source = `${mcHostEnv(dest.s3)} mc cat ${target}`;
+  } else if (dest.type === "SFTP" && dest.sftp) {
+    exists = `${sftpExists(dest.sftp, `${storageDbId}/${object}`)} >/dev/null 2>&1`;
+    source = sftpCat(dest.sftp, `${storageDbId}/${object}`);
   } else {
     const file = backupPath(storageDbId, object);
     exists = `[ -f ${shq(file)} ]`;

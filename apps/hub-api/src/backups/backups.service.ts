@@ -35,7 +35,7 @@ export const BackupViewSchema = z.object({
   sizeBytes: z.string().nullable(), // BigInt serialized
   sizeNote: z.string().nullable(), // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: z.string().nullable(), // which destination stored it (null = local disk)
-  destinationType: z.string().nullable(), // "S3" | "LOCAL" | null — only an S3 backup can export a migration URL
+  destinationType: z.string().nullable(), // "S3" | "SFTP" | "LOCAL" | null — only an S3 backup can export a migration URL
   createdBy: z.string(),
   createdAt: z.date(),
   completedAt: z.date().nullable(),

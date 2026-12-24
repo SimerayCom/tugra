@@ -1,4 +1,6 @@
 import { ConflictException, Injectable, Logger } from "@nestjs/common";
+import { destinationSecrets } from "./destination";
+import { sftpNotSupported } from "./destination-key-error";
 import { BaseBackup, Database, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -104,6 +106,7 @@ export class BaseBackupRunnerService {
     if (inflight) return inflight;
 
     const dest = await this.runner.destinationSpecById(db.backupDestinationId);
+    if (dest.type === "SFTP") throw sftpNotSupported("a base backup"); // before anything is recorded or sent
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
     const filename = baseBackupFilename(ts, dest);
     const ns = baseNs(db.id);
@@ -140,7 +143,7 @@ export class BaseBackupRunnerService {
     } catch {
       /* undecryptable creds → the backup below fails and is recorded; nothing to redact */
     }
-    const secrets = [dbPassword, dest.s3?.accessKey, dest.s3?.secretKey, dest.encryption?.key];
+    const secrets = [dbPassword, ...destinationSecrets(dest)];
     const startedAt = Date.now();
     let succeeded = false;
     let errorText = "";

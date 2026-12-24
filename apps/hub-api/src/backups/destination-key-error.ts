@@ -1,6 +1,6 @@
 import { UnprocessableEntityException } from "@nestjs/common";
 
-export type DestinationKeyErrorCode = "destination_key_missing" | "destination_key_unavailable" | "backup_key_missing";
+export type DestinationKeyErrorCode = "destination_key_missing" | "destination_key_unavailable" | "backup_key_missing" | "sftp_not_supported";
 
 /**
  * A backup destination's key (or the secrets key that protects it) cannot be used, so the operation FAILS CLOSED.
@@ -12,4 +12,9 @@ export class DestinationKeyError extends UnprocessableEntityException {
   constructor(code: DestinationKeyErrorCode, message: string) {
     super({ statusCode: 422, code, message });
   }
+}
+
+/** A feature that does not work with an SFTP destination refuses it, before any work, with the reason. */
+export function sftpNotSupported(what: string): DestinationKeyError {
+  return new DestinationKeyError("sftp_not_supported", `${what} cannot use an SFTP backup destination; choose an S3 or local one`);
 }

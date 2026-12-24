@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, Optional } from "@nestjs/common";
+import { isOffServerType } from "../backups/destination";
 import { ConfigService } from "@nestjs/config";
 import type { Application, Server } from "@prisma/client";
 import { createHash } from "node:crypto";
@@ -503,11 +504,11 @@ export class MovePreflightService {
       (app.networks.length > 0 && others.some((o) => o.teamId !== app.teamId && o.networks.some((n) => app.networks.includes(n))));
     const reserved = collectReservedPorts(targetApps, targetDbs, app.id);
 
-    // LOCAL backups: no destination, or a non-S3 destination.
+    // LOCAL backups: no destination, or one on the server's own disk.
     const destIds = [...new Set(backupRows.map((b) => b.destinationId).filter((x): x is string => !!x))];
     const dests = destIds.length ? await this.prisma.backupDestination.findMany({ where: { id: { in: destIds } }, select: { id: true, type: true } }) : [];
-    const s3 = new Set(dests.filter((d) => d.type === "S3").map((d) => d.id));
-    const localBackupCount = backupRows.filter((b) => !b.destinationId || !s3.has(b.destinationId)).length;
+    const offServer = new Set(dests.filter((d) => isOffServerType(d.type)).map((d) => d.id));
+    const localBackupCount = backupRows.filter((b) => !b.destinationId || !offServer.has(b.destinationId)).length;
 
     const priorArchiveDockerNames = archives.flatMap((m) => asArray<{ dockerName?: unknown }>(m.volumes).map((v) => v.dockerName).filter((x): x is string => typeof x === "string"));
 

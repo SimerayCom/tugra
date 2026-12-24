@@ -1628,6 +1628,7 @@ model VolumeBackup {
 enum DestType {
   LOCAL
   S3
+  SFTP
 }
 
 model Application {
@@ -2282,6 +2283,14 @@ model BackupDestination {
   s3Prefix          String?
   encryptionEnabled Boolean  @default(false)
   encryptionKey     String?
+  // SFTP destinations only. The password / private key are encrypted like the S3 keys; exactly one is set.
+  sftpHost          String?
+  sftpPort          Int?
+  sftpUsername      String?
+  sftpPassword      String?
+  sftpPrivateKey    String?
+  sftpPath          String?
+  sftpHostKey       String? // SHA256 fingerprint of the server's host key (base64, no padding)
   createdAt         DateTime @default(now())
 
   @@index([teamId])

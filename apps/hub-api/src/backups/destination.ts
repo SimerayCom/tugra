@@ -1,11 +1,11 @@
 /**
  * Backup destination model + helpers. A destination is where dumps are stored:
- * LOCAL (the server's own disk) or S3 (any S3-compatible: AWS, Cloudflare R2,
- * MinIO). Credentials live encrypted in the DB and are decrypted into a
+ * LOCAL (the server's own disk), S3 (any S3-compatible: AWS, Cloudflare R2,
+ * MinIO) or SFTP (a directory on an SSH server). Credentials live encrypted in the DB and are decrypted into a
  * DestinationSpec only at the moment a backup/restore command is built.
  */
 
-export type DestType = "LOCAL" | "S3";
+export type DestType = "LOCAL" | "S3" | "SFTP";
 
 export interface S3Config {
   bucket: string;
@@ -16,6 +16,17 @@ export interface S3Config {
   prefix: string; // optional path prefix inside the bucket
 }
 
+export interface SftpConfig {
+  host: string;
+  port: number;
+  username: string;
+  /** Exactly one of password / privateKey is set; the other is "". */
+  password: string;
+  privateKey: string;
+  path: string; // directory of the backups, relative to the login directory or absolute
+  hostKey: string; // the server's host key SHA256 fingerprint, base64 without padding
+}
+
 export interface EncryptionConfig {
   enabled: boolean;
   key: string; // passphrase for gpg symmetric AES-256
@@ -24,6 +35,7 @@ export interface EncryptionConfig {
 export interface DestinationSpec {
   type: DestType;
   s3?: S3Config;
+  sftp?: SftpConfig;
   encryption: EncryptionConfig;
 }
 
@@ -31,6 +43,24 @@ export const LOCAL_DEST: DestinationSpec = {
   type: "LOCAL",
   encryption: { enabled: false, key: "" },
 };
+
+/** Whether a destination of this stored type keeps the backups off the server that made them. */
+export function isOffServerType(type: string | null | undefined): boolean {
+  return type === "S3" || type === "SFTP";
+}
+
+/** Every secret a destination puts into a script, for the output scrubber. */
+export function destinationSecrets(dest: DestinationSpec): (string | undefined)[] {
+  const key = dest.sftp?.privateKey;
+  return [
+    dest.s3?.accessKey,
+    dest.s3?.secretKey,
+    dest.sftp?.password,
+    // the key's lines one by one: a tool that echoes it would not echo it as one string
+    ...(key ? key.split(/\r?\n/).filter((l) => l.length >= 16 && !l.startsWith("-----")) : []),
+    dest.encryption?.key,
+  ];
+}
 
 /** Single-quote a value for safe interpolation into an `sh -c` command string. Exported so the object-migration
  *  script builders share this ONE quoting routine (never a copy). */

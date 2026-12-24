@@ -6,6 +6,7 @@
  */
 
 import { backupPath } from "../backups/backup-script";
+import { sftpSize } from "../backups/sftp-script";
 import { MC_INSTALL, mcHostEnv, mcTarget, type DestinationSpec } from "../backups/destination";
 
 const plain = (v: string): string => v.replace(/[^A-Za-z0-9_.-]/g, "_");
@@ -33,6 +34,7 @@ export function mainObjectSizeLines(dest: DestinationSpec, nsId: string, filenam
   if (dest.type === "S3" && dest.s3) {
     return [MC_INSTALL, `__n=$(${mcHostEnv(dest.s3)} mc stat --json ${mcTarget(dest.s3, nsId, filename)} 2>/dev/null | grep -Eo '"size": *[0-9]+' | head -n 1 | grep -Eo '[0-9]+')`, `echo "TUGRA_MAIN_SIZE \${__n:--}"`];
   }
+  if (dest.type === "SFTP" && dest.sftp) return [`__n=$(${sftpSize(dest.sftp, `${nsId}/${filename}`)} 2>/dev/null || true)`, `echo "TUGRA_MAIN_SIZE \${__n:--}"`];
   return [`echo "TUGRA_MAIN_SIZE $(stat -c %s '${backupPath(nsId, filename).replaceAll("'", "'\\''")}' 2>/dev/null || echo -)"`];
 }
 

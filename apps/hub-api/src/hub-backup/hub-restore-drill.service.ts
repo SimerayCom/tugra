@@ -1,4 +1,5 @@
 import { ConflictException, Injectable, Logger } from "@nestjs/common";
+import { destinationSecrets } from "../backups/destination";
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -63,20 +64,22 @@ export class HubRestoreDrillService {
     let tables: number | null = null;
     let checks: Record<string, number> | null = null;
     let errorTail: string | null = null;
+    const secrets: (string | undefined)[] = [passphrase];
     try {
       if (!backup) {
         errorTail = "no successful hub backup to restore yet";
       } else {
         const dest = hubDest(await this.backups.destinationSpecById(backup.destinationId), passphrase);
+        secrets.push(...destinationSecrets(dest));
         const r = await this.agentWs.sendCommand(local.id, buildHubDrillScript({ project: hubComposeProject() }, backup.filename, dest), "backup", DRILL_TIMEOUT_MS);
         const res = parseDrillOutput(r.output, r.exitCode);
         ok = res.ok;
         tables = res.tables;
         checks = res.checks;
-        if (!ok) errorTail = `${res.reason ?? "failed"}${r.exitCode !== 0 ? `: ${scrubRunOutput(r.output, [passphrase]).slice(-600)}` : ""}`;
+        if (!ok) errorTail = `${res.reason ?? "failed"}${r.exitCode !== 0 ? `: ${scrubRunOutput(r.output, secrets).slice(-600)}` : ""}`;
       }
     } catch (e) {
-      errorTail = scrubRunOutput(e instanceof Error ? e.message : String(e), [passphrase]).slice(0, 800);
+      errorTail = scrubRunOutput(e instanceof Error ? e.message : String(e), secrets).slice(0, 800);
     }
     const done = await this.prisma.hubBackupDrill.update({
       where: { id: row.id },

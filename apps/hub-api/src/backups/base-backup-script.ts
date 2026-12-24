@@ -11,6 +11,7 @@
  * plus pg_basebackup's -v metadata on stderr.
  */
 
+import { sftpNotSupported } from "./destination-key-error";
 import { dbContainerName, type DbCredentials, type DbSpec } from "../databases/database-script";
 import { BACKUP_DIR, buildDumpUploadScript, readinessPrelude } from "./backup-script";
 import { type DestinationSpec } from "./destination";
@@ -136,6 +137,7 @@ export function baseSlotLines(containerName: string, creds: DbCredentials, dbId:
 
 /** Build the full base-backup script: preflight → slot → pg_basebackup | gzip | (gpg) → LOCAL file / mc pipe, size last. */
 export function buildBaseBackupScript(db: DbSpec, filename: string, dest: DestinationSpec, ts: string, sizeNonce?: string): string {
+  if (dest.type === "SFTP") throw sftpNotSupported("point-in-time recovery");
   const container = dbContainerName(db);
   const label = `tugra-${db.id}-${ts}`;
   const prelude = [basebackupPrelude(container, db.credentials, { local: dest.type !== "S3" }), ...baseSlotLines(container, db.credentials, db.id)].join("\n");

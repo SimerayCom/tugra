@@ -1,4 +1,5 @@
 import { ConflictException, ForbiddenException, BadRequestException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
+import { destinationSecrets } from "../backups/destination";
 import { ServerScanService } from "../server-ops/server-scan.service";
 import { Prisma, Role, type CoolifyRetire, type Server } from "@prisma/client";
 import type { RetireBackupFileView, RetireFailureCode, RetireKeyView, RetireStatus, RetireView } from "@tugra/shared";
@@ -221,7 +222,7 @@ export class CoolifyRetireService {
   }
 
   private async execute(id: string, userId: string, server: Server, found: { hostId: string; uuid: string }, dest: DestinationSpec): Promise<void> {
-    const secrets = [dest.s3?.accessKey, dest.s3?.secretKey, dest.encryption.key];
+    const secrets = destinationSecrets(dest);
     try {
       await this.withCapability(found.hostId, async () => {
         // 1. the row as it is now: kept before anything changes, so the archive can be undone

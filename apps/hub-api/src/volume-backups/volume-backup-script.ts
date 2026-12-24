@@ -10,6 +10,7 @@ import { BOUND_FN, GPG_PREFLIGHT, boundedRun } from "../backups/backup-script";
 import { backupSizeLines } from "../backups/pg-cluster";
 import { DestinationKeyError } from "../backups/destination-key-error";
 import { GPG_DECRYPT, GPG_ENCRYPT, gpgKeyExport, gpgKeyExportOf } from "../backups/gpg-key";
+import { sftpCat, sftpCommit, sftpPartKey, sftpRemove, sftpStore } from "../backups/sftp-script";
 // Shared mc-output parser (also used by DB backups) — re-exported so existing importers keep working.
 export { parseShareUrl } from "../backups/destination";
 
@@ -165,6 +166,11 @@ function streamToDestination(appId: string, volumeName: string, filename: string
     // bash -o pipefail so a failed tar/dump stage fails the whole command (plain `sh -c` would let
     // `mc pipe` exit 0 after uploading a truncated object → backup wrongly recorded SUCCESS).
     lines.push(...boundedRun(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${pipe.join(" | ")} | mc --quiet pipe ${target}`)}`));
+  } else if (dest.type === "SFTP" && dest.sftp) {
+    // `<name>.part`, renamed only once the whole pipeline succeeded
+    const key = `${ns(appId, volumeName)}/${filename}`;
+    lines.push(...boundedRun(sftpStore(dest.sftp, key, pipe.join(" | "))));
+    lines.push(...boundedRun(sftpCommit(dest.sftp, key)));
   } else {
     const dir = volumeBackupDir(appId, volumeName);
     const file = volumeBackupPath(appId, volumeName, filename);
@@ -371,7 +377,11 @@ export function buildQuiesceStaleRecoverScript(dockerVolume: string): string {
  */
 function stageBackup(appId: string, volumeName: string, filename: string, dest: DestinationSpec): string[] {
   const source =
-    dest.type === "S3" && dest.s3 ? `${mcHostEnv(dest.s3)} mc cat ${mcTarget(dest.s3, ns(appId, volumeName), filename)}` : `cat ${volumeBackupPath(appId, volumeName, filename)}`;
+    dest.type === "S3" && dest.s3
+      ? `${mcHostEnv(dest.s3)} mc cat ${mcTarget(dest.s3, ns(appId, volumeName), filename)}`
+      : dest.type === "SFTP" && dest.sftp
+        ? sftpCat(dest.sftp, `${ns(appId, volumeName)}/${filename}`)
+        : `cat ${volumeBackupPath(appId, volumeName, filename)}`;
   const encrypted = filename.endsWith(".gpg");
   if (encrypted && !dest.encryption.key) {
     throw new DestinationKeyError("backup_key_missing", "backup is encrypted but the destination has no key (destination deleted?)");
@@ -496,6 +506,10 @@ export function buildVolumeDeleteScript(
 ): string {
   if (dest.type === "S3" && dest.s3) {
     return `${mcHostEnv(dest.s3)} mc rm ${mcTarget(dest.s3, ns(appId, volumeName), filename)} 2>/dev/null || true`;
+  }
+  if (dest.type === "SFTP" && dest.sftp) {
+    const key = `${ns(appId, volumeName)}/${filename}`;
+    return `${sftpRemove(dest.sftp, [key, sftpPartKey(key)])} 2>/dev/null || true`;
   }
   return `rm -f ${volumeBackupPath(appId, volumeName, filename)} 2>/dev/null || true`;
 }

@@ -65,6 +65,10 @@ describe("planProjectMove", () => {
     expect(codes(input({ dbs: [db({ outsideLinkedApps: ["a1"] })] }))).toEqual([]); // linked only by an app of the same project
   });
 
+  it("a database whose backup storage is SFTP cannot be carried over", () => {
+    expect(codes(input({ dbs: [db({ sftpStorage: true })] }))).toEqual(["db_needs_s3_destination"]);
+  });
+
   it("a database that is not running (and not new) blocks; one never deployed moves its configuration only", () => {
     expect(codes(input({ dbs: [db({ status: "FAILED" })] }))).toEqual(["db_not_ready"]);
     expect(codes(input({ dbs: [db({ status: "STOPPED" })] }))).toEqual(["db_not_ready"]);

@@ -1,4 +1,6 @@
 import {
+  BadGatewayException,
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -14,20 +16,27 @@ import { filterByQuery } from "../common/query-filter";
 import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { buildDestinationTestScript, buildEncryptionCheckScript, scrubRunOutput } from "../backups/backup-script";
-import type { S3Config } from "../backups/destination";
-import type { CreateDestinationInput, UpdateDestinationInput } from "./dto";
+import { destinationSecrets, type S3Config } from "../backups/destination";
+import { resolveDestinationSpec } from "../backups/destination-resolver";
+import { parseSftpHostKey, sftpHostKeyScript, sftpTestScript } from "../backups/sftp-script";
+import type { CreateDestinationInput, SftpHostKeyInput, UpdateDestinationInput } from "./dto";
 
 export const DestinationViewSchema = z.object({
   id: z.string(),
   name: z.string(),
-  type: z.enum(["LOCAL", "S3"]),
+  type: z.enum(["LOCAL", "S3", "SFTP"]),
   teamId: z.string(),
   s3Bucket: z.string().nullable(),
   s3Region: z.string().nullable(),
   s3Endpoint: z.string().nullable(),
   s3Prefix: z.string().nullable(),
+  sftpHost: z.string().nullable(),
+  sftpPort: z.number().nullable(),
+  sftpUsername: z.string().nullable(),
+  sftpPath: z.string().nullable(),
+  sftpHostKey: z.string().nullable(),
   encryptionEnabled: z.boolean(),
-  // Secrets (accessKey/secretKey/encryptionKey) are never returned.
+  // Secrets (accessKey/secretKey/password/privateKey/encryptionKey) are never returned.
   hasCredentials: z.boolean(),
   role: z.nativeEnum(Role),
   canWrite: z.boolean(),
@@ -46,6 +55,9 @@ export const DestinationTestResultSchema = z.object({
 });
 export type DestinationTestResult = z.infer<typeof DestinationTestResultSchema>;
 
+export const SftpHostKeyResultSchema = z.object({ fingerprint: z.string(), serverId: z.string() });
+export type SftpHostKeyResult = z.infer<typeof SftpHostKeyResultSchema>;
+
 @Injectable()
 export class DestinationsService {
   constructor(
@@ -56,18 +68,30 @@ export class DestinationsService {
     private readonly agentWs: AgentWsServer,
   ) {}
 
-  /** Validate a destination from an online server of its team: S3 reachability + credentials (`mc ls`), and — for an
+  /** The host key of an SFTP server as an online server of the team sees it, for the person to compare before saving. Nothing logs in. */
+  async readSftpHostKey(userId: string, dto: SftpHostKeyInput): Promise<SftpHostKeyResult> {
+    await this.access.requirePermission(userId, dto.teamId, "integrations");
+    const server = await this.prisma.server.findFirst({ where: { teamId: dto.teamId, status: "ONLINE", capabilities: { has: "backup" } } });
+    if (!server) throw new ConflictException("Need an online server in this team with the backup capability to read the host key");
+    const r = await this.agentWs.sendCommand(server.id, sftpHostKeyScript(dto.host, dto.port), "backup", 45_000);
+    const fingerprint = parseSftpHostKey(r.output);
+    if (!fingerprint) throw new BadGatewayException((r.output || "").trim().slice(-300) || "the host key could not be read");
+    return { fingerprint, serverId: server.id };
+  }
+
+  /** Validate a destination from an online server of its team: S3 reachability + credentials (`mc ls`), SFTP (write, rename, list, remove), and — for an
    *  encrypted destination of either type — a gpg round-trip with the stored key (gpg installed + key works). */
   async testConnection(userId: string, id: string): Promise<DestinationTestResult> {
     const dest = await this.requireWrite(userId, id);
     const encrypted = dest.encryptionEnabled && !!dest.encryptionKey;
-    if (dest.type !== "S3" && !encrypted) {
+    const remote = dest.type === "S3" || dest.type === "SFTP";
+    if (!remote && !encrypted) {
       return { ok: true, message: "Local destination — nothing to test", encryption: "SKIPPED" };
     }
     const server = await this.prisma.server.findFirst({ where: { teamId: dest.teamId, status: "ONLINE" } });
     if (!server) {
       // Keep today's behaviour: S3 needs a server to test; a LOCAL encrypted one has nothing else to report.
-      return dest.type === "S3"
+      return remote
         ? { ok: false, message: "Need an online server in this team to run the test", encryption: "SKIPPED" }
         : { ok: true, message: "Local destination — nothing to test", encryption: "SKIPPED" };
     }
@@ -77,6 +101,18 @@ export class DestinationsService {
         const r = await this.agentWs.sendCommand(server.id, buildDestinationTestScript(this.toS3Config(dest)), "backup", 30_000, undefined, undefined, { sensitive: true }); // the S3 credentials ride MC_HOST_*
         if (r.exitCode !== 0) {
           return { ok: false, message: (r.output || "").trim().slice(0, 300) || "Test failed", encryption: "SKIPPED" };
+        }
+        message = "Connection OK";
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : "Test failed", encryption: "SKIPPED" };
+      }
+    }
+    if (dest.type === "SFTP") {
+      try {
+        const spec = await resolveDestinationSpec(this.prisma, this.crypto, dest.id);
+        const r = await this.agentWs.sendCommand(server.id, sftpTestScript(spec.sftp!, randomBytes(6).toString("hex")), "backup", 90_000, undefined, undefined, { sensitive: true }); // carries the password or private key
+        if (r.exitCode !== 0) {
+          return { ok: false, message: sftpTestReason(r.exitCode, scrubRunOutput((r.output || "").trim(), destinationSecrets(spec)), !!spec.sftp!.privateKey), encryption: "SKIPPED" };
         }
         message = "Connection OK";
       } catch (e) {
@@ -133,6 +169,17 @@ export class DestinationsService {
         s3AccessKey: dto.s3AccessKey ? this.crypto.encrypt(dto.s3AccessKey) : null,
         s3SecretKey: dto.s3SecretKey ? this.crypto.encrypt(dto.s3SecretKey) : null,
         s3Prefix: dto.s3Prefix ?? null,
+        ...(dto.type === "SFTP"
+          ? {
+              sftpHost: dto.sftpHost,
+              sftpPort: dto.sftpPort ?? 22,
+              sftpUsername: dto.sftpUsername,
+              sftpPassword: dto.sftpPassword ? this.crypto.encrypt(dto.sftpPassword) : null,
+              sftpPrivateKey: dto.sftpPrivateKey ? this.crypto.encrypt(dto.sftpPrivateKey) : null,
+              sftpPath: dto.sftpPath,
+              sftpHostKey: dto.sftpHostKey,
+            }
+          : {}),
         encryptionEnabled: encrypt,
         encryptionKey: key ? this.crypto.encrypt(key) : null,
       },
@@ -149,7 +196,10 @@ export class DestinationsService {
    *  bucket/prefix/encryptionKey, so changing them would orphan or un-decrypt every existing backup. A blank/
    *  omitted accessKey/secretKey KEEPS the stored one (rotate only what you re-type). type/teamId are fixed. */
   async update(userId: string, id: string, dto: UpdateDestinationInput): Promise<DestinationView> {
-    await this.requireWrite(userId, id);
+    const current = await this.requireWrite(userId, id);
+    const sftpFields = dto.sftpPassword !== undefined || dto.sftpPrivateKey !== undefined || dto.sftpHostKey !== undefined;
+    const s3Fields = dto.s3Region !== undefined || dto.s3AccessKey !== undefined || dto.s3SecretKey !== undefined;
+    if (current.type === "SFTP" ? s3Fields : sftpFields) throw new BadRequestException("those fields do not belong to this destination type");
     const data: Prisma.BackupDestinationUncheckedUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.s3Region !== undefined) data.s3Region = dto.s3Region;
@@ -157,6 +207,10 @@ export class DestinationsService {
     // keys for the SAME bucket is safe — the objects and their location/encryption are unchanged.
     if (dto.s3AccessKey) data.s3AccessKey = this.crypto.encrypt(dto.s3AccessKey);
     if (dto.s3SecretKey) data.s3SecretKey = this.crypto.encrypt(dto.s3SecretKey);
+    // one credential at a time: the new one replaces whichever was stored
+    if (dto.sftpPassword) Object.assign(data, { sftpPassword: this.crypto.encrypt(dto.sftpPassword), sftpPrivateKey: null });
+    if (dto.sftpPrivateKey) Object.assign(data, { sftpPrivateKey: this.crypto.encrypt(dto.sftpPrivateKey), sftpPassword: null });
+    if (dto.sftpHostKey) data.sftpHostKey = dto.sftpHostKey;
     const updated = await this.prisma.backupDestination.update({ where: { id }, data });
     await this.audit.log({ actor: userId, action: "destination.update", target: id });
     const role = (await this.access.teamRole(userId, updated.teamId))!;
@@ -177,7 +231,7 @@ export class DestinationsService {
     const views = dests.map((d) =>
       this.view(d, roleByTeam.get(d.teamId)!, permsByTeam.get(d.teamId)?.has("integrations") ?? false),
     );
-    return filterByQuery(views, q, (d) => [d.name, d.type, d.s3Bucket, d.s3Region, d.s3Endpoint, d.s3Prefix]);
+    return filterByQuery(views, q, (d) => [d.name, d.type, d.s3Bucket, d.s3Region, d.s3Endpoint, d.s3Prefix, d.sftpHost, d.sftpPath]);
   }
 
   async get(userId: string, id: string): Promise<DestinationView> {
@@ -246,17 +300,32 @@ export class DestinationsService {
     return {
       id: d.id,
       name: d.name,
-      type: d.type as "LOCAL" | "S3",
+      type: d.type as "LOCAL" | "S3" | "SFTP",
       teamId: d.teamId,
       s3Bucket: d.s3Bucket,
       s3Region: d.s3Region,
       s3Endpoint: d.s3Endpoint,
       s3Prefix: d.s3Prefix,
+      sftpHost: d.sftpHost,
+      sftpPort: d.sftpPort,
+      sftpUsername: d.sftpUsername,
+      sftpPath: d.sftpPath,
+      sftpHostKey: d.sftpHostKey,
       encryptionEnabled: d.encryptionEnabled,
-      hasCredentials: !!d.s3AccessKey,
+      hasCredentials: !!(d.s3AccessKey || d.sftpPassword || d.sftpPrivateKey),
       role,
       canWrite,
       createdAt: d.createdAt,
     };
   }
+}
+
+/** Why the connection test failed, in words where curl's exit code says it. */
+function sftpTestReason(exitCode: number, output: string, withKey: boolean): string {
+  // the agent's libssh2 signs with an RSA key only the old SHA-1 way, which current OpenSSH servers refuse
+  const refused = withKey
+    ? "The server refused the username or key. An RSA key needs a server that still accepts ssh-rsa; use an ed25519 or ECDSA key. "
+    : "The server refused the username or password. ";
+  const hint = exitCode === 60 ? "The server's host key does not match the saved fingerprint. " : exitCode === 67 ? refused : "";
+  return `${hint}${output.slice(-300)}`.trim() || "Test failed";
 }

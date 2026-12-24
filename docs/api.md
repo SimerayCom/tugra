@@ -153,14 +153,19 @@ and unprefixed.
 
 ## Backup destinations and schedules
 
-- `POST /backup-destinations` **encrypts by default** (AES-256, gpg symmetric; S3 and LOCAL): omit
+- `POST /backup-destinations` **encrypts by default** (AES-256, gpg symmetric; S3, SFTP and LOCAL): omit
   `encryptionEnabled` or send `true` and a random data key is generated. The response is the destination plus
   `recoveryKey`, the plaintext key, **returned exactly once**. It is `null` when you send `encryptionEnabled: false`,
   it is never part of `GET` responses, and the response is sent with `Cache-Control: no-store`. A personal access
   token gets it too, so automation can capture it. (Responses replayed through an `Idempotency-Key` are kept
   encrypted in Redis for 24 hours and carry the same key to the same caller.) Encryption cannot be changed after
   creation.
-- `POST /backup-destinations/{id}/test` checks S3 reachability and, for an encrypted destination, round-trips a
+- An `SFTP` destination takes `sftpHost`, `sftpPort` (default 22), `sftpUsername`, exactly one of `sftpPassword` /
+  `sftpPrivateKey` (unencrypted; ed25519 or ECDSA, an RSA key works only with a server that still accepts `ssh-rsa`), `sftpPath` and `sftpHostKey` (the server's SHA256 host key fingerprint).
+  `POST /backup-destinations/sftp-host-key` `{teamId, host, port}` reads that fingerprint from an online server of
+  the team, without logging in, so it can be compared before saving. The password and key are never returned.
+  Point-in-time recovery, export URLs, object backups and project moves do not work with SFTP.
+- `POST /backup-destinations/{id}/test` checks S3 reachability (SFTP: writes, renames and removes a small file) and, for an encrypted destination, round-trips a
   canary through gpg on an online server; the result has `encryption: "OK" | "FAILED" | "SKIPPED"`.
 - `DELETE /backup-destinations/{id}` returns 409 while an encrypted destination still has successful backups; pass
   `?discardBackups=true` to confirm that the key will be destroyed.

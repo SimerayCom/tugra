@@ -11,6 +11,7 @@ const SECRET_MARKERS: readonly RegExp[] = [
   /\|\s*base64 -d\s*>/, // a secret (or a payload that may hold one) written to a file: `printf %s '<b64>' | base64 -d > "$sd/token"` or to a literal path
   /\b(?:PGPASSWORD|MYSQL_PWD|REDISCLI_AUTH|RESTIC_PASSWORD|AWS_SECRET_ACCESS_KEY|AWS_ACCESS_KEY_ID)\b/,
   /\bMC_HOST_\w+=/, // object-store credentials in the userinfo of a URL
+  /\bhostpubsha256 = "/, // the curl config of an SFTP backup destination: its password or private key
   /(?:^|[\s'"])-e\s+'?[A-Za-z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|PASSPHRASE|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY)[A-Za-z0-9_]*=/i, // docker run -e SOME_PASSWORD=…
   /\b[A-Z0-9_]*(?:ROOT_PASSWORD|_PASSWORD|_SECRET|_TOKEN)=/, // POSTGRES_PASSWORD=…, MARIADB_ROOT_PASSWORD=…
   /\bdocker swarm join\b|--token\b/, // a swarm join token, a Cloudflare tunnel connector token

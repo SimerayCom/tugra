@@ -9,6 +9,7 @@ import {
   OnModuleDestroy,
   UnprocessableEntityException,
 } from "@nestjs/common";
+import { destinationSecrets } from "./destination";
 import { Database, DbStatus, Restore, RestoreKind, RestoreStatus } from "@prisma/client";
 import { z } from "zod";
 import { PrismaService } from "../prisma/prisma.service";
@@ -435,7 +436,7 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
     const reap = await this.databases.reapRecoveryTarget(target, actor);
     const prefix = `${step}: ${hint}${reapNote(reap)} `;
     // Keep the END of the output (the final FATAL line is the useful one); the prefix never displaces it.
-    const scrubbed = scrubRunOutput(output ?? "", [password, ctx.dest.s3?.accessKey, ctx.dest.s3?.secretKey, ctx.dest.encryption?.key]);
+    const scrubbed = scrubRunOutput(output ?? "", [password, ...destinationSecrets(ctx.dest)]);
     const room = Math.max(0, TAIL_CAP - prefix.length);
     const tail = `${prefix}${scrubbed.length > room ? scrubbed.slice(-room) : scrubbed}`.trim();
     await this.prisma.restore

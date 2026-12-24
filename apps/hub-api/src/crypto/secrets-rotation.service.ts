@@ -10,7 +10,7 @@ import { CryptoService, SecretsKeyUnavailableError } from "./crypto.service";
  */
 export const ENCRYPTED_COLUMNS: ReadonlyArray<{ model: string; columns: string[] }> = [
   { model: "user", columns: ["twoFaSecret"] },
-  { model: "backupDestination", columns: ["s3AccessKey", "s3SecretKey", "encryptionKey"] },
+  { model: "backupDestination", columns: ["s3AccessKey", "s3SecretKey", "sftpPassword", "sftpPrivateKey", "encryptionKey"] },
   { model: "sharedVariable", columns: ["valueEnc"] },
   { model: "projectVariable", columns: ["valueEnc"] },
   { model: "environmentVariable", columns: ["valueEnc"] },
@@ -42,7 +42,7 @@ export const NON_ENC_CIPHERTEXT_COLUMNS: Readonly<Record<string, string[]>> = {
   user: ["twoFaSecret"],
   application: ["webhookSecret"],
   database: ["credentials"],
-  backupDestination: ["s3AccessKey", "s3SecretKey", "encryptionKey"],
+  backupDestination: ["s3AccessKey", "s3SecretKey", "sftpPassword", "sftpPrivateKey", "encryptionKey"],
 };
 
 /**

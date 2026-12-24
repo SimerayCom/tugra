@@ -25,11 +25,14 @@ import {
   DestinationsService,
   DestinationTestResultSchema,
   DestinationViewSchema,
+  SftpHostKeyResultSchema,
 } from "./destinations.service";
 import {
   CreateDestinationInput,
   CreateDestinationSchema,
   DeleteDestinationQuerySchema,
+  SftpHostKeyInput,
+  SftpHostKeySchema,
   UpdateDestinationInput,
   UpdateDestinationSchema,
 } from "./dto";
@@ -58,6 +61,17 @@ export class DestinationsController {
     @Body(new ZodValidationPipe(CreateDestinationSchema)) body: CreateDestinationInput,
   ) {
     return this.destinations.create(user.userId, body);
+  }
+
+  @Post("sftp-host-key")
+  @HttpCode(200)
+  @ApiZodBody(SftpHostKeySchema)
+  @ApiZodResponse(SftpHostKeyResultSchema)
+  sftpHostKey(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(SftpHostKeySchema)) body: SftpHostKeyInput,
+  ) {
+    return this.destinations.readSftpHostKey(user.userId, body);
   }
 
   @Get(":id")

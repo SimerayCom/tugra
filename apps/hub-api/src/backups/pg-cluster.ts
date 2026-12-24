@@ -18,6 +18,7 @@ import { dbContainerName } from "../databases/database-script";
 import { GPG_DECRYPT, GPG_ENCRYPT, gpgKeyExport } from "./gpg-key";
 import { mcHostEnv, mcTarget, type DestinationSpec } from "./destination";
 import { boundedRun } from "./bounded-run";
+import { sftpCat, sftpCommit, sftpList, sftpSize, sftpStore } from "./sftp-script";
 import { CONTROL_TIMEOUT_LINE } from "./control-timeout";
 
 /** The line a script prints for the size of what it stored (see backup-size.ts). */
@@ -158,6 +159,25 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
       ...manifestLines(),
       ...boundedRun(`${env} $__t120 bash -o pipefail -c ${shq(`printf '%s\\n' "$__man"${enc} | mc --quiet pipe ${mcTarget(dest.s3, nsId, clusterManifestName(filename, dest))}`)}`, { quiet: true }),
     );
+  } else if (dest.type === "SFTP" && dest.sftp) {
+    const sftp = dest.sftp;
+    const dir = `${nsId}/${clusterDir(filename)}`;
+    const store = (key: string, producer: string, maxSec: number | null = null) => [...boundedRun(sftpStore(sftp, key, producer, maxSec), { quiet: true }), ...boundedRun(sftpCommit(sftp, key), { quiet: true })];
+    lines.push(
+      ...enumerateDbsLines(db),
+      `for __d in $__dbs; do`,
+      `  ${NAME_GUARD}`,
+      ...(marks ? [`  ${marks.start}`] : []),
+      ...store(`${dir}/$__d${dumpSuffix(dest)}`, dump),
+      ...(marks ? [`  ${marks.end}`] : []),
+      `done`,
+      ...(marks ? [marks.start] : []),
+      ...store(`${dir}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}`, globals),
+      ...(marks ? [marks.end] : []),
+      // the manifest comes last, as for every destination
+      ...manifestLines(),
+      ...store(`${nsId}/${clusterManifestName(filename, dest)}`, `printf '%s\\n' "$__man"${enc}`, 120),
+    );
   } else {
     const main = `/etc/tugra/backups/${nsId}/${filename}`;
     const dir = `${main}.d`;
@@ -216,6 +236,10 @@ export function pgClusterRestorePreflightLines(storageDbId: string, filename: st
     // the whole read — the transfer AND the decryption — is one bounded call
     readManifest = `${env} $__t30 bash -o pipefail -c ${shq(`mc cat ${mcTarget(dest.s3, storageDbId, manifest)}${dec}`)}`;
     listSidecars = `__fs=$(${env} $__t30 mc ls ${dir}/ 2>&1) || ${abort("could not list the databases stored beside the backup")}; __fs=$(printf '%s\\n' "$__fs" | awk 'NF{print $NF}' | sed 's#/$##')`;
+  } else if (dest.type === "SFTP" && dest.sftp) {
+    present = [`__names=$(${sftpList(dest.sftp, storageDbId, { maxSec: 30 })}) || ${abort("could not list the folder the backup is stored in")}`];
+    readManifest = `${sftpCat(dest.sftp, `${storageDbId}/${manifest}`, 30)}${dec}`;
+    listSidecars = `__fs=$(${sftpList(dest.sftp, `${storageDbId}/${clusterDir(filename)}`, { maxSec: 30 })}) || ${abort("could not list the databases stored beside the backup")}`;
   } else {
     const root = `/etc/tugra/backups/${storageDbId}`;
     present = [`__names=$($__t30 ls -1 ${shq(root)} 2>/dev/null) || ${abort("could not list the folder the backup is stored in")}`];
@@ -289,7 +313,9 @@ export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filen
   const source =
     dest.type === "S3" && dest.s3
       ? `${mcHostEnv(dest.s3)} mc cat ${mcTarget(dest.s3, storageDbId, clusterDir(filename))}/"$__f"`
-      : `cat ${shq(`/etc/tugra/backups/${storageDbId}/${clusterDir(filename)}`)}/"$__f"`;
+      : dest.type === "SFTP" && dest.sftp
+        ? sftpCat(dest.sftp, `${storageDbId}/${clusterDir(filename)}/$__f`)
+        : `cat ${shq(`/etc/tugra/backups/${storageDbId}/${clusterDir(filename)}`)}/"$__f"`;
   lines.push(
     `for __d in $__mdbs; do`,
     `  __f="$__d${suffix}"`,
@@ -385,6 +411,14 @@ export function backupSizeLines(nsId: string, filename: string, dest: Destinatio
       lines.push(
         `__lst=$(${env} $__to mc ls --json --recursive ${mcTarget(dest.s3, nsId, clusterDir(filename))}/ 2>/dev/null) || __ok=0`,
         ...sum("__lst", `$(printf '%s\\n' "$__lst" | grep -Eo '"size": *[0-9]+' | grep -Eo '[0-9]+' || true)`),
+      );
+    }
+  } else if (dest.type === "SFTP" && dest.sftp) {
+    lines.push(`__main=$(${sftpSize(dest.sftp, `${nsId}/${filename}`)} 2>/dev/null || true)`);
+    if (cluster) {
+      lines.push(
+        `__lst=$(${sftpList(dest.sftp, `${nsId}/${clusterDir(filename)}`, { long: true })} 2>/dev/null) || __ok=0`,
+        ...sum("__lst", `$(printf '%s\\n' "$__lst" | awk '$1 ~ /^-/ { print $5 }')`),
       );
     }
   } else {

@@ -8,6 +8,7 @@
 import { mcHostEnv, mcTarget, type DestinationSpec } from "./destination";
 import { GPG_DECRYPT, GPG_ENCRYPT, gpgKeyExport } from "./gpg-key";
 import { clusterDir } from "./pg-cluster";
+import { sftpCat, sftpCommit, sftpExists, sftpStore } from "./sftp-script";
 
 const shq = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
 
@@ -28,6 +29,10 @@ export function companionObject(dest: DestinationSpec, nsId: string, filename: s
     const env = mcHostEnv(dest.s3);
     return { exists: `${env} mc stat ${target} >/dev/null 2>&1`, cat: `${env} mc cat ${target}`, stored };
   }
+  if (dest.type === "SFTP" && dest.sftp) {
+    const key = `${nsId}/${clusterDir(filename)}/${stored}`;
+    return { exists: `${sftpExists(dest.sftp, key)} >/dev/null 2>&1`, cat: sftpCat(dest.sftp, key), stored };
+  }
   const path = `/etc/tugra/backups/${nsId}/${clusterDir(filename)}/${stored}`;
   return { exists: `[ -f ${shq(path)} ]`, cat: `cat ${shq(path)}`, stored };
 }
@@ -42,6 +47,9 @@ export function companionUploadLines(dest: DestinationSpec, nsId: string, filena
   if (dest.type === "S3" && dest.s3) {
     const target = `${mcTarget(dest.s3, nsId, clusterDir(filename))}/${stored}`;
     lines.push(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${producer} | gzip${enc} | mc --quiet pipe ${target}`)}`);
+  } else if (dest.type === "SFTP" && dest.sftp) {
+    const key = `${nsId}/${clusterDir(filename)}/${stored}`;
+    lines.push(sftpStore(dest.sftp, key, `${producer} | gzip${enc}`), sftpCommit(dest.sftp, key));
   } else {
     const dir = `/etc/tugra/backups/${nsId}/${clusterDir(filename)}`;
     // a companion holds password hashes: a private directory and a private file, whatever the host's umask and whether or not the dump is encrypted

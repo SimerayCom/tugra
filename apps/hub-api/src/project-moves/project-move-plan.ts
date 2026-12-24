@@ -45,6 +45,8 @@ export interface PlanDb {
   serverId: string;
   status: string;
   backupDestinationId: string | null;
+  /** Its backup storage is an SFTP server, which a move cannot carry data through. */
+  sftpStorage?: boolean;
   extraVolumes: number;
   pitrEnabled: boolean;
   /** Ids of apps outside this project that are linked to it. */
@@ -187,7 +189,7 @@ export function planProjectMove(input: PlanInput): Plan {
       continue;
     }
     if (!input.backupEngines.has(d.engine)) block({ code: "db_engine_unsupported", ref: d.name });
-    if (!d.backupDestinationId) block({ code: "db_needs_s3_destination", ref: d.name });
+    if (!d.backupDestinationId || d.sftpStorage) block({ code: "db_needs_s3_destination", ref: d.name });
     // the extra volumes travel with the database: copied volume by volume while it is stopped, after its data was restored
     if (d.extraVolumes > 0) warnings.push({ code: "db_extra_volumes_carried", ref: d.name });
     if (d.outsideLinkedApps.some((id) => !inProject.has(id))) block({ code: "db_linked_outside", ref: d.name });

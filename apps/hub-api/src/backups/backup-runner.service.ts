@@ -1,4 +1,5 @@
 import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { destinationSecrets } from "./destination";
 import { randomBytes } from "crypto";
 import { Backup, Database, Restore, RestoreKind, RestoreStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -300,7 +301,7 @@ export class BackupRunnerService {
     } catch {
       /* undecryptable creds → the dump below fails and is recorded; nothing to redact */
     }
-    const secrets = [dbPassword, dest.s3?.accessKey, dest.s3?.secretKey, dest.encryption?.key];
+    const secrets = [dbPassword, ...destinationSecrets(dest)];
     const startedAt = Date.now();
     let succeeded = false;
     let errorText = "";

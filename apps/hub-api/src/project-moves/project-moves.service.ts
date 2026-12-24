@@ -124,6 +124,9 @@ export class ProjectMovesService {
     const dbIds = dbRows.map((d) => d.id);
     const links = await this.prisma.appDatabaseLink.findMany({ where: { OR: [{ appId: { in: appIds } }, { databaseId: { in: dbIds } }] }, select: { appId: true, databaseId: true } });
     const apps: PlanApp[] = appRows.map((a) => ({ id: a.id, name: a.name, serverId: a.serverId, status: a.status, clusterId: a.clusterId, linkedDbIds: links.filter((l) => l.appId === a.id).map((l) => l.databaseId) }));
+    const storageIds = dbRows.map((d) => d.backupDestinationId).filter((x): x is string => !!x);
+    const storages = storageIds.length ? await this.prisma.backupDestination.findMany({ where: { id: { in: storageIds } }, select: { id: true, type: true } }) : [];
+    const sftp = new Set(storages.filter((d) => d.type === "SFTP").map((d) => d.id));
     const dbs: PlanDb[] = dbRows.map((d) => ({
       id: d.id,
       name: d.name,
@@ -131,6 +134,7 @@ export class ProjectMovesService {
       serverId: d.serverId,
       status: d.status,
       backupDestinationId: d.backupDestinationId,
+      ...(d.backupDestinationId && sftp.has(d.backupDestinationId) ? { sftpStorage: true } : {}),
       extraVolumes: Array.isArray(d.volumes) ? d.volumes.length : 0,
       pitrEnabled: d.pitrEnabled,
       outsideLinkedApps: links.filter((l) => l.databaseId === d.id && !appIds.includes(l.appId)).map((l) => l.appId),

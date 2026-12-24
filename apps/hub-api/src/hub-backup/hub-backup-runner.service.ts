@@ -7,10 +7,10 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
 import { BackupRunnerService } from "../backups/backup-runner.service";
 import { newSizeNonce, resolveRunSize } from "../backups/backup-size";
-import { backupPath, buildDeleteBackupScript, scrubRestoreOutput } from "../backups/backup-script";
-import { objectKey, type DestinationSpec } from "../backups/destination";
+import { backupPath, buildDeleteBackupScript } from "../backups/backup-script";
+import { destinationSecrets, objectKey, type DestinationSpec } from "../backups/destination";
 import { GIB, planRetention } from "../backups/retention";
-import { gpgMissingTail } from "../backups/backup-script";
+import { gpgMissingTail, scrubRunOutput } from "../backups/backup-script";
 import {
   HUB_NS,
   buildHubBackupScript,
@@ -91,6 +91,7 @@ export class HubBackupRunnerService {
     let succeeded = false;
     let errorText = "";
     let sizeBytes: bigint | null = null;
+    const secrets = [passphrase, ...destinationSecrets(dest)];
     try {
       const sizeNonce = newSizeNonce();
       const r = await this.agentWs.sendCommand(local.id, buildHubBackupScript(target, filename, dest, sizeNonce), "backup", HUB_BACKUP_TIMEOUT_MS);
@@ -111,13 +112,13 @@ export class HubBackupRunnerService {
       }
       await this.prisma.hubBackup.update({
         where: { id: row.id },
-        data: { status: succeeded ? "SUCCESS" : "FAILED", sizeBytes, errorTail: succeeded ? null : gpgMissingTail(r.output, r.exitCode, true, [passphrase]) ?? scrubRestoreOutput(r.output), completedAt: new Date() },
+        data: { status: succeeded ? "SUCCESS" : "FAILED", sizeBytes, errorTail: succeeded ? null : gpgMissingTail(r.output, r.exitCode, true, secrets) ?? scrubRunOutput(r.output, secrets), completedAt: new Date() },
       });
     } catch (e) {
       // Dump may have run (exit 0) but persisting threw → the row is FAILED now, so force succeeded=false.
       succeeded = false;
       errorText = e instanceof Error ? e.message : String(e);
-      await this.prisma.hubBackup.update({ where: { id: row.id }, data: { status: "FAILED", errorTail: scrubRestoreOutput(errorText), completedAt: new Date() } });
+      await this.prisma.hubBackup.update({ where: { id: row.id }, data: { status: "FAILED", errorTail: scrubRunOutput(errorText, secrets), completedAt: new Date() } });
     }
     await this.audit.log({ actor, action: "hub.backup", target: "hub" });
     const ctx = {
@@ -132,7 +133,7 @@ export class HubBackupRunnerService {
       .fireForEvent(
         local.teamId,
         succeeded ? "backup_success" : "backup_failed",
-        succeeded ? { ...ctx, sizeBytes: sizeBytes != null ? sizeBytes.toString() : "" } : { ...ctx, errorTail: scrubRestoreOutput(errorText) },
+        succeeded ? { ...ctx, sizeBytes: sizeBytes != null ? sizeBytes.toString() : "" } : { ...ctx, errorTail: scrubRunOutput(errorText, secrets) },
       )
       .catch(() => undefined);
     return (await this.prisma.hubBackup.findUnique({ where: { id: row.id } })) as HubBackup;

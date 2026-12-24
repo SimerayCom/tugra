@@ -413,6 +413,16 @@ describe("VolumeBackupsService — app move interplay", () => {
     await expect(mk({ backup: { hostServerId: null } }).service.restore("u1", "a1", "vb1")).resolves.toBeUndefined();
   });
 
+  it("an SFTP backup is off the box: restored after a server move, and not flagged as stranded", async () => {
+    const sftp = { host: "h", port: 22, username: "u", password: "p", privateKey: "", path: "b", hostKey: "h".repeat(43) };
+    const t = mk({ backup: { hostServerId: "s1", destinationId: "d2" }, dest: { type: "SFTP", sftp, encryption: { enabled: false, key: "" } } as never });
+    await expect(t.service.restore("u1", "a1", "vb1")).resolves.toBeUndefined();
+    const prisma = (t.service as unknown as { prisma: { volumeBackup: { findMany: jest.Mock }; backupDestination: { findMany: jest.Mock } } }).prisma;
+    prisma.volumeBackup.findMany.mockResolvedValue([{ id: "s", appId: "a1", volumeName: "data", status: "SUCCESS", filename: "s", sizeBytes: null, destinationId: "d2", hostServerId: "s1", createdBy: "u", createdAt: new Date(), completedAt: null, exitCode: 0, durationMs: 1, errorTail: null }]);
+    prisma.backupDestination.findMany.mockResolvedValue([{ id: "d2", type: "SFTP" }]);
+    expect((await t.service.list("u1", "a1"))[0].onOtherServer).toBe(false);
+  });
+
   it("the list view flags a stranded LOCAL backup (onOtherServer) and leaves S3 / unstamped rows alone", async () => {
     const t = mk();
     const prisma = (t.service as unknown as { prisma: { volumeBackup: { findMany: jest.Mock }; backupDestination: { findMany: jest.Mock } } }).prisma;

@@ -10,6 +10,7 @@
  * Everything here runs over the existing opaque "backup" agent capability — no Go-agent change.
  */
 
+import { sftpNotSupported } from "./destination-key-error";
 import { type DestinationSpec } from "./destination";
 import { buildDumpUploadScript } from "./backup-script";
 import { walHostDir } from "../databases/database-script";
@@ -94,6 +95,7 @@ export function buildWalListScript(dbId: string): string {
  * cause is captured for the alert, and a shipped one's is dropped (see `quiet`).
  */
 export function buildWalShipScript(dbId: string, names: string[], dest: DestinationSpec): string {
+  if (dest.type === "SFTP") throw sftpNotSupported("point-in-time recovery");
   const spoolDir = walHostDir(dbId);
   const blocks = names.map((name) => {
     const spoolPath = `${spoolDir}/${name}`;

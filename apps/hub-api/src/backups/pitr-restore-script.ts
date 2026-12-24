@@ -10,6 +10,7 @@
  *   from the base tar → start the container in recovery (database-script recovery args) → wait for promote.
  */
 
+import { sftpNotSupported } from "./destination-key-error";
 import {
   type DbCredentials,
   type DbSpec,
@@ -154,6 +155,7 @@ export function recoverableWindow(picks: ReadonlyArray<BasePick>): { earliest: D
  * glob and rejects symlinks/metacharacters (as the spool list does); S3 uses `mc ls --json`. Read-only.
  */
 export function buildWalObjectListScript(srcId: string, dest: DestinationSpec, opts: { after?: string; limit?: number } = {}): string {
+  if (dest.type === "SFTP") throw sftpNotSupported("point-in-time recovery");
   const limit = Math.max(1, Math.min(opts.limit ?? WAL_LIST_PAGE, WAL_LIST_PAGE));
   const after = opts.after ?? "";
   const ns = walNs(srcId);
@@ -274,6 +276,7 @@ export function buildPitrPrepareScript(newId: string, image: string, segments: n
  * is one marker per segment; per-segment stderr is silenced (64KB cap) — the hub names the failed segment.
  */
 export function buildWalStageScript(srcId: string, newId: string, names: ReadonlyArray<string>, dest: DestinationSpec): string {
+  if (dest.type === "SFTP") throw sftpNotSupported("point-in-time recovery");
   const dir = walRestoreHostDir(newId);
   const lines: string[] = [];
   if (dest.type === "S3" && dest.s3) lines.push(MC_INSTALL);
@@ -336,6 +339,7 @@ export function buildPitrSeedScript(
   expectedStartSeg: string,
   layout?: PitrDataLayout,
 ): string {
+  if (dest.type === "SFTP") throw sftpNotSupported("point-in-time recovery");
   const vol = dbVolumeName(newDb);
   const { mount, pgdata } = layout ?? pitrDataLayout({ engine: "POSTGRES" });
   // A parent-mount layout takes PGDATA from the image the helper container runs ($PGDATA is part of its environment); a fixed layout writes it literally.
@@ -458,6 +462,7 @@ export function walGcCandidates(objects: ReadonlyArray<{ name: string }>, cutoff
 /** Delete the given WAL objects (already allow-list-validated by the caller) at the destination, best-effort per
  *  object, one marker each; `TUGRA_WAL_GC n=<deleted>` trails. Idempotent (a missing object is a no-op). */
 export function buildWalDeleteScript(srcId: string, names: ReadonlyArray<string>, dest: DestinationSpec): string {
+  if (dest.type === "SFTP") throw sftpNotSupported("point-in-time recovery");
   const lines: string[] = ["n=0"];
   if (dest.type === "S3" && dest.s3) lines.push(MC_INSTALL);
   for (const name of names) {

@@ -6,7 +6,7 @@ import { hubBackupPassphrase } from "../hub-backup/hub-backup-script";
 /**
  * The destination-key manifest: every ENCRYPTED destination's data key (plaintext) so backups stay decryptable
  * after losing the hub, plus the .env-derived hub-backup passphrase. Treat like the .env. It deliberately holds
- * NO S3 credentials. Used by the owner-only sealed export and by the host-side DR-bundle exporter.
+ * NO S3 or SFTP credentials. Used by the owner-only sealed export and by the host-side DR-bundle exporter.
  */
 export interface KeyManifest {
   v: 1;
@@ -18,6 +18,8 @@ export interface KeyManifest {
     teamId: string;
     type: string;
     s3: { bucket: string | null; endpoint: string | null; region: string | null; prefix: string | null } | null;
+    /** Only on an SFTP destination: where its backups are (no password or key). */
+    sftp?: { host: string | null; port: number | null; username: string | null; path: string | null };
     encryption: { cipher: "gpg-symmetric-AES256"; passphrase: string; sha256: string };
   }[];
   hubBackup: { cipher: "gpg-symmetric-AES256"; passphrase: string };
@@ -52,6 +54,7 @@ export async function buildKeyManifest(
         d.type === "S3"
           ? { bucket: d.s3Bucket, endpoint: d.s3Endpoint, region: d.s3Region, prefix: d.s3Prefix }
           : null,
+      ...(d.type === "SFTP" ? { sftp: { host: d.sftpHost, port: d.sftpPort, username: d.sftpUsername, path: d.sftpPath } } : {}),
       encryption: {
         cipher: "gpg-symmetric-AES256",
         passphrase,

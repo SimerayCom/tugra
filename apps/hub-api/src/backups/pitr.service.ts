@@ -10,6 +10,7 @@ import {
   OnModuleDestroy,
   UnprocessableEntityException,
 } from "@nestjs/common";
+import { sftpNotSupported } from "./destination-key-error";
 import { Database, DbStatus } from "@prisma/client";
 import { z } from "zod";
 import { PrismaService } from "../prisma/prisma.service";
@@ -44,7 +45,7 @@ export const PitrStatusSchema = z.object({
   /** OFF = archiving off · ARMING = enable in progress / unverified (flag on, no stamp) · ACTIVE = verified. */
   state: z.enum(["OFF", "ARMING", "ACTIVE"]),
   enabledAt: z.date().nullable(),
-  destinationType: z.enum(["LOCAL", "S3"]),
+  destinationType: z.enum(["LOCAL", "S3", "SFTP"]),
   /** True when ACTIVE but no SUCCESS base backup exists since enabling — WAL alone cannot anchor a recovery. */
   needsBaseBackup: z.boolean(),
 });
@@ -119,6 +120,7 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
     const snap = await this.load(userId, id);
     if ((snap.engine as DbEngine) !== "POSTGRES") throw new BadRequestException("PITR is supported only for Postgres");
     if (snap.pitrEnabled && snap.pitrEnabledAt) return this.view(snap); // ACTIVE → idempotent
+    await this.refuseSftp(snap);
     if (this.databases.isUnderMaintenance(id)) throw new ConflictException(IN_PROGRESS);
     // Reachability + capabilities BEFORE any mutation: the recreate needs 'database'; the shipper that drains the
     // spool needs 'backup' — enabling without it would arm archiving with nothing draining it.
@@ -134,6 +136,7 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
     try {
       const db = await this.reload(id);
       if (!db || (db.pitrEnabled && db.pitrEnabledAt)) throw new ConflictException(CHANGED);
+      await this.refuseSftp(db); // the destination may have changed before the lock was taken
       const spec = this.runner.toSpec(db);
 
       if (db.pitrEnabled && !db.pitrEnabledAt) {
@@ -382,6 +385,13 @@ export class PitrService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   // ── internals ──
+
+  /** WAL shipping and replay do not work with SFTP: refused before anything is touched. */
+  private async refuseSftp(db: Database): Promise<void> {
+    if (!db.backupDestinationId) return;
+    const d = await this.prisma.backupDestination.findUnique({ where: { id: db.backupDestinationId }, select: { type: true } });
+    if (d?.type === "SFTP") throw sftpNotSupported("point-in-time recovery");
+  }
 
   /** The shared enable tail: graceful stop → recreate WITH archiving → verify → stamp; any failure rolls back. */
   private async finishArming(db: Database, actor: string, spec: DbSpec): Promise<void> {

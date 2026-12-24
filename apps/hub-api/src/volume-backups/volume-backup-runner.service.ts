@@ -1,4 +1,5 @@
 import { ConflictException, Injectable, Logger } from "@nestjs/common";
+import { destinationSecrets } from "../backups/destination";
 import { Application, VolumeBackup } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -146,7 +147,7 @@ export class VolumeBackupRunnerService {
     const failedVols: string[] = [];
     let totalSize = 0n;
     // Everything the run was handed that must never reach the persisted/notified output.
-    const secrets = [dest.s3?.accessKey, dest.s3?.secretKey, dest.encryption?.key];
+    const secrets = destinationSecrets(dest);
 
     for (const v of vols) {
       const ts = new Date().toISOString().replace(/[:.]/g, "-");

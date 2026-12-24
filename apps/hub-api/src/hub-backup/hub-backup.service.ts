@@ -1,11 +1,14 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { randomBytes } from "node:crypto";
 import { HubBackup } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
 import { BackupRunnerService } from "../backups/backup-runner.service";
-import { buildDeleteBackupScript, buildDestinationTestScript } from "../backups/backup-script";
+import { buildDeleteBackupScript, buildDestinationTestScript, scrubRunOutput } from "../backups/backup-script";
+import { destinationSecrets, isOffServerType } from "../backups/destination";
+import { sftpTestScript } from "../backups/sftp-script";
 import { HUB_NS } from "./hub-backup-script";
 import { HubBackupRunnerService } from "./hub-backup-runner.service";
 import { HubBackupSchedulerService } from "./hub-backup-scheduler.service";
@@ -80,8 +83,8 @@ export class HubBackupService {
       maxSizeGb: cfg?.maxSizeGb ?? null,
       destinationId: cfg?.destinationId ?? null,
       extraDestinationId: cfg?.extraDestinationId ?? null,
-      // off-box = an S3-compatible destination; a LOCAL destination is the same disk
-      offBox: dest?.type === "S3",
+      // off-box = an S3-compatible or SFTP destination; a LOCAL destination is the same disk
+      offBox: isOffServerType(dest?.type),
       drillEnabled,
       drill: { last: lastDrill ?? null, overdue },
       deadman: await this.deadman.get(),
@@ -132,6 +135,10 @@ export class HubBackupService {
   async testDestination(destinationId: string | null): Promise<{ ok: boolean; output: string }> {
     const local = await this.requireLocal();
     const spec = await this.backups.destinationSpecById(destinationId);
+    if (spec.type === "SFTP" && spec.sftp) {
+      const t = await this.agentWs.sendCommand(local.id, sftpTestScript(spec.sftp, randomBytes(6).toString("hex")), "backup", 90_000, undefined, undefined, { sensitive: true });
+      return { ok: t.exitCode === 0, output: scrubRunOutput(t.output, destinationSecrets(spec)).slice(-2000) };
+    }
     if (spec.type !== "S3" || !spec.s3) return { ok: true, output: "LOCAL destination — nothing to test" };
     const r = await this.agentWs.sendCommand(local.id, buildDestinationTestScript(spec.s3), "backup", 60_000);
     return { ok: r.exitCode === 0, output: r.output.slice(-2000) };

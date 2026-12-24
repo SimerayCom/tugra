@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { destinationSecrets } from "../backups/destination";
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -28,7 +29,7 @@ export interface SnapshotView {
     destinationId: string | null;
     destinationName: string | null;
     /** `LOCAL` = the target server's own disk (the UI warns: it is lost with that disk). */
-    destinationType: "S3" | "LOCAL";
+    destinationType: "S3" | "SFTP" | "LOCAL";
     items: Array<{ id: string | null; kind: "database" | "volume"; name: string | null; status: "SUCCESS" | "FAILED"; sizeBytes: string | null; error: string | null }>;
     keepDays: number;
     capturedAt: string | null;
@@ -36,7 +37,7 @@ export interface SnapshotView {
     restoredAt: string | null;
     note: string | null;
   } | null;
-  destinations: Array<{ id: string; name: string; type: "S3" | "LOCAL" }>;
+  destinations: Array<{ id: string; name: string; type: "S3" | "SFTP" | "LOCAL" }>;
 }
 
 /**
@@ -69,7 +70,7 @@ export class SnapshotService {
     const run = await this.runs.get(actor, runId); // authorization
     const snap = await this.prisma.migrationSnapshot.findUnique({ where: { runId: run.id } });
     const dests = await this.prisma.backupDestination.findMany({ where: { teamId: run.teamId }, select: { id: true, name: true, type: true }, orderBy: { name: "asc" } });
-    const destinations = dests.map((d) => ({ id: d.id, name: d.name, type: d.type as "S3" | "LOCAL" }));
+    const destinations = dests.map((d) => ({ id: d.id, name: d.name, type: d.type as "S3" | "SFTP" | "LOCAL" }));
     if (!snap) return { snapshot: null, destinations };
     const dest = snap.destinationId ? dests.find((d) => d.id === snap.destinationId) : undefined;
     const items = (Array.isArray(snap.items) ? (snap.items as unknown as SnapshotItem[]) : []).map((i) => ({ id: i.rowId, kind: i.kind, name: i.volume ? `${i.name ?? i.ref} / ${i.volume}` : i.name, status: i.status, sizeBytes: i.sizeBytes, error: i.error }));
@@ -78,7 +79,7 @@ export class SnapshotService {
         status: snap.status as SnapshotStatus,
         destinationId: snap.destinationId,
         destinationName: dest?.name ?? null,
-        destinationType: snap.destinationId && dest?.type === "S3" ? "S3" : "LOCAL",
+        destinationType: snap.destinationId && (dest?.type === "S3" || dest?.type === "SFTP") ? dest.type : "LOCAL",
         items,
         keepDays: SNAPSHOT_TTL_DAYS,
         capturedAt: snap.capturedAt?.toISOString() ?? null,
@@ -192,7 +193,7 @@ export class SnapshotService {
     const filename = backupFilename(db.engine as DbEngine, ts, dest);
     const key = dest.type === "S3" && dest.s3 ? objectKey(dest.s3, db.id, filename) : null;
     const row = await this.prisma.backup.create({ data: { databaseId: db.id, status: "RUNNING", filename, path: backupPath(db.id, filename), destinationId: snap.destinationId, objectKey: key, format: db.engine === "POSTGRES" ? 1 : null, createdBy: CREATED_BY(snap.runId) } });
-    const secrets = [dest.s3?.accessKey, dest.s3?.secretKey, dest.encryption?.key];
+    const secrets = destinationSecrets(dest);
     const base = { kind: "database" as const, ref: db.id, name: db.name, rowId: row.id };
     try {
       const r = await this.agentWs.sendCommand(db.serverId, buildBackupScript(this.backups.toSpec(db), filename, dest), "backup", DB_TIMEOUT_MS);
@@ -213,7 +214,7 @@ export class SnapshotService {
     const filename = volumeBackupFilename(ts, dest);
     const key = dest.type === "S3" && dest.s3 ? objectKey(dest.s3, `${app.id}/${volume}`, filename) : null;
     const row = await this.prisma.volumeBackup.create({ data: { appId: app.id, volumeName: volume, status: "RUNNING", filename, path: volumeBackupPath(app.id, volume, filename), destinationId: snap.destinationId, objectKey: key, createdBy: CREATED_BY(snap.runId) } });
-    const secrets = [dest.s3?.accessKey, dest.s3?.secretKey, dest.encryption?.key];
+    const secrets = destinationSecrets(dest);
     const base = { kind: "volume" as const, ref: app.id, volume, name: app.name, rowId: row.id };
     try {
       const r = await this.agentWs.sendCommand(app.serverId, buildVolumeBackupScript(app.id, volume, appVolumeName(app as never, volume), filename, dest), "backup", VOLUME_TIMEOUT_MS);

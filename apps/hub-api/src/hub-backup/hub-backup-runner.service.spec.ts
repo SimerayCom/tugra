@@ -11,7 +11,7 @@ import { sized } from "../backups/size-fixture";
 
 const LOCAL = { id: "s-local", teamId: "t1", isLocal: true, capabilities: ["backup"] };
 
-function make(sendCommand: jest.Mock, over: { local?: unknown; cfg?: unknown } = {}) {
+function make(sendCommand: jest.Mock, over: { local?: unknown; cfg?: unknown; dest?: unknown } = {}) {
   const created = { id: "hb1", status: "RUNNING", filename: "f", createdAt: new Date() };
   const hubBackup = {
     updateMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -32,7 +32,7 @@ function make(sendCommand: jest.Mock, over: { local?: unknown; cfg?: unknown } =
   const agentWs = { sendCommand } as unknown as AgentWsServer;
   const fireForEvent = jest.fn().mockResolvedValue(undefined);
   const notifications = { fireForEvent } as unknown as NotificationsService;
-  const backups = { destinationSpecById: jest.fn().mockResolvedValue(LOCAL_DEST) } as unknown as BackupRunnerService;
+  const backups = { destinationSpecById: jest.fn().mockResolvedValue(over.dest ?? LOCAL_DEST) } as unknown as BackupRunnerService;
   const config = { get: (k: string) => (k === "DATABASE_URL" ? "postgresql://tugra:p@postgres:5432/tugra" : "SECRET_KEY_1234567890") } as unknown as ConfigService;
   return { svc: new HubBackupRunnerService(prisma, audit, agentWs, notifications, backups, config), fireForEvent, hubBackup };
 }
@@ -59,6 +59,13 @@ describe("HubBackupRunnerService.runBackup", () => {
     await svc.runBackup("u1");
     expect(hubBackup.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }));
     expect(fireForEvent).toHaveBeenCalledWith("t1", "backup_failed", expect.objectContaining({ dbId: "hub" }));
+  });
+
+  it("scrubs an SFTP destination's password from what a failed run stores and sends", async () => {
+    const sftp = { host: "h", port: 22, username: "u", password: "sftp-secret-pw", privateKey: "", path: "p", hostKey: "h".repeat(43) };
+    const { svc, fireForEvent, hubBackup } = make(jest.fn().mockResolvedValue({ exitCode: 1, output: "refused sftp-secret-pw" }), { dest: { type: "SFTP", sftp, encryption: { enabled: false, key: "" } } });
+    await svc.runBackup("u1");
+    expect(JSON.stringify([hubBackup.update.mock.calls, fireForEvent.mock.calls])).not.toContain("sftp-secret-pw");
   });
 
   it("records FAILED without crashing when the agent throws", async () => {
