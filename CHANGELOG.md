@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.103] - 2026-12-24
+
 - **Security: hardened how deploy scripts handle app settings; update recommended.**
 - **Shared variables for a project or an environment.** Next to the team's own, a variable can apply to one project or to one environment of it. An app gets the team's, then its project's, then its environment's, and its own value always wins.
 - **Previews:** a preview with no deploy for a set number of hours is removed, and the next push brings it back (off by default). A preview can also be limited to pull or merge requests that carry a chosen label: adding the label deploys it, removing it takes the preview down.
