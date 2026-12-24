@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   mapCoolifyBuildPack,
   coolifyEngine,
@@ -509,9 +513,9 @@ describe("static site, redirect mode and redis conf (R18 / R19 / R48)", () => {
 
   it("a nixpacks/railpack app Coolify marks is_static becomes a STATIC build with its build command and output directory", () => {
     const a = mapApplication({ ...git, build_pack: "nixpacks", is_static: true, build_command: "npm run build", publish_directory: "/dist" }, ctx);
-    expect(a).toMatchObject({ kind: "git", buildPack: "static", publishDirectory: "/dist", buildCommand: "npm run build" });
+    expect(a).toMatchObject({ kind: "git", buildPack: "static", publishDirectory: "/dist", buildCommand: expect.stringMatching(/ && npm run build$/) });
     const input = foreignAppToCreateInput(a, {}, { serverId: "srv" });
-    expect(input).toMatchObject({ source: "GIT", buildType: "STATIC", buildCommand: "npm run build", outputDir: "dist" });
+    expect(input).toMatchObject({ source: "GIT", buildType: "STATIC", buildCommand: expect.stringMatching(/ && npm run build$/), outputDir: "dist" });
     expect(mapCoolifyBuildPack({ ...git, build_pack: "railpack", is_static: true })).toEqual({ kind: "git", buildPack: "static" });
   });
 
@@ -530,6 +534,47 @@ describe("static site, redirect mode and redis conf (R18 / R19 / R48)", () => {
     expect(at({ build_command: "npm run build", publish_directory: null })).toBe(".");
     expect(at({ publish_directory: null })).toBeUndefined(); // Nixpacks finds the build itself: Tugra must not publish the unbuilt sources
     expect(at({ publish_directory: "/" })).toBeUndefined();
+  });
+
+  // Nixpacks and Railpack install the dependencies before the build command; Tugra's static build runs the command alone
+  it("the build command of a static app carries the install step its source ran before it", () => {
+    const cmd = (row: object) => mapApplication({ ...git, build_pack: "nixpacks", is_static: true, build_command: "npm run build", ...row }, ctx);
+    const own = cmd({ install_command: "npm ci --legacy-peer-deps" });
+    expect(own.buildCommand).toBe("npm ci --legacy-peer-deps && npm run build");
+    expect("installCommand" in own && own.installCommand).toBeFalsy(); // folded in: the plan has nothing to warn about
+    expect(cmd({}).buildCommand).toMatch(/^export COREPACK_DEFAULT_TO_LATEST=0 && if \[ -f pnpm-lock\.yaml \]; then .*; fi && npm run build$/);
+    expect(cmd({ build_command: "npm ci && npm run build" }).buildCommand).toBe("npm ci && npm run build");
+    // the build image has no pnpm, and a yarn too old for a project that names its own: corepack brings the one the project names
+    const cp = "export COREPACK_DEFAULT_TO_LATEST=0 && corepack enable && ";
+    expect(cmd({ build_command: "yarn install && yarn build" }).buildCommand).toBe(`${cp}yarn install && yarn build`);
+    expect(cmd({ build_command: "pnpm build", install_command: "pnpm i" }).buildCommand).toBe(`${cp}pnpm i && pnpm build`);
+    expect(cmd({ build_command: "corepack enable && pnpm i && pnpm build" }).buildCommand).toBe("corepack enable && pnpm i && pnpm build");
+    expect(cmd({ build_command: "npm install typescript -g && tsc" }).buildCommand).toMatch(/npm ci; .*fi && \(npm install typescript -g && tsc\)$/);
+    expect(cmd({ build_command: "npm i -g @angular/cli && ng build" }).buildCommand).toMatch(/fi && \(npm i -g @angular\/cli && ng build\)$/); // a global tool is not the project's install
+    expect(cmd({ build_command: "a; b || c", install_command: "x || y" }).buildCommand).toBe("(x || y) && (a; b || c)");
+    expect(cmd({ is_static: false, install_command: "npm ci" })).toMatchObject({ installCommand: "npm ci", buildCommand: "npm run build" });
+  });
+
+  it("the install step picks the lock file's own tool, does nothing where there is no package.json, and a failed install stops the build (real sh)", () => {
+    const { buildCommand } = mapApplication({ ...git, build_pack: "nixpacks", is_static: true, build_command: "echo BUILD" }, ctx);
+    const run = (files: string[], fail = "") => {
+      const dir = mkdtempSync(join(tmpdir(), "tugra-install-"));
+      try {
+        mkdirSync(join(dir, "bin"));
+        for (const t of ["npm", "yarn", "pnpm", "corepack"]) writeFileSync(join(dir, "bin", t), `#!/bin/sh\necho ${t} "$@"\n${t === fail ? "exit 1" : ""}\n`, { mode: 0o755 });
+        for (const f of files) writeFileSync(join(dir, f), "");
+        const r = spawnSync("/bin/sh", ["-c", buildCommand!], { cwd: dir, encoding: "utf8", env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin` } });
+        return r.stdout.trim().split("\n");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    expect(run(["package.json", "package-lock.json"])).toEqual(["npm ci", "BUILD"]);
+    expect(run(["package.json", "yarn.lock"])).toEqual(["corepack enable", "yarn install --frozen-lockfile", "BUILD"]);
+    expect(run(["package.json", "pnpm-lock.yaml"])).toEqual(["corepack enable", "pnpm install --frozen-lockfile", "BUILD"]);
+    expect(run(["package.json"])).toEqual(["npm install", "BUILD"]);
+    expect(run([])).toEqual(["BUILD"]);
+    expect(run(["package.json", "package-lock.json"], "npm")).toEqual(["npm ci"]);
   });
 
   it("a static app Nixpacks builds with no command of its own is marked, so the plan can say it; one with a command or on the static pack is not", () => {
