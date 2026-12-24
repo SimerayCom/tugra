@@ -370,4 +370,10 @@ describe("assertSafeDockerOptions: the ways around the mount, socket and network
       expect(() => assertSafeDockerOptions(raw, { allowPrivileged: true })).not.toThrow();
     }
   });
+
+  it.each(["\n", "\r\n", "\r"])("a --mount or --network value with a line break (%j) is refused: Docker reads its first line only", (nl) => {
+    for (const o of [`--mount "type=bind,src=/,dst=/h${nl}q,type=image"`, `--mount "type=bind,src=/mnt/x,dst=/x${nl}q,readonly"`, `--network "name=tugra-net${nl}q,alias=x"`]) {
+      expect(() => assertSafeDockerOptions(o)).toThrow();
+    }
+  });
 });

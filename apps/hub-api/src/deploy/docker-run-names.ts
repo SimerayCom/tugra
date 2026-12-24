@@ -32,8 +32,12 @@ const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 /** The field keys docker/cli knows (`opts.NetworkOpt.Set`); any other key is an error there, and here. */
 const NETWORK_KEYS: ReadonlySet<string> = new Set(["name", "alias", "ip", "ip6", "link-local-ip", "driver-opt", "mac-address", "gw-priority"]);
 
-/** Go's `encoding/csv` for ONE record (no `LazyQuotes`, no `TrimLeadingSpace`, no newlines: a token never holds one). */
+/**
+ * Go's `encoding/csv` for ONE record (no `LazyQuotes`, no `TrimLeadingSpace`). A line break is refused: a quoted word can hold one, and
+ * Docker would read the first line only, so what stands after it must not count here either.
+ */
 function csvRecord(text: string): string[] {
+  if (/[\r\n]/.test(text)) throw new DockerOptionSyntaxError("a line break");
   const fields: string[] = [];
   let i = 0;
   for (;;) {
