@@ -292,7 +292,7 @@ describe("transformServiceCompose rules", () => {
   });
 
   it("R6: coolify.* and traefik.* labels are stripped (reported), tugra.* / com.docker.* are left so the gate fails closed", () => {
-    const ok = run("services:\n  a:\n    image: x:1\n    labels:\n      - coolify.managed=true\n      - traefik.enable=true\n      - traefik.http.middlewares.x.basicauth.users=u\n      - keep.me=1\n");
+    const ok = run("services:\n  a:\n    image: x:1\n    labels:\n      - coolify.managed=true\n      - traefik.enable=true\n      - traefik.http.middlewares.x.basicauth.users=u\n      - traefik.http.routers.a.middlewares=x\n      - keep.me=1\n");
     expect(doc(ok).services.a.labels).toEqual(["keep.me=1"]);
     expect(ok.dropped.map((d) => d.field)).toEqual(expect.arrayContaining(["a.labels.coolify", "a.labels.traefik", "a.labels.access-control"]));
     const bad = run("services:\n  a:\n    image: x:1\n    labels:\n      tugra.role: x\n");
@@ -302,6 +302,25 @@ describe("transformServiceCompose rules", () => {
     expect(bad2.gate).toMatchObject({ code: "compose-safety" });
     const interp = run("services:\n  a:\n    image: x:1\n    labels:\n      '${P:-traefik.}x': '1'\n");
     expect(interp.gate).toMatchObject({ code: "compose-safety" });
+  });
+
+  it("R6: a gate a service only refers to is named too; one it defines always is, since Coolify puts it on the routers it writes", () => {
+    const gate = (labels: string) => run(`services:\n  a:\n    image: x:1\n    labels:\n${labels}`).dropped.some((d) => d.field === "a.labels.access-control");
+    expect(gate("      - traefik.http.routers.a.middlewares=authelia@docker\n")).toBe(true);
+    expect(gate("      traefik.http.routers.a.middlewares: gzip, office-allowlist@file\n")).toBe(true);
+    expect(gate("      - traefik.http.routers.a.middlewares=o\n      - traefik.http.middlewares.o.ipallowlist.sourcerange=10.0.0.0/8\n")).toBe(true);
+    expect(gate("      - caddy_0=a.example.com\n      - caddy_0.forward_auth=authelia:9091\n")).toBe(true);
+    expect(gate("      - traefik.http.routers.a.middlewares=gzip\n      - traefik.http.middlewares.gzip.compress=true\n")).toBe(false);
+    expect(gate("      - traefik.http.middlewares.authelia.forwardauth.address=http://authelia:9091\n")).toBe(true);
+    expect(gate("      - traefik.tcp.middlewares.o.ipallowlist.sourcerange=10.0.0.0/8\n")).toBe(true);
+    expect(gate("      - coolify.traefik.middlewares=authelia@docker\n")).toBe(true);
+    expect(gate("      - coolify.traefik.middlewares=gzip\n")).toBe(false);
+    expect(gate("      odd: {toString: 1}\n      traefik.enable: null\n")).toBe(false);
+  });
+
+  it("R6: a gate one service defines and another one uses is named on the one that uses it", () => {
+    const r = run("services:\n  a:\n    image: x:1\n    labels:\n      - traefik.http.middlewares.me.basicauth.users=u\n  b:\n    image: x:1\n    deploy:\n      labels:\n        traefik.http.routers.b.middlewares: me\n");
+    expect(r.dropped.map((d) => d.field).filter((f) => f.endsWith("access-control"))).toEqual(["a.labels.access-control", "b.deploy.labels.access-control"]);
   });
 
   it("R8: missing top-level volumes are declared (short and long syntax); a bad key is a blocker", () => {

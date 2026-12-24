@@ -3,6 +3,7 @@ import { parse, stringify } from "yaml";
 import { assertSafeCompose, isSensitivePath } from "../deploy/compose-safety";
 import { validateConfigMountTarget } from "../templates/template-manifest";
 import type { ForeignService } from "./foreign-fleet";
+import { labelGate } from "./label-gate";
 import type { ServiceChoice } from "./dto";
 import { VOLUME_NAME_RE } from "./migration-volume";
 import { isDigestPinned, isExactPinFor } from "./exact-image";
@@ -356,6 +357,9 @@ export function transformServiceCompose(input: ServiceTransformInput): ServiceTr
   const services: Record<string, Record<string, unknown>> = Object.create(null);
   for (const [name, def] of Object.entries(servicesIn)) services[name] = structuredClone(def) as Record<string, unknown>;
 
+  // a proxy reads the middlewares of the whole stack: a service can use one that another service defines
+  const middlewares = Object.values(services).flatMap((def) => [def.labels, isObj(def.deploy) ? def.deploy.labels : undefined].flatMap(labelEntries)).filter((l) => /^traefik\.http\.middlewares\./i.test(l.key));
+
   // R2 / R5 / R6 / R7 — per-service cleanups.
   for (const [name, def] of Object.entries(services)) {
     if ("exclude_from_hc" in def) {
@@ -366,8 +370,8 @@ export function transformServiceCompose(input: ServiceTransformInput): ServiceTr
       delete def.container_name;
       note(`${name}.container_name`, "container names are not carried; the service key is the DNS name on the app network", "warn");
     }
-    if (def.labels !== undefined) stripLabels(name, def, "labels", note);
-    if (isObj(def.deploy) && def.deploy.labels !== undefined) stripLabels(name, def.deploy, "deploy.labels", note);
+    if (def.labels !== undefined) stripLabels(name, def, "labels", middlewares, note);
+    if (isObj(def.deploy) && def.deploy.labels !== undefined) stripLabels(name, def.deploy, "deploy.labels", middlewares, note);
     if ("ports" in def) {
       delete def.ports;
       note(`${name}.ports`, "published ports are not carried; use service domains", "warn");
@@ -577,11 +581,15 @@ function labelKey(entry: unknown): string {
   return String(entry).split("=")[0].trim().toLowerCase();
 }
 
-function stripLabels(service: string, host: Record<string, unknown>, field: string, note: Note): void {
+function labelEntries(labels: unknown): Array<{ key: string; value: string }> {
+  if (Array.isArray(labels)) return labels.map((e) => ({ key: labelKey(e), value: String(e).split("=").slice(1).join("=") }));
+  return isObj(labels) ? Object.entries(labels).map(([k, v]) => ({ key: k.trim(), value: v !== null && typeof v === "object" ? "" : String(v ?? "") })) : [];
+}
+
+function stripLabels(service: string, host: Record<string, unknown>, field: string, middlewares: ReturnType<typeof labelEntries>, note: Note): void {
   const labels = host.labels;
   let coolify = 0;
   let traefik = 0;
-  let accessControl = false;
   const isTraefik = (k: string) => k.startsWith("traefik.");
   const drop = (k: string): boolean => {
     if (k.startsWith("coolify.")) {
@@ -590,11 +598,15 @@ function stripLabels(service: string, host: Record<string, unknown>, field: stri
     }
     if (isTraefik(k)) {
       traefik++;
-      if (/\.(basicauth|ipallowlist|ipwhitelist|forwardauth|digestauth)\b/.test(k)) accessControl = true;
       return true;
     }
     return false;
   };
+  const entries = labelEntries(labels);
+  // Coolify writes a service's routers itself and puts on them what the service defines, and what this label of its own names
+  const own = entries.filter((l) => l.key.toLowerCase() === "coolify.traefik.middlewares").map((l) => ({ key: "traefik.http.routers.coolify.middlewares", value: l.value }));
+  const { lost, ipAllowlist, forwardAuth } = labelGate([...middlewares, ...entries, ...own]);
+  const defined = entries.some((l) => /^traefik\..*\.(basicauth|ipallowlist|ipwhitelist|forwardauth|digestauth)\b/i.test(l.key));
   if (Array.isArray(labels)) {
     const kept = labels.filter((e) => !drop(labelKey(e)));
     if (kept.length) host.labels = kept;
@@ -607,7 +619,7 @@ function stripLabels(service: string, host: Record<string, unknown>, field: stri
   }
   if (coolify) note(`${service}.${field}.coolify`, "Coolify bookkeeping labels are not carried");
   if (traefik) note(`${service}.${field}.traefik`, "Traefik routing labels are replaced by Tugra service domains", "warn");
-  if (accessControl) note(`${service}.${field}.access-control`, "an access-control middleware (basic auth / allow-list) was among the Traefik labels; re-protect the service", "warn");
+  if (defined || lost === "gate" || ipAllowlist || forwardAuth) note(`${service}.${field}.access-control`, "the proxy labels limited who can open this service (a password, an IP list or a login), and that is not carried; protect the service again before it goes live", "warn");
 }
 
 function processEnvironment(
