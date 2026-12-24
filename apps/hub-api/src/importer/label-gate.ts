@@ -23,6 +23,9 @@ const TCP_GATE_RE = /^traefik\.tcp\.middlewares\.[^.]+\.ip(?:allow|white)list\./
 /** A middleware of another container or a file, and a Caddy snippet, are only known by their name. */
 const GATE_NAME_RE = /auth|sso|login|oidc|allow|white-?list|restrict|private|internal|vpn/;
 
+/** Does the name of a middleware that is known by nothing else say that it limits who gets in? */
+export const namesGate = (name: string): boolean => GATE_NAME_RE.test(name.toLowerCase());
+
 const names = (value: string): string[] => value.split(",").map((n) => n.trim().toLowerCase().replace(/@docker$/, "")).filter(Boolean);
 
 /** `ownPassword`: the app's password gate is carried on its own, so the labels Coolify wrote for it say nothing new. */

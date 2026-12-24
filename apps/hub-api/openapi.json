@@ -88125,7 +88125,7 @@
                   },
                   "healthPath": {
                     "type": "string",
-                    "pattern": "^\\/[\\x21-\\x7e]{0,200}$"
+                    "pattern": "^\\/[\\x21-\\x7e]{0,254}$"
                   }
                 },
                 "additionalProperties": false
@@ -101194,7 +101194,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "pattern": "^\\/[\\x21-\\x7e]{0,200}$"
+                      "pattern": "^\\/[\\x21-\\x7e]{0,254}$"
                     }
                   }
                 },

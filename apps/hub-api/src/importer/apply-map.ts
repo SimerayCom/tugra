@@ -454,6 +454,11 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
       else if (gate.forwardAuth) skip("accessControl", why("access_control_forward"));
     }
   }
+  // Dokploy: a middleware its owner added to a domain is known by its name only, and stays behind like a gate in the labels does.
+  if (app.gateMiddleware) {
+    if (!app.basicAuth) out.accessControl = { ipAllowlist: [NOBODY] };
+    skip("accessControl", why(app.basicAuth ? "access_control_dropped" : "access_control_closed"));
+  }
   if (extras?.unmapped.length) out.unmapped.push(...extras.unmapped);
 
   if (app.replicas !== undefined && app.replicas > 1) out.replicas = app.replicas;

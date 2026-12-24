@@ -208,6 +208,7 @@ describe("dokploy-map — L1 widened fields", () => {
       const said = Object.fromEntries((a.notCarried ?? []).map((n) => [n.reasonCode, [n.level, n.reasonParams]]));
       expect(said).toMatchObject({
         dokploy_middlewares: ["warn", { names: "ip-allow@file" }],
+        access_control_closed: ["warn", undefined],
         dokploy_entrypoint: ["warn", { hosts: "a.example.com" }],
         dokploy_internal_path: ["warn", { hosts: "a.example.com" }],
       });
@@ -220,6 +221,17 @@ describe("dokploy-map — L1 widened fields", () => {
     expect(mapCompose({ composeId: "c", appName: "stack-1", composeFile: "services: {}", sourceType: "raw", domains: eq } as never).notCarried).toHaveLength(1);
     const plain = mapApplication(baseApp({ domains: [{ host: "b.example.com" }] }));
     expect([plain.accessGate, plain.notCarried]).toEqual([undefined, undefined]);
+  });
+
+  it("only a middleware whose name says that it limits visitors marks the app, and the plan does not say closed when a password moves along", () => {
+    const at = (o: object) => mapApplication(baseApp({ domains: [{ host: "a.example.com", middlewares: ["Office-VPN@file"] }], ...o }));
+    const codes = (a: ReturnType<typeof at>) => (a.notCarried ?? []).map((n) => n.reasonCode);
+    expect([at({}).gateMiddleware, codes(at({}))]).toEqual([true, ["dokploy_middlewares", "access_control_closed"]]);
+    const pw = at({ security: [{ username: "u", password: "p" }] });
+    expect([pw.gateMiddleware, codes(pw)]).toEqual([true, ["dokploy_middlewares"]]);
+    for (const middlewares of [["compress@file"], ["redirect-to-https@file"], []]) expect(at({ domains: [{ host: "a.example.com", middlewares }] }).gateMiddleware).toBeUndefined();
+    // a switched-off domain is not carried, so its middleware limits nothing here
+    expect(at({ domains: [{ host: "a.example.com", enabled: false, middlewares: ["sso@file"] }] }).gateMiddleware).toBeUndefined();
   });
 
   it("a database says what stays behind: a MongoDB replica set, its variables (names only) and its Swarm settings", () => {

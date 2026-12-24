@@ -695,6 +695,11 @@ describe("foreignAppToPostCreateConfig — extras (labels + inline Dockerfile)",
     expect([kept.accessControl, said(kept)]).toEqual([undefined, ["access_control_dropped"]]);
     const unknown = at("headers@file", {});
     expect([unknown.accessControl, said(unknown)]).toEqual([undefined, ["access_control_elsewhere"]]);
+    // Dokploy: a middleware added to a domain, for an application and for a compose app
+    const none = (o: Partial<ForeignApp>) => foreignAppToPostCreateConfig(dockerApp({ gateMiddleware: true, ...o }));
+    for (const c of [none({}), none({ kind: "compose", buildPack: "dockercompose", composeFile: "services: {}" })]) expect([c.accessControl, said(c)]).toEqual([{ ipAllowlist: ["127.0.0.1/32"] }, ["access_control_closed"]]);
+    const pw = none({ basicAuth: { users: ["a"] } });
+    expect([pw.accessControl, said(pw)]).toEqual([undefined, ["access_control_dropped"]]);
   });
 
   it("maps only the Tugra-safe labels, names the dropped ones and the dropped access control, and never echoes a value", () => {

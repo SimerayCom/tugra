@@ -49,6 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Two apps on one domain no longer share a preview address:** with the same pull request open in both (path prefixes, or the bare and the www name), the second preview gets the app's id in its name instead of the address the first one already answers on.
 - **The guided move does not retry a refused switch forever:** a host that the check right before its DNS change keeps refusing for 10 minutes fails the step with the host's name and the reason. Its DNS is not changed, and a retry checks it again at once.
 - **The health path of a move is used all the way:** the checks right before and after a host's DNS change ask the path the host was checked on, not `/`. An app that is only healthy on its health path could not be switched, or was reported as failed after the switch.
+- **Dokploy import: an app behind an access middleware arrives closed.** A Traefik middleware added to a domain in Dokploy is not carried. When its name says it limits visitors (an IP list, a login, a VPN), the app now lets no visitor in until you set a limit in Tugra or open it. The import plan says so.
 - **Moving an app to another server** names the volumes and server folders its custom Docker options mount and asks first: they are not copied. The app used to start with empty ones on the new server without a word.
 
 ## [0.1.0-beta.103] - 2026-12-24

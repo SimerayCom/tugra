@@ -1,5 +1,6 @@
 import { parse as parseYaml } from "yaml";
 import { staticBuildCommand } from "../static-build";
+import { namesGate } from "../label-gate";
 import { why } from "../reason";
 import type {
   ForeignApp,
@@ -599,7 +600,7 @@ function dokployNotCarried(app: DokployApplication, kind: ForeignApp["kind"]): N
 }
 
 /** What stands in front of an app on its domains and has no counterpart here. Names and hosts only. */
-function domainExtras(rows: DokployDomain[] | null | undefined, compose = false): { accessGate?: string[]; notCarried: NonNullable<ForeignApp["notCarried"]> } {
+function domainExtras(rows: DokployDomain[] | null | undefined, compose = false, password = false): { accessGate?: string[]; gateMiddleware?: true; notCarried: NonNullable<ForeignApp["notCarried"]> } {
   const domains = (rows ?? []).filter((d) => mapDomain(d) !== undefined);
   const list = (all: Array<string | null | undefined>) => {
     const names = [...new Set(all.map((n) => n?.trim()).filter((n): n is string => !!n))].sort(); // the API gives the rows in no set order, and the plan hash must not move
@@ -607,14 +608,17 @@ function domainExtras(rows: DokployDomain[] | null | undefined, compose = false)
   };
   const hosts = (test: (d: DokployDomain) => boolean) => list(domains.filter(test).map((d) => d.host));
   const notCarried: NonNullable<ForeignApp["notCarried"]> = [];
-  const names = list(domains.flatMap((d) => d.middlewares ?? []).filter((n) => n && !/^redirect-to-https(@|$)/.test(n)));
+  const added = domains.flatMap((d) => d.middlewares ?? []).filter((n) => n && !/^redirect-to-https(@|$)/.test(n));
+  const names = list(added);
+  const limits = added.some(namesGate);
   if (names) notCarried.push({ field: "domainMiddlewares", level: "warn", ...why("dokploy_middlewares", { names }) });
+  if (limits && !password) notCarried.push({ field: "accessControl", level: "warn", ...why("access_control_closed") });
   const own = hosts((d) => !!d.customEntrypoint?.trim() && !/^(web|websecure)$/.test(d.customEntrypoint.trim()));
   if (own) notCarried.push({ field: "domainEntrypoint", level: "warn", ...why("dokploy_entrypoint", { hosts: own }) });
   const inner = hosts((d) => !!d.internalPath?.trim() && d.internalPath.trim() !== "/" && (compose || d.internalPath !== d.path)); // for an application Dokploy skips one that equals the path
   if (inner) notCarried.push({ field: "domainInternalPath", level: "warn", ...why("dokploy_internal_path", { hosts: inner }) });
   const gated = [...new Set(domains.filter((d) => d.forwardAuthEnabled === true).map((d) => d.host as string))].sort();
-  return { ...(gated.length ? { accessGate: gated } : {}), notCarried };
+  return { ...(gated.length ? { accessGate: gated } : {}), ...(limits ? { gateMiddleware: true as const } : {}), notCarried };
 }
 
 /** Built by Nixpacks, then one folder of the result served by nginx. */
@@ -630,7 +634,8 @@ export function mapApplication(app: DokployApplication, serverRef?: string): For
     return !v || REF_RE.test(v) || VAULT_REF_RE.test(v) || v.startsWith("enc:v1:") || /[\r\n]/.test(v) || commandLooksSecret(v.split(/\s+/)) || secretAssignment(v) ? undefined : v;
   };
   const nixBuild = nixVar("NIXPACKS_BUILD_CMD");
-  const front = domainExtras(app.domains);
+  const basicAuth = mapBasicAuth(app.security);
+  const front = domainExtras(app.domains, false, !!basicAuth);
   const notCarried = [...dokployNotCarried(app, kind), ...front.notCarried];
   const image = kind === "image" ? app.dockerImage ?? undefined : undefined;
   const domains = withPrimary((app.domains ?? []).map(mapDomain).filter((d): d is ForeignDomain => !!d));
@@ -655,7 +660,7 @@ export function mapApplication(app: DokployApplication, serverRef?: string): For
     publishedPorts: pub.length ? pub : undefined,
     domains,
     redirects: redirects.length ? redirects : undefined,
-    basicAuth: mapBasicAuth(app.security),
+    basicAuth,
     env: [
       ...mapEnvBlob(app.env, { buildTime: dokployBuiltStatic(app) }),
       ...mapEnvBlob(app.buildArgs, { buildTime: true }),
@@ -675,6 +680,7 @@ export function mapApplication(app: DokployApplication, serverRef?: string): For
     staticSpa: buildPack === "static" ? app.isStaticSpa ?? undefined : undefined,
     serverRef,
     ...(front.accessGate ? { accessGate: front.accessGate } : {}),
+    ...(front.gateMiddleware ? { gateMiddleware: true as const } : {}),
     ...(notCarried.length ? { notCarried } : {}),
   };
 }
@@ -748,6 +754,7 @@ export function mapCompose(c: DokployCompose, serverRef?: string): ForeignApp {
     triggerType: c.triggerType || undefined,
     serverRef,
     ...(front.accessGate ? { accessGate: front.accessGate } : {}),
+    ...(front.gateMiddleware ? { gateMiddleware: true as const } : {}),
     ...(notCarried.length ? { notCarried } : {}),
   };
 }
