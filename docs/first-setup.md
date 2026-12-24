@@ -15,7 +15,7 @@ From a fresh install to your first running app, in about ten minutes.
 3. **Choose how you use Tugra.** *Fleet* is the full control plane (servers, teams, deploys, monitoring). *Home* is a simple app launcher for one box. You can switch any time in **Settings**.
 4. **Check the instance basics.** Tugra fills the public URL from your install. Correct it if the address is not the one people will use. The Let's Encrypt email is optional and only gets expiry notices.
 5. **Email (optional).** Needed for password reset and invites. Skip it now and set it later under **Settings, Email**. Without it, the panel still works and invite links can be copied by hand.
-6. **Secure your account.** Turn on two-factor authentication. You can also require it for owners and admins under **Settings, Account**.
+6. **Secure your account.** Turn on two-factor authentication under **Settings, Security**. Once the panel has a domain name you can also add a passkey there. You can also require it for owners and admins under **Settings, Account**.
 7. **Connect your first server.** This machine connects itself, so there is no command to run. To add another server, see [Add a server](add-a-server.md).
 8. **Launch your first workload.** Deploy from a Git repository, build a Dockerfile you paste in (no repository needed), or install an app from the app store in one click. For a private repository, [connect GitHub](connect-github.md) first.
 9. **Review.** The last step shows what you set up. Everything on it can be changed later in **Settings**.

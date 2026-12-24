@@ -10,6 +10,7 @@ import { useAuth } from "../../../lib/auth";
 import { ApiTokensCard } from "./api-tokens-card";
 import { OAuthClientsCard } from "./oauth-clients-card";
 import { InstanceApiAccessCard } from "./instance-api-access-card";
+import { PasskeysCard } from "./passkeys-card";
 import { Require2faCard } from "./require-2fa-card";
 import { SecretsKeyCard } from "./secrets-key-card";
 import { LicenseCard } from "./license-card";
@@ -149,6 +150,7 @@ export default function SettingsPage() {
         <SettingsGrid>
           <PasswordCard />
           <TwoFactorCard />
+          <PasskeysCard />
           <SessionsCard />
           {!isHome && <ChannelsCard />}
           <Wide><ApiTokensCard /></Wide>

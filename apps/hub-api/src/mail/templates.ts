@@ -86,6 +86,21 @@ export function emailChangeNoticeEmail(v: { name: string | null; newEmail: strin
   };
 }
 
+/** Security notice: a passkey signs in without the password, so its owner hears about each new one. */
+export function passkeyAddedEmail(v: { name: string | null; passkey: string }): RenderedEmail {
+  const hi = v.name ? `Hi ${escapeHtml(v.name)},` : "Hi,";
+  return {
+    subject: "A passkey was added to your Tugra account",
+    html: layout(
+      "A passkey was added to your Tugra account",
+      `<p style="margin:0 0 12px;">${hi}</p>` +
+        `<p style="margin:0 0 20px;">The passkey <strong>${escapeHtml(v.passkey)}</strong> can now sign in to your account without a password.</p>` +
+        `<p style="margin:0;color:#666;font-size:13px;">If you didn't add it, remove it under Settings, Security and change your password.</p>`,
+    ),
+    text: `${v.name ? `Hi ${v.name},` : "Hi,"}\n\nThe passkey "${v.passkey}" can now sign in to your Tugra account without a password. If you didn't add it, remove it under Settings, Security and change your password.`,
+  };
+}
+
 export function teamInviteEmail(v: { inviterName: string | null; teamName: string; acceptUrl: string }): RenderedEmail {
   const who = v.inviterName ? escapeHtml(v.inviterName) : "Someone";
   return {

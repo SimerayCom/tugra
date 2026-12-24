@@ -32,6 +32,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The nightly update can restart the server when an update needs it.** It is off by default and turned on per server by typing its name. The restart is scheduled about five minutes after a successful nightly update, at most once a week, waits for running work such as a deploy or a backup, can be cancelled, and is checked afterwards like any other.
 - **Projects as cards:** the Projects page can be shown as rows or cards, and each project says whether everything in it runs, runs in part or has failed.
 - **Other panels on a server:** the Servers and Fleet lists and the server page show the logo and name of another panel the last server scan found there: Coolify, Dokploy, CloudPanel, cPanel, Plesk, DirectAdmin or HestiaCP.
+- **Passkeys:** add a passkey under *Settings > Security* and sign in with a fingerprint, a face or a device PIN instead of password and 2FA code. Adding one asks for the password (and the 2FA code when 2FA is on) and is told by email. A passkey works on the panel address it was made on, which must be a domain name over https.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

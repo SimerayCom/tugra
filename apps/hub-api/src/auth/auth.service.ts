@@ -16,6 +16,7 @@ import * as argon2 from "argon2";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
+import { passkeyAddKey } from "./webauthn";
 import { CryptoService } from "../crypto/crypto.service";
 import { AuditService } from "../audit/audit.service";
 import { MailService } from "../mail/mail.service";
@@ -737,6 +738,19 @@ export class AuthService {
     }
   }
 
+  /** Sudo re-auth before a new way into the account is added: the password, and a 2FA code (TOTP or recovery) when 2FA is on. */
+  async confirmIdentity(userId: string, password: string, code?: string): Promise<{ email: string; name: string | null }> {
+    const user = await this.requireUser(userId);
+    if (!(await argon2.verify(user.password, password))) throw new UnauthorizedException("password is incorrect");
+    if (user.twoFaEnabled) {
+      if (!code) throw new UnauthorizedException("a 2FA code is required");
+      const factor = await this.verifyTwoFactorCode(user, code);
+      await this.auditFactor(userId, factor);
+      if (!factor.ok) throw new UnauthorizedException("invalid 2FA code");
+    }
+    return { email: user.email, name: user.name };
+  }
+
   /**
    * Disable 2FA. Sudo re-auth: current password AND a valid 2FA code (TOTP or a recovery code).
    * Wipes the secret, flips twoFaEnabled off, and deletes every recovery code. So a lost
@@ -920,9 +934,12 @@ export class AuthService {
     if (consumed.count !== 1) throw new BadRequestException("invalid or expired reset link");
 
     const passwordHash = await argon2.hash(newPassword, { type: argon2.argon2id });
+    // A reset is how an account is taken back: a passkey somebody else added, or is about to, must not outlive it. The owner adds theirs again.
+    await this.redis.del(passkeyAddKey(vt.userId));
+    const { count: passkeys } = await this.prisma.passkey.deleteMany({ where: { userId: vt.userId } });
     await this.prisma.user.update({ where: { id: vt.userId }, data: { password: passwordHash } });
     await this.logoutAll(vt.userId); // revoke every session — the user re-logs in with the new password
-    await this.audit.log({ actor: vt.userId, action: "auth.password.reset" });
+    await this.audit.log({ actor: vt.userId, action: "auth.password.reset", ...(passkeys ? { meta: { passkeysRemoved: passkeys } } : {}) });
   }
 
   // ---- email verification (register confirm + deferred email change) --------

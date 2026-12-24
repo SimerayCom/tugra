@@ -1,6 +1,7 @@
 import type { ConfigService } from "@nestjs/config";
 import { InstanceController } from "./instance.controller";
 import type { InstanceSettingsService } from "./instance-settings.service";
+import type { PrismaService } from "../prisma/prisma.service";
 import type { MailService } from "../mail/mail.service";
 import type { UpdateService } from "../update/update.service";
 
@@ -19,10 +20,10 @@ const fullStatus = {
 };
 const refreshIfStale = jest.fn();
 
-function controllerWith(settings: Record<string, unknown>, setupCode?: string, mailConfigured = false, notAfter?: string): InstanceController {
+function controllerWith(settings: Record<string, unknown>, setupCode?: string, mailConfigured = false, notAfter?: string, passkey: { id: string } | null = null): InstanceController {
   const config = { get: (k: string) => (k === "SETUP_CODE" ? setupCode : k === "SETUP_CODE_NOT_AFTER" ? notAfter : undefined) } as unknown as ConfigService;
   const update = { getStatus: jest.fn().mockResolvedValue(fullStatus), refreshIfStale } as unknown as UpdateService;
-  return new InstanceController({ get: jest.fn().mockResolvedValue(settings) } as unknown as InstanceSettingsService, config, { isConfigured: () => mailConfigured } as unknown as MailService, update);
+  return new InstanceController({ get: jest.fn().mockResolvedValue(settings) } as unknown as InstanceSettingsService, config, { isConfigured: () => mailConfigured } as unknown as MailService, update, { passkey: { findFirst: jest.fn().mockResolvedValue(passkey) } } as unknown as PrismaService);
 }
 
 // `edition` is env-authoritative (currentEdition() reads TUGRA_EDITION), NOT the DB column.
@@ -36,14 +37,14 @@ describe("InstanceController", () => {
   it("reports initialized=false and the env edition before the first user is claimed", async () => {
     delete process.env.TUGRA_EDITION; // → community
     const res = await controllerWith({ initializedAt: null, allowRegistration: false }).status();
-    expect(res).toEqual({ initialized: false, allowRegistration: false, edition: "community", ssoEnabled: false, setupCodeRequired: false, setupCodeExpired: false, hubPublicUrl: "", authProviders: { github: false, oidc: false }, mailConfigured: false });
+    expect(res).toEqual({ initialized: false, allowRegistration: false, edition: "community", ssoEnabled: false, setupCodeRequired: false, setupCodeExpired: false, hubPublicUrl: "", authProviders: { github: false, oidc: false, passkey: false }, mailConfigured: false });
   });
 
   it("reports initialized=true and the env edition (ignoring the inert DB column)", async () => {
     process.env.TUGRA_EDITION = "pro";
     // Even if the DB row said community, the env is authoritative:
     const res = await controllerWith({ initializedAt: new Date(), allowRegistration: true, edition: "community" }).status();
-    expect(res).toEqual({ initialized: true, allowRegistration: true, edition: "pro", ssoEnabled: false, setupCodeRequired: false, setupCodeExpired: false, hubPublicUrl: "", authProviders: { github: false, oidc: false }, mailConfigured: false });
+    expect(res).toEqual({ initialized: true, allowRegistration: true, edition: "pro", ssoEnabled: false, setupCodeRequired: false, setupCodeExpired: false, hubPublicUrl: "", authProviders: { github: false, oidc: false, passkey: false }, mailConfigured: false });
   });
 
   it("does not leak any other settings fields (only the public set)", async () => {
@@ -74,6 +75,11 @@ describe("InstanceController", () => {
     expect((await controllerWith({ initializedAt: new Date(), allowRegistration: false }, "abcd1234").status()).setupCodeRequired).toBe(false);
     // no code configured → never required
     expect((await controllerWith({ initializedAt: null, allowRegistration: false }).status()).setupCodeRequired).toBe(false);
+  });
+
+  it("says that passkey sign-in can be offered once an account has one, and nothing about whose it is", async () => {
+    const res = await controllerWith({ initializedAt: new Date(), allowRegistration: false }, undefined, false, undefined, { id: "pk1" }).status();
+    expect(res.authProviders).toEqual({ github: false, oidc: false, passkey: true });
   });
 
   it("never exposes the setup code itself — only the boolean", async () => {

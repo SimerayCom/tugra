@@ -228,7 +228,7 @@ export interface InstanceStatus {
   /** The hub's public origin (HUB_PUBLIC_URL); empty when unset. Used for the terminal WS + webhook URLs. */
   hubPublicUrl?: string;
   /** Which SSO providers are CONFIGURED (booleans only, never secrets) — hide unconfigured buttons. */
-  authProviders?: { github: boolean; oidc: boolean };
+  authProviders?: { github: boolean; oidc: boolean; /** Some account has a passkey to sign in with. */ passkey?: boolean };
   /** An outbound mailer (MAIL_HOST) is configured on the hub. `false` → reset/verification/invite email is
    *  never sent, so the UI must not imply it was. Optional: an older hub omits it (treated as unknown). */
   mailConfigured?: boolean;
@@ -1355,6 +1355,35 @@ export interface TeamDigest {
   /** Hour of day (hub time zone) it goes out, on Mondays. */
   hour: number;
   timezone: string;
+}
+
+/** One passkey of the signed-in user (GET /auth/passkeys). */
+export interface Passkey {
+  id: string;
+  name: string;
+  /** The panel host it works on. */
+  host: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/** What the hub asks the browser to make a passkey with (binary fields as base64url). */
+export interface PasskeyCreateOptions {
+  challenge: string;
+  rp: { id: string; name: string };
+  user: { id: string; name: string; displayName: string };
+  pubKeyCredParams: { type: "public-key"; alg: number }[];
+  excludeCredentials: { type: "public-key"; id: string }[];
+  authenticatorSelection: { residentKey: "required"; requireResidentKey: boolean; userVerification: "required" };
+  attestation: "none";
+  timeout: number;
+}
+
+export interface PasskeyLoginOptions {
+  challenge: string;
+  rpId: string;
+  userVerification: "required";
+  timeout: number;
 }
 
 /** One browser/device registered for Web Push by the signed-in user (GET /push/devices). */

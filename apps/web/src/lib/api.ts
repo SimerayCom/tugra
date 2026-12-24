@@ -10,7 +10,11 @@ import { browserTimeZone } from "./time-zone";
 import type { CampaignRunPlan, CampaignTeamPlan, CampaignView, EnvIntegrityCampaignReport, EnvIntegrityReport, EnvRepairResult, RunInPlaceView, SourceServerPlacementView, TakeoverView } from "@tugra/shared";
 import type { CampaignCreateBody, CampaignCreated } from "./campaign";
 import type { AdviceReport, CostsReport, CostSyncResult, RescaleView } from "./costs";
+import type { PasskeyAssertion } from "./passkeys";
 import type {
+  Passkey,
+  PasskeyCreateOptions,
+  PasskeyLoginOptions,
   BulkCapabilityResult,
   RebootPreview,
   RebootRequest,
@@ -691,6 +695,28 @@ export const api = {
 
   me() {
     return apiFetch<PublicUser>("/auth/me");
+  },
+  // Passkeys: signing in is public (no refresh-retry), managing them is per account.
+  passkeyLoginOptions() {
+    return apiFetch<PasskeyLoginOptions>("/auth/passkeys/login/options", { method: "POST" }, false);
+  },
+  passkeyLogin(body: PasskeyAssertion) {
+    return apiFetch<{ tokens: TokenPair }>("/auth/passkeys/login", { method: "POST", body: JSON.stringify(body) }, false);
+  },
+  listPasskeys() {
+    return apiFetch<Passkey[]>("/auth/passkeys");
+  },
+  passkeyAddOptions(password: string, code?: string) {
+    return apiFetch<PasskeyCreateOptions>("/auth/passkeys/options", { method: "POST", body: JSON.stringify({ password, ...(code ? { code } : {}) }) });
+  },
+  addPasskey(body: { name: string; clientDataJSON: string; attestationObject: string }) {
+    return apiFetch<Passkey>("/auth/passkeys", { method: "POST", body: JSON.stringify(body) });
+  },
+  renamePasskey(id: string, name: string) {
+    return apiFetch<Passkey>(`/auth/passkeys/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) });
+  },
+  removePasskey(id: string) {
+    return apiFetch<{ ok: true }>(`/auth/passkeys/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
   // Public: onboarding status (no auth). retry=false so a logged-out/uninitialized visitor never triggers
   // the 401→cookie-refresh cycle. Drives the welcome gate for a fresh install.

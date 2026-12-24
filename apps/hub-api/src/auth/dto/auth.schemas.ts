@@ -40,6 +40,37 @@ export const TwoFaSudoSchema = z.object({
 });
 export type TwoFaSudoInput = z.infer<typeof TwoFaSudoSchema>;
 
+// Passkeys (WebAuthn). Binary fields travel as unpadded base64url, as PublicKeyCredential.toJSON() writes them.
+const b64url = (max: number) => z.string().min(1).max(max).regex(/^[A-Za-z0-9_-]+$/, "must be base64url");
+const passkeyName = z.string().trim().min(1).max(60).regex(/^[^\u0000-\u001f\u007f]*$/, "must not have control characters");
+
+export const PasskeyBeginSchema = z.object({ password: z.string().min(1), code: z.string().min(6).optional() });
+export type PasskeyBeginInput = z.infer<typeof PasskeyBeginSchema>;
+
+export const PasskeyAddSchema = z.object({ name: passkeyName, clientDataJSON: b64url(4096), attestationObject: b64url(32768) });
+export type PasskeyAddInput = z.infer<typeof PasskeyAddSchema>;
+
+export const PasskeyRenameSchema = z.object({ name: passkeyName });
+export type PasskeyRenameInput = z.infer<typeof PasskeyRenameSchema>;
+
+export const PasskeyLoginSchema = z.object({
+  id: b64url(1400),
+  clientDataJSON: b64url(4096),
+  authenticatorData: b64url(4096),
+  signature: b64url(2048),
+  userHandle: b64url(128),
+});
+export type PasskeyLoginInput = z.infer<typeof PasskeyLoginSchema>;
+
+export interface PasskeyView {
+  id: string;
+  name: string;
+  /** The panel host it works on. */
+  host: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
 export const UpdateProfileSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),

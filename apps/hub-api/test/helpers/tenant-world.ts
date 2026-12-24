@@ -87,6 +87,7 @@ export async function seedWorld(prisma: Prisma.TransactionClient, u: Customer, m
   await put("savedView", "savedView", { userId: u.id, name: n("view") });
   await put("apiToken", "apiToken", { userId: u.id, name: n("token"), tokenHash: id("hash"), prefix: "x" });
   await put("pushDevice", "pushSubscription", { userId: u.id, endpoint: `https://push.example.com/${mark}${run}`, p256dh: "x", authEnc: secret("push") });
+  await put("passkey", "passkey", { userId: u.id, name: n("passkey"), origin: `https://${mark}.example.com`, credentialId: `${mark}${run}`, publicKey: "x" });
   return ids;
 }
 
@@ -106,7 +107,7 @@ const BY_SEGMENT: Record<string, string> = {
   deployments: "deployment", roles: "role", invitations: "invitation", "migration-runs": "migrationRun", "migration-campaigns": "campaign", "app-moves": "appMove", "project-moves": "projectMove", rollouts: "rollout",
   "object-migrations": "objectMigration", "object-backups": "objectBackup", "coolify-cleanup": "cleanup", "coolify-takeover": "takeover", "coolify-inplace": "takeover", "coolify-retire": "retire", members: "user",
   bulk: "bulk", sessions: "importSession", "volume-backups": "volumeBackup", backups: "backup", "base-backups": "baseBackup", tasks: "task", domains: "domain", "log-drains": "logDrain", baselines: "costBaseline",
-  maintenance: "maintenance", "saved-views": "savedView", "api-tokens": "apiToken", devices: "pushDevice", exceptions: "policyException", policy: "app",
+  maintenance: "maintenance", "saved-views": "savedView", "api-tokens": "apiToken", devices: "pushDevice", passkeys: "passkey", exceptions: "policyException", policy: "app",
 };
 
 /** The same name means something else after some segments. */

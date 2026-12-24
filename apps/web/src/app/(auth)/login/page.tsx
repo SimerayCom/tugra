@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { SiGithub } from "@icons-pack/react-simple-icons";
-import { KeyRound } from "lucide-react";
+import { Fingerprint, KeyRound } from "lucide-react";
 import { api, ApiError } from "../../../lib/api";
 import { useAuth } from "../../../lib/auth";
+import { passkeyCancelled, passkeySupport, signInWithPasskey } from "../../../lib/passkeys";
 import { safeNextPath } from "../../../lib/safe-next";
 import { useT } from "../../../i18n/provider";
 import { Btn, Card } from "../../../components/ui";
@@ -38,6 +39,7 @@ export default function LoginPage() {
   const [next, setNext] = useState<string | null>(null);
   const [ssoEnabled, setSsoEnabled] = useState(false);
   const [githubEnabled, setGithubEnabled] = useState(false);
+  const [passkeys, setPasskeys] = useState(false);
 
   // Surface an OAuth/SSO failure passed back from the callback (?error=…) and capture an invite token
   // (from /invite/[token]'s "Sign in" link) to auto-accept after login.
@@ -62,6 +64,7 @@ export default function LoginPage() {
         // Both flags mean enabled + configured; an older hub sends no authProviders.
         setSsoEnabled(s.ssoEnabled && (s.authProviders ? s.authProviders.oidc : true));
         setGithubEnabled(!!s.authProviders?.github);
+        setPasskeys(!!s.authProviders?.passkey && passkeySupport() === "ok");
       })
       .catch(() => undefined);
   }, []);
@@ -72,6 +75,29 @@ export default function LoginPage() {
     if (initialized === false && !user) router.replace("/welcome");
   }, [initialized, user, router]);
 
+  const enter = async () => {
+    await reload();
+    if (invite) {
+      await api.acceptInvitation(invite).catch(() => undefined);
+      router.replace("/teams");
+    } else {
+      router.replace(next ?? "/dashboard");
+    }
+  };
+
+  const withPasskey = async () => {
+    setErr("");
+    setBusy(true);
+    try {
+      await signInWithPasskey();
+      await enter();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 429) setErr(t("auth.tooMany"));
+      else if (!passkeyCancelled(e)) setErr(t("auth.passkeyFailed"));
+    }
+    setBusy(false);
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
@@ -81,13 +107,7 @@ export default function LoginPage() {
       if ("twoFaRequired" in out) {
         setStep("2fa");
       } else {
-        await reload();
-        if (invite) {
-          await api.acceptInvitation(invite).catch(() => undefined);
-          router.replace("/teams");
-        } else {
-          router.replace(next ?? "/dashboard");
-        }
+        await enter();
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 423) setErr(t("auth.locked"));
@@ -119,7 +139,7 @@ export default function LoginPage() {
           {busy ? "…" : step === "creds" ? t("auth.login") : t("auth.verify")}
         </Btn>
       </form>
-      {(githubEnabled || ssoEnabled) && (
+      {(passkeys || githubEnabled || ssoEnabled) && (
         <>
       <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "16px 0 12px", color: "var(--c-tx3)", fontSize: 12 }}>
         <div style={{ flex: 1, height: 1, background: "var(--c-bd)" }} />
@@ -127,6 +147,11 @@ export default function LoginPage() {
         <div style={{ flex: 1, height: 1, background: "var(--c-bd)" }} />
       </div>
         </>
+      )}
+      {passkeys && (
+        <Btn variant="ghost" onClick={withPasskey} disabled={busy} style={{ width: "100%", marginBottom: githubEnabled ? 10 : 0 }}>
+          <Fingerprint size={16} aria-hidden /> {t("auth.signInPasskey")}
+        </Btn>
       )}
       {githubEnabled && (
         <>

@@ -3,6 +3,7 @@ import { Controller, Get, UseGuards } from "@nestjs/common";
 import { ApiTags } from "@nestjs/swagger";
 import { ConfigService } from "@nestjs/config";
 import { InstanceSettingsService } from "./instance-settings.service";
+import { PrismaService } from "../prisma/prisma.service";
 import { MailService } from "../mail/mail.service";
 import { UpdateService } from "../update/update.service";
 import { MemberVersionViewSchema } from "../update/dto";
@@ -25,6 +26,7 @@ export class InstanceController {
     private readonly config: ConfigService,
     private readonly mail: MailService,
     private readonly update: UpdateService,
+    private readonly prisma: PrismaService,
   ) {}
 
   /** Public white-label branding so the login page (and the whole app) can theme before/without auth. Only
@@ -72,8 +74,8 @@ export class InstanceController {
       setupCodeExpired: !!this.config.get<string>("SETUP_CODE") && s.initializedAt == null && setupCodeExpired(this.config.get<string>("SETUP_CODE_NOT_AFTER"), Date.now()),
       // Public origin of the hub (empty string when HUB_PUBLIC_URL is unset) — a URL, not a secret.
       hubPublicUrl: (this.config.get<string>("HUB_PUBLIC_URL") ?? "").replace(/\/$/, ""),
-      // Which SSO providers are CONFIGURED (booleans only — never IDs or secrets).
-      authProviders: { github, oidc },
+      // Which SSO providers are CONFIGURED (booleans only — never IDs or secrets), and whether any account has a passkey to sign in with.
+      authProviders: { github, oidc, passkey: (await this.prisma.passkey.findFirst({ select: { id: true } })) !== null },
       // Whether an outbound mailer (MAIL_HOST) is configured — a boolean only, never credentials. Lets the UI
       // stop implying that reset/verification email was sent when this hub cannot send any.
       mailConfigured: this.mail.isConfigured(),

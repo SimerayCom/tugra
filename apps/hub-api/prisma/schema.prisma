@@ -62,6 +62,7 @@ model User {
   oauthCodes         OAuthCode[]
   savedViews         SavedView[]
   recoveryCodes      TwoFactorRecoveryCode[]
+  passkeys           Passkey[]
   verificationTokens VerificationToken[]
   pushSubscriptions  PushSubscription[]
   createdAt          DateTime                @default(now())
@@ -118,6 +119,22 @@ model TwoFactorRecoveryCode {
   enrollmentVersion Int @default(0)
   usedAt    DateTime?
   createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// A passkey (WebAuthn credential) of a user: signs in without password and 2FA code. Only its public half is stored.
+model Passkey {
+  id           String    @id @default(cuid())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId       String
+  name         String
+  origin       String // the panel address it was made on (https://host[:port]); it works only there
+  credentialId String    @unique // base64url
+  publicKey    String // SPKI, DER, base64
+  signCount    BigInt    @default(0) // the authenticator's counter (uint32); synced passkeys always send 0
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime?
 
   @@index([userId])
 }

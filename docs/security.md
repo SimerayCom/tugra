@@ -136,6 +136,10 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
     the server's IPv4 address only (an A record, no AAAA).
 - **Two-factor auth & sessions.** TOTP 2FA with recovery codes; httpOnly session cookies with CSRF
   protection; `COOKIE_SECURE` + `HUB_TRUSTED_PROXY` for correct handling behind a TLS reverse proxy.
+- **Passkeys.** Optional, per account: a passkey signs in without password and 2FA code, so the authenticator must
+  verify the person (fingerprint, face or PIN) each time. Adding one needs the password and, with 2FA on, a code. It is
+  bound to the exact panel address, and only its public key is stored. Resetting the password by email removes the
+  account's passkeys. A reverse proxy of your own in front of the panel must pass the original `Host` header.
 - **SSRF protection.** Outbound targets (notifications, registries, git sources, monitors, update checks)
   block private/loopback/link-local addresses by default; LAN targets require an explicit opt-in
   (`NOTIFY_ALLOW_PRIVATE_TARGETS`).
