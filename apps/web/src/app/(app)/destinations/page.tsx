@@ -8,8 +8,10 @@ import { HardDrive } from "lucide-react";
 import { api } from "../../../lib/api";
 import type { BackupDestination } from "../../../lib/types";
 import { destSummary, destTypeLabel } from "../../../lib/destinations";
+import { CredentialFields, HostKeyField, SftpFields, emptySftp, useHostKey, validSftpPath, type SftpCredential } from "./sftp-fields";
 import { useT } from "../../../i18n/provider";
 import { Btn, Card, EmptyState, LinkBtn, Spinner } from "../../../components/ui";
+import { Field, TextInput } from "../../../components/form";
 import { ErrorState } from "../../../components/error-state";
 import { Modal } from "../../../components/modal";
 import { RecoveryKeyDialog } from "./recovery-key-dialog";
@@ -32,6 +34,40 @@ const field: React.CSSProperties = {
   fontSize: 13,
   fontFamily: "inherit",
 };
+
+function EditSftpForm({ dest, onDone }: { dest: BackupDestination; onDone: () => void }) {
+  const t = useT();
+  const [name, setName] = useState(dest.name);
+  const [credential, setCredential] = useState<SftpCredential>({ kind: "password", password: "", privateKey: "" });
+  const saved = dest.sftpHostKey ?? "";
+  const hostKey = useHostKey(dest.teamId, dest.sftpHost ?? "", dest.sftpPort ?? 22, saved);
+  const save = useMutation({
+    mutationFn: () => {
+      const secret = credential.kind === "password" ? credential.password : credential.privateKey;
+      return api.updateDestination(dest.id, {
+        name,
+        // Blank = keep the stored credential; sending one replaces the other.
+        ...(secret ? (credential.kind === "password" ? { sftpPassword: secret } : { sftpPrivateKey: secret }) : {}),
+        ...(hostKey.changed ? { sftpHostKey: hostKey.value! } : {}),
+      });
+    },
+    onSuccess: onDone,
+  });
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} style={{ display: "flex", flexDirection: "column", gap: 10, padding: "0 16px 14px" }}>
+      <Field label={t("destinations.name")} style={{ maxWidth: 320 }}>
+        <TextInput value={name} onChange={(e) => setName(e.target.value)} required />
+      </Field>
+      <CredentialFields value={credential} onChange={setCredential} keep />
+      <HostKeyField state={hostKey} saved={saved} />
+      <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("destinations.editHintSftp")}</span>
+      <div>
+        <Btn type="submit" disabled={save.isPending || hostKey.pending}>{save.isPending ? "…" : t("common.save")}</Btn>
+      </div>
+      {save.isError && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12 }}>{(save.error as Error).message}</div>}
+    </form>
+  );
+}
 
 function EditDestinationForm({ dest, onDone }: { dest: BackupDestination; onDone: () => void }) {
   const t = useT();
@@ -114,6 +150,9 @@ export default function DestinationsPage() {
   const { data: teams = [] } = useQuery({ queryKey: ["teams"], queryFn: () => api.listTeams() });
 
   const [teamId, setTeamId] = useState("");
+  const [type, setType] = useState<"S3" | "SFTP">("S3");
+  const [sftp, setSftp] = useState(emptySftp);
+  const hostKey = useHostKey(teamId || teams[0]?.id || "", sftp.host.trim(), Number(sftp.port));
   const [name, setName] = useState("");
   const [bucket, setBucket] = useState("");
   const [region, setRegion] = useState("");
@@ -123,30 +162,43 @@ export default function DestinationsPage() {
   const [prefix, setPrefix] = useState("");
   const [encrypt, setEncrypt] = useState(true);
   // The one-time recovery key lives in component state only (never the query/mutation cache or storage).
-  const [recovery, setRecovery] = useState<{ name: string; key: string } | null>(null);
+  const [recovery, setRecovery] = useState<{ name: string; key: string; sftp: boolean } | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState<boolean>(() => (typeof window === "undefined" ? true : readDismissed()));
 
   const create = useMutation({
     mutationFn: async () => {
-      const created = await api.createDestination({
-        teamId: teamId || teams[0]?.id,
-        name,
-        type: "S3",
-        s3Bucket: bucket,
-        s3Region: region || undefined,
-        s3Endpoint: endpoint,
-        s3AccessKey: accessKey,
-        s3SecretKey: secretKey,
-        s3Prefix: prefix || undefined,
-        encryptionEnabled: encrypt,
-      });
+      const base = { teamId: teamId || teams[0]?.id, name, encryptionEnabled: encrypt };
+      const created = await api.createDestination(
+        type === "SFTP"
+          ? {
+              ...base,
+              type,
+              sftpHost: sftp.host.trim(),
+              sftpPort: Number(sftp.port),
+              sftpUsername: sftp.username,
+              ...(sftp.kind === "password" ? { sftpPassword: sftp.password } : { sftpPrivateKey: sftp.privateKey }),
+              sftpPath: sftp.path,
+              sftpHostKey: hostKey.value!,
+            }
+          : {
+              ...base,
+              type,
+              s3Bucket: bucket,
+              s3Region: region || undefined,
+              s3Endpoint: endpoint,
+              s3AccessKey: accessKey,
+              s3SecretKey: secretKey,
+              s3Prefix: prefix || undefined,
+            },
+      );
       // Strip the key before it can sit in the mutation cache; hand it to the dialog state instead.
       const { recoveryKey, ...dest } = created;
-      if (recoveryKey) setRecovery({ name: dest.name, key: recoveryKey });
+      if (recoveryKey) setRecovery({ name: dest.name, key: recoveryKey, sftp: dest.type === "SFTP" });
       return dest;
     },
     onSuccess: () => {
       setName(""); setBucket(""); setRegion(""); setEndpoint(""); setAccessKey(""); setSecretKey(""); setPrefix("");
+      setSftp(emptySftp); hostKey.reset();
       qc.invalidateQueries({ queryKey: ["destinations"] });
     },
   });
@@ -176,7 +228,7 @@ export default function DestinationsPage() {
         <LinkBtn href="/destinations/object-backups" variant="ghost">{t("objectBackups.linkOpen")}</LinkBtn>
       </Card>
 
-      {recovery && <RecoveryKeyDialog name={recovery.name} recoveryKey={recovery.key} onClose={() => setRecovery(null)} />}
+      {recovery && <RecoveryKeyDialog name={recovery.name} recoveryKey={recovery.key} sftp={recovery.sftp} onClose={() => setRecovery(null)} />}
       {deleting && (
         <DeleteDestinationModal
           dest={deleting}
@@ -201,22 +253,33 @@ export default function DestinationsPage() {
           style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
         >
           <TeamPicker value={teamId} onChange={setTeamId} autoSelectFirst required teams={teams} ariaLabel={t("common.team")} style={{ width: "auto", minWidth: 130 }} />
+          <select style={{ ...field, minHeight: 44 }} aria-label={t("destinations.type")} value={type} onChange={(e) => setType(e.target.value as "S3" | "SFTP")}>
+            <option value="S3">{destTypeLabel("S3")}</option>
+            <option value="SFTP">{destTypeLabel("SFTP")}</option>
+          </select>
           <input style={{ ...field, width: 130 }} placeholder={t("destinations.name")} aria-label={t("destinations.name")} value={name} onChange={(e) => setName(e.target.value)} required />
+          {type === "SFTP" ? (
+            <SftpFields value={sftp} onChange={setSftp} hostKey={hostKey} />
+          ) : (
+          <>
           <input style={{ ...field, width: 140 }} placeholder={t("destinations.bucket")} aria-label={t("destinations.bucket")} value={bucket} onChange={(e) => setBucket(e.target.value)} required />
           <input style={{ ...field, width: 150 }} placeholder={t("destinations.endpoint")} aria-label={t("destinations.endpoint")} value={endpoint} onChange={(e) => setEndpoint(e.target.value)} required />
           <input style={{ ...field, width: 100 }} placeholder={t("destinations.region")} aria-label={t("destinations.region")} value={region} onChange={(e) => setRegion(e.target.value)} />
           <input style={{ ...field, width: 130 }} placeholder={t("destinations.accessKey")} aria-label={t("destinations.accessKey")} value={accessKey} onChange={(e) => setAccessKey(e.target.value)} required />
           <input style={{ ...field, width: 150 }} type="password" placeholder={t("destinations.secretKey")} aria-label={t("destinations.secretKey")} value={secretKey} onChange={(e) => setSecretKey(e.target.value)} required />
           <input style={{ ...field, width: 100 }} placeholder={t("destinations.prefix")} aria-label={t("destinations.prefix")} value={prefix} onChange={(e) => setPrefix(e.target.value)} />
+          </>
+          )}
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }}>
             <input type="checkbox" checked={encrypt} onChange={(e) => setEncrypt(e.target.checked)} />
             {t("destinations.encrypt")}
           </label>
-          <button type="submit" disabled={create.isPending} style={{ ...field, background: "var(--c-a)", color: "var(--c-on-a)", fontWeight: 600, cursor: "pointer" }}>
+          <Btn type="submit" disabled={create.isPending || (type === "SFTP" && (!hostKey.value || !validSftpPath(sftp.path)))}>
             {create.isPending ? "…" : t("destinations.create")}
-          </button>
+          </Btn>
         </form>
         <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 8 }}>{t("destinations.encryptHint")}</div>
+        {type === "SFTP" && <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6 }}>{t("destinations.sftpLimits")}</div>}
         {!encrypt && <div role="alert" style={{ fontSize: 12, color: "var(--c-am)", marginTop: 6 }}>{t("destinations.optOutWarning")}</div>}
         {create.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(create.error as Error).message}</div>}
       </Card>
@@ -229,8 +292,8 @@ export default function DestinationsPage() {
         <div style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r2)", overflow: "hidden" }}>
           {destinations.map((d) => (
             <div key={d.id} style={{ borderTop: "1px solid var(--c-bd)" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px" }}>
-                <div style={{ flex: 1 }}>
+              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 12, padding: "12px 16px" }}>
+                <div style={{ flex: "1 1 200px", minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 14, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <span>{d.name} <span style={{ fontSize: 11, color: "var(--c-tx3)", fontWeight: 400 }}>· {destTypeLabel(d.type)}</span></span>
                     <span data-testid={`enc-${d.id}`} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 600, color: d.encryptionEnabled ? "var(--c-g)" : "var(--c-am)" }}>
@@ -238,13 +301,16 @@ export default function DestinationsPage() {
                       {d.encryptionEnabled ? t("destinations.state_encrypted") : t("destinations.state_unencrypted")}
                     </span>
                   </div>
-                  <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{destSummary(d)}</div>
+                  <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{destSummary(d)}</div>
                 </div>
-                {d.canWrite && d.type === "S3" && <Btn variant="ghost" onClick={() => setEditId(editId === d.id ? null : d.id)}>{editId === d.id ? t("common.cancel") : t("destinations.edit")}</Btn>}
+                {d.canWrite && d.type !== "LOCAL" && <Btn variant="ghost" onClick={() => setEditId(editId === d.id ? null : d.id)}>{editId === d.id ? t("common.cancel") : t("destinations.edit")}</Btn>}
                 {d.canWrite && <Btn variant="ghost" onClick={() => test.mutate(d.id)} disabled={test.isPending}>{test.isPending ? "…" : t("destinations.test")}</Btn>}
                 {d.canWrite && <Btn variant="danger" onClick={() => setDeleting(d)}>{t("destinations.delete")}</Btn>}
               </div>
-              {editId === d.id && <EditDestinationForm dest={d} onDone={() => { setEditId(null); qc.invalidateQueries({ queryKey: ["destinations"] }); }} />}
+              {editId === d.id && (() => {
+                const Form = d.type === "SFTP" ? EditSftpForm : EditDestinationForm;
+                return <Form dest={d} onDone={() => { setEditId(null); qc.invalidateQueries({ queryKey: ["destinations"] }); }} />;
+              })()}
             </div>
           ))}
           {destinations.length === 0 && (

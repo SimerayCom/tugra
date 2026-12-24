@@ -10,7 +10,7 @@ import { api, databaseIconUrl } from "../../../../lib/api";
 import { cropToPngBase64 } from "../../../../lib/icon";
 import { Menu } from "../../../../components/menu";
 import { dbColor, engineLabel, fromDatetimeLocal, isDbTransitional, pitrAvailable, pitrPickerBounds, pitrState, toDatetimeLocal } from "../../../../lib/databases";
-import type { Database, PitrState } from "../../../../lib/types";
+import type { Database, DestType, PitrState } from "../../../../lib/types";
 import { backupColor, formatSize, lastErrorLine, restoreColor } from "../../../../lib/backups";
 import { BackupRunModal } from "../../../../components/backup-run-modal";
 import { BackupPolicyCard } from "../../../../components/backups/backup-policy-card";
@@ -440,7 +440,7 @@ export default function DatabaseDetailPage() {
 
       {tab === "backups" && db.canWrite && pitrAvailable(db) && (
         <div style={{ marginBottom: 16 }}>
-          <DbPitrCard id={id} db={db} running={pitrRunning} />
+          <DbPitrCard id={id} db={db} running={pitrRunning} destinationType={destinations.find((d) => d.id === db.backupDestinationId)?.type} />
         </div>
       )}
 
@@ -470,7 +470,9 @@ export default function DatabaseDetailPage() {
             onRetention={setRetention}
             destinationId={destinationId}
             onDestination={setDestinationId}
-            destinations={usableDestinations(destinations, db.teamId)}
+            // WAL cannot go to SFTP, so the hub keeps a database with point-in-time recovery off it
+            destinations={usableDestinations(destinations, db.teamId).filter((d) => !db.pitrEnabled || d.type !== "SFTP")}
+            destinationNote={db.pitrEnabled && usableDestinations(destinations, db.teamId).some((d) => d.type === "SFTP") ? t("databases.pitrNoSftpChoice") : undefined}
             usage={usage ? [usage] : undefined}
             onSave={() => saveSchedule.mutate()}
             saving={saveSchedule.isPending}
@@ -624,7 +626,7 @@ const limField: React.CSSProperties = {
  * a confirmed button, not a draft setting. Disable drains un-shipped WAL first; discarding it is an explicit opt-in.
  * The ARMING state (flag on, not yet verified — e.g. the hub restarted mid-enable) offers "finish enabling".
  */
-function DbPitrCard({ id, db, running }: { id: string; db: Database; running: boolean }) {
+function DbPitrCard({ id, db, running, destinationType }: { id: string; db: Database; running: boolean; destinationType?: DestType }) {
   const t = useT();
   const zone = useTimeZone();
   const qc = useQueryClient();
@@ -761,7 +763,10 @@ function DbPitrCard({ id, db, running }: { id: string; db: Database; running: bo
   const stateColor = state === "ACTIVE" ? "var(--c-g)" : state === "ARMING" ? "var(--c-am)" : "var(--c-tx3)";
   const stateLabel = state === "ACTIVE" ? t("databases.pitrStateActive") : state === "ARMING" ? t("databases.pitrStateArming") : t("databases.pitrStateOff");
   const busyLabel = set.isPending ? (set.variables ? t("databases.pitrEnabling") : t("databases.pitrDisabling")) : null;
-  const destLabel = status ? t(status.destinationType === "LOCAL" ? "databases.pitrDestLocal" : "databases.pitrDestS3") : null;
+  // the destination row answers at once; the polled status is the fallback
+  const destType = destinationType ?? status?.destinationType;
+  const sftp = destType === "SFTP";
+  const destLabel = destType ? t(destType === "LOCAL" ? "databases.pitrDestLocal" : sftp ? "databases.pitrDestSftp" : "databases.pitrDestS3") : null;
   return (
     <SectionCard
       title={t("databases.pitrTitle")}
@@ -770,7 +775,7 @@ function DbPitrCard({ id, db, running }: { id: string; db: Database; running: bo
       right={
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           {state !== "ACTIVE" && (
-            <Btn onClick={enable} loading={set.isPending && set.variables === true} disabled={set.isPending}>
+            <Btn onClick={enable} loading={set.isPending && set.variables === true} disabled={set.isPending || sftp}>
               {busyLabel && set.variables ? busyLabel : state === "ARMING" ? t("databases.pitrResume") : t("databases.pitrEnable")}
             </Btn>
           )}
@@ -803,7 +808,8 @@ function DbPitrCard({ id, db, running }: { id: string; db: Database; running: bo
         </div>
         {state === "ARMING" && <div role="status" style={{ color: "var(--c-am)" }}>{t("databases.pitrArmingHint")}</div>}
         {statusError && !status && <div role="status" style={{ color: "var(--c-am)" }}>{t("databases.pitrStatusUnavailable")}</div>}
-        {status?.destinationType === "LOCAL" && (
+        {sftp && <div role="status" style={{ color: "var(--c-am)" }}>{t("databases.pitrNoSftp")}</div>}
+        {destType === "LOCAL" && (
           // Shown in every state: the user should know BEFORE enabling that WAL would stay on the same disk.
           <div role="status" style={{ color: "var(--c-am)" }}>{t("databases.pitrLocalWarning")}</div>
         )}

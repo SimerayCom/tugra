@@ -4,7 +4,7 @@
   "new": "New object backup",
   "back": "Object storage backups",
   "linkTitle": "Object storage backups",
-  "linkBody": "Back up MinIO / S3 buckets of your apps to this storage every night, encrypted and verified.",
+  "linkBody": "Back up MinIO / S3 buckets of your apps to S3 backup storage every night, encrypted and verified.",
   "linkOpen": "Open",
   "list": {
     "empty": "No object storage backups yet. Create one to copy a MinIO bucket to your backup storage every night.",
@@ -55,7 +55,7 @@
     "destinationHint": "The copy is encrypted with this storage's own key (the same key your database backups use), so one recovery key restores everything.",
     "destination": "Backup storage",
     "destinationPlaceholder": "Choose a backup storage",
-    "noDestinations": "No encrypted S3 backup storage is available. Add one under Backup storage first.",
+    "noDestinations": "No encrypted S3 backup storage is available (SFTP cannot hold object backups). Add one under Backup storage first.",
     "addDestination": "Add backup storage",
     "targetBucket": "Target bucket",
     "targetBucketHint": "A separate bucket on the same endpoint, not the bucket your database backups use. It is created if missing, versioning is switched on, and old versions are removed after 30 days. Object Lock is never turned on.",

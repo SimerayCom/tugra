@@ -223,7 +223,7 @@ export class BackupsService {
       throw new BadRequestException(`engine mismatch: ${source.engine} backup cannot restore into ${target.engine}`);
     }
     if (!backup.destinationId && source.serverId !== target.serverId) {
-      throw new BadRequestException("cross-server restore needs an S3 backup destination");
+      throw new BadRequestException("cross-server restore needs an S3 or SFTP backup destination");
     }
     const dest = await this.runner.destinationSpecById(backup.destinationId);
     secondsLeft(opts.deadlineAt); // refused when the deadline has passed (after the checks, before anything is recorded or sent)

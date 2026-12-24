@@ -801,7 +801,7 @@
     "destination": "Keep it in",
     "local": "This server's disk",
     "localWarn": "A copy on the server's own disk is lost if that disk is. Pick other storage when you can.",
-    "hint": "Any S3-compatible storage works: AWS S3, Cloudflare R2, Backblaze B2, Wasabi, Hetzner, or your own.",
+    "hint": "Any S3-compatible storage (AWS S3, Cloudflare R2, Backblaze B2, Wasabi, Hetzner, or your own) or an SFTP server works.",
     "addDestination": "Add a destination",
     "start": "Plan the copy",
     "skip": "Skip the copy",

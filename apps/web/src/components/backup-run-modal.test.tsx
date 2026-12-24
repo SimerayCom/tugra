@@ -62,6 +62,14 @@ describe("BackupRunModal", () => {
     expect(screen.getByText("No error output was recorded for this run.")).toBeTruthy();
   });
 
+  it("an SFTP success is named SFTP, not local disk, and offers no download link", () => {
+    show({ destinationType: "SFTP" });
+    expect(screen.getByText("SFTP")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    expect(screen.getByText(/stored on an SFTP server/)).toBeTruthy();
+    expect(screen.queryByText(/local disk/i)).toBeNull();
+  });
+
   it("a LOCAL success explains why there is no download button", () => {
     show({ destinationType: "LOCAL" });
     expect(screen.queryByRole("button", { name: "Download" })).toBeNull();

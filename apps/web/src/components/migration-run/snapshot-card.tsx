@@ -29,11 +29,11 @@ function Warn({ children }: { children: React.ReactNode }) {
   return <div role="note" style={{ fontSize: 12, color: "var(--c-tx2)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "9px 11px", lineHeight: 1.5 }}>{children}</div>;
 }
 
-/** Pick where the copy goes: any destination of the team (S3-compatible), or the target's own disk with a warning. */
+/** Pick where the copy goes: any destination of the team (S3-compatible or SFTP), or the target's own disk with a warning. */
 function Chooser({ view, run, onDone }: { view: SnapshotView; run: MigrationRunView; onDone: (v: SnapshotView) => void }) {
   const t = useT();
   const { onError } = useRunPlumbing(run.id);
-  const first = view.destinations.find((d) => d.type === "S3");
+  const first = view.destinations.find((d) => d.type === "S3") ?? view.destinations.find((d) => d.type === "SFTP");
   const [choice, setChoice] = useState(view.snapshot?.destinationId ?? first?.id ?? LOCAL);
   const plan = useMutation({ mutationFn: (skip: boolean) => api.planMigrationRunSnapshot(run.id, { destinationId: choice === LOCAL ? null : choice, skip }), onSuccess: onDone, onError });
   const options = [...view.destinations.map((d) => ({ value: d.id, label: d.name })), { value: LOCAL, label: t("migrationRun.snapshot.local") }];
@@ -93,7 +93,7 @@ function Items({ run, snap, onDone }: { run: MigrationRunView; snap: SnapshotInf
 /**
  * The safety copy of a migration (item 93): a copy of the moved data on storage the owner picks, kept 7 days, with a
  * one-click way back per item. It is taken by itself once the data has been copied over, so the owner only decides where
- * it goes (any S3-compatible storage, or the target's own disk, with a warning).
+ * it goes (any S3-compatible or SFTP storage, or the target's own disk, with a warning).
  */
 export function SnapshotCard({ run }: { run: MigrationRunView }) {
   const t = useT();

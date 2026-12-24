@@ -80,3 +80,31 @@ describe("DatabaseDetailPage — backup feedback", () => {
     await waitFor(() => expect(toasts).toContain("Backup schedule saved"));
   });
 });
+
+describe("DatabaseDetailPage — SFTP destinations and point-in-time recovery", () => {
+  const dests = [
+    { id: "s3", name: "Bucket", type: "S3", teamId: "t1", encryptionEnabled: true, canWrite: true },
+    { id: "sf", name: "Box", type: "SFTP", teamId: "t1", encryptionEnabled: true, canWrite: true },
+  ] as never;
+  const pitr = (destinationType: string) => ({ enabled: false, state: "OFF", enabledAt: null, destinationType, needsBaseBackup: false }) as never;
+
+  it("says why PITR cannot be switched on while backups go to SFTP", async () => {
+    vi.spyOn(api, "getDatabase").mockResolvedValue({ ...DB, teamId: "t1", backupDestinationId: "sf" });
+    vi.spyOn(api, "listDestinations").mockResolvedValue(dests);
+    vi.spyOn(api, "getDatabasePitr").mockResolvedValue(pitr("LOCAL"));
+    show();
+    expect(await screen.findByText(/Point-in-time recovery cannot use SFTP/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Enable PITR" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/archived WAL offers no protection/)).toBeNull();
+  });
+
+  it("does not offer SFTP as the destination of a database with PITR on", async () => {
+    vi.spyOn(api, "getDatabase").mockResolvedValue({ ...DB, teamId: "t1", pitrEnabled: true, backupDestinationId: "s3" });
+    vi.spyOn(api, "listDestinations").mockResolvedValue(dests);
+    vi.spyOn(api, "getDatabasePitr").mockResolvedValue(pitr("S3"));
+    show();
+    expect(await screen.findByRole("option", { name: "Bucket" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Box" })).toBeNull();
+    expect(screen.getByText(/SFTP storage is not offered/)).toBeTruthy();
+  });
+});

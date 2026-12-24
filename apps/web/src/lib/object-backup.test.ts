@@ -80,7 +80,7 @@ describe("object backup helpers", () => {
   });
 
   it("destinations: encrypted S3 only, the team's own or one the caller can manage", () => {
-    const all = [dest({ id: "own" }), dest({ id: "plain", encryptionEnabled: false }), dest({ id: "local", type: "LOCAL" }), dest({ id: "foreign", teamId: "t2" }), dest({ id: "managed", teamId: "t2", canWrite: true })];
+    const all = [dest({ id: "own" }), dest({ id: "plain", encryptionEnabled: false }), dest({ id: "local", type: "LOCAL" }), dest({ id: "sftp", type: "SFTP" }), dest({ id: "foreign", teamId: "t2" }), dest({ id: "managed", teamId: "t2", canWrite: true })];
     expect(usableObjectDestinations(all, "t1").map((d) => d.id)).toEqual(["own", "managed"]);
   });
 

@@ -2440,7 +2440,7 @@ export interface VolumeBackup {
   sizeBytes: string | null;
   sizeNote: string | null; // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: string | null; // set → stored on a destination
-  destinationType: string | null; // "S3" | "LOCAL" | null — only an S3 backup can export a migration URL
+  destinationType: string | null; // "S3" | "SFTP" | "LOCAL" | null — only an S3 backup can export a migration URL
   createdBy: string;
   createdAt: string;
   completedAt: string | null;
@@ -2725,7 +2725,7 @@ export interface SharedVariable {
   createdAt: string;
 }
 
-export type DestType = "LOCAL" | "S3";
+export type DestType = "LOCAL" | "S3" | "SFTP";
 
 export interface BackupDestination {
   id: string;
@@ -2736,6 +2736,12 @@ export interface BackupDestination {
   s3Region: string | null;
   s3Endpoint: string | null;
   s3Prefix: string | null;
+  // SFTP destinations only (absent from an older hub). The host key is the server's SHA256 fingerprint, without the prefix.
+  sftpHost?: string | null;
+  sftpPort?: number | null;
+  sftpUsername?: string | null;
+  sftpPath?: string | null;
+  sftpHostKey?: string | null;
   encryptionEnabled: boolean;
   hasCredentials: boolean;
   role: Role;
@@ -2817,7 +2823,7 @@ export interface Backup {
   sizeBytes: string | null;
   sizeNote: string | null; // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: string | null; // which destination stored it (null = local disk)
-  destinationType: string | null; // "S3" | "LOCAL" | null — only an S3 backup can export a migration URL
+  destinationType: string | null; // "S3" | "SFTP" | "LOCAL" | null — only an S3 backup can export a migration URL
   createdBy: string;
   createdAt: string;
   completedAt: string | null;
@@ -3140,7 +3146,7 @@ export interface PitrStatus {
   enabled: boolean;
   state: PitrState;
   enabledAt: string | null;
-  destinationType: "LOCAL" | "S3";
+  destinationType: DestType;
   /** ACTIVE but no base backup taken since enabling — WAL alone cannot anchor a recovery. */
   needsBaseBackup: boolean;
 }
@@ -4027,7 +4033,7 @@ export interface SnapshotInfo {
   status: "PLANNED" | "CAPTURING" | "SUCCESS" | "PARTIAL" | "FAILED" | "EXPIRED" | "SKIPPED";
   destinationId: string | null;
   destinationName: string | null;
-  destinationType: "S3" | "LOCAL";
+  destinationType: DestType;
   items: SnapshotItemView[];
   keepDays: number;
   capturedAt: string | null;
@@ -4037,7 +4043,7 @@ export interface SnapshotInfo {
 }
 export interface SnapshotView {
   snapshot: SnapshotInfo | null;
-  destinations: Array<{ id: string; name: string; type: "S3" | "LOCAL" }>;
+  destinations: Array<{ id: string; name: string; type: DestType }>;
 }
 
 // ── Public status page ──────────────────────────────────────────────────────────────────────────────

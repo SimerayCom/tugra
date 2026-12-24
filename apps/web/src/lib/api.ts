@@ -2766,18 +2766,12 @@ export const api = {
   listDestinations() {
     return apiFetch<BackupDestination[]>("/backup-destinations");
   },
-  createDestination(input: {
-    teamId: string;
-    name: string;
-    type: "S3";
-    s3Bucket: string;
-    s3Region?: string;
-    s3Endpoint: string;
-    s3AccessKey: string;
-    s3SecretKey: string;
-    s3Prefix?: string;
-    encryptionEnabled?: boolean;
-  }) {
+  createDestination(
+    input: { teamId: string; name: string; encryptionEnabled?: boolean } & (
+      | { type: "S3"; s3Bucket: string; s3Region?: string; s3Endpoint: string; s3AccessKey: string; s3SecretKey: string; s3Prefix?: string }
+      | { type: "SFTP"; sftpHost: string; sftpPort: number; sftpUsername: string; sftpPassword?: string; sftpPrivateKey?: string; sftpPath: string; sftpHostKey: string }
+    ),
+  ) {
     return apiFetch<CreatedDestination>("/backup-destinations", {
       method: "POST",
       body: JSON.stringify(input),
@@ -2792,8 +2786,15 @@ export const api = {
     s3SecretKey?: string;
     s3Prefix?: string | null;
     encryptionEnabled?: boolean;
+    sftpPassword?: string;
+    sftpPrivateKey?: string;
+    sftpHostKey?: string;
   }) {
     return apiFetch<BackupDestination>(`/backup-destinations/${id}`, { method: "PUT", body: JSON.stringify(input) });
+  },
+  /** The SFTP server's host key fingerprint as an online server of the team sees it: to compare, not a verification. */
+  readSftpHostKey(input: { teamId: string; host: string; port: number }) {
+    return apiFetch<{ fingerprint: string; serverId: string }>("/backup-destinations/sftp-host-key", { method: "POST", body: JSON.stringify(input) });
   },
   // An encrypted destination that still has backups 409s unless discardBackups is true (deleting it destroys the key).
   deleteDestination(id: string, opts?: { discardBackups?: boolean }) {

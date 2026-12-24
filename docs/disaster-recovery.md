@@ -13,7 +13,7 @@ The hub stores everything in one Docker volume plus the repo-root `.env`:
 | Postgres volume (`tugra_pg`) | Users, teams, projects, servers, apps, deploy history, backup metadata, GitHub App connections, **encrypted** secrets/env/tokens | **Critical** — losing it loses your whole fleet's configuration |
 | Redis volume (`tugra_redis`) | Job queues, live-metric cache, rate-limit counters | Rebuildable — schedules re-register on boot; safe to lose |
 | `.env` (repo root) | `SECRETS_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `HUB_SIGNING_KEY`, JWT secrets | **Critical** — the Postgres data is unusable without it (see below) |
-| Backup destination keys | The data key of every encrypted backup destination (stored in Postgres, encrypted under `SECRETS_ENCRYPTION_KEY`) | **Critical for offsite backups** — without the key an encrypted S3 backup cannot be read; see [Recovering destination keys](#recovering-destination-keys) |
+| Backup destination keys | The data key of every encrypted backup destination (stored in Postgres, encrypted under `SECRETS_ENCRYPTION_KEY`) | **Critical for offsite backups** — without the key an encrypted S3 or SFTP backup cannot be read; see [Recovering destination keys](#recovering-destination-keys) |
 
 > ⚠️ **The `.env` is part of your backup.** Secrets in Postgres are encrypted with data keys, and those data keys
 > are stored in the same database **wrapped under `SECRETS_ENCRYPTION_KEY`**: a restored dump carries its
@@ -88,13 +88,13 @@ migrates forward automatically.
 ## Keep a recovery copy (scheduled)
 
 **In-app (recommended):** Settings → Instance → **Control-plane backup** schedules a dump of Tugra's own
-database to a destination (this server's disk, or an S3 bucket) and prunes to a retention count. It runs on
+database to a destination (this server's disk, an S3 bucket, or a directory on an SFTP server) and prunes to a retention count. It runs on
 the local agent and is **always gpg-encrypted** with a key derived from `SECRETS_ENCRYPTION_KEY` — so the
 dump is safe to ship to S3, but it **can only be decrypted with your `.env`** (keep it offsite). Restoring an
 in-app backup: decrypt first (see below). The `.env` is deliberately never bundled. The schedule can be an
 interval or a cron (at most hourly), and old dumps are pruned by count, age (`retentionDays`) and total size
 (`maxSizeGb`, newest always kept). The dump contains your destination rows, whose data keys are protected by the same
-`.env` key, so that key unlocks `.env -> hub dump -> destination keys -> S3 objects`.
+`.env` key, so that key unlocks `.env -> hub dump -> destination keys -> S3 or SFTP objects`.
 
 Or do it yourself with a plain `pg_dump` (version/arch independent, smaller), from the install directory
 without stopping Tugra:

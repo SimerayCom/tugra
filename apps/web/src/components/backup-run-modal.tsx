@@ -31,8 +31,8 @@ export interface BackupRun {
 /**
  * Run-detail modal for one backup run (database or volume): status, failure reason (the server returns
  * errorTail to writers only — a null tail on a FAILED row means the viewer isn't one), size, duration,
- * destination and a download action. Download reuses the presigned export path (S3 only — a LOCAL backup
- * lives on the server's disk and has no presignable object, so we say so instead of offering a dead button).
+ * destination and a download action. Download reuses the presigned export path (S3 only — a LOCAL or SFTP
+ * backup has no presignable object, so we say so instead of offering a dead button).
  */
 export function BackupRunModal({
   run,
@@ -52,7 +52,8 @@ export function BackupRunModal({
   const gen = useMutation({ mutationFn: () => exportUrl(run.id), onSuccess: (r) => setLink(r.url) });
   const failed = run.status === "FAILED";
   const s3 = run.destinationType === "S3";
-  const dest = destinationName || (s3 ? "S3" : t("databases.localDisk"));
+  const sftp = run.destinationType === "SFTP";
+  const dest = destinationName || (s3 ? "S3" : sftp ? "SFTP" : t("databases.localDisk"));
   const rows: Array<[string, string]> = [
     ...(run.volumeName ? ([[t("databases.runVolume"), run.volumeName]] as Array<[string, string]>) : []),
     [t("databases.runStarted"), formatDateTime(run.createdAt)],
@@ -120,7 +121,7 @@ export function BackupRunModal({
               {gen.isError && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{t("databases.runDownloadFailed")}</div>}
             </div>
           ) : (
-            <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("databases.runLocalNote")}</div>
+            <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t(sftp ? "databases.runSftpNote" : "databases.runLocalNote")}</div>
           )}
         </div>
       )}

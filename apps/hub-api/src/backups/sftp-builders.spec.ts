@@ -87,6 +87,24 @@ describe("SFTP destination: every builder", () => {
   });
 });
 
+// without this an upload straight to the final name would pass everything but the opt-in real-server test
+describe("SFTP destination: a backup takes its name only after the pipeline", () => {
+  it.each<[string, string, () => string]>([
+    ["database", "db1/", () => buildBackupScript(db("MYSQL"), FILE, dest(), NONCE)],
+    ["volume", "a1/data/", () => buildVolumeBackupScript("a1", "data", "vol", "v.tar.gz.gpg", dest(), NONCE)],
+  ])("%s", (kind, dir, build) => {
+    const s = build();
+    const name = kind === "database" ? FILE : "v.tar.gz.gpg";
+    const upload = s.indexOf(`-T - 'sftp://files.example.com:2222/~/tugra/db/${dir}${name}.part'`);
+    const guard = s.indexOf('[ "$__rc" -eq 0 ] || exit "$__rc"', upload);
+    const rename = s.indexOf(`-rename "tugra/db/${dir}${name}.part" "tugra/db/${dir}${name}"`);
+    expect(upload).toBeGreaterThan(-1);
+    expect(guard).toBeGreaterThan(upload);
+    expect(rename).toBeGreaterThan(guard);
+    expect(s).not.toContain(`-T - 'sftp://files.example.com:2222/~/tugra/db/${dir}${name}'`);
+  });
+});
+
 describe("resolveDestinationSpec: an SFTP row", () => {
   const crypto = { decrypt: (v: string) => v.replace(/^enc:/, "") } as unknown as CryptoService;
   const row = { id: "d1", type: "SFTP", encryptionEnabled: false, encryptionKey: null, sftpHost: "h", sftpPort: null, sftpUsername: "u", sftpPassword: "enc:pw", sftpPrivateKey: null, sftpPath: "p", sftpHostKey: HOSTKEY };

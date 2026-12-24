@@ -15,7 +15,7 @@ export function slugify(name: string): string {
  * written to localStorage / sessionStorage or the query cache, and the parent clears it when the dialog closes.
  * "Done" needs the explicit "I saved it offline" tick; "skip for now" closes without it.
  */
-export function RecoveryKeyDialog({ name, recoveryKey, onClose }: { name: string; recoveryKey: string; onClose: () => void }) {
+export function RecoveryKeyDialog({ name, recoveryKey, sftp, onClose }: { name: string; recoveryKey: string; sftp?: boolean; onClose: () => void }) {
   const t = useT();
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -29,7 +29,7 @@ export function RecoveryKeyDialog({ name, recoveryKey, onClose }: { name: string
     }
   };
   const download = () => {
-    const blob = new Blob([t("destinations.recoveryKey_file", { name, key: recoveryKey })], { type: "text/plain" });
+    const blob = new Blob([t(sftp ? "destinations.recoveryKey_fileSftp" : "destinations.recoveryKey_file", { name, key: recoveryKey })], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

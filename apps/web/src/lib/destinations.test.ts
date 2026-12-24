@@ -22,6 +22,15 @@ describe("destination helpers", () => {
   });
 });
 
+describe("SFTP destination helpers", () => {
+  const sftp: BackupDestination = { ...base, type: "SFTP", s3Bucket: null, sftpHost: "h.example.com", sftpPort: 22, sftpUsername: "u", sftpPath: "/srv/b" };
+  it("is labelled SFTP and summarised as user@host and directory, never as local disk", () => {
+    expect(destTypeLabel("SFTP")).toBe("SFTP");
+    expect(destSummary(sftp)).toBe("u@h.example.com · /srv/b");
+    expect(destSummary({ ...sftp, sftpPort: 2222, encryptionEnabled: true })).toBe("u@h.example.com:2222 · /srv/b · encrypted");
+  });
+});
+
 describe("usableDestinations", () => {
   const d = (id: string, teamId: string, canWrite: boolean) => ({ id, teamId, canWrite }) as unknown as BackupDestination;
   it("keeps the resource's team and the teams the user manages, drops the rest", () => {

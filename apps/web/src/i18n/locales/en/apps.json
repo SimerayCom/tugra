@@ -1451,7 +1451,7 @@
   "moveWarn_self_urls_rewritten": "The app's own address inside its compose file and config files is rewritten for the new server.",
   "moveWarn_env_may_reference_old_host": "Some environment variables mention the old server ({keys}); they are NOT rewritten.",
   "moveWarn_env_may_reference_old_host_nokeys": "Some environment variables mention the old server; they are NOT rewritten.",
-  "moveWarn_local_backups_stranded": "{count} local volume backup(s) stay on the old server and can't be restored from the new one (S3 backups are fine).",
+  "moveWarn_local_backups_stranded": "{count} local volume backup(s) stay on the old server and can't be restored from the new one (S3 and SFTP backups are fine).",
   "moveWarn_history_splits": "Metrics and traffic history split at the move: older data stays under the old server.",
   "moveWarn_image_may_differ": "The image tag is pulled again on the new server; a mutable tag (like latest) may resolve to a newer image.",
   "moveWarn_git_rebuild": "The app is rebuilt from Git on the new server, from the same commit it runs now. The build runs before the app is stopped, so it does not add to the downtime.",
