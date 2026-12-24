@@ -288,11 +288,12 @@ describe("Applications / deploy (e2e)", () => {
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${appRes.body.id}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
     // Fire-and-forget deploy → poll for the build step rather than a fixed sleep (which raced on CI).
-    await waitForCommand(commands, "docker build $TUGRA_CGP-t");
+    await waitForCommand(commands, "docker build $TUGRA_CGP");
     const all = commands.join("\n");
     expect(all).toContain("git clone");
     expect(all).toContain("Dockerfile.tugra");
-    expect(all).toContain("docker build $TUGRA_CGP-t");
+    // the build caches are the app's own
+    expect(all).toMatch(/docker build \$TUGRA_CGP--build-arg 'BUILDKIT_CACHE_MOUNT_NS=[0-9a-f]{32}' -t /);
     expect(all).not.toContain("nixpacks");
   });
 
@@ -445,7 +446,7 @@ describe("Applications / deploy (e2e)", () => {
 
     const sent = commands.join("\n");
     expect(sent).toContain(`docker compose -p tugra_${appId}`);
-    expect(sent).toContain("up -d --remove-orphans");
+    expect(sent).toContain("up -d --pull never --remove-orphans");
     expect(sent).not.toContain("docker run -d");
 
     commands.length = 0;
@@ -479,7 +480,7 @@ describe("Applications / deploy (e2e)", () => {
     const ok = await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
     expect(ok.body.status).toBe("SUCCESS");
     await sleep(150);
-    expect(commands.join("\n")).toContain("up -d --remove-orphans");
+    expect(commands.join("\n")).toContain("up -d --pull never --remove-orphans");
   });
 
   it("applies resource limits + health-check at deploy", async () => {
