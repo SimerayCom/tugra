@@ -24,7 +24,10 @@ const TCP_GATE_RE = /^traefik\.tcp\.middlewares\.[^.]+\.ip(?:allow|white)list\./
 const GATE_NAME_RE = /auth|sso|login|oidc|allow|white-?list|restrict|private|internal|vpn/;
 
 /** Does the name of a middleware that is known by nothing else say that it limits who gets in? */
-export const namesGate = (name: string): boolean => GATE_NAME_RE.test(name.toLowerCase());
+export const namesGate = (name: string): boolean => {
+  const n = name.toLowerCase();
+  return GATE_NAME_RE.test(/cors/.test(n) ? n.replace(/allow(?!-?list)/g, "") : n); // what CORS allows is other sites, not visitors
+};
 
 const names = (value: string): string[] => value.split(",").map((n) => n.trim().toLowerCase().replace(/@docker$/, "")).filter(Boolean);
 
@@ -52,7 +55,7 @@ export function labelGate(entries: ReadonlyArray<{ key: string; value: string }>
       routers.set(router[1], list);
     } else if (TCP_GATE_RE.test(key) || (CADDY_GATE_RE.test(key) && !ownPassword)) gate = true;
     else if (CADDY_IMPORT_RE.test(key)) {
-      if (GATE_NAME_RE.test(value.toLowerCase())) gate = true;
+      if (namesGate(value)) gate = true;
       else unknown = true;
     }
   }
@@ -76,13 +79,13 @@ export function labelGate(entries: ReadonlyArray<{ key: string; value: string }>
     const types = typesOf(name);
     if (types.length === 0) {
       if (name.startsWith("redirect-to-https") || name === "gzip") continue;
-      if (GATE_NAME_RE.test(name)) gate = true;
+      if (namesGate(name)) gate = true;
       else unknown = true;
     }
     for (const type of types) {
       const options = defined.get(`${name}/${type}`)!.options;
       if (type === "plugin") {
-        if (GATE_NAME_RE.test(name) || [...options.keys()].some((k) => GATE_NAME_RE.test(k.split(".")[0]))) gate = true;
+        if (namesGate(name) || [...options.keys()].some((k) => namesGate(k.split(".")[0]))) gate = true;
         else unknown = true;
       }
       if (!GATES.has(type) || (type === "basicauth" && ownPassword && name.startsWith("http-basic-auth-"))) continue;

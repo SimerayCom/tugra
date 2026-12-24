@@ -20,7 +20,7 @@ import { LocalDockerSource } from "./sources/local-docker.source";
 import { planImport, ns, ENV_RISK_UNRESOLVED, ENV_RISK_INVALID } from "./import-planner";
 import { isValidUserEnvKey } from "../common/env-key";
 import { mapSourceEnvFlags } from "./env-auto-flags";
-import { labelGate } from "./label-gate";
+import { labelGate, type LabelGate } from "./label-gate";
 import { mapBuildPack } from "./buildpack-map";
 import { IMPORT_REASON_CODES, type ImportReasonCode } from "@tugra/shared";
 import { why, type Reasoned, type Unmapped } from "./reason";
@@ -2123,8 +2123,9 @@ export class ImportExecutorService {
     const none = { applied: [], unmapped: [] };
     if (!app.sourceExtras?.labels) return none;
     const extras = await this.readExtras(source, app);
-    if (!extras?.labels?.length) return extras?.unmapped.some((u) => u.field === "sourceExtras") ? undefined : none;
-    const { lost, ...gate } = labelGate(extras.labels, !!app.basicAuth);
+    const garbled = !!extras?.unmapped.some((u) => u.reasonCode === "labels_unparsable"); // whether they hold a gate is not known
+    if (!extras?.labels?.length && !garbled) return extras?.unmapped.some((u) => u.field === "sourceExtras") ? undefined : none;
+    const { lost, ...gate }: LabelGate = garbled ? { lost: "gate" } : labelGate(extras!.labels!, !!app.basicAuth);
     if (!gate.ipAllowlist && !gate.forwardAuth && !lost) return none;
     try {
       const row = await this.prisma.application.findUnique({ where: { id: appId }, select: { forwardAuth: true, ipAllowlist: true, basicAuthUsers: true } });

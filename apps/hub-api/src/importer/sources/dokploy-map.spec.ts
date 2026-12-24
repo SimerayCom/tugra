@@ -229,7 +229,8 @@ describe("dokploy-map — L1 widened fields", () => {
     expect([at({}).gateMiddleware, codes(at({}))]).toEqual([true, ["dokploy_middlewares", "access_control_closed"]]);
     const pw = at({ security: [{ username: "u", password: "p" }] });
     expect([pw.gateMiddleware, codes(pw)]).toEqual([true, ["dokploy_middlewares"]]);
-    for (const middlewares of [["compress@file"], ["redirect-to-https@file"], []]) expect(at({ domains: [{ host: "a.example.com", middlewares }] }).gateMiddleware).toBeUndefined();
+    for (const middlewares of [["compress@file"], ["allow-cors@file"], ["redirect-to-https@file"], []]) expect(at({ domains: [{ host: "a.example.com", middlewares }] }).gateMiddleware).toBeUndefined();
+    for (const name of ["cors-auth@file", "ip-allowlist-cors@file"]) expect(at({ domains: [{ host: "a.example.com", middlewares: [name] }] }).gateMiddleware).toBe(true);
     // a switched-off domain is not carried, so its middleware limits nothing here
     expect(at({ domains: [{ host: "a.example.com", enabled: false, middlewares: ["sso@file"] }] }).gateMiddleware).toBeUndefined();
   });

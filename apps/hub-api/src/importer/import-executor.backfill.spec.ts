@@ -362,6 +362,10 @@ describe("ImportExecutorService.backfillCarry: a carry-4 import (the builder's o
     // Coolify has a password gate the record lacks: it does not stand in for the lost login
     const bare = await go({ record: open, fleet: { apps: [app({ ...git, sourceExtras: { labels: true }, basicAuth: { users: ["a"] } })] }, extras: labels("authelia@docker") });
     expect(bare.r.state).toBe("blocked");
+    // labels that cannot be read can hold a gate: held as well, unless the record has one of its own
+    const garbled = { unmapped: [{ field: "customLabels", reason: "x", reasonCode: "labels_unparsable" }] };
+    expect((await go({ record: open, fleet, extras: garbled })).r).toMatchObject({ state: "blocked", blocked: [{ name: "shop-web", field: "accessControl" }] });
+    expect((await go({ record: { ...open, ipAllowlist: ["1.2.3.4"] }, fleet, extras: garbled })).r.state).toBe("carried");
     const unknown = await go({ record: open, fleet, extras: labels("headers@file") });
     expect([unknown.r.state, unknown.h.tasks[0].output]).toEqual(["carried", "not carried: accessControl"]);
     const none = await go({ record: open, fleet, extras: labels("gzip", { "traefik.http.middlewares.gzip.compress": "true" }) });
