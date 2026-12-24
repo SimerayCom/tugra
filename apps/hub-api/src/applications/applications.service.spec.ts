@@ -8899,6 +8899,17 @@ describe("ApplicationsService — git/build settings", () => {
       expect(cmd).not.toContain("docker image inspect tugra_app1:mv");
     });
 
+    it("a push that passed its checks builds the commit that passed, with no pre-built image; the app's own pin set meanwhile wins", async () => {
+      const passed = { trigger: "checks", idempotencyKey: "checks:w1", commitSha: SHA, commitMessage: "fix: the thing" };
+      const cmd = (await run({ ...gitApp, buildType: "DOCKERFILE", gitCommit: null }, passed)).calls[0].cmd;
+      expect(cmd).toContain(`checkout '${SHA}'`);
+      expect(cmd).not.toContain(":mv");
+      const own = "f".repeat(40);
+      const pinned = (await run({ ...gitApp, buildType: "DOCKERFILE", gitCommit: own }, passed)).calls[0].cmd;
+      expect(pinned).toContain(`checkout '${own}'`);
+      expect(pinned).not.toContain(SHA);
+    });
+
     it("an ordinary deploy is untouched: no pin, no pre-built branch", async () => {
       const d = await run({ ...gitApp, buildType: "DOCKERFILE" }, { trigger: "manual", idempotencyKey: null, commitSha: null });
       expect(d.calls[0].cmd).not.toContain("checkout");
@@ -11611,6 +11622,15 @@ describe("ApplicationsService — app move guards", () => {
       const none = mk(null);
       (none.prisma.application.findUnique as jest.Mock).mockResolvedValue(null);
       await expect(none.svc.submitMoveDeploy("nope", "u1", "move:x")).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it("deployCheckedCommit queues the commit that passed under the held push's key; clients cannot use that key space", async () => {
+      const { svc } = mk(null);
+      const spy = jest.spyOn(svc as unknown as { submitDeploy: (...a: unknown[]) => Promise<unknown> }, "submitDeploy").mockResolvedValue({ id: "dep1", status: "QUEUED" });
+      const pin = { sha: "a".repeat(40), message: "fix: it" };
+      await svc.deployCheckedCommit("app1", "checks:w1", pin);
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ id: "app1" }), "webhook", false, "checks:w1", { detach: true, trigger: "checks", pin });
+      await expect(svc.deploy("u1", "app1", {}, "checks:w1")).rejects.toThrow(/reserved/);
     });
 
     describe("moveBuildPlan / moveBuildScript (pinned build + pre-build)", () => {

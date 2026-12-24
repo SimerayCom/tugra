@@ -103,6 +103,55 @@ describe("GitSourcesService", () => {
     expect(fetchMock.mock.calls[0][0]).toContain("/app/installations/9/access_tokens");
   });
 
+  describe("commitChecks", () => {
+    const sha = "a".repeat(40);
+    const answer = (status: number, body: unknown, headers: Record<string, string> = {}) => ({ ok: status < 400, status, headers: new Headers(headers), json: async () => body });
+    const world = (reply: (url: string) => unknown) => {
+      const urls: string[] = [];
+      let tokens = 0;
+      (global as unknown as { fetch: unknown }).fetch = jest.fn(async (url: string) => {
+        if (url.includes("/access_tokens")) return answer(200, { token: `ghs_${++tokens}`, expires_at: new Date(Date.now() + 3600_000).toISOString() });
+        urls.push(url);
+        return reply(url);
+      });
+      const row = { id: "s1", appId: "123", installationId: "9", privateKeyEnc: `enc(${PEM})`, installations: [] };
+      return { svc: make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService, {}), urls, tokens: () => tokens };
+    };
+
+    it("reads every page of the suites and the statuses", async () => {
+      const suite = { app: { name: "GitHub Actions", slug: "github-actions" }, status: "completed", conclusion: "success", latest_check_runs_count: 1 };
+      const t = world((u) => (u.includes("/check-suites") ? answer(200, { check_suites: u.endsWith("page=1") ? Array(100).fill(suite) : [{ ...suite, app: { slug: "lint" }, conclusion: null, status: "queued" }] }) : answer(200, { state: "pending", statuses: [{ context: "ci/x", state: "success" }] })));
+      const r = await t.svc.commitChecks("s1", "git@github.com:acme/web.git", sha);
+      expect(r).toMatchObject({ statuses: [{ context: "ci/x", state: "success" }] });
+      expect((r as { suites: unknown[] }).suites).toHaveLength(101);
+      expect((r as { suites: unknown[] }).suites[0]).toEqual({ name: "GitHub Actions", status: "completed", conclusion: "success", runs: 1, actions: true });
+      expect((r as { suites: unknown[] }).suites[100]).toEqual({ name: "lint", status: "queued", conclusion: null, runs: 1, actions: false });
+      expect(t.urls[0]).toBe(`https://api.github.com/repos/acme/web/commits/${sha}/check-suites?per_page=100&page=1`);
+    });
+
+    it("tells how two commits relate; an unknown commit is null, any other failure throws", async () => {
+      const t = world(() => answer(200, { status: "behind" }));
+      expect(await t.svc.commitOrder("s1", "https://github.com/acme/web.git", sha, "feat/x")).toBe("behind");
+      expect(t.urls).toEqual([`https://api.github.com/repos/acme/web/compare/${sha}...feat%2Fx?per_page=1`]);
+      expect(await world(() => answer(404, {})).svc.commitOrder("s1", "https://github.com/acme/web", sha, "main")).toBeNull();
+      for (const reply of [answer(403, {}), answer(502, {}), answer(200, {}), answer(200, null)]) await expect(world(() => reply).svc.commitOrder("s1", "https://github.com/acme/web", sha, "main")).rejects.toThrow(/comparing two commits failed/);
+    });
+
+    it("a missing permission is said, and the next question uses a new token", async () => {
+      const t = world(() => answer(403, { message: "Resource not accessible by integration" }));
+      expect(await t.svc.commitChecks("s1", "https://github.com/acme/web", sha)).toBe("no_permission");
+      await t.svc.commitChecks("s1", "https://github.com/acme/web", sha);
+      expect(t.tokens()).toBe(2);
+    });
+
+    it("a rate limit, an outage and an odd answer throw: never taken for no checks", async () => {
+      for (const reply of [answer(403, {}, { "x-ratelimit-remaining": "0" }), answer(403, {}, { "retry-after": "60" }), answer(502, {}), answer(200, {}), answer(200, null)]) {
+        await expect(world(() => reply).svc.commitChecks("s1", "https://github.com/acme/web", sha)).rejects.toThrow(/reading the checks failed/);
+      }
+      await expect(world(() => answer(200, {})).svc.commitChecks("s1", "https://gitlab.com/acme/web", sha)).rejects.toThrow(/github\.com/);
+    });
+  });
+
   it("lists installation repositories", async () => {
     const findUnique = jest.fn().mockResolvedValue({ id: "s2", appId: "123", installationId: "9", privateKeyEnc: `enc(${PEM})`, teamId: "t1" });
     const fetchMock = jest

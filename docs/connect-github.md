@@ -31,7 +31,7 @@ The steps below create the App by hand. Gitea, Forgejo and Codeberg are simpler:
 2. **Name:** anything, for example `tugra-acme`. It must be unique on GitHub.
 3. **Homepage URL:** your panel address.
 4. **Webhook:** leave **Active** off for now. You can turn it on in step 4.
-5. **Repository permissions:** set **Contents** to *Read-only* and **Metadata** to *Read-only*. Add **Pull requests** *Read-only* if you want preview apps for pull requests.
+5. **Repository permissions:** set **Contents** to *Read-only* and **Metadata** to *Read-only*. Add **Pull requests** *Read-only* if you want preview apps for pull requests, and **Checks** and **Commit statuses** *Read-only* if a push should wait for its checks (step 5).
 6. **Where can this GitHub App be installed?** Choose *Only on this account*. An App created on a personal account can only be installed there.
 7. Press **Create GitHub App**.
 
@@ -56,6 +56,16 @@ When you create an app, pick **Private repository**, choose this source and a re
 2. Set a **Webhook secret** (any long random string) and enter the same secret on the Tugra source.
 3. Under **Subscribe to events**, tick **Push**, and **Pull request** if you use previews.
 4. Turn **Active** on and save.
+
+### 5. Deploy only when the checks pass (optional)
+
+Open the app, **Webhooks**, and turn on **Deploy only when the checks pass**. A push then waits until every check GitHub reports for its commit (GitHub Actions, other CI services) has passed, and Tugra deploys exactly that commit.
+
+- A push with a failed check, or with no check at all, is not deployed. The app shows which check it was, and a **Deploy the branch now** button. If you re-run the check on GitHub within a day and it passes, the push is deployed.
+- The newest push wins: it replaces one that is still waiting. An older push that GitHub delivers late or again is not deployed.
+- The App needs **Checks** and **Commit statuses** *Read-only*. Apps that Tugra created before this feature do not have **Checks**: add it under **Permissions & events** in the App's settings on GitHub, then accept the new permission where the App is installed.
+- Tugra asks GitHub once a minute. To deploy the moment the checks finish, also tick **Check suite** and **Status** under **Subscribe to events**.
+- Previews do not wait for checks.
 
 ## Does it affect the source?
 

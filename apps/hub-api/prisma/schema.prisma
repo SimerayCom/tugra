@@ -1696,6 +1696,8 @@ model Application {
   // acknowledged but ignored (pause auto-deploy without deleting the webhook). Preview deploys are separate.
   autoDeploy                   Boolean              @default(true)
   skipUnchangedPush            Boolean              @default(false) // opt-in: a verified GitHub push of the same git tree and the same deploy inputs as the serving deployment is not rebuilt (ApplicationsService.pushMatchesRunning)
+  deployAfterChecks            Boolean              @default(false) // opt-in: a push waits (AppChecksWait) until every GitHub check of its commit passed, then that commit is deployed (webhooks/deploy-checks.service.ts)
+  checkedCommit                String? // "<owner/repo> <ref> <sha>" of the last commit deployed because its checks passed: an older push that GitHub delivers again is not deployed
   servingDeploymentId          String? // the deployment that is serving, set under the app lock in the same transaction that finalizes its deploy or rollback; retention never deletes it
   // Env var names dropped from a PR preview's copied env (so prod secrets never leak into an ephemeral
   // preview). Empty = the preview inherits the full parent env (unchanged default).
@@ -1931,6 +1933,7 @@ model Application {
   secretRefs                   SecretRef[]
   icon                         AppIcon?
   runSecrets                   AppRunSecrets?
+  checksWait                   AppChecksWait[]
   favicon                      AppFavicon?
   logDrains                    LogDrain[]
   createdAt                    DateTime             @default(now())
@@ -1963,6 +1966,25 @@ model AppRunSecrets {
   appId     String      @unique
   valuesEnc String
   updatedAt DateTime    @updatedAt
+}
+
+// The pushes of an app with deployAfterChecks that are held until their GitHub checks pass, one row per commit. GitHub may deliver pushes late, twice
+// or out of order, so a row never replaces another: which one is the newest is read from the branch itself, and the older ones go then.
+model AppChecksWait {
+  id        String      @id @default(cuid()) // the deploy's idempotency key is checks:<id>
+  app       Application @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId     String
+  repo      String // owner/repo, lower case
+  ref       String // refs/heads/<branch>
+  sha       String
+  message   String? // first line of the commit message
+  state     String      @default("waiting") // waiting | failed | none | no_permission
+  detail    String? // names of the checks behind the state
+  since     DateTime    @default(now())
+  checkedAt DateTime?
+
+  @@unique([appId, sha])
+  @@index([since])
 }
 
 // Cached favicon of an app's own domain, fetched by the hub (never by the browser). One row per app;

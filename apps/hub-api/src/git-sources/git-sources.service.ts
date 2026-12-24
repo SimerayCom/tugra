@@ -10,6 +10,7 @@ import { gitUrlHost, isSshGitUrl } from "../deploy/deploy-script";
 import type { CreateGitSourceInput, CreateGithubAppSourceInput, CreateTokenSourceInput, UpsertGitSourceForImportInput } from "./dto";
 import { GiteaClient, apiUrlHost, isTokenKind, normalizeApiUrl, parseRepoFullName, type GitKind, type TokenGitKind } from "./gitea-client";
 import { setBounded } from "../common/bounded-map";
+import type { CheckSuite, CommitChecks, CommitOrder } from "../webhooks/deploy-checks";
 
 const GH_API = "https://api.github.com";
 /** Hard cap on how many installation repositories one resolve reads (20 pages of 100). */
@@ -548,6 +549,80 @@ export class GitSourcesService {
     if (!res.ok) throw new BadRequestException(`github: list branches failed (HTTP ${res.status})`);
     const data = (await res.json()) as { name: string }[];
     return data.map((b) => ({ name: b.name }));
+  }
+
+  /**
+   * What GitHub reports for one commit (or branch head): its check suites and its commit statuses. "no_permission" when the App may not read
+   * them. Any other failure throws: the caller must never take it for "no checks".
+   */
+  async commitChecks(sourceId: string, gitUrl: string, ref: string): Promise<CommitChecks | "no_permission"> {
+    const { url, token } = await this.githubRepo(sourceId, gitUrl);
+    const base = `${url}/commits/${encodeURIComponent(ref)}`;
+    const suites = await this.checkPages(sourceId, token, `${base}/check-suites`, "check_suites");
+    if (suites === "no_permission") return suites;
+    const statuses = await this.checkPages(sourceId, token, `${base}/status`, "statuses");
+    if (statuses === "no_permission") return statuses;
+    const str = (v: unknown): string => (typeof v === "string" ? v : "");
+    return {
+      suites: suites.map((x): CheckSuite => {
+        const app = x.app as { name?: unknown; slug?: unknown } | null | undefined;
+        return { name: str(app?.name) || str(app?.slug) || "checks", status: str(x.status), conclusion: typeof x.conclusion === "string" ? x.conclusion : null, runs: typeof x.latest_check_runs_count === "number" ? x.latest_check_runs_count : 1, actions: app?.slug === "github-actions" };
+      }),
+      statuses: statuses.map((x) => ({ context: str(x.context) || "status", state: str(x.state) })),
+    };
+  }
+
+  /** Where `head` (a commit or a branch) stands from `base` in the repository's history. Any failure but "not found" throws. */
+  async commitOrder(sourceId: string, gitUrl: string, base: string, head: string): Promise<CommitOrder> {
+    const { url, token } = await this.githubRepo(sourceId, gitUrl);
+    const res = await fetch(`${url}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}?per_page=1`, { headers: { ...GH_HEADERS, Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new BadRequestException(`github: comparing two commits failed (HTTP ${res.status})`);
+    const status = ((await res.json()) as { status?: unknown } | null)?.status;
+    if (status === "ahead" || status === "behind" || status === "identical" || status === "diverged") return status;
+    throw new BadRequestException("github: comparing two commits failed (unexpected answer)");
+  }
+
+  /** A github.com repository's API address, and a token of the App installation that covers it. */
+  private async githubRepo(sourceId: string, gitUrl: string): Promise<{ url: string; token: string }> {
+    const s = await this.prisma.gitSource.findUnique({ where: { id: sourceId }, include: { installations: true } });
+    if (!s) throw new NotFoundException("git source not found");
+    const m = /github\.com[/:]+([^/]+)\/([^/]+?)(?:\.git)?\/*$/i.exec(gitUrl.trim());
+    if (!m) throw new BadRequestException("not a github.com repository");
+    return { url: `${GH_API}/repos/${encodeURIComponent(m[1])}/${encodeURIComponent(m[2])}`, token: await this.installationToken(sourceId, this.pickInstallation(s, m[1])) };
+  }
+
+  /** Every item of a paged check listing (100 a page). A listing longer than ten pages throws: a cut list could hide a failed check. */
+  private async checkPages(sourceId: string, token: string, url: string, field: string): Promise<Record<string, unknown>[] | "no_permission"> {
+    const out: Record<string, unknown>[] = [];
+    for (let page = 1; page <= 10; page++) {
+      const res = await fetch(`${url}?per_page=100&page=${page}`, { headers: { ...GH_HEADERS, Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+      if (res.status === 403 && res.headers.get("x-ratelimit-remaining") !== "0" && !res.headers.get("retry-after")) {
+        this.dropTokens(sourceId); // a token keeps the permissions it was minted with: the next question uses a new one
+        return "no_permission";
+      }
+      if (!res.ok) throw new BadRequestException(`github: reading the checks failed (HTTP ${res.status})`);
+      const rows = ((await res.json()) as Record<string, unknown> | null)?.[field];
+      if (!Array.isArray(rows)) throw new BadRequestException("github: reading the checks failed (unexpected answer)");
+      out.push(...rows.filter((r): r is Record<string, unknown> => !!r && typeof r === "object"));
+      if (rows.length < 100) return out;
+    }
+    throw new BadRequestException("github: this commit has too many checks to read");
+  }
+
+  /** The App's permissions page on GitHub (null when GitHub does not say which App it is). Best effort. */
+  async appPermissionsUrl(sourceId: string): Promise<string | null> {
+    try {
+      const s = await this.prisma.gitSource.findUnique({ where: { id: sourceId } });
+      if (!s?.appId || !s.privateKeyEnc) return null;
+      const res = await fetch(`${GH_API}/app`, { headers: { ...GH_HEADERS, Authorization: `Bearer ${this.appJwt(s.appId, this.crypto.decrypt(s.privateKeyEnc))}` }, signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) return null;
+      const info = (await res.json()) as { slug?: unknown; owner?: { login?: unknown; type?: unknown } | null };
+      const url = githubAppSettingsUrl(info.slug, info.owner);
+      return url ? `${url}/permissions` : null;
+    } catch {
+      return null;
+    }
   }
 
   /**

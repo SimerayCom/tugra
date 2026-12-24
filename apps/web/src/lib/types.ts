@@ -2578,6 +2578,14 @@ export type DbEngine =
 export type DbStatus = "NEW" | "RUNNING" | "STOPPED" | "FAILED";
 
 /** One app secret-ref as returned by GET /apps/:id/secret-refs — the locator only, never a secret value. */
+/** "Deploy only when the checks pass" of one app, and the push that waits for its checks now. */
+export interface DeployChecksView {
+  available: boolean;
+  reason: "not_git" | "no_github_app" | "pinned_commit" | "preview" | null;
+  enabled: boolean;
+  held: { commit: string; message: string | null; state: "waiting" | "failed" | "none" | "no_permission" | "expired"; detail: string | null; since: string; checkedAt: string | null } | null;
+}
+
 export interface SecretRefView {
   refId: string;
   envVar: string;

@@ -81,8 +81,8 @@ export function buildManifest(i: ManifestInput): GithubManifest {
     setup_url: `${web}/sources/github/installed`,
     setup_on_update: false,
     public: i.anyAccount,
-    default_permissions: { contents: "read", metadata: "read", pull_requests: "write", statuses: "write" },
-    default_events: ["push", "pull_request"],
+    default_permissions: { contents: "read", metadata: "read", pull_requests: "write", statuses: "write", checks: "read" }, // checks: "deploy only when the checks pass"
+    default_events: ["push", "pull_request", "check_suite", "status"],
   };
 }
 

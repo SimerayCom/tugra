@@ -1121,6 +1121,7 @@ export class ApplicationsService {
           nixpacksStartCmd: src.nixpacksStartCmd,
           watchPaths: src.watchPaths, // keep the clone's monorepo deploy-trigger globs
           autoDeploy: src.autoDeploy,
+          deployAfterChecks: src.deployAfterChecks,
           imageUpdateCheck: src.imageUpdateCheck, // the opt-out is config; the probe state stays at its defaults
           composeFile: src.composeFile,
           templateComposeHashes: src.templateComposeHashes ?? [], // the same bytes keep the same provenance
@@ -1539,6 +1540,7 @@ export class ApplicationsService {
     // null for every non-interactive caller (webhook/preview/first-deploy/MCP) → no constraint → unchanged.
     // The `rollout:` namespace is reserved for the fleet rollout engine's dispatch keys (same (appId, key) index).
     if (idempotencyKey?.trim().startsWith("rollout:")) throw new BadRequestException("Idempotency-Key values starting with 'rollout:' are reserved");
+    if (idempotencyKey?.trim().startsWith("checks:")) throw new BadRequestException("Idempotency-Key values starting with 'checks:' are reserved");
     // `move:` is the app-move runner's own dispatch namespace (move:<moveId> = the deploy a move runs on the target).
     if (idempotencyKey?.trim().startsWith("move:")) throw new BadRequestException("Idempotency-Key values starting with 'move:' are reserved");
     return this.submitDeploy(app, userId, opts?.noCache ?? false, idempotencyKey ?? null);
@@ -1623,6 +1625,16 @@ export class ApplicationsService {
     if (!app) throw new NotFoundException("application not found");
     // Queued if a deploy is already running (a push during a deploy no longer starts a second concurrent run).
     return this.submitDeploy(app, "webhook");
+  }
+
+  /**
+   * Deploy the commit of a push whose GitHub checks passed (webhooks/deploy-checks.service.ts): exactly that commit, not the branch head, which
+   * may have moved on to one that did not pass. Returns once the deploy is on the queue. `key` makes it at most one deploy per held push.
+   */
+  async deployCheckedCommit(appId: string, key: string, pin: MovePin): Promise<void> {
+    const app = await this.prisma.application.findUnique({ where: { id: appId } });
+    if (!app) throw new NotFoundException("application not found");
+    await this.submitDeploy(app, "webhook", false, key, { detach: true, trigger: "checks", pin });
   }
 
   /** The team registry an app pushes its built image to, or null: the ONE lookup the deploy and the push-skip comparison both use. */
@@ -2371,7 +2383,7 @@ export class ApplicationsService {
       return prior;
     };
     // A webhook/preview submit supersedes the older still-QUEUED rows of its own trigger (a newer push wins; manual rows are kept).
-    const supersedes = trigger === "webhook" || trigger === "preview";
+    const supersedes = trigger === "webhook" || trigger === "preview" || trigger === "checks";
 
     // Admission runs as ONE transaction under the app's row lock (the lock claimNext takes): the idempotency re-check, the cap
     // count, the insert and the supersede are one step, so two concurrent submits can neither both pass a cap of 9 + 1 (they
@@ -2607,9 +2619,11 @@ export class ApplicationsService {
   }
 
   /** The per-deploy build override of an app move's deploy (pinned commit + the pre-built image of the FORWARD deploy
-   *  `move:<id>`; the rollback's `move:<id>:rb` deploy is pinned but builds). Null for every other deploy. */
+   *  `move:<id>`; the rollback's `move:<id>:rb` deploy is pinned but builds), and of a push that passed its checks (the commit that
+   *  passed). Null for every other deploy. */
   private moveBuildOverride(dep: Deployment, app: Application): { sha: string; message: string | null; prebuiltVersion: string | null } | null {
-    if (dep.trigger !== "move" || !dep.commitSha || !MOVE_SHA_RE.test(dep.commitSha) || !isGitSourced(app)) return null;
+    if ((dep.trigger !== "move" && dep.trigger !== "checks") || !dep.commitSha || !MOVE_SHA_RE.test(dep.commitSha) || !isGitSourced(app)) return null;
+    if (dep.trigger === "checks" && app.gitCommit) return null; // pinned while it waited in the queue: the app's own pin wins
     const moveId = moveForwardKeyId(dep.idempotencyKey);
     return { sha: dep.commitSha, message: dep.commitMessage ?? null, prebuiltVersion: moveId && movePrebuildEligible(app) ? movePrebuildVersion(moveId) : null };
   }

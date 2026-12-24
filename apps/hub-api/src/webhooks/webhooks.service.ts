@@ -5,7 +5,6 @@ import {
   Logger,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { LIVE_RUN_STATUSES } from "../migration-runs/core/run-contract";
 import { CryptoService } from "../crypto/crypto.service";
 import { AuditService } from "../audit/audit.service";
 import { ApplicationsService } from "../applications/applications.service";
@@ -24,6 +23,9 @@ import { detectGitEvent, isSafePreviewBranch, hasWantedLabel, normalizePullReque
 import { isSkipUnchangedPushAvailable } from "../applications/skip-unchanged-push";
 import { parseChangedFiles, pushMatchesWatchPaths } from "./watch-paths";
 import { isDockerfileApp } from "../applications/dockerfile-app";
+import { heldByMigrationRun } from "./held-by-run";
+import { checksEventSha, commitTitle, isChecksEvent } from "./deploy-checks";
+import { DeployChecksService } from "./deploy-checks.service";
 import type { Application } from "@prisma/client";
 
 type Headers = Record<string, string | string[] | undefined>;
@@ -42,6 +44,7 @@ export class WebhooksService {
     private readonly crypto: CryptoService,
     private readonly audit: AuditService,
     private readonly apps: ApplicationsService,
+    private readonly checks: DeployChecksService,
   ) {}
 
   /**
@@ -85,6 +88,14 @@ export class WebhooksService {
     const fullName = body.repository?.full_name?.toLowerCase();
     if (!fullName) return { deployed: false, reason: "no repository (ignored)" };
 
+    // A check report is not a push: it only wakes up a push that waits for it (DeployChecksService), and never waits for GitHub itself.
+    const event = header(headers, "x-github-event");
+    if (isChecksEvent(event)) {
+      const sha = checksEventSha(event, body);
+      if (sha) void this.checks.onChecksEvent(sourceId, fullName, sha).catch((e) => this.logger.warn(`a check event of ${fullName} was not handled: ${e instanceof Error ? e.message : e}`));
+      return { deployed: false, reason: "check report" };
+    }
+
     // Preview apps copy gitSourceId and default autoDeploy on, and track the PR head branch: fanning a push out to
     // them would redeploy the preview via handlePush AND via the PR `synchronize` event (a double build).
     const apps = await this.prisma.application.findMany({ where: { gitSourceId: sourceId, isPreview: false } });
@@ -96,7 +107,7 @@ export class WebhooksService {
       return { deployed: false, reason: "no matching app (ignored)" };
     }
 
-    const isPr = header(headers, "x-github-event") === "pull_request";
+    const isPr = event === "pull_request";
     let deployed = false;
     for (const app of matched) {
       const r = isPr ? await this.handlePullRequest(app, "github", "pull_request", rawBody) : await this.handlePush(app, rawBody, { githubSig: true, headers });
@@ -230,14 +241,6 @@ export class WebhooksService {
     }
   }
 
-  /** Is the app a resource of the import op of a live migration run that has not passed its point of no return? One cheap read when no run is live. */
-  private async heldByMigrationRun(appId: string): Promise<boolean> {
-    const runs = await this.prisma.migrationRun.findMany({ where: { ponrAt: null, opId: { not: null }, status: { in: [...LIVE_RUN_STATUSES] } }, select: { opId: true }, take: 100 });
-    const opIds = runs.map((r) => r.opId).filter((x): x is string => !!x);
-    if (!opIds.length) return false;
-    return (await this.prisma.bulkTask.count({ where: { opId: { in: opIds }, kind: "app", resourceType: "application", resourceId: appId } })) > 0;
-  }
-
   private async handlePush(
     app: Application,
     rawBody: Buffer | string,
@@ -254,7 +257,7 @@ export class WebhooksService {
     // An app a guided migration run imported is not deployed by a push until the run passed its point of no return: while the
     // source is authoritative a push would deploy it on both sides. The run switches the per-app flag off once its import settled;
     // this closes the gap while the import is still creating apps (the flag is not set yet then).
-    if (await this.heldByMigrationRun(app.id)) {
+    if (await heldByMigrationRun(this.prisma, app.id)) {
       await this.auditSkip(app.id, ref, "held by a guided migration run");
       return { deployed: false, reason: "held by a guided migration run (ignored)" };
     }
@@ -315,6 +318,14 @@ export class WebhooksService {
         meta: { trigger: "git-push", ref: ref ?? null, reason: "same tree as the running deployment", tree: head.tree, commit: head.commit },
       });
       return { deployed: false, reason: "same tree as the running deployment (ignored)" };
+    }
+
+    // The app deploys only what passed its checks: the push is held and deployed later at this very commit. A pinned app builds its pin whatever is
+    // pushed, so there is nothing to wait for.
+    if (app.deployAfterChecks && gitSourced && !app.gitCommit) {
+      const why = await this.checks.hold(app, head, commitTitle(parseHeadCommitMessage(payload)));
+      await this.auditSkip(app.id, ref, why);
+      return { deployed: false, reason: why };
     }
 
     await this.audit.log({

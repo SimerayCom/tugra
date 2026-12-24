@@ -63,6 +63,7 @@ import { ExtraDomainsCard, ServiceDomainsCard, DomainOptionsCard, CustomCertCard
 import { VolumesCard, HostMountsCard, VolumeBackupsCard } from "./app-detail-storage-cards";
 import { ImageUpdateBadge, ImageUpdateCard } from "./image-update-card";
 import { PendingChangesBadge } from "../../../../components/pending-changes-badge";
+import { DeployChecks } from "../../../../components/deploy-checks";
 import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, ComposeOpenPortsNotice, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
 import { ArchivedDeployments, DeploymentsTab, MetricsTab, LogsTab, FilesTab } from "./app-detail-tabs";
 
@@ -399,6 +400,7 @@ export default function AppDetailPage() {
             {t("apps.autoDeploy")}
           </label>
           <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.autoDeployHint")}</p>
+          <DeployChecks id={id} canWrite={appData.canWrite} canDeploy={appData.canDeploy} onDeploy={() => onDeploy()} />
           {appData.source === "GIT" && appData.skipUnchangedPushAvailable && (
             <>
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginTop: 12 }}>

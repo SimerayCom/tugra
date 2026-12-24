@@ -4,6 +4,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AuditService } from "../audit/audit.service";
 import { ApplicationsService } from "../applications/applications.service";
+import type { DeployChecksService } from "./deploy-checks.service";
 import * as skipFlag from "../applications/skip-unchanged-push";
 
 const SECRET = "wh-secret";
@@ -14,10 +15,10 @@ function sign(body: string): string {
   return "sha256=" + createHmac("sha256", SECRET).update(body).digest("hex");
 }
 
-function make(prisma: Partial<PrismaService>, apps: Partial<ApplicationsService>) {
+function make(prisma: Partial<PrismaService>, apps: Partial<ApplicationsService>, checks: Partial<DeployChecksService> = {}) {
   // no migration run is live unless a spec says so
   const withRuns = { migrationRun: { findMany: jest.fn().mockResolvedValue([]) }, bulkTask: { count: jest.fn().mockResolvedValue(0) }, ...prisma };
-  return new WebhooksService(withRuns as PrismaService, crypto, audit, apps as ApplicationsService);
+  return new WebhooksService(withRuns as PrismaService, crypto, audit, apps as ApplicationsService, checks as DeployChecksService);
 }
 
 describe("WebhooksService.handleGithubApp", () => {
@@ -762,5 +763,58 @@ describe("WebhooksService.handle: preview label filter", () => {
   it("closing always tears down, label or not", async () => {
     const { removePreviewByPr } = await run(app, GH, gh("closed", [], { state: "closed" }));
     expect(removePreviewByPr).toHaveBeenCalledWith("a1", 9);
+  });
+});
+
+describe("WebhooksService: deploy only when the checks pass", () => {
+  const A = "a".repeat(40), T = "c".repeat(40);
+  const row = { id: "a1", source: "GIT", gitBranch: "main", gitUrl: "https://github.com/acme/web.git", gitCommit: null, autoDeploy: true, deployAfterChecks: true };
+  const push = JSON.stringify({ ref: "refs/heads/main", before: "B".repeat(40), after: A, repository: { full_name: "acme/web" }, head_commit: { id: A, tree_id: T, message: "fix: it\n\nbody" } });
+  const world = (over: object = {}) => {
+    const deployFromWebhook = jest.fn().mockResolvedValue(undefined);
+    const hold = jest.fn().mockResolvedValue("waiting for its checks to pass");
+    const onChecksEvent = jest.fn().mockResolvedValue(undefined);
+    const findMany = jest.fn().mockResolvedValue([{ ...row, ...over }]);
+    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue({ id: "s1", webhookSecretEnc: "enc" }) }, application: { findMany } } as unknown as PrismaService, { deployFromWebhook }, { hold, onChecksEvent });
+    const send = (event: string, body: string) => svc.handleGithubApp("s1", { "x-hub-signature-256": sign(body), "x-github-event": event }, body);
+    return { deployFromWebhook, hold, onChecksEvent, findMany, send };
+  };
+
+  it("holds the push at its commit instead of deploying it", async () => {
+    const t = world();
+    expect((await t.send("push", push)).deployed).toBe(false);
+    expect(t.hold).toHaveBeenCalledWith(expect.objectContaining({ id: "a1" }), { commit: A, tree: T }, "fix: it");
+    expect(t.deployFromWebhook).not.toHaveBeenCalled();
+  });
+
+  it("deploys as before with the setting off, and for an app pinned to a commit", async () => {
+    for (const over of [{ deployAfterChecks: false }, { gitCommit: "d".repeat(40) }]) {
+      const t = world(over);
+      expect((await t.send("push", push)).deployed).toBe(true);
+      expect(t.hold).not.toHaveBeenCalled();
+    }
+  });
+
+  it("push-to-deploy off, a skip marker and another branch decide before the checks", async () => {
+    const off = world({ autoDeploy: false });
+    await off.send("push", push);
+    const skip = world();
+    await skip.send("push", push.replace("fix: it", "fix: it [skip ci]"));
+    const other = world({ gitBranch: "dev" });
+    await other.send("push", push);
+    for (const t of [off, skip, other]) {
+      expect(t.hold).not.toHaveBeenCalled();
+      expect(t.deployFromWebhook).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a check report wakes up the held push and never deploys by itself", async () => {
+    const t = world();
+    await t.send("check_suite", JSON.stringify({ action: "completed", check_suite: { head_sha: A }, repository: { full_name: "Acme/Web" } }));
+    await t.send("status", JSON.stringify({ sha: A, state: "success", repository: { full_name: "acme/web" } }));
+    await t.send("check_run", JSON.stringify({ repository: { full_name: "acme/web" } }));
+    expect(t.onChecksEvent.mock.calls).toEqual([["s1", "acme/web", A], ["s1", "acme/web", A]]);
+    expect(t.findMany).not.toHaveBeenCalled();
+    expect(t.deployFromWebhook).not.toHaveBeenCalled();
   });
 });

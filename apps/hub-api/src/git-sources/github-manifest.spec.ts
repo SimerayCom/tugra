@@ -7,8 +7,8 @@ describe("github manifest helpers", () => {
     expect(m.redirect_url).toBe("https://panel.example.com/sources/github/callback");
     expect(m.setup_url).toBe("https://panel.example.com/sources/github/installed");
     expect(m.public).toBe(false);
-    expect(m.default_permissions).toEqual({ contents: "read", metadata: "read", pull_requests: "write", statuses: "write" });
-    expect(m.default_events).toEqual(["push", "pull_request"]);
+    expect(m.default_permissions).toEqual({ contents: "read", metadata: "read", pull_requests: "write", statuses: "write", checks: "read" });
+    expect(m.default_events).toEqual(["push", "pull_request", "check_suite", "status"]);
   });
 
   it("can allow any account to install", () => {

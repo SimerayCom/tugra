@@ -85,6 +85,7 @@ import type {
   Database,
   DatabaseLinkView,
   SecretProvider,
+  DeployChecksView,
   SecretRefView,
   SecretPathField,
   GitSource,
@@ -2007,6 +2008,12 @@ export const api = {
   },
   setAppAutoDeploy(id: string, enabled: boolean) {
     return apiFetch<{ ok: true }>(`/apps/${id}/auto-deploy`, { method: "PUT", body: JSON.stringify({ enabled }) });
+  },
+  getDeployChecks(id: string) {
+    return apiFetch<DeployChecksView>(`/apps/${id}/deploy-checks`);
+  },
+  setDeployChecks(id: string, enabled: boolean) {
+    return apiFetch<DeployChecksView>(`/apps/${id}/deploy-checks`, { method: "PUT", body: JSON.stringify({ enabled }) });
   },
   setAppSkipUnchangedPush(id: string, enabled: boolean) {
     return apiFetch<{ ok: true }>(`/apps/${id}/skip-unchanged-push`, { method: "PUT", body: JSON.stringify({ enabled }) });

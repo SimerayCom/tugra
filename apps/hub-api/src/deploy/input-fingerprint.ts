@@ -18,6 +18,8 @@ export const VOLATILE_APP_COLUMNS: ReadonlySet<string> = new Set([
   // the serving pointer moves with every deploy, the opt-in setting is not a deploy input, and these are cosmetic
   "servingDeploymentId",
   "skipUnchangedPush",
+  "deployAfterChecks",
+  "checkedCommit",
   "iconUpdatedAt",
   "iconKey",
   "description",

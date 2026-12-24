@@ -121,6 +121,7 @@ export interface VerifiedPush {
 const HEX_ID_RE = /^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/;
 const hexId = (v: unknown): string | null => (typeof v === "string" && HEX_ID_RE.test(v) ? v.toLowerCase() : null);
 const GITHUB_URL_RE = /^(?:https?:\/\/(?:[^/@]*@)?|ssh:\/\/(?:[^/@]*@)?|[^/\s@]+@)github\.com[/:]/i;
+export const isGithubUrl = (gitUrl: string | null | undefined): boolean => !!gitUrl && GITHUB_URL_RE.test(gitUrl.trim());
 
 /**
  * The pushed head of a push the hub may compare with what runs, or null (the push then deploys as it always did). GitHub is the only provider
