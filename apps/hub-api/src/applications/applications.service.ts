@@ -5433,6 +5433,9 @@ export class ApplicationsService {
     const postDeployCommand = norm(post);
     const hooked = !!(preDeployCommand || postDeployCommand);
     const isCompose = app.source === "COMPOSE";
+    // a hook is a command inside the app's container: in one that holds the server, a shell on the server. By the template it came from, not by
+    // the stored file, which may have been edited since the containers started
+    if (hooked && isCompose && app.templateSlug) await this.assertMayRunTemplate(userId, app.teamId, app.templateSlug);
     // Hooks only execute on the single-server path (classic: preDeploySteps / buildPostDeployScript; compose: the
     // compose up script). Reject setting them where they'd silently never run — but always allow clearing (both
     // null) so stale values can be removed after an app is moved to a cluster.
@@ -7602,7 +7605,6 @@ export class ApplicationsService {
     if (spec.composeNetworks) spec.composeNetworks = spec.composeNetworks.map((r) => ({ ...r, grant: grants[r.network] }));
   }
 
-  /** The directives the CATALOG template for `slug` legitimately carries (see collectTemplateExceptions), memoised per catalog text. */
   /**
    * A template with exceptions (the Docker socket, `privileged`, a host namespace: Portainer, Dozzle...) gives whoever uses the app the server.
    * So it takes the permission that already gives that, a shell, and not only the one to set up apps.
@@ -7611,6 +7613,7 @@ export class ApplicationsService {
     if (this.templateExceptionsFor(slug).some(exceptionGivesHost)) await this.access.requirePermission(userId, teamId, "terminal");
   }
 
+  /** The directives the CATALOG template for `slug` legitimately carries (see collectTemplateExceptions), memoised per catalog text. */
   private templateExceptionsFor(slug: string): string[] {
     const src = this.catalog.get(slug)?.composeFile;
     if (!src) return [];

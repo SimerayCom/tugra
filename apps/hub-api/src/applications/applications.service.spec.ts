@@ -4172,6 +4172,10 @@ describe("ApplicationsService", () => {
     const composeFile = "services:\n  portainer:\n    image: x\n";
     find.mockResolvedValue({ ...app, source: "COMPOSE", templateSlug: "portainer", composeFile, templateComposeHashes: [composeContentHash(composeFile)] });
     await expect(svc.clone("u1", "app1", {})).rejects.toThrow("terminal needed");
+    await expect(svc.setDeployHooks("u1", "app1", "id", null, "portainer")).rejects.toThrow("terminal needed");
+    // the stored file was edited, the container that runs still holds the socket
+    find.mockResolvedValue({ ...app, source: "COMPOSE", templateSlug: "portainer", composeFile, templateComposeHashes: [] });
+    await expect(svc.setDeployHooks("u1", "app1", "id", null, "portainer")).rejects.toThrow("terminal needed");
   });
 
   it("creates a COMPOSE app from a template with generated secrets in env", async () => {

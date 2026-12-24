@@ -415,6 +415,18 @@ export function dockerfileInCloneSteps(src: string, cloneDir: string): string[] 
 }
 
 /**
+ * Nixpacks, Railpack and pack read the repository in the agent's own container (a version file, a manifest, their config) and print what they
+ * could not parse. So a committed symlink that reaches an existing file outside the clone stops the build; one that leads nowhere does not.
+ */
+export function builderSymlinkSteps(cloneDir: string): string[] {
+  const each = `root=$1; shift; for l do [ -e "$l" ] || continue; t=$(readlink -f "$l" 2>/dev/null) || t=$(realpath "$l" 2>/dev/null) || t=; case "$t/" in "$root"/*|/dev/null/) ;; *) echo "TUGRA: the symlink \${l#"$root"/} points outside the repository - refusing to build"; exit 7;; esac; done`;
+  return [
+    `TUGRA_CLONE=$(cd ${shq(cloneDir)} && pwd -P)`,
+    `if find "$TUGRA_CLONE" -type l -exec sh -c '${each}' _ "$TUGRA_CLONE" {} +; then :; else exit 1; fi`,
+  ];
+}
+
+/**
  * BuildKit looks for `<dockerfile>.dockerignore` next to the file given with `-f`. A copy of the Dockerfile therefore needs its
  * own copy of that file: without it, what the file excludes from the build context goes into the image. A symlink is refused
  * like a symlinked Dockerfile.
@@ -1505,6 +1517,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       );
     }
     steps.push(...buildFlagNote(app));
+    if (app.buildType !== "DOCKERFILE" && app.buildType !== "STATIC") steps.push(...builderSymlinkSteps(bd));
     if (app.buildType === "DOCKERFILE") {
       // shq the -f path: dockerfilePath is caller/importer-supplied; unquoted it was a host-root shell
       // injection (e.g. `Dockerfile; curl evil|sh`). The `--` before each clone URL likewise stops a

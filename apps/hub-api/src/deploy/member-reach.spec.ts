@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertSafeCompose, exceptionGivesHost } from "./compose-safety";
 import { classifyViolation } from "./compose-policy-rules";
-import { buildBuildOnlyScript, dockerfileInCloneSteps } from "./deploy-script";
+import { buildBuildOnlyScript, builderSymlinkSteps, dockerfileInCloneSteps } from "./deploy-script";
 import { assertSafeDockerOptions } from "./docker-options-safety";
 import { logDriverProblem, logOptionProblem } from "./log-driver-safety";
 
@@ -50,6 +50,44 @@ describe("the Dockerfile of a repository is a file of the repository", () => {
       expect(at).toBeLessThan(s.indexOf("docker build "));
       if (s.includes("awk ")) expect(at).toBeLessThan(s.indexOf("awk "));
     }
+  });
+});
+
+describe("a builder that reads the repository on the server", () => {
+  it("stops at a symlink that reaches a file outside it, and only at such a one", () => {
+    const d = mkdtempSync(join(tmpdir(), "bsym-"));
+    try {
+      const clone = join(d, "clone");
+      mkdirSync(join(clone, "a b"), { recursive: true });
+      writeFileSync(join(d, "host.env"), "SECRET=1\n");
+      writeFileSync(join(clone, "real"), "x");
+      symlinkSync("real", join(clone, "in"));
+      symlinkSync(join(d, "missing"), join(clone, "dangling"));
+      symlinkSync("/dev/null", join(clone, "off"));
+      const run = () => execFileSync("bash", ["-c", ["set -e", ...builderSymlinkSteps(clone), "echo ok"].join("\n")], { encoding: "utf8" }).trim();
+      expect(run()).toBe("ok");
+      symlinkSync(join(d, "host.env"), join(clone, "a b/nixpacks.toml"));
+      let out = "";
+      try {
+        run();
+      } catch (e) {
+        out = String((e as { stdout: string }).stdout);
+      }
+      expect(out).toMatch(/the symlink a b\/nixpacks\.toml points outside the repository/);
+      expect(out).not.toContain("ok");
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it("runs before each of them, and not for a Dockerfile or a static site", () => {
+    const s = (buildType: string) => buildBuildOnlyScript({ id: "app1", name: "a", source: "GIT", buildType, gitUrl: "https://github.com/o/r.git", gitBranch: "main" } as never, "v1", false);
+    for (const [type, cmd] of [["NIXPACKS", "nixpacks plan"], ["RAILPACK", "railpack build"], ["HEROKU", "pack build"]]) {
+      const at = s(type).indexOf("refusing to build");
+      expect(at).toBeGreaterThan(0);
+      expect(at).toBeLessThan(s(type).indexOf(cmd));
+    }
+    for (const type of ["DOCKERFILE", "STATIC"]) expect(s(type)).not.toContain("refusing to build");
   });
 });
 

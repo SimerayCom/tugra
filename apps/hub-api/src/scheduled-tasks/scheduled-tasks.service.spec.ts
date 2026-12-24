@@ -5,6 +5,9 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { ScheduledTasksSchedulerService } from "./scheduled-tasks.scheduler.service";
+import type { TemplateCatalogService } from "../catalog/template-catalog.service";
+import { composeContentHash } from "../deploy/compose-effective";
+import { TEMPLATES } from "../templates/catalog";
 import { ScheduledTaskRunnerService } from "./scheduled-task-runner.service";
 
 const audit = { log: jest.fn() } as unknown as AuditService;
@@ -21,6 +24,7 @@ function make(
     scheduler as ScheduledTasksSchedulerService,
     audit,
     runner as ScheduledTaskRunnerService,
+    { get: (slug: string) => TEMPLATES[slug] } as unknown as TemplateCatalogService,
   );
 }
 
@@ -33,6 +37,37 @@ describe("ScheduledTasksService", () => {
     await expect(
       make(prisma, access, {}).create("u1", "app1", { name: "x", schedule: "0 2 * * *", command: "echo" }),
     ).rejects.toThrow(/nope/);
+  });
+
+  it("a task in a template that holds the server takes the shell permission; renaming it or switching it off does not", async () => {
+    const composeFile = "services:\n  x:\n    image: x\n";
+    const run = async (slug: string, hashes: string[], dto?: Record<string, unknown>) => {
+      const row = { id: "k1", appId: "app1", name: "x", schedule: "0 2 * * *", command: "old", container: null, timezone: null, enabled: false, createdAt: new Date() };
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", templateSlug: slug, composeFile, templateComposeHashes: hashes }) },
+        scheduledTask: { create: jest.fn().mockResolvedValue(row), findFirst: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue(row) },
+      } as unknown as PrismaService;
+      const access = {
+        requirePermission: jest.fn(async (_u: string, _t: string, p: string) => {
+          if (p === "terminal") throw new ForbiddenException("terminal needed");
+        }),
+        requireResourceAccess: jest.fn().mockResolvedValue(undefined),
+      } as unknown as TeamAccessService;
+      const svc = make(prisma, access, { schedule: jest.fn(), unschedule: jest.fn() });
+      return dto ? svc.update("u1", "app1", "k1", dto as never) : svc.create("u1", "app1", { name: "x", schedule: "0 2 * * *", command: "id" });
+    };
+    const own = [composeContentHash(composeFile)];
+    await expect(run("portainer", own)).rejects.toThrow("terminal needed");
+    for (const dto of [{ command: "id" }, { container: "x" }, { enabled: true }]) await expect(run("portainer", own, dto)).rejects.toThrow("terminal needed");
+    for (const dto of [{ name: "y" }, { enabled: false }, { name: "y", schedule: "0 2 * * *", command: "old", timeoutSec: 60 }]) await expect(run("portainer", own, dto)).resolves.toBeDefined();
+    await expect(run("wordpress", own)).resolves.toBeDefined();
+    await expect(run("portainer", [])).rejects.toThrow("terminal needed"); // the file was edited, the container that runs still holds the socket
+  });
+
+  it("a member restricted to other projects writes no task here", async () => {
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(app) } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockRejectedValue(new ForbiddenException("no access to this resource")) } as unknown as TeamAccessService;
+    await expect(make(prisma, access, {}).create("u1", "app1", { name: "x", schedule: "0 2 * * *", command: "id" })).rejects.toThrow(/no access/);
   });
 
   it("list propagates a per-resource scoping denial (restricted member, ungranted app)", async () => {
@@ -50,7 +85,7 @@ describe("ScheduledTasksService", () => {
       application: { findUnique: jest.fn().mockResolvedValue(app) },
       scheduledTask: { create: jest.fn().mockResolvedValue(created) },
     } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     const v = await make(prisma, access, scheduler).create("u1", "app1", { name: "x", schedule: "0 2 * * *", command: "echo" });
     expect(scheduler.schedule).toHaveBeenCalledWith("tk1", "0 2 * * *", undefined);
@@ -63,7 +98,7 @@ describe("ScheduledTasksService", () => {
       application: { findUnique: jest.fn().mockResolvedValue(app) },
       scheduledTask: { create },
     } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     const v = await make(prisma, access, scheduler).create("u1", "app1", { name: "x", schedule: "0 2 * * *", command: "echo", timezone: "Europe/Istanbul", container: "worker" });
     expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({ timezone: "Europe/Istanbul", container: "worker" }) });
@@ -74,7 +109,7 @@ describe("ScheduledTasksService", () => {
   it("an internal caller can choose the new task's id (a move records its hold row before the task exists)", async () => {
     const create = jest.fn().mockImplementation(({ data }) => Promise.resolve({ lastRunAt: null, ...data }));
     const prisma = { application: { findUnique: jest.fn().mockResolvedValue(app) }, scheduledTask: { create } } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     const v = await make(prisma, access, scheduler).create("u1", "app1", { name: "x", schedule: "0 2 * * *", command: "echo", enabled: false }, { id: "held-task-1" });
     expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({ id: "held-task-1", enabled: false }) });
@@ -89,7 +124,7 @@ describe("ScheduledTasksService", () => {
       application: { findUnique: jest.fn().mockResolvedValue(app) },
       scheduledTask: { create, findFirst: jest.fn().mockResolvedValue({ id: "tk1", appId: "app1" }), update },
     } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     const svc = make(prisma, access, scheduler);
     const v = await svc.create("u1", "app1", { name: "x", schedule: "0 2 * * *", command: "echo", timeoutSec: 1800 });
@@ -109,7 +144,7 @@ describe("ScheduledTasksService", () => {
         update: jest.fn().mockResolvedValue(updated),
       },
     } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     await make(prisma, access, scheduler).update("u1", "app1", "tk1", { enabled: false });
     expect(scheduler.unschedule).toHaveBeenCalledWith("tk1");
@@ -123,7 +158,7 @@ describe("ScheduledTasksService", () => {
         delete: jest.fn().mockResolvedValue({}),
       },
     } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     await make(prisma, access, scheduler).remove("u1", "app1", "tk1");
     expect(scheduler.unschedule).toHaveBeenCalledWith("tk1");
@@ -134,7 +169,7 @@ describe("ScheduledTasksService", () => {
       application: { findUnique: jest.fn().mockResolvedValue(app) },
       scheduledTask: { findFirst: jest.fn().mockResolvedValue({ id: "tk1", appId: "app1" }) },
     } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     const runner = { runTask: jest.fn().mockResolvedValue(undefined) } as unknown as ScheduledTaskRunnerService;
     await make(prisma, access, scheduler, runner).runNow("u1", "app1", "tk1");
@@ -147,7 +182,7 @@ describe("ScheduledTasksService", () => {
       application: { findUnique: jest.fn().mockResolvedValue(app) },
       scheduledTask: { findFirst: jest.fn().mockResolvedValue(null) },
     } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     const runner = { runTask: jest.fn() } as unknown as ScheduledTaskRunnerService;
     await expect(make(prisma, access, scheduler, runner).runNow("u1", "app1", "nope")).rejects.toThrow(/not found/);
@@ -163,7 +198,7 @@ describe("ScheduledTasksService", () => {
       scheduledTask: { findFirst: jest.fn().mockResolvedValue({ id: "tk1", appId: "app1" }) },
       scheduledTaskRun: { findMany },
     } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     const runs = await make(prisma, access, scheduler).listRuns("u1", "app1", "tk1");
     expect(access.requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:config");
@@ -176,7 +211,7 @@ describe("ScheduledTasksService", () => {
       application: { findUnique: jest.fn().mockResolvedValue(app) },
       scheduledTask: { findFirst: jest.fn().mockResolvedValue(null) },
     } as unknown as PrismaService;
-    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     await expect(make(prisma, access, scheduler).listRuns("u1", "app1", "nope")).rejects.toThrow(/not found/);
   });

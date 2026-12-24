@@ -652,6 +652,9 @@ export function collectTemplateExceptions(catalogCompose: string): string[] {
  *  or folder a template names (`/etc/localtime`) and NET_ADMIN, which stays inside the container's own network, do not. */
 export const exceptionGivesHost = (exception: string): boolean => !/^[^|]*\|(?:bind:(?!.*\.sock$)|cap_add:NET_ADMIN$)/.test(exception);
 
+/** Does a catalog template hand over the server? What installs, copies or runs commands in such an app takes the `terminal` permission. */
+export const templateGivesHost = (catalogCompose: string | undefined): boolean => !!catalogCompose && collectTemplateExceptions(catalogCompose).some(exceptionGivesHost);
+
 /** Options for assertSafeCompose. */
 export interface SafeComposeOpts {
   /** TEMPLATE EXCEPTIONS (see collectTemplateExceptions): `<service>|<directive>:<value>` entries a hub-verified catalog
