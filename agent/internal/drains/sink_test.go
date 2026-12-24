@@ -284,7 +284,7 @@ func TestDispatchFiltersPerSinkMatcher(t *testing.T) {
 	f := New("srv")
 	defer f.Stop()
 	f.SetDrainsV2(context.Background(), []protocol.DrainCfg{
-		{ID: "app", Type: "http", Scope: "app", Match: resolveAppMatch("a1", nil)},
+		{ID: "app", Type: "http", Scope: "app", Match: resolveAppMatch("a1", nil, false)},
 		{ID: "all", Type: "http"},
 	})
 	f.dispatch([]LogLine{{Container: "tugra_a1-web-1", Message: "mine"}, {Container: "tugra_b2", Message: "theirs"}, {Container: "tugra_db_x", Message: "db"}})

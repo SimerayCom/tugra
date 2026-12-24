@@ -191,8 +191,9 @@ describe("AppFileEditor", () => {
   it("read-only mode shows the content but offers no Save", async () => {
     (readFileText as Mock).mockResolvedValue({ text: "x", etag: "1-1", crlf: false });
     mount({ writable: false });
-    await waitFor(() => expect(box().value).toBe("x"));
-    expect(box().readOnly).toBe(true);
+    const view = (await screen.findByRole("textbox", { name: "Viewing n.txt" })) as HTMLTextAreaElement;
+    expect(view.value).toBe("x");
+    expect(view.readOnly).toBe(true);
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 

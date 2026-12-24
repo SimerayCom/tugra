@@ -10,6 +10,7 @@ interface Scenario {
   name: string;
   appId: string;
   services: string[];
+  adopted?: boolean;
   cases: { container: string; want: boolean }[];
 }
 
@@ -22,7 +23,7 @@ describe("resolveAppMatch", () => {
 
   for (const sc of JSON.parse(fs.readFileSync(FIXTURE, "utf8")).scenarios as Scenario[]) {
     it(`matches the fixture scenario: ${sc.name}`, () => {
-      const m = resolveAppMatch(sc.appId, sc.services);
+      const m = resolveAppMatch(sc.appId, sc.services, sc.adopted);
       for (const c of sc.cases) expect([c.container, drainMatchAllows(m, c.container)]).toEqual([c.container, c.want]);
     });
   }

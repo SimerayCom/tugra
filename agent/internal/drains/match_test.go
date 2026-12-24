@@ -10,8 +10,15 @@ import (
 
 // resolveAppMatch mirrors the hub's resolveAppMatch (apps/hub-api/src/log-drains/log-drain-match.ts) so the
 // shared fixture drives BOTH implementations.
-func resolveAppMatch(appID string, services []string) *protocol.DrainMatch {
+func resolveAppMatch(appID string, services []string, adopted bool) *protocol.DrainMatch {
 	p := "tugra_" + appID
+	if adopted && len(services) > 0 { // tailed as "<store>-<service>" (parseAdoptedPs)
+		m := &protocol.DrainMatch{}
+		for _, s := range services {
+			m.Names = append(m.Names, p+"-"+s)
+		}
+		return m
+	}
 	if len(services) > 0 {
 		m := &protocol.DrainMatch{}
 		for _, s := range services {
@@ -27,6 +34,7 @@ type matchFixture struct {
 		Name     string   `json:"name"`
 		AppID    string   `json:"appId"`
 		Services []string `json:"services"`
+		Adopted  bool     `json:"adopted"`
 		Cases    []struct {
 			Container string `json:"container"`
 			Want      bool   `json:"want"`
@@ -47,7 +55,7 @@ func TestMatchSharedFixture(t *testing.T) {
 		t.Fatal("fixture has no scenarios")
 	}
 	for _, sc := range fx.Scenarios {
-		m := compileMatcher(protocol.DrainCfg{Scope: "app", Match: resolveAppMatch(sc.AppID, sc.Services)})
+		m := compileMatcher(protocol.DrainCfg{Scope: "app", Match: resolveAppMatch(sc.AppID, sc.Services, sc.Adopted)})
 		for _, c := range sc.Cases {
 			if got := m.allows(c.Container); got != c.Want {
 				t.Errorf("%s: allows(%q) = %v, want %v", sc.Name, c.Container, got, c.Want)

@@ -125,7 +125,7 @@ export function AppFileEditor({
     onClose();
   };
 
-  const title = t("apps.files.editing", { name });
+  const title = t(writable ? "apps.files.editing" : "apps.files.viewing", { name });
   return (
     <Modal onClose={close} width={860} zIndex={60} ariaLabel={title} closeOnBackdrop={false} cardStyle={{ width: "100%" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>

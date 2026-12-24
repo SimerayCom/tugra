@@ -410,6 +410,18 @@ describe("LogDrainPushService: the built-in local log store", () => {
     expect((prisma.application.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ serverId: "s1", source: "COMPOSE" });
   });
 
+  it("a drain limited to one service of an adopted stack selects the name its lines arrive under", async () => {
+    const id = "cmxabcdefghijklmnopqrst";
+    const adopted = [{ id, composeAdopt: { v: 1, project: "pilot", workingDir: "/srv/t", files: [{ path: "/srv/t/docker-compose.yml", sha256: "a".repeat(64), bytes: 10 }], services: [], adoptedAt: "2026-12-11T00:00:00Z" } }];
+    const rows = [row({ id: "one", appId: id, containers: ["web"] }), row({ id: "all", appId: id }), row({ id: "other", appId: "a2", containers: ["web"] })];
+    const { svc, sendToAgent } = make(rows, { v2: ["log_drains_v2", "log_store_v1"], adopted });
+    await svc.pushToAgent("s1");
+    const [one, all, other] = v2Frame(sendToAgent).drains;
+    expect(one.match).toEqual({ names: [`tugra_${id}-web`], prefixes: [], svcPrefixes: [], globs: [] });
+    expect(all.match).toMatchObject({ prefixes: [`tugra_${id}-`, `tugra_${id}.`] });
+    expect(other.match).toEqual({ names: [], prefixes: [], svcPrefixes: ["tugra_a2-web-"], globs: [] });
+  });
+
   it("an older agent never gets it", async () => {
     const { svc, sendToAgent } = make([], { v2: ["log_drains_v2"] });
     await svc.pushToAgent("s1");

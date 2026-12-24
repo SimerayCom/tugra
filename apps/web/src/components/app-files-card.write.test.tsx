@@ -5,12 +5,12 @@ import React from "react";
 import { I18nProvider } from "../i18n/provider";
 import { AppFilesCard } from "./app-files-card";
 import { api, ApiError } from "../lib/api";
-import { UploadAbortedError, filesApi, uploadFile, type FilesMeta } from "../lib/files-api";
+import { UploadAbortedError, filesApi, readFileText, uploadFile, type FilesMeta } from "../lib/files-api";
 import type { AppVolume, FileListing } from "../lib/types";
 
 vi.mock("../lib/files-api", async (importOriginal) => {
   const m = await importOriginal<typeof import("../lib/files-api")>();
-  return { ...m, uploadFile: vi.fn() };
+  return { ...m, uploadFile: vi.fn(), readFileText: vi.fn(m.readFileText) };
 });
 
 afterEach(cleanup);
@@ -116,8 +116,24 @@ describe("AppFilesCard write gating", () => {
     // Download only needs the `files` capability, so a read-only file still has it — and nothing that writes.
     expect(screen.getAllByRole("button", { name: /Actions for/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Actions for readme.txt" }));
-    expect((await screen.findAllByRole("menuitem")).map((e) => e.textContent)).toEqual(["Download"]);
+    expect((await screen.findAllByRole("menuitem")).map((e) => e.textContent)).toEqual(["View", "Download"]);
     expect(screen.getByRole("link", { name: "Open server capabilities" }).getAttribute("href")).toBe("/servers/srv9");
+  });
+
+  it("View opens a small file without Save on a read-only volume; a big one is only downloaded", async () => {
+    (readFileText as Mock).mockResolvedValueOnce({ text: "a=1\n", etag: "1-1", crlf: false });
+    setup(
+      meta({ volumes: [{ name: "data", writable: false, reason: "deploy_in_progress" }] }),
+      listing({ entries: [{ name: "big.bin", type: "file", size: 5000, mode: "rw-r--r--", mtime: 1 }, { name: "a.conf", type: "file", size: 4, mode: "rw-r--r--", mtime: 1 }] }),
+    );
+    await openMenu("a.conf", "View");
+    const box = (await screen.findByRole("textbox", { name: "Viewing a.conf" })) as HTMLTextAreaElement;
+    expect(box.value).toBe("a=1\n");
+    expect(box.readOnly).toBe(true);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Actions for big.bin" }));
+    expect((await screen.findAllByRole("menuitem")).map((e) => e.textContent)).toEqual(["Download"]);
   });
 
   it("hides the helper's in-flight temp files", async () => {
@@ -523,7 +539,7 @@ describe("AppFilesCard container filesystem", () => {
     expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Actions for x.conf" }));
-    expect((await screen.findAllByRole("menuitem")).map((e) => e.textContent)).toEqual(["Download"]);
+    expect((await screen.findAllByRole("menuitem")).map((e) => e.textContent)).toEqual(["View", "Download"]);
   });
 
   it("a COMPOSE app (no single container) lets you pick one of its containers", async () => {

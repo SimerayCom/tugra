@@ -42,6 +42,19 @@
         { "container": "tugra_ck1app-web-2-1", "want": true },
         { "container": "tugra_ck1app-web-1", "want": false }
       ]
+    },
+    {
+      "name": "service web of a stack adopted in place",
+      "appId": "ck1app",
+      "services": ["web"],
+      "adopted": true,
+      "cases": [
+        { "container": "tugra_ck1app-web", "want": true },
+        { "container": "tugra_ck1app-web-2", "want": false },
+        { "container": "tugra_ck1app-worker", "want": false },
+        { "container": "tugra_ck1app", "want": false },
+        { "container": "tugra_ck1app2-web", "want": false }
+      ]
     }
   ]
 }

@@ -23,7 +23,7 @@ type Dialog =
   | { kind: "rename"; entry: FileEntry }
   | { kind: "chmod"; entry: FileEntry; mode: string }
   | { kind: "delete"; entry: FileEntry; notEmpty?: boolean }
-  | { kind: "edit"; name: string; isNew: boolean };
+  | { kind: "edit"; name: string; isNew: boolean; readOnly?: boolean };
 
 /**
  * File manager for one app's declared volumes (and, for terminal-capable users, its live container filesystem).
@@ -225,6 +225,7 @@ export function AppFilesCard({
     const canDownload = canWrite && !!m && (scope === "volume" ? m.capabilities.files : m.container.available);
     if (entry.type === "file") {
       if (writable && entry.size <= (limits?.maxEditBytes ?? 0)) items.push({ key: "edit", label: t("apps.files.edit"), onSelect: () => setDialog({ kind: "edit", name: entry.name, isNew: false }) });
+      else if (!writable && canDownload && entry.size <= (limits?.maxEditBytes ?? 0)) items.push({ key: "view", label: t("apps.files.view"), onSelect: () => setDialog({ kind: "edit", name: entry.name, isNew: false, readOnly: true }) });
       if (canDownload) items.push({ key: "download", label: t("apps.files.download"), onSelect: () => startDownload(entry) });
     }
     if (writable) {
@@ -513,7 +514,7 @@ export function AppFilesCard({
           path={pathOf(dialog.name)}
           name={dialog.name}
           maxEditBytes={limits?.maxEditBytes ?? 1024 * 1024}
-          writable={writable}
+          writable={writable && !dialog.readOnly}
           isNew={dialog.isNew}
           requestAck={scope === "volume" ? requestAck : undefined}
           onClose={closeDialog}

@@ -138,7 +138,7 @@ func TestReconcileRenameKeepsOneTailAndUpdatesName(t *testing.T) {
 }
 
 func TestReconcileTailsOnlyWantedAndCancelsVanished(t *testing.T) {
-	app := protocol.DrainCfg{ID: "app", Type: "http", Scope: "app", Match: resolveAppMatch("a1", nil)}
+	app := protocol.DrainCfg{ID: "app", Type: "http", Scope: "app", Match: resolveAppMatch("a1", nil, false)}
 	rc := newRecon(t, app)
 	rc.setPs(psEntry{"id1", "tugra_a1"}, psEntry{"id2", "tugra_other"}, psEntry{"id3", "tugra_db_x"})
 	rc.r.tick()

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { BadGatewayException, BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { AdoptConversionService } from "./adopt-conversion.service";
 import { COMPOSE_BYTES_MARKER, COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER } from "../deploy/compose-render";
+import { parseComposeAdopt } from "../deploy/compose-adopt";
 
 const ADOPT = {
   v: 1,
@@ -91,8 +92,11 @@ function make(o: { downThrows?: boolean; upExit?: number; teardownExit?: number;
     }),
     stop: jest.fn(async () => void events.push("stop")),
   };
-  const svc = new AdoptConversionService(prisma as never, access as never, audit as never, agentWs as never, apps as never);
-  return { svc, events, updates, apps, audits, app, access, agentWs };
+  // what the hub would read when it rebuilds the server's drains, and the step it happened after
+  const pushes: Array<{ servers: string[]; adopted: boolean; after: string }> = [];
+  const drains = { pushForServers: jest.fn(async (servers: string[]) => void pushes.push({ servers, adopted: !!parseComposeAdopt(app.composeAdopt), after: events[events.length - 1] })) };
+  const svc = new AdoptConversionService(prisma as never, access as never, audit as never, agentWs as never, apps as never, drains as never);
+  return { svc, events, updates, apps, audits, app, access, agentWs, pushes };
 }
 
 afterAll(() => {
@@ -264,6 +268,27 @@ describe("a conversion never leaves two copies on the same volumes, nor an unmar
     expect([a.status, b.status].sort()).toEqual(["fulfilled", "rejected"]);
     expect(t.events).toEqual(["teardown", "restore", "up-adopted"]);
     expect(t.access.requirePermission).toHaveBeenCalledWith("u1", "t1", "apps:deploy");
+  });
+});
+
+describe("the server's log drains follow the registration", () => {
+  // an adopted stack's service drain selects exact container names; a converted one selects numbered replicas
+  it("converted: re-pushed once the old project is down, before the deploy starts the new containers", async () => {
+    const t = make();
+    await t.svc.convert("u1", "a1", "shop");
+    expect(t.pushes).toEqual([{ servers: ["s1"], adopted: false, after: "down" }]);
+  });
+
+  it("put back (a stop that fails, a deploy that does not start) and undone: re-pushed as adopted", async () => {
+    const stuck = make({ downExit: 1 });
+    await expect(stuck.svc.convert("u1", "a1", "shop")).rejects.toBeInstanceOf(BadGatewayException);
+    expect(stuck.pushes).toEqual([{ servers: ["s1"], adopted: true, after: "restore" }]);
+    const failed = make({ deployStatus: "FAILED" });
+    await expect(failed.svc.convert("u1", "a1", "shop")).rejects.toBeInstanceOf(BadGatewayException);
+    expect(failed.pushes.at(-1)).toEqual({ servers: ["s1"], adopted: true, after: "restore" });
+    const undone = make({ app: { composeAdopt: null, composeAdoptPrev: ADOPT, composeFile: "services: {}\n" } });
+    await undone.svc.undo("u1", "a1", "shop");
+    expect(undone.pushes).toEqual([{ servers: ["s1"], adopted: true, after: "restore" }]);
   });
 });
 

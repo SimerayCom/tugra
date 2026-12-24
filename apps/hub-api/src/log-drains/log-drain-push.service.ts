@@ -260,10 +260,13 @@ export class LogDrainPushService {
       return;
     }
     const host = sanitizeHost(server.name, serverId);
-    const wire = eligible.map((d) => this.toWire(d, decrypted.get(d.id) ?? "", host));
+    const store = this.agentWs.agentSupports(serverId, AGENT_FEATURE_LOG_STORE);
+    const adopted = store ? await this.adoptedStacks(serverId) : []; // only such an agent tails adopted containers
+    const adoptedStores = new Set(adopted.map((a) => a.store));
+    const wire = eligible.map((d) => this.toWire(d, decrypted.get(d.id) ?? "", host, adoptedStores.has(`tugra_${d.appId}`)));
     // The built-in local log store: every Tugra app container's lines kept on the server's disk for a week, so an app's logs outlive
     // its containers (a deploy, a restart, a move replace them). Nothing leaves the server. Only an agent that knows the "file" sink.
-    if (this.agentWs.agentSupports(serverId, AGENT_FEATURE_LOG_STORE)) wire.push(localStoreWire(host, await this.adoptedStacks(serverId)));
+    if (store) wire.push(localStoreWire(host, adopted));
     for (const d of eligible) outcomes.set(d.id, "sent");
     this.pushedIds.set(serverId, new Set(wire.map((w) => w.id)));
     const drainsJson = JSON.stringify(wire);
@@ -291,12 +294,12 @@ export class LogDrainPushService {
 
   /** Key order is fixed (id, type, endpoint, token, scope, appId, match, host, options, egress) and default keys
    *  are omitted, so the signed JSON string is deterministic. */
-  private toWire(d: LogDrain, token: string, host: string): WireDrain {
+  private toWire(d: LogDrain, token: string, host: string, adopted = false): WireDrain {
     const w: Record<string, unknown> = { id: d.id, type: d.type, endpoint: d.endpoint, token };
     if (d.appId) {
       w.scope = "app";
       w.appId = d.appId;
-      w.match = resolveAppMatch(d.appId, d.containers);
+      w.match = resolveAppMatch(d.appId, d.containers, adopted);
     } else {
       const m = resolveServerMatch(d.containers);
       if (m) w.match = m;

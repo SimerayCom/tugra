@@ -83,6 +83,8 @@
     "download": "Download",
     "edit": "Edit",
     "editing": "Editing {name}",
+    "view": "View",
+    "viewing": "Viewing {name}",
     "save": "Save",
     "saved": "Saved",
     "cancel": "Cancel",

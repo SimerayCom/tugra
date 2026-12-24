@@ -15,6 +15,7 @@ import { RenderedComposeReader } from "../deploy/compose-render";
 import { classifyPreviewError, parsePreviewError, redactResolvedCompose } from "../deploy/compose-preview";
 import { loadProjectCtx } from "../common/resource-project";
 import { assertNoActiveMove } from "../common/app-move-guard";
+import { LogDrainPushService } from "../log-drains/log-drain-push.service";
 
 export interface AdoptConversionPreview {
   /** The project's files as compose resolves them, `${VAR}` unresolved and literal environment values redacted. */
@@ -45,6 +46,7 @@ export class AdoptConversionService {
     private readonly audit: AuditService,
     private readonly agentWs: AgentWsServer,
     private readonly apps: ApplicationsService,
+    private readonly logDrainPush: LogDrainPushService,
   ) {}
 
   /** One read at a time per app, in this process. */
@@ -148,17 +150,18 @@ export class AdoptConversionService {
       try {
         await this.apps.setEnv(userId, appId, carried.env, {});
       } catch (e) {
-        await this.restore(appId, adopt, envBefore);
+        await this.restore(appId, app.serverId, adopt, envBefore);
         throw e;
       }
       // the old project stops (its volumes stay), then Tugra's deploy starts the same services on them
       const down = await this.agentWs.sendCommand(app.serverId, adoptedComposeScript(adopt, "down"), "deploy", DOWN_TIMEOUT_MS).catch(() => ({ exitCode: -1, output: "" }));
       if (down.exitCode !== 0) {
-        await this.restore(appId, adopt, envBefore);
+        await this.restore(appId, app.serverId, adopt, envBefore);
         if (!(await this.startAdopted(app, adopt))) throw restartFailed("the adopted project could not be stopped cleanly", null);
         throw new BadGatewayException("the adopted project could not be stopped; nothing was converted and it runs as before");
       }
       await this.prisma.application.update({ where: { id: appId }, data: { composeAdoptConvertingAt: null } });
+      this.repushDrains(app.serverId); // before the deploy: its containers are numbered replicas
       let deploymentId: string | null = null;
       let failure: unknown = null;
       try {
@@ -180,7 +183,7 @@ export class AdoptConversionService {
             deploymentId,
           });
         }
-        await this.restore(appId, adopt, envBefore);
+        await this.restore(appId, app.serverId, adopt, envBefore);
         const started = await this.startAdopted(app, adopt);
         await this.audit.log({ actor: userId, action: "app.compose.adopt_conversion_reverted", target: appId, meta: { deploymentId, started } });
         if (!started) throw restartFailed("the converted app did not start", deploymentId);
@@ -214,7 +217,7 @@ export class AdoptConversionService {
       if (!(await this.stopConverted(app, app.composeAdoptConvertingAt, true))) {
         throw new BadGatewayException("the converted app's containers could not be confirmed stopped; nothing was undone: try again when the server answers");
       }
-      await this.restore(appId, prev);
+      await this.restore(appId, app.serverId, prev);
       const started = await this.startAdopted(app, prev);
       await this.audit.log({ actor: userId, action: "app.compose.adopt_conversion_undone", target: appId, meta: { project: prev.project, started } });
       if (!started) throw new BadGatewayException("the conversion was undone, but the project did not start from its own files: start it from the app page");
@@ -251,11 +254,17 @@ export class AdoptConversionService {
   }
 
   /** The adopted registration back as it was (the stored file, the kept names and the hold cleared); `env`: the environment back too. */
-  private async restore(appId: string, adopt: ComposeAdopt, env: Pick<Application, "envEnc" | "envMetaEnc"> | Record<string, never> = {}): Promise<void> {
+  private async restore(appId: string, serverId: string, adopt: ComposeAdopt, env: Pick<Application, "envEnc" | "envMetaEnc"> | Record<string, never> = {}): Promise<void> {
     await this.prisma.application.update({
       where: { id: appId },
       data: { composeAdopt: adopt as unknown as Prisma.InputJsonValue, composeAdoptPrev: Prisma.DbNull, composeFile: null, composeKeptVolumes: [], composeAdoptConvertingAt: null, ...env },
     });
+    this.repushDrains(serverId);
+  }
+
+  /** The server's log drains select an adopted stack's containers by other names than a converted one's (log-drain-match.ts). */
+  private repushDrains(serverId: string): void {
+    void this.logDrainPush.pushForServers([serverId]).catch(() => undefined);
   }
 
   /** `up -d` of the adopted project from its own files; true when it answered 0. The app's status says which. */

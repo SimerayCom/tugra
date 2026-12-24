@@ -10,6 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A hostname belongs to one app.** Creating, exposing or changing an app's domain is refused when another app already holds that host (a team's own apps can still share one under different path prefixes); what an app already holds can be saved again.
 - **GPUs:** a list of several devices (`device=0,1`) now reaches Docker correctly, and a new GPU value is refused for compose and swarm apps, where nothing applied it.
 - **Coolify import keeps more app settings:** GPU access and the deploy commands of compose apps. What is left to you, such as pushing builds to a registry and log drains, is listed in the plan.
+- **Files:** a text file can be opened to read when the volume or container is not writable (a deploy is running, or file changes are not enabled on the server).
+- **Log drains:** a drain limited to one service of a compose stack adopted in place now ships that service's lines.
 
 ## [0.1.0-beta.103] - 2026-12-24
 
