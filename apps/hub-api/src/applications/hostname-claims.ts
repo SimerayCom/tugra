@@ -7,7 +7,7 @@ import type { PrismaService } from "../prisma/prisma.service";
  * domains): two apps with the same Host rule would give the proxy two routers for it. A claim is a host plus the path
  * prefix it is routed under: apps of ONE team may share a host under different prefixes, another team's never.
  *
- * Not claims, so not checked: generated (magic) names, PR previews and app/project moves (the same row).
+ * Not claims, so not checked: generated (magic) names (but see {@link claimWaitingExtras}), PR previews and app/project moves (the same row).
  * A wildcard value (`*.x`) is compared as written.
  */
 export interface HostState {
@@ -27,8 +27,8 @@ interface Route {
 
 const normHost = (h: string): string => h.trim().replace(/\.+$/, "").toLowerCase();
 
-/** What the proxy routes for this state (see traefikLabels). `stored` also counts extras that wait for a primary. */
-export function hostRoutes(s: Partial<HostState>, stored = false): Route[] {
+/** What the proxy routes for this state (see traefikLabels). `waiting` also counts extras that wait for a primary. */
+export function hostRoutes(s: Partial<HostState>, waiting = false): Route[] {
   const path = (s.pathPrefix ?? "").replace(/\/+$/, "");
   const out: Route[] = [];
   const add = (h: string, p: string) => {
@@ -44,12 +44,13 @@ export function hostRoutes(s: Partial<HostState>, stored = false): Route[] {
       add(`www.${base}`, path);
     } else add(domain, path);
   }
-  if (domain || stored) for (const h of s.extraDomains ?? []) add(h, "");
+  if (domain || waiting) for (const h of s.extraDomains ?? []) add(h, "");
   for (const h of s.serviceHosts ?? []) add(h, path);
   return out;
 }
 
 export const HOST_TAKEN = "one of those hostnames is already in use by another application";
+const waitingTaken = (host: string): string => `the app's extra domain ${host} is already in use by another application: remove it from the extra domains first`;
 
 /**
  * Run `write`, which turns `app` into `app + next`, in one transaction. Only what the change ADDS is judged, so an app
@@ -69,8 +70,11 @@ export function claimHosts<T>(
       app.id && app.source === "COMPOSE"
         ? (await tx.appServiceDomain.findMany({ where: { applicationId: app.id }, select: { hostname: true } })).map((r) => r.hostname)
         : [];
-    const before = hostRoutes({ ...app, serviceHosts }, true);
-    const after = hostRoutes({ ...app, serviceHosts, ...next }, true);
+    // Extras without a primary are not routed, so other apps may take them meanwhile: they are judged when they are set and again when
+    // the app gets a primary.
+    const before = hostRoutes({ ...app, serviceHosts });
+    const after = hostRoutes({ ...app, serviceHosts, ...next }, next.extraDomains !== undefined);
+    const waiting = app.domain ? [] : (app.extraDomains ?? []).map(normHost);
     const added = after.filter((a) => !before.some((b) => b.host === a.host && b.path === a.path));
     if (added.length) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"hostname-claim"}))`;
@@ -85,9 +89,15 @@ export function claimHosts<T>(
         // service rows are routed for compose apps only
         const held = hostRoutes({ ...o, serviceHosts: o.source === "COMPOSE" || !o.source ? (o.serviceDomains ?? []).map((d) => d.hostname) : [] });
         const clashes = (r: Route) => held.some((h) => h.host === r.host && (foreign || h.path === r.path));
-        if (added.some((a) => clashes(a) && !before.some((b) => b.host === a.host && clashes(b)))) throw new BadRequestException(HOST_TAKEN);
+        const clash = added.find((a) => clashes(a) && !before.some((b) => b.host === a.host && clashes(b)));
+        if (clash) throw new BadRequestException(waiting.includes(clash.host) ? waitingTaken(clash.host) : HOST_TAKEN);
       }
     }
     return write(tx);
   });
+}
+
+/** A generated name is no claim, but giving one to an app that had no primary puts its waiting extra domains on the proxy: those are judged. */
+export function claimWaitingExtras<T>(prisma: PrismaService, app: ClaimingApp, write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return claimHosts(prisma, app, { extraDomains: app.extraDomains ?? [] }, write);
 }

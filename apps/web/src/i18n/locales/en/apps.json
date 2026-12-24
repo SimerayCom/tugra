@@ -1067,6 +1067,7 @@
   "serviceDomainsSaveFailed": "Could not update the service domains.",
   "extraDomains": "Extra domains",
   "extraDomainsDesc": "Additional hostnames served by this app alongside the primary domain, each over HTTPS. Point each at this server, then redeploy. Up to 10.",
+  "extraDomainsWaiting": "This app is not exposed, so these are not served. They come back when you expose it again. You can only remove them here: remove one that another app uses now, or the app cannot be exposed.",
   "extraDomainsPlaceholder": "www.example.com\napp.example.net",
   "extraDomainsRedeploy": "Saved — redeploy to apply the new domains.",
   "extraDomainsSaveFailed": "Could not update the extra domains.",

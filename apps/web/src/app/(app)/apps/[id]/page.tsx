@@ -341,7 +341,7 @@ export default function AppDetailPage() {
       </Card>
     ),
     domain: () => <DomainCard id={id} domain={appData.domain} https={appData.https} />,
-    extraDomains: () => <ExtraDomainsCard id={id} extraDomains={appData.extraDomains} />,
+    extraDomains: () => <ExtraDomainsCard id={id} extraDomains={appData.extraDomains} exposed={!!appData.domain} />,
     serviceDomains: () => <ServiceDomainsCard id={id} />,
     domainOptions: () => {
       const proxyCidr = <ProxyCidrEnvCard id={id} enabled={appData.proxyCidrEnv ?? false} disabledReason={appData.proxyCidrEnv ? null : appData.source === "COMPOSE" ? t("apps.proxyCidrNotCompose") : appData.clusterId ? t("apps.proxyCidrNotSwarm") : null} />;

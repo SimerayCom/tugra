@@ -150,7 +150,7 @@ export function ServiceDomainsCard({ id }: { id: string }) {
 }
 
 // comma/space separated); replace-set on save, applied on the next deploy.
-export function ExtraDomainsCard({ id, extraDomains }: { id: string; extraDomains: string[] }) {
+export function ExtraDomainsCard({ id, extraDomains, exposed = true }: { id: string; extraDomains: string[]; /** The app has a primary domain: without one these are not served. */ exposed?: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
@@ -164,6 +164,7 @@ export function ExtraDomainsCard({ id, extraDomains }: { id: string; extraDomain
   });
   return (
     <SectionCard title={t("apps.extraDomains")} desc={t("apps.extraDomainsDesc")}>
+      {!exposed && <p role="note" style={{ fontSize: 12, color: "var(--c-am)", margin: "0 0 8px" }}>{t("apps.extraDomainsWaiting")}</p>}
       <textarea
         className="mono"
         style={{ ...envField, width: "100%", minHeight: 80, resize: "vertical" }}

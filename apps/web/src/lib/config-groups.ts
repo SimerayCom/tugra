@@ -77,6 +77,7 @@ export interface ConfigGatingFacts {
   clusterId: string | null;
   webhookToken: string | null;
   domain: string | null;
+  extraDomains?: readonly string[];
   domainKind: string | null;
   volumes: readonly unknown[];
   /** A COMPOSE app's named volumes; `backedUp` = its volume backups cover it now (the owner opted it in); `backupable` = the owner can opt it in (the hub decides: never an external volume). */
@@ -164,8 +165,9 @@ export const CONFIG_CARDS: { id: ConfigCardId; group: ConfigGroupKey; visible: (
   // Domains & Network
   { id: "expose", group: "domains", visible: (a) => a.canWrite && !a.isPreview },
   { id: "domain", group: "domains", visible: (a) => a.canWrite && !a.isPreview && a.domainKind === "custom" },
-  // Extra alias hostnames: needs a primary domain + write access, classic/compose only (no swarm), not a preview.
-  { id: "extraDomains", group: "domains", visible: (a) => a.canWrite && !a.isPreview && !!a.domain && !a.clusterId },
+  // Extra alias hostnames: needs a primary domain + write access, classic/compose only (no swarm), not a preview. An app that is not exposed
+  // still shows the ones it kept: one that another app holds now has to come off before the app can be exposed again.
+  { id: "extraDomains", group: "domains", visible: (a) => a.canWrite && !a.isPreview && (a.domain ? !a.clusterId : (a.extraDomains?.length ?? 0) > 0) },
   // Per-service domains: COMPOSE apps only (route individual services to their own hostnames).
   { id: "serviceDomains", group: "domains", visible: (a) => a.source === "COMPOSE" && a.canWrite && !a.isPreview && !a.clusterId },
   { id: "domainOptions", group: "domains", visible: (a) => !!a.domain || !!a.proxyCidrEnv },

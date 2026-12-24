@@ -262,6 +262,10 @@ describe("visibleConfigGroups", () => {
     expect(group(facts({ isPreview: true }), "domains")?.cardIds ?? []).not.toContain("extraDomains");
     expect(group(facts({ canWrite: false }), "domains")?.cardIds ?? []).not.toContain("extraDomains");
     expect(group(facts({ clusterId: "c1" }), "domains")!.cardIds).not.toContain("extraDomains");
+    // not exposed, but it kept some: they can still be taken off
+    expect(group(facts({ domain: null, extraDomains: ["a.example.com"] }), "domains")!.cardIds).toContain("extraDomains");
+    expect(group(facts({ domain: null, clusterId: "c1", extraDomains: ["a.example.com"] }), "domains")!.cardIds).toContain("extraDomains");
+    expect(group(facts({ domain: null, extraDomains: [] }), "domains")?.cardIds ?? []).not.toContain("extraDomains");
   });
 
   it("serviceDomains is COMPOSE-only (+ write, non-preview, non-clustered)", () => {

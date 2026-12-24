@@ -22,7 +22,7 @@ import type { FsEntry, TeamPermission } from "@tugra/shared";
 import { AGENT_FEATURE_CMD_JOURNAL, CLOUDFLARE_ALLOWLIST_ENTRY, hasCloudflareLock, isResourceIconKey } from "@tugra/shared";
 import { composeOpenPorts, type ComposeOpenPort } from "../deploy/compose-open-ports";
 import { asksFixedAddress } from "../deploy/proxy-network";
-import { claimHosts } from "./hostname-claims";
+import { claimHosts, claimWaitingExtras } from "./hostname-claims";
 import { CLOUDFLARE_LOCK_CLUSTER_REFUSAL, originLockOutdated, originLockRecordAfter, originLockTagOf } from "./origin-lock-guard";
 import { OriginPullStateSchema, originPullState, type OriginPullState } from "./origin-pull-state";
 import { AOP_CA_MAX_CERTS, normalizeAopCa } from "../deploy/origin-lock-labels";
@@ -6651,16 +6651,23 @@ export class ApplicationsService {
   async setExtraDomains(userId: string, id: string, domains: string[]): Promise<void> {
     const app = await this.requireMutate(userId, id);
     this.assertNotAdopted(app, "domains");
-    if (!app.domain) throw new BadRequestException("set a primary domain before adding extra domains");
+    const hosts = Array.from(new Set(domains.map((h) => h.trim().replace(/\.+$/, "").toLowerCase()))).filter(Boolean);
+    if (!app.domain) {
+      // Without a primary none is routed: the ones it still has can be taken off (one at a time too, whoever holds the rest now), none added.
+      if (hosts.some((h) => !(app.extraDomains ?? []).includes(h))) throw new BadRequestException("set a primary domain before adding extra domains");
+      await this.prisma.application.update({ where: { id }, data: { extraDomains: hosts } });
+      await this.audit.log({ actor: userId, action: "app.extra_domains.update", target: id, meta: { count: hosts.length } });
+      return;
+    }
     // Swarm stale-label removal on `docker service update` isn't wired yet → extras are classic/compose only.
     if (app.clusterId) throw new BadRequestException("extra domains aren't supported for clustered (swarm) apps yet");
     // A tunnel-exposed app has no public HTTP-01 reachability (its ingress keys off the single primary host).
     if (app.tunnelExposed) throw new BadRequestException("extra domains aren't supported for a tunnel-exposed app");
-    const hosts = Array.from(new Set(domains.map((h) => h.trim().replace(/\.+$/, "").toLowerCase()))).filter(Boolean);
-    const base = app.domain.replace(/^www\./i, "");
+    const primary = app.domain?.toLowerCase() ?? "";
+    const base = primary.replace(/^www\./, "");
     for (const h of hosts) {
       await this.assertDomainNotReserved(h); // never let an alias steal the control-panel hostname
-      if (h === app.domain.toLowerCase() || h === base.toLowerCase() || h === `www.${base.toLowerCase()}`) {
+      if (h === primary || h === base || h === `www.${base}`) {
         throw new BadRequestException(`${h} is already served by the primary domain`);
       }
     }
@@ -6806,6 +6813,7 @@ export class ApplicationsService {
     const data: Prisma.ApplicationUpdateInput = { domain: e.domain, https: e.https, exposeMode: e.exposeMode, domainKind: e.domainKind, certType: e.certType };
     const removeCertFiles = this.clearCertIfLeavingCustom(app, data); // drop a stale custom cert when re-exposing off "custom"
     if (e.domainKind === "custom") await claimHosts(this.prisma, app, { domain: e.domain }, (db) => db.application.update({ where: { id }, data }));
+    else if (e.domain && !app.domain && app.extraDomains?.length) await claimWaitingExtras(this.prisma, app, (db) => db.application.update({ where: { id }, data }));
     else await this.prisma.application.update({ where: { id }, data });
     await removeCertFiles();
     await this.syncMonitor(id).catch(() => undefined);

@@ -12262,6 +12262,38 @@ describe("ApplicationsService hostname claims", () => {
     expect(w.find("app1").domain).toMatch(/sslip\.io$/);
   });
 
+  it.each([
+    ["magic", (w: ReturnType<typeof world>) => w.svc.expose("u1", "app1", { mode: "magic" })],
+    ["custom", (w: ReturnType<typeof world>) => w.svc.expose("u1", "app1", { mode: "custom", domain: "mine.example.com" })],
+    ["setDomain", (w: ReturnType<typeof world>) => w.svc.setDomain("u1", "app1", "mine.example.com")],
+  ])("extra domains kept while the app was not exposed are judged when it is exposed again (%s)", async (_name, expose) => {
+    const hidden = () => row("app1", { domain: "mine.example.com", domainKind: "custom", extraDomains: ["shop.example.com"] });
+    const w = world([hidden(), row("other", { teamId: "t2" })]);
+    await w.svc.expose("u1", "app1", { mode: "none" });
+    await w.svc.setDomain("u2", "other", "shop.example.com"); // nobody routes it now
+    await expect(expose(w)).rejects.toMatchObject(taken);
+    expect(w.find("app1")).toMatchObject({ domain: null, extraDomains: ["shop.example.com"] });
+    await w.svc.setExtraDomains("u1", "app1", []);
+    await expose(w);
+    expect(w.find("app1").domain).toBeTruthy();
+    // nobody took it: exposing again works and keeps the extras
+    const free = world([hidden()]);
+    await free.svc.expose("u1", "app1", { mode: "none" });
+    await expose(free);
+    expect(free.find("app1").extraDomains).toEqual(["shop.example.com"]);
+  });
+
+  it("kept extra domains that others hold now are taken off one at a time while the app is not exposed", async () => {
+    const w = world([row("app1", { extraDomains: ["a.example.com", "b.example.com", "c.example.com"] }), row("other", { teamId: "t2", domain: "a.example.com", extraDomains: ["b.example.com"] })]);
+    await w.svc.setExtraDomains("u1", "app1", ["b.example.com", "c.example.com"]);
+    expect(w.find("app1").extraDomains).toEqual(["b.example.com", "c.example.com"]);
+    await expect(w.svc.setExtraDomains("u1", "app1", ["c.example.com", "a.example.com"])).rejects.toThrow(/set a primary domain/);
+    await expect(w.svc.expose("u1", "app1", { mode: "magic" })).rejects.toMatchObject(taken);
+    await w.svc.setExtraDomains("u1", "app1", ["c.example.com"]);
+    await w.svc.expose("u1", "app1", { mode: "magic" });
+    expect(w.find("app1").extraDomains).toEqual(["c.example.com"]);
+  });
+
   it("turning a www/bare redirect on claims the counterpart", async () => {
     const w = world([row("app1", { domain: "shop.example.com" }), theirs({ domain: "www.shop.example.com" })]);
     await expect(w.svc.setDomainOptions("u1", "app1", { domainRedirect: "both" })).rejects.toMatchObject(taken);
