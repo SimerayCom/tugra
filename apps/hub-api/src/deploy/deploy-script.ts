@@ -1097,7 +1097,7 @@ export function serviceDomainLabels(
 }
 
 /** Generated Dockerfile for a STATIC site: optional node build stage, then nginx. */
-export function staticDockerfile(buildCommand?: string | null, outputDir?: string | null): string {
+export function staticDockerfile(buildCommand?: string | null, outputDir?: string | null, argKeys: readonly string[] = []): string {
   const dir = outputDir?.trim();
   const out = dir ? dir.split("/").filter((seg) => seg !== "" && seg !== ".").join("/") || "." : "dist";
   // the words of a COPY split at a space: any other path takes the JSON form, where it is one string on one line
@@ -1105,10 +1105,16 @@ export function staticDockerfile(buildCommand?: string | null, outputDir?: strin
   // the root holds more than the site: the clone's history, its env files, and what the image itself is built from are not served
   const tidy = out === "." || /[*?[]|(?:^|\/)\.\.(?:\/|$)/.test(out) ? ["RUN cd /usr/share/nginx/html && rm -rf .git .env .env.* .gitmodules .dockerignore Dockerfile Dockerfile.tugra tugra-nginx.conf nginx.conf docker-compose.yml docker-compose.yaml compose.yml compose.yaml"] : [];
   if (buildCommand) {
+    // a build variable is seen only when it is declared (the final image is another stage: they are not in its history)
+    const args = [...new Set(argKeys)].filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && k !== "PATH");
     return [
       "FROM node:20-alpine AS build",
       "WORKDIR /app",
       "COPY . .",
+      ...args.map((k) => `ARG ${k}`),
+      // with NODE_ENV=production the package managers leave out devDependencies, where the build tools of a site are (Yarn 1 reads the npm
+      // name too; a YARN_* one would stop Yarn 2+, which refuses a setting it does not know)
+      ...(args.includes("NODE_ENV") ? ["ENV NPM_CONFIG_INCLUDE=dev NPM_CONFIG_PRODUCTION=false"] : []),
       `RUN ${buildCommand}`,
       "FROM nginx:alpine",
       `COPY --from=build ${copy(`/app/${out}`)}`,
@@ -1523,15 +1529,15 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       const genDockerfile = pathWord(`${base}/Dockerfile.tugra`);
       const genNginx = pathWord(`${base}/tugra-nginx.conf`);
       steps.push(...secretsIgnoredNote);
-      if (commitBuild) steps.push(`echo "TUGRA: sourceCommitMode BUILD has no effect on Static builds (no ARG in the generated Dockerfile); SOURCE_COMMIT is set at runtime only"`);
+      if (commitBuild && !app.buildCommand) steps.push(`echo "TUGRA: sourceCommitMode BUILD has no effect on a Static site without a build command; SOURCE_COMMIT is set at runtime only"`);
       steps.push(
         // the clone is untrusted: a committed symlink under either name would make the redirect below write through it into the agent's
         // own files (/etc/tugra, /root/.tugra). Remove whatever is there first so the files are always created fresh inside the clone.
         `rm -f ${genDockerfile} ${genNginx}`,
-        `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir)))} | base64 -d > ${genDockerfile}`,
+        `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir, [...argKeysOf(buildArgFlags), ...(commitBuild ? ["SOURCE_COMMIT"] : [])])))} | base64 -d > ${genDockerfile}`,
         `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${genNginx}`,
         ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
-        `docker build $TUGRA_CGP${nc}${buildArgFlags}-t ${tag} -f ${genDockerfile} ${baseW}${buildFailedTail()}`,
+        `docker build $TUGRA_CGP${nc}${buildArgFlags}${app.buildCommand ? commitArg : ""}-t ${tag} -f ${genDockerfile} ${baseW}${buildFailedTail()}`,
         ...buildMeasureSteps(tag, app.markNonce ?? undefined),
       );
     } else if (app.buildType === "RAILPACK") {

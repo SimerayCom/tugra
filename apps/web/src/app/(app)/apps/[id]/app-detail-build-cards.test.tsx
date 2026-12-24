@@ -175,12 +175,12 @@ describe("BuildSettingsCard — git/build behaviour toggles", () => {
     expect(set.mock.calls[0][1]).toMatchObject({ disableBuildCache: false });
   });
 
-  it("explains the Build mode cost, and says it is runtime-only for Static", () => {
+  it("explains the Build mode cost, and what it does for Static", () => {
     const { unmount } = wrap(<BuildSettingsCard {...props} sourceCommitMode="BUILD" />);
     expect(screen.getByText(/needs ARG SOURCE_COMMIT/)).toBeTruthy();
     unmount();
     wrap(<BuildSettingsCard {...props} buildType="STATIC" sourceCommitMode="BUILD" />);
-    expect(screen.getByText(/Static builds have no build arguments/)).toBeTruthy();
+    expect(screen.getByText(/A static site gets it while its build command runs/)).toBeTruthy();
   });
 });
 

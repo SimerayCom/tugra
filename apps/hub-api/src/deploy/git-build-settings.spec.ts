@@ -168,9 +168,9 @@ describe("prepSteps: sourceCommitMode BUILD", () => {
     expect(buildRunScript({ ...b, buildArgs: { SOURCE_COMMIT: "x" } }, "v1")).not.toContain("SOURCE_COMMIT=$TUGRA_C\" -t");
     expect(buildRunScript({ ...b, env: { SOURCE_COMMIT: "x" } }, "v1")).not.toContain(`--build-arg "SOURCE_COMMIT=$TUGRA_C"`);
   });
-  it("STATIC only logs a note", () => {
+  it("STATIC without a build command only logs a note", () => {
     const s = buildRunScript({ ...b, buildType: "STATIC" }, "v1");
-    expect(s).toContain("sourceCommitMode BUILD has no effect on Static builds");
+    expect(s).toContain("sourceCommitMode BUILD has no effect on a Static site without a build command");
     expect(s).not.toContain(`--build-arg "SOURCE_COMMIT`);
   });
   it("RUNTIME / OFF / undefined add nothing to the build", () => {

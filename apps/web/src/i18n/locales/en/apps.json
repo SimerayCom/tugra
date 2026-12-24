@@ -707,7 +707,7 @@
   "buildSourceCommitHint": "Runtime sets SOURCE_COMMIT in the container (classic apps only).",
   "buildSourceCommitBuildNote": "Also passed to the build, so the Dockerfile needs ARG SOURCE_COMMIT. This invalidates the layer cache from that ARG onward on every new commit.",
   "buildSourceCommitBuildEnvNote": "Also exposed to the build as the SOURCE_COMMIT environment variable; this can invalidate the build cache on every new commit.",
-  "buildSourceCommitStaticNote": "Static builds have no build arguments, so this is runtime-only for them.",
+  "buildSourceCommitStaticNote": "A static site gets it while its build command runs. Without a build command there is nothing to hand it to. It busts the build cache on every commit.",
   "dockerOptions": "Custom Docker options",
   "dockerOptionsDesc": "Advanced: raw flags appended to docker run (e.g. --cap-add, --sysctl, --dns, --add-host). Wrong flags can break the deploy. The traefik., tugra. and com.docker.compose|swarm|stack. label namespaces are protected. Applied on next deploy.",
   "containerLabels": "Container labels",

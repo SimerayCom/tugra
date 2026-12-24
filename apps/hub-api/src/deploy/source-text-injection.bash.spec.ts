@@ -106,3 +106,35 @@ describe("the publish directory of a static site in its Dockerfile", () => {
     expect(lines("dist\nRUN id")).toBe(lines("dist"));
   });
 });
+
+// `--build-arg` alone reaches nothing: a Dockerfile sees only the arguments it declares, and this one is Tugra's own
+describe("the build variables of a static site", () => {
+  const dockerfileOf = (over: Partial<AppSpec>): string[] => {
+    const script = buildBuildOnlyScript(app({ buildType: "STATIC", buildCommand: "npm run build", ...over }), "v1");
+    const line = script.split("\n").find((l) => l.includes("> ") && l.includes("Dockerfile.tugra"))!;
+    return Buffer.from(/printf %s '?([A-Za-z0-9+/=]+)'?/.exec(line)![1], "base64").toString().split("\n");
+  };
+  it("are declared before the build command", () => {
+    const d = dockerfileOf({ buildArgs: { VITE_API_URL: "https://api.example.com", VITE_B: "x y" } });
+    const run = d.indexOf("RUN npm run build");
+    expect(d.indexOf("ARG VITE_API_URL")).toBeGreaterThan(d.indexOf("COPY . ."));
+    expect(d.indexOf("ARG VITE_API_URL")).toBeLessThan(run);
+    expect(d.indexOf("ARG VITE_B")).toBeLessThan(run);
+    expect(d.join("\n")).not.toContain("api.example.com"); // the value stays in the flag
+  });
+  it("NODE_ENV=production does not leave out the build tools (devDependencies), as in Nixpacks", () => {
+    const d = dockerfileOf({ buildArgs: { NODE_ENV: "production" } });
+    expect(d).toContain("ENV NPM_CONFIG_INCLUDE=dev NPM_CONFIG_PRODUCTION=false");
+    expect(dockerfileOf({ buildArgs: { A: "1" } }).join("\n")).not.toContain("ENV ");
+  });
+  it("PATH is not replaced, and a site with no build command or no variables has the Dockerfile it had", () => {
+    expect(dockerfileOf({ buildArgs: { PATH: "/x" } }).join("\n")).not.toContain("ARG");
+    expect(dockerfileOf({}).join("\n")).toBe(staticDockerfile("npm run build"));
+    expect(dockerfileOf({ buildCommand: null, buildArgs: { A: "1" } }).join("\n")).toBe(staticDockerfile(null));
+  });
+  it("the deployed commit is one of them when the app hands it to the build", () => {
+    const over = { sourceCommitMode: "BUILD" as const };
+    expect(dockerfileOf(over)).toContain("ARG SOURCE_COMMIT");
+    expect(buildBuildOnlyScript(app({ buildType: "STATIC", buildCommand: "npm run build", ...over }), "v1")).toMatch(/docker build [^\n]*--build-arg "SOURCE_COMMIT=\$TUGRA_C"/);
+  });
+});
