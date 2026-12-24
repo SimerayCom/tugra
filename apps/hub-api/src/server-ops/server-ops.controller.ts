@@ -282,7 +282,7 @@ export class ServerOpsController {
     return this.patch.checkUpdates(user.userId, id);
   }
 
-  /** The nightly update window (opt-in): pending updates installed at the hour, apps kept running, never a reboot. */
+  /** The nightly update window (opt-in): pending updates installed at the hour, apps kept running; a reboot only with its own opt-in. */
   @Put("updates/window")
   @RequireScopes("deploy")
   @ApiZodBody(PatchWindowSchema)
@@ -328,7 +328,7 @@ export class ServerOpsController {
     );
   }
 
-  // ── Reboot server. Never automatic: needs the server's name typed as confirmation. Same gate as patching: team
+  // ── Reboot server. Needs the server's name typed as confirmation (also to let the nightly window do it). Same gate as patching: team
   // permission servers:ops, `deploy` PAT scope for the mutating calls. DELETE cancels a SCHEDULED reboot only.
   @Get("reboot")
   @ApiZodResponse(RebootStatusSchema)

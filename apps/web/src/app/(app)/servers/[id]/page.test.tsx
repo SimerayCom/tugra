@@ -360,11 +360,39 @@ describe("server detail feedback", () => {
     mount();
     const box = (await screen.findByLabelText("Install updates every night at")) as HTMLInputElement;
     expect(box.checked).toBe(false);
-    expect(screen.getByTestId("patch-window").textContent).toMatch(/Europe\/Istanbul.*never rebooted/);
+    expect(screen.getByTestId("patch-window").textContent).toMatch(/Europe\/Istanbul.*not rebooted unless you allow it/);
     fireEvent.click(box);
     fireEvent.change(screen.getByLabelText("Hour of the nightly update"), { target: { value: "4" } });
     fireEvent.click(within(screen.getByTestId("patch-window")).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(set).toHaveBeenCalledWith("s1", { enabled: true, hour: 4 }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("s1", { enabled: true, hour: 4, reboot: false }));
+  });
+
+  it("lets the nightly update restart the server only after its name is typed", async () => {
+    nav.tab = "updates";
+    stubs.fns.getServer = async () => server({ name: "box", patchWindow: { enabled: true, hour: 3, reboot: false, lastAppliedAt: null } });
+    const set = vi.fn(async () => ({ ok: true }));
+    stubs.fns.setPatchWindow = set;
+    mount();
+    fireEvent.click(await screen.findByLabelText("Restart the server when an update needs it"));
+    const save = within(screen.getByTestId("patch-window")).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Type box to allow it"), { target: { value: "box" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(set).toHaveBeenCalledWith("s1", { enabled: true, hour: 3, reboot: true, confirmName: "box" }));
+  });
+
+  it("a server that may already restart at night keeps that without typing the name again", async () => {
+    nav.tab = "updates";
+    stubs.fns.getServer = async () => server({ name: "box", patchWindow: { enabled: true, hour: 3, reboot: true, lastAppliedAt: null } });
+    const set = vi.fn(async () => ({ ok: true }));
+    stubs.fns.setPatchWindow = set;
+    mount();
+    expect(((await screen.findByLabelText("Restart the server when an update needs it")) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByLabelText("Type box to allow it")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Hour of the nightly update"), { target: { value: "5" } });
+    fireEvent.click(within(screen.getByTestId("patch-window")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("s1", { enabled: true, hour: 5, reboot: true }));
   });
 
   it("says when a protected server's nightly window does not run, and when it last installed", async () => {

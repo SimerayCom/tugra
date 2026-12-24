@@ -1,6 +1,6 @@
 /**
- * Shell builders + parsers for the "Reboot server" feature. Reboots are never automatic: these scripts run only
- * because a person (or their token) asked for one.
+ * Shell builders + parsers for the "Reboot server" feature. These scripts run only
+ * because a person (or their token) asked for one, or let the nightly update window schedule one.
  *
  * Three kinds of script, by WHERE they run:
  *  - HOST scripts (wrapped by patch-script's wrapHostExec, i.e. nsenter into PID 1): the read-only preflight / reboot-required

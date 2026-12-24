@@ -15,7 +15,7 @@ import { Btn } from "./ui";
  * Check + apply OS package updates across many selected servers at once (fleet op). Both steps run as a background job in the hub:
  * the request answers at once and this window follows the job live (one line per server), so a long fleet never hits a proxy
  * timeout, and closing the window or reloading the page does not stop it (reopening shows the same job). Each server is role-gated
- * in its own team on the server side; non-writable ones are skipped. Reboots are never automatic.
+ * in its own team on the server side; non-writable ones are skipped. It never restarts a server.
  */
 export function PatchBulkModal({
   servers,

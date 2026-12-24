@@ -27,7 +27,7 @@ function make(
   access: Partial<TeamAccessService>,
   agentWs: Partial<AgentWsServer>,
   logs: DeployLogHub = makeLogs(),
-  reboots?: { request: jest.Mock },
+  reboots?: { request: jest.Mock; cancelWindowReboot?: jest.Mock },
 ) {
   return new PatchService(prisma as PrismaService, access as TeamAccessService, audit, { supportsOp: () => false, agentSupports: () => false, ...agentWs } as unknown as AgentWsServer, logs, new InFlightRegistry(), new FleetJobsService(memRedis() as never), reboots as never);
 }
@@ -731,6 +731,117 @@ describe("PatchService: the owner's nightly update window", () => {
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     await make(prisma, access, {}).setWindow("u1", "s1", { enabled: true, hour: 4 });
     expect(update).toHaveBeenCalledWith({ where: { id: "s1" }, data: { patchAutoApply: true, patchAutoHour: 4 } });
+  });
+});
+
+describe("PatchService: the nightly window restarts a server when an update needs it (its own opt-in)", () => {
+  const { AUTO_REBOOT_LEAD_MS, AUTO_REBOOT_GAP_HOURS } = jest.requireActual("./patch.service") as typeof import("./patch.service");
+  const at = new Date("2026-12-20T03:10:00Z");
+  const base = {
+    id: "s1", name: "box", bulkProtected: false, patchAutoApply: true, patchAutoReboot: true, patchAutoRebootBy: "u1" as string | null, patchAutoHour: 3, patchAutoAppliedAt: null as Date | null,
+    patchCheckedAt: new Date("2026-12-20T00:00:00Z") as Date | null, patchCount: 4, patchReboot: true as boolean | null, patchError: null as string | null, timezone: null as string | null,
+  };
+  const after = { supported: true, checkFailed: false, applyRunning: false, rebootRequired: true };
+  /** `now` is the server as it is once the update is done (the owner may have changed it meanwhile). */
+  function night(row: Partial<typeof base> = {}, o: { apply?: object; check?: object; now?: Partial<typeof base>; recent?: object | null; request?: jest.Mock } = {}) {
+    const server = { ...base, ...row };
+    const update = jest.fn().mockResolvedValue({});
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const findFirst = jest.fn().mockResolvedValue(o.recent ?? null);
+    const prisma = { server: { findMany: jest.fn().mockResolvedValue([server]), findUnique: jest.fn().mockResolvedValue({ ...server, ...o.now }), update, updateMany }, serverReboot: { findFirst } } as unknown as PrismaService;
+    const request = o.request ?? jest.fn().mockResolvedValue({ id: "rb1" });
+    const svc = make(prisma, {}, { isOnline: () => true }, undefined, { request });
+    const s = svc as unknown as Record<string, jest.Mock>;
+    s.applyOne = jest.fn(async () => ({ serverId: "s1", online: true, exitCode: 0, ...o.apply }));
+    s.checkOne = jest.fn(async () => ({ serverId: "s1", online: true, updates: after, ...o.check }));
+    return { svc, request, updateMany, findFirst, applyOne: s.applyOne };
+  }
+  beforeEach(() => (audit.log as jest.Mock).mockClear());
+
+  it("after a good update it schedules a reboot through the reboot flow, in the name of whoever allowed it", async () => {
+    const n = night();
+    const before = Date.now();
+    await n.svc.applyWindows(at);
+    expect(n.request).toHaveBeenCalledTimes(1);
+    const [who, id, body, opts] = n.request.mock.calls[0];
+    expect([who, id, body.mode, body.confirmName, opts]).toEqual(["u1", "s1", "scheduled", "box", { byWindow: true }]);
+    expect(new Date(body.at).getTime()).toBeGreaterThanOrEqual(before + AUTO_REBOOT_LEAD_MS);
+  });
+
+  it.each<[string, Partial<typeof base>, Parameters<typeof night>[1]]>([
+    ["it is not allowed", { patchAutoReboot: false }, {}],
+    ["nobody on record allowed it", { patchAutoRebootBy: null }, {}],
+    ["the owner turned the window off during the update", {}, { now: { patchAutoApply: false } }],
+    ["the server was protected during the update", {}, { now: { bulkProtected: true } }],
+    ["no reboot is pending", {}, { check: { updates: { ...after, rebootRequired: false } } }],
+    ["the update failed", {}, { apply: { exitCode: 100 } }],
+    ["the update was cut off", {}, { apply: { error: "timeout" } }],
+    ["a service stayed down after the update", {}, { apply: { servicesDown: ["nginx"] } }],
+    ["the check after it failed", {}, { check: { error: "x" } }],
+    ["the check after it could not read the repositories", {}, { check: { updates: { ...after, checkFailed: true } } }],
+    ["the check after it is unsupported", {}, { check: { updates: { ...after, supported: false } } }],
+    ["an update still runs on the host", {}, { check: { updates: { ...after, applyRunning: true } } }],
+  ])("does not when %s", async (_n, row, o) => {
+    const n = night(row, o);
+    await n.svc.applyWindows(at);
+    expect(n.applyOne).toHaveBeenCalled();
+    expect(n.request).not.toHaveBeenCalled();
+  });
+
+  it("a night with nothing to install restarts nothing, so an update that failed the night before is not rebooted into", async () => {
+    const n = night({ patchCount: 0 });
+    await n.svc.applyWindows(at);
+    expect(n.applyOne).not.toHaveBeenCalled();
+    expect(n.request).not.toHaveBeenCalled();
+  });
+
+  it("at most once a week, whatever became of the last one", async () => {
+    const n = night({}, { recent: { id: "rb0" } });
+    await n.svc.applyWindows(at);
+    expect(n.request).not.toHaveBeenCalled();
+    const { where } = n.findFirst.mock.calls[0][0];
+    expect(Object.keys(where).sort()).toEqual(["byWindow", "createdAt", "serverId"]);
+    expect(Math.abs(Date.now() - AUTO_REBOOT_GAP_HOURS * 3600_000 - where.createdAt.gte.getTime())).toBeLessThan(10_000);
+  });
+
+  it("one server's failure does not stop the pass", async () => {
+    const n = night();
+    n.findFirst.mockRejectedValue(new Error("db"));
+    await expect(n.svc.applyWindows(at)).resolves.toBe(1);
+    expect(n.request).not.toHaveBeenCalled();
+  });
+
+  it("turns itself off when whoever allowed it may no longer operate the server; another refusal is only recorded", async () => {
+    const gone = night({}, { request: jest.fn().mockRejectedValue(new ForbiddenException("no")) });
+    await gone.svc.applyWindows(at);
+    expect(gone.updateMany).toHaveBeenCalledWith({ where: { id: "s1", patchAutoRebootBy: "u1" }, data: { patchAutoReboot: false, patchAutoRebootBy: null } });
+    const busy = night({}, { request: jest.fn().mockRejectedValue(new ConflictException("a reboot is already scheduled")) });
+    await busy.svc.applyWindows(at);
+    expect(busy.updateMany).not.toHaveBeenCalled();
+    const skipped = (audit.log as jest.Mock).mock.calls.map((c) => c[0]).filter((e) => e.action === "server.patch.window.reboot_skipped");
+    expect(skipped.map((e) => e.meta.reason)).toEqual(["unauthorized", "a reboot is already scheduled"]);
+  });
+
+  it("is turned on with the server's name only, kept by a later save, and ends with the window", async () => {
+    const setup = (patchAutoReboot: boolean) => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", name: "box", patchAutoReboot }), update } } as unknown as PrismaService;
+      const cancelWindowReboot = jest.fn().mockResolvedValue(undefined);
+      return { update, cancelWindowReboot, svc: make(prisma, { requirePermission: jest.fn().mockResolvedValue(undefined) }, {}, undefined, { request: jest.fn(), cancelWindowReboot }) };
+    };
+    const off = setup(false);
+    await expect(off.svc.setWindow("u1", "s1", { enabled: true, hour: 4, reboot: true })).rejects.toThrow(/does not match/);
+    await expect(off.svc.setWindow("u1", "s1", { enabled: true, hour: 4, reboot: true, confirmName: "bix" })).rejects.toThrow(/does not match/);
+    expect(off.update).not.toHaveBeenCalled();
+    await off.svc.setWindow("u1", "s1", { enabled: true, hour: 4, reboot: true, confirmName: "box" });
+    expect(off.update.mock.calls[0][0].data).toEqual({ patchAutoApply: true, patchAutoHour: 4, patchAutoReboot: true, patchAutoRebootBy: "u1" });
+    const on = setup(true);
+    await on.svc.setWindow("u2", "s1", { enabled: true, hour: 5, reboot: true }); // another person moves the hour: the consent stays whose it was
+    expect(on.update.mock.calls[0][0].data).toEqual({ patchAutoApply: true, patchAutoHour: 5 });
+    expect(on.cancelWindowReboot).not.toHaveBeenCalled();
+    await on.svc.setWindow("u2", "s1", { enabled: false, hour: 5, reboot: true });
+    expect(on.update.mock.calls[1][0].data).toEqual({ patchAutoApply: false, patchAutoHour: 5, patchAutoReboot: false, patchAutoRebootBy: null });
+    expect(on.cancelWindowReboot).toHaveBeenCalledWith("s1"); // one it already scheduled goes with the consent
   });
 });
 

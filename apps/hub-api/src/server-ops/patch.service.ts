@@ -1,7 +1,7 @@
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { FleetJobsService, type FleetJob } from "./fleet-jobs.service";
 import { randomBytes } from "node:crypto";
-import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { RebootService } from "./reboot.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -25,6 +25,10 @@ export const CHECK_STALE_SCAN = 200;
 export const AUTO_APPLY_GAP_HOURS = 20;
 /** The last check must be this fresh for the window to trust its count. */
 export const AUTO_APPLY_CHECK_MAX_AGE_HOURS = 26;
+/** The window's reboot starts this long after it is scheduled: time to see it and cancel it. */
+export const AUTO_REBOOT_LEAD_MS = 5 * 60_000;
+/** The window restarts a server at most once in this many hours. */
+export const AUTO_REBOOT_GAP_HOURS = 7 * 24;
 
 /** The hour (0-23) of `now` in the IANA time zone `tz` (UTC when absent or unknown). */
 export function localHour(now: Date, tz: string | null | undefined): number {
@@ -199,6 +203,8 @@ async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise
 
 @Injectable()
 export class PatchService {
+  private readonly logger = new Logger(PatchService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: TeamAccessService,
@@ -245,10 +251,19 @@ export class PatchService {
   }
 
   /** The owner's nightly window of one server (off, or on at an hour of the server's own time zone). */
-  async setWindow(userId: string, serverId: string, cfg: { enabled: boolean; hour: number }): Promise<void> {
-    await this.requireWrite(userId, serverId);
-    await this.prisma.server.update({ where: { id: serverId }, data: { patchAutoApply: cfg.enabled, patchAutoHour: cfg.hour } });
-    await this.audit.log({ actor: userId, action: "server.patch.window.update", target: serverId, meta: { enabled: cfg.enabled, hour: cfg.hour } });
+  async setWindow(userId: string, serverId: string, cfg: { enabled: boolean; hour: number; reboot?: boolean; confirmName?: string }): Promise<void> {
+    const server = await this.requireWrite(userId, serverId);
+    // Turning the window off takes the reboot consent with it: turning it on again must ask again.
+    const reboot = cfg.enabled ? cfg.reboot : false;
+    let consent: { patchAutoReboot?: boolean; patchAutoRebootBy?: string | null } = {};
+    if (reboot === false) consent = { patchAutoReboot: false, patchAutoRebootBy: null };
+    else if (reboot && (cfg.confirmName !== undefined || !server.patchAutoReboot)) {
+      if (cfg.confirmName !== server.name) throw new BadRequestException("confirmation name does not match the server name");
+      consent = { patchAutoReboot: true, patchAutoRebootBy: userId };
+    }
+    await this.prisma.server.update({ where: { id: serverId }, data: { patchAutoApply: cfg.enabled, patchAutoHour: cfg.hour, ...consent } });
+    await this.audit.log({ actor: userId, action: "server.patch.window.update", target: serverId, meta: { enabled: cfg.enabled, hour: cfg.hour, ...("patchAutoReboot" in consent ? { reboot: consent.patchAutoReboot } : {}) } });
+    if (consent.patchAutoReboot === false) await this.reboots?.cancelWindowReboot(serverId);
   }
 
   private async recordCheck(serverId: string, r: { updates?: PatchInfo; error?: string }): Promise<void> {
@@ -269,7 +284,7 @@ export class PatchService {
   /**
    * The owners' nightly windows: an online, unprotected server whose window is due (autoApplyDue) gets its pending updates installed
    * with the apps kept running ("except-engine": the container engine is left out), the host services that stopped started again as in
-   * a fleet update, and no reboot. Stamped before it runs (a slow update never runs twice), checked again after, audited as the system.
+   * a fleet update, and a reboot only where its owner allowed one (rebootAfterWindow). Stamped before it runs (a slow update never runs twice), checked again after, audited as the system.
    */
   async applyWindows(now = new Date()): Promise<number> {
     const rows = await this.prisma.server.findMany({
@@ -282,9 +297,39 @@ export class PatchService {
     await mapPool(due, 2, async (id) => {
       const r = await this.applyOne(id, "except-engine");
       await this.audit.log({ actor: "system", action: "server.patch.window", target: id, meta: { exitCode: "exitCode" in r ? r.exitCode : null } });
-      await this.checkOne(id);
+      const checked = await this.checkOne(id);
+      // Only after an update that went well and a check that could tell: anything else is for its owner to look at, not to reboot into.
+      const wants = !checked.error && checked.updates?.supported === true && !checked.updates.checkFailed && !checked.updates.applyRunning && checked.updates.rebootRequired;
+      if (r.exitCode === 0 && !r.error && !r.servicesDown?.length && wants) {
+        await this.rebootAfterWindow(id).catch((e) => this.logger.warn(`nightly reboot of ${id} could not be scheduled: ${String(e)}`));
+      }
     });
     return due.length;
+  }
+
+  /**
+   * The window's second opt-in: tonight's update went well and the check after it says the system wants a reboot, so schedule one. It goes
+   * through the reboot flow, in the name of whoever turned this on: it can be cancelled, waits for running work, is verified and notifies,
+   * and it is dropped if the consent ends before it starts. At most one a week, whatever became of it: a mark that never clears must not
+   * restart a server every night.
+   */
+  private async rebootAfterWindow(serverId: string): Promise<void> {
+    const s = await this.prisma.server.findUnique({ where: { id: serverId }, select: { name: true, bulkProtected: true, patchAutoApply: true, patchAutoReboot: true, patchAutoRebootBy: true } });
+    if (!s?.patchAutoApply || !s.patchAutoReboot || !s.patchAutoRebootBy || s.bulkProtected || !this.reboots) return;
+    const recent = await this.prisma.serverReboot.findFirst({
+      where: { serverId, byWindow: true, createdAt: { gte: new Date(Date.now() - AUTO_REBOOT_GAP_HOURS * 3600_000) } },
+      select: { id: true },
+    });
+    if (recent) return;
+    try {
+      const at = new Date(Date.now() + AUTO_REBOOT_LEAD_MS).toISOString();
+      await this.reboots.request(s.patchAutoRebootBy, serverId, { mode: "scheduled", at, confirmName: s.name }, { byWindow: true });
+    } catch (e) {
+      // Whoever allowed it no longer may: the consent is over, and the panel shows it off.
+      const revoked = e instanceof ForbiddenException;
+      if (revoked) await this.prisma.server.updateMany({ where: { id: serverId, patchAutoRebootBy: s.patchAutoRebootBy }, data: { patchAutoReboot: false, patchAutoRebootBy: null } });
+      await this.audit.log({ actor: "system", action: "server.patch.window.reboot_skipped", target: serverId, meta: { reason: revoked ? "unauthorized" : e instanceof HttpException ? e.message : "failed" } });
+    }
   }
 
   /**
@@ -658,7 +703,7 @@ export class PatchService {
     }
   }
 
-  private async requireWrite(userId: string, serverId: string): Promise<{ name: string }> {
+  private async requireWrite(userId: string, serverId: string): Promise<{ name: string; patchAutoReboot?: boolean }> {
     const server = await this.prisma.server.findUnique({ where: { id: serverId } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "servers:ops");

@@ -1,6 +1,6 @@
 {
   "title": "Server patching",
-  "desc": "Check for and apply OS package updates (apt, dnf, yum, apk). Reboots are never automatic.",
+  "desc": "Check for and apply OS package updates (apt, dnf, yum, apk). The server restarts only when you ask, or when you let the nightly update do it.",
   "check": "Check for updates",
   "agentOffline": "The server's agent is offline: it can be updated once it is back.",
   "checkOffline": "The server's agent is offline: updates can be checked once it is back.",
@@ -9,7 +9,10 @@
     "hour": "Hour of the nightly update",
     "save": "Save",
     "saved": "Saved.",
-    "desc": "At this hour ({zone}, the server's time zone), when the daily check found updates, they are installed with the apps kept running: the container engine is left out, host services that stop are started again, and the server is never rebooted.",
+    "desc": "At this hour ({zone}, the server's time zone), when the daily check found updates, they are installed with the apps kept running: the container engine is left out, host services that stop are started again, and the server is not rebooted unless you allow it below.",
+    "reboot": "Restart the server when an update needs it",
+    "rebootDesc": "About five minutes after a successful nightly update, only when the system asks for it and at most once a week. If a deploy, backup, move or other work is running it waits up to 30 minutes and then gives up and tells you. You can cancel it until it starts, and Tugra checks afterwards that everything came back. Apps on this server are down while it restarts.",
+    "rebootConfirm": "Type {name} to allow it",
     "protected": "This server is protected from fleet-wide operations, so the nightly update does not run while that protection is on.",
     "last": "Last installed at night: {when}."
   },

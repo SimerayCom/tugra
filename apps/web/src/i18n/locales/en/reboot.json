@@ -1,6 +1,6 @@
 {
   "title": "Reboot server",
-  "desc": "Restart this server. A reboot is never automatic: you start it, and Tugra checks afterwards that everything that was running came back.",
+  "desc": "Restart this server now or at a set time. Tugra checks afterwards that everything that was running came back.",
   "offline": "The server's agent is offline: a reboot can be asked for once it is back.",
   "now": "Reboot now",
   "schedule": "Schedule…",
@@ -91,6 +91,7 @@
     "agent_offline": "The server's agent was offline.",
     "busy_patch": "An OS update was running.",
     "busy_deploy": "A deploy was running.",
+    "busy_work": "Other work was running on this server, such as a backup, a restore or a move.",
     "unsupported": "The server has no systemd.",
     "start_failed": "The reboot could not be armed on the server.",
     "interrupted": "The hub was interrupted before the reboot started.",

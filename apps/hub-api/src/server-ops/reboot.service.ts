@@ -4,6 +4,7 @@ import { Prisma, type ServerReboot } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
+import { InFlightService } from "../in-flight/in-flight.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentDisconnectedException, AgentCommandTimeoutException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -54,7 +55,7 @@ type StartOutcome =
   | { kind: "started" }
   | { kind: "skipped" }
   /** Could not start NOW but may later (a scheduled reboot keeps waiting): the cause. */
-  | { kind: "blocked"; reason: Extract<RebootFailureReason, "busy_patch" | "busy_deploy" | "agent_offline"> }
+  | { kind: "blocked"; reason: Extract<RebootFailureReason, "busy_patch" | "busy_deploy" | "busy_work" | "agent_offline"> }
   | { kind: "failed"; reason: RebootFailureReason; http: "conflict" | "unavailable" | "bad" };
 
 /**
@@ -65,7 +66,8 @@ type StartOutcome =
  *   SCHEDULED -> STARTING -> REBOOTING -> WAITING_AGENT -> VERIFYING -> DONE(ok | degraded | failed)
  *                  (SCHEDULED/STARTING -> DONE(cancelled | failed))
  *
- * A reboot is never automatic: a row exists only because someone asked, with the server's name typed as confirmation.
+ * A row exists only because someone asked, with the server's name typed as confirmation: for this reboot, or for the nightly update
+ * window to schedule one when an update needs it (PatchService.rebootAfterWindow).
  * Everything host-side reuses the patch lane's mechanism (the `patch` capability + the nsenter helper).
  */
 @Injectable()
@@ -75,7 +77,7 @@ export class RebootService implements OnApplicationBootstrap {
   private readonly inflight = new Set<string>();
   private lastTickAt = 0;
   /** Why a scheduled reboot last could not start (this process only), so the end of its window names the cause. */
-  private readonly lastBlock = new Map<string, "busy_patch" | "busy_deploy" | "agent_offline">();
+  private readonly lastBlock = new Map<string, "busy_patch" | "busy_deploy" | "busy_work" | "agent_offline">();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -85,6 +87,7 @@ export class RebootService implements OnApplicationBootstrap {
     private readonly notifications: NotificationsService,
     private readonly queue: RebootQueueService,
     private readonly containerMetrics: ContainerMetricsService,
+    private readonly inFlight: InFlightService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -119,7 +122,7 @@ export class RebootService implements OnApplicationBootstrap {
    * refused (409) while an OS update unit or a deploy runs on the server. The request is AUDITED BEFORE anything runs
    * (a reboot that takes the hub down with the host would otherwise leave no trace).
    */
-  async request(userId: string, serverId: string, body: RebootRequestInput): Promise<RebootView> {
+  async request(userId: string, serverId: string, body: RebootRequestInput, opts: { byWindow?: boolean } = {}): Promise<RebootView> {
     const server = await this.requireServer(userId, serverId);
     if (body.confirmName !== server.name) throw new BadRequestException("confirmation name does not match the server name");
     const now = body.mode === "now";
@@ -146,13 +149,13 @@ export class RebootService implements OnApplicationBootstrap {
 
     let row: ServerReboot;
     try {
-      row = await this.prisma.serverReboot.create({ data: { serverId, requestedBy: userId, mode: body.mode, state: now ? "STARTING" : "SCHEDULED", scheduledAt: at } });
+      row = await this.prisma.serverReboot.create({ data: { serverId, requestedBy: userId, mode: body.mode, state: now ? "STARTING" : "SCHEDULED", scheduledAt: at, ...(opts.byWindow ? { byWindow: true } : {}) } });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new ConflictException("a reboot is already scheduled or in progress for this server");
       throw e;
     }
     try {
-      await this.audit.log({ actor: userId, action: now ? "server.reboot.request" : "server.reboot.schedule", target: serverId, meta: { rebootId: row.id, mode: body.mode, ...(at ? { at: at.toISOString() } : {}) } });
+      await this.audit.log({ actor: userId, action: now ? "server.reboot.request" : "server.reboot.schedule", target: serverId, meta: { rebootId: row.id, mode: body.mode, ...(at ? { at: at.toISOString() } : {}), ...(opts.byWindow ? { byWindow: true } : {}) } });
     } catch (e) {
       // Not audited -> not run.
       await this.prisma.serverReboot.delete({ where: { id: row.id } }).catch(() => undefined);
@@ -191,6 +194,20 @@ export class RebootService implements OnApplicationBootstrap {
     await this.audit.log({ actor: userId, action: "server.reboot.cancel", target: serverId, meta: { rebootId: active.id } }).catch(() => undefined);
     const row = await this.prisma.serverReboot.findUnique({ where: { id: active.id } });
     return toView(row ?? { ...active, state: "DONE", result: "cancelled" });
+  }
+
+  /** The nightly window's consent was taken back: a reboot it scheduled that has not started goes with it. */
+  async cancelWindowReboot(serverId: string): Promise<void> {
+    const row = await this.prisma.serverReboot.findFirst({ where: { serverId, state: "SCHEDULED", byWindow: true } });
+    if (row) await this.dropWindowReboot(row);
+  }
+
+  private async dropWindowReboot(row: ServerReboot): Promise<void> {
+    const dropped = await this.prisma.serverReboot.updateMany({ where: { id: row.id, state: "SCHEDULED" }, data: { state: "DONE", result: "cancelled", verifiedAt: new Date() } });
+    if (dropped.count === 0) return;
+    await this.queue.unschedule(row.id).catch(() => undefined);
+    this.lastBlock.delete(row.id);
+    await this.audit.log({ actor: "system", action: "server.reboot.cancel", target: row.serverId, meta: { rebootId: row.id, reason: "window_consent_ended" } }).catch(() => undefined);
   }
 
   // ───────────────────────────── watcher ─────────────────────────────
@@ -254,6 +271,11 @@ export class RebootService implements OnApplicationBootstrap {
 
   private async advanceScheduled(row: ServerReboot): Promise<void> {
     if (!row.scheduledAt || row.scheduledAt.getTime() > Date.now()) return;
+    if (row.byWindow) {
+      // Nobody is watching this one: it runs only while the consent it came from stands.
+      const w = await this.prisma.server.findUnique({ where: { id: row.serverId }, select: { patchAutoApply: true, patchAutoReboot: true, patchAutoRebootBy: true, bulkProtected: true } });
+      if (!w?.patchAutoApply || !w.patchAutoReboot || w.patchAutoRebootBy !== row.requestedBy || w.bulkProtected) return this.dropWindowReboot(row);
+    }
     const windowEnds = row.scheduledAt.getTime() + rebootTiming.busyRetryWindowMs;
     // A reboot must never fire at a time nobody chose: a hub (or Redis) that was down at the due time, or a tick that
     // arrives long after it, must not start it now.
@@ -276,6 +298,14 @@ export class RebootService implements OnApplicationBootstrap {
       await this.settle(row.id, "failed", failureReport("unauthorized", null), { notify: true, server });
       await this.queue.unschedule(row.id).catch(() => undefined);
       return;
+    }
+    // ... and it cuts off nothing that is running: a backup, a restore, a move, a migration. The hub's own server carries everyone's work.
+    if (row.byWindow) {
+      const work = (await this.inFlight.list()).filter((i) => server.isLocal || i.serverIds.includes(row.serverId));
+      if (work.length > 0) {
+        this.lastBlock.set(row.id, work.every((i) => i.kind === "deployment") ? "busy_deploy" : "busy_work");
+        return;
+      }
     }
     // A failure is settled (and notified) by start(); a blocked one keeps waiting until its window ends.
     const outcome = await this.start(row, server);
@@ -571,6 +601,7 @@ const FAILURE_MESSAGES: Record<RebootFailureReason, string> = {
   agent_offline: "the server's agent is offline — try again once it reconnects",
   busy_patch: "an OS update is running on this server — wait for it to finish before rebooting",
   busy_deploy: "a deploy is running on this server — wait for it to finish before rebooting",
+  busy_work: "other work is running on this server — wait for it to finish before rebooting",
   unsupported: "this server has no systemd, so Tugra cannot arm a delayed reboot on it — reboot it from a shell on the server",
   start_failed: "could not arm the reboot on the server",
   interrupted: "the hub was interrupted before the reboot started",

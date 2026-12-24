@@ -39,7 +39,7 @@ export const REBOOT_QUERY_KEY = (id: string) => ["server-reboot", id] as const;
 /**
  * The Reboot card of a server (Maintenance tab): "Reboot now" and "Schedule", a typed-confirmation dialog with an
  * impact preview, the live state of a reboot in progress (scheduled / rebooting / waiting for the agent / verifying)
- * and the last verification report with a result per container and per domain. A reboot is never automatic; the
+ * and the last verification report with a result per container and per domain. A scheduled one may come from the nightly update window; the
  * buttons exist only for people who may operate the server.
  */
 /** `online`: the server's agent is connected. A reboot (now or scheduled) is asked of the agent, so it is offered only then; cancelling a scheduled one is the hub's. */

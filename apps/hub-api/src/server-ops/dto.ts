@@ -46,8 +46,11 @@ export const PatchApplySchema = z.object({
 export type PatchApplyInput = z.infer<typeof PatchApplySchema>;
 // The single-server apply: the body is optional (older callers POST none).
 export const PatchApplyBodySchema = PatchApplySchema.optional().transform((v): PatchApplyInput => v ?? { scope: "all" });
-/** The owner's nightly update window: on or off, and the hour (0-23, the server's own time zone). */
-export const PatchWindowSchema = z.object({ enabled: z.boolean(), hour: z.number().int().min(0).max(23) }).strict();
+/** The owner's nightly update window: on or off, and the hour (0-23, the server's own time zone). `reboot`: restart the server when an
+ *  update needs it; turning it on takes the server's name in `confirmName`, like a reboot asked for by hand. Left out = unchanged. */
+export const PatchWindowSchema = z
+  .object({ enabled: z.boolean(), hour: z.number().int().min(0).max(23), reboot: z.boolean().optional(), confirmName: z.string().min(1).max(200).optional() })
+  .strict();
 export type PatchWindowInput = z.infer<typeof PatchWindowSchema>;
 
 export const FleetPatchApplySchema = FleetPatchSchema.extend({ scope: PatchScopeSchema.default("all") });
@@ -198,7 +201,7 @@ export const TrafficAnalyticsStateSchema = z.object({
 });
 
 // ── Reboot server ────────────────────────────────────────────────────────────────────────────────────────────────────
-// A reboot is never automatic. `confirmName` must equal the server's name (typed confirmation, checked in the service);
+// A reboot needs a person's consent. `confirmName` must equal the server's name (typed confirmation, checked in the service);
 // `at` is an ISO instant (UTC or with an offset), 1 minute to 7 days ahead (checked in the service, against its clock).
 export const RebootRequestSchema = z
   .object({

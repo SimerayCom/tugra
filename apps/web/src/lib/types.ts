@@ -568,7 +568,7 @@ export interface ServerView {
   /** The last OS update check the hub keeps (manual, fleet or the daily scheduled one); null when never checked. */
   patchCheck?: { checkedAt: string; count: number | null; security: number | null; reboot: boolean | null; error: string | null } | null;
   /** The owner's nightly update window: on/off, the hour (the server's own time zone), when it last installed updates. */
-  patchWindow?: { enabled: boolean; hour: number; lastAppliedAt: string | null };
+  patchWindow?: { enabled: boolean; hour: number; reboot?: boolean; lastAppliedAt: string | null };
   cleanupCacheKeepGb?: number | null; // the server's own build cache limit for a cleanup (GB); null = 10
   cleanupJournalKeepMb?: number | null; // the server's own journal limit (MB); null = 500
   cleanupVolumes: boolean;

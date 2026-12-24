@@ -32,7 +32,7 @@ import { CoolifyHostCard } from "../../../../components/coolify-host-card";
 import { InfoTip } from "../../../../components/info-tip";
 import { DiscoverAdoptCard } from "../../../../components/discover-adopt-card";
 import { Modal } from "../../../../components/modal";
-import { Checkbox, fieldStyle, useSaveFeedback } from "../../../../components/form";
+import { Checkbox, TextInput, fieldStyle, useSaveFeedback } from "../../../../components/form";
 import { TerminalPanel } from "../../../../components/terminal-panel";
 import { RenameModal } from "../../../../components/rename-modal";
 import { TagsCard } from "../../../../components/tags";
@@ -709,15 +709,19 @@ function ServerAuditCard({ id }: { id: string }) {
 type PatchPhase = "idle" | "applying" | "waiting" | "running" | "rechecking";
 
 /** The owner's nightly update window: off by default; on, the pending updates are installed at the hour with the apps kept running. */
-function PatchWindowSetting({ id, current, timezone, protectedServer }: { id: string; current: ServerView["patchWindow"] | null; timezone: string | null; protectedServer: boolean }) {
+function PatchWindowSetting({ id, serverName, current, timezone, protectedServer }: { id: string; serverName: string; current: ServerView["patchWindow"] | null; timezone: string | null; protectedServer: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const [on, setOn] = useState(current?.enabled ?? false);
   const [hour, setHour] = useState(current?.hour ?? 3);
-  const dirty = on !== (current?.enabled ?? false) || hour !== (current?.hour ?? 3);
+  const wasReboot = !!current?.enabled && !!current.reboot;
+  const [reboot, setReboot] = useState(wasReboot);
+  const [typed, setTyped] = useState("");
+  const allowing = on && reboot && !wasReboot; // letting the hub restart the server takes its name, like a reboot by hand
+  const dirty = on !== (current?.enabled ?? false) || hour !== (current?.hour ?? 3) || (on && reboot !== wasReboot);
   const save = useMutation({
-    mutationFn: () => api.setPatchWindow(id, { enabled: on, hour }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["server", id] }),
+    mutationFn: () => api.setPatchWindow(id, { enabled: on, hour, reboot: on && reboot, ...(allowing ? { confirmName: typed } : {}) }),
+    onSuccess: () => { setTyped(""); return qc.invalidateQueries({ queryKey: ["server", id] }); },
     meta: { successMessage: t("patching.window.saved") },
   });
   return (
@@ -732,9 +736,27 @@ function PatchWindowSetting({ id, current, timezone, protectedServer }: { id: st
             <option key={h} value={h}>{`${String(h).padStart(2, "0")}:00`}</option>
           ))}
         </select>
-        <Btn onClick={() => save.mutate()} disabled={!dirty || save.isPending} loading={save.isPending}>{t("patching.window.save")}</Btn>
+        <Btn onClick={() => save.mutate()} disabled={!dirty || save.isPending || (allowing && typed !== serverName)} loading={save.isPending}>{t("patching.window.save")}</Btn>
       </div>
       <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("patching.window.desc", { zone: timezone || "UTC" })}</span>
+      {on && (
+        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)" }}>
+          <input type="checkbox" checked={reboot} onChange={(e) => { setReboot(e.target.checked); setTyped(""); }} />
+          {t("patching.window.reboot")}
+        </label>
+      )}
+      {on && reboot && <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("patching.window.rebootDesc")}</span>}
+      {allowing && (
+        <TextInput
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          aria-label={t("patching.window.rebootConfirm", { name: serverName })}
+          placeholder={t("patching.window.rebootConfirm", { name: serverName })}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      )}
+      {save.isError && <span role="alert" style={{ fontSize: 12, color: "var(--c-r)" }}>{(save.error as Error).message}</span>}
       {protectedServer && on && <span role="note" style={{ fontSize: 11, color: "var(--c-am)" }}>{t("patching.window.protected")}</span>}
       {current?.lastAppliedAt && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("patching.window.last", { when: formatDateTime(current.lastAppliedAt) })}</span>}
     </div>
@@ -771,7 +793,7 @@ function PatchCard({
   online = true,
 }: {
   id: string;
-  serverName?: string;
+  serverName: string;
   onOpenReboot: () => void;
   lastCheck?: ServerView["patchCheck"];
   window?: ServerView["patchWindow"] | null;
@@ -970,7 +992,7 @@ function PatchCard({
       {check.isError && <div style={{ color: "var(--c-r)", fontSize: 12 }}>{(check.error as Error).message}</div>}
       {/* the last stored check (manual, fleet or the daily scheduled one) until a fresh check here answers */}
       {!info && lastCheck && <LastPatchCheck check={lastCheck} />}
-      <PatchWindowSetting id={id} current={win} timezone={timezone} protectedServer={protectedServer} />
+      <PatchWindowSetting key={`${win?.enabled}:${win?.hour}:${win?.reboot}`} id={id} serverName={serverName} current={win} timezone={timezone} protectedServer={protectedServer} />
 
       {phase === "waiting" && (
         <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-am)", marginBottom: 10 }}><Spinner /> {t("patching.waitingAgent")}</div>

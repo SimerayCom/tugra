@@ -119,8 +119,9 @@ export const ServerViewSchema = z.object({
   patchCheck: z
     .object({ checkedAt: z.string(), count: z.number().int().nullable(), security: z.number().int().nullable(), reboot: z.boolean().nullable(), error: z.string().nullable() })
     .nullable(),
-  /** The owner's nightly update window: on/off, the hour (the server's own time zone) and when it last installed updates. */
-  patchWindow: z.object({ enabled: z.boolean(), hour: z.number().int(), lastAppliedAt: z.string().nullable() }),
+  /** The owner's nightly update window: on/off, the hour (the server's own time zone), whether it may restart the server when an update
+   *  needs it, and when it last installed updates. */
+  patchWindow: z.object({ enabled: z.boolean(), hour: z.number().int(), reboot: z.boolean(), lastAppliedAt: z.string().nullable() }),
   /** The server's own cleanup limits; null = the defaults (10 GB of build cache, 500 MB of journal). */
   cleanupCacheKeepGb: z.number().int().nullable(),
   cleanupJournalKeepMb: z.number().int().nullable(),
@@ -1207,6 +1208,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       patchError?: string | null;
       patchAutoApply?: boolean;
       patchAutoHour?: number;
+      patchAutoReboot?: boolean;
       patchAutoAppliedAt?: Date | null;
       cleanupCacheKeepGb?: number | null;
       cleanupJournalKeepMb?: number | null;
@@ -1269,7 +1271,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       cleanupThresholdPct: s.cleanupThresholdPct ?? null,
       cleanupVolumes: s.cleanupVolumes ?? false,
       bulkProtected: s.bulkProtected ?? false,
-      patchWindow: { enabled: s.patchAutoApply ?? false, hour: s.patchAutoHour ?? 3, lastAppliedAt: s.patchAutoAppliedAt ? s.patchAutoAppliedAt.toISOString() : null },
+      patchWindow: { enabled: s.patchAutoApply ?? false, hour: s.patchAutoHour ?? 3, reboot: s.patchAutoReboot ?? false, lastAppliedAt: s.patchAutoAppliedAt ? s.patchAutoAppliedAt.toISOString() : null },
       patchCheck: s.patchCheckedAt ? { checkedAt: s.patchCheckedAt.toISOString(), count: s.patchCount ?? null, security: s.patchSecurity ?? null, reboot: s.patchReboot ?? null, error: s.patchError ?? null } : null,
       cleanupCacheKeepGb: s.cleanupCacheKeepGb ?? null,
       cleanupJournalKeepMb: s.cleanupJournalKeepMb ?? null,

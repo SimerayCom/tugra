@@ -35,7 +35,7 @@ describe("PatchBulkModal", () => {
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Apply updates" }));
-    expect(await screen.findByText(/Reboots are never automatic/)).toBeInTheDocument();
+    expect(await screen.findByText(/This never restarts a server/)).toBeInTheDocument();
   });
 
   const servers = [{ id: "s1", name: "box", teamId: "t1", canWrite: true }] as unknown as ServerView[];
