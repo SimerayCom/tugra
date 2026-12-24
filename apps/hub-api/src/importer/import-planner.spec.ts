@@ -69,6 +69,12 @@ describe("planImport", () => {
     expect(a3.risks.map((r) => r.code)).toEqual(expect.arrayContaining(["app.buildpack", "app.installCommand"]));
   });
 
+  it("an install command that goes to the app's build settings is no warning; one Tugra has no place for still is", () => {
+    const at = (extra: object) => planImport({ ...fleet, apps: [{ sourceRef: "s1", name: "site", kind: "git", buildPack: "nixpacks", serverRef: "srv1", git: { url: "https://github.com/o/r.git" }, installCommand: "npm ci", ...extra }] }, opts).items.find((i) => i.itemRef === "app:srv1:s1")!.risks.map((x) => x.code);
+    expect(at({ ownCommands: true })).not.toContain("app.installCommand");
+    expect(at({})).toContain("app.installCommand");
+  });
+
   it("a static site whose build the source finds by itself is said before the import", () => {
     const at = (extra: object) => planImport({ ...fleet, apps: [{ sourceRef: "s1", name: "site", kind: "git", buildPack: "static", serverRef: "srv1", git: { url: "https://github.com/o/r.git" }, ...extra }] }, opts).items.find((i) => i.itemRef === "app:srv1:s1")!.risks;
     expect(at({ staticBuildUnknown: true })).toContainEqual(expect.objectContaining({ level: "warn", code: "app.static.build" }));

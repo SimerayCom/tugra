@@ -220,6 +220,8 @@
   "reason_dokploy_swarm_labels": "Dokploy Swarm service labels are not carried (Tugra custom labels are container labels)",
   "reason_dokploy_domains": "preview or disabled domains are not carried",
   "reason_git_lfs": "The source downloads the Git LFS files of this repository. The setting is not carried: turn on Git LFS in the app's build settings before you deploy",
+  "reason_build_commands": "The source runs its own install, build or start command for this app. A command that is not one line of at most 1000 characters is not carried: check the commands in the app's build settings before you deploy",
+  "reason_build_commands_railpack": "The source hands Railpack its own install, build or start command for this app. They are not carried: add them as the build variables RAILPACK_INSTALL_CMD, RAILPACK_BUILD_CMD and RAILPACK_START_CMD before you deploy",
   "reason_dokploy_submodules": "The source fetches the git submodules of this repository. The setting is not carried: turn on Git submodules in the app's build settings before you deploy",
   "reason_dokploy_compose_submodules": "The source fetches the git submodules of this repository. The setting is not carried: turn on Git submodules in the app's source settings before you deploy",
   "reason_dokploy_compose_command": "this compose project runs with its own command in Dokploy, which is not carried: Tugra starts the compose file itself, without the extra files, profiles or flags of that command",

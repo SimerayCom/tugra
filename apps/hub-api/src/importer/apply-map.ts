@@ -363,7 +363,24 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
   }
 
   if (app.gitSubmodules && build.source === "COMPOSE" && app.git?.url && !opt(app.composeFile)) out.composeSubmodules = true;
-  if ((app.gitSubmodules || app.gitLfs) && isGit) {
+  // the commands the source's builder runs in place of the ones it finds in the repository
+  const commands: { nixpacksInstallCmd?: string; nixpacksBuildCmd?: string; nixpacksStartCmd?: string } = {};
+  if (app.ownCommands && isGit) {
+    if (build.buildType === "NIXPACKS") {
+      const cmds = [["nixpacksInstallCmd", app.installCommand], ["nixpacksBuildCmd", app.buildCommand], ["nixpacksStartCmd", app.startCommand]] as const;
+      const bad = cmds.filter(([k, v]) => {
+        const cmd = v?.trim();
+        if (!cmd) return false;
+        const ok = SetBuildSchema.safeParse({ buildType: "NIXPACKS", [k]: cmd }).success;
+        if (ok) commands[k] = cmd;
+        return !ok;
+      });
+      if (bad.length) skip("buildCommands", why("build_commands"));
+    } else if (build.buildType === "RAILPACK") {
+      skip("buildCommands", why("build_commands_railpack"));
+    }
+  }
+  if ((app.gitSubmodules || app.gitLfs || Object.keys(commands).length) && isGit) {
     const parsed = SetBuildSchema.safeParse({
       ...(out.build ?? {
         buildType: build.buildType,
@@ -371,6 +388,7 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
         ...(build.buildType === "DOCKERFILE" ? { dockerfilePath: relPath(app.git?.dockerfilePath) ?? null } : {}),
         ...(build.buildType === "STATIC" ? { buildCommand: opt(app.buildCommand) ?? null, outputDir: outDir(app.publishDirectory) ?? null } : {}),
       }),
+      ...commands,
       ...(app.gitSubmodules ? { gitSubmodules: true } : {}),
       ...(app.gitLfs ? { gitLfs: true } : {}),
     });
@@ -378,6 +396,7 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
     else {
       if (app.gitSubmodules) skip("gitSubmodules", why("dokploy_submodules"));
       if (app.gitLfs) skip("gitLfs", why("git_lfs"));
+      if (Object.keys(commands).length) skip("buildCommands", why("build_commands"));
     }
   }
 

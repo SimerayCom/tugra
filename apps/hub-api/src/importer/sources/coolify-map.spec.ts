@@ -577,6 +577,12 @@ describe("static site, redirect mode and redis conf (R18 / R19 / R48)", () => {
     expect(run(["package.json", "package-lock.json"], "npm")).toEqual(["npm ci"]);
   });
 
+  it("marks the commands of a Nixpacks or Railpack app as its builder's own; a static, Dockerfile or command-less app has none", () => {
+    const own = (row: object) => "ownCommands" in mapApplication({ ...git, build_pack: "nixpacks", ...row }, ctx);
+    expect([own({ start_command: "npm run start:prod" }), own({ build_command: "x" }), own({ install_command: "x", build_pack: "railpack" })]).toEqual([true, true, true]);
+    expect([own({}), own({ start_command: " " }), own({ start_command: "x", build_pack: "dockerfile" }), own({ build_command: "x", is_static: true })]).toEqual([false, false, false, false]);
+  });
+
   it("carries that Coolify fetches the submodules and the LFS files, only where it says so", () => {
     const on = mapApplication({ ...git, build_pack: "nixpacks", settings: { is_git_submodules_enabled: true, is_git_lfs_enabled: true } }, ctx);
     expect(on).toMatchObject({ gitSubmodules: true, gitLfs: true });

@@ -661,6 +661,19 @@ describe("ImportExecutorService — post-create setters (L2-APPLY)", () => {
     expect(lastResult(h2).result.postCreate!.applied).not.toContain("gitSubmodules");
   });
 
+  it("the builder's own commands reach the app's build settings, and are named when the call is refused", async () => {
+    const base = fleet();
+    const f: ForeignFleet = { ...base, databases: [], apps: [{ ...base.apps[0], buildPack: "nixpacks", ownCommands: true, startCommand: "npm run start:prod" } as never] };
+    const h = harness({ fleet: f });
+    await run(h, f);
+    expect(h.apps.setBuild).toHaveBeenCalledWith("user-1", "app-new", expect.objectContaining({ buildType: "NIXPACKS", nixpacksStartCmd: "npm run start:prod" }));
+    expect(lastResult(h).result.postCreate!.applied).toEqual(expect.arrayContaining(["build", "buildCommands"]));
+    const h2 = harness({ fleet: f });
+    h2.apps.setBuild.mockRejectedValue(new Error("no"));
+    await run(h2, f);
+    expect(lastResult(h2).result.postCreate!.unmapped).toEqual(expect.arrayContaining([expect.objectContaining({ field: "buildCommands", reasonCode: "build_commands" })]));
+  });
+
   it("turns on git submodules on the source of a compose app from a repository, and names the setting when Tugra refuses", async () => {
     const base = fleet();
     const f: ForeignFleet = { ...base, databases: [], apps: [{ ...base.apps[0], kind: "compose", buildPack: "dockercompose", git: { url: "https://git/x", composePath: "docker-compose.yml" }, gitSubmodules: true } as never] };

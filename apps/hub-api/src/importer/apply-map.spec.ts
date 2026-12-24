@@ -257,6 +257,28 @@ describe("foreignAppToPostCreateConfig", () => {
     expect(on({ buildPack: "dockerfile", dockerBuildTarget: "prod", git: { url: "g" } }).build).toEqual({ buildType: "DOCKERFILE", dockerfilePath: null, dockerBuildTarget: "prod", baseDirectory: null, gitSubmodules: true });
   });
 
+  it("the commands a Nixpacks app runs in place of the detected ones go to its build settings", () => {
+    const at = (o: Partial<ForeignApp>) => foreignAppToPostCreateConfig(base({ buildPack: "nixpacks", git: { url: "g" }, ownCommands: true, ...o }));
+    expect(at({ installCommand: "npm ci", buildCommand: "npm run build:prod", startCommand: " npm run start:prod " })).toEqual({
+      build: { buildType: "NIXPACKS", baseDirectory: null, nixpacksInstallCmd: "npm ci", nixpacksBuildCmd: "npm run build:prod", nixpacksStartCmd: "npm run start:prod" },
+      unmapped: [],
+    });
+    expect(at({ startCommand: "node a.js", gitSubmodules: true }).build).toEqual({ buildType: "NIXPACKS", baseDirectory: null, nixpacksStartCmd: "node a.js", gitSubmodules: true });
+    expect(at({ startCommand: "" }).build).toBeUndefined();
+    // a start command that is not the builder's (Dokploy's is the container's own) stays where it was
+    expect(foreignAppToPostCreateConfig(base({ buildPack: "nixpacks", git: { url: "g" }, startCommand: "node a.js" })).build).toBeUndefined();
+  });
+
+  it("a command that cannot be carried is said, and does not take the others with it", () => {
+    const one = foreignAppToPostCreateConfig(base({ buildPack: "nixpacks", git: { url: "g" }, ownCommands: true, buildCommand: "a\nb", startCommand: "node a.js" }));
+    expect(one.build).toMatchObject({ nixpacksStartCmd: "node a.js" });
+    expect(one.build).not.toHaveProperty("nixpacksBuildCmd");
+    expect(one.unmapped.map((u) => [u.field, u.reasonCode])).toEqual([["buildCommands", "build_commands"]]);
+    const rail = foreignAppToPostCreateConfig(base({ buildPack: "railpack", git: { url: "g" }, ownCommands: true, startCommand: "node a.js" }));
+    expect(rail.build).toBeUndefined();
+    expect(rail.unmapped.map((u) => [u.field, u.reasonCode])).toEqual([["buildCommands", "build_commands_railpack"]]);
+  });
+
   it("Git LFS goes to the build settings too, alone or with the submodules", () => {
     const at = (o: Partial<ForeignApp>) => foreignAppToPostCreateConfig(base({ buildPack: "nixpacks", git: { url: "g" }, ...o }));
     expect(at({ gitLfs: true }).build).toEqual({ buildType: "NIXPACKS", baseDirectory: null, gitLfs: true });

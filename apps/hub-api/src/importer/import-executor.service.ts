@@ -1261,6 +1261,10 @@ export class ImportExecutorService {
         if (applied.includes("build")) applied.push("gitSubmodules");
         else unmapped.push({ field: "gitSubmodules", ...why("dokploy_submodules") });
       }
+      if ((cfg.build.nixpacksInstallCmd || cfg.build.nixpacksBuildCmd || cfg.build.nixpacksStartCmd) && !only) {
+        if (applied.includes("build")) applied.push("buildCommands");
+        else unmapped.push({ field: "buildCommands", ...why("build_commands") });
+      }
       if (cfg.build.gitLfs && !only) {
         if (applied.includes("build")) applied.push("gitLfs");
         else unmapped.push({ field: "gitLfs", ...why("git_lfs") });

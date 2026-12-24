@@ -957,6 +957,7 @@ export function mapApplication(
     installCommand: staticBuild ? undefined : app.install_command ?? undefined,
     buildCommand: staticPack ? undefined : staticBuild ?? app.build_command ?? undefined,
     startCommand: app.start_command ?? undefined,
+    ...((buildPack === "nixpacks" || buildPack === "railpack") && [app.install_command, app.build_command, app.start_command].some((c) => c?.trim()) ? { ownCommands: true as const } : {}),
     publishDirectory,
     ...(realGit && app.settings?.is_git_submodules_enabled === true ? { gitSubmodules: true as const } : {}),
     ...(realGit && kind === "git" && app.settings?.is_git_lfs_enabled === true ? { gitLfs: true as const } : {}),

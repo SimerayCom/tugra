@@ -241,7 +241,8 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
     }
   }
   if (app.privileged || app.mountsDockerSock) risks.push({ level: "warn", code: "app.privileged", message: "source uses privileged mode or mounts the docker socket — requires explicit acknowledgement to import" });
-  if (app.installCommand) risks.push({ level: "warn", code: "app.installCommand", message: "source has an install command Tugra does not model — fold it into the build" });
+  // (the commands of a builder Tugra has too are carried, or named with what is not carried)
+  if (app.installCommand && !app.ownCommands) risks.push({ level: "warn", code: "app.installCommand", message: "source has an install command Tugra does not model — fold it into the build" });
   if (app.staticBuildUnknown) risks.push({ level: "warn", code: "app.static.build", message: "the source gave no build command for this static site: it finds the build by itself, or this token cannot read the command. Tugra publishes the output folder as it is in the repository, so set the build command (with the install step, for example npm ci && npm run build) and the output folder in the app's build settings before its first deploy" });
   // a source with an envReport names each such variable itself (and lets the operator accept going on without it)
   if (!app.envReport && (app.env ?? []).some((e) => e.ref?.type === "vault" || e.ref?.type === "encrypted")) {

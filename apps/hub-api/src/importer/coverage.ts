@@ -10,7 +10,7 @@ import { serviceVolumeStreamable, validServiceMountPath } from "./volume-stream/
 type Entry = ImportCoverageApp["notCarried"][number];
 
 /** Post-create fields that deserve a review (a behavioural difference after import); everything else is a note. */
-const WARN_POST_CREATE = new Set(["dockerBuildTarget", "gitSubmodules", "gitLfs", "limits", "watchPaths", "containerCommand", "triggerType", "healthcheck", "restartPolicy", "dockerOptions", "deployHooks", "networkAliases"]);
+const WARN_POST_CREATE = new Set(["dockerBuildTarget", "gitSubmodules", "gitLfs", "buildCommands", "limits", "watchPaths", "containerCommand", "triggerType", "healthcheck", "restartPolicy", "dockerOptions", "deployHooks", "networkAliases"]);
 /** Domain differences a visitor or a client can notice (an http-only host that becomes https, a redirect that is gone). */
 const WARN_INGRESS = /^(basicAuth|domain:\S+ (https|redirect)$)/;
 
