@@ -12336,6 +12336,12 @@ describe("ApplicationsService hostname claims", () => {
     expect(w.find("app1").extraDomains).toEqual(["c.example.com"]);
   });
 
+  it("a compose service cannot take the name another team's www redirect answers for", async () => {
+    const w = world([row("app1", { ...COMPOSE, domain: "mine.example.com" }), theirs({ domainRedirect: "root" })]);
+    await expect(w.svc.setServiceDomains("u1", "app1", [{ service: "api", hostname: "www.shop.example.com", port: 80 }])).rejects.toMatchObject(taken);
+    expect(w.services).toEqual([]);
+  });
+
   it("turning a www/bare redirect on claims the counterpart", async () => {
     const w = world([row("app1", { domain: "shop.example.com" }), theirs({ domain: "www.shop.example.com" })]);
     await expect(w.svc.setDomainOptions("u1", "app1", { domainRedirect: "both" })).rejects.toMatchObject(taken);
