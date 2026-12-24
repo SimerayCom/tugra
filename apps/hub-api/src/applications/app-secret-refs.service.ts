@@ -229,6 +229,7 @@ export class AppSecretRefsService {
    */
   async create(userId: string, appId: string, input: CreateSecretRefInput): Promise<SecretRefView> {
     const app = await this.requireBindableApp(userId, appId);
+    const provider = await this.bindableProvider(userId, app, input.providerId); // whose it is comes before what is wrong with the rest
     const whole = input.wholePath === true;
     const prefix = input.prefix ?? "";
 
@@ -241,8 +242,6 @@ export class AppSecretRefsService {
         throw new BadRequestException(`invalid env var name: ${JSON.stringify(input.envVar ?? "")}`);
       }
     }
-
-    const provider = await this.bindableProvider(userId, app, input.providerId);
 
     // Fail fast on a malformed locator.
     const remoteKey = this.locator(provider, input.remoteKey, whole);

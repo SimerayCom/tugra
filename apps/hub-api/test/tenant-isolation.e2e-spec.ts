@@ -99,6 +99,12 @@ describe("one customer against another's resources (e2e)", () => {
     prisma = app.get(PrismaService);
     crypto = app.get(CryptoService);
     await app.init();
+    // Bob's own request goes through where Ann's is refused, and saving a provider's token asks the provider: nothing leaves the machine here.
+    const real = globalThis.fetch;
+    jest.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const host = new URL(input instanceof Request ? input.url : String(input)).hostname;
+      return ["127.0.0.1", "localhost", "::1", "[::1]"].includes(host) ? real(input, init) : Promise.reject(new TypeError("fetch failed: no network in this test"));
+    });
     await signUp("first"); // the first account runs the instance; neither customer may be it
     ann = await signUp("ann");
     bob = await signUp("bob");
@@ -120,6 +126,7 @@ describe("one customer against another's resources (e2e)", () => {
   }, 900_000); // the whole hub is compiled in here, not while the file loads
 
   afterAll(async () => {
+    jest.restoreAllMocks();
     for (const [k, v] of [["TUGRA_EDITION", saved.edition], ["THROTTLE_LIMIT", saved.limit]] as const) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
@@ -371,7 +378,13 @@ describe("one customer against another's resources (e2e)", () => {
     let refused = 0;
     // What a tool wants said right before it looks whose the ids are.
     const RIGHT: Record<string, unknown> = { stepKey: "IMPORT", planHash: "a".repeat(32), boundHash: "a".repeat(64), mapping: { version: 1 }, domain: "new.example.com", sourceKind: "coolify", acknowledgeDataLoss: true };
-    const ALSO: Record<string, Record<string, unknown>> = { migration_run_set_inputs: { sourceController: "manual" } };
+    const ALSO: Record<string, Record<string, unknown>> = {
+      migration_run_set_inputs: { sourceController: "manual" },
+      // each wants something to change before it looks at the app
+      set_app_extra_domains: { add: ["new.example.com"] },
+      set_app_service_domains: { remove: ["old.example.com"] },
+      set_app_labels: { set: { tenant: "test" } },
+    };
     for (const t of tools.filter((_, i) => i % PARTS === PART - 1)) {
       const props = Object.entries(t.inputSchema.properties ?? {});
       const about = { application: "app", deployment: "deployment", database: "database", monitor: "monitor", cluster: "cluster", project: "project", app: "app", server: "server" }[(/application|deployment|database|monitor|cluster|project|app|server/.exec(t.name) ?? ["server"])[0]]!;

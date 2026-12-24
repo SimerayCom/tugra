@@ -16,6 +16,7 @@ const PLACES: Record<string, string> = { app: "app", application: "app", apps: "
 const TOGETHER: Record<string, unknown>[] = [
   { image: "nginx:1.27" }, { target: "https://example.com" }, { description: "x" }, { name: "x" }, { timezone: "UTC" },
   { startsAt: "2027-01-01T00:00:00.000Z", endsAt: "2027-01-02T00:00:00.000Z" }, { source: { endpoint: "https://a.example.com" }, destination: { endpoint: "https://b.example.com" } },
+  { apiToken: "x" }, { type: "LOCAL" },
 ];
 const merged = (a: unknown, b: unknown): unknown =>
   a && b && typeof a === "object" && typeof b === "object" && !Array.isArray(a) ? { ...a, ...Object.fromEntries(Object.entries(b).map(([k, v]) => [k, merged((a as Record<string, unknown>)[k], v)])) } : b;
