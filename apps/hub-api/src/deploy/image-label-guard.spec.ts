@@ -132,6 +132,41 @@ describe("composeImagesSteps", () => {
     expect(r.out).toContain("the image p-api carries the label tugra.role");
     expect(r.log).not.toContain(" up ");
   });
+  it("an image another service of the stack builds is not asked of a registry, also for a hook and on a forced deploy", () => {
+    const rest = (extra = "") => `  worker:\n    image: myapp\n${extra}  db:\n    image: b:1\n`;
+    const web = "  web:\n    build:\n      context: /src\n    image: myapp\n";
+    const steps = (forced: boolean, hook: { service: string; profiled: boolean } | null) =>
+      run(["set -e", ...(forced ? composeRefreshSteps(`${cmd()}config`) : []), ...composeImagesSteps(cmd, { forced, build: { app: { id: "a1" }, policy: join(d, "policy.json"), cmd }, hook }), `${cmd()}up -d --pull never`].join("\n"));
+    writeFileSync(join(d, "built"), "");
+    served("b:1");
+    for (const [stackText, forced, hook, want] of [
+      [web + rest(), false, null, "db"],
+      [rest() + web, false, null, "db"], // the builder may come after
+      [web + rest("    pull_policy: always\n"), false, null, "db"],
+      [web + rest(), false, { service: "worker", profiled: false }, "db"],
+      [web + rest(), true, null, "db"],
+    ] as const) {
+      for (const i of ["b:1", "myapp"]) rmSync(join(images, file(i)), { force: true });
+      rmSync(join(d, "log"), { force: true });
+      writeFileSync(join(d, "stack"), `services:\n${stackText}`);
+      const r = steps(forced, hook);
+      expect(r.out).not.toMatch(/exit|refus/);
+      expect(r.status).toBe(0);
+      expect(pulls(r.log).filter((l) => l.startsWith("compose"))).toEqual([`compose --progress plain -p p -f f pull ${want}`]);
+      expect(r.log).toMatch(/ build [\s\S]*up -d --pull never\n$/);
+    }
+  });
+  it("an image that only looks like a built one is still pulled, and so is a shared one when nothing is built", () => {
+    writeFileSync(join(d, "built"), "");
+    writeFileSync(join(d, "stack"), "services:\n  web:\n    build:\n      context: /src\n    image: myapp\n  a:\n    image: myapp2\n  c:\n    image: x/myapp\n");
+    served("myapp2");
+    served("x/myapp");
+    expect(pulls(go({ build: true }).log)).toEqual(["compose --progress plain -p p -f f pull a c"]);
+    rmSync(join(d, "log"));
+    served("myapp");
+    writeFileSync(join(d, "stack"), "services:\n  web:\n    build:\n      context: /src\n    image: myapp\n  a:\n    image: myapp\n");
+    expect(pulls(go().log)).toEqual(["compose --progress plain -p p -f f pull a"]);
+  });
   it("a forced deploy pulls all again; an image its registry refuses is run from here; one that is nowhere is named", () => {
     stack(["a", "a:1"], ["b", "b:1"]);
     has("a:1");

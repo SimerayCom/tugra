@@ -31,9 +31,9 @@ export function imageLabelSteps(words: string, opts: { proxyLabels?: boolean; hu
   ];
 }
 
-/** `service|image|pull_policy` of every service that is pulled, not built, from `docker compose config` (2-space service keys, 4-space fields). */
-const PULLED_AWK = [
-  'function flush(){ if (img != "" && !b) print svc "|" img "|" pol; img = ""; pol = ""; b = 0 }',
+/** Reads `docker compose config` (2-space service keys, 4-space fields); `flush` is what it does with each service: name `svc`, `img`, `pol`, built `b`. */
+const stackAwk = (flush: string) => [
+  `function flush(){ ${flush}; img = ""; pol = ""; b = 0 }`,
   "/^services:/ { s = 1; next }",
   "/^[^ #]/ { if (s) flush(); s = 0 }",
   's && /^  [^ ]/ { flush(); svc = $0; sub(/^  /, "", svc); sub(/:.*$/, "", svc); gsub(/"/, "", svc) }',
@@ -42,6 +42,10 @@ const PULLED_AWK = [
   's && /^    pull_policy:/ { pol = $0; sub(/^    pull_policy:[ ]*/, "", pol); gsub(/"/, "", pol) }',
   "END { if (s) flush() }",
 ].join(" ");
+/** `service|image|pull_policy` of every service that is pulled, not built. */
+const PULLED_AWK = stackAwk('if (img != "" && !b) print svc "|" img "|" pol');
+/** The images that services of the stack build. */
+const BUILT_AWK = stackAwk('if (img != "" && b) print img');
 
 /** The compose project and the repositories of private-images.ts. */
 export interface ForeignImages {
@@ -69,7 +73,7 @@ export function composeImagesSteps(cmd: (global?: string) => string, o: { forced
     // the whole stack first, then the one service a plain `config` leaves out, with what it depends on
     return [...composeImagesSteps(cmd, { ...o, hook: null }), ...stackSteps(cmd, o, ` ${shq(o.hook.service)}`)];
   }
-  return stackSteps(cmd, o, "");
+  return [...(o.build ? ['TUGRA_BUILT=""'] : []), ...stackSteps(cmd, o, "")];
 }
 
 function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; build: ComposeBuild | null; proxyLabels?: boolean; foreign?: ForeignImages; hook?: { service: string } | null }, only: string): string[] {
@@ -77,10 +81,13 @@ function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; buil
   return [
     'TUGRA_NEED=""',
     `TUGRA_STACK=$(${cmd()}config${only})`,
+    // a service may name the image another one builds (`web: {build, image: app}`, `worker: {image: app}`): no registry has it, the build below makes it
+    ...(o.build ? [`TUGRA_BUILT="$TUGRA_BUILT $(printf '%s\\n' "$TUGRA_STACK" | awk '${BUILT_AWK}' | tr -d ' ' | tr '\\n' ' ')"`] : []),
     // split at line ends only: `IFS` for the loop, `|` inside
     `for TUGRA_I in $(printf '%s\\n' "$TUGRA_STACK" | awk '${PULLED_AWK}' | tr -d ' '); do`,
     "  TUGRA_S=${TUGRA_I%%|*}; TUGRA_P=${TUGRA_I##*|}; TUGRA_I=${TUGRA_I#*|}; TUGRA_I=${TUGRA_I%|*}",
     '  case "$TUGRA_I" in localhost/tugra-exact/*) continue;; esac',
+    ...(o.build ? ['  case "$TUGRA_BUILT " in *" $TUGRA_I "*) continue;; esac'] : []),
     ...(o.foreign ? foreignStackImageSteps(o.foreign.project, o.foreign.repos) : []),
     `  case "$TUGRA_P" in never) continue;; ""|missing|if_not_present) ;; *) ${o.forced ? ":" : 'TUGRA_NEED="$TUGRA_NEED $TUGRA_S"; continue'};; esac`,
     `  if ${o.hook ? `[ "$TUGRA_S" = ${shq(o.hook.service)} ] || ` : ""}${o.forced ? '[ -n "$TUGRA_PULL" ] || ' : ""}! docker image inspect "$TUGRA_I" >/dev/null 2>&1; then TUGRA_NEED="$TUGRA_NEED $TUGRA_S"; fi`,
