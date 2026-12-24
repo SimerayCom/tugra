@@ -22,6 +22,7 @@ import { heldFromError, heldSummary } from "../../../../lib/in-flight";
 import { useT } from "../../../../i18n/provider";
 import { MetricChart, METRIC_GRID_STYLE, METRIC_CHART_HEIGHT } from "../../../../components/charts";
 import { ServerContainersCard } from "../../../../components/server-containers-card";
+import { ServerVolumesCard } from "../../../../components/server-volumes-card";
 import { ServerRebootCard } from "../../../../components/server-reboot-card";
 import { ServerOobCard } from "../../../../components/server-oob-card";
 import { LiveGauges } from "../../../../components/live-gauges";
@@ -334,7 +335,12 @@ export default function ServerDetailPage() {
         </div>
       )}
 
-      {tab === "containers" && <ServerContainersCard id={id} canWrite={server.canWrite} online={server.status === "ONLINE"} />}
+      {tab === "containers" && (
+        <>
+          <ServerContainersCard id={id} canWrite={server.canWrite} online={server.status === "ONLINE"} />
+          {server.canWrite && <ServerVolumesCard id={id} online={server.status === "ONLINE"} />}
+        </>
+      )}
 
       {tab === "updates" && server.canWrite && (
         <>

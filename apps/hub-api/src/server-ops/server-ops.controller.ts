@@ -36,6 +36,7 @@ import { RebootService } from "./reboot.service";
 import { LogDrainService } from "./log-drain.service";
 import { ProxyOpsService } from "./proxy-ops.service";
 import { ContainerOpsService } from "./container-ops.service";
+import { VolumeOpsService } from "./volume-ops.service";
 import { ContainerLogStreamGuard } from "./container-log-stream.guard";
 import {
   CleanupConfigInput,
@@ -63,6 +64,10 @@ import {
   TrafficAnalyticsStateSchema,
   UpdateLogDrainInput,
   UpdateLogDrainSchema,
+  VolumeListSchema,
+  VolumeRemoveInput,
+  VolumeRemoveSchema,
+  VolumeSizesSchema,
 } from "./dto";
 
 @ApiTags("servers")
@@ -78,6 +83,7 @@ export class ServerOpsController {
     private readonly logDrains: LogDrainService,
     private readonly proxy: ProxyOpsService,
     private readonly containerOps: ContainerOpsService,
+    private readonly volumeOps: VolumeOpsService,
     private readonly scans: ServerScanService,
     private readonly coalescer: ReadCoalescer,
   ) {}
@@ -126,6 +132,30 @@ export class ServerOpsController {
     @Body(new ZodValidationPipe(ContainerActionSchema)) body: ContainerActionInput,
   ) {
     await this.containerOps.action(user.userId, id, body.container, body.action, body.confirmName);
+    return { ok: true };
+  }
+
+  /** The Docker volumes of the server and what uses each one. Writer-level service-side. */
+  @Get("volumes")
+  @ApiZodResponse(VolumeListSchema)
+  listVolumes(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.volumeOps.list(user.userId, id);
+  }
+
+  /** How many bytes each volume holds. Docker measures them for this call, which takes long on a server with a lot of data. */
+  @Get("volumes/sizes")
+  @ApiZodResponse(VolumeSizesSchema)
+  volumeSizes(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.coalescer.run(ckey("ops", "volume-sizes", user.userId, id), () => this.volumeOps.sizes(user.userId, id));
+  }
+
+  /** Remove one volume that nothing uses, with its data. Team owner or admin; `confirmName` repeats the name. */
+  @Post("volumes/remove")
+  @RequireScopes("admin")
+  @HttpCode(200)
+  @ApiZodBody(VolumeRemoveSchema)
+  async removeVolume(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(VolumeRemoveSchema)) body: VolumeRemoveInput) {
+    await this.volumeOps.remove(user.userId, id, body.volume, body.confirmName);
     return { ok: true };
   }
 

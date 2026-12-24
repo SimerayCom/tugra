@@ -116,6 +116,7 @@ import type {
   AppContainerMetrics,
   ServerContainers,
   HostContainers,
+  HostVolumes,
   AppRuntimeState,
   AppPendingChanges,
   DiscoveredContainer,
@@ -1194,6 +1195,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ container, action, confirmName }),
     });
+  },
+  getServerVolumes(id: string) {
+    return apiFetch<HostVolumes>(`/servers/${id}/volumes`);
+  },
+  getServerVolumeSizes(id: string) {
+    return apiFetch<{ sizes: Record<string, number> }>(`/servers/${id}/volumes/sizes`);
+  },
+  removeServerVolume(id: string, volume: string, confirmName: string) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/volumes/remove`, { method: "POST", body: JSON.stringify({ volume, confirmName }) });
   },
   discoverContainers(id: string) {
     return apiFetch<{ containers: DiscoveredContainer[]; stacks?: DiscoveredStack[] }>(`/servers/${id}/discover`);

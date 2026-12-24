@@ -1169,6 +1169,25 @@ export interface HostContainers {
   containers: HostContainer[];
 }
 
+/** A Docker volume of a server. `keep` says why it cannot be removed there; null: nothing uses it. */
+export interface HostVolume {
+  name: string;
+  driver: string;
+  createdAt: string | null;
+  kind: "app" | "db" | "system" | "leftover" | "other";
+  label?: string;
+  resourceId?: string;
+  project?: string;
+  /** The folder or remote export behind a volume that is only a link to it. */
+  device?: string;
+  usedBy: { name: string; running: boolean }[];
+  keep: "used" | "alias" | "app" | "db" | "system" | "stack" | "swarm" | "unsure" | null;
+}
+export interface HostVolumes {
+  canRemove: boolean;
+  volumes: HostVolume[];
+}
+
 // Read-only runtime view of an app's containers + recent crash/OOM episodes, surfaced from the
 // container-health poll (ContainerState / ContainerEvent). Dates are ISO strings. The raw log tail is
 // gated server-side: `logTail` is null + `logRedacted` true for callers without read:secrets + apps:config.

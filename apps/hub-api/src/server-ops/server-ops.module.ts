@@ -24,6 +24,7 @@ import { RebootQueueService } from "./reboot-queue.service";
 import { LogDrainService } from "./log-drain.service";
 import { ProxyOpsService } from "./proxy-ops.service";
 import { ContainerOpsService } from "./container-ops.service";
+import { VolumeOpsService } from "./volume-ops.service";
 import { ContainerLogStreamGuard } from "./container-log-stream.guard";
 import { ContainerHealthRunnerService } from "./container-health.runner.service";
 import { ContainerHealthSchedulerService } from "./container-health.scheduler.service";
@@ -35,6 +36,6 @@ import { ComposeRestartHealSchedulerService } from "./compose-restart-heal.sched
   controllers: [ServerOpsController, FleetController],
   // RebootService is exported for the MCP tools (the same service the REST routes call); CleanupService for the settings import.
   exports: [RebootService, CleanupService, ServerScanService],
-  providers: [FleetJobsService, CleanupService, GpuInventoryService, ServerScanService, OriginExposureProbe, DnsLookupService, ServerScanSchedulerService, CleanupRunnerService, CleanupSchedulerService, PatchService, PatchCheckSchedulerService, RebootService, RebootQueueService, LogDrainService, ProxyOpsService, ContainerOpsService, ContainerLogStreamGuard, ContainerHealthRunnerService, ContainerHealthSchedulerService, ComposeRestartHealService, ComposeRestartHealSchedulerService],
+  providers: [FleetJobsService, CleanupService, GpuInventoryService, ServerScanService, OriginExposureProbe, DnsLookupService, ServerScanSchedulerService, CleanupRunnerService, CleanupSchedulerService, PatchService, PatchCheckSchedulerService, RebootService, RebootQueueService, LogDrainService, ProxyOpsService, ContainerOpsService, VolumeOpsService, ContainerLogStreamGuard, ContainerHealthRunnerService, ContainerHealthSchedulerService, ComposeRestartHealService, ComposeRestartHealSchedulerService],
 })
 export class ServerOpsModule {}

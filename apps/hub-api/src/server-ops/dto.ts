@@ -126,6 +126,32 @@ export const ContainerActionSchema = z.object({
 });
 export type ContainerActionInput = z.infer<typeof ContainerActionSchema>;
 
+// Removing one Docker volume of a server (its data goes with it): the name twice, once typed.
+export const VolumeRemoveSchema = z.object({
+  volume: z.string().min(1).max(255),
+  confirmName: z.string().max(255),
+});
+export type VolumeRemoveInput = z.infer<typeof VolumeRemoveSchema>;
+
+export const VolumeListSchema = z.object({
+  canRemove: z.boolean(),
+  volumes: z.array(
+    z.object({
+      name: z.string(),
+      driver: z.string(),
+      createdAt: z.string().nullable(),
+      kind: z.enum(["app", "db", "system", "leftover", "other"]),
+      label: z.string().optional(),
+      resourceId: z.string().optional(),
+      project: z.string().optional(),
+      device: z.string().optional(),
+      usedBy: z.array(z.object({ name: z.string(), running: z.boolean() })),
+      keep: z.enum(["used", "alias", "app", "db", "system", "stack", "swarm", "unsure"]).nullable(),
+    }),
+  ),
+});
+export const VolumeSizesSchema = z.object({ sizes: z.record(z.string(), z.number()) });
+
 // The drain target format the agent ships to. "http" = Tugra's generic batch JSON; "loki" = Grafana Loki
 // push API; "datadog" = Datadog logs intake (token is sent as DD-API-KEY, not a Bearer). The three NET types
 // are non-HTTP transports: "syslog" (RFC 5424 over UDP/TCP/TLS), "gelf" (GELF 1.1 over UDP/TCP/TLS) and "fluentd"
