@@ -181,6 +181,15 @@ Every container Tugra runs for an app shares Docker networks with other apps and
   options and raw sockets* setting. What stays allowed is a trust decision: any other volume name (volumes Tugra did not create carry no
   owner Tugra could check) and any host folder outside the system folders. On a shared server, give the app configuration permission only to
   people you trust with its files.
+- **Where an app's host folders really lead.** Before an app that binds host folders is started by a deploy or a rollback, the server
+  follows each folder through its symbolic links and holds the real path to the same rules as the written one; Docker's own data folder and
+  the keys and settings of a Coolify installation are refused too (`/var/mnt` counts as `/mnt` on a system that links the two). A folder may
+  also not sit inside another bound folder that a container can write (between two apps of the server as well): bind the same outer folder
+  in both places, or make the outer one read-only. A path with a `..` part or a space at its ends is refused. A container that binds the
+  whole server (`/`) is not counted as an outer folder, and a read-only outer folder is read-only for the disks mounted below it only from
+  Docker 25 with Linux 5.12 and a container runtime that supports it. Compose apps are not covered by this; they have their own check of the
+  compose file. Apps the instance owner allowed privileged host options for are not held to it. *Start* and *restart* do not repeat the
+  check.
 - **Names must be plain ASCII.** Every name an app hands Docker (service, container and network names, hostnames, domain and DNS search
   names, network aliases, both halves of a link, extra-hosts hosts, `network_mode` targets and label keys) may only use ASCII letters,
   digits, `.`, `_` and `-` (label keys: printable ASCII). Docker reads these values with Go's Unicode rules and Tugra's checks run in

@@ -4,6 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
+import { hostBindGuardSteps } from "./host-bind-guard";
 import { netRawFlags } from "./net-raw";
 import { SECRETS_ID_ARG, SECRET_ARG_FLAGS, isSecretBuildVar, secretMountSteps, secretsCacheId } from "./build-secret-args";
 import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce, stableCgroupName } from "./build-cap";
@@ -2180,6 +2181,7 @@ export function buildRunScript(app: AppSpec, version: string, build = true, noCa
     ...envPreludeFor(app),
     ...dbNetPreludeFor(app),
     ...certPreludeFor(app),
+    ...hostBindGuardSteps(app),
     ...(build ? preDeploySteps(app, version) : []),
     // Rollback (build=false) re-runs a retained LOCAL image without rebuilding or pulling. If that tag was
     // removed from the host (an old blanket `docker system prune`, a manual `docker rmi`, disk pressure), the
@@ -2510,6 +2512,7 @@ export function buildRollingDeployScript(
     ...envPreludeFor(app),
     ...dbNetPreludeFor(app),
     ...certPreludeFor(app),
+    ...hostBindGuardSteps(app),
     ...(build ? preDeploySteps(app, version) : []),
     `docker rm -f ${rollout} 2>/dev/null || true`, // clear any stale rollout
     runContainerArgs(rApp, version, rollout, { noAliases: true }),
@@ -2656,6 +2659,7 @@ export function buildRecreateDeployScript(
     ...envPreludeFor(app),
     ...dbNetPreludeFor(app),
     ...certPreludeFor(app),
+    ...hostBindGuardSteps(app),
     ...(build ? preDeploySteps(app, version) : []),
     ...gracefulStopLines(app, canonical),
     `docker rm -f ${canonical} 2>/dev/null || true`, // stop old (brief downtime begins)

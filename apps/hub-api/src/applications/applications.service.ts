@@ -121,6 +121,7 @@ import {
 import { parseCustomCert, certCoversHost } from "./custom-cert";
 import { carriedSshKey, generateEd25519DeployKey, type CarriedSshKey } from "../git-sources/ssh-keygen";
 import { assertSafeDockerOptions, dockerOptionLabels, validateHostMounts } from "../deploy/docker-options-safety";
+import { hostBindsOf, nestedHostBind } from "../deploy/host-bind-guard";
 import { assertSafeCustomLabels } from "../deploy/custom-labels";
 import { buildAppliedLabels } from "./applied-labels";
 import { AppDatabaseLinksService } from "./app-database-links.service";
@@ -3141,6 +3142,7 @@ export class ApplicationsService {
       // deploy. If the owner revoked the override (or a path stored privileged options without the flag), the
       // deploy fails here instead of silently running --privileged/host binds again. No-op for COMPOSE/null.
       assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
+      await this.assertHostFoldersApart(app);
       assertNoProxyNetworkAddress(app, app.dockerOptions); // a domained app's first network is the proxy's: no tenant-chosen address there
       if (app.source === "IMAGE" && app.image && foreignOwnedImage(app.image, app.id)) {
         throw new BadRequestException("this image is in a Tugra-owned local namespace (the private image of the hub or of another app): use an image from a registry");
@@ -3789,6 +3791,7 @@ export class ApplicationsService {
     // re-validate them against the app's CURRENT privileged flag (covers the classic AND swarm paths, since
     // the clusterId branch below is reached only after this). A revoked override can never run here.
     assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
+    await this.assertHostFoldersApart(app);
     this.assertStoredCustomLabels(app);
     const target = await this.prisma.deployment.findFirst({
       where: { id: targetDeploymentId, appId: id, status: "SUCCESS" },
@@ -3821,6 +3824,7 @@ export class ApplicationsService {
     }
     await this.ensureNoActiveDeploy(appId);
     assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
+    await this.assertHostFoldersApart(app);
     this.assertStoredCustomLabels(app);
     const target = await this.prisma.deployment.findFirst({ where: { id: targetDeploymentId, appId, status: "SUCCESS" } });
     const plan = await this.resolveRollbackSource(app, target);
@@ -4413,6 +4417,7 @@ export class ApplicationsService {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) throw new NotFoundException("application not found");
     assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
+    await this.assertHostFoldersApart(app);
     this.assertStoredCustomLabels(app);
     const spec = this.toSpec(app);
     await this.attachNetworkGrants(app, spec);
@@ -7082,6 +7087,39 @@ export class ApplicationsService {
     const entries = Object.entries(j as Record<string, unknown>);
     if (entries.length === 0 || !entries.every(([, v]) => typeof v === "string")) return null;
     return Object.fromEntries(entries) as Record<string, string>;
+  }
+
+  /**
+   * No host folder of this app may sit inside a folder that it or another app of the same server can write, or the other way round: the
+   * container that can write the outer one could swap the inner one for a link, and the next restart would follow it anywhere. Judged on the
+   * SETTINGS of every app, so two deploys at the same time cannot both miss it; the server checks what really runs (host-bind-guard.ts).
+   */
+  private async assertHostFoldersApart(app: Application): Promise<void> {
+    if (app.allowPrivilegedDockerOptions || app.clusterId) return; // a swarm service binds no host folder
+    let own: ReturnType<typeof hostBindsOf>;
+    try {
+      own = hostBindsOf(app);
+    } catch (e) {
+      throw new BadRequestException((e as Error).message);
+    }
+    if (own.length === 0) return;
+    const rows = await this.prisma.application.findMany({
+      where: { serverId: app.serverId, clusterId: null, id: { not: app.id }, source: { not: "COMPOSE" } },
+      select: { source: true, hostMounts: true, dockerOptions: true },
+    });
+    const others = rows.flatMap((r) => {
+      try {
+        return hostBindsOf(r);
+      } catch {
+        return []; // a path that is refused anyway: that app cannot be deployed with it, and what it runs now is read on the server
+      }
+    });
+    const hit = nestedHostBind(own, others);
+    if (!hit) return;
+    const mine = hit.ownIs === "inner" ? hit.inner : hit.outer;
+    throw new BadRequestException(
+      `the host folder ${mine} sits inside, or around, another folder that is bound on this server, and the outer one can be written: bind the same outer folder in both places, or make the outer one read-only`,
+    );
   }
 
   /** Fail-closed re-validation of the STORED custom labels at deploy/rollback time (a hand-edited row with a

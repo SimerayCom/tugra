@@ -1409,6 +1409,59 @@ describe("ApplicationsService", () => {
     expect(appUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }));
   });
 
+  describe("a host folder inside one that another app of the server can write", () => {
+    const others = [
+      { source: "COMPOSE", hostMounts: [{ hostPath: "/mnt", readOnly: false }], dockerOptions: null },
+      { source: "IMAGE", hostMounts: null, dockerOptions: "-v 'broken" },
+      { source: "IMAGE", hostMounts: null, dockerOptions: "-v /mnt/media:/m" },
+    ];
+    const deployWith = async (over: Record<string, unknown>, rows: unknown[]) => {
+      const running = { ...app, status: "RUNNING", ...over };
+      const depUpdate = jest.fn().mockResolvedValue({});
+      const findMany = jest.fn().mockResolvedValue(rows);
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue(running), update: jest.fn().mockResolvedValue({}), findMany },
+        deployment: {
+          create: jest.fn().mockResolvedValue({ id: "d1" }),
+          update: depUpdate,
+          findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }),
+          findFirst: jest.fn().mockResolvedValue(null),
+        },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+      const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
+      return { svc, sendCommand, findMany, depUpdate };
+    };
+    const inner = { hostMounts: [{ hostPath: "/mnt/media/films", containerPath: "/f", readOnly: true }] };
+
+    it("stops the deploy before anything is sent to the server", async () => {
+      const { svc, sendCommand, findMany, depUpdate } = await deployWith(inner, others);
+      await svc.deploy("u1", "app1");
+      await flushMicrotasks();
+      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { serverId: app.serverId, clusterId: null, id: { not: "app1" }, source: { not: "COMPOSE" } } }));
+      expect(depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }));
+      expect(sendCommand.mock.calls.filter((c) => c[2] === "deploy")).toEqual([]);
+    });
+    it("stops a rollback too, and names only this app's own folder", async () => {
+      const { svc } = await deployWith(inner, others);
+      const e: Error = await svc.rollback("u1", "app1", "target").then(() => new Error("not refused"), (x: Error) => x);
+      expect(e.message).toContain("/mnt/media/films sits inside, or around");
+      expect(e.message.replace("/mnt/media/films", "")).not.toContain("/mnt/media");
+    });
+    it("goes on when the folders are apart, and never asks for an app the owner allowed", async () => {
+      const apart = await deployWith(inner, others.slice(0, 2));
+      await apart.svc.deploy("u1", "app1");
+      await flushMicrotasks();
+      expect(apart.sendCommand.mock.calls.some((c) => c[2] === "deploy")).toBe(true);
+      const allowed = await deployWith({ ...inner, allowPrivilegedDockerOptions: true }, others);
+      await allowed.svc.deploy("u1", "app1");
+      await flushMicrotasks();
+      expect(allowed.sendCommand.mock.calls.some((c) => c[2] === "deploy")).toBe(true);
+    });
+  });
+
   it("a NON-running app that throws pre-swap is still marked FAILED (nothing to preserve)", async () => {
     const neverRan = { ...app, status: "NEW", dockerOptions: "--privileged", allowPrivilegedDockerOptions: false };
     const appUpdate = jest.fn().mockResolvedValue({});

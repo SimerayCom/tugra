@@ -99,12 +99,12 @@ const showKey = (k: string): string => (k.length > 64 ? `${k.slice(0, 64)}...` :
 const RESERVED_CONTAINER_NAME = { test: (v: string): boolean => isReservedName(v) };
 
 // Host path prefixes whose bind-mount exposes the host filesystem / runtime to the container.
-const SENSITIVE_PREFIXES = [
+export const SENSITIVE_PREFIXES: readonly string[] = [
   "/etc", "/root", "/home", "/var/lib/docker", "/var/run", "/run", "/proc", "/sys", "/dev", "/boot",
   "/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt", "/srv", "/var",
 ];
 // Ubiquitous, harmless single-file host mounts (timezone) — allowed despite sitting under /etc.
-const SAFE_HOST_FILES = new Set(["/etc/localtime", "/etc/timezone"]);
+export const SAFE_HOST_FILES: ReadonlySet<string> = new Set(["/etc/localtime", "/etc/timezone"]);
 
 /** A namespace directive that shares the host's OR another container's namespace — either escapes the
  *  container's isolation (`host`, `container:<id>`, `service:<name>`). */

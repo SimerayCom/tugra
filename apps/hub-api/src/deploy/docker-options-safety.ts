@@ -28,6 +28,7 @@ export function validateHostMounts(mounts: unknown): HostMount[] {
     const containerPath = typeof m.containerPath === "string" ? m.containerPath.trim() : "";
     if (!okPath(hostPath)) throw new BadRequestException(`host path must be an absolute path without ':' — got "${hostPath}"`);
     if (!okPath(containerPath)) throw new BadRequestException(`container path must be an absolute path without ':' — got "${containerPath}"`);
+    if (ambiguousHostPath(hostPath)) throw new BadRequestException('host path cannot have a ".." part or a control character');
     if (isDockerSock(hostPath)) throw new BadRequestException("the docker socket cannot be mounted");
     if (isSensitivePath(hostPath)) throw new BadRequestException(`host path ${hostPath} is a protected system path`);
     return { hostPath, containerPath, readOnly: m.readOnly !== false }; // default read-only (safer for media)
@@ -81,10 +82,20 @@ const OWNER_ONLY = "only the instance owner can allow host-level options for an 
  * holds the data of Tugra itself (the agent's key, the panel's database) or of another app or database; the only one an app may name is
  * its own (`tugra_appv_<app id>_<name>`, see appVolumeName).
  */
+/**
+ * A host path that names another folder for Docker, or on the server, than it does when read: a space or line break at its ends (Docker
+ * keeps it), a control character, or a `..` part (Docker cuts it from the text, the file system follows a link first).
+ */
+export function ambiguousHostPath(p: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return /^\s|\s$|[\x00-\x1f\x7f]/.test(p) || p.split("/").includes("..");
+}
+
 function checkVolumeSource(source: string, what: string, appId?: string): void {
   if (!source) return;
   if (isDockerSock(source)) throw disallowed("docker socket bind");
   if (isSensitivePath(source)) throw disallowed(`${what} of sensitive host path ${source}`);
+  if (ambiguousHostPath(source)) throw disallowed(`${what} source with a space at its ends, a control character or a ".." part`);
   if (!source.startsWith("/") && !isPlainName(source)) {
     throw disallowed(`${what} source "${showName(source)}" must be an absolute host path or a volume name`);
   }
@@ -221,6 +232,28 @@ export function dockerOptionLabels(raw: string | null | undefined): { key: strin
     if (name !== "--label" && name !== "-l") continue;
     const eq = val.indexOf("=");
     out.push(eq === -1 ? { key: val.trim(), value: "" } : { key: val.slice(0, eq).trim(), value: val.slice(eq + 1) });
+  }
+  return out;
+}
+
+/** The host folders the `-v` and `--mount` of a docker-run option string bind, and whether the container can write them (yes unless it says read-only). */
+export function dockerOptionBinds(raw: string | null | undefined): { path: string; writable: boolean }[] {
+  if (!raw || !raw.trim()) return [];
+  const out: { path: string; writable: boolean }[] = [];
+  for (const { name, val } of walkFlags(tokenizeOrThrow(raw))) {
+    if (name === "-v" || name === "--volume") {
+      const [source, target, mode] = val.split(":");
+      if (target !== undefined && source.trim().startsWith("/")) out.push({ path: source, writable: !(mode ?? "").split(",").includes("ro") });
+    } else if (name === "--mount") {
+      const fields = parseMountOpt(val);
+      const ro = fields.filter((f) => f.key === "readonly" || f.key === "ro");
+      const readOnly =
+        ro.length > 0 &&
+        ro.every((f) => ["", "1", "true"].includes(f.value.toLowerCase())) && // given twice, Docker takes the last
+        // `writable` keeps what is mounted BELOW the folder writable; anything but the two that are read-only all the way down counts as that
+        fields.every((f) => f.key !== "bind-recursive" || ["enabled", "readonly"].includes(f.value));
+      for (const f of fields) if ((f.key === "source" || f.key === "src") && f.value.startsWith("/")) out.push({ path: f.value, writable: !readOnly });
+    }
   }
   return out;
 }

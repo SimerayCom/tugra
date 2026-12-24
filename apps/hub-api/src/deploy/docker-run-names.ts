@@ -114,10 +114,13 @@ const MOUNT_FLAG_KEYS: ReadonlySet<string> = new Set(["readonly", "ro", "volume-
 export function parseMountOpt(value: string): { key: string; value: string }[] {
   return csvRecord(value.trim()).map((field) => {
     const eq = field.indexOf("=");
-    const key = (eq === -1 ? field : field.slice(0, eq)).trim().toLowerCase();
+    const name = eq === -1 ? field : field.slice(0, eq);
+    const val = eq === -1 ? "" : field.slice(eq + 1);
+    if (name !== name.trim() || val !== val.trim()) throw new DockerOptionSyntaxError("a --mount field cannot have a space at its ends");
+    const key = name.toLowerCase();
     if (!MOUNT_KEYS.has(key)) throw new DockerOptionSyntaxError(`unknown field "${key}"`);
     if (eq === -1 && !MOUNT_FLAG_KEYS.has(key)) throw new DockerOptionSyntaxError(`field "${key}" must be a key=value pair`);
-    return { key, value: eq === -1 ? "" : field.slice(eq + 1).trim() };
+    return { key, value: val };
   });
 }
 
