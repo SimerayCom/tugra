@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Security: hardened how deploy scripts handle app settings; update recommended.**
 - **Shared variables for a project or an environment.** Next to the team's own, a variable can apply to one project or to one environment of it. An app gets the team's, then its project's, then its environment's, and its own value always wins.
 - **Previews:** a preview with no deploy for a set number of hours is removed, and the next push brings it back (off by default). A preview can also be limited to pull or merge requests that carry a chosen label: adding the label deploys it, removing it takes the preview down.
 - **Deleting an environment asks first** and names the shared variables that go with it. Deleting a project or an environment that holds shared variables needs the `variables` permission.
@@ -15,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A guided migration's freeze also stops a source container that keeps restarting**, and keeps watching the sources that were already stopped: if one is started again before the final copy, the check or the switch, the move stops. On the Coolify API path the frozen apps' auto-deploy is switched off for the move and back on when it is aborted, also when the hub restarted in between.
 - **Before the databases are dumped, the migrator stops the apps that write to them**, and an app that ran during the dumps is never reported as copied.
 - **Moving from Dokploy:** its variable references are resolved, the volumes of its Swarm services are copied, a self-hosted GitLab or Gitea keeps its address, a compose project reads its git source from its current provider, and the git submodules setting is carried over (compose apps fetch them too). The import preview flags Dokploy stacks and randomized compose names. A guided move can freeze a Dokploy source through its agent, and a mapped Swarm task is stopped through its service.
+- **An import reads a build directory, Dockerfile path or static output folder written as `./app` or `app//api`** as the path the source panel uses, instead of refusing the app.
 - **Swarm:** a service starts again on the node that holds its data, and an app whose data node is not recorded is not started away from it.
 - **A PM2 move plan** counts the project and environment variables an app would inherit.
 - **A preview is not left on the old server** when a move of its app starts while it is being created.
