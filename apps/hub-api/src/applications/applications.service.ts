@@ -1839,8 +1839,11 @@ export class ApplicationsService {
     // advisory xact lock serialises just that pair (unrelated PRs don't wait): the loser re-finds the winner's row.
     const { preview, skip } = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`preview:${parent.id}:${prNumber}`}))`;
-      // The move check above is only a first look: a move that starts after it inserts its row under this same lock, and counts the previews there.
-      const [now] = await tx.$queryRaw<{ serverId: string }[]>`SELECT "serverId" FROM "Application" WHERE id = ${parent.id} FOR UPDATE`;
+      // The move check above is only a first look: a move that starts after it inserts its row under the app's row lock (FOR UPDATE), and
+      // counts the previews there. NO KEY UPDATE still waits for that lock and for another delivery holding this one, but not for the key-share
+      // lock a deploy that finishes a preview takes on its parent while it holds the preview's row: FOR UPDATE here, held while the update below
+      // waits for that preview's row, made the two wait for each other (a deadlock).
+      const [now] = await tx.$queryRaw<{ serverId: string }[]>`SELECT "serverId" FROM "Application" WHERE id = ${parent.id} FOR NO KEY UPDATE`;
       if (await findActiveMove(tx, parent.id)) return { preview: null, skip: true };
       const found = await tx.application.findFirst({
         where: { parentAppId: parent.id, prNumber, isPreview: true },

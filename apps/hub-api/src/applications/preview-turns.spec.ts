@@ -157,7 +157,7 @@ describe("a move of the app that starts while its preview is being created", () 
     await push(t.inner);
     expect(t.rows).toEqual([]);
     expect(t.submit).not.toHaveBeenCalled();
-    expect(((t.prisma.$queryRaw as jest.Mock).mock.calls[0][0] as string[]).join("?")).toMatch(/"Application".*FOR UPDATE/);
+    expect(((t.prisma.$queryRaw as jest.Mock).mock.calls[0][0] as string[]).join("?")).toMatch(/"Application".*FOR NO KEY UPDATE/); // waits for a move's FOR UPDATE, not for the key-share lock a finishing preview deploy takes
     const looks = (t.prisma.appMove as { findFirst: jest.Mock }).findFirst.mock.invocationCallOrder;
     expect(looks[1]).toBeGreaterThan((t.prisma.$queryRaw as jest.Mock).mock.invocationCallOrder[0]); // looked again only once it held the lock
     expect(t.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "preview.skipped", target: "app1", meta: { prNumber: 7, reason: "app-move-in-progress" } }));
