@@ -1,3 +1,4 @@
+import { staticBuildCommand } from "../static-build";
 import { why } from "../reason";
 import { ns } from "../import-planner";
 import { isSensitiveVisible } from "./coolify-sensitive";
@@ -436,27 +437,6 @@ export function coolifyNeedsSettings(app: Pick<CoolifyApp, "build_pack">): boole
   return app.build_pack === "nixpacks" || app.build_pack === "railpack" || app.build_pack === "static";
 }
 
-/**
- * What Nixpacks and Railpack do before a build command when no install command is set: the lock file's own tool installs the dependencies.
- * Corepack picks the version the project names (`packageManager`); without one it must take the version it was tested with, not the newest,
- * which may need a newer Node than the build image has.
- */
-const NODE_INSTALL =
-  "export COREPACK_DEFAULT_TO_LATEST=0 && if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile; " +
-  "elif [ -f yarn.lock ]; then corepack enable && yarn install --frozen-lockfile; " +
-  "elif [ -f package-lock.json ]; then npm ci; elif [ -f package.json ]; then npm install; fi";
-/** Whether a command installs the project's dependencies itself (a global tool, `-g`, is not that). */
-const installs = (cmd: string): boolean =>
-  cmd.split(/&&|\|\||[;|\n]/).some((c) => /\b(?:npm\s+(?:ci|i|install)|(?:pnpm|yarn|bun)\s+(?:i|install))\b/.test(c) && !/\s(?:-g|--global)(?:\s|$)/.test(c));
-
-/** A static app's build command with the install step its source runs first: Tugra's static build runs the command alone, in a fresh copy of the repository. */
-function withInstall(install: string | undefined, build: string): string {
-  const one = (c: string) => (/[;|&\n]/.test(c) ? `(${c})` : c); // a list of its own must not lose its tail to the `&&`
-  const all = install ? `${one(install)} && ${one(build)}` : installs(build) ? build : `${NODE_INSTALL} && ${one(build)}`;
-  // the build image has no pnpm, and only Yarn 1: corepack brings the one the project names
-  return /\b(?:pnpm|yarn)\b/.test(all) && !/\bcorepack\b/.test(all) ? `export COREPACK_DEFAULT_TO_LATEST=0 && corepack enable && ${all}` : all;
-}
-
 /** `is_static` / `is_spa` of an app: from 4.7 only the nested `settings` of the detail read carries them, older versions put them on the row. */
 export function appStaticFlags(app: Pick<CoolifyApp, "is_static" | "is_spa" | "settings">): { isStatic?: boolean; isSpa?: boolean } {
   const pick = (nested: unknown, top: unknown): boolean | undefined => (typeof nested === "boolean" ? nested : typeof top === "boolean" ? top : undefined);
@@ -887,12 +867,11 @@ export function mapApplication(
 ): ForeignApp {
   const { kind, buildPack } = mapCoolifyBuildPack(app);
   // Coolify's own static pack serves the whole base directory and reads neither the publish directory nor a build command. A Nixpacks/Railpack
-  // app marked static serves the root of its build when no directory is set; with no build command either, Nixpacks finds the build itself, which
-  // Tugra's static build does not: that one is left without a directory (never the unbuilt sources), and the plan says so.
+  // app marked static is built first (with no command set, the way its builder finds) and serves the root of that when no directory is set.
   const staticPack = buildPack === "static" && app.build_pack === "static";
-  const staticBuild = buildPack === "static" && !staticPack && app.build_command?.trim() ? withInstall(app.install_command?.trim(), app.build_command.trim()) : undefined;
+  const staticBuild = buildPack === "static" && !staticPack ? staticBuildCommand(app.install_command, app.build_command) : undefined;
   const publishRoot = !app.publish_directory?.split("/").some((seg) => seg.trim() !== "" && seg !== ".");
-  const publishDirectory = staticPack ? "." : buildPack === "static" && publishRoot ? (app.build_command?.trim() ? "." : undefined) : app.publish_directory ?? undefined;
+  const publishDirectory = staticPack || (staticBuild && publishRoot) ? "." : app.publish_directory ?? undefined;
   const name = app.docker_registry_image_name ?? undefined;
   const image =
     kind === "image" && name

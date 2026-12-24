@@ -3,6 +3,7 @@ import type { ImportSource, ImportSourceCapabilities, FetchedSecrets, FetchedDbC
 import { mapLimit } from "./map-limit";
 import {
   buildDokployFleet,
+  dokployBuiltStatic,
   type DokployApplication,
   type DokployCompose,
   type DokployDatabase,
@@ -381,7 +382,9 @@ export class DokploySource implements ImportSource {
     }));
     // A key that appears in the build-args blob also carries the Build time flag. It stays RUNTIME too; we never infer runtime:false.
     const flags: NonNullable<FetchedSecrets["flags"]> = Object.create(null);
-    for (const key of c.buildKeys) if (key in c.values) flags[key] = { buildTime: true };
+    // Nixpacks builds with every variable; Tugra's static build sees the ones that carry the flag.
+    const atBuild = target.kind === "application" && dokployBuiltStatic(detail as DokployApplication) ? Object.keys(c.values) : c.buildKeys;
+    for (const key of atBuild) if (key in c.values) flags[key] = { buildTime: true };
     return { values: c.values, unresolved, ...(c.invalidKeys.length ? { invalidKeys: c.invalidKeys } : {}), ...(Object.keys(flags).length ? { flags } : {}) };
   }
 

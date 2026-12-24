@@ -196,6 +196,23 @@ describe("dokploy-map — L1 widened fields", () => {
     expect(at({ publishDirectory: "public" })).toBe("public");
   });
 
+  it("a Nixpacks app with a publish directory is a built static site: Dokploy builds it, then serves that folder with nginx", () => {
+    const at = (o: object) => mapApplication(baseApp({ buildType: "nixpacks", owner: "o", repository: "r", ...o }));
+    const a = at({ publishDirectory: "dist", isStaticSpa: false });
+    expect(a).toMatchObject({ kind: "git", buildPack: "static", publishDirectory: "dist", staticSpa: false, staticBuildUnknown: true });
+    expect(foreignAppToCreateInput(a, {}, { serverId: "s" })).toMatchObject({ buildType: "STATIC", outputDir: "dist", buildCommand: expect.stringMatching(/npm run build --if-present; fi$/) });
+    for (const none of [undefined, null, "", " "]) expect(at({ publishDirectory: none }).buildPack).toBe("nixpacks");
+    expect(at({ buildType: "railpack", publishDirectory: "dist" }).buildPack).toBe("railpack"); // Dokploy reads the folder only for Nixpacks and static
+    // the commands its variables name are Nixpacks' own way to say them
+    const own = at({ publishDirectory: "dist", env: "NIXPACKS_BUILD_CMD=npm run site\nNIXPACKS_INSTALL_CMD=npm ci --force" });
+    expect(own.buildCommand).toBe("npm ci --force && npm run site");
+    expect("staticBuildUnknown" in own).toBe(false);
+    // a command that is a reference is not known here: the usual one is used, and the plan says so
+    const ref = at({ publishDirectory: "dist", env: "NIXPACKS_BUILD_CMD=${{project.CMD}}" });
+    expect(ref.buildCommand).toMatch(/npm run build --if-present; fi$/);
+    expect(ref.staticBuildUnknown).toBe(true);
+  });
+
   it("carries autoDeploy, watchPaths, dockerBuildStage (dockerfile only), publishDirectory, buildPath, isStaticSpa (static only), triggerType, dockerContextPath", () => {
     const a = mapApplication(
       baseApp({ buildType: "dockerfile", owner: "o", repository: "r", buildPath: "/svc", autoDeploy: false, watchPaths: ["src/**", " "], dockerBuildStage: "prod", dockerContextPath: "./ctx", triggerType: "tag", isStaticSpa: true, publishDirectory: "dist" }),

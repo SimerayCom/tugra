@@ -1,4 +1,5 @@
 import { parse as parseYaml } from "yaml";
+import { staticBuildCommand } from "../static-build";
 import { why } from "../reason";
 import type {
   ForeignApp,
@@ -248,7 +249,8 @@ export function dokployBuildPack(app: DokployApplication): { kind: ForeignApp["k
     case "railpack":
       return { kind: "git", buildPack: "railpack" };
     case "nixpacks":
-      return { kind: "git", buildPack: "nixpacks" };
+      // with a publish directory Dokploy takes that folder out of the built image and serves it with nginx: a static site with a build
+      return { kind: "git", buildPack: app.publishDirectory?.trim() ? "static" : "nixpacks" };
     case "heroku_buildpacks":
       return { kind: "git", buildPack: "herokuish" };
     case "paketo_buildpacks":
@@ -565,8 +567,18 @@ function dokployNotCarried(app: DokployApplication, kind: ForeignApp["kind"]): N
   return out;
 }
 
+/** Built by Nixpacks, then one folder of the result served by nginx. */
+export const dokployBuiltStatic = (app: Pick<DokployApplication, "sourceType" | "buildType" | "publishDirectory">): boolean =>
+  app.buildType === "nixpacks" && dokployBuildPack(app as DokployApplication).buildPack === "static";
+
 export function mapApplication(app: DokployApplication, serverRef?: string): ForeignApp {
   const { kind, buildPack } = dokployBuildPack(app);
+  // a command its variables name is Nixpacks' own way to set one (the last line of a name wins); a reference is not a command
+  const nixVar = (name: string): string | undefined => {
+    const v = parseDokployEnv(app.env).filter((e) => e.key === name && !e.fragment).pop()?.value.trim();
+    return !v || REF_RE.test(v) || VAULT_REF_RE.test(v) || v.startsWith("enc:v1:") ? undefined : v;
+  };
+  const nixBuild = nixVar("NIXPACKS_BUILD_CMD");
   const notCarried = dokployNotCarried(app, kind);
   const image = kind === "image" ? app.dockerImage ?? undefined : undefined;
   const domains = withPrimary((app.domains ?? []).map(mapDomain).filter((d): d is ForeignDomain => !!d));
@@ -583,6 +595,7 @@ export function mapApplication(app: DokployApplication, serverRef?: string): For
     registry: kind === "image" && app.registryUrl ? { host: app.registryUrl, secretRef: app.appName } : undefined,
     git: kind === "git" ? dokployGit(app) : undefined,
     startCommand: cmd.startCommand,
+    ...(dokployBuiltStatic(app) ? { buildCommand: staticBuildCommand(nixVar("NIXPACKS_INSTALL_CMD"), nixBuild), ...(nixBuild ? {} : { staticBuildUnknown: true as const }) } : {}),
     containerEntrypoint: cmd.containerEntrypoint,
     containerCommand: cmd.containerCommand,
     publishDirectory: app.publishDirectory?.trim() ? app.publishDirectory : buildPack === "static" ? "." : undefined, // Dokploy: `COPY ${publishDirectory || "."}`
@@ -592,7 +605,7 @@ export function mapApplication(app: DokployApplication, serverRef?: string): For
     redirects: redirects.length ? redirects : undefined,
     basicAuth: mapBasicAuth(app.security),
     env: [
-      ...mapEnvBlob(app.env),
+      ...mapEnvBlob(app.env, { buildTime: dokployBuiltStatic(app) }),
       ...mapEnvBlob(app.buildArgs, { buildTime: true }),
       ...mapEnvBlob(app.buildSecrets, { buildTime: true, forceSecret: true }),
     ],

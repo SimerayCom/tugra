@@ -528,12 +528,21 @@ describe("static site, redirect mode and redis conf (R18 / R19 / R48)", () => {
     }
   });
 
-  it("a built static app with no publish directory is served from the root of its build; with no build command either it is left to say so at its build", () => {
+  it("a built static app with no publish directory is served from the root of its build", () => {
     const at = (row: object) => foreignAppToCreateInput(mapApplication({ ...git, build_pack: "nixpacks", is_static: true, ...row }, ctx), {}, { serverId: "srv" }).outputDir;
     expect(at({ build_command: "npm run build", publish_directory: "/" })).toBe(".");
     expect(at({ build_command: "npm run build", publish_directory: null })).toBe(".");
-    expect(at({ publish_directory: null })).toBeUndefined(); // Nixpacks finds the build itself: Tugra must not publish the unbuilt sources
-    expect(at({ publish_directory: "/" })).toBeUndefined();
+    expect(at({ publish_directory: null })).toBe(".");
+    expect(at({ publish_directory: "/dist" })).toBe("dist");
+  });
+
+  it("with no build command of its own it runs what Nixpacks finds: the install, then the build script of package.json", () => {
+    const c = mapApplication({ ...git, build_pack: "nixpacks", is_static: true, publish_directory: "/dist" }, ctx).buildCommand!;
+    expect(c).toMatch(/npm install; fi && if \[ -f package\.json \]; then npm run build --if-present; fi$/);
+    expect(c).not.toContain("\n");
+    const i = mapApplication({ ...git, build_pack: "railpack", is_static: true, install_command: "npm ci" }, ctx);
+    expect(i.buildCommand).toBe("npm ci && (if [ -f package.json ]; then npm run build --if-present; fi)");
+    expect(i.installCommand).toBeUndefined();
   });
 
   // Nixpacks and Railpack install the dependencies before the build command; Tugra's static build runs the command alone

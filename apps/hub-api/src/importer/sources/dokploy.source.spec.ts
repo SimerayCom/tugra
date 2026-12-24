@@ -384,4 +384,16 @@ describe("DokploySource.fetchSecrets — build args carry the Build time flag", 
     await plain.discover();
     expect((await plain.fetchSecrets("web-a1b2c3")).flags).toBeUndefined();
   });
+
+  it("every variable of a site Dokploy builds with Nixpacks and serves from a folder is there at build time, as Nixpacks has it", async () => {
+    const at = async (o: object) => {
+      const s = source({ "/application.one?applicationId=app-1": { ...(ROUTES["/application.one?applicationId=app-1"] as object), sourceType: "github", env: "VITE_API=https://x\nPORT=3000", ...o } });
+      await s.discover();
+      return (await s.fetchSecrets("web-a1b2c3")).flags;
+    };
+    expect(await at({ buildType: "nixpacks", publishDirectory: "dist" })).toEqual({ VITE_API: { buildTime: true }, PORT: { buildTime: true } });
+    expect(await at({ buildType: "nixpacks", publishDirectory: "" })).toBeUndefined();
+    expect(await at({ buildType: "static", publishDirectory: "dist" })).toBeUndefined();
+    expect(await at({ buildType: "nixpacks", publishDirectory: "dist", sourceType: "docker" })).toBeUndefined();
+  });
 });
