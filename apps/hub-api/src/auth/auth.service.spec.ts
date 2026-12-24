@@ -1118,7 +1118,8 @@ describe("AuthService password reset", () => {
     (mail.send as jest.Mock).mockResolvedValue(true); // restore for other tests
   });
 
-  it("reset: valid token updates the password, consumes the token, and revokes all sessions", async () => {
+  it("reset: valid token updates the password, consumes the token, and revokes all sessions and passkeys", async () => {
+    const passkeys = jest.fn().mockResolvedValue({ count: 1 });
     const userUpdate = jest.fn().mockResolvedValue({});
     const consume = jest.fn().mockResolvedValue({ count: 1 });
     const prisma = {
@@ -1127,6 +1128,7 @@ describe("AuthService password reset", () => {
         updateMany: consume,
       },
       user: { update: userUpdate },
+      passkey: { deleteMany: passkeys },
     } as unknown as PrismaService;
     const svc = makeService(prisma);
     const revoke = jest.spyOn(svc, "logoutAll");
@@ -1136,6 +1138,7 @@ describe("AuthService password reset", () => {
     expect(data.password).toBeTruthy();
     expect(data.password).not.toBe("new-pass-1234"); // stored hashed
     expect(revoke).toHaveBeenCalledWith("u1");
+    expect(passkeys).toHaveBeenCalledWith({ where: { userId: "u1" } });
   });
 
   it("reset: rejects an unknown or expired token", async () => {

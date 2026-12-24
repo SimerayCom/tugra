@@ -51,7 +51,7 @@ import { dnsProviderEnvCreds } from "../deploy/panel-router";
 import type { ProxyService } from "../applications/proxy.service";
 import type { NetworkSettingsInput } from "./dto/servers.schemas";
 import { MAX_BULK_SERVERS } from "./dto/servers.schemas";
-import { cleanCloudHint } from "../costs/cost-size";
+import { cleanCloudHint, providerOf } from "../costs/cost-size";
 import { teamHiddenByConfinement } from "../common/team-confinement";
 import { softwareById } from "../server-ops/server-scan-software";
 import { askAdmission, SERVER_ADMISSION, type ServerAdmission } from "./server-admission";
@@ -139,6 +139,7 @@ export const ServerViewSchema = z.object({
   proxyBind: z.string(), // how the reverse proxy publishes :80/:443 — "public" | "loopback" | "none"
   trafficAnalytics: z.boolean(), // Traffic Analytics: the proxy writes a JSON access log (default on for new servers; per-server toggle)
   provider: z.string().nullable(), // cloud provider that created this VM (null = manually enrolled)
+  runsOn: z.string().nullable(), // where the server runs: the provider above, else what its agent or host name says (a provider slug)
   providerServerId: z.string().nullable(), // provider-side id (present once created; enables destroy-VM)
   providerManualLink: z.boolean(), // true = an operator linked an existing VM (out-of-band only; never destroyed by Tugra)
   exposedServices: z.number().int().min(0).nullable(), // public data-store / admin-UI / Docker API ports in the last server scan (null = never scanned or scanned before the check existed)
@@ -1227,6 +1228,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       proxyBind?: string;
       trafficAnalytics?: boolean;
       provider?: string | null;
+      cloudHint?: string | null;
       providerServerId?: string | null;
       providerManualLink?: boolean;
       scanReport?: unknown;
@@ -1291,6 +1293,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       proxyBind: s.proxyBind ?? "public",
       trafficAnalytics: s.trafficAnalytics ?? false,
       provider: s.provider ?? null,
+      runsOn: providerOf({ provider: s.provider ?? null, cloudHint: s.cloudHint ?? null, hostname: s.hostname }),
       providerServerId: s.providerServerId ?? null,
       providerManualLink: s.providerManualLink ?? false,
       // scanReport is omitted from list/detail reads (memory); the count is stored beside it at scan time. A row loaded

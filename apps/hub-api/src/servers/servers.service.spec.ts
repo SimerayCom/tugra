@@ -118,6 +118,16 @@ describe("ServersService exposedServices (from the stored scan)", () => {
     expect(view.exposedServices).toBe(2);
     expect(findMany.mock.calls[0][0].omit).toMatchObject({ scanReport: true });
   });
+  it("says where each server runs: the linked provider, else what the agent or the host name tells", async () => {
+    const prisma = {
+      membership: { findMany: jest.fn().mockResolvedValue([{ teamId: "teamA", role: Role.OWNER }]) },
+      server: { findMany: jest.fn().mockResolvedValue([
+        { ...row("s1", "teamA"), provider: "hetzner", cloudHint: "ovh" }, { ...row("s2", "teamA"), cloudHint: "contabo" },
+        { ...row("s3", "teamA"), hostname: "vmi2419591.contaboserver.net" }, { ...row("s4", "teamA"), hostname: "homelab" },
+      ]) },
+    } as unknown as PrismaService;
+    expect((await svcWith(prisma).listForUser("u1")).map((v) => v.runsOn)).toEqual(["hetzner", "contabo", "contabo", null]);
+  });
   it("names the other panels the last scan found; none for a server that was never scanned", async () => {
     const prisma = {
       membership: { findMany: jest.fn().mockResolvedValue([{ teamId: "teamA", role: Role.OWNER }]) },

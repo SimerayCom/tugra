@@ -584,6 +584,8 @@ export interface ServerView {
   proxyBind: string; // how the reverse proxy publishes :80/:443 — "public" | "loopback" | "none"
   trafficAnalytics: boolean; // Traffic Analytics opt-in: the proxy writes a local JSON access log (default off)
   provider: string | null; // cloud provider that created this VM (null = manually enrolled)
+  /** Where the server runs (a provider slug): the provider above, else what its agent or host name says. */
+  runsOn?: string | null;
   providerServerId: string | null; // provider-side id (present once created; enables destroy-VM)
   providerManualLink: boolean; // true = an operator linked an existing VM (out-of-band only; Tugra never destroys it)
   /** Public data-store / admin-UI / Docker-API ports in the last server scan (null/absent = never scanned or not checkable). */
@@ -1053,6 +1055,8 @@ export interface HottestContainerRow {
   /** Project / environment the container belongs to when its labels say so (Coolify-managed containers). */
   project?: string;
   environment?: string;
+  /** What the row's icon needs, for an app or a database. */
+  icon?: { updatedAt: string | null; key: string | null; imageKey: string | null; brand: string | null; favicon: string | null };
   cpu: number;
   memUsed: number;
   memTotal: number;

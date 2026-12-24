@@ -103,6 +103,8 @@ export const FleetHottestContainerSchema = z.object({
   service: z.string().optional(),
   project: z.string().optional(),
   environment: z.string().optional(),
+  // What the row's icon needs, for an app or a database.
+  icon: z.object({ updatedAt: z.string().nullable(), key: z.string().nullable(), imageKey: z.string().nullable(), brand: z.string().nullable(), favicon: z.string().nullable() }).optional(),
   cpu: z.number(),
   memUsed: z.number(),
   memTotal: z.number(),

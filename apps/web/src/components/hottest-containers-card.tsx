@@ -4,13 +4,15 @@ import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Box, Boxes, Cpu, Database, HardDrive, MemoryStick, Server, ArrowDownUp, type LucideIcon } from "lucide-react";
-import { api } from "../lib/api";
+import { api, appFaviconUrl, appIconUrl, databaseIconUrl } from "../lib/api";
 import { fmtBytes } from "../lib/fleet";
 import { metricTone } from "../lib/fleet-view";
+import { ENGINE_LOGO } from "../lib/template-icons";
 import type { HottestContainerRow } from "../lib/types";
 import { useT } from "../i18n/provider";
 import { Btn, Card } from "./ui";
 import { MeterBar } from "./meter-bar";
+import { ResourceIcon } from "./resource-icon";
 import { SkeletonTable } from "./skeleton";
 import { useShowSystemContainers, splitSystem } from "../lib/system-containers";
 
@@ -95,6 +97,28 @@ export function HottestContainersCard({ teamId }: { teamId?: string | null }) {
   );
 }
 
+/** The app's or database's own icon; the kind's symbol for any other container (and from a hub that sends no icon). */
+function RowIcon({ row }: { row: HottestContainerRow }) {
+  const Icon = KIND_ICON[row.kind] ?? Box;
+  const symbol = <Icon size={15} strokeWidth={2} aria-hidden style={{ flexShrink: 0, opacity: 0.65 }} />;
+  const { icon, resourceId: id } = row;
+  if (!icon || !id) return symbol;
+  const db = row.kind === "db";
+  const brand = icon.imageKey ?? (icon.brand && db ? ENGINE_LOGO[icon.brand] : icon.brand);
+  return (
+    <span aria-hidden style={{ display: "inline-flex", flexShrink: 0 }}>
+      <ResourceIcon
+        iconUrl={db ? databaseIconUrl(id, icon.updatedAt) : appIconUrl(id, icon.updatedAt)}
+        iconKey={icon.key}
+        faviconUrl={appFaviconUrl(id, icon.favicon)}
+        brand={brand ? { slug: brand } : null}
+        size={16}
+        fallback={symbol}
+      />
+    </span>
+  );
+}
+
 function HottestRow({ row, rank }: { row: HottestContainerRow; rank: number }) {
   const t = useT();
   // An app/database opens its own page; any other container (Coolify-managed, compose, Tugra's own) opens the
@@ -102,14 +126,13 @@ function HottestRow({ row, rank }: { row: HottestContainerRow; rank: number }) {
   const href = row.resourceId
     ? row.kind === "db" ? `/databases/${row.resourceId}` : `/apps/${row.resourceId}`
     : `/servers/${row.serverId}?tab=containers`;
-  const Icon = KIND_ICON[row.kind] ?? Box;
   const where = [row.project, row.environment].filter(Boolean).join(" · ");
   return (
     <tr style={{ borderBottom: "1px solid var(--c-bd)" }}>
       <th scope="row" className="mono" style={{ padding: "10px 14px", fontWeight: 500, color: "var(--c-tx3)", textAlign: "left" }}>{rank}</th>
       <Td>
         <div style={{ fontWeight: 500, display: "flex", alignItems: "center", gap: 6 }}>
-          <Icon size={15} strokeWidth={2} aria-hidden style={{ flexShrink: 0, opacity: 0.65 }} />
+          <RowIcon row={row} />
           <Link href={href} style={{ color: "var(--c-tx)", textDecoration: "none" }}>{row.label}</Link>
         </div>
         {where && <div style={{ fontSize: 11, color: "var(--c-tx2)", marginTop: 2 }}>{where}</div>}

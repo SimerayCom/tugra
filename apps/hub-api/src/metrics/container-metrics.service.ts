@@ -1,6 +1,8 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import type { ContainerMetricsMsg } from "@tugra/shared";
+import { createHash } from "node:crypto";
+import { iconKeyForImage, type ContainerMetricsMsg } from "@tugra/shared";
+import { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { downsampleLTTB } from "../common/lttb";
 import { strided } from "../common/series-sampling";
 import { composeProject } from "../deploy/compose-script";
@@ -110,6 +112,20 @@ export interface ServerContainers {
   containers: ContainerInventoryRow[];
 }
 
+/** What the list draws beside an app's or database's row: only what its icon needs. */
+export interface ResourceIconHint {
+  /** An uploaded icon exists (its cache marker). */
+  updatedAt: string | null;
+  /** The icon the user picked. */
+  key: string | null;
+  /** The brand of the image it runs; a site's favicon goes before it. */
+  imageKey: string | null;
+  /** The logo of its catalog template (app) or its engine (database). */
+  brand: string | null;
+  /** Set when the app has a domain of its own, so its site's favicon can be asked for: a marker that changes with the domain. */
+  favicon: string | null;
+}
+
 /** One row of the cross-fleet "hottest containers" ranking (BigInt byte fields widened to Number). */
 export interface HottestContainerRow {
   serverId: string;
@@ -121,6 +137,7 @@ export interface HottestContainerRow {
   service?: string;
   project?: string;
   environment?: string;
+  icon?: ResourceIconHint;
   cpu: number; // %
   memUsed: number; // bytes
   memTotal: number; // bytes
@@ -206,7 +223,10 @@ interface ContainerRollupRow {
 
 @Injectable()
 export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly catalog?: TemplateCatalogService,
+  ) {}
 
   /**
    * Container samples (every container of every server, every 15 s) are buffered and written as multi-row
@@ -477,8 +497,8 @@ export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
     if (rows.length === 0) return [];
     const topServerIds = [...new Set(rows.map((r) => r.serverId))];
     const [apps, dbs, labels, states] = await Promise.all([
-      this.prisma.application.findMany({ where: { serverId: { in: topServerIds } }, select: { id: true, name: true, serverId: true, source: true, composeAdopt: true } }),
-      this.prisma.database.findMany({ where: { serverId: { in: topServerIds } }, select: { id: true, name: true } }),
+      this.prisma.application.findMany({ where: { serverId: { in: topServerIds } }, select: { id: true, name: true, serverId: true, source: true, composeAdopt: true, iconUpdatedAt: true, iconKey: true, image: true, templateSlug: true, domain: true } }),
+      this.prisma.database.findMany({ where: { serverId: { in: topServerIds } }, select: { id: true, name: true, iconUpdatedAt: true, iconKey: true, image: true, engine: true } }),
       this.labelsFor(topServerIds, [...new Set(rows.map((r) => r.containerName))]),
       this.composeLabelsFor(topServerIds, [...new Set(rows.map((r) => r.containerName))]),
     ]);
@@ -487,16 +507,24 @@ export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
     const nameById = new Map(servers.map((s) => [s.id, s.name]));
     const appsById = new Map(apps.map((a) => [a.id, a.name]));
     const dbsById = new Map(dbs.map((d) => [d.id, d.name]));
+    const icons = new Map<string, ResourceIconHint>([
+      // As everywhere else: only a plain image app is recognised by its image.
+      ...apps.map((a) => [a.id, { updatedAt: a.iconUpdatedAt?.toISOString() ?? null, key: a.iconKey ?? null, imageKey: a.source === "IMAGE" ? iconKeyForImage(a.image) : null, brand: a.templateSlug ? (this.catalog?.get(a.templateSlug)?.logo ?? a.templateSlug) : null, favicon: a.domain ? createHash("sha256").update(a.domain).digest("hex").slice(0, 8) : null }] as const),
+      ...dbs.map((d) => [d.id, { updatedAt: d.iconUpdatedAt?.toISOString() ?? null, key: d.iconKey ?? null, imageKey: iconKeyForImage(d.image), brand: d.engine ?? null, favicon: null }] as const),
+    ]);
+    const withIcon = <T extends { resourceId?: string }>(l: T): T & { icon?: ResourceIconHint } => (l.resourceId && icons.has(l.resourceId) ? { ...l, icon: icons.get(l.resourceId) } : l);
     return rows.map((r) => ({
       serverId: r.serverId,
       serverName: nameById.get(r.serverId) ?? r.serverId,
       containerName: r.containerName,
-      ...resolveContainerLabel(
-        r.containerName,
-        appsById,
-        dbsById,
-        labels.get(`${r.serverId}\u0000${r.containerName}`),
-        projects.get(r.serverId)?.get(projectOf.get(`${r.serverId}\u0000${r.containerName}`) ?? ""),
+      ...withIcon(
+        resolveContainerLabel(
+          r.containerName,
+          appsById,
+          dbsById,
+          labels.get(`${r.serverId}\u0000${r.containerName}`),
+          projects.get(r.serverId)?.get(projectOf.get(`${r.serverId}\u0000${r.containerName}`) ?? ""),
+        ),
       ),
       cpu: r.cpu,
       memUsed: Number(r.memUsed),

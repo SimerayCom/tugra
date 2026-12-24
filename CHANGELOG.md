@@ -33,6 +33,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Projects as cards:** the Projects page can be shown as rows or cards, and each project says whether everything in it runs, runs in part or has failed.
 - **Other panels on a server:** the Servers and Fleet lists and the server page show the logo and name of another panel the last server scan found there: Coolify, Dokploy, CloudPanel, cPanel, Plesk, DirectAdmin or HestiaCP.
 - **Passkeys:** add a passkey under *Settings > Security* and sign in with a fingerprint, a face or a device PIN instead of password and 2FA code. Adding one asks for the password (and the 2FA code when 2FA is on) and is told by email. A passkey works on the panel address it was made on, which must be a domain name over https.
+- **Server lists show the operating system and the provider** as small icons (Servers, Fleet and the dashboard), and the dashboard's *Hottest containers* shows each app's and database's own icon.
 
 ## [0.1.0-beta.103] - 2026-12-24
 

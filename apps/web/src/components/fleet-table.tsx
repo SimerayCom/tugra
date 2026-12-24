@@ -10,6 +10,7 @@ import { useT } from "../i18n/provider";
 import { Card, EmptyState, StatusDot } from "./ui";
 import { TeamDot } from "./team-scope";
 import { MeterBar } from "./meter-bar";
+import { HostIcons, hostKey } from "./host-icons";
 import { PanelChips } from "./panel-chips";
 import { Server, Cpu, MemoryStick, HardDrive, ArrowDownUp, Thermometer, Gpu, BatteryMedium, Clock, type LucideIcon } from "lucide-react";
 
@@ -105,7 +106,7 @@ export function FleetTable({
   );
 }
 
-const panelKey = (r: FleetRow) => (r.server.panels ?? []).map((p) => p.id).join();
+const panelKey = (r: FleetRow) => [hostKey(r.server), ...(r.server.panels ?? []).map((p) => p.id)].join();
 
 const pctColor = (value: number | null, stale: boolean) =>
   value === null || stale ? "var(--c-tx3)" : TONE_COLOR[metricTone(value)];
@@ -125,7 +126,7 @@ const FleetRowView = memo(
                 {s.name}
                 {row.stale && <span className="sr-only"> — {staleLabel}</span>}
               </Link>
-              <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{s.hostname ?? s.publicIp ?? "—"}</div>
+              <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}><HostIcons server={s} />{s.hostname ?? s.publicIp ?? "—"}</div>
               <PanelChips panels={s.panels} />
             </div>
           </div>
@@ -193,6 +194,7 @@ const FleetCardView = memo(
             {s.name}
             {row.stale && <span className="sr-only"> — {staleLabel}</span>}
           </Link>
+          <HostIcons server={s} />
           <PanelChips panels={s.panels} />
           {cluster && (
             <Link href={`/clusters/${enc(cluster.id)}`} className="fleet-clusterlink" style={{ marginLeft: "auto", color: "var(--c-lapis)", textDecoration: "none", fontSize: 11 }}>

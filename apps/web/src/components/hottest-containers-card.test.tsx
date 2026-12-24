@@ -55,6 +55,19 @@ describe("HottestContainersCard", () => {
     expect(within(rows[2]).getByText("3")).toBeTruthy();
   });
 
+  it("draws an app's and a database's own icon, and the kind's symbol for the rest", async () => {
+    vi.spyOn(api, "getFleetHottestContainers").mockResolvedValue([
+      row({ icon: { updatedAt: null, key: null, imageKey: "nginx", brand: "wordpress", favicon: "ab12" } }),
+      row({ containerName: "tugra_app2", label: "Shop", resourceId: "app2", icon: { updatedAt: "2026-12-01T00:00:00.000Z", key: "redis", imageKey: null, brand: null, favicon: "cd34" } }),
+      row({ containerName: "tugra_db_d1", label: "main-pg", kind: "db", resourceId: "d1", icon: { updatedAt: null, key: null, imageKey: null, brand: "POSTGRES", favicon: null } }),
+      row({ containerName: "nginx", label: "nginx", kind: "other", resourceId: undefined }),
+    ]);
+    wrap(<HottestContainersCard />);
+    await screen.findByText("WordPress");
+    const drawn = screen.getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("img")].map((i) => i.getAttribute("src")!.replace(/^.*(?=\/(apps|databases)\/)/, "")));
+    expect(drawn).toEqual([["/icons/nginx.svg", "/apps/app1/favicon?v=ab12"], ["/icons/redis.svg", "/apps/app2/icon?v=2026-12-01T00%3A00%3A00.000Z"], ["/icons/postgresql.svg"], []]);
+  });
+
   it("hides Tugra system containers by default behind a remembered toggle, with a summary line", async () => {
     vi.spyOn(api, "getFleetHottestContainers").mockResolvedValue([
       row({ containerName: "tugra-hub-api-1", label: "hub-api", kind: "system", resourceId: undefined, cpu: 9, memUsed: 300 * 1024 * 1024 }),

@@ -21,6 +21,7 @@ import { useT } from "../../../i18n/provider";
 import { Btn, Card, LinkBtn } from "../../../components/ui";
 import { ListCard, ListRow } from "../../../components/list";
 import { ChartCard, MetricChart, Sparkline } from "../../../components/charts";
+import { HostIcons } from "../../../components/host-icons";
 import { TrendCell } from "../../../components/trend-cell";
 import { HottestContainersCard } from "../../../components/hottest-containers-card";
 import { statusLabel } from "../../../lib/status";
@@ -332,6 +333,7 @@ export default function DashboardPage() {
                   {busiest.map((r, i) => (
                     <ListRow key={r.server.id} index={i} href={`/servers/${r.server.id}`} style={{ padding: "10px 16px" }}>
                       <div style={{ flex: 1, minWidth: 0, fontWeight: 600, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.server.name}</div>
+                      <HostIcons server={r.server} />
                       <TrendCell row={trends.get(r.server.id)} cpuLabel={t("fleet.trendCpu")} memLabel={t("fleet.trendMem")} width={44} height={20} />
                       <span className="mono" style={{ fontSize: 12, fontWeight: 600, minWidth: 64, textAlign: "right", color: toneColor(metricTone(r.cpu)) }}>{t("dashboard.busiestCpu", { n: Math.round(r.cpu as number) })}</span>
                     </ListRow>

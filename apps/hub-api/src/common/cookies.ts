@@ -7,6 +7,8 @@ export const TG_REFRESH = "tg_refresh";
 export const TG_CSRF = "tg_csrf";
 // Short-lived browser binding for an in-flight OAuth login (the "state" is only valid in the browser that started it).
 export const TG_OAUTH_STATE = "tg_oauth_state";
+// The challenge of an in-flight passkey sign-in.
+export const TG_PASSKEY = "tg_passkey";
 
 const ACCESS_MAX_AGE = 15 * 60 * 1000; // 15 min (matches the access-JWT TTL)
 const REFRESH_MAX_AGE = 7 * 24 * 60 * 60 * 1000; // 7 days (matches the refresh-JWT TTL)
@@ -79,6 +81,7 @@ export function clearAuthCookies(res: CookieResponse): void {
   }
 }
 
+const PASSKEY_MAX_AGE = 5 * 60 * 1000; // matches the challenge TTL
 const OAUTH_STATE_MAX_AGE = 10 * 60 * 1000; // matches the state JWT TTL
 
 /**
@@ -90,6 +93,18 @@ const OAUTH_STATE_MAX_AGE = 10 * 60 * 1000; // matches the state JWT TTL
  */
 export function setOauthStateCookie(res: CookieResponse, nonce: string): void {
   res.cookie(TG_OAUTH_STATE, nonce, { ...sessionOpts(cookiesSecure()), maxAge: OAUTH_STATE_MAX_AGE });
+}
+
+/**
+ * Bind a passkey sign-in to the browser that asked for it: an answer made elsewhere, posted from another site, would otherwise sign the visitor
+ * in to somebody else's account.
+ */
+export function setPasskeyCookie(res: CookieResponse, challenge: string): void {
+  res.cookie(TG_PASSKEY, challenge, { ...sessionOpts(cookiesSecure()), maxAge: PASSKEY_MAX_AGE });
+}
+
+export function clearPasskeyCookie(res: CookieResponse): void {
+  res.clearCookie(TG_PASSKEY, { path: "/", sameSite: "lax", secure: cookiesSecure() });
 }
 
 export function clearOauthStateCookie(res: CookieResponse): void {

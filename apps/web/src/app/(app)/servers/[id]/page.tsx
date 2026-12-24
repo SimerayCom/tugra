@@ -55,6 +55,7 @@ import { useServerReconnect } from "../../../../hooks/useServerReconnect";
 import { MainIp, ServerAddresses } from "../../../../components/server-addresses";
 import { ipSourceKey } from "../../../../lib/server-addresses";
 import { PanelChips } from "../../../../components/panel-chips";
+import { providerName } from "../../../../lib/costs";
 import { serverDisplayName } from "../../../../lib/server-name";
 import { useStickToBottom } from "../../../../hooks/useStickToBottom";
 import { ScopedTeamBadge, useTeamContext } from "../../../../components/team-scope";
@@ -231,6 +232,7 @@ export default function ServerDetailPage() {
           {(server.os || server.arch || server.cpuCores || server.agentVersion) && (
             <Card style={{ padding: 16, display: "flex", gap: 28, flexWrap: "wrap" }}>
               <Info label={t("servers.os")} value={server.os ? `${server.os} ${server.osVersion ?? ""}`.trim() : "—"} />
+              {server.runsOn && <Info label={t("servers.runsOn")} value={providerName(server.runsOn) ?? "—"} />}
               <Info label={t("servers.arch")} value={server.arch ?? "—"} />
               <Info label={t("servers.kernel")} value={server.kernel ?? "—"} />
               <Info label={t("servers.agentVersion")} value={server.agentVersion ?? "—"} />

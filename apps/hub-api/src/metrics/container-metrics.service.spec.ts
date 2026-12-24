@@ -498,7 +498,8 @@ describe("ContainerMetricsService.hottest", () => {
       database: { findMany: jest.fn().mockResolvedValue([]) },
       containerLabel: { findMany: jest.fn().mockResolvedValue([]) },
     } as any;
-    return { svc: new ContainerMetricsService(prisma), queryRaw, prisma };
+    const catalog = { get: (slug: string) => (slug === "wordpress-mysql" ? { logo: "wordpress" } : undefined) } as any;
+    return { svc: new ContainerMetricsService(prisma, catalog), queryRaw, prisma };
   }
 
   it("queries ONCE in SQL, scoped to the given server ids, the 90s live window and the clamped LIMIT", async () => {
@@ -543,6 +544,26 @@ describe("ContainerMetricsService.hottest", () => {
     ]);
     expect(out[1]).toMatchObject({ label: "WordPress", kind: "app", resourceId: "app1", memUsed: 123456789012, netRx: 1, blkWrite: 4 });
     expect(JSON.stringify(out)).toContain("123456789012"); // no BigInt left → serializes
+  });
+
+  it("gives an app's and a database's row what its icon needs, and nothing more of them", async () => {
+    const { svc, prisma } = make([r({ containerName: "tugra_app1" }), r({ containerName: "tugra_app2" }), r({ containerName: "tugra_app3" }), r({ containerName: "tugra_db_d1" }), r({ containerName: "web" })]);
+    prisma.application.findMany.mockResolvedValue([
+      { id: "app1", name: "Cache", source: "IMAGE", image: "registry.example.com/library/redis:7", iconKey: null, iconUpdatedAt: null, templateSlug: null, domain: "cache.example.com" },
+      { id: "app2", name: "Shop", source: "GIT", image: "redis:7", iconKey: null, iconUpdatedAt: new Date(NOW), templateSlug: "ghost", domain: "shop.example.com" },
+      { id: "app3", name: "Blog", source: "COMPOSE", image: null, iconKey: "nginx", iconUpdatedAt: null, templateSlug: "wordpress-mysql", domain: "blog.example.com" },
+    ]);
+    prisma.database.findMany.mockResolvedValue([{ id: "d1", name: "main", engine: "POSTGRES", image: null, iconKey: null, iconUpdatedAt: null }]);
+    const out = await svc.hottest(servers);
+    expect(out.map((x) => x.icon)).toEqual([
+      { updatedAt: null, key: null, imageKey: "redis", brand: null, favicon: expect.stringMatching(/^[0-9a-f]{8}$/) },
+      { updatedAt: new Date(NOW).toISOString(), key: null, imageKey: null, brand: "ghost", favicon: expect.any(String) }, // built from git: its image says nothing
+      { updatedAt: null, key: "nginx", imageKey: null, brand: "wordpress", favicon: expect.any(String) }, // the logo is the catalog's
+      { updatedAt: null, key: null, imageKey: null, brand: "POSTGRES", favicon: null },
+      undefined,
+    ]);
+    expect(new Set(out.slice(0, 3).map((x) => x.icon?.favicon)).size).toBe(3); // follows the domain
+    expect(JSON.stringify(out)).not.toMatch(/registry\.example|shop\.example|blog\.example|cache\.example/);
   });
 
   it("names a foreign container from its stored labels, scoped to the returned rows", async () => {

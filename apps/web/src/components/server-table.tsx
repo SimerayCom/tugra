@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight, ChevronUp, ChevronsUpDown, Power, RefreshCw,
 import type { ServerView, ServerStatus, FleetTrendRow } from "../lib/types";
 import { MiniUsageBars } from "./mini-usage-bars";
 import { CapabilityBadges } from "./capability-badges";
+import { HostIcons } from "./host-icons";
 import { PanelChips } from "./panel-chips";
 import { TeamChip } from "./team-chip";
 import { latestTrendPoint } from "../lib/fleet-view";
@@ -305,6 +306,7 @@ export function ServerTable({
                             <TagChips tags={s.tags} />
                           </div>
                           <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>
+                            <HostIcons server={s} />
                             {s.hostname ?? "—"}
                             {s.agentVersion && (
                               <span data-agent-state={verState} data-tip={verState === "outdated" && agentTarget ? t("servers.agentOutdated", { from: s.agentVersion, to: agentTarget }) : verState === "current" ? t("servers.agentCurrent") : undefined} tabIndex={verState === "unknown" ? undefined : 0} style={{ marginLeft: 8, color: verState === "outdated" ? "var(--c-am)" : verState === "current" ? "var(--c-g)" : "var(--c-tx3)" }}>

@@ -180,6 +180,8 @@
   "diskRead": "Disk Read",
   "diskWrite": "Disk Write",
   "os": "OS",
+  "runsOn": "Runs on",
+  "runsOnProvider": "Runs on {name}",
   "arch": "Architecture",
   "kernel": "Kernel",
   "agentVersion": "Agent version",

@@ -10,6 +10,7 @@ import { statusLabel } from "../../lib/status";
 import { useT } from "../../i18n/provider";
 import { Btn, EmptyState, StatusPill } from "../ui";
 import { ErrorState } from "../error-state";
+import { HostIcons } from "../host-icons";
 import { ListCard, ListRow } from "../list";
 import { DashCard, SeeAll } from "./dash-card";
 
@@ -35,7 +36,12 @@ export function ServersCard({ rows, down, onRetry }: { rows: FleetRow[]; down: b
               <span style={logoBox}><Server size={18} color="var(--c-a)" aria-hidden /></span>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: 14, overflowWrap: "anywhere" }}>{s.name}</div>
-                {host && <div className="mono" title={t("dashboard.serverHostname", { name: host })} style={{ fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{host}</div>}
+                {(host || s.os || s.runsOn) && (
+                  <div className="mono" title={host ? t("dashboard.serverHostname", { name: host }) : undefined} style={{ fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>
+                    <HostIcons server={s} />
+                    {host}
+                  </div>
+                )}
               </div>
               <StatusPill label={statusLabel(t, s.status)} color={serverColor(s.status)} />
             </ListRow>
