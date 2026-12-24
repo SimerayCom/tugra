@@ -1,6 +1,7 @@
 {
   "title": "Out-of-band access",
   "desc": "Power, rescue and console straight from your cloud provider. These work even when this server's agent is offline or its operating system is down.",
+  "descPower": "Power straight from your cloud provider. It works even when this server's agent is offline or its operating system is down.",
   "provider": "Cloud server at {provider}: {name}",
   "credential": "Credential: {name}",
   "linkedBy": {
@@ -82,11 +83,12 @@
   },
   "link": {
     "title": "Link to a cloud server",
-    "desc": "This server is not linked to a cloud server. Link it to use power, rescue and console without the agent. Only the Hetzner Cloud is supported today.",
-    "button": "Link to Hetzner…",
+    "desc": "This server is not linked to a cloud server. Link it to switch its power without the agent. Works with Hetzner Cloud (also rescue and console) and Contabo.",
+    "button": "Link to a cloud server…",
     "dialogTitle": "Link {server} to a cloud server",
     "credential": "Cloud credential",
-    "noCredential": "No Hetzner credential in this team yet. Add one under Cloud providers first.",
+    "credentialOption": "{name} ({provider})",
+    "noCredential": "No Hetzner or Contabo credential in this team yet. Add one under Cloud providers first.",
     "pick": "Cloud server",
     "loading": "Reading the cloud servers…",
     "none": "This credential sees no cloud servers.",

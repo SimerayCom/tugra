@@ -121,6 +121,7 @@ import type {
   DiscoveredContainer,
   DiscoveredStack,
   CloudCredential,
+  ContaboLogin,
   OobActionResult,
   OobCandidate,
   OobConsoleResult,
@@ -1520,10 +1521,10 @@ export const api = {
   listCloudCredentials() {
     return apiFetch<CloudCredential[]>("/cloud-credentials");
   },
-  createCloudCredential(input: { teamId: string; name: string; provider: string; apiToken: string }) {
+  createCloudCredential(input: { teamId: string; name: string; provider: string; apiToken?: string; contabo?: ContaboLogin }) {
     return apiFetch<CloudCredential>("/cloud-credentials", { method: "POST", body: JSON.stringify(input) });
   },
-  updateCloudCredential(id: string, input: { name?: string; apiToken?: string }) {
+  updateCloudCredential(id: string, input: { name?: string; apiToken?: string; contabo?: ContaboLogin }) {
     return apiFetch<CloudCredential>(`/cloud-credentials/${id}`, { method: "PUT", body: JSON.stringify(input) });
   },
   testCloudCredential(id: string) {

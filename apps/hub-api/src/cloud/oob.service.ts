@@ -62,6 +62,7 @@ export class OobService {
       providerServerId: server.providerServerId ?? null,
       manual: server.providerManualLink,
       supported: false,
+      features: { rescue: false, console: false },
       credentialName: null,
       credentialMissing: false,
       canManage,
@@ -72,6 +73,7 @@ export class OobService {
     if (!server.provider || !server.providerServerId) return base;
     const client = this.providers.getOob(server.provider);
     base.supported = client !== null;
+    if (client) base.features = client.features;
     if (!server.cloudCredentialId) return { ...base, credentialMissing: true };
     const cred = await this.prisma.cloudCredential.findUnique({ where: { id: server.cloudCredentialId } });
     if (!cred) return { ...base, credentialMissing: true };
@@ -100,9 +102,10 @@ export class OobService {
   /** Enable the provider's rescue system. The one-time root password is returned here and nowhere else. */
   async enableRescue(userId: string, serverId: string): Promise<OobRescueResult> {
     const r = await this.resolve(userId, serverId);
+    const enable = r.client.enableRescue?.bind(r.client) ?? notOffered(r, "a rescue system");
     let rootPassword = "";
     const providerAction = await this.run(userId, r, "rescue.enable", {}, async () => {
-      const res = await r.client.enableRescue(r.token, r.providerServerId);
+      const res = await enable(r.token, r.providerServerId);
       rootPassword = res.rootPassword;
       return res.action;
     });
@@ -111,16 +114,18 @@ export class OobService {
 
   async disableRescue(userId: string, serverId: string): Promise<OobActionResult> {
     const r = await this.resolve(userId, serverId);
-    const providerAction = await this.run(userId, r, "rescue.disable", {}, () => r.client.disableRescue(r.token, r.providerServerId));
+    const disable = r.client.disableRescue?.bind(r.client) ?? notOffered(r, "a rescue system");
+    const providerAction = await this.run(userId, r, "rescue.disable", {}, () => disable(r.token, r.providerServerId));
     return { ok: true, action: "disable_rescue", providerAction };
   }
 
   /** Ask the provider for a console session. The URL and VNC password are returned once and valid for a minute. */
   async console(userId: string, serverId: string): Promise<OobConsoleResult> {
     const r = await this.resolve(userId, serverId);
+    const open = r.client.requestConsole?.bind(r.client) ?? notOffered(r, "a console");
     let session: { wssUrl: string; password: string; validForSeconds: number } = { wssUrl: "", password: "", validForSeconds: 0 };
     const providerAction = await this.run(userId, r, "console", {}, async () => {
-      const res = await r.client.requestConsole(r.token, r.providerServerId);
+      const res = await open(r.token, r.providerServerId);
       session = { wssUrl: res.wssUrl, password: res.password, validForSeconds: res.validForSeconds };
       return res.action;
     });
@@ -169,6 +174,7 @@ export class OobService {
       }
     }
     const { client, token, credentialName } = await this.credentialClient(server, body.cloudCredentialId);
+    if (tugraOwned && client.name !== server.provider) throw new ConflictException(`this server was provisioned at ${server.provider}; choose a credential of that provider`);
     let state;
     try {
       state = await client.getServerState(token, body.providerServerId);
@@ -267,6 +273,11 @@ export class OobService {
   }
 }
 
+/** Refuses before anything is audited or sent. */
+function notOffered(r: Resolved, what: string): never {
+  throw new BadRequestException({ statusCode: 400, message: `${r.client.name} does not offer ${what} through its API`, code: "oob_not_offered" });
+}
+
 /**
  * Provider failure -> an HTTP error a person can act on. Messages come from the provider's RESPONSE body (never the
  * request, so never the token). 401/403 are NOT passed through as such: they would read as "you are not logged in to
@@ -292,7 +303,7 @@ export function oobHttpError(provider: string, e: unknown, mutating = false): Ht
   }
   if (status === 0) return new HttpException(body(502, "oob_provider_unreachable", `${provider} api unreachable`), 502);
   if (status === 401 || (status === 403 && code !== "maintenance")) {
-    return new HttpException(body(424, "oob_credential_rejected", `${provider} rejected the stored API token (it needs Read & Write access); update it under Cloud providers`), 424);
+    return new HttpException(body(424, "oob_credential_rejected", `${provider} rejected the stored ${provider === "contabo" ? "API login" : "API token (it needs Read & Write access)"}; update it under Cloud providers`), 424);
   }
   if (status === 403) return new HttpException(body(503, "oob_provider_maintenance", msg), 503);
   if (status === 404) return new HttpException(body(409, "oob_provider_server_missing", `the server no longer exists at ${provider} (or belongs to another project); link it again`), 409);

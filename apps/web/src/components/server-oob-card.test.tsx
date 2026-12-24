@@ -51,7 +51,7 @@ describe("visibility", () => {
   it("offers the link (and only the link) to a writer when there is no cloud link", async () => {
     stub(status({ linked: false, provider: null, providerServerId: null, state: null }));
     wrap(card());
-    expect(await screen.findByRole("button", { name: /Link to Hetzner/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Link to a cloud server/ })).toBeTruthy();
     expect(screen.queryByTestId("oob-actions")).toBeNull();
   });
 
@@ -61,6 +61,15 @@ describe("visibility", () => {
     const state = await screen.findByTestId("oob-state");
     expect(state.textContent).toContain("Power: Running");
     for (const name of ["Power on", "Shut down", "Hard reboot", "Power off", "Enable rescue", "Open console"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+  });
+
+  it("a provider that offers power only shows no rescue or console, and an older hub still shows all", async () => {
+    stub(status({ provider: "contabo", manual: true, features: { rescue: false, console: false } }));
+    wrap(card());
+    await screen.findByTestId("oob-actions");
+    for (const name of ["Power on", "Shut down", "Hard reboot", "Power off"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+    for (const name of ["Enable rescue", "Disable rescue", "Open console"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.getByText(/Cloud server at Contabo: web-1-cloud/)).toBeTruthy();
   });
 
   it("a member without the operator role sees the status but no action buttons", async () => {
@@ -198,10 +207,10 @@ describe("linking an existing server", () => {
     vi.spyOn(api, "oobCandidates").mockResolvedValue([cand({}), cand({ providerServerId: "77", name: "db", matchesIp: false }), cand({ providerServerId: "88", name: "taken-vm", taken: true, matchesIp: false })]);
     const link = vi.spyOn(api, "oobLink").mockResolvedValue(status());
     wrap(card());
-    fireEvent.click(await screen.findByRole("button", { name: /Link to Hetzner/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Link to a cloud server/ }));
     const dlg = await screen.findByRole("dialog");
     await waitFor(() => expect(within(dlg).getAllByRole("radio")).toHaveLength(3));
-    expect(within(dlg).getAllByRole("option").map((o) => o.textContent)).toEqual(["prod"]);
+    expect(within(dlg).getAllByRole("option").map((o) => o.textContent)).toEqual(["prod (Hetzner)"]);
     expect(within(dlg).getByText("Same public IP")).toBeTruthy();
     expect((within(dlg).getAllByRole("radio")[2] as HTMLInputElement).disabled).toBe(true); // already linked elsewhere
     const confirm = within(dlg).getByRole("button", { name: "Link" }) as HTMLButtonElement;
@@ -217,7 +226,7 @@ describe("linking an existing server", () => {
     vi.spyOn(api, "oobCandidates").mockResolvedValue([cand({ providerServerId: "77", name: "db", matchesIp: false })]);
     const link = vi.spyOn(api, "oobLink").mockResolvedValue(status());
     wrap(card());
-    fireEvent.click(await screen.findByRole("button", { name: /Link to Hetzner/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Link to a cloud server/ }));
     const dlg = await screen.findByRole("dialog");
     fireEvent.click(await within(dlg).findByRole("radio"));
     expect(within(dlg).getByText(/We cannot prove this is the same machine/)).toBeTruthy();
@@ -234,8 +243,8 @@ describe("linking an existing server", () => {
     vi.spyOn(api, "listCloudCredentials").mockResolvedValue([]);
     vi.spyOn(api, "getServer").mockResolvedValue({ id: "s1", teamId: "t1" } as never);
     wrap(card());
-    fireEvent.click(await screen.findByRole("button", { name: /Link to Hetzner/ }));
-    expect(await screen.findByText(/No Hetzner credential in this team yet/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /Link to a cloud server/ }));
+    expect(await screen.findByText(/No Hetzner or Contabo credential in this team yet/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Link" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

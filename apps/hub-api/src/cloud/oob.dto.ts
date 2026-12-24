@@ -43,8 +43,10 @@ export const OobStatusSchema = z.object({
   providerServerId: z.string().nullable(),
   /** true = linked by hand (Tugra did not create the VM and never destroys it). */
   manual: z.boolean(),
-  /** The linked provider has an out-of-band client (Hetzner today). */
+  /** The linked provider has an out-of-band client (Hetzner, Contabo). */
   supported: z.boolean(),
+  /** What that provider offers besides power. */
+  features: z.object({ rescue: z.boolean(), console: z.boolean() }),
   credentialName: z.string().nullable(),
   /** The server still names a provider VM but its credential was deleted: link it again. */
   credentialMissing: z.boolean(),

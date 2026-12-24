@@ -5,6 +5,7 @@ import { HetznerApiClient, HetznerApiError } from "./providers/hetzner.client";
 import { CloudProviderFactory } from "./providers/provider-factory.service";
 import { DigitalOceanApiClient } from "./providers/digitalocean.client";
 import { VultrApiClient } from "./providers/vultr.client";
+import { ContaboApiClient } from "./providers/contabo.client";
 import { FAKE_CONSOLE_PASSWORD, FAKE_CONSOLE_URL, FAKE_ROOT_PASSWORD, FakeHetznerApi } from "./testing/fake-hetzner-api";
 import { REQUIRE_SCOPES } from "../api-tokens/require-scopes.decorator";
 import { IdempotencyInterceptor } from "../common/idempotency.interceptor";
@@ -57,7 +58,7 @@ function make(over: { server?: Partial<typeof baseServer> | null; cred?: unknown
     }),
     membershipPermissions: jest.fn().mockResolvedValue(over.perms === null ? null : perms),
   };
-  const providers = new CloudProviderFactory(new HetznerApiClient(), new DigitalOceanApiClient(), new VultrApiClient());
+  const providers = new CloudProviderFactory(new HetznerApiClient(), new DigitalOceanApiClient(), new VultrApiClient(), new ContaboApiClient());
   const svc = new OobService(prisma as unknown as PrismaService, access as unknown as TeamAccessService, audit as unknown as AuditService, crypto as unknown as CryptoService, providers);
   return { svc, api, prisma, audit, crypto, access, order };
 }
@@ -457,5 +458,36 @@ describe("OobController route gates", () => {
     expect(svc.status).toHaveBeenCalledWith("u1", "s1");
     expect(svc.power).toHaveBeenCalledWith("u1", "s1", { action: "reboot", confirmName: "web-1" });
     expect(svc.candidates).toHaveBeenCalledWith("u1", "s1", "cc1");
+  });
+});
+
+it("a server Tugra provisioned is not re-attached through another provider's credential", async () => {
+  const { svc, prisma, api } = make({ server: { cloudCredentialId: null }, cred: { ...cred, provider: "contabo" } });
+  api.uninstall();
+  await expect(svc.link("u1", "s1", { cloudCredentialId: "cc1", providerServerId: "42", confirmProviderName: "web-1" })).rejects.toThrow("provisioned at hetzner");
+  expect(prisma.server.update).not.toHaveBeenCalled();
+});
+
+describe("OobService with a provider that offers power only", () => {
+  const original = global.fetch;
+  afterEach(() => {
+    global.fetch = original;
+  });
+  it("says so, switches power, and refuses rescue and console before anything is audited or sent", async () => {
+    const login = JSON.stringify({ clientId: "a", clientSecret: "b", apiUser: "c", apiPassword: "d" });
+    const { svc, audit, api } = make({ server: { provider: "contabo", providerManualLink: true }, cred: { ...cred, provider: "contabo", apiTokenEnc: "enc:" + login } });
+    api.uninstall();
+    const sent: string[] = [];
+    global.fetch = jest.fn(async (url: string) => {
+      sent.push(url);
+      return new Response(JSON.stringify(url.includes("auth.contabo") ? { access_token: "t", expires_in: 300 } : { data: [{ instanceId: 42, name: "vmi42", status: "running" }] }));
+    }) as never;
+    expect(await svc.status("u1", "s1")).toMatchObject({ linked: true, supported: true, features: { rescue: false, console: false }, state: { name: "vmi42", status: "running" } });
+    await expect(svc.power("u1", "s1", { action: "reboot" })).rejects.toMatchObject({ response: { code: "oob_confirm_mismatch" } });
+    await svc.power("u1", "s1", { action: "reboot", confirmName: "web-1" });
+    expect(sent.at(-1)).toBe("https://api.contabo.com/v1/compute/instances/42/actions/restart");
+    const [before, audited] = [sent.length, audit.log.mock.calls.length];
+    for (const call of [svc.enableRescue("u1", "s1"), svc.disableRescue("u1", "s1"), svc.console("u1", "s1")]) await expect(call).rejects.toMatchObject({ status: 400, response: { code: "oob_not_offered" } });
+    expect([sent.length, audit.log.mock.calls.length]).toEqual([before, audited]);
   });
 });

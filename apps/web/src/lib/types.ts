@@ -607,12 +607,21 @@ export interface OobProviderState {
   publicIpv4: string | null;
   publicIpv6: string | null;
 }
+/** Contabo signs in with four values instead of one token. */
+export interface ContaboLogin {
+  clientId: string;
+  clientSecret: string;
+  apiUser: string;
+  apiPassword: string;
+}
 export interface OobStatus {
   linked: boolean;
   provider: string | null;
   providerServerId: string | null;
   manual: boolean; // linked by hand (Tugra did not create the VM and never destroys it)
   supported: boolean;
+  /** What the provider offers besides power; an older hub (Hetzner only) does not say. */
+  features?: { rescue: boolean; console: boolean };
   credentialName: string | null;
   credentialMissing: boolean;
   canManage: boolean;

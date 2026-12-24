@@ -580,7 +580,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "get_server_oob",
     description:
-      "A server's out-of-band (cloud provider) link and live provider state: whether it is linked to a cloud server (Hetzner), its power status (running, off, ...), whether rescue mode is armed and whether the provider has it locked. Works while the server's agent is offline. Read-only. The rescue root password and the provider console are NOT available through MCP (their one-time secrets must not enter a model's context): use the panel or `tugra servers oob-rescue` / `oob-console`.",
+      "A server's out-of-band (cloud provider) link and live provider state: whether it is linked to a cloud server (Hetzner, Contabo), its power status (running, off, ...), whether rescue mode is armed and whether the provider has it locked. Works while the server's agent is offline. Read-only. The rescue root password and the provider console are NOT available through MCP (their one-time secrets must not enter a model's context): use the panel or `tugra servers oob-rescue` / `oob-console`.",
     scope: "read",
     inputSchema: idSchema,
     execute: (d, userId, a) => d.oob.status(userId, reqStr(a, "id")),

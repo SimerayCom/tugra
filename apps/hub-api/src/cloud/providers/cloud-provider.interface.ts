@@ -12,15 +12,19 @@ export interface CloudServerCreateResult {
   publicIpv6: string | null;
 }
 
+/** A provider account whose credential can be checked. */
+export interface CloudAccount {
+  readonly name: string;
+  /** True when the token authenticates; false on 401/403; throws on other/network errors. */
+  verifyToken(token: string): Promise<{ valid: boolean }>;
+}
+
 /**
  * A cloud provider (Hetzner in v1; DigitalOcean/Vultr later). Every method takes the API token
  * EXPLICITLY — it is never stored on the instance — and no method interpolates the token into a
  * thrown/logged message (a leaked exception must never reveal the credential from request headers).
  */
-export interface CloudProvider {
-  readonly name: string;
-  /** True when the token authenticates; false on 401/403; throws on other/network errors. */
-  verifyToken(token: string): Promise<{ valid: boolean }>;
+export interface CloudProvider extends CloudAccount {
   createServer(token: string, opts: CloudServerCreateOpts): Promise<CloudServerCreateResult>;
   /** Idempotent — an already-gone (404) VM resolves normally (best-effort teardown). */
   destroyServer(token: string, providerServerId: string): Promise<void>;
@@ -67,20 +71,27 @@ export interface ConsoleSession {
   validForSeconds: number;
 }
 
+/** What a provider's API offers besides power. */
+export interface OobFeatures {
+  rescue: boolean;
+  console: boolean;
+}
+
 /**
- * Providers that can act on a VM without its agent: power, rescue, console. Same contract as CloudProvider
- * (the token is an explicit argument, never kept, never in a thrown message). Hetzner is the first.
+ * Providers that can act on a VM without its agent: power, and rescue and console where `features` says so. Same contract
+ * as CloudProvider (the token is an explicit argument, never kept, never in a thrown message). Hetzner and Contabo.
  */
 export interface CloudOobProvider {
   readonly name: string;
+  readonly features: OobFeatures;
   /** Read one VM. A 404 throws (the VM is gone or belongs to another project). */
   getServerState(token: string, providerServerId: string): Promise<ProviderServerState>;
   /** The VMs of the token's project (first pages only: bounded). */
   listServers(token: string): Promise<ProviderServerState[]>;
   power(token: string, providerServerId: string, action: OobPowerAction): Promise<ProviderActionResult>;
-  enableRescue(token: string, providerServerId: string): Promise<EnableRescueResult>;
-  disableRescue(token: string, providerServerId: string): Promise<ProviderActionResult>;
-  requestConsole(token: string, providerServerId: string): Promise<ConsoleSession>;
+  enableRescue?(token: string, providerServerId: string): Promise<EnableRescueResult>;
+  disableRescue?(token: string, providerServerId: string): Promise<ProviderActionResult>;
+  requestConsole?(token: string, providerServerId: string): Promise<ConsoleSession>;
 }
 
 /** A provider plan (server type) with the resources it offers; the disk of an existing VM never shrinks. */

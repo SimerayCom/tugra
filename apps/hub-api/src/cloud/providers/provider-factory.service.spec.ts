@@ -3,12 +3,14 @@ import { CloudProviderFactory } from "./provider-factory.service";
 import { HetznerApiClient } from "./hetzner.client";
 import { DigitalOceanApiClient } from "./digitalocean.client";
 import { VultrApiClient } from "./vultr.client";
+import { ContaboApiClient } from "./contabo.client";
 
 describe("CloudProviderFactory", () => {
   const hetzner = new HetznerApiClient();
   const digitalocean = new DigitalOceanApiClient();
   const vultr = new VultrApiClient();
-  const factory = new CloudProviderFactory(hetzner, digitalocean, vultr);
+  const contabo = new ContaboApiClient();
+  const factory = new CloudProviderFactory(hetzner, digitalocean, vultr, contabo);
 
   it("returns the matching client per provider", () => {
     expect(factory.get("hetzner")).toBe(hetzner);
@@ -26,7 +28,16 @@ describe("CloudProviderFactory", () => {
     expect(factory.getPlans("digitalocean")).toBeNull();
     expect(factory.getPlans("vultr")).toBeNull();
   });
+  it("contabo: an account and power, but nothing that orders, prices or deletes a server", () => {
+    expect(factory.getAccount("contabo")).toBe(contabo);
+    expect(factory.getAccount("hetzner")).toBe(hetzner);
+    expect(factory.getOob("contabo")).toBe(contabo);
+    expect(factory.getOob("vultr")).toBeNull();
+    expect(() => factory.get("contabo")).toThrow(BadRequestException);
+    expect([factory.getPlans("contabo"), factory.getPrices("contabo")]).toEqual([null, null]);
+  });
   it("BadRequest for an unknown provider", () => {
     expect(() => factory.get("aws")).toThrow(BadRequestException);
+    expect(() => factory.getAccount("aws")).toThrow(BadRequestException);
   });
 });

@@ -48,6 +48,36 @@ describe("CloudCredentialsPage", () => {
     ]);
     wrap(<CloudCredentialsPage />);
     await waitFor(() => expect(screen.getByText("hz-prod")).toBeTruthy());
-    expect(screen.getByText("hetzner")).toBeTruthy();
+    expect(screen.getAllByText("Hetzner").some((e) => e.tagName !== "OPTION")).toBe(true);
+  });
+
+  it("asks for Contabo's four values, and changes them all or none", async () => {
+    const list = vi.spyOn(api, "listCloudCredentials").mockResolvedValue([]);
+    const createSpy = vi.spyOn(api, "createCloudCredential").mockResolvedValue({ id: "cc1" } as never);
+    wrap(<CloudCredentialsPage />);
+    fireEvent.change(await screen.findByLabelText("Provider"), { target: { value: "contabo" } });
+    expect(screen.queryByLabelText("API token")).toBeNull();
+    const values = { "Client ID": "INT-1", "Client secret": "cs", "API user": "me@example.com", "API password": "pw" };
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "vps" } });
+    const add = screen.getByRole("button", { name: "Add provider" }) as HTMLButtonElement;
+    for (const [label, value] of Object.entries(values)) {
+      expect(add.disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    for (const label of ["Client secret", "API password"]) expect(screen.getByLabelText(label).getAttribute("type")).toBe("password");
+    list.mockResolvedValue([{ id: "cc1", name: "vps", teamId: "t1", provider: "contabo", createdAt: "2026-12-24", canWrite: true }]);
+    fireEvent.click(add);
+    const contabo = { clientId: "INT-1", clientSecret: "cs", apiUser: "me@example.com", apiPassword: "pw" };
+    await waitFor(() => expect(createSpy).toHaveBeenCalledWith({ name: "vps", teamId: "t1", provider: "contabo", contabo }));
+
+    const update = vi.spyOn(api, "updateCloudCredential").mockResolvedValue({ id: "cc1" } as never);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false); // a new name alone is fine
+    fireEvent.change(document.getElementById("cc-cc1-clientSecret")!, { target: { value: "new" } });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(document.getElementById("cc-cc1-clientSecret")!, { target: { value: "" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(update).toHaveBeenCalledWith("cc1", { name: "vps" }));
   });
 });

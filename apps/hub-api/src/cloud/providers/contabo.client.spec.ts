@@ -1,0 +1,123 @@
+import { ContaboApiClient, ContaboApiError, parseLogin } from "./contabo.client";
+
+const LOGIN = { clientId: "INT-1", clientSecret: "cl-secret", apiUser: "ops@example.com", apiPassword: "pw&=+ 1" };
+const CRED = JSON.stringify(LOGIN);
+const instance = (over: object = {}) => ({ instanceId: 100, name: "vmi100", displayName: "", status: "running", ipConfig: { v4: { ip: "203.0.113.10" }, v6: { ip: "2001:db8::1" } }, ...over });
+
+type Answer = { status?: number; body?: unknown } | Error;
+/** Answers sign-ins and API calls in order; the last answer of each repeats. */
+function serve(api: Answer[], signIns: Answer[] = [{ body: { access_token: "at-1", expires_in: 300 } }]) {
+  const calls: { method: string; url: string; headers: Record<string, string>; body?: string }[] = [];
+  const next = (list: Answer[]) => (list.length > 1 ? list.shift()! : list[0]);
+  global.fetch = jest.fn(async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
+    calls.push({ url, ...init });
+    const a = next(url.startsWith("https://auth.contabo.com/") ? signIns : api);
+    if (a instanceof Error) throw a;
+    return new Response(JSON.stringify(a.body ?? {}), { status: a.status ?? 200 });
+  }) as never;
+  return { calls, auth: () => calls.filter((c) => c.url.startsWith("https://auth.")), api: () => calls.filter((c) => c.url.startsWith("https://api.")) };
+}
+
+describe("ContaboApiClient", () => {
+  const original = global.fetch;
+  afterEach(() => {
+    global.fetch = original;
+    jest.restoreAllMocks();
+  });
+
+  it("trades the login for a token once and sends it, with a request id, on every call", async () => {
+    const s = serve([{ body: { data: [instance()] } }]);
+    const c = new ContaboApiClient();
+    await Promise.all([c.getServerState(CRED, "100"), c.getServerState(CRED, "100")]);
+    await c.getServerState(CRED, "100");
+    expect(s.auth()).toHaveLength(1);
+    expect(Object.fromEntries(new URLSearchParams(s.auth()[0].body))).toEqual({ client_id: "INT-1", client_secret: "cl-secret", username: "ops@example.com", password: "pw&=+ 1", grant_type: "password" });
+    expect(s.api()).toHaveLength(3);
+    for (const r of s.api()) {
+      expect(r.url).toBe("https://api.contabo.com/v1/compute/instances/100");
+      expect(r.headers.authorization).toBe("Bearer at-1");
+      expect(r.headers["x-request-id"]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4/);
+    }
+    await c.getServerState(JSON.stringify({ ...LOGIN, clientId: "INT-2" }), "100"); // another account never gets this one's token
+    expect(s.auth()).toHaveLength(2);
+  });
+
+  it("signs in again when the token has run out, by the clock or by Contabo's word", async () => {
+    const now = jest.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const s = serve([{ body: { data: [instance()] } }]);
+    const c = new ContaboApiClient();
+    await c.getServerState(CRED, "100");
+    now.mockReturnValue(1_000_000 + 271_000); // 300 s less the margin
+    await c.getServerState(CRED, "100");
+    expect(s.auth()).toHaveLength(2);
+
+    const again = serve([{ status: 401 }, { body: {} }]);
+    await expect(new ContaboApiClient().power(CRED, "100", "power_on")).resolves.toMatchObject({ command: "start" });
+    expect([again.auth().length, again.api().length]).toEqual([2, 2]);
+
+    const refused = serve([{ status: 401 }]);
+    await expect(new ContaboApiClient().power(CRED, "100", "power_on")).rejects.toMatchObject({ status: 401 });
+    expect(refused.api()).toHaveLength(2); // and no further
+  });
+
+  it("verifies the login against Contabo, not against a kept token", async () => {
+    const s = serve([{ body: { data: [] } }], [{ body: { access_token: "a", expires_in: 300 } }, { status: 401, body: { error: "invalid_grant" } }, { status: 503 }]);
+    const c = new ContaboApiClient();
+    expect(await c.verifyToken(CRED)).toEqual({ valid: true });
+    expect(await c.verifyToken(CRED)).toEqual({ valid: false });
+    await expect(c.verifyToken(CRED)).rejects.toMatchObject({ status: 503 }); // down is not wrong
+    expect(await c.verifyToken("not json")).toEqual({ valid: false });
+    expect(await c.verifyToken(JSON.stringify({ ...LOGIN, apiPassword: "" }))).toEqual({ valid: false });
+    expect(s.auth()).toHaveLength(3);
+  });
+
+  it("reads every page of servers, in the panel's words", async () => {
+    const s = serve([
+      { body: { data: [instance({ displayName: "shop" }), instance({ instanceId: 101, status: "stopped", ipConfig: null })], _pagination: { totalPages: 2 } } },
+      { body: { data: [instance({ instanceId: 102, status: "rescue" }), instance({ instanceId: 103, status: "pending_payment" }), instance({ instanceId: 104, status: "installing" }), {}], _pagination: { totalPages: 2 } } },
+    ]);
+    const list = await new ContaboApiClient().listServers(CRED);
+    expect(list.map((x) => [x.providerServerId, x.name, x.status, x.rescueEnabled])).toEqual([
+      ["100", "shop", "running", false], ["101", "vmi100", "off", false], ["102", "vmi100", "running", true], ["103", "vmi100", "pending_payment", false], ["104", "vmi100", "initializing", false],
+    ]);
+    expect(list[0]).toMatchObject({ publicIpv4: "203.0.113.10", publicIpv6: "2001:db8::1" });
+    expect(list[1]).toMatchObject({ publicIpv4: null, publicIpv6: null });
+    expect(s.api().map((r) => new URL(r.url).search)).toEqual(["?page=1&size=100", "?page=2&size=100"]);
+  });
+
+  it.each([["power_on", "start"], ["power_off", "stop"], ["reboot", "restart"], ["shutdown", "shutdown"]] as const)("%s is Contabo's %s", async (action, word) => {
+    const s = serve([{ status: 201, body: { data: [{ action: word }] } }]);
+    await new ContaboApiClient().power(CRED, "100", action);
+    expect(s.api().map((r) => [r.method, new URL(r.url).pathname])).toEqual([["POST", `/v1/compute/instances/100/actions/${word}`]]);
+  });
+
+  it("an action that got no answer is not sent twice, and an odd id never reaches the URL", async () => {
+    const s = serve([new Error("socket hang up cl-secret")]);
+    await expect(new ContaboApiClient().power(CRED, "100", "reboot")).rejects.toMatchObject({ status: 0, message: "contabo api unreachable" });
+    expect(s.api()).toHaveLength(1);
+    for (const id of ["1/../2", "", "0", "a"]) await expect(new ContaboApiClient().power(CRED, id, "reboot")).rejects.toMatchObject({ status: 422 });
+    expect(s.api()).toHaveLength(1);
+  });
+
+  it("a failed sign-in is not kept, and says that nothing was sent", async () => {
+    const aborted = jest.spyOn(AbortSignal.prototype, "aborted", "get").mockReturnValue(true);
+    const s = serve([{ body: { data: [instance()] } }], [new Error("timeout"), { body: { access_token: "at-2", expires_in: 300 } }]);
+    const c = new ContaboApiClient();
+    await expect(c.power(CRED, "100", "reboot")).rejects.toMatchObject({ status: 0, timedOut: false });
+    expect(s.api()).toHaveLength(0);
+    aborted.mockRestore();
+    await expect(c.getServerState(CRED, "100")).resolves.toMatchObject({ providerServerId: "100" });
+    expect(s.auth()).toHaveLength(2);
+  });
+
+  it("passes on what Contabo says, without the login or the token", async () => {
+    serve([{ status: 409, body: { message: "busy at-1 cl-secret pw&=+ 1" } }]);
+    const e = await new ContaboApiClient().power(CRED, "100", "reboot").catch((x: ContaboApiError) => x);
+    expect(e).toMatchObject({ status: 409, message: "contabo: busy [redacted] [redacted] [redacted]" });
+  });
+
+  it("reads only a complete login", () => {
+    expect(parseLogin(CRED)).toEqual(LOGIN);
+    for (const bad of ["", "null", "[]", "{}", JSON.stringify({ ...LOGIN, clientId: 7 })]) expect(parseLogin(bad)).toBeNull();
+  });
+});

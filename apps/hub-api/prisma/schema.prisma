@@ -1336,8 +1336,8 @@ model CloudCredential {
   team        Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
   teamId      String
   name        String
-  provider    String // "hetzner" | "digitalocean" | "vultr" — only "hetzner" has a client in v1
-  apiTokenEnc String // encrypted cloud API token — never returned/logged
+  provider    String // "hetzner" | "digitalocean" | "vultr" | "contabo"
+  apiTokenEnc String // encrypted cloud API token (contabo: its sign-in values as JSON) — never returned/logged
   servers     Server[]
   createdAt   DateTime @default(now())
 

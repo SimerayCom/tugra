@@ -23,6 +23,12 @@ interface CloudCredentialRow {
   createdAt: Date;
 }
 
+/** What is stored for a credential: the provider's token, or Contabo's four sign-in values as JSON (see ContaboApiClient). */
+function secretOf(provider: string, dto: Pick<UpdateCloudCredentialInput, "apiToken" | "contabo">): string | undefined {
+  if (provider !== "contabo") return dto.apiToken;
+  return dto.contabo && JSON.stringify(dto.contabo);
+}
+
 /**
  * Team-scoped cloud-provider API credentials (mirrors RegistriesService). The API token is verified
  * against the provider BEFORE it is encrypted+persisted, and is NEVER returned by any view.
@@ -56,13 +62,15 @@ export class CloudCredentialsService {
 
   async create(userId: string, dto: CreateCloudCredentialInput): Promise<CloudCredentialView> {
     await this.access.requirePermission(userId, dto.teamId, "integrations");
-    await this.verify(dto.provider, dto.apiToken); // verify BEFORE persisting anything
+    const secret = secretOf(dto.provider, dto);
+    if (!secret) throw new BadRequestException("the credential is missing");
+    await this.verify(dto.provider, secret); // verify BEFORE persisting anything
     const r = await this.prisma.cloudCredential.create({
       data: {
         teamId: dto.teamId,
         name: dto.name,
         provider: dto.provider,
-        apiTokenEnc: this.crypto.encrypt(dto.apiToken),
+        apiTokenEnc: this.crypto.encrypt(secret),
       },
     });
     await this.audit.log({ actor: userId, action: "cloud_credential.create", target: r.id, meta: { provider: dto.provider } });
@@ -73,13 +81,15 @@ export class CloudCredentialsService {
     const existing = await this.prisma.cloudCredential.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException("cloud credential not found");
     await this.access.requirePermission(userId, existing.teamId, "integrations");
-    if (dto.apiToken) await this.verify(existing.provider, dto.apiToken); // re-verify a new token before storing it
+    const secret = secretOf(existing.provider, dto);
+    if (!secret && (dto.apiToken || dto.contabo)) throw new BadRequestException(`that is not how ${existing.provider} signs in`);
+    if (secret) await this.verify(existing.provider, secret); // re-verify a new token before storing it
     const r = await this.prisma.cloudCredential.update({
       where: { id },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         // Only re-encrypt the token when a new one is supplied (write-only field).
-        ...(dto.apiToken ? { apiTokenEnc: this.crypto.encrypt(dto.apiToken) } : {}),
+        ...(secret ? { apiTokenEnc: this.crypto.encrypt(secret) } : {}),
       },
     });
     await this.audit.log({ actor: userId, action: "cloud_credential.update", target: id });
@@ -105,7 +115,7 @@ export class CloudCredentialsService {
   }
 
   private async verify(provider: string, token: string): Promise<void> {
-    const { valid } = await this.providers.get(provider).verifyToken(token);
+    const { valid } = await this.providers.getAccount(provider).verifyToken(token);
     if (!valid) throw new BadRequestException("the cloud provider rejected this API token");
   }
 }

@@ -89,6 +89,7 @@ interface HetznerServer {
 @Injectable()
 export class HetznerApiClient implements CloudProvider, CloudOobProvider, CloudPlanProvider {
   readonly name = "hetzner";
+  readonly features = { rescue: true, console: true };
 
   /** GET /locations — cheapest authenticated call. 200 → valid; 401/403 → invalid (not a throw). */
   async verifyToken(token: string): Promise<{ valid: boolean }> {

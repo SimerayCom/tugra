@@ -4,7 +4,8 @@ When a server is dead (the operating system hangs, the agent is offline, SSH is 
 server that runs on a cloud VM, Tugra can still act **through the cloud provider's API** with the team's stored
 credential: power it on or off, hard-reset it, arm the provider's rescue system and open the provider's console.
 
-Today this works for **Hetzner Cloud**. DigitalOcean and Vultr credentials still provision servers only.
+This works for **Hetzner Cloud** (everything below) and for **Contabo** (power only). DigitalOcean and Vultr credentials
+still provision servers only.
 
 ## What you get
 
@@ -46,7 +47,7 @@ A link is three things on the server: provider, the provider's server id and the
 
 - **Provisioned by Tugra** (Servers, New, Hetzner): linked automatically at provision time. Deleting such a server can
   also destroy the VM (opt-in checkbox), as before.
-- **An existing server**: open its Out-of-band card, choose **Link to Hetzner**, pick the team's Hetzner credential, then
+- **An existing server**: open its Out-of-band card, choose **Link to a cloud server**, pick the team's credential, then
   the cloud server it runs on. Tugra reads that cloud server first and compares its public IPv4 with the server's. If
   they match, linking is one click. If they do not match, or this server's IP is not known yet (for example behind a
   floating IP), you must type the cloud server's name to confirm it is the same machine, because a wrong link would power
@@ -68,6 +69,17 @@ decrypted for one call and dropped; it never appears in a log, an error message 
 `enable_rescue` (body `{"type":"linux64"}`), `disable_rescue`, `request_console`. Tugra's "hard reboot" is Hetzner's
 `reset`; Hetzner's own `reboot` is a soft ACPI reboot and is not used.
 
+## Contabo
+
+Contabo signs in with four values instead of one token: client id, client secret, API user and API password, shown in its
+control panel under Account, Security, API. Add them under **Cloud providers**; they are encrypted together. For a call the
+hub trades them at `https://auth.contabo.com` for a short-lived access token, which it keeps in memory only.
+
+Endpoints used on `https://api.contabo.com/v1`: `GET /compute/instances`, `GET /compute/instances/{id}` and
+`POST /compute/instances/{id}/actions/` `start`, `stop`, `restart`, `shutdown`. Contabo confirms that it took the order, not
+that it was carried out: read the state again after a moment. Tugra never orders a server at Contabo and never cancels
+one, because both change a paid contract. Rescue and console are not offered: use Contabo's own control panel for them.
+
 ## Errors you may see
 
 | Message (code) | Meaning |
@@ -77,6 +89,7 @@ decrypted for one call and dropped; it never appears in a log, an error message 
 | `the server no longer exists at ...` (409, `oob_provider_server_missing`) | The link is stale (VM deleted, or another project). Link it again. |
 | `... is rate limiting requests` (429) | Hetzner allows 3600 requests per hour per project. |
 | `... did not answer in time` (504, `oob_provider_timeout`) | The request timed out. For an action the provider may still have carried it out: check the server's state before trying again. |
+| `does not offer ... through its API` (400, `oob_not_offered`) | The provider has power control only (Contabo). |
 | `not linked` (409, `oob_not_linked`) | Link the server first. |
 | `confirmation name does not match` (400) | The typed name is not the server's exact name. |
 

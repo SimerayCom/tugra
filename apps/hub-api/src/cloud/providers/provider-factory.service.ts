@@ -1,8 +1,9 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
-import type { CloudOobProvider, CloudPlanProvider, CloudPriceReader, CloudProvider } from "./cloud-provider.interface";
+import type { CloudAccount, CloudOobProvider, CloudPlanProvider, CloudPriceReader, CloudProvider } from "./cloud-provider.interface";
 import { HetznerApiClient } from "./hetzner.client";
 import { DigitalOceanApiClient } from "./digitalocean.client";
 import { VultrApiClient } from "./vultr.client";
+import { ContaboApiClient } from "./contabo.client";
 
 /** Maps a provider name → its client. A new provider is added purely by implementing its client +
  *  extending this switch (plus its curated catalog in provider-catalogs.ts). */
@@ -12,6 +13,7 @@ export class CloudProviderFactory {
     private readonly hetzner: HetznerApiClient,
     private readonly digitalocean: DigitalOceanApiClient,
     private readonly vultr: VultrApiClient,
+    private readonly contabo: ContaboApiClient,
   ) {}
 
   get(provider: string): CloudProvider {
@@ -21,9 +23,15 @@ export class CloudProviderFactory {
     throw new BadRequestException(`provider not yet supported: ${provider}`);
   }
 
-  /** The provider's out-of-band client (power / rescue / console), or null when it has none yet. Hetzner only
-   *  for now; DigitalOcean and Vultr stay provisioning-only until their console/rescue APIs are verified. */
+  /** The client that checks a credential: every provider an account can be linked to, also one that provisions no servers. */
+  getAccount(provider: string): CloudAccount {
+    return provider === "contabo" ? this.contabo : this.get(provider);
+  }
+
+  /** The provider's out-of-band client (power, and what its `features` say), or null when it has none yet. DigitalOcean
+   *  and Vultr stay provisioning-only until their console/rescue APIs are verified. */
   getOob(provider: string): CloudOobProvider | null {
+    if (provider === "contabo") return this.contabo;
     return provider === "hetzner" ? this.hetzner : null;
   }
 

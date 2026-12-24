@@ -5,6 +5,7 @@ import { ExternalLink, KeyRound, Link2, MonitorSmartphone, Power, PowerOff, Rota
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../lib/api";
 import { useT } from "../i18n/provider";
+import { providerName } from "../lib/costs";
 import { Badge, Btn, SectionCard, Spinner } from "./ui";
 import { Modal } from "./modal";
 import { fieldStyle } from "./form";
@@ -18,6 +19,9 @@ export const OOB_QUERY_KEY = (id: string) => ["server-oob", id] as const;
 
 /** The provider's own console page, offered as a fallback next to the one-time websocket address. */
 const HETZNER_CONSOLE_URL = "https://console.hetzner.cloud/";
+
+/** Providers whose API can act on a server without its agent. */
+const LINKABLE = new Set(["hetzner", "contabo"]);
 
 const KNOWN_POWER = new Set(["running", "off", "starting", "stopping", "rebuilding", "migrating", "initializing", "deleting", "unknown"]);
 const TRANSITIONAL = new Set(["starting", "stopping", "rebuilding", "migrating", "initializing", "deleting"]);
@@ -97,11 +101,12 @@ export function ServerOobCard({ id, serverName }: { id: string; serverName: stri
   const st = s.state;
   const power = st ? (KNOWN_POWER.has(st.status) ? st.status : "unknown") : null;
   const canAct = s.canOps && s.supported;
+  const features = s.features ?? { rescue: true, console: true };
   const busy = powerOn.isPending || disableRescue.isPending;
   const err = (powerOn.error ?? disableRescue.error ?? unlink.error) as Error | null;
 
   return (
-    <SectionCard id="server-oob" title={t("oob.title")} desc={t("oob.desc")} style={{ marginTop: 20 }}>
+    <SectionCard id="server-oob" title={t("oob.title")} desc={t(features.rescue && features.console ? "oob.desc" : "oob.descPower")} style={{ marginTop: 20 }}>
       <div data-testid="oob-state" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 6 }}>
         {power && <Badge tone={POWER_TONE[power] ?? "warn"}>{`${t("oob.power.label")}: ${t(`oob.power.${power}`)}`}</Badge>}
         {st?.rescueEnabled && <Badge tone="warn">{t("oob.rescueOn")}</Badge>}
@@ -110,7 +115,7 @@ export function ServerOobCard({ id, serverName }: { id: string; serverName: stri
         <Badge tone="muted">{s.manual ? t("oob.linkedBy.hand") : t("oob.linkedBy.tugra")}</Badge>
       </div>
       <div style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5, marginBottom: 12, wordBreak: "break-word" }}>
-        {st ? t("oob.provider", { provider: s.provider ?? "", name: st.name }) : (s.provider ?? "")}
+        {st ? t("oob.provider", { provider: providerName(s.provider) ?? "", name: st.name }) : (providerName(s.provider) ?? "")}
         {s.credentialName ? ` · ${t("oob.credential", { name: s.credentialName })}` : ""}
         {st?.publicIpv4 ? ` · ${st.publicIpv4}` : ""}
       </div>
@@ -131,16 +136,20 @@ export function ServerOobCard({ id, serverName }: { id: string; serverName: stri
           <Action hint={t("oob.hints.powerOff")}>
             <Btn variant="dangerGhost" icon={PowerOff} onClick={() => setConfirm("power_off")} disabled={busy} style={fill}>{t("oob.actions.powerOff")}</Btn>
           </Action>
-          <Action hint={t("oob.hints.rescue")}>
-            {st?.rescueEnabled ? (
-              <Btn variant="ghost" icon={KeyRound} onClick={() => disableRescue.mutate()} loading={disableRescue.isPending} disabled={busy} style={fill}>{t("oob.actions.disableRescue")}</Btn>
-            ) : (
-              <Btn variant="ghost" icon={KeyRound} onClick={() => setConfirm("rescue")} disabled={busy} style={fill}>{t("oob.actions.enableRescue")}</Btn>
-            )}
-          </Action>
-          <Action hint={t("oob.hints.console")}>
-            <Btn variant="ghost" icon={MonitorSmartphone} onClick={() => setConfirm("console")} disabled={busy} style={fill}>{t("oob.actions.console")}</Btn>
-          </Action>
+          {features.rescue && (
+            <Action hint={t("oob.hints.rescue")}>
+              {st?.rescueEnabled ? (
+                <Btn variant="ghost" icon={KeyRound} onClick={() => disableRescue.mutate()} loading={disableRescue.isPending} disabled={busy} style={fill}>{t("oob.actions.disableRescue")}</Btn>
+              ) : (
+                <Btn variant="ghost" icon={KeyRound} onClick={() => setConfirm("rescue")} disabled={busy} style={fill}>{t("oob.actions.enableRescue")}</Btn>
+              )}
+            </Action>
+          )}
+          {features.console && (
+            <Action hint={t("oob.hints.console")}>
+              <Btn variant="ghost" icon={MonitorSmartphone} onClick={() => setConfirm("console")} disabled={busy} style={fill}>{t("oob.actions.console")}</Btn>
+            </Action>
+          )}
         </div>
       ) : (
         s.supported && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: 0 }}>{t("oob.viewOnly")}</p>
@@ -335,11 +344,11 @@ function LinkDialog({ id, serverName, onClose, onDone }: { id: string; serverNam
   const t = useT();
   const creds = useQuery({ queryKey: ["cloud-credentials"], queryFn: () => api.listCloudCredentials() });
   const server = useQuery({ queryKey: ["server", id], queryFn: () => api.getServer(id), staleTime: 30_000 });
-  const hetzner = (creds.data ?? []).filter((c) => c.provider === "hetzner" && (!server.data || c.teamId === server.data.teamId));
+  const usable = (creds.data ?? []).filter((c) => LINKABLE.has(c.provider) && (!server.data || c.teamId === server.data.teamId));
   const [credId, setCredId] = useState("");
   const [pick, setPick] = useState("");
   const [typed, setTyped] = useState("");
-  const cid = credId || hetzner[0]?.id || "";
+  const cid = credId || usable[0]?.id || "";
   const candidates = useQuery({ queryKey: ["server-oob-candidates", id, cid], queryFn: () => api.oobCandidates(id, cid), enabled: !!cid, staleTime: 0, gcTime: 0 });
   const chosen = candidates.data?.find((c) => c.providerServerId === pick) ?? null;
   // The hub's own verdict can say "unverified" even when we thought the IP matched; it names the server to type.
@@ -360,14 +369,14 @@ function LinkDialog({ id, serverName, onClose, onDone }: { id: string; serverNam
       <h3 id="oob-link-title" style={{ margin: "0 0 10px", fontSize: 15 }}>{t("oob.link.dialogTitle", { server: serverName })}</h3>
       {creds.isLoading ? (
         <Spinner />
-      ) : hetzner.length === 0 ? (
+      ) : usable.length === 0 ? (
         <p style={{ fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t("oob.link.noCredential")}</p>
       ) : (
         <>
           <label style={{ display: "block", marginBottom: 12 }}>
             <span style={{ display: "block", fontSize: 12, color: "var(--c-tx2)", marginBottom: 6 }}>{t("oob.link.credential")}</span>
             <select value={cid} onChange={(e) => { setCredId(e.target.value); setPick(""); setHubName(null); }} style={fieldStyle} aria-label={t("oob.link.credential")}>
-              {hetzner.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {usable.map((c) => <option key={c.id} value={c.id}>{t("oob.link.credentialOption", { name: c.name, provider: providerName(c.provider) ?? c.provider })}</option>)}
             </select>
           </label>
           <div style={{ fontSize: 12, color: "var(--c-tx2)", marginBottom: 6 }}>{t("oob.link.pick")}</div>

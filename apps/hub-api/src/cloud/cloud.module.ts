@@ -4,6 +4,7 @@ import { ServersModule } from "../servers/servers.module";
 import { HetznerApiClient } from "./providers/hetzner.client";
 import { DigitalOceanApiClient } from "./providers/digitalocean.client";
 import { VultrApiClient } from "./providers/vultr.client";
+import { ContaboApiClient } from "./providers/contabo.client";
 import { CloudProviderFactory } from "./providers/provider-factory.service";
 import { CloudCredentialsService } from "./cloud-credentials.service";
 import { CloudCredentialsController } from "./cloud-credentials.controller";
@@ -23,6 +24,7 @@ import { PROVISIONING_SERVICE } from "./cloud.tokens";
     HetznerApiClient,
     DigitalOceanApiClient,
     VultrApiClient,
+    ContaboApiClient,
     CloudProviderFactory,
     CloudCredentialsService,
     ProvisioningService,
