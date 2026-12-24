@@ -1103,7 +1103,12 @@ export function staticDockerfile(buildCommand?: string | null, outputDir?: strin
   // the words of a COPY split at a space: any other path takes the JSON form, where it is one string on one line
   const copy = (from: string) => (/^[\w./@+-]+$/.test(from) ? `${from} /usr/share/nginx/html` : JSON.stringify([from, "/usr/share/nginx/html"]));
   // the root holds more than the site: the clone's history, its env files, and what the image itself is built from are not served
-  const tidy = out === "." || /[*?[]|(?:^|\/)\.\.(?:\/|$)/.test(out) ? ["RUN cd /usr/share/nginx/html && rm -rf .git .env .env.* .gitmodules .dockerignore Dockerfile Dockerfile.tugra tugra-nginx.conf nginx.conf docker-compose.yml docker-compose.yaml compose.yml compose.yaml"] : [];
+  const junk = ".git .env .env.* .gitmodules .dockerignore Dockerfile Dockerfile.tugra tugra-nginx.conf nginx.conf docker-compose.yml docker-compose.yaml compose.yml compose.yaml";
+  const glob = /[*?[]/.test(out);
+  const root = out === "." || glob || /(?:^|\/)\.\.(?:\/|$)/.test(out);
+  // what is built is cleaned before the copy, so it is in no layer of the image; what a pattern matches is laid out only by the copy itself
+  const tidyBuilt = root ? [`RUN cd /app && rm -rf ${junk}`] : [];
+  const tidyServed = root && (glob || !buildCommand) ? [`RUN cd /usr/share/nginx/html && rm -rf ${junk}`] : [];
   if (buildCommand) {
     // a build variable is seen only when it is declared (the final image is another stage: they are not in its history)
     const args = [...new Set(argKeys)].filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && k !== "PATH");
@@ -1116,9 +1121,10 @@ export function staticDockerfile(buildCommand?: string | null, outputDir?: strin
       // name too; a YARN_* one would stop Yarn 2+, which refuses a setting it does not know)
       ...(args.includes("NODE_ENV") ? ["ENV NPM_CONFIG_INCLUDE=dev NPM_CONFIG_PRODUCTION=false"] : []),
       `RUN ${buildCommand}`,
+      ...tidyBuilt,
       "FROM nginx:alpine",
       `COPY --from=build ${copy(`/app/${out}`)}`,
-      ...tidy,
+      ...tidyServed,
       "COPY tugra-nginx.conf /etc/nginx/conf.d/default.conf",
     ].join("\n");
   }
@@ -1126,7 +1132,7 @@ export function staticDockerfile(buildCommand?: string | null, outputDir?: strin
   return [
     "FROM nginx:alpine",
     `COPY ${copy(out)}`,
-    ...tidy,
+    ...tidyServed,
     "COPY tugra-nginx.conf /etc/nginx/conf.d/default.conf",
   ].join("\n");
 }
@@ -1543,16 +1549,26 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       // Generate an nginx (+ optional node build stage) Dockerfile and config.
       const genDockerfile = pathWord(`${base}/Dockerfile.tugra`);
       const genNginx = pathWord(`${base}/tugra-nginx.conf`);
+      // as in a Dockerfile build: a variable that looks like a secret is mounted for the build command, never a build argument
+      const vars = app.buildCommand ? (ba ?? {}) : {};
+      const hidden = Object.fromEntries(Object.entries(vars).filter(([k, v]) => isSecretBuildVar(k, v)));
+      const hasHidden = Object.keys(hidden).length > 0;
+      const plain: Record<string, string> = Object.fromEntries(Object.entries(vars).filter(([k]) => !(k in hidden)));
+      if (hasHidden) plain[SECRETS_ID_ARG] = secretsCacheId(app.buildCacheSalt, hidden, cgUniq);
+      const flags = hasHidden ? Object.entries(plain).map(([k, v]) => `--build-arg ${shq(`${k}=${v}`)} `).join("") : buildArgFlags;
+      const mounted = hasHidden ? `/etc/tugra/builds/${bid}.args.Dockerfile` : null; // beside the clone, never into it
       steps.push(...secretsIgnoredNote);
       if (commitBuild && !app.buildCommand) steps.push(`echo "TUGRA: sourceCommitMode BUILD has no effect on a Static site without a build command; SOURCE_COMMIT is set at runtime only"`);
       steps.push(
         // the clone is untrusted: a committed symlink under either name would make the redirect below write through it into the agent's
         // own files (/etc/tugra, /root/.tugra). Remove whatever is there first so the files are always created fresh inside the clone.
         `rm -f ${genDockerfile} ${genNginx}`,
-        `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir, [...argKeysOf(buildArgFlags), ...(commitBuild ? ["SOURCE_COMMIT"] : [])])))} | base64 -d > ${genDockerfile}`,
+        `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir, [...argKeysOf(flags), ...(commitBuild ? ["SOURCE_COMMIT"] : [])])))} | base64 -d > ${genDockerfile}`,
         `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${genNginx}`,
+        ...(mounted ? [...secretsDirPrelude(), ...secretMountSteps(`${base}/Dockerfile.tugra`, mounted, [], hidden, { firstStageOnly: true })] : []),
         ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
-        `docker build $TUGRA_CGP${nc}${buildArgFlags}${app.buildCommand ? commitArg : ""}-t ${tag} -f ${genDockerfile} ${baseW}${buildFailedTail()}`,
+        `${mounted ? "DOCKER_BUILDKIT=1 " : ""}docker build $TUGRA_CGP${nc}${flags}${app.buildCommand ? commitArg : ""}${mounted ? SECRET_ARG_FLAGS : ""}-t ${tag} -f ${mounted ? shq(mounted) : genDockerfile} ${baseW}${buildFailedTail(mounted ? `rm -f ${shq(mounted)}` : "")}`,
+        ...(mounted ? [`rm -f ${shq(mounted)}`, 'rm -f "$sd"/ba_*'] : []),
         ...buildMeasureSteps(tag, app.markNonce ?? undefined),
       );
     } else if (app.buildType === "RAILPACK") {

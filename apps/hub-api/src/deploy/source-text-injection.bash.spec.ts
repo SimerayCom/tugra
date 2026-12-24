@@ -4,7 +4,7 @@
  * stubs for git and docker; the build root is moved into a temporary folder.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildComposeGitRenderScript } from "./compose-git";
@@ -88,12 +88,17 @@ describe("the publish directory of a static site in its Dockerfile", () => {
     for (const root of [".", "./", "/.", "././"]) {
       const lines = staticDockerfile(cmd, root).split("\n");
       expect(lines).toContain(cmd ? "COPY --from=build /app/. /usr/share/nginx/html" : "COPY . /usr/share/nginx/html");
-      const rm = lines[lines.findIndex((l) => l.startsWith("COPY") && l.includes("nginx/html")) + 1];
-      expect(rm).toMatch(/^RUN cd \/usr\/share\/nginx\/html && rm -rf /);
+      const copy = lines.findIndex((l) => l.startsWith("COPY") && l.includes("nginx/html"));
+      const rm = lines.find((l) => l.includes("rm -rf"))!;
+      // a built site is cleaned before it is copied, so the files are not in a layer of the image either
+      if (cmd) expect([rm.startsWith("RUN cd /app && rm -rf "), lines.indexOf(rm) < copy, lines.slice(lines.lastIndexOf("FROM nginx:alpine")).some((l) => l.startsWith("RUN"))]).toEqual([true, true, false]);
+      else expect([rm.startsWith("RUN cd /usr/share/nginx/html && rm -rf "), lines.indexOf(rm)]).toEqual([true, copy + 1]);
       for (const f of [".git", ".env", "Dockerfile", "Dockerfile.tugra", "tugra-nginx.conf", "docker-compose.yml", "compose.yaml", ".env.*", ".gitmodules"]) expect(rm.split(" ")).toContain(f);
     }
     // a pattern or a `..` can reach the root too
     for (const out of ["*", "./*", "x/.."]) expect(staticDockerfile(cmd, out)).toContain("rm -rf .git .env");
+    // what a pattern matched is laid out only by the copy itself, so it is cleaned there
+    for (const out of ["*", "packages/*"]) expect(staticDockerfile(cmd, out).split("\n").slice(-3, -1)[1]).toMatch(/^RUN cd \/usr\/share\/nginx\/html && rm -rf /);
     expect(staticDockerfile(cmd, "dist")).not.toContain("rm -rf");
   });
   it.each(["dist ", " dist", "dist\n", "\tdist"])("the space around %j is not part of the name", (out) => {
@@ -132,6 +137,32 @@ describe("the build variables of a static site", () => {
     expect(dockerfileOf({}).join("\n")).toBe(staticDockerfile("npm run build"));
     expect(dockerfileOf({ buildCommand: null, buildArgs: { A: "1" } }).join("\n")).toBe(staticDockerfile(null));
   });
+  it("one that looks like a secret is mounted for the build command, not written into the image history", () => {
+    const lines = buildBuildOnlyScript(app({ buildType: "STATIC", buildCommand: "npm run build", buildArgs: { NPM_TOKEN: "npm-s3cret", VITE_A: "1" } }), "v1").split("\n");
+    const build = lines.find((l) => l.includes("docker build "))!;
+    expect(build).toMatch(/^DOCKER_BUILDKIT=1 docker build .*--build-arg 'VITE_A=1'.*TUGRA_BX\[@\].* -f '?\/etc\/tugra\/builds\/cmx1abc\.args\.Dockerfile/);
+    expect(build).toContain("TUGRA_SECRETS_ID"); // a changed secret builds again
+    expect(build).not.toMatch(/NPM_TOKEN|s3cret/);
+    expect(dockerfileOf({ buildArgs: { NPM_TOKEN: "x", VITE_A: "1" } })).not.toContain("ARG NPM_TOKEN");
+    // the copy that is built really mounts it (real awk); a docker too old for the mount gets it as an argument of the build stage only,
+    // so the image that is kept never has it
+    const mounted = copyFor(lines, "28.1.0");
+    expect(mounted).toContain("RUN --mount=type=secret,id=NPM_TOKEN,env=NPM_TOKEN npm run build");
+    expect(mounted).not.toContain("ARG NPM_TOKEN");
+    const [build1, final] = copyFor(lines, "27.5.1").split("FROM nginx:alpine");
+    expect([build1.includes("ARG NPM_TOKEN"), build1.includes("\nRUN npm run build"), final.includes("ARG")]).toEqual([true, true, false]);
+  });
+  function copyFor(lines: string[], docker: string): string {
+    const work = mkdtempSync(join(tmpdir(), "tugra-static-"));
+    for (const d of ["bin", "sd", "builds/cmx1abc"]) mkdirSync(join(work, d), { recursive: true });
+    writeFileSync(join(work, "bin", "docker"), `#!/bin/sh\necho ${docker}\n`, { mode: 0o755 });
+    const part = lines.slice(lines.findIndex((l) => l.startsWith("printf") && l.includes("Dockerfile.tugra")), lines.indexOf("TUGRA_BX=()")).join("\n").replaceAll("/etc/tugra/builds", join(work, "builds"));
+    const r = spawnSync("bash", ["-c", `set -e\nsd=${join(work, "sd")}\n${part}`], { encoding: "utf8", env: { ...process.env, PATH: `${join(work, "bin")}:${process.env.PATH}` } });
+    expect([r.status, r.stderr]).toEqual([0, ""]);
+    const built = readFileSync(join(work, "builds", "cmx1abc.args.Dockerfile"), "utf8");
+    rmSync(work, { recursive: true, force: true });
+    return built;
+  }
   it("the deployed commit is one of them when the app hands it to the build", () => {
     const over = { sourceCommitMode: "BUILD" as const };
     expect(dockerfileOf(over)).toContain("ARG SOURCE_COMMIT");

@@ -103,7 +103,7 @@ FNR == 1 {
   cont = (line ~ /\\[ \t]*$/)
   if (pass == 2) {
     if (instr == "RUN" && mounts != "") print "RUN" mounts rest; else print
-    if (instr == "FROM") {
+    if (instr == "FROM" && (ONE != "1" || stages++ == 0)) {
       for (i = 1; i <= np; i++) print "ARG " plain[i]
       for (i = 1; i <= nc; i++) if (cand[i] in why) print "ARG " cand[i]
     }
@@ -118,9 +118,10 @@ export const SECRET_ARG_FLAGS = '${TUGRA_BX[@]+"${TUGRA_BX[@]}"} ';
 
 /**
  * Steps that write `out` from the Dockerfile `src` and fill `TUGRA_BX` with one `--secret` (or, for a kept variable, `--build-arg`)
- * per entry of `secrets`. Needs the private directory `$sd`. Messages carry names only.
+ * per entry of `secrets`. Needs the private directory `$sd`. Messages carry names only. `firstStageOnly`: a variable that has to stay an
+ * argument is declared in the first stage alone (a later one that does not use it would keep its value in the history of the final image).
  */
-export function secretMountSteps(src: string, out: string, plainKeys: string[], secrets: Record<string, string>): string[] {
+export function secretMountSteps(src: string, out: string, plainKeys: string[], secrets: Record<string, string>, opts: { firstStageOnly?: boolean } = {}): string[] {
   const plain = plainKeys.filter((k) => KEY_RE.test(k));
   const keys = Object.keys(secrets).filter((k) => KEY_RE.test(k));
   return [
@@ -129,7 +130,7 @@ export function secretMountSteps(src: string, out: string, plainKeys: string[], 
     `rm -f ${shq(out)}`,
     `TUGRA_SM=0; TUGRA_DV=$(docker version --format '{{.Server.Version}}' 2>/dev/null || true); TUGRA_DM=\${TUGRA_DV%%.*}; case "$TUGRA_DM" in ''|*[!0-9]*) ;; *) [ "$TUGRA_DM" -ge ${SECRET_ENV_MIN_DOCKER} ] && TUGRA_SM=1 ;; esac`,
     ': > "$sd/keep"',
-    `( umask 077; awk -v C=${shq(keys.join(" "))} -v P=${shq(plain.join(" "))} -v OK="$TUGRA_SM" -v KEEP="$sd/keep" ${shq(AWK)} ${shq(src)} ${shq(src)} > ${shq(out)} )`,
+    `( umask 077; awk -v C=${shq(keys.join(" "))} -v P=${shq(plain.join(" "))} -v OK="$TUGRA_SM"${opts.firstStageOnly ? " -v ONE=1" : ""} -v KEEP="$sd/keep" ${shq(AWK)} ${shq(src)} ${shq(src)} > ${shq(out)} )`,
     "TUGRA_BX=()",
     ...keys.flatMap((k) => [
       `printf %s ${shq(Buffer.from(secrets[k], "utf8").toString("base64"))} | base64 -d > "$sd/ba_${k}"; chmod 600 "$sd/ba_${k}"`,
