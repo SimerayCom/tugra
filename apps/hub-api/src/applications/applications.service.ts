@@ -166,6 +166,7 @@ import { parseAppCarry, parseCarryServices, sameCarry, type ComposeCarry } from 
 import { foreignOwnedImage } from "../deploy/owned-image";
 import { appNetworkNames, authorizeNetworks, authorizeNetworksIn } from "./network-grants";
 import { adoptedNetworkProof, projectMembers } from "./adopted-networks";
+import { assertOwnNames } from "./foreign-names";
 import { assertServingExceptionsActive, loadPolicyStance, usedPolicyExceptionIds } from "./policy-stance";
 import { classifyViolation, decideViolations, formatBlocking, STRICT_STANCE } from "../deploy/compose-policy-rules";
 import type { NetworkGrantRef } from "../deploy/network-grant-script";
@@ -1049,6 +1050,8 @@ export class ApplicationsService {
     if (!src.allowPrivilegedDockerOptions && src.allowProxyLabels && src.dockerOptions) {
       proxyOptionsDropped = needsProxyLabelGrant(src.dockerOptions, { appId: src.id });
     }
+    const clonedOptions = src.allowPrivilegedDockerOptions || proxyOptionsDropped ? null : src.dockerOptions;
+    await assertOwnNames(this.prisma, userId, { serverId: server.id, teamId: src.teamId, environmentId, dockerOptions: null }, clonedOptions);
     if (proxyOptionsDropped || (src.allowProxyLabels && src.source === "COMPOSE")) warnings.push("proxy_labels_not_granted");
     // Custom container labels are not privilege-bearing, so (unlike dockerOptions) they carry over to a classic or
     // swarm clone. A COMPOSE app cannot hold them (labels live in its YAML), so a stray value is dropped with a flag.
@@ -1182,7 +1185,7 @@ export class ApplicationsService {
           buildSecretsEnc: src.buildSecretsEnc,
           // The clone resets to non-privileged (allowPrivilegedDockerOptions defaults false), so NEVER copy
           // host-privileged options into it — they'd be unrunnable (deploy re-validates) and a silent escalation.
-          dockerOptions: src.allowPrivilegedDockerOptions || proxyOptionsDropped ? null : src.dockerOptions,
+          dockerOptions: clonedOptions,
           // Node-local DB-network opt-in is an invariant with same-server managed-DB links (not cloned), so a
           // cross-server clone would hold dbNetwork=true with zero links on a server that may have no managed
           // DB — reset it (the operator re-enables it after linking a DB on the new server).
@@ -5301,6 +5304,7 @@ export class ApplicationsService {
       const hit = dockerOptionLabels(dockerOptions).find((l) => have.has(l.key.toLowerCase()));
       if (hit) throw new BadRequestException(`label "${hit.key}" is a custom label; remove it there first`);
     }
+    if (!app.allowPrivilegedDockerOptions) await assertOwnNames(this.prisma, userId, app, dockerOptions);
     await this.prisma.application.update({ where: { id }, data: { dockerOptions } });
     await this.audit.log({ actor: userId, action: "app.docker_options.update", target: id });
   }

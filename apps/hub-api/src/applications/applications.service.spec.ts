@@ -2722,6 +2722,19 @@ describe("ApplicationsService", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it("setDockerOptions refuses a volume of another project before anything is written", async () => {
+    const update = jest.fn();
+    const others = [{ dockerOptions: "-v shop_data:/data", networks: [], composeNetworks: null, composeKeptVolumes: [], composeAdopt: null, composeAdoptPrev: null, environment: { projectId: "p2" } }];
+    const run = (row: Record<string, unknown>) => {
+      const prisma = { user: { findUnique: jest.fn().mockResolvedValue(null) }, environment: { findUnique: jest.fn().mockResolvedValue(null) }, application: { findUnique: jest.fn().mockResolvedValue({ ...app, ...row }), findMany: jest.fn().mockResolvedValue(others), update } } as unknown as PrismaService;
+      return make(prisma, { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService, {} as AgentWsServer).setDockerOptions("u1", "app1", "-v shop_data:/x");
+    };
+    await expect(run({})).rejects.toThrow(/volume name is not available/);
+    expect(update).not.toHaveBeenCalled();
+    await run({ allowPrivilegedDockerOptions: true });
+    expect(update).toHaveBeenCalled();
+  });
+
   it("stores custom docker options on setDockerOptions", async () => {
     const update = jest.fn().mockResolvedValue({});
     const prisma = {
@@ -6929,6 +6942,28 @@ describe("ApplicationsService.clone", () => {
     expect(data.constraintServerId).toBeNull();
     expect(data.dbNetwork).toBe(false); // DB-network opt-in resets — its managed-DB links aren't cloned
     expect(res.warnings).toEqual(expect.arrayContaining(["cloned_to_server", "cluster_config_reset", "host_mounts_copied"]));
+  });
+
+  it("a clone to a server where another project uses a volume its Docker options name is refused and creates nothing", async () => {
+    const run = async (projectId: string) => {
+      const create = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ ...data, id: "clone1", createdAt: new Date() }));
+      const there = { dockerOptions: "-v shop_data:/data", networks: [], composeNetworks: null, composeKeptVolumes: [], composeAdopt: null, composeAdoptPrev: null, environment: { projectId } };
+      const findMany = jest.fn().mockResolvedValue([there]);
+      const prisma = {
+        user: { findUnique: jest.fn().mockResolvedValue(null) },
+        environment: { findUnique: jest.fn().mockResolvedValue({ name: "production", project: { id: "p1", name: "P" } }) },
+        application: { findUnique: jest.fn().mockResolvedValue({ ...src, environmentId: "e1", dockerOptions: "-v shop_data:/x", allowPrivilegedDockerOptions: false }), create, findMany },
+        server: { findUnique: jest.fn().mockResolvedValue({ ...server, id: "s2", teamId: "t1" }) },
+        appIcon: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() },
+        scheduledTask: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
+        volumeBackupPolicy: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
+      } as unknown as PrismaService;
+      const r = await make(prisma, {}, {} as AgentWsServer).clone("u1", "src1", { serverId: "s2" }).then(() => "cloned", (e: Error) => e.message);
+      expect(findMany.mock.calls[0][0].where).toEqual({ serverId: "s2" });
+      return [r, create.mock.calls.length];
+    };
+    expect(await run("p2")).toEqual(["that volume name is not available for this app on this server", 0]);
+    expect(await run("p1")).toEqual(["cloned", 1]);
   });
 
   it("a cross-server clone resets a cpuset the target can't satisfy (warning), keeps it when it fits or the core count is unknown, and never touches a same-server clone", async () => {

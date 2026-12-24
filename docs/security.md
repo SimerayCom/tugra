@@ -184,7 +184,9 @@ Every container Tugra runs for an app shares Docker networks with other apps and
   names a volume of the app it came from included). Only the instance owner can allow this class for an app, with the *Allow privileged host
   options and raw sockets* setting. A variable without a value (`-e NAME`) is refused for everyone: Docker would
   copy it from the agent's own environment. What stays allowed is a trust decision: any other volume name (volumes Tugra did not create carry no
-  owner Tugra could check) and any host folder outside the system folders. On a shared server, give the app configuration permission only to
+  owner Tugra could check; a name that an app of another project on the server uses in its Docker options, or that a taken-over stack kept, is
+  refused when options that newly name it are saved or an app with such options is cloned or moved to the server, and so is `--network` with a network of another project, unless the instance owner saves
+  them or the Docker options of an app in the same project name it already) and any host folder outside the system folders. On a shared server, give the app configuration permission only to
   people you trust with its files.
 - **Where an app's host folders really lead.** Before an app that binds host folders is started by a deploy or a rollback, the server
   follows each folder through its symbolic links and holds the real path to the same rules as the written one; Docker's own data folder and

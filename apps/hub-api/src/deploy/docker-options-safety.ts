@@ -280,6 +280,19 @@ export function dockerOptionBinds(raw: string | null | undefined): { path: strin
   return out;
 }
 
+/** The networks named by the `--network` / `--net` of raw dockerOptions, as Docker reads them. Never throws: what cannot be read is refused by the gate. */
+export function dockerOptionNetworks(raw: string | null | undefined): string[] {
+  const out = new Set<string>();
+  try {
+    for (const { name, val } of walkFlags(raw?.trim() ? tokenizeOrThrow(raw) : [])) {
+      if (name === "--network" || name === "--net") out.add(parseNetworkOpt(val).target);
+    }
+  } catch {
+    /* see above */
+  }
+  return [...out];
+}
+
 /** What raw dockerOptions mount: the volumes named in them and the folders of the server. `unreadable`: something in them cannot be read
  *  as a mount, so there may be more. Never throws. */
 export function dockerOptionMounts(raw: string | null | undefined): { volumes: string[]; hostPaths: string[]; unreadable: boolean } {
@@ -294,7 +307,7 @@ export function dockerOptionMounts(raw: string | null | undefined): { volumes: s
         if (source && target) add(source); // a path alone is a new, empty volume of every container
       } else if (name === "--mount") {
         const fields = csvRecord(val).map((f) => [f.split("=")[0].trim().toLowerCase(), f.slice(f.indexOf("=") + 1).trim()]);
-        if (fields.some(([k, v]) => k === "type" && v.toLowerCase() === "image")) continue; // the files of an image, pulled again there
+        if (fields.filter(([k]) => k === "type").pop()?.[1].toLowerCase() === "image") continue; // the files of an image, pulled again there (given twice, Docker takes the last)
         for (const [k, v] of fields) if ((k === "source" || k === "src") && v) add(v);
       } else if (name === "--volumes-from") unreadable = true; // the mounts of a container the hub does not know
     }

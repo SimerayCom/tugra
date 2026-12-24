@@ -93,7 +93,7 @@ export class AppMovesService {
       throw new BadRequestException({ statusCode: 400, message: "type the app's exact name to confirm the move", code: "confirm_name_mismatch" });
     }
     // the start re-reads every host: readiness is judged at the moment the move is accepted, never from a remembered answer
-    const pre = await this.preflights.computePreflight(app, target, input.acknowledge, userId, false, undefined, { fresh: true });
+    const pre = await this.preflights.computePreflight(app, target, input.acknowledge, userId, false, undefined, { fresh: true, undo: !!opts.undoOf });
     if (!pre.ok) throw new ConflictException({ statusCode: 409, message: "the move cannot start: the preflight has blockers", code: "preflight_failed", preflight: pre });
 
     const volumes: StoredVolume[] = pre.plan.volumes.map((v) => ({

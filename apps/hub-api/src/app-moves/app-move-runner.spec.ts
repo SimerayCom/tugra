@@ -1126,6 +1126,16 @@ describe("AppMoveRunnerService — the log tail", () => {
 });
 
 describe("AppMoveRunnerService — unexpected errors", () => {
+  it("the re-check inside a move knows whether the move is an undo", async () => {
+    for (const [plan, undo] of [[{}, false], [{ undoOf: "mvFWD" }, true]] as const) {
+      const w = new FakeWorld({ plan });
+      const check = jest.fn().mockRejectedValue(new Error("stop here"));
+      w.preflights.computePreflight = check;
+      await go(w);
+      expect(check.mock.calls[0][6]).toEqual({ undo });
+    }
+  });
+
   it("an unexpected exception inside a step is an internal_error rollback (never an unhandled crash)", async () => {
     const w = new FakeWorld();
     w.preflights.computePreflight = jest.fn().mockRejectedValue(new Error("db exploded at /etc/tugra/secret"));

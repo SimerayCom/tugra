@@ -121,6 +121,8 @@ export interface MoveDbFacts {
   importActive: boolean;
   aliasConflict: boolean;
   networkAliasConflict: boolean;
+  /** The Docker options name a volume or network that is another project's on the target (foreign-names.ts). */
+  optionNamesTaken: boolean;
   /** Ports other apps' (hostPort / portMappings / extraPorts) and managed databases already reserve on the target. */
   targetReservedPorts: number[];
   /** docker volume names of unpurged COMPLETED moves of THIS app whose source was the target (archives we may overwrite). */
@@ -389,6 +391,7 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
   if (db.importActive) hard("migration_import_active", "A migration import is still filling this app; wait for it to finish (or cancel it) before moving the app.");
   if (db.aliasConflict) hard("alias_conflict", "The app's container alias is already used by another app on the target.");
   if (db.networkAliasConflict) hard("network_alias_conflict", "A network alias or network name of the app collides on the target.");
+  if (db.optionNamesTaken) hard("option_names_taken", "A volume or network named in the app's Docker options belongs to another project on the target.");
 
   // ── volumes ──
   const { vols, hasExternal } = declaredVolumes(app);

@@ -428,7 +428,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     await this.waitForRunningDeploy(run, id, move.appId);
 
     // Re-probe both agents and rebuild the plan; any structural difference or new blocker rolls back before a byte moves.
-    const fresh = await this.preflights.computePreflight(app, target, this.acksOf(move), move.requestedBy, false, id);
+    const fresh = await this.preflights.computePreflight(app, target, this.acksOf(move), move.requestedBy, false, id, { undo: typeof (move.plan as { undoOf?: unknown } | null)?.undoOf === "string" });
     if (!fresh.ok) throw new MoveAbort("preflight_changed", "PRECHECK", fresh.blockers.map((b) => b.code).join(","));
     const shape = (v: { dockerName: string; state: string }[] | undefined): string => JSON.stringify((v ?? []).map((x) => [x.dockerName, x.state]));
     // The volume set, whether the host port changes and the derived domain must match; sizes and the exact reallocated
