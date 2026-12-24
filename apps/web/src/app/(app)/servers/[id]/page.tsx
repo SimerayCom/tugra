@@ -616,7 +616,7 @@ function AgentUpdateCard({ id, version, online = true }: { id: string; version: 
       right={
         <>
           <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "1px 6px" }}>{version ?? "—"}</span>
-          <Btn variant="ghost" onClick={run} loading={update.isPending || restarting} disabled={update.isPending || restarting || (!online && !restarting)} title={online || restarting ? undefined : t("patching.agentOffline")}>
+          <Btn variant="ghost" onClick={run} loading={update.isPending || restarting} disabled={update.isPending || restarting || (!online && !restarting)} title={online || restarting ? undefined : t("patching.updateOffline")}>
             {update.isPending ? t("patching.agentUpdating") : restarting ? t("patching.agentRestarting") : t("patching.agentUpdate")}
           </Btn>
         </>
