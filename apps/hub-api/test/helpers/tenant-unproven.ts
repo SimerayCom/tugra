@@ -134,6 +134,7 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "PATCH /git-sources/:id/sharing :id": INSTANCE_OWNER,
   "GET /coolify-inplace/run/:runId :runId": "CoolifyInplaceService answers the same for an unknown run and for one of a team the caller is not in.",
   "POST /coolify-inplace/plan body.opId": "InPlaceWorld.opApps keeps only the apps of the server's own team on that server, whatever operation is named.",
+  "POST /coolify-cleanup/:id/leftovers body.destinationId": "CoolifyCleanupService.leftoverDestination refuses one of another team before anything runs. That the server was cleaned and its name to type are asked for before.",
   "POST /coolify-retire/servers/:serverId body.destinationId": "CoolifyRetireService.destination refuses one of another team. The name to type is asked for before.",
   "POST /coolify-takeover/secrets/grants body.importSessionId": "CoolifyHostGrantService: the session must be the caller's own, of the server's team and read through that server. The name to type is asked for before.",
   "POST /coolify-takeover/servers/:serverId/servers body.assignments[].teamId": "ServersService.createServersBulk asks for servers:manage in the team before it writes; a server that is not in the inventory is refused first.",

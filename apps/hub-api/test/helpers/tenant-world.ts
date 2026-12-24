@@ -117,7 +117,7 @@ const BY_BOTH: Record<string, string> = {
 /** And under some routes, or in some tools. */
 const BY_ROUTE: [RegExp, Record<string, string>][] = [
   [/^\/dns\/|\/domain\/auto-setup$|^setup_app_domain$/, { credentialId: "dns" }],
-  [/^(cancel_deployment|get_container_metrics|(list|set|delete)_(deployments|containers|files|database_links|env_vars?))$/, { id: "app" }],
+  [/^(cancel_deployment|get_deployment_log|get_container_metrics|(list|set|delete)_(deployments|containers|files|database_links|env_vars?))$/, { id: "app" }],
   [/^migration_campaign_status$/, { id: "campaign" }],
   [/^project_move_status$/, { moveId: "projectMove" }],
   [/^\/object-backups\//, { runId: "objectRun" }],
