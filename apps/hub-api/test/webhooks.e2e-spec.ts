@@ -406,10 +406,19 @@ describe("Webhooks / auto-deploy (e2e)", () => {
       const parent = await prisma.application.findUniqueOrThrow({ where: { id: created.body.id } });
       const svc = app.get(ApplicationsService);
       const prs = [9041, 9041, 9041, 9041, 9041, 9041, 9041, 9041, 9042, 9043, 9044, 9045];
-      const settled = await Promise.allSettled(prs.map((n, i) => svc.upsertPreview(parent, n, `feature-${n}`, { headSha: String(i).padStart(40, "0") })));
-      expect(settled.filter((r) => r.status === "rejected")).toEqual([]); // every delivery is answered, none fails
-      const rows = await prisma.application.findMany({ where: { parentAppId: created.body.id, isPreview: true }, select: { prNumber: true } });
-      expect(rows.map((r) => r.prNumber).sort()).toEqual([9041, 9042, 9043, 9044, 9045]);
-    });
+      const ofThese = { application: { OR: [{ id: parent.id }, { parentAppId: parent.id }] } };
+      try {
+        const settled = await Promise.allSettled(prs.map((n, i) => svc.upsertPreview(parent, n, `feature-${n}`, { headSha: String(i).padStart(40, "0") })));
+        expect(settled.filter((r) => r.status === "rejected")).toEqual([]); // every delivery is answered, none fails
+        const rows = await prisma.application.findMany({ where: { parentAppId: created.body.id, isPreview: true }, select: { prNumber: true } });
+        expect(rows.map((r) => r.prNumber).sort()).toEqual([9041, 9042, 9043, 9044, 9045]);
+      } finally {
+        // the previews wait for build slots and drain in the background: leave none queued or running for the team's removal and later files
+        await waitFor(async () => {
+          await prisma.deployment.updateMany({ where: { ...ofThese, status: "QUEUED" }, data: { status: "CANCELLED", exitCode: -1 } });
+          return (await prisma.deployment.count({ where: { ...ofThese, status: { in: ["QUEUED", "RUNNING"] } } })) === 0;
+        }, 60_000);
+      }
+    }, 120_000);
   });
 });
