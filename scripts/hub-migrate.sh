@@ -70,7 +70,30 @@ confirm() {
 }
 
 compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
-env_get() { grep "^$1=" "$ENV_FILE" 2>/dev/null | head -n1 | cut -d= -f2- || true; }
+# The value of the first KEY= line as docker compose reads it: quotes and escapes removed, outer blanks and a " #" comment
+# dropped. A $VAR compose would substitute stays as written. Never fails (nothing for a missing file or key).
+env_get() {
+  local v q c n out="" i=1 d='$'
+  v="$({ grep "^$1=" "$ENV_FILE" 2>/dev/null || true; } | head -n1)"
+  [ -n "$v" ] || return 0
+  v="${v#*=}"; v="${v%$'\r'}"; v="${v#"${v%%[![:space:]]*}"}"
+  q="${v:0:1}"
+  case "$q" in
+    \'|\")
+      while [ "$i" -lt "${#v}" ]; do
+        c="${v:$i:1}"; n="${v:$((i + 1)):1}"
+        if [ "$c" = "$q" ]; then printf '%s\n' "$out"; return 0; fi
+        if [ "$c" = '\' ]; then
+          if [ "$n" = "$q" ] || { [ "$q" = '"' ] && { [ "$n" = '\' ] || [ "$n" = "$d" ]; }; }; then out="$out$n"; else out="$out$c$n"; fi
+          i=$((i + 2)); continue
+        fi
+        if [ "$q" = '"' ] && [ "$c$n" = "$d$d" ]; then i=$((i + 1)); fi
+        out="$out$c"; i=$((i + 1))
+      done ;; # no closing quote: compose rejects the file; hand back the text as it is
+    *) v="${v%% #*}"; v="${v%"${v##*[![:space:]]}"}"; v="${v//"$d$d"/$d}" ;;
+  esac
+  printf '%s\n' "$v"
+}
 
 # The tar/gzip helper runs inside a throwaway container so it works regardless of the volume driver or where
 # Docker stores volume data. Derived from the compose postgres pin (already present — it is the hub DB), so

@@ -275,8 +275,62 @@ rand_hex() { openssl rand -hex "$1" 2>/dev/null || { od -An -tx1 -N"$1" /dev/ura
 
 # --- idempotent .env helpers (grep-based; never `source` a file with secrets) -----------------------
 env_has() { [ -f "$ENV_FILE" ] && grep -q "^$1=" "$ENV_FILE"; }
-# Never fails (a missing file / missing key prints nothing) so `$(env_get X)` is safe under `set -euo pipefail`.
-env_get() { { grep "^$1=" "$ENV_FILE" 2>/dev/null || true; } | head -n1 | cut -d= -f2-; }
+env_raw() { { grep "^$1=" "$ENV_FILE" 2>/dev/null || true; } | head -n1 | cut -d= -f2-; }
+# The value of the first KEY= line as docker compose reads it: quotes and escapes removed, outer blanks and a " #" comment
+# dropped. A $VAR compose would substitute stays as written. Never fails (nothing for a missing file or key).
+env_get() {
+  local v q c n out="" i=1 d='$'
+  v="$({ grep "^$1=" "$ENV_FILE" 2>/dev/null || true; } | head -n1)"
+  [ -n "$v" ] || return 0
+  v="${v#*=}"; v="${v%$'\r'}"; v="${v#"${v%%[![:space:]]*}"}"
+  q="${v:0:1}"
+  case "$q" in
+    \'|\")
+      while [ "$i" -lt "${#v}" ]; do
+        c="${v:$i:1}"; n="${v:$((i + 1)):1}"
+        if [ "$c" = "$q" ]; then printf '%s\n' "$out"; return 0; fi
+        if [ "$c" = '\' ]; then
+          if [ "$n" = "$q" ] || { [ "$q" = '"' ] && { [ "$n" = '\' ] || [ "$n" = "$d" ]; }; }; then out="$out$n"; else out="$out$c$n"; fi
+          i=$((i + 2)); continue
+        fi
+        if [ "$q" = '"' ] && [ "$c$n" = "$d$d" ]; then i=$((i + 1)); fi
+        out="$out$c"; i=$((i + 1))
+      done ;; # no closing quote: compose rejects the file; hand back the text as it is
+    *) v="${v%% #*}"; v="${v%"${v##*[![:space:]]}"}"; v="${v//"$d$d"/$d}" ;;
+  esac
+  printf '%s\n' "$v"
+}
+# True when compose substitutes a variable into this line: unquoted or double-quoted with a $NAME / ${...}.
+env_interpolates() {
+  local v d='$'
+  v="$(env_raw "$1")"; v="${v#"${v%%[![:space:]]*}"}"
+  case "$v" in
+    \'*) return 1 ;;
+    \"*) v="${v//'\\'/}"; v="${v//"\\$d"/}" ;;
+    *) v="${v%% #*}" ;;
+  esac
+  v="${v//"$d$d"/}"
+  case "$v" in *'$'[A-Za-z_{]*) return 0 ;; esac
+  return 1
+}
+# Print $2 the way a .env line has to carry it for compose to read it back byte for byte. Most values go in as they are;
+# the others are single-quoted (literal), or double-quoted with escapes when they hold a single quote. $1 names the key
+# in the refusal; the value is never printed there.
+env_quote() {
+  local v="${2%$'\r'}" d='$' # compose drops a trailing CR anyway
+  case "$v" in *$'\n'*|*$'\r'*) err "$1 cannot go into $ENV_FILE: it contains a line break"; return 1 ;; esac
+  case "$v" in
+    *'$'*|\'*|\"*|'#'*|[[:space:]]*|*[[:space:]]|*[[:space:]]'#'*) ;;
+    *) printf '%s' "$v"; return 0 ;;
+  esac
+  case "$v" in
+    *\\) case "$v" in *\'*) err "$1 cannot go into $ENV_FILE: it holds a single quote and ends with a backslash"; return 1 ;; esac ;;
+  esac
+  case "$v" in
+    *\'*|*\\) v="${v//\\/\\\\}"; v="${v//\"/\\\"}"; v="${v//"$d"/\\$d}"; printf '"%s"' "$v" ;;
+    *) printf "'%s'" "$v" ;;
+  esac
+}
 # fsync one file (coreutils/busybox `sync FILE` flush just that file and FAIL when the write-back failed; macOS/BSD
 # `sync` flushes the whole machine and gives no signal, so it is skipped there).
 _fsync_file() {
@@ -315,11 +369,26 @@ _env_rewrite() {
 # encrypted data / change the signing identity / break the already-initialised Postgres volume).
 ensure_env() {
   if env_has "$1"; then return 0; fi
-  _env_rewrite "$1" "$2" 1
+  local q; q="$(env_quote "$1" "$2")" || return 1
+  _env_rewrite "$1" "$q" 1
 }
-# Upsert: refresh derived/URL values every run (so a re-run with a new --domain updates them).
-set_env() { _env_rewrite "$1" "$2" 1; }
+# Upsert: refresh derived/URL values every run (so a re-run with a new --domain updates them). A line that already reads
+# as this value stays as written (quoted by hand included).
+set_env() {
+  local q; q="$(env_quote "$1" "$2")" || return 1
+  if env_has "$1" && ! env_interpolates "$1" && [ "$(env_get "$1")" = "$2" ]; then q="$(env_raw "$1")"; fi
+  _env_rewrite "$1" "$q" 1
+}
+# The same for a value that may have been read from .env: a line compose substitutes into is not turned into a literal.
+carry_env() {
+  if env_interpolates "$1" && [ "$(env_get "$1")" = "$2" ]; then _env_rewrite "$1" "$(env_raw "$1")" 1; else set_env "$1" "$2"; fi
+}
 unset_env() { if env_has "$1"; then _env_rewrite "$1" "" 0; fi; }
+
+# Refuse, before anything is written, an operator value no .env line can carry.
+for _k in DOMAIN HUB_URL WEB_URL TUGRA_VERSION HUB_BIND WEB_BIND ACME_EMAIL_ARG ACME_DNS_PROVIDER_ARG ACME_DNS_TOKEN_ARG; do
+  env_quote "${_k%_ARG}" "${!_k:-}" >/dev/null || { err "Nothing was changed."; exit 1; }
+done
 
 # Resolve the ports: env var > stored .env value > default. A flag-less re-run (the upgrade path) must keep a
 # custom HUB_PORT/WEB_PORT instead of resetting it to 3000/3001 while HUB_PUBLIC_URL still points at the old one.
@@ -935,10 +1004,12 @@ fi
 
 PG_PWD="$(env_get POSTGRES_PASSWORD)"
 set_env NODE_ENV       "production"
-set_env DATABASE_URL   "postgresql://tugra:${PG_PWD}@postgres:5432/tugra?schema=public"
+_dburl="postgresql://tugra:${PG_PWD}@postgres:5432/tugra?schema=public"
+# A password line compose substitutes into goes into the URL the same way, so both read alike (the database was made with it).
+if env_interpolates POSTGRES_PASSWORD; then _env_rewrite DATABASE_URL "$_dburl" 1; else set_env DATABASE_URL "$_dburl"; fi
 set_env REDIS_URL      "redis://redis:6379"          # in-compose Redis (rewritten on every run). hub-api honours a full redis[s]://user:pass@host:port/db URL, but an external Redis is unsupported here: the tugra-updater sidecar is pinned to redis://redis:6379.
-set_env HUB_PORT       "$HUB_PORT"
-set_env WEB_PORT       "$WEB_PORT"
+_env_rewrite HUB_PORT "$HUB_PORT" 1   # checked numeric above; written bare, as before
+_env_rewrite WEB_PORT "$WEB_PORT" 1
 # Preserve on re-run (ensure_env, not set_env): never clobber an operator's deliberate bind lock-down.
 ensure_env HUB_BIND    "${HUB_BIND:-$PORT_BIND_DEFAULT}"
 ensure_env WEB_BIND    "${WEB_BIND:-$PORT_BIND_DEFAULT}"
@@ -955,8 +1026,8 @@ if [ "$HUB_TRUSTED_PROXY" = "true" ] && [ "$PREV_TRUSTED" != "true" ] && [ "$KEE
     note "Agents still dialing the old plain-http URL need the new https URL (re-run their install command); pass --keep-raw-ports to keep 0.0.0.0."
   fi
 fi
-set_env HUB_PUBLIC_URL "$HUB_URL"
-set_env WEB_PUBLIC_URL "$WEB_URL"
+carry_env HUB_PUBLIC_URL "$HUB_URL"
+carry_env WEB_PUBLIC_URL "$WEB_URL"
 set_env COOKIE_SECURE  "$COOKIE_SECURE"
 # Always upsert (not just in --domain mode): switching back from --domain to the http quick-start must
 # CLEAR a stale HUB_TRUSTED_PROXY=true, else the hub would keep trusting spoofable X-Forwarded-For.
@@ -983,7 +1054,7 @@ if [ -n "$PANEL_TLS_DECISION" ]; then
   set_env PANEL_TLS "$PANEL_TLS_DECISION"
   if [ "$PANEL_TLS_DECISION" = "1" ]; then
     set_env PANEL_DOMAIN "$DOMAIN"
-    [ -z "$PANEL_ACME_EMAIL" ] || set_env ACME_EMAIL "$PANEL_ACME_EMAIL"
+    [ -z "$PANEL_ACME_EMAIL" ] || carry_env ACME_EMAIL "$PANEL_ACME_EMAIL"
     # A domain is live: the host-less http://<ip>/ route is not (IP mode off; the hub reads PANEL_IP_ROUTE=1 only).
     if env_has PANEL_IP_ROUTE; then set_env PANEL_IP_ROUTE 0; fi
     # DNS-01 (optional): a real cert while the record stays proxied (IP hidden). Token is a secret → 0600 .env.

@@ -30,7 +30,7 @@ _stackcheck_image_of() {
 
 stackcheck_verify() {
   local repo="${1%/}" project="$2" version="${3#v}" envv cfg name svc img tag cid have imgs
-  envv="$(grep '^TUGRA_VERSION=' "$repo/.env" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '[:space:]')"
+  envv="$(grep '^TUGRA_VERSION=' "$repo/.env" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d "\"'[:space:]")"
   if [ "${envv#v}" != "$version" ]; then echo "TUGRA_STEP error=stack-mismatch:env"; return 1; fi
 
   # The compose model must resolve at all.

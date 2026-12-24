@@ -310,6 +310,9 @@ key and what it does. The stability secrets (`JWT_ACCESS_SECRET`, `JWT_REFRESH_S
 `SECRETS_ENCRYPTION_KEY`, `HUB_SIGNING_KEY`, `POSTGRES_PASSWORD`) are generated once and preserved
 across re-runs — regenerating them would invalidate sessions, encrypted data and the signing identity.
 
+Docker Compose reads `.env`: in an unquoted or double-quoted value `$name` is substituted and ` #` starts a comment. Put a
+value you add by hand (a mail password, say) in single quotes to have it taken literally.
+
 **arm64 control plane:** the hub, web, updater and agent images are published for amd64 and arm64, so an
 arm64 host (a Pi, Graviton or Ampere machine) pulls prebuilt images like any other. Managed servers of
 either architecture are supported.
