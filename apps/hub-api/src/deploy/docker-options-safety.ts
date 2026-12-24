@@ -106,7 +106,7 @@ function checkVolumeSource(source: string, what: string, appId?: string): void {
 }
 
 /** The Tugra networks an app reaches through its own settings anyway (the shared app bridge, the managed-database network, the proxy's). */
-const APP_REACHABLE_NETWORKS: ReadonlySet<string> = new Set(["tugra-apps", "tugra-net", "tugra-proxy"]);
+export const APP_REACHABLE_NETWORKS: ReadonlySet<string> = new Set(["tugra-apps", "tugra-net", "tugra-proxy"]);
 
 /**
  * `--security-opt` values that replace or loosen the confinement Docker applies: the profile set to unconfined, SELinux labelling turned

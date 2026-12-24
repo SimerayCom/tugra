@@ -2871,7 +2871,9 @@ describe("container ops + networking", () => {
       expect(
         bare(buildRecreateDeployScript({ ...withEnv, dbNetwork: true, hostPort: 8080, ...unset }, "v2", { probe: { kind: "stableWait" }, prevVersion: "v1", ...gate })),
       ).toBe("0e1526ac57c73a2aba25236e53094f14f64a12c600d5f19760faa1b12a4c6ff1");
-      expect(bare(buildRunScript({ ...withEnv, dockerOptions: "--network mynet", ...unset }, "v1"))).toBe("a3cc1b832f98ddc88e645c7d4e13cf4f3787a31dbee53e05486c8713fbc9153c");
+      // but for the two lines that ask Docker which network that is
+      const raw = buildRunScript({ ...withEnv, dockerOptions: "--network mynet", ...unset }, "v1");
+      expect(bare(raw.replace(/^(TUGRA_RN=|case "\$TUGRA_RN").*\n/gm, ""))).toBe("a3cc1b832f98ddc88e645c7d4e13cf4f3787a31dbee53e05486c8713fbc9153c");
     });
   });
 
@@ -2887,7 +2889,7 @@ describe("container ops + networking", () => {
     });
     it("a raw --network in dockerOptions: no tugra-apps, no create", () => {
       const s = buildRunScript({ ...base, dockerOptions: "--network mynet" }, "v1");
-      expect(s).not.toContain("tugra-apps");
+      expect(s).not.toMatch(/--network tugra-apps|network create tugra-apps/);
     });
     it("a routed or db-linked app never uses tugra-apps", () => {
       expect(buildRunScript(dom, "v1")).not.toContain("tugra-apps");

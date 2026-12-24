@@ -38,6 +38,7 @@ import { composeHookDbNetworkOverride, composeHookPlan, composeHookPostSteps, co
 import { composeRestartServices, DEFAULT_COMPOSE_RESTART } from "./compose-restart";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
 import { ADOPT_IMAGE_PRELUDE, adoptedComposeCmd, adoptedComposeScript, parseComposeAdopt, type ComposeAdopt } from "./compose-adopt";
+import { subnetRouteSteps } from "./compose-subnets";
 
 /** A named volume declared in a compose app's docker-compose.yml. `dockerName` is the real docker
  *  volume: `<project>_<key>` for a normal declaration, the explicit `name:` when set, or the key
@@ -526,6 +527,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   // never fails the deploy (see image-fallback.ts). A plain deploy only pulls what is missing and is unchanged.
   const stem = (global = "") => `${composeEnv(mlPrefix(plan.shell))}docker compose ${global}-p ${proj} -f ${file} ${overrideArg}${envArg}`;
   if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config`));
+  lines.push(...subnetRouteSteps(proj, composeText));
   lines.push(...composeImagesSteps(stem, { forced: noCache, build: null, proxyLabels: app.allowProxyLabels, hook: hooks?.pre ? hooks : null }));
   const pre = hooks ? composeHookPreSteps(app, hooks, hookOpts) : [];
   if (pre.length) lines.push(...pre.slice(0, -1), ...recheck, pre[pre.length - 1]);

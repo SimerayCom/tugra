@@ -23,7 +23,7 @@ describe("importer reasons", () => {
   });
 
   it("the per-namespace label reasons say what the old composed text said (the namespace guard cannot drift from the table)", () => {
-    const code: Record<string, keyof typeof REASON_EN> = { "traefik.": "label_reserved_traefik", "tugra.": "label_reserved_tugra", "com.docker.compose.": "label_reserved_compose", "com.docker.swarm.": "label_reserved_swarm", "com.docker.stack.": "label_reserved_stack" };
+    const code: Record<string, keyof typeof REASON_EN> = { "traefik.": "label_reserved_traefik", "tugra.": "label_reserved_tugra", "io.tugra.": "label_reserved_io_tugra", "com.docker.compose.": "label_reserved_compose", "com.docker.swarm.": "label_reserved_swarm", "com.docker.stack.": "label_reserved_stack" };
     for (const [ns, why_] of Object.entries(LABEL_NAMESPACE_WHY)) expect(REASON_EN[code[ns]]).toBe(`in the reserved ${ns}* namespace (${why_})`);
     expect(mapCustomLabels([{ key: "traefik.http.routers.x.rule", value: "v" }]).dropped[0]).toMatchObject({ reasonCode: "label_reserved_traefik" });
   });

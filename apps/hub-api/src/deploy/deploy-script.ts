@@ -8,7 +8,8 @@ import { hubComposeProject } from "../common/compose-members";
 import { imageLabelSteps } from "./image-label-guard";
 import { buildPolicyEnv, buildPolicyWriteSteps, cacheNamespaceArg } from "./build-isolation";
 import { isDockerfileApp } from "../applications/dockerfile-app";
-import { canonicalOptionValue } from "./docker-run-names";
+import { canonicalOptionValue, parseNetworkOpt } from "./docker-run-names";
+import { APP_REACHABLE_NETWORKS } from "./docker-options-safety";
 import { hostBindGuardSteps } from "./host-bind-guard";
 import { netRawFlags } from "./net-raw";
 import { SECRETS_ID_ARG, SECRET_ARG_FLAGS, isSecretBuildVar, secretMountSteps, secretsCacheId } from "./build-secret-args";
@@ -1838,6 +1839,32 @@ function fitIfFlagged(app: AppSpec, script: string): string {
   return script;
 }
 
+/** The networks named by `--network` / `--net` in the app's Docker options (not a mode such as `none` or `bridge`). */
+function rawNetworks(app: AppSpec): string[] {
+  const t = tokenizeDockerOptions(app.dockerOptions);
+  const vals = t.flatMap((x, i) => {
+    const glued = /^(?:--network|--net)=([^]*)$/.exec(x);
+    return glued ? [glued[1]] : (x === "--network" || x === "--net") && t[i + 1] !== undefined ? [t[i + 1]] : [];
+  });
+  return [...new Set(vals.map((v) => parseNetworkOpt(v).target))].filter((n) => !/^(none|host|bridge|default|container:.*)$/.test(n));
+}
+
+/**
+ * Docker finds a network by its name or by any part of its id that is unique, so the name in the options says little about which one it is.
+ * What Docker resolves is judged by the rule of the options check: one of Tugra's own networks (the hub's, with its database, is one) is
+ * refused unless the instance owner opted the app in; the ones an app reaches by its settings are fine.
+ */
+function rawNetworkSteps(app: AppSpec): string[] {
+  if (app.allowPrivilegedDockerOptions) return [];
+  return rawNetworks(app).flatMap((n) => {
+    const shown = sayName(n);
+    return [
+      `TUGRA_RN=$(docker network inspect -f '{{.Name}} {{index .Labels "com.docker.compose.project"}}' ${shq(n)} 2>/dev/null) || { echo "TUGRA: the Docker network ${shown} in the Docker options does not exist on this server"; exit 1; }`,
+      `case "$TUGRA_RN" in ${[...APP_REACHABLE_NETWORKS].map((x) => `"${x} "*`).join("|")}) ;; tugra-*|tugra_*|*${shq(` ${hubComposeProject()}`)}) echo "TUGRA: ${shown} in the Docker options is a Tugra-managed network (the instance owner can allow it for this app)"; exit 1;; esac`,
+    ];
+  });
+}
+
 /** Ensure every network the container joins exists before it does (idempotent; tolerates a pruned or
  *  never-created network): the managed-DB network, the shared tugra-apps bridge, and any user networks. Empty
  *  for a routed app with no db link and no extra networks, so those scripts stay byte-identical. */
@@ -1855,6 +1882,7 @@ function dbNetPreludeFor(app: AppSpec): string[] {
         ? networkGrantSteps(n, app.networkGrants[n])
         : [`echo ${shq(`TUGRA: the network ${n} has no network grant for this project, so it was not attached`)}; exit 1`];
   return [
+    ...rawNetworkSteps(app),
     ...(app.dbNetwork ? make(DB_NET) : []), // first line byte-identical to the db-only form
     ...(plan.primary === APPS_NETWORK ? make(APPS_NETWORK) : []),
     ...plan.connect.filter((n) => n !== DB_NET).flatMap(make),

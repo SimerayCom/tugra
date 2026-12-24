@@ -23,6 +23,7 @@ export const REASON_EN: Record<ImportReasonCode, string> = {
   label_invalid_key: "invalid label key",
   label_reserved_traefik: "in the reserved traefik.* namespace (owned by Tugra's ingress routing and would hijack shared proxy routes)",
   label_reserved_tugra: "in the reserved tugra.* namespace (Tugra's own bookkeeping labels)",
+  label_reserved_io_tugra: "in the reserved io.tugra.* namespace (Tugra's own bookkeeping labels)",
   label_reserved_compose: "in the reserved com.docker.compose.* namespace (Docker Compose project/service identity)",
   label_reserved_swarm: "in the reserved com.docker.swarm.* namespace (Docker Swarm service identity)",
   label_reserved_stack: "in the reserved com.docker.stack.* namespace (Docker stack identity)",

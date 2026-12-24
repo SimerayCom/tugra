@@ -6,6 +6,7 @@ import { reservedLabelNamespace } from "./label-namespaces";
 import { classifyViolation, type Violation } from "./compose-policy-rules";
 import { appIdOfProject, foreignOwnedImage } from "./owned-image";
 import { isPlainName, isReservedName, linkNames, PLAIN_NAME_WHY, RESERVED_NAME_WHY, showName, tenantNameProblem } from "./reserved-names";
+import { networkSubnets, subnetProblem } from "./compose-subnets";
 
 // A fork-free compose OVERRIDE is user-authored, written verbatim to the host, and run by the agent
 // (`docker compose up`) with the host docker socket — so `privileged`, a docker.sock bind, host
@@ -773,6 +774,13 @@ function checkTopLevelResources(doc: Record<string, unknown>, gitCloneRoot: stri
         }
         if (driver != null || (opts2 != null && Object.keys(opts2 as object).length > 0)) violate(`driver settings on the granted ${what}`);
         continue;
+      }
+      if (kind === "networks") {
+        for (const range of networkSubnets(entry)) {
+          if (!gitCloneRoot && !opts.dataRoot && typeof range === "string" && hasInterpolation(range)) continue; // judged on the resolved text
+          const problem = subnetProblem(range);
+          if (problem) violate(`address range on ${what}: ${problem}`);
+        }
       }
       if (external) violate(`external ${what} (a volume must belong to this app; named volumes get the app's own project prefix)`);
       if (explicitName !== null && !gitCloneRoot && hasInterpolation(explicitName)) {

@@ -39,6 +39,7 @@ import { composeFileDiscoverySteps, composeFileNote, isAutoComposePath, NO_COMPO
 import { COMPOSE_RENDERED_MARKER, renderedPayloadSteps } from "./compose-render";
 import { composeHookDbNetworkOverride, composeHookPostSteps, composeHookPreSteps, type ComposeHookPlan } from "./compose-hooks";
 import { buildPolicyEnv } from "./build-isolation";
+import { subnetRouteSteps } from "./compose-subnets";
 
 // Re-export the shared path helpers (defined in compose-script.ts so the lifecycle builders there can reuse
 // them without a circular import) for this module's callers and tests.
@@ -211,6 +212,7 @@ export function buildComposeGitUpScript(
   const policy = `${composeGitDir(app)}/build-sources.json`;
   // after the app's own variables: the last one of a name wins
   const build = { app, policy, cmd: stemIn(buildPolicyEnv(policy)) };
+  if (renderedCompose) lines.push(...subnetRouteSteps(proj, renderedCompose));
   lines.push(...composeImagesSteps(stem, { forced: noCache, build, proxyLabels: app.allowProxyLabels, hook: hooks?.pre ? hooks : null }));
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
   const upCmd = `${stem("--progress plain ")}up -d --pull never --force-recreate --remove-orphans`;
