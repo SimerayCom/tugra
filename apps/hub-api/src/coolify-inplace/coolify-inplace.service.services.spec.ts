@@ -290,6 +290,19 @@ describe("plan: every container of the service is mapped", () => {
     for (const m of t.box.services[0].members) t.box.ctrs.get(m.ctrId)!.restarting = true;
     expect((await plan(t)).items[0]).toMatchObject({ skipped: true, issues: ["container_restarting"] });
   });
+  it.each([["restarting", "container_restarting"], ["paused", "container_paused"]] as const)("one %s part of a service is named as that, not as a part Coolify does not run", async (state, issue) => {
+    const t = build();
+    t.box.ctrs.get(t.box.services[0].members[1].ctrId)![state] = true;
+    expect((await plan(t)).items[0]).toMatchObject({ skipped: true, issues: [issue] });
+  });
+  it("a part Coolify runs no container for keeps its own reason next to a restarting one", async () => {
+    const s = blog();
+    s.compose.push({ service: "cache", image: "redis:7" });
+    const t = build({ services: [s] });
+    t.box.ctrs.get(t.box.services[0].members[1].ctrId)!.restarting = true;
+    const got = (await plan(t)).items[0].issues ?? [];
+    expect([...got].sort()).toEqual(["container_restarting", "service_member_absent"]);
+  });
   it("the other items are planned as before when one service is left out", async () => {
     const s = blog();
     s.compose.push({ service: "cache", image: "redis:7" });

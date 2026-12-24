@@ -459,13 +459,19 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // what docker keeps starting again (its app or database crashes), or holds paused, is in use, not gone: it is left out under its own reason, so that the check before
     // the switch still counts what depends on it (`container_absent` says nothing runs there, and nothing is held back for that)
     const held = new Map<string, "container_restarting" | "container_paused">();
+    const heldByName = new Map<string, "container_restarting" | "container_paused">();
     if (withRef.length > 0) {
       try {
         const targets = withRef.map((a) => ({ itemRef: a.itemRef, ...(a.containerPrefix ? { containerPrefix: a.containerPrefix } : {}) }));
         const r = await this.world.exec(serverId, buildSourceInspectScript(targets), HOST_T);
         const all = parseSourceInspect(r.output, targets);
         found = all.filter((c) => c.state === "running");
-        for (const c of all) if (c.state === "restarting" || c.state === "paused") held.set(c.itemRef, c.state === "paused" ? "container_paused" : "container_restarting");
+        for (const c of all) {
+          if (c.state !== "restarting" && c.state !== "paused") continue;
+          const why = c.state === "paused" ? "container_paused" : "container_restarting";
+          held.set(c.itemRef, why);
+          heldByName.set(c.name.replace(/^\//, ""), why);
+        }
       } catch {
         throw unprocessable("takeover_host_unreadable");
       }
@@ -554,7 +560,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     }
     const dbItems = await this.readDbItems(teamId, serverId, dbs, byRef, detail, held);
     items.push(...dbItems);
-    items.push(...(await this.readServiceItems(teamId, serverId, svcs, byRef, held)));
+    items.push(...(await this.readServiceItems(teamId, serverId, svcs, byRef, held, heldByName)));
     await this.markAfterSwitch(items, census);
     return items;
   }
@@ -631,7 +637,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * (volumes and host folders aliased, no copy) and on the same network names. A service whose containers do not map one to one is left out
    * whole, with the reasons: switching half a stack would be worse than switching none. Read-only on the host.
    */
-  private async readServiceItems(teamId: string, serverId: string, svcs: readonly OpService[], byRef: ReadonlyMap<string, Array<{ id: string; name: string; image: string }>>, held: ReadonlyMap<string, "container_restarting" | "container_paused">): Promise<TakeoverItem[]> {
+  private async readServiceItems(teamId: string, serverId: string, svcs: readonly OpService[], byRef: ReadonlyMap<string, Array<{ id: string; name: string; image: string }>>, held: ReadonlyMap<string, "container_restarting" | "container_paused">, heldByName: ReadonlyMap<string, "container_restarting" | "container_paused">): Promise<TakeoverItem[]> {
     const out: TakeoverItem[] = [];
     for (const s of svcs) {
       const svc = await this.world.service(s.appId);
@@ -694,7 +700,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         else byService.set(f.service, [...(byService.get(f.service) ?? []), f]);
       }
       for (const l of byService.values()) if (l.length > 1) issues.add("service_member_ambiguous");
-      for (const k of Object.keys(compose)) if (!byService.has(k)) issues.add("service_member_absent");
+      for (const k of Object.keys(compose)) if (!byService.has(k)) issues.add(heldByName.get(`${k}-${s.itemRef.split(":").pop()}`) ?? "service_member_absent"); // Coolify names a part `<compose service>-<service uuid>`
       if (issues.size > 0) {
         skip(...issues);
         continue;
