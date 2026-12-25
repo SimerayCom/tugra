@@ -188,6 +188,7 @@ import {
   buildComposeGitUpScript,
   composeGitCloneDir,
 } from "../deploy/compose-git";
+import { COMPOSE_PROFILES } from "../deploy/compose-profiles";
 import { COMPOSE_FILE_MARKER, composeFileNote, isAutoComposePath, parseComposeFileChoice } from "../deploy/compose-files";
 import { RenderedComposeReader } from "../deploy/compose-render";
 import { maskLogText, maskableValues } from "./log-mask";
@@ -3464,6 +3465,7 @@ export class ApplicationsService {
       // and refuses to run unless the stack still renders to the exact digest we validated (a TOCTOU lock).
       let gitComposeUp: string | null = null;
       if (isGitCompose) {
+        const renderScript = buildComposeGitRenderScript(spec); // a setting it refuses leaves the running stack as it is
         // The render re-clones (rm -rf's the clone dir, which can be the live stack's build/bind source), so
         // from here a failure is no longer a safe pre-swap failure.
         swapAttempted = true;
@@ -3471,7 +3473,7 @@ export class ApplicationsService {
         // The render output is NOT streamed to the deployment log: it carries the rendered compose (every interpolated value,
         // and anything the render read) before the hub has validated it. Only a pass / fail line and the policy reason are logged.
         const reader = new RenderedComposeReader();
-        const rr = await this.agentWs.sendCommand(app.serverId, buildComposeGitRenderScript(spec), "deploy", this.deployTimeoutMs(app), reader.onChunk, undefined, {
+        const rr = await this.agentWs.sendCommand(app.serverId, renderScript, "deploy", this.deployTimeoutMs(app), reader.onChunk, undefined, {
           sensitive: true, // clones with the app's git credential
         });
         const chosen = isAutoComposePath(spec.composePath) ? "" : ` (compose file path: ${spec.composePath})`;
@@ -6016,7 +6018,7 @@ export class ApplicationsService {
   private readonly composePreviewBusy = new Set<string>();
 
   /**
-   * Resolved compose preview. The agent runs `docker compose config --no-interpolate` (no env value is sent to it),
+   * Resolved compose preview. The agent runs `docker compose config --no-interpolate` (it gets no env value but the names of the active profiles),
    * the hub parses the verified output, redacts literal environment / build-arg values and any known env value, and
    * returns the redacted YAML. Writer-only (apps:config) and `read:secrets`-scoped at the controller. The audit
    * record carries the byte size only, never the YAML. Never touches a live compose or clone directory.
@@ -6039,6 +6041,8 @@ export class ApplicationsService {
     try {
       const spec = this.toSpec(app);
       if (app.gitSourceId && gitCompose) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
+      const env = await this.resolveEnvLayers(app).then((r) => r.merged, () => null);
+      spec.env = env?.[COMPOSE_PROFILES] ? { [COMPOSE_PROFILES]: env[COMPOSE_PROFILES] } : {}; // which services there are; no other value leaves the hub
       let script: string;
       try {
         script = buildComposePreviewScript(spec);
@@ -6072,8 +6076,8 @@ export class ApplicationsService {
       // degrades to literal-only redaction (said so in `warnings`), never to returning anything unredacted.
       const known: string[] = [];
       try {
-        const { merged } = await this.resolveEnvLayers(app);
-        known.push(...Object.values(merged));
+        if (!env) throw new Error("unreadable");
+        known.push(...Object.entries(env).filter(([k]) => k !== COMPOSE_PROFILES).map(([, v]) => v)); // profile names are in the file itself
         known.push(...Object.values(this.appBuildArgs(app)), ...Object.values(this.appBuildSecrets(app)));
       } catch {
         warnings.push("the app environment could not be read; only literal environment and build-arg values were redacted");

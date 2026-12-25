@@ -14,6 +14,7 @@ import { z } from "zod";
 import { gitCloneSteps, shq, type AppSpec } from "./deploy-script";
 import { assertScriptFits } from "./env-render";
 import { composeEnv } from "./compose-env";
+import { COMPOSE_PROFILES, parseProfiles } from "./compose-profiles";
 import { renderGuardSteps } from "./compose-render-guard";
 import { RENDER_IMAGE_PRELUDE, renderInContainerExpr, symlinkGuardSteps } from "./compose-git";
 import { renderedPayloadSteps } from "./compose-render";
@@ -62,6 +63,9 @@ export function buildComposePreviewScript(app: AppSpec): string {
     `${composeEnv()}docker compose config --help 2>&1 | grep -q -- '--no-interpolate' || { echo "${PREVIEW_UNSUPPORTED_MARKER}"; exit 2; }`,
   ];
   const fail = `{ echo "${PREVIEW_ERR_MARKER}$(head -c 2000 "$PV/err" | base64 | tr -d '\\n')"; exit 1; }`;
+  // the preview gets no variable of the app but the names of the profiles that are on: they decide which services there are
+  const profiles = parseProfiles(app.env?.[COMPOSE_PROFILES]);
+  const writeEnv = profiles.length ? `printf '%s\\n' ${shq(`${COMPOSE_PROFILES}=${profiles.join(",")}`)} > "$PV/env"` : `: > "$PV/env"`;
   if (isGitCompose(app)) {
     const clone = `${pv}/c`;
     const rel = (app.composePath as string).replace(/^\/+/, "");
@@ -77,7 +81,7 @@ export function buildComposePreviewScript(app: AppSpec): string {
       ...(discover ? composeFileDiscoverySteps(`{ echo ${shq(NO_COMPOSE_FILE_MESSAGE)} >"$PV/err"; ${fail}; }`) : []),
       ...renderGuardSteps('$CLONE', fileExpr).map((l, i) => (i === 1 ? `tugra_render_guard "$CLONE" ${fileExpr} >"$PV/err" 2>&1 || ${fail}` : l)),
       // The preview of a git stack renders in the same isolated throwaway container as the deploy (only the checkout and an empty trusted dotenv mounted, read-only, no network, no socket).
-      `: > ${shq(`${pv}/env`)}`,
+      writeEnv,
       ...RENDER_IMAGE_PRELUDE,
       discover ? forFoundComposeFile(render) : render(null),
     );
@@ -87,7 +91,7 @@ export function buildComposePreviewScript(app: AppSpec): string {
       // Defense in depth for a stored compose (the hub already gates its keys and env_file): nothing outside $PV is read.
       ...renderGuardSteps('$PV', '"$PV/docker-compose.yml"').map((l, i) => (i === 1 ? `tugra_render_guard "$PV" "$PV/docker-compose.yml" >"$PV/err" 2>&1 || ${fail}` : l)),
       // an explicit, empty dotenv: Compose never goes looking for one of its own
-      `: > "$PV/env"`,
+      writeEnv,
       `TUGRA_R=$(${composeEnv()}docker compose -p ${proj} -f "$PV/docker-compose.yml" --env-file "$PV/env" config --no-interpolate 2>"$PV/err") || ${fail}`,
     );
   }

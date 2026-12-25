@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Test runs (new, off by default):** run a project's tests in an isolated container on a server you choose, from the API, the CLI (`tugra test`) or an AI assistant. The hub queues the runs, says why one waits and keeps for how long, gives each its own CPU and memory, and frees them only when the server confirms that nothing is left. The hub owner turns it on in Settings; the server needs the *Test runs* permission and an updated agent. See [Test runs](docs/test-runs.md).
 - **API tokens and roles:** a new `tests` scope to start and cancel test runs, and a new *Test runs* permission for servers. A token with the `admin` scope can already do what `tests` allows; other existing tokens need the new scope. A token with `tests` can also read, as every token can. No server has the new permission until you grant it.
 - **CLI:** `tugra` starts again. Every command, `--help` included, ended with "cannot add alias 'server'".
+- **Compose profiles:** a compose app's `COMPOSE_PROFILES` variable now turns on the services of the profiles it names. It had no effect before, so an app that already has it starts those services at its next deploy, and a value that is not a list of profile names stops that deploy with the reason.
 
 ## [0.1.0-beta.105] - 2026-12-25
 
