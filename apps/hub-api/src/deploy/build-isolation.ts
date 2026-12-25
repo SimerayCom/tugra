@@ -12,6 +12,7 @@ import { IMAGE_NOT_YOURS_FMT, registryPull, repoHost, shellImageRepo } from "./p
  *     an `ARG` in the Dockerfile does not change it).
  * Images another project has a registry login for (private-images.ts) are refused too; one that the registry serves to this app is
  * then allowed by its exact name (see privateImageBuild).
+ * `pack` reads no policy: its builder is fixed, and the buildpacks a repository names by image are checked before it (buildpackImageSteps).
  * Not covered: a build frontend other than Docker's own (`# syntax=`, `BUILDKIT_SYNTAX`), and the cache keys that Nixpacks, Railpack and
  * buildpacks set.
  */
@@ -67,7 +68,7 @@ export function privateImageBuild(cmd: string, o: { appId: string; policy: strin
     `  case " $TUGRA_OKS " in *" $TUGRA_I "*) continue;; esac`,
     ...shellImageRepo(),
     `  case "$TUGRA_R" in ${o.foreignRepos.map(shq).join("|")}) ;; *) continue;; esac`,
-    `  if ( ${[...(o.login?.length ? ['TUGRA_SEC_DIRS=""', ...o.login] : []), registryPull('"$TUGRA_I"')].join(" &&\n")} ); then`,
+    `  if ${askRegistry(o.login)}; then`,
     '    TUGRA_NEW=1; TUGRA_OKS="$TUGRA_OKS $TUGRA_I"',
     `    for TUGRA_J in "$TUGRA_I" "$TUGRA_I@*"; do TUGRA_RULES="$TUGRA_RULES,{\\"action\\":\\"ALLOW\\",\\"selector\\":{\\"identifier\\":\\"docker-image://$TUGRA_J\\",\\"matchType\\":\\"WILDCARD\\"}}"; done`,
     `  else printf '${IMAGE_NOT_YOURS_FMT}' "$TUGRA_I"; fi`,
@@ -78,6 +79,108 @@ export function privateImageBuild(cmd: string, o: { appId: string; policy: strin
     "done",
     `rm -f ${log}; ( exit "$TUGRA_RC" ); }`,
   ].join("\n");
+}
+
+/** Shell test: the registry serves `$TUGRA_I` to the app's login, which holds for this question only. */
+const askRegistry = (login?: string[]) => `( ${[...(login?.length ? ['TUGRA_SEC_DIRS=""', ...login] : []), registryPull('"$TUGRA_I"')].join(" &&\n")} )`;
+
+/** awk: the text of a TOML file with strings that break over lines joined, then the same with characters that are written as escapes. */
+const TOML_AWK = [
+  'BEGIN { RS = "\\001"; H = "0123456789abcdef" }',
+  "{ gsub(/\\\\[ \\t\\r]*\\n[ \\t\\r\\n]*/, \"\"); print; n = split($0, a, /\\\\/); out = a[1];",
+  "for (i = 2; i <= n; i++) { if (match(a[i], /^(u00|U000000|x)[0-9A-Fa-f][0-9A-Fa-f]/)) {",
+  "h = tolower(substr(a[i], RLENGTH - 1, 2)); c = (index(H, substr(h, 1, 1)) - 1) * 16 + index(H, substr(h, 2, 1)) - 1;",
+  'out = out (c < 32 ? " " : sprintf("%c", c)) substr(a[i], RLENGTH + 1) } else out = out "\\\\" a[i] } print out }',
+].join(" ");
+
+/**
+ * awk: for every string of a TOML file, the `package.toml` in the folder it names, the way Go's `filepath.Join` spells it (`x/../y` is `y`).
+ * The same for every `id` joined by `@` with every `version` of the file: `pack` looks that up as a folder too, and which table a dotted key
+ * ends up in is the parser's business. Keys are matched like Go does, in any case. One per line, for `printf %b`: a backslash and a line
+ * break in a name are written as `\0134` and `\0012`. `!`: too much to join.
+ */
+const TOML_FOLDERS_AWK = String.raw`BEGIN { RS = "\001"; H = "0123456789abcdef"; split("b 8 t 9 n 10 f 12 r 13 e 27", E, " "); for (k = 1; k < 12; k += 2) C[E[k]] = E[k + 1] + 0 }
+function code(n) {
+  if (n < 1) return ""
+  if (n < 128) return sprintf("%c", n)
+  if (n < 2048) return sprintf("%c%c", 192 + int(n / 64), 128 + n % 64)
+  if (n < 65536) return sprintf("%c%c%c", 224 + int(n / 4096), 128 + int(n / 64) % 64, 128 + n % 64)
+  return sprintf("%c%c%c%c", 240 + int(n / 262144) % 8, 128 + int(n / 4096) % 64, 128 + int(n / 64) % 64, 128 + n % 64)
+}
+function enc(t, by, as,   a, m, k, o) { m = split(t, a, by); o = a[1]; for (k = 2; k <= m; k++) o = o as a[k]; return o }
+function folder(t,   a, m, k, st, top, abs, o) {
+  if (t == "") return
+  abs = substr(t, 1, 1) == "/"; m = split(t, a, "[/]"); top = 0
+  for (k = 1; k <= m; k++) {
+    if (a[k] == "..") { if (top > 0 && st[top] != "..") top--; else if (!abs) st[++top] = ".." } else if (a[k] != "" && a[k] != ".") st[++top] = a[k]
+  }
+  if (top > 4096) return
+  o = abs ? "" : "."; for (k = 1; k <= top; k++) o = o "/" st[k]
+  if (length(o) < 4200) print enc(enc(o, "[\\\\]", "\\0134"), "[\n]", "\\0012") "/package.toml"
+}
+function versions(   a, b, w, x) {
+  for (a in I) w += NV * (length(a) + 20); for (b in V) x += NI * (length(b) + 20)
+  if (w + x > 20000000) print "!"; else for (a in I) for (b in V) folder(a "@" b)
+}
+{
+  n = length($0); i = 1; word = key = ""; fresh = 1
+  while (i <= n) {
+    q = substr($0, i, 1)
+    if (q == "#") { while (i <= n && substr($0, i, 1) != "\n") i++; continue }
+    if (q != "\"" && q != "\047") {
+      if (q == "=") { key = tolower(word); gsub(/\305\277/, "s", key); word = ""; fresh = 1 }
+      else if (q ~ /[A-Za-z0-9_-]/) { word = fresh ? q : word q; fresh = 0 } else fresh = 1
+      i++; continue
+    }
+    fresh = 1; ml = (substr($0, i, 3) == q q q); i += ml ? 3 : 1
+    if (ml) { if (substr($0, i, 2) == "\r\n") i += 2; else if (substr($0, i, 1) == "\n") i++ }
+    t = ""; from = i
+    while (i <= n) {
+      c = substr($0, i, 1)
+      if (c == q) {
+        if (!ml) { t = t substr($0, from, i - from); i++; break }
+        r = 1; while (r < 5 && substr($0, i + r, 1) == q) r++
+        if (r < 3) { i += r; continue }
+        t = t substr($0, from, i - from + r - 3); i += r; break
+      }
+      if (!ml && c == "\n") break
+      if (q == "\"" && c == "\\") {
+        t = t substr($0, from, i - from); e = substr($0, i + 1, 1); j = i + 2
+        if (ml && (e == " " || e == "\t" || e == "\r" || e == "\n")) { while ((d = substr($0, j, 1)) == " " || d == "\t" || d == "\r" || d == "\n") j++ }
+        else if (e == "x" || e == "u" || e == "U") {
+          w = e == "x" ? 2 : e == "u" ? 4 : 8; h = tolower(substr($0, j, w)); v = 0
+          for (k = 1; k <= w; k++) v = v * 16 + index(H, substr(h, k, 1)) - 1
+          t = t code(v); j += w
+        } else t = t (e in C ? sprintf("%c", C[e]) : e)
+        i = from = j; continue
+      }
+      i++
+    }
+    folder(t); word = length(t) < 40 ? t : ""
+    if (key == "id" && !(t in I)) { I[t]; NI++ } else if (key == "version" && !(t in V)) { V[t]; NV++ }
+  }
+  versions()
+}`;
+
+/**
+ * A repository's `project.toml` may name buildpacks by image, also through the `package.toml` of a buildpack in a folder. Whatever in those
+ * files reads as one of `foreignRepos` is asked of the registry with the app's own login. `file` is a shell word. Runs in the directory
+ * `pack` runs in, which looks a folder up from there.
+ */
+export function buildpackImageSteps(file: string, foreignRepos?: readonly string[], login?: string[]): string[] {
+  if (!foreignRepos?.length) return [];
+  return [
+    `if [ -e ${file} ]; then`,
+    `  tugra_toml() { cat "$1"; echo; LC_ALL=C awk '${TOML_AWK}' "$1"; }`,
+    `  tugra_tomls() { tugra_toml ${file}; LC_ALL=C awk '${TOML_FOLDERS_AWK}' ${file} | while IFS= read -r TUGRA_D; do if [ "$TUGRA_D" = '!' ]; then echo tugra/too-much; continue; fi; case "$TUGRA_D" in *\\\\*) TUGRA_D=$(printf %b "$TUGRA_D");; esac; if [ -e "$TUGRA_D" ]; then tugra_toml "$TUGRA_D"; fi; done; }`,
+    `  for TUGRA_I in $(tugra_tomls | LC_ALL=C sed 's,docker:/*, ,g' | LC_ALL=C grep -aoE '[A-Za-z0-9._/:@-]+' | grep / | sort -u); do`,
+    `  if [ "$TUGRA_I" = tugra/too-much ]; then echo "TUGRA: project.toml has too many ids and versions to check the images it uses."; exit 1; fi`,
+    ...shellImageRepo(),
+    `  case "$TUGRA_R" in ${foreignRepos.map(shq).join("|")}) ;; *) continue;; esac`,
+    `  if ! ${askRegistry(login)}; then printf '${IMAGE_NOT_YOURS_FMT}' "$TUGRA_I"; exit 1; fi`,
+    "  done",
+    "fi",
+  ];
 }
 
 /** `NAME=value ` for one command's environment. */

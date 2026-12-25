@@ -6,7 +6,7 @@
 
 import { hubComposeProject } from "../common/compose-members";
 import { imageLabelSteps } from "./image-label-guard";
-import { buildPolicyEnv, buildPolicyWriteSteps, cacheNamespaceArg, privateImageBuild } from "./build-isolation";
+import { buildPolicyEnv, buildPolicyWriteSteps, buildpackImageSteps, cacheNamespaceArg, privateImageBuild } from "./build-isolation";
 import { isDockerfileApp } from "../applications/dockerfile-app";
 import { canonicalOptionValue, parseNetworkOpt } from "./docker-run-names";
 import { APP_REACHABLE_NETWORKS } from "./docker-options-safety";
@@ -1639,6 +1639,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       steps.push(
         ...BUILDER_TOOLS_PATH,
         `command -v pack >/dev/null 2>&1 || { curl -sSL https://github.com/buildpacks/pack/releases/download/v0.36.0/pack-v0.36.0-linux.tgz | tar -C ${BUILDER_TOOLS_DIR} -xz pack; }`,
+        ...buildpackImageSteps(pathWord(`${base}/project.toml`), app.foreignImageRepos, registryLoginPrelude(app.registryAuth)),
         `pack build ${tag} --path ${baseW} --builder heroku/builder:24 --pull-policy if-not-present${noCache ? " --clear-cache" : ""}${buildEnvFlagsC}`,
       );
     } else {
@@ -1674,7 +1675,12 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         "else",
         '  echo "TUGRA: jq not found — skipping curl/wget health-tool injection into the Nixpacks plan" >&2',
         "fi",
-        `nixpacks build -c ${plan} --cache-key ${shq(app.id)} --name ${tag}${noCache ? " --no-cache" : ""}${nixEnv} ${baseW}`,
+        privateImageBuild(`nixpacks build -c ${plan} --cache-key ${shq(app.id)} --name ${tag}${noCache ? " --no-cache" : ""}${nixEnv} ${baseW}`, {
+          appId: app.id,
+          policy,
+          foreignRepos: app.foreignImageRepos,
+          login: registryLoginPrelude(app.registryAuth),
+        }),
         `rm -f ${plan} ${plan}.tmp`,
       );
     }

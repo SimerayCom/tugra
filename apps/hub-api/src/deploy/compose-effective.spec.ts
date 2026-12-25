@@ -1,4 +1,5 @@
-import { buildEffectiveCompose, composeContentHash, interpolateScalar, isTrustedTemplateCompose } from "./compose-effective";
+import { buildEffectiveCompose, composeContentHash, isTrustedTemplateCompose } from "./compose-effective";
+import { interpolateScalar } from "./compose-interpolate";
 import { collectTemplateExceptions } from "./compose-safety";
 import { buildComposeUpScript } from "./compose-script";
 import type { AppSpec } from "./deploy-script";

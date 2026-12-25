@@ -38,6 +38,7 @@ import { buildEffectiveCompose } from "./compose-effective";
 import { composeHookDbNetworkOverride, composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
 import { composeRestartServices, DEFAULT_COMPOSE_RESTART } from "./compose-restart";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
+import { foreignStackImageSteps } from "./private-images";
 import { ADOPT_IMAGE_PRELUDE, adoptedComposeCmd, adoptedComposeScript, parseComposeAdopt, type ComposeAdopt } from "./compose-adopt";
 import { subnetRouteSteps } from "./compose-subnets";
 import { templateShellValues } from "../templates/template-shell-values";
@@ -418,16 +419,25 @@ function mountFp(s: string): string {
  * written into the user's project; Tugra's env / stored YAML / domain overrides do not apply (the project's own `.env`
  * and files are the source of truth). No `--remove-orphans`: services the files no longer declare are the user's to remove.
  */
-function buildAdoptedComposeUpScript(a: ComposeAdopt, noCache: boolean): string {
+function buildAdoptedComposeUpScript(a: ComposeAdopt, noCache: boolean, app: Pick<AppSpec, "foreignImageRepos" | "registryAuth">): string {
+  // Every image, one that a service builds included: this `up` builds nothing that is on the server under that name (see private-images.ts).
+  const own = app.foreignImageRepos?.length
+    ? [
+        `TUGRA_IMGS=$(${adoptedComposeCmd(a, "config --images")})`,
+        "for TUGRA_I in $TUGRA_IMGS; do",
+        ...foreignStackImageSteps(a.project, app.foreignImageRepos, registryLoginPrelude(app.registryAuth)),
+        "done",
+      ]
+    : [];
   const up = noCache
     ? [...composeRefreshSteps(adoptedComposeCmd(a, "config"), { upPulls: true }), composeUpGuard(adoptedComposeCmd(a, "--progress plain up -d $TUGRA_PULL"))]
     : [adoptedComposeCmd(a, "--progress plain up -d")];
-  return ["set -e", ...ADOPT_IMAGE_PRELUDE, ...up, adoptedComposeCmd(a, "ps")].join("\n");
+  return ["set -e", ...ADOPT_IMAGE_PRELUDE, ...own, ...up, adoptedComposeCmd(a, "ps")].join("\n");
 }
 
 export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   const adopted = adoptedCompose(app);
-  if (adopted) return buildAdoptedComposeUpScript(adopted, noCache);
+  if (adopted) return buildAdoptedComposeUpScript(adopted, noCache, app);
   const dir = composeDir(app);
   // The new artifact is written beside the active one and only PUBLISHED (renamed into place, hash recorded) after the deploy
   // succeeded: a failed deploy leaves the previous artifact - what stop / down act on - exactly as it was.
