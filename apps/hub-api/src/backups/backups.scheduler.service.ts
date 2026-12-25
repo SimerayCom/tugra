@@ -2,6 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import type { Queue } from "bullmq";
 import { QueueHubService } from "../scheduler/queue-hub.service";
 import { TickSchedulerService } from "../scheduler/tick-scheduler.service";
+import { putOffUntilAgent } from "../scheduler/agent-return";
 import { reapIfGone } from "../common/orphan-reap";
 import { PrismaService } from "../prisma/prisma.service";
 import { BackupRunnerService } from "./backup-runner.service";
@@ -107,7 +108,9 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     // Named families MUST come before the backup fall-through, or their ticks would run a logical backup.
     if (job.name.startsWith("verify:")) {
       // Orphan self-heal: the database was deleted → stop this repeatable instead of failing every tick.
-      if (!(await reapIfGone(databaseId, stillExists, (i) => this.unscheduleVerify(i)))) return;
+      const db = await this.prisma.database.findUnique({ where: { id: databaseId }, select: { serverId: true } });
+      if (!(await reapIfGone(databaseId, async () => !!db, (i) => this.unscheduleVerify(i)))) return;
+      if (await putOffUntilAgent(this.queue, this.agentWs, job, db?.serverId)) return;
       await this.runner.verifyScheduled(databaseId);
       return;
     }

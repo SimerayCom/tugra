@@ -29,6 +29,7 @@ import type {
   TermExitMsg,
   TermOutputMsg,
 } from "@tugra/shared";
+import { AGENT_RETURN_WINDOW_MS } from "../scheduler/agent-return";
 import { sensitiveByDefault } from "./sensitive-command";
 import { PROTOCOL_VERSION, checkAgentCompat, canonicalCommand, canonicalCommandSensitive, canonicalOp, opArgsJson, AGENT_FEATURE_OP_CATALOG, agentOpFeature, AGENT_FEATURE_CMD_SENSITIVE, canonicalCommandCancel, canonicalCommandStatus, canonicalTermStart, canonicalLogStart, canonicalAgentUpdate, canonicalFs, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, AGENT_FEATURE_FS2, AGENT_FEATURE_CTR_PROJECT, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySecrets, AGENT_FEATURE_COOLIFY_SECRETS, COOLIFY_SECRETS_REFUSAL_CODES, COOLIFY_SECRETS_MAX_REFS_PER_FRAME, COOLIFY_FRAME_MAX_EXP_SEC, canonicalCoolifySsh, AGENT_FEATURE_COOLIFY_SSH } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
@@ -257,6 +258,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly chunkListeners = new Map<string, (chunk: string) => void>(); // reqId → live log sink
   private readonly logListeners = new Map<string, LogListener>(); // streamId → live container-log sink
   private readonly logStreamsByServer = new Map<string, Set<string>>(); // serverId → streamIds (disconnect teardown)
+  private startedAt = Date.now();
   private terminalDelegate?: TerminalDelegate;
   // Called when a server comes online so log-drain config can be (re)pushed.
   private logDrainProvider?: (serverId: string) => void;
@@ -281,6 +283,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
   ) {}
 
   onApplicationBootstrap(): void {
+    this.startedAt = Date.now();
     const httpServer = this.httpAdapterHost.httpAdapter?.getHttpServer();
     if (!httpServer) {
       this.logger.warn("no http server; agent WS not started");
@@ -1405,6 +1408,11 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
     if (!socket || socket.readyState !== WebSocket.OPEN) return false;
     this.send(socket, this.signOutbound(msg));
     return true;
+  }
+
+  /** This hub has only just started and the server's agent has not come back to it yet (see scheduler/agent-return.ts). */
+  isReturning(serverId: string): boolean {
+    return Date.now() - this.startedAt < AGENT_RETURN_WINDOW_MS && !this.isOnline(serverId);
   }
 
   /** Is an agent for this server currently connected? */

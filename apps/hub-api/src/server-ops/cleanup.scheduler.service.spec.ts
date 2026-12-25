@@ -39,7 +39,7 @@ function make(opts: {
   });
   const redis = { client: { set } } as unknown as RedisService;
   const ticks = new FakeTicks();
-  const svc = new CleanupSchedulerService(new FakeHub().asService(), ticks.asService(), prisma, runner, redis);
+  const svc = new CleanupSchedulerService(new FakeHub().asService(), ticks.asService(), prisma, runner, redis, { isReturning: () => false } as never);
   const added: Array<{ name: string; opts: unknown }> = [];
   const removed: string[] = [];
   const repeatables = (opts.repeatables ?? []).map((n) => ({ name: n, key: `k:${n}` }));

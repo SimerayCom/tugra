@@ -1,5 +1,7 @@
 import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import { TickSchedulerService } from "../scheduler/tick-scheduler.service";
+import { lateTick, putOffTickUntilAgent } from "../scheduler/agent-return";
+import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { PrismaService } from "../prisma/prisma.service";
 import { HubBackupRunnerService } from "./hub-backup-runner.service";
 
@@ -14,6 +16,7 @@ export class HubBackupSchedulerService implements OnApplicationBootstrap {
     private readonly ticks: TickSchedulerService,
     private readonly prisma: PrismaService,
     private readonly runner: HubBackupRunnerService,
+    private readonly agentWs: AgentWsServer,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -38,8 +41,13 @@ export class HubBackupSchedulerService implements OnApplicationBootstrap {
       return;
     }
     const run = async () => {
+      if (await putOffTickUntilAgent(this.ticks, this.agentWs, JOB, (await this.runner.localServer())?.id)) return;
       await this.runner.runBackup("scheduler");
     };
+    this.ticks.handle(lateTick(JOB), async () => {
+      // switched off while it waited
+      if ((await this.prisma.hubBackupConfig.findUnique({ where: { id: "singleton" }, select: { enabled: true } }))?.enabled) await run();
+    });
     // A cron expression wins over the plain interval.
     if (cfg.cron) {
       await this.ticks.register({ name: JOB, pattern: cfg.cron, run });

@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Schedules after a hub restart:** a scheduled task, backup or cleanup that comes due before the server's agent has connected again now waits for it (up to three minutes) and runs once, instead of being skipped.
 - **Import:** a login service (Authelia, Authentik and the like) that only defines the middleware protecting other apps is no longer imported as closed to everyone. More middlewares that are known only by their name are read as protection, so an app behind one is imported closed until you decide.
 - **Compose:** a service that uses an image another service of the stack builds is no longer pulled from a registry when the two write the name differently (`app` and `app:latest`).
 

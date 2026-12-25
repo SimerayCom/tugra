@@ -28,7 +28,7 @@ function make(opts: { app?: unknown; policies?: unknown[]; policyRow?: unknown; 
   const runner = { runBackup: jest.fn().mockResolvedValue([]) };
   const alerts = { checkApps: jest.fn().mockResolvedValue(0) };
   const ticks = new FakeTicks();
-  const svc = new VolumeBackupSchedulerService(new FakeHub().asService(), ticks.asService(), prisma as never, runner as never, alerts as never);
+  const svc = new VolumeBackupSchedulerService(new FakeHub().asService(), ticks.asService(), prisma as never, runner as never, alerts as never, { isReturning: () => false } as never);
   (svc as unknown as { queue: unknown }).queue = queue;
   return { svc, add, removeRepeatableByKey, repeatables, prisma, runner, alerts, ticks };
 }
