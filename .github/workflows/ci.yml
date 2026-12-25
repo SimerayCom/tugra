@@ -168,7 +168,7 @@ jobs:
       - name: Real-docker integration tests
         env:
           TUGRA_AGENT_IMAGE: tugra-agent:it
-        run: go test -count=1 -timeout 15m -tags dockerit ./internal/fsd/... ./internal/ctrfs/... ./internal/migrate/...
+        run: go test -count=1 -timeout 15m -tags dockerit ./internal/fsd/... ./internal/ctrfs/... ./internal/migrate/... ./internal/testrun/...
 
   # Backward-compatibility guard for the public API: fail a PR that makes a BREAKING change to the committed
   # OpenAPI contract vs the base branch. (The node job's drift-guard already proves the spec matches the code.)
