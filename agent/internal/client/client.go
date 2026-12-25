@@ -31,6 +31,7 @@ import (
 	"github.com/SimerayCom/tugra/agent/internal/protocol"
 	"github.com/SimerayCom/tugra/agent/internal/selfupdate"
 	"github.com/SimerayCom/tugra/agent/internal/terminal"
+	"github.com/SimerayCom/tugra/agent/internal/testrun"
 	"github.com/SimerayCom/tugra/agent/internal/traffic"
 	"github.com/SimerayCom/tugra/agent/internal/xfer"
 	"github.com/coder/websocket"
@@ -473,11 +474,18 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 					fmt.Fprintln(os.Stderr, "rejected op: capability not allowed:", m.Capability)
 					continue
 				}
+				if need := opcatalog.RequiredCapability(m.Op); need != "" && need != m.Capability {
+					fmt.Fprintln(os.Stderr, "rejected op:", m.Op, "runs only under the capability", need)
+					continue
+				}
 				script, err := opcatalog.Build(m.Op, m.Args)
 				if err != nil {
 					// refused before anything runs, and said to the hub as the result of that request
 					_ = reg.Send(protocol.CommandResult{Type: "command_result", ReqID: m.ReqID, ExitCode: 126, Output: "TUGRA_OP_REFUSED " + err.Error()})
 					continue
+				}
+				if m.Op == "test.start" {
+					testrun.Watch()
 				}
 				startCommand(m.ReqID, script, m.Capability, m.TimeoutMs, false, false)
 			case "command_cancel":

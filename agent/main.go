@@ -28,6 +28,7 @@ import (
 	"github.com/SimerayCom/tugra/agent/internal/migrate"
 	"github.com/SimerayCom/tugra/agent/internal/protocol"
 	"github.com/SimerayCom/tugra/agent/internal/scan"
+	"github.com/SimerayCom/tugra/agent/internal/testrun"
 )
 
 // Version is overridden at build time via -ldflags "-X main.Version=...".
@@ -167,6 +168,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	go testrun.Supervise(ctx)
 	log.Printf("tugra-agent %s connecting to %s", Version, mgr.Primary().URL)
 	client.Supervise(ctx, cfg, kp, store, mgr)
 	mgr.Quiesce(2 * time.Second) // let an endpoint-list write that is still running finish before the process exits

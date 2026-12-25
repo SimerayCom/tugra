@@ -17,7 +17,7 @@ import (
 )
 
 // Ops lists the operations this agent knows (advertised as op:<name> features).
-var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart", "builder.prune", "docker.running-count", "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list", "container.start", "container.stop", "container.restart", "container.remove"}
+var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart", "builder.prune", "docker.running-count", "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list", "container.start", "container.stop", "container.restart", "container.remove", "test.start", "test.status", "test.logs", "test.stop", "test.cleanup"}
 
 // Build returns the shell script of `op` for its arguments (a JSON object of strings, exactly as signed), or an error.
 func Build(op, argsJSON string) (string, error) {
@@ -96,6 +96,8 @@ func Build(op, argsJSON string) (string, error) {
 			return "", err
 		}
 		return "docker logs --tail " + strconv.Itoa(n) + " tugra-proxy 2>&1", nil
+	case "test.start", "test.status", "test.logs", "test.stop", "test.cleanup":
+		return testRun(op, args)
 	case "patch.check":
 		// read-only, no arguments: the embedded script (see patch.go)
 		if err := only(args); err != nil {

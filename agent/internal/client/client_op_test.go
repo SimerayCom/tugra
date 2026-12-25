@@ -55,3 +55,19 @@ func TestAnOpWhoseArgumentsWereNotWhatTheHubSignedNeverRuns(t *testing.T) {
 		t.Fatal("a forged or malformed op must get no result at all")
 	}
 }
+
+// A test operation starts a container from an image the hub names: it runs only where "tests" was granted, whatever capability it is signed with.
+func TestATestOpRunsOnlyUnderTheTestsCapability(t *testing.T) {
+	h := newFakeHub(t)
+	stop := startAgent(t, h, journal.New(""))
+	defer stop()
+	hc := h.nextConn()
+	h.op(hc, "op-test-borrowed", "test.status", `{"attempt":"1","run":"r1"}`, `{"attempt":"1","run":"r1"}`)
+	args := `{"attempt":"1","run":"r1"}`
+	hc.send(map[string]any{"type": "op", "reqId": "op-test-ungranted", "op": "test.status", "args": args, "timeoutMs": 5000, "capability": "tests",
+		"sig": h.sign(protocol.CanonicalOp("op-test-ungranted", "test.status", args, 5000, "tests"))})
+	time.Sleep(500 * time.Millisecond)
+	if hc.count("command_result", "op-test-borrowed") != 0 || hc.count("command_result", "op-test-ungranted") != 0 {
+		t.Fatal("a test op ran without the tests capability")
+	}
+}
