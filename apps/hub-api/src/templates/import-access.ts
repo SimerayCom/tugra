@@ -52,6 +52,11 @@ const supertokens: AccessRule = {
 
 const unleash: AccessRule = {
   edits: [
+    // the first account is made from the two values together
+    [
+      "      - 'UNLEASH_DEFAULT_ADMIN_PASSWORD=${PASSWORD_UNLEASH}'\n",
+      "      - UNLEASH_DEFAULT_ADMIN_USERNAME=admin\n      - 'UNLEASH_DEFAULT_ADMIN_PASSWORD=${PASSWORD_UNLEASH}'\n",
+    ],
     [
       "'INIT_FRONTEND_API_TOKENS=default:default:development.unleash-insecure-frontend-api-token'",
       "'INIT_FRONTEND_API_TOKENS=default:development.${UNLEASH_FRONTEND_TOKEN}'",
@@ -62,6 +67,7 @@ const unleash: AccessRule = {
     { key: "UNLEASH_FRONTEND_TOKEN", kind: "hex", len: 48 },
     { key: "UNLEASH_CLIENT_TOKEN", kind: "hex", len: 48 },
   ],
+  describe: ["for enterprises.", "for enterprises. Sign in as admin with the generated password."],
 };
 
 /** Both Nexus images set this option, each in its own way. */
@@ -90,7 +96,8 @@ export const ACCESS_RULES: Record<string, AccessRule> = {
   "supertokens-with-mysql": supertokens,
   "supertokens-with-postgresql": supertokens,
   "unleash-with-postgresql": unleash,
-  "unleash-without-database": unleash,
+  // the image starts itself; the file the imported command names is not in it any more
+  "unleash-without-database": { ...unleash, edits: [...(unleash.edits ?? []), ["    command:\n      - node\n      - index.js\n", ""]] },
   nexus: nexus("${NEXUS_SECURITY_RANDOMPASSWORD:-false}", "${NEXUS_SECURITY_RANDOMPASSWORD:-true}"),
   "nexus-arm": nexus("- NEXUS_SECURITY_RANDOMPASSWORD=false", "- NEXUS_SECURITY_RANDOMPASSWORD=true"),
   "calibre-web": keepLocalWithFirstAccount("downloading eBooks."),
@@ -130,6 +137,9 @@ export const ACCESS_RULES: Record<string, AccessRule> = {
       ["if [ '$REQUIRE_CERTIFICATE' = 'true' ]", "if [ '${REQUIRE_CERTIFICATE:-false}' = 'true' ]"],
       ["echo 'require_certificate '$REQUIRE_CERTIFICATE ", "echo 'require_certificate '${REQUIRE_CERTIFICATE:-false} "],
       ["echo 'allow_anonymous '$ALLOW_ANONYMOUS ", "echo 'allow_anonymous '${ALLOW_ANONYMOUS:-false} "],
+      // `-c` creates the file and newer images refuse one that is already there, so every start writes it afresh
+      ["touch /mosquitto/config/passwords && chmod 0700 /mosquitto/config/passwords && chown root:root /mosquitto/config/passwords && mosquitto_passwd", "rm -f /mosquitto/config/passwords && mosquitto_passwd"],
+      ["&& chown mosquitto:mosquitto /mosquitto/config/passwords;", "&& chmod 0700 /mosquitto/config/passwords && chown mosquitto:mosquitto /mosquitto/config/passwords;"],
     ],
   },
 };

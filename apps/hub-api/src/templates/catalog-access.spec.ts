@@ -232,6 +232,23 @@ describe("templates with a web UI ask for a sign-in", () => {
   });
 });
 
+describe("templates start with the image they name", () => {
+  it("the MQTT broker writes its password file from scratch at every start", () => {
+    const start = TEMPLATES.mosquitto.composeFile;
+    expect(start).toContain("rm -f /mosquitto/config/passwords && mosquitto_passwd -b -c /mosquitto/config/passwords ");
+    expect(start).not.toContain("touch /mosquitto/config/passwords"); // `-c` refuses a file that is already there
+    expect(start).toMatch(/mosquitto_passwd [^;]+ && chmod 0700 \/mosquitto\/config\/passwords && chown mosquitto:mosquitto \/mosquitto\/config\/passwords; fi && exec mosquitto /);
+  });
+
+  it("the feature flag server is started by its image and gets both values of its first account", () => {
+    for (const slug of ["unleash-with-postgresql", "unleash-without-database"]) {
+      const file = TEMPLATES[slug].composeFile;
+      expect(file).not.toMatch(/^ +command:/m);
+      expect(file).toContain("- UNLEASH_DEFAULT_ADMIN_USERNAME=admin\n      - 'UNLEASH_DEFAULT_ADMIN_PASSWORD=${PASSWORD_UNLEASH}'\n");
+    }
+  });
+});
+
 describe("the importer's access rules", () => {
   const bundled = (generated as unknown as { templates: Record<string, AccessTemplate> }).templates;
 
