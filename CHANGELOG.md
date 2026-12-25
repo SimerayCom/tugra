@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Test runs (new, off by default):** run a project's tests in an isolated container on a server you choose, from the API, the CLI (`tugra test`) or an AI assistant. The hub queues the runs, says why one waits, gives each its own CPU and memory, and frees them only when the server confirms that nothing is left. The hub owner turns it on in Settings; the server needs the *Test runs* permission and an updated agent. See [Test runs](docs/test-runs.md).
+- **API tokens and roles:** a new `tests` scope, and a new *Test runs* permission for servers. Existing tokens and servers do not get either by themselves.
+
 ## [0.1.0-beta.105] - 2026-12-25
 
 - **Security: hardened who can start a deploy, which address a git credential is used for, what a moved server and a preview take with them, how catalog templates are installed, the private image check and an MCP tool; update recommended.**

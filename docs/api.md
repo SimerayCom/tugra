@@ -54,6 +54,7 @@ Every PAT carries a set of scopes; a request needs the scope its route requires.
 | `deploy` | Deploy, restart, run backups, apply updates, reboot or schedule a reboot of a server, power a cloud-linked server at its provider. |
 | `read:secrets` | Read decrypted secret values (env vars, connection strings) and an app's logs as they are. |
 | `read:logs` | Read an app's container logs (`GET /apps/{id}/logs`, `GET /apps/{id}/logs/history` and the matching MCP tools) with its known secret values shown as `••••`: the app's env, the team's shared variables, linked database URLs, build args and secrets, git and registry credentials, values from a secret store, and the password of any URL and bearer tokens. Values shorter than 8 characters are not hidden, and a secret the app prints in another form (encoded, split) is not recognised. Build and deploy logs (`GET /apps/{id}/deployments`, `GET /apps/{id}/deployments/{depId}`, `GET /apps/{id}/archived-deployments/{depId}/log` and the `get_deployment_log` tool) are readable the same way; there the commit message and config changes are masked too, and so is whatever is assigned to a secret-looking name (`PASSWORD=…`, `token: …`). Live log streams, log downloads and the AI analysis of a log still need `read:secrets`. `read:secrets` covers `read:logs`. |
+| `tests` | Start and cancel [test runs](test-runs.md) of the profiles a person set up. It cannot change a profile, deploy or read a log: add `read:logs` for what a test printed. |
 | `delete` | Delete an app, a database, a backup, a monitor or a scheduled task. Every other delete still needs `admin`. Personal tokens only: an OAuth (MCP) client is never granted it. |
 | `admin` | Everything, including every delete. |
 
@@ -271,7 +272,7 @@ Tugra also runs an [MCP](https://modelcontextprotocol.io) (Model Context Protoco
 plain HTTP (Streamable-HTTP transport, protocol version `2025-06-18`) — no SSE or stdio; `GET /api/v1/mcp`
 returns `405` with `Allow: POST`.
 
-- **Status:** read **and** write. 93 tools total — 51 read + 42 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
+- **Status:** read **and** write. 100 tools total — 56 read + 44 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
   guided-migration tools: dry-run by default, and a human approves the point of no return, see
   [guided migration](runbooks/guided-migration.md)). The server also
   exposes **guided prompts** (`prompts/list` + `prompts/get`: diagnose a failing deploy, fleet rollout, fleet
@@ -299,7 +300,7 @@ returns `405` with `Allow: POST`.
     use. Presenting a refresh token a second time revokes the whole connection. All tokens are stored as sha256 hashes.
   - **Never more than your role:** the granted scopes are limited to what your role in the chosen team allows, and are
     re-checked on every call, so a demotion takes effect at once and leaving the team ends the connection. `write` needs a
-    configuration permission, `deploy` needs `apps:deploy`, `read:secrets` and `admin` need the full owner/admin permission set.
+    configuration permission, `deploy` and `tests` need `apps:deploy`, `read:secrets` and `admin` need the full owner/admin permission set.
   - **MCP only:** an OAuth token is accepted on `/api/v1/mcp` and nowhere else in the REST API.
   - **Connected clients:** Settings, Security, "Connected MCP clients" lists each connection (client, team, access, last used)
     and revokes it immediately. `GET /api/v1/oauth/grants` and `DELETE /api/v1/oauth/grants/:id` do the same (session only).
@@ -339,6 +340,9 @@ returns `405` with `Allow: POST`.
   confirm), and `remove_swarm_manager`, `leave_swarm_node`. `tools/list` returns only the tools the token's
   scopes satisfy; `tools/call` re-checks the scope server-side regardless — a `read`-only token sees and can
   call none of the mutate tools.
+- **Test run tools (7):** `list_test_profiles`, `plan_test_run`, `list_test_runs`, `get_test_run` (`read`), `get_test_run_results`
+  (`read:logs`), `submit_test_run`, `cancel_test_run` (`tests`). `submit_test_run` returns at once with the id of a queued run, and the same
+  `idempotencyKey` always gives the same run. See [test runs](test-runs.md).
 - **Agent-safety note:** a `deploy`- or `admin`-scoped PAT handed to an AI client can change and tear down
   real infrastructure. Scope tokens to the minimum an agent needs (a read-only PAT for pure observability),
   and treat a token as equivalent to the REST actions it unlocks. The name-confirmation on the two

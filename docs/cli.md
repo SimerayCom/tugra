@@ -85,6 +85,20 @@ Sub-commands: `list`, `create`, `status`, `events`, `watch`, `start`, `approve`,
 - `approve` requires the `--hash` that `status` showed you, so an approval is only ever for what you reviewed.
   `abort`, `cleanup` and `reverse` require `--confirm <runId>`; `reverse` also `--acknowledge-data-loss`.
 
+## Test runs
+
+`tugra test` starts and follows [test runs](test-runs.md) on your own servers. The hub owner turns them on first.
+
+```bash
+tugra test profiles
+tugra test plan <profileId> --commit <sha> --digest sha256:<64 hex>                       # starts nothing
+tugra test submit <profileId> --commit <sha> --digest sha256:<64 hex> --key web-<sha>-1 --wait
+tugra test results <runId>
+```
+
+With `--wait` the exit code is `0` for a pass, `1` for a failed test and `2` when there is no verdict (stopped, timed out, or the
+server was lost). Starting and cancelling need the `tests` scope.
+
 ## API & scopes
 
 The CLI is a thin client over the [REST API](api.md); commands like `tugra apps deploy` need the matching
