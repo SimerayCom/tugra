@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.105] - 2026-12-25
+
 - **Security: hardened who can start a deploy, which address a git credential is used for, what a moved server and a preview take with them, how catalog templates are installed, the private image check and an MCP tool; update recommended.**
 - **Upgrade note:** a token or CI job that creates an app and starts it in the same call (`deploy: true`) needs the `deploy` scope next to `write`; without it the answer is `403` and nothing is created. An app that uses a self-hosted Git source stops at its next deploy, and says why, when the port in its repository address is not the port of the source's address; the running version stays up, write the same port in both. Set `HUB_PUBLIC_URL` if your hub has none before you migrate data from another panel.
 - **API tokens and roles:** creating an app with `deploy: true` also needs the `deploy` scope and the *Deploy* permission. Reading a server's log drains needs `read:secrets`.
@@ -17,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Terminals and tunnels:** an open terminal is checked again while it is open and closes when the access or the token behind it ends. Setting up a Cloudflare tunnel stops when the wildcard name already has a DNS record that Tugra did not create.
 - **Automatic agent updates:** a failed update stops the rollout for that team; the others go on unless several teams fail.
 - **Templates, new installs only:** several templates now come with a generated password or key, and others are published on the server's loopback address until you give the app a domain; the template's description says so. Installed apps are not changed. New installs of Mosquitto and Unleash start with the current images again.
+- **Unleash installed earlier from the catalog:** sign in once and set a new admin password; an update does not change an existing account.
 - **Schedules after a hub restart:** a scheduled task, backup or cleanup that comes due before the server's agent has connected again now waits for it (up to three minutes) and runs once, instead of being skipped.
 - **Import:** a login service (Authelia, Authentik and the like) that only defines the middleware protecting other apps is no longer imported as closed to everyone. More middlewares that are known only by their name are read as protection, so an app behind one is imported closed until you decide.
 - **Compose:** a service that uses an image another service of the stack builds is no longer pulled from a registry when the two write the name differently (`app` and `app:latest`).
