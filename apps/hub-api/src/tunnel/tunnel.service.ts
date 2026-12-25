@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -12,7 +13,7 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
-import { CloudflareApiClient, type IngressRule } from "./cloudflare-api.client";
+import { CloudflareApiClient, type DnsRecord, type IngressRule } from "./cloudflare-api.client";
 import { buildTunnelSetupScript, buildTunnelStopScript } from "../deploy/tunnel-script";
 import { PROXY_NAME } from "../deploy/deploy-script";
 import { hasCloudflareLock } from "@tugra/shared";
@@ -83,6 +84,9 @@ export class TunnelService {
     // Reuse a cached zone id on resume; only call CF when we don't have one.
     const zoneId = existing?.zoneId || (await this.cf.findZoneId(token, input.zoneName));
 
+    // A record that someone else keeps at the wildcard name is never taken over: refuse before anything is saved or created.
+    await this.assertWildcardFree(token, zoneId, `*.${wildcardDomain}`, existing?.tunnelId ?? null);
+
     let row = await this.prisma.serverTunnel.upsert({
       where: { serverId },
       create: {
@@ -129,10 +133,13 @@ export class TunnelService {
     await this.cf.putIngressConfig(token, input.cfAccountId, row.tunnelId!, await this.ingressRules(serverId));
 
     // Wildcard CNAME → <tunnelId>.cfargotunnel.com.
+    await this.assertWildcardFree(token, zoneId, `*.${wildcardDomain}`, row.tunnelId);
+    // The stored record is reused (renamed when the wildcard domain changed) only while it still points at this tunnel.
+    const stored = row.dnsRecordId ? await this.cf.getDnsRecord(token, zoneId, row.dnsRecordId) : null;
     const cname = await this.cf.upsertCname(token, zoneId, {
       name: `*.${wildcardDomain}`,
       tunnelId: row.tunnelId!,
-      existingRecordId: row.dnsRecordId,
+      existingRecordId: stored && pointsAtTunnel(stored, row.tunnelId) ? stored.id : null,
     });
     if (cname.recordId !== row.dnsRecordId) {
       row = await this.prisma.serverTunnel.update({ where: { serverId }, data: { dnsRecordId: cname.recordId } });
@@ -221,7 +228,10 @@ export class TunnelService {
     let ok = true;
     if (row.dnsRecordId) {
       try {
-        await this.cf.deleteDnsRecord(token, row.zoneId, row.dnsRecordId);
+        // Deleted only while it still points at this tunnel; a record since repointed belongs to whoever did that.
+        const record = await this.cf.getDnsRecord(token, row.zoneId, row.dnsRecordId);
+        if (record && pointsAtTunnel(record, row.tunnelId)) await this.cf.deleteDnsRecord(token, row.zoneId, row.dnsRecordId);
+        else if (record) this.logger.warn(`tunnel ${serverId}: CF DNS record ${row.dnsRecordId} (zone ${row.zoneId}) no longer points at this tunnel, left in place`);
       } catch (e) {
         ok = false;
         this.logger.warn(`tunnel ${serverId}: CF DNS record ${row.dnsRecordId} (zone ${row.zoneId}) delete failed: ${errMsg(e)}`);
@@ -277,6 +287,14 @@ export class TunnelService {
     await this.cf.putIngressConfig(token, row.cfAccountId, row.tunnelId, await this.ingressRules(serverId));
   }
 
+  /** Throws when an address record at `name` points anywhere but the tunnel `tunnelId` (null = no tunnel yet). */
+  private async assertWildcardFree(token: string, zoneId: string, name: string, tunnelId: string | null): Promise<void> {
+    const records = await this.cf.listDnsRecords(token, zoneId, { name });
+    if (records.some((r) => ["A", "AAAA", "CNAME"].includes(r.type) && !pointsAtTunnel(r, tunnelId))) {
+      throw new ConflictException(`a DNS record for ${name} already exists and does not point to this tunnel: remove or rename it in Cloudflare, then try again`);
+    }
+  }
+
   private async ingressRules(serverId: string): Promise<IngressRule[]> {
     const apps = await this.prisma.application.findMany({
       where: { serverId, tunnelExposed: true, domain: { not: null } },
@@ -313,6 +331,11 @@ export class TunnelService {
       updatedAt: row.updatedAt,
     };
   }
+}
+
+/** Whether the record is the CNAME of this tunnel, the only content Tugra ever writes for it. */
+function pointsAtTunnel(record: DnsRecord, tunnelId: string | null): boolean {
+  return !!tunnelId && record.type === "CNAME" && record.content.toLowerCase().replace(/\.$/, "") === `${tunnelId}.cfargotunnel.com`.toLowerCase();
 }
 
 /** Agent/CF errors never contain the token or command string (CloudflareApiError is token-free); cap defensively. */

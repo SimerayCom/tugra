@@ -1,6 +1,10 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { Role } from "@prisma/client";
-import { ServerTeamTransferService, TRANSFER_BLOCKED_CODE, type TransferBlocker } from "./server-team-transfer.service";
+import { ServerTeamTransferService, TRANSFER_BLOCKED_CODE, TRANSFER_CLEANUP_FAILED_CODE, type TransferBlocker } from "./server-team-transfer.service";
+import { DNS_FOUND_MARK, PROXY_WAS_RUNNING_MARK } from "./server-team-transfer-dns";
+import { AgentWsServer } from "../agent-gateway/agent-ws.server";
+import { ProxyConfigService } from "../proxy-config/proxy-config.service";
+import type { ModuleRef } from "@nestjs/core";
 import { TeamAccessService } from "../common/team-access.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { AuditService } from "../audit/audit.service";
@@ -35,6 +39,7 @@ interface World {
   autoMonitors?: { id: string }[];
   channelLinks?: number;
   updateCount?: number;
+  proxy?: Record<string, unknown>;
 }
 
 function build(w: World = {}) {
@@ -98,13 +103,20 @@ function build(w: World = {}) {
   };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const servers = { emitTeamChanged: jest.fn() };
+  // A server with nothing of a DNS challenge on it unless a test says otherwise.
+  const agent = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }) };
+  const proxyConfig = { resolveFor: jest.fn().mockResolvedValue({ acmeEmail: "ops@example.com", bind: "public", ...w.proxy }) };
+  const proxy = { ensureProxy: jest.fn().mockResolvedValue(undefined) };
+  const moduleRef = { get: jest.fn((token: unknown) => (token === AgentWsServer ? agent : token === ProxyConfigService ? proxyConfig : proxy)) };
   const svc = new ServerTeamTransferService(
     prisma as unknown as PrismaService,
     audit as unknown as AuditService,
     new TeamAccessService(prisma as unknown as PrismaService),
     servers as unknown as ServersService,
+    undefined,
+    moduleRef as unknown as ModuleRef,
   );
-  return { svc, prisma, tx, audit, servers };
+  return { svc, prisma, tx, audit, servers, agent, proxyConfig, proxy };
 }
 
 const admin = { role: Role.ADMIN };
@@ -116,8 +128,8 @@ describe("ServerTeamTransferService authorization", () => {
     const { svc, tx, audit, servers } = build(both);
     await expect(svc.transfer("u1", "srv1", "teamB")).resolves.toEqual({ serverId: "srv1", fromTeamId: "teamA", toTeamId: "teamB" });
     expect(tx.server.updateMany).toHaveBeenCalledWith({
-      where: { id: "srv1", teamId: "teamA" },
-      data: { teamId: "teamB", clusterId: null, cloudCredentialId: null, dnsCredentialId: null, patchAutoReboot: false, patchAutoRebootBy: null },
+      where: { id: "srv1", teamId: "teamA", dnsCredsEnc: null },
+      data: { teamId: "teamB", clusterId: null, cloudCredentialId: null, dnsCredentialId: null, patchAutoReboot: false, patchAutoRebootBy: null, enrollTokenExpiresAt: null },
     });
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ actor: "u1", action: "server.team.change", target: "srv1", meta: { fromTeamId: "teamA", toTeamId: "teamB" } }));
     expect(servers.emitTeamChanged).toHaveBeenCalledWith("srv1");
@@ -288,7 +300,7 @@ describe("ServerTeamTransferService DNS-01 secret", () => {
     const { svc, tx, audit } = build(withSecret);
     await svc.transfer("u1", "srv1", "teamB");
     expect(tx.server.updateMany).toHaveBeenCalledWith({
-      where: { id: "srv1", teamId: "teamA" },
+      where: { id: "srv1", teamId: "teamA", dnsCredsEnc: "enc-blob" },
       data: expect.objectContaining({ teamId: "teamB", dnsCredsEnc: null, dnsProvider: null, certMode: "http" }),
     });
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ meta: expect.objectContaining({ detached: ["dns_secret"] }) }));
@@ -301,6 +313,100 @@ describe("ServerTeamTransferService DNS-01 secret", () => {
     const preview = await build(withSecret).svc.preview("u1", "srv1", "teamB");
     expect(preview.detaches).toEqual([{ kind: "dns_secret" }]);
     expect(preview.canMove).toBe(true);
+  });
+});
+
+describe("ServerTeamTransferService DNS-01 files on the server", () => {
+  const cleaned = { exitCode: 0, output: `${DNS_FOUND_MARK}\n${PROXY_WAS_RUNNING_MARK}\n` };
+  const dns = { ...SERVER, dnsCredsEnc: "enc-blob", dnsProvider: "cloudflare", certMode: "le-dns" };
+  const stored = { dnsProvider: "cloudflare", dnsCreds: { CF_DNS_API_TOKEN: "test-token" } };
+  const script = (agent: { sendCommand: jest.Mock }, call = 0) => agent.sendCommand.mock.calls[call][1] as string;
+  const code = (e: unknown) => ((e as ConflictException).getResponse() as { code?: string }).code;
+
+  it("removes them and re-creates the proxy without the DNS resolver before the row moves", async () => {
+    const h = build({ ...both, server: dns, proxy: stored });
+    h.agent.sendCommand.mockImplementation(async () => {
+      if (h.agent.sendCommand.mock.calls.length === 1) expect(h.tx.server.updateMany).not.toHaveBeenCalled();
+      return cleaned;
+    });
+    await h.svc.transfer("u1", "srv1", "teamB");
+    expect(script(h.agent)).toContain("/etc/tugra/proxy/dns.env");
+    expect(script(h.agent)).toContain("/etc/tugra/letsencrypt/acme-dns.json");
+    expect(script(h.agent)).toContain("docker run -d --name tugra-proxy");
+    expect(script(h.agent)).not.toContain("certificatesresolvers.le-dns.acme");
+    expect(script(h.agent)).not.toContain("--env-file");
+    expect(h.tx.server.updateMany).toHaveBeenCalled();
+    expect(h.agent.sendCommand).toHaveBeenCalledTimes(2); // once more after the move
+    expect(h.audit.log).toHaveBeenCalledWith(expect.objectContaining({ meta: expect.objectContaining({ dnsFilesRemoved: true }) }));
+  });
+
+  it.each([
+    ["the agent cannot be reached", () => Promise.reject(new Error("agent offline"))],
+    ["the command fails", () => Promise.resolve({ exitCode: 1, output: "docker is not answering" })],
+  ])("changes nothing when %s", async (_name, answer) => {
+    const h = build({ ...both, server: dns, proxy: stored });
+    h.agent.sendCommand.mockImplementation(answer);
+    const err = await h.svc.transfer("u1", "srv1", "teamB").catch((e) => e);
+    expect(code(err)).toBe(TRANSFER_CLEANUP_FAILED_CODE);
+    expect(h.prisma.$transaction).not.toHaveBeenCalled();
+    expect(h.audit.log).not.toHaveBeenCalled();
+  });
+
+  it("asks for the proxy again when the server stopped answering during the cleanup", async () => {
+    const h = build({ ...both, server: dns, proxy: stored });
+    h.agent.sendCommand.mockRejectedValue(new Error("command timed out"));
+    await expect(h.svc.transfer("u1", "srv1", "teamB")).rejects.toBeInstanceOf(ConflictException);
+    expect(h.proxy.ensureProxy).toHaveBeenCalledWith("srv1");
+  });
+
+  it("puts the proxy back when the row could not be moved after all", async () => {
+    const h = build({ ...both, server: dns, proxy: stored, updateCount: 0 });
+    h.agent.sendCommand.mockResolvedValue(cleaned);
+    await expect(h.svc.transfer("u1", "srv1", "teamB")).rejects.toBeInstanceOf(ConflictException);
+    expect(h.proxy.ensureProxy).toHaveBeenCalledWith("srv1");
+  });
+
+  it("moves a server that never used a DNS challenge even when it is offline", async () => {
+    const h = build(both);
+    h.agent.sendCommand.mockRejectedValue(new Error("agent offline"));
+    await h.svc.transfer("u1", "srv1", "teamB");
+    expect(h.tx.server.updateMany).toHaveBeenCalled();
+    expect(h.agent.sendCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes files left from a DNS challenge that was switched off earlier", async () => {
+    const h = build(both);
+    h.agent.sendCommand.mockResolvedValue(cleaned);
+    await h.svc.transfer("u1", "srv1", "teamB");
+    expect(script(h.agent, 0)).not.toContain("rm -f");
+    expect(script(h.agent, 1)).toContain("rm -f");
+  });
+
+  it("changes nothing when such files are found but cannot be removed", async () => {
+    const h = build(both);
+    h.agent.sendCommand.mockResolvedValueOnce({ exitCode: 0, output: DNS_FOUND_MARK }).mockRejectedValueOnce(new Error("command timed out"));
+    await expect(h.svc.transfer("u1", "srv1", "teamB")).rejects.toBeInstanceOf(ConflictException);
+    expect(h.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("leaves the installation's own DNS token on the panel server", async () => {
+    const h = build({ ...both, server: { ...SERVER, isLocal: true } as typeof SERVER, proxy: stored });
+    h.agent.sendCommand.mockResolvedValue({ exitCode: 0, output: DNS_FOUND_MARK });
+    await h.svc.transfer("u1", "srv1", "teamB");
+    expect(h.agent.sendCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing of a server that never enrolled", async () => {
+    const h = build({ ...both, server: { ...dns, agentPublicKey: null } as typeof SERVER });
+    await h.svc.transfer("u1", "srv1", "teamB");
+    expect(h.agent.sendCommand).not.toHaveBeenCalled();
+    expect(h.tx.server.updateMany).toHaveBeenCalled();
+  });
+
+  it("reports a blocked server before touching it", async () => {
+    const h = build({ ...both, server: dns, blockers: { database: [{ id: "d1", name: "pg" }] } });
+    await expect(h.svc.transfer("u1", "srv1", "teamB")).rejects.toBeInstanceOf(ConflictException);
+    expect(h.agent.sendCommand).not.toHaveBeenCalled();
   });
 });
 

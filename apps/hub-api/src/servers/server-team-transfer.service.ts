@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import { ModuleRef } from "@nestjs/core";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -8,6 +9,11 @@ import { CLEANUP_ACTIVE, CLEANUP_STALE_MS, TAKEOVER_ACTIVE } from "../in-flight/
 import { COOLIFY_SSH_ACTIVE_STATES } from "../coolify-takeover/coolify-ssh-plan";
 import { askAdmission, SERVER_ADMISSION, type ServerAdmission } from "./server-admission";
 import { ServersService } from "./servers.service";
+import { AgentWsServer } from "../agent-gateway/agent-ws.server";
+import { ProxyConfigService } from "../proxy-config/proxy-config.service";
+import { PROXY_SERVICE } from "../applications/applications.tokens";
+import type { ProxyService } from "../applications/proxy.service";
+import { buildDnsCleanupScript, buildDnsProbeScript, DNS_FOUND_MARK, PROXY_WAS_RUNNING_MARK } from "./server-team-transfer-dns";
 
 /**
  * Move a server to another team.
@@ -25,7 +31,8 @@ import { ServersService } from "./servers.service";
  * the old team's alert channels detached). Anything that carries the old team's SECRETS or data sinks does not: a
  * Cloudflare tunnel (holds the old team's API token) and server-wide log drains (endpoint + auth token) BLOCK the
  * move; the cloud-provider credential, the "copied from this DNS credential" marker and the copied DNS-01 token are
- * cleared and reported up front. A Coolify opt-in (what the old team read, and its consents) BLOCKS too until it is stopped.
+ * cleared and reported up front. The DNS-01 files on the server itself are removed by its agent BEFORE the row moves;
+ * if that cannot be done, nothing moves. A Coolify opt-in (what the old team read, and its consents) BLOCKS too until it is stopped.
  */
 
 /** How many example resources a blocker lists (the count is always exact). */
@@ -77,6 +84,41 @@ const OBJECT_MIGRATION_DONE = ["DONE", "FAILED"];
 const RETIRE_ACTIVE = ["BACKING_UP", "ARCHIVING", "UNDOING"];
 
 export const TRANSFER_BLOCKED_CODE = "server_transfer_blocked";
+export const TRANSFER_CLEANUP_FAILED_CODE = "server_transfer_cleanup_failed";
+
+const DNS_PROBE_TIMEOUT_MS = 30_000;
+const DNS_CLEANUP_TIMEOUT_MS = 120_000;
+
+/** The stored fields the DNS-01 cleanup decides from. */
+interface DnsFacts {
+  id: string;
+  isLocal?: boolean;
+  agentPublicKey?: string | null;
+  certMode?: string;
+  dnsProvider?: string | null;
+  dnsCredsEnc?: string | null;
+  dnsCredentialId: string | null;
+}
+
+/** `ran` = DNS-01 files were removed; `restore` puts the proxy back as the (unchanged) server row describes it. */
+interface DnsCleanup {
+  ran: boolean;
+  restore: () => Promise<void>;
+}
+
+const NOTHING_REMOVED: DnsCleanup = { ran: false, restore: async () => undefined };
+
+function cleanupFailed(reason: string): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    message: `the server was not moved: its DNS challenge credentials could not be removed from it. Make sure the agent is online and may deploy, then try again (${reason})`,
+    code: TRANSFER_CLEANUP_FAILED_CODE,
+  });
+}
+
+function reasonOf(e: unknown): string {
+  return e instanceof Error ? e.message : "unknown error";
+}
 
 function blockedException(blockers: TransferBlocker[]): ConflictException {
   return new ConflictException({
@@ -123,6 +165,8 @@ export class ServerTeamTransferService {
     private readonly access: TeamAccessService,
     private readonly servers: ServersService,
     @Optional() @Inject(SERVER_ADMISSION) private readonly admission?: ServerAdmission,
+    // The agent gateway and the proxy services are looked up when needed (the servers module does not import them).
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   // ---- authorization ---------------------------------------------------------
@@ -176,7 +220,7 @@ export class ServerTeamTransferService {
   private async plan(userId: string, serverId: string, toTeamId: string) {
     const server = await this.prisma.server.findUnique({
       where: { id: serverId },
-      select: { id: true, name: true, teamId: true, clusterId: true, swarmRole: true, cloudCredentialId: true, dnsCredentialId: true, dnsCredsEnc: true, },
+      select: { id: true, name: true, teamId: true, clusterId: true, swarmRole: true, cloudCredentialId: true, dnsCredentialId: true, dnsCredsEnc: true, dnsProvider: true, certMode: true, isLocal: true, agentPublicKey: true },
     });
     if (!server) throw new NotFoundException("server not found");
     const owner = await this.isInstanceOwner(userId);
@@ -203,6 +247,8 @@ export class ServerTeamTransferService {
     const { plan, server } = await this.plan(userId, serverId, toTeamId);
     if (plan.blockers.length) throw blockedException(plan.blockers);
     await askAdmission(this.admission, { userId, teamId: toTeamId, count: 1, source: "transfer" });
+    // Outside the transaction: an agent command must not hold database locks.
+    const cleanup = await this.removeDnsFiles(server);
 
     try {
       await this.prisma.$transaction(
@@ -212,7 +258,8 @@ export class ServerTeamTransferService {
           if (blockers.length) throw blockedException(blockers);
           // Guarded on the team we validated against, so two racing moves cannot both pass.
           const res = await tx.server.updateMany({
-            where: { id: serverId, teamId: server.teamId },
+            // … and on the DNS-01 secret the cleanup was decided on: one saved meanwhile needs its own cleanup.
+            where: { id: serverId, teamId: server.teamId, dnsCredsEnc: server.dnsCredsEnc },
             data: {
               teamId: toTeamId,
               clusterId: null,
@@ -222,7 +269,10 @@ export class ServerTeamTransferService {
               patchAutoReboot: false,
               patchAutoRebootBy: null,
               // The copied DNS-01 token is the old team's secret: wipe it (and the wildcard-cert policy that needs it).
-              ...(server.dnsCredsEnc ? { dnsCredsEnc: null, dnsProvider: null, certMode: "http" } : {}),
+              ...(server.dnsCredsEnc || server.dnsProvider ? { dnsCredsEnc: null, dnsProvider: null } : {}),
+              ...(server.dnsCredsEnc || server.certMode === "le-dns" ? { certMode: "http" } : {}),
+              // An install command the old team holds must not enroll a server into the new team.
+              enrollTokenExpiresAt: null,
             },
           });
           if (res.count !== 1) throw new ConflictException("the server changed while it was being moved — try again");
@@ -237,11 +287,22 @@ export class ServerTeamTransferService {
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );
     } catch (e) {
+      await cleanup.restore();
       // A serialization conflict means something wrote to this server's resources at the same moment.
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034") {
         throw new ConflictException("the server is busy — try again");
       }
       throw e;
+    }
+
+    // A proxy re-apply that read the row before the move committed may have written the files again.
+    let recheckFailed = false;
+    if (cleanup.ran) {
+      try {
+        await this.removeDnsFiles({ ...server, dnsCredsEnc: null }, true);
+      } catch {
+        recheckFailed = true;
+      }
     }
 
     await this.audit.log({
@@ -253,6 +314,8 @@ export class ServerTeamTransferService {
         fromTeamId: server.teamId,
         toTeamId,
         ...(plan.detaches.length ? { detached: plan.detaches.map((d) => d.kind) } : {}),
+        ...(cleanup.ran ? { dnsFilesRemoved: true } : {}),
+        ...(recheckFailed ? { dnsRecheckFailed: true } : {}),
       },
     });
     this.servers.emitTeamChanged(serverId);
@@ -287,6 +350,64 @@ export class ServerTeamTransferService {
       }
     }
     return { moved: results.filter((r) => r.status === "moved").length, results };
+  }
+
+  // ---- DNS-01 files on the server --------------------------------------------
+
+  /**
+   * Have the agent remove the DNS-01 credentials and certificate store. Stored fields saying DNS-01 is or was set up make this
+   * mandatory. Without them (it may have been switched off earlier, leaving the files) the server is asked: files found make it
+   * mandatory too, and a server that cannot be asked moves as one that never used a DNS challenge.
+   */
+  private async removeDnsFiles(server: DnsFacts, mandatory = false): Promise<DnsCleanup> {
+    // Never enrolled: no agent ever wrote anything there.
+    if (server.agentPublicKey === null) return NOTHING_REMOVED;
+    const known = mandatory || !!(server.dnsCredsEnc || server.dnsProvider || server.dnsCredentialId || server.certMode === "le-dns");
+    let agent: AgentWsServer;
+    try {
+      agent = this.lookup<AgentWsServer>(AgentWsServer);
+      if (!known) {
+        const probe = await agent.sendCommand(server.id, buildDnsProbeScript(), "deploy", DNS_PROBE_TIMEOUT_MS);
+        if (!probe.output.includes(DNS_FOUND_MARK)) return NOTHING_REMOVED;
+      }
+    } catch (e) {
+      if (known) throw cleanupFailed(reasonOf(e));
+      return NOTHING_REMOVED;
+    }
+
+    let output = "";
+    let sent = false;
+    const restore = async (unanswered = false): Promise<void> => {
+      if (!unanswered && !output.includes(PROXY_WAS_RUNNING_MARK)) return;
+      // Best effort: the next deploy or proxy start does the same.
+      try {
+        await this.lookup<ProxyService>(PROXY_SERVICE).ensureProxy(server.id);
+      } catch {
+        /* the move's own error is the one to report */
+      }
+    };
+    let exitCode: number;
+    try {
+      const cfg = await this.lookup<ProxyConfigService>(ProxyConfigService).resolveFor(server.id);
+      // The panel server's own DNS token comes from the installation's environment, not from a team: it stays.
+      if (server.isLocal && !server.dnsCredsEnc && cfg.dnsCreds) return NOTHING_REMOVED;
+      sent = true;
+      ({ exitCode, output } = await agent.sendCommand(server.id, buildDnsCleanupScript(cfg), "deploy", DNS_CLEANUP_TIMEOUT_MS));
+    } catch (e) {
+      // No answer (a timeout, a lost connection): the script may have taken the proxy down already.
+      if (sent) await restore(true);
+      throw cleanupFailed(reasonOf(e));
+    }
+    if (exitCode !== 0) {
+      await restore();
+      throw cleanupFailed(output.trim().slice(-500));
+    }
+    return { ran: output.includes(DNS_FOUND_MARK), restore };
+  }
+
+  private lookup<T>(token: string | (new (...args: never[]) => T)): T {
+    if (!this.moduleRef) throw new Error("not available");
+    return this.moduleRef.get<T>(token as never, { strict: false });
   }
 
   // ---- scans -----------------------------------------------------------------
@@ -379,6 +500,7 @@ export class ServerTeamTransferService {
     cloudCredentialId: string | null;
     dnsCredentialId: string | null;
     dnsCredsEnc?: string | null;
+    certMode?: string;
   }): Promise<TransferDetach[]> {
     const out: TransferDetach[] = [];
     if (server.cloudCredentialId) {
@@ -389,7 +511,7 @@ export class ServerTeamTransferService {
       const c = await this.prisma.dnsCredential.findUnique({ where: { id: server.dnsCredentialId }, select: { name: true } });
       out.push({ kind: "dns_credential", ...(c ? { name: c.name } : {}) });
     }
-    if (server.dnsCredsEnc) out.push({ kind: "dns_secret" });
+    if (server.dnsCredsEnc || server.certMode === "le-dns") out.push({ kind: "dns_secret" });
     const channelLinks = await this.prisma.monitorChannel.count({ where: { monitor: { serverId: server.id, auto: true } } });
     if (channelLinks > 0) out.push({ kind: "alert_channels", count: channelLinks });
     return out;
