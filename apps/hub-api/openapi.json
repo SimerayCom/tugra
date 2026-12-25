@@ -8275,7 +8275,8 @@
                         "coolify_secrets",
                         "coolify_ssh",
                         "coolify_takeover",
-                        "coolify_cleanup"
+                        "coolify_cleanup",
+                        "tests"
                       ]
                     }
                   }
@@ -101751,6 +101752,2966 @@
         ]
       }
     },
+    "/api/v1/test-runs": {
+      "get": {
+        "operationId": "TestRunsController_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "state",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "active",
+                "finished"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "profileId",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "teamId",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "teamId": {
+                            "type": "string"
+                          },
+                          "projectId": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "profileId": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "profileName": {
+                            "type": "string"
+                          },
+                          "commit": {
+                            "type": "string"
+                          },
+                          "image": {
+                            "type": "string"
+                          },
+                          "revisionMatch": {
+                            "nullable": true,
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "QUEUED",
+                              "STARTING",
+                              "RUNNING",
+                              "CLEANING",
+                              "FINISHED"
+                            ]
+                          },
+                          "result": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "PASSED",
+                              "FAILED",
+                              "TIMED_OUT",
+                              "CANCELLED",
+                              "ERROR"
+                            ]
+                          },
+                          "reason": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "engine_off",
+                              "no_worker",
+                              "too_large",
+                              "quarantined",
+                              "offline",
+                              "agent_outdated",
+                              "not_granted",
+                              "server_busy",
+                              "no_room",
+                              "waiting_turn",
+                              "no_docker",
+                              "no_limits",
+                              "image_missing",
+                              "image_volumes",
+                              "revision_mismatch",
+                              "start_failed",
+                              "out_of_memory",
+                              "container_lost",
+                              "worker_lost",
+                              "worker_removed"
+                            ]
+                          },
+                          "priority": {
+                            "type": "string",
+                            "enum": [
+                              "interactive",
+                              "gate",
+                              "background"
+                            ]
+                          },
+                          "attempt": {
+                            "type": "integer"
+                          },
+                          "exitCode": {
+                            "nullable": true,
+                            "type": "integer"
+                          },
+                          "cancelRequested": {
+                            "type": "boolean"
+                          },
+                          "requestedBy": {
+                            "type": "string"
+                          },
+                          "serverId": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "serverName": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "cpuMilli": {
+                            "type": "integer"
+                          },
+                          "memMb": {
+                            "type": "integer"
+                          },
+                          "timeoutSec": {
+                            "type": "integer"
+                          },
+                          "cpuSec": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "memPeakMb": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "cleanup": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "pending",
+                              "unverified",
+                              "verified"
+                            ]
+                          },
+                          "canCancel": {
+                            "type": "boolean"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "startedAt": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "endedAt": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "finishedAt": {
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "teamId",
+                          "projectId",
+                          "profileId",
+                          "profileName",
+                          "commit",
+                          "image",
+                          "revisionMatch",
+                          "state",
+                          "result",
+                          "reason",
+                          "priority",
+                          "attempt",
+                          "exitCode",
+                          "cancelRequested",
+                          "requestedBy",
+                          "serverId",
+                          "serverName",
+                          "cpuMilli",
+                          "memMb",
+                          "timeoutSec",
+                          "cpuSec",
+                          "memPeakMb",
+                          "cleanup",
+                          "canCancel",
+                          "createdAt",
+                          "startedAt",
+                          "endedAt",
+                          "finishedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "nextCursor": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "runs",
+                    "nextCursor"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      },
+      "post": {
+        "operationId": "TestRunsController_submit",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "profileId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "commit": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+                  },
+                  "digest": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  },
+                  "idempotencyKey": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._:/-]{8,200}$"
+                  }
+                },
+                "required": [
+                  "profileId",
+                  "commit",
+                  "digest",
+                  "idempotencyKey"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "teamId": {
+                      "type": "string"
+                    },
+                    "projectId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "profileId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "profileName": {
+                      "type": "string"
+                    },
+                    "commit": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "revisionMatch": {
+                      "nullable": true,
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "QUEUED",
+                        "STARTING",
+                        "RUNNING",
+                        "CLEANING",
+                        "FINISHED"
+                      ]
+                    },
+                    "result": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "PASSED",
+                        "FAILED",
+                        "TIMED_OUT",
+                        "CANCELLED",
+                        "ERROR"
+                      ]
+                    },
+                    "reason": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "engine_off",
+                        "no_worker",
+                        "too_large",
+                        "quarantined",
+                        "offline",
+                        "agent_outdated",
+                        "not_granted",
+                        "server_busy",
+                        "no_room",
+                        "waiting_turn",
+                        "no_docker",
+                        "no_limits",
+                        "image_missing",
+                        "image_volumes",
+                        "revision_mismatch",
+                        "start_failed",
+                        "out_of_memory",
+                        "container_lost",
+                        "worker_lost",
+                        "worker_removed"
+                      ]
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "interactive",
+                        "gate",
+                        "background"
+                      ]
+                    },
+                    "attempt": {
+                      "type": "integer"
+                    },
+                    "exitCode": {
+                      "nullable": true,
+                      "type": "integer"
+                    },
+                    "cancelRequested": {
+                      "type": "boolean"
+                    },
+                    "requestedBy": {
+                      "type": "string"
+                    },
+                    "serverId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "serverName": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "cpuMilli": {
+                      "type": "integer"
+                    },
+                    "memMb": {
+                      "type": "integer"
+                    },
+                    "timeoutSec": {
+                      "type": "integer"
+                    },
+                    "cpuSec": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "memPeakMb": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "cleanup": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "pending",
+                        "unverified",
+                        "verified"
+                      ]
+                    },
+                    "canCancel": {
+                      "type": "boolean"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "startedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "endedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "finishedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "duplicate": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "teamId",
+                    "projectId",
+                    "profileId",
+                    "profileName",
+                    "commit",
+                    "image",
+                    "revisionMatch",
+                    "state",
+                    "result",
+                    "reason",
+                    "priority",
+                    "attempt",
+                    "exitCode",
+                    "cancelRequested",
+                    "requestedBy",
+                    "serverId",
+                    "serverName",
+                    "cpuMilli",
+                    "memMb",
+                    "timeoutSec",
+                    "cpuSec",
+                    "memPeakMb",
+                    "cleanup",
+                    "canCancel",
+                    "createdAt",
+                    "startedAt",
+                    "endedAt",
+                    "finishedAt",
+                    "duplicate"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      }
+    },
+    "/api/v1/test-runs/plan": {
+      "post": {
+        "operationId": "TestRunsController_plan",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "profileId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "commit": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+                  },
+                  "digest": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "profileId",
+                  "commit",
+                  "digest"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "profileId": {
+                      "type": "string"
+                    },
+                    "profileName": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "commit": {
+                      "type": "string"
+                    },
+                    "command": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "cpuMilli": {
+                      "type": "integer"
+                    },
+                    "memMb": {
+                      "type": "integer"
+                    },
+                    "timeoutSec": {
+                      "type": "integer"
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "interactive",
+                        "gate",
+                        "background"
+                      ]
+                    },
+                    "wait": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "engine_off",
+                        "no_worker",
+                        "too_large",
+                        "quarantined",
+                        "offline",
+                        "agent_outdated",
+                        "not_granted",
+                        "server_busy",
+                        "no_room",
+                        "waiting_turn"
+                      ]
+                    },
+                    "queuedAhead": {
+                      "type": "integer"
+                    },
+                    "workers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "serverId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "wait": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "engine_off",
+                              "no_worker",
+                              "too_large",
+                              "quarantined",
+                              "offline",
+                              "agent_outdated",
+                              "not_granted",
+                              "server_busy",
+                              "no_room",
+                              "waiting_turn"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "serverId",
+                          "name",
+                          "wait"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "history": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "runs": {
+                          "type": "integer"
+                        },
+                        "medianSec": {
+                          "type": "number"
+                        },
+                        "p95Sec": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "runs",
+                        "medianSec",
+                        "p95Sec"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "previous": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "result": {
+                          "type": "string",
+                          "enum": [
+                            "PASSED",
+                            "FAILED",
+                            "TIMED_OUT",
+                            "CANCELLED",
+                            "ERROR"
+                          ]
+                        },
+                        "endedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "result",
+                        "endedAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "profileId",
+                    "profileName",
+                    "image",
+                    "commit",
+                    "command",
+                    "cpuMilli",
+                    "memMb",
+                    "timeoutSec",
+                    "priority",
+                    "wait",
+                    "queuedAhead",
+                    "workers",
+                    "history",
+                    "previous"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      }
+    },
+    "/api/v1/test-runs/{id}": {
+      "get": {
+        "operationId": "TestRunsController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "teamId": {
+                      "type": "string"
+                    },
+                    "projectId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "profileId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "profileName": {
+                      "type": "string"
+                    },
+                    "commit": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "revisionMatch": {
+                      "nullable": true,
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "QUEUED",
+                        "STARTING",
+                        "RUNNING",
+                        "CLEANING",
+                        "FINISHED"
+                      ]
+                    },
+                    "result": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "PASSED",
+                        "FAILED",
+                        "TIMED_OUT",
+                        "CANCELLED",
+                        "ERROR"
+                      ]
+                    },
+                    "reason": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "engine_off",
+                        "no_worker",
+                        "too_large",
+                        "quarantined",
+                        "offline",
+                        "agent_outdated",
+                        "not_granted",
+                        "server_busy",
+                        "no_room",
+                        "waiting_turn",
+                        "no_docker",
+                        "no_limits",
+                        "image_missing",
+                        "image_volumes",
+                        "revision_mismatch",
+                        "start_failed",
+                        "out_of_memory",
+                        "container_lost",
+                        "worker_lost",
+                        "worker_removed"
+                      ]
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "interactive",
+                        "gate",
+                        "background"
+                      ]
+                    },
+                    "attempt": {
+                      "type": "integer"
+                    },
+                    "exitCode": {
+                      "nullable": true,
+                      "type": "integer"
+                    },
+                    "cancelRequested": {
+                      "type": "boolean"
+                    },
+                    "requestedBy": {
+                      "type": "string"
+                    },
+                    "serverId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "serverName": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "cpuMilli": {
+                      "type": "integer"
+                    },
+                    "memMb": {
+                      "type": "integer"
+                    },
+                    "timeoutSec": {
+                      "type": "integer"
+                    },
+                    "cpuSec": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "memPeakMb": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "cleanup": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "pending",
+                        "unverified",
+                        "verified"
+                      ]
+                    },
+                    "canCancel": {
+                      "type": "boolean"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "startedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "endedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "finishedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "teamId",
+                    "projectId",
+                    "profileId",
+                    "profileName",
+                    "commit",
+                    "image",
+                    "revisionMatch",
+                    "state",
+                    "result",
+                    "reason",
+                    "priority",
+                    "attempt",
+                    "exitCode",
+                    "cancelRequested",
+                    "requestedBy",
+                    "serverId",
+                    "serverName",
+                    "cpuMilli",
+                    "memMb",
+                    "timeoutSec",
+                    "cpuSec",
+                    "memPeakMb",
+                    "cleanup",
+                    "canCancel",
+                    "createdAt",
+                    "startedAt",
+                    "endedAt",
+                    "finishedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      }
+    },
+    "/api/v1/test-runs/{id}/results": {
+      "get": {
+        "operationId": "TestRunsController_results",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "commit": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "revisionMatch": {
+                      "nullable": true,
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "QUEUED",
+                        "STARTING",
+                        "RUNNING",
+                        "CLEANING",
+                        "FINISHED"
+                      ]
+                    },
+                    "result": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "PASSED",
+                        "FAILED",
+                        "TIMED_OUT",
+                        "CANCELLED",
+                        "ERROR"
+                      ]
+                    },
+                    "reason": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "engine_off",
+                        "no_worker",
+                        "too_large",
+                        "quarantined",
+                        "offline",
+                        "agent_outdated",
+                        "not_granted",
+                        "server_busy",
+                        "no_room",
+                        "waiting_turn",
+                        "no_docker",
+                        "no_limits",
+                        "image_missing",
+                        "image_volumes",
+                        "revision_mismatch",
+                        "start_failed",
+                        "out_of_memory",
+                        "container_lost",
+                        "worker_lost",
+                        "worker_removed"
+                      ]
+                    },
+                    "exitCode": {
+                      "nullable": true,
+                      "type": "integer"
+                    },
+                    "output": {
+                      "type": "string"
+                    },
+                    "command": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "attempts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "attempt": {
+                            "type": "integer"
+                          },
+                          "serverId": {
+                            "type": "string"
+                          },
+                          "acquiredAt": {
+                            "type": "string"
+                          },
+                          "releasedAt": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "receipt": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "containers": {
+                                "type": "integer"
+                              },
+                              "volumes": {
+                                "type": "integer"
+                              },
+                              "networks": {
+                                "type": "integer"
+                              },
+                              "at": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "containers",
+                              "volumes",
+                              "networks",
+                              "at"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "attempt",
+                          "serverId",
+                          "acquiredAt",
+                          "releasedAt",
+                          "receipt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "commit",
+                    "image",
+                    "revisionMatch",
+                    "state",
+                    "result",
+                    "reason",
+                    "exitCode",
+                    "output",
+                    "command",
+                    "attempts"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      }
+    },
+    "/api/v1/test-runs/{id}/cancel": {
+      "post": {
+        "operationId": "TestRunsController_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "teamId": {
+                      "type": "string"
+                    },
+                    "projectId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "profileId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "profileName": {
+                      "type": "string"
+                    },
+                    "commit": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "revisionMatch": {
+                      "nullable": true,
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "QUEUED",
+                        "STARTING",
+                        "RUNNING",
+                        "CLEANING",
+                        "FINISHED"
+                      ]
+                    },
+                    "result": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "PASSED",
+                        "FAILED",
+                        "TIMED_OUT",
+                        "CANCELLED",
+                        "ERROR"
+                      ]
+                    },
+                    "reason": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "engine_off",
+                        "no_worker",
+                        "too_large",
+                        "quarantined",
+                        "offline",
+                        "agent_outdated",
+                        "not_granted",
+                        "server_busy",
+                        "no_room",
+                        "waiting_turn",
+                        "no_docker",
+                        "no_limits",
+                        "image_missing",
+                        "image_volumes",
+                        "revision_mismatch",
+                        "start_failed",
+                        "out_of_memory",
+                        "container_lost",
+                        "worker_lost",
+                        "worker_removed"
+                      ]
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "interactive",
+                        "gate",
+                        "background"
+                      ]
+                    },
+                    "attempt": {
+                      "type": "integer"
+                    },
+                    "exitCode": {
+                      "nullable": true,
+                      "type": "integer"
+                    },
+                    "cancelRequested": {
+                      "type": "boolean"
+                    },
+                    "requestedBy": {
+                      "type": "string"
+                    },
+                    "serverId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "serverName": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "cpuMilli": {
+                      "type": "integer"
+                    },
+                    "memMb": {
+                      "type": "integer"
+                    },
+                    "timeoutSec": {
+                      "type": "integer"
+                    },
+                    "cpuSec": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "memPeakMb": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "cleanup": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "pending",
+                        "unverified",
+                        "verified"
+                      ]
+                    },
+                    "canCancel": {
+                      "type": "boolean"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "startedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "endedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "finishedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "teamId",
+                    "projectId",
+                    "profileId",
+                    "profileName",
+                    "commit",
+                    "image",
+                    "revisionMatch",
+                    "state",
+                    "result",
+                    "reason",
+                    "priority",
+                    "attempt",
+                    "exitCode",
+                    "cancelRequested",
+                    "requestedBy",
+                    "serverId",
+                    "serverName",
+                    "cpuMilli",
+                    "memMb",
+                    "timeoutSec",
+                    "cpuSec",
+                    "memPeakMb",
+                    "cleanup",
+                    "canCancel",
+                    "createdAt",
+                    "startedAt",
+                    "endedAt",
+                    "finishedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      }
+    },
+    "/api/v1/test-profiles": {
+      "get": {
+        "operationId": "TestProfilesController_list",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "teamId": {
+                        "type": "string"
+                      },
+                      "projectId": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "image": {
+                        "type": "string"
+                      },
+                      "command": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "cpuMilli": {
+                        "type": "integer"
+                      },
+                      "memMb": {
+                        "type": "integer"
+                      },
+                      "scratchMb": {
+                        "type": "integer"
+                      },
+                      "pids": {
+                        "type": "integer"
+                      },
+                      "timeoutSec": {
+                        "type": "integer"
+                      },
+                      "priority": {
+                        "type": "string",
+                        "enum": [
+                          "interactive",
+                          "gate",
+                          "background"
+                        ]
+                      },
+                      "createdAt": {
+                        "type": "string"
+                      },
+                      "updatedAt": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "teamId",
+                      "projectId",
+                      "name",
+                      "image",
+                      "command",
+                      "cpuMilli",
+                      "memMb",
+                      "scratchMb",
+                      "pids",
+                      "timeoutSec",
+                      "priority",
+                      "createdAt",
+                      "updatedAt"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      },
+      "post": {
+        "operationId": "TestProfilesController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "projectId": {
+                    "default": null,
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "image": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "pattern": "^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:\\d{1,5})?(\\/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)*$"
+                  },
+                  "command": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096,
+                      "pattern": "^[^\\u0000]*$"
+                    }
+                  },
+                  "cpuMilli": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 256000
+                  },
+                  "memMb": {
+                    "type": "integer",
+                    "minimum": 64,
+                    "maximum": 1048576
+                  },
+                  "scratchMb": {
+                    "default": 256,
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 1048576
+                  },
+                  "pids": {
+                    "default": 512,
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 32768
+                  },
+                  "timeoutSec": {
+                    "default": 1800,
+                    "type": "integer",
+                    "minimum": 10,
+                    "maximum": 21600
+                  },
+                  "priority": {
+                    "default": "gate",
+                    "type": "string",
+                    "enum": [
+                      "interactive",
+                      "gate",
+                      "background"
+                    ]
+                  },
+                  "teamId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "name",
+                  "image",
+                  "command",
+                  "cpuMilli",
+                  "memMb",
+                  "teamId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "teamId": {
+                      "type": "string"
+                    },
+                    "projectId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "command": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "cpuMilli": {
+                      "type": "integer"
+                    },
+                    "memMb": {
+                      "type": "integer"
+                    },
+                    "scratchMb": {
+                      "type": "integer"
+                    },
+                    "pids": {
+                      "type": "integer"
+                    },
+                    "timeoutSec": {
+                      "type": "integer"
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "interactive",
+                        "gate",
+                        "background"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "teamId",
+                    "projectId",
+                    "name",
+                    "image",
+                    "command",
+                    "cpuMilli",
+                    "memMb",
+                    "scratchMb",
+                    "pids",
+                    "timeoutSec",
+                    "priority",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      }
+    },
+    "/api/v1/test-profiles/{id}": {
+      "put": {
+        "operationId": "TestProfilesController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "projectId": {
+                    "default": null,
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "image": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "pattern": "^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:\\d{1,5})?(\\/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)*$"
+                  },
+                  "command": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 4096,
+                      "pattern": "^[^\\u0000]*$"
+                    }
+                  },
+                  "cpuMilli": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 256000
+                  },
+                  "memMb": {
+                    "type": "integer",
+                    "minimum": 64,
+                    "maximum": 1048576
+                  },
+                  "scratchMb": {
+                    "default": 256,
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 1048576
+                  },
+                  "pids": {
+                    "default": 512,
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 32768
+                  },
+                  "timeoutSec": {
+                    "default": 1800,
+                    "type": "integer",
+                    "minimum": 10,
+                    "maximum": 21600
+                  },
+                  "priority": {
+                    "default": "gate",
+                    "type": "string",
+                    "enum": [
+                      "interactive",
+                      "gate",
+                      "background"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "image",
+                  "command",
+                  "cpuMilli",
+                  "memMb"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "teamId": {
+                      "type": "string"
+                    },
+                    "projectId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "command": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "cpuMilli": {
+                      "type": "integer"
+                    },
+                    "memMb": {
+                      "type": "integer"
+                    },
+                    "scratchMb": {
+                      "type": "integer"
+                    },
+                    "pids": {
+                      "type": "integer"
+                    },
+                    "timeoutSec": {
+                      "type": "integer"
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "interactive",
+                        "gate",
+                        "background"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "teamId",
+                    "projectId",
+                    "name",
+                    "image",
+                    "command",
+                    "cpuMilli",
+                    "memMb",
+                    "scratchMb",
+                    "pids",
+                    "timeoutSec",
+                    "priority",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      },
+      "delete": {
+        "operationId": "TestProfilesController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      }
+    },
+    "/api/v1/test-workers": {
+      "get": {
+        "operationId": "TestWorkersController_list",
+        "parameters": [
+          {
+            "name": "teamId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "serverId": {
+                        "type": "string"
+                      },
+                      "serverName": {
+                        "type": "string"
+                      },
+                      "teamId": {
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "cpuMilli": {
+                        "type": "integer"
+                      },
+                      "memMb": {
+                        "type": "integer"
+                      },
+                      "maxRuns": {
+                        "type": "integer"
+                      },
+                      "usedCpuMilli": {
+                        "type": "integer"
+                      },
+                      "usedMemMb": {
+                        "type": "integer"
+                      },
+                      "runs": {
+                        "type": "integer"
+                      },
+                      "wait": {
+                        "nullable": true,
+                        "type": "string",
+                        "enum": [
+                          "engine_off",
+                          "no_worker",
+                          "too_large",
+                          "quarantined",
+                          "offline",
+                          "agent_outdated",
+                          "not_granted",
+                          "server_busy",
+                          "no_room",
+                          "waiting_turn"
+                        ]
+                      },
+                      "quarantinedAt": {
+                        "nullable": true,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "serverId",
+                      "serverName",
+                      "teamId",
+                      "enabled",
+                      "cpuMilli",
+                      "memMb",
+                      "maxRuns",
+                      "usedCpuMilli",
+                      "usedMemMb",
+                      "runs",
+                      "wait",
+                      "quarantinedAt"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      }
+    },
+    "/api/v1/test-workers/{serverId}": {
+      "put": {
+        "operationId": "TestWorkersController_save",
+        "parameters": [
+          {
+            "name": "serverId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "cpuMilli": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 256000
+                  },
+                  "memMb": {
+                    "type": "integer",
+                    "minimum": 64,
+                    "maximum": 1048576
+                  },
+                  "maxRuns": {
+                    "default": 1,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 64
+                  }
+                },
+                "required": [
+                  "cpuMilli",
+                  "memMb"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "serverId": {
+                      "type": "string"
+                    },
+                    "serverName": {
+                      "type": "string"
+                    },
+                    "teamId": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "cpuMilli": {
+                      "type": "integer"
+                    },
+                    "memMb": {
+                      "type": "integer"
+                    },
+                    "maxRuns": {
+                      "type": "integer"
+                    },
+                    "usedCpuMilli": {
+                      "type": "integer"
+                    },
+                    "usedMemMb": {
+                      "type": "integer"
+                    },
+                    "runs": {
+                      "type": "integer"
+                    },
+                    "wait": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "engine_off",
+                        "no_worker",
+                        "too_large",
+                        "quarantined",
+                        "offline",
+                        "agent_outdated",
+                        "not_granted",
+                        "server_busy",
+                        "no_room",
+                        "waiting_turn"
+                      ]
+                    },
+                    "quarantinedAt": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "serverId",
+                    "serverName",
+                    "teamId",
+                    "enabled",
+                    "cpuMilli",
+                    "memMb",
+                    "maxRuns",
+                    "usedCpuMilli",
+                    "usedMemMb",
+                    "runs",
+                    "wait",
+                    "quarantinedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      },
+      "delete": {
+        "operationId": "TestWorkersController_remove",
+        "parameters": [
+          {
+            "name": "serverId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "test-runs"
+        ]
+      }
+    },
+    "/api/v1/instance/test-engine": {
+      "get": {
+        "operationId": "TestEngineSettingsController_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "enabled"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "instance"
+        ]
+      },
+      "put": {
+        "operationId": "TestEngineSettingsController_update",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "enabled"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "instance"
+        ]
+      }
+    },
     "/api/v1/servers/{id}/pm2-move/plan": {
       "post": {
         "operationId": "Pm2MoveController_plan",
@@ -108330,6 +111291,7 @@
                         "admin",
                         "read:secrets",
                         "read:logs",
+                        "tests",
                         "delete"
                       ]
                     }
@@ -108655,6 +111617,7 @@
                         "admin",
                         "read:secrets",
                         "read:logs",
+                        "tests",
                         "delete"
                       ]
                     }

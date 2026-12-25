@@ -3,10 +3,12 @@
 // guard, the decorator and the redaction helpers all share one source of truth.
 
 /**
+ * `tests`: starting and cancelling test runs of the profiles a person set up, and nothing else: for a coding agent that should not be able to
+ * deploy. What a run may do is in its profile, and changing a profile needs `deploy`.
  * `delete`: deleting the resources a route opts in to (an app, a database, a backup, a monitor, a scheduled task) without `admin`. A DELETE
  * route that does not opt in still needs `admin` (the method default), so a forgotten route never opens to a narrower token.
  */
-export const SCOPES = ["read", "write", "deploy", "admin", "read:secrets", "read:logs", "delete"] as const;
+export const SCOPES = ["read", "write", "deploy", "admin", "read:secrets", "read:logs", "tests", "delete"] as const;
 export type Scope = (typeof SCOPES)[number];
 
 /** The scope an endpoint needs by default, inferred from its HTTP method (fail-safe: an un-annotated

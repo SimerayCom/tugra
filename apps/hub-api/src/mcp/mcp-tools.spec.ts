@@ -15,12 +15,13 @@ const MIGRATION_DEPLOY_TOOLS = ["migration_run_create", "migration_run_start", "
 const MIGRATION_ADMIN_TOOLS = ["migration_run_cleanup", "migration_run_reverse"];
 const DEPLOY_TOOLS = [...LIFECYCLE_TOOLS, "form_swarm", "join_swarm_node", "add_swarm_manager", "set_ingress_replicas", "fleet_app_action", "setup_app_domain", "import_apply", "import_mapping_put", "reboot_server", "cancel_server_reboot", "server_power", "disable_server_rescue", "restore_backup", ...MIGRATION_DEPLOY_TOOLS];
 const WRITE_TOOLS = ["set_env_var", "delete_env_var", "import_connect", "create_backup", "set_app_extra_domains", "set_app_service_domains", "set_app_labels"];
+const TEST_TOOLS = ["submit_test_run", "cancel_test_run"];
 const ADMIN_TOOLS = ["dissolve_swarm", "remove_application", "remove_swarm_manager", "leave_swarm_node", "import_rollback", ...MIGRATION_ADMIN_TOOLS];
 
 describe("MCP_TOOLS catalog", () => {
   it("every tool has a valid scope + name/description/inputSchema", () => {
     for (const t of MCP_TOOLS) {
-      expect(["read", "read:secrets", "read:logs", "write", "deploy", "admin"]).toContain(t.scope);
+      expect(["read", "read:secrets", "read:logs", "write", "deploy", "tests", "admin"]).toContain(t.scope);
       expect(t.name).toMatch(/^[a-z_]+$/);
       expect(typeof t.description).toBe("string");
       expect(t.inputSchema).toBeTruthy();
@@ -30,7 +31,7 @@ describe("MCP_TOOLS catalog", () => {
   it("has the expected tool count — keep docs (README/api.md) in sync when this changes", () => {
     // A drift guard: the MCP tool count is referenced in prose in README.md + docs/api.md. When you add or
     // remove a tool, bump this number AND those docs in the same commit.
-    expect(MCP_TOOLS).toHaveLength(93);
+    expect(MCP_TOOLS).toHaveLength(100);
     // Names are unique.
     expect(new Set(MCP_TOOLS.map((t) => t.name)).size).toBe(MCP_TOOLS.length);
   });
@@ -63,6 +64,7 @@ describe("MCP_TOOLS catalog", () => {
     for (const t of MCP_TOOLS) {
       if (DEPLOY_TOOLS.includes(t.name)) expect(t.scope).toBe("deploy");
       else if (ADMIN_TOOLS.includes(t.name)) expect(t.scope).toBe("admin");
+      else if (TEST_TOOLS.includes(t.name)) expect(t.scope).toBe("tests");
       else if (WRITE_TOOLS.includes(t.name)) expect(t.scope).toBe("write");
       else expect(["read", "read:secrets", "read:logs"]).toContain(t.scope);
     }

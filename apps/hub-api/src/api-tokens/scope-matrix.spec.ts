@@ -8,6 +8,7 @@ import { ProvisioningController } from "../cloud/provisioning.controller";
 import { CoolifyCleanupController } from "../coolify-cleanup/coolify-cleanup.controller";
 import { OobController } from "../cloud/oob.controller";
 import { ServersController } from "../servers/servers.controller";
+import { TestProfilesController, TestRunsController, TestWorkersController } from "../test-runs/test-runs.controller";
 import { ApplicationsController } from "../applications/applications.controller";
 
 /**
@@ -46,6 +47,12 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["live build logs stay raw-only", ApplicationsController, "streamLogs", ["read:secrets"]],
   ["AI analysis of a build log stays raw-only", ApplicationsController, "analyzeDeployment", ["write", "read:secrets"]],
   ["live container logs stay raw-only", ApplicationsController, "streamContainerLogs", ["read:secrets"]],
+  ["start a test run of a profile", TestRunsController, "submit", ["tests"]],
+  ["cancel a test run", TestRunsController, "cancel", ["tests"]],
+  ["what a test run printed (masked)", TestRunsController, "results", ["read:logs"]],
+  ["create a test profile (the command that runs on a server)", TestProfilesController, "create", ["deploy"]],
+  ["change a test profile", TestProfilesController, "update", ["deploy"]],
+  ["open a server to test runs", TestWorkersController, "save", ["admin"]],
   ["log download stays raw-only", ApplicationsController, "downloadLogs", ["read:secrets"]],
 ];
 

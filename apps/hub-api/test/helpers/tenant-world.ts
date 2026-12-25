@@ -88,6 +88,13 @@ export async function seedWorld(prisma: Prisma.TransactionClient, u: Customer, m
   await put("apiToken", "apiToken", { userId: u.id, name: n("token"), tokenHash: id("hash"), prefix: "x" });
   await put("pushDevice", "pushSubscription", { userId: u.id, endpoint: `https://push.example.com/${mark}${run}`, p256dh: "x", authEnc: secret("push") });
   await put("passkey", "passkey", { userId: u.id, name: n("passkey"), origin: `https://${mark}.example.com`, credentialId: `${mark}${run}`, publicKey: "x" });
+  await put("testProfile", "testProfile", { teamId, projectId: ids.project, name: n("tests"), image: `ghcr.io/${n("image")}`, command: [n("test-command")], cpuMilli: 1000, memMb: 512, scratchMb: 64, pids: 64, timeoutSec: 60 });
+  await put("testRun", "testRun", {
+    teamId, projectId: ids.project, profileId: ids.testProfile, profileName: n("tests"), image: `ghcr.io/${n("image")}@sha256:${"0".repeat(64)}`, commitSha: "0".repeat(40), command: [n("test-command")],
+    cpuMilli: 1000, memMb: 512, scratchMb: 64, pids: 64, timeoutSec: 60, priority: 1, idempotencyKey: n("test-key"), inputDigest: "x", requestedBy: u.id, state: "QUEUED", result: null, cancelRequestedAt: null, output: n("test-output"),
+  });
+  const worker = { teamId, enabled: true, cpuMilli: 1000, memMb: 512 };
+  await prisma.testWorker.upsert({ where: { serverId: ids.server }, create: { serverId: ids.server, ...worker }, update: worker });
   return ids;
 }
 
@@ -99,7 +106,7 @@ const BY_NAME: Record<string, string> = {
   constraintServerId: "server", localServerId: "server", coolifyHostId: "server", monitorId: "monitor", channelId: "channel", destinationId: "destination", extraDestinationId: "destination", backupDestinationId: "destination",
   volumeBackupDestinationId: "destination", clusterId: "cluster", credentialId: "cloud", cloudCredentialId: "cloud", dnsCredentialId: "dns", dnsFromCredentialId: "dns", registryId: "registry", gitSourceId: "gitSource",
   providerId: "secretProvider", sessionId: "importSession", importSessionId: "importSession", sourceDatabaseId: "database", targetDatabaseId: "database", campaignId: "campaign", moveId: "appMove", backupId: "backup",
-  baseBackupId: "baseBackup", baseId: "baseBackup", taskId: "task", domainId: "domain", drainId: "logDrain", linkId: "databaseLink", refId: "secretRef", grantId: "hostGrant", depId: "archived", installationId: "installation",
+  baseBackupId: "baseBackup", baseId: "baseBackup", taskId: "task", domainId: "domain", drainId: "logDrain", linkId: "databaseLink", refId: "secretRef", grantId: "hostGrant", profileId: "testProfile", depId: "archived", installationId: "installation",
 };
 const BY_SEGMENT: Record<string, string> = {
   servers: "server", apps: "app", databases: "database", projects: "project", environments: "environment", teams: "team", monitors: "monitor", channels: "channel", "backup-destinations": "destination",
@@ -108,6 +115,7 @@ const BY_SEGMENT: Record<string, string> = {
   "object-migrations": "objectMigration", "object-backups": "objectBackup", "coolify-cleanup": "cleanup", "coolify-takeover": "takeover", "coolify-inplace": "takeover", "coolify-retire": "retire", members: "user",
   bulk: "bulk", sessions: "importSession", "volume-backups": "volumeBackup", backups: "backup", "base-backups": "baseBackup", tasks: "task", domains: "domain", "log-drains": "logDrain", baselines: "costBaseline",
   maintenance: "maintenance", "saved-views": "savedView", "api-tokens": "apiToken", devices: "pushDevice", passkeys: "passkey", exceptions: "policyException", policy: "app",
+  "test-runs": "testRun", "test-profiles": "testProfile", "test-workers": "server",
 };
 
 /** The same name means something else after some segments. */
@@ -118,6 +126,7 @@ const BY_BOTH: Record<string, string> = {
 const BY_ROUTE: [RegExp, Record<string, string>][] = [
   [/^\/dns\/|\/domain\/auto-setup$|^setup_app_domain$/, { credentialId: "dns" }],
   [/^(cancel_deployment|get_deployment_log|get_container_metrics|(list|set|delete)_(deployments|containers|files|database_links|env_vars?))$/, { id: "app" }],
+  [/^(get|cancel)_test_run(_results)?$/, { id: "testRun" }],
   [/^migration_campaign_status$/, { id: "campaign" }],
   [/^project_move_status$/, { moveId: "projectMove" }],
   [/^\/object-backups\//, { runId: "objectRun" }],

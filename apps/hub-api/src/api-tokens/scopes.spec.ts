@@ -68,6 +68,14 @@ describe("canReadSecrets", () => {
   });
 });
 
+describe("tests", () => {
+  it("starts test runs and nothing else; no other scope but admin starts them", () => {
+    for (const granted of [["tests"], ["admin"], ["*"]]) expect(scopeSatisfies(granted, "tests")).toBe(true);
+    for (const granted of [["read"], ["write"], ["deploy"], ["read:secrets"], ["read:logs"], ["delete"]]) expect(scopeSatisfies(granted, "tests")).toBe(false);
+    for (const need of ["write", "deploy", "admin", "delete", "read:secrets", "read:logs"] as const) expect(scopeSatisfies(["tests"], need)).toBe(false);
+  });
+});
+
 describe("read:logs", () => {
   it("is a scope of its own, and read:secrets (raw logs) also covers it", () => {
     expect(SCOPES).toContain("read:logs");

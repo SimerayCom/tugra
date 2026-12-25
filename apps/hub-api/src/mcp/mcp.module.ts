@@ -14,6 +14,7 @@ import { CloudModule } from "../cloud/cloud.module";
 import { ServerOpsModule } from "../server-ops/server-ops.module";
 import { MigrationRunsModule } from "../migration-runs/migration-runs.module";
 import { CoolifyMoveModule } from "../coolify-move/coolify-move.module";
+import { TestRunsModule } from "../test-runs/test-runs.module";
 import { McpController } from "./mcp.controller";
 import { McpService } from "./mcp.service";
 import { escapeJsonLineSeparators } from "./json-line-separators";
@@ -25,7 +26,7 @@ import { escapeJsonLineSeparators } from "./json-line-separators";
  * MCP adds no new authorization path; it is a JSON-RPC surface over the existing capabilities.
  */
 @Module({
-  imports: [ApplicationsModule, ServersModule, ClustersModule, DatabasesModule, BackupsModule, MonitorsModule, ImporterModule, MetricsModule, SecretProvidersModule, DnsModule, TunnelModule, MigrationRunsModule, ServerOpsModule, CloudModule, CoolifyMoveModule],
+  imports: [ApplicationsModule, ServersModule, ClustersModule, DatabasesModule, BackupsModule, MonitorsModule, ImporterModule, MetricsModule, SecretProvidersModule, DnsModule, TunnelModule, MigrationRunsModule, ServerOpsModule, CloudModule, CoolifyMoveModule, TestRunsModule],
   controllers: [McpController],
   providers: [McpService],
 })

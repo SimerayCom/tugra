@@ -79,7 +79,7 @@ describe("scopes", () => {
   });
   it("write needs a configuration permission, deploy needs apps:deploy", () => {
     expect(maxScopesForPermissions(new Set(["monitors"]))).toEqual(["read", "write"]);
-    expect(maxScopesForPermissions(new Set(["apps:deploy"]))).toEqual(["read", "deploy"]);
+    expect(maxScopesForPermissions(new Set(["apps:deploy"]))).toEqual(["read", "deploy", "tests"]);
     expect(clampScopes(["write", "deploy", "admin"], new Set(["apps:deploy"]))).toEqual(["deploy"]);
   });
   it("read:logs comes with apps:config, the permission an app's logs are read with; never without it", () => {
@@ -90,7 +90,7 @@ describe("scopes", () => {
   });
   it("secrets and admin only come with the full permission set", () => {
     const all = new Set<string>(TEAM_PERMISSIONS);
-    expect(maxScopesForPermissions(all)).toEqual(["read", "write", "deploy", "read:logs", "read:secrets", "admin"]);
+    expect(maxScopesForPermissions(all)).toEqual(["read", "write", "deploy", "tests", "read:logs", "read:secrets", "admin"]);
     const almost = new Set(all);
     almost.delete("terminal");
     expect(maxScopesForPermissions(almost)).not.toContain("admin");

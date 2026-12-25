@@ -385,6 +385,8 @@ describe("one customer against another's resources (e2e)", () => {
       set_app_extra_domains: { add: ["new.example.com"] },
       set_app_service_domains: { remove: ["old.example.com"] },
       set_app_labels: { set: { tenant: "test" } },
+      plan_test_run: { commit: "0".repeat(40), digest: `sha256:${"0".repeat(64)}` },
+      submit_test_run: { commit: "0".repeat(40), digest: `sha256:${"0".repeat(64)}`, idempotencyKey: "tenant-key" },
     };
     for (const t of tools.filter((_, i) => i % PARTS === PART - 1)) {
       const props = Object.entries(t.inputSchema.properties ?? {});

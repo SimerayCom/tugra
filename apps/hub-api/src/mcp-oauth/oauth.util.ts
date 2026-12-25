@@ -91,11 +91,11 @@ const CONFIG_PERMISSIONS: readonly TeamPermission[] = [
 ];
 
 /** The most a member can be granted as OAuth scopes: `read` always, `write` with any configuration permission,
- *  `deploy` with apps:deploy, and `read:secrets`/`admin` only with the full permission set (OWNER/ADMIN). */
+ *  `deploy` and `tests` with apps:deploy, and `read:secrets`/`admin` only with the full permission set (OWNER/ADMIN). */
 export function maxScopesForPermissions(perms: ReadonlySet<string>): Scope[] {
   const out: Scope[] = ["read"];
   if (CONFIG_PERMISSIONS.some((p) => perms.has(p))) out.push("write");
-  if (perms.has("apps:deploy")) out.push("deploy");
+  if (perms.has("apps:deploy")) out.push("deploy", "tests");
   // an app's logs are read with apps:config (ApplicationsService.appLogs): the masked-logs scope goes with exactly that permission
   if (perms.has("apps:config")) out.push("read:logs");
   if (TEAM_PERMISSIONS.every((p) => perms.has(p))) out.push("read:secrets", "admin");
