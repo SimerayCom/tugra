@@ -15,6 +15,7 @@ import { AuditService } from "../audit/audit.service";
 import { MailService } from "../mail/mail.service";
 import { teamInviteEmail } from "../mail/templates";
 import { TeamAccessService } from "../common/team-access.service";
+import { terminalAccessChanged } from "../agent-gateway/terminal.gateway.access";
 import { webBaseUrl } from "../common/web-url";
 import { filterByQuery } from "../common/query-filter";
 import { validatePngIcon } from "../common/png-icon";
@@ -207,6 +208,7 @@ export class TeamsService {
     }
     await this.prisma.team.delete({ where: { id } }); // memberships + invitations cascade
     await this.audit.log({ actor: userId, action: "team.remove", target: id });
+    terminalAccessChanged();
   }
 
   async members(userId: string, id: string): Promise<TeamMemberView[]> {
@@ -267,6 +269,7 @@ export class TeamsService {
       target: id,
       meta: { targetUserId, restrictedAccess: input.restrictedAccess, projects: accessedProjects.length },
     });
+    terminalAccessChanged({ userId: targetUserId });
   }
 
   /**
@@ -300,6 +303,7 @@ export class TeamsService {
         data: { role: Role.VIEWER, teamRoleId: input.teamRoleId, ...(customRole.portal && target.teamRoleId !== input.teamRoleId ? { restrictedAccess: true, accessedProjects: [], accessedResources: [] } : {}) },
       });
       await this.audit.log({ actor: userId, action: "team.member.role", target: id, meta: { targetUserId, teamRoleId: input.teamRoleId } });
+      terminalAccessChanged({ userId: targetUserId });
       return;
     }
 
@@ -313,6 +317,7 @@ export class TeamsService {
       data: { role, teamRoleId: null }, // clear any custom role when a built-in role is set
     });
     await this.audit.log({ actor: userId, action: "team.member.role", target: id, meta: { targetUserId, role } });
+    terminalAccessChanged({ userId: targetUserId });
   }
 
   // ---- custom roles (granular permission presets) ---------------------------
@@ -378,6 +383,7 @@ export class TeamsService {
         throw new ConflictException("a role with this name already exists");
       });
     await this.audit.log({ actor: userId, action: "team.role.update", target: id, meta: { roleId } });
+    terminalAccessChanged();
     return { id: updated.id, name: updated.name, permissions: updated.permissions, portal: updated.portal };
   }
 
@@ -392,6 +398,7 @@ export class TeamsService {
     // Members assigned this role revert to their enum role (teamRoleId → null via onDelete: SetNull).
     await this.prisma.teamRole.deleteMany({ where: { id: roleId, teamId: id } });
     await this.audit.log({ actor: userId, action: "team.role.delete", target: id, meta: { roleId } });
+    terminalAccessChanged();
   }
 
   async removeMember(userId: string, id: string, targetUserId: string): Promise<void> {
@@ -408,6 +415,7 @@ export class TeamsService {
       where: { userId_teamId: { userId: targetUserId, teamId: id } },
     });
     await this.audit.log({ actor: userId, action: "team.member.remove", target: id, meta: { targetUserId } });
+    terminalAccessChanged({ userId: targetUserId });
   }
 
   async invite(userId: string, id: string, email: string, role: Role, clientAccess?: ClientAccess): Promise<InvitationView> {
@@ -515,6 +523,7 @@ export class TeamsService {
       this.prisma.teamInvitation.delete({ where: { id: inv.id } }),
     ]);
     await this.audit.log({ actor: userId, action: "team.invite.accept", target: inv.teamId });
+    terminalAccessChanged({ userId }); // accepting can replace an existing member's role
   }
 
   async declineInvitation(userId: string, token: string): Promise<void> {

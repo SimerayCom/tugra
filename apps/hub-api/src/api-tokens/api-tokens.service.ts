@@ -4,6 +4,7 @@ import { ApiToken } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import type { AuthUser } from "../auth/strategies/jwt.strategy";
+import { terminalAccessChanged } from "../agent-gateway/terminal.gateway.access";
 import {
   generateApiToken,
   hashToken,
@@ -87,6 +88,7 @@ export class ApiTokensService {
     if (!t) throw new NotFoundException("token not found");
     await this.prisma.apiToken.delete({ where: { id } });
     await this.audit.log({ actor: userId, action: "api_token.revoke", target: id });
+    terminalAccessChanged({ tokenId: id });
   }
 
   /** Rename and/or re-scope one of the caller's own tokens. Re-scoping may only NARROW — every requested scope
@@ -111,6 +113,7 @@ export class ApiTokensService {
       include: { user: OWNER_SELECT },
     });
     await this.audit.log({ actor: userId, action: "api_token.update", target: id, ...(scopes ? { meta: { scopes } } : {}) });
+    if (scopes) terminalAccessChanged({ tokenId: id });
     return this.view(updated);
   }
 
@@ -133,6 +136,7 @@ export class ApiTokensService {
     // The history belonged to the retired secret; the new one starts clean (matches lastUsedAt: null).
     await this.prisma.apiTokenUse.deleteMany({ where: { tokenId: id } });
     await this.audit.log({ actor: userId, action: "api_token.rotate", target: id });
+    terminalAccessChanged({ tokenId: id });
     return { token: raw, view: this.view(updated) };
   }
 

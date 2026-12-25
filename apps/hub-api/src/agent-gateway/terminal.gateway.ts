@@ -1,4 +1,5 @@
 import {
+  HttpException,
   Injectable,
   Logger,
   OnApplicationBootstrap,
@@ -8,6 +9,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { HttpAdapterHost, ModuleRef } from "@nestjs/core";
 import { JwtService } from "@nestjs/jwt";
+import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
@@ -24,6 +26,9 @@ import { requestClientIp } from "../common/observed-ip";
 import { ipMatchesAllowlist } from "../common/ip-allowlist";
 import { parseCookies, TG_ACCESS } from "../common/cookies";
 import { webBaseUrl } from "../common/web-url";
+import { isEmailVerificationPending } from "../common/email-verified.guard";
+import { TwoFactorPolicyService } from "../auth/two-factor-policy.service";
+import { onTerminalAccessChange, type TerminalAccessChange } from "./terminal.gateway.access";
 import type { AccessTokenPayload } from "../auth/strategies/jwt.strategy";
 import { containerName } from "../deploy/deploy-script";
 import { resolveComposeContainer } from "../applications/compose-container";
@@ -33,10 +38,28 @@ import { SwarmDeployService } from "../clusters/swarm-deploy.service";
 
 const SUBPROTOCOL = "tugra.bearer";
 
+/** How long an open shell stays up while the periodic access check keeps failing to get an answer (e.g. database restart). */
+const RECHECK_GRACE_MS = 5 * 60_000;
+
 interface Session {
   ws: WebSocket;
   serverId: string;
   userId: string;
+  /** Set when the shell was opened with an API token. */
+  tokenId?: string;
+  /** Resolves false on a definite "no"; rejects when no answer could be had. */
+  stillAllowed: () => Promise<boolean>;
+  confirmedAt: number;
+}
+
+interface Caller {
+  userId: string;
+  tokenId?: string;
+}
+
+interface TargetRef {
+  type: "application" | "database" | "server";
+  id: string;
 }
 
 /**
@@ -53,6 +76,9 @@ export class TerminalGateway
   private wss?: WebSocketServer;
   private readonly sessions = new Map<string, Session>();
   private readonly byServer = new Map<string, Set<string>>();
+  // Bound at construction: a check started from a request handler must not run inside that request's async context.
+  private readonly detached = AsyncResource.bind((fn: () => void) => fn());
+  private readonly unsubscribe = onTerminalAccessChange((change) => this.detached(() => this.recheckSessions(change)));
 
   constructor(
     private readonly httpAdapterHost: HttpAdapterHost,
@@ -108,14 +134,17 @@ export class TerminalGateway
   }
 
   private async onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> {
-    const userId = await this.authenticate(this.extractToken(req), req);
-    if (!userId) return ws.close(1008, "unauthorized");
+    const token = this.extractToken(req);
+    const caller = await this.authenticate(token, req);
+    if (!caller) return ws.close(1008, "unauthorized");
+    const { userId } = caller;
 
     const url = new URL(req.url ?? "", "ws://localhost");
     let serverId: string;
     let target: string;
     let auditTarget: string;
     let kind: "container" | "host";
+    let ref: TargetRef;
     try {
       const appId = url.searchParams.get("app");
       const serverParam = url.searchParams.get("server");
@@ -150,6 +179,7 @@ export class TerminalGateway
         }
         auditTarget = app.id;
         kind = "container";
+        ref = { type: "application", id: app.id };
       } else if (url.searchParams.get("database")) {
         const dbId = url.searchParams.get("database")!;
         const db = await this.prisma.database.findUnique({ where: { id: dbId } });
@@ -160,6 +190,7 @@ export class TerminalGateway
         target = dbContainerName(db);
         auditTarget = db.id;
         kind = "container";
+        ref = { type: "database", id: db.id };
       } else if (serverParam) {
         const server = await this.prisma.server.findUnique({ where: { id: serverParam } });
         if (!server) return ws.close(1008, "not found");
@@ -168,6 +199,7 @@ export class TerminalGateway
         target = "";
         auditTarget = server.id;
         kind = "host";
+        ref = { type: "server", id: server.id };
       } else {
         return ws.close(1008, "no target");
       }
@@ -187,7 +219,8 @@ export class TerminalGateway
     await this.audit.log({ actor: userId, action: "terminal.open", target: auditTarget, meta: { kind } });
     // The client may have left during the lookups above, before anything listened for it: no shell nobody would close.
     if (ws.readyState !== WebSocket.OPEN) return;
-    this.sessions.set(sessionId, { ws, serverId, userId });
+    const stillAllowed = () => this.stillAllowed(token, req, userId, ref);
+    this.sessions.set(sessionId, { ws, serverId, userId, tokenId: caller.tokenId, stillAllowed, confirmedAt: Date.now() });
     (this.byServer.get(serverId) ?? this.addServerSet(serverId)).add(sessionId);
     this.agentWs.sendToAgent(serverId, { type: "term_start", sessionId, target, cols, rows, capability: "terminal" });
 
@@ -206,12 +239,14 @@ export class TerminalGateway
       if (pongMissed >= 2) { clearInterval(heartbeat); return ws.terminate(); }
       pongMissed += 1;
       ws.ping();
+      this.recheck(sessionId);
     }, 25_000);
     heartbeat.unref?.();
     ws.on("close", () => clearInterval(heartbeat));
   }
 
   private onClientMessage(sessionId: string, serverId: string, raw: string): void {
+    if (!this.sessions.has(sessionId)) return; // closed by the hub; the client may still be talking
     let msg: { type?: string; data?: string; cols?: number; rows?: number };
     try {
       msg = JSON.parse(raw);
@@ -265,6 +300,70 @@ export class TerminalGateway
     }
   }
 
+  // ── access re-checks ──
+
+  private recheckSessions(change: TerminalAccessChange): void {
+    for (const [id, sess] of [...this.sessions]) {
+      if (change.userId && sess.userId !== change.userId) continue;
+      if (change.tokenId && sess.tokenId !== change.tokenId) continue;
+      this.recheck(id);
+    }
+  }
+
+  private recheck(sessionId: string): void {
+    const sess = this.sessions.get(sessionId);
+    if (!sess) return;
+    if (Date.now() - sess.confirmedAt >= RECHECK_GRACE_MS) return this.cut(sessionId, 1011, "could not confirm access");
+    void sess.stillAllowed().then(
+      (allowed) => {
+        if (allowed) sess.confirmedAt = Date.now();
+        else this.cut(sessionId, 1008, "access revoked");
+      },
+      (e: unknown) => this.logger.warn(`terminal access check failed, will retry: ${e instanceof Error ? e.message : String(e)}`),
+    );
+  }
+
+  private cut(sessionId: string, code: number, reason: string): void {
+    const sess = this.sessions.get(sessionId);
+    if (!sess) return;
+    if (sess.ws.readyState === WebSocket.OPEN) sess.ws.close(code, reason);
+    this.endSession(sessionId, true);
+  }
+
+  /** The checks made when the shell was opened, asked again. */
+  private async stillAllowed(token: string, req: IncomingMessage, userId: string, ref: TargetRef): Promise<boolean> {
+    if (isApiToken(token)) {
+      if (!(await this.authenticate(token, req))) return false;
+    } else if (await this.sessionRestricted(userId)) {
+      return false;
+    }
+    try {
+      if (ref.type === "server") {
+        const server = await this.prisma.server.findUnique({ where: { id: ref.id } });
+        if (!server) return false;
+        await this.access.requirePermission(userId, server.teamId, "terminal");
+        return true;
+      }
+      const resource =
+        ref.type === "application"
+          ? await this.prisma.application.findUnique({ where: { id: ref.id } })
+          : await this.prisma.database.findUnique({ where: { id: ref.id } });
+      if (!resource) return false;
+      await this.access.requirePermission(userId, resource.teamId, "terminal");
+      await this.requireInScope(userId, resource);
+      return true;
+    } catch (e) {
+      if (e instanceof HttpException) return false;
+      throw e;
+    }
+  }
+
+  /** The account rules the HTTP guards apply to a signed-in session (not to API tokens). */
+  private async sessionRestricted(userId: string): Promise<boolean> {
+    if (await isEmailVerificationPending(this.config, this.prisma, userId)) return true;
+    return this.moduleRef.get(TwoFactorPolicyService, { strict: false }).setupRequired(userId);
+  }
+
   // ── helpers ──
 
   private endSession(sessionId: string, notifyAgent: boolean): void {
@@ -291,7 +390,7 @@ export class TerminalGateway
     return set;
   }
 
-  private async authenticate(token: string, req: IncomingMessage): Promise<string | null> {
+  private async authenticate(token: string, req: IncomingMessage): Promise<Caller | null> {
     if (!token) return null;
     if (isApiToken(token)) {
       const u = await this.apiTokens.validate(token);
@@ -309,17 +408,20 @@ export class TerminalGateway
         const ip = requestClientIp(req);
         if (!ip || !ipMatchesAllowlist(ip, settings.apiAllowedIps)) return null;
       }
-      return u.userId;
+      return { userId: u.userId, tokenId: u.tokenId };
     }
+    let userId: string;
     try {
       const payload = await this.jwt.verifyAsync<AccessTokenPayload | { sub: string; type: string }>(token, {
         secret: this.config.get<string>("JWT_ACCESS_SECRET"),
       });
       // Accept a normal access JWT (bearer/cookie) OR a short-lived terminal ticket (subprotocol).
-      return payload.type === "access" || payload.type === "term_ticket" ? payload.sub : null;
+      if (payload.type !== "access" && payload.type !== "term_ticket") return null;
+      userId = payload.sub;
     } catch {
       return null;
     }
+    return (await this.sessionRestricted(userId).catch(() => true)) ? null : { userId };
   }
 
   /**
@@ -352,6 +454,7 @@ export class TerminalGateway
   }
 
   onModuleDestroy(): void {
+    this.unsubscribe();
     this.wss?.close();
   }
 }

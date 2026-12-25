@@ -1,5 +1,7 @@
 import { ForbiddenException } from "@nestjs/common";
+import { TwoFactorPolicyService } from "../auth/two-factor-policy.service";
 import { TerminalGateway } from "./terminal.gateway";
+import { terminalAccessChanged } from "./terminal.gateway.access";
 
 function fakeWs() {
   return { readyState: 1, send: jest.fn(), close: jest.fn(), on: jest.fn() } as any;
@@ -16,6 +18,9 @@ function make(over: {
   terminalGranted?: boolean;
   apiEnabled?: boolean;
   apiAllowedIps?: string[];
+  setupRequired?: jest.Mock;
+  requireEmailVerification?: boolean;
+  emailVerified?: boolean;
 } = {}) {
   const agentWs = {
     sendToAgent: jest.fn().mockReturnValue(true),
@@ -24,10 +29,13 @@ function make(over: {
     setTerminalDelegate: jest.fn(),
   } as any;
   const jwt = { verifyAsync: over.verifyAsync ?? jest.fn() } as any;
-  const config = { get: jest.fn().mockReturnValue("secret") } as any;
+  const config = {
+    get: jest.fn((key: string) => (key === "REQUIRE_EMAIL_VERIFICATION" && over.requireEmailVerification ? "true" : "secret")),
+  } as any;
   const prisma = {
     application: { findUnique: jest.fn().mockResolvedValue(over.application ?? null) },
     server: { findUnique: jest.fn().mockResolvedValue(over.server ?? null) },
+    user: { findUnique: jest.fn().mockResolvedValue({ emailVerified: over.emailVerified ?? true }) },
   } as any;
   const access = {
     requirePermission: over.requirePermission ?? jest.fn().mockResolvedValue(undefined),
@@ -38,9 +46,11 @@ function make(over: {
   const instance = {
     get: jest.fn().mockResolvedValue({ apiEnabled: over.apiEnabled ?? true, apiAllowedIps: over.apiAllowedIps ?? [] }),
   } as any;
-  const moduleRef = { get: () => ({ resolveTaskExec: (over as any).resolveTaskExec ?? jest.fn() }) } as any;
+  const policy = { setupRequired: over.setupRequired ?? jest.fn().mockResolvedValue(false) };
+  const swarm = { resolveTaskExec: (over as any).resolveTaskExec ?? jest.fn() };
+  const moduleRef = { get: (token: unknown) => (token === TwoFactorPolicyService ? policy : swarm) } as any;
   const gw = new TerminalGateway({} as any, agentWs, jwt, config, prisma, access, apiTokens, audit, instance, moduleRef);
-  return { gw, agentWs, audit };
+  return { gw, agentWs, audit, prisma };
 }
 
 function req(url: string, token = "tugra.bearer, jwt-token", remoteAddress = "127.0.0.1") {
@@ -398,6 +408,115 @@ describe("TerminalGateway", () => {
     });
     it("blocks a malformed Origin", () => {
       expect(check(gw(), "not-a-url")).toBe(false);
+    });
+  });
+
+  describe("account rules of a signed-in session", () => {
+    const session = () => jest.fn().mockResolvedValue({ sub: "u1", type: "term_ticket" });
+    const server = { id: "s1", teamId: "t1" };
+
+    it("opens no shell while two-factor enrolment is still required", async () => {
+      const { gw, agentWs } = make({ verifyAsync: session(), server, setupRequired: jest.fn().mockResolvedValue(true) });
+      const ws = fakeWs();
+      await connect(gw, ws, req("/terminal?server=s1"));
+      expect(ws.close).toHaveBeenCalledWith(1008, "unauthorized");
+      expect(agentWs.sendToAgent).not.toHaveBeenCalled();
+    });
+
+    it("opens no shell for an unverified address when verification is required", async () => {
+      const { gw, agentWs } = make({ verifyAsync: session(), server, requireEmailVerification: true, emailVerified: false });
+      const ws = fakeWs();
+      await connect(gw, ws, req("/terminal?server=s1"));
+      expect(ws.close).toHaveBeenCalledWith(1008, "unauthorized");
+      expect(agentWs.sendToAgent).not.toHaveBeenCalled();
+    });
+
+    it("does not apply them to an API token", async () => {
+      const { gw, agentWs } = make({
+        validate: jest.fn().mockResolvedValue({ userId: "u1", scopes: ["admin"], tokenId: "k1" }),
+        server,
+        setupRequired: jest.fn().mockResolvedValue(true),
+        requireEmailVerification: true,
+        emailVerified: false,
+      });
+      await connect(gw, fakeWs(), req("/terminal?server=s1", "tugra.bearer, tugra_pat_abc"));
+      expect(agentWs.sendToAgent).toHaveBeenCalled();
+    });
+  });
+
+  describe("open sessions follow the current access", () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    });
+
+    const tick = () => jest.advanceTimersByTimeAsync(25_000);
+
+    async function open(over: Parameters<typeof make>[0] = {}, token?: string) {
+      const h = make({ verifyAsync: jest.fn().mockResolvedValue({ sub: "u1", type: "access" }), server: { id: "s1", teamId: "t1" }, ...over });
+      const handlers: Record<string, ((...args: any[]) => void)[]> = {};
+      const ws = fakeWs();
+      ws.ping = jest.fn(() => handlers.pong?.forEach((fn) => fn()));
+      ws.on = jest.fn((event: string, fn: (...args: any[]) => void) => (handlers[event] ??= []).push(fn));
+      await connect(h.gw, ws, req("/terminal?server=s1", token));
+      const sessionId = h.agentWs.sendToAgent.mock.calls[0][1].sessionId;
+      return { ...h, ws, sessionId, handlers };
+    }
+
+    it("closes at the next heartbeat once the permission is gone", async () => {
+      const requirePermission = jest.fn().mockResolvedValue(undefined);
+      const { gw, agentWs, ws, sessionId } = await open({ requirePermission });
+      await tick();
+      expect(ws.close).not.toHaveBeenCalled();
+      requirePermission.mockRejectedValue(new ForbiddenException("insufficient permission"));
+      await tick();
+      expect(ws.close).toHaveBeenCalledWith(1008, "access revoked");
+      expect(agentWs.sendToAgent).toHaveBeenLastCalledWith("s1", { type: "term_close", sessionId });
+      expect((gw as any).sessions.size).toBe(0);
+      gw.onModuleDestroy();
+    });
+
+    it("checks right away when told that this user's access changed", async () => {
+      const requirePermission = jest.fn().mockResolvedValue(undefined);
+      const { gw, ws, agentWs, handlers } = await open({ requirePermission });
+      requirePermission.mockRejectedValue(new ForbiddenException("insufficient permission"));
+      terminalAccessChanged({ userId: "someone-else" });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(ws.close).not.toHaveBeenCalled();
+      terminalAccessChanged({ userId: "u1" });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(ws.close).toHaveBeenCalledWith(1008, "access revoked");
+      agentWs.sendToAgent.mockClear();
+      handlers.message.forEach((fn) => fn(JSON.stringify({ type: "term_input", data: "aGk=" })));
+      expect(agentWs.sendToAgent).not.toHaveBeenCalled();
+      gw.onModuleDestroy();
+    });
+
+    it("closes when the API token behind it is revoked", async () => {
+      const validate = jest.fn().mockResolvedValue({ userId: "u1", scopes: ["admin"], tokenId: "k1" });
+      const { gw, ws } = await open({ validate }, "tugra.bearer, tugra_pat_abc");
+      validate.mockResolvedValue(null);
+      terminalAccessChanged({ tokenId: "k1" });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(ws.close).toHaveBeenCalledWith(1008, "access revoked");
+      gw.onModuleDestroy();
+    });
+
+    it("stays open through a short database outage and closes if no answer comes for too long", async () => {
+      const { gw, ws, prisma } = await open();
+      prisma.server.findUnique.mockRejectedValue(new Error("connection refused"));
+      for (let i = 0; i < 4; i++) await tick();
+      expect(ws.close).not.toHaveBeenCalled();
+      prisma.server.findUnique.mockResolvedValue({ id: "s1", teamId: "t1" });
+      await tick();
+      prisma.server.findUnique.mockRejectedValue(new Error("connection refused"));
+      for (let i = 0; i < 11; i++) await tick();
+      expect(ws.close).not.toHaveBeenCalled();
+      await tick();
+      expect(ws.close).toHaveBeenCalledWith(1011, "could not confirm access");
+      expect((gw as any).sessions.size).toBe(0);
+      gw.onModuleDestroy();
     });
   });
 });
