@@ -34,7 +34,7 @@ interface World {
   memberships?: Record<string, { role: Role; teamRole?: { permissions: string[] } | null }>;
   server?: typeof SERVER | null;
   teams?: Record<string, string>; // id -> name
-  blockers?: Partial<Record<"application" | "database" | "monitor" | "appMove" | "migrationRun" | "objectMigration" | "serverReboot" | "serverTunnel" | "logDrain" | "bulkTask" | "coolifyInventory" | "coolifyHostGrant" | "coolifySshTarget" | "coolifyTakeover" | "coolifyCleanup" | "coolifyRetire", Rows[]>>;
+  blockers?: Partial<Record<"application" | "database" | "monitor" | "appMove" | "migrationRun" | "objectMigration" | "serverReboot" | "serverTunnel" | "logDrain" | "bulkTask" | "testLease" | "coolifyInventory" | "coolifyHostGrant" | "coolifySshTarget" | "coolifyTakeover" | "coolifyCleanup" | "coolifyRetire", Rows[]>>;
   lockCount?: number;
   autoMonitors?: { id: string }[];
   channelLinks?: number;
@@ -67,6 +67,7 @@ function build(w: World = {}) {
     serverTunnel: table(b.serverTunnel),
     logDrain: table(b.logDrain),
     bulkTask: table(b.bulkTask),
+    testLease: table(b.testLease),
     coolifyInventory: table(b.coolifyInventory),
     coolifyHostGrant: table(b.coolifyHostGrant),
     coolifySshTarget: table(b.coolifySshTarget),
@@ -231,10 +232,11 @@ describe("ServerTeamTransferService blockers", () => {
   it("blocks on a Cloudflare tunnel, a server-wide log drain and a running importer task", async () => {
     const { svc, tx } = build({
       ...both,
-      blockers: { serverTunnel: [{ id: "t1" }], logDrain: [{ id: "l1", name: "ship" }], bulkTask: [{ id: "bt1" }] },
+      blockers: { serverTunnel: [{ id: "t1" }], logDrain: [{ id: "l1", name: "ship" }], bulkTask: [{ id: "bt1" }], testLease: [{ id: "tl1" }] },
     });
     const err = await svc.transfer("u1", "srv1", "teamB").catch((e) => e);
-    expect(blockerKinds(err)).toEqual(["tunnel", "log_drain", "bulk_task"]);
+    expect(blockerKinds(err)).toEqual(["tunnel", "log_drain", "bulk_task", "test_run"]);
+    expect(tx.testLease.count).toHaveBeenCalledWith({ where: { serverId: "srv1", releasedAt: null } });
     expect(tx.server.updateMany).not.toHaveBeenCalled();
     // only server-wide drains (appId null) and live non-command importer tasks count
     expect(tx.logDrain.count).toHaveBeenCalledWith({ where: { serverId: "srv1", appId: null } });

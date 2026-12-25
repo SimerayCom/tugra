@@ -40,7 +40,7 @@ export const TRANSFER_BLOCKER_SAMPLE = 10;
 /** Upper bound of one bulk request. */
 export const MAX_BULK_TRANSFER = 50;
 
-export type TransferBlockerKind = "application" | "build_server" | "database" | "monitor" | "cluster" | "app_move" | "migration" | "reboot" | "tunnel" | "log_drain" | "bulk_task" | "coolify";
+export type TransferBlockerKind = "application" | "build_server" | "database" | "monitor" | "cluster" | "app_move" | "migration" | "reboot" | "tunnel" | "log_drain" | "bulk_task" | "test_run" | "coolify";
 
 export interface TransferBlocker {
   kind: TransferBlockerKind;
@@ -144,6 +144,7 @@ type Db = Pick<
   | "serverTunnel"
   | "logDrain"
   | "bulkTask"
+  | "testLease"
   | "coolifyInventory"
   | "coolifyHostGrant"
   | "coolifySshTarget"
@@ -479,6 +480,9 @@ export class ServerTeamTransferService {
     push("log_drain", await this.count(db.logDrain as never, { serverId: id, appId: null }));
     // Legacy importer tasks still queued/running here could create old-team apps or databases after the move.
     push("bulk_task", await this.count(db.bulkTask as never, { serverId: id, status: { in: ["PENDING", "RUNNING"] }, kind: { not: "command" } }, false));
+
+    // A test of this team that runs here, or was not yet proven to be cleaned up.
+    push("test_run", await this.count(db.testLease as never, { serverId: id, releasedAt: null }, false));
 
     // Coolify on this server: the opt-in holds what the old team read, and its consent to read secrets and running work let that team act on it.
     // An SSH consent is not counted: without the opt-in nobody can use it, and it ends by itself.
