@@ -13,6 +13,7 @@ import * as api from "./commands/api";
 import * as objects from "./commands/objects";
 import * as version from "./commands/version";
 import * as policy from "./commands/policy";
+import * as testRuns from "./commands/test-runs";
 import * as appDomains from "./commands/app-domains";
 
 const program = new Command();
@@ -33,6 +34,7 @@ run.register(program);
 coolify.register(program);
 version.register(program);
 policy.register(program);
+testRuns.register(program);
 
 program.parseAsync(process.argv).catch((err) => {
   printError(err);

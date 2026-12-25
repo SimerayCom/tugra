@@ -92,6 +92,41 @@ export interface RebootPreviewShape {
 }
 
 /** The out-of-band link + provider-side state of a server (GET /servers/:id/oob). */
+/** The subset of a test run the CLI reads (the full object flows through `--json`). */
+export interface TestRunShape {
+  id: string;
+  profileName: string;
+  commit: string;
+  state: "QUEUED" | "STARTING" | "RUNNING" | "CLEANING" | "FINISHED";
+  result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
+  reason: string | null;
+  serverName: string | null;
+  cleanup: "none" | "pending" | "unverified" | "verified";
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  duplicate?: boolean;
+  [k: string]: unknown;
+}
+export interface TestInputs {
+  profileId: string;
+  commit: string;
+  digest: string;
+}
+export interface TestPlanShape {
+  profileName: string;
+  image: string;
+  command: string[];
+  cpuMilli: number;
+  memMb: number;
+  timeoutSec: number;
+  wait: string | null;
+  queuedAhead: number;
+  workers: { name: string; wait: string | null }[];
+  history: { runs: number; medianSec: number; p95Sec: number } | null;
+  previous: { id: string; result: string; endedAt: string } | null;
+}
+
 export interface PolicyViolationShape {
   rule: string;
   severity: "critical" | "warning";
@@ -260,6 +295,30 @@ export class TugraClient {
   /** DELETE /servers/:id/reboot — cancel a SCHEDULED reboot. */
   cancelServerReboot(id: string): Promise<RebootViewShape> {
     return this.request("DELETE", `/servers/${encodeURIComponent(id)}/reboot`);
+  }
+  listTestProfiles(teamId?: string): Promise<Row[]> {
+    return this.request("GET", `/test-profiles${teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""}`);
+  }
+  /** POST /test-runs/plan — what a run would do and whether it would wait. Starts nothing. */
+  planTestRun(body: TestInputs): Promise<TestPlanShape> {
+    return this.request("POST", "/test-runs/plan", body);
+  }
+  /** POST /test-runs — the same idempotency key gives the same run. */
+  submitTestRun(body: TestInputs & { idempotencyKey: string }): Promise<TestRunShape> {
+    return this.request("POST", "/test-runs", body);
+  }
+  listTestRuns(q: { teamId?: string; state?: string; limit?: string }): Promise<{ enabled: boolean; runs: TestRunShape[]; nextCursor: string | null }> {
+    const s = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1])).toString();
+    return this.request("GET", `/test-runs${s ? `?${s}` : ""}`);
+  }
+  getTestRun(id: string): Promise<TestRunShape> {
+    return this.request("GET", `/test-runs/${encodeURIComponent(id)}`);
+  }
+  getTestRunResults(id: string): Promise<{ output: string; result: string | null; exitCode: number | null } & Row> {
+    return this.request("GET", `/test-runs/${encodeURIComponent(id)}/results`);
+  }
+  cancelTestRun(id: string, reason?: string): Promise<TestRunShape> {
+    return this.request("POST", `/test-runs/${encodeURIComponent(id)}/cancel`, reason ? { reason } : {});
   }
   /** GET /admin/policy/impact — READ-ONLY: every existing app against the compose / tenant-isolation policy (instance owner, session). */
   getPolicyImpact(appId?: string): Promise<PolicyImpactShape> {
