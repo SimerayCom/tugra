@@ -214,6 +214,14 @@ describe("test runs (e2e)", () => {
     expect(worker.most.get(ann.server)).toBeLessThanOrEqual(2);
     expect(new Set(worker.started).size).toBe(12);
     expect(worker.started).toHaveLength(12);
+  }, 120_000); // many passes against the database: 15 s on a busy machine
+
+  it("different runs reserved at the same moment get no more than there is room for", async () => {
+    const runs = await Promise.all(Array.from({ length: 8 }, () => submit(ann)));
+    const got = await Promise.all((await Promise.all(runs.map((r) => row(r.id)))).map((r) => engine.reserve(r, ann.server)));
+    expect(got.filter((g) => g === "taken")).toHaveLength(2);
+    expect(got.filter((g) => g === "full")).toHaveLength(6);
+    expect(await prisma.testLease.count({ where: { serverId: ann.server, releasedAt: null } })).toBe(2);
   });
 
   it("each limit of a worker counts by itself: CPU, memory, number of runs", async () => {
@@ -351,6 +359,15 @@ describe("test runs (e2e)", () => {
     worker.end(r.id, 0);
     await engine["advance"](old); // a pass that read the run before
     expect(await row(r.id)).toMatchObject({ state: "RUNNING", result: null, attempt: 2 });
+  });
+
+  it("an older attempt that still runs is removed, not followed", async () => {
+    const r = await submit(ann);
+    await engine.tick();
+    await prisma.testRun.update({ where: { id: r.id }, data: { attempt: 2, state: "RUNNING" } });
+    await engine["advance"](await prisma.testLease.findFirstOrThrow({ where: { runId: r.id }, include: { run: true } }));
+    expect(worker.containers.size).toBe(0);
+    expect((await row(r.id)).leases[0].releasedAt).not.toBeNull();
   });
 
   it("a cleanup that is not proven keeps the room, then closes the worker; it opens again only when it is", async () => {
