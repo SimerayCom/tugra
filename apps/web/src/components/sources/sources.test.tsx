@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { I18nProvider } from "../../i18n/provider";
@@ -16,6 +16,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => nav, useSearchParams: () =>
 import { ConnectGithub } from "./connect-github";
 import { GitSourceCard } from "./git-source-card";
 import { PemDrop } from "./pem-drop";
+import { PushGuide } from "./push-guide";
 import { GithubReturn } from "./github-return";
 
 const team = (id: string, name: string, role = "OWNER") => ({ id, name, role });
@@ -173,6 +174,24 @@ describe("GitSourceCard", () => {
       await open();
       fireEvent.click(screen.getByRole("button", { name: "Copy" }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://hub.example.com/webhooks/github/g1"));
+    });
+
+    it("leaving right after a copy leaves no timer behind", async () => {
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const info = { settingsUrl: null, permissionsUrl: null, webhookUrl: "https://hub.example.com/webhooks/github/g1" };
+        const { unmount } = render(<I18nProvider><PushGuide info={info} checking={false} stillMissing={false} onCheck={() => {}} onClose={() => {}} /></I18nProvider>);
+        const before = vi.getTimerCount();
+        await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy" })); });
+        expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
+        expect(vi.getTimerCount()).toBe(before + 1);
+        act(() => { vi.advanceTimersByTime(1500); });
+        expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+        await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy" })); });
+        unmount();
+        expect(vi.getTimerCount()).toBe(before);
+      } finally { vi.useRealTimers(); }
     });
 
     it("Check again: still missing keeps the guide and says so; success closes it and shows the success state", async () => {

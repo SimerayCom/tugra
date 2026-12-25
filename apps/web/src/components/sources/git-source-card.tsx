@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronUp, Copy, Lock, Plus, Trash2, Globe, Webhook, X } from "lucide-react";
 import { api } from "../../lib/api";
@@ -32,6 +32,12 @@ export function GitSourceCard({ source, teamName, isOwner, onDelete, deleting }:
   const repos = useQuery({ queryKey: ["gitSourceRepos", id], queryFn: () => api.listSourceRepos(id), enabled: installed && open, staleTime: 60_000, retry: false });
   const [q, setQ] = useState("");
   const [copied, setCopied] = useState(false);
+  // "Copied" goes back to "Copy" on its own; leaving the page first cancels that.
+  useEffect(() => {
+    if (!copied) return;
+    const h = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(h);
+  }, [copied]);
 
   const share = useMutation({
     mutationFn: (next: boolean) => api.setGitSourceSharing(id, next),
@@ -73,7 +79,7 @@ export function GitSourceCard({ source, teamName, isOwner, onDelete, deleting }:
   const detail = isGithub ? null : apiUrl;
   const copyWebhook = async () => {
     if (!source.webhookUrl) return;
-    try { await navigator.clipboard.writeText(source.webhookUrl); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard unavailable */ }
+    try { await navigator.clipboard.writeText(source.webhookUrl); setCopied(true); } catch { /* clipboard unavailable */ }
   };
 
   return (

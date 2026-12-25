@@ -684,6 +684,12 @@ function WaitForServer({ t, serverId, onNext, onSkip }: { t: Tr; serverId: strin
   });
   const [waited, setWaited] = useState(0);
   const [copied, setCopied] = useState(false);
+  // "Copied" goes back to "Copy" on its own; leaving the page first cancels that.
+  useEffect(() => {
+    if (!copied) return;
+    const h = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(h);
+  }, [copied]);
 
   useEffect(() => {
     const iv = setInterval(() => setWaited((w) => w + 5000), 5000);
@@ -698,10 +704,7 @@ function WaitForServer({ t, serverId, onNext, onSkip }: { t: Tr; serverId: strin
     if (!command) return;
     // copyText falls back to execCommand on an insecure http origin (this command shows on a bare-IP
     // page), so Copy actually works there instead of silently failing; stay quiet if it couldn't.
-    if (await copyText(command)) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    }
+    if (await copyText(command)) setCopied(true);
   };
 
   // useMutation: a failure is toasted by the global MutationCache and `isPending` is always released.

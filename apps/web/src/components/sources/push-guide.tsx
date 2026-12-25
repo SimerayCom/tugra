@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Copy, ExternalLink, RefreshCw, X } from "lucide-react";
 import { useT } from "../../i18n/provider";
 import { Btn } from "../ui";
@@ -25,8 +25,14 @@ export function pushGuideFromError(e: unknown): PushGuideInfo | null {
 export function PushGuide({ info, checking, stillMissing, onCheck, onClose }: { info: PushGuideInfo; checking: boolean; stillMissing: boolean; onCheck: () => void; onClose: () => void }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  // "Copied" goes back to "Copy" on its own; leaving the page first cancels that.
+  useEffect(() => {
+    if (!copied) return;
+    const h = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(h);
+  }, [copied]);
   const copy = async () => {
-    try { await navigator.clipboard.writeText(info.webhookUrl); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard unavailable */ }
+    try { await navigator.clipboard.writeText(info.webhookUrl); setCopied(true); } catch { /* clipboard unavailable */ }
   };
   const link = (href: string | null, label: string) =>
     isGithubUrl(href) ? (
