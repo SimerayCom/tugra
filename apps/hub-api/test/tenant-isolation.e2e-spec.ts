@@ -37,7 +37,7 @@ describe("one customer against another's resources (e2e)", () => {
   let app: INestApplication;
   let prisma: Prisma;
   let crypto: Crypto;
-  const saved = { edition: process.env.TUGRA_EDITION, limit: process.env.THROTTLE_LIMIT };
+  const saved = { edition: process.env.TUGRA_EDITION, limit: process.env.THROTTLE_LIMIT, hub: process.env.HUB_PUBLIC_URL };
   const run = `${Date.now()}${Math.floor(Math.random() * 1e4)}`;
   let ann: Customer;
   let bob: Customer;
@@ -90,6 +90,7 @@ describe("one customer against another's resources (e2e)", () => {
 
   beforeAll(async () => {
     process.env.TUGRA_EDITION = "cloud";
+    process.env.HUB_PUBLIC_URL = "https://hub.tugra.test"; // without it the migration command answers everybody the same
     process.env.THROTTLE_LIMIT = "1000000"; // read when the app module is loaded, hence the imports below
     const { AppModule } = await import("../src/app.module");
     const { PrismaService } = await import("../src/prisma/prisma.service");
@@ -127,7 +128,7 @@ describe("one customer against another's resources (e2e)", () => {
 
   afterAll(async () => {
     jest.restoreAllMocks();
-    for (const [k, v] of [["TUGRA_EDITION", saved.edition], ["THROTTLE_LIMIT", saved.limit]] as const) {
+    for (const [k, v] of [["TUGRA_EDITION", saved.edition], ["THROTTLE_LIMIT", saved.limit], ["HUB_PUBLIC_URL", saved.hub]] as const) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }

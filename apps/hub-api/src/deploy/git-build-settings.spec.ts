@@ -133,7 +133,9 @@ describe("gitCloneSteps: host-pinned askpass", () => {
   });
   it("fails closed when the host cannot be derived", () => {
     const s = joined({ ...git, gitUrl: "https://bad host/x.git", gitToken: "t", gitSubmodules: true });
-    expect(s).toContain("TUGRA: cannot derive the repo host");
+    expect(s).toContain("TUGRA: the git address is not a plain https address");
+    expect(s).toMatch(/; exit 1$/);
+    expect(s).not.toContain("git clone");
   });
 });
 
