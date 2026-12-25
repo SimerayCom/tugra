@@ -375,8 +375,17 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			sessMu.Unlock()
 		}()
 		// runs a verified, capability-checked command (a "command" frame's script, or the script the catalog built for an "op" frame)
-		startCommand := func(reqID, command, capability string, timeoutMs int, durable, sensitive bool) {
+		// enter, when given, is asked before it runs: it waits for its turn, or says why it must not run at all
+		startCommand := func(reqID, command, capability string, timeoutMs int, durable, sensitive bool, enter func() (func(), error)) {
 			go func() {
+				if enter != nil {
+					leave, err := enter()
+					if err != nil {
+						_ = reg.Send(protocol.CommandResult{Type: "command_result", ReqID: reqID, ExitCode: 126, Output: "TUGRA_OP_REFUSED " + err.Error()})
+						return
+					}
+					defer leave()
+				}
 				to := commandTimeout
 				if timeoutMs > 0 {
 					to = time.Duration(timeoutMs) * time.Millisecond
@@ -459,7 +468,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 						continue
 					}
 				}
-				startCommand(m.ReqID, m.Command, m.Capability, m.TimeoutMs, m.Durable, m.Sensitive)
+				startCommand(m.ReqID, m.Command, m.Capability, m.TimeoutMs, m.Durable, m.Sensitive, nil)
 			case "op":
 				// Protocol v3: an operation of the closed catalog. The hub signed the name and the exact arguments; the script is built here.
 				if !protocol.ValidReqID(m.ReqID) || !protocol.ValidOpName(m.Op) {
@@ -487,7 +496,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				if m.Op == "test.start" {
 					testrun.Watch()
 				}
-				startCommand(m.ReqID, script, m.Capability, m.TimeoutMs, false, false)
+				startCommand(m.ReqID, script, m.Capability, m.TimeoutMs, false, false, testrun.Turn(m.Op, m.Args))
 			case "command_cancel":
 				// Kill a running command's process group. Verified by the hub signature over the reqId; the
 				// command was already capability-gated when it started, so cancelling needs no extra grant.

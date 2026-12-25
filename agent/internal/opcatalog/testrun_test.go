@@ -121,9 +121,19 @@ func TestAnImageWithoutARevisionStartsAndSaysSo(t *testing.T) {
 }
 
 func TestTheSameAttemptAskedForAgainNeverRunsTwice(t *testing.T) {
-	out, code, calls := withDocker(t, build(t, "test.start", startArgs(nil)), `case "$1 $2" in "container inspect") echo match;; esac`)
+	out, code, calls := withDocker(t, build(t, "test.start", startArgs(nil)), `case "$1 $2" in "container inspect") echo running match;; esac`)
 	if code != 0 || !strings.Contains(out, "TUGRA_TEST started=again revision=match") || strings.Contains(calls, "[run]") {
 		t.Fatalf("exit %d: %s\n%s", code, out, calls)
+	}
+	// made by another start between the look and the run
+	out, code, _ = withDocker(t, build(t, "test.start", startArgs(nil)), strings.Replace("REV=\n"+readyWorker, "echo cid", `echo 'Conflict. The container name "/tugra-test-crun1-1" is already in use by container "x".' >&2; exit 125`, 1))
+	if code != 0 || !strings.Contains(out, "TUGRA_TEST started=again revision=none") {
+		t.Fatalf("a name in use: exit %d: %s", code, out)
+	}
+	// one that was made but never started is made anew
+	out, code, calls = withDocker(t, build(t, "test.start", startArgs(nil)), strings.Replace("REV=\n"+readyWorker, `"container inspect") exit 1`, `"container inspect") echo created none`, 1))
+	if code != 0 || !strings.Contains(out, "started=1") || !strings.Contains(calls, "[rm][-f][-v][tugra-test-crun1-1]") || !strings.Contains(calls, "[run]") {
+		t.Fatalf("a container that never started: exit %d: %s\n%s", code, out, calls)
 	}
 }
 
@@ -161,8 +171,8 @@ func TestTestStatusSaysMissingOnlyWhenDockerAnswered(t *testing.T) {
 	if out, code, _ = withDocker(t, status, `exit 1`); code != 1 || strings.TrimSpace(out) != "TUGRA_TEST refused=no-docker" {
 		t.Fatalf("docker down: exit %d: %s", code, out)
 	}
-	out, _, _ = withDocker(t, status, `echo "exited 3 false 2026-01-01T00:00:00Z 2026-01-01T00:01:00Z cid"`)
-	if !strings.Contains(out, "state=exited exit=3 oom=false started=2026-01-01T00:00:00Z finished=2026-01-01T00:01:00Z") {
+	out, _, _ = withDocker(t, status, `echo "exited 3 false 2026-01-01T00:00:00Z 2026-01-01T00:01:00Z cid 1767225660"`)
+	if !strings.Contains(out, "state=exited exit=3 oom=false started=2026-01-01T00:00:00Z finished=2026-01-01T00:01:00Z deadline=1767225660") {
 		t.Fatalf("ended: %s", out)
 	}
 }

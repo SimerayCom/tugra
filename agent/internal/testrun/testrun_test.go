@@ -3,6 +3,7 @@ package testrun
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -84,4 +85,31 @@ func TestSuperviseIsQuietUntilATestStarts(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestStartsThatKeepComingDoNotPutTheWatchOff(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var mu sync.Mutex
+	n := 0
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		supervise(ctx, func(context.Context, ...string) (string, error) { mu.Lock(); n++; mu.Unlock(); return "", nil }, 100*time.Millisecond)
+	}()
+	for i := 0; i < 100; i++ {
+		Watch()
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if n < 4 {
+		t.Fatalf("in a second with a start every 10 ms it looked %d times", n)
+	}
+}
+
+func TestAServerWithoutDockerIsNotAskedAgainAndAgain(t *testing.T) {
+	var calls []string
+	if sweep(context.Background(), fake("", &exec.Error{Name: "docker", Err: exec.ErrNotFound}, &calls), time.Now()) {
+		t.Error("there is nothing to watch without Docker")
+	}
 }

@@ -4,6 +4,7 @@ package testrun
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -65,6 +66,9 @@ func run(ctx context.Context, args ...string) (string, error) {
 // sweep stops what is past its deadline, removes what was abandoned, and says whether there is still something to watch.
 func sweep(ctx context.Context, do docker, now time.Time) bool {
 	out, err := do(ctx, "ps", "-a", "--filter", "label="+opcatalog.TestLabel+"=1", "--format", `{{.Names}}`+"\t"+`{{.State}}`+"\t"+`{{.Label "`+opcatalog.TestDeadlineLabel+`"}}`)
+	if errors.Is(err, exec.ErrNotFound) {
+		return false // no Docker here: no container either
+	}
 	if err != nil {
 		return true // could not look: look again
 	}
@@ -87,26 +91,28 @@ func sweep(ctx context.Context, do docker, now time.Time) bool {
 
 // Supervise runs until ctx ends. It asks Docker once at start and then only while there is a test container.
 func Supervise(ctx context.Context) {
-	if _, err := exec.LookPath("docker"); err != nil {
-		return
-	}
 	supervise(ctx, run, interval)
 }
 
 func supervise(ctx context.Context, do docker, every time.Duration) {
 	watching := sweep(ctx, do, time.Now())
 	quiet := 0 // the container of a run that is just starting is not there yet on the first look
+	next := time.Now().Add(every)
 	for {
 		var tick <-chan time.Time
 		if watching {
-			tick = time.After(every)
+			tick = time.After(time.Until(next))
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-wake:
-			watching, quiet = true, 8
+			if !watching {
+				next = time.Now().Add(every)
+			}
+			watching, quiet = true, 8 // the next look stays where it is: starts that keep coming must not put it off
 		case <-tick:
+			next = time.Now().Add(every)
 			watching = sweep(ctx, do, time.Now())
 			if !watching && quiet > 0 {
 				quiet--

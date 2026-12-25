@@ -146,20 +146,24 @@ func testStart(name string, args map[string]string) (string, error) {
 	return strings.Join([]string{
 		testNeedsDocker,
 		// asked again for the same attempt (the hub restarted, or the answer was lost): it is already there and never runs twice
-		`R=$(docker container inspect -f '{{index .Config.Labels "tugra.test.revision"}}' ` + name + ` 2>/dev/null) && { echo "` + testMark + ` started=again revision=$R"; exit 0; }`,
+		`S=$(docker container inspect -f '{{.State.Status}} {{index .Config.Labels "tugra.test.revision"}}' ` + name + ` 2>/dev/null)`,
+		`case "$S" in "") ;;`,
+		// made, but its start failed and that answer was lost: it never ran
+		`"created "*) docker rm -f -v ` + name + ` >/dev/null 2>&1 ;;`,
+		`*) echo "` + testMark + ` started=again revision=${S#* }"; exit 0 ;; esac`,
 		`[ "$(docker info -f '{{.MemoryLimit}} {{.PidsLimit}} {{.CPUCfsQuota}}' 2>/dev/null)" = "true true true" ] || ` + refuse("no-limits"),
 		`I=$(docker image inspect -f '{{len .Config.Volumes}} {{index .Config.Labels "org.opencontainers.image.revision"}}' ` + image + ` 2>/dev/null) || ` + refuse("image-missing"),
 		// a volume the image declares would be written on the server's own disk, with no limit
 		`[ "${I%% *}" = 0 ] || ` + refuse("image-volumes"),
 		`case "${I#* }" in ""|"<no value>") R=none ;; ` + args["commit"] + `) R=match ;; *) echo "` + testMark + ` refused=revision-mismatch"; exit 1 ;; esac`,
-		`E=$(` + run + ` 2>&1 >/dev/null) || { echo "` + testMark + ` refused=start-failed"; printf '%s\n' "$E" | tail -c 2000; exit 1; }`,
+		`E=$(` + run + ` 2>&1 >/dev/null) || { case "$E" in *"is already in use"*) echo "` + testMark + ` started=again revision=$R"; exit 0 ;; esac; echo "` + testMark + ` refused=start-failed"; printf '%s\n' "$E" | tail -c 2000; exit 1; }`,
 		`echo "` + testMark + ` started=1 revision=$R"`,
 	}, "\n"), nil
 }
 
 func testStatus(name string) string {
 	return strings.Join([]string{
-		`S=$(docker container inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.StartedAt}} {{.State.FinishedAt}} {{.Id}}' ` + name + ` 2>/dev/null) || {`,
+		`S=$(docker container inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.StartedAt}} {{.State.FinishedAt}} {{.Id}} {{index .Config.Labels "` + TestDeadlineLabel + `"}}' ` + name + ` 2>/dev/null) || {`,
 		`  ` + testNeedsDocker,
 		`  echo "` + testMark + ` state=missing"; exit 0`,
 		`}`,
@@ -171,7 +175,7 @@ func testStatus(name string) string {
 		`    C=$(awk '$1=="usage_usec"{print $2}' "$D/cpu.stat" 2>/dev/null); M=$(cat "$D/memory.peak" 2>/dev/null); break`,
 		`  done`,
 		`fi`,
-		`echo "` + testMark + ` state=$1 exit=$2 oom=$3 started=$4 finished=$5 cpuUsec=$C memPeak=$M"`,
+		`echo "` + testMark + ` state=$1 exit=$2 oom=$3 started=$4 finished=$5 deadline=$7 cpuUsec=$C memPeak=$M"`,
 	}, "\n")
 }
 
