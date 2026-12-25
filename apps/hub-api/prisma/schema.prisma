@@ -286,6 +286,9 @@ model Team {
   coolifyInventories CoolifyInventory[]
   coolifyHostGrants  CoolifyHostGrant[]
   coolifySshTargets  CoolifySshTarget[]
+  testWorkers        TestWorker[]
+  testProfiles       TestProfile[]
+  testRuns           TestRun[]
   createdAt          DateTime              @default(now())
 }
 
@@ -579,6 +582,7 @@ model Server {
   tunnel                   ServerTunnel?
   cost                     ServerCost?
   rescales                 ServerRescale[]
+  testWorker               TestWorker?
   // Cloud provider the host's own metadata service / DMI vendor says it runs on (agent-reported, allow-listed slug).
   // A hint for price estimates only; `provider` (above) is the provider an operator linked or Tugra provisioned.
   cloudHint                String?
@@ -3805,4 +3809,116 @@ model ImageScan {
 
   @@unique([applicationId, container])
   @@index([serverId])
+}
+
+// Test runs (test-runs/). Off until the instance owner turns them on.
+model TestEngineSettings {
+  id        String   @id @default("singleton")
+  enabled   Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+}
+
+// A server its team lets test runs use, and how much of it they may take together. A server without a row is never used.
+model TestWorker {
+  serverId         String      @id
+  server           Server      @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  teamId           String // the team that opened it; a server that changed hands since is not used until its new team opens it itself
+  team             Team        @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  enabled          Boolean     @default(true)
+  cpuMilli         Int // thousandths of a core
+  memMb            Int
+  maxRuns          Int         @default(1)
+  // Set while what a run left behind could not be proven gone: the worker takes no new run until it is.
+  quarantinedAt    DateTime?
+  quarantineReason String?
+  leases           TestLease[]
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@index([teamId])
+}
+
+// What a test run may be: a person decides the image repository, the command and the limits; a run only picks the digest and the commit.
+model TestProfile {
+  id         String    @id @default(cuid())
+  teamId     String
+  team       Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  projectId  String? // loose reference: whoever may open the project sees its profiles and runs; null = team-wide
+  name       String
+  image      String // repository only, no tag or digest
+  command    String[]
+  cpuMilli   Int
+  memMb      Int
+  scratchMb  Int
+  pids       Int
+  timeoutSec Int
+  priority   Int       @default(1) // 0 interactive, 1 gate, 2 background
+  runs       TestRun[]
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([teamId, name])
+}
+
+// One test run. Everything it runs with is copied from the profile when it is asked for, so a later edit never changes it.
+model TestRun {
+  id                String       @id @default(cuid())
+  teamId            String
+  team              Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  profileId         String?
+  profile           TestProfile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  projectId         String?
+  profileName       String
+  image             String // repository@sha256:digest
+  commitSha         String
+  command           String[]
+  cpuMilli          Int
+  memMb             Int
+  scratchMb         Int
+  pids              Int
+  timeoutSec        Int
+  priority          Int
+  idempotencyKey    String
+  inputDigest       String // sha256 of everything above that decides what runs
+  requestedBy       String
+  state             String       @default("QUEUED") // QUEUED | STARTING | RUNNING | CLEANING | FINISHED
+  result            String? // PASSED | FAILED | TIMED_OUT | CANCELLED | ERROR; what the test did, apart from how the cleanup went
+  reason            String? // a fixed code: why it waits (QUEUED) or why it is an ERROR
+  attempt           Int          @default(0) // the fence: only the current attempt may write
+  revisionMatch     Boolean? // the image's own revision label names the commit; null = it has none
+  exitCode          Int?
+  output            String? // the masked end of what it printed
+  cpuMs             BigInt? // both sampled while it ran
+  memPeakBytes      BigInt?
+  cancelRequestedAt DateTime?
+  cancelReason      String?
+  leases            TestLease[]
+  createdAt         DateTime     @default(now())
+  startedAt         DateTime?
+  endedAt           DateTime? // the test ended
+  finishedAt        DateTime? // and nothing of it is left on the worker
+
+  @@unique([teamId, idempotencyKey])
+  @@index([teamId, createdAt])
+  @@index([state, priority, createdAt])
+}
+
+// The room one attempt of a run holds on a worker. It is given back only with a receipt that the attempt left nothing behind.
+model TestLease {
+  id         String     @id @default(cuid())
+  runId      String
+  run        TestRun    @relation(fields: [runId], references: [id], onDelete: Cascade)
+  attempt    Int
+  serverId   String
+  worker     TestWorker @relation(fields: [serverId], references: [serverId], onDelete: Cascade)
+  cpuMilli   Int
+  memMb      Int
+  acquiredAt DateTime   @default(now())
+  seenAt     DateTime   @default(now()) // the worker last answered about it
+  cleanTries Int        @default(0)
+  releasedAt DateTime?
+  receipt    Json? // { containers, volumes, networks, at }: what was still there when it was checked (all zero)
+
+  @@unique([runId, attempt])
+  @@index([serverId, releasedAt])
 }
