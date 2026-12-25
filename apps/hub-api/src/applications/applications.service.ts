@@ -838,6 +838,7 @@ export class ApplicationsService {
     });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "apps:config");
+    if (dto.deploy) await this.access.requirePermission(userId, server.teamId, "apps:deploy");
     // the request schema refuses this too, but an import from another panel calls this method directly
     if ([dto.baseDirectory, dto.dockerfilePath, dto.composePath].some((p) => p?.split("/").includes("..")))
       throw new BadRequestException("the build directory, the Dockerfile and the compose file must be inside the repository");
@@ -993,7 +994,7 @@ export class ApplicationsService {
     if (deploy) {
       // Best-effort: kick off the first deploy so a one-click install actually runs. Fire-and-forget
       // — the build can take minutes, and a missing/offline agent must not fail creation. RBAC is
-      // already enforced by requirePermission("apps:config") at the create site.
+      // already enforced at the create site ("apps:config", and "apps:deploy" when a deploy is asked for).
       void this.submitDeploy(app, userId).catch(() => undefined);
     }
     const perms = await this.access.membershipPermissions(userId, teamId);
@@ -1353,6 +1354,7 @@ export class ApplicationsService {
     const server = await this.prisma.server.findUnique({ where: { id: input.serverId } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "apps:config");
+    if (input.deploy) await this.access.requirePermission(userId, server.teamId, "apps:deploy");
     if (!input.composeOverride) await this.assertMayRunTemplate(userId, server.teamId, slug);
     if (input.environmentId) await this.assertEnvInTeam(input.environmentId, server.teamId);
     const environmentId =

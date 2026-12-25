@@ -11,7 +11,7 @@ import { Paginated } from "../common/pagination.decorator";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { parseDate, str } from "../audit/audit.controller";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
-import { ScopesGuard } from "../api-tokens/scopes.guard";
+import { assertScopes, ScopesGuard } from "../api-tokens/scopes.guard";
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { canReadSecrets } from "../api-tokens/scopes";
 import { RedactSecretsInterceptor } from "../api-tokens/redact-secrets.interceptor";
@@ -202,6 +202,7 @@ export class ApplicationsController {
     @Param("slug") slug: string,
     @Body(new ZodValidationPipe(FromTemplateSchema)) body: FromTemplateInput,
   ) {
+    if (body.deploy) assertScopes(user.scopes, ["write", "deploy"]); // creating is `write`; starting it is `deploy`, as on every other route
     return this.apps.createFromTemplate(user.userId, slug, body);
   }
 
@@ -212,6 +213,7 @@ export class ApplicationsController {
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(CreateAppSchema)) body: CreateAppInput,
   ) {
+    if (body.deploy) assertScopes(user.scopes, ["write", "deploy"]);
     return this.apps.create(user.userId, body);
   }
 

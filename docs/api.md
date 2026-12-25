@@ -50,7 +50,7 @@ Every PAT carries a set of scopes; a request needs the scope its route requires.
 | Scope | Grants |
 |---|---|
 | `read` | Read-only access (implied by any other scope). |
-| `write` | Create and modify resources. |
+| `write` | Create and modify resources. Creating an app with `deploy: true` also needs `deploy`. |
 | `deploy` | Deploy, restart, run backups, apply updates, reboot or schedule a reboot of a server, power a cloud-linked server at its provider. |
 | `read:secrets` | Read decrypted secret values (env vars, connection strings) and an app's logs as they are. |
 | `read:logs` | Read an app's container logs (`GET /apps/{id}/logs`, `GET /apps/{id}/logs/history` and the matching MCP tools) with its known secret values shown as `••••`: the app's env, the team's shared variables, linked database URLs, build args and secrets, git and registry credentials, values from a secret store, and the password of any URL and bearer tokens. Values shorter than 8 characters are not hidden, and a secret the app prints in another form (encoded, split) is not recognised. Build and deploy logs (`GET /apps/{id}/deployments`, `GET /apps/{id}/deployments/{depId}`, `GET /apps/{id}/archived-deployments/{depId}/log` and the `get_deployment_log` tool) are readable the same way; there the commit message and config changes are masked too, and so is whatever is assigned to a secret-looking name (`PASSWORD=…`, `token: …`). Live log streams, log downloads and the AI analysis of a log still need `read:secrets`. `read:secrets` covers `read:logs`. |
@@ -260,7 +260,9 @@ its generated-secret specs.
 | `GET /catalog/:slug` | `read` | One template's metadata; `404` if the slug is unknown. |
 | `POST /catalog/:slug/deploy` | `deploy` | Install the template as a new app and (with `deploy:true`) deploy it. Body is the same as `POST /apps/templates/:slug`: `name`, `serverId`, optional `environmentId`, `deploy`, `fields` (install values; secrets auto-generate when omitted), `composeOverride`, `envOverride`. Requires the `deploy` scope (the catalog deploy can stand up and run infrastructure); real authorization — team membership and the `apps:config`/`apps:deploy` permissions on the target server's team — is enforced by the same service path the web UI uses. |
 
-`POST /apps/templates/:slug` remains as the app-centric equivalent of the deploy call.
+`POST /apps/templates/:slug` remains as the app-centric equivalent of the deploy call. It and `POST /apps` need `write`; a
+body with `deploy: true` also needs the `deploy` scope and the `apps:deploy` permission on the server's team (`403` otherwise, and nothing is
+created). Leave `deploy` out to create the app without starting it.
 
 ## MCP server
 
