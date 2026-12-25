@@ -1675,7 +1675,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "list_test_profiles",
     description:
-      "The test profiles of the caller's teams: what each runs (image repository, command), its CPU, memory and time limits. A profile is set up by a person in the panel; a test run can only pick one. Args: teamId (optional). Read-only.",
+      "The test profiles of the caller's teams: what each runs (image repository, command), its CPU, memory and time limits. A profile is set up through the REST API with the deploy scope; a test run can only pick one. Args: teamId (optional). Read-only.",
     scope: "read",
     inputSchema: { type: "object", properties: { teamId: { type: "string" } } },
     execute: async (d, userId, a) => ({ profiles: await d.testRuns.listProfiles(userId, optStr(a, "teamId")) }),

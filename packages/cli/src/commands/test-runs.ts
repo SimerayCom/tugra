@@ -45,7 +45,7 @@ interface Inputs {
 }
 
 export function register(program: Command): void {
-  const test = program.command("test").description("Test runs: a profile set up in the panel, on an exact image and commit");
+  const test = program.command("test").description("Test runs: a saved profile on an exact image and commit");
 
   test
     .command("profiles")
