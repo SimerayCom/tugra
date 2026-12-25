@@ -503,6 +503,13 @@ func stalledHub(t *testing.T, f *fakeRelayHub) (*Hub, func()) {
 			case <-r.Context().Done():
 				return
 			}
+			// A client that was cancelled while it waited leaves the start of a body behind: that is not a part it delivered. The
+			// connection is cut, so a client that is still there and sent too little gets no answer either.
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				panic(http.ErrAbortHandler)
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		inner.ServeHTTP(w, r)
 	}))
