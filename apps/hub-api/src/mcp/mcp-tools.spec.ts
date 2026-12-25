@@ -1,5 +1,6 @@
 import { Logger } from "@nestjs/common";
 import { MCP_TOOLS, type McpDeps } from "./mcp-tools";
+import { sanitizeToolResult } from "./tool-result-sanitizer";
 import { RunWorld, defaultPlan } from "../migration-runs/core/testing/run-world";
 import type { ApprovalBinding } from "../migration-runs/core/dto";
 
@@ -1455,4 +1456,13 @@ describe("move-off-Coolify status tools", () => {
       expect(restore).toHaveBeenCalledWith("u1", "db1", "b1");
     });
   });
+});
+
+it("get_test_run_results hands over the end of a long output, not its beginning", async () => {
+  const output = `${"noise\n".repeat(10_000)}FAIL the last line`;
+  const results = jest.fn().mockResolvedValue({ id: "r1", result: "FAILED", output });
+  const sent = sanitizeToolResult(await tool("get_test_run_results").execute({ testRuns: { results } } as unknown as McpDeps, "u1", { id: "r1" })) as { output: string[] };
+  expect(results).toHaveBeenCalledWith("u1", "r1");
+  expect(sent.output.at(-1)).toBe("FAIL the last line");
+  expect(sent.output.join("\n").length).toBeLessThanOrEqual(8_000);
 });
