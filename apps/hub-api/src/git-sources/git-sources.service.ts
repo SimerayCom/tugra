@@ -4,9 +4,10 @@ import { createPrivateKey, createSign, randomBytes } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
-import { TeamAccessService } from "../common/team-access.service";
+import { isScoped, TeamAccessService } from "../common/team-access.service";
 import { filterByQuery } from "../common/query-filter";
 import { gitUrlHost, isSshGitUrl } from "../deploy/deploy-script";
+import { parseHttpsGitUrl } from "../deploy/git-url";
 import type { CreateGitSourceInput, CreateGithubAppSourceInput, CreateTokenSourceInput, UpsertGitSourceForImportInput } from "./dto";
 import { GiteaClient, apiUrlHost, isTokenKind, normalizeApiUrl, parseRepoFullName, type GitKind, type TokenGitKind } from "./gitea-client";
 import { setBounded } from "../common/bounded-map";
@@ -72,6 +73,27 @@ export interface BranchView {
  *  token source. Pins the clone credential to its own host so a mis-set `gitUrl` can never exfiltrate it. */
 export function sourceCloneHost(s: { provider: string; apiUrl: string | null }): string {
   return isTokenKind(s.provider) && s.apiUrl ? apiUrlHost(s.apiUrl) : "github.com";
+}
+
+/** {@link sourceCloneHost} with the port when it is not 443: what a repository address has to match before it gets the source's credential. */
+export function sourceCloneOrigin(s: { provider: string; apiUrl: string | null }): string {
+  return isTokenKind(s.provider) && s.apiUrl ? new URL(s.apiUrl).host.toLowerCase() : "github.com";
+}
+
+/**
+ * May the credential of source `s` go with this repository address? Over https the address must be a plain one on the source's own server and
+ * port. An http address never gets a credential from the scripts; its host is still compared, so a wrong link is reported.
+ */
+export function sourceCoversUrl(s: { provider: string; apiUrl: string | null }, gitUrl: string | null | undefined): boolean {
+  if (/^https:/i.test((gitUrl ?? "").trim())) return parseHttpsGitUrl(gitUrl)?.origin === sourceCloneOrigin(s);
+  const host = gitUrlHost(gitUrl ?? "");
+  return !!host && host === sourceCloneHost(s);
+}
+
+/** The refusal for an address {@link sourceCoversUrl} turns down. */
+export function sourceHostRefusal(s: { provider: string; apiUrl: string | null }): string {
+  const want = sourceCloneOrigin(s);
+  return `the linked ${s.provider} source only authenticates ${want} repositories — unlink it or point the repo at ${want}`;
 }
 
 /** GitHub says the installation is gone (App uninstalled from that account) or suspended. Distinct from other
@@ -473,17 +495,15 @@ export class GitSourcesService {
     return this.view(row, true);
   }
 
-  /** Load a source and require the caller to be a member of its team (or of any team, for a shared source). */
+  /** Load a source and require the caller to be a member of its team (or of any team, for a shared source). A member who only reaches
+   *  some projects of the team does not browse everything the team's source can see. */
   private async memberSource(userId: string, id: string) {
     const s = await this.prisma.gitSource.findUnique({ where: { id }, include: { installations: true } });
     if (!s) throw new NotFoundException("git source not found");
-    if (s.sharedAllTeams) {
-      if ((await this.access.permissionsByTeam(userId)).size > 0) return s;
-      throw new ForbiddenException("not a member of any team");
-    }
-    if (!(await this.access.teamRole(userId, s.teamId))) {
-      throw new ForbiddenException("not a member of this team");
-    }
+    const teams = await this.access.accessByTeam(userId);
+    const reach = s.sharedAllTeams ? [...teams.values()] : [teams.get(s.teamId)].filter((m) => !!m);
+    if (!reach.length) throw new ForbiddenException(s.sharedAllTeams ? "not a member of any team" : "not a member of this team");
+    if (reach.every((m) => isScoped(m))) throw new ForbiddenException("your access is limited to some projects of this team");
     return s;
   }
 
@@ -628,7 +648,7 @@ export class GitSourcesService {
   /**
    * The clone credential for an app linked to `sourceId`, resolved at deploy time. GitHub App → a fresh
    * installation token; token provider → its decrypted access token. The credential is PINNED to its own host:
-   * if the app's repo URL points anywhere else (github.com for an App, the instance host for a token source) the
+   * if the app's repo URL points anywhere else (github.com for an App, the instance host and port for a token source) the
    * deploy is refused rather than ever sending the secret to a third-party host. The deploy script hands the token
    * to git through GIT_ASKPASS (never argv / the URL / .git/config / logs), so it cannot appear in clone output.
    */
@@ -637,11 +657,8 @@ export class GitSourcesService {
     if (!s) throw new NotFoundException("git source not found");
     // An ssh:// / git@ repo authenticates with its deploy key, not an HTTP token — never a host-mismatch error.
     if (isSshGitUrl(gitUrl ?? "")) return "";
-    const want = sourceCloneHost(s);
-    const host = gitUrlHost(gitUrl ?? "");
-    if (!host || host !== want) {
-      throw new BadRequestException(`the linked ${s.provider} source only authenticates ${want} repositories — unlink it or point the repo at ${want}`);
-    }
+    if (!sourceCoversUrl(s, gitUrl)) throw new BadRequestException(sourceHostRefusal(s));
+    if (!parseHttpsGitUrl(gitUrl)) return ""; // http: cloned without a credential, as the scripts do
     if (isTokenKind(s.provider)) return this.giteaFor(s).token;
     return this.installationToken(sourceId, this.pickInstallation(s, gitUrlOwner(gitUrl)));
   }

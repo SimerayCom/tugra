@@ -22,10 +22,6 @@ describe("gitCloneSteps: defaults are byte-identical", () => {
     expect(s).not.toMatch(/GIT_LFS_SKIP_SMUDGE|submodule|lfs|unset/);
     expect(s).toContain(`git clone --depth 1 --branch 'main' -- 'https://github.com/acme/app.git' ${BD}`);
   });
-  it("token auth keeps the original two-line askpass when neither submodules nor LFS is on", () => {
-    const s = joined({ ...git, gitToken: "tok" });
-    expect(s).toContain(`printf '%s\\n' '#!/bin/sh' 'cat "$(dirname "$0")/token"' > "$sd/askpass"`);
-  });
 });
 
 describe("gitCloneSteps: shallow clone", () => {
@@ -97,14 +93,15 @@ describe("gitCloneSteps: host-pinned askpass", () => {
     const m = /printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > "\$sd\/askpass"/.exec(s);
     return m ? Buffer.from(m[1], "base64").toString("utf8") : null;
   };
-  it("is written only with submodules or LFS, and answers only for the repo's own host", () => {
+  it("is written for every token clone, and answers only for the repo's own host", () => {
     const body = askpassOf(joined({ ...git, gitToken: "tok", gitSubmodules: true }));
     expect(body).toContain(`"Username for 'https://github.com': ") echo x-access-token ;;`);
     expect(body).toContain(`"Password for 'https://x-access-token@github.com': ") cat "$(dirname "$0")/token" ;;`);
     expect(body).toContain("*) exit 1 ;;");
     expect(body).not.toMatch(/\*"/); // no substring (glob) matching on the prompt
-    expect(askpassOf(joined({ ...git, gitToken: "tok", gitLfs: true }))).not.toBeNull();
-    expect(askpassOf(joined({ ...git, gitToken: "tok" }))).toBeNull();
+    expect(askpassOf(joined({ ...git, gitToken: "tok", gitLfs: true }))).toBe(body);
+    expect(askpassOf(joined({ ...git, gitToken: "tok" }))).toBe(body);
+    expect(askpassOf(joined(git))).toBeNull(); // a public repository has no askpass
   });
   it("keeps a port in the pinned host", () => {
     expect(askpassOf(joined({ ...git, gitUrl: "https://git.example.com:8443/a/b.git", gitToken: "t", gitSubmodules: true }))).toContain("'https://git.example.com:8443': ");

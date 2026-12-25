@@ -73,7 +73,7 @@ import { DOMAIN_RE, PlacementConstraintSchema } from "./dto";
 import { serviceName, parseServiceTasks, parseSwarmTasks, parseServiceImageDigest, type SwarmTask } from "../deploy/service-script";
 import { MonitorsService } from "../monitors/monitors.service";
 import { NotificationsService } from "../notifications/notifications.service";
-import { GitSourcesService, sourceCloneHost } from "../git-sources/git-sources.service";
+import { GitSourcesService, sourceCoversUrl, sourceHostRefusal } from "../git-sources/git-sources.service";
 import {
   buildImageRemoveScriptForTags,
   imageRemoveOpArgs,
@@ -82,7 +82,7 @@ import {
   buildInvocationDirsRemoveScript,
   buildCustomCertRemoveScript,
   isSshGitUrl,
-  gitUrlHost,
+  gitUrlOrigin,
   buildRestartScript,
   buildRunScript,
   buildBuildOnlyScript,
@@ -208,7 +208,7 @@ import { parseExtraPorts, storedExtraPorts, type ExtraPortInput } from "./extra-
 import { computeImageUpdateView, isImageCheckSubject, ImageUpdateViewSchema, loadLiveImageMany, type LiveImage } from "./image-update";
 import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
-import { cleanGitUrl, stripHttpsUserinfo } from "../deploy/git-url";
+import { cleanGitUrl, sameGitRepo, stripHttpsUserinfo } from "../deploy/git-url";
 import { isSkipUnchangedPushAvailable } from "./skip-unchanged-push";
 import { loadForeignRepos } from "../deploy/private-images";
 import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
@@ -5636,8 +5636,8 @@ export class ApplicationsService {
       const embedded = input.gitUrl !== undefined ? stripHttpsUserinfo(input.gitUrl) : null;
       const cleanInputUrl = embedded ? embedded.url : undefined;
       const nextUrl = cleanInputUrl !== undefined ? cleanInputUrl : app.gitUrl ?? "";
-      const prevHost = gitUrlHost(app.gitUrl ?? "");
-      const nextHost = gitUrlHost(nextUrl);
+      const prevHost = gitUrlOrigin(app.gitUrl ?? ""); // with the port: another port is another server
+      const nextHost = gitUrlOrigin(nextUrl);
       if (input.gitUrl !== undefined && !nextHost) throw new BadRequestException("could not parse the git URL host");
       const hostChanged = input.gitUrl !== undefined && nextHost !== prevHost;
       const wasSsh = isSshGitUrl(app.gitUrl ?? "");
@@ -5694,9 +5694,12 @@ export class ApplicationsService {
 
       // A GitHub App installation token only authenticates github.com — it must never be injected into
       // a clone of any other host.
-      if (effectiveSourceId && !nowSsh && nextHost) {
+      if (effectiveSourceId && !nowSsh) {
         const linked = await this.prisma.gitSource.findUnique({ where: { id: effectiveSourceId } });
         if (linked) this.assertSourceHost(linked, nextUrl);
+        // An app keeps deploying its repository through a source of another team; choosing a different repository is linking it anew.
+        if (linked && nextSourceId === undefined && !sameGitRepo(app.gitUrl, nextUrl) && !(await this.canLinkGitSource(userId, linked, app.teamId)))
+          throw new BadRequestException("this app uses another team's Git source: only someone who may link that source can point the app at a different repository");
       }
     }
 
@@ -7316,11 +7319,7 @@ export class ApplicationsService {
    *  host for a Gitea/Forgejo/Codeberg token). Refuse a repo URL anywhere else so the secret can never be sent there. */
   private assertSourceHost(gs: { provider: string; apiUrl: string | null }, gitUrl: string | null | undefined): void {
     if (!gitUrl || isSshGitUrl(gitUrl)) return; // ssh clones with a deploy key (guarded separately); no URL → nothing to pin yet
-    const want = sourceCloneHost(gs);
-    const host = gitUrlHost(gitUrl);
-    if (host && host !== want) {
-      throw new BadRequestException(`the linked ${gs.provider} source only authenticates ${want} repositories — unlink it or point the repo at ${want}`);
-    }
+    if (!sourceCoversUrl(gs, gitUrl)) throw new BadRequestException(sourceHostRefusal(gs));
   }
 
   private appGitToken(app: Application): string | null {

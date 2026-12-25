@@ -3370,6 +3370,52 @@ describe("ApplicationsService", () => {
     expect(res.warnings).toEqual(expect.arrayContaining(["git_token_cleared", "git_source_unlinked"]));
   });
 
+  it("setSource (GIT) another port is another server: the token is not carried over", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(gitApp), update }, deployment: noActiveDeploy } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const svc = make(prisma, access, {} as AgentWsServer);
+    expect((await svc.setSource("u1", "app1", { gitUrl: "https://github.com:8443/acme/app.git" })).warnings).toContain("git_token_cleared");
+    expect((await svc.setSource("u1", "app1", { gitUrl: "https://github.com:443/acme/app.git" })).warnings).toEqual([]);
+    await expect(svc.setSource("u1", "app1", { gitUrl: "https://github.com/acme/app.git?x" })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  describe("setSource (GIT) with a source of another team", () => {
+    const mk = (o: { shared?: boolean; perms?: string[]; owner?: boolean } = {}) => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...gitApp, gitSourceId: "gs9" }), update },
+        gitSource: { findUnique: jest.fn().mockResolvedValue({ id: "gs9", teamId: "t9", provider: "github", apiUrl: null, sharedAllTeams: o.shared ?? false }) },
+        user: { findUnique: jest.fn().mockResolvedValue({ isInstanceOwner: o.owner ?? false }) },
+        deployment: noActiveDeploy,
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined), permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t9", new Set(o.perms ?? [])]])) } as unknown as TeamAccessService;
+      return { update, svc: make(prisma, access, {} as AgentWsServer) };
+    };
+    it("the repository it deploys stays editable: branch, and the same address written another way", async () => {
+      const t = mk();
+      await t.svc.setSource("u1", "app1", { gitBranch: "dev" });
+      await t.svc.setSource("u1", "app1", { gitUrl: "https://github.com/Acme/app", gitBranch: "dev" });
+      expect(t.update).toHaveBeenCalledTimes(2);
+    });
+    it("a different repository asks for the right to link that source", async () => {
+      const to = { gitUrl: "https://github.com/acme/other.git" };
+      for (const o of [{}, { shared: true }]) {
+        const t = mk(o);
+        await expect(t.svc.setSource("u1", "app1", to)).rejects.toThrow(/another team's Git source/);
+        expect(t.update).not.toHaveBeenCalled();
+      }
+      for (const o of [{ shared: true, perms: ["integrations"] }, { shared: true, owner: true }]) {
+        const t = mk(o);
+        await t.svc.setSource("u1", "app1", to);
+        expect(t.update).toHaveBeenCalledTimes(1);
+      }
+      const unlink = mk();
+      await unlink.svc.setSource("u1", "app1", { ...to, gitSourceId: null });
+      expect(unlink.update.mock.calls[0][0].data.gitSourceId).toBeNull();
+    });
+  });
+
   it("setSource (GIT) switch to ssh clears the token and mints a deploy key", async () => {
     const update = jest.fn().mockResolvedValue({});
     const prisma = { application: { findUnique: jest.fn().mockResolvedValue(gitApp), update }, deployment: noActiveDeploy } as unknown as PrismaService;

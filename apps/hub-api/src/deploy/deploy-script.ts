@@ -822,7 +822,6 @@ function b64(v: string): string {
   return Buffer.from(v, "utf8").toString("base64");
 }
 
-/** Inject the `x-access-token` user into an https git URL (token itself stays out). */
 // Persistent known_hosts dir (bind-mounted from the host into the agent), so accept-new TOFU survives an
 // agent recreate/self-update and a changed host key then HARD-FAILS (MITM caught) rather than silently re-trusting.
 export const SSH_DIR = "/etc/tugra/ssh";
@@ -842,23 +841,28 @@ export function isRemoteGitUrl(url: string): boolean {
   return /^(?:https?|git):\/\/[^/]/i.test(url) || isSshGitUrl(url);
 }
 
-/** Lower-cased host of a git URL (https://, ssh://, or scp-style user@host:path); null if unparseable.
+/** Lower-cased host of a git URL (https://, ssh://, or scp-style user@host:path); null if unparseable (an https one is read by parseHttpsGitUrl).
  *  Used to decide whether a repo-URL edit crosses a host boundary — which must drop stored credentials
  *  so a token/key can't be sent to a different server. */
 export function gitUrlHost(url: string): string | null {
   const u = (url ?? "").trim();
+  if (/^https:/i.test(u)) return parseHttpsGitUrl(u)?.host ?? null;
   const scp = /^[A-Za-z0-9._-]+@([A-Za-z0-9._-]+):/.exec(u); // scp-style user@host:path
   if (scp) return scp[1].toLowerCase();
   const m = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/(?:[^@/]+@)?([^:/]+)/.exec(u); // scheme://[user@]host[:port]/...
   return m ? m[1].toLowerCase() : null;
 }
 
-import { stripHttpsUserinfo } from "./git-url";
-export { stripHttpsUserinfo };
-
-export function gitAuthUrl(gitUrl: string): string {
-  return gitUrl.replace(/^https:\/\//i, "https://x-access-token@");
+/** The server an https address names, with its port when that is not 443 (what a token belongs to); the host for any other form. */
+export function gitUrlOrigin(url: string): string | null {
+  return /^https:/i.test((url ?? "").trim()) ? parseHttpsGitUrl(url)?.origin ?? null : gitUrlHost(url);
 }
+
+import { gitAskpass, gitAuthUrl, parseHttpsGitUrl, stripHttpsUserinfo } from "./git-url";
+export { gitAuthUrl, stripHttpsUserinfo };
+
+/** Shown when a stored credential cannot go with the address as it is written. */
+const GIT_URL_REFUSED = "TUGRA: the git address is not a plain https address (https://host/owner/repository) - set it again in the app settings";
 
 /**
  * Shell prelude that creates a 0700 temp dir ($sd) for build-time secrets. Reused for git
@@ -1205,24 +1209,25 @@ export function gitRemoteHeadScript(app: AppSpec, nonce: string): string {
   const gitTokenValue = app.gitToken || stripped.secret;
   const ssh = isSshGitUrl(url);
   const useSsh = !!app.gitSshKey && ssh;
-  const useToken = !!gitTokenValue && /^https:\/\//i.test(url);
+  const useToken = !!gitTokenValue && /^https:/i.test(url);
+  const repo = useToken ? parseHttpsGitUrl(app.gitUrl) : null;
   const steps = ["set -e"];
   let env = "GIT_TERMINAL_PROMPT=0";
   let target = url;
   if (useSsh) {
     env = `GIT_SSH_COMMAND="ssh -F /dev/null -i $sd/id -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${SSH_DIR}/known_hosts" GIT_TERMINAL_PROMPT=0`;
     steps.push(...secretsDirPrelude(), `printf %s ${shq(b64(app.gitSshKey!))} | base64 -d > "$sd/id"`, 'chmod 600 "$sd/id"', `mkdir -p ${SSH_DIR}`);
-  } else if (ssh || !isRemoteGitUrl(url)) {
-    // an SSH repo with no deploy key cannot be asked, and a local address is not read: no answer (the caller deploys)
+  } else if (ssh || !isRemoteGitUrl(url) || (useToken && !repo)) {
+    // an SSH repo with no deploy key cannot be asked, and a local or malformed address is not read: no answer (the caller deploys)
     return [...steps, `echo "TUGRA_HEAD=:${nonce}"`].join("\n");
-  } else if (useToken) {
+  } else if (repo) {
     env = `GIT_ASKPASS="$sd/askpass" GIT_TERMINAL_PROMPT=0`;
-    target = gitAuthUrl(url);
+    target = gitAuthUrl(repo.url);
     steps.push(
       ...secretsDirPrelude(),
       `printf %s ${shq(b64(gitTokenValue!))} | base64 -d > "$sd/token"`,
       'chmod 600 "$sd/token"',
-      `printf '%s\\n' '#!/bin/sh' 'cat "$(dirname "$0")/token"' > "$sd/askpass"`,
+      `printf %s ${shq(b64(gitAskpass(repo.origin)))} | base64 -d > "$sd/askpass"`,
       'chmod 700 "$sd/askpass"',
     );
   }
@@ -1262,8 +1267,10 @@ export function gitCloneSteps(app: AppSpec, dir: string): string[] {
   const wantSub = app.gitSubmodules === true;
   const ssh = isSshGitUrl(url);
   const useSsh = !!app.gitSshKey && ssh;
-  const useToken = !!gitTokenValue && /^https:\/\//i.test(url);
+  const useToken = !!gitTokenValue && /^https:/i.test(url);
+  const repo = useToken ? parseHttpsGitUrl(app.gitUrl) : null;
   if (!isRemoteGitUrl(url)) return ['echo "TUGRA: the git address must be a remote one (https, http, git or ssh) with its host - set it in the app settings"; exit 1'];
+  if (useToken && !repo) return [`echo "${GIT_URL_REFUSED}"; exit 1`];
   const steps = [`rm -rf ${dir} && mkdir -p ${dir}`];
   if (lfsManaged) {
     // Never let a host-global smudge filter pull LFS during clone/checkout/submodule update; deterministic across hosts.
@@ -1286,7 +1293,7 @@ export function gitCloneSteps(app: AppSpec, dir: string): string[] {
   } else if (ssh) {
     // An SSH repo URL but no deploy key configured — fail clearly instead of prompting / hanging.
     steps.push(`echo "TUGRA: this is an SSH repo but no deploy key is set — generate one and add it to the repo"; exit 1`);
-  } else if (useToken) {
+  } else if (repo) {
     // Private clone: token via GIT_ASKPASS (never in argv / URL / .git/config).
     const tokEnv = `GIT_ASKPASS="$sd/askpass" GIT_TERMINAL_PROMPT=0`;
     authEnv = tokEnv;
@@ -1295,27 +1302,9 @@ export function gitCloneSteps(app: AppSpec, dir: string): string[] {
       `printf %s ${shq(b64(gitTokenValue!))} | base64 -d > "$sd/token"`,
       'chmod 600 "$sd/token"',
     );
-    if (wantSub || wantLfs) {
-      // Submodules / LFS can reach OTHER hosts (a PR author controls .gitmodules): the askpass answers only the exact
-      // whole-prompt strings git prints for the repo's own host (user embedded by gitAuthUrl() is x-access-token for
-      // every token kind), so the token is never handed to a different server - no substring matching to spoof.
-      // The host charset is regex-restricted, so the case patterns cannot be injected into. Without either feature the original two-line askpass is kept.
-      const hostM = /^https:\/\/([A-Za-z0-9.-]+(?::[0-9]{1,5})?)(?:\/|$)/i.exec(url);
-      if (!hostM) steps.push(`echo "TUGRA: cannot derive the repo host to pin git credentials to"; exit 1`);
-      else {
-        const askpass = `#!/bin/sh
-case "$1" in
-  "Username for 'https://${hostM[1]}': ") echo x-access-token ;;
-  "Password for 'https://x-access-token@${hostM[1]}': ") cat "$(dirname "$0")/token" ;;
-  *) exit 1 ;;
-esac
-`;
-        steps.push(`printf %s ${shq(b64(askpass))} | base64 -d > "$sd/askpass"`);
-      }
-    } else {
-      steps.push(`printf '%s\\n' '#!/bin/sh' 'cat "$(dirname "$0")/token"' > "$sd/askpass"`);
-    }
-    steps.push('chmod 700 "$sd/askpass"', `${tokEnv} git clone ${depthFlag}--branch ${shq(branch)} -- ${shq(gitAuthUrl(url))} ${dir}`);
+    // A redirect, a submodule or LFS can reach OTHER hosts (a PR author controls .gitmodules): the askpass answers for the repo's own server only.
+    steps.push(`printf %s ${shq(b64(gitAskpass(repo.origin)))} | base64 -d > "$sd/askpass"`);
+    steps.push('chmod 700 "$sd/askpass"', `${tokEnv} git clone ${depthFlag}--branch ${shq(branch)} -- ${shq(gitAuthUrl(repo.url))} ${dir}`);
   } else {
     steps.push(`git clone ${depthFlag}--branch ${shq(branch)} -- ${shq(url)} ${dir}`);
   }
@@ -1332,7 +1321,7 @@ esac
   if (wantSub) {
     // a clone over https has no ssh key: a submodule named by the ssh address of the same or a public host is fetched over https, as Coolify does
     // (the repository's own host only when it answers on the usual https port: the ssh address does not say another one)
-    const own = /^https:\/\/(?:[^@/]+@)?([a-z0-9.-]+)\//i.exec(url)?.[1].toLowerCase();
+    const own = /^https:\/\/([a-z0-9.-]+)\//i.exec(parseHttpsGitUrl(url)?.url ?? "")?.[1];
     const hosts = ssh ? [] : [...new Set([...(own ? [own] : []), "github.com", "gitlab.com", "bitbucket.org"])];
     const https = hosts.map((h) => ` -c url.https://${h}/.insteadOf=git@${h}: -c url.https://${h}/.insteadOf=ssh://git@${h}/`).join("");
     const sub = `${authEnv} git -C ${dir} -c protocol.file.allow=never -c protocol.ext.allow=never${https} submodule update --init --recursive`;
