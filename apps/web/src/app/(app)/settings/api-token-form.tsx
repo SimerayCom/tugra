@@ -13,6 +13,7 @@ export const SCOPE_OPTIONS: { key: ApiTokenScope; stem: string; ownerOnly: boole
   { key: "read", stem: "Read", ownerOnly: false },
   { key: "write", stem: "Write", ownerOnly: false },
   { key: "deploy", stem: "Deploy", ownerOnly: false },
+  { key: "tests", stem: "Tests", ownerOnly: false },
   // deleting apps, databases, backups, monitors and scheduled tasks; every other delete still needs admin
   { key: "delete", stem: "Delete", ownerOnly: false },
   { key: "read:logs", stem: "ReadLogs", ownerOnly: false },

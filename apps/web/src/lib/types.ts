@@ -2786,7 +2786,7 @@ export interface Database {
 }
 
 /** Least-privilege API-token scopes. `admin` implies everything; `read` is implied by any grant. */
-export type ApiTokenScope = "read" | "write" | "deploy" | "admin" | "read:secrets" | "read:logs" | "delete";
+export type ApiTokenScope = "read" | "write" | "deploy" | "admin" | "read:secrets" | "read:logs" | "tests" | "delete";
 
 export interface ApiToken {
   id: string;
@@ -4257,4 +4257,48 @@ export interface ArchivedDeployment {
   hasLog?: boolean;
   /** Only the newest part of a long log was kept. */
   logCut?: boolean;
+}
+
+/** A test run (GET /test-runs). */
+export interface TestRunView {
+  id: string;
+  teamId: string;
+  profileId: string | null;
+  profileName: string;
+  commit: string;
+  image: string;
+  revisionMatch: boolean | null;
+  state: "QUEUED" | "STARTING" | "RUNNING" | "CLEANING" | "FINISHED";
+  result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
+  reason: string | null;
+  priority: "interactive" | "gate" | "background";
+  attempt: number;
+  exitCode: number | null;
+  cancelRequested: boolean;
+  requestedBy: string;
+  serverId: string | null;
+  serverName: string | null;
+  cpuMilli: number;
+  memMb: number;
+  timeoutSec: number;
+  cpuSec: number | null;
+  memPeakMb: number | null;
+  cleanup: "none" | "pending" | "unverified" | "verified";
+  canCancel: boolean;
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  finishedAt: string | null;
+}
+export interface TestRunList {
+  enabled: boolean;
+  runs: TestRunView[];
+  nextCursor: string | null;
+}
+export interface TestRunResults {
+  id: string;
+  result: TestRunView["result"];
+  exitCode: number | null;
+  output: string;
+  command: string[];
 }

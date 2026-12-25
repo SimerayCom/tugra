@@ -239,6 +239,9 @@ import type {
   MigrationRunReport,
   VerificationView,
   SnapshotView,
+  TestRunList,
+  TestRunResults,
+  TestRunView,
 } from "./types";
 
 // Same-origin path the SPA calls; next.config rewrites proxy it to the hub, so the httpOnly session
@@ -830,6 +833,29 @@ export const api = {
   },
   getImageScanSummary(teamId?: string | null) {
     return apiFetch<ImageScanSummary>(`/image-scan/apps${teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""}`);
+  },
+  listTestRuns(q: { teamId?: string; cursor?: string; limit?: number } = {}) {
+    const s = new URLSearchParams();
+    if (q.teamId) s.set("teamId", q.teamId);
+    if (q.cursor) s.set("cursor", q.cursor);
+    if (q.limit) s.set("limit", String(q.limit));
+    const qs = s.toString();
+    return apiFetch<TestRunList>(`/test-runs${qs ? `?${qs}` : ""}`);
+  },
+  getTestRun(id: string) {
+    return apiFetch<TestRunView>(`/test-runs/${encodeURIComponent(id)}`);
+  },
+  getTestRunResults(id: string) {
+    return apiFetch<TestRunResults>(`/test-runs/${encodeURIComponent(id)}/results`);
+  },
+  cancelTestRun(id: string) {
+    return apiFetch<TestRunView>(`/test-runs/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" });
+  },
+  getTestEngine() {
+    return apiFetch<{ enabled: boolean }>("/instance/test-engine");
+  },
+  setTestEngine(enabled: boolean) {
+    return apiFetch<{ enabled: boolean }>("/instance/test-engine", { method: "PUT", body: JSON.stringify({ enabled }) });
   },
   getImageScanSettings() {
     return apiFetch<ImageScanSettings>("/instance/image-scan");

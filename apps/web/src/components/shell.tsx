@@ -16,6 +16,7 @@ import { useIsPro } from "../hooks/useIsPro";
 import { useSponsorGlow } from "../lib/sponsor";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useMoveOffVisible } from "../hooks/useMoveOffVisible";
+import { useTestRunsVisible } from "../hooks/useTestRunsVisible";
 import { MOVE_OFF_HREF } from "../lib/coolify-move";
 import { nextThemeChoice, resolveThemeChoice, useAppearance, type ThemeChoice } from "../lib/appearance";
 import { Spinner, ActivitySpinner, Btn } from "./ui";
@@ -59,6 +60,7 @@ import {
   Boxes,
   BookOpen,
   Code2,
+  FlaskConical,
   Heart,
   LifeBuoy,
   Sparkles,
@@ -82,6 +84,8 @@ interface NavItem {
   home?: boolean; // shown in the simplified Home mode sidebar
   fleet?: boolean; // default true; set false for home-only items (hidden in fleet)
 }
+
+const TEST_RUNS_HREF = "/test-runs";
 
 export const NAV: { group: string; items: NavItem[] }[] = [
   {
@@ -118,6 +122,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
       { key: "clusters", href: "/clusters", icon: Boxes },
       { key: "costs", href: "/costs", icon: Wallet },
       { key: "rollouts", href: "/rollouts", icon: Rocket },
+      { key: "testRuns", href: TEST_RUNS_HREF, icon: FlaskConical }, // only where the owner turned them on (useTestRunsVisible)
       { key: "terminal", href: "/shell", icon: Terminal },
       { key: "destinations", href: "/destinations", icon: HardDrive },
       { key: "domains", href: "/domains", icon: Globe },
@@ -170,8 +175,8 @@ export const DESTS: CommandDest[] = NAV.flatMap((g) =>
 export const COOLIFY_ONLY_HREFS: readonly string[] = [MOVE_OFF_HREF];
 
 /** What ⌘K offers: Home mode only the Home routes, and an entry for Coolify only where the team has Coolify (same rule as the sidebar). */
-export function paletteDests(dests: readonly CommandDest[], home: boolean, moveOff: boolean): CommandDest[] {
-  return dests.filter((d) => (!home || isHomeAllowed(d.href)) && (moveOff || !COOLIFY_ONLY_HREFS.includes(d.href)));
+export function paletteDests(dests: readonly CommandDest[], home: boolean, moveOff: boolean, testRuns: boolean = true): CommandDest[] {
+  return dests.filter((d) => (!home || isHomeAllowed(d.href)) && (moveOff || !COOLIFY_ONLY_HREFS.includes(d.href)) && (testRuns || d.href !== TEST_RUNS_HREF));
 }
 
 /** The customer portal entry (not in NAV: only an account that is a Client of a team ever sees it). */
@@ -216,6 +221,7 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
   const t = useT();
   const { data: teams = [] } = useQuery({ queryKey: ["teams"], queryFn: () => api.listTeams(), enabled: !!user, staleTime: 60_000 });
   const moveOff = useMoveOffVisible();
+  const testRuns = useTestRunsVisible();
   // A customer account (Client of a team, nothing of its own) gets the portal and its settings only; anyone who also
   // runs a team keeps the full sidebar plus a portal entry.
   const settingsItem = NAV.flatMap((g) => g.items).find((i) => i.key === "settings")!;
@@ -224,8 +230,8 @@ export function Sidebar({ openPalette, mobile = false, open = false, onNavigate 
     : hasClientTeam(teams)
       ? navForMode(NAV, mode).map((g, i) => (i === 0 ? { ...g, items: [...g.items, PORTAL_ITEM] } : g))
       : navForMode(NAV, mode);
-  const hiddenHrefs = moveOff ? [] : COOLIFY_ONLY_HREFS;
-  const visibleNav = nav.map((g) => ({ ...g, items: g.items.filter((it) => moveOff || !COOLIFY_ONLY_HREFS.includes(it.href)) }));
+  const hiddenHrefs = [...(moveOff ? [] : COOLIFY_ONLY_HREFS), ...(testRuns ? [] : [TEST_RUNS_HREF])];
+  const visibleNav = nav.map((g) => ({ ...g, items: g.items.filter((it) => !hiddenHrefs.includes(it.href)) }));
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
     setCollapsed(localStorage.getItem("tugra.sidebar") === "1");
@@ -825,6 +831,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const isHome = uiMode(user?.uiMode) === "home";
   const moveOff = useMoveOffVisible();
+  const testRuns = useTestRunsVisible();
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
@@ -857,7 +864,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main className="tg-main" style={{ flex: 1, overflowY: "auto" }}>{children}</main>
       </div>
       {/* In Home mode, ⌘K only offers Home-allowed destinations (a fleet route would just bounce to /home). */}
-      {palette && <CommandPalette dests={paletteDests(DESTS, isHome, moveOff)} fleet={!isHome} onClose={() => setPalette(false)} onShortcuts={() => { setPalette(false); setKeys(true); }} />}
+      {palette && <CommandPalette dests={paletteDests(DESTS, isHome, moveOff, testRuns)} fleet={!isHome} onClose={() => setPalette(false)} onShortcuts={() => { setPalette(false); setKeys(true); }} />}
       {/* Home mode has the home page and no fleet pages; the fleet has no home page. */}
       <KeyboardShortcuts allowed={(href) => (isHome ? isHomeAllowed(href) : href !== "/home")} onSearch={() => setPalette(true)} help={keys} onHelp={setKeys} />
     </div>

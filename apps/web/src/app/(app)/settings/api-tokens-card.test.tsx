@@ -55,16 +55,17 @@ describe("ApiTokensCard scope selector", () => {
     expect(screen.getByText("Read an app's logs with its secret values hidden.")).toBeTruthy();
     // and the delete scope (T184): not owner-only, a narrower grant than admin
     expect(screen.getByText("Delete")).toBeTruthy();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(5);
+    expect(screen.getByText("Run tests")).toBeTruthy();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(6);
   });
 
-  it("shows all seven scopes for the instance owner", () => {
+  it("shows all eight scopes for the instance owner", () => {
     h.user = { isInstanceOwner: true };
     wrap();
     openForm();
     expect(screen.getByText("Admin")).toBeTruthy();
     expect(screen.getByText("Read secrets")).toBeTruthy();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(7);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(8);
   });
 
   it("keeps the read scope locked (checked + disabled)", () => {

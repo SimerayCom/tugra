@@ -25,6 +25,7 @@
   "clusters": "Clusters",
   "costs": "Costs",
   "rollouts": "Rollouts",
+  "testRuns": "Test runs",
   "import": "Import",
   "importRuns": "Guided migrations",
   "moveOffCoolify": "Move off Coolify",
