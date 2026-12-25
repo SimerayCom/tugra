@@ -513,16 +513,30 @@ func TestSendSlotWaitAndStallPolicy(t *testing.T) {
 		t.Fatalf("send waiting for the slot ignored cancellation: err=%v after %v", err, time.Since(t0))
 	}
 
-	var failed atomic.Pointer[error]
-	s3 := newSender(context.Background(), dial(), ka, func(err error) { failed.CompareAndSwap(nil, &err) })
-	big := map[string]string{"x": strings.Repeat("a", 48<<20)} // more than any socket buffer: the write must stall
-	t0 = time.Now()
-	err := s3.send(big)
-	if err == nil || !strings.Contains(err.Error(), "write stalled") || time.Since(t0) > 5*time.Second {
-		t.Fatalf("stalled write: err=%v after %v (want a prompt 'write stalled' error)", err, time.Since(t0))
+	// Prompt means: judged soon after the last progress, and send returns soon after that. Encoding the message and filling
+	// the socket buffers come before the stall and take as long as the machine needs.
+	type stall struct {
+		cause error
+		quiet time.Duration // since the last progress, when the stall was judged
+		at    time.Time
 	}
-	if f := failed.Load(); f == nil || !strings.Contains((*f).Error(), "write stalled") {
+	var failed atomic.Pointer[stall]
+	var s3 *sender
+	s3 = newSender(context.Background(), dial(), ka, func(err error) {
+		failed.CompareAndSwap(nil, &stall{cause: err, quiet: s3.out.idle(), at: time.Now()})
+	})
+	big := map[string]string{"x": strings.Repeat("a", 48<<20)} // more than any socket buffer: the write must stall
+	err := s3.send(big)
+	returned := time.Now()
+	if err == nil || !strings.Contains(err.Error(), "write stalled") {
+		t.Fatalf("stalled write: err=%v (want a 'write stalled' error)", err)
+	}
+	f := failed.Load()
+	if f == nil || !strings.Contains(f.cause.Error(), "write stalled") {
 		t.Fatalf("the stall was not recorded as the cause: %v", f)
+	}
+	if f.quiet > 5*time.Second || returned.Sub(f.at) > 5*time.Second {
+		t.Fatalf("the stall was judged %v after the last progress and send returned %v later (want both prompt)", f.quiet, returned.Sub(f.at))
 	}
 }
 
