@@ -235,7 +235,8 @@ export class DnsAutomationService {
 
   /**
    * Best-effort teardown given the caller is ALREADY authorized for the app (e.g. app deletion). Never throws.
-   * Deletes ONLY the records Tugra created (never a record the user already had that we merely kept/adopted). The
+   * Deletes ONLY the records Tugra created (never a record the user already had that we merely kept/adopted), and never
+   * one that another Domain row also tracks: ownership passes to that row instead. The
    * Domain row — the ownership ledger — is dropped ONLY when every owned record was removed (or was already gone);
    * if any delete fails, or the credential can't be resolved, the row is kept with an error status so the ledger
    * survives for a retry, and the leftover record ids are audited for recovery.
@@ -243,12 +244,25 @@ export class DnsAutomationService {
   async purgeDomains(userId: string, appId: string, hostname?: string): Promise<{ removed: number; failed: number }> {
     const where = hostname ? { applicationId: appId, hostname: this.normalizeHostname(hostname) } : { applicationId: appId };
     const domains = await this.prisma.domain.findMany({ where }).catch(() => []);
+    const purged = new Set(domains.map((d) => d.id));
     let removed = 0;
     let failed = 0;
     for (const d of domains) {
       const recs: OwnedRecord[] = Array.isArray(d.recordIds) ? (d.recordIds as unknown as OwnedRecord[]) : [];
-      const owned = recs.filter((r) => r.created); // never delete a pre-existing (kept/adopted) record
+      let owned = recs.filter((r) => r.created); // never delete a pre-existing (kept/adopted) record
       const leftover: string[] = [];
+      let handedOver = 0;
+      if (owned.length && d.zoneId) {
+        try {
+          const unused = await this.handOverSharedRecords(d.zoneId, purged, owned);
+          handedOver = owned.length - unused.length;
+          owned = unused;
+        } catch {
+          // Whether another row uses them cannot be told: keep them, and the ledger, for a retry.
+          leftover.push(...owned.map((r) => r.recordId));
+          owned = [];
+        }
+      }
       let removedHere = 0;
       if (owned.length && d.dnsCredentialId && d.zoneId) {
         let token: string | null = null;
@@ -283,10 +297,30 @@ export class DnsAutomationService {
           .catch(() => undefined);
       }
       await this.audit
-        .log({ actor: userId, action: "dns.autosetup.cleanup", target: appId, meta: { hostname: d.hostname, removed: removedHere, failed: leftover.length, leftover } })
+        .log({ actor: userId, action: "dns.autosetup.cleanup", target: appId, meta: { hostname: d.hostname, removed: removedHere, failed: leftover.length, leftover, ...(handedOver ? { handedOver } : {}) } })
         .catch(() => undefined);
     }
     return { removed, failed };
+  }
+
+  /** Records that another Domain row (not one being purged) also tracks become that row's own; returns the others. */
+  private async handOverSharedRecords(zoneId: string, purged: ReadonlySet<string>, records: OwnedRecord[]): Promise<OwnedRecord[]> {
+    const others = (await this.prisma.domain.findMany({ where: { zoneId, id: { notIn: [...purged] } }, select: { id: true, recordIds: true } }))
+      .filter((o) => !purged.has(o.id))
+      .map((o) => ({ id: o.id, records: Array.isArray(o.recordIds) ? (o.recordIds as unknown as OwnedRecord[]) : [] }));
+    const unused: OwnedRecord[] = [];
+    const heirs = new Set<(typeof others)[number]>();
+    for (const r of records) {
+      const heir = others.find((o) => o.records.some((x) => x.recordId === r.recordId));
+      if (!heir) {
+        unused.push(r);
+        continue;
+      }
+      heir.records = heir.records.map((x) => (x.recordId === r.recordId ? { ...x, created: true } : x));
+      heirs.add(heir);
+    }
+    for (const h of heirs) await this.prisma.domain.update({ where: { id: h.id }, data: { recordIds: h.records as unknown as object } });
+    return unused;
   }
 
   // ── cutover primitives (SSL/DNS cutover of imported apps; the existing auto-setup above is untouched) ──

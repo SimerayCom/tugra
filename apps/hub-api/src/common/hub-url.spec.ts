@@ -1,4 +1,4 @@
-import { agentWsUrl, hubBaseUrl, publicUrlFrom } from "./hub-url";
+import { agentWsUrl, configuredHubUrl, hubBaseUrl, publicUrlFrom } from "./hub-url";
 
 describe("hub-url (shared base-URL resolution)", () => {
   const save = { url: process.env.HUB_PUBLIC_URL, port: process.env.HUB_PORT };
@@ -19,6 +19,15 @@ describe("hub-url (shared base-URL resolution)", () => {
     expect(hubBaseUrl("http://req.host")).toBe("http://req.host");
     process.env.HUB_PORT = "3000";
     expect(hubBaseUrl()).toBe("http://localhost:3000");
+  });
+
+  it("configuredHubUrl is the configured address or nothing", () => {
+    process.env.HUB_PUBLIC_URL = "https://hub.example.com/";
+    expect(configuredHubUrl()).toBe("https://hub.example.com");
+    process.env.HUB_PUBLIC_URL = "  ";
+    expect(configuredHubUrl()).toBeUndefined();
+    delete process.env.HUB_PUBLIC_URL;
+    expect(configuredHubUrl()).toBeUndefined();
   });
 
   it("maps http→ws and https→wss and appends /agent", () => {

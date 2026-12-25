@@ -136,6 +136,16 @@ export class CloudflareApiClient {
     return this.request<DnsRecord[]>("GET", `/zones/${encodeURIComponent(zoneId)}/dns_records${q}`, apiToken);
   }
 
+  /** One record by id, or null when it no longer exists. */
+  async getDnsRecord(apiToken: string, zoneId: string, recordId: string): Promise<DnsRecord | null> {
+    try {
+      return await this.request<DnsRecord>("GET", `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(recordId)}`, apiToken);
+    } catch (e) {
+      if (e instanceof CloudflareApiError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
   /** Create or update ANY DNS record by (type, name). Idempotent: with no `existingRecordId` it looks the record
    *  up (so a re-run updates instead of 81057/81058-duplicating), then PUTs; otherwise POSTs a new one. Returns
    *  the record id + whether it was created or updated. `proxied` defaults to false (DNS-only) and `ttl` to auto. */

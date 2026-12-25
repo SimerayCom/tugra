@@ -73,7 +73,7 @@ import { DOMAIN_RE, PlacementConstraintSchema } from "./dto";
 import { serviceName, parseServiceTasks, parseSwarmTasks, parseServiceImageDigest, type SwarmTask } from "../deploy/service-script";
 import { MonitorsService } from "../monitors/monitors.service";
 import { NotificationsService } from "../notifications/notifications.service";
-import { GitSourcesService, sourceCloneHost } from "../git-sources/git-sources.service";
+import { GitSourcesService, sourceCoversUrl, sourceHostRefusal } from "../git-sources/git-sources.service";
 import {
   buildImageRemoveScriptForTags,
   imageRemoveOpArgs,
@@ -82,7 +82,7 @@ import {
   buildInvocationDirsRemoveScript,
   buildCustomCertRemoveScript,
   isSshGitUrl,
-  gitUrlHost,
+  gitUrlOrigin,
   buildRestartScript,
   buildRunScript,
   buildBuildOnlyScript,
@@ -208,7 +208,7 @@ import { parseExtraPorts, storedExtraPorts, type ExtraPortInput } from "./extra-
 import { computeImageUpdateView, isImageCheckSubject, ImageUpdateViewSchema, loadLiveImageMany, type LiveImage } from "./image-update";
 import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
-import { cleanGitUrl, stripHttpsUserinfo } from "../deploy/git-url";
+import { cleanGitUrl, sameGitRepo, stripHttpsUserinfo } from "../deploy/git-url";
 import { isSkipUnchangedPushAvailable } from "./skip-unchanged-push";
 import { loadForeignRepos } from "../deploy/private-images";
 import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
@@ -552,6 +552,22 @@ function parseBasicAuthUsers(raw: unknown): { user: string; hash: string }[] | n
   return out.length ? out.map((u) => ({ user: u.user, hash: u.hash })) : null;
 }
 
+/**
+ * Who may reach a preview follows its parent: sign-in, allowlist, Cloudflare lock, forward auth and rate limit. Only the rules the parent has
+ * are written, on create and on every push: they replace the preview's own rule of the same kind, and one the parent does not have stays.
+ */
+function previewAccessRules(
+  parent: Application,
+): Partial<Pick<Prisma.ApplicationUncheckedCreateInput, "basicAuthUsers" | "rateLimit"> & Pick<Application, "ipAllowlist" | "cloudflareAop" | "cloudflareAopCa" | "forwardAuth">> {
+  return {
+    ...(parseBasicAuthUsers(parent.basicAuthUsers)?.length ? { basicAuthUsers: parent.basicAuthUsers as Prisma.InputJsonValue } : {}),
+    ...(parent.ipAllowlist?.length ? { ipAllowlist: parent.ipAllowlist } : {}),
+    ...(parent.cloudflareAop ? { cloudflareAop: true, cloudflareAopCa: parent.cloudflareAopCa } : {}),
+    ...(parent.forwardAuth ? { forwardAuth: parent.forwardAuth } : {}),
+    ...(parseRateLimit(parent.rateLimit) ? { rateLimit: parent.rateLimit as Prisma.InputJsonValue } : {}),
+  };
+}
+
 /** Safely read the stored rateLimit JSON into a typed value (JSON columns are untyped). Returns null when
  *  absent or malformed. */
 function parseRateLimit(raw: unknown): { average: number; burst: number; period: "1s" | "1m" | "1h" } | null {
@@ -700,13 +716,19 @@ export class ApplicationsService {
    * exposeMode isn't magic), leave it domainless and fall back to the host:port URL.
    */
   /** The primary web service + container port of a COMPOSE app: an explicit template
-   *  `web` override, else inferred from the compose file. Null when undeterminable. */
+   *  `web` override, else inferred from the compose file. Null when undeterminable. A template port kept on the
+   *  server's loopback address counts only once the app was given a domain of its own (that is how it is published). */
   private composeWeb(app: {
     templateSlug?: string | null;
     composeFile?: string | null;
+    domainKind?: string | null;
+    portMappings?: unknown;
   }): { service: string; port: number } | null {
     const override = app.templateSlug ? this.catalog.get(app.templateSlug)?.web : undefined;
-    return override ?? inferComposeWeb(app.composeFile ?? null);
+    const web = override ?? inferComposeWeb(app.composeFile ?? null);
+    if (web || app.domainKind !== "custom" || !Array.isArray(app.portMappings)) return web;
+    const local = (app.portMappings as { serviceName?: unknown; containerPort?: unknown; loopback?: unknown }[]).find((m) => m?.loopback === true);
+    return local && typeof local.serviceName === "string" && typeof local.containerPort === "number" ? { service: local.serviceName, port: local.containerPort } : null;
   }
 
   private resolveExpose(
@@ -838,6 +860,7 @@ export class ApplicationsService {
     });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "apps:config");
+    if (dto.deploy) await this.access.requirePermission(userId, server.teamId, "apps:deploy");
     // the request schema refuses this too, but an import from another panel calls this method directly
     if ([dto.baseDirectory, dto.dockerfilePath, dto.composePath].some((p) => p?.split("/").includes("..")))
       throw new BadRequestException("the build directory, the Dockerfile and the compose file must be inside the repository");
@@ -993,7 +1016,7 @@ export class ApplicationsService {
     if (deploy) {
       // Best-effort: kick off the first deploy so a one-click install actually runs. Fire-and-forget
       // — the build can take minutes, and a missing/offline agent must not fail creation. RBAC is
-      // already enforced by requirePermission("apps:config") at the create site.
+      // already enforced at the create site ("apps:config", and "apps:deploy" when a deploy is asked for).
       void this.submitDeploy(app, userId).catch(() => undefined);
     }
     const perms = await this.access.membershipPermissions(userId, teamId);
@@ -1065,7 +1088,7 @@ export class ApplicationsService {
     // usable NVIDIA GPU. An unprobed target (NULL inventory) is unknown and never warns.
     if (crossServer && gpusUnavailableOnTarget(src, server.gpuInventory)) warnings.push("gpus_unavailable_on_target");
     const name = this.cloneName(src.name, input.name);
-    const composeWebService = src.source === "COMPOSE" ? (this.composeWeb(src)?.service ?? null) : null;
+    const composeWebService = src.source === "COMPOSE" ? (this.composeWeb({ ...src, domainKind: null })?.service ?? null) : null; // what a generated domain can route to
     // Fresh exposure — the domain is NEVER copied (two apps on one host = a Traefik router clash); a custom
     // domain clones to none, magic clones to a new magic domain on this server.
     const expose = this.resolveExpose({ name, exposeMode: src.exposeMode === "custom" ? "none" : src.exposeMode }, server, src.source, composeWebService);
@@ -1353,6 +1376,7 @@ export class ApplicationsService {
     const server = await this.prisma.server.findUnique({ where: { id: input.serverId } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "apps:config");
+    if (input.deploy) await this.access.requirePermission(userId, server.teamId, "apps:deploy");
     if (!input.composeOverride) await this.assertMayRunTemplate(userId, server.teamId, slug);
     if (input.environmentId) await this.assertEnvInTeam(input.environmentId, server.teamId);
     const environmentId =
@@ -1905,6 +1929,8 @@ export class ApplicationsService {
             gitCommit: null, // a preview tracks the PR head, never a pinned commit
             containerPort: parent.containerPort,
             environmentId: parent.environmentId, // the parent may have moved: a preview inherits its variables from where the parent is now
+            ...previewAccessRules(parent),
+            ...this.previewEnvWithoutExcluded(found, parent, parent.previewExcludeKeys),
             ...(opts?.provider ? { prProvider: opts.provider } : {}),
             prHeadSha: headSha,
           },
@@ -2012,6 +2038,7 @@ export class ApplicationsService {
           // "custom"-cert parent downgrades to le-http (ACME for the preview host) instead of a dead
           // "custom" with no cert.
           certType: parent.certType === "custom" ? "le-http" : parent.certType,
+          ...previewAccessRules(parent),
           // Preview-specific: no webhook of its own (parent owns the trigger).
           isPreview: true,
           parentAppId: parent.id,
@@ -2120,7 +2147,32 @@ export class ApplicationsService {
         ...(rules.labels !== undefined ? { previewLabels: [...new Set(rules.labels)] } : {}),
       },
     });
+    const added = excludeEnvKeys?.filter((k) => !(app.previewExcludeKeys ?? []).includes(k)) ?? [];
+    if (added.length) {
+      // the previews that already exist follow the new list from their next deploy, whatever value they hold: it may be an earlier one of the app
+      for (const preview of await this.prisma.application.findMany({ where: { parentAppId: id, isPreview: true } })) {
+        const data = this.previewEnvWithoutExcluded(preview, null, added);
+        if (data.envEnc) await this.prisma.application.updateMany({ where: { id: preview.id, envEnc: preview.envEnc }, data }); // not over a newer edit
+      }
+    }
     await this.audit.log({ actor: userId, action: "app.preview.config", target: id });
+  }
+
+  /** The env columns of a preview without the excluded variables, or {} when it has none of them. With a parent, only the ones that still
+   *  hold the parent's value: what the preview was given itself since (a test database, say) stays. */
+  private previewEnvWithoutExcluded(preview: Application, parent: Application | null, exclude: string[] | null): { envEnc?: string; envMetaEnc?: string | null } {
+    if (!exclude?.length || !preview.envEnc) return {};
+    const env = this.appEnv(preview);
+    const inherited = parent && this.appEnv(parent);
+    const kept = Object.entries(env).filter(([k, v]) => !(exclude.includes(k) && (!inherited || v === inherited[k])));
+    if (kept.length === Object.keys(env).length) return {};
+    const envEnc = this.crypto.encrypt(JSON.stringify(Object.fromEntries(kept)));
+    try {
+      return { envEnc, envMetaEnc: this.encryptMeta(pruneMeta(this.loadMeta(preview), kept.map(([k]) => k))) };
+    } catch (e) {
+      if (!(e instanceof EnvMetaCorruptError)) throw e;
+      return { envEnc }; // unreadable flags are reported where they are used
+    }
   }
 
   /** Manually remove a single preview (writer on the parent app). */
@@ -5636,8 +5688,8 @@ export class ApplicationsService {
       const embedded = input.gitUrl !== undefined ? stripHttpsUserinfo(input.gitUrl) : null;
       const cleanInputUrl = embedded ? embedded.url : undefined;
       const nextUrl = cleanInputUrl !== undefined ? cleanInputUrl : app.gitUrl ?? "";
-      const prevHost = gitUrlHost(app.gitUrl ?? "");
-      const nextHost = gitUrlHost(nextUrl);
+      const prevHost = gitUrlOrigin(app.gitUrl ?? ""); // with the port: another port is another server
+      const nextHost = gitUrlOrigin(nextUrl);
       if (input.gitUrl !== undefined && !nextHost) throw new BadRequestException("could not parse the git URL host");
       const hostChanged = input.gitUrl !== undefined && nextHost !== prevHost;
       const wasSsh = isSshGitUrl(app.gitUrl ?? "");
@@ -5694,9 +5746,12 @@ export class ApplicationsService {
 
       // A GitHub App installation token only authenticates github.com — it must never be injected into
       // a clone of any other host.
-      if (effectiveSourceId && !nowSsh && nextHost) {
+      if (effectiveSourceId && !nowSsh) {
         const linked = await this.prisma.gitSource.findUnique({ where: { id: effectiveSourceId } });
         if (linked) this.assertSourceHost(linked, nextUrl);
+        // An app keeps deploying its repository through a source of another team; choosing a different repository is linking it anew.
+        if (linked && nextSourceId === undefined && !sameGitRepo(app.gitUrl, nextUrl) && !(await this.canLinkGitSource(userId, linked, app.teamId)))
+          throw new BadRequestException("this app uses another team's Git source: only someone who may link that source can point the app at a different repository");
       }
     }
 
@@ -6845,7 +6900,7 @@ export class ApplicationsService {
     if (input.mode === "custom") await this.assertDomainNotReserved(input.domain); // not the panel's hostname
     const server = await this.prisma.server.findUnique({ where: { id: app.serverId } });
     if (!server) throw new NotFoundException("server not found");
-    const composeWebService = app.source === "COMPOSE" ? (this.composeWeb(app)?.service ?? null) : null;
+    const composeWebService = app.source === "COMPOSE" ? (this.composeWeb({ ...app, domainKind: null })?.service ?? null) : null; // what a generated domain can route to
     const e = this.resolveExpose(
       { name: app.name, domain: input.mode === "custom" ? input.domain : null, exposeMode: input.mode },
       server,
@@ -7316,11 +7371,7 @@ export class ApplicationsService {
    *  host for a Gitea/Forgejo/Codeberg token). Refuse a repo URL anywhere else so the secret can never be sent there. */
   private assertSourceHost(gs: { provider: string; apiUrl: string | null }, gitUrl: string | null | undefined): void {
     if (!gitUrl || isSshGitUrl(gitUrl)) return; // ssh clones with a deploy key (guarded separately); no URL → nothing to pin yet
-    const want = sourceCloneHost(gs);
-    const host = gitUrlHost(gitUrl);
-    if (host && host !== want) {
-      throw new BadRequestException(`the linked ${gs.provider} source only authenticates ${want} repositories — unlink it or point the repo at ${want}`);
-    }
+    if (!sourceCoversUrl(gs, gitUrl)) throw new BadRequestException(sourceHostRefusal(gs));
   }
 
   private appGitToken(app: Application): string | null {

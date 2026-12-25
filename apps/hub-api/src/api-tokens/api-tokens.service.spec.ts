@@ -2,6 +2,7 @@ import { ApiTokensService } from "./api-tokens.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { hashToken } from "./api-token.util";
+import { onTerminalAccessChange } from "../agent-gateway/terminal.gateway.access";
 
 const audit = { log: jest.fn() } as unknown as AuditService;
 
@@ -61,6 +62,15 @@ describe("ApiTokensService", () => {
     const prisma = { apiToken: { findFirst: jest.fn().mockResolvedValue(token), update }, apiTokenUse: { deleteMany: deleteUses } } as unknown as PrismaService;
     return { svc: new ApiTokensService(prisma, audit), update, deleteUses };
   }
+
+  it("asks for terminals opened with a token to be checked again when it is revoked", async () => {
+    const seen = jest.fn();
+    const off = onTerminalAccessChange(seen);
+    const prisma = { apiToken: { findFirst: jest.fn().mockResolvedValue({ id: "t1" }), delete: jest.fn().mockResolvedValue({}) } } as unknown as PrismaService;
+    await new ApiTokensService(prisma, audit).revoke("u1", "t1");
+    expect(seen).toHaveBeenCalledWith({ tokenId: "t1" });
+    off();
+  });
 
   it("update renames and NARROWS scopes", async () => {
     const { svc, update } = withToken({ id: "t1", userId: "u1", scopes: ["read", "write", "deploy"] });

@@ -63,7 +63,7 @@ describe("template catalog", () => {
 
   it("every template publishes a host port, unless it is a portless config-mount building block", () => {
     for (const [slug, tpl] of Object.entries(TEMPLATES)) {
-      const publishes = /"\d+:\d+"/.test(tpl.composeFile);
+      const publishes = /"\d+:\d+"|published: "\d+"/.test(tpl.composeFile);
       // A data-store like redis may legitimately publish no port (consumed over the compose network or
       // exposed manually); such a template must at least carry config mounts to justify the install.
       const portlessMountOnly = !publishes && !!(tpl.mounts && tpl.mounts.length);
@@ -85,9 +85,9 @@ describe("template catalog", () => {
   it("published host ports are unique across the whole catalog", () => {
     const ports: string[] = [];
     for (const tpl of Object.values(TEMPLATES)) {
-      // match published host ports in compose: `- "8080:80"` → 8080
-      for (const m of tpl.composeFile.matchAll(/"(\d+):\d+"/g)) {
-        ports.push(m[1]);
+      // match published host ports in compose: `- "8080:80"` → 8080, long syntax `published: "8080"` → 8080
+      for (const m of tpl.composeFile.matchAll(/"(\d+):\d+"|published: "(\d+)"/g)) {
+        ports.push(m[1] ?? m[2]);
       }
     }
     expect(new Set(ports).size).toBe(ports.length);

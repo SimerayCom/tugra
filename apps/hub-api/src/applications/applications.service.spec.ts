@@ -3370,6 +3370,52 @@ describe("ApplicationsService", () => {
     expect(res.warnings).toEqual(expect.arrayContaining(["git_token_cleared", "git_source_unlinked"]));
   });
 
+  it("setSource (GIT) another port is another server: the token is not carried over", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(gitApp), update }, deployment: noActiveDeploy } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const svc = make(prisma, access, {} as AgentWsServer);
+    expect((await svc.setSource("u1", "app1", { gitUrl: "https://github.com:8443/acme/app.git" })).warnings).toContain("git_token_cleared");
+    expect((await svc.setSource("u1", "app1", { gitUrl: "https://github.com:443/acme/app.git" })).warnings).toEqual([]);
+    await expect(svc.setSource("u1", "app1", { gitUrl: "https://github.com/acme/app.git?x" })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  describe("setSource (GIT) with a source of another team", () => {
+    const mk = (o: { shared?: boolean; perms?: string[]; owner?: boolean } = {}) => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...gitApp, gitSourceId: "gs9" }), update },
+        gitSource: { findUnique: jest.fn().mockResolvedValue({ id: "gs9", teamId: "t9", provider: "github", apiUrl: null, sharedAllTeams: o.shared ?? false }) },
+        user: { findUnique: jest.fn().mockResolvedValue({ isInstanceOwner: o.owner ?? false }) },
+        deployment: noActiveDeploy,
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined), permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t9", new Set(o.perms ?? [])]])) } as unknown as TeamAccessService;
+      return { update, svc: make(prisma, access, {} as AgentWsServer) };
+    };
+    it("the repository it deploys stays editable: branch, and the same address written another way", async () => {
+      const t = mk();
+      await t.svc.setSource("u1", "app1", { gitBranch: "dev" });
+      await t.svc.setSource("u1", "app1", { gitUrl: "https://github.com/Acme/app", gitBranch: "dev" });
+      expect(t.update).toHaveBeenCalledTimes(2);
+    });
+    it("a different repository asks for the right to link that source", async () => {
+      const to = { gitUrl: "https://github.com/acme/other.git" };
+      for (const o of [{}, { shared: true }]) {
+        const t = mk(o);
+        await expect(t.svc.setSource("u1", "app1", to)).rejects.toThrow(/another team's Git source/);
+        expect(t.update).not.toHaveBeenCalled();
+      }
+      for (const o of [{ shared: true, perms: ["integrations"] }, { shared: true, owner: true }]) {
+        const t = mk(o);
+        await t.svc.setSource("u1", "app1", to);
+        expect(t.update).toHaveBeenCalledTimes(1);
+      }
+      const unlink = mk();
+      await unlink.svc.setSource("u1", "app1", { ...to, gitSourceId: null });
+      expect(unlink.update.mock.calls[0][0].data.gitSourceId).toBeNull();
+    });
+  });
+
   it("setSource (GIT) switch to ssh clears the token and mints a deploy key", async () => {
     const update = jest.fn().mockResolvedValue({});
     const prisma = { application: { findUnique: jest.fn().mockResolvedValue(gitApp), update }, deployment: noActiveDeploy } as unknown as PrismaService;
@@ -5413,6 +5459,36 @@ describe("ApplicationsService", () => {
     expect(appUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "prev1" }, data: { gitBranch: "feat-v2", gitCommit: null, containerPort: 80, prHeadSha: null } }),
     );
+  });
+
+  describe("access rules of a preview", () => {
+    const rules = {
+      basicAuthUsers: [{ user: "qa", hash: "$2y$10$abcdefghijklmnopqrstuv" }],
+      ipAllowlist: ["cloudflare"],
+      cloudflareAop: true,
+      cloudflareAopCa: null,
+      forwardAuth: "http://auth.example:9091/verify",
+      rateLimit: { average: 10, burst: 20, period: "1s" },
+    };
+    const run = async (parent: Record<string, unknown>, existing: Record<string, unknown> | null) => {
+      const create = jest.fn().mockImplementation(({ data }) => Promise.resolve({ ...parentApp, ...data, id: "prev1" }));
+      const update = jest.fn().mockResolvedValue({ ...parentApp, id: "prev1", isPreview: true });
+      const prisma = { application: { create, update, findFirst: jest.fn().mockResolvedValue(existing) }, ...deployMocks() } as unknown as PrismaService;
+      const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "ok" }) } as unknown as AgentWsServer;
+      await make(prisma, {} as TeamAccessService, agentWs).upsertPreview({ ...parentApp, ...parent } as never, 5, "feat");
+      return existing ? update.mock.calls[0][0].data : create.mock.calls[0][0].data;
+    };
+    it("a new preview starts with the parent's rules", async () => {
+      expect(await run(rules, null)).toMatchObject(rules);
+    });
+    it("a push brings an existing preview up to the parent's rules", async () => {
+      expect(await run(rules, { ...parentApp, id: "prev1", isPreview: true })).toMatchObject(rules);
+    });
+    it("a rule the parent does not have is left as the preview has it", async () => {
+      const data = await run({ ...rules, basicAuthUsers: null, ipAllowlist: [], cloudflareAop: false, rateLimit: null }, { ...parentApp, id: "prev1", isPreview: true, basicAuthUsers: rules.basicAuthUsers });
+      expect(data.forwardAuth).toBe(rules.forwardAuth);
+      for (const k of ["basicAuthUsers", "ipAllowlist", "cloudflareAop", "cloudflareAopCa", "rateLimit"]) expect(data).not.toHaveProperty(k);
+    });
   });
 
   it("removePreviewByPr tears down the preview container and deletes the record", async () => {
@@ -10195,6 +10271,49 @@ describe("ApplicationsService — per-variable env flags", () => {
       await b.svc.upsertPreview({ ...parent, previewExcludeKeys: ["SECRET"] } as never, 7, "f");
       expect(b.create.mock.calls[0][0].data.envMetaEnc).toBe('enc({"v":1,"flags":{"PEM":{"multiline":true}}})');
     });
+
+    describe("a longer exclusion list and the previews that already exist", () => {
+      const parent = { ...baseApp, source: "GIT", image: null, gitUrl: "https://github.com/acme/web", name: "web", environmentId: "e1", previewEnabled: true, domain: "app.example.com", envEnc: '{"PEM":"a\\nb","SECRET":"x"}' };
+      const preview = (env: Record<string, string>) => ({ ...parent, id: "pv1", isPreview: true, parentAppId: "app1", envEnc: JSON.stringify(env), envMetaEnc: meta({ PEM: { multiline: true }, SECRET: { literal: true } }) });
+      const push = async (found: Record<string, unknown>) => {
+        const update = jest.fn().mockResolvedValue(found);
+        const svc = make({ application: { findFirst: jest.fn().mockResolvedValue(found), update } } as unknown as PrismaService, {} as TeamAccessService, {} as AgentWsServer);
+        jest.spyOn(svc as unknown as { submitDeploy: (...a: unknown[]) => Promise<unknown> }, "submitDeploy").mockResolvedValue(undefined);
+        await svc.upsertPreview({ ...parent, previewExcludeKeys: ["SECRET"] } as never, 7, "f");
+        return update.mock.calls[0][0].data;
+      };
+      const configure = async (found: Record<string, unknown>, exclude?: string[], before: string[] = []) => {
+        const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+        const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...parent, previewExcludeKeys: before }), update: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([found]), updateMany } } as unknown as PrismaService;
+        await make(prisma, { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService, {} as AgentWsServer).setPreviewEnabled("u1", "app1", true, exclude);
+        return updateMany;
+      };
+
+      it("a push drops an excluded variable and its flags", async () => {
+        const data = await push(preview({ PEM: "a\nb", SECRET: "x" }));
+        expect(data.envEnc).toBe('enc({"PEM":"a\\nb"})');
+        expect(data.envMetaEnc).toBe('enc({"v":1,"flags":{"PEM":{"multiline":true}}})');
+      });
+
+      it("saving the list drops it from the stored variables, unless they changed meanwhile", async () => {
+        const row = preview({ PEM: "a\nb", SECRET: "x" });
+        const updateMany = await configure(row, ["SECRET"]);
+        expect(updateMany).toHaveBeenCalledTimes(1);
+        expect(updateMany.mock.calls[0][0]).toMatchObject({ where: { id: "pv1", envEnc: row.envEnc }, data: { envEnc: 'enc({"PEM":"a\\nb"})' } });
+      });
+
+      it("a key that joins the list leaves with whatever value the preview holds", async () => {
+        const updateMany = await configure(preview({ PEM: "a\nb", SECRET: "earlier" }), ["SECRET"]);
+        expect(updateMany.mock.calls[0][0].data.envEnc).toBe('enc({"PEM":"a\\nb"})');
+      });
+
+      it("a value set on the preview after that stays, and nothing is written when no key joins the list", async () => {
+        const own = preview({ PEM: "a\nb", SECRET: "for-tests" });
+        expect(await push(own)).not.toHaveProperty("envEnc");
+        expect(await configure(own, ["SECRET"], ["SECRET"])).not.toHaveBeenCalled();
+        expect(await configure(own, undefined)).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe("compose lifecycle and swarm rollback", () => {
@@ -10726,6 +10845,30 @@ describe("ApplicationsService custom container labels (D5)", () => {
       const r = await run({ source: "COMPOSE", customLabels: { team: "core" } });
       expect(r.data.customLabels).toBe(Prisma.DbNull);
       expect(r.warnings).toContain("custom_labels_dropped");
+    });
+  });
+
+  describe("a template port kept on the server's loopback address", () => {
+    const composeFile = 'services:\n  metube:\n    image: x\n    ports:\n      - host_ip: "127.0.0.1"\n        published: "20001"\n        target: 8081\n';
+    const stack = { ...row, source: "COMPOSE", image: null, composeFile, templateSlug: null, hostPort: null, portMappings: [{ serviceName: "metube", containerPort: 8081, hostPort: 20001, mode: "domain", loopback: true }] };
+    const web = (over: Record<string, unknown>) =>
+      (make({} as PrismaService, accessWith({}), {} as AgentWsServer) as unknown as { composeWeb(a: unknown): unknown }).composeWeb({ ...stack, ...over });
+
+    it("is routed once the app has a domain of its own, and by nothing else", () => {
+      expect(web({ domainKind: "custom", domain: "tube.example.com" })).toEqual({ service: "metube", port: 8081 });
+      for (const domainKind of ["none", "magic", null]) expect(web({ domainKind })).toBeNull();
+      expect(web({ domainKind: "custom", portMappings: [{ ...stack.portMappings[0], loopback: undefined }] })).toBeNull();
+      expect(web({ domainKind: "custom", portMappings: null })).toBeNull();
+    });
+
+    it("gets no generated domain, not even in place of its own one", async () => {
+      const update = jest.fn().mockResolvedValue({ ...stack });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...stack, domain: "tube.example.com", domainKind: "custom" }), update },
+        server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", publicIp: "1.2.3.4", publicIpv6: null, wildcardDomain: null, magicSuffix: null, certMode: "http", proxyBind: "all" }) },
+      } as unknown as PrismaService;
+      await make(prisma, accessWith({}), {} as AgentWsServer).expose("u1", "app1", { mode: "magic" }).catch(() => undefined); // only the write matters here
+      expect(update.mock.calls[0][0].data).toMatchObject({ domain: null, domainKind: "none" });
     });
   });
 

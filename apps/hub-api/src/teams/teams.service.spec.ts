@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException, NotFoundException } from "@nestj
 import { Role } from "@prisma/client";
 import { ConfigService } from "@nestjs/config";
 import { TeamsService } from "./teams.service";
+import { onTerminalAccessChange } from "../agent-gateway/terminal.gateway.access";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
@@ -27,6 +28,24 @@ describe("TeamsService", () => {
     // No "Default" project is made up front.
     expect(prisma.project.create).not.toHaveBeenCalled();
     expect(view.role).toBe(Role.OWNER);
+  });
+
+  it("asks for open terminals to be checked again when a member is removed or a role is edited", async () => {
+    const seen = jest.fn();
+    const off = onTerminalAccessChange(seen);
+    const prisma = {
+      membership: { findUnique: jest.fn().mockResolvedValue({ role: Role.VIEWER }), delete: jest.fn().mockResolvedValue({}) },
+      teamRole: {
+        findFirst: jest.fn().mockResolvedValue({ id: "r1", name: "ops", portal: false }),
+        update: jest.fn().mockResolvedValue({ id: "r1", name: "ops", permissions: [], portal: false }),
+      },
+    } as unknown as PrismaService;
+    const svc = make(prisma, { requireRole: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService);
+    await svc.removeMember("u1", "t1", "u2");
+    expect(seen).toHaveBeenLastCalledWith({ userId: "u2" });
+    await svc.updateRole("u1", "t1", "r1", { permissions: [] });
+    expect(seen).toHaveBeenLastCalledWith({});
+    off();
   });
 
   it("forbids rename for a viewer", async () => {

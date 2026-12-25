@@ -78,6 +78,22 @@ describe("PrismaDataPort.snapshot", () => {
     });
   const port = (p = prisma()) => new PrismaDataPort(p, { log: async () => undefined } as never, {} as never, {} as never);
 
+  const savedHubUrl = process.env.HUB_PUBLIC_URL;
+  beforeEach(() => {
+    process.env.HUB_PUBLIC_URL = "https://hub.example.com";
+  });
+  afterAll(() => {
+    if (savedHubUrl === undefined) delete process.env.HUB_PUBLIC_URL;
+    else process.env.HUB_PUBLIC_URL = savedHubUrl;
+  });
+
+  it("takes the hub address from the configuration only, never from what was recorded on the operation", async () => {
+    process.env.HUB_PUBLIC_URL = "https://panel.example.org/";
+    expect((await port().snapshot(makeRun())).hubBase).toBe("https://panel.example.org");
+    delete process.env.HUB_PUBLIC_URL;
+    expect((await port().snapshot(makeRun())).hubBase).toBeNull();
+  });
+
   it("reads the data plane of the op: volumes, databases (plane + data task), apps, services and the token state, without writing anything", async () => {
     const s = await port().snapshot(makeRun());
     expect(s).toMatchObject({ opId: "op1", targetServerId: "srv-target", hubBase: "https://hub.example.com", tokenActive: true, vxEnabled: true });

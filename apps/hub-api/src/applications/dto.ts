@@ -10,6 +10,7 @@ import { BUILD_KEY_RE, isValidUserEnvKey, isSafeEnvValue } from "../common/env-k
 import { normalizeFlags, validateEnvFlags } from "../common/env-flags";
 import { isUserNetworkNameAllowed } from "../deploy/network-names";
 import { EXTRA_PORT_RANGE_MAX, extraPortHostPorts, isBindableHostIp, isValidRangeEnd } from "./extra-ports";
+import { parseHttpsGitUrl } from "../deploy/git-url";
 import { CUSTOM_LABEL_KEY_RE, CUSTOM_LABEL_LIMITS } from "../deploy/label-namespaces";
 import { PUSH_NAME_MAX, PUSH_NAME_RE, PUSH_TAG_TPL_MAX, PUSH_TAG_TPL_RE } from "../deploy/push-ref";
 
@@ -78,6 +79,13 @@ const REPOSITORY_FIELDS = ["gitUrl", "gitBranch", "gitSourceId", "gitToken", "ba
 // Lenient hostname: labels split by dots, at least one dot, no scheme/port/path.
 export const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 
+/** https/ssh only (never a local path or a value starting with `-`, which git would read as an option); an https one is a plain address. */
+const GIT_URL = z
+  .string()
+  .min(1)
+  .regex(/^(https:\/\/|git@|ssh:\/\/)/, "git URL must be https:// or ssh")
+  .refine((s) => !s.startsWith("https:") || parseHttpsGitUrl(s) !== null, "git URL must be a plain https://host/owner/repository address");
+
 export const CreateAppSchema = z
   .object({
     name: z.string().min(1),
@@ -85,12 +93,7 @@ export const CreateAppSchema = z
     templateSlug: z.string().min(1).optional(),
     source: z.enum(["IMAGE", "GIT", "COMPOSE"]).optional(),
     image: z.string().min(1).optional(),
-    // https/ssh only (never a local path or a value starting with `-`, which git would read as an option)
-    gitUrl: z
-      .string()
-      .min(1)
-      .regex(/^(https:\/\/|git@|ssh:\/\/)/, "git URL must be https:// or ssh")
-      .optional(),
+    gitUrl: GIT_URL.optional(),
     gitBranch: z.string().min(1).optional(),
     gitSourceId: z.string().min(1).optional(),
     // Personal access token for a private https repo (GitLab/Gitea/self-hosted/GitHub). Stored encrypted.
@@ -688,7 +691,6 @@ export const CloneAppSchema = z
 export type CloneAppInput = z.infer<typeof CloneAppSchema>;
 
 // --- Edit source/build settings after create (day-2 config) ---
-const GIT_URL_RE = /^(https:\/\/|git@|ssh:\/\/)/;
 const BUILD_TYPES = ["NIXPACKS", "DOCKERFILE", "STATIC", "RAILPACK", "HEROKU"] as const;
 // A git branch: safe chars, no "..", no leading "-", capped.
 const BRANCH = z.string().min(1).max(255).regex(/^[A-Za-z0-9._#/-]+$/).refine((b) => !b.includes("..") && !b.startsWith("-"), "invalid branch");
@@ -723,7 +725,7 @@ const BUILD_CMD = z.string().min(1).max(1000).refine((s) => !/[\r\n\0]/.test(s),
 // Change where the app's code/image comes from (same source TYPE only — the service enforces by app.source).
 export const SetSourceSchema = z
   .object({
-    gitUrl: z.string().min(1).regex(GIT_URL_RE, "git URL must be https:// or ssh").optional(),
+    gitUrl: GIT_URL.optional(),
     gitBranch: BRANCH.optional(),
     // Pin to a specific commit SHA (7–40 hex). null = unpin → deploy the branch HEAD. GIT / git-compose only.
     gitCommit: z.string().regex(/^[0-9a-fA-F]{7,40}$/, "commit must be a 7–40 character hex SHA").nullable().optional(),

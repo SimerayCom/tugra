@@ -161,7 +161,7 @@ describe("GitSourcesService", () => {
     (global as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
     const svc = make(
       { gitSource: { findUnique } } as unknown as PrismaService,
-      { teamRole: jest.fn().mockResolvedValue(Role.OWNER) },
+      { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: "OWNER" }]])) },
     );
     const repos = await svc.listRepos("u1", "s2");
     expect(repos).toEqual([{ fullName: "acme/web", cloneUrl: "https://github.com/acme/web.git", private: true, defaultBranch: null }]);
@@ -290,7 +290,7 @@ describe("GitSourcesService: several installations of one GitHub App", () => {
       return { ok: true, json: async () => ({ repositories: repos }) };
     });
     (global as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
-    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService, { teamRole: jest.fn().mockResolvedValue(Role.OWNER) });
+    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService, { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: "OWNER" }]])) });
     const repos = await svc.listRepos("u1", "g1");
     expect(repos.map((r) => r.fullName)).toEqual(["alice/one", "Acme-Inc/two"]);
   });
@@ -318,7 +318,7 @@ describe("GitSourcesService: several installations of one GitHub App", () => {
 
     it("is skipped: the other installations still list their repositories", async () => {
       mockFetch(["10"]);
-      const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService, { teamRole: jest.fn().mockResolvedValue(Role.OWNER) });
+      const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService, { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: "OWNER" }]])) });
       expect((await svc.listRepos("u1", "g1")).map((r) => r.fullName)).toEqual(["alice/one"]);
     });
 
@@ -330,9 +330,9 @@ describe("GitSourcesService: several installations of one GitHub App", () => {
 
     it("repoCount sums GitHub's totals without listing, skips a gone installation and is team-checked", async () => {
       mockFetch(["10"]);
-      const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService, { teamRole: jest.fn().mockResolvedValue(null) });
+      const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService, { accessByTeam: jest.fn().mockResolvedValue(new Map()) });
       await expect(svc.repoCount("u9", "g1")).rejects.toThrow(ForbiddenException);
-      const member = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService, { teamRole: jest.fn().mockResolvedValue(Role.OWNER) });
+      const member = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService, { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: "OWNER" }]])) });
       mockFetch([]);
       expect(await member.repoCount("u1", "g1")).toEqual({ count: 6 });
       const calls = (global.fetch as unknown as jest.Mock).mock.calls.map((c) => c[0] as string);

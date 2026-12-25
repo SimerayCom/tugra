@@ -153,7 +153,7 @@ describe("listRepos / listBranches dispatch by kind", () => {
     // page2 is a partial page (1 < 50); pagination stops on the next EMPTY page (so a server that clamps `limit`
     // below 50 is not silently truncated), hence the trailing [].
     const get = jest.spyOn(GuardedHttpGet.prototype, "get").mockResolvedValueOnce(page1).mockResolvedValueOnce(page2).mockResolvedValueOnce([]);
-    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row()) } }, { teamRole: jest.fn().mockResolvedValue("OWNER") } as never);
+    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row()) } }, { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: "OWNER" }]])) } as never);
     const repos = await svc.listRepos("u1", "s1");
     expect(get.mock.calls.map((c) => c[0])).toEqual(["/user/repos?limit=50&page=1", "/user/repos?limit=50&page=2", "/user/repos?limit=50&page=3"]);
     expect(repos).toHaveLength(51);
@@ -163,7 +163,7 @@ describe("listRepos / listBranches dispatch by kind", () => {
 
   it("gitea: lists branches of owner/repo (path-encoded) and rejects a malformed repo", async () => {
     const get = jest.spyOn(GuardedHttpGet.prototype, "get").mockResolvedValueOnce([{ name: "main" }, { name: "dev" }]).mockResolvedValueOnce([]);
-    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row()) } }, { teamRole: jest.fn().mockResolvedValue("OWNER") } as never);
+    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row()) } }, { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: "OWNER" }]])) } as never);
     expect(await svc.listBranches("u1", "s1", "acme/web")).toEqual([{ name: "main" }, { name: "dev" }]);
     expect(get.mock.calls[0][0]).toBe("/repos/acme/web/branches?limit=50&page=1");
     for (const bad of ["acme", "../etc/passwd", "a/b/c", "acme/..", "acme/we b", ""]) {
@@ -173,14 +173,29 @@ describe("listRepos / listBranches dispatch by kind", () => {
   });
 
   it("requires team membership", async () => {
-    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row()) } }, { teamRole: jest.fn().mockResolvedValue(null) } as never);
+    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row()) } }, { accessByTeam: jest.fn().mockResolvedValue(new Map()) } as never);
     await expect(svc.listRepos("u1", "s1")).rejects.toThrow(ForbiddenException);
     await expect(svc.listBranches("u1", "s1", "a/b")).rejects.toThrow(ForbiddenException);
   });
 
+  it("needs a membership that covers the whole team; for a shared source any such membership will do", async () => {
+    const limited = { role: "VIEWER", teamRoleId: null, restrictedAccess: true, accessedProjects: ["p1"], accessedResources: [] };
+    const viewer = { ...limited, restrictedAccess: false };
+    const get = jest.spyOn(GuardedHttpGet.prototype, "get").mockResolvedValue([]);
+    const list = (memberships: [string, object][], over = {}) =>
+      make({ gitSource: { findUnique: jest.fn().mockResolvedValue({ ...row(), ...over }) } }, { accessByTeam: jest.fn().mockResolvedValue(new Map(memberships)) } as never);
+    for (const svc of [list([["t1", limited]]), list([["t1", limited], ["t2", viewer]]), list([["t2", limited]], { sharedAllTeams: true })]) {
+      await expect(svc.listRepos("u1", "s1")).rejects.toThrow(ForbiddenException);
+      await expect(svc.listBranches("u1", "s1", "a/b")).rejects.toThrow(ForbiddenException);
+    }
+    expect(get).not.toHaveBeenCalled();
+    expect(await list([["t1", viewer]]).listRepos("u1", "s1")).toEqual([]);
+    expect(await list([["t2", limited], ["t3", viewer]], { sharedAllTeams: true }).listRepos("u1", "s1")).toEqual([]);
+  });
+
   it("a provider failure becomes a 400 that never echoes the token", async () => {
     jest.spyOn(GuardedHttpGet.prototype, "get").mockRejectedValue(new Error(`boom ${TOKEN}`));
-    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row()) } }, { teamRole: jest.fn().mockResolvedValue("OWNER") } as never);
+    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row()) } }, { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: "OWNER" }]])) } as never);
     const err = (await svc.listRepos("u1", "s1").catch((e) => e)) as Error;
     expect(err).toBeInstanceOf(BadRequestException);
     expect(err.message).not.toContain(TOKEN);
@@ -188,7 +203,7 @@ describe("listRepos / listBranches dispatch by kind", () => {
 
   it("github still dispatches to the GitHub App path (branches via installation token)", async () => {
     const gh = row({ id: "g1", provider: "github", appId: "1", apiUrl: null, tokenEnc: null, privateKeyEnc: "x", installationId: "9" });
-    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(gh) } }, { teamRole: jest.fn().mockResolvedValue("OWNER") } as never);
+    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(gh) } }, { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: "OWNER" }]])) } as never);
     jest.spyOn(svc, "installationToken").mockResolvedValue("ghs_t");
     const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => [{ name: "main" }] });
     (global as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
@@ -214,6 +229,18 @@ describe("clone wiring (cloneToken → deploy script)", () => {
     // an ssh:// / git@ repo authenticates with its deploy key — no HTTP token is transmitted, so it returns "" (not a host-mismatch error)
     expect(await svc().cloneToken("s1", "git@evil.example.com:acme/web.git")).toBe("");
     await expect(svc().cloneToken("s1", null)).rejects.toThrow(BadRequestException);
+  });
+
+  it("the source's port is part of its server, and only a plain https address gets the token", async () => {
+    const on = (apiUrl: string) => make({ gitSource: { findUnique: jest.fn().mockResolvedValue(row({ apiUrl })) } });
+    for (const ok of ["https://git.example.com/acme/web", "https://git.example.com:443/acme/web.git", "https://Git.Example.com/acme/web.git"]) expect(await svc().cloneToken("s1", ok)).toBe(TOKEN);
+    expect(await on("https://git.example.com:3000").cloneToken("s1", "https://git.example.com:3000/acme/web.git")).toBe(TOKEN);
+    expect(await on("https://git.example.com/gitea").cloneToken("s1", "https://git.example.com/gitea/acme/web.git")).toBe(TOKEN);
+    await expect(on("https://git.example.com:3000").cloneToken("s1", "https://git.example.com/acme/web.git")).rejects.toThrow(/only authenticates git\.example\.com:3000/);
+    for (const other of ["https://git.example.com:8443/acme/web.git", "https://a.example?@git.example.com/acme/web.git", "https://x@a.example#@git.example.com/acme/web.git", "https://git.example.com/acme/web.git?x=1"])
+      await expect(svc().cloneToken("s1", other)).rejects.toThrow(/only authenticates git\.example\.com/);
+    expect(await svc().cloneToken("s1", "http://git.example.com/acme/web.git")).toBe(""); // cloned without a credential
+    await expect(svc().cloneToken("s1", "http://a.example/acme/web.git")).rejects.toThrow(BadRequestException);
   });
 
   it("a GitHub App source is pinned to github.com", async () => {
@@ -279,7 +306,7 @@ describe("installationRepoSet / tokenSourceCanSee — team-scoped visibility (im
   });
 
   it("listRepos (the picker) reads 100 per page and stops after a short page", async () => {
-    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(gh) } }, { teamRole: jest.fn().mockResolvedValue("OWNER") } as never);
+    const svc = make({ gitSource: { findUnique: jest.fn().mockResolvedValue(gh) } }, { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: "OWNER" }]])) } as never);
     jest.spyOn(svc, "installationToken").mockResolvedValue("ghs_t");
     const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ repositories: [] }) });
     (global as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;

@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { TunnelService } from "./tunnel.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { TeamAccessService } from "../common/team-access.service";
@@ -91,6 +91,11 @@ function make(opts: {
     createTunnel: jest.fn().mockResolvedValue({ tunnelId: "tid", token: "connector-token" }),
     putIngressConfig: jest.fn().mockResolvedValue(undefined),
     upsertCname: jest.fn().mockResolvedValue({ recordId: "rec1" }),
+    listDnsRecords: jest.fn().mockResolvedValue([]),
+    // By default the stored record is the tunnel's own.
+    getDnsRecord: jest.fn().mockImplementation((_t: string, _z: string, id: string) =>
+      Promise.resolve({ id, type: "CNAME", name: "*.example.com", content: `${(row as Record<string, unknown> | null)?.tunnelId}.cfargotunnel.com` }),
+    ),
     deleteDnsRecord: jest.fn().mockResolvedValue(undefined),
     deleteTunnel: jest.fn().mockResolvedValue(undefined),
   } as unknown as CloudflareApiClient;
@@ -206,6 +211,56 @@ describe("TunnelService.setup", () => {
   it("404s when the server does not exist", async () => {
     const t = make({ server: null });
     await expect(t.service.setup("u1", "s1", input)).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe("TunnelService wildcard record ownership", () => {
+  const foreign = { id: "other", type: "CNAME", name: "*.example.com", content: "elsewhere.example.net" };
+  const stored = {
+    serverId: "s1",
+    cfAccountId: "acc1",
+    zoneName: "example.com",
+    zoneId: "zone1",
+    cfApiTokenEnc: "enc:x",
+    tunnelName: "tugra-s1",
+    tunnelId: "tid",
+    cfTunnelTokenEnc: "enc:connector",
+    dnsRecordId: "rec1",
+  };
+
+  it.each([
+    ["a CNAME to another target", foreign],
+    ["an address record", { ...foreign, type: "A", content: "203.0.113.7" }],
+  ])("does not take over %s", async (_name, record) => {
+    const t = make();
+    (t.cf.listDnsRecords as jest.Mock).mockResolvedValue([record]);
+    await expect(t.service.setup("u1", "s1", input)).rejects.toBeInstanceOf(ConflictException);
+    expect(t.prisma.serverTunnel.upsert).not.toHaveBeenCalled();
+    expect(t.cf.createTunnel).not.toHaveBeenCalled();
+    expect(t.cf.upsertCname).not.toHaveBeenCalled();
+  });
+
+  it("resumes over its own record", async () => {
+    const t = make({ tunnel: stored });
+    (t.cf.listDnsRecords as jest.Mock).mockResolvedValue([{ ...foreign, id: "rec1", content: "tid.cfargotunnel.com" }]);
+    await t.service.setup("u1", "s1", input);
+    expect(t.cf.upsertCname).toHaveBeenCalledWith(expect.any(String), "zone1", { name: "*.example.com", tunnelId: "tid", existingRecordId: "rec1" });
+  });
+
+  it("leaves a stored record that was repointed when disconnecting", async () => {
+    const t = make({ tunnel: stored });
+    (t.cf.getDnsRecord as jest.Mock).mockResolvedValue({ ...foreign, id: "rec1" });
+    await t.service.teardown("u1", "s1");
+    expect(t.cf.deleteDnsRecord).not.toHaveBeenCalled();
+    expect(t.cf.deleteTunnel).toHaveBeenCalled();
+  });
+
+  it("keeps the row when the record cannot be read before deleting it", async () => {
+    const t = make({ tunnel: stored });
+    (t.cf.getDnsRecord as jest.Mock).mockRejectedValue(new Error("unreachable"));
+    await expect(t.service.teardown("u1", "s1")).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(t.cf.deleteDnsRecord).not.toHaveBeenCalled();
+    expect(t.prisma.serverTunnel.deleteMany).not.toHaveBeenCalled();
   });
 });
 

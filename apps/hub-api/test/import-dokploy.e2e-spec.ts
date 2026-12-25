@@ -52,7 +52,9 @@ describe("Dokploy import (e2e)", () => {
     throw new Error("import did not settle");
   };
 
+  const savedHubUrl = process.env.HUB_PUBLIC_URL;
   beforeAll(async () => {
+    process.env.HUB_PUBLIC_URL = "https://hub.tugra.test";
     const mod = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(DokployClientFactory).useValue({ create: () => client }).compile();
     app = mod.createNestApplication();
     prisma = app.get(PrismaService);
@@ -66,6 +68,8 @@ describe("Dokploy import (e2e)", () => {
   });
 
   afterAll(async () => {
+    if (savedHubUrl === undefined) delete process.env.HUB_PUBLIC_URL;
+    else process.env.HUB_PUBLIC_URL = savedHubUrl;
     await prisma.bulkOperation.deleteMany({ where: { actorId: userId } }).catch(() => undefined);
     await prisma.importSession.deleteMany({ where: { teamId } }).catch(() => undefined);
     await prisma.application.deleteMany({ where: { teamId } }).catch(() => undefined);

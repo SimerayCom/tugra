@@ -66,6 +66,15 @@ describe("run facade: the host-loop and inventory commands", () => {
     expect(classic.command).toContain("TUGRA_MIGRATION_TOKEN=");
   });
 
+  it("issues no command while the hub has no configured address", async () => {
+    const { w, create } = setup({ sourceRunner: "operator" });
+    const id = await create();
+    await w.start(id);
+    await w.settle(id);
+    await expect(w.service.command(ACTOR, id, "DATA_FINAL", { reissue: false }, "")).rejects.toThrow(/set HUB_PUBLIC_URL/);
+    expect(w.port.calls.filter((c) => c.startsWith("mint:"))).toEqual([]);
+  });
+
   it("the host-loop kind exists only for the coolify-host-loop runner", async () => {
     const { w, create } = setup({ sourceRunner: "operator" });
     const id = await create();

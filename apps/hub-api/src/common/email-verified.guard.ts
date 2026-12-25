@@ -8,6 +8,17 @@ import { PrismaService } from "../prisma/prisma.service";
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+function verificationRequired(config: ConfigService): boolean {
+  return config.get<string>("REQUIRE_EMAIL_VERIFICATION") === "true";
+}
+
+/** True when the instance requires a verified e-mail address and this account has not verified it yet. */
+export async function isEmailVerificationPending(config: ConfigService, prisma: PrismaService, userId: string): Promise<boolean> {
+  if (!verificationRequired(config)) return false;
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { emailVerified: true } });
+  return !!user && !user.emailVerified;
+}
+
 /**
  * When REQUIRE_EMAIL_VERIFICATION is on, blocks unverified users from state-changing requests
  * (self-host opt-in; off by default → this guard returns immediately with zero cost). Global guards
@@ -27,7 +38,7 @@ export class EmailVerifiedGuard implements CanActivate {
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
-    if (this.config.get<string>("REQUIRE_EMAIL_VERIFICATION") !== "true") return true; // opt-in, off by default
+    if (!verificationRequired(this.config)) return true; // opt-in, off by default
     if (ctx.getType() !== "http") return true;
     const req = ctx.switchToHttp().getRequest();
     if (!MUTATING.has(String(req.method ?? "GET").toUpperCase())) return true; // reads are safe
@@ -36,8 +47,7 @@ export class EmailVerifiedGuard implements CanActivate {
     }
     const userId = await this.resolveUserId(req);
     if (!userId) return true; // public route or bad token → let the route's own guard decide
-    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { emailVerified: true } });
-    if (user && !user.emailVerified) {
+    if (await isEmailVerificationPending(this.config, this.prisma, userId)) {
       throw new ForbiddenException("email not verified");
     }
     return true;

@@ -967,6 +967,8 @@ export class MigrationRunsService implements MigrationRunsFacade {
     // the rollback of a host-loop freeze must stay obtainable once the run is aborting or aborted: it needs no token and no open run
     if (key === "FREEZE" && (run.status === "ABORTING" || run.status === "ABORTED")) return this.unfreezeCommand(actor, run, opts, hubBase);
     this.requireOpen(run);
+    // every command below downloads what it runs from this address, so it is never guessed from the request
+    if (!hubBase) throw new ConflictException("the hub public URL is not configured — set HUB_PUBLIC_URL to migrate data");
     const rows = await this.store.steps(run.id);
     const step = this.stepOf(rows, key);
     // the kind follows what the step WAITS for (a DATA_SEED that needs the host inventory waits for `inventory`, not for the migrator

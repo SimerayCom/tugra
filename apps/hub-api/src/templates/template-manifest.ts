@@ -49,6 +49,8 @@ export interface ExposePort {
   containerPort: number;
   defaultMode: "domain" | "hostPort";
   public?: boolean;
+  /** Published on the server's loopback address only (compose long syntax with `host_ip`). */
+  loopback?: boolean;
 }
 
 /** A config file bind-mounted into a service (my.cnf, redis.conf, seed…). */

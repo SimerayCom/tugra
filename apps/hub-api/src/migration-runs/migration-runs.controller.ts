@@ -1,8 +1,8 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Res, UseGuards } from "@nestjs/common";
 import { ApiSecurity, ApiTags } from "@nestjs/swagger";
 import { ApiRefResponse, ApiZodBody, ApiZodResponse } from "../openapi/openapi";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
-import { hubBaseUrl, publicUrlFrom, type ReqLike } from "../common/hub-url";
+import { configuredHubUrl } from "../common/hub-url";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
@@ -169,10 +169,9 @@ export class MigrationRunsController {
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
     @Param("key", stepKeyPipe) key: StepKey,
-    @Req() req: ReqLike,
     @Body(new ZodValidationPipe(RunCommandSchema)) body: RunCommandInput,
   ) {
-    return this.runs.command(runActorFromAuth(user), id, key, body, hubBaseUrl(publicUrlFrom(req)));
+    return this.runs.command(runActorFromAuth(user), id, key, body, configuredHubUrl() ?? "");
   }
 
   /** Set or change owner inputs (ACME email, bind-mount consent, live-probe consent, source controller). */

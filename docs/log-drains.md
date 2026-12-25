@@ -138,7 +138,7 @@ CloudWatch drains and drains with custom headers each need an agent that announc
 ## API
 
 - Server-wide: `GET/POST /servers/{id}/log-drains`, `PUT/DELETE /servers/{id}/log-drains/{drainId}`
-  (needs `servers:ops`; the drain must belong to that server).
+  (needs `servers:ops`; the drain must belong to that server; reading needs the `read:secrets` scope for a token).
 - App drains: `GET/POST /apps/{id}/log-drains`, `PUT/DELETE /apps/{id}/log-drains/{drainId}` (needs `apps:config`;
   reading needs the `read:secrets` scope for a token).
 - Summary for server operators: `GET /servers/{id}/log-drains/apps`.

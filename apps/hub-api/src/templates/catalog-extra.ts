@@ -10,7 +10,8 @@
  *   {{HOST}}  -> localhost:<hostPort>
  */
 import type { SecretSpec, TemplateCategory, TemplateDef } from "./catalog";
-import type { ExposePort } from "./template-manifest";
+import { loopbackPortLines } from "./import-access";
+import type { ExposePort, FormField } from "./template-manifest";
 
 /**
  * The peers an app may take X-Forwarded-For / X-Forwarded-Proto from: the private ranges Docker bridges, and so the proxy, live on.
@@ -39,6 +40,10 @@ export interface ExtraSpec {
   env?: Record<string, string>;
   volumes?: string[]; // "name:/container/path"
   secrets?: SecretSpec[];
+  /** values the person installing fills in (reference them as ${KEY} in `env`) */
+  fields?: FormField[];
+  /** container ports published on the server's loopback address only: the app has no sign-in of its own on them */
+  localPorts?: number[];
   command?: string[];
   /** compose healthcheck `test` array, e.g. ["CMD", "wget", ...] */
   health?: string[];
@@ -60,36 +65,37 @@ export const EXTRA_SPECS: ExtraSpec[] = [
   // ── Monitoring ──
   {
     slug: "prometheus", name: "Prometheus", category: "monitoring", icon: true,
-    description: "Time-series metrics database with a query language and alerting rules.",
+    description: "Time-series metrics database with alerting rules, reachable only from the server until you publish it.",
     documentation: "https://prometheus.io/docs/",
-    image: "prom/prometheus:v3.16.0", port: 9090, volumes: ["prometheus_data:/prometheus"],
+    image: "prom/prometheus:v3.16.0", port: 9090, localPorts: [9090], volumes: ["prometheus_data:/prometheus"],
     health: wget("http://127.0.0.1:9090/-/healthy"),
   },
   {
     slug: "alertmanager", name: "Alertmanager", category: "monitoring", icon: true,
-    description: "Groups, deduplicates and routes Prometheus alerts to email, chat and webhooks.",
+    description: "Routes Prometheus alerts to email, chat and webhooks, reachable only from the server until you publish it.",
     documentation: "https://prometheus.io/docs/alerting/latest/alertmanager/",
-    image: "prom/alertmanager:v0.35.1", port: 9093, volumes: ["alertmanager_data:/alertmanager"],
+    image: "prom/alertmanager:v0.35.1", port: 9093, localPorts: [9093], volumes: ["alertmanager_data:/alertmanager"],
     health: wget("http://127.0.0.1:9093/-/healthy"),
   },
   {
     slug: "loki", name: "Loki", category: "monitoring", icon: true,
-    description: "Log aggregation system that indexes labels instead of full log text.",
+    description: "Log store that indexes labels instead of full text, reachable only from the server until you publish it.",
     documentation: "https://grafana.com/docs/loki/latest/",
-    image: "grafana/loki:3.7.10", port: 3100, volumes: ["loki_data:/loki"],
+    image: "grafana/loki:3.7.10", port: 3100, localPorts: [3100], volumes: ["loki_data:/loki"],
   },
   {
     slug: "victoriametrics", name: "VictoriaMetrics", category: "monitoring", icon: true,
-    description: "Fast time-series database that accepts Prometheus remote-write and queries.",
+    description: "Fast time-series database for Prometheus data; sign in as admin with the generated password.",
     documentation: "https://docs.victoriametrics.com/",
     image: "victoriametrics/victoria-metrics:v1.157.0", port: 8428, volumes: ["vm_data:/storage"],
-    command: ["-storageDataPath=/storage", "-retentionPeriod=12"],
+    secrets: ["VM_PASSWORD"],
+    command: ["-storageDataPath=/storage", "-retentionPeriod=12", "-httpAuth.username=admin", "-httpAuth.password=${VM_PASSWORD}"],
   },
   {
     slug: "jaeger", name: "Jaeger", category: "monitoring", icon: true,
-    description: "Distributed tracing backend with a UI for exploring request traces.",
+    description: "Distributed tracing backend with a UI, reachable only from the server until you publish it.",
     documentation: "https://www.jaegertracing.io/docs/",
-    image: "jaegertracing/all-in-one:1.76.0", port: 16686, ports: [4318],
+    image: "jaegertracing/all-in-one:1.76.0", port: 16686, ports: [4318], localPorts: [16686, 4318],
     env: {
       COLLECTOR_OTLP_ENABLED: "true",
       SPAN_STORAGE_TYPE: "badger",
@@ -150,7 +156,33 @@ export const EXTRA_SPECS: ExtraSpec[] = [
     documentation: "https://cube.dev/docs/product/getting-started",
     image: "cubejs/cube:v1.8.34", port: 4000, volumes: ["cube_conf:/cube/conf"],
     secrets: [{ key: "CUBEJS_API_SECRET", kind: "hex", len: 48 }],
-    env: { CUBEJS_DEV_MODE: "true", CUBEJS_API_SECRET: "${CUBEJS_API_SECRET}" },
+    fields: [
+      {
+        key: "CUBEJS_DB_TYPE", type: "select", label: "Database type", default: "postgres",
+        options: [
+          { value: "postgres", label: "PostgreSQL" },
+          { value: "mysql", label: "MySQL" },
+          { value: "mssql", label: "SQL Server" },
+          { value: "clickhouse", label: "ClickHouse" },
+        ],
+      },
+      { key: "CUBEJS_DB_HOST", type: "text", label: "Database host" },
+      { key: "CUBEJS_DB_PORT", type: "port", label: "Database port", hint: "5432 for PostgreSQL, 3306 for MySQL, 1433 for SQL Server, 8123 for ClickHouse" },
+      { key: "CUBEJS_DB_NAME", type: "text", label: "Database name" },
+      { key: "CUBEJS_DB_USER", type: "text", label: "Database user" },
+      { key: "CUBEJS_DB_PASS", type: "password", label: "Database password", secret: true },
+    ],
+    env: {
+      CUBEJS_DEV_MODE: "false",
+      CUBEJS_CACHE_AND_QUEUE_DRIVER: "memory",
+      CUBEJS_API_SECRET: "${CUBEJS_API_SECRET}",
+      CUBEJS_DB_TYPE: "${CUBEJS_DB_TYPE}",
+      CUBEJS_DB_HOST: "${CUBEJS_DB_HOST}",
+      CUBEJS_DB_PORT: "${CUBEJS_DB_PORT:-5432}",
+      CUBEJS_DB_NAME: "${CUBEJS_DB_NAME}",
+      CUBEJS_DB_USER: "${CUBEJS_DB_USER}",
+      CUBEJS_DB_PASS: "${CUBEJS_DB_PASS}",
+    },
   },
 
   // ── Developer tools ──
@@ -378,9 +410,9 @@ export const EXTRA_SPECS: ExtraSpec[] = [
   },
   {
     slug: "emqx", name: "EMQX", category: "automation", icon: true,
-    description: "MQTT broker for IoT devices, with a dashboard for clients and topics.",
+    description: "MQTT broker with a dashboard; the MQTT port stays on the server until you set up client sign-in.",
     documentation: "https://docs.emqx.com/en/emqx/latest/",
-    image: "emqx/emqx:5.8.9", port: 18083, ports: [1883],
+    image: "emqx/emqx:5.8.9", port: 18083, ports: [1883], localPorts: [1883],
     volumes: ["emqx_data:/opt/emqx/data", "emqx_log:/opt/emqx/log"], secrets: ["EMQX_DASHBOARD_PASSWORD"],
     env: { EMQX_DASHBOARD__DEFAULT_PASSWORD: "${EMQX_DASHBOARD_PASSWORD}" },
   },
@@ -599,29 +631,34 @@ export const EXTRA_SPECS: ExtraSpec[] = [
   },
   {
     slug: "handbrake", name: "HandBrake", category: "media", icon: true,
-    description: "Video transcoder you control from a browser tab.",
+    description: "Video transcoder in a browser tab, reachable only from the server until you publish it.",
     documentation: "https://github.com/jlesage/docker-handbrake",
-    image: "jlesage/handbrake:v26.11.2", port: 5800,
+    image: "jlesage/handbrake:v26.11.2", port: 5800, localPorts: [5800],
     volumes: ["handbrake_config:/config", "handbrake_storage:/storage", "handbrake_output:/output"],
     secrets: ["HANDBRAKE_PASSWORD"],
     env: {
       WEB_AUTHENTICATION: "1",
+      // TLS ends at the proxy, which talks plain HTTP to the container; the sign-in cookie needs an https domain (or localhost)
+      WEB_AUTHENTICATION_ALLOW_INSECURE: "1",
       WEB_AUTHENTICATION_USERNAME: "admin",
       WEB_AUTHENTICATION_PASSWORD: "${HANDBRAKE_PASSWORD}",
     },
   },
   {
     slug: "owncast", name: "Owncast", category: "media", icon: true,
-    description: "Live video streaming server with built-in chat for your own channel.",
+    description: "Live video streaming with chat; the generated admin password and stream key apply at every start.",
     documentation: "https://owncast.online/docs/",
     image: "owncast/owncast:0.3.0", port: 8080, ports: [1935], volumes: ["owncast_data:/app/data"],
+    secrets: ["OWNCAST_ADMIN_PASSWORD", "OWNCAST_STREAM_KEY"],
+    command: ["--adminpassword", "${OWNCAST_ADMIN_PASSWORD}", "--streamkey", "${OWNCAST_STREAM_KEY}"],
   },
   {
     slug: "pinchflat", name: "Pinchflat", category: "media", icon: true,
-    description: "Downloads and keeps your favorite YouTube channels and playlists.",
+    description: "Downloads your favorite YouTube channels and playlists; sign in as admin with the generated password.",
     documentation: "https://github.com/kieraneglin/pinchflat/wiki",
     image: "ghcr.io/kieraneglin/pinchflat:v2025.6.6", port: 8945,
-    volumes: ["pinchflat_config:/config", "pinchflat_downloads:/downloads"], env: { TZ: "UTC" },
+    volumes: ["pinchflat_config:/config", "pinchflat_downloads:/downloads"], secrets: ["PINCHFLAT_PASSWORD"],
+    env: { TZ: "UTC", BASIC_AUTH_USERNAME: "admin", BASIC_AUTH_PASSWORD: "${PINCHFLAT_PASSWORD}" },
   },
   {
     slug: "photoview", name: "Photoview", category: "media", icon: true,
@@ -803,15 +840,15 @@ export const EXTRA_SPECS: ExtraSpec[] = [
   // ── AI ──
   {
     slug: "ollama", name: "Ollama", category: "ai", icon: true,
-    description: "Run large language models locally and call them through a simple HTTP API.",
+    description: "Run large language models over a simple HTTP API, reachable only from the server until you publish it.",
     documentation: "https://docs.ollama.com/",
-    image: "ollama/ollama:0.40.18", port: 11434, volumes: ["ollama_models:/root/.ollama"],
+    image: "ollama/ollama:0.40.18", port: 11434, localPorts: [11434], volumes: ["ollama_models:/root/.ollama"],
   },
   {
     slug: "localai", name: "LocalAI", category: "ai", icon: true,
-    description: "Drop-in OpenAI-compatible API that runs models on your own hardware.",
+    description: "OpenAI-compatible API that runs models on your own hardware, protected by a generated API key.",
     documentation: "https://localai.io/basics/getting_started/",
-    image: "localai/localai:v3.12.1", port: 8080, volumes: ["localai_models:/models"], env: { MODELS_PATH: "/models" },
+    image: "localai/localai:v3.12.1", port: 8080, volumes: ["localai_models:/models"], secrets: ["LOCALAI_API_KEY"], env: { MODELS_PATH: "/models", LOCALAI_API_KEY: "${LOCALAI_API_KEY}" },
   },
   {
     slug: "librechat", name: "LibreChat", category: "ai", icon: true,
@@ -1006,9 +1043,14 @@ export function compileExtra(spec: ExtraSpec, hostPorts: number[]): TemplateDef 
   lines.push(`    image: ${q(spec.image)}`);
   lines.push("    restart: unless-stopped");
   if (spec.command) lines.push(`    command: ${arr(spec.command.map(bake))}`);
+  const isLocal = (p: number): boolean => !!spec.localPorts?.includes(p);
+  const publish = (host: number, p: number): void => {
+    if (isLocal(p)) lines.push(...loopbackPortLines("      ", host, p));
+    else lines.push(`      - "${host}:${p}"`);
+  };
   lines.push("    ports:");
-  lines.push(`      - "${mainHost}:${spec.port}"`);
-  (spec.ports ?? []).forEach((p, i) => lines.push(`      - "${extraHosts[i]}:${p}"`));
+  publish(mainHost, spec.port);
+  (spec.ports ?? []).forEach((p, i) => publish(extraHosts[i], p));
   if (spec.env && Object.keys(spec.env).length) {
     lines.push("    environment:");
     for (const [k, v] of Object.entries(spec.env)) lines.push(`      ${k}: ${q(bake(v))}`);
@@ -1036,10 +1078,14 @@ export function compileExtra(spec: ExtraSpec, hostPorts: number[]): TemplateDef 
   ];
   if (vols.length) compose += "volumes:\n" + [...new Set(vols)].map((v) => `  ${v}:\n`).join("");
 
-  const exposure: ExposePort[] = [
-    { serviceName: spec.slug, containerPort: spec.port, defaultMode: "domain", public: true },
-    ...(spec.ports ?? []).map((p): ExposePort => ({ serviceName: spec.slug, containerPort: p, defaultMode: "hostPort", public: false })),
-  ];
+  const exposed = (p: number, main: boolean): ExposePort => ({
+    serviceName: spec.slug,
+    containerPort: p,
+    defaultMode: main && !isLocal(p) ? "domain" : "hostPort",
+    public: main && !isLocal(p),
+    ...(isLocal(p) ? { loopback: true } : {}),
+  });
+  const exposure: ExposePort[] = [exposed(spec.port, true), ...(spec.ports ?? []).map((p) => exposed(p, false))];
 
   const def: TemplateDef = {
     slug: spec.slug,
@@ -1050,6 +1096,7 @@ export function compileExtra(spec: ExtraSpec, hostPorts: number[]): TemplateDef 
     composeFile: compose,
     secrets,
     exposure,
+    ...(spec.fields ? { fields: spec.fields } : {}),
   };
   if (spec.icon) def.logo = spec.slug;
   return def;

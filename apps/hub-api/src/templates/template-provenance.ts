@@ -22,6 +22,16 @@ export interface InstalledAppFacts {
   serverIp: string | null;
 }
 
+/** The template as it was while the ports it now keeps on loopback were published on every address, or null when it has none of those. */
+export function beforeLoopbackPorts(tpl: TemplateDef): TemplateDef | null {
+  if (!tpl.exposure?.some((e) => e.loopback)) return null;
+  return {
+    ...tpl,
+    composeFile: tpl.composeFile.replace(/- host_ip: "127\.0\.0\.1"\n +published: "(\d+)"\n +target: (\d+)/g, '- "$1:$2"'),
+    exposure: tpl.exposure.map(({ loopback, ...e }) => (loopback ? { ...e, defaultMode: "domain" as const, public: true } : e)),
+  };
+}
+
 /** The compose text install derives from `tpl` for these inputs (no override), or null when an input cannot be recovered. */
 export function reproduceTemplateCompose(tpl: TemplateDef, facts: InstalledAppFacts): string | null {
   const manifest = toManifest(tpl);

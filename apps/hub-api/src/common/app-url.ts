@@ -36,7 +36,8 @@ export function primaryHostPort(
 ): number | null {
   if (app.hostPort != null) return app.hostPort;
   if (app.source !== "COMPOSE" || !Array.isArray(app.portMappings)) return null; // Prisma JsonValue guard
-  const maps = app.portMappings as { serviceName?: string; containerPort?: number; hostPort?: number }[];
+  const maps = (app.portMappings as { serviceName?: string; containerPort?: number; hostPort?: number; loopback?: boolean }[])
+    .filter((m) => !m?.loopback); // published on the server's loopback address only: no link from outside
   if (maps.length === 0) return null;
   const match = web ? maps.find((m) => m.serviceName === web.service && m.containerPort === web.port) : undefined;
   const hp = (match ?? maps[0])?.hostPort;

@@ -321,6 +321,36 @@ describe("DnsAutomationService.cleanup", () => {
   });
 });
 
+describe("DnsAutomationService.cleanup with a record another domain also tracks", () => {
+  const dom = {
+    id: "d1",
+    hostname: "example.com",
+    dnsCredentialId: "dc1",
+    zoneId: "z1",
+    recordIds: [{ type: "A", name: "example.com", recordId: "r1", created: true }, { type: "CNAME", name: "www.example.com", recordId: "r2", created: true }],
+  };
+  const other = { ...dom, id: "d9", recordIds: [{ type: "A", name: "example.com", recordId: "r1", created: false }] };
+
+  it("keeps the record and makes the other domain its owner", async () => {
+    const { svc, cf, prisma } = make();
+    (prisma.domain.findMany as jest.Mock).mockResolvedValueOnce([dom]).mockResolvedValueOnce([other]);
+    const res = await svc.cleanup("u1", "a1");
+    expect((cf.deleteDnsRecord as jest.Mock).mock.calls).toEqual([["CFTOKEN", "z1", "r2"]]);
+    expect(prisma.domain.update as jest.Mock).toHaveBeenCalledWith({ where: { id: "d9" }, data: { recordIds: [{ type: "A", name: "example.com", recordId: "r1", created: true }] } });
+    expect(prisma.domain.delete as jest.Mock).toHaveBeenCalledWith({ where: { id: "d1" } });
+    expect(res).toEqual({ removed: 1, failed: 0 });
+  });
+
+  it("deletes nothing when other domains cannot be read", async () => {
+    const { svc, cf, prisma } = make();
+    (prisma.domain.findMany as jest.Mock).mockResolvedValueOnce([dom]).mockRejectedValueOnce(new Error("db"));
+    const res = await svc.cleanup("u1", "a1");
+    expect(cf.deleteDnsRecord).not.toHaveBeenCalled();
+    expect(prisma.domain.delete as jest.Mock).not.toHaveBeenCalled();
+    expect(res).toEqual({ removed: 0, failed: 2 });
+  });
+});
+
 describe("DnsAutomationService.verify", () => {
   it("returns active when every expected A resolves — without writing to the DB (side-effect-free read)", async () => {
     const { svc, prisma } = make({ resolve4: ["203.0.113.7"] });

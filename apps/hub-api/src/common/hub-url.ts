@@ -1,3 +1,4 @@
+import { ConflictException } from "@nestjs/common";
 // The hub's public URL resolution, shared by the agent installer (servers.service.ts) and the importer
 // one-click migrator (importer). Single source of truth so the trailing-slash strip + http→ws mapping can
 // never drift between the two curl bootstraps.
@@ -19,6 +20,21 @@ export function publicUrlFrom(req: ReqLike): string | undefined {
   if (!host) return undefined;
   const proto = firstHeader(req.headers["x-forwarded-proto"]) ?? "http";
   return `${proto}://${host}`;
+}
+
+/**
+ * The address the operator configured (HUB_PUBLIC_URL, no trailing slash), or undefined when unset or blank. Use this, never a
+ * request-derived value, for an address a host downloads something to run from.
+ */
+export function configuredHubUrl(): string | undefined {
+  return process.env.HUB_PUBLIC_URL?.trim().replace(/\/+$/, "") || undefined;
+}
+
+/** {@link configuredHubUrl}, or a 409 that says what to set. */
+export function requireConfiguredHubUrl(): string {
+  const url = configuredHubUrl();
+  if (!url) throw new ConflictException("the hub public URL is not configured — set HUB_PUBLIC_URL to migrate data");
+  return url;
 }
 
 /**

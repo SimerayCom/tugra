@@ -182,17 +182,18 @@
     "apprise-api": {
       "slug": "apprise-api",
       "name": "Apprise api",
-      "description": "Push Notifications API",
+      "description": "Push Notifications API. Reachable only from the server until you publish it.",
       "category": "automation",
       "documentation": "https://docs.linuxserver.io/images/docker-apprise-api/",
       "secrets": [],
-      "composeFile": "services:\n  apprise-api:\n    ports:\n      - \"20006:8000\"\n    image: 'linuxserver/apprise-api:latest'\n    environment:\n      - FQDN_APPRISE_8000=localhost:20006\n      - PUID=1000\n      - PGID=1000\n      - TZ=UTC\n    volumes:\n      - '/apprise-api/config:/config'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'wget -qO- http://127.0.0.1:8000/'\n      interval: 5s\n      timeout: 20s\n      retries: 10\n",
+      "composeFile": "services:\n  apprise-api:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20006\"\n        target: 8000\n    image: 'linuxserver/apprise-api:latest'\n    environment:\n      - FQDN_APPRISE_8000=localhost:20006\n      - PUID=1000\n      - PGID=1000\n      - TZ=UTC\n    volumes:\n      - '/apprise-api/config:/config'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'wget -qO- http://127.0.0.1:8000/'\n      interval: 5s\n      timeout: 20s\n      retries: 10\n",
       "exposure": [
         {
           "serviceName": "apprise-api",
           "containerPort": 8000,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -568,35 +569,37 @@
     "calibre-web-automated-book-downloader": {
       "slug": "calibre-web-automated-book-downloader",
       "name": "Calibre web Automated Book Downloader",
-      "description": "An intuitive web interface for searching and requesting book downloads, designed to work seamlessly with Calibre-Web-Automated.",
+      "description": "An intuitive web interface for searching and requesting book downloads, designed to work seamlessly with Calibre-Web-Automated. Reachable only from the server until you publish it.",
       "category": "media",
       "documentation": "https://github.com/calibrain/calibre-web-automated-book-downloader",
       "secrets": [],
-      "composeFile": "services:\n  calibre-web-automated:\n    ports:\n      - \"20018:8083\"\n    image: 'crocodilestick/calibre-web-automated:latest'\n    environment:\n      - FQDN_CWA_8083=localhost:20018\n      - 'PUID=${PUID:-1000}'\n      - 'PGID=${PGID:-1000}'\n      - 'TZ=${TZ:-UTC}'\n      - 'NETWORK_SHARE_MODE=${NETWORK_SHARE_MODE:-false}'\n    volumes:\n      - 'cwa-config:/config'\n      - 'cwa-book-ingest:/cwa-book-ingest'\n      - 'calibre-library:/calibre-library'\n      - 'calibre-plugins:/config/.config/calibre/plugins'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'curl -fs http://localhost:8083 || exit 1'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n      start_period: 30s\n  calibre-web-downloader:\n    image: 'ghcr.io/calibrain/calibre-web-automated-book-downloader:latest'\n    environment:\n      - FQDN_DOWNLOADER_8084=localhost:20018\n      - 'FLASK_PORT=${FLASK_PORT:-8084}'\n      - 'LOG_LEVEL=${LOG_LEVEL:-info}'\n      - 'BOOK_LANGUAGE=${BOOK_LANGUAGE:-en}'\n      - 'USE_BOOK_TITLE=${USE_BOOK_TITLE:-true}'\n      - 'TZ=${TZ:-America/New_York}'\n      - 'APP_ENV=${APP_ENV:-prod}'\n      - 'UID=${UID:-1000}'\n      - 'GID=${GID:-100}'\n      - 'CWA_DB_PATH=${CWA_DB_PATH:-/cwa-config/app.db}'\n    volumes:\n      - 'cwa-book-ingest:/cwa-book-ingest'\n      - 'cwa-config:/cwa-config'\nvolumes:\n  cwa-config:\n  cwa-book-ingest:\n  calibre-library:\n  calibre-plugins:\n",
+      "composeFile": "services:\n  calibre-web-automated:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20018\"\n        target: 8083\n    image: 'crocodilestick/calibre-web-automated:latest'\n    environment:\n      - FQDN_CWA_8083=localhost:20018\n      - 'PUID=${PUID:-1000}'\n      - 'PGID=${PGID:-1000}'\n      - 'TZ=${TZ:-UTC}'\n      - 'NETWORK_SHARE_MODE=${NETWORK_SHARE_MODE:-false}'\n    volumes:\n      - 'cwa-config:/config'\n      - 'cwa-book-ingest:/cwa-book-ingest'\n      - 'calibre-library:/calibre-library'\n      - 'calibre-plugins:/config/.config/calibre/plugins'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'curl -fs http://localhost:8083 || exit 1'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n      start_period: 30s\n  calibre-web-downloader:\n    image: 'ghcr.io/calibrain/calibre-web-automated-book-downloader:latest'\n    environment:\n      - FQDN_DOWNLOADER_8084=localhost:20018\n      - 'FLASK_PORT=${FLASK_PORT:-8084}'\n      - 'LOG_LEVEL=${LOG_LEVEL:-info}'\n      - 'BOOK_LANGUAGE=${BOOK_LANGUAGE:-en}'\n      - 'USE_BOOK_TITLE=${USE_BOOK_TITLE:-true}'\n      - 'TZ=${TZ:-America/New_York}'\n      - 'APP_ENV=${APP_ENV:-prod}'\n      - 'UID=${UID:-1000}'\n      - 'GID=${GID:-100}'\n      - 'CWA_DB_PATH=${CWA_DB_PATH:-/cwa-config/app.db}'\n    volumes:\n      - 'cwa-book-ingest:/cwa-book-ingest'\n      - 'cwa-config:/cwa-config'\nvolumes:\n  cwa-config:\n  cwa-book-ingest:\n  calibre-library:\n  calibre-plugins:\n",
       "exposure": [
         {
           "serviceName": "calibre-web-automated",
           "containerPort": 8083,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
     "calibre-web": {
       "slug": "calibre-web",
       "name": "Calibre web",
-      "description": "Calibre-web is a web app providing a clean interface for browsing, reading and downloading eBooks.",
+      "description": "Calibre-web is a web app providing a clean interface for browsing, reading and downloading eBooks. Change the initial password before you publish it. Reachable only from the server until you publish it.",
       "category": "media",
       "logo": "calibre-web",
       "documentation": "https://github.com/linuxserver/docker-calibre-web",
       "secrets": [],
-      "composeFile": "services:\n  calibre-web:\n    ports:\n      - \"20019:8083\"\n    image: 'lscr.io/linuxserver/calibre-web:latest'\n    environment:\n      - FQDN_CALIBRE_8083=localhost:20019\n      - PUID=1000\n      - PGID=1000\n      - 'TZ=${TZ:-Etc/UTC}'\n      - 'DOCKER_MODS=${DOCKER_MODS:-linuxserver/mods:universal-calibre}'\n    volumes:\n      - 'calibre_web_data:/config'\n      - 'calibre_library:/books'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://127.0.0.1:8083'\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  calibre_web_data:\n  calibre_library:\n",
+      "composeFile": "services:\n  calibre-web:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20019\"\n        target: 8083\n    image: 'lscr.io/linuxserver/calibre-web:latest'\n    environment:\n      - FQDN_CALIBRE_8083=localhost:20019\n      - PUID=1000\n      - PGID=1000\n      - 'TZ=${TZ:-Etc/UTC}'\n      - 'DOCKER_MODS=${DOCKER_MODS:-linuxserver/mods:universal-calibre}'\n    volumes:\n      - 'calibre_web_data:/config'\n      - 'calibre_library:/books'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://127.0.0.1:8083'\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  calibre_web_data:\n  calibre_library:\n",
       "exposure": [
         {
           "serviceName": "calibre-web",
           "containerPort": 8083,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -709,18 +712,19 @@
     "changedetection": {
       "slug": "changedetection",
       "name": "Changedetection",
-      "description": "Website change detection monitor and notifications.",
+      "description": "Website change detection monitor and notifications. Reachable only from the server until you publish it.",
       "category": "monitoring",
       "logo": "changedetection",
       "documentation": "https://github.com/dgtlmoon/changedetection.io/",
       "secrets": [],
-      "composeFile": "services:\n  changedetection:\n    ports:\n      - \"20023:5000\"\n    image: ghcr.io/dgtlmoon/changedetection.io\n    volumes:\n      - 'changedetection-data:/datastore'\n    environment:\n      - FQDN_CHANGEDETECTION_5000=localhost:20023\n      - 'BASE_URL=localhost:20023'\n      - 'PUID=${PUID:-1000}'\n      - 'PGID=${PGID:-1000}'\n      - 'PLAYWRIGHT_DRIVER_URL=${PLAYWRIGHT_DRIVER_URL:-ws://browser-sockpuppet-chrome:3000}'\n      - 'HIDE_REFERER=${HIDE_REFERER:-true}'\n      - 'FETCH_WORKERS=${FETCH_WORKERS:-10}'\n      - 'MINIMUM_SECONDS_RECHECK_TIME=${MINIMUM_SECONDS_RECHECK_TIME:-3}'\n      - 'DISABLE_VERSION_CHECK=${DISABLE_VERSION_CHECK:-true}'\n      - 'SCREENSHOT_MAX_HEIGHT=${SCREENSHOT_MAX_HEIGHT:-16000}'\n      - 'TZ=${TZ:-UTC}'\n      - 'LOGGER_LEVEL=${LOGGER_LEVEL:-DEBUG}'\n    healthcheck:\n      test:\n        - CMD\n        - echo\n        - ok\n      interval: 5s\n      timeout: 20s\n      retries: 10\n    depends_on:\n      browser-sockpuppet-chrome:\n        condition: service_started\n  browser-sockpuppet-chrome:\n    hostname: browser-sockpuppet-chrome\n    image: 'dgtlmoon/sockpuppetbrowser:latest'\n    cap_add:\n      - SYS_ADMIN\n    environment:\n      - 'SCREEN_WIDTH=${SCREEN_WIDTH:-1920}'\n      - 'SCREEN_HEIGHT=${SCREEN_HEIGHT:-1024}'\n      - 'SCREEN_DEPTH=${SCREEN_DEPTH:-16}'\n      - 'MAX_CONCURRENT_CHROME_PROCESSES=${MAX_CONCURRENT_CHROME_PROCESSES:-10}'\n    healthcheck:\n      test:\n        - CMD\n        - echo\n        - ok\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  changedetection-data:\n",
+      "composeFile": "services:\n  changedetection:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20023\"\n        target: 5000\n    image: ghcr.io/dgtlmoon/changedetection.io\n    volumes:\n      - 'changedetection-data:/datastore'\n    environment:\n      - FQDN_CHANGEDETECTION_5000=localhost:20023\n      - 'BASE_URL=localhost:20023'\n      - 'PUID=${PUID:-1000}'\n      - 'PGID=${PGID:-1000}'\n      - 'PLAYWRIGHT_DRIVER_URL=${PLAYWRIGHT_DRIVER_URL:-ws://browser-sockpuppet-chrome:3000}'\n      - 'HIDE_REFERER=${HIDE_REFERER:-true}'\n      - 'FETCH_WORKERS=${FETCH_WORKERS:-10}'\n      - 'MINIMUM_SECONDS_RECHECK_TIME=${MINIMUM_SECONDS_RECHECK_TIME:-3}'\n      - 'DISABLE_VERSION_CHECK=${DISABLE_VERSION_CHECK:-true}'\n      - 'SCREENSHOT_MAX_HEIGHT=${SCREENSHOT_MAX_HEIGHT:-16000}'\n      - 'TZ=${TZ:-UTC}'\n      - 'LOGGER_LEVEL=${LOGGER_LEVEL:-DEBUG}'\n    healthcheck:\n      test:\n        - CMD\n        - echo\n        - ok\n      interval: 5s\n      timeout: 20s\n      retries: 10\n    depends_on:\n      browser-sockpuppet-chrome:\n        condition: service_started\n  browser-sockpuppet-chrome:\n    hostname: browser-sockpuppet-chrome\n    image: 'dgtlmoon/sockpuppetbrowser:latest'\n    cap_add:\n      - SYS_ADMIN\n    environment:\n      - 'SCREEN_WIDTH=${SCREEN_WIDTH:-1920}'\n      - 'SCREEN_HEIGHT=${SCREEN_HEIGHT:-1024}'\n      - 'SCREEN_DEPTH=${SCREEN_DEPTH:-16}'\n      - 'MAX_CONCURRENT_CHROME_PROCESSES=${MAX_CONCURRENT_CHROME_PROCESSES:-10}'\n    healthcheck:\n      test:\n        - CMD\n        - echo\n        - ok\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  changedetection-data:\n",
       "exposure": [
         {
           "serviceName": "changedetection",
           "containerPort": 5000,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -790,18 +794,19 @@
     "chroma": {
       "slug": "chroma",
       "name": "Chroma",
-      "description": "Chroma is the open-source search and retrieval database for AI applications.",
+      "description": "Chroma is the open-source search and retrieval database for AI applications. Reachable only from the server until you publish it.",
       "category": "ai",
       "logo": "chroma",
       "documentation": "https://cookbook.chromadb.dev/",
       "secrets": [],
-      "composeFile": "services:\n  chromadb:\n    ports:\n      - \"20026:8000\"\n    image: 'chromadb/chroma:1.0.15'\n    volumes:\n      - 'chroma-data:/data'\n    environment:\n      - FQDN_CHROMA_8000=localhost:20026\n      - IS_PERSISTENT=TRUE\n      - PERSIST_DIRECTORY=/data\n    healthcheck:\n      test:\n        - CMD\n        - /bin/bash\n        - '-c'\n        - 'cat < /dev/null > /dev/tcp/localhost/8000'\n      interval: 30s\n      timeout: 10s\n      retries: 3\nvolumes:\n  chroma-data:\n",
+      "composeFile": "services:\n  chromadb:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20026\"\n        target: 8000\n    image: 'chromadb/chroma:1.0.15'\n    volumes:\n      - 'chroma-data:/data'\n    environment:\n      - FQDN_CHROMA_8000=localhost:20026\n      - IS_PERSISTENT=TRUE\n      - PERSIST_DIRECTORY=/data\n    healthcheck:\n      test:\n        - CMD\n        - /bin/bash\n        - '-c'\n        - 'cat < /dev/null > /dev/tcp/localhost/8000'\n      interval: 30s\n      timeout: 10s\n      retries: 3\nvolumes:\n  chroma-data:\n",
       "exposure": [
         {
           "serviceName": "chromadb",
           "containerPort": 8000,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -999,17 +1004,18 @@
     "dashy": {
       "slug": "dashy",
       "name": "Dashy",
-      "description": "A self-hostable personal dashboard built for you. Includes status-checking, widgets, themes, icon packs, a UI editor and tons more!",
+      "description": "A self-hostable personal dashboard built for you. Includes status-checking, widgets, themes, icon packs, a UI editor and tons more! Reachable only from the server until you publish it.",
       "category": "productivity",
       "documentation": "https://dashy.to/docs",
       "secrets": [],
-      "composeFile": "services:\n  dashy:\n    ports:\n      - \"20035:8080\"\n    image: lissy93/dashy\n    environment:\n      - FQDN_DASHY_8080=localhost:20035\n      - PUID=1000\n      - PGID=1000\n      - 'TZ=${TIMEZONE:-UTC}'\n    volumes:\n      - './dashy/conf.yml:/app/public/conf.yml'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'wget -qO- http://127.0.0.1:8080/'\n      interval: 5s\n      timeout: 20s\n      retries: 10\n",
+      "composeFile": "services:\n  dashy:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20035\"\n        target: 8080\n    image: lissy93/dashy\n    environment:\n      - FQDN_DASHY_8080=localhost:20035\n      - PUID=1000\n      - PGID=1000\n      - 'TZ=${TIMEZONE:-UTC}'\n    volumes:\n      - './dashy/conf.yml:/app/public/conf.yml'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'wget -qO- http://127.0.0.1:8080/'\n      interval: 5s\n      timeout: 20s\n      retries: 10\n",
       "exposure": [
         {
           "serviceName": "dashy",
           "containerPort": 8080,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -1308,18 +1314,19 @@
     "dozzle": {
       "slug": "dozzle",
       "name": "Dozzle",
-      "description": "Dozzle is a simple and lightweight web UI for Docker logs.",
+      "description": "Dozzle is a simple and lightweight web UI for Docker logs. Reachable only from the server until you publish it.",
       "category": "tools",
       "logo": "dozzle",
       "documentation": "https://dozzle.dev/guide/getting-started#running-with-docker",
       "secrets": [],
-      "composeFile": "services:\n  dozzle:\n    ports:\n      - \"20045:8080\"\n    image: 'amir20/dozzle:latest'\n    environment:\n      - FQDN_DOZZLE_8080=localhost:20045\n    volumes:\n      - '/var/run/docker.sock:/var/run/docker.sock'\n    healthcheck:\n      test:\n        - CMD\n        - /dozzle\n        - healthcheck\n      interval: 3s\n      timeout: 30s\n      retries: 5\n      start_period: 30s\n",
+      "composeFile": "services:\n  dozzle:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20045\"\n        target: 8080\n    image: 'amir20/dozzle:latest'\n    environment:\n      - FQDN_DOZZLE_8080=localhost:20045\n    volumes:\n      - '/var/run/docker.sock:/var/run/docker.sock'\n    healthcheck:\n      test:\n        - CMD\n        - /dozzle\n        - healthcheck\n      interval: 3s\n      timeout: 30s\n      retries: 5\n      start_period: 30s\n",
       "exposure": [
         {
           "serviceName": "dozzle",
           "containerPort": 8080,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -1788,36 +1795,44 @@
     "fileflows": {
       "slug": "fileflows",
       "name": "Fileflows",
-      "description": "FileFlows can drastically reduce your files, up to 90%, saving you space and money. No need to buy more hard drives, just shrink your files and start saving.",
+      "description": "FileFlows can drastically reduce your files, up to 90%, saving you space and money. No need to buy more hard drives, just shrink your files and start saving. Reachable only from the server until you publish it.",
       "category": "media",
       "logo": "fileflows",
       "documentation": "https://fileflows.com/docs/",
       "secrets": [],
-      "composeFile": "services:\n  fileflows:\n    ports:\n      - \"20062:5000\"\n    image: revenz/fileflows\n    environment:\n      - FQDN_FILEFLOWS_5000=localhost:20062\n      - _APP_URL=localhost:20062\n      - PUID=1000\n      - PGID=1000\n      - 'TZ=${TZ:-America/Toronto}'\n    volumes:\n      - 'fileflows_temp:/temp'\n      - 'fileflows_configs:/app/Data'\n      - 'fileflows_logs:/app/Logs'\n      - 'fileflows_common:/app/common'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost:5000/api/system/version'\n      interval: 2s\n      timeout: 10s\n      retries: 15\nvolumes:\n  fileflows_temp:\n  fileflows_configs:\n  fileflows_logs:\n  fileflows_common:\n",
+      "composeFile": "services:\n  fileflows:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20062\"\n        target: 5000\n    image: revenz/fileflows\n    environment:\n      - FQDN_FILEFLOWS_5000=localhost:20062\n      - _APP_URL=localhost:20062\n      - PUID=1000\n      - PGID=1000\n      - 'TZ=${TZ:-America/Toronto}'\n    volumes:\n      - 'fileflows_temp:/temp'\n      - 'fileflows_configs:/app/Data'\n      - 'fileflows_logs:/app/Logs'\n      - 'fileflows_common:/app/common'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost:5000/api/system/version'\n      interval: 2s\n      timeout: 10s\n      retries: 15\nvolumes:\n  fileflows_temp:\n  fileflows_configs:\n  fileflows_logs:\n  fileflows_common:\n",
       "exposure": [
         {
           "serviceName": "fileflows",
           "containerPort": 5000,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
     "firefox": {
       "slug": "firefox",
       "name": "Firefox",
-      "description": "Fast, private, and self-hosted secure browser for browsing without limits.",
+      "description": "Fast, private, and self-hosted secure browser for browsing without limits. Sign in as admin with the generated password. Reachable only from the server until you publish it.",
       "category": "productivity",
       "logo": "firefox",
       "documentation": "https://github.com/jlesage/docker-firefox",
-      "secrets": [],
-      "composeFile": "services:\n  firefox:\n    ports:\n      - \"20063:5800\"\n    image: jlesage/firefox\n    environment:\n      - FQDN_FIREFOX_5800=localhost:20063\n    volumes:\n      - 'firefox_config:/config'\n    healthcheck:\n      test:\n        - CMD\n        - wget\n        - '-q'\n        - '--spider'\n        - 'http://127.0.0.1:5800/'\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  firefox_config:\n",
+      "secrets": [
+        {
+          "key": "PASSWORD_FIREFOX",
+          "kind": "alnum",
+          "len": 32
+        }
+      ],
+      "composeFile": "services:\n  firefox:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20063\"\n        target: 5800\n    image: jlesage/firefox\n    environment:\n      - WEB_AUTHENTICATION=1\n      - WEB_AUTHENTICATION_ALLOW_INSECURE=1\n      - WEB_AUTHENTICATION_USERNAME=admin\n      - 'WEB_AUTHENTICATION_PASSWORD=${PASSWORD_FIREFOX}'\n      - FQDN_FIREFOX_5800=localhost:20063\n    volumes:\n      - 'firefox_config:/config'\n    healthcheck:\n      test:\n        - CMD\n        - wget\n        - '-q'\n        - '--spider'\n        - 'http://127.0.0.1:5800/favicon.ico'\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  firefox_config:\n",
       "exposure": [
         {
           "serviceName": "firefox",
           "containerPort": 5800,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -1852,18 +1867,19 @@
     "flipt": {
       "slug": "flipt",
       "name": "Flipt",
-      "description": "Flipt is a fully managed feature flag solution that enables you to keep your feature flags and remote config next to your code in Git.",
+      "description": "Flipt is a fully managed feature flag solution that enables you to keep your feature flags and remote config next to your code in Git. Reachable only from the server until you publish it.",
       "category": "developer",
       "logo": "flipt",
       "documentation": "https://docs.flipt.io/cloud/overview",
       "secrets": [],
-      "composeFile": "services:\n  flipt:\n    ports:\n      - \"20065:8080\"\n    image: 'docker.flipt.io/flipt/flipt:latest'\n    volumes:\n      - 'flipt-data:/var/opt/flipt'\n    environment:\n      - FQDN_FLIPT_8080=localhost:20065\n    healthcheck:\n      test:\n        - CMD\n        - wget\n        - '--spider'\n        - '--quiet'\n        - 'http://127.0.0.1:8080'\n      interval: 2s\n      timeout: 10s\n      retries: 15\nvolumes:\n  flipt-data:\n",
+      "composeFile": "services:\n  flipt:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20065\"\n        target: 8080\n    image: 'docker.flipt.io/flipt/flipt:latest'\n    volumes:\n      - 'flipt-data:/var/opt/flipt'\n    environment:\n      - FQDN_FLIPT_8080=localhost:20065\n    healthcheck:\n      test:\n        - CMD\n        - wget\n        - '--spider'\n        - '--quiet'\n        - 'http://127.0.0.1:8080'\n      interval: 2s\n      timeout: 10s\n      retries: 15\nvolumes:\n  flipt-data:\n",
       "exposure": [
         {
           "serviceName": "flipt",
           "containerPort": 8080,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -2115,8 +2131,14 @@
       "description": "Foundry Virtual Tabletop is a self-hosted & modern roleplaying platform",
       "category": "tools",
       "documentation": "https://foundryvtt.com/kb/",
-      "secrets": [],
-      "composeFile": "services:\n  foundryvtt:\n    ports:\n      - \"20073:30000\"\n    image: 'felddy/foundryvtt:release'\n    expose:\n      - 30000\n    environment:\n      - FQDN_FOUNDRY_30000=localhost:20073\n      - 'FOUNDRY_USERNAME=${FOUNDRY_USERNAME}'\n      - 'FOUNDRY_PASSWORD=${FOUNDRY_PASSWORD}'\n      - 'FOUNDRY_RELEASE_URL=${FOUNDRY_RELEASE_URL}'\n      - 'FOUNDRY_LICENSE_KEY=${FOUNDRY_LICENSE_KEY}'\n      - 'FOUNDRY_ADMIN_KEY=${FOUNDRY_ADMIN:-atropos}'\n      - 'FOUNDRY_HOSTNAME=${FOUNDRY_HOSTNAME}'\n      - 'FOUNDRY_ROUTE_PREFIX=${FOUNDRY_ROUTE_PREFIX}'\n      - 'FOUNDRY_PROXY_PORT=${FOUNDRY_PROXY_PORT:-80}'\n      - 'FOUNDRY_PROXY_SSL=${FOUNDRY_PROXY_SSL:-true}'\n      - 'FOUNDRY_AWS_CONFIG=${FOUNDRY_AWS_CONFIG}'\n      - 'FOUNDRY_LANGUAGE=${FOUNDRY_LANGUAGE:-en.core}'\n      - 'FOUNDRY_CSS_THEME=${FOUNDRY_CSS_THEME:-foundry}'\n      - 'FOUNDRY_MINIFY_STATIC_FILES=${FOUNDRY_MINIFY_STATIC_FILES:-true}'\n      - 'FOUNDRY_WORLD=${FOUNDRY_WORLD}'\n      - 'FOUNDRY_TELEMETRY=${FOUNDRY_TELEMETRY:-false}'\n      - 'TIMEZONE=${TIMEZONE:-UTC}'\n      - CONTAINER_CACHE=/data/container_cache\n    volumes:\n      -\n        type: bind\n        source: '${FOUNDRY_DATA:-/data/foundryvtt}'\n        target: /data\n        is_directory: true\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://127.0.0.1:30000'\n      timeout: 5s\n      interval: 30s\n      retries: 3\n",
+      "secrets": [
+        {
+          "key": "FOUNDRY_ADMIN",
+          "kind": "alnum",
+          "len": 32
+        }
+      ],
+      "composeFile": "services:\n  foundryvtt:\n    ports:\n      - \"20073:30000\"\n    image: 'felddy/foundryvtt:release'\n    expose:\n      - 30000\n    environment:\n      - FQDN_FOUNDRY_30000=localhost:20073\n      - 'FOUNDRY_USERNAME=${FOUNDRY_USERNAME}'\n      - 'FOUNDRY_PASSWORD=${FOUNDRY_PASSWORD}'\n      - 'FOUNDRY_RELEASE_URL=${FOUNDRY_RELEASE_URL}'\n      - 'FOUNDRY_LICENSE_KEY=${FOUNDRY_LICENSE_KEY}'\n      - 'FOUNDRY_ADMIN_KEY=${FOUNDRY_ADMIN}'\n      - 'FOUNDRY_HOSTNAME=${FOUNDRY_HOSTNAME}'\n      - 'FOUNDRY_ROUTE_PREFIX=${FOUNDRY_ROUTE_PREFIX}'\n      - 'FOUNDRY_PROXY_PORT=${FOUNDRY_PROXY_PORT:-80}'\n      - 'FOUNDRY_PROXY_SSL=${FOUNDRY_PROXY_SSL:-true}'\n      - 'FOUNDRY_AWS_CONFIG=${FOUNDRY_AWS_CONFIG}'\n      - 'FOUNDRY_LANGUAGE=${FOUNDRY_LANGUAGE:-en.core}'\n      - 'FOUNDRY_CSS_THEME=${FOUNDRY_CSS_THEME:-foundry}'\n      - 'FOUNDRY_MINIFY_STATIC_FILES=${FOUNDRY_MINIFY_STATIC_FILES:-true}'\n      - 'FOUNDRY_WORLD=${FOUNDRY_WORLD}'\n      - 'FOUNDRY_TELEMETRY=${FOUNDRY_TELEMETRY:-false}'\n      - 'TIMEZONE=${TIMEZONE:-UTC}'\n      - CONTAINER_CACHE=/data/container_cache\n    volumes:\n      -\n        type: bind\n        source: '${FOUNDRY_DATA:-/data/foundryvtt}'\n        target: /data\n        is_directory: true\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://127.0.0.1:30000'\n      timeout: 5s\n      interval: 30s\n      retries: 3\n",
       "exposure": [
         {
           "serviceName": "foundryvtt",
@@ -2498,18 +2520,19 @@
     "glances": {
       "slug": "glances",
       "name": "Glances",
-      "description": "An Eye on your system",
+      "description": "An Eye on your system. Reachable only from the server until you publish it.",
       "category": "monitoring",
       "logo": "glances",
       "documentation": "https://nicolargo.github.io/glances/",
       "secrets": [],
-      "composeFile": "services:\n  glances:\n    ports:\n      - \"20086:61208\"\n    image: 'nicolargo/glances:latest'\n    restart: unless-stopped\n    environment:\n      - GLANCES_OPT=-w\n      - FQDN_GLANCES_61208=localhost:20086\n    volumes:\n      - '/var/run/docker.sock:/var/run/docker.sock:ro'\n      - '/run/user/1000/podman/podman.sock:/run/user/1000/podman/podman.sock:ro'\n    pid: host\n    privileged: true\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost:61208'\n      interval: 2s\n      timeout: 10s\n      retries: 30\n",
+      "composeFile": "services:\n  glances:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20086\"\n        target: 61208\n    image: 'nicolargo/glances:latest'\n    restart: unless-stopped\n    environment:\n      - GLANCES_OPT=-w\n      - FQDN_GLANCES_61208=localhost:20086\n    volumes:\n      - '/var/run/docker.sock:/var/run/docker.sock:ro'\n      - '/run/user/1000/podman/podman.sock:/run/user/1000/podman/podman.sock:ro'\n    pid: host\n    privileged: true\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost:61208'\n      interval: 2s\n      timeout: 10s\n      retries: 30\n",
       "exposure": [
         {
           "serviceName": "glances",
           "containerPort": 61208,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -2550,7 +2573,7 @@
     "glpi": {
       "slug": "glpi",
       "name": "Glpi",
-      "description": "GLPI (Gestionnaire Libre de Parc Informatique) is a free, open-source IT Service Management (ITSM) platform used for IT asset management, helpdesk, and service desk operations.",
+      "description": "GLPI (Gestionnaire Libre de Parc Informatique) is a free, open-source IT Service Management (ITSM) platform used for IT asset management, helpdesk, and service desk operations. Change the initial password before you publish it. Reachable only from the server until you publish it.",
       "category": "tools",
       "logo": "glpi",
       "documentation": "https://help.glpi-project.org/documentation",
@@ -2571,13 +2594,14 @@
           "len": 32
         }
       ],
-      "composeFile": "services:\n  glpi:\n    ports:\n      - \"20088:80\"\n    image: 'glpi/glpi:11'\n    environment:\n      - FQDN_GLPI_80=localhost:20088\n      - GLPI_DB_HOST=glpi-db\n      - GLPI_DB_PORT=3306\n      - 'GLPI_DB_NAME=${MYSQL_DATABASE:-glpi-db}'\n      - 'GLPI_DB_USER=${USER_MYSQL}'\n      - 'GLPI_DB_PASSWORD=${PASSWORD_MYSQL}'\n    volumes:\n      - 'glpi-data:/var/glpi:rw'\n    depends_on:\n      glpi-db:\n        condition: service_healthy\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost/'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  glpi-db:\n    image: 'mysql:8'\n    volumes:\n      - 'mysql-data:/var/lib/mysql'\n    environment:\n      - 'MYSQL_ROOT_PASSWORD=${PASSWORD_ROOT}'\n      - 'MYSQL_DATABASE=${MYSQL_DATABASE:-glpi-db}'\n      - 'MYSQL_USER=${USER_MYSQL}'\n      - 'MYSQL_PASSWORD=${PASSWORD_MYSQL}'\n    healthcheck:\n      test:\n        - CMD\n        - mysqladmin\n        - ping\n        - '-h'\n        - 127.0.0.1\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  glpi-data:\n  mysql-data:\n",
+      "composeFile": "services:\n  glpi:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20088\"\n        target: 80\n    image: 'glpi/glpi:11'\n    environment:\n      - FQDN_GLPI_80=localhost:20088\n      - GLPI_DB_HOST=glpi-db\n      - GLPI_DB_PORT=3306\n      - 'GLPI_DB_NAME=${MYSQL_DATABASE:-glpi-db}'\n      - 'GLPI_DB_USER=${USER_MYSQL}'\n      - 'GLPI_DB_PASSWORD=${PASSWORD_MYSQL}'\n    volumes:\n      - 'glpi-data:/var/glpi:rw'\n    depends_on:\n      glpi-db:\n        condition: service_healthy\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost/'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  glpi-db:\n    image: 'mysql:8'\n    volumes:\n      - 'mysql-data:/var/lib/mysql'\n    environment:\n      - 'MYSQL_ROOT_PASSWORD=${PASSWORD_ROOT}'\n      - 'MYSQL_DATABASE=${MYSQL_DATABASE:-glpi-db}'\n      - 'MYSQL_USER=${USER_MYSQL}'\n      - 'MYSQL_PASSWORD=${PASSWORD_MYSQL}'\n    healthcheck:\n      test:\n        - CMD\n        - mysqladmin\n        - ping\n        - '-h'\n        - 127.0.0.1\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  glpi-data:\n  mysql-data:\n",
       "exposure": [
         {
           "serviceName": "glpi",
           "containerPort": 80,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -3383,17 +3407,18 @@
     "kuzzle": {
       "slug": "kuzzle",
       "name": "Kuzzle",
-      "description": "Kuzzle is a generic backend offering the basic building blocks common to every application.",
+      "description": "Kuzzle is a generic backend offering the basic building blocks common to every application. Reachable only from the server until you publish it.",
       "category": "developer",
       "documentation": "https://kuzzle.io",
       "secrets": [],
-      "composeFile": "services:\n  redis:\n    image: 'redis:7-alpine'\n    command: 'redis-server --appendonly yes'\n    volumes:\n      - 'elastic-redis-data:/data'\n    healthcheck:\n      test:\n        - CMD\n        - redis-cli\n        - ping\n      interval: 5s\n      timeout: 20s\n      retries: 10\n  elasticsearch:\n    image: 'kuzzleio/elasticsearch:7'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://127.0.0.1:9200'\n      interval: 2s\n      timeout: 2s\n      retries: 10\n    ulimits:\n      nofile: 65536\n  kuzzle:\n    ports:\n      - \"20118:7512\"\n    image: 'kuzzleio/kuzzle:latest'\n    environment:\n      - FQDN_KUZZLE_7512=localhost:20118\n      - 'kuzzle_services__storageEngine__client__node=http://elasticsearch:9200'\n      - kuzzle_services__storageEngine__commonMapping__dynamic=true\n      - kuzzle_services__internalCache__node__host=redis\n      - kuzzle_services__memoryStorage__node__host=redis\n      - kuzzle_server__protocols__mqtt__enabled=true\n      - kuzzle_server__protocols__mqtt__developmentMode=false\n      - kuzzle_limits__loginsPerSecond=50\n      - NODE_ENV=production\n      - 'DEBUG=${DEBUG:-kuzzle:cluster:sync}'\n      - 'DEBUG_DEPTH=${DEBUG_DEPTH:-0}'\n      - 'DEBUG_MAX_ARRAY_LENGTH=${DEBUG_MAX_ARRAY:-100}'\n      - 'DEBUG_EXPAND=${DEBUG_EXPAND:-off}'\n      - 'DEBUG_SHOW_HIDDEN={$DEBUG_SHOW_HIDDEN:-on}'\n      - 'DEBUG_COLORS=${DEBUG_COLORS:-on}'\n    cap_add:\n      - SYS_PTRACE\n    ulimits:\n      nofile: 65536\n    sysctls:\n      - net.core.somaxconn=8192\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://127.0.0.1:7512/_healthcheck'\n      timeout: 1s\n      interval: 2s\n      retries: 30\n    depends_on:\n      redis:\n        condition: service_healthy\n      elasticsearch:\n        condition: service_healthy\nvolumes:\n  elastic-redis-data:\n",
+      "composeFile": "services:\n  redis:\n    image: 'redis:7-alpine'\n    command: 'redis-server --appendonly yes'\n    volumes:\n      - 'elastic-redis-data:/data'\n    healthcheck:\n      test:\n        - CMD\n        - redis-cli\n        - ping\n      interval: 5s\n      timeout: 20s\n      retries: 10\n  elasticsearch:\n    image: 'kuzzleio/elasticsearch:7'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://127.0.0.1:9200'\n      interval: 2s\n      timeout: 2s\n      retries: 10\n    ulimits:\n      nofile: 65536\n  kuzzle:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20118\"\n        target: 7512\n    image: 'kuzzleio/kuzzle:latest'\n    environment:\n      - FQDN_KUZZLE_7512=localhost:20118\n      - 'kuzzle_services__storageEngine__client__node=http://elasticsearch:9200'\n      - kuzzle_services__storageEngine__commonMapping__dynamic=true\n      - kuzzle_services__internalCache__node__host=redis\n      - kuzzle_services__memoryStorage__node__host=redis\n      - kuzzle_server__protocols__mqtt__enabled=true\n      - kuzzle_server__protocols__mqtt__developmentMode=false\n      - kuzzle_limits__loginsPerSecond=50\n      - NODE_ENV=production\n      - 'DEBUG=${DEBUG:-kuzzle:cluster:sync}'\n      - 'DEBUG_DEPTH=${DEBUG_DEPTH:-0}'\n      - 'DEBUG_MAX_ARRAY_LENGTH=${DEBUG_MAX_ARRAY:-100}'\n      - 'DEBUG_EXPAND=${DEBUG_EXPAND:-off}'\n      - 'DEBUG_SHOW_HIDDEN={$DEBUG_SHOW_HIDDEN:-on}'\n      - 'DEBUG_COLORS=${DEBUG_COLORS:-on}'\n    cap_add:\n      - SYS_PTRACE\n    ulimits:\n      nofile: 65536\n    sysctls:\n      - net.core.somaxconn=8192\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://127.0.0.1:7512/_healthcheck'\n      timeout: 1s\n      interval: 2s\n      retries: 30\n    depends_on:\n      redis:\n        condition: service_healthy\n      elasticsearch:\n        condition: service_healthy\nvolumes:\n  elastic-redis-data:\n",
       "exposure": [
         {
           "serviceName": "kuzzle",
           "containerPort": 7512,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -3580,12 +3605,18 @@
     "libreoffice": {
       "slug": "libreoffice",
       "name": "Libreoffice",
-      "description": "LibreOffice is a free and powerful office suite.",
+      "description": "LibreOffice is a free and powerful office suite. Sign in as admin with the generated password.",
       "category": "productivity",
       "logo": "libreoffice",
       "documentation": "https://docs.linuxserver.io/images/docker-libreoffice/",
-      "secrets": [],
-      "composeFile": "services:\n  libreoffice:\n    ports:\n      - \"20123:3000\"\n    image: 'lscr.io/linuxserver/libreoffice:latest'\n    environment:\n      - FQDN_LIBREOFFICE_3000=localhost:20123\n      - 'PUID=${PUID:-1000}'\n      - 'PGID=${PGID:-1000}'\n      - 'TZ=${TZ:-Etc/UTC}'\n    volumes:\n      - 'libreoffice-config:/config'\n    healthcheck:\n      test:\n        - CMD\n        - wget\n        - '-q'\n        - '--spider'\n        - 'http://localhost:3000'\n      interval: 30s\n      timeout: 10s\n      retries: 3\nvolumes:\n  libreoffice-config:\n",
+      "secrets": [
+        {
+          "key": "PASSWORD_LIBREOFFICE",
+          "kind": "alnum",
+          "len": 32
+        }
+      ],
+      "composeFile": "services:\n  libreoffice:\n    ports:\n      - \"20123:3000\"\n    image: 'lscr.io/linuxserver/libreoffice:latest'\n    environment:\n      - CUSTOM_USER=admin\n      - 'PASSWORD=${PASSWORD_LIBREOFFICE}'\n      - FQDN_LIBREOFFICE_3000=localhost:20123\n      - 'PUID=${PUID:-1000}'\n      - 'PGID=${PGID:-1000}'\n      - 'TZ=${TZ:-Etc/UTC}'\n    volumes:\n      - 'libreoffice-config:/config'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-s'\n        - '-o'\n        - /dev/null\n        - 'http://localhost:3000'\n      interval: 30s\n      timeout: 10s\n      retries: 3\nvolumes:\n  libreoffice-config:\n",
       "exposure": [
         {
           "serviceName": "libreoffice",
@@ -3813,18 +3844,19 @@
     "mage-ai": {
       "slug": "mage-ai",
       "name": "Mage ai",
-      "description": "Build, run, and manage data pipelines for integrating and transforming data.",
+      "description": "Build, run, and manage data pipelines for integrating and transforming data. Reachable only from the server until you publish it.",
       "category": "automation",
       "logo": "mage-ai",
       "documentation": "https://docs.mage.ai",
       "secrets": [],
-      "composeFile": "services:\n  mage-ai:\n    ports:\n      - \"20132:6789\"\n    image: 'mageai/mageai:0.9.78'\n    command: 'mage start default_project'\n    environment:\n      - FQDN_MAGEAI_6789=localhost:20132\n      - PROJECT_NAME=default_project\n      - USER_CODE_PATH=/home/src/default_project\n      - ENV=production\n    volumes:\n      - 'mageai_data:/home/src/'\n    restart: unless-stopped\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-s'\n        - '-f'\n        - '-o'\n        - /dev/null\n        - 'http://127.0.0.1:6789'\n      interval: 30s\n      timeout: 10s\n      retries: 5\nvolumes:\n  mageai_data:\n",
+      "composeFile": "services:\n  mage-ai:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20132\"\n        target: 6789\n    image: 'mageai/mageai:0.9.78'\n    command: 'mage start default_project'\n    environment:\n      - FQDN_MAGEAI_6789=localhost:20132\n      - PROJECT_NAME=default_project\n      - USER_CODE_PATH=/home/src/default_project\n      - ENV=production\n    volumes:\n      - 'mageai_data:/home/src/'\n    restart: unless-stopped\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-s'\n        - '-f'\n        - '-o'\n        - /dev/null\n        - 'http://127.0.0.1:6789'\n      interval: 30s\n      timeout: 10s\n      retries: 5\nvolumes:\n  mageai_data:\n",
       "exposure": [
         {
           "serviceName": "mage-ai",
           "containerPort": 6789,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -3961,7 +3993,7 @@
       "logo": "mealie",
       "documentation": "https://docs.mealie.io/",
       "secrets": [],
-      "composeFile": "services:\n  mealie:\n    ports:\n      - \"20137:9000\"\n    image: 'ghcr.io/mealie-recipes/mealie:3.17.0'\n    environment:\n      - FQDN_MEALIE_9000=localhost:20137\n      - 'ALLOW_SIGNUP=${ALLOW_SIGNUP:-true}'\n      - 'PUID=${PUID:-1000}'\n      - 'PGID=${PGID:-1000}'\n      - 'TZ=${TZ:-Europe/Berlin}'\n      - 'MAX_WORKERS=${MAX_WORKERS:-1}'\n      - 'WEB_CONCURRENCY=${WEB_CONCURRENCY:-1}'\n    volumes:\n      - 'mealie_data:/app/data'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - \"bash -c ':> /dev/tcp/127.0.0.1/9000' || exit 1\"\n      interval: 5s\n      timeout: 10s\n      retries: 5\nvolumes:\n  mealie_data:\n",
+      "composeFile": "services:\n  mealie:\n    ports:\n      - \"20137:9000\"\n    image: 'ghcr.io/mealie-recipes/mealie:3.17.0'\n    environment:\n      - FQDN_MEALIE_9000=localhost:20137\n      - 'ALLOW_SIGNUP=${ALLOW_SIGNUP:-false}'\n      - 'PUID=${PUID:-1000}'\n      - 'PGID=${PGID:-1000}'\n      - 'TZ=${TZ:-Europe/Berlin}'\n      - 'MAX_WORKERS=${MAX_WORKERS:-1}'\n      - 'WEB_CONCURRENCY=${WEB_CONCURRENCY:-1}'\n    volumes:\n      - 'mealie_data:/app/data'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - \"bash -c ':> /dev/tcp/127.0.0.1/9000' || exit 1\"\n      interval: 5s\n      timeout: 10s\n      retries: 5\nvolumes:\n  mealie_data:\n",
       "exposure": [
         {
           "serviceName": "mealie",
@@ -4096,18 +4128,19 @@
     "metube": {
       "slug": "metube",
       "name": "Metube",
-      "description": "A web GUI for youtube-dl with playlist support. It enables you to effortlessly download videos from YouTube and dozens of other sites.",
+      "description": "A web GUI for youtube-dl with playlist support. It enables you to effortlessly download videos from YouTube and dozens of other sites. Reachable only from the server until you publish it.",
       "category": "media",
       "logo": "metube",
       "documentation": "https://github.com/alexta69/metube",
       "secrets": [],
-      "composeFile": "services:\n  metube:\n    ports:\n      - \"20143:8081\"\n    image: 'ghcr.io/alexta69/metube:latest'\n    environment:\n      - FQDN_METUBE_8081=localhost:20143\n      - UID=1000\n      - GID=1000\n    volumes:\n      - 'metube-downloads:/downloads'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://127.0.0.1:8081'\n      interval: 2s\n      timeout: 10s\n      retries: 15\nvolumes:\n  metube-downloads:\n",
+      "composeFile": "services:\n  metube:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20143\"\n        target: 8081\n    image: 'ghcr.io/alexta69/metube:latest'\n    environment:\n      - FQDN_METUBE_8081=localhost:20143\n      - UID=1000\n      - GID=1000\n    volumes:\n      - 'metube-downloads:/downloads'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://127.0.0.1:8081'\n      interval: 2s\n      timeout: 10s\n      retries: 15\nvolumes:\n  metube-downloads:\n",
       "exposure": [
         {
           "serviceName": "metube",
           "containerPort": 8081,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -4300,7 +4333,7 @@
           "len": 32
         }
       ],
-      "composeFile": "services:\n  mosquitto:\n    ports:\n      - \"20149:1883\"\n    image: eclipse-mosquitto\n    environment:\n      - FQDN_MOSQUITTO_1883=localhost:20149\n      - 'MQTT_USERNAME=${USER_MOSQUITTO}'\n      - 'MQTT_PASSWORD=${PASSWORD_MOSQUITTO}'\n      - 'REQUIRE_CERTIFICATE=${REQUIRE_CERTIFICATE:-false}'\n      - 'ALLOW_ANONYMOUS=${ALLOW_ANONYMOUS:-true}'\n    volumes:\n      - './mosquitto/config:/mosquitto/config'\n      - './certs:/certs'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n    entrypoint: \"sh -c \\\" if [ '$REQUIRE_CERTIFICATE' = 'true' ]; then echo 'listener 8883' > /mosquitto/config/mosquitto.conf && echo 'cafile /certs/ca.crt' >> /mosquitto/config/mosquitto.conf && echo 'certfile /certs/server.crt' >> /mosquitto/config/mosquitto.conf && echo 'keyfile  /certs/server.key' >> /mosquitto/config/mosquitto.conf; else echo 'listener 1883' > /mosquitto/config/mosquitto.conf; fi && echo 'require_certificate '$REQUIRE_CERTIFICATE >> /mosquitto/config/mosquitto.conf && echo 'allow_anonymous '$ALLOW_ANONYMOUS >> /mosquitto/config/mosquitto.conf; if [ -n '$USER_MOSQUITTO' ] && [ -n '$PASSWORD_MOSQUITTO' ]; then echo 'password_file /mosquitto/config/passwords' >> /mosquitto/config/mosquitto.conf && touch /mosquitto/config/passwords && chmod 0700 /mosquitto/config/passwords && chown root:root /mosquitto/config/passwords && mosquitto_passwd -b -c /mosquitto/config/passwords $USER_MOSQUITTO $PASSWORD_MOSQUITTO && chown mosquitto:mosquitto /mosquitto/config/passwords; fi && exec mosquitto -c /mosquitto/config/mosquitto.conf \\\"\"\n",
+      "composeFile": "services:\n  mosquitto:\n    ports:\n      - \"20149:1883\"\n    image: eclipse-mosquitto\n    environment:\n      - FQDN_MOSQUITTO_1883=localhost:20149\n      - 'MQTT_USERNAME=${USER_MOSQUITTO}'\n      - 'MQTT_PASSWORD=${PASSWORD_MOSQUITTO}'\n      - 'REQUIRE_CERTIFICATE=${REQUIRE_CERTIFICATE:-false}'\n      - 'ALLOW_ANONYMOUS=${ALLOW_ANONYMOUS:-false}'\n    volumes:\n      - './mosquitto/config:/mosquitto/config'\n      - './certs:/certs'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n    entrypoint: \"sh -c \\\" if [ '${REQUIRE_CERTIFICATE:-false}' = 'true' ]; then echo 'listener 8883' > /mosquitto/config/mosquitto.conf && echo 'cafile /certs/ca.crt' >> /mosquitto/config/mosquitto.conf && echo 'certfile /certs/server.crt' >> /mosquitto/config/mosquitto.conf && echo 'keyfile  /certs/server.key' >> /mosquitto/config/mosquitto.conf; else echo 'listener 1883' > /mosquitto/config/mosquitto.conf; fi && echo 'require_certificate '${REQUIRE_CERTIFICATE:-false} >> /mosquitto/config/mosquitto.conf && echo 'allow_anonymous '${ALLOW_ANONYMOUS:-false} >> /mosquitto/config/mosquitto.conf; if [ -n '$USER_MOSQUITTO' ] && [ -n '$PASSWORD_MOSQUITTO' ]; then echo 'password_file /mosquitto/config/passwords' >> /mosquitto/config/mosquitto.conf && touch /mosquitto/config/passwords && chmod 0700 /mosquitto/config/passwords && chown root:root /mosquitto/config/passwords && mosquitto_passwd -b -c /mosquitto/config/passwords $USER_MOSQUITTO $PASSWORD_MOSQUITTO && chown mosquitto:mosquitto /mosquitto/config/passwords; fi && exec mosquitto -c /mosquitto/config/mosquitto.conf \\\"\"\n",
       "exposure": [
         {
           "serviceName": "mosquitto",
@@ -4623,12 +4656,12 @@
     "nexus-arm": {
       "slug": "nexus-arm",
       "name": "Nexus arm",
-      "description": "Open source Universal Repository Manager (ARM version, community edition), default credentials: admin/admin123",
+      "description": "Open source Universal Repository Manager (ARM version, community edition), sign in as admin with the password in /nexus-data/admin.password",
       "category": "developer",
       "logo": "nexus-arm",
       "documentation": "https://help.sonatype.com/en/sonatype-nexus-repository.html",
       "secrets": [],
-      "composeFile": "services:\n  nexus:\n    ports:\n      - \"20161:8081\"\n    image: sonatypecommunity/nexus3\n    environment:\n      - FQDN_NEXUS_8081=localhost:20161\n      - NEXUS_SECURITY_RANDOMPASSWORD=false\n      - 'INSTALL4J_ADD_VM_PARAMS=-Xms2703m -Xmx2703m -XX:MaxDirectMemorySize=2703m -Djava.util.prefs.userRoot=/nexus-data/javaprefs'\n    volumes:\n      - 'nexus_data:/nexus-data'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost:8081/service/rest/v1/status'\n      interval: 10s\n      timeout: 10s\n      retries: 3\n      start_period: 60s\nvolumes:\n  nexus_data:\n",
+      "composeFile": "services:\n  nexus:\n    ports:\n      - \"20161:8081\"\n    image: sonatypecommunity/nexus3\n    environment:\n      - FQDN_NEXUS_8081=localhost:20161\n      - NEXUS_SECURITY_RANDOMPASSWORD=true\n      - 'INSTALL4J_ADD_VM_PARAMS=-Xms2703m -Xmx2703m -XX:MaxDirectMemorySize=2703m -Djava.util.prefs.userRoot=/nexus-data/javaprefs'\n    volumes:\n      - 'nexus_data:/nexus-data'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost:8081/service/rest/v1/status'\n      interval: 10s\n      timeout: 10s\n      retries: 3\n      start_period: 60s\nvolumes:\n  nexus_data:\n",
       "exposure": [
         {
           "serviceName": "nexus",
@@ -4641,12 +4674,12 @@
     "nexus": {
       "slug": "nexus",
       "name": "Nexus",
-      "description": "Open source Universal Repository Manager (x86_64 version, official), default credentials: admin/admin123",
+      "description": "Open source Universal Repository Manager (x86_64 version, official), sign in as admin with the password in /nexus-data/admin.password",
       "category": "developer",
       "logo": "nexus",
       "documentation": "https://help.sonatype.com/en/sonatype-nexus-repository.html",
       "secrets": [],
-      "composeFile": "services:\n  nexus:\n    ports:\n      - \"20162:8081\"\n    image: sonatype/nexus3\n    platform: linux/amd64\n    environment:\n      - FQDN_NEXUS_8081=localhost:20162\n      - 'NEXUS_SECURITY_RANDOMPASSWORD=${NEXUS_SECURITY_RANDOMPASSWORD:-false}'\n      - 'INSTALL4J_ADD_VM_PARAMS=-Xms2703m -Xmx2703m -XX:MaxDirectMemorySize=2703m -Djava.util.prefs.userRoot=/nexus-data/javaprefs'\n    volumes:\n      - 'nexus_data:/nexus-data'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost:8081/service/rest/v1/status'\n      interval: 10s\n      timeout: 10s\n      retries: 3\n      start_period: 60s\nvolumes:\n  nexus_data:\n",
+      "composeFile": "services:\n  nexus:\n    ports:\n      - \"20162:8081\"\n    image: sonatype/nexus3\n    platform: linux/amd64\n    environment:\n      - FQDN_NEXUS_8081=localhost:20162\n      - 'NEXUS_SECURITY_RANDOMPASSWORD=${NEXUS_SECURITY_RANDOMPASSWORD:-true}'\n      - 'INSTALL4J_ADD_VM_PARAMS=-Xms2703m -Xmx2703m -XX:MaxDirectMemorySize=2703m -Djava.util.prefs.userRoot=/nexus-data/javaprefs'\n    volumes:\n      - 'nexus_data:/nexus-data'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost:8081/service/rest/v1/status'\n      interval: 10s\n      timeout: 10s\n      retries: 3\n      start_period: 60s\nvolumes:\n  nexus_data:\n",
       "exposure": [
         {
           "serviceName": "nexus",
@@ -4727,7 +4760,7 @@
     "nocobase": {
       "slug": "nocobase",
       "name": "Nocobase",
-      "description": "NocoBase is the most extensible AI-powered no-code/low-code platform.",
+      "description": "NocoBase is the most extensible AI-powered no-code/low-code platform. Change the initial password before you publish it. Reachable only from the server until you publish it.",
       "category": "automation",
       "documentation": "https://docs.nocobase.com/",
       "secrets": [
@@ -4747,13 +4780,14 @@
           "len": 32
         }
       ],
-      "composeFile": "services:\n  nocobase:\n    ports:\n      - \"20165:13000\"\n    image: 'nocobase/nocobase:1.9.33'\n    environment:\n      - FQDN_NOCOBASE_13000=localhost:20165\n      - 'APP_KEY=${BASE64_64_APPKEY}'\n      - DB_DIALECT=postgres\n      - DB_HOST=postgres\n      - DB_PORT=5432\n      - 'DB_DATABASE=${POSTGRES_DB:-nocobase-db}'\n      - DB_USER=$USER_POSTGRES\n      - DB_PASSWORD=$PASSWORD_POSTGRES\n    volumes:\n      - 'nocobase-storage:/app/nocobase/storage'\n    depends_on:\n      postgres:\n        condition: service_healthy\n  postgres:\n    image: 'postgres:17-alpine'\n    environment:\n      - 'POSTGRES_USER=${USER_POSTGRES}'\n      - 'POSTGRES_PASSWORD=${PASSWORD_POSTGRES}'\n      - 'POSTGRES_DB=${POSTGRES_DB:-nocobase-db}'\n    volumes:\n      - 'postgres-data:/var/lib/postgresql/data'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}'\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  nocobase-storage:\n  postgres-data:\n",
+      "composeFile": "services:\n  nocobase:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20165\"\n        target: 13000\n    image: 'nocobase/nocobase:1.9.33'\n    environment:\n      - FQDN_NOCOBASE_13000=localhost:20165\n      - 'APP_KEY=${BASE64_64_APPKEY}'\n      - DB_DIALECT=postgres\n      - DB_HOST=postgres\n      - DB_PORT=5432\n      - 'DB_DATABASE=${POSTGRES_DB:-nocobase-db}'\n      - DB_USER=$USER_POSTGRES\n      - DB_PASSWORD=$PASSWORD_POSTGRES\n    volumes:\n      - 'nocobase-storage:/app/nocobase/storage'\n    depends_on:\n      postgres:\n        condition: service_healthy\n  postgres:\n    image: 'postgres:17-alpine'\n    environment:\n      - 'POSTGRES_USER=${USER_POSTGRES}'\n      - 'POSTGRES_PASSWORD=${PASSWORD_POSTGRES}'\n      - 'POSTGRES_DB=${POSTGRES_DB:-nocobase-db}'\n    volumes:\n      - 'postgres-data:/var/lib/postgresql/data'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}'\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  nocobase-storage:\n  postgres-data:\n",
       "exposure": [
         {
           "serviceName": "nocobase",
           "containerPort": 13000,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -5762,7 +5796,7 @@
     "prefect": {
       "slug": "prefect",
       "name": "Prefect",
-      "description": "Prefect is an orchestration and observability platform that empowers developers to build and scale workflows quickly.",
+      "description": "Prefect is an orchestration and observability platform that empowers developers to build and scale workflows quickly. Reachable only from the server until you publish it.",
       "category": "automation",
       "documentation": "https://www.prefect.io/",
       "secrets": [
@@ -5782,13 +5816,14 @@
           "len": 32
         }
       ],
-      "composeFile": "services:\n  prefect:\n    ports:\n      - \"20200:4200\"\n    image: 'prefecthq/prefect:3-latest'\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    environment:\n      - FQDN_PREFECT_4200=localhost:20200\n      - 'PREFECT_API_URL=localhost:20200/api'\n      - 'PREFECT_API_DATABASE_CONNECTION_URL=postgresql+asyncpg://${USER_POSTGRES}:${PASSWORD_POSTGRES}@postgresql:5432/${POSTGRES_DB:-prefect}'\n      - 'PREFECT_API_KEY=${PASSWORD_APIKEY}'\n      - 'PREFECT_EXPERIMENTAL_WARN=${PREFECT_EXPERIMENTAL_WARN:-false}'\n      - 'PREFECT_EXPERIMENTAL_ENABLE_SCHEDULE_CONCURRENCY=${PREFECT_EXPERIMENTAL_ENABLE_SCHEDULE_CONCURRENCY:-false}'\n      - 'PREFECT_RUNNER_SERVER_ENABLE=${PREFECT_RUNNER_SERVER_ENABLE:-false}'\n      - 'PREFECT_DEFAULT_WORK_POOL_NAME=${DEFAULT_POOL_NAME:-default}'\n    command:\n      - prefect\n      - server\n      - start\n      - '--host'\n      - 0.0.0.0\n      - '--port'\n      - '4200'\n    healthcheck:\n      test:\n        - CMD\n        - python\n        - '-c'\n        - \"import requests as r;r.get('http://127.0.0.1:4200/api/health').raise_for_status()\"\n      interval: 5s\n      timeout: 5s\n      retries: 3\n  postgresql:\n    image: 'postgres:16-alpine'\n    volumes:\n      - 'pg-data:/var/lib/postgresql/data'\n    environment:\n      - POSTGRES_USER=$USER_POSTGRES\n      - POSTGRES_PASSWORD=$PASSWORD_POSTGRES\n      - 'POSTGRES_DB=${POSTGRES_DB:-prefect}'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}'\n      interval: 5s\n      timeout: 5s\n      retries: 3\n  agent:\n    image: 'prefecthq/prefect:3-python3.12'\n    depends_on:\n      prefect:\n        condition: service_healthy\n    entrypoint:\n      - /opt/prefect/entrypoint.sh\n      - prefect\n      - worker\n      - start\n      - '--pool=${DEFAULT_POOL_NAME}'\n      - '--with-healthcheck'\n      - '--name=${DEFAULT_WORKER_NAME}'\n      - '--limit=${DEFAULT_POOL_LIMIT}'\n    environment:\n      - 'PREFECT_API_URL=http://prefect:4200/api'\n      - 'PREFECT_API_KEY=${PASSWORD_APIKEY}'\n      - 'DEFAULT_POOL_NAME=${DEFAULT_POOL_NAME:-default}'\n      - 'DEFAULT_POOL_LIMIT=${DEFAULT_POOL_LIMIT:-1}'\n      - 'DEFAULT_WORKER_NAME=${DEFAULT_WORKER_NAME:-worker1}'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - pwd\n      interval: 5s\n      timeout: 5s\n      retries: 3\nvolumes:\n  pg-data:\n",
+      "composeFile": "services:\n  prefect:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20200\"\n        target: 4200\n    image: 'prefecthq/prefect:3-latest'\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    environment:\n      - FQDN_PREFECT_4200=localhost:20200\n      - 'PREFECT_API_URL=localhost:20200/api'\n      - 'PREFECT_API_DATABASE_CONNECTION_URL=postgresql+asyncpg://${USER_POSTGRES}:${PASSWORD_POSTGRES}@postgresql:5432/${POSTGRES_DB:-prefect}'\n      - 'PREFECT_API_KEY=${PASSWORD_APIKEY}'\n      - 'PREFECT_EXPERIMENTAL_WARN=${PREFECT_EXPERIMENTAL_WARN:-false}'\n      - 'PREFECT_EXPERIMENTAL_ENABLE_SCHEDULE_CONCURRENCY=${PREFECT_EXPERIMENTAL_ENABLE_SCHEDULE_CONCURRENCY:-false}'\n      - 'PREFECT_RUNNER_SERVER_ENABLE=${PREFECT_RUNNER_SERVER_ENABLE:-false}'\n      - 'PREFECT_DEFAULT_WORK_POOL_NAME=${DEFAULT_POOL_NAME:-default}'\n    command:\n      - prefect\n      - server\n      - start\n      - '--host'\n      - 0.0.0.0\n      - '--port'\n      - '4200'\n    healthcheck:\n      test:\n        - CMD\n        - python\n        - '-c'\n        - \"import requests as r;r.get('http://127.0.0.1:4200/api/health').raise_for_status()\"\n      interval: 5s\n      timeout: 5s\n      retries: 3\n  postgresql:\n    image: 'postgres:16-alpine'\n    volumes:\n      - 'pg-data:/var/lib/postgresql/data'\n    environment:\n      - POSTGRES_USER=$USER_POSTGRES\n      - POSTGRES_PASSWORD=$PASSWORD_POSTGRES\n      - 'POSTGRES_DB=${POSTGRES_DB:-prefect}'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}'\n      interval: 5s\n      timeout: 5s\n      retries: 3\n  agent:\n    image: 'prefecthq/prefect:3-python3.12'\n    depends_on:\n      prefect:\n        condition: service_healthy\n    entrypoint:\n      - /opt/prefect/entrypoint.sh\n      - prefect\n      - worker\n      - start\n      - '--pool=${DEFAULT_POOL_NAME}'\n      - '--with-healthcheck'\n      - '--name=${DEFAULT_WORKER_NAME}'\n      - '--limit=${DEFAULT_POOL_LIMIT}'\n    environment:\n      - 'PREFECT_API_URL=http://prefect:4200/api'\n      - 'PREFECT_API_KEY=${PASSWORD_APIKEY}'\n      - 'DEFAULT_POOL_NAME=${DEFAULT_POOL_NAME:-default}'\n      - 'DEFAULT_POOL_LIMIT=${DEFAULT_POOL_LIMIT:-1}'\n      - 'DEFAULT_WORKER_NAME=${DEFAULT_WORKER_NAME:-worker1}'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - pwd\n      interval: 5s\n      timeout: 5s\n      retries: 3\nvolumes:\n  pg-data:\n",
       "exposure": [
         {
           "serviceName": "prefect",
           "containerPort": 4200,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -5996,7 +6031,7 @@
     "redis-insight": {
       "slug": "redis-insight",
       "name": "Redis Insight",
-      "description": "Redis Insight lets you do both GUI- and CLI-based interactions in a fully-featured desktop GUI client.",
+      "description": "Redis Insight lets you do both GUI- and CLI-based interactions in a fully-featured desktop GUI client. Reachable only from the server until you publish it.",
       "category": "monitoring",
       "documentation": "https://redis.io/docs/latest/operate/redisinsight/",
       "secrets": [
@@ -6006,13 +6041,14 @@
           "len": 32
         }
       ],
-      "composeFile": "services:\n  redisinsight:\n    ports:\n      - \"20210:5540\"\n    image: 'redis/redisinsight:2.70'\n    environment:\n      - FQDN_REDISINSIGHT_5540=localhost:20210\n      - RI_APP_HOST=0.0.0.0\n      - RI_APP_PORT=5540\n      - 'RI_ENCRYPTION_KEY=${PASSWORD_RI_ENCRYPTION_KEY}'\n      - 'RI_LOG_LEVEL=${RI_LOG_LEVEL:-info}'\n      - 'RI_FILES_LOGGER=${RI_FILES_LOGGER:-true}'\n      - 'RI_STDOUT_LOGGER=${RI_STDOUT_LOGGER:-true}'\n    volumes:\n      - 'redis_insight_data:/data'\n    healthcheck:\n      test:\n        - CMD\n        - wget\n        - '--spider'\n        - 'http://0.0.0.0:5540/api/health'\n      interval: 10s\n      retries: 3\n      timeout: 10s\n      start_period: 10s\nvolumes:\n  redis_insight_data:\n",
+      "composeFile": "services:\n  redisinsight:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20210\"\n        target: 5540\n    image: 'redis/redisinsight:2.70'\n    environment:\n      - FQDN_REDISINSIGHT_5540=localhost:20210\n      - RI_APP_HOST=0.0.0.0\n      - RI_APP_PORT=5540\n      - 'RI_ENCRYPTION_KEY=${PASSWORD_RI_ENCRYPTION_KEY}'\n      - 'RI_LOG_LEVEL=${RI_LOG_LEVEL:-info}'\n      - 'RI_FILES_LOGGER=${RI_FILES_LOGGER:-true}'\n      - 'RI_STDOUT_LOGGER=${RI_STDOUT_LOGGER:-true}'\n    volumes:\n      - 'redis_insight_data:/data'\n    healthcheck:\n      test:\n        - CMD\n        - wget\n        - '--spider'\n        - 'http://0.0.0.0:5540/api/health'\n      interval: 10s\n      retries: 3\n      timeout: 10s\n      start_period: 10s\nvolumes:\n  redis_insight_data:\n",
       "exposure": [
         {
           "serviceName": "redisinsight",
           "containerPort": 5540,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -6472,17 +6508,18 @@
     "spacebot": {
       "slug": "spacebot",
       "name": "Spacebot",
-      "description": "An agentic AI system with specialized processes for thinking, working, and remembering.",
+      "description": "An agentic AI system with specialized processes for thinking, working, and remembering. Reachable only from the server until you publish it.",
       "category": "ai",
       "documentation": "https://docs.spacebot.sh/docker",
       "secrets": [],
-      "composeFile": "services:\n  spacebot:\n    ports:\n      - \"20228:19898\"\n    image: 'ghcr.io/spacedriveapp/spacebot:full'\n    environment:\n      - FQDN_SPACEBOT_19898=localhost:20228\n      - 'ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}'\n      - 'OPENAI_API_KEY=${OPENAI_API_KEY}'\n      - 'OPENROUTER_API_KEY=${OPENROUTER_API_KEY}'\n      - 'DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN}'\n      - 'SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN}'\n      - 'SLACK_APP_TOKEN=${SLACK_APP_TOKEN}'\n      - 'BRAVE_SEARCH_API_KEY=${BRAVE_SEARCH_API_KEY}'\n      - 'SPACEBOT_CHANNEL_MODEL=${SPACEBOT_CHANNEL_MODEL}'\n      - 'SPACEBOT_WORKER_MODEL=${SPACEBOT_WORKER_MODEL}'\n    volumes:\n      - 'spacebot-data:/data'\n    security_opt:\n      - seccomp=unconfined\n    shm_size: 1g\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-sf'\n        - 'http://localhost:19898/api/health'\n      interval: 30s\n      timeout: 5s\n      retries: 3\nvolumes:\n  spacebot-data:\n",
+      "composeFile": "services:\n  spacebot:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20228\"\n        target: 19898\n    image: 'ghcr.io/spacedriveapp/spacebot:full'\n    environment:\n      - FQDN_SPACEBOT_19898=localhost:20228\n      - 'ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}'\n      - 'OPENAI_API_KEY=${OPENAI_API_KEY}'\n      - 'OPENROUTER_API_KEY=${OPENROUTER_API_KEY}'\n      - 'DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN}'\n      - 'SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN}'\n      - 'SLACK_APP_TOKEN=${SLACK_APP_TOKEN}'\n      - 'BRAVE_SEARCH_API_KEY=${BRAVE_SEARCH_API_KEY}'\n      - 'SPACEBOT_CHANNEL_MODEL=${SPACEBOT_CHANNEL_MODEL}'\n      - 'SPACEBOT_WORKER_MODEL=${SPACEBOT_WORKER_MODEL}'\n    volumes:\n      - 'spacebot-data:/data'\n    security_opt:\n      - seccomp=unconfined\n    shm_size: 1g\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-sf'\n        - 'http://localhost:19898/api/health'\n      interval: 30s\n      timeout: 5s\n      retries: 3\nvolumes:\n  spacebot-data:\n",
       "exposure": [
         {
           "serviceName": "spacebot",
           "containerPort": 19898,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -6603,7 +6640,7 @@
     "supertokens-with-mysql": {
       "slug": "supertokens-with-mysql",
       "name": "Supertokens With Mysql",
-      "description": "An open-source authentication solution that simplifies the implementation of secure user authentication and session management for web and mobile applications.",
+      "description": "An open-source authentication solution that simplifies the implementation of secure user authentication and session management for web and mobile applications. Reachable only from the server until you publish it.",
       "category": "security",
       "logo": "supertokens-with-mysql",
       "documentation": "https://supertokens.com/docs/guides",
@@ -6617,22 +6654,28 @@
           "key": "PASSWORD_MYSQL",
           "kind": "alnum",
           "len": 32
+        },
+        {
+          "key": "API_KEYS",
+          "kind": "alnum",
+          "len": 32
         }
       ],
-      "composeFile": "services:\n  supertokens:\n    ports:\n      - \"20233:3567\"\n    image: 'registry.supertokens.io/supertokens/supertokens-mysql:latest'\n    depends_on:\n      mysql:\n        condition: service_healthy\n    environment:\n      - FQDN_SUPERTOKENS_3567=localhost:20233\n      - 'API_KEYS=${API_KEYS:-}'\n      - 'MYSQL_CONNECTION_URI=mysql://$USER_MYSQL:$PASSWORD_MYSQL@mysql:3306/${MYSQL_DATABASE:-supertokens}'\n    healthcheck:\n      test: \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/3567 && echo -e \\\"GET /hello HTTP/1.1\\\\r\\\\nhost: 127.0.0.1:3567\\\\r\\\\nConnection: close\\\\r\\\\n\\\\r\\\\n\\\" >&3 && cat <&3 | grep \\\"Hello\\\"'\\n\"\n      interval: 10s\n      timeout: 5s\n      retries: 5\n  mysql:\n    image: 'mysql:latest'\n    environment:\n      - MYSQL_ROOT_PASSWORD=$PASSWORD_MYSQL\n      - MYSQL_USER=$USER_MYSQL\n      - MYSQL_PASSWORD=$PASSWORD_MYSQL\n      - 'MYSQL_DATABASE=${MYSQL_DATABASE:-supertokens}'\n    volumes:\n      - 'supertokens-mysql-data:/var/lib/mysql'\n    healthcheck:\n      test:\n        - CMD\n        - mysqladmin\n        - ping\n        - '-h'\n        - localhost\n      timeout: 20s\n      retries: 10\nvolumes:\n  supertokens-mysql-data:\n",
+      "composeFile": "services:\n  supertokens:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20233\"\n        target: 3567\n    image: 'registry.supertokens.io/supertokens/supertokens-mysql:latest'\n    depends_on:\n      mysql:\n        condition: service_healthy\n    environment:\n      - FQDN_SUPERTOKENS_3567=localhost:20233\n      - 'API_KEYS=${API_KEYS}'\n      - 'MYSQL_CONNECTION_URI=mysql://$USER_MYSQL:$PASSWORD_MYSQL@mysql:3306/${MYSQL_DATABASE:-supertokens}'\n    healthcheck:\n      test: \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/3567 && echo -e \\\"GET /hello HTTP/1.1\\\\r\\\\nhost: 127.0.0.1:3567\\\\r\\\\nConnection: close\\\\r\\\\n\\\\r\\\\n\\\" >&3 && cat <&3 | grep \\\"Hello\\\"'\\n\"\n      interval: 10s\n      timeout: 5s\n      retries: 5\n  mysql:\n    image: 'mysql:latest'\n    environment:\n      - MYSQL_ROOT_PASSWORD=$PASSWORD_MYSQL\n      - MYSQL_USER=$USER_MYSQL\n      - MYSQL_PASSWORD=$PASSWORD_MYSQL\n      - 'MYSQL_DATABASE=${MYSQL_DATABASE:-supertokens}'\n    volumes:\n      - 'supertokens-mysql-data:/var/lib/mysql'\n    healthcheck:\n      test:\n        - CMD\n        - mysqladmin\n        - ping\n        - '-h'\n        - localhost\n      timeout: 20s\n      retries: 10\nvolumes:\n  supertokens-mysql-data:\n",
       "exposure": [
         {
           "serviceName": "supertokens",
           "containerPort": 3567,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
     "supertokens-with-postgresql": {
       "slug": "supertokens-with-postgresql",
       "name": "Supertokens With Postgresql",
-      "description": "An open-source authentication solution that simplifies the implementation of secure user authentication and session management for web and mobile applications.",
+      "description": "An open-source authentication solution that simplifies the implementation of secure user authentication and session management for web and mobile applications. Reachable only from the server until you publish it.",
       "category": "security",
       "logo": "supertokens-with-postgresql",
       "documentation": "https://supertokens.com/docs/guides",
@@ -6646,15 +6689,21 @@
           "key": "PASSWORD_POSTGRESQL",
           "kind": "alnum",
           "len": 32
+        },
+        {
+          "key": "API_KEYS",
+          "kind": "alnum",
+          "len": 32
         }
       ],
-      "composeFile": "services:\n  supertokens:\n    ports:\n      - \"20234:3567\"\n    image: 'registry.supertokens.io/supertokens/supertokens-postgresql:latest'\n    depends_on:\n      postgres:\n        condition: service_healthy\n    environment:\n      - FQDN_SUPERTOKENS_3567=localhost:20234\n      - 'API_KEYS=${API_KEYS:-}'\n      - 'POSTGRESQL_CONNECTION_URI=\"postgresql://$USER_POSTGRESQL:$PASSWORD_POSTGRESQL@postgres:5432/${POSTGRES_DB:-supertokens}\"'\n    healthcheck:\n      test: \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/3567 && echo -e \\\"GET /hello HTTP/1.1\\\\r\\\\nhost: 127.0.0.1:3567\\\\r\\\\nConnection: close\\\\r\\\\n\\\\r\\\\n\\\" >&3 && cat <&3 | grep \\\"Hello\\\"'\\n\"\n      interval: 10s\n      timeout: 5s\n      retries: 5\n  postgres:\n    image: 'postgres:16'\n    environment:\n      - POSTGRES_USER=$USER_POSTGRESQL\n      - POSTGRES_PASSWORD=$PASSWORD_POSTGRESQL\n      - 'POSTGRES_DB=${POSTGRES_DB:-supertokens}'\n    volumes:\n      - 'supertokens-postgres-data:/var/lib/postgresql/data'\n    healthcheck:\n      test:\n        - CMD\n        - pg_isready\n        - '-U'\n        - $USER_POSTGRESQL\n        - '-d'\n        - '${POSTGRES_DB:-supertokens}'\n      interval: 5s\n      timeout: 5s\n      retries: 5\nvolumes:\n  supertokens-postgres-data:\n",
+      "composeFile": "services:\n  supertokens:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20234\"\n        target: 3567\n    image: 'registry.supertokens.io/supertokens/supertokens-postgresql:latest'\n    depends_on:\n      postgres:\n        condition: service_healthy\n    environment:\n      - FQDN_SUPERTOKENS_3567=localhost:20234\n      - 'API_KEYS=${API_KEYS}'\n      - 'POSTGRESQL_CONNECTION_URI=\"postgresql://$USER_POSTGRESQL:$PASSWORD_POSTGRESQL@postgres:5432/${POSTGRES_DB:-supertokens}\"'\n    healthcheck:\n      test: \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/3567 && echo -e \\\"GET /hello HTTP/1.1\\\\r\\\\nhost: 127.0.0.1:3567\\\\r\\\\nConnection: close\\\\r\\\\n\\\\r\\\\n\\\" >&3 && cat <&3 | grep \\\"Hello\\\"'\\n\"\n      interval: 10s\n      timeout: 5s\n      retries: 5\n  postgres:\n    image: 'postgres:16'\n    environment:\n      - POSTGRES_USER=$USER_POSTGRESQL\n      - POSTGRES_PASSWORD=$PASSWORD_POSTGRESQL\n      - 'POSTGRES_DB=${POSTGRES_DB:-supertokens}'\n    volumes:\n      - 'supertokens-postgres-data:/var/lib/postgresql/data'\n    healthcheck:\n      test:\n        - CMD\n        - pg_isready\n        - '-U'\n        - $USER_POSTGRESQL\n        - '-d'\n        - '${POSTGRES_DB:-supertokens}'\n      interval: 5s\n      timeout: 5s\n      retries: 5\nvolumes:\n  supertokens-postgres-data:\n",
       "exposure": [
         {
           "serviceName": "supertokens",
           "containerPort": 3567,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -6695,18 +6744,19 @@
     "syncthing": {
       "slug": "syncthing",
       "name": "Syncthing",
-      "description": "Syncthing synchronizes files between two or more computers in real time.",
+      "description": "Syncthing synchronizes files between two or more computers in real time. Reachable only from the server until you publish it.",
       "category": "tools",
       "logo": "syncthing",
       "documentation": "https://syncthing.net/",
       "secrets": [],
-      "composeFile": "services:\n  syncthing:\n    ports:\n      - \"20236:8384\"\n    image: 'lscr.io/linuxserver/syncthing:latest'\n    environment:\n      - FQDN_SYNCTHING_8384=localhost:20236\n      - PUID=1000\n      - PGID=1000\n      - 'TZ=${TZ:-Etc/UTC}'\n    volumes:\n      - 'syncthing_config:/config'\n      - 'syncthing_data1:/data1'\n      - 'syncthing_data2:/data2'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'wget -qO- http://127.0.0.1:8384/'\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  syncthing_config:\n  syncthing_data1:\n  syncthing_data2:\n",
+      "composeFile": "services:\n  syncthing:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20236\"\n        target: 8384\n    image: 'lscr.io/linuxserver/syncthing:latest'\n    environment:\n      - FQDN_SYNCTHING_8384=localhost:20236\n      - PUID=1000\n      - PGID=1000\n      - 'TZ=${TZ:-Etc/UTC}'\n    volumes:\n      - 'syncthing_config:/config'\n      - 'syncthing_data1:/data1'\n      - 'syncthing_data2:/data2'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'wget -qO- http://127.0.0.1:8384/'\n      interval: 5s\n      timeout: 20s\n      retries: 10\nvolumes:\n  syncthing_config:\n  syncthing_data1:\n  syncthing_data2:\n",
       "exposure": [
         {
           "serviceName": "syncthing",
           "containerPort": 8384,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },
@@ -7041,9 +7091,19 @@
           "key": "PASSWORD_POSTGRES",
           "kind": "alnum",
           "len": 32
+        },
+        {
+          "key": "UNLEASH_FRONTEND_TOKEN",
+          "kind": "hex",
+          "len": 48
+        },
+        {
+          "key": "UNLEASH_CLIENT_TOKEN",
+          "kind": "hex",
+          "len": 48
         }
       ],
-      "composeFile": "services:\n  unleash:\n    ports:\n      - \"20247:4242\"\n    image: 'unleashorg/unleash-server:latest'\n    environment:\n      - FQDN_UNLEASH_4242=localhost:20247\n      - 'UNLEASH_URL=localhost:20247'\n      - 'UNLEASH_DEFAULT_ADMIN_PASSWORD=${PASSWORD_UNLEASH}'\n      - 'DATABASE_URL=postgres://$USER_POSTGRES:$PASSWORD_POSTGRES@postgres/db'\n      - DATABASE_SSL=false\n      - LOG_LEVEL=warn\n      - 'INIT_FRONTEND_API_TOKENS=default:default:development.unleash-insecure-frontend-api-token'\n      - 'INIT_CLIENT_API_TOKENS=default:development.unleash-insecure-api-token'\n    depends_on:\n      postgres:\n        condition: service_healthy\n    healthcheck:\n      test: 'wget --no-verbose --tries=1 --spider http://127.0.0.1:4242/health || exit 1'\n      interval: 1s\n      timeout: 1m\n      retries: 5\n      start_period: 15s\n  postgres:\n    image: 'postgres:15'\n    volumes:\n      - 'postgresql-data:/var/lib/postgresql/data'\n    environment:\n      - POSTGRES_USER=$USER_POSTGRES\n      - POSTGRES_PASSWORD=$PASSWORD_POSTGRES\n      - POSTGRES_DB=db\n    healthcheck:\n      test:\n        - CMD\n        - pg_isready\n        - '--username=$USER_POSTGRES'\n        - '--host=127.0.0.1'\n        - '--port=5432'\n        - '--dbname=db'\n      interval: 2s\n      timeout: 1m\n      retries: 5\n      start_period: 10s\nvolumes:\n  postgresql-data:\n",
+      "composeFile": "services:\n  unleash:\n    ports:\n      - \"20247:4242\"\n    image: 'unleashorg/unleash-server:latest'\n    environment:\n      - FQDN_UNLEASH_4242=localhost:20247\n      - 'UNLEASH_URL=localhost:20247'\n      - 'UNLEASH_DEFAULT_ADMIN_PASSWORD=${PASSWORD_UNLEASH}'\n      - 'DATABASE_URL=postgres://$USER_POSTGRES:$PASSWORD_POSTGRES@postgres/db'\n      - DATABASE_SSL=false\n      - LOG_LEVEL=warn\n      - 'INIT_FRONTEND_API_TOKENS=default:development.${UNLEASH_FRONTEND_TOKEN}'\n      - 'INIT_CLIENT_API_TOKENS=default:development.${UNLEASH_CLIENT_TOKEN}'\n    depends_on:\n      postgres:\n        condition: service_healthy\n    healthcheck:\n      test: 'wget --no-verbose --tries=1 --spider http://127.0.0.1:4242/health || exit 1'\n      interval: 1s\n      timeout: 1m\n      retries: 5\n      start_period: 15s\n  postgres:\n    image: 'postgres:15'\n    volumes:\n      - 'postgresql-data:/var/lib/postgresql/data'\n    environment:\n      - POSTGRES_USER=$USER_POSTGRES\n      - POSTGRES_PASSWORD=$PASSWORD_POSTGRES\n      - POSTGRES_DB=db\n    healthcheck:\n      test:\n        - CMD\n        - pg_isready\n        - '--username=$USER_POSTGRES'\n        - '--host=127.0.0.1'\n        - '--port=5432'\n        - '--dbname=db'\n      interval: 2s\n      timeout: 1m\n      retries: 5\n      start_period: 10s\nvolumes:\n  postgresql-data:\n",
       "exposure": [
         {
           "serviceName": "unleash",
@@ -7065,9 +7125,19 @@
           "key": "PASSWORD_UNLEASH",
           "kind": "alnum",
           "len": 32
+        },
+        {
+          "key": "UNLEASH_FRONTEND_TOKEN",
+          "kind": "hex",
+          "len": 48
+        },
+        {
+          "key": "UNLEASH_CLIENT_TOKEN",
+          "kind": "hex",
+          "len": 48
         }
       ],
-      "composeFile": "services:\n  unleash:\n    ports:\n      - \"20248:4242\"\n    image: 'unleashorg/unleash-server:latest'\n    environment:\n      - FQDN_UNLEASH_4242=localhost:20248\n      - 'UNLEASH_URL=localhost:20248'\n      - 'UNLEASH_DEFAULT_ADMIN_PASSWORD=${PASSWORD_UNLEASH}'\n      - 'DATABASE_URL=${DATABASE_URL}'\n      - 'DATABASE_SSL=${DATABASE_SSL:-false}'\n      - LOG_LEVEL=warn\n      - 'INIT_FRONTEND_API_TOKENS=default:default:development.unleash-insecure-frontend-api-token'\n      - 'INIT_CLIENT_API_TOKENS=default:development.unleash-insecure-api-token'\n    command:\n      - node\n      - index.js\n    healthcheck:\n      test: 'wget --no-verbose --tries=1 --spider http://127.0.0.1:4242/health || exit 1'\n      interval: 1s\n      timeout: 1m\n      retries: 5\n      start_period: 15s\n",
+      "composeFile": "services:\n  unleash:\n    ports:\n      - \"20248:4242\"\n    image: 'unleashorg/unleash-server:latest'\n    environment:\n      - FQDN_UNLEASH_4242=localhost:20248\n      - 'UNLEASH_URL=localhost:20248'\n      - 'UNLEASH_DEFAULT_ADMIN_PASSWORD=${PASSWORD_UNLEASH}'\n      - 'DATABASE_URL=${DATABASE_URL}'\n      - 'DATABASE_SSL=${DATABASE_SSL:-false}'\n      - LOG_LEVEL=warn\n      - 'INIT_FRONTEND_API_TOKENS=default:development.${UNLEASH_FRONTEND_TOKEN}'\n      - 'INIT_CLIENT_API_TOKENS=default:development.${UNLEASH_CLIENT_TOKEN}'\n    command:\n      - node\n      - index.js\n    healthcheck:\n      test: 'wget --no-verbose --tries=1 --spider http://127.0.0.1:4242/health || exit 1'\n      interval: 1s\n      timeout: 1m\n      retries: 5\n      start_period: 15s\n",
       "exposure": [
         {
           "serviceName": "unleash",
@@ -7533,7 +7603,7 @@
     "windmill": {
       "slug": "windmill",
       "name": "Windmill",
-      "description": "Windmill is a developer platform to build production-grade multi-steps automations and internal apps.",
+      "description": "Windmill is a developer platform to build production-grade multi-steps automations and internal apps. Change the initial password before you publish it. Reachable only from the server until you publish it.",
       "category": "automation",
       "logo": "windmill",
       "documentation": "https://www.windmill.dev/docs/",
@@ -7549,13 +7619,14 @@
           "len": 16
         }
       ],
-      "composeFile": "services:\n  db:\n    image: 'postgres:16'\n    shm_size: 1g\n    volumes:\n      - 'db-data:/var/lib/postgresql/data'\n    environment:\n      - 'POSTGRES_PASSWORD=${PASSWORD_POSTGRES}'\n      - 'POSTGRES_USER=${USER_POSTGRES}'\n      - 'POSTGRES_DB=${POSTGRES_DB:-windmill-db}'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}'\n      interval: 10s\n      timeout: 5s\n      retries: 5\n  windmill-server:\n    ports:\n      - \"20266:8000\"\n    image: 'ghcr.io/windmill-labs/windmill:main'\n    environment:\n      - FQDN_WINDMILL_8000=localhost:20266\n      - 'DATABASE_URL=postgres://${USER_POSTGRES}:${PASSWORD_POSTGRES}@db/${POSTGRES_DB:-windmill-db}'\n      - MODE=server\n      - 'BASE_URL=localhost:20266'\n    depends_on:\n      db:\n        condition: service_healthy\n    volumes:\n      - 'worker-logs:/tmp/windmill/logs'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost:8000/health'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  windmill-worker-1:\n    image: 'ghcr.io/windmill-labs/windmill:main'\n    environment:\n      - 'DATABASE_URL=postgres://${USER_POSTGRES}:${PASSWORD_POSTGRES}@db/${POSTGRES_DB:-windmill-db}'\n      - MODE=worker\n      - WORKER_GROUP=default\n    depends_on:\n      db:\n        condition: service_healthy\n    volumes:\n      - '/var/run/docker.sock:/var/run/docker.sock'\n      - 'worker-dependency-cache:/tmp/windmill/cache'\n      - 'worker-logs:/tmp/windmill/logs'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  windmill-worker-2:\n    image: 'ghcr.io/windmill-labs/windmill:main'\n    environment:\n      - 'DATABASE_URL=postgres://${USER_POSTGRES}:${PASSWORD_POSTGRES}@db/${POSTGRES_DB:-windmill-db}'\n      - MODE=worker\n      - WORKER_GROUP=default\n    depends_on:\n      db:\n        condition: service_healthy\n    volumes:\n      - '/var/run/docker.sock:/var/run/docker.sock'\n      - 'worker-dependency-cache:/tmp/windmill/cache'\n      - 'worker-logs:/tmp/windmill/logs'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  windmill-worker-3:\n    image: 'ghcr.io/windmill-labs/windmill:main'\n    environment:\n      - 'DATABASE_URL=postgres://${USER_POSTGRES}:${PASSWORD_POSTGRES}@db/${POSTGRES_DB:-windmill-db}'\n      - MODE=worker\n      - WORKER_GROUP=default\n    depends_on:\n      db:\n        condition: service_healthy\n    volumes:\n      - '/var/run/docker.sock:/var/run/docker.sock'\n      - 'worker-dependency-cache:/tmp/windmill/cache'\n      - 'worker-logs:/tmp/windmill/logs'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  windmill-worker-native:\n    image: 'ghcr.io/windmill-labs/windmill:main'\n    environment:\n      - 'DATABASE_URL=postgres://${USER_POSTGRES}:${PASSWORD_POSTGRES}@db/${POSTGRES_DB:-windmill-db}'\n      - MODE=worker\n      - WORKER_GROUP=native\n      - NUM_WORKERS=8\n      - SLEEP_QUEUE=200\n    depends_on:\n      db:\n        condition: service_healthy\n    volumes:\n      - 'worker-logs:/tmp/windmill/logs'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  lsp:\n    image: 'ghcr.io/windmill-labs/windmill-lsp:latest'\n    volumes:\n      - 'lsp-cache:/root/.cache'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n      start_period: 20s\nvolumes:\n  db-data:\n  worker-logs:\n  worker-dependency-cache:\n  lsp-cache:\n",
+      "composeFile": "services:\n  db:\n    image: 'postgres:16'\n    shm_size: 1g\n    volumes:\n      - 'db-data:/var/lib/postgresql/data'\n    environment:\n      - 'POSTGRES_PASSWORD=${PASSWORD_POSTGRES}'\n      - 'POSTGRES_USER=${USER_POSTGRES}'\n      - 'POSTGRES_DB=${POSTGRES_DB:-windmill-db}'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}'\n      interval: 10s\n      timeout: 5s\n      retries: 5\n  windmill-server:\n    ports:\n      - host_ip: \"127.0.0.1\"\n        published: \"20266\"\n        target: 8000\n    image: 'ghcr.io/windmill-labs/windmill:main'\n    environment:\n      - FQDN_WINDMILL_8000=localhost:20266\n      - 'DATABASE_URL=postgres://${USER_POSTGRES}:${PASSWORD_POSTGRES}@db/${POSTGRES_DB:-windmill-db}'\n      - MODE=server\n      - 'BASE_URL=localhost:20266'\n    depends_on:\n      db:\n        condition: service_healthy\n    volumes:\n      - 'worker-logs:/tmp/windmill/logs'\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - '-f'\n        - 'http://localhost:8000/health'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  windmill-worker-1:\n    image: 'ghcr.io/windmill-labs/windmill:main'\n    environment:\n      - 'DATABASE_URL=postgres://${USER_POSTGRES}:${PASSWORD_POSTGRES}@db/${POSTGRES_DB:-windmill-db}'\n      - MODE=worker\n      - WORKER_GROUP=default\n    depends_on:\n      db:\n        condition: service_healthy\n    volumes:\n      - '/var/run/docker.sock:/var/run/docker.sock'\n      - 'worker-dependency-cache:/tmp/windmill/cache'\n      - 'worker-logs:/tmp/windmill/logs'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  windmill-worker-2:\n    image: 'ghcr.io/windmill-labs/windmill:main'\n    environment:\n      - 'DATABASE_URL=postgres://${USER_POSTGRES}:${PASSWORD_POSTGRES}@db/${POSTGRES_DB:-windmill-db}'\n      - MODE=worker\n      - WORKER_GROUP=default\n    depends_on:\n      db:\n        condition: service_healthy\n    volumes:\n      - '/var/run/docker.sock:/var/run/docker.sock'\n      - 'worker-dependency-cache:/tmp/windmill/cache'\n      - 'worker-logs:/tmp/windmill/logs'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  windmill-worker-3:\n    image: 'ghcr.io/windmill-labs/windmill:main'\n    environment:\n      - 'DATABASE_URL=postgres://${USER_POSTGRES}:${PASSWORD_POSTGRES}@db/${POSTGRES_DB:-windmill-db}'\n      - MODE=worker\n      - WORKER_GROUP=default\n    depends_on:\n      db:\n        condition: service_healthy\n    volumes:\n      - '/var/run/docker.sock:/var/run/docker.sock'\n      - 'worker-dependency-cache:/tmp/windmill/cache'\n      - 'worker-logs:/tmp/windmill/logs'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  windmill-worker-native:\n    image: 'ghcr.io/windmill-labs/windmill:main'\n    environment:\n      - 'DATABASE_URL=postgres://${USER_POSTGRES}:${PASSWORD_POSTGRES}@db/${POSTGRES_DB:-windmill-db}'\n      - MODE=worker\n      - WORKER_GROUP=native\n      - NUM_WORKERS=8\n      - SLEEP_QUEUE=200\n    depends_on:\n      db:\n        condition: service_healthy\n    volumes:\n      - 'worker-logs:/tmp/windmill/logs'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n  lsp:\n    image: 'ghcr.io/windmill-labs/windmill-lsp:latest'\n    volumes:\n      - 'lsp-cache:/root/.cache'\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - 'exit 0'\n      interval: 30s\n      timeout: 10s\n      retries: 3\n      start_period: 20s\nvolumes:\n  db-data:\n  worker-logs:\n  worker-dependency-cache:\n  lsp-cache:\n",
       "exposure": [
         {
           "serviceName": "windmill-server",
           "containerPort": 8000,
-          "defaultMode": "domain",
-          "public": true
+          "defaultMode": "hostPort",
+          "public": false,
+          "loopback": true
         }
       ]
     },

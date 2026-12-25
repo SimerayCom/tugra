@@ -13,7 +13,7 @@ const GENERATED = (generated as unknown as { templates: Record<string, { compose
 const secretKey = (s: SecretSpec): string => (typeof s === "string" ? s : s.key);
 
 interface ComposeDoc {
-  services: Record<string, { image?: string; depends_on?: Record<string, unknown>; volumes?: string[]; ports?: string[]; healthcheck?: { test: string[] } }>;
+  services: Record<string, { image?: string; depends_on?: Record<string, unknown>; volumes?: string[]; ports?: (string | { published: string; target: number })[]; healthcheck?: { test: string[] } }>;
   volumes?: Record<string, unknown>;
 }
 const doc = (slug: string): ComposeDoc => parse(EXTRA_TEMPLATES[slug].composeFile) as ComposeDoc;
@@ -94,7 +94,8 @@ describe("hand-written template catalog", () => {
     const seen = new Set<number>();
     for (const [slug, tpl] of Object.entries(EXTRA_TEMPLATES)) {
       const spec = EXTRA_SPECS.find((s) => s.slug === slug)!;
-      const published = [...tpl.composeFile.matchAll(/"(\d+):(\d+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
+      const published = [...tpl.composeFile.matchAll(/"(\d+):(\d+)"|published: "(\d+)"\n +target: (\d+)/g)].map((m) => [Number(m[1] ?? m[3]), Number(m[2] ?? m[4])]);
+      const local = !!spec.localPorts?.includes(spec.port);
       expect(published.length).toBe(1 + (spec.ports?.length ?? 0));
       expect(published[0][1]).toBe(spec.port);
       for (const [host] of published) {
@@ -105,7 +106,7 @@ describe("hand-written template catalog", () => {
       const first = Object.entries(doc(slug).services)[0];
       expect(first[0]).toBe(slug);
       expect((first[1].ports ?? []).length).toBe(published.length);
-      expect(tpl.exposure?.[0]).toMatchObject({ serviceName: slug, containerPort: spec.port, defaultMode: "domain", public: true });
+      expect(tpl.exposure?.[0]).toMatchObject({ serviceName: slug, containerPort: spec.port, defaultMode: local ? "hostPort" : "domain", public: !local });
       expect(tpl.exposure?.length).toBe(published.length);
     }
   });
@@ -177,7 +178,7 @@ describe("hand-written template catalog", () => {
     for (const [slug, tpl] of Object.entries(EXTRA_TEMPLATES)) {
       const m = toManifest(tpl);
       expect(m.slug).toBe(slug);
-      expect((m.fields ?? []).length).toBe((tpl.secrets ?? []).length);
+      expect((m.fields ?? []).length).toBe((tpl.secrets ?? []).length + (tpl.fields ?? []).length);
     }
   });
 

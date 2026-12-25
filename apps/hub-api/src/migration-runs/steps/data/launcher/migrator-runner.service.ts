@@ -5,6 +5,7 @@ import { CAPABILITY_PORT, DATA_CODES, DATA_PORT, SOURCE_HOST_PORT, type Capabili
 import { agentRunnerHost, migratorFlags, type MigratorPhase } from "../data-logic";
 import { classifyAgentError, compOf, releaseIfOurs, type LaunchRecord } from "../handler-util";
 import { MIGRATE_RUN_ROOT, buildLaunchScript, buildLauncherStatusScript, buildLauncherStopScript, parseLaunchOutput, parseLauncherStatus, type LauncherStatus, type LaunchTag } from "./migrator-launcher";
+import { configuredHubUrl } from "../../../../common/hub-url";
 
 /** Optional override of the run directory root on the source host (specs; production uses `/etc/tugra/migrate`). */
 export const LAUNCHER_ROOT = Symbol("MIGRATION_RUN_LAUNCHER_ROOT");
@@ -63,7 +64,7 @@ export class MigratorRunner {
     const run = ctx.run;
     const runner = agentRunnerHost(run);
     if (!runner.ok || run.options.sourceRunner !== "agent") return { ok: false, code: runner.ok ? DATA_CODES.agentNeedsSameHost : runner.code, retryable: false };
-    const hubBase = (process.env.HUB_PUBLIC_URL?.trim() || snap.hubBase || "").replace(/\/+$/, "");
+    const hubBase = configuredHubUrl() ?? snap.hubBase ?? "";
     if (!hubBase) return { ok: false, code: DATA_CODES.hubUrlUnknown, retryable: false };
 
     const granted = await this.caps.ensureMigrate(ctx.actor.userId, runner.serverId);

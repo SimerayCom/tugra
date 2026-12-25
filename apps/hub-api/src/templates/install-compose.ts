@@ -26,11 +26,16 @@ export function rewriteHostPorts(
     const newHost = allocated[i];
     if (newHost == null) return;
     // Find the single baked `"<host>:<containerPort>"`; the trailing quote anchors the container port
-    // (so containerPort 80 never matches an `:8080"` line).
-    const m = text.match(new RegExp(`"(\\d+):${e.containerPort}"`));
+    // (so containerPort 80 never matches an `:8080"` line). A loopback port is written in long syntax instead.
+    const baked = e.loopback
+      ? new RegExp(`published: "(\\d+)"(?=\\n +target: ${e.containerPort}(?!\\d))`)
+      : new RegExp(`"(\\d+):${e.containerPort}"`);
+    const m = text.match(baked);
     if (!m) return; // no baked published port for this exposure (defensive — shouldn't happen)
     const oldHost = m[1];
-    text = text.split(`"${oldHost}:${e.containerPort}"`).join(`"${newHost}:${e.containerPort}"`);
+    text = e.loopback
+      ? text.replace(baked, `published: "${newHost}"`)
+      : text.split(`"${oldHost}:${e.containerPort}"`).join(`"${newHost}:${e.containerPort}"`);
     // Boundary lookahead so 20084 does not corrupt a `localhost:200849`.
     const localhostRe = new RegExp(`localhost:${oldHost}(?!\\d)`, "g");
     text = text.replace(localhostRe, `localhost:${newHost}`);
@@ -43,7 +48,9 @@ export function rewriteHostPorts(
       serviceName: e.serviceName,
       containerPort: e.containerPort,
       hostPort: newHost,
-      mode: e.defaultMode === "hostPort" ? "hostPort" : "domain",
+      // only "hostPort" mappings are listed as links on the server's public address, which a loopback port never answers
+      mode: e.defaultMode === "hostPort" && !e.loopback ? "hostPort" : "domain",
+      ...(e.loopback ? { loopback: true } : {}),
     });
   });
   return {
@@ -89,6 +96,7 @@ export function substituteSelfUrls(
   const ipFam = target.serverIp ? isIP(target.serverIp) : 0;
 
   for (const pm of portMappings) {
+    if ((pm as PortMapping & { loopback?: boolean }).loopback) continue; // localhost is the true address of a loopback port
     const isPrimary =
       !!target.web && pm.serviceName === target.web.service && pm.containerPort === target.web.port;
     let host: string; // replacement host (with :port for hostPort mode, bare for domain mode)

@@ -7,6 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Security: hardened who can start a deploy, which address a git credential is used for, what a moved server and a preview take with them, and how catalog templates are installed; update recommended.**
+- **API tokens and roles:** creating an app with `deploy: true` also needs the `deploy` scope and the *Deploy* permission. Reading a server's log drains needs `read:secrets`.
+- **Git sources:** the credential of a source is used for the source's own host and port only. A git address with unusual characters is refused with the reason; plain addresses of GitHub, GitLab, Gitea and others, with a port or a sub-folder, work as before. The repositories of a source are listed for members who have access to the whole team.
+- **Previews** take the sign-in, IP allowlist, Cloudflare lock and rate limit of their app, on creation and at the next push. A variable added to the *excluded* list also leaves the previews that already exist, with their next deploy. A value for it can then be set on the preview itself.
+- **Moving a server to another team** removes the copied DNS credentials from the server first, and stops with the reason when the server that has them does not answer.
+- **Migrating data from another panel needs the hub's own address** (`HUB_PUBLIC_URL`, which the installer writes). Without it the step stops and says so.
+- **Terminals and tunnels:** an open terminal is checked again while it is open and closes when the access or the token behind it ends. Setting up a Cloudflare tunnel stops when the wildcard name already has a DNS record that Tugra did not create.
+- **Automatic agent updates:** a failed update stops the rollout for that team; the others go on unless several teams fail.
+- **Templates, new installs only:** several templates now come with a generated password or key, and others are published on the server's loopback address until you give the app a domain; the template's description says so. Installed apps are not changed.
+
 ## [0.1.0-beta.104] - 2026-12-24
 
 - **Security: hardened what a team member can set for an app, what a build can read, and how Tugra finds its containers; update recommended.**

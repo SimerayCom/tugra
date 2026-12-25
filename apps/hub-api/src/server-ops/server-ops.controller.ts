@@ -267,6 +267,7 @@ export class ServerOpsController {
   }
 
   @Get("log-drains")
+  @RequireScopes("read:secrets")
   listLogDrains(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.logDrains.list(user.userId, id);
   }

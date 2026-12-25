@@ -12,7 +12,8 @@
  *   - {@link buildGitCheckScript}: on the host that would BUILD the app: is the branch still on the remote, does the stored access still work
  *     and does the commit the app runs still exist.
  */
-import { SSH_DIR, gitAuthUrl, gitSshCommand, isSshGitUrl } from "../deploy/deploy-script";
+import { SSH_DIR, gitSshCommand, isSshGitUrl } from "../deploy/deploy-script";
+import { gitAskpass, gitAuthUrl, parseHttpsGitUrl } from "../deploy/git-url";
 import { BACKUP_HELPER_IMAGE } from "../volume-backups/volume-backup-script";
 import { shq } from "./app-move-scripts";
 
@@ -267,8 +268,10 @@ export function buildGitCheckScript(i: GitCheckInput): string {
   if (!isCloneableGitUrl(i.url)) throw new Error("invalid repository address");
   const ssh = isSshGitUrl(i.url);
   const useSsh = ssh && !!i.sshKey;
-  const useToken = !ssh && !!i.token && /^https:\/\//i.test(i.url);
-  const url = useToken ? gitAuthUrl(i.url) : i.url;
+  const useToken = !ssh && !!i.token && /^https:/i.test(i.url);
+  const repo = useToken ? parseHttpsGitUrl(i.url) : null;
+  if (useToken && !repo) throw new Error("invalid repository address");
+  const url = repo ? gitAuthUrl(repo.url) : i.url;
   const L: string[] = [
     "set +e",
     "export LC_ALL=C GIT_TERMINAL_PROMPT=0",
@@ -281,8 +284,8 @@ export function buildGitCheckScript(i: GitCheckInput): string {
     'chmod 700 "$D"',
     "T=; command -v timeout >/dev/null 2>&1 && T=timeout",
   ];
-  if (useToken) {
-    L.push(`printf %s ${shq(b64(i.token!))} | base64 -d > "$D/token"`, 'chmod 600 "$D/token"', `printf '%s\\n' '#!/bin/sh' 'cat "$(dirname "$0")/token"' > "$D/askpass"`, 'chmod 700 "$D/askpass"', 'export GIT_ASKPASS="$D/askpass"');
+  if (repo) {
+    L.push(`printf %s ${shq(b64(i.token!))} | base64 -d > "$D/token"`, 'chmod 600 "$D/token"', `printf %s ${shq(b64(gitAskpass(repo.origin)))} | base64 -d > "$D/askpass"`, 'chmod 700 "$D/askpass"', 'export GIT_ASKPASS="$D/askpass"');
   } else if (useSsh) {
     L.push(
       `printf %s ${shq(b64(i.sshKey!))} | base64 -d > "$D/id"`,
