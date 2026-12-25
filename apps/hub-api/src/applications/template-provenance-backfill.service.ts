@@ -2,11 +2,12 @@ import { Injectable, Logger, type OnApplicationBootstrap } from "@nestjs/common"
 import { composeContentHash } from "../deploy/compose-effective";
 import { PrismaService } from "../prisma/prisma.service";
 import { TemplateCatalogService } from "../catalog/template-catalog.service";
-import { reproduceTemplateCompose } from "../templates/template-provenance";
+import { beforeLoopbackPorts, reproduceTemplateCompose } from "../templates/template-provenance";
 
 /**
  * One-off, idempotent: gives template provenance to the rows that predate it - but ONLY the rows whose stored compose is
- * byte-identical to what the current catalog template produces for them (see reproduceTemplateCompose). A row that merely
+ * byte-identical to what the current catalog template produces for them (see reproduceTemplateCompose), or produced before its
+ * port moved to the loopback address. A row that merely
  * carries a `templateSlug` (the slug is client-settable on create) is not blessed. Rows it cannot verify stay untrusted, and
  * are simply judged by the full tenant policy on their next deploy.
  */
@@ -40,13 +41,13 @@ export class TemplateProvenanceBackfillService implements OnApplicationBootstrap
     for (const row of rows) {
       const tpl = this.catalog.get(row.templateSlug as string);
       if (!tpl || !row.composeFile) continue;
-      const again = reproduceTemplateCompose(tpl, {
+      const facts = {
         portMappings: row.portMappings,
         domain: row.domain,
         https: row.https,
         serverIp: servers.get(row.serverId)?.publicIp ?? servers.get(row.serverId)?.publicIpv6 ?? null,
-      });
-      if (again === null || again !== row.composeFile) continue;
+      };
+      if (![tpl, beforeLoopbackPorts(tpl)].some((t) => t && reproduceTemplateCompose(t, facts) === row.composeFile)) continue;
       await this.prisma.application.updateMany({ where: { id: row.id, templateComposeHashes: { isEmpty: true } }, data: { templateComposeHashes: [composeContentHash(row.composeFile)] } });
       verified++;
     }

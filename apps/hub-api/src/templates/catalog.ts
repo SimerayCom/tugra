@@ -73,6 +73,22 @@ export interface TemplateMeta {
   badges?: string[]; // capability badges (curated + derived, e.g. "db")
 }
 
+/** Node-RED's settings file. Written without `${...}`: the deploy fills those in from the app's env. */
+const NODE_RED_SETTINGS = `const crypto = require("crypto");
+const password = process.env.NODE_RED_ADMIN_PASSWORD || "";
+const digest = (value) => crypto.createHash("sha256").update(String(value)).digest();
+const admin = { username: "admin", permissions: "*" };
+const matches = (name, given) => !!password && name === admin.username && crypto.timingSafeEqual(digest(given), digest(password));
+module.exports = {
+  flowFile: "flows.json",
+  adminAuth: {
+    type: "credentials",
+    users: (name) => Promise.resolve(name === admin.username ? admin : null),
+    authenticate: (name, given) => Promise.resolve(matches(name, given) ? admin : null),
+  },
+};
+`;
+
 /** Hand-curated, host-port'd templates — these win over generated on slug clash. */
 const CURATED: Record<string, TemplateDef> = {
   wordpress: {
@@ -540,17 +556,20 @@ volumes:
   mealie: {
     slug: "mealie",
     name: "Mealie",
-    description: "Self-hosted recipe manager and meal planner.",
+    description: "Self-hosted recipe manager and meal planner. Change the initial password before you publish it. Reachable only from the server until you publish it.",
     category: "productivity",
     icon: "🍲",
+    exposure: [{ serviceName: "mealie", containerPort: 9000, defaultMode: "hostPort", public: false, loopback: true }],
     composeFile: `services:
   mealie:
     image: ghcr.io/mealie-recipes/mealie:latest
     restart: unless-stopped
     ports:
-      - "9925:9000"
+      - host_ip: "127.0.0.1"
+        published: "9925"
+        target: 9000
     environment:
-      ALLOW_SIGNUP: "true"
+      ALLOW_SIGNUP: "false"
     volumes:
       - mealie_data:/app/data
 volumes:
@@ -595,15 +614,27 @@ volumes:
   "node-red": {
     slug: "node-red",
     name: "Node-RED",
-    description: "Low-code flow editor for event-driven automation.",
+    description: "Low-code flow editor for event-driven automation. Sign in as admin with the generated password.",
     category: "automation",
     icon: "🔴",
+    secrets: ["NODE_RED_ADMIN_PASSWORD"],
+    // This settings file makes the editor and the admin API ask for a sign-in.
+    mounts: [
+      {
+        serviceName: "node-red",
+        target: "/data/settings.js",
+        content: NODE_RED_SETTINGS,
+        mode: "0644",
+      },
+    ],
     composeFile: `services:
   node-red:
     image: nodered/node-red:latest
     restart: unless-stopped
     ports:
       - "1880:1880"
+    environment:
+      NODE_RED_ADMIN_PASSWORD: \${NODE_RED_ADMIN_PASSWORD}
     volumes:
       - nodered_data:/data
 volumes:
@@ -724,7 +755,7 @@ volumes:
   frigate: {
     slug: "frigate",
     name: "Frigate NVR",
-    description: "Local network video recorder with real-time AI object detection for your security cameras. Add cameras by editing /config/config.yml, then redeploy.",
+    description: "Local network video recorder with real-time AI object detection for your security cameras. Sign in as admin with the password in the first-start log; add cameras by editing /config/config.yml.",
     category: "media",
     icon: "🎥",
     documentation: "https://docs.frigate.video/",
@@ -733,7 +764,8 @@ volumes:
       {
         serviceName: "frigate",
         target: "/config/config.yml",
-        content: "mqtt:\n  enabled: False\n",
+        // TLS ends at the proxy, which talks plain HTTP to the sign-in port.
+        content: "mqtt:\n  enabled: False\ntls:\n  enabled: False\n",
         mode: "0644",
       },
     ],
@@ -744,8 +776,6 @@ volumes:
     shm_size: "128mb"
     ports:
       - "8971:8971"
-      - "5000:5000"
-      - "8554:8554"
     volumes:
       - frigate_config:/config
       - frigate_media:/media/frigate

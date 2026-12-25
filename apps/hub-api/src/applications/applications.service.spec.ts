@@ -10848,6 +10848,30 @@ describe("ApplicationsService custom container labels (D5)", () => {
     });
   });
 
+  describe("a template port kept on the server's loopback address", () => {
+    const composeFile = 'services:\n  metube:\n    image: x\n    ports:\n      - host_ip: "127.0.0.1"\n        published: "20001"\n        target: 8081\n';
+    const stack = { ...row, source: "COMPOSE", image: null, composeFile, templateSlug: null, hostPort: null, portMappings: [{ serviceName: "metube", containerPort: 8081, hostPort: 20001, mode: "domain", loopback: true }] };
+    const web = (over: Record<string, unknown>) =>
+      (make({} as PrismaService, accessWith({}), {} as AgentWsServer) as unknown as { composeWeb(a: unknown): unknown }).composeWeb({ ...stack, ...over });
+
+    it("is routed once the app has a domain of its own, and by nothing else", () => {
+      expect(web({ domainKind: "custom", domain: "tube.example.com" })).toEqual({ service: "metube", port: 8081 });
+      for (const domainKind of ["none", "magic", null]) expect(web({ domainKind })).toBeNull();
+      expect(web({ domainKind: "custom", portMappings: [{ ...stack.portMappings[0], loopback: undefined }] })).toBeNull();
+      expect(web({ domainKind: "custom", portMappings: null })).toBeNull();
+    });
+
+    it("gets no generated domain, not even in place of its own one", async () => {
+      const update = jest.fn().mockResolvedValue({ ...stack });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...stack, domain: "tube.example.com", domainKind: "custom" }), update },
+        server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", publicIp: "1.2.3.4", publicIpv6: null, wildcardDomain: null, magicSuffix: null, certMode: "http", proxyBind: "all" }) },
+      } as unknown as PrismaService;
+      await make(prisma, accessWith({}), {} as AgentWsServer).expose("u1", "app1", { mode: "magic" }).catch(() => undefined); // only the write matters here
+      expect(update.mock.calls[0][0].data).toMatchObject({ domain: null, domainKind: "none" });
+    });
+  });
+
   describe("getAppLabels", () => {
     const labelsRow = { ...row, domain: "app.example.com", certType: "le-http", basicAuthUsers: [{ user: "u", hash: "$2b$HASHSECRET" }], forwardAuth: "https://auth.internal/verify?t=FASTOKEN", envEnc: "ENVSECRET", gitTokenEnc: "GITSECRET", customLabels: { team: "core" } };
     const prismaFor = (r: Record<string, unknown>) =>

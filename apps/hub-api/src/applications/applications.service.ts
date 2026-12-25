@@ -716,13 +716,19 @@ export class ApplicationsService {
    * exposeMode isn't magic), leave it domainless and fall back to the host:port URL.
    */
   /** The primary web service + container port of a COMPOSE app: an explicit template
-   *  `web` override, else inferred from the compose file. Null when undeterminable. */
+   *  `web` override, else inferred from the compose file. Null when undeterminable. A template port kept on the
+   *  server's loopback address counts only once the app was given a domain of its own (that is how it is published). */
   private composeWeb(app: {
     templateSlug?: string | null;
     composeFile?: string | null;
+    domainKind?: string | null;
+    portMappings?: unknown;
   }): { service: string; port: number } | null {
     const override = app.templateSlug ? this.catalog.get(app.templateSlug)?.web : undefined;
-    return override ?? inferComposeWeb(app.composeFile ?? null);
+    const web = override ?? inferComposeWeb(app.composeFile ?? null);
+    if (web || app.domainKind !== "custom" || !Array.isArray(app.portMappings)) return web;
+    const local = (app.portMappings as { serviceName?: unknown; containerPort?: unknown; loopback?: unknown }[]).find((m) => m?.loopback === true);
+    return local && typeof local.serviceName === "string" && typeof local.containerPort === "number" ? { service: local.serviceName, port: local.containerPort } : null;
   }
 
   private resolveExpose(
@@ -1082,7 +1088,7 @@ export class ApplicationsService {
     // usable NVIDIA GPU. An unprobed target (NULL inventory) is unknown and never warns.
     if (crossServer && gpusUnavailableOnTarget(src, server.gpuInventory)) warnings.push("gpus_unavailable_on_target");
     const name = this.cloneName(src.name, input.name);
-    const composeWebService = src.source === "COMPOSE" ? (this.composeWeb(src)?.service ?? null) : null;
+    const composeWebService = src.source === "COMPOSE" ? (this.composeWeb({ ...src, domainKind: null })?.service ?? null) : null; // what a generated domain can route to
     // Fresh exposure — the domain is NEVER copied (two apps on one host = a Traefik router clash); a custom
     // domain clones to none, magic clones to a new magic domain on this server.
     const expose = this.resolveExpose({ name, exposeMode: src.exposeMode === "custom" ? "none" : src.exposeMode }, server, src.source, composeWebService);
@@ -6894,7 +6900,7 @@ export class ApplicationsService {
     if (input.mode === "custom") await this.assertDomainNotReserved(input.domain); // not the panel's hostname
     const server = await this.prisma.server.findUnique({ where: { id: app.serverId } });
     if (!server) throw new NotFoundException("server not found");
-    const composeWebService = app.source === "COMPOSE" ? (this.composeWeb(app)?.service ?? null) : null;
+    const composeWebService = app.source === "COMPOSE" ? (this.composeWeb({ ...app, domainKind: null })?.service ?? null) : null; // what a generated domain can route to
     const e = this.resolveExpose(
       { name: app.name, domain: input.mode === "custom" ? input.domain : null, exposeMode: input.mode },
       server,

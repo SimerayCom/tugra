@@ -24,13 +24,14 @@ describe("template-manifest", () => {
       expect(`${slug}:${m.slug}`).toBe(`${slug}:${slug}`);
       expect(`${slug}:${Boolean(m.name)}`).toBe(`${slug}:true`);
       expect(`${slug}:${m.composeFile.includes("services:")}`).toBe(`${slug}:true`);
-      // fields cover EXACTLY the template's secret keys
-      const secretKeys = (tpl.secrets ?? []).map((s) => (typeof s === "string" ? s : s.key)).sort();
+      // fields cover EXACTLY the template's secret keys and its own form fields
+      const secretKeys = [...(tpl.secrets ?? []).map((s) => (typeof s === "string" ? s : s.key)), ...(tpl.fields ?? []).map((f) => f.key)].sort();
       const fieldKeys = (m.fields ?? []).map((f) => f.key).sort();
       expect(`${slug}:${fieldKeys.join(",")}`).toBe(`${slug}:${secretKeys.join(",")}`);
-      // every field is structurally complete + generate-backed
+      // every field is structurally complete, and generate-backed unless it is one the person fills in
+      const own = new Set((tpl.fields ?? []).map((f) => f.key));
       for (const f of m.fields ?? []) {
-        expect(`${slug}.${f.key}:${Boolean(f.key && f.type && f.label && f.generate)}`).toBe(`${slug}.${f.key}:true`);
+        expect(`${slug}.${f.key}:${Boolean(f.key && f.type && f.label && (f.generate || own.has(f.key)))}`).toBe(`${slug}.${f.key}:true`);
         expect(`${slug}.${f.key}:${f.required ?? false}`).toBe(`${slug}.${f.key}:false`);
       }
     }

@@ -1,7 +1,7 @@
 import { composeContentHash } from "../deploy/compose-effective";
 import { inferComposeWeb } from "../deploy/compose-web";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
-import { TEMPLATES } from "../templates/catalog";
+import { TEMPLATES, type TemplateDef } from "../templates/catalog";
 import { toManifest } from "../templates/template-manifest";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { TemplateCatalogService } from "../catalog/template-catalog.service";
@@ -10,8 +10,7 @@ import { TemplateProvenanceBackfillService } from "./template-provenance-backfil
 const domain = "blog-ab12cd.1-2-3-4.sslip.io";
 
 /** The install output for a bundled template, exactly as installTemplate derives it. */
-function installed(slug: string) {
-  const tpl = TEMPLATES[slug];
+function installed(slug: string, tpl: TemplateDef = TEMPLATES[slug]) {
   const m = toManifest(tpl);
   const exposures = m.exposure ?? [];
   const { compose, portMappings, mounts } = rewriteHostPorts(m.composeFile, exposures, exposures.map((_, i) => 20001 + i), m.mounts ?? []);
@@ -51,6 +50,24 @@ describe("TemplateProvenanceBackfillService: trusts only what the catalog reprod
       where: { id: "exact", templateComposeHashes: { isEmpty: true } },
       data: { templateComposeHashes: [composeContentHash(good.composeFile)] },
     });
+  });
+
+  it("recognises an install from before its port moved to the loopback address, but no edit of it", async () => {
+    const now = installed("dozzle");
+    const { composeFile: before, portMappings } = installed("dozzle", {
+      ...TEMPLATES.dozzle,
+      composeFile: TEMPLATES.dozzle.composeFile.replace(/- host_ip: "127\.0\.0\.1"\n +published: "20045"\n +target: 8080/, '- "20045:8080"'),
+      exposure: [{ serviceName: "dozzle", containerPort: 8080, defaultMode: "domain", public: true }],
+    });
+    expect(before).toContain('- "20001:8080"');
+    expect(before).toContain(`FQDN_DOZZLE_8080=${domain}`);
+    const { svc, updateMany } = build([
+      row("before", { templateSlug: "dozzle", composeFile: before, portMappings }),
+      row("now", { templateSlug: "dozzle", composeFile: now.composeFile, portMappings: now.portMappings }),
+      row("edited", { templateSlug: "dozzle", composeFile: before.replace("20001:8080", "0.0.0.0:20001:8080"), portMappings }),
+    ]);
+    expect(await svc.run()).toEqual({ checked: 3, verified: 2 });
+    expect(updateMany.mock.calls.map((c) => c[0].where.id)).toEqual(["before", "now"]);
   });
 
   it("only ever looks at rows that have no provenance yet", async () => {

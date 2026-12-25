@@ -65,6 +65,12 @@ describe("primaryHostPort", () => {
     expect(primaryHostPort({ hostPort: null, source: "COMPOSE", portMappings: maps }, null)).toBe(20500);
   });
 
+  it("skips a mapping kept on the server's loopback address", () => {
+    const local = { serviceName: "web", containerPort: 80, hostPort: 20502, mode: "domain", loopback: true };
+    expect(primaryHostPort({ hostPort: null, source: "COMPOSE", portMappings: [local] }, { service: "web", port: 80 })).toBeNull();
+    expect(primaryHostPort({ hostPort: null, source: "COMPOSE", portMappings: [local, maps[0]] }, null)).toBe(20500);
+  });
+
   it("returns null for a COMPOSE app with no portMappings", () => {
     expect(primaryHostPort({ hostPort: null, source: "COMPOSE", portMappings: [] }, null)).toBeNull();
     expect(primaryHostPort({ hostPort: null, source: "COMPOSE" }, null)).toBeNull();

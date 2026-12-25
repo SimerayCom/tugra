@@ -22,6 +22,7 @@ import {
   titleize,
   transformCompose,
 } from "../apps/hub-api/dist/templates/import-transform.js";
+import { applyAccessRules } from "../apps/hub-api/dist/templates/import-access.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_JSON = resolve(ROOT, "apps/hub-api/src/templates/catalog.generated.json");
@@ -134,6 +135,8 @@ async function main() {
       else skipped.push([slug, `error:${e?.message ?? e}`]);
     }
   }
+
+  applyAccessRules(templates);
 
   const out = {
     _attribution:
