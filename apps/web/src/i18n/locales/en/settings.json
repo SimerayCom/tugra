@@ -197,7 +197,7 @@
   "agentAutoFollow": "Follow the setting above",
   "agentAutoOn": "Update the agents automatically, one by one",
   "agentAutoOff": "Keep the agents as they are (update them from each server's page)",
-  "agentAutoHint": "Once the hub runs a new release, it can bring the agents to it one at a time. It stops at the first agent that does not take it and tells you.",
+  "agentAutoHint": "Once the hub runs a new release, it can bring the agents to it one at a time. An agent that does not take it stops the update for the servers of its team and you are told; with several teams affected it stops everywhere.",
   "channelAuto": "Automatic ({channel})",
   "channelAutoHint": "Automatic follows the running build: a beta build tracks Beta, a release build tracks Stable. Pin a channel to override.",
   "updateLastChecked": "Last checked {when}",

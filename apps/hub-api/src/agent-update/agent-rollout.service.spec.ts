@@ -35,7 +35,8 @@ function make(opts: {
   const requests: Req[] = opts.requests ?? [];
   const clock = { t: 0 };
   const prisma = {
-    server: { findMany: jest.fn(async () => rows) },
+    server: { findMany: jest.fn(async () => rows), findFirst: jest.fn(async () => null) },
+    membership: { findMany: jest.fn(async () => [{ teamId: "owner-team" }]) },
     auditLog: {
       findMany: jest.fn(async (args: { where: { action: string | { in: string[] }; target: { in: string[] }; createdAt: { gte: Date } } }) =>
         requests
@@ -131,8 +132,9 @@ describe("AgentRolloutService", () => {
     expect(await tick(t0 + 120_000)).toEqual({ action: "halted", serverId: "a", reason: "failed" });
     expect(await tick(t0 + 180_000)).toEqual({ action: "halted", serverId: "a", reason: "failed" });
     expect(applyAuto.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(["a"]); // b is not touched
-    expect(fireForEvent).toHaveBeenCalledTimes(1);
+    expect(fireForEvent).toHaveBeenCalledTimes(2); // the team and the instance owner, once each
     expect(fireForEvent).toHaveBeenCalledWith("t1", "agent_rollout_halted", expect.objectContaining({ serverId: "a", version: "0.2.0", reason: "failed", phase: "pull", error: "docker pull: boom" }));
+    expect(fireForEvent).toHaveBeenCalledWith("owner-team", "agent_rollout_halted", { serverId: "a", serverName: "a", version: "0.2.0", reason: "failed" });
     (update.verifyLatestEntry as jest.Mock).mockClear();
     await tick(t0 + 240_000);
     expect(update.verifyLatestEntry).not.toHaveBeenCalled(); // a halted rollout does not fetch the manifest
@@ -159,6 +161,25 @@ describe("AgentRolloutService", () => {
     rows[1].bulkProtected = true; // or left it out of the rollout
     expect(await tick(t0 + 25 * 60_000)).toEqual({ action: "sent", serverId: "c" });
     expect(applyAuto.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("a stuck agent stops the rollout for its own team only", async () => {
+    const { tick, applyAuto } = make({ rows: [row("a", "0.1.0"), row("b", "0.1.0"), { ...row("c", "0.1.0"), teamId: "t2" }] });
+    const t0 = 4_000_000;
+    expect(await tick(t0)).toEqual({ action: "sent", serverId: "a" });
+    expect(await tick(t0 + 11 * 60_000)).toEqual({ action: "sent", serverId: "c" }); // another team carries on; b waits with a
+    expect(applyAuto.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(["a", "c"]);
+  });
+
+  it("stops for everyone once several teams are stuck on the release", async () => {
+    const team = (id: string, teamId: string) => ({ ...row(id, "0.1.0"), teamId });
+    const { tick, applyAuto } = make({ rows: [team("a", "t1"), team("b", "t2"), team("c", "t3"), team("d", "t4")] });
+    const t0 = 8_000_000;
+    expect(await tick(t0)).toEqual({ action: "sent", serverId: "a" });
+    expect(await tick(t0 + 11 * 60_000)).toEqual({ action: "sent", serverId: "b" });
+    expect(await tick(t0 + 22 * 60_000)).toEqual({ action: "sent", serverId: "c" });
+    expect(await tick(t0 + 33 * 60_000)).toMatchObject({ action: "halted", serverId: "a" });
+    expect(applyAuto).toHaveBeenCalledTimes(3);
   });
 
   it("never updates a protected server by itself", async () => {
