@@ -84,7 +84,7 @@ describe("MCP app domain + label tools", () => {
     expect(await run("get_app_labels", { id: "a1" })).toEqual(view);
   });
 
-  it("set_app_labels answers the same whatever a label held before", async () => {
+  it("set_app_labels writes a named label again and says so", async () => {
     const { apps, run } = mk();
     const answers = [];
     for (const team of ["core", "other"]) answers.push(await run("set_app_labels", { id: "a1", set: { team } }));
