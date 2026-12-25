@@ -326,7 +326,7 @@ if [ -s "$W/unsent" ]; then echo "The hub did not receive the report of: $(sort 
 
 /** Build the script. Throws (a plain Error) on any input that is not safe to embed in a shell script run as root. */
 export function buildHostLoopScript(i: HostLoopInput): string {
-  assertSafeBase(i.hubBase);
+  if (i.token !== null) assertSafeBase(i.hubBase); // the tokenless rollback talks to no hub
   if (i.token !== null && !isMigrationToken(i.token)) throw new Error("invalid migration token");
   if (i.token === null && i.step !== "FREEZE") throw new Error("a tokenless script is the FREEZE rollback only");
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(i.runId)) throw new Error("invalid run id");

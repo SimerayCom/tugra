@@ -23,6 +23,7 @@ describe("Importer migration token (e2e)", () => {
   let opA = "";
   let opB = "";
   const savedHubUrl = process.env.HUB_PUBLIC_URL;
+  const HUB_URL = "https://hub.tugra.test";
 
   // A settled copy-mode import with one provisioned destination — the state in which a migration token may be minted.
   const mkOp = async (actorId: string, over: Record<string, unknown> = {}) => {
@@ -32,6 +33,7 @@ describe("Importer migration token (e2e)", () => {
   };
 
   beforeAll(async () => {
+    process.env.HUB_PUBLIC_URL = HUB_URL;
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = mod.createNestApplication();
     prisma = app.get(PrismaService);
@@ -166,17 +168,19 @@ describe("Importer migration token (e2e)", () => {
     expect(JSON.stringify(revoke)).not.toContain(tok);
   });
 
-  it("400s a forged, shell-unsafe hub host rather than emitting an injectable command (HUB_PUBLIC_URL unset)", async () => {
+  it("needs a configured hub address: the request's host is never used, and nothing is left behind", async () => {
     const op = (await mkOp(userAId)).id;
     delete process.env.HUB_PUBLIC_URL;
-    await request(srv())
+    const refused = await request(srv())
       .post(`/import/operations/${op}/migration-token`)
       .set("Authorization", `Bearer ${tokenA}`)
-      .set("x-forwarded-host", "evil.test;rm -rf /")
-      .set("x-forwarded-proto", "http")
-      .expect(400);
-    // nothing left behind: a clean mint still succeeds afterwards
-    await request(srv()).post(`/import/operations/${op}/migration-token`).set("Authorization", `Bearer ${tokenA}`).expect(201);
+      .set("x-forwarded-host", "other.test")
+      .expect(409);
+    expect(refused.body.message).toMatch(/HUB_PUBLIC_URL/);
+    process.env.HUB_PUBLIC_URL = HUB_URL;
+    const minted = await request(srv()).post(`/import/operations/${op}/migration-token`).set("Authorization", `Bearer ${tokenA}`).set("x-forwarded-host", "other.test").expect(201);
+    expect(JSON.stringify(minted.body)).toContain(HUB_URL);
+    expect(JSON.stringify(minted.body)).not.toContain("other.test");
   });
 
   // Mint a fresh token by rotating (reissue always overwrites), so tests don't depend on each other's token state.

@@ -403,6 +403,7 @@ describe("coolify-host-loop runner: FREEZE (identity-checked stop and unfreeze o
     const posts = w.curlCalls().length;
     const tokenless = buildHostLoopScript(freezeInput(w, { token: null }));
     expect(tokenless).not.toContain(TOKEN);
+    expect(() => buildHostLoopScript(freezeInput(w, { token: null, hubBase: "" }))).not.toThrow(); // a hub with no configured address can still hand it out
     const r = w.run(tokenless);
     expect(r.code).toBe(0);
     expect(hosts.a.container(A).running).toBe(true);

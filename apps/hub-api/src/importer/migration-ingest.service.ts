@@ -51,7 +51,6 @@ type RawReq = Readable & { headers: Record<string, string | string[] | undefined
 interface Target {
   opId: string;
   actorId: string;
-  hubBase?: string; // trusted hub origin captured at mint (op.meta.hubBase) — NOT from the ingest request
   task: { id: string; itemRef: string | null; serverId: string; resourceId: string | null };
   db: { id: string; engine: string; status: string; serverId: string; teamId: string };
   serverTeamId: string;
@@ -63,7 +62,6 @@ interface Target {
 interface VolumeTarget {
   opId: string;
   actorId: string;
-  hubBase?: string; // trusted hub origin captured at mint — NOT from the ingest request
   appTaskItemRef: string; // the app's DONE provisioning-task itemRef (the rollback-guard join key)
   app: { id: string; serverId: string; teamId: string };
   volumeName: string;
@@ -111,10 +109,10 @@ export class MigrationIngestService {
    * The hub origin the TARGET agent fetches artifacts from. Resolved ONLY from operator/trusted config —
    * NEVER from the untrusted ingest request's headers (that would let the source host point the agent's curl
    * at an attacker origin and leak the signed URL). Precedence: MIGRATION_AGENT_HUB_URL (compose hairpin
-   * override) → HUB_PUBLIC_URL → op.meta.hubBase (captured at mint from the AUTHENTICATED actor's request).
+   * override) → HUB_PUBLIC_URL.
    */
-  private agentBase(metaHubBase?: string): string {
-    for (const candidate of [process.env.MIGRATION_AGENT_HUB_URL?.trim(), process.env.HUB_PUBLIC_URL?.trim(), metaHubBase]) {
+  private agentBase(): string {
+    for (const candidate of [process.env.MIGRATION_AGENT_HUB_URL?.trim(), process.env.HUB_PUBLIC_URL?.trim()]) {
       if (candidate) {
         assertSafeBase(candidate);
         return candidate.replace(/\/+$/, "");
@@ -190,7 +188,7 @@ export class MigrationIngestService {
   private async resolveTarget(op: MigrationTokenContext, itemRef: string): Promise<Target> {
     if (typeof itemRef !== "string" || itemRef.length === 0 || itemRef.length > 256) throw new NotFoundException("no such migration target");
     const opRow = await this.executor.loadIngestOp(op.opId, op.actorId);
-    const meta = opRow.meta as { serverId: string; hubBase?: string };
+    const meta = opRow.meta as { serverId: string };
     const task = await this.prisma.bulkTask.findFirst({
       where: { opId: op.opId, itemRef, status: "DONE", kind: "database", resourceType: "database" },
       select: { id: true, itemRef: true, serverId: true, resourceId: true },
@@ -215,7 +213,6 @@ export class MigrationIngestService {
     return {
       opId: op.opId,
       actorId: op.actorId,
-      hubBase: meta.hubBase,
       task,
       db: { id: db.id, engine: db.engine, status: db.status, serverId: db.serverId, teamId: db.teamId },
       serverTeamId: server.teamId,
@@ -286,7 +283,7 @@ export class MigrationIngestService {
   async restore(op: MigrationTokenContext, itemRef: string, opts: { resync: boolean }): Promise<unknown> {
     const ctx = await this.resolveTarget(op, itemRef);
     if (ctx.dbVolumeMode) throw new ConflictException(VX_409.dbVolumeMode);
-    const base = this.agentBase(ctx.hubBase); // resolve + validate BEFORE the claim (a bad base never locks the item)
+    const base = this.agentBase(); // resolve + validate BEFORE the claim (a bad base never locks the item)
     return inTurn(op.opId, ctx.task.id, () => this.claimRestore(ctx, op, itemRef, base, opts));
   }
 
@@ -456,7 +453,7 @@ export class MigrationIngestService {
     if (typeof appItemRef !== "string" || appItemRef.length === 0 || appItemRef.length > 256) throw new NotFoundException("no such migration target");
     if (!isValidVolumeName(volumeName)) throw new BadRequestException("invalid volume name"); // reject traversal/charset BEFORE any work
     const opRow = await this.executor.loadIngestOp(op.opId, op.actorId);
-    const meta = opRow.meta as { serverId: string; hubBase?: string };
+    const meta = opRow.meta as { serverId: string };
     const task = await this.prisma.bulkTask.findFirst({
       where: { opId: op.opId, itemRef: appItemRef, status: "DONE", kind: "app", resourceType: "application" },
       select: { id: true, itemRef: true, resourceId: true, serverId: true },
@@ -481,7 +478,6 @@ export class MigrationIngestService {
     return {
       opId: op.opId,
       actorId: op.actorId,
-      hubBase: meta.hubBase,
       appTaskItemRef: task.itemRef,
       app: { id: app.id, serverId: app.serverId, teamId: app.teamId },
       volumeName,
@@ -573,7 +569,7 @@ export class MigrationIngestService {
   async restoreVolume(op: MigrationTokenContext, appItemRef: string, volumeName: string, opts: { resync: boolean }): Promise<unknown> {
     const ctx = await this.resolveVolumeTarget(op, appItemRef, volumeName);
     await this.assertNotStreamed(op.opId, ctx.appTaskItemRef, volumeName);
-    const base = this.agentBase(ctx.hubBase); // resolve + validate BEFORE the claim
+    const base = this.agentBase(); // resolve + validate BEFORE the claim
     const stageRef = volStageRef(ctx.appTaskItemRef, volumeName);
     const stageRow = await this.prisma.bulkTask.findFirst({ where: { opId: op.opId, itemRef: stageRef }, select: { id: true } });
     if (!stageRow) throw new ConflictException("nothing staged for this item — upload the artifact first");

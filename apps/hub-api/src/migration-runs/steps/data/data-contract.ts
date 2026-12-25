@@ -124,7 +124,7 @@ export interface DataSnapshot {
   /** A live migration token exists (the operator can still run the migrator). */
   tokenActive: boolean;
   tokenExpiresAt: string | null;
-  /** The hub origin captured when the token was last minted (or HUB_PUBLIC_URL); null when unknown. */
+  /** The configured hub origin (HUB_PUBLIC_URL); null when unset. */
   hubBase: string | null;
   databases: DbDataItem[];
   volumes: VolumeDataItem[];

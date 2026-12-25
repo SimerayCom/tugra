@@ -48,6 +48,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
     return op.id;
   }
 
+  const savedHubUrl = process.env.HUB_PUBLIC_URL;
   beforeAll(async () => {
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = mod.createNestApplication();
@@ -55,6 +56,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
     prisma = app.get(PrismaService);
     await app.listen(0);
     port = (api().address() as AddressInfo).port;
+    process.env.HUB_PUBLIC_URL = `http://127.0.0.1:${port}`;
 
     const regA = await request(api()).post("/api/v1/auth/register").send({ email: emailA, password: "supersecret123", name: "A" }).expect(201);
     tokenA = regA.body.tokens.accessToken;
@@ -96,6 +98,8 @@ describe("Importer migration DATA ingest (e2e)", () => {
   });
 
   afterAll(async () => {
+    if (savedHubUrl === undefined) delete process.env.HUB_PUBLIC_URL;
+    else process.env.HUB_PUBLIC_URL = savedHubUrl;
     agent?.close();
     await prisma.bulkOperation.deleteMany({ where: { actorId: userAId } }).catch(() => undefined);
     await prisma.database.deleteMany({ where: { id: dbId } }).catch(() => undefined);
@@ -199,7 +203,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
     await request(api()).get(u.pathname + u.search).expect(404);
   });
 
-  it("SSRF-safe: the agent download origin is the mint-captured base, never a forged ingest Host header", async () => {
+  it("SSRF-safe: the agent download origin is the configured address, never a forged ingest Host header", async () => {
     await put(Buffer.from("PGDMP\x00\x01 custom dump")).expect(201); // re-stage (the success above cleaned it up)
     commands.length = 0;
     holdRestore = true;
@@ -212,7 +216,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
     for (let i = 0; i < 100 && !held; i++) await sleep(20);
     expect(held).not.toBeNull();
     const url = /--max-redirs 5 '([^']+)'/.exec(commands.find((c) => c.includes("pg_restore"))!)![1];
-    expect(new URL(url).host).toBe(`127.0.0.1:${port}`); // the trusted mint-captured base — NOT evil.example
+    expect(new URL(url).host).toBe(`127.0.0.1:${port}`); // the configured address — NOT evil.example
     agent.send(JSON.stringify({ type: "command_result", reqId: held!.reqId, exitCode: 0, output: "" }));
     held = null;
     holdRestore = false;

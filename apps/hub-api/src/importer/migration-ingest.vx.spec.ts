@@ -11,7 +11,7 @@ function make(o: { dbVolumeMode?: boolean; transfer?: boolean; vxRows?: unknown[
     { id: "t-db", itemRef: DB_REF, kind: "database", status: "DONE", resourceType: "database", resourceId: "db-1", result: {} },
     { id: "t-app", itemRef: APP_REF, kind: "app", status: "DONE", resourceType: "application", resourceId: "app-1", result: { volumes: { mounts: [{ path: "/var/www/data", name: "data" }], declared: 1 } } },
   ];
-  const opRow = { id: "op-1", actorId: "user-1", meta: { serverId: "srv-1", hubBase: "http://localhost:3000", plan: { items: o.dbVolumeMode ? [{ itemRef: DB_REF, kind: "database", proposed: { dataMode: "volume" } }] : [] } }, tasks };
+  const opRow = { id: "op-1", actorId: "user-1", meta: { serverId: "srv-1", plan: { items: o.dbVolumeMode ? [{ itemRef: DB_REF, kind: "database", proposed: { dataMode: "volume" } }] : [] } }, tasks };
   const prisma = {
     server: { findUnique: jest.fn().mockResolvedValue({ id: "srv-1", teamId: "team-1" }) },
     database: { findUnique: jest.fn().mockResolvedValue({ id: "db-1", engine: "POSTGRES", serverId: "srv-1", teamId: "team-1", status: "NEW" }) },
@@ -30,6 +30,15 @@ function make(o: { dbVolumeMode?: boolean; transfer?: boolean; vxRows?: unknown[
   return { svc, prisma, vx, executor, opRow };
 }
 const req = { headers: { "content-type": "application/octet-stream", "content-length": "5" } } as never;
+
+const savedHubUrl = process.env.HUB_PUBLIC_URL;
+beforeAll(() => {
+  process.env.HUB_PUBLIC_URL = "http://localhost:3000";
+});
+afterAll(() => {
+  if (savedHubUrl === undefined) delete process.env.HUB_PUBLIC_URL;
+  else process.env.HUB_PUBLIC_URL = savedHubUrl;
+});
 
 afterEach(() => {
   delete process.env.MIGRATION_VX_ENABLED;

@@ -18,6 +18,7 @@ import type { CarrySpec } from "../inventory/cross-check";
 import { DataPortError, type DataPort, type DataSnapshot, type DbDataItem, type DbMeasureLite, type ServiceVolumeItem, type SourceItem, type VolumeDataItem, type VolumeState } from "../data-contract";
 import { objectStorageFacts } from "./object-storage-facts";
 import { classifyDbTaskFailure, classifyTransferError } from "../data-logic";
+import { configuredHubUrl } from "../../../../common/hub-url";
 
 interface OpMeta {
   serverId?: string;
@@ -193,7 +194,7 @@ export class PrismaDataPort implements DataPort {
       dumpEnabled: dump,
       tokenActive: active,
       tokenExpiresAt: active && op.migrationTokenExpiresAt ? op.migrationTokenExpiresAt.toISOString() : null,
-      hubBase: meta.hubBase ?? null,
+      hubBase: configuredHubUrl() ?? null,
       databases,
       volumes,
       apps: named("app"),

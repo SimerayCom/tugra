@@ -1871,7 +1871,7 @@ export class ImportExecutorService {
     const op = await this.loadOwnedOp(userId, opId);
     await this.assertCanMigrate(userId, op);
     assertSafeBase(base); // fail fast on an unsafe hub URL BEFORE a token is minted (none left behind on 400)
-    await this.captureHubBase(opId, op.meta, base); // trusted capture (actor's request) for the agent download later
+    await this.captureHubBase(opId, op.meta, base);
     const { token, expiresAt } = await this.migrationTokens.issue(opId);
     await this.auditTokenOrElseRevoke(userId, opId, "import.migration_token.mint", expiresAt);
     return { opId, token, expiresAt, command: buildMigrationCommand(token, base, opts), ...(vxEnabled() ? { commands: buildMigrationCommands(token, base) } : {}) };
@@ -1888,8 +1888,7 @@ export class ImportExecutorService {
     return { opId, token, expiresAt, command: buildMigrationCommand(token, base, opts), ...(vxEnabled() ? { commands: buildMigrationCommands(token, base) } : {}) };
   }
 
-  /** Persist the hub origin the AUTHENTICATED actor reached us on, so the (untrusted) ingest path can later
-   *  hand the agent a download URL on a trusted host instead of trusting the ingest request's Host header. */
+  /** Record the configured hub address the command was made for (the ingest path reads the configuration itself). */
   private async captureHubBase(opId: string, meta: unknown, base: string): Promise<void> {
     const m = typeof meta === "object" && meta ? (meta as Record<string, unknown>) : {};
     await this.prisma.bulkOperation.update({ where: { id: opId }, data: { meta: { ...m, hubBase: base } } });

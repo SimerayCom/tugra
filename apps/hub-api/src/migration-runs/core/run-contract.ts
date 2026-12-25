@@ -1020,7 +1020,7 @@ export interface MigrationRunsFacade {
   attach(actor: RunActor, id: string, key: StepKey, body: AttachInput): Promise<MigrationRunView>;
   /**
    * `POST /:id/steps/:key/command`: mint (or reissue) the migration token and return the exact source-host command.
-   * The command (with its live token) is returned ONCE. `hubBase` is the request's public base URL, derived by the controller.
+   * The command (with its live token) is returned ONCE. `hubBase` is the configured HUB_PUBLIC_URL ("" when unset: refused).
    */
   command(actor: RunActor, id: string, key: StepKey, body: RunCommandInput, hubBase: string): Promise<RunCommandResult>;
   /** `POST /:id/inputs`: set or change owner inputs (acmeEmail, allowBind, allowLiveShapeProbe, sourceController); unblocks the step that needed one. */

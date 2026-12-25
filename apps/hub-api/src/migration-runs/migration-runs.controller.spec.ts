@@ -214,10 +214,21 @@ describe("MigrationRunsController maps the caller to a RunActor and forwards the
     expect(body).toEqual({ boundHash: H64, confirmName: "srv", acks: [] });
   });
 
-  it("the command route passes the request's public hub base", async () => {
+  it("the command route passes the configured hub address, whatever the request says", async () => {
+    const saved = process.env.HUB_PUBLIC_URL;
     facade.command.mockResolvedValue({ shownOnce: true });
-    await request(baseUrl).post("/api/v1/migration-runs/r1/steps/DATA_FINAL/command").set("x-test-scopes", "*").set("x-forwarded-host", "hub.example.com").set("x-forwarded-proto", "https").send({}).expect(200);
-    expect(facade.command.mock.calls[0][4]).toMatch(/^https?:\/\//);
+    const post = () => request(baseUrl).post("/api/v1/migration-runs/r1/steps/DATA_FINAL/command").set("x-test-scopes", "*").set("x-forwarded-host", "other.example.net").set("x-forwarded-proto", "https").send({}).expect(200);
+    try {
+      process.env.HUB_PUBLIC_URL = "https://hub.example.com/";
+      await post();
+      expect(facade.command.mock.calls[0][4]).toBe("https://hub.example.com");
+      delete process.env.HUB_PUBLIC_URL;
+      await post();
+      expect(facade.command.mock.calls[1][4]).toBe("");
+    } finally {
+      if (saved === undefined) delete process.env.HUB_PUBLIC_URL;
+      else process.env.HUB_PUBLIC_URL = saved;
+    }
   });
 
   it("report serves markdown as text/markdown and JSON by default", async () => {

@@ -2,8 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import { isMigrationToken } from "./migration-token";
 
 // The hub base URL is interpolated into a shell command the user pastes into a terminal on the SOURCE host.
-// When HUB_PUBLIC_URL is unset the base derives from the request Host / X-Forwarded-* headers, which are
-// attacker-controllable — so a forged `Host: evil;rm -rf /` must never reach the shell. Allow only an
+// It is the configured HUB_PUBLIC_URL; a typo in it must not reach the shell either. Allow only an
 // http(s) origin with an optional port and a safe path; reject anything with shell metacharacters.
 const SAFE_BASE_RE = /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~/-]*)?$/;
 
