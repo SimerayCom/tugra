@@ -2,6 +2,8 @@ import { ConflictException, Injectable, Logger, OnApplicationBootstrap } from "@
 import type { Queue } from "bullmq";
 import { QueueHubService } from "../scheduler/queue-hub.service";
 import { TickSchedulerService } from "../scheduler/tick-scheduler.service";
+import { putOffUntilAgent } from "../scheduler/agent-return";
+import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { reapIfGone } from "../common/orphan-reap";
 import { PrismaService } from "../prisma/prisma.service";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
@@ -27,6 +29,7 @@ export class ObjectBackupSchedulerService implements OnApplicationBootstrap {
     private readonly prisma: PrismaService,
     private readonly runner: ObjectBackupRunnerService,
     private readonly alerts: BackupAlertsService,
+    private readonly agentWs: AgentWsServer,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -56,11 +59,9 @@ export class ObjectBackupSchedulerService implements OnApplicationBootstrap {
   async handleJob(job: Job): Promise<void> {
     const policyId = job.data.policyId as string;
     // Orphan self-heal: the policy was deleted or disabled -> stop this repeatable instead of failing every tick.
-    const alive = async () => {
-      const p = await this.prisma.objectBackupPolicy.findUnique({ where: { id: policyId }, select: { enabled: true } });
-      return !!p && p.enabled;
-    };
-    if (!(await reapIfGone(policyId, alive, (i) => this.unschedule(i)))) return;
+    const policy = await this.prisma.objectBackupPolicy.findUnique({ where: { id: policyId }, select: { enabled: true, serverId: true } });
+    if (!(await reapIfGone(policyId, async () => !!policy?.enabled, (i) => this.unschedule(i)))) return;
+    if (await putOffUntilAgent(this.queue, this.agentWs, job, policy?.serverId)) return;
     try {
       await this.runner.start(policyId, "schedule", null);
     } catch (e) {

@@ -233,7 +233,7 @@ describe("ScheduledTasksSchedulerService: the zone reaches the repeat", () => {
   const { ScheduledTasksSchedulerService: S } = jest.requireActual("./scheduled-tasks.scheduler.service") as typeof import("./scheduled-tasks.scheduler.service");
   it("passes tz to the repeatable job, and none when no zone is set", async () => {
     const add = jest.fn().mockResolvedValue(undefined);
-    const svc = new S({} as never, {} as never, {} as never);
+    const svc = new S({} as never, {} as never, {} as never, {} as never);
     (svc as unknown as { queue: unknown }).queue = { add, getRepeatableJobs: jest.fn().mockResolvedValue([]), removeRepeatableByKey: jest.fn() };
     await svc.schedule("tk1", "0 2 * * *", "Europe/Istanbul");
     await svc.schedule("tk2", "0 2 * * *");

@@ -230,6 +230,22 @@ d("pull with a local fallback (real bash + fake docker)", () => {
       expect(f.out).not.toContain(IMAGE_UNAVAILABLE_MARK);
     });
 
+    it("a name the stack builds is no registry's under any spelling: not pulled, not missing; an `up` that pulls by itself is not asked to either", () => {
+      const env = { COMPOSE_BUILT: "built", COMPOSE_IMAGES: "a:1 built:latest docker.io/library/built", PULL_FAIL: "built:latest docker.io/library/built", LOCAL: "built:latest docker.io/library/built" };
+      const own = run(full(composeUpStep()), env);
+      expect(own.status).toBe(0);
+      expect(own.log.split("\n").filter((l) => l.startsWith("pull "))).toEqual(["pull -q a:1"]);
+      expect(own.log).toContain("up -d --pull always"); // the script's own `up` pulls nothing: the flag only keeps the base images of the build fresh
+      expect(own.out).not.toContain(IMAGE_LOCAL_MARK);
+      const adopted = run(["set -e", ...composeRefreshSteps("docker compose -p p -f f config", { upPulls: true }), composeUpStep()].join("\n"), env);
+      expect(adopted.status).toBe(0);
+      expect(adopted.log).toContain("pull -q a:1");
+      expect(adopted.log).toContain("up -d --remove-orphans");
+      expect(adopted.log).not.toContain("--pull always");
+      const f = run(full(composeUpStep()), { ...env, PULL_FAIL: "ALL", LOCAL: "a:1", UP_RC: "1" });
+      expect(f.out).not.toContain(IMAGE_UNAVAILABLE_MARK);
+    });
+
     it("an unreadable stack (config fails) falls back to plain --pull always exactly like before", () => {
       const r = run(full(composeUpStep()), { CONFIG_FAIL: "1", COMPOSE_IMAGES: "a:1" });
       expect(r.status).toBe(0);

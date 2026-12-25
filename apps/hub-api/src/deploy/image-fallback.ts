@@ -57,20 +57,30 @@ export function pullOrLocalSteps(ref: string, opts: PullOrLocalOpts = {}): strin
   ];
 }
 
+/** awk: `key(ref)` is the one spelling of an image reference Docker reads the same (`app`, `app:latest` and `docker.io/library/app` are one image). */
+export const IMAGE_KEY_AWK = [
+  "function key(r){",
+  "sub(/^(docker\\.io|index\\.docker\\.io|registry-1\\.docker\\.io)\\//, \"\", r);",
+  "if (r ~ /^library\\/[^\\/]*$/) sub(/^library\\//, \"\", r);",
+  "if (r !~ /[:@][^\\/]*$/) r = r \":latest\";",
+  "return r }",
+].join(" ");
+
 /**
  * The images of a stack that are PULLED (a service without a `build:` section), one per line, read from `docker compose config` (the normalized
  * YAML: 2-space service keys, 4-space service fields). A service that is built keeps its `image:` name only as the tag of what the build makes: that
- * name is no registry's to refuse, so it is never pulled here and never counts as "missing". Anything the awk cannot read prints nothing, and
- * the plain `--pull always` stays.
+ * name is no registry's to refuse, so it is never pulled here and never counts as "missing", nor when another service runs it (printed as `-`).
+ * Anything the awk cannot read prints nothing, and the plain `--pull always` stays.
  */
 const PULLED_IMAGES_AWK = [
-  "function flush(){ if (img != \"\" && !b) print img; img = \"\"; b = 0 }",
+  IMAGE_KEY_AWK,
+  "function flush(){ if (img != \"\" && b) built[key(img)] = 1; if (img != \"\" && !b) list[++n] = img; img = \"\"; b = 0 }",
   "/^services:/ { s = 1; next }",
   "/^[^ #]/ { if (s) flush(); s = 0 }",
   "s && /^  [^ ]/ { flush() }",
   "s && /^    build:/ { b = 1 }",
   "s && /^    image:/ { img = $0; sub(/^    image:[ ]*/, \"\", img); gsub(/\"/, \"\", img) }",
-  "END { if (s) flush() }",
+  "END { if (s) flush(); for (i = 1; i <= n; i++) print ((key(list[i]) in built) ? \"-\" : list[i]) }",
 ].join(" ");
 
 /**
@@ -78,14 +88,16 @@ const PULLED_IMAGES_AWK = [
  * but that is on the server is kept (and `up` then no longer asks for a pull, which it could not get); one that is neither pullable nor on the
  * server is remembered, and if `up` then fails, {@link composeUpGuard} names it. `configCmd` prints the rendered stack (`docker compose ... config`,
  * the same files and variables `up` uses); when it cannot be read the plain `--pull always` stays, exactly as before. `$TUGRA_PULL` is the flag for `up`.
+ * `upPulls`: that flag goes to an `up` that pulls by itself, which must then not ask a registry for a name the stack builds.
  */
-export function composeRefreshSteps(configCmd: string): string[] {
+export function composeRefreshSteps(configCmd: string, opts: { upPulls?: boolean } = {}): string[] {
   return [
     'TUGRA_PULL="--pull always"; TUGRA_MISSING=""',
     `TUGRA_IMGS=$(${configCmd} 2>/dev/null | awk '${PULLED_IMAGES_AWK}') || TUGRA_IMGS=""`,
     'for TUGRA_I in $TUGRA_IMGS; do',
     // a Tugra-owned local tag is no registry's: never pulled, it must be on the server (and `up` must not ask for a pull of it either)
     '  case "$TUGRA_I" in',
+    `    -) ${opts.upPulls ? 'TUGRA_PULL=""; ' : ""}continue;;`,
     '    localhost/tugra-exact/*)',
     '      docker image inspect "$TUGRA_I" >/dev/null 2>&1 || TUGRA_MISSING="$TUGRA_MISSING $TUGRA_I"',
     '      TUGRA_PULL=""',

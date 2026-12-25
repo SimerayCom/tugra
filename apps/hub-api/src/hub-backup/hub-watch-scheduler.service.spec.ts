@@ -2,9 +2,9 @@ import { HubWatchSchedulerService, DRILL_CRON } from "./hub-watch-scheduler.serv
 import { FakeTicks } from "../scheduler/testing/fake-ticks";
 
 function make(cfg: unknown, successes: number) {
-  const prisma = { hubBackupConfig: { findUnique: jest.fn().mockResolvedValue(cfg) }, hubBackup: { count: jest.fn().mockResolvedValue(successes) } };
+  const prisma = { server: { findFirst: jest.fn().mockResolvedValue({ id: "local" }) }, hubBackupConfig: { findUnique: jest.fn().mockResolvedValue(cfg) }, hubBackup: { count: jest.fn().mockResolvedValue(successes) } };
   const drills = { run: jest.fn().mockResolvedValue({}) };
-  const svc = new HubWatchSchedulerService({} as never, prisma as never, drills as never, {} as never);
+  const svc = new HubWatchSchedulerService({} as never, prisma as never, drills as never, {} as never, { isReturning: () => false } as never);
   return { drill: () => (svc as unknown as { runDrillIfEnabled: () => Promise<void> }).runDrillIfEnabled(), drills };
 }
 
@@ -32,15 +32,15 @@ describe("HubWatchSchedulerService registration", () => {
 
   it("registers the monthly drill (cron) and the 60 s dead-man tick on the shared scheduler; nothing under test", async () => {
     const deadman = { tick: jest.fn().mockResolvedValue(undefined) };
-    const prisma = { hubBackupConfig: { findUnique: jest.fn().mockResolvedValue({ drillEnabled: true }) }, hubBackup: { count: jest.fn().mockResolvedValue(1) } };
+    const prisma = { server: { findFirst: jest.fn().mockResolvedValue({ id: "local" }) }, hubBackupConfig: { findUnique: jest.fn().mockResolvedValue({ drillEnabled: true }) }, hubBackup: { count: jest.fn().mockResolvedValue(1) } };
     const drills = { run: jest.fn().mockResolvedValue({}) };
     const t = new FakeTicks();
     process.env.NODE_ENV = "test";
-    await new HubWatchSchedulerService(t.asService(), prisma as never, drills as never, deadman as never).onApplicationBootstrap();
+    await new HubWatchSchedulerService(t.asService(), prisma as never, drills as never, deadman as never, { isReturning: () => false } as never).onApplicationBootstrap();
     expect(t.registered).toEqual([]);
 
     process.env.NODE_ENV = "production";
-    await new HubWatchSchedulerService(t.asService(), prisma as never, drills as never, deadman as never).onApplicationBootstrap();
+    await new HubWatchSchedulerService(t.asService(), prisma as never, drills as never, deadman as never, { isReturning: () => false } as never).onApplicationBootstrap();
     expect(t.spec("hub-backup-drill").pattern).toBe(DRILL_CRON);
     expect(t.spec("hub-deadman").every).toBe(60_000);
     await t.run("hub-deadman");

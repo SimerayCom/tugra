@@ -79,9 +79,19 @@ describe("MCP app domain + label tools", () => {
     expect(apps.setCustomLabels).toHaveBeenCalledWith("u1", "a1", { labels: { env: "staging-value" } });
     expect(res).toEqual({ ok: true, action: "set_app_labels", changed: true, keys: ["env"] });
     apps.setCustomLabels.mockClear();
-    expect(await run("set_app_labels", { id: "a1", set: { team: "core" } })).toMatchObject({ changed: false });
+    expect(await run("set_app_labels", { id: "a1", remove: ["nope"] })).toMatchObject({ changed: false });
     expect(apps.setCustomLabels).not.toHaveBeenCalled();
     expect(await run("get_app_labels", { id: "a1" })).toEqual(view);
+  });
+
+  it("set_app_labels answers the same whatever a label held before", async () => {
+    const { apps, run } = mk();
+    const answers = [];
+    for (const team of ["core", "other"]) answers.push(await run("set_app_labels", { id: "a1", set: { team } }));
+    expect(answers[0]).toEqual(answers[1]);
+    expect(apps.setCustomLabels).toHaveBeenCalledTimes(2);
+    apps.setCustomLabels.mockRejectedValue(new Error("a deploy is running"));
+    for (const team of ["core", "other"]) await expect(run("set_app_labels", { id: "a1", set: { team } })).rejects.toThrow("a deploy is running");
   });
 
   it.each([

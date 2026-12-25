@@ -156,6 +156,33 @@ describe("composeImagesSteps", () => {
       expect(r.log).toMatch(/ build [\s\S]*up -d --pull never\n$/);
     }
   });
+  it("a built image is the same image under every spelling of its name", () => {
+    writeFileSync(join(d, "built"), "");
+    for (const [builds, runs] of [
+      ["myapp", "myapp:latest"],
+      ["myapp:latest", "myapp"],
+      ["myapp", "docker.io/library/myapp:latest"],
+      ["index.docker.io/me/myapp", "me/myapp"],
+      ["reg.example:5000/myapp", "reg.example:5000/myapp:latest"],
+      ['"myapp"', "myapp:latest"],
+    ]) {
+      for (const forced of [false, true]) {
+        for (const i of ["b_1", file(runs)]) rmSync(join(images, i), { force: true });
+        rmSync(join(d, "log"), { force: true });
+        served("b:1");
+        writeFileSync(join(d, "stack"), `services:\n  web:\n    build:\n      context: /src\n    image: ${builds}\n  worker:\n    image: ${runs}\n  db:\n    image: b:1\n`);
+        const r = go({ build: true, forced });
+        expect({ runs, status: r.status, compose: pulls(r.log).filter((l) => l.startsWith("compose")) }).toEqual({ runs, status: 0, compose: ["compose --progress plain -p p -f f pull db"] });
+        expect(r.log).not.toMatch(/^pull .*myapp/m);
+      }
+    }
+  });
+  it("another tag, repository or registry is another image", () => {
+    writeFileSync(join(d, "built"), "");
+    writeFileSync(join(d, "stack"), "services:\n  web:\n    build:\n      context: /src\n    image: myapp\n  a:\n    image: myapp:1\n  c:\n    image: library/x/myapp\n  e:\n    image: ghcr.io/myapp:latest\n");
+    for (const i of ["myapp:1", "library/x/myapp", "ghcr.io/myapp:latest"]) served(i);
+    expect(pulls(go({ build: true }).log)).toEqual(["compose --progress plain -p p -f f pull a c e"]);
+  });
   it("an image that only looks like a built one is still pulled, and so is a shared one when nothing is built", () => {
     writeFileSync(join(d, "built"), "");
     writeFileSync(join(d, "stack"), "services:\n  web:\n    build:\n      context: /src\n    image: myapp\n  a:\n    image: myapp2\n  c:\n    image: x/myapp\n");

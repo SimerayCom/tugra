@@ -46,18 +46,18 @@ const (
 	hubQueue                   // healthy hub that pings and asks for command_state three times
 	hubBurst                   // healthy hub that pings and asks for command_state 250 times at once
 	hubBigFrame                // healthy hub that sends one very large message right after auth
-	hubTerm                    // healthy hub that opens a terminal session and floods its stdin; pings the agent, counting pongs
+	hubTerm                    // healthy hub that opens a terminal session and floods its stdin, pinging the agent in between
 )
 
 type liveHub struct {
 	url      string
 	accepted atomic.Int32
-	pongsOK  atomic.Int32 // hubTerm: pings the agent answered
-	pongsBad atomic.Int32 // hubTerm: pings it did not answer in time
+	pongsOK  atomic.Int32 // hubQueue: pings the agent answered
 	stMu     sync.Mutex
 	states   []string // hubQueue: reqIds of the command_state replies, in arrival order
 	termExit chan struct{}
-	ready    chan struct{} // hubTerm: the flood has started
+	blocked  chan error    // hubTerm: every ping sent behind input that waits for the blocked shell was answered (nil), or why not
+	flooded  chan error    // hubTerm: the same for the pings behind the input that is more than the session may queue
 	shellUp  chan struct{} // hubTerm: the shell printed its marker (raw mode on, about to exec a process that never reads)
 	sig      func(string) string
 }
@@ -65,7 +65,7 @@ type liveHub struct {
 // newLiveHub starts a hub that authenticates any agent as "s1".
 func newLiveHub(t *testing.T, k hubKeys, mode hubMode) *liveHub {
 	t.Helper()
-	h := &liveHub{termExit: make(chan struct{}, 1), ready: make(chan struct{}), shellUp: make(chan struct{}), sig: k.sign}
+	h := &liveHub{termExit: make(chan struct{}, 1), blocked: make(chan error, 1), flooded: make(chan error, 1), shellUp: make(chan struct{}), sig: k.sign}
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -200,31 +200,30 @@ func newLiveHub(t *testing.T, k hubKeys, mode hubMode) *liveHub {
 					}
 				}
 			}()
-			go func() { // ping the agent: an unanswered ping means its socket reader is stuck
-				for ctx.Err() == nil {
-					pctx, pcancel := context.WithTimeout(ctx, 3*time.Second)
-					if c.Ping(pctx) == nil {
-						h.pongsOK.Add(1)
-					} else if ctx.Err() == nil {
-						h.pongsBad.Add(1)
-					}
-					pcancel()
-					time.Sleep(100 * time.Millisecond)
-				}
-			}()
-			h.startTerm(ctx, c, "stty raw -echo; echo READY-$((40+2)); exec sleep 20\n") // a foreground process that never reads stdin...
+			h.startTerm(ctx, c, "stty raw -echo; echo READY-$((40+2)); exec sleep 600\n") // a foreground process that never reads stdin...
 			select {
 			case <-h.shellUp:
-			case <-time.After(10 * time.Second):
+			case <-ctx.Done():
 				return
 			}
-			chunk := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 256<<10)))
-			close(h.ready)
-			for i := 0; i < 80 && ctx.Err() == nil; i++ { // ...and 20 MB of stdin for it
-				if wsjson.Write(ctx, c, map[string]any{"type": "term_input", "sessionId": "t1", "data": chunk}) != nil {
-					return
+			// ...then its stdin, and pings behind it. The agent reads the socket in order, so an answered ping is proof that it got
+			// past all of the input before it; how long that takes is the machine's business.
+			step := func(chunks, size int) error {
+				chunk := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", size)))
+				for i := 0; i < chunks; i++ {
+					if err := wsjson.Write(ctx, c, map[string]any{"type": "term_input", "sessionId": "t1", "data": chunk}); err != nil {
+						return err
+					}
 				}
+				for i := 1; i <= 5; i++ {
+					if err := c.Ping(ctx); err != nil {
+						return fmt.Errorf("ping %d of 5: %w", i, err)
+					}
+				}
+				return nil
 			}
+			h.blocked <- step(900, 5<<10)  // the PTY takes a few KB; the rest fits the queue, so the session lives on with its input blocked
+			h.flooded <- step(80, 256<<10) // 20 MB more: over the limit
 			<-release
 		}
 	}))
@@ -361,32 +360,47 @@ func TestHalfOpenSessionIsRedialedBySupervise(t *testing.T) {
 // block the goroutine that serves the hub socket: pings keep being answered, the connection stays up, and only that one
 // session is ended, clearly (term_exit), when its input backs up.
 func TestBlockedTerminalInputDoesNotStallTheConnection(t *testing.T) {
-	ka := shrinkKeepalive(t)
+	// The real proportions again, but wide: a reader stuck behind the terminal is still caught by the idle window, a machine
+	// that pauses the test is not taken for one.
+	old := keepalive
+	keepalive = keepaliveSettings{pingEvery: 5 * time.Second, idleTimeout: 15 * time.Second, checkEvery: 50 * time.Millisecond, writeTimeout: 5 * time.Second}
+	t.Cleanup(func() { keepalive = old })
 	k := newHubKeys(t)
 	hub := newLiveHub(t, k, hubTerm)
 	ready, done, _ := startSession(t, hub.url, k)
 	waitReady(t, ready)
-	select {
-	case <-hub.ready:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the hub never started the flood")
+	const patience = 90 * time.Second // only a failure takes this long
+	answered := func(c chan error, when string) {
+		t.Helper()
+		select {
+		case err := <-c:
+			if err != nil {
+				t.Fatalf("a ping sent %s was not answered: the socket reader is stuck behind the terminal: %v", when, err)
+			}
+		case r := <-done:
+			t.Fatalf("the session ended %s (%v after start): %v", when, r.after, r.err)
+		case <-time.After(patience):
+			t.Fatalf("the pings sent %s are still unanswered: the socket reader is stuck behind the terminal", when)
+		}
 	}
-	okBefore := hub.pongsOK.Load()
-	select {
-	case r := <-done:
-		t.Fatalf("the session ended while a terminal's input was blocked (%v after start): %v", r.after, r.err)
-	case <-time.After(3 * ka.idleTimeout):
-	}
-	if grew := hub.pongsOK.Load() - okBefore; grew < 5 {
-		t.Fatalf("only %d pings answered in the last %v: the socket reader is stuck behind the terminal", grew, 3*ka.idleTimeout)
-	}
-	if bad := hub.pongsBad.Load(); bad > 0 {
-		t.Fatalf("%d pings went unanswered", bad)
-	}
+	answered(hub.blocked, "while a terminal's input was blocked")
 	select {
 	case <-hub.termExit:
-	case <-time.After(10 * time.Second):
+		t.Fatal("the terminal was ended although its waiting input fits the queue")
+	default:
+	}
+	answered(hub.flooded, "after a terminal's input backed up")
+	select {
+	case <-hub.termExit:
+	case r := <-done:
+		t.Fatalf("the whole session ended, not only the terminal whose input backed up: %v", r.err)
+	case <-time.After(patience):
 		t.Fatal("the session whose input backed up was never ended (no term_exit)")
+	}
+	select {
+	case r := <-done:
+		t.Fatalf("the session ended with the terminal: %v", r.err)
+	default:
 	}
 }
 
@@ -669,6 +683,12 @@ type slowRig struct {
 
 func newSlowRig(t *testing.T, perByte time.Duration, ka keepaliveSettings) *slowRig {
 	t.Helper()
+	return newLinkRig(t, func(c net.Conn) net.Conn { return newSlowWriteConn(c, perByte) }, nil, ka)
+}
+
+// newLinkRig is the rig over the link that wrap makes; onPing sees every hub ping as the agent receives it.
+func newLinkRig(t *testing.T, wrap func(net.Conn) net.Conn, onPing func(), ka keepaliveSettings) *slowRig {
+	t.Helper()
 	pongs := &atomic.Int32{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -701,10 +721,18 @@ func newSlowRig(t *testing.T, perByte time.Duration, ka keepaliveSettings) *slow
 	out := newLiveness()
 	httpc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-		return newSlowWriteConn(c, perByte), err
+		if err != nil {
+			return nil, err
+		}
+		return wrap(c), nil
 	}}}
 	trackConn(httpc, nil, out.touch)
-	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http"), &websocket.DialOptions{HTTPClient: httpc})
+	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http"), &websocket.DialOptions{HTTPClient: httpc, OnPingReceived: func(context.Context, []byte) bool {
+		if onPing != nil {
+			onPing()
+		}
+		return true
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -743,15 +771,117 @@ func TestSlowFrameDrainIsProgressNotAStall(t *testing.T) {
 
 // At a link far slower than a healthy one (2 KiB/s, half the supported minimum) one frame takes ~2 s: the hub's pings are
 // answered between frames, well inside the library's 5 s pong budget, and the upload completes. With frames big enough to
-// take longer than that budget, the pong would fail and the reader would die silently.
+// take longer than that budget, the pong would fail and the reader would die silently. The link's time is counted in the
+// bytes that leave while a pong waits, not by the clock: a busy machine makes everything later, but no pong wait for more bytes.
 func TestSlowLinkFrameSizeKeepsPingsAnswered(t *testing.T) {
 	if got := time.Duration(sendChunk) * time.Second / minLinkRate; got != time.Second {
 		t.Fatalf("a frame takes %v at the minimum rate, want exactly one second", got)
 	}
-	r := newSlowRig(t, time.Second/2048, keepaliveSettings{writeTimeout: 3 * time.Second, frameTimeout: 4 * time.Second}) // 2 KiB/s
+	const pongBudget = 5 * time.Second // the library's
+	link := &busyLink{done: make(chan struct{})}
+	r := newLinkRig(t, func(c net.Conn) net.Conn { link.Conn = c; return link }, func() { link.pings.Add(1) }, keepaliveSettings{writeTimeout: 30 * time.Second, frameTimeout: 30 * time.Second})
+	if err := r.s.send(map[string]string{"x": strings.Repeat("a", 12<<10)}); err != nil { // three full frames and a rest
+		t.Fatalf("a slow but progressing upload failed: %v", err)
+	}
+	pongs, bytes := link.result()
+	if pongs < 3 {
+		t.Fatalf("only %d pongs left during an upload of three frames, each of which kept one waiting", pongs)
+	}
+	if wait := time.Duration(bytes) * time.Second / 2048; wait > pongBudget/2 || wait >= keepalive.frameTimeout {
+		t.Fatalf("a pong waited for %d bytes, %v at 2 KiB/s: want it well inside the %v budget and the frame deadline of %v", bytes, wait, pongBudget, keepalive.frameTimeout)
+	}
+	for deadline := time.After(30 * time.Second); r.pongs.Load() < 3; {
+		select {
+		case err := <-r.readErr:
+			t.Fatalf("the reader died while the slow upload ran (a ping's pong missed its deadline?): %v", err)
+		case <-deadline:
+			t.Fatalf("only %d of %d pongs reached the hub", r.pongs.Load(), pongs)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	select {
+	case err := <-r.readErr:
+		t.Fatalf("the reader died while the slow upload ran (a ping's pong missed its deadline?): %v", err)
+	default:
+	}
+}
+
+// busyLink is a link on which a hub ping arrives during every piece of data: the piece has left only once the pong for that ping
+// waits for its turn. It counts the bytes that leave while one pong waits.
+type busyLink struct {
+	net.Conn
+	pings atomic.Int32 // pings the agent received
+	done  chan struct{}
+	once  sync.Once
+
+	mu           sync.Mutex
+	answered     int32 // pongs that had to wait for data and have left since
+	behind, most int
+}
+
+func (l *busyLink) result() (pongs int32, most int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.answered, l.most
+}
+
+func (l *busyLink) Write(b []byte) (int, error) {
+	if len(b) >= 1<<10 { // a piece of data; a control frame and the rest of a message are far smaller
+		if err := l.awaitWaitingPong(); err != nil {
+			return 0, err
+		}
+	}
+	l.mu.Lock()
+	switch {
+	case len(b) >= 1<<10:
+		l.behind += len(b)
+		l.most = max(l.most, l.behind)
+	case l.behind > 0:
+		l.behind = 0
+		l.answered++
+	}
+	l.mu.Unlock()
+	return l.Conn.Write(b)
+}
+
+// awaitWaitingPong returns when a goroutine is parked on the frame lock to write a control frame: the writer of the data holds
+// that lock now, so the control frame is next.
+func (l *busyLink) awaitWaitingPong() error {
+	buf := make([]byte, 1<<20)
+	for deadline := time.After(20 * time.Second); ; {
+		if l.pings.Load() > 0 {
+			for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+				if head, _, _ := strings.Cut(g, "\n"); strings.Contains(head, "[select") && strings.Contains(g, ").handleControl(") && strings.Contains(g, ").writeControl(") {
+					return nil
+				}
+			}
+		}
+		select {
+		case <-l.done:
+			return net.ErrClosed
+		case <-deadline:
+			return errors.New("no pong ever waited for this link")
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+func (l *busyLink) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return l.Conn.Close()
+}
+
+// The frame and stall deadlines are per frame: a message whose frames each fit them is sent, however long the whole of it takes.
+// The deadlines are far wider than a frame, so a machine that pauses the test is not taken for a slow link.
+func TestDeadlinesArePerFrameNotPerMessage(t *testing.T) {
+	const deadline = 10 * time.Second
+	r := newSlowRig(t, 100*time.Microsecond, keepaliveSettings{writeTimeout: deadline, frameTimeout: deadline}) // ~0.4 s for 4 KiB
 	start := time.Now()
-	if err := r.s.send(map[string]string{"x": strings.Repeat("a", 12<<10)}); err != nil { // ~7 s: three to four frames
+	if err := r.s.send(map[string]string{"x": strings.Repeat("a", 140<<10)}); err != nil {
 		t.Fatalf("a slow but progressing upload failed after %v: %v", time.Since(start), err)
+	}
+	if took := time.Since(start); took <= deadline {
+		t.Fatalf("the upload took %v, no longer than one frame may: nothing was proven", took)
 	}
 	select {
 	case err := <-r.readErr:

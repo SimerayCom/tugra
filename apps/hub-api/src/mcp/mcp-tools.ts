@@ -830,7 +830,8 @@ export const MCP_TOOLS: McpTool[] = [
       const view = await d.apps.getAppLabels(userId, id);
       const touched = new Set([...remove, ...set.map(([k]) => k)].map((k) => k.toLowerCase()));
       const next = Object.fromEntries([...view.custom.filter((l) => !touched.has(l.key.toLowerCase())).map((l) => [l.key, l.value]), ...set]);
-      const changed = Object.keys(next).length !== view.custom.length || view.custom.some((l) => next[l.key] !== l.value);
+      // decided by names: a label in `set` is always written again
+      const changed = set.length > 0 || Object.keys(next).length !== view.custom.length;
       if (changed) await d.apps.setCustomLabels(userId, id, parseWith(SetCustomLabelsSchema, { labels: next }));
       return { ok: true, action: "set_app_labels", changed, keys: Object.keys(next) };
     },

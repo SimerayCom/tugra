@@ -1592,7 +1592,7 @@ export class ApplicationsService {
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);
     spec.buildCacheSalt = this.buildCacheSalt(app.id);
-    spec.foreignImageRepos = await loadForeignRepos(this.prisma, app);
+    spec.foreignImageRepos = await loadForeignRepos(this.prisma, this.crypto, app);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
     const res = await this.agentWs.sendCommand(app.serverId, buildBuildOnlyScript(spec, "prebuild", app.disableBuildCache), "deploy", this.deployTimeoutMs(app), undefined, undefined, { sensitive: true });
@@ -2614,7 +2614,7 @@ export class ApplicationsService {
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);
     spec.buildCacheSalt = this.buildCacheSalt(app.id);
-    spec.foreignImageRepos = await loadForeignRepos(this.prisma, app);
+    spec.foreignImageRepos = await loadForeignRepos(this.prisma, this.crypto, app);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
     return { script: buildBuildOnlyScript(spec, version, app.disableBuildCache), timeoutMs: this.deployTimeoutMs(app), nonce: spec.markNonce };
@@ -3281,7 +3281,7 @@ export class ApplicationsService {
       // Tenant isolation (compose-policy-rules.ts, network-grants.ts): the app's policy stance and its hub network grants. Only on the
       // dispatch path: claiming a grant writes, so the read-only spec rendering for a push decision never runs it.
       spec.composePolicy = await loadPolicyStance(this.prisma, app);
-      spec.foreignImageRepos = await loadForeignRepos(this.prisma, app);
+      spec.foreignImageRepos = await loadForeignRepos(this.prisma, this.crypto, app);
       assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id, foreignImageRepos: spec.foreignImageRepos });
       await this.attachNetworkGrants(app, spec);
       // Capture the pushed ref before it is cleared (build-server path nulls registryPush) so
@@ -4030,7 +4030,7 @@ export class ApplicationsService {
       // its entry from the app's record), on this server only, plus today's record; each still needs its service to declare the carried image
       if (isCompose) spec.composeCarry = { ...this.durableComposeCarry(app), ...parseAppCarry((target as { composeCarryApplied?: unknown }).composeCarryApplied, app.serverId) };
       spec.composePolicy = await loadPolicyStance(this.prisma, app);
-      spec.foreignImageRepos = await loadForeignRepos(this.prisma, app);
+      spec.foreignImageRepos = await loadForeignRepos(this.prisma, this.crypto, app);
       assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id, foreignImageRepos: spec.foreignImageRepos });
       await this.attachNetworkGrants(app, spec);
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);

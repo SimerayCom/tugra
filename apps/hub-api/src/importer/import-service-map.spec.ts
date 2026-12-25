@@ -318,6 +318,35 @@ describe("transformServiceCompose rules", () => {
     expect(gate("      odd: {toString: 1}\n      traefik.enable: null\n")).toBe(false);
   });
 
+  it("R6: a chain or a plugin a service defines is put on its routers too", () => {
+    const gated = (labels: string) => run(`services:\n  a:\n    image: x:1\n    labels:\n${labels}`).gated;
+    expect(gated("      - traefik.http.middlewares.c.chain.middlewares=gzip,authelia@file\n")).toEqual(["a"]);
+    expect(gated("      - traefik.http.middlewares.p.plugin.oidc-auth.url=x\n")).toEqual(["a"]);
+    expect(gated("      - traefik.http.middlewares.c.chain.middlewares=gzip,compress\n      - traefik.http.middlewares.compress.compress=true\n")).toEqual([]);
+  });
+
+  it("R6: a login server that only defines the middleware for the apps behind it arrives open; everything else stays closed", () => {
+    const stack = (labels: string[], more = "", image = "authelia/authelia:4.39") =>
+      run(`services:\n  authelia:\n    image: ${image}\n${more}    labels:\n${labels.map((l) => `      - '${l}'\n`).join("")}`).gated;
+    const M = "traefik.http.middlewares.";
+    const def = `${M}authelia.forwardauth.address=http://authelia:9091/api/authz/forward-auth`;
+    expect(stack([def, `${M}authelia.forwardauth.trustForwardHeader=true`])).toEqual([]);
+    expect(stack([`${M}authelia.forwardauth.address=http://authelia-svc00001:9091/api/verify`])).toEqual([]);
+    expect(stack([`${M}ak.forwardauth.address=http://ak:9000/outpost.goauthentik.io/auth/traefik`], "    container_name: ak\n", "ghcr.io/goauthentik/server:2026.1")).toEqual([]);
+    for (const labels of [
+      [def, `${M}office.ipallowlist.sourcerange=10.0.0.0/8`],
+      [def, `${M}me.basicauth.users=a:b`],
+      [def, "traefik.http.routers.a.middlewares=authelia"],
+      [def, "coolify.traefik.middlewares=authelia"],
+      [def, `${M}c.chain.middlewares=authelia`],
+      [`${M}authelia.forwardauth.address=http://sso:9091/api/verify`],
+    ]) expect([labels, stack(labels)]).toEqual([labels, ["authelia"]]);
+    expect(stack([def], "", "example/app:1")).toEqual(["authelia"]);
+    // an app of the same stack that uses it is closed, the login server is not
+    const r = run(`services:\n  authelia:\n    image: authelia/authelia:4\n    labels:\n      - '${def}'\n  app:\n    image: x:1\n    labels:\n      - traefik.http.routers.app.middlewares=authelia\n`);
+    expect(r.gated).toEqual(["app"]);
+  });
+
   it("R6: a gate one service defines and another one uses is named on the one that uses it", () => {
     const r = run("services:\n  a:\n    image: x:1\n    labels:\n      - traefik.http.middlewares.me.basicauth.users=u\n  b:\n    image: x:1\n    deploy:\n      labels:\n        traefik.http.routers.b.middlewares: me\n");
     expect(r.dropped.map((d) => d.field).filter((f) => f.endsWith("access-control"))).toEqual(["a.labels.access-control", "b.deploy.labels.access-control"]);

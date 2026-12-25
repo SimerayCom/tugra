@@ -2,6 +2,8 @@ import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import type { Queue } from "bullmq";
 import { QueueHubService } from "../scheduler/queue-hub.service";
 import { TickSchedulerService } from "../scheduler/tick-scheduler.service";
+import { putOffUntilAgent } from "../scheduler/agent-return";
+import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { reapIfGone } from "../common/orphan-reap";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
@@ -29,6 +31,7 @@ export class CleanupSchedulerService implements OnApplicationBootstrap {
     private readonly prisma: PrismaService,
     private readonly runner: CleanupRunnerService,
     private readonly redis: RedisService,
+    private readonly agentWs: AgentWsServer,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -61,6 +64,7 @@ export class CleanupSchedulerService implements OnApplicationBootstrap {
       (i) => this.unschedule(i),
     );
     if (!live) return;
+    if (await putOffUntilAgent(this.queue, this.agentWs, job, serverId)) return;
     // The scheduled run always runs (daily hygiene, like Coolify); the disk threshold is a SEPARATE extra
     // trigger (sweep). It still skips while a deploy is building on this server; a manual "Clean now" doesn't.
     await this.runner.runCleanup(serverId, "scheduler", { skipIfDeploying: true });
@@ -130,6 +134,7 @@ export class CleanupSchedulerService implements OnApplicationBootstrap {
         .findFirst({ where: { serverId: s.id }, orderBy: { ts: "desc" }, select: { ts: true, diskUsed: true, diskTotal: true } })
         .catch(() => null);
       if (!shouldTriggerThresholdCleanup({ enabled: s.cleanupEnabled, status: s.status, thresholdPct: s.cleanupThresholdPct, sample, now })) continue;
+      if (this.agentWs.isReturning(s.id)) continue; // the next sweep takes it, with the hourly slot still free
       if (!(await this.claimThresholdSlot(s.id, now.getTime()))) continue;
       triggered.push(s.id);
       // Same safety as a scheduled run: skip while a deploy is building here. Failures are recorded by the runner.

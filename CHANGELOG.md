@@ -7,7 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-- **Security: hardened who can start a deploy, which address a git credential is used for, what a moved server and a preview take with them, and how catalog templates are installed; update recommended.**
+- **Security: hardened who can start a deploy, which address a git credential is used for, what a moved server and a preview take with them, how catalog templates are installed, the private image check and an MCP tool; update recommended.**
 - **API tokens and roles:** creating an app with `deploy: true` also needs the `deploy` scope and the *Deploy* permission. Reading a server's log drains needs `read:secrets`.
 - **Git sources:** the credential of a source is used for the source's own host and port only. A git address with unusual characters is refused with the reason; plain addresses of GitHub, GitLab, Gitea and others, with a port or a sub-folder, work as before. The repositories of a source are listed for members who have access to the whole team.
 - **Previews** take the sign-in, IP allowlist, Cloudflare lock and rate limit of their app, on creation and at the next push. A variable added to the *excluded* list also leaves the previews that already exist, with their next deploy. A value for it can then be set on the preview itself.
@@ -16,6 +16,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Terminals and tunnels:** an open terminal is checked again while it is open and closes when the access or the token behind it ends. Setting up a Cloudflare tunnel stops when the wildcard name already has a DNS record that Tugra did not create.
 - **Automatic agent updates:** a failed update stops the rollout for that team; the others go on unless several teams fail.
 - **Templates, new installs only:** several templates now come with a generated password or key, and others are published on the server's loopback address until you give the app a domain; the template's description says so. Installed apps are not changed.
+- **Schedules after a hub restart:** a scheduled task, backup or cleanup that comes due before the server's agent has connected again now waits for it (up to three minutes) and runs once, instead of being skipped.
+- **Import:** a login service (Authelia, Authentik and the like) that only defines the middleware protecting other apps is no longer imported as closed to everyone. More middlewares that are known only by their name are read as protection, so an app behind one is imported closed until you decide.
+- **Compose:** a service that uses an image another service of the stack builds is no longer pulled from a registry when the two write the name differently (`app` and `app:latest`).
+- **Nixpacks:** a build can now use a private base image with the app's own registry login.
 
 ## [0.1.0-beta.104] - 2026-12-24
 

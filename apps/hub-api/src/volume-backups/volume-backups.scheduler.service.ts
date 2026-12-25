@@ -2,6 +2,8 @@ import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import type { Queue } from "bullmq";
 import { QueueHubService } from "../scheduler/queue-hub.service";
 import { TickSchedulerService } from "../scheduler/tick-scheduler.service";
+import { putOffUntilAgent } from "../scheduler/agent-return";
+import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { reapIfGone } from "../common/orphan-reap";
 import { PrismaService } from "../prisma/prisma.service";
 import { VolumeBackupRunnerService } from "./volume-backup-runner.service";
@@ -15,7 +17,7 @@ const WATCHDOG_JOB = "watchdog";
 const WATCHDOG_TICK = "volume-backup-watchdog";
 const WATCHDOG_EVERY_MS = 3_600_000; // hourly
 
-type VolJob = { name: string; data: { appId?: string; volumeName?: string; policyId?: string } };
+type VolJob = { name: string; data: { appId?: string; volumeName?: string; policyId?: string; late?: boolean } };
 
 /** Mirrors BackupSchedulerService: BullMQ repeatable jobs, disabled in tests. */
 @Injectable()
@@ -29,6 +31,7 @@ export class VolumeBackupSchedulerService implements OnApplicationBootstrap {
     private readonly prisma: PrismaService,
     private readonly runner: VolumeBackupRunnerService,
     private readonly alerts: BackupAlertsService,
+    private readonly agentWs: AgentWsServer,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -78,20 +81,26 @@ export class VolumeBackupSchedulerService implements OnApplicationBootstrap {
       const appId = job.data.appId as string;
       const volumeName = job.data.volumeName as string;
       // Orphan self-heal: the policy (or its app) was deleted → stop this repeatable instead of failing every tick.
-      const stillExists = async () => {
-        const p = await this.prisma.volumeBackupPolicy.findUnique({ where: { id: policyId }, select: { id: true } });
-        if (!p) return false;
-        return Boolean(await this.prisma.application.findUnique({ where: { id: appId }, select: { id: true } }));
-      };
-      if (!(await reapIfGone(policyId, stillExists, (i) => this.unschedulePolicy(i)))) return;
+      const policy = await this.prisma.volumeBackupPolicy.findUnique({ where: { id: policyId } });
+      const app = policy && (await this.jobApp(appId));
+      if (!(await reapIfGone(policyId, async () => !!app, (i) => this.unschedulePolicy(i)))) return;
+      if (job.data.late && !(app && policyJobExists(app.volumeBackupEnabled, policy))) return; // switched off while it waited
+      if (await putOffUntilAgent(this.queue, this.agentWs, job, app?.serverId)) return;
       await this.runner.runBackup(appId, "scheduler", { only: [volumeName] });
       return;
     }
     const appId = job.data.appId as string;
     // Orphan self-heal: the app was deleted → stop this repeatable instead of failing every tick.
-    if (!(await reapIfGone(appId, () => this.prisma.application.findUnique({ where: { id: appId }, select: { id: true } }).then(Boolean), (i) => this.unschedule(i)))) return;
+    const app = await this.jobApp(appId);
+    if (!(await reapIfGone(appId, async () => !!app, (i) => this.unschedule(i)))) return;
+    if (job.data.late && !app?.volumeBackupEnabled) return; // switched off while it waited
+    if (await putOffUntilAgent(this.queue, this.agentWs, job, app?.serverId)) return;
     // The app-wide job skips volumes carved out by a per-volume policy (disabled, or on their own schedule).
     await this.runner.runBackup(appId, "scheduler", { excludePolicied: true });
+  }
+
+  private jobApp(appId: string): Promise<{ serverId: string; volumeBackupEnabled: boolean } | null> {
+    return this.prisma.application.findUnique({ where: { id: appId }, select: { serverId: true, volumeBackupEnabled: true } });
   }
 
   async schedule(appId: string, intervalSec: number): Promise<void> {

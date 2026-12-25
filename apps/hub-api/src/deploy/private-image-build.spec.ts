@@ -1,9 +1,9 @@
 /** Private images of other projects in a build. The generated shell is EXECUTED (bash reading the script on stdin, like the agent runs it) against a fake `docker`. */
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildPolicyEnv, buildPolicyWriteSteps, buildSourcePolicy, privateImageBuild } from "./build-isolation";
+import { buildPolicyEnv, buildPolicyWriteSteps, buildSourcePolicy, buildpackImageSteps, privateImageBuild } from "./build-isolation";
 import { buildBuildOnlyScript, registryLoginPrelude, type AppSpec } from "./deploy-script";
 import { composeImagesSteps } from "./image-label-guard";
 
@@ -122,11 +122,120 @@ describe("a build that uses such an image (real bash + fake docker)", () => {
     expect([loop.status, loop.builds.length, loop.pulls.length]).toEqual([7, 2, 1]);
   });
 
+  describe("buildpacks a repository names by image", () => {
+    const pack = (toml: string | null, env: Record<string, string> = {}, repos: string[] = REPOS) => {
+      const file = join(dir, "project.toml");
+      rmSync(file, { force: true });
+      if (toml !== null) writeFileSync(file, toml);
+      writeFileSync(join(dir, "log"), "");
+      const script = ["set -e", ...buildpackImageSteps(file, repos, registryLoginPrelude({ url: "ghcr.io", user: "u", token: "t" })), 'echo "PACK cfg=${DOCKER_CONFIG:-}"'].join("\n").replaceAll("/etc/tugra/builds", dir);
+      const r = spawnSync("bash", ["-s"], { input: script, encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir, LOG: join(dir, "log"), SERVES: "", ...env } });
+      return { status: r.status, out: `${r.stdout}${r.stderr}`, pulls: readFileSync(join(dir, "log"), "utf8").split("\n").filter((l) => l.startsWith("pull")) };
+    };
+    const group = (uri: string) => `[_]\nschema-version = "0.2"\n[[io.buildpacks.group]]\nuri = ${uri}\n`;
+    const digest = `ghcr.io/acme/api@sha256:${"b".repeat(64)}`;
+    it.each([
+      ['"docker://ghcr.io/acme/api:1"'],
+      ["'docker:/acme/web'"],
+      ['"ghcr.io/acme/api:1"'],
+      ['"docker://index.docker.io/acme/web:2"'],
+      [`"docker://${digest}"`],
+      ['"""docker://ghcr.io/ac\\\n   \n  me/api:1"""'],
+    ])("%s of another project is refused before the build", (uri) => {
+      const r = pack(group(uri));
+      expect([uri, r.status, r.out.includes("could not be downloaded with the registry login of this app"), r.out.includes("PACK")]).toEqual([uri, 1, true, false]);
+    });
+    it("is used when the registry serves it to the app, whose login ends there; other files change nothing", () => {
+      const ok = pack(group('"docker://ghcr.io/acme/api:1"'), { SERVES: API });
+      expect([ok.status, ok.pulls.length, /PACK cfg=\n/.test(ok.out)]).toEqual([0, 1, true]);
+      for (const toml of [null, "", group('"docker://ghcr.io/acme/other:1"'), group('"heroku/nodejs"'), '[[io.buildpacks.group]]\nid = "x/y"\n[io.buildpacks.group.script]\napi = "0.10"\ninline = """\necho a \\\n  b\n"""\n']) {
+        const r = pack(toml);
+        expect([toml, r.status, r.pulls.length]).toEqual([toml, 0, 0]);
+      }
+      expect(buildpackImageSteps("x", [])).toEqual([]);
+    });
+    it("a name with escapes is read like any other, and other escapes change nothing", () => {
+      for (const uri of ['"docker://ghcr.io/\\u0061cme/api:1"', '"docker:\\U0000002F/ghcr.io/acme\\x2fapi:1"', '"ghcr.io/ac\\\n  \\u006De/api:1"']) {
+        const r = pack(group(uri));
+        expect([uri, r.status, r.out.includes("PACK")]).toEqual([uri, 1, false]);
+      }
+      expect(pack(`# caf\\u00e9 \\x\n${group('"docker://ghcr.io/\\u0062cme/api:1"')}`).status).toBe(0);
+    });
+    it("a buildpack in a folder names its images in a file of its own", () => {
+      const bp = join(dir, "my bp");
+      mkdirSync(bp, { recursive: true });
+      const toml = (uri: string) => writeFileSync(join(bp, "package.toml"), `[buildpack]\nuri = "."\n[[dependencies]]\nuri = "${uri}"\n`);
+      toml("docker://ghcr.io/acme/api:1");
+      const no = pack(group(`"${bp}"`));
+      expect([no.status, no.out.includes("PACK")]).toEqual([1, false]);
+      expect(pack(group(`"${bp}"`), { SERVES: API }).status).toBe(0);
+      toml("docker://ghcr.io/acme/other:1");
+      expect(pack(group(`"${bp}"`)).status).toBe(0);
+    });
+    it("a folder is found under every spelling of its name", () => {
+      const cases: [folder: string, uri: string][] = [
+        ["it's", `"${dir}/it's"`],
+        ["it's", `'''${dir}/it's'''`],
+        ['a"b', `'${dir}/a"b'`],
+        ['a"b', `"${dir}/a\\"b"`],
+        ['a"b"', `"""${dir}/a"b""""`],
+        ["a\\b", `"${dir}/a\\\\b"`],
+        ["a\tb", `"${dir}/a\\tb"`],
+        ["a\nb", `"${dir}/a\\nb"`],
+        ["a\nb", `"""\n${dir}/a\nb"""`],
+        ["b\u00e9\u20ac\u{1f600}", `"${dir}/b\\u00e9\\u20AC\\U0001f600"`],
+        ["b\u00e9", `"${dir}/b\u00e9"`],
+        ["bp", `"${dir}/nothere/../bp/."`],
+        ["bp", `"${dir}/b\\\n   p"`.replaceAll('"', '"""')],
+        ["bp", `"/no/../..//${dir.slice(1)}/bp/"`],
+        ["bp", `"${"../".repeat(40)}${dir.slice(1)}/bp"`],
+      ];
+      for (const [folder, uri] of cases) {
+        mkdirSync(join(dir, folder), { recursive: true });
+        writeFileSync(join(dir, folder, "package.toml"), '[[dependencies]]\nuri = "docker://ghcr.io/acme/api:1"\n');
+        const r = pack(`# it's "a comment\n${group(uri)}`);
+        expect([uri, r.status, r.out.includes("PACK")]).toEqual([uri, 1, false]);
+        rmSync(join(dir, folder), { recursive: true });
+        expect([uri, pack(group(uri)).status]).toEqual([uri, 0]);
+      }
+    });
+    it("an id with a version names a folder too, whatever stands between them", () => {
+      const put = (folder: string) => {
+        mkdirSync(join(dir, folder), { recursive: true });
+        writeFileSync(join(dir, folder, "package.toml"), '[[dependencies]]\nuri = "docker://ghcr.io/acme/api:1"\n');
+      };
+      put("x@1");
+      put("y");
+      const tables = [
+        `[[io.buildpacks.group]]\nid = "${dir}/x"\nversion = "1"\n`,
+        `[[io.buildpacks.pre.group]]\n"version" = '1'\nn = [\n[1, 2],\n[3]\n]\nid = "${dir}/\\u0078" # it's\n`,
+        `[build]\nbuildpacks = [{ id = "a/b", version = "2" }, { version = "1", id = "${dir}/x" }]\n`,
+        `[[io.buildpacks.group]]\nid = "${dir}/x"\n[io]\nbuildpacks.group.version = "1"\n`,
+        `[[io.buildpacks.group]]\n"I\\u0064" = "${dir}/x"\n'VERSION' = "1"\n`,
+        `[[io.buildpacks.group]]\nid="${dir}/x"\n"ver\\u017fion"="1"\n`,
+        `[[io.buildpacks.group]]\nid = "x"\nversion = "/../${"../".repeat(40)}${dir.slice(1)}/y"\n`,
+      ];
+      for (const t of tables) {
+        const r = pack(`[_]\nid = "z"\n${t}[[io.build.env]]\nname = "A"\nvalue = "b"\n`);
+        expect([t, r.status, r.out.includes("PACK")]).toEqual([t, 1, false]);
+      }
+      expect(pack(`[[a]]\nid = "${dir}/x"\nversion = "2"\nother = "1"\n`).status).toBe(0);
+      expect(pack(`[[io.buildpacks.group]]\nid = "a/b"\nversion = "1"\n[io.buildpacks.group.script]\ninline = """\n${"echo ../a\n".repeat(3000)}"""\n`).status).toBe(0);
+      expect(pack(`[_]\nexclude = [\n${"  \"a/**/*.md\",\n".repeat(2000)}]\n[io.build]\nenv = [${Array.from({ length: 200 }, (_, i) => `{ name = "A${i}", value = "https://x.example/${i}" }`).join(", ")}]\n`).status).toBe(0);
+      const big = pack(`${Array.from({ length: 2000 }, (_, i) => `[[g]]\nid = "a/${i}"\nversion = "${i}"`).join("\n")}\n`);
+      expect([big.status, big.out.includes("too many ids and versions")]).toEqual([1, true]);
+    });
+  });
+
   it("Dockerfile and compose builds carry it, a hub without such repositories writes the old script", () => {
     const git = (o: Partial<AppSpec>) => buildBuildOnlyScript({ id: "a1", name: "w", source: "GIT", gitUrl: "https://git.example/x.git", buildType: "DOCKERFILE", containerPort: 80, env: {}, ...o } as AppSpec, "v1");
     expect(privateImageBuild("docker build x", { appId: "a1", policy, foreignRepos: [] })).toBe("docker build x");
     expect(git({ foreignImageRepos: REPOS })).toContain("due to policy");
     expect(git({ foreignImageRepos: [] })).toBe(git({}));
+    // a repository's nixpacks.toml may name its base image
+    expect(git({ buildType: "NIXPACKS", foreignImageRepos: REPOS })).toMatch(/nixpacks build [\s\S]*due to policy/);
+    expect(git({ buildType: "HEROKU", foreignImageRepos: REPOS })).toMatch(/project[.]toml[\s\S]*ghcr.io[/]acme[/]api[\s\S]*\npack build /);
+    for (const buildType of ["NIXPACKS", "HEROKU"] as const) expect(git({ buildType, foreignImageRepos: [] })).toBe(git({ buildType }));
     for (const buildType of ["STATIC", "NIXPACKS"]) expect([buildType, git({ buildType: buildType as AppSpec["buildType"], foreignImageRepos: REPOS }).includes("docker-image://ghcr.io/acme/api:*")]).toEqual([buildType, true]);
     const compose = (repos?: string[]) => composeImagesSteps((g = "") => `docker compose ${g}`, { forced: false, build: { app: { id: "a1" }, policy, cmd: (g = "") => `docker compose ${g}` }, foreign: { project: "tugra_a1", repos } }).join("\n");
     expect(compose(REPOS)).toContain("due to policy");

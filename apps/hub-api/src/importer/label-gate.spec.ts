@@ -1,4 +1,4 @@
-import { labelGate } from "./label-gate";
+import { labelGate, namesGate, ownLoginMiddlewares } from "./label-gate";
 
 const L = (o: Record<string, string>) => Object.entries(o).map(([key, value]) => ({ key, value }));
 const R = "traefik.http.routers.";
@@ -63,6 +63,28 @@ describe("labelGate", () => {
 
   it("a middleware defined for other apps to use is not a gate of this one: the login server itself stays reachable", () => {
     expect(labelGate(L({ ...own, [`${M}authelia.forwardauth.address`]: "http://authelia:9091/api/verify", [`${M}me.basicauth.users`]: "a:b" }))).toEqual({});
+  });
+
+  it("a name that says both cors and allow counts as a gate; cors alone does not", () => {
+    for (const n of ["cors-allow@file", "allow-cors@file", "office-cors-allow"]) expect([n, namesGate(n), labelGate(with_(n))]).toEqual([n, true, { lost: "gate" }]);
+    expect(labelGate(with_("cors@file"))).toEqual({ lost: "unknown" });
+    // what the labels define is judged by what it does, not by its name
+    expect(labelGate(with_("cors-allow", { [`${M}cors-allow.headers.accesscontrolalloworiginlist`]: "*" }))).toEqual({});
+  });
+
+  it("ownLoginMiddlewares: only a forward auth of a known login server that asks this very server", () => {
+    const own = (labels: Record<string, string>, image: unknown = "authelia/authelia:4.39") => [...ownLoginMiddlewares(L(labels), image, new Set(["authelia", "authelia-svc1"]))];
+    const at = (address: string, more: Record<string, string> = {}) => ({ [`${M}Login.forwardAuth.address`]: address, [`${M}login.forwardauth.trustForwardHeader`]: "true", ...more });
+    for (const a of ["http://authelia:9091/api/verify?rd=https://auth.example.com", "https://Authelia-svc1/api", "http://authelia"]) expect([a, own(at(a))]).toEqual([a, ["login"]]);
+    for (const image of ["ghcr.io/goauthentik/server:${TAG:-2026.1}", "ghcr.io/goauthentik/proxy", "quay.io/oauth2-proxy/oauth2-proxy@sha256:0", "docker.io/authelia/authelia", "thomseddon/traefik-forward-auth:2"]) {
+      expect([image, own(at("http://authelia:9000/x"), image)]).toEqual([image, ["login"]]);
+    }
+    // anything less certain stays a gate
+    for (const image of [undefined, 7, "nginx:1", "evil/authelia/authelia", "authelia/authelia-x", "registry.example.com/authelia/authelia", "${IMAGE}"]) expect([image, own(at("http://authelia:9091"), image ?? null)]).toEqual([image, []]);
+    for (const a of ["http://other:9091/", "https://auth.example.com/api/verify", "http://authelia.example.com/", "http://user@authelia/", "http://${HOST}:9091", "authelia:9091", ""]) expect([a, own(at(a))]).toEqual([a, []]);
+    expect(own(at("http://authelia:9091", { [`${M}login.ipallowlist.sourcerange`]: "10.0.0.0/8" }))).toEqual([]);
+    expect(own({ [`${M}login.forwardauth.trustforwardheader`]: "true" })).toEqual([]);
+    expect(own({ [`${M}login.basicauth.users`]: "a:b" })).toEqual([]);
   });
 
   it("a gate inside a chain or a plugin is found", () => {

@@ -7,8 +7,8 @@ function make() {
   const ticks = new FakeTicks();
   const prisma = { hubBackupConfig: { findUnique: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService;
   const runBackup = jest.fn().mockResolvedValue(undefined);
-  const runner = { runBackup } as unknown as HubBackupRunnerService;
-  return { svc: new HubBackupSchedulerService(ticks.asService(), prisma, runner), ticks, runBackup };
+  const runner = { runBackup, localServer: jest.fn().mockResolvedValue({ id: "local" }) } as unknown as HubBackupRunnerService;
+  return { svc: new HubBackupSchedulerService(ticks.asService(), prisma, runner, { isReturning: () => false } as never), ticks, runBackup };
 }
 
 describe("HubBackupSchedulerService", () => {

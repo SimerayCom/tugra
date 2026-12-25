@@ -4,8 +4,11 @@
  * counts only when the registry serves the image to THIS app, or when what this app runs already is that very image (a registry that is
  * down then does not stop its deploys). Everything else keeps the rule of image-fallback.ts.
  */
+import type { CryptoService } from "../crypto/crypto.service";
 import type { PrismaService } from "../prisma/prisma.service";
+import { loadVariableLayers } from "../shared-variables/variable-layers";
 import { composeMembersCmd } from "../common/compose-members";
+import { interpolateScalar } from "./compose-interpolate";
 import { parseComposeYaml } from "./compose-yaml";
 import { normalizeImageRef } from "./owned-image";
 
@@ -40,22 +43,62 @@ function composeImageRefs(text: string | null): string[] {
   }
 }
 
+type ForeignRepoDb = Pick<PrismaService, "application" | "sharedVariable" | "projectVariable" | "environmentVariable">;
+
+/** What a deploy of the app would put in its compose file, without database links and secret stores: team, project, environment, app. An unreadable value is left out. */
+async function ownVariables(prisma: ForeignRepoDb, crypto: Pick<CryptoService, "decrypt">, app: { teamId: string; environmentId: string; isPreview: boolean; parentAppId: string | null; env: unknown; envEnc: string | null }): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const layers = await loadVariableLayers(prisma, app);
+  for (const v of [...layers.team, ...layers.project, ...layers.environment]) {
+    try {
+      out[v.key] = crypto.decrypt(v.valueEnc);
+    } catch {
+      delete out[v.key];
+    }
+  }
+  try {
+    return { ...out, ...((app.envEnc ? JSON.parse(crypto.decrypt(app.envEnc)) : (app.env ?? {})) as Record<string, string>) };
+  } catch {
+    return out;
+  }
+}
+
+function resolveRefs(refs: string[], env: Record<string, string>): string[] {
+  return refs.flatMap((r) => {
+    try {
+      return [interpolateScalar(r, env)];
+    } catch {
+      return []; // a required variable that is not set: that app cannot deploy with it either
+    }
+  });
+}
+
 /**
  * The repositories apps of OTHER projects use a registry login for or push to, on any server of the hub (an app may have moved and left its
  * images behind). Docker Hub's official images (`nginx`) are everybody's and never listed.
  */
-export async function loadForeignRepos(prisma: Pick<PrismaService, "application">, own: { environmentId: string }): Promise<string[]> {
+export async function loadForeignRepos(prisma: ForeignRepoDb, crypto: Pick<CryptoService, "decrypt">, own: { environmentId: string }): Promise<string[]> {
   const apps = await prisma.application.findMany({
     where: {
       environment: { project: { environments: { none: { id: own.environmentId } } } },
       OR: [{ registryAuthEnc: { not: null } }, { pushToRegistry: true, registryId: { not: null } }],
     },
-    select: { id: true, image: true, composeFile: true, registryAuthEnc: true, pushToRegistry: true, pushImageName: true, registry: { select: { url: true, imagePrefix: true, username: true } } },
+    select: {
+      id: true, image: true, composeFile: true, registryAuthEnc: true, pushToRegistry: true, pushImageName: true, registry: { select: { url: true, imagePrefix: true, username: true } },
+      teamId: true, environmentId: true, isPreview: true, parentAppId: true, env: true, envEnc: true,
+    },
   });
-  const refs = apps.flatMap((a) => [
-    ...(a.registryAuthEnc ? [a.image ?? "", ...composeImageRefs(a.composeFile)] : []),
-    ...(a.pushToRegistry && a.registry ? [pushedRepo(a.registry, a)] : []),
-  ]);
+  const refs: string[] = [];
+  for (const a of apps) {
+    if (a.registryAuthEnc) {
+      const named = composeImageRefs(a.composeFile);
+      refs.push(a.image ?? "", ...named);
+      // `${REGISTRY}/app`: the repository is known only with the variables of that app
+      const open = named.filter((r) => r.includes("$") && !imageRepo(r));
+      if (open.length) refs.push(...resolveRefs(open, await ownVariables(prisma, crypto, a)));
+    }
+    if (a.pushToRegistry && a.registry) refs.push(pushedRepo(a.registry, a));
+  }
   const repos = refs.map(imageRepo).filter((r): r is string => !!r && r.includes("/"));
   return [...new Set(repos)].sort();
 }
@@ -109,14 +152,15 @@ export function shellImageRepo(): string[] {
   ];
 }
 
-/** Lines for the loop over the images of a stack (`$TUGRA_I`): one of `repos` that the stack does not run yet is asked of the registry. */
-export function foreignStackImageSteps(project: string, repos: readonly string[] | null | undefined): string[] {
+/** Lines for the loop over the images of a stack (`$TUGRA_I`): one of `repos` that the stack does not run yet is asked of the registry. `login`
+ *  (registryLoginPrelude) is for a script that has not logged in: it holds for that question only. */
+export function foreignStackImageSteps(project: string, repos: readonly string[] | null | undefined, login: string[] = []): string[] {
   if (!repos?.length) return [];
   return [
     ...shellImageRepo(),
     `  case "$TUGRA_R" in ${repos.map(shq).join("|")})`,
     `    TUGRA_ID=$(docker image inspect -f '{{.Id}}' "$TUGRA_I" 2>/dev/null) || TUGRA_ID=none`,
-    `    if ! { ${composeMembersCmd(project, { all: true })} | while read -r TUGRA_N; do docker inspect -f '{{.Image}}' "$TUGRA_N" 2>/dev/null; done | grep -qxF "$TUGRA_ID"; } && ! ${registryPull('"$TUGRA_I"')}; then printf '${IMAGE_NOT_YOURS_FMT}' "$TUGRA_I"; exit 1; fi;;`,
+    `    if ! { ${composeMembersCmd(project, { all: true })} | while read -r TUGRA_N; do docker inspect -f '{{.Image}}' "$TUGRA_N" 2>/dev/null; done | grep -qxF "$TUGRA_ID"; } && ! ${login.length ? `( ${['TUGRA_SEC_DIRS=""', ...login, registryPull('"$TUGRA_I"')].join(" &&\n")} )` : registryPull('"$TUGRA_I"')}; then printf '${IMAGE_NOT_YOURS_FMT}' "$TUGRA_I"; exit 1; fi;;`,
     "  esac",
   ];
 }

@@ -40,9 +40,13 @@ describe("the repository of a reference", () => {
 
 describe("the repositories other projects have a login for", () => {
   const row = { id: "a1", image: null, composeFile: null, registryAuthEnc: null, pushToRegistry: false, pushImageName: null, registry: null };
-  const load = async (rows: object[]) => {
+  const load = async (rows: object[], layers: { team?: object[]; project?: object[]; environment?: object[] } = {}) => {
     const findMany = jest.fn().mockResolvedValue(rows);
-    return { repos: await loadForeignRepos({ application: { findMany } } as never, { environmentId: "e1" }), findMany };
+    const layer = (v: object[] = []) => ({ findMany: jest.fn().mockResolvedValue(v) });
+    const team = layer(layers.team);
+    const crypto = { decrypt: (x: string) => { if (!x.startsWith("enc:")) throw new Error("unreadable"); return x.slice(4); } };
+    const prisma = { application: { findMany }, sharedVariable: team, projectVariable: layer(layers.project), environmentVariable: layer(layers.environment) };
+    return { repos: await loadForeignRepos(prisma as never, crypto, { environmentId: "e1" }), findMany, team };
   };
 
   it("lists the images run with a login, those of a stack, and the pushed ones; official images are everybody's", async () => {
@@ -60,6 +64,21 @@ describe("the repositories other projects have a login for", () => {
     expect(repos).toEqual(["acme/web", "ghcr.io/acme/api", "ghcr.io/acme/flow", "ghcr.io/acme/shop/api", "u/tugra_p2"]);
     expect(imageRepo(registryImageRef(reg, { id: "p1", pushImageName: "shop/api" }, "v"))).toBe("ghcr.io/acme/shop/api");
     expect(findMany.mock.calls[0][0].where.environment).toEqual({ project: { environments: { none: { id: "e1" } } } });
+  });
+
+  it("a name written with variables is read with the variables of that app, in the order a deploy uses", async () => {
+    const stack = (image: string) => ({ ...row, registryAuthEnc: "x", composeFile: `services:\n  a:\n    image: "${image}"\n` });
+    const env = (e: object) => ({ envEnc: `enc:${JSON.stringify(e)}` });
+    const v = (key: string, value: string) => ({ key, valueEnc: `enc:${value}` });
+    expect((await load([{ ...stack("${REG}/api:${TAG}"), ...env({ REG: "ghcr.io/acme", TAG: "1" }) }])).repos).toEqual(["ghcr.io/acme/api"]);
+    expect((await load([stack("${REG:-ghcr.io/acme}/api"), { ...stack("acme/$NAME"), env: { NAME: "web" } }])).repos).toEqual(["acme/web", "ghcr.io/acme/api"]);
+    const layers = { team: [v("REG", "team.example/x"), v("NAME", "one")], project: [v("REG", "project.example/x")], environment: [v("NAME", "two"), { key: "ORG", valueEnc: "broken" }] };
+    expect((await load([stack("${REG}/${NAME}")], layers)).repos).toEqual(["project.example/x/two"]);
+    expect((await load([{ ...stack("${REG}/${NAME}"), ...env({ NAME: "own" }) }], layers)).repos).toEqual(["project.example/x/own"]);
+    // nothing to go by: no name, and no failed deploy of another project
+    expect((await load([stack("${REG:?set it}/api"), stack("${REG}"), { ...stack("${REG}/api"), envEnc: "broken" }, stack("${REG")])).repos).toEqual([]);
+    // read only for a name that needs them
+    expect((await load([stack("ghcr.io/acme/api:${TAG}")])).team.findMany).not.toHaveBeenCalled();
   });
 });
 
@@ -90,9 +109,11 @@ case "$1" in
     [ -z "$PULL_FAIL" ] || { echo unauthorized >&2; exit 1; }; exit 0;;
   image) for l in $LOCAL; do if [ "\${l%%=*}" = "$ref" ]; then case "$*" in *'{{.Id}}'*) echo "\${l#*=}";; esac; exit 0; fi; done; exit 1;;
   images) for i in $TAGS; do echo "$i"; done; exit 0;;
-  ps) [ -z "$RUNS" ] || echo "c1 tugra_a1-web-1"; exit 0;;
+  ps) [ -z "$RUNS" ] || echo "c1 \${NAME:-tugra_a1-web-1}"; exit 0;;
   inspect) case "$*" in *'{{.Image}}'*) [ -n "$RUNS" ] || exit 1; echo "$RUNS";; esac; exit 0;;
   service) [ -n "$SERVICE" ] || exit 1; echo "$SERVICE"; exit 0;;
+  run) case " $* " in *" config --images"*) tr ' ' '\n' < "$D/img"; echo;; *" config "*) printf 'services:\n'; n=0; for i in $IMG; do n=$((n+1)); printf '  s%s:\n    image: %s\n' "$n" "$i"; done;; esac; exit 0;; # the helper that runs compose for a stack taken over in place
+  login) cat >/dev/null; exit 0;;
   compose) case " $* " in *" config --images "*) echo "$IMG";; *" config "*) printf 'services:\\n  web:\\n    image: %s\\n' "$IMG";; esac; exit 0;;
 esac
 exit 0
@@ -167,6 +188,29 @@ describe("a copy on the server that another project got with its login (real bas
   it("stack: another image is left alone, and a hub without such repositories writes the old script", () => {
     expect(run(steps(stack("acme/web2:1")), { PULL_FAIL: "1", IMG: "acme/web2:1", LOCAL: "acme/web2:1=sha256:x" }).status).toBe(0);
     expect(stack(REF, { foreignImageRepos: [] })).toBe(stack(REF, { foreignImageRepos: undefined }));
+  });
+
+  describe("a stack taken over in place", () => {
+    const adopt = { v: 1, project: "shop", workingDir: "/srv/shop", files: [{ path: "/srv/shop/docker-compose.yml", sha256: "a".repeat(64), bytes: 120 }], services: [{ name: "web", image: REF, ports: [], volumes: [] }], adoptedAt: "2026-12-05T10:00:00.000Z" };
+    const up = (o: Partial<AppSpec> = {}, force = false) => buildComposeUpScript(app({ source: "COMPOSE", image: undefined, composeAdopt: adopt, ...o } as Partial<AppSpec>), force).replaceAll("/etc/tugra/builds", dir);
+    const HELPER = { TUGRA_AGENT_IMAGE: "agent", NAME: "shop-web-1" };
+    const ups = (l: string) => l.split("\n").filter((x) => / up -d/.test(x)).length;
+    it.each([false, true])("(forced: %s) does not get another project's copy, whether a service runs it or builds under its name", (force) => {
+      for (const IMG of [REF, `nginx:1 docker.io/acme/web:3`]) {
+        const no = run(up({}, force), { ...HELPER, IMG, PULL_FAIL: "1", LOCAL: `${REF}=sha256:x docker.io/acme/web:3=sha256:x`, RUNS: "sha256:other" });
+        expect([IMG, no.status, no.out.includes(NO), ups(no.log)]).toEqual([IMG, 1, true, 0]);
+      }
+    });
+    it("starts when the registry serves it to the app, when it runs that image already, and with other images", () => {
+      const ok = run(up({ registryAuth: { url: "ghcr.io", user: "u", token: "t" } } as Partial<AppSpec>), { ...HELPER, IMG: REF, LOCAL: `${REF}=sha256:x` });
+      expect([ok.status, ups(ok.log)]).toEqual([0, 1]);
+      expect(ok.log).toMatch(/login ghcr[.]io[\s\S]*pull -q ghcr[.]io[/]acme[/]api:1/);
+      const had = run(up({ registryAuth: { url: "ghcr.io", user: "u", token: "t" } } as Partial<AppSpec>), { ...HELPER, IMG: REF, PULL_FAIL: "1", LOCAL: `${REF}=sha256:x`, RUNS: "sha256:x" });
+      expect([had.status, ups(had.log)]).toEqual([0, 1]);
+      expect(had.log).not.toMatch(/login|^pull /m);
+      expect(run(up(), { ...HELPER, IMG: "acme/web2:1", PULL_FAIL: "1", LOCAL: "acme/web2:1=sha256:x" }).status).toBe(0);
+      expect(up({ foreignImageRepos: [] })).toBe(up({ foreignImageRepos: undefined }));
+    });
   });
 
   it("database: a tag and a digest are both asked for, unless its container has that image", () => {

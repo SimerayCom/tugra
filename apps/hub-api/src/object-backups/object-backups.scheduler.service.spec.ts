@@ -17,7 +17,7 @@ function make(o: { policies?: unknown[]; policyRow?: unknown; startError?: Error
   const runner = { start: jest.fn().mockImplementation(async () => { if (o.startError) throw o.startError; return {}; }) };
   const alerts = { checkObjectBackups: jest.fn().mockResolvedValue(0) };
   const ticks = new FakeTicks();
-  const svc = new ObjectBackupSchedulerService(new FakeHub().asService(), ticks.asService(), prisma as never, runner as never, alerts as never);
+  const svc = new ObjectBackupSchedulerService(new FakeHub().asService(), ticks.asService(), prisma as never, runner as never, alerts as never, { isReturning: () => false } as never);
   (svc as unknown as { queue: unknown }).queue = queue;
   return { svc, add, removeRepeatableByKey, repeatables, runner, alerts, ticks, prisma };
 }

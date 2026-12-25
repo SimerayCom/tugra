@@ -695,7 +695,7 @@ export class DatabasesService {
         // stays byte-identical. Only an explicitly-enabled real DB provisions with WAL archiving on.
         buildDatabaseRunScript({
           // Docker Hub's official images (no `/`) are never listed
-          foreignImageRepos: db.image.includes("/") ? await loadForeignRepos(this.prisma, db) : [],
+          foreignImageRepos: db.image.includes("/") ? await loadForeignRepos(this.prisma, this.crypto, db) : [],
           ...this.toSpec(db),
           env: this.dbEnv(db),
           volumes: this.dbVolumes(db),
