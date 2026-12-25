@@ -23,11 +23,8 @@ const TCP_GATE_RE = /^traefik\.tcp\.middlewares\.[^.]+\.ip(?:allow|white)list\./
 /** A middleware of another container or a file, and a Caddy snippet, are only known by their name. */
 const GATE_NAME_RE = /auth|sso|login|oidc|allow|white-?list|restrict|private|internal|vpn/;
 
-/** Does the name of a middleware that is known by nothing else say that it limits who gets in? */
-export const namesGate = (name: string): boolean => {
-  const n = name.toLowerCase();
-  return GATE_NAME_RE.test(/cors/.test(n) ? n.replace(/allow(?!-?list)/g, "") : n); // what CORS allows is other sites, not visitors
-};
+/** Does the name of a middleware that is known by nothing else say that it limits who gets in? `cors-allow` can be either, so it counts. */
+export const namesGate = (name: string): boolean => GATE_NAME_RE.test(name.toLowerCase());
 
 const names = (value: string): string[] => value.split(",").map((n) => n.trim().toLowerCase().replace(/@docker$/, "")).filter(Boolean);
 
@@ -100,6 +97,29 @@ export function labelGate(entries: ReadonlyArray<{ key: string; value: string }>
     else if (of.length > 1) gate = true; // two of one kind mean both at once, which one setting cannot say
   }
   return gate ? { ...out, lost: "gate" } : unknown ? { ...out, lost: "unknown" } : out;
+}
+
+/** Images of servers that visitors log in at, and that answer the proxy's "may this visitor pass?" for other apps. */
+const LOGIN_IMAGE_RE = /^(?:(?:docker\.io|ghcr\.io|quay\.io)\/)?(?:authelia\/authelia|goauthentik\/(?:server|proxy)|oauth2-proxy\/oauth2-proxy|thomseddon\/traefik-forward-auth|steveiliop56\/tinyauth)(?:[:@]|$)/i;
+
+/**
+ * The middlewares a login server defines for the apps behind it: a forward auth that asks this very server. Coolify puts what a service
+ * defines on the service's own routers, but there the server only asks itself, and its login page has to stay reachable. Anything less
+ * certain (another image, another address, a second option under the same name) is not in the answer. `names`: what the service is called
+ * on its network. `entries`: the labels of the whole stack.
+ */
+export function ownLoginMiddlewares(entries: ReadonlyArray<{ key: string; value: string }>, image: unknown, names: ReadonlySet<string>): Set<string> {
+  const own = new Set<string>();
+  if (typeof image !== "string" || !LOGIN_IMAGE_RE.test(image.trim())) return own;
+  const other = new Set<string>();
+  for (const { key, value } of entries) {
+    const mw = MIDDLEWARE_RE.exec(key.toLowerCase());
+    if (!mw) continue;
+    if (mw[2] !== "forwardauth") other.add(mw[1]);
+    else if (mw[3] === "address") (names.has(/^https?:\/\/([a-z0-9._-]+)(?::\d+)?(?:[/?]|$)/i.exec(value.trim())?.[1].toLowerCase() ?? "") ? own : other).add(mw[1]);
+  }
+  for (const name of other) own.delete(name);
+  return own;
 }
 
 function settingOf(type: string, options: ReadonlyMap<string, string>): Pick<LabelGate, "ipAllowlist" | "forwardAuth"> | undefined {

@@ -3,7 +3,7 @@ import { parse, stringify } from "yaml";
 import { assertSafeCompose, isSensitivePath } from "../deploy/compose-safety";
 import { validateConfigMountTarget } from "../templates/template-manifest";
 import type { ForeignService } from "./foreign-fleet";
-import { labelGate } from "./label-gate";
+import { labelGate, ownLoginMiddlewares } from "./label-gate";
 import type { ServiceChoice } from "./dto";
 import { VOLUME_NAME_RE } from "./migration-volume";
 import { isDigestPinned, isExactPinFor } from "./exact-image";
@@ -370,12 +370,15 @@ export function transformServiceCompose(input: ServiceTransformInput): ServiceTr
       delete def.exclude_from_hc;
       note(`${name}.exclude_from_hc`, "Coolify-only key; Tugra has no equivalent");
     }
+    // what the source calls this service on its network: its key and container name, and Coolify's own container name
+    const called = new Set([name, `${name}-${svc.sourceRef}`, def.container_name, def.hostname].filter((n): n is string => typeof n === "string").map((n) => n.toLowerCase()));
+    const login = ownLoginMiddlewares(middlewares, def.image, called);
     if ("container_name" in def) {
       delete def.container_name;
       note(`${name}.container_name`, "container names are not carried; the service key is the DNS name on the app network", "warn");
     }
-    const labelGated = def.labels !== undefined && stripLabels(name, def, "labels", middlewares, note);
-    const deployGated = isObj(def.deploy) && def.deploy.labels !== undefined && stripLabels(name, def.deploy, "deploy.labels", middlewares, note);
+    const labelGated = def.labels !== undefined && stripLabels(name, def, "labels", middlewares, login, note);
+    const deployGated = isObj(def.deploy) && def.deploy.labels !== undefined && stripLabels(name, def.deploy, "deploy.labels", middlewares, login, note);
     if (labelGated || deployGated) gated.push(name);
     if ("ports" in def) {
       delete def.ports;
@@ -592,7 +595,7 @@ function labelEntries(labels: unknown): Array<{ key: string; value: string }> {
   return isObj(labels) ? Object.entries(labels).map(([k, v]) => ({ key: k.trim(), value: v !== null && typeof v === "object" ? "" : String(v ?? "") })) : [];
 }
 
-function stripLabels(service: string, host: Record<string, unknown>, field: string, middlewares: ReturnType<typeof labelEntries>, note: Note): boolean {
+function stripLabels(service: string, host: Record<string, unknown>, field: string, middlewares: ReturnType<typeof labelEntries>, login: ReadonlySet<string>, note: Note): boolean {
   const labels = host.labels;
   let coolify = 0;
   let traefik = 0;
@@ -609,10 +612,11 @@ function stripLabels(service: string, host: Record<string, unknown>, field: stri
     return false;
   };
   const entries = labelEntries(labels);
-  // Coolify writes a service's routers itself and puts on them what the service defines, and what this label of its own names
-  const own = entries.filter((l) => l.key.toLowerCase() === "coolify.traefik.middlewares").map((l) => ({ key: "traefik.http.routers.coolify.middlewares", value: l.value }));
+  // Coolify writes a service's routers itself and puts on them what this label of its own names, and what the service defines; `login`
+  // is what a login server defines for others, which on its own routers only asks itself
+  const defines = entries.map((l) => /^traefik\.http\.middlewares\.([^.]+)\./i.exec(l.key)?.[1].toLowerCase()).filter((n): n is string => n !== undefined && !login.has(n));
+  const own = [...entries.filter((l) => l.key.toLowerCase() === "coolify.traefik.middlewares").map((l) => l.value), ...defines].map((value) => ({ key: "traefik.http.routers.coolify.middlewares", value }));
   const { lost, ipAllowlist, forwardAuth } = labelGate([...middlewares, ...entries, ...own]);
-  const defined = entries.some((l) => /^traefik\..*\.(basicauth|ipallowlist|ipwhitelist|forwardauth|digestauth)\b/i.test(l.key));
   if (Array.isArray(labels)) {
     const kept = labels.filter((e) => !drop(labelKey(e)));
     if (kept.length) host.labels = kept;
@@ -625,7 +629,7 @@ function stripLabels(service: string, host: Record<string, unknown>, field: stri
   }
   if (coolify) note(`${service}.${field}.coolify`, "Coolify bookkeeping labels are not carried");
   if (traefik) note(`${service}.${field}.traefik`, "Traefik routing labels are replaced by Tugra service domains", "warn");
-  const gated = defined || lost === "gate" || !!ipAllowlist || !!forwardAuth;
+  const gated = lost === "gate" || !!ipAllowlist || !!forwardAuth;
   if (gated) note(`${service}.${field}.access-control`, "the proxy labels limited who can open this service (a password, an IP list or a login), and that is not carried; protect the service again before it goes live", "warn");
   return gated;
 }

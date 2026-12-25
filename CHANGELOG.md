@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Import:** a login service (Authelia, Authentik and the like) that only defines the middleware protecting other apps is no longer imported as closed to everyone. More middlewares that are known only by their name are read as protection, so an app behind one is imported closed until you decide.
+
 ## [0.1.0-beta.104] - 2026-12-24
 
 - **Security: hardened what a team member can set for an app, what a build can read, and how Tugra finds its containers; update recommended.**
