@@ -52,6 +52,7 @@ import { ObjectBackupsModule } from "./object-backups/object-backups.module";
 import { DestinationsModule } from "./destinations/destinations.module";
 import { ServerOpsModule } from "./server-ops/server-ops.module";
 import { ImageScanModule } from "./image-scan/image-scan.module";
+import { TestRunsModule } from "./test-runs/test-runs.module";
 import { MigratorModule } from "./migrator/migrator.module";
 import { Pm2MoveModule } from "./pm2-move/pm2-move.module";
 import { ImporterModule } from "./importer/importer.module";
@@ -147,6 +148,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     DestinationsModule,
     ServerOpsModule,
     ImageScanModule,
+    TestRunsModule,
     MigratorModule,
     Pm2MoveModule,
     ImporterModule, // fleet importer (Coolify / local Docker)

@@ -71,7 +71,7 @@ function teamModels() {
     server: { findMany: jest.fn().mockResolvedValue([{ id: "srv1" }]) },
     application: { findMany: jest.fn().mockResolvedValue([{ id: "app1" }]) },
     database: none, project: none, monitor: none, notificationChannel: none, backupDestination: none, gitSource: none,
-    dnsCredential: none, registry: none, cloudCredential: none, statusPage: none, cluster: none, environment: none,
+    dnsCredential: none, registry: none, cloudCredential: none, statusPage: none, cluster: none, testProfile: none, testRun: none, environment: none,
   };
 }
 
