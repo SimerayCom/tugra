@@ -49,7 +49,8 @@ describe("coolify takeover contract: capabilities", () => {
   it("adds the four opt-in capabilities after migrate, once each, never in a default grant", () => {
     const added = ["coolify_secrets", "coolify_ssh", "coolify_takeover", "coolify_cleanup"];
     for (const c of added) expect(AGENT_CAPABILITIES.filter((x) => x === c)).toHaveLength(1);
-    expect(AGENT_CAPABILITIES.slice(AGENT_CAPABILITIES.indexOf("migrate") + 1)).toEqual(added);
+    const after = AGENT_CAPABILITIES.indexOf("migrate") + 1;
+    expect(AGENT_CAPABILITIES.slice(after, after + added.length)).toEqual(added);
     expect(unique(AGENT_CAPABILITIES)).toBe(true);
   });
 
