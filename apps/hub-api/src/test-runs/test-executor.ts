@@ -21,7 +21,7 @@ export interface StartSpec extends AttemptRef {
 export type StartAnswer = { ok: true; revisionMatch: boolean | null } | { ok: false; reason: EndReason; detail: string };
 export type StatusAnswer =
   | { state: "running"; cpuMs: number | null; memPeakBytes: number | null }
-  | { state: "ended"; exitCode: number | null; oom: boolean; ranMs: number | null }
+  | { state: "ended"; exitCode: number | null; oom: boolean; pastDeadline: boolean }
   | { state: "missing" };
 /** What of the attempt is still on the worker. */
 export interface Leftovers {
@@ -131,8 +131,8 @@ export class AgentTestExecutor implements TestExecutor {
       }
       case "exited":
       case "dead": {
-        const ran = Date.parse(m.finished ?? "") - Date.parse(m.started ?? "");
-        return { state: "ended", exitCode: count(m.exit), oom: m.oom === "true", ranMs: Number.isFinite(ran) && ran >= 0 ? ran : null };
+        const deadline = count(m.deadline);
+        return { state: "ended", exitCode: count(m.exit), oom: m.oom === "true", pastDeadline: deadline !== null && Date.parse(m.finished ?? "") >= deadline * 1000 };
       }
       default:
         throw new Error(`unknown container state ${JSON.stringify(m.state)}`);

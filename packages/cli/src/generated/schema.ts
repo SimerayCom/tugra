@@ -66348,7 +66348,16 @@ export interface operations {
                             /** @enum {string|null} */
                             result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
                             /** @enum {string|null} */
-                            reason: "engine_off" | "no_worker" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                            reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                            waits: {
+                                /** @enum {string} */
+                                reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn";
+                                seconds: number;
+                            }[];
+                            /** @enum {string} */
+                            os: "linux";
+                            /** @enum {string|null} */
+                            arch: "amd64" | "arm64" | null;
                             /** @enum {string} */
                             priority: "interactive" | "gate" | "background";
                             attempt: number;
@@ -66449,7 +66458,16 @@ export interface operations {
                         /** @enum {string|null} */
                         result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
                         /** @enum {string|null} */
-                        reason: "engine_off" | "no_worker" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                        waits: {
+                            /** @enum {string} */
+                            reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn";
+                            seconds: number;
+                        }[];
+                        /** @enum {string} */
+                        os: "linux";
+                        /** @enum {string|null} */
+                        arch: "amd64" | "arm64" | null;
                         /** @enum {string} */
                         priority: "interactive" | "gate" | "background";
                         attempt: number;
@@ -66556,13 +66574,13 @@ export interface operations {
                         /** @enum {string} */
                         priority: "interactive" | "gate" | "background";
                         /** @enum {string|null} */
-                        wait: "engine_off" | "no_worker" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | null;
+                        wait: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | null;
                         queuedAhead: number;
                         workers: {
                             serverId: string;
                             name: string;
                             /** @enum {string|null} */
-                            wait: "engine_off" | "no_worker" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | null;
+                            wait: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | null;
                         }[];
                         history: {
                             runs: number;
@@ -66655,7 +66673,16 @@ export interface operations {
                         /** @enum {string|null} */
                         result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
                         /** @enum {string|null} */
-                        reason: "engine_off" | "no_worker" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                        waits: {
+                            /** @enum {string} */
+                            reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn";
+                            seconds: number;
+                        }[];
+                        /** @enum {string} */
+                        os: "linux";
+                        /** @enum {string|null} */
+                        arch: "amd64" | "arm64" | null;
                         /** @enum {string} */
                         priority: "interactive" | "gate" | "background";
                         attempt: number;
@@ -66752,7 +66779,7 @@ export interface operations {
                         /** @enum {string|null} */
                         result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
                         /** @enum {string|null} */
-                        reason: "engine_off" | "no_worker" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
                         exitCode: number | null;
                         output: string;
                         command: string[];
@@ -66854,7 +66881,16 @@ export interface operations {
                         /** @enum {string|null} */
                         result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
                         /** @enum {string|null} */
-                        reason: "engine_off" | "no_worker" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                        reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | "no_docker" | "no_limits" | "image_missing" | "image_volumes" | "revision_mismatch" | "start_failed" | "out_of_memory" | "container_lost" | "worker_lost" | "worker_removed" | null;
+                        waits: {
+                            /** @enum {string} */
+                            reason: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn";
+                            seconds: number;
+                        }[];
+                        /** @enum {string} */
+                        os: "linux";
+                        /** @enum {string|null} */
+                        arch: "amd64" | "arm64" | null;
                         /** @enum {string} */
                         priority: "interactive" | "gate" | "background";
                         attempt: number;
@@ -66956,6 +66992,10 @@ export interface operations {
                         projectId: string | null;
                         name: string;
                         image: string;
+                        /** @enum {string} */
+                        os: "linux";
+                        /** @enum {string|null} */
+                        arch: "amd64" | "arm64" | null;
                         command: string[];
                         cpuMilli: number;
                         memMb: number;
@@ -67021,6 +67061,16 @@ export interface operations {
                     /** @default null */
                     projectId?: string | null;
                     image: string;
+                    /**
+                     * @default linux
+                     * @enum {string}
+                     */
+                    os?: "linux";
+                    /**
+                     * @default null
+                     * @enum {string|null}
+                     */
+                    arch?: "amd64" | "arm64" | null;
                     command: string[];
                     cpuMilli: number;
                     memMb: number;
@@ -67051,6 +67101,10 @@ export interface operations {
                         projectId: string | null;
                         name: string;
                         image: string;
+                        /** @enum {string} */
+                        os: "linux";
+                        /** @enum {string|null} */
+                        arch: "amd64" | "arm64" | null;
                         command: string[];
                         cpuMilli: number;
                         memMb: number;
@@ -67127,6 +67181,16 @@ export interface operations {
                     /** @default null */
                     projectId?: string | null;
                     image: string;
+                    /**
+                     * @default linux
+                     * @enum {string}
+                     */
+                    os?: "linux";
+                    /**
+                     * @default null
+                     * @enum {string|null}
+                     */
+                    arch?: "amd64" | "arm64" | null;
                     command: string[];
                     cpuMilli: number;
                     memMb: number;
@@ -67156,6 +67220,10 @@ export interface operations {
                         projectId: string | null;
                         name: string;
                         image: string;
+                        /** @enum {string} */
+                        os: "linux";
+                        /** @enum {string|null} */
+                        arch: "amd64" | "arm64" | null;
                         command: string[];
                         cpuMilli: number;
                         memMb: number;
@@ -67313,11 +67381,15 @@ export interface operations {
                         cpuMilli: number;
                         memMb: number;
                         maxRuns: number;
+                        /** @enum {string} */
+                        os: "linux";
+                        /** @enum {string|null} */
+                        arch: "amd64" | "arm64" | null;
                         usedCpuMilli: number;
                         usedMemMb: number;
                         runs: number;
                         /** @enum {string|null} */
-                        wait: "engine_off" | "no_worker" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | null;
+                        wait: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | null;
                         quarantinedAt: string | null;
                     }[];
                 };
@@ -67395,11 +67467,15 @@ export interface operations {
                         cpuMilli: number;
                         memMb: number;
                         maxRuns: number;
+                        /** @enum {string} */
+                        os: "linux";
+                        /** @enum {string|null} */
+                        arch: "amd64" | "arm64" | null;
                         usedCpuMilli: number;
                         usedMemMb: number;
                         runs: number;
                         /** @enum {string|null} */
-                        wait: "engine_off" | "no_worker" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | null;
+                        wait: "engine_off" | "no_worker" | "wrong_platform" | "too_large" | "quarantined" | "offline" | "agent_outdated" | "not_granted" | "server_busy" | "no_room" | "waiting_turn" | null;
                         quarantinedAt: string | null;
                     };
                 };

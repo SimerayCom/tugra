@@ -101863,6 +101863,7 @@
                             "enum": [
                               "engine_off",
                               "no_worker",
+                              "wrong_platform",
                               "too_large",
                               "quarantined",
                               "offline",
@@ -101881,6 +101882,52 @@
                               "container_lost",
                               "worker_lost",
                               "worker_removed"
+                            ]
+                          },
+                          "waits": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "reason": {
+                                  "type": "string",
+                                  "enum": [
+                                    "engine_off",
+                                    "no_worker",
+                                    "wrong_platform",
+                                    "too_large",
+                                    "quarantined",
+                                    "offline",
+                                    "agent_outdated",
+                                    "not_granted",
+                                    "server_busy",
+                                    "no_room",
+                                    "waiting_turn"
+                                  ]
+                                },
+                                "seconds": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "reason",
+                                "seconds"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "os": {
+                            "type": "string",
+                            "enum": [
+                              "linux"
+                            ]
+                          },
+                          "arch": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "amd64",
+                              "arm64"
                             ]
                           },
                           "priority": {
@@ -101969,6 +102016,9 @@
                           "state",
                           "result",
                           "reason",
+                          "waits",
+                          "os",
+                          "arch",
                           "priority",
                           "attempt",
                           "exitCode",
@@ -102157,6 +102207,7 @@
                       "enum": [
                         "engine_off",
                         "no_worker",
+                        "wrong_platform",
                         "too_large",
                         "quarantined",
                         "offline",
@@ -102175,6 +102226,52 @@
                         "container_lost",
                         "worker_lost",
                         "worker_removed"
+                      ]
+                    },
+                    "waits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "engine_off",
+                              "no_worker",
+                              "wrong_platform",
+                              "too_large",
+                              "quarantined",
+                              "offline",
+                              "agent_outdated",
+                              "not_granted",
+                              "server_busy",
+                              "no_room",
+                              "waiting_turn"
+                            ]
+                          },
+                          "seconds": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "reason",
+                          "seconds"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "os": {
+                      "type": "string",
+                      "enum": [
+                        "linux"
+                      ]
+                    },
+                    "arch": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "amd64",
+                        "arm64"
                       ]
                     },
                     "priority": {
@@ -102266,6 +102363,9 @@
                     "state",
                     "result",
                     "reason",
+                    "waits",
+                    "os",
+                    "arch",
                     "priority",
                     "attempt",
                     "exitCode",
@@ -102439,6 +102539,7 @@
                       "enum": [
                         "engine_off",
                         "no_worker",
+                        "wrong_platform",
                         "too_large",
                         "quarantined",
                         "offline",
@@ -102469,6 +102570,7 @@
                             "enum": [
                               "engine_off",
                               "no_worker",
+                              "wrong_platform",
                               "too_large",
                               "quarantined",
                               "offline",
@@ -102696,6 +102798,7 @@
                       "enum": [
                         "engine_off",
                         "no_worker",
+                        "wrong_platform",
                         "too_large",
                         "quarantined",
                         "offline",
@@ -102714,6 +102817,52 @@
                         "container_lost",
                         "worker_lost",
                         "worker_removed"
+                      ]
+                    },
+                    "waits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "engine_off",
+                              "no_worker",
+                              "wrong_platform",
+                              "too_large",
+                              "quarantined",
+                              "offline",
+                              "agent_outdated",
+                              "not_granted",
+                              "server_busy",
+                              "no_room",
+                              "waiting_turn"
+                            ]
+                          },
+                          "seconds": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "reason",
+                          "seconds"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "os": {
+                      "type": "string",
+                      "enum": [
+                        "linux"
+                      ]
+                    },
+                    "arch": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "amd64",
+                        "arm64"
                       ]
                     },
                     "priority": {
@@ -102802,6 +102951,9 @@
                     "state",
                     "result",
                     "reason",
+                    "waits",
+                    "os",
+                    "arch",
                     "priority",
                     "attempt",
                     "exitCode",
@@ -102948,6 +103100,7 @@
                       "enum": [
                         "engine_off",
                         "no_worker",
+                        "wrong_platform",
                         "too_large",
                         "quarantined",
                         "offline",
@@ -103207,6 +103360,7 @@
                       "enum": [
                         "engine_off",
                         "no_worker",
+                        "wrong_platform",
                         "too_large",
                         "quarantined",
                         "offline",
@@ -103225,6 +103379,52 @@
                         "container_lost",
                         "worker_lost",
                         "worker_removed"
+                      ]
+                    },
+                    "waits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "engine_off",
+                              "no_worker",
+                              "wrong_platform",
+                              "too_large",
+                              "quarantined",
+                              "offline",
+                              "agent_outdated",
+                              "not_granted",
+                              "server_busy",
+                              "no_room",
+                              "waiting_turn"
+                            ]
+                          },
+                          "seconds": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "reason",
+                          "seconds"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "os": {
+                      "type": "string",
+                      "enum": [
+                        "linux"
+                      ]
+                    },
+                    "arch": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "amd64",
+                        "arm64"
                       ]
                     },
                     "priority": {
@@ -103313,6 +103513,9 @@
                     "state",
                     "result",
                     "reason",
+                    "waits",
+                    "os",
+                    "arch",
                     "priority",
                     "attempt",
                     "exitCode",
@@ -103447,6 +103650,20 @@
                       "image": {
                         "type": "string"
                       },
+                      "os": {
+                        "type": "string",
+                        "enum": [
+                          "linux"
+                        ]
+                      },
+                      "arch": {
+                        "nullable": true,
+                        "type": "string",
+                        "enum": [
+                          "amd64",
+                          "arm64"
+                        ]
+                      },
                       "command": {
                         "type": "array",
                         "items": {
@@ -103489,6 +103706,8 @@
                       "projectId",
                       "name",
                       "image",
+                      "os",
+                      "arch",
                       "command",
                       "cpuMilli",
                       "memMb",
@@ -103582,6 +103801,22 @@
                     "maxLength": 255,
                     "pattern": "^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:\\d{1,5})?(\\/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)*$"
                   },
+                  "os": {
+                    "default": "linux",
+                    "type": "string",
+                    "enum": [
+                      "linux"
+                    ]
+                  },
+                  "arch": {
+                    "default": null,
+                    "nullable": true,
+                    "type": "string",
+                    "enum": [
+                      "amd64",
+                      "arm64"
+                    ]
+                  },
                   "command": {
                     "minItems": 1,
                     "maxItems": 64,
@@ -103672,6 +103907,20 @@
                     "image": {
                       "type": "string"
                     },
+                    "os": {
+                      "type": "string",
+                      "enum": [
+                        "linux"
+                      ]
+                    },
+                    "arch": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "amd64",
+                        "arm64"
+                      ]
+                    },
                     "command": {
                       "type": "array",
                       "items": {
@@ -103714,6 +103963,8 @@
                     "projectId",
                     "name",
                     "image",
+                    "os",
+                    "arch",
                     "command",
                     "cpuMilli",
                     "memMb",
@@ -103827,6 +104078,22 @@
                     "maxLength": 255,
                     "pattern": "^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:\\d{1,5})?(\\/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)*$"
                   },
+                  "os": {
+                    "default": "linux",
+                    "type": "string",
+                    "enum": [
+                      "linux"
+                    ]
+                  },
+                  "arch": {
+                    "default": null,
+                    "nullable": true,
+                    "type": "string",
+                    "enum": [
+                      "amd64",
+                      "arm64"
+                    ]
+                  },
                   "command": {
                     "minItems": 1,
                     "maxItems": 64,
@@ -103911,6 +104178,20 @@
                     "image": {
                       "type": "string"
                     },
+                    "os": {
+                      "type": "string",
+                      "enum": [
+                        "linux"
+                      ]
+                    },
+                    "arch": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "amd64",
+                        "arm64"
+                      ]
+                    },
                     "command": {
                       "type": "array",
                       "items": {
@@ -103953,6 +104234,8 @@
                     "projectId",
                     "name",
                     "image",
+                    "os",
+                    "arch",
                     "command",
                     "cpuMilli",
                     "memMb",
@@ -104159,6 +104442,20 @@
                       "maxRuns": {
                         "type": "integer"
                       },
+                      "os": {
+                        "type": "string",
+                        "enum": [
+                          "linux"
+                        ]
+                      },
+                      "arch": {
+                        "nullable": true,
+                        "type": "string",
+                        "enum": [
+                          "amd64",
+                          "arm64"
+                        ]
+                      },
                       "usedCpuMilli": {
                         "type": "integer"
                       },
@@ -104174,6 +104471,7 @@
                         "enum": [
                           "engine_off",
                           "no_worker",
+                          "wrong_platform",
                           "too_large",
                           "quarantined",
                           "offline",
@@ -104197,6 +104495,8 @@
                       "cpuMilli",
                       "memMb",
                       "maxRuns",
+                      "os",
+                      "arch",
                       "usedCpuMilli",
                       "usedMemMb",
                       "runs",
@@ -104339,6 +104639,20 @@
                     "maxRuns": {
                       "type": "integer"
                     },
+                    "os": {
+                      "type": "string",
+                      "enum": [
+                        "linux"
+                      ]
+                    },
+                    "arch": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "amd64",
+                        "arm64"
+                      ]
+                    },
                     "usedCpuMilli": {
                       "type": "integer"
                     },
@@ -104354,6 +104668,7 @@
                       "enum": [
                         "engine_off",
                         "no_worker",
+                        "wrong_platform",
                         "too_large",
                         "quarantined",
                         "offline",
@@ -104377,6 +104692,8 @@
                     "cpuMilli",
                     "memMb",
                     "maxRuns",
+                    "os",
+                    "arch",
                     "usedCpuMilli",
                     "usedMemMb",
                     "runs",

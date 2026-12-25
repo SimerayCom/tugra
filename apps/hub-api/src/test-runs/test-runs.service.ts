@@ -17,17 +17,18 @@ import {
   type SaveTestWorkerInput,
   type SubmitTestRunInput,
   type SubmittedTestRunView,
+  type TestArch,
+  type TestOs,
   type TestPlanView,
   type TestProfileView,
   type TestResultsView,
   type TestRunListView,
   type TestRunView,
   type TestWorkerView,
+  type WaitReason,
 } from "./dto";
-import { TestEngineService } from "./test-engine.service";
+import { archOf, MAX_OPEN_RUNS, TestEngineService, waitedUntil } from "./test-engine.service";
 
-/** Runs of one team that have not finished; past it a submission is refused instead of growing the queue without end. */
-export const MAX_OPEN_RUNS = 500;
 const HISTORY = 20;
 
 const LAST_LEASE = {
@@ -38,10 +39,10 @@ type RunRow = Prisma.TestRunGetPayload<{ include: typeof LAST_LEASE }>;
 const isDuplicate = (e: unknown): boolean => e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002";
 const iso = (d: Date | null): string | null => d?.toISOString() ?? null;
 
-type Spec = Pick<TestRun, "profileId" | "image" | "commitSha" | "command" | "cpuMilli" | "memMb" | "scratchMb" | "pids" | "timeoutSec">;
+type Spec = Pick<TestRun, "profileId" | "image" | "os" | "arch" | "commitSha" | "command" | "cpuMilli" | "memMb" | "scratchMb" | "pids" | "timeoutSec">;
 /** What decides the outcome of a run, in a fixed order: the same digest means the same thing would run. */
 export function inputDigest(s: Spec): string {
-  return createHash("sha256").update(JSON.stringify([s.profileId, s.image, s.commitSha, s.command, s.cpuMilli, s.memMb, s.scratchMb, s.pids, s.timeoutSec])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([s.profileId, s.image, s.os, s.arch, s.commitSha, s.command, s.cpuMilli, s.memMb, s.scratchMb, s.pids, s.timeoutSec])).digest("hex");
 }
 
 /** Test runs as people and their tools see them: profiles, submissions, results and workers. The engine moves them along. */
@@ -120,7 +121,7 @@ export class TestRunsService {
         select: { id: true, result: true, endedAt: true },
       }),
     ]);
-    const waits = await this.engine.waits({ teamId: p.teamId, cpuMilli: p.cpuMilli, memMb: p.memMb }, workers);
+    const waits = await this.engine.waits(p, workers);
     const room = await this.heldOn(workers.map((w) => w.serverId));
     const now = waits.map(({ worker: w, wait }) => {
       const h = room.get(w.serverId) ?? { cpuMilli: 0, memMb: 0, runs: 0 };
@@ -243,15 +244,15 @@ export class TestRunsService {
 
   async workers(userId: string, teamId?: string): Promise<TestWorkerView[]> {
     const teams = await this.teams(userId, teamId);
-    const rows = await this.prisma.testWorker.findMany({ where: { teamId: { in: teams }, server: { teamId: { in: teams } } }, include: { server: { select: { name: true, teamId: true } } }, orderBy: { createdAt: "asc" } });
+    const rows = await this.prisma.testWorker.findMany({ where: { teamId: { in: teams }, server: { teamId: { in: teams } } }, include: { server: { select: { name: true, teamId: true, arch: true } } }, orderBy: { createdAt: "asc" } });
     const mine = rows.filter((w) => w.server.teamId === w.teamId);
     const held = await this.heldOn(mine.map((w) => w.serverId));
     return Promise.all(
       mine.map(async (w) => {
         const h = held.get(w.serverId) ?? { cpuMilli: 0, memMb: 0, runs: 0 };
-        const [{ wait }] = await this.engine.waits({ teamId: w.teamId, cpuMilli: 0, memMb: 0 }, [w]);
+        const [{ wait }] = await this.engine.waits({ teamId: w.teamId, os: w.os, arch: null, cpuMilli: 0, memMb: 0 }, [w]);
         return {
-          serverId: w.serverId, serverName: w.server.name, teamId: w.teamId, enabled: w.enabled, cpuMilli: w.cpuMilli, memMb: w.memMb, maxRuns: w.maxRuns,
+          serverId: w.serverId, serverName: w.server.name, teamId: w.teamId, enabled: w.enabled, cpuMilli: w.cpuMilli, memMb: w.memMb, maxRuns: w.maxRuns, os: w.os as TestOs, arch: archOf(w.server.arch),
           usedCpuMilli: h.cpuMilli, usedMemMb: h.memMb, runs: h.runs, wait, quarantinedAt: iso(w.quarantinedAt),
         };
       }),
@@ -356,14 +357,14 @@ export class TestRunsService {
 
 function specOf(p: TestProfile, input: PlanTestRunInput): Spec {
   return {
-    profileId: p.id, image: `${p.image}@${input.digest}`, commitSha: input.commit, command: p.command,
+    profileId: p.id, image: `${p.image}@${input.digest}`, os: p.os, arch: p.arch, commitSha: input.commit, command: p.command,
     cpuMilli: p.cpuMilli, memMb: p.memMb, scratchMb: p.scratchMb, pids: p.pids, timeoutSec: p.timeoutSec,
   };
 }
 
 function profileView(p: TestProfile): TestProfileView {
   return {
-    id: p.id, teamId: p.teamId, projectId: p.projectId, name: p.name, image: p.image, command: p.command, cpuMilli: p.cpuMilli, memMb: p.memMb, scratchMb: p.scratchMb,
+    id: p.id, teamId: p.teamId, projectId: p.projectId, name: p.name, image: p.image, os: p.os as TestOs, arch: p.arch as TestArch | null, command: p.command, cpuMilli: p.cpuMilli, memMb: p.memMb, scratchMb: p.scratchMb,
     pids: p.pids, timeoutSec: p.timeoutSec, priority: priorityName(p.priority) as PriorityName, createdAt: p.createdAt.toISOString(), updatedAt: p.updatedAt.toISOString(),
   };
 }
@@ -382,6 +383,11 @@ function runView(r: RunRow, mayDeploy: boolean): TestRunView {
     state: r.state as RunState,
     result: r.result as RunResult | null,
     reason: r.reason as TestRunView["reason"],
+    waits: Object.entries(waitedUntil(r, new Date()))
+      .map(([reason, ms]) => ({ reason: reason as WaitReason, seconds: Math.round(ms / 100) / 10 }))
+      .sort((a, b) => b.seconds - a.seconds),
+    os: r.os as TestOs,
+    arch: r.arch as TestArch | null,
     priority: priorityName(r.priority),
     attempt: r.attempt,
     exitCode: r.exitCode,

@@ -5,7 +5,7 @@ import { maskLogText } from "../applications/log-mask";
 import { AuditService } from "../audit/audit.service";
 import { mapLimit } from "../importer/sources/map-limit";
 import { PrismaService } from "../prisma/prisma.service";
-import type { EndReason, RunResult, WaitReason } from "./dto";
+import type { EndReason, RunResult, TestArch, WaitReason } from "./dto";
 import { TEST_EXECUTOR, type AttemptRef, type TestExecutor } from "./test-executor";
 
 const BUSY_TICK_MS = 5_000;
@@ -24,23 +24,58 @@ const TIMEOUT_SLACK_MS = 30_000;
 /** A run that has waited this long is not overtaken any more by smaller ones behind it. */
 const AGING_MS = 10 * 60_000;
 const UNVERIFIED_RETRY_MS = 60_000;
-const QUEUE_LOOK = 200;
+/** Runs of one team that have not finished; past it a submission is refused instead of growing the queue without end. */
+export const MAX_OPEN_RUNS = 500;
 const KEEP_MS = 30 * 24 * 3_600_000;
 const PRUNE_EVERY_MS = 3_600_000;
 const OUTPUT_MAX = 60_000;
+/** The agent cuts what it sends at this many bytes (test.logs in agent/internal/opcatalog/testrun.go). */
+const AGENT_CUT = 60_000;
+/** The first line after that cut is not whole, so a credential in it could be past recognising: it is dropped, up to this much. */
+const CUT_LINE_MAX = 4_096;
 
 type Held = TestLease & { run: TestRun };
-export type WorkerRow = TestWorker & { server: { name: string; teamId: string } };
+export type WorkerRow = TestWorker & { server: { name: string; teamId: string; arch: string | null } };
 export interface Need {
   teamId: string;
+  os: string;
+  arch: string | null;
   cpuMilli: number;
   memMb: number;
 }
 
-/** What is stored of a test's output: its end, without terminal colours or NUL (which Postgres refuses), with credentials masked. */
+/** The processor as images name it; null when the server has not said, or says something no image is built for. */
+export function archOf(reported: string | null): TestArch | null {
+  if (reported === "x86_64" || reported === "amd64") return "amd64";
+  return reported === "aarch64" || reported === "arm64" ? "arm64" : null;
+}
+
+type Waited = Pick<TestRun, "reason" | "reasonAt" | "waitedMs">;
+/** What a run has waited for up to `now`, in milliseconds per reason, with the wait it is in. */
+export function waitedUntil(r: Waited, now: Date): Record<string, number> {
+  const all = { ...(r.waitedMs as Record<string, number>) };
+  if (r.reason && r.reasonAt) all[r.reason] = (all[r.reason] ?? 0) + Math.max(0, now.getTime() - r.reasonAt.getTime());
+  return all;
+}
+
+/**
+ * What is stored of a test's output: its end as plain text, with credentials masked. A test may print anything, and people read this in a
+ * terminal: no escape sequence and no control character but tab and line end is kept.
+ */
 export function cleanOutput(raw: string): string {
-  // eslint-disable-next-line no-control-regex
-  const text = raw.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").replace(/\u0000/g, "");
+  let text = raw;
+  if (Buffer.byteLength(raw) >= AGENT_CUT) {
+    const nl = raw.indexOf("\n");
+    text = raw.slice(nl >= 0 && nl < CUT_LINE_MAX ? nl + 1 : CUT_LINE_MAX);
+  }
+  /* eslint-disable no-control-regex */
+  text = text
+    .replace(/\u001b[\]PX^_][^\u0007\u001b\n]*(?:\u0007|\u001b\\)?/g, "") // window titles, clipboard, device strings
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]?/g, "") // colours, cursor movement
+    .replace(/\u001b[ -/]*[0-~]?/g, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
+  /* eslint-enable no-control-regex */
   return maskLogText(text, []).slice(-OUTPUT_MAX);
 }
 
@@ -62,6 +97,8 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
   private again = false;
   private prunedAt = 0;
   private readonly askedAt = new Map<string, number>();
+  /** Since when this hub can hear a worker at all. */
+  private since = Date.now();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -131,10 +168,14 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
       }
     });
     await this.settleOrphans();
+    await this.settleQuarantines();
     await this.settleCancelled();
     // Turned off: what runs is seen through to its cleanup, nothing new starts.
     if (await this.enabled()) await this.schedule();
-    else await this.prisma.testRun.updateMany({ where: { state: "QUEUED", OR: [{ reason: null }, { reason: { not: "engine_off" } }] }, data: { reason: "engine_off" } });
+    else {
+      const rest = await this.prisma.testRun.findMany({ where: { state: "QUEUED", OR: [{ reason: null }, { reason: { not: "engine_off" } }] } });
+      for (const r of rest) await this.waitsFor(r, "engine_off");
+    }
     if (Date.now() - this.prunedAt > PRUNE_EVERY_MS) {
       this.prunedAt = Date.now();
       await this.prisma.testRun.deleteMany({ where: { state: "FINISHED", finishedAt: { lt: new Date(Date.now() - KEEP_MS) }, leases: { none: { releasedAt: null } } } });
@@ -150,6 +191,11 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
     return this.clean(l);
   }
 
+  /** How long the worker has not answered this hub. While the hub itself was away nobody asked, so that time does not count. */
+  private silence(l: Held): number {
+    return Date.now() - Math.max(l.seenAt.getTime(), this.since);
+  }
+
   private ref(l: Held): AttemptRef {
     return { run: l.runId, attempt: l.attempt };
   }
@@ -157,12 +203,14 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
   private async begin(l: Held): Promise<void> {
     const r = l.run;
     if (r.cancelRequestedAt) return this.end(l, "CANCELLED", null);
+    // The server went to another team since the room was taken: this team's test has no business there.
+    if (!(await this.prisma.server.count({ where: { id: l.serverId, teamId: r.teamId } }))) return this.putBack(l, "worker_removed");
     let a;
     try {
       // The same attempt asked for twice is one container: after a restart this finds the one that is there.
       a = await this.executor.start(l.serverId, { ...this.ref(l), image: r.image, commit: r.commitSha, command: r.command, cpuMilli: r.cpuMilli, memMb: r.memMb, scratchMb: r.scratchMb, pids: r.pids, timeoutSec: r.timeoutSec });
     } catch (e) {
-      if (Date.now() - l.seenAt.getTime() < START_LOST_MS) return;
+      if (this.silence(l) < START_LOST_MS) return;
       this.logger.warn(`test run ${r.id}: worker ${l.serverId} did not start it: ${e instanceof Error ? e.message : e}`);
       return this.putBack(l, "worker_lost");
     }
@@ -178,8 +226,8 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
   /** The test never began here. A container has no network and no volume, so an attempt that did begin unseen changed nothing outside itself. */
   private async putBack(l: Held, reason: EndReason): Promise<void> {
     if (l.attempt >= MAX_ATTEMPTS) return this.end(l, "ERROR", reason);
-    await this.prisma.testRun.updateMany({ where: { id: l.runId, attempt: l.attempt, state: "STARTING" }, data: { state: "QUEUED", reason: null } });
-    await this.clean(l);
+    const back = await this.prisma.testRun.updateMany({ where: { id: l.runId, attempt: l.attempt, state: "STARTING" }, data: { state: "QUEUED", reason: null, reasonAt: null } });
+    if (back.count) await this.clean(l); // none: another pass got its answer meanwhile, and the test is running
   }
 
   private async watch(l: Held): Promise<void> {
@@ -192,7 +240,7 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
       s = await this.executor.status(l.serverId, this.ref(l));
       if (s.state === "ended") output = cleanOutput(await this.executor.logs(l.serverId, this.ref(l)));
     } catch (e) {
-      if (Date.now() - l.seenAt.getTime() < LOST_MS) return;
+      if (this.silence(l) < LOST_MS) return;
       this.logger.warn(`test run ${r.id}: no answer from worker ${l.serverId}: ${e instanceof Error ? e.message : e}`);
       return this.end(l, "ERROR", "worker_lost");
     }
@@ -212,7 +260,7 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
     if (s.exitCode === 0) return this.end(l, "PASSED", null, at);
     if (s.oom) return this.end(l, "FAILED", "out_of_memory", at);
     // killed at its limit by the worker's own watch
-    if (s.exitCode === 137 && s.ranMs !== null && s.ranMs >= r.timeoutSec * 1000 - 1000) return this.end(l, "TIMED_OUT", null, at);
+    if (s.exitCode === 137 && s.pastDeadline) return this.end(l, "TIMED_OUT", null, at);
     return this.end(l, "FAILED", null, at);
   }
 
@@ -248,27 +296,29 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
     }
     if (left.containers + left.volumes + left.networks > 0) return this.unverified(l, `${left.containers} container(s), ${left.volumes} volume(s), ${left.networks} network(s) left`);
     const at = new Date();
-    const [released] = await this.prisma.$transaction([
+    await this.prisma.$transaction([
       this.prisma.testLease.updateMany({ where: { id: l.id, releasedAt: null }, data: { releasedAt: at, receipt: { ...left, at: at.toISOString() } } }),
       this.prisma.testRun.updateMany({ where: { id: l.runId, attempt: l.attempt, state: "CLEANING" }, data: { state: "FINISHED", finishedAt: at } }),
     ]);
     this.askedAt.delete(l.id);
-    if (released.count && l.cleanTries >= CLEAN_TRIES) await this.reopen(l.serverId);
   }
 
   private async unverified(l: Held, why: string): Promise<void> {
     this.logger.warn(`test run ${l.runId}: cleanup on ${l.serverId} is not verified: ${why}`);
-    const { cleanTries } = await this.prisma.testLease.update({ where: { id: l.id }, data: { cleanTries: { increment: 1 } }, select: { cleanTries: true } });
-    if (cleanTries < CLEAN_TRIES) return;
+    // Only one that is still held: another pass may have had the proof meanwhile.
+    await this.prisma.testLease.updateMany({ where: { id: l.id, releasedAt: null }, data: { cleanTries: { increment: 1 } } });
+    if (!(await this.prisma.testLease.count({ where: { id: l.id, releasedAt: null, cleanTries: { gte: CLEAN_TRIES } } }))) return;
     const closed = await this.prisma.testWorker.updateMany({ where: { serverId: l.serverId, quarantinedAt: null }, data: { quarantinedAt: new Date(), quarantineReason: why.slice(0, 500) } });
     if (closed.count) await this.log("test_worker.quarantine", l.serverId, { runId: l.runId, attempt: l.attempt });
   }
 
-  /** The last unsettled attempt on a quarantined worker is proven gone: it takes runs again. */
-  private async reopen(serverId: string): Promise<void> {
-    if (await this.prisma.testLease.count({ where: { serverId, releasedAt: null, cleanTries: { gte: CLEAN_TRIES } } })) return;
-    const opened = await this.prisma.testWorker.updateMany({ where: { serverId, quarantinedAt: { not: null } }, data: { quarantinedAt: null, quarantineReason: null } });
-    if (opened.count) await this.log("test_worker.reopen", serverId, {});
+  /** A quarantined worker with no unsettled attempt left takes runs again. Asked on every pass, so a hub that stopped in between leaves none closed. */
+  private async settleQuarantines(): Promise<void> {
+    const settled = { quarantinedAt: { not: null }, leases: { none: { releasedAt: null, cleanTries: { gte: CLEAN_TRIES } } } } satisfies Prisma.TestWorkerWhereInput;
+    for (const { serverId } of await this.prisma.testWorker.findMany({ where: settled, select: { serverId: true } })) {
+      const opened = await this.prisma.testWorker.updateMany({ where: { serverId, ...settled }, data: { quarantinedAt: null, quarantineReason: null } });
+      if (opened.count) await this.log("test_worker.reopen", serverId, {});
+    }
   }
 
   private async log(action: string, target: string, meta: Record<string, unknown>): Promise<void> {
@@ -286,14 +336,19 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
   /** A cancelled run that waits holds nothing: it is over. */
   async settleCancelled(): Promise<void> {
     const now = new Date();
-    await this.prisma.testRun.updateMany({ where: { state: "QUEUED", cancelRequestedAt: { not: null } }, data: { state: "FINISHED", result: "CANCELLED", reason: null, endedAt: now, finishedAt: now } });
+    for (const r of await this.prisma.testRun.findMany({ where: { state: "QUEUED", cancelRequestedAt: { not: null } } })) {
+      await this.prisma.testRun.updateMany({
+        where: { id: r.id, state: "QUEUED" },
+        data: { state: "FINISHED", result: "CANCELLED", reason: null, reasonAt: null, waitedMs: waitedUntil(r, now), endedAt: now, finishedAt: now },
+      });
+    }
   }
 
   // ---- the queue ----
 
   /** The workers opened for these teams. One whose server changed hands since is not among them. */
   async workersOf(teamIds: string[]): Promise<WorkerRow[]> {
-    const rows = await this.prisma.testWorker.findMany({ where: { teamId: { in: teamIds }, enabled: true }, include: { server: { select: { name: true, teamId: true } } } });
+    const rows = await this.prisma.testWorker.findMany({ where: { teamId: { in: teamIds }, enabled: true }, include: { server: { select: { name: true, teamId: true, arch: true } } } });
     return rows.filter((w) => w.server.teamId === w.teamId);
   }
 
@@ -303,6 +358,7 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
       workers
         .filter((w) => w.teamId === need.teamId)
         .map(async (worker) => {
+          if (need.os !== worker.os || (need.arch && need.arch !== archOf(worker.server.arch))) return { worker, wait: "wrong_platform" as const };
           if (need.cpuMilli > worker.cpuMilli || need.memMb > worker.memMb) return { worker, wait: "too_large" as const };
           if (worker.quarantinedAt) return { worker, wait: "quarantined" as const };
           const key = `${worker.serverId} ${need.memMb}`;
@@ -316,19 +372,23 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
   static reasonOf(waits: { wait: WaitReason | null }[]): WaitReason | null {
     if (waits.length === 0) return "no_worker";
     if (waits.some((w) => w.wait === null)) return null;
-    const order: WaitReason[] = ["no_room", "server_busy", "quarantined", "offline", "agent_outdated", "not_granted", "too_large"];
+    const order: WaitReason[] = ["no_room", "server_busy", "quarantined", "offline", "agent_outdated", "not_granted", "too_large", "wrong_platform"];
     return order.find((o) => waits.some((w) => w.wait === o)) ?? "no_worker";
   }
 
   private async schedule(): Promise<void> {
-    const queue = await this.prisma.testRun.findMany({ where: { state: "QUEUED" }, orderBy: [{ priority: "asc" }, { createdAt: "asc" }, { id: "asc" }], take: QUEUE_LOOK });
-    if (queue.length === 0) return;
-    const workers = await this.workersOf([...new Set(queue.map((r) => r.teamId))]);
+    // Team by team, each queue as a whole: one team's long queue must not hide another's runs. No worker serves two teams.
+    for (const { teamId } of await this.prisma.testRun.findMany({ where: { state: "QUEUED" }, distinct: ["teamId"], select: { teamId: true } })) await this.scheduleTeam(teamId);
+  }
+
+  private async scheduleTeam(teamId: string): Promise<void> {
+    const queue = await this.prisma.testRun.findMany({ where: { teamId, state: "QUEUED" }, orderBy: [{ priority: "asc" }, { createdAt: "asc" }, { id: "asc" }], take: MAX_OPEN_RUNS });
+    const workers = await this.workersOf([teamId]);
     const seen = new Map<string, Promise<WaitReason | null>>();
-    const holding = new Set<string>(); // teams whose oldest run waits for room that smaller ones must not take from under it
+    let holding = false; // the oldest run waits for room that smaller ones must not take from under it
     for (const run of queue) {
       let reason: WaitReason | null;
-      if (holding.has(run.teamId)) reason = "waiting_turn";
+      if (holding) reason = "waiting_turn";
       else {
         const waits = await this.waits(run, workers, seen);
         reason = TestEngineService.reasonOf(waits);
@@ -340,26 +400,33 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
             reason = null; // taken, or no longer waiting
             break;
           }
-          if (reason && Date.now() - run.createdAt.getTime() > AGING_MS) holding.add(run.teamId);
+          if (reason && Date.now() - run.createdAt.getTime() > AGING_MS) holding = true;
         }
       }
       if (reason === null) this.again = true; // go on with it at once
-      else if (reason !== run.reason) await this.prisma.testRun.updateMany({ where: { id: run.id, state: "QUEUED", attempt: run.attempt }, data: { reason } });
+      else if (reason !== run.reason) await this.waitsFor(run, reason);
     }
+  }
+
+  /** Write down why it waits from now on, and how long it waited for what it waited for until now. */
+  private async waitsFor(run: TestRun, reason: WaitReason): Promise<void> {
+    const now = new Date();
+    await this.prisma.testRun.updateMany({ where: { id: run.id, state: "QUEUED", attempt: run.attempt }, data: { reason, reasonAt: now, waitedMs: waitedUntil(run, now) } });
   }
 
   /**
    * Take the room for one attempt. The worker's row is locked while what is held on it is added up, so two reservations at the same moment
    * cannot both see the last free place; the run is claimed in the same transaction, so it cannot be in two places either.
    */
-  async reserve(run: Pick<TestRun, "id" | "attempt" | "cpuMilli" | "memMb">, serverId: string): Promise<"taken" | "full" | "gone"> {
+  async reserve(run: Pick<TestRun, "id" | "attempt" | "cpuMilli" | "memMb"> & Waited, serverId: string): Promise<"taken" | "full" | "gone"> {
     return this.prisma.$transaction(async (tx) => {
       const [w] = await tx.$queryRaw<{ cpuMilli: number; memMb: number; maxRuns: number }[]>`
-        SELECT "cpuMilli", "memMb", "maxRuns" FROM "TestWorker" WHERE "serverId" = ${serverId} AND "enabled" AND "quarantinedAt" IS NULL FOR UPDATE`;
+        SELECT w."cpuMilli", w."memMb", w."maxRuns" FROM "TestWorker" w JOIN "Server" s ON s."id" = w."serverId" AND s."teamId" = w."teamId"
+        WHERE w."serverId" = ${serverId} AND w."enabled" AND w."quarantinedAt" IS NULL FOR UPDATE OF w`;
       if (!w) return "full";
       const held = await tx.testLease.aggregate({ where: { serverId, releasedAt: null }, _sum: { cpuMilli: true, memMb: true }, _count: true });
       if (held._count >= w.maxRuns || (held._sum.cpuMilli ?? 0) + run.cpuMilli > w.cpuMilli || (held._sum.memMb ?? 0) + run.memMb > w.memMb) return "full";
-      const claimed = await tx.testRun.updateMany({ where: { id: run.id, state: "QUEUED", attempt: run.attempt }, data: { state: "STARTING", attempt: run.attempt + 1, reason: null } });
+      const claimed = await tx.testRun.updateMany({ where: { id: run.id, state: "QUEUED", attempt: run.attempt }, data: { state: "STARTING", attempt: run.attempt + 1, reason: null, reasonAt: null, waitedMs: waitedUntil(run, new Date()) } });
       if (claimed.count === 0) return "gone";
       await tx.testLease.create({ data: { runId: run.id, attempt: run.attempt + 1, serverId, cpuMilli: run.cpuMilli, memMb: run.memMb } });
       return "taken";

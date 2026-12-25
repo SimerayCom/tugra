@@ -26,6 +26,15 @@ export function formatPlan(p: TestPlanShape): string[] {
   ];
 }
 
+/** What there is to know about a run beyond its line: how long it waited and for what, and what it used of its limits. */
+export function formatUsage(r: TestRunShape): string[] {
+  return [
+    ...r.waits.map((w) => `waited ${w.seconds}s: ${w.reason}`),
+    ...(r.memPeakMb === null ? [] : [`memory peak ${r.memPeakMb} MB of ${r.memMb} MB (sampled)`]),
+    ...(r.cpuSec === null ? [] : [`CPU ${r.cpuSec}s (sampled), limit ${r.cpuMilli / 1000} CPU`]),
+  ];
+}
+
 /** Ask again until there is a verdict. */
 export async function waitForResult(get: () => Promise<TestRunShape>, onChange: (r: TestRunShape) => void, sleep: () => Promise<void> = () => new Promise((r) => setTimeout(r, POLL_MS))): Promise<TestRunShape> {
   let seen = "";
@@ -92,8 +101,9 @@ export function register(program: Command): void {
     .option("--json", "output as JSON")
     .action(async (id: string, opts: { json?: boolean }) => {
       const r = await activeClient().client.getTestRun(id);
-      if (opts.json) printJson(r);
-      else printLine(formatRun(r));
+      if (opts.json) return printJson(r);
+      printLine(formatRun(r));
+      for (const l of formatUsage(r)) printLine(`  ${l}`);
     });
 
   test

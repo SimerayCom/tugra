@@ -52,8 +52,8 @@ class FakeWorker implements TestExecutor {
     this.containers.delete(this.key(r));
     return { containers: 0, volumes: 0, networks: 0 };
   }
-  end(run: string, exitCode: number, out = "", more: { oom?: boolean; ranMs?: number } = {}) {
-    for (const [k, c] of this.containers) if (k.startsWith(`${run}-`)) Object.assign(c, { status: { state: "ended", exitCode, oom: false, ranMs: 1000, ...more }, out });
+  end(run: string, exitCode: number, out = "", more: { oom?: boolean; pastDeadline?: boolean } = {}) {
+    for (const [k, c] of this.containers) if (k.startsWith(`${run}-`)) Object.assign(c, { status: { state: "ended", exitCode, oom: false, pastDeadline: false, ...more }, out });
   }
 }
 
@@ -76,7 +76,7 @@ describe("test runs (e2e)", () => {
     const team = await prisma.team.create({ data: { name: `${name}-${tag}`, memberships: { create: { userId: user.id, role: "OWNER" } } } });
     const server = await prisma.server.create({ data: { name: `${name}-${tag}`, teamId: team.id, enrollToken: `${name}-${tag}` } });
     await tests.saveWorker(user.id, server.id, { enabled: true, cpuMilli: 4000, memMb: 4096, maxRuns: 2 });
-    const profile = await tests.createProfile(user.id, { teamId: team.id, projectId: null, name: "unit", image: "ghcr.io/acme/tests", command: ["npm", "test"], cpuMilli: 1000, memMb: 512, scratchMb: 64, pids: 128, timeoutSec: 600, priority: "gate" });
+    const profile = await tests.createProfile(user.id, { teamId: team.id, projectId: null, name: "unit", image: "ghcr.io/acme/tests", os: "linux", arch: null, command: ["npm", "test"], cpuMilli: 1000, memMb: 512, scratchMb: 64, pids: 128, timeoutSec: 600, priority: "gate" });
     return { user: user.id, team: team.id, server: server.id, profile: profile.id };
   };
   const input = (s: Side, over: Partial<SubmitTestRunInput> = {}): SubmitTestRunInput => ({ profileId: s.profile, commit: sha, digest, idempotencyKey: `${tag}-${++n}`, ...over });
@@ -101,6 +101,7 @@ describe("test runs (e2e)", () => {
     await prisma.testRun.deleteMany({ where: { teamId: { in: [ann.team, bob.team] } } });
     await prisma.testWorker.updateMany({ where: { serverId: { in: [ann.server, bob.server] } }, data: { quarantinedAt: null, quarantineReason: null, maxRuns: 2, cpuMilli: 4000, memMb: 4096 } });
     await tests.setEnabled(ann.user, true);
+    engine["since"] = 0; // this hub has been up all along; restarted() has not
     Object.assign(worker, { containers: new Map(), started: [], down: false, stuck: false, refuse: null, busy: null, most: new Map() });
   });
   afterAll(async () => {
@@ -144,8 +145,8 @@ describe("test runs (e2e)", () => {
   it.each([
     ["a failing test", 3, {}, "FAILED", null],
     ["a test over its memory", 137, { oom: true }, "FAILED", "out_of_memory"],
-    ["a test its worker stopped at the limit", 137, { ranMs: 600_000 }, "TIMED_OUT", null],
-    ["a test that killed itself early", 137, { ranMs: 5_000 }, "FAILED", null],
+    ["a test its worker stopped at the limit", 137, { pastDeadline: true }, "TIMED_OUT", null],
+    ["a test that killed itself early", 137, { pastDeadline: false }, "FAILED", null],
   ])("%s", async (_name, code, more, result, reason) => {
     const r = await submit(ann);
     await engine.tick();
@@ -239,6 +240,61 @@ describe("test runs (e2e)", () => {
     expect((await row(big.id)).reason).toBe("too_large");
   });
 
+  it("a run only goes to a server of the processor its profile asks for", async () => {
+    await prisma.testProfile.update({ where: { id: ann.profile }, data: { arch: "arm64" } });
+    try {
+      const r = await submit(ann);
+      for (const arch of [null, "x86_64"]) {
+        await prisma.server.update({ where: { id: ann.server }, data: { arch } });
+        await engine.tick();
+        expect(await row(r.id)).toMatchObject({ state: "QUEUED", reason: "wrong_platform", arch: "arm64" });
+      }
+      await prisma.server.update({ where: { id: ann.server }, data: { arch: "aarch64" } });
+      expect((await tests.workers(ann.user, ann.team))[0]).toMatchObject({ os: "linux", arch: "arm64" });
+      await engine.tick();
+      expect((await row(r.id)).state).toBe("RUNNING");
+    } finally {
+      await prisma.testProfile.update({ where: { id: ann.profile }, data: { arch: null } });
+    }
+  });
+
+  it("a run for another system than the worker's waits, and says so", async () => {
+    const r = await submit(ann);
+    await prisma.testWorker.update({ where: { serverId: ann.server }, data: { os: "macos" } });
+    try {
+      await engine.tick();
+      expect(await row(r.id)).toMatchObject({ state: "QUEUED", reason: "wrong_platform", os: "linux" });
+    } finally {
+      await prisma.testWorker.update({ where: { serverId: ann.server }, data: { os: "linux" } });
+    }
+  });
+
+  it("what a run waited for, and how long, is still known after it started and when it was cancelled", async () => {
+    const back = (id: string, ms: number) => prisma.testRun.update({ where: { id }, data: { reasonAt: new Date(Date.now() - ms) } });
+    const r = await submit(ann);
+    worker.busy = "server_busy";
+    await engine.tick();
+    await back(r.id, 40_000);
+    expect((await tests.get(ann.user, r.id)).waits).toEqual([{ reason: "server_busy", seconds: expect.closeTo(40, 0) }]); // still in it
+    worker.busy = null;
+    worker.down = true;
+    await engine.tick();
+    await back(r.id, 7_000);
+    await engine.tick(); // the same reason: the clock goes on
+    worker.down = false;
+    await engine.tick();
+    const v = await tests.get(ann.user, r.id);
+    expect(v).toMatchObject({ state: "RUNNING", reason: null });
+    expect(v.waits).toEqual([{ reason: "server_busy", seconds: expect.closeTo(40, 0) }, { reason: "offline", seconds: expect.closeTo(7, 0) }]);
+
+    worker.busy = "server_busy";
+    const c = await submit(ann);
+    await engine.tick();
+    await back(c.id, 5_000);
+    await tests.cancel(ann.user, c.id);
+    expect(await tests.get(ann.user, c.id)).toMatchObject({ result: "CANCELLED", reason: null, waits: [{ reason: "server_busy", seconds: expect.closeTo(5, 0) }] });
+  });
+
   it("goes by priority, then age; a small run does not overtake one that has waited long", async () => {
     await prisma.testWorker.update({ where: { serverId: ann.server }, data: { maxRuns: 2, memMb: 1000 } });
     const holder = await submit(ann); // 512 of 1000
@@ -256,7 +312,48 @@ describe("test runs (e2e)", () => {
     expect((await row(holder.id)).state).toBe("RUNNING");
   });
 
+  it("one team's long queue does not hide another team's run", async () => {
+    await prisma.testProfile.update({ where: { id: ann.profile }, data: { cpuMilli: 200_000, priority: 0 } });
+    try {
+      const { id: _id, waitedMs: _w, ...like } = await prisma.testRun.findUniqueOrThrow({ where: { id: (await submit(ann)).id } });
+      await prisma.testRun.createMany({ data: Array.from({ length: 300 }, (_, i) => ({ ...like, idempotencyKey: `${tag}-many-${i}` })) });
+      const r = await submit(bob);
+      await engine.tick();
+      expect((await row(r.id)).state).toBe("RUNNING");
+    } finally {
+      await prisma.testProfile.update({ where: { id: ann.profile }, data: { cpuMilli: 1000, priority: 1 } });
+    }
+  });
+
   describe("the hub stops in the middle", () => {
+    it("for longer than a worker may be silent: a test that ended meanwhile keeps its verdict, also when its worker is back only later", async () => {
+      const r = await submit(ann);
+      await engine.tick();
+      worker.end(r.id, 0);
+      worker.down = true;
+      await prisma.testLease.updateMany({ where: { runId: r.id }, data: { seenAt: long(LOST_MS) } });
+      const hub = restarted();
+      await hub.tick();
+      expect((await row(r.id)).state).toBe("RUNNING");
+      worker.down = false;
+      await hub.tick();
+      expect(await row(r.id)).toMatchObject({ state: "FINISHED", result: "PASSED" });
+    });
+    it("between the proof of a cleanup and opening the worker again: the next hub opens it", async () => {
+      await prisma.testWorker.update({ where: { serverId: ann.server }, data: { quarantinedAt: new Date(), quarantineReason: "x" } });
+      const r = await submit(ann);
+      await restarted().tick();
+      expect((await row(r.id)).state).toBe("RUNNING");
+    });
+    it("a second hub that gives up on a start leaves alone the test the first one saw running", async () => {
+      const r = await submit(ann);
+      await engine.reserve(await row(r.id), ann.server);
+      const before = await prisma.testLease.findFirstOrThrow({ where: { runId: r.id }, include: { run: true } });
+      await engine.tick();
+      await engine["putBack"](before, "worker_lost");
+      expect(await row(r.id)).toMatchObject({ state: "RUNNING", attempt: 1 });
+      expect(worker.containers.size).toBe(1);
+    });
     it("before the start was sent: the next hub starts it, once", async () => {
       const r = await submit(ann);
       expect(await engine.reserve(await row(r.id), ann.server)).toBe("taken"); // and here it stopped
@@ -426,6 +523,23 @@ describe("test runs (e2e)", () => {
       await engine.tick();
       expect(await row(r.id)).toMatchObject({ state: "QUEUED", reason: "no_worker" });
       await prisma.server.update({ where: { id: ann.server }, data: { teamId: ann.team } });
+    });
+    it("a server that changes hands after the room was taken never starts the former team's test", async () => {
+      const r = await submit(ann);
+      const waiting = await row(r.id);
+      try {
+        await prisma.server.update({ where: { id: ann.server }, data: { teamId: bob.team } });
+        expect(await engine.reserve(waiting, ann.server)).toBe("full"); // moved between choosing it and taking the room
+        await prisma.server.update({ where: { id: ann.server }, data: { teamId: ann.team } });
+        expect(await engine.reserve(waiting, ann.server)).toBe("taken");
+        await prisma.server.update({ where: { id: ann.server }, data: { teamId: bob.team } });
+        await engine.tick();
+        expect(worker.started).toEqual([]);
+        expect(await row(r.id)).toMatchObject({ state: "QUEUED", reason: "no_worker" });
+        expect(await prisma.testLease.count({ where: { serverId: ann.server, releasedAt: null } })).toBe(0);
+      } finally {
+        await prisma.server.update({ where: { id: ann.server }, data: { teamId: ann.team } });
+      }
     });
     it("a viewer sees runs but not their output, and starts nothing; one held to some projects sees those only", async () => {
       const user = await prisma.user.create({ data: { email: `viewer-${tag}@tugra.test`, password: "x", name: "v" } });

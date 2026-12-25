@@ -3,7 +3,7 @@ import { z } from "zod";
 export const RUN_STATES = ["QUEUED", "STARTING", "RUNNING", "CLEANING", "FINISHED"] as const;
 export const RUN_RESULTS = ["PASSED", "FAILED", "TIMED_OUT", "CANCELLED", "ERROR"] as const;
 /** Why a run waits. */
-export const WAIT_REASONS = ["engine_off", "no_worker", "too_large", "quarantined", "offline", "agent_outdated", "not_granted", "server_busy", "no_room", "waiting_turn"] as const;
+export const WAIT_REASONS = ["engine_off", "no_worker", "wrong_platform", "too_large", "quarantined", "offline", "agent_outdated", "not_granted", "server_busy", "no_room", "waiting_turn"] as const;
 /** Why a run has no verdict of its own (ERROR), or what a FAILED one ran into. */
 export const END_REASONS = [
   "no_docker", "no_limits", "image_missing", "image_volumes", "revision_mismatch", "start_failed", "out_of_memory", "container_lost", "worker_lost", "worker_removed",
@@ -12,6 +12,14 @@ export type RunState = (typeof RUN_STATES)[number];
 export type RunResult = (typeof RUN_RESULTS)[number];
 export type WaitReason = (typeof WAIT_REASONS)[number];
 export type EndReason = (typeof END_REASONS)[number];
+
+/** The systems a profile can ask for. A worker carries its system as a label, so another kind of worker needs no new model. */
+export const TEST_OS = ["linux"] as const;
+export const TEST_ARCH = ["amd64", "arm64"] as const;
+export type TestOs = (typeof TEST_OS)[number];
+export type TestArch = (typeof TEST_ARCH)[number];
+const OsSchema = z.enum(TEST_OS);
+const ArchSchema = z.enum(TEST_ARCH);
 
 export const PRIORITIES = { interactive: 0, gate: 1, background: 2 } as const;
 const PrioritySchema = z.enum(["interactive", "gate", "background"]);
@@ -36,6 +44,9 @@ export const SaveTestProfileSchema = z
     name: z.string().trim().min(1).max(80),
     projectId: id.nullable().default(null),
     image: imageRepository,
+    os: OsSchema.default("linux"),
+    /** The processor the image is built for; null: any. */
+    arch: ArchSchema.nullable().default(null),
     /** The program and its arguments, word by word. There is no shell unless the first word is one. */
     command: z.array(word).min(1).max(64).refine((c) => c[0].length > 0, "the first word is the program").refine((c) => JSON.stringify(c).length <= 16_000, "the command is too long"),
     ...limits,
@@ -57,6 +68,8 @@ export const TestProfileViewSchema = z.object({
   projectId: z.string().nullable(),
   name: z.string(),
   image: z.string(),
+  os: OsSchema,
+  arch: ArchSchema.nullable(),
   command: z.array(z.string()),
   cpuMilli: z.number().int(),
   memMb: z.number().int(),
@@ -137,6 +150,10 @@ export const TestRunViewSchema = z.object({
   /** The verdict of the test. It can be there while `state` is still CLEANING. */
   result: ResultSchema.nullable(),
   reason: z.enum([...WAIT_REASONS, ...END_REASONS]).nullable(),
+  /** What it waited for and how long, longest first; kept after it started. */
+  waits: z.array(z.object({ reason: WaitReasonSchema, seconds: z.number() })),
+  os: OsSchema,
+  arch: ArchSchema.nullable(),
   priority: PrioritySchema,
   attempt: z.number().int(),
   exitCode: z.number().int().nullable(),
@@ -205,6 +222,9 @@ export const TestWorkerViewSchema = z.object({
   cpuMilli: z.number().int(),
   memMb: z.number().int(),
   maxRuns: z.number().int(),
+  os: OsSchema,
+  /** As the server reported it; null while it is not known. */
+  arch: ArchSchema.nullable(),
   usedCpuMilli: z.number().int(),
   usedMemMb: z.number().int(),
   runs: z.number().int(),

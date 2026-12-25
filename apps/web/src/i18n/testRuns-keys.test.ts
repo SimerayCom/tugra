@@ -8,9 +8,9 @@ const DTO = readFileSync(path.resolve(__dirname, "../../../hub-api/src/test-runs
 const words = (name: string): string[] => [...DTO.split(`export const ${name} = [`)[1].split("]")[0].matchAll(/"([A-Za-z_]+)"/g)].map((m) => m[1]);
 
 describe("test runs i18n coverage", () => {
-  it.each([["RUN_STATES", "state"], ["RUN_RESULTS", "result"], ["WAIT_REASONS", "reason"], ["END_REASONS", "reason"]] as const)("every %s of the hub has a text", (list, group) => {
+  it.each([["RUN_STATES", "state"], ["RUN_RESULTS", "result"], ["WAIT_REASONS", "reason"], ["WAIT_REASONS", "waitedFor"], ["TEST_OS", "os"], ["END_REASONS", "reason"]] as const)("every %s of the hub has a text", (list, group) => {
     const all = words(list);
-    expect(all.length).toBeGreaterThan(3);
+    expect(all.length).toBeGreaterThan(0);
     expect(all.filter((w) => !(testRuns[group] as Record<string, string>)[w])).toEqual([]);
   });
 });

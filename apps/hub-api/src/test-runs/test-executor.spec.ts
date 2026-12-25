@@ -34,7 +34,9 @@ describe("AgentTestExecutor", () => {
     const at = { run: "r1", attempt: 1 };
     await expect(said("TUGRA_TEST state=running exit=0 oom=false cpuUsec=1500000 memPeak=1048576").status("s1", at)).resolves.toEqual({ state: "running", cpuMs: 1500, memPeakBytes: 1048576 });
     await expect(said("TUGRA_TEST state=running exit=0 oom=false cpuUsec= memPeak=").status("s1", at)).resolves.toEqual({ state: "running", cpuMs: null, memPeakBytes: null });
-    await expect(said("TUGRA_TEST state=exited exit=3 oom=false started=2026-01-01T00:00:00.5Z finished=2026-01-01T00:00:02.5Z").status("s1", at)).resolves.toEqual({ state: "ended", exitCode: 3, oom: false, ranMs: 2000 });
+    await expect(said("TUGRA_TEST state=exited exit=3 oom=false started=2026-01-01T00:00:00.5Z finished=2026-01-01T00:00:02.5Z deadline=1767225660").status("s1", at)).resolves.toEqual({ state: "ended", exitCode: 3, oom: false, pastDeadline: false });
+    // it began 3 seconds after its deadline was set, so it ran for less than its limit
+    await expect(said("TUGRA_TEST state=exited exit=137 oom=false started=2026-01-01T00:00:03Z finished=2026-01-01T00:01:00.9Z deadline=1767225660").status("s1", at)).resolves.toEqual({ state: "ended", exitCode: 137, oom: false, pastDeadline: true });
     await expect(said("TUGRA_TEST state=exited exit=").status("s1", at)).resolves.toMatchObject({ state: "ended", exitCode: null });
     await expect(said("TUGRA_TEST state=missing").status("s1", at)).resolves.toEqual({ state: "missing" });
     for (const [out, code] of [["TUGRA_TEST refused=no-docker", 1], ["", 0], ["TUGRA_TEST state=weird", 0]] as const) await expect(said(out, code).status("s1", at)).rejects.toThrow();

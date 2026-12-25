@@ -15,7 +15,7 @@ const toast = vi.fn();
 vi.mock("../../../components/toast", () => ({ useToast: () => toast }));
 
 const run = (over: Partial<TestRunView> = {}): TestRunView => ({
-  id: "r1", teamId: "t1", profileId: "p1", profileName: "web unit", commit: "0123456789abcdef0123456789abcdef01234567", image: "ghcr.io/acme/tests@sha256:x", revisionMatch: null, state: "RUNNING", result: null, reason: null,
+  id: "r1", teamId: "t1", profileId: "p1", profileName: "web unit", commit: "0123456789abcdef0123456789abcdef01234567", image: "ghcr.io/acme/tests@sha256:x", revisionMatch: null, state: "RUNNING", result: null, reason: null, waits: [], os: "linux", arch: null,
   priority: "gate", attempt: 1, exitCode: null, cancelRequested: false, requestedBy: "u1", serverId: "s1", serverName: "runner", cpuMilli: 1500, memMb: 2048, timeoutSec: 600, cpuSec: 12.5, memPeakMb: 300, cleanup: "pending", canCancel: true,
   createdAt: "2026-01-01T00:00:00Z", startedAt: "2026-01-01T00:00:10Z", endedAt: null, finishedAt: null, ...over,
 });
@@ -70,6 +70,13 @@ describe("one test run", () => {
     expect(screen.getByText("The image does not say which commit it was built from.")).toBeTruthy();
     expect(screen.getByText("Verified: nothing is left on the server")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel run" })).toBeNull();
+  });
+  it("says what it waited for and how long, also after it started", async () => {
+    vi.spyOn(api, "getTestRun").mockResolvedValue(run({ arch: "arm64", waits: [{ reason: "no_room", seconds: 90 }, { reason: "offline", seconds: 5 }] }));
+    show(<TestRunPage />);
+    expect(await screen.findByText("Other runs to end: 1 min 30 s")).toBeTruthy();
+    expect(screen.getByText("The server's agent to come back: 5 s")).toBeTruthy();
+    expect(screen.getByText("Linux · arm64")).toBeTruthy();
   });
   it("a verdict with an unverified cleanup says both", async () => {
     vi.spyOn(api, "getTestRun").mockResolvedValue(run({ state: "CLEANING", result: "PASSED", cleanup: "unverified", canCancel: false }));

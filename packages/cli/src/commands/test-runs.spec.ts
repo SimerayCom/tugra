@@ -1,8 +1,8 @@
 import type { TestPlanShape, TestRunShape } from "../client";
-import { exitCodeOf, formatPlan, formatRun, waitForResult } from "./test-runs";
+import { exitCodeOf, formatPlan, formatRun, formatUsage, waitForResult } from "./test-runs";
 
 const run = (over: Partial<TestRunShape> = {}): TestRunShape => ({
-  id: "r1", profileName: "unit", commit: "0123456789abcdef0123456789abcdef01234567", state: "QUEUED", result: null, reason: "no_room", serverName: null, cleanup: "none", createdAt: "2026-01-01T00:00:00Z", startedAt: null, endedAt: null, ...over,
+  id: "r1", profileName: "unit", commit: "0123456789abcdef0123456789abcdef01234567", state: "QUEUED", result: null, reason: "no_room", serverName: null, waits: [], cpuMilli: 1500, memMb: 512, cpuSec: null, memPeakMb: null, cleanup: "none", createdAt: "2026-01-01T00:00:00Z", startedAt: null, endedAt: null, ...over,
 });
 
 describe("tugra test", () => {
@@ -12,6 +12,10 @@ describe("tugra test", () => {
   it("one line says the state or the verdict, the reason and an unverified cleanup", () => {
     expect(formatRun(run())).toBe("r1  unit  0123456789ab  QUEUED  no_room");
     expect(formatRun(run({ state: "CLEANING", result: "PASSED", reason: null, serverName: "s", cleanup: "unverified", startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:01:05Z" }))).toBe("r1  unit  0123456789ab  PASSED  s  65s  cleanup not verified");
+  });
+  it("says how long a run waited for what, and what it used of its limits", () => {
+    expect(formatUsage(run())).toEqual([]);
+    expect(formatUsage(run({ waits: [{ reason: "no_room", seconds: 12.5 }], memPeakMb: 101.2, cpuSec: 3 }))).toEqual(["waited 12.5s: no_room", "memory peak 101.2 MB of 512 MB (sampled)", "CPU 3s (sampled), limit 1.5 CPU"]);
   });
   it("waits until there is a verdict and tells each change once", async () => {
     const answers = [run(), run(), run({ state: "RUNNING", reason: null }), run({ state: "CLEANING", reason: null, result: "FAILED" })];

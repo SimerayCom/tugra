@@ -4271,6 +4271,9 @@ export interface TestRunView {
   state: "QUEUED" | "STARTING" | "RUNNING" | "CLEANING" | "FINISHED";
   result: "PASSED" | "FAILED" | "TIMED_OUT" | "CANCELLED" | "ERROR" | null;
   reason: string | null;
+  waits: { reason: string; seconds: number }[];
+  os: string;
+  arch: string | null;
   priority: "interactive" | "gate" | "background";
   attempt: number;
   exitCode: number | null;

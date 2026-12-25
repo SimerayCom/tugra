@@ -66,6 +66,12 @@ export default function TestRunPage() {
           <Fact label={t("testRuns.server")}>{r.serverName ?? "—"}</Fact>
           <Fact label={t("testRuns.created")}>{formatDateTime(r.createdAt)}</Fact>
           <Fact label={t("testRuns.duration")}>{formatSeconds(t, testRunSeconds(r))}</Fact>
+          {r.waits.length > 0 && (
+            <Fact label={t("testRuns.waited")}>
+              {r.waits.map((w) => <div key={w.reason}>{t("testRuns.waitedValue", { what: t(`testRuns.waitedFor.${w.reason}`), time: formatSeconds(t, w.seconds) })}</div>)}
+            </Fact>
+          )}
+          <Fact label={t("testRuns.platform")}>{t(`testRuns.os.${r.os}`)}{r.arch ? ` · ${r.arch}` : ""}</Fact>
           <Fact label={t("testRuns.limits")}>{t("testRuns.limitsValue", { cpu: r.cpuMilli / 1000, mem: r.memMb, time: formatSeconds(t, r.timeoutSec) })}</Fact>
           <Fact label={t("testRuns.used")}>{r.cpuSec === null && r.memPeakMb === null ? "—" : t("testRuns.usedValue", { cpu: r.cpuSec ?? "—", mem: r.memPeakMb ?? "—" })}</Fact>
           <Fact label={t("testRuns.attempt")}>{r.attempt || "—"}</Fact>

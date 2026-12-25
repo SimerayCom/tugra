@@ -13,7 +13,10 @@ It is **off by default**. The instance owner turns it on under *Settings*.
 3. Open the server to test runs and say how much of it they may take together: CPU, memory and how many runs at once
    (`PUT /api/v1/test-workers/{serverId}`, `admin` scope).
 4. Create a **profile**: an image repository, the command, and the CPU, memory, scratch space, process and time limits
-   (`POST /api/v1/test-profiles`, `deploy` scope).
+   (`POST /api/v1/test-profiles`, `deploy` scope). Set `arch` to `amd64` or `arm64` when the image is built for one processor
+   only. Workers run Linux containers; `os` is there for later kinds of worker.
+
+A profile is a setting, not code: adding a project needs no Tugra update.
 
 A run picks a profile, an image digest and a commit. It cannot change the command or a limit, so a coding agent with only
 the `tests` scope can start what a person set up and nothing else.
@@ -43,6 +46,7 @@ need a database or a network are not supported yet.
 | Reason | Meaning |
 | --- | --- |
 | `no_worker` | No server of this team is open to test runs. |
+| `wrong_platform` | No open server has the system or processor the profile asks for. |
 | `too_large` | The profile asks for more than any open server may give. |
 | `no_room` | Other runs hold the room; it starts when one ends. |
 | `waiting_turn` | An older run of the team has waited long enough that later ones do not overtake it. |
@@ -53,6 +57,8 @@ need a database or a network are not supported yet.
 
 Interactive profiles go first, then gates, then background ones.
 
+What a run waited for, and for how long, stays with the run after it started (`waits`).
+
 ## Results and cleanup
 
 The result (`PASSED`, `FAILED`, `TIMED_OUT`, `CANCELLED`, or `ERROR` when the test gave none) is separate from the cleanup.
@@ -60,7 +66,11 @@ After every run the server is asked what is left of it, and its room is given ba
 that cannot be shown after three tries the server takes no new run until it can; Tugra keeps asking.
 
 The server's agent stops a test at its time limit by itself, so a test does not outlive its limit while the hub is away.
-A hub restart does not end a run: the hub finds it again.
+A hub restart does not end a run: the hub finds it again. While a server cannot be reached, a run that ended there stays open and
+keeps its room, because nobody can say yet that nothing is left; removing the server from Tugra closes it.
 
-Tugra keeps the last 60 KB of the output, with credentials it recognises masked, for 30 days. CPU and memory use are samples taken
+A server cannot move to another team while a test run holds room on it.
+
+Tugra keeps the last 60 KB of the output for 30 days, as plain text: colours and other terminal control sequences are taken out, and
+credentials it recognises are masked. The MCP tool `get_test_run_results` hands over the last 8,000 characters. CPU and memory use are samples taken
 while the test runs, so short peaks can be missing.

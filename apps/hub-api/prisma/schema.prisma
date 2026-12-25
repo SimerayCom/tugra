@@ -3828,6 +3828,7 @@ model TestWorker {
   cpuMilli         Int // thousandths of a core
   memMb            Int
   maxRuns          Int         @default(1)
+  os               String      @default("linux") // what it can run; the processor is what the server reports
   // Set while what a run left behind could not be proven gone: the worker takes no new run until it is.
   quarantinedAt    DateTime?
   quarantineReason String?
@@ -3846,6 +3847,8 @@ model TestProfile {
   projectId  String? // loose reference: whoever may open the project sees its profiles and runs; null = team-wide
   name       String
   image      String // repository only, no tag or digest
+  os         String    @default("linux") // linux; macos and windows are kept for later kinds of worker
+  arch       String? // amd64 | arm64; null = any
   command    String[]
   cpuMilli   Int
   memMb      Int
@@ -3870,6 +3873,8 @@ model TestRun {
   projectId         String?
   profileName       String
   image             String // repository@sha256:digest
+  os                String       @default("linux")
+  arch              String?
   commitSha         String
   command           String[]
   cpuMilli          Int
@@ -3884,6 +3889,8 @@ model TestRun {
   state             String       @default("QUEUED") // QUEUED | STARTING | RUNNING | CLEANING | FINISHED
   result            String? // PASSED | FAILED | TIMED_OUT | CANCELLED | ERROR; what the test did, apart from how the cleanup went
   reason            String? // a fixed code: why it waits (QUEUED) or why it is an ERROR
+  reasonAt          DateTime? // since when it waits for that
+  waitedMs          Json         @default("{}") // { reason: milliseconds } of the waits that are over, all attempts together
   attempt           Int          @default(0) // the fence: only the current attempt may write
   revisionMatch     Boolean? // the image's own revision label names the commit; null = it has none
   exitCode          Int?

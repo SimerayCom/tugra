@@ -30,6 +30,7 @@
   "reason": {
     "engine_off": "Test runs are turned off.",
     "no_worker": "No server of this team is open to test runs.",
+    "wrong_platform": "No open server has the system or processor the profile asks for.",
     "too_large": "The profile asks for more than any open server may give.",
     "quarantined": "The server is closed until a former run is proven to be cleaned up.",
     "offline": "The server's agent is offline.",
@@ -48,6 +49,25 @@
     "container_lost": "The container was gone before the test ended.",
     "worker_lost": "The server stopped answering, so the result is not known.",
     "worker_removed": "The server was removed while the test ran."
+  },
+  "waited": "Waited for",
+  "waitedValue": "{what}: {time}",
+  "waitedFor": {
+    "engine_off": "Test runs to be turned on",
+    "no_worker": "A server open to test runs",
+    "wrong_platform": "A server with the right system and processor",
+    "too_large": "A server large enough",
+    "quarantined": "Proof that a former run was cleaned up",
+    "offline": "The server's agent to come back",
+    "agent_outdated": "An agent update",
+    "not_granted": "The Test runs capability",
+    "server_busy": "Free memory or disk on the server",
+    "no_room": "Other runs to end",
+    "waiting_turn": "An older run to go first"
+  },
+  "platform": "Platform",
+  "os": {
+    "linux": "Linux"
   },
   "cleanupTitle": "Cleanup",
   "cleanup": {
