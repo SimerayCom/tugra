@@ -5,7 +5,7 @@
  * version is touched, and stops at one in those namespaces (`traefik.`, `tugra.`, `io.tugra.`). A key outside printable ASCII is refused too: Traefik folds case by Go's rules.
  */
 import { shq } from "./deploy-script";
-import { composeUpGuard } from "./image-fallback";
+import { composeUpGuard, IMAGE_KEY_AWK } from "./image-fallback";
 import { foreignStackImageSteps } from "./private-images";
 import { buildPolicyWriteSteps, cacheNamespaceArg, privateImageBuild } from "./build-isolation";
 
@@ -42,10 +42,10 @@ const stackAwk = (flush: string) => [
   's && /^    pull_policy:/ { pol = $0; sub(/^    pull_policy:[ ]*/, "", pol); gsub(/"/, "", pol) }',
   "END { if (s) flush() }",
 ].join(" ");
-/** `service|image|pull_policy` of every service that is pulled, not built. */
-const PULLED_AWK = stackAwk('if (img != "" && !b) print svc "|" img "|" pol');
-/** The images that services of the stack build. */
-const BUILT_AWK = stackAwk('if (img != "" && b) print img');
+/** `service|image|pull_policy|key` of every service that is pulled, not built. */
+const PULLED_AWK = `${IMAGE_KEY_AWK} ${stackAwk('if (img != "" && !b) print svc "|" img "|" pol "|" key(img)')}`;
+/** The images that services of the stack build, by key. */
+const BUILT_AWK = `${IMAGE_KEY_AWK} ${stackAwk('if (img != "" && b) print key(img)')}`;
 
 /** The compose project and the repositories of private-images.ts. */
 export interface ForeignImages {
@@ -81,13 +81,13 @@ function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; buil
   return [
     'TUGRA_NEED=""',
     `TUGRA_STACK=$(${cmd()}config${only})`,
-    // a service may name the image another one builds (`web: {build, image: app}`, `worker: {image: app}`): no registry has it, the build below makes it
+    // a service may name the image another one builds (`web: {build, image: app}`, `worker: {image: app:latest}`): no registry has it, the build below makes it
     ...(o.build ? [`TUGRA_BUILT="$TUGRA_BUILT $(printf '%s\\n' "$TUGRA_STACK" | awk '${BUILT_AWK}' | tr -d ' ' | tr '\\n' ' ')"`] : []),
     // split at line ends only: `IFS` for the loop, `|` inside
     `for TUGRA_I in $(printf '%s\\n' "$TUGRA_STACK" | awk '${PULLED_AWK}' | tr -d ' '); do`,
-    "  TUGRA_S=${TUGRA_I%%|*}; TUGRA_P=${TUGRA_I##*|}; TUGRA_I=${TUGRA_I#*|}; TUGRA_I=${TUGRA_I%|*}",
+    "  TUGRA_K=${TUGRA_I##*|}; TUGRA_I=${TUGRA_I%|*}; TUGRA_S=${TUGRA_I%%|*}; TUGRA_P=${TUGRA_I##*|}; TUGRA_I=${TUGRA_I#*|}; TUGRA_I=${TUGRA_I%|*}",
     '  case "$TUGRA_I" in localhost/tugra-exact/*) continue;; esac',
-    ...(o.build ? ['  case "$TUGRA_BUILT " in *" $TUGRA_I "*) continue;; esac'] : []),
+    ...(o.build ? ['  case "$TUGRA_BUILT " in *" $TUGRA_K "*) continue;; esac'] : []),
     ...(o.foreign ? foreignStackImageSteps(o.foreign.project, o.foreign.repos) : []),
     `  case "$TUGRA_P" in never) continue;; ""|missing|if_not_present) ;; *) ${o.forced ? ":" : 'TUGRA_NEED="$TUGRA_NEED $TUGRA_S"; continue'};; esac`,
     `  if ${o.hook ? `[ "$TUGRA_S" = ${shq(o.hook.service)} ] || ` : ""}${o.forced ? '[ -n "$TUGRA_PULL" ] || ' : ""}! docker image inspect "$TUGRA_I" >/dev/null 2>&1; then TUGRA_NEED="$TUGRA_NEED $TUGRA_S"; fi`,

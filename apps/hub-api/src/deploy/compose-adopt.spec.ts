@@ -94,6 +94,7 @@ describe("deploy and lifecycle scripts of an adopted app", () => {
     expect(up).not.toContain("/etc/tugra"); // Tugra's own .env is never used for an adopted stack
     expect(up).not.toContain("SECRET");
     expect(buildComposeUpScript(spec(), true)).toContain("up -d $TUGRA_PULL"); // --pull always unless the registry refuses an image that is on the box (image-fallback.spec.ts)
+    expect(buildComposeUpScript(spec(), true)).toContain('-) TUGRA_PULL=""; continue;;'); // this `up` pulls by itself: never a name the stack builds
   });
   it("down removes the containers only: never volumes, never the directory", () => {
     const down = buildComposeDownScript(spec(), { volumes: true });

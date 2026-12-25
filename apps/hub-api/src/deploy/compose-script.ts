@@ -420,7 +420,7 @@ function mountFp(s: string): string {
  */
 function buildAdoptedComposeUpScript(a: ComposeAdopt, noCache: boolean): string {
   const up = noCache
-    ? [...composeRefreshSteps(adoptedComposeCmd(a, "config")), composeUpGuard(adoptedComposeCmd(a, "--progress plain up -d $TUGRA_PULL"))]
+    ? [...composeRefreshSteps(adoptedComposeCmd(a, "config"), { upPulls: true }), composeUpGuard(adoptedComposeCmd(a, "--progress plain up -d $TUGRA_PULL"))]
     : [adoptedComposeCmd(a, "--progress plain up -d")];
   return ["set -e", ...ADOPT_IMAGE_PRELUDE, ...up, adoptedComposeCmd(a, "ps")].join("\n");
 }
