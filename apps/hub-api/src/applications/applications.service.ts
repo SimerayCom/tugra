@@ -552,6 +552,22 @@ function parseBasicAuthUsers(raw: unknown): { user: string; hash: string }[] | n
   return out.length ? out.map((u) => ({ user: u.user, hash: u.hash })) : null;
 }
 
+/**
+ * Who may reach a preview follows its parent: sign-in, allowlist, Cloudflare lock, forward auth and rate limit. Only the rules the parent has
+ * are written, on create and on every push: they replace the preview's own rule of the same kind, and one the parent does not have stays.
+ */
+function previewAccessRules(
+  parent: Application,
+): Partial<Pick<Prisma.ApplicationUncheckedCreateInput, "basicAuthUsers" | "rateLimit"> & Pick<Application, "ipAllowlist" | "cloudflareAop" | "cloudflareAopCa" | "forwardAuth">> {
+  return {
+    ...(parseBasicAuthUsers(parent.basicAuthUsers)?.length ? { basicAuthUsers: parent.basicAuthUsers as Prisma.InputJsonValue } : {}),
+    ...(parent.ipAllowlist?.length ? { ipAllowlist: parent.ipAllowlist } : {}),
+    ...(parent.cloudflareAop ? { cloudflareAop: true, cloudflareAopCa: parent.cloudflareAopCa } : {}),
+    ...(parent.forwardAuth ? { forwardAuth: parent.forwardAuth } : {}),
+    ...(parseRateLimit(parent.rateLimit) ? { rateLimit: parent.rateLimit as Prisma.InputJsonValue } : {}),
+  };
+}
+
 /** Safely read the stored rateLimit JSON into a typed value (JSON columns are untyped). Returns null when
  *  absent or malformed. */
 function parseRateLimit(raw: unknown): { average: number; burst: number; period: "1s" | "1m" | "1h" } | null {
@@ -1907,6 +1923,8 @@ export class ApplicationsService {
             gitCommit: null, // a preview tracks the PR head, never a pinned commit
             containerPort: parent.containerPort,
             environmentId: parent.environmentId, // the parent may have moved: a preview inherits its variables from where the parent is now
+            ...previewAccessRules(parent),
+            ...this.previewEnvWithoutExcluded(found, parent, parent.previewExcludeKeys),
             ...(opts?.provider ? { prProvider: opts.provider } : {}),
             prHeadSha: headSha,
           },
@@ -2014,6 +2032,7 @@ export class ApplicationsService {
           // "custom"-cert parent downgrades to le-http (ACME for the preview host) instead of a dead
           // "custom" with no cert.
           certType: parent.certType === "custom" ? "le-http" : parent.certType,
+          ...previewAccessRules(parent),
           // Preview-specific: no webhook of its own (parent owns the trigger).
           isPreview: true,
           parentAppId: parent.id,
@@ -2122,7 +2141,32 @@ export class ApplicationsService {
         ...(rules.labels !== undefined ? { previewLabels: [...new Set(rules.labels)] } : {}),
       },
     });
+    const added = excludeEnvKeys?.filter((k) => !(app.previewExcludeKeys ?? []).includes(k)) ?? [];
+    if (added.length) {
+      // the previews that already exist follow the new list from their next deploy, whatever value they hold: it may be an earlier one of the app
+      for (const preview of await this.prisma.application.findMany({ where: { parentAppId: id, isPreview: true } })) {
+        const data = this.previewEnvWithoutExcluded(preview, null, added);
+        if (data.envEnc) await this.prisma.application.updateMany({ where: { id: preview.id, envEnc: preview.envEnc }, data }); // not over a newer edit
+      }
+    }
     await this.audit.log({ actor: userId, action: "app.preview.config", target: id });
+  }
+
+  /** The env columns of a preview without the excluded variables, or {} when it has none of them. With a parent, only the ones that still
+   *  hold the parent's value: what the preview was given itself since (a test database, say) stays. */
+  private previewEnvWithoutExcluded(preview: Application, parent: Application | null, exclude: string[] | null): { envEnc?: string; envMetaEnc?: string | null } {
+    if (!exclude?.length || !preview.envEnc) return {};
+    const env = this.appEnv(preview);
+    const inherited = parent && this.appEnv(parent);
+    const kept = Object.entries(env).filter(([k, v]) => !(exclude.includes(k) && (!inherited || v === inherited[k])));
+    if (kept.length === Object.keys(env).length) return {};
+    const envEnc = this.crypto.encrypt(JSON.stringify(Object.fromEntries(kept)));
+    try {
+      return { envEnc, envMetaEnc: this.encryptMeta(pruneMeta(this.loadMeta(preview), kept.map(([k]) => k))) };
+    } catch (e) {
+      if (!(e instanceof EnvMetaCorruptError)) throw e;
+      return { envEnc }; // unreadable flags are reported where they are used
+    }
   }
 
   /** Manually remove a single preview (writer on the parent app). */
