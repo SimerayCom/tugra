@@ -122,7 +122,7 @@ function ask(question: string): Promise<string> {
 
 export function register(program: Command): void {
   const servers = program.commands.find((c) => c.name() === "servers") ?? program.command("servers").description("Manage servers");
-  servers.alias("server");
+  if (!servers.aliases().includes("server")) servers.alias("server"); // another command file may have added it: commander refuses it twice
 
   servers
     .command("reboot <id>")
