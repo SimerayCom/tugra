@@ -9,6 +9,7 @@ import { SchedulePreviewController } from "./schedule-preview.controller";
 import { BackupsService } from "./backups.service";
 import { BackupRunnerService } from "./backup-runner.service";
 import { RestoreCommandsService } from "./restore-commands.service";
+import { LeftBackupsService } from "./left-backups.service";
 import { DrillService } from "./drill.service";
 import { BackupHealthController } from "./backup-health.controller";
 import { BackupHealthService } from "./backup-health.service";
@@ -30,6 +31,7 @@ import { PitrClaimsService } from "./pitr-claims.service";
     BackupsService,
     BackupRunnerService,
     RestoreCommandsService,
+    LeftBackupsService,
     DrillService,
     RestoreTestsService,
     BackupHealthService,

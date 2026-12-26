@@ -6,6 +6,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
+import { AgentCommandTimeoutException, AgentDisconnectedException } from "../agent-gateway/agent-offline.exception";
 import { NotificationsService } from "../notifications/notifications.service";
 import { DatabasesService } from "../databases/databases.service";
 import {
@@ -42,6 +43,12 @@ import { checkSummary, finishedSteps, startedSteps, withStep, type DrillStep } f
 export const BACKUP_TIMEOUT_MS = 14 * 24 * 3_600_000;
 export const RESTORE_TIMEOUT_MS = 14 * 24 * 3_600_000;
 
+/** The id the agent journals a backup's command under: a later hub can ask for it with nothing but the row. */
+export const backupReqId = (backupId: string): string => `bkp-${backupId}`;
+
+/** The server stayed away while its agent ran the dump, which may still go on. The row stays RUNNING until LeftBackupsService has asked how it ended. */
+class BackupStillOutException extends Error {}
+
 export interface RestoreRun {
   db: Database;
   command: string;
@@ -63,6 +70,8 @@ export interface RestoreRun {
 @Injectable()
 export class BackupRunnerService {
   private readonly logger = new Logger(BackupRunnerService.name);
+  /** The paths of the backups this process runs. */
+  private readonly running = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -333,6 +342,27 @@ export class BackupRunnerService {
     const filename = backupFilename(db.engine as DbEngine, ts, dest);
     const path = `/etc/tugra/backups/${db.id}/${filename}`;
     const key = dest.type === "S3" && dest.s3 ? objectKey(dest.s3, db.id, filename) : null;
+    this.running.add(path); // before the row exists: nobody may take it for one that was left behind
+    try {
+      return await this.runRecorded(db, actor, { dest, destError, filename, path, key }, retry, limit.deadlineAt, deadlineSec);
+    } finally {
+      this.running.delete(path);
+    }
+  }
+
+  /** Does a run of this process write the backup with this path? */
+  owns(path: string): boolean {
+    return this.running.has(path);
+  }
+
+  private async runRecorded(
+    db: Database,
+    actor: string,
+    { dest, destError, filename, path, key }: { dest: DestinationSpec; destError: string | null; filename: string; path: string; key: string | null },
+    retry: { retryInMin?: number | null; retried?: number } | undefined,
+    deadlineAt: number | undefined,
+    deadlineSec: number | undefined,
+  ): Promise<Backup> {
     const backup = await this.prisma.backup.create({
       data: {
         databaseId: db.id,
@@ -365,15 +395,13 @@ export class BackupRunnerService {
     try {
       if (destError) throw new Error(destError);
       if (this.databases.isErasing(db.id)) throw new Error("the data of this database is being erased");
-      const run = () => this.agentWs.sendCommand(
-        db.serverId,
-        buildBackupScript(this.toSpec(db), filename, dest, sizeNonce, ((b) => (b !== undefined ? { deadlineSec: b } : {}))(dispatchBudget(limit.deadlineAt))),
-        "backup",
-        commandTimeoutMs(BACKUP_TIMEOUT_MS, deadlineSec),
-        undefined,
-        undefined,
-        { sensitive: true }, // storage credentials, the database password and the encryption key
-      );
+      const run = () =>
+        this.dump(
+          db.serverId,
+          backup.id,
+          buildBackupScript(this.toSpec(db), filename, dest, sizeNonce, ((b) => (b !== undefined ? { deadlineSec: b } : {}))(dispatchBudget(deadlineAt))),
+          deadlineSec,
+        );
       const r = await (this.inFlight ? this.inFlight.track({ kind: "backup", ...this.asWork(db) }, run) : run());
       succeeded = r.exitCode === 0;
       exitCode = r.exitCode;
@@ -405,6 +433,7 @@ export class BackupRunnerService {
         },
       });
     } catch (e) {
+      if (e instanceof BackupStillOutException) return this.prisma.backup.findUnique({ where: { id: backup.id } }) as Promise<Backup>;
       // Reaching here with succeeded already true means the dump ran (exit 0) but persisting the SUCCESS
       // row threw — the backup is now recorded FAILED, so force succeeded=false to fire backup_failed (not
       // a false backup_success for a FAILED row).
@@ -423,6 +452,84 @@ export class BackupRunnerService {
       });
     }
     await this.audit.log({ actor, action: "database.backup", target: db.id });
+    await this.announce(db, dest, { succeeded, sizeBytes, errorTail: scrubRunOutput(errorText, secrets) }, retry);
+    await this.prune(db);
+    // not awaited: it changes nothing recorded, and a caller with a deadline must not wait for it
+    void sweepDatabaseParts(this.prisma, { agentWs: this.agentWs, serverId: db.serverId, spec: (id) => this.destinationSpecById(id), maxRunMs: BACKUP_TIMEOUT_MS }, db.id);
+    return this.prisma.backup.findUnique({ where: { id: backup.id } }) as Promise<Backup>;
+  }
+
+  /**
+   * Send the dump and wait for its end. The agent goes on with it when the connection drops, so it is asked for the outcome when it is back, and the
+   * dump is not taken for a failed one. A run with a deadline is not waited for: its caller has to go on.
+   */
+  private async dump(serverId: string, backupId: string, script: string, deadlineSec: number | undefined): Promise<{ exitCode: number; output: string }> {
+    const timeoutMs = commandTimeoutMs(BACKUP_TIMEOUT_MS, deadlineSec);
+    const sensitive = true; // storage credentials, the database password and the encryption key
+    if (deadlineSec !== undefined || !this.commands?.journals(serverId)) return this.agentWs.sendCommand(serverId, script, "backup", timeoutMs, undefined, undefined, { sensitive });
+    const reqId = backupReqId(backupId);
+    const until = Date.now() + timeoutMs;
+    try {
+      return await this.agentWs.sendCommand(serverId, script, "backup", timeoutMs, undefined, undefined, { reqId, durable: true, sensitive });
+    } catch (e) {
+      if (!(e instanceof AgentDisconnectedException || e instanceof AgentCommandTimeoutException)) throw e;
+      const end = await this.commands.follow({ reqId, serverId, until });
+      if (end === "away") throw new BackupStillOutException();
+      if (end.exitCode === null) throw new AgentDisconnectedException(end.output);
+      return { exitCode: end.exitCode, output: end.output };
+    }
+  }
+
+  /**
+   * Record how a backup ended that no run waits for (see LeftBackupsService). Only a row that is still RUNNING changes. Nothing is pruned here: the
+   * next regular backup does that, so finding an old result never costs a stored backup.
+   */
+  async settleLeft(row: Backup & { database: Database }, end: RestoreEnd): Promise<void> {
+    const db = row.database;
+    const succeeded = end.exitCode === 0;
+    let dest: DestinationSpec | null = null;
+    try {
+      dest = await this.destinationSpecById(row.destinationId);
+    } catch (e) {
+      this.logger.warn(`backup ${row.id}: its destination cannot be read: ${e instanceof Error ? e.message : e}`);
+    }
+    let dbPassword: string | undefined;
+    try {
+      dbPassword = this.toSpec(db).credentials.password;
+    } catch {
+      /* nothing to redact */
+    }
+    const secrets = [dbPassword, ...(dest ? destinationSecrets(dest) : [])];
+    // the nonce of its size line went with the hub that wrote it: the stored backup is measured
+    const size =
+      succeeded && dest
+        ? await resolveRunSize(end.output, {
+            nsId: db.id,
+            filename: row.filename,
+            dest,
+            nonce: newSizeNonce(),
+            cluster: db.engine === "POSTGRES",
+            run: (script) => this.agentWs.sendCommand(db.serverId, script, "backup", 120_000),
+          })
+        : { sizeBytes: null, sizeNote: succeeded ? "unreadable" : null };
+    const errorTail = succeeded ? null : gpgMissingTail(end.output, end.exitCode, dest?.encryption.enabled ?? false, secrets) ?? scrubRunOutput(end.output, secrets);
+    const { count } = await this.prisma.backup.updateMany({
+      where: { id: row.id, status: "RUNNING" },
+      data: { status: succeeded ? "SUCCESS" : "FAILED", ...size, exitCode: end.exitCode, errorTail, completedAt: new Date() },
+    });
+    if (!count) return;
+    this.logger.log(`backup ${row.id} of ${db.name}, left running by an earlier hub or connection: ${succeeded ? "succeeded" : `failed (${end.exitCode ?? end.output})`}`);
+    await this.audit.log({ actor: row.createdBy, action: "database.backup", target: db.id, meta: { status: succeeded ? "SUCCESS" : "FAILED", foundLater: true } });
+    await this.announce(db, dest ?? LOCAL_DEST, { succeeded, sizeBytes: size.sizeBytes, errorTail: errorTail ?? "" });
+  }
+
+  /** The notices of a backup that ended. Best effort: none of them changes what was recorded. */
+  private async announce(
+    db: Database,
+    dest: DestinationSpec,
+    { succeeded, sizeBytes, errorTail }: { succeeded: boolean; sizeBytes: bigint | null; errorTail: string },
+    retry?: { retryInMin?: number | null; retried?: number },
+  ): Promise<void> {
     if (!succeeded) {
       // Don't let a silent backup failure go unnoticed (best-effort). Scrub the agent output the same
       // way restore does (pg/mysql can echo row data / connection detail); only bucket/region — never
@@ -439,7 +546,7 @@ export class BackupRunnerService {
             destType: dest.type,
             bucket: dest.type === "S3" && dest.s3 ? dest.s3.bucket : "",
             region: dest.type === "S3" && dest.s3 ? dest.s3.region : "",
-            errorTail: scrubRunOutput(errorText, secrets),
+            errorTail,
             ...(retry?.retryInMin ? { retryInMin: retry.retryInMin } : {}),
           })
           .catch(() => undefined);
@@ -464,10 +571,6 @@ export class BackupRunnerService {
         .recover("database", db.id, db.teamId, { dbId: db.id, dbName: db.name, engine: db.engine, version: db.version, ...(retry?.retried ? { retried: retry.retried } : {}) })
         .catch(() => undefined);
     }
-    await this.prune(db);
-    // not awaited: it changes nothing recorded, and a caller with a deadline must not wait for it
-    void sweepDatabaseParts(this.prisma, { agentWs: this.agentWs, serverId: db.serverId, spec: (id) => this.destinationSpecById(id), maxRunMs: BACKUP_TIMEOUT_MS }, db.id);
-    return this.prisma.backup.findUnique({ where: { id: backup.id } }) as Promise<Backup>;
   }
 
   /** Prune successful backups via the shared planner: delete any beyond the newest `backupRetention` (count),

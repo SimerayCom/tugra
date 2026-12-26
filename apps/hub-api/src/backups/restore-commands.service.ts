@@ -73,7 +73,7 @@ export class RestoreCommandsService implements OnApplicationBootstrap, OnModuleD
    */
   async run(work: Omit<KeptWork, "reqId" | "since" | "until">, command: string, timeoutMs: number, sensitive?: boolean): Promise<{ exitCode: number; output: string }> {
     const { serverId } = work;
-    if (!this.agentWs.agentSupports(serverId, AGENT_FEATURE_CMD_JOURNAL)) {
+    if (!this.journals(serverId)) {
       return this.agentWs.sendCommand(serverId, command, "backup", timeoutMs, undefined, undefined, { sensitive });
     }
     const reqId = `rst-${randomUUID()}`;
@@ -98,6 +98,11 @@ export class RestoreCommandsService implements OnApplicationBootstrap, OnModuleD
       else this.registry.setAway(kept, true);
       this.waiting.delete(reqId); // last: a look that has just read the list must not take this one for left behind
     }
+  }
+
+  /** Can the agent of this server say later how a command ended? */
+  journals(serverId: string): boolean {
+    return this.agentWs.agentSupports(serverId, AGENT_FEATURE_CMD_JOURNAL);
   }
 
   /** Everything written down that nobody here waits for: a hub before this one sent it, or its agent stayed away. */
@@ -135,12 +140,12 @@ export class RestoreCommandsService implements OnApplicationBootstrap, OnModuleD
    * Ask the agent until it has said how the script ended. "away": it has not been connected for too long. The script's own time limit says
    * nothing about the outcome: a script that ended while the hub was down is asked about however late it is.
    */
-  private async follow(w: KeptWork): Promise<RestoreEnd | "away"> {
+  async follow(w: Pick<KeptWork, "reqId" | "serverId" | "until">): Promise<RestoreEnd | "away"> {
     let since: number | null = null;
     for (;;) {
       if (this.agentWs.isOnline(w.serverId)) {
         since = null;
-        if (!this.agentWs.agentSupports(w.serverId, AGENT_FEATURE_CMD_JOURNAL)) return { exitCode: null, output: "the agent that came back keeps no record of what it ran" };
+        if (!this.journals(w.serverId)) return { exitCode: null, output: "the agent that came back keeps no record of what it ran" };
         try {
           const r = await this.agentWs.adoptCommand(w.serverId, w.reqId, () => undefined, Math.max(LOOKUP_MS, w.until + LATE_MS - Date.now()));
           if (r.kind === "result") return { exitCode: r.exitCode, output: r.output };

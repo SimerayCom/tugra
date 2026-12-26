@@ -239,12 +239,33 @@ const XFER_POLL_SEC = 15;
 
 /** Where one transfer's byte count is written: only [A-Za-z0-9_./-], so it is safe bare inside a quoted trap too. */
 const xferFile = (): string => `"$__xf"`;
+const xferPrefix = (nsId: string, filename: string): string =>
+  `/tmp/tugra-xfer.${nsId.replace(/[^A-Za-z0-9_.-]/g, "_")}.${filename.replace(/[^A-Za-z0-9_.-]/g, "_")}`;
 /**
  * Defines `__xf`, the byte-count file of THIS invocation: the script's own pid is in its name, so two runs of the same backup (a restore into two
  * targets at once) never share one — one finishing would otherwise truncate and remove the file the other's watcher is reading.
  */
-const xferFileLine = (nsId: string, filename: string): string =>
-  `__xf="/tmp/tugra-xfer.${nsId.replace(/[^A-Za-z0-9_.-]/g, "_")}.${filename.replace(/[^A-Za-z0-9_.-]/g, "_")}.$$.progress"; export __xf`;
+const xferFileLine = (nsId: string, filename: string): string => `__xf="${xferPrefix(nsId, filename)}.$$.progress"; export __xf`;
+
+/**
+ * Does the run that writes this backup still go on? Its byte-count file names the pid of its script, and stays until the script ends. A script that was
+ * killed leaves the file behind, so the pid must also still be a script of the agent. Changes nothing. Read the answer with {@link dumpAlive}.
+ */
+export function buildDumpAliveScript(nsId: string, filename: string): string {
+  return [
+    `for f in ${xferPrefix(nsId, filename)}.*.progress; do`,
+    `  p=\${f%.progress}; p=\${p##*.}`,
+    `  if tr '\\0' ' ' 2>/dev/null < "/proc/$p/cmdline" | grep -q tugra-cmd-; then echo TUGRA_DUMP=running; exit 0; fi`,
+    `done`,
+    `echo TUGRA_DUMP=none`,
+  ].join("\n");
+}
+
+/** true: it runs; false: it does not; null: the server did not say. */
+export function dumpAlive(output: string): boolean | null {
+  const m = /^TUGRA_DUMP=(running|none)$/m.exec(output);
+  return m ? m[1] === "running" : null;
+}
 
 /** The byte-counting stage of the pipe: `$TUGRA_XFER` is `dd ... status=progress` or `cat` (set by {@link stallWatchLines}). */
 const xferStage = (file: string): string => `$TUGRA_XFER 2>>${file}`;

@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
+import { Injectable, Logger, OnApplicationBootstrap, Optional } from "@nestjs/common";
 import type { Queue } from "bullmq";
 import { QueueHubService } from "../scheduler/queue-hub.service";
 import { TickSchedulerService } from "../scheduler/tick-scheduler.service";
@@ -8,6 +8,7 @@ import { DatabasesService } from "../databases/databases.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { BackupRunnerService } from "./backup-runner.service";
 import { DrillService } from "./drill.service";
+import { LeftBackupsService } from "./left-backups.service";
 import { BaseBackupRunnerService } from "./base-backup-runner.service";
 import { BackupAlertsService } from "./backup-alerts.service";
 import { RESTORE_TEST_SELECT, restoreTestOn, restoreTestSchedule, type RestoreTestSchedule } from "./restore-test-plan";
@@ -34,8 +35,10 @@ const WATCHDOG_TICK = "backup-watchdog";
 const WATCHDOG_EVERY_MS = 3_600_000; // hourly
 
 const LEFTOVERS_AFTER_MS = 2 * 60_000;
+/** How often a scheduled backup looks whether the one an earlier hub started has ended. */
+const EARLIER_WAIT_MS = 5 * 60_000;
 
-type RepeatJob = { name: string; data: { databaseId?: string; attempt?: number; waits?: number; dueAt?: number } };
+type RepeatJob = { name: string; data: { databaseId?: string; attempt?: number; waits?: number; dueAt?: number; after?: string } };
 
 /** Mirrors MonitorSchedulerService: BullMQ repeatable jobs, disabled in tests. */
 @Injectable()
@@ -55,6 +58,7 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     private readonly agentWs: AgentWsServer,
     private readonly drills: DrillService,
     private readonly databases: DatabasesService,
+    @Optional() private readonly left?: LeftBackupsService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -137,7 +141,8 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     const st = retryState(job.data);
     const name = `backup:${databaseId}`;
     // a later try of a schedule that was switched off in the meantime does not run
-    if ((st.attempt > 0 || st.waits > 0) && !(await this.prisma.database.findUnique({ where: { id: databaseId }, select: { backupEnabled: true } }))?.backupEnabled) return;
+    if ((st.attempt > 0 || st.waits > 0 || job.data.after) && !(await this.prisma.database.findUnique({ where: { id: databaseId }, select: { backupEnabled: true } }))?.backupEnabled) return;
+    if (await this.waitForEarlier(name, databaseId, st, job.data.after)) return;
     if (await this.waitForMaintenance(this.queue, name, databaseId, st)) return;
     const retryInMin = retryDelayMin(st.attempt);
     const row = await this.runner.runBackup(databaseId, "scheduler", { retryInMin, retried: st.attempt });
@@ -177,6 +182,20 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     const retryInMin = retryDelayMin(st.attempt);
     const row = await this.baseRunner.runBaseBackupScheduled(databaseId, { retryInMin, retried: st.attempt });
     if (row?.status === "FAILED" && retryInMin != null) await this.later(this.baseQueue, name, databaseId, { attempt: st.attempt + 1, waits: 0 }, retryInMin);
+  }
+
+  /**
+   * The dump an earlier hub started goes on without it, and the queue hands its job to the next hub: a second dump of the same database would run beside
+   * the first. The job looks again later (`after` is the row it waits for), and has nothing left to do when that backup succeeded. True: do not run now.
+   */
+  private async waitForEarlier(name: string, databaseId: string, st: RetryState, after: string | undefined): Promise<boolean> {
+    if (!this.queue || !this.left) return false;
+    const id = await this.left.stillOut(databaseId);
+    if (!id) return !!after && (await this.prisma.backup.findUnique({ where: { id: after }, select: { status: true } }))?.status === "SUCCESS";
+    // one waiting look per database: a second trigger in the same step finds this one already queued
+    const step = Math.floor(Date.now() / EARLIER_WAIT_MS) + 1;
+    await this.queue.add(name, { databaseId, ...st, after: id }, { delay: step * EARLIER_WAIT_MS - Date.now(), jobId: `${name.replace(/:/g, "-")}-after-${step}`, removeOnComplete: true, removeOnFail: true });
+    return true;
   }
 
   /** Why this database's server should not take a backup right now (see backup-retry.ts), or null. */

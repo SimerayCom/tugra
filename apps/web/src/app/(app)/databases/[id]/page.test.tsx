@@ -77,6 +77,14 @@ describe("DatabaseDetailPage — backup feedback", () => {
     await waitFor(() => expect(toasts).toContain("Backup completed"));
   });
 
+  it("a backup whose server went away is not called completed", async () => {
+    vi.spyOn(api, "backupNow").mockResolvedValue({ id: "b1", status: "RUNNING" } as Backup);
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Backup now" }));
+    await waitFor(() => expect(toasts.some((x) => /may still be running/.test(x))).toBe(true));
+    expect(toasts).not.toContain("Backup completed");
+  });
+
   it("a backup or restore that still runs shows its progress, also when the page is opened again", async () => {
     vi.spyOn(api, "listBackups").mockResolvedValue([{ id: "b1", status: "RUNNING", createdAt: new Date().toISOString() }] as never);
     vi.spyOn(api, "listRestores").mockResolvedValue([{ id: "r1", kind: "FULL", status: "RUNNING", createdAt: new Date().toISOString() }] as never);

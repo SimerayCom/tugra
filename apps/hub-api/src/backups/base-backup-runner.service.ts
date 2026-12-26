@@ -98,10 +98,7 @@ export class BaseBackupRunnerService {
 
     // Reap stale RUNNING rows (a base in flight during a hub crash otherwise stays RUNNING forever), then a
     // one-at-a-time guard: a base is heavy (full-cluster checkpoint + IO), so never start a second in parallel.
-    await this.prisma.baseBackup.updateMany({
-      where: { databaseId, status: "RUNNING", createdAt: { lt: new Date(Date.now() - 2 * BASE_BACKUP_TIMEOUT_MS) } },
-      data: { status: "FAILED", errorTail: "interrupted by a hub restart", completedAt: new Date() },
-    });
+    await this.closeStale(databaseId);
     const inflight = await this.prisma.baseBackup.findFirst({ where: { databaseId, status: "RUNNING" } });
     if (inflight) return inflight;
 
@@ -266,6 +263,14 @@ export class BaseBackupRunnerService {
     }
     await this.pruneBase(db);
     return this.prisma.baseBackup.findUnique({ where: { id: row.id } }) as Promise<BaseBackup>;
+  }
+
+  /** Close the rows a hub left RUNNING when it ended, of one database or of all. The agent stops a base backup at its limit, so one twice as old is over. */
+  async closeStale(databaseId?: string): Promise<void> {
+    await this.prisma.baseBackup.updateMany({
+      where: { ...(databaseId ? { databaseId } : {}), status: "RUNNING", createdAt: { lt: new Date(Date.now() - 2 * BASE_BACKUP_TIMEOUT_MS) } },
+      data: { status: "FAILED", errorTail: "interrupted by a hub restart", completedAt: new Date() },
+    });
   }
 
   /** Keep the newest BASE_RETENTION SUCCESS bases (delete older objects + rows from each row's OWN

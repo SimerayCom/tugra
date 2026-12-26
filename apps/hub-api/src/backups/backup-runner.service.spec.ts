@@ -1,5 +1,6 @@
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { BadGatewayException, ServiceUnavailableException } from "@nestjs/common";
+import { AgentDisconnectedException } from "../agent-gateway/agent-offline.exception";
 import { RestoreStillOutException } from "./restore-commands.service";
 import { BackupRunnerService, BACKUP_TIMEOUT_MS, RESTORE_TIMEOUT_MS, DeadlinePassedError, commandTimeoutMs, secondsLeft, dispatchBudget, DEADLINE_MARGIN_SEC } from "./backup-runner.service";
 import { resolveImage } from "../databases/database-script";
@@ -78,6 +79,76 @@ describe("BackupRunnerService.runBackup — unresolvable destination (fail close
     expect((prisma.backup.update as jest.Mock).mock.calls[0][0].data).toMatchObject({ status: "FAILED", errorTail: expect.stringContaining("key is missing") });
     expect(alerts.shouldNotifyFailure).toHaveBeenCalledWith("database", "db1");
     expect(fireForEvent).toHaveBeenCalledWith("t1", "backup_failed", expect.objectContaining({ errorTail: expect.stringContaining("key is missing") }));
+  });
+});
+
+describe("BackupRunnerService.runBackup — the connection drops while the dump runs", () => {
+  function journaled(send: jest.Mock, end: unknown, journals = true) {
+    const update = jest.fn().mockResolvedValue({});
+    const findMany = jest.fn().mockResolvedValue([]);
+    const prisma = {
+      database: { findUnique: jest.fn().mockResolvedValue(db) },
+      backup: { create: jest.fn().mockResolvedValue({ id: "b1" }), update, findUnique: jest.fn().mockResolvedValue({ id: "b1", status: "RUNNING" }), findMany, delete: jest.fn() },
+    };
+    const crypto = { decrypt: () => JSON.stringify({ username: "u", password: "p", database: "d" }) };
+    const follow = jest.fn(async () => end);
+    const fireForEvent = jest.fn().mockResolvedValue(undefined);
+    const svc = new BackupRunnerService(prisma as never, { log: jest.fn() } as never, crypto as never, { sendCommand: send } as never, { fireForEvent } as never, noAlerts(), noDbs(), undefined, { journals: () => journals, follow } as never);
+    return { svc, update, findMany, follow, fireForEvent };
+  }
+  const drop = () => jest.fn().mockRejectedValueOnce(new AgentDisconnectedException()).mockImplementation(sized(77));
+
+  it("the agent keeps the outcome under an id made from the row", async () => {
+    const send = jest.fn(sized(5));
+    await journaled(send as never, "away").svc.runBackup("db1", "u1");
+    expect(send).toHaveBeenCalledWith("s1", expect.any(String), "backup", BACKUP_TIMEOUT_MS, undefined, undefined, { reqId: "bkp-b1", durable: true, sensitive: true });
+  });
+
+  it("the agent comes back and says it went well: a success, sent once", async () => {
+    const send = drop();
+    const t = journaled(send, { exitCode: 0, output: "" });
+    await t.svc.runBackup("db1", "u1");
+    expect(t.follow).toHaveBeenCalledWith({ reqId: "bkp-b1", serverId: "s1", until: expect.any(Number) });
+    expect(send.mock.calls.filter((c) => String(c[1]).includes("pg_dump"))).toHaveLength(1);
+    expect(t.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", sizeBytes: 77n }) }));
+  });
+
+  it("the agent stays away: the row stays RUNNING, nothing is announced or pruned, and it is no longer this hub's", async () => {
+    const t = journaled(drop(), "away");
+    expect(await t.svc.runBackup("db1", "scheduler")).toMatchObject({ id: "b1", status: "RUNNING" });
+    expect(t.update).not.toHaveBeenCalled();
+    expect(t.fireForEvent).not.toHaveBeenCalled();
+    expect(t.findMany).not.toHaveBeenCalled();
+    expect((t.svc as unknown as { running: Set<string> }).running.size).toBe(0);
+  });
+
+  it("the outcome is lost for good: failed", async () => {
+    const t = journaled(drop(), { exitCode: null, output: "the agent restarted while it ran, which ended it" });
+    await t.svc.runBackup("db1", "u1");
+    expect(t.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", errorTail: expect.stringContaining("the agent restarted") }) }));
+  });
+
+  it.each([
+    ["an agent without a journal", false, {}],
+    ["a run with a deadline, whose caller cannot wait", true, { deadlineAt: Date.now() + 3_600_000 }],
+  ])("%s: the plain command, failed at once", async (_name, journals, limit) => {
+    const send = drop();
+    const t = journaled(send, "away", journals);
+    await t.svc.runBackup("db1", "u1", undefined, limit);
+    expect(send.mock.calls[0][6]).toEqual({ sensitive: true });
+    expect(t.follow).not.toHaveBeenCalled();
+    expect(t.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }));
+  });
+
+  it("owns a backup from before its row exists until it has ended", async () => {
+    let path = "";
+    const seen: boolean[] = [];
+    const t = journaled(jest.fn(sized(5)) as never, "away");
+    const create = (t.svc as unknown as { prisma: { backup: { create: jest.Mock } } }).prisma.backup.create;
+    create.mockImplementation(async ({ data }: { data: { path: string } }) => (seen.push(t.svc.owns((path = data.path))), { id: "b1" }));
+    await t.svc.runBackup("db1", "u1");
+    expect(seen).toEqual([true]);
+    expect(t.svc.owns(path)).toBe(false);
   });
 });
 

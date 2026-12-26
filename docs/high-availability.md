@@ -98,6 +98,8 @@ The in-app update replaces the containers of one server only. With several copie
 
 ## Limits
 
+- A database backup that runs when the running copy changes goes on on its server. The next copy asks the agent for the result, and a scheduled backup of
+  that database waits until the first one has ended.
 - An upload, a terminal session or a live log is cut when the running copy changes. Start it again.
 - Files that a guided migration has staged on the hub stay on the server that received them. Finish a migration before you stop that copy.
 - Backups of the hub itself still matter. A second copy uses the same database, so it does not protect against deleted data. See

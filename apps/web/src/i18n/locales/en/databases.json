@@ -101,6 +101,7 @@
   "backups": "Backups",
   "backupsDesc": "Dumps go to the destination chosen below, or stay on the server's disk without one. Restoring overwrites the current data.",
   "backupDone": "Backup completed",
+  "backupStillOut": "The connection to the server was lost. The backup may still be running there, and its result appears here when the server is back.",
   "backupFailedToast": "Backup failed — open the run details for the reason",
   "backupPolicySaved": "Backup schedule saved",
   "backupNow": "Backup now",

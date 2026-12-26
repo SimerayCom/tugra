@@ -137,6 +137,8 @@ export default function DatabaseDetailPage() {
     mutationFn: () => api.backupNow(id),
     onSuccess: (b) => {
       invalidateBackups();
+      // the server went away during the run: the hub records the result when it is back
+      if (b.status === "RUNNING") return toast(t("databases.backupStillOut"), "info");
       toast(b.status === "FAILED" ? t("databases.backupFailedToast") : t("databases.backupDone"), b.status === "FAILED" ? "error" : "success");
     },
     onError: (e) => toast(errMsg(e), "error"),
