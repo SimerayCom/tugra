@@ -4,7 +4,7 @@
     "title": "İmaj boyutu",
     "unpacked": "{size} açılmış",
     "packed": "{size} sıkıştırılmış, sunucu diskinde {disk}",
-    "dockerChanged": "Bu sunucunun Docker sürümü önceki dağıtımdan beri değişti: {from}, şimdi {to}. Açılmış boyut ikisinde de aynı anlama gelir.",
+    "dockerChanged": "Bu imajı öncekinden başka bir Docker ölçtü: önce {from}, şimdi {to}. Açılmış boyut ikisinde de aynı anlama gelir.",
     "olderMeasure": "Önceki dağıtımlarla karşılaştırmayın: onların boyutunun anlamı sunucunun Docker sürümüne göre değişiyordu."
   },
   "rollout_healthy": "Sağlıklı",

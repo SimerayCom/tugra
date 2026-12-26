@@ -1205,7 +1205,7 @@
     "title": "Image size",
     "unpacked": "{size} unpacked",
     "packed": "{size} compressed, {disk} on the server's disk",
-    "dockerChanged": "The Docker of this server changed since the deployment before: {from} to {to}. The unpacked size means the same with both.",
+    "dockerChanged": "Another Docker measured this image than the one before it: {from} then, {to} now. The unpacked size means the same with both.",
     "olderMeasure": "Do not compare it with earlier deployments: what their size meant depended on the server's Docker version."
   },
   "depUnverified": {
