@@ -12,6 +12,7 @@ import { Badge, Btn, Card, EmptyState } from "../ui";
 import { useDashboardInsights } from "./insight-cards";
 import { showTeamContext } from "../../lib/team-context";
 import { DashCard, SeeAll } from "./dash-card";
+import { useCan } from "../../hooks/useCan";
 
 const chip: CSSProperties = {
   display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, fontWeight: 600,
@@ -28,6 +29,8 @@ const logoBox: CSSProperties = {
 export function ProjectsCard({ projects, teams, apps, databases, teamId }: { projects: Project[]; teams: Team[]; apps: Application[]; databases: Database[]; teamId: string | null }) {
   const t = useT();
   const { data: insights } = useDashboardInsights(teamId);
+  const canAdd = useCan("projects");
+  const canImport = useCan("apps:config");
   // A single team (or a single selected team) needs no team tag; in the All-teams view every project says which team it is in.
   const showTeam = showTeamContext(teamId, teams.length);
   const cards = projectCards(projects, teams, apps, databases, insights?.deploys ?? []);
@@ -38,13 +41,13 @@ export function ProjectsCard({ projects, teams, apps, databases, teamId }: { pro
     <DashCard id="projects" title={t("dashboard.projects")} right={<SeeAll href="/projects" total={total} shown={shown.length} />}>
       {projects.length === 0 ? (
         <Card>
-          <EmptyState icon={FolderTree} title={t("dashboard.noProjectsTitle")} action={
+          <EmptyState icon={FolderTree} title={t("dashboard.noProjectsTitle")} action={(canAdd || canImport) &&
             <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-              <Link href="/projects"><Btn style={{ minHeight: 44 }}>{t("dashboard.createFirstProject")}</Btn></Link>
-              <Link href="/import"><Btn variant="ghost" style={{ minHeight: 44 }}>{t("dashboard.importProjects")}</Btn></Link>
+              {canAdd && <Link href="/projects"><Btn style={{ minHeight: 44 }}>{t("dashboard.createFirstProject")}</Btn></Link>}
+              {canImport && <Link href="/import"><Btn variant="ghost" style={{ minHeight: 44 }}>{t("dashboard.importProjects")}</Btn></Link>}
             </div>
           }>
-            {t("dashboard.noProjects")}
+            {canAdd || canImport ? t("dashboard.noProjects") : t("screenStates.readOnly")}
           </EmptyState>
         </Card>
       ) : (

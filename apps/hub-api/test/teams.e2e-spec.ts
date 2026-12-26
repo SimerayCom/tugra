@@ -210,7 +210,17 @@ describe("Teams (e2e)", () => {
     await request(app.getHttpServer()).post(`/teams/invitations/${inv.body.token}/accept`).set("Authorization", bearerB).expect(200);
 
     // Baseline: a plain VIEWER can write nothing.
+    const can = async (bearer: string) => (await request(app.getHttpServer()).get("/teams").set("Authorization", bearer).expect(200)).body.find((t: { id: string }) => t.id === tid).permissions;
+    const server = await prisma.server.create({ data: { teamId: tid, name: "box", enrollToken: `roles-${stamp}` } });
     await request(app.getHttpServer()).post("/projects").set("Authorization", bearerB).send({ teamId: tid, name: "nope" }).expect(403);
+    await request(app.getHttpServer()).post("/servers").set("Authorization", bearerB).send({ teamId: tid, name: "nope" }).expect(403);
+    await request(app.getHttpServer()).post("/clusters").set("Authorization", bearerB).send({ teamId: tid, name: "nope" }).expect(403);
+    await request(app.getHttpServer()).post("/databases").set("Authorization", bearerB).send({ name: "nope", serverId: server.id, engine: "POSTGRES" }).expect(403);
+    await request(app.getHttpServer()).post("/apps").set("Authorization", bearerB).send({ name: "nope", serverId: server.id, image: "nginx:1.27" }).expect(403);
+    expect(await prisma.database.count({ where: { serverId: server.id } })).toBe(0);
+    // The panel is told the same, so it offers none of these.
+    expect(await can(bearerB)).toEqual([]);
+    expect(await can(bearerA)).toEqual(expect.arrayContaining(["projects", "databases", "apps:config", "servers:manage"]));
 
     // Owner defines a custom role that grants ONLY "projects", and assigns it to B.
     const role = await request(app.getHttpServer())
@@ -220,6 +230,9 @@ describe("Teams (e2e)", () => {
       .expect(201);
     expect(role.body.permissions).toEqual(["projects"]); // invalid permission filtered out
     await request(app.getHttpServer()).put(`/teams/${tid}/members/${userBId}`).set("Authorization", bearerA).send({ teamRoleId: role.body.id }).expect(200);
+
+    expect(await can(bearerB)).toEqual(["projects"]);
+    expect((await request(app.getHttpServer()).get(`/teams/${tid}`).set("Authorization", bearerB).expect(200)).body.permissions).toEqual(["projects"]);
 
     // The member row now shows the custom role name.
     const members = await request(app.getHttpServer()).get(`/teams/${tid}/members`).set("Authorization", bearerA).expect(200);

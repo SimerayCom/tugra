@@ -22,6 +22,7 @@ import { SkeletonTable } from "../../../components/skeleton";
 import { ListCard, ListRow } from "../../../components/list";
 import { PageTitle } from "../../../components/page-header";
 import { statusLabel } from "../../../lib/status";
+import { useCan } from "../../../hooks/useCan";
 
 function typeLabel(t: ReturnType<typeof useT>, v: (typeof MANUAL_MONITOR_TYPES)[number]): string {
   switch (v) {
@@ -52,6 +53,7 @@ export default function MonitorsPage() {
     refetchInterval: 10000,
   });
   const { data: teams = [] } = useQuery({ queryKey: ["teams"], queryFn: () => api.listTeams() });
+  const canAdd = useCan("monitors");
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showChannels, setShowChannels] = useState(false);
@@ -152,7 +154,7 @@ export default function MonitorsPage() {
         }
       />
 
-      <Card style={{ padding: 16, marginBottom: 20 }}>
+      {canAdd && <Card style={{ padding: 16, marginBottom: 20 }}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -246,7 +248,7 @@ export default function MonitorsPage() {
           </div>
         )}
         {create.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(create.error as Error).message}</div>}
-      </Card>
+      </Card>}
 
       {isError && monitors.length === 0 ? (
         <ErrorState onRetry={() => refetch()} />
@@ -283,7 +285,7 @@ export default function MonitorsPage() {
             </ListRow>
           ))}
           {monitors.length === 0 && (
-            <EmptyState icon={Activity} title={t("monitors.emptyTitle")}>{t("monitors.empty")}</EmptyState>
+            <EmptyState icon={Activity} title={t("monitors.emptyTitle")}>{canAdd ? t("monitors.empty") : t("screenStates.readOnly")}</EmptyState>
           )}
         </ListCard>
       )}

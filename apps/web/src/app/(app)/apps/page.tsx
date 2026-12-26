@@ -26,11 +26,13 @@ import { TeamBadge, useTeamContext, useTeamScope } from "../../../components/tea
 import { TeamGroups } from "../../../components/team-groups";
 import { ProjectDot } from "../../../components/project-dot";
 import { ManagedBySign, useAppSigns } from "../../../components/managed-by";
+import { useCan } from "../../../hooks/useCan";
 
 export default function AppsPage() {
   const t = useT();
   const push = useGuardedPush();
   const { teamId } = useTeamScope();
+  const canAdd = useCan("apps:config");
   const { teams, show: showTeam } = useTeamContext();
   const { data: apps = [], isLoading, isError, refetch } = useQuery({
     queryKey: ["apps"],
@@ -56,7 +58,7 @@ export default function AppsPage() {
       <PageTitle
         title={t("apps.title")}
         subtitle={t("apps.subtitle")}
-        actions={<LinkBtn href="/resources/new?kind=app">{t("apps.newApp")}</LinkBtn>}
+        actions={canAdd && <LinkBtn href="/resources/new?kind=app">{t("apps.newApp")}</LinkBtn>}
       />
 
       {isError && apps.length === 0 ? (
@@ -122,9 +124,9 @@ export default function AppsPage() {
                 <EmptyState
                   icon={Box}
                   title={t("apps.emptyTitle")}
-                  action={<LinkBtn href="/resources/new?kind=app">{t("apps.newApp")}</LinkBtn>}
+                  action={canAdd && <LinkBtn href="/resources/new?kind=app">{t("apps.newApp")}</LinkBtn>}
                 >
-                  {t("apps.empty")}
+                  {canAdd ? t("apps.empty") : t("screenStates.readOnly")}
                 </EmptyState>
               ) : scoped.length === 0 ? (
                 <EmptyState icon={SearchX} title={t("common.noResults")}>

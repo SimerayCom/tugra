@@ -23,7 +23,8 @@ import { readListView, saveListView, type ListView } from "../../../lib/list-vie
 import { clickedInteractive } from "../../../lib/row-nav";
 import type { Project } from "../../../lib/types";
 import { sortProjects, toggleSort, defaultProjectSortDir, readListSort, saveListSort, type ProjectSortKey, type SortState } from "../../../lib/list-sort";
-import { scopeByTeam, defaultTeamId } from "../../../lib/team-scope";
+import { scopeByTeam, defaultTeamId, teamAllows } from "../../../lib/team-scope";
+import { useCan } from "../../../hooks/useCan";
 
 const field: React.CSSProperties = {
   padding: "8px 10px",
@@ -82,7 +83,10 @@ export default function ProjectsPage() {
   useEffect(() => setView(readListView("projects")), []);
   useEffect(() => setSort(readListSort<ProjectSortKey>("projects", ["name", "resources", "created"])), []);
   const [createTeam, setCreateTeam] = useState("");
-  const target = createTeam || defaultTeamId(scope, teams);
+  const writable = teams.filter((tm) => teamAllows(tm, "projects"));
+  const target = createTeam || defaultTeamId(scope, writable);
+  const canAdd = useCan("projects");
+  const canImport = useCan("apps:config");
   useEffect(() => setCreateTeam(""), [scope]);
   const create = useMutation({
     mutationFn: (projectName: string) => api.createProject(target, projectName),
@@ -101,15 +105,15 @@ export default function ProjectsPage() {
 
       <EmptyDefaultsCard />
 
-      <Card style={{ padding: 16, marginBottom: 20 }}>
+      {canAdd && <Card style={{ padding: 16, marginBottom: 20 }}>
         <form
           onSubmit={(e) => { e.preventDefault(); create.mutate(name); }}
           style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
         >
           <input style={{ ...field, minHeight: 44, flex: 1, minWidth: 160 }} placeholder={t("projects.name")} aria-label={t("projects.name")} value={name} onChange={(e) => setName(e.target.value)} required />
-          {teams.length > 1 && (
+          {writable.length > 1 && (
             <div style={{ flex: "0 1 200px", minWidth: 140 }}>
-              <TeamPicker value={target} teams={teams} onChange={setCreateTeam} ariaLabel={t("common.team")} />
+              <TeamPicker value={target} teams={writable} onChange={setCreateTeam} ariaLabel={t("common.team")} />
             </div>
           )}
           <button type="submit" disabled={create.isPending || !target} style={{ ...field, minHeight: 44, background: "var(--c-a)", color: "var(--c-on-a)", fontWeight: 600, cursor: "pointer" }}>
@@ -117,7 +121,7 @@ export default function ProjectsPage() {
           </button>
         </form>
         {create.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(create.error as Error).message}</div>}
-      </Card>
+      </Card>}
 
       {isError && projects.length === 0 ? (
         <ErrorState onRetry={() => refetch()} />
@@ -208,18 +212,18 @@ export default function ProjectsPage() {
             <EmptyState
               icon={FolderTree}
               title={t("projects.firstTitle")}
-              action={
+              action={(canAdd || canImport) &&
                 <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-                  {target && targetTeamName && (
+                  {canAdd && target && targetTeamName && (
                     <Btn onClick={() => create.mutate(targetTeamName)} loading={create.isPending} style={{ minHeight: 44 }}>
                       {t("projects.firstQuick", { name: targetTeamName })}
                     </Btn>
                   )}
-                  <Link href="/import" style={{ ...rowChip, minHeight: 44, padding: "0 14px", fontSize: 13 }}>{t("projects.firstImport")}</Link>
+                  {canImport && <Link href="/import" style={{ ...rowChip, minHeight: 44, padding: "0 14px", fontSize: 13 }}>{t("projects.firstImport")}</Link>}
                 </div>
               }
             >
-              {t("projects.first")}
+              {canAdd || canImport ? t("projects.first") : t("screenStates.readOnly")}
             </EmptyState>
           </ListCard>
         )}

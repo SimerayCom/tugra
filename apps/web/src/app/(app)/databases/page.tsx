@@ -23,10 +23,12 @@ import { writableIds } from "../../../lib/fleet";
 import { DatabasesTabs } from "../../../components/backups/databases-tabs";
 import { RestoreTestNotice } from "../../../components/backups/restore-test-notice";
 import { BackupBulkModal } from "../../../components/backup-bulk-modal";
+import { useCan } from "../../../hooks/useCan";
 
 export default function DatabasesPage() {
   const t = useT();
   const { teamId } = useTeamScope();
+  const canAdd = useCan("databases");
   const { teams, show: showTeam } = useTeamContext();
   const { data: databases = [], isLoading, isError, refetch } = useQuery({
     queryKey: ["databases"],
@@ -66,9 +68,9 @@ export default function DatabasesPage() {
           <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("databases.title")}</h1>
           <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: 0 }}>{t("databases.subtitle")}</p>
         </div>
-        <Link href="/resources/new?kind=database" style={{ background: "var(--c-a)", color: "var(--c-on-a)", fontWeight: 600, fontSize: 13, padding: "9px 14px", borderRadius: "var(--r1)", textDecoration: "none" }}>
+        {canAdd && <Link href="/resources/new?kind=database" style={{ background: "var(--c-a)", color: "var(--c-on-a)", fontWeight: 600, fontSize: 13, padding: "9px 14px", borderRadius: "var(--r1)", textDecoration: "none" }}>
           {t("databases.newDatabase")}
-        </Link>
+        </Link>}
       </div>
 
       <DatabasesTabs active="list" />
@@ -156,9 +158,9 @@ export default function DatabasesPage() {
               <EmptyState
                 icon={Database}
                 title={t("databases.emptyTitle")}
-                action={<Link href="/resources/new?kind=database"><Btn>{t("databases.newDatabase")}</Btn></Link>}
+                action={canAdd && <Link href="/resources/new?kind=database"><Btn>{t("databases.newDatabase")}</Btn></Link>}
               >
-                {t("databases.empty")}
+                {canAdd ? t("databases.empty") : t("screenStates.readOnly")}
               </EmptyState>
           </div>
           )}

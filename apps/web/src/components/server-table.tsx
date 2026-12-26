@@ -51,7 +51,10 @@ export function ServerTable({
   updatingAgentIds,
   initialPageSize = SERVER_PAGE_SIZE,
   scope = null,
+  canAdd = true,
 }: {
+  /** The caller may add a server: without it the empty table offers nothing to press. */
+  canAdd?: boolean;
   /** Recent CPU/RAM trend per server (one batch call) → the usage bars column; absent → "—" cells. */
   trends?: Map<string, FleetTrendRow>;
   servers: ServerView[];
@@ -359,9 +362,9 @@ export function ServerTable({
                   <EmptyState
                     icon={Server}
                     title={t("servers.emptyTitle")}
-                    action={<Link href="/servers/new"><Btn>{t("servers.emptyAdd")}</Btn></Link>}
+                    action={canAdd && <Link href="/servers/new"><Btn>{t("servers.emptyAdd")}</Btn></Link>}
                   >
-                    {t("servers.empty")}
+                    {canAdd ? t("servers.empty") : t("screenStates.readOnly")}
                   </EmptyState>
                 </td>
               </tr>

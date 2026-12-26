@@ -12,12 +12,14 @@ import { ErrorState } from "../../../components/error-state";
 import { Modal } from "../../../components/modal";
 import { Field, TextInput } from "../../../components/form";
 import { TeamPicker } from "../../../components/team-picker";
+import { useCan } from "../../../hooks/useCan";
 
 export default function ClustersPage() {
   const t = useT();
   const { teamId } = useTeamScope();
   const { data: clusters, isLoading, isError, refetch } = useQuery({ queryKey: ["clusters"], queryFn: () => api.listClusters() });
   const [creating, setCreating] = useState(false);
+  const canAdd = useCan("servers:manage");
   const scoped = scopeByTeam(clusters ?? [], teamId);
 
   return (
@@ -27,12 +29,12 @@ export default function ClustersPage() {
           <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>{t("clusters.title")}</h1>
           <p style={{ fontSize: 13, color: "var(--c-tx3)", margin: "4px 0 0", maxWidth: 520 }}>{t("clusters.subtitle")}</p>
         </div>
-        <Btn onClick={() => setCreating(true)}>{t("clusters.new")}</Btn>
+        {canAdd && <Btn onClick={() => setCreating(true)}>{t("clusters.new")}</Btn>}
       </div>
       {isLoading && <Spinner />}
       {isError && !clusters && <ErrorState onRetry={() => refetch()} />}
       {clusters && scoped.length === 0 && (
-        <Card style={{ padding: 24, textAlign: "center", color: "var(--c-tx3)", fontSize: 13 }}>{t("clusters.empty")}</Card>
+        <Card style={{ padding: 24, textAlign: "center", color: "var(--c-tx3)", fontSize: 13 }}>{canAdd ? t("clusters.empty") : t("screenStates.readOnly")}</Card>
       )}
       {clusters && scoped.length > 0 && (
         <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}>

@@ -9,12 +9,12 @@ import {
 import { randomBytes } from "node:crypto";
 import { ConfigService } from "@nestjs/config";
 import { Role } from "@prisma/client";
-import { TEAM_PERMISSIONS } from "@tugra/shared";
+import { TEAM_PERMISSIONS, type TeamPermission } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { MailService } from "../mail/mail.service";
 import { teamInviteEmail } from "../mail/templates";
-import { TeamAccessService } from "../common/team-access.service";
+import { TeamAccessService, resolvePermissions } from "../common/team-access.service";
 import { terminalAccessChanged } from "../agent-gateway/terminal.gateway.access";
 import { webBaseUrl } from "../common/web-url";
 import { filterByQuery } from "../common/query-filter";
@@ -33,6 +33,8 @@ export interface TeamView {
   color: string | null;
   /** Set when the caller is a Client of this team (customer portal): what the role grants. null for everyone else. */
   clientAccess: ClientAccess | null;
+  /** What the caller may do with this team's resources: a custom role grants more or less than the role above says. */
+  permissions: TeamPermission[];
 }
 export interface TeamMemberView {
   userId: string;
@@ -97,7 +99,7 @@ export class TeamsService {
       include: { _count: { select: { memberships: true } } },
       orderBy: { createdAt: "asc" },
     });
-    const client = await this.clientAccessByTeam(userId);
+    const [client, permissions] = await Promise.all([this.clientAccessByTeam(userId), this.access.permissionsByTeam(userId)]);
     const views = teams.map((t) => ({
       id: t.id,
       name: t.name,
@@ -106,6 +108,7 @@ export class TeamsService {
       iconUpdatedAt: t.iconUpdatedAt,
       color: t.color,
       clientAccess: client.get(t.id) ?? null,
+      permissions: [...(permissions.get(t.id) ?? [])],
     }));
     return filterByQuery(views, q, (t) => [t.name, t.role]);
   }
@@ -120,7 +123,7 @@ export class TeamsService {
     if (!role) throw new ForbiddenException("not a member of this team");
     const mine = await this.prisma.membership.findUnique({ where: { userId_teamId: { userId, teamId: id } }, select: { teamRole: { select: { portal: true, permissions: true } } } });
     const clientAccess = clientAccessOf(mine?.teamRole);
-    return { id: team.id, name: team.name, role, memberCount: team._count.memberships, iconUpdatedAt: team.iconUpdatedAt, color: team.color, clientAccess };
+    return { id: team.id, name: team.name, role, memberCount: team._count.memberships, iconUpdatedAt: team.iconUpdatedAt, color: team.color, clientAccess, permissions: [...resolvePermissions({ role, teamRole: mine?.teamRole })] };
   }
 
   /** The teams where the caller is a Client (customer portal), with what the role grants. */
@@ -144,7 +147,7 @@ export class TeamsService {
       data: { name, memberships: { create: { userId, role: Role.OWNER } } },
     });
     await this.audit.log({ actor: userId, action: "team.create", target: team.id });
-    return { id: team.id, name: team.name, role: Role.OWNER, memberCount: 1, iconUpdatedAt: null, color: null, clientAccess: null };
+    return { id: team.id, name: team.name, role: Role.OWNER, memberCount: 1, iconUpdatedAt: null, color: null, clientAccess: null, permissions: [...resolvePermissions({ role: Role.OWNER })] };
   }
 
   async rename(userId: string, id: string, name: string): Promise<void> {

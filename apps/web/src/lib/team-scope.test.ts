@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { scopeByTeam, defaultTeamId, scopeTeamName } from "./team-scope";
+import { scopeAllows, scopeByTeam, defaultTeamId, scopeTeamName, teamAllows } from "./team-scope";
 
 const items = [{ teamId: "t1", n: 1 }, { teamId: "t2", n: 2 }, { teamId: "t1", n: 3 }];
 
@@ -43,5 +43,28 @@ describe("scopeTeamName", () => {
   });
   it("is null for a scope that is not in the list", () => {
     expect(scopeTeamName(teams, "gone")).toBeNull();
+  });
+});
+
+describe("who is offered to create something", () => {
+  const reader = { id: "t1", role: "VIEWER" as const, permissions: [] };
+  const dba = { id: "t2", role: "VIEWER" as const, permissions: ["databases" as const] }; // a custom role: its base role says Viewer
+
+  it("goes by what the role grants, not by its name", () => {
+    expect(teamAllows(reader, "databases")).toBe(false);
+    expect(teamAllows(dba, "databases")).toBe(true);
+    expect(teamAllows(dba, "servers:manage")).toBe(false);
+  });
+  it("looks at the team in scope, or at every team when all are shown", () => {
+    expect(scopeAllows("t1", [reader, dba], "databases")).toBe(false);
+    expect(scopeAllows("t2", [reader, dba], "databases")).toBe(true);
+    expect(scopeAllows(null, [reader, dba], "databases")).toBe(true);
+    expect(scopeAllows(null, [reader], "databases")).toBe(false);
+    expect(scopeAllows("gone", [reader], "databases")).toBe(false);
+  });
+  it("a hub that sends no permissions, or no teams yet, hides nothing from who may be allowed", () => {
+    expect(scopeAllows(null, [], "databases")).toBe(true);
+    expect(scopeAllows(null, [{ id: "t1", role: "ADMIN" }], "databases")).toBe(true);
+    expect(scopeAllows(null, [{ id: "t1", role: "VIEWER" }], "databases")).toBe(false);
   });
 });

@@ -28,6 +28,7 @@ import { DEFAULT_LAYOUT, WALLPAPER_CSS, effectiveGroupMode, loadLayout, saveLayo
 import {
   applyOrder, assignToFolder, countLabel, folderOf, groupTilesByFolder, groupTilesByTeam, homeScale, moveBefore, pickGaugeServer, suggestFleet,
 } from "../../../lib/home-mode";
+import { useCan } from "../../../hooks/useCan";
 
 const grid: React.CSSProperties = {
   display: "grid",
@@ -37,6 +38,7 @@ const grid: React.CSSProperties = {
 
 export default function HomePage() {
   const t = useT();
+  const canAdd = useCan("apps:config");
   // Fleet-mode users belong on the command center, not the launcher.
   const { user } = useAuth();
   const router = useRouter();
@@ -213,9 +215,9 @@ export default function HomePage() {
         <EmptyState
           icon={Boxes}
           title={t("home.noAppsTitle")}
-          action={<Link href="/app-store"><Btn>{t("home.browseStore")}</Btn></Link>}
+          action={canAdd && <Link href="/app-store"><Btn>{t("home.browseStore")}</Btn></Link>}
         >
-          {t("home.noApps")}
+          {canAdd ? t("home.noApps") : t("screenStates.readOnly")}
         </EmptyState>
       ) : (
         <>

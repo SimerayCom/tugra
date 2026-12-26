@@ -21,12 +21,14 @@ import { Checkbox, Field, NumberInput, TextInput } from "../../../components/for
 import { TeamPicker } from "../../../components/team-picker";
 import { SkeletonTable } from "../../../components/skeleton";
 import { useToast } from "../../../components/toast";
+import { useCan } from "../../../hooks/useCan";
 
 export default function RolloutsPage() {
   const t = useT();
   const router = useRouter();
   const { teamId } = useTeamScope();
   const [open, setOpen] = useState(false);
+  const canAdd = useCan("apps:deploy");
   const { data: rollouts, isLoading, isError, refetch } = useQuery({
     queryKey: ["rollouts"],
     queryFn: () => api.listRollouts(),
@@ -36,14 +38,14 @@ export default function RolloutsPage() {
   const scoped = scopeByTeam(rollouts ?? [], teamId);
   return (
     <div style={{ padding: "var(--page-pad)" }}>
-      <PageTitle title={t("rollouts.title")} subtitle={t("rollouts.subtitle")} actions={<Btn onClick={() => setOpen(true)}>{t("rollouts.new")}</Btn>} />
+      <PageTitle title={t("rollouts.title")} subtitle={t("rollouts.subtitle")} actions={canAdd && <Btn onClick={() => setOpen(true)}>{t("rollouts.new")}</Btn>} />
       {isLoading && <SkeletonTable rows={4} />}
       {isError && !rollouts && <ErrorState onRetry={() => refetch()} />}
       {rollouts && (
         <ListCard>
           {scoped.length === 0 ? (
             <EmptyState icon={Rocket} title={t("rollouts.emptyTitle")}>
-              {t("rollouts.empty")}
+              {canAdd ? t("rollouts.empty") : t("screenStates.readOnly")}
             </EmptyState>
           ) : (
             scoped.map((r, i) => <RolloutRow key={r.id} r={r} index={i} onOpen={() => router.push(`/rollouts/${r.id}`)} />)

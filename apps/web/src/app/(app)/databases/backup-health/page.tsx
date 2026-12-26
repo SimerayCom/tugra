@@ -26,6 +26,7 @@ import { SeverityMark, type Severity } from "../../../../components/status-parts
 import { Tabs } from "../../../../components/tabs-nav";
 import { useTeamScope } from "../../../../components/team-scope";
 import { Badge, Btn, EmptyState, LinkBtn } from "../../../../components/ui";
+import { useCan } from "../../../../hooks/useCan";
 
 export default function BackupHealthPage() {
   const t = useT();
@@ -60,8 +61,9 @@ export default function BackupHealthPage() {
 
 function Databases({ rows, selected, setSelected }: { rows: DatabaseHealth[]; selected: string[]; setSelected: (ids: string[]) => void }) {
   const t = useT();
+  const canAdd = useCan("databases");
   const [tile, setTile] = useState<HealthTile | null>(null);
-  if (!rows.length) return <EmptyState icon={Database} title={t("backupHealth.empty")} action={<LinkBtn href="/resources/new?kind=database">{t("databases.newDatabase")}</LinkBtn>} />;
+  if (!rows.length) return <EmptyState icon={Database} title={t("backupHealth.empty")} action={canAdd && <LinkBtn href="/resources/new?kind=database">{t("databases.newDatabase")}</LinkBtn>} />;
   const look = toLookAt(rows, (r) => r.name);
   const shown = tile ? look.filter((r) => inTile(r, tile)) : look;
   // only what is on screen is acted on

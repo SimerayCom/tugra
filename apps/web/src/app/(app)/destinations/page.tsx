@@ -16,6 +16,7 @@ import { ErrorState } from "../../../components/error-state";
 import { Modal } from "../../../components/modal";
 import { RecoveryKeyDialog } from "./recovery-key-dialog";
 import { useToast } from "../../../components/toast";
+import { useCan } from "../../../hooks/useCan";
 
 const BANNER_KEY = "tugra.destinations.legacyBannerDismissed";
 const readDismissed = (): boolean => {
@@ -148,6 +149,7 @@ export default function DestinationsPage() {
     refetchInterval: 10000,
   });
   const { data: teams = [] } = useQuery({ queryKey: ["teams"], queryFn: () => api.listTeams() });
+  const canAdd = useCan("integrations");
 
   const [teamId, setTeamId] = useState("");
   const [type, setType] = useState<"S3" | "SFTP">("S3");
@@ -247,7 +249,7 @@ export default function DestinationsPage() {
         </div>
       )}
 
-      <Card style={{ padding: 16, marginBottom: 20 }}>
+      {canAdd && <Card style={{ padding: 16, marginBottom: 20 }}>
         <form
           onSubmit={(e) => { e.preventDefault(); create.mutate(); }}
           style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
@@ -282,7 +284,7 @@ export default function DestinationsPage() {
         {type === "SFTP" && <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6 }}>{t("destinations.sftpLimits")}</div>}
         {!encrypt && <div role="alert" style={{ fontSize: 12, color: "var(--c-am)", marginTop: 6 }}>{t("destinations.optOutWarning")}</div>}
         {create.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{(create.error as Error).message}</div>}
-      </Card>
+      </Card>}
 
       {isError && destinations.length === 0 ? (
         <ErrorState onRetry={() => refetch()} />
@@ -314,7 +316,7 @@ export default function DestinationsPage() {
             </div>
           ))}
           {destinations.length === 0 && (
-            <EmptyState icon={HardDrive} title={t("destinations.emptyTitle")}>{t("destinations.empty")}</EmptyState>
+            <EmptyState icon={HardDrive} title={t("destinations.emptyTitle")}>{canAdd ? t("destinations.empty") : t("screenStates.readOnly")}</EmptyState>
           )}
         </div>
       )}
