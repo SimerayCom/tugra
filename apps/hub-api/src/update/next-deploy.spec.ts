@@ -4,6 +4,7 @@ import type { PrismaService } from "../prisma/prisma.service";
 import { composeContentHash } from "../deploy/compose-effective";
 import { TEMPLATES } from "../templates/catalog";
 import { fitReport, nextDeployReport, type NextDeployReport } from "./next-deploy";
+import { readOnlyUrl } from "./next-deploy-main";
 
 const crypto = { decrypt: (s: string) => s } as unknown as CryptoService;
 const catalog = { get: (slug: string) => TEMPLATES[slug] } as unknown as TemplateCatalogService;
@@ -100,6 +101,12 @@ describe("which stored apps this release refuses at their next deploy", () => {
     );
     expect(r.stopping.map((a) => [a.appId, a.setting])).toEqual([["img", "image"], ["net", "networks"], ["src", "source"]]);
   });
+});
+
+it("the check of a new release opens the live database read-only, whatever the address says", () => {
+  const url = new URL(readOnlyUrl("postgresql://u:p%40ss@db:5432/hub?schema=public&options=-c%20default_transaction_read_only%3Doff"));
+  expect(url.searchParams.getAll("options")).toEqual([expect.stringContaining("default_transaction_read_only=on")]);
+  expect([url.username, url.password, url.host, url.pathname, url.searchParams.get("schema")]).toEqual(["u", "p%40ss", "db:5432", "/hub", "public"]);
 });
 
 describe("fitting the report into what a command can answer", () => {
