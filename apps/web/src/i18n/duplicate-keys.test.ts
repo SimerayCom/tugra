@@ -26,8 +26,9 @@ describe("locale files", () => {
     expect(duplicateKeys('{"a":{"x":"{y}: \\"b\\": 1","x":2},"b":{"x":1},"l":[{"x":1},{"x":2}]}')).toEqual(["a.x"]);
   });
 
-  const dir = join(__dirname, "locales", "en");
-  it.each(readdirSync(dir).filter((f) => f.endsWith(".json")))("%s has no key twice", (f) => {
-    expect(duplicateKeys(readFileSync(join(dir, f), "utf8"))).toEqual([]);
+  const root = join(__dirname, "locales");
+  const files = readdirSync(root).flatMap((lang) => readdirSync(join(root, lang)).filter((f) => f.endsWith(".json")).map((f) => join(lang, f)));
+  it.each(files)("%s has no key twice", (f) => {
+    expect(duplicateKeys(readFileSync(join(root, f), "utf8"))).toEqual([]);
   });
 });

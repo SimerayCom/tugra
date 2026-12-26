@@ -1,0 +1,11 @@
+{
+  "about": "Words that every language keeps as they are written in English. A translation of a text that names one of them has to name it too (checked by parity.test.ts and scripts/i18n.mjs).",
+  "keep": [
+    "Tugra", "Simeray",
+    "GitHub", "GitLab", "Gitea", "Bitbucket", "GHCR", "Docker", "Docker Compose", "Docker Swarm", "Hetzner", "Cloudflare", "DigitalOcean", "Let's Encrypt", "Stripe",
+    "Coolify", "Dokploy", "CapRover", "Portainer", "Beszel", "Uptime Kuma", "Traefik", "Caddy", "Nixpacks", "Ubuntu", "Debian", "Linux",
+    "PostgreSQL", "Postgres", "MySQL", "MariaDB", "MongoDB", "Redis", "WireGuard", "Telegram", "Slack", "Discord",
+    "API", "REST", "MCP", "OAuth", "OIDC", "SSO", "SAML", "JWT", "DNS", "TLS", "SSL", "ACME", "DNS-01", "HTTP", "HTTPS", "SSH", "SFTP", "S3", "CLI",
+    "CPU", "RAM", "GPU", "YAML", "JSON", "SMTP", "TOTP", "IPv4", "IPv6", "CNAME"
+  ]
+}
