@@ -57,4 +57,3 @@ export function attentionText(i: AttentionItem): Text {
       return [i.kind];
   }
 }
-

@@ -248,7 +248,9 @@ var (
 	suffixISORe    = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}$`)
 )
 
-func isDeploySuffix(s string) bool { return suffixDigitsRe.MatchString(s) || suffixISORe.MatchString(s) }
+func isDeploySuffix(s string) bool {
+	return suffixDigitsRe.MatchString(s) || suffixISORe.MatchString(s)
+}
 
 // resolveBySuffixedName matches `<base>-<suffix>` in both Coolify forms (legacy digits and the 4.7.x ISO timestamp) for each
 // base: Coolify names an application container after its uuid, or its custom container name prefix, plus a deploy timestamp. An
