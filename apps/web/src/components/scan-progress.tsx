@@ -1,35 +1,27 @@
 "use client";
 
+import { runResult } from "../lib/fleet-run";
+import type { FleetJob } from "../lib/types";
 import { useT } from "../i18n/provider";
-import { ProgressView, type ProgressItem } from "./progress-view";
-import type { ScanReport } from "./scan-bulk";
+import { ProgressRun } from "./progress-run";
 import { Btn, Card } from "./ui";
 
-/** The live view of a bulk server scan. The scan is driven by this page, so it says so while it runs. */
-export function ScanProgress({ report, onClose }: { report: ScanReport; onClose: () => void }) {
+/** The live view of a bulk server scan; it stays as the summary until it is closed. */
+export function ScanProgress({ job, nameOf, onClose }: { job: FleetJob; nameOf: (id: string) => string; onClose: () => void }) {
   const t = useT();
-  const ended = report.lines.filter((l) => l.state === "done" || l.state === "failed").length;
   return (
     <Card style={{ marginTop: 16, padding: 14 }}>
-      <ProgressView
-        data={{
-          items: report.lines.map((l): ProgressItem => ({
-            ...l,
-            result: l.state === "done" ? { text: t("progressRun.scanned"), tone: "ok" } : l.state === "failed" ? { text: t("progressRun.state_failed"), tone: "bad", detail: l.error } : null,
-          })),
-          total: report.lines.length,
-          done: ended,
-          failed: report.lines.filter((l) => l.state === "failed").length,
-          startedAt: report.startedAt,
-          finishedAt: report.finishedAt,
-        }}
+      <ProgressRun
+        job={job}
+        nameOf={nameOf}
+        resultOf={(it) => runResult(t, job.kind, it)}
         footer={
-          report.finishedAt ? (
+          job.finishedAt ? (
             <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
               <Btn variant="ghost" onClick={onClose}>{t("bulk.close")}</Btn>
             </div>
           ) : (
-            <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("progressRun.scanStaysOpen")}</p>
+            <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("progressRun.keepsRunning")}</p>
           )
         }
       />

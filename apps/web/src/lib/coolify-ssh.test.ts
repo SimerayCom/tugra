@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { CoolifySshTargetView } from "@tugra/shared";
-import { confirmText, pollInterval, runCounts, runPhase, sourceAgentGapsOf, sshCandidates, stateTone } from "./coolify-ssh";
+import { confirmText, pollInterval, runCounts, runPhase, sshRunProgress, sourceAgentGapsOf, sshCandidates, stateTone } from "./coolify-ssh";
 import type { ChecklistRow } from "./coolify-takeover";
 
 const tv = (state: CoolifySshTargetView["state"], over: Partial<CoolifySshTargetView> = {}): CoolifySshTargetView => ({
@@ -74,5 +74,21 @@ describe("sourceAgentGapsOf", () => {
   it("flags nothing without a verdict or without hosts", () => {
     expect(sourceAgentGapsOf(undefined, new Set(["a"]))).toEqual([]);
     expect(sourceAgentGapsOf(hosts, new Set())).toEqual([]);
+  });
+});
+
+describe("sshRunProgress", () => {
+  const states = (r: ReturnType<typeof run>) => sshRunProgress(r)?.items.map((i) => i.state);
+  it("counts the servers the check is through with", () => {
+    expect(states(run("READY", "SKIPPED_PRESENT", "FAILED", "PROBING", "PLANNED"))).toEqual(["done", "done", "failed", "running", "pending"]);
+  });
+  it("an install or a removal counts only the servers it is about", () => {
+    expect(states(run("SKIPPED_PRESENT", "ONLINE", "INSTALLING"))).toEqual(["done", "running"]);
+    expect(states(run("ONLINE", "REMOVED", "UNINSTALLING"))).toEqual(["done", "running"]);
+  });
+  it("says nothing while the hub waits for the owner or is through", () => {
+    expect(sshRunProgress(run("READY"))).toBeNull();
+    expect(sshRunProgress(run("ONLINE"))).toBeNull();
+    expect(sshRunProgress(null)).toBeNull();
   });
 });

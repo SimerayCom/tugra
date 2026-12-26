@@ -17,6 +17,7 @@ import { LiveLogsCard } from "./live-logs-card";
 import { useToast } from "./toast";
 import { useShowSystemContainers, splitSystem } from "../lib/system-containers";
 import { TypedConfirmField } from "./typed-confirm-field";
+import { formatPercent } from "../lib/format";
 
 /** Live inventory of every container on a server (Tugra + others) with its latest CPU/RAM/Net/Disk.
  *  Read-level stats; writers can also open any container's live logs from here. Polls (no SSE for stats). */
@@ -209,9 +210,9 @@ function ContainerRow({ row, canWrite, busy, onLogs, onAction, onRemove }: {
         </div>
         <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", wordBreak: "break-all", marginTop: 2 }}>{row.name}</div>
       </Td>
-      <Td><MeterBar value={row.cpu} tone={metricTone(row.cpu)} text={`${row.cpu.toFixed(0)}%`} label={t("servers.cpu")} /></Td>
+      <Td><MeterBar value={row.cpu} tone={metricTone(row.cpu)} text={formatPercent(row.cpu)} label={t("servers.cpu")} /></Td>
       <Td>
-        <MeterBar value={row.memPct} tone={metricTone(row.memPct)} text={`${row.memPct.toFixed(0)}%`} label={t("servers.ram")} />
+        <MeterBar value={row.memPct} tone={metricTone(row.memPct)} text={formatPercent(row.memPct)} label={t("servers.ram")} />
         <span style={{ display: "block", color: "var(--c-tx3)", fontSize: 11, marginTop: 3 }}>{fmtBytes(row.memUsed)} / {fmtBytes(row.memTotal)}</span>
       </Td>
       <Td className="mono" style={{ color: "var(--c-tx2)" }}>↓{fmtBytes(row.netRx)}/s ↑{fmtBytes(row.netTx)}/s</Td>

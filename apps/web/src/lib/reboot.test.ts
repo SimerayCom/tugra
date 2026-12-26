@@ -7,6 +7,7 @@ import {
   formatUtc,
   fromLocalInputValue,
   rebootPhase,
+  rebootProgress,
   rebootSteps,
   reportProblems,
   scheduleProblem,
@@ -93,5 +94,18 @@ describe("reportProblems", () => {
       ],
     } as unknown as RebootReport;
     expect(reportProblems(r)).toEqual({ containers: ["b", "c", "e"], domains: ["y"] });
+  });
+});
+
+describe("rebootProgress", () => {
+  const at = "2026-11-27T12:00:00.000Z";
+  it("counts the steps from the reboot itself, so a scheduled one starts at the first too", () => {
+    const p = rebootProgress({ state: "WAITING_AGENT", startedAt: at });
+    expect(p?.items.map((i) => i.state)).toEqual(["done", "running", "pending"]);
+    expect([p?.done, p?.total, p?.startedAt]).toEqual([1, 3, at]);
+  });
+  it("is nothing before the reboot begins and after it ended", () => {
+    expect(rebootProgress({ state: "SCHEDULED", startedAt: null })).toBeNull();
+    expect(rebootProgress({ state: "DONE", startedAt: at })).toBeNull();
   });
 });

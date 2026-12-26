@@ -89,4 +89,27 @@ describe('cleanup in "ask first" mode', () => {
     expect(sendCommand).not.toHaveBeenCalled();
     expect(await make({ cleanupPending: pending, bulkProtected: true }).service.state("u1", "s1")).toEqual({ askFirst: true, waiting: null });
   });
+
+  it("a run prepared for the background removes nothing until it is started, then passes docker's output on", async () => {
+    const { service, removing, sendCommand } = make({ cleanupPending: pending });
+    const run = await service.prepareRun("u1", "s1", AT);
+    expect(removing()).toEqual([]);
+    sendCommand.mockImplementation(async (...args: unknown[]) => {
+      (args[4] as ((c: string) => void) | undefined)?.("Total reclaimed space: 1GB\n");
+      return { exitCode: 0, output: "Total reclaimed space: 1GB\n" };
+    });
+    const out = jest.fn();
+    await expect(run(out)).resolves.toMatchObject({ ok: true, reclaimed: "1.0GB" });
+    expect(out).toHaveBeenCalledWith("Total reclaimed space: 1GB\n");
+  });
+
+  it("a background run is refused for the same reasons as a direct one, before it starts", async () => {
+    const stale = make();
+    stale.prisma.server.updateMany.mockResolvedValue({ count: 0 });
+    await expect(stale.service.prepareRun("u1", "s1", AT)).rejects.toThrow(ConflictException);
+    const denied = make();
+    denied.access.requirePermission.mockRejectedValue(new ForbiddenException("no"));
+    await expect(denied.service.prepareRun("u2", "s1")).rejects.toThrow(ForbiddenException);
+    expect(denied.sendCommand).not.toHaveBeenCalled();
+  });
 });

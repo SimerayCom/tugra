@@ -9,6 +9,7 @@ import { MeterBar } from "./meter-bar";
 import { pct, fmtBytes } from "../lib/fleet";
 import { metricTone, tempTone, batteryTone, FLEET_STALE_MS, type MetricTone } from "../lib/fleet-view";
 import type { MetricsSample } from "../lib/types";
+import { formatFixed, formatPercent } from "../lib/format";
 
 /** A finite number or null — one bad field degrades to "—" instead of crashing the gauge row. */
 const fin = (n: unknown): number | null => (typeof n === "number" && Number.isFinite(n) ? n : null);
@@ -26,7 +27,7 @@ interface Gauge {
 export function buildGauges(s: MetricsSample, t: (k: string, v?: Record<string, string | number>) => string): Gauge[] {
   const rows: Gauge[] = [];
   const cpu = fin(s.cpu);
-  rows.push({ key: "cpu", label: t("servers.cpu"), value: cpu, tone: metricTone(cpu), text: cpu === null ? "—" : `${Math.round(cpu)}%` });
+  rows.push({ key: "cpu", label: t("servers.cpu"), value: cpu, tone: metricTone(cpu), text: cpu === null ? "—" : formatPercent(Math.round(cpu)) });
 
   const memUsed = fin(s.memUsed);
   const memTotal = fin(s.memTotal);
@@ -75,7 +76,7 @@ export function buildGauges(s: MetricsSample, t: (k: string, v?: Record<string, 
     const gTemp = fin(g?.temp);
     const gMemUsed = fin(g?.memUsed);
     const gMemTotal = fin(g?.memTotal);
-    const parts = [util === null ? "—" : `${Math.round(util)}%`];
+    const parts = [util === null ? "—" : formatPercent(Math.round(util))];
     if (gTemp !== null) parts.push(`${Math.round(gTemp)}°C`);
     if (gMemUsed !== null && gMemTotal) parts.push(`${fmtBytes(gMemUsed)}/${fmtBytes(gMemTotal)}`);
     rows.push({
@@ -107,7 +108,7 @@ export function buildGauges(s: MetricsSample, t: (k: string, v?: Record<string, 
 export function buildLoadText(s: MetricsSample): string | null {
   const vals = [fin(s.load1), fin(s.load5), fin(s.load15)];
   if (vals.every((v) => v === null)) return null;
-  return vals.map((v) => (v === null ? "—" : v.toFixed(2))).join(" · ");
+  return vals.map((v) => (v === null ? "—" : formatFixed(v, 2))).join(" · ");
 }
 
 /**

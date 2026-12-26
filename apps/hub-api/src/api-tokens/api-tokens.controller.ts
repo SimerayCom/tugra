@@ -16,7 +16,7 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
 import { ApiTokensService, ApiTokenUseViewSchema, ApiTokenViewSchema, CreateApiTokenResultSchema } from "./api-tokens.service";
-import { CreateApiTokenInput, CreateApiTokenSchema, UpdateApiTokenInput, UpdateApiTokenSchema } from "./dto";
+import { CreateApiTokenInput, CreateApiTokenSchema, RotateApiTokenInput, RotateApiTokenSchema, UpdateApiTokenInput, UpdateApiTokenSchema } from "./dto";
 
 @ApiTags("api-tokens")
 @ApiCookieAuth("session")
@@ -61,12 +61,14 @@ export class ApiTokensController {
     return this.tokens.update(user.userId, id, body);
   }
 
-  // Re-issue the secret for an existing token (old one dies immediately); returns the new raw value once.
+  // Re-issue the secret for an existing token (old one dies immediately); returns the new raw value once. With `expiresInDays` it also
+  // gets a new expiry, which is how an expired token is renewed.
   @Post(":id/rotate")
   @HttpCode(200)
+  @ApiZodBody(RotateApiTokenSchema, { required: false })
   @ApiZodResponse(CreateApiTokenResultSchema)
-  rotate(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.tokens.rotate(user.userId, id);
+  rotate(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(RotateApiTokenSchema.nullish())) body?: RotateApiTokenInput | null) {
+    return this.tokens.rotate(user.userId, id, body ?? {});
   }
 
   @Delete(":id")

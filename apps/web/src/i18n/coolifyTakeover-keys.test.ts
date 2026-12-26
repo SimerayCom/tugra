@@ -2,9 +2,8 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import coolify from "./locales/en/coolifyTakeover.json";
+import { textAt } from "./text-at";
 
-const lookup = (tree: unknown, dotted: string): unknown =>
-  dotted.split(".").reduce<unknown>((n, k) => (n && typeof n === "object" ? (n as Record<string, unknown>)[k] : undefined), tree);
 const SRC = path.resolve(__dirname, "..");
 const FILES = [
   "components/coolify-takeover.tsx",
@@ -19,12 +18,12 @@ describe("coolifyTakeover i18n coverage", () => {
     const used = new Set<string>();
     for (const f of FILES) for (const m of readFileSync(path.join(SRC, f), "utf8").matchAll(/["'`](coolifyTakeover\.[A-Za-z0-9_.]+)["'`]/g)) used.add(m[1]);
     expect(used.size).toBeGreaterThan(40);
-    const missing = [...used].filter((k) => typeof lookup(coolify, k.replace(/^coolifyTakeover\./, "")) !== "string");
+    const missing = [...used].filter((k) => typeof textAt(coolify, k.replace(/^coolifyTakeover\./, "")) !== "string");
     expect(missing).toEqual([]);
   });
 
   it("covers every value behind the dynamic keys", () => {
-    const names = (prefix: string, list: string[]) => list.filter((n) => typeof lookup(coolify, `${prefix}.${n}`) !== "string");
+    const names = (prefix: string, list: string[]) => list.filter((n) => typeof textAt(coolify, `${prefix}.${n}`) !== "string");
     expect(names("checklist.state", ["this_server", "already_added", "waiting", "expired", "no_access", "not_generated", "ambiguous"])).toEqual([]);
     expect(names("team.channel", ["email", "discord", "telegram", "slack", "pushover", "webhook"])).toEqual([]);
     expect(names("variable", ["team", "project", "environment"])).toEqual([]);

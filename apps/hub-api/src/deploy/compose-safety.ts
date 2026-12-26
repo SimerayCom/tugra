@@ -159,7 +159,7 @@ export function isSensitivePath(raw: string): boolean {
     // siblings; a bare named volume and a fresh relative subdir (e.g. `./data`) are still fine.
     if (p.startsWith("..")) return true;
     const first = p.split("/")[0];
-    return p === "." || first === ".env" || first === "mounts" || /^docker-compose.*\.ya?ml$/.test(first);
+    return p === "." || first === ".env" || first === ".profiles" || first === ".profiled" || first === "mounts" || /^docker-compose.*\.ya?ml$/.test(first);
   }
   if (SAFE_HOST_FILES.has(p)) return false;
   if (p === "/") return true;
@@ -210,7 +210,7 @@ export function assertSafeEnvFiles(compose: string): void {
 }
 
 /** Reserved names inside the app's own data folder (the Tugra-managed compose dir): a bind must never reach them. */
-const DATA_ROOT_RESERVED = (first: string): boolean => first === ".env" || first === "mounts" || /^docker-compose.*\.ya?ml$/.test(first);
+const DATA_ROOT_RESERVED = (first: string): boolean => first === ".env" || first === ".profiles" || first === ".profiled" || first === "mounts" || /^docker-compose.*\.ya?ml$/.test(first);
 
 /** Short-syntax bind options (`src:dst[:opts]`) or the long-syntax flag: is the bind read-only? */
 function bindIsReadOnly(v: unknown): boolean {

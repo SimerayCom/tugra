@@ -96,6 +96,7 @@ describe("PanelDomainCard", () => {
     expect(screen.getByText(/Switching the panel address and restarting the hub/)).toBeTruthy();
     const link = screen.getByRole("link", { name: "Open https://panel.example.com" });
     expect(link.getAttribute("href")).toBe("https://panel.example.com");
+    expect(screen.getByRole("progressbar", { name: "Step 3 of 3" })).toBeTruthy();
     expect(screen.queryByLabelText("Domain")).toBeNull();
   });
 
@@ -214,6 +215,7 @@ describe("PanelDomainCard — agents moving to the new address", () => {
     vi.spyOn(api, "getPanelDomain").mockResolvedValue({ ...DOMAIN_MODE, agents: MOVING });
     wrap();
     expect(await screen.findByText("1 of 3 agents moved to the new address.")).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("1");
     expect(screen.getByText("db-2")).toBeTruthy();
     expect(screen.getByText(/offline — it moves when it reconnects/)).toBeTruthy();
     expect(screen.getByText("edge-3")).toBeTruthy();

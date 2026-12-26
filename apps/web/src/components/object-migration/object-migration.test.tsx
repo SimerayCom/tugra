@@ -51,7 +51,7 @@ describe("BucketTable", () => {
     expect(boxes).toHaveLength(3);
     expect(boxes.every((x) => !x.checked)).toBe(true);
     expect(screen.getByText(/Nothing is selected/)).toBeTruthy();
-    expect(screen.getByText("Destination already has 12 object(s)")).toBeTruthy();
+    expect(screen.getByText("Destination already has 12 objects")).toBeTruthy();
     expect(screen.getByText(/90,000 Objects|90,000/)).toBeTruthy();
   });
 

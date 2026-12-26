@@ -7,7 +7,7 @@ import { ConfirmProvider } from "./confirm";
 import { CutoverPanel } from "./cutover-panel";
 import { subscribeToast } from "../lib/toast-bus";
 import { api, ApiError, type CutoverEntryView, type CutoverFlipPlan, type CutoverView } from "../lib/api";
-import { isRunning, targetHostnames, isFlippable, hasHttp01Gap, flippedSourceApps, CUTOVER_POLL_MS } from "../lib/cutover";
+import { cutoverProgress, isRunning, targetHostnames, isFlippable, hasHttp01Gap, flippedSourceApps, CUTOVER_POLL_MS } from "../lib/cutover";
 
 afterEach(cleanup);
 
@@ -122,7 +122,7 @@ describe("CutoverPanel", () => {
     expect(within(table).getByText("A CAA record blocks Let's Encrypt")).toBeTruthy();
     expect(within(table).getByText("Tunnel")).toBeTruthy();
     expect(within(table).getAllByText("300s → 60s").length).toBe(3);
-    expect(screen.getByText(/need a redeploy/)).toBeTruthy();
+    expect(screen.getByText(/1 app needs a redeploy/)).toBeTruthy();
     // the printed source-stop steps appear once a host has been flipped
     expect(screen.getByText("Stop the source app")).toBeTruthy();
     expect(screen.getByText(/stale DNS|still resolve the old DNS/i)).toBeTruthy();
@@ -282,7 +282,7 @@ describe("CutoverPanel", () => {
     await waitFor(() => expect(within(screen.getByRole("table")).getByRole("button", { name: "Exclude" }).getAttribute("aria-busy")).toBe("true"));
     expect(exclude).toHaveBeenCalledWith("op1", { hostnames: ["a.example.com"], excluded: true });
     resolve(view([entry({ hostname: "a.example.com", state: "EXCLUDED" })]));
-    await waitFor(() => expect(toasts).toContain("1 host(s) left out of the move"));
+    await waitFor(() => expect(toasts).toContain("1 host left out of the move"));
     off();
   });
 });
@@ -302,5 +302,38 @@ describe("cutover view helpers", () => {
     expect(flippedSourceApps([e({ hostname: "a", flippedAt: "x", state: "SWITCHED" }), e({ hostname: "b", flippedAt: "x", state: "ROLLED_BACK" })])).toEqual([
       { applicationId: "app1", appName: "web-app", sourceName: "web-app-src", hostnames: ["a"] },
     ]);
+  });
+});
+
+describe("cutoverProgress", () => {
+  const run = (status: string, total: number) => ({ id: "r1", status, batchesDone: 1, total, startedAt: "2026-11-01T10:00:00.000Z", heartbeatAt: "2026-11-01T10:05:00.000Z", lastError: null });
+  const mine = "2026-11-01T10:01:00.000Z";
+  it("counts the hosts this run switched, not the ones of an earlier run", () => {
+    const v = view([
+      entry({ hostname: "old.example.com", state: "VERIFIED", flippedAt: "2026-10-01T10:00:00.000Z" }),
+      entry({ hostname: "a.example.com", state: "VERIFIED", flippedAt: mine }),
+      entry({ hostname: "b.example.com", state: "SWITCHING" }),
+    ], { run: run("running", 3) });
+    const p = cutoverProgress(v);
+    expect(p?.items.map((i) => i.state)).toEqual(["done", "running", "pending"]);
+    expect(p).toMatchObject({ total: 3, done: 1, failed: 0 });
+    expect(p?.finishedAt).toBeUndefined();
+  });
+  it("a run that stopped leaves the hosts it did not reach as not switched", () => {
+    const p = cutoverProgress(view([entry({ hostname: "a.example.com", state: "VERIFY_FAILED", flippedAt: mine })], { run: run("halted", 3) }));
+    expect(p?.items.map((i) => i.state)).toEqual(["failed", "halted", "halted"]);
+    expect(p?.finishedAt).toBe("2026-11-01T10:05:00.000Z");
+  });
+  it("a host whose switch failed is counted when the hub names the run's hosts; one left from an earlier run is not", () => {
+    const p = cutoverProgress(view([
+      entry({ hostname: "a.example.com", state: "CONFLICT" }),
+      entry({ hostname: "b.example.com", state: "READY" }),
+      entry({ hostname: "old.example.com", state: "CONFLICT" }),
+    ], { run: { ...run("halted", 2), hostnames: ["a.example.com", "b.example.com"] } }));
+    expect(p?.items.map((i) => i.state)).toEqual(["failed", "halted"]);
+    expect(p).toMatchObject({ total: 2, done: 0, failed: 1 });
+  });
+  it("is empty without a run", () => {
+    expect(cutoverProgress(view([]))).toBeNull();
   });
 });

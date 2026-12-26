@@ -56,8 +56,16 @@
     "RUNNING_UNHEALTHY": "Running (unhealthy)",
     "RUNNING_NO_HEALTHCHECK": "Running (no healthcheck)",
     "STARTING": "Starting",
-    "DEPLOYING": "Deploying"
+    "DEPLOYING": "Deploying",
+    "SENT": "Sent",
+    "DEAD": "Gave up"
   },
+  "role": {
+    "OWNER": "Owner",
+    "ADMIN": "Admin",
+    "VIEWER": "Viewer"
+  },
+  "poweredBy": "Powered by {name}",
   "severity": {
     "danger": "Problem",
     "warn": "Warning",
@@ -94,6 +102,18 @@
     "offline": "Offline"
   },
   "more": "More",
+  "units": {
+    "day": "{n}d",
+    "hour": "{n}h",
+    "minute": "{n}m",
+    "second": "{n}s",
+    "ms": "{n} ms"
+  },
+  "language": {
+    "title": "Language",
+    "hint": "The language of the panel. What the hub sends as text, such as an error of a server, stays in English.",
+    "failed": "The language could not be loaded. Check the connection and choose it again."
+  },
   "help": {
     "open": "Open the guide",
     "guide": {

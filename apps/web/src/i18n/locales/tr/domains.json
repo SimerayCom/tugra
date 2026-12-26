@@ -91,6 +91,7 @@
       "tunnel_missing": "Uygulama bir Cloudflare Tunnel üzerinden yayında, ama bu ad tünele gitmiyor.",
       "no_proxy": "Ziyaretçiler sunucuya doğrudan ulaşıyor.",
       "cloudflare": "Ziyaretçiler önce Cloudflare'e ulaşıyor, Cloudflare onları sunucuya iletiyor.",
+      "cloudflare_unlocked": "Ziyaretçiler önce Cloudflare'e ulaşıyor, Cloudflare onları sunucuya iletiyor. Uygulama ve istek sınırı her ziyaretçinin adresi yerine Cloudflare'in adresini görüyor; sunucu Cloudflare üzerinden gelmeyen istekleri de yanıtlıyor. İkisini de değiştirmek için uygulamanın alan adı seçeneklerinde Only through Cloudflare ayarını açın; uygulama o zaman ziyaretçiyi CF-Connecting-IP başlığından okur.",
       "open": "Port yanıt veriyor.",
       "closed": "Bu portta yanıt veren yok. Portu sunucunun güvenlik duvarında ve barındırma sağlayıcınızda açın.",
       "proxy_cannot_connect": "Cloudflare sunucudaki bu porta bağlanamıyor. Portu sunucunun güvenlik duvarında ve barındırma sağlayıcınızda açın.",

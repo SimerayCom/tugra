@@ -11,8 +11,9 @@ import { TrafficEnablePanel } from "../../../components/traffic-enable-panel";
 import { ErrorState } from "../../../components/error-state";
 import { Select } from "../../../components/form";
 import { PageTitle } from "../../../components/page-header";
-import { BreakdownCard, CountriesList, PathsTable, StatTiles, TrafficCharts, POLL_MS, nf } from "../../../components/traffic/traffic-panels";
+import { BreakdownCard, CountriesList, PathsTable, StatTiles, TrafficCharts, POLL_MS } from "../../../components/traffic/traffic-panels";
 import { useTrafficData } from "../../../hooks/useTrafficData";
+import { formatNumber } from "../../../lib/format";
 
 const RANGES: MetricsRange[] = ["1h", "6h", "24h", "7d", "30d"];
 const ALL = "__all__"; // <Select> reserves "" for its disabled placeholder, so "all domains" gets a sentinel
@@ -42,7 +43,7 @@ export default function TrafficPage() {
 
   const domainOptions = [
     { value: ALL, label: t("traffic.allDomains") },
-    ...(domains.data ?? []).map((d) => ({ value: d.domain, label: t("traffic.domainOption", { domain: d.domain, n: nf.format(d.requests) }) })),
+    ...(domains.data ?? []).map((d) => ({ value: d.domain, label: t("traffic.domainOption", { domain: d.domain, n: formatNumber(d.requests) }) })),
   ];
 
   return (

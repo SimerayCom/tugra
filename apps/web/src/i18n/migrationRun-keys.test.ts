@@ -9,6 +9,7 @@ import {
   MODE_HINT_KEY, MODE_KEY, NEXT_KIND_KEY, OWNER_INPUT_HINT_KEY, OWNER_INPUT_LABEL_KEY, REVIEW_LABEL_KEY, ROLLBACK_KEY, RUN_STATUS_KEY, STEP_DESC_KEY, STEP_KIND_KEY, STEP_STATUS_KEY, STEP_TITLE_KEY,
   TOPOLOGY_HINT_KEY, TOPOLOGY_KEY, UNIT_KEY, VERSION_VERDICT_HINT_KEY, VERSION_VERDICT_KEY, OWNER_POLICY_CHOICE_KEY, EVIDENCE_KINDS, codeKey,
 } from "../lib/migration-run";
+import { textAt } from "./text-at";
 
 const SRC = path.resolve(__dirname, "..");
 function walk(dir: string, out: string[] = []): string[] {
@@ -19,7 +20,7 @@ function walk(dir: string, out: string[] = []): string[] {
   }
   return out;
 }
-const lookup = (tree: unknown, dotted: string): unknown => dotted.split(".").reduce<unknown>((n, k) => (n && typeof n === "object" ? (n as Record<string, unknown>)[k] : undefined), tree);
+const lookup = textAt;
 const leaves = (o: Record<string, unknown>, prefix = ""): Array<[string, unknown]> =>
   Object.entries(o).flatMap(([k, v]) => (v && typeof v === "object" ? leaves(v as Record<string, unknown>, `${prefix}${k}.`) : [[`${prefix}${k}`, v] as [string, unknown]]));
 

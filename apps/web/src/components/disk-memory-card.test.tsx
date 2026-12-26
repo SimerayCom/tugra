@@ -29,6 +29,7 @@ const mount = (o: object = {}) =>
 const primaries = () => screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)").map((b) => b.textContent);
 
 beforeEach(() => {
+  window.localStorage.clear();
   stubs.fns = {
     getMetrics: async () => [sample(50)],
     diskUsage: async () => ({ images: row, containers: row, volumes: row, buildCache: row, logsBytes: 3 * GB }),
@@ -207,9 +208,11 @@ describe("DiskMemoryCard", () => {
     const event = (o: object) => [{ kind: "cleanup", at: new Date(NOW).toISOString(), ok: false, reclaimed: "", ...o }];
     stubs.fns.getServerEvents = async () => event({});
     stubs.fns.cleanupPreview = async () => ({ items: [{ kind: "buildCache", count: null, bytes: GB }], totalBytes: GB, cacheKeepGb: 10, journalKeepMb: 500, preparedAt: new Date(NOW).toISOString() });
-    stubs.fns.cleanupServer = async () => {
+    const job = { id: "j1", kind: "cleanup", createdAt: new Date(NOW).toISOString(), total: 1, done: 0, failed: 0, skipped: [], items: [{ serverId: "s1", state: "running" }] };
+    stubs.fns.startCleanup = async () => job;
+    stubs.fns.getFleetJob = async () => {
       stubs.fns.getServerEvents = async () => event({ ok: true, reclaimed: "2.1GB" });
-      return { ok: true, reclaimed: "2.1GB", output: "" };
+      return { ...job, finishedAt: new Date().toISOString(), done: 1, items: [{ serverId: "s1", state: "done", result: { reclaimed: "2.1GB" } }] };
     };
     mount();
     const block = await screen.findByRole("region", { name: "Cleanup" });

@@ -258,6 +258,7 @@ describe("live state", () => {
     const live = await screen.findByTestId("reboot-live");
     const items = within(live).getAllByRole("listitem");
     expect(items.map((li) => li.textContent?.replace(/^@keyframes[^}]*\}\}/, ""))).toEqual(["Rebooting", "Waiting for the agent", "Verifying"]);
+    expect(screen.getByRole("progressbar", { name: "Step 3 of 3" })).toBeTruthy();
     expect(items.map((li) => li.getAttribute("aria-current"))).toEqual([null, null, "step"]);
   });
 

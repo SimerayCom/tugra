@@ -1,5 +1,6 @@
 import type { CleanupRemnant, CleanupView, CompletenessRow } from "@tugra/shared";
 import { ApiError } from "./api";
+import { formatFixed } from "./format";
 
 /** The i18n key of a failed cleanup call: the hub's stable code when it has a line, else a status-based one. */
 export function cleanupErrorKey(e: unknown): string {
@@ -44,7 +45,7 @@ export function sizeText(n: number | null): string {
     v /= 1024;
     i++;
   }
-  return `${i === 0 ? v : v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
+  return `${i === 0 ? v : formatFixed(v, v >= 10 ? 0 : 1)} ${units[i]}`;
 }
 
 /**

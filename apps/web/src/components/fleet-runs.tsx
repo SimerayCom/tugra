@@ -5,18 +5,17 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { relativeTime } from "../lib/fleet";
 import { useT } from "../i18n/provider";
+import { runKindName, runResult } from "../lib/fleet-run";
 import type { FleetJobSummary } from "../lib/types";
 import { ProgressRun } from "./progress-run";
 import { Btn, Card } from "./ui";
-
-const KINDS = ["patch-check", "patch-apply"];
 
 /** One job's lines, followed live while it runs. */
 function FleetRunDetail({ id }: { id: string }) {
   const t = useT();
   const job = useQuery({
     queryKey: ["fleet-job", id],
-    queryFn: () => api.getFleetJob<{ error?: string }>(id),
+    queryFn: () => api.getFleetJob(id),
     refetchInterval: (q) => (q.state.data?.finishedAt ? false : 2000),
     retry: false,
   });
@@ -28,14 +27,14 @@ function FleetRunDetail({ id }: { id: string }) {
       <ProgressRun
         job={job.data}
         nameOf={(sid) => servers.data?.find((s) => s.id === sid)?.name ?? sid}
-        resultOf={(it) => (it.result?.error ? { text: t(`progressRun.state_${it.state}`), tone: "bad", detail: it.result.error.slice(0, 300) } : null)}
+        resultOf={(it) => runResult(t, job.data.kind, it)}
       />
     </div>
   );
 }
 
 /**
- * The background fleet jobs the person started in the last day, running or finished, each opening into its live view. Nothing
+ * The background fleet jobs the person started in the last week, running or finished, each opening into its live view. Nothing
  * is shown when there are none.
  */
 export function FleetRuns() {
@@ -49,9 +48,9 @@ export function FleetRuns() {
   });
   const jobs: FleetJobSummary[] = Array.isArray(data) ? data : [];
   if (jobs.length === 0) return null;
-  const kind = (k: string) => (KINDS.includes(k) ? t(`progressRun.kind_${k}`) : k);
+  const kind = (k: string) => runKindName(t, k);
   return (
-    <section aria-label={t("progressRun.runsTitle")} style={{ marginBottom: 22 }}>
+    <section id="runs" aria-label={t("progressRun.runsTitle")} style={{ marginBottom: 22 }}>
       <h2 style={{ fontSize: 15, fontWeight: 700, margin: "0 0 8px" }}>{t("progressRun.runsTitle")}</h2>
       <Card style={{ padding: "4px 14px" }}>
         {jobs.map((j, i) => (

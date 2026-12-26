@@ -5,6 +5,7 @@ import {
   canAccessProject,
   canAccessResource,
   isScoped,
+  projectRolePermissions,
   resolvePermissions,
   type MembershipAccess,
 } from "./team-access.service";
@@ -147,5 +148,48 @@ describe("TeamAccessService.requireResourceAccess (lazy project resolution)", ()
     await expect(
       svc(null).requireResourceAccess("u1", "t1", { resourceId: "r1", resolveProjectId: () => Promise.resolve(null) }),
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
+
+describe("a custom role limited to projects", () => {
+  const role = { portal: false, permissions: [] as string[], projectScoped: true, projectPermissions: ["apps:deploy"] };
+  const member = (over: object = {}) => ({ ...m({ teamRoleId: "r1", restrictedAccess: true, accessedProjects: ["p-ok"] }), teamRole: role, ...over });
+  const svc = (row: object | null) =>
+    new TeamAccessService({ membership: { findUnique: jest.fn().mockResolvedValue(row), findMany: jest.fn().mockResolvedValue(row ? [{ teamId: "t1", ...row }] : []) } } as unknown as PrismaService);
+  const at = (projectId: string | null) => ({ resourceId: "a1", resolveProjectId: () => Promise.resolve(projectId) });
+
+  it("holds nothing across the team, whatever its columns say", () => {
+    expect(resolvePermissions({ role: Role.VIEWER, teamRole: { ...role, permissions: ["servers:manage"] } }).size).toBe(0);
+    expect([...projectRolePermissions({ teamRole: { ...role, projectPermissions: ["apps:deploy", "servers:manage", "terminal"] } })]).toEqual(["apps:deploy"]);
+    expect(projectRolePermissions({ teamRole: { projectScoped: false, projectPermissions: ["apps:deploy"] } }).size).toBe(0);
+  });
+
+  it("is always scoped, even when the member's own limit is off", () => {
+    const open = member({ restrictedAccess: false, accessedProjects: [] });
+    expect(isScoped(open)).toBe(true);
+    expect(canAccessProject(open, "p-ok")).toBe(false);
+  });
+
+  it("may act on an app of a project it was given", async () => {
+    await expect(svc(member()).requirePermission("u1", "t1", "apps:deploy", at("p-ok"))).resolves.toBeUndefined();
+    expect([...(await svc(member()).membershipPermissions("u1", "t1", at("p-ok")))!]).toEqual(["apps:deploy"]);
+  });
+
+  it("is refused in another project, without a project, and for a permission it lacks", async () => {
+    await expect(svc(member()).requirePermission("u1", "t1", "apps:deploy", at("p-other"))).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(svc(member()).requirePermission("u1", "t1", "apps:deploy", at(null))).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(svc(member()).requirePermission("u1", "t1", "apps:config", at("p-ok"))).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it("is refused by a check that names no resource", async () => {
+    await expect(svc(member()).requirePermission("u1", "t1", "apps:deploy")).rejects.toBeInstanceOf(ForbiddenException);
+    expect((await svc(member()).membershipPermissions("u1", "t1"))!.size).toBe(0);
+    expect((await svc(member()).permissionsByTeam("u1")).get("t1")!.size).toBe(0);
+  });
+
+  it("does not look the project up for any other member", async () => {
+    const resolveProjectId = jest.fn();
+    await svc({ ...m({ teamRoleId: "r2" }), teamRole: { portal: false, permissions: ["apps:deploy"], projectScoped: false, projectPermissions: [] } }).requirePermission("u1", "t1", "apps:deploy", { resourceId: "a1", resolveProjectId });
+    expect(resolveProjectId).not.toHaveBeenCalled();
   });
 });

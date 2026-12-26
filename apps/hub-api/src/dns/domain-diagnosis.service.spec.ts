@@ -43,7 +43,7 @@ function make(o: { app?: Record<string, unknown> | null; role?: string | null; d
     observe: jest.fn(async (_h: string, t: string) => ({ public: { "1.1.1.1": t === "A" ? at : none }, authoritative: { ...(t === "A" ? at : none), ns: ["ns1"] } })),
   };
   const dns = { targetIpsOf: jest.fn(async () => ({ v4: [IP], v6: [] })), findZoneFor: jest.fn(), listRecordsFor: jest.fn() };
-  const creds = { cloudflareCredentialsForTeam: jest.fn(async () => []) };
+  const creds = { cloudflareCredentialsForTeam: jest.fn(async () => []), credentialsForTeam: jest.fn(async () => []) };
   const probe = {
     httpAt: jest.fn(async () => ({ status: 200, traefik404: false, location: null })),
     sslAt: jest.fn(async () => ({ ok: false, reason: "default-cert", issuer: "x", subjectCN: "TRAEFIK DEFAULT CERT", sans: [], validTo: null, daysRemaining: null })),
@@ -51,7 +51,7 @@ function make(o: { app?: Record<string, unknown> | null; role?: string | null; d
   const svc = new DomainDiagnosisService(prisma as never, access as never, audit as never, agent as never, dns as never, creds as never, lookup as never, probe as never, store);
   svc.now = () => T0;
   svc.transport = async () => ({ status: 404, contentType: null, location: null, body: Buffer.alloc(0), truncated: false });
-  return { svc, store, scripts, audit, access, probe, nudges: () => scripts.filter((s) => s.includes("TUGRA_ACME_NUDGED")).length };
+  return { svc, store, scripts, audit, access, probe, dns, lookup, nudges: () => scripts.filter((s) => s.includes("TUGRA_ACME_NUDGED")).length };
 }
 
 describe("diagnose", () => {
@@ -137,6 +137,19 @@ describe("retryCertificate", () => {
       expect((await m.svc.retryCertificate("u1", "a1")).state).toBe("asked");
     }
     expect(m.store.rows.filter((r) => r.hostname === "broken.example.com" && r.outcome === "reserved")).toHaveLength(1);
+  });
+
+  it("a server with IPv6 only can be asked again for its certificate", async () => {
+    const IP6 = "2a01:4f8::7";
+    const m = make({ dns: [] });
+    m.dns.targetIpsOf.mockResolvedValue({ v4: [], v6: [IP6] } as never);
+    m.lookup.resolve6.mockResolvedValue([IP6] as never);
+    m.lookup.observe.mockImplementation((async (_h: string, t: string) => {
+      const a = { ok: true, addresses: t === "AAAA" ? [IP6] : [] };
+      return { public: { "1.1.1.1": a }, authoritative: { ...a, ns: ["ns1"] } };
+    }) as never);
+    expect(await m.svc.diagnose("u1", "a1")).toMatchObject({ failedStep: "certificate", canRetryCertificate: true });
+    expect((await m.svc.retryCertificate("u1", "a1")).state).toBe("asked");
   });
 
   it("a name behind a proxy nobody can read is said to be that, and the diagnosis does not offer the button", async () => {

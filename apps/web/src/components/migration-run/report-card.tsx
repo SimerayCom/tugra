@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { api, migrationRunReportMdUrl } from "../../lib/api";
-import { useI18n, useT } from "../../i18n/provider";
+import { useT } from "../../i18n/provider";
 import { Badge, SectionCard, Spinner } from "../ui";
 import { formatBytes, formatDuration } from "../../lib/import";
 import { EVIDENCE_KINDS, codeText, isTerminalRun } from "../../lib/migration-run";
@@ -10,6 +10,7 @@ import { stepTitleKey } from "../../lib/inplace-run";
 import type { MigrationRunDataIntegrity, MigrationRunReport } from "../../lib/types";
 import { EvidenceBadge } from "./badges";
 import { CommandBlock } from "./command-block";
+import { formatNumber } from "../../lib/format";
 
 /** The compensation item of a host-loop freeze that is still stopped: it comes with the token-free unfreeze script. */
 const UNFREEZE_CODE = "freeze.host-loop-unfreeze";
@@ -152,8 +153,7 @@ export function ReportBody({ report, inPlace = false }: { report: MigrationRunRe
 /** One row per migrated database: the route it took and a one-sentence row check; size, parts and the checksum sit behind More. */
 function DataChecks({ items }: { items: MigrationRunDataIntegrity[] }) {
   const t = useT();
-  const { lang } = useI18n();
-  const num = (n: number | null): string => (n === null ? "-" : n.toLocaleString(lang));
+  const num = (n: number | null): string => (n === null ? "-" : formatNumber(n));
   return (
     <section aria-label={t("migrationRun.report.data.title")}>
       <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", marginBottom: 8 }}>{t("migrationRun.report.data.title")}</div>

@@ -235,19 +235,19 @@ and Alpine images) and compares it on the hub with the public OSV data; no packa
 
 ## DNS auto-setup (custom domains)
 
-Point a custom domain at an app in one call, using a team Cloudflare credential (Cloudflare only in this
-release). Store the credential first, then drive the app-domain routes. The Cloudflare API token is verified
+Point a custom domain at an app in one call, using a team DNS credential (Cloudflare or
+DigitalOcean). Store the credential first, then drive the app-domain routes. The API token is verified
 before it is saved, stored encrypted, and never returned by any response.
 
 | Method & path | Scope | What it does |
 |---|---|---|
 | `GET /dns-credentials` | `read` | List the team's DNS credentials (never the token). |
-| `POST /dns-credentials` | `write` | Store a Cloudflare credential (`teamId`, `name`, `provider:"cloudflare"`, `apiToken`, optional `cfAccountId`); needs the `integrations` team permission. |
+| `POST /dns-credentials` | `write` | Store a credential (`teamId`, `name`, `provider`: `cloudflare` or `digitalocean`, `apiToken`, optional `cfAccountId` for Cloudflare); needs the `integrations` team permission. |
 | `PUT /dns-credentials/:id` | `write` | Rename / replace the token. |
-| `POST /dns-credentials/:id/test` | `write` | Re-verify the stored token against Cloudflare. |
+| `POST /dns-credentials/:id/test` | `write` | Re-verify the stored token against its provider. |
 | `DELETE /dns-credentials/:id` | `admin` | Remove a credential. |
-| `POST /apps/:id/domain/auto-setup` | `deploy` | Create the apex `A`/`AAAA` (+ optional `www` `CNAME`) records and wire the app's HTTPS. Body: `domain`, optional `credentialId` (defaults to the team's single Cloudflare credential), `includeWww` (default true), `overwrite` (default false), `dryRun`. `dryRun:true` returns the plan without writing. Records are created **DNS-only** (never proxied). A record that already points elsewhere, or a type-incompatible record (a `CNAME` where an `A` is wanted), is reported as a conflict and only replaced when `overwrite:true`; `TXT`/`MX` records are never touched. |
-| `GET /apps/:id/domain/manual-records?domain=&includeWww=` | `read` | The copy-paste records to create by hand at any other DNS provider (no Cloudflare call). |
+| `POST /apps/:id/domain/auto-setup` | `deploy` | Create the apex `A`/`AAAA` (+ optional `www` `CNAME`) records and wire the app's HTTPS. Body: `domain`, optional `credentialId` (defaults to the team's single credential, or its single Cloudflare one), `includeWww` (default true), `overwrite` (default false), `dryRun`. `dryRun:true` returns the plan without writing. Records are created **DNS-only** (never proxied). A record that already points elsewhere, or a type-incompatible record (a `CNAME` where an `A` is wanted), is reported as a conflict and only replaced when `overwrite:true`; `TXT`/`MX` records are never touched. |
+| `GET /apps/:id/domain/manual-records?domain=&includeWww=` | `read` | The copy-paste records to create by hand at any other DNS provider (no provider is called). |
 | `POST /apps/:id/domain/verify?hostname=` | `read` | A live public-DNS lookup reporting whether the domain resolves to the app (`active` / `pending` / `error`). Side-effect-free. |
 | `DELETE /apps/:id/domain/dns?hostname=` | `deploy` | Remove the records Tugra created for the domain (only records it created; never a pre-existing one). |
 
@@ -328,7 +328,9 @@ returns `405` with `Allow: POST`.
 - **Connect Claude Code:** in the panel, Settings, API Tokens, "Create token", "Token for MCP" creates a read-only token and
   shows the ready command: `claude mcp add --transport http tugra https://<your-hub>/api/v1/mcp --header "Authorization: Bearer <token>"`.
   Each token keeps a bounded history of its last 50 calls (time, IP, user agent, tool) at `GET /api/v1/api-tokens/:id/usage`
-  (session only); the token itself is never stored.
+  (session only); the token itself is never stored. `PATCH /api/v1/api-tokens/:id` renames a token or takes scopes away from it,
+  and `POST /api/v1/api-tokens/:id/rotate` gives it a new secret; with `{"expiresInDays": 90}` (or `null` for no expiry) it also gets a
+  new expiry, which is how an expired token is renewed (both session only).
 - **Methods:** `initialize`, `ping`, `notifications/initialized`, `notifications/cancelled`, `tools/list`,
   `tools/call`, `prompts/list`, `prompts/get`. Requests may be batched (a JSON array, capped at 20 messages; each message is charged against
   the burst limit); notifications (no `id`) return no body (`202`).

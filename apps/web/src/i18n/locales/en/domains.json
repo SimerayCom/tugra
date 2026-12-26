@@ -91,6 +91,7 @@
       "tunnel_missing": "The app is published through a Cloudflare Tunnel, but the name does not lead to it.",
       "no_proxy": "Visitors reach the server directly.",
       "cloudflare": "Visitors reach Cloudflare first, and Cloudflare passes them on.",
+      "cloudflare_unlocked": "Visitors reach Cloudflare first, and Cloudflare passes them on. The app and its rate limit see Cloudflare's address instead of each visitor's, and the server also answers requests that do not come through Cloudflare. Turn on Only through Cloudflare in the app's domain options to change both; the app then reads the visitor from the CF-Connecting-IP header.",
       "open": "The port answers.",
       "closed": "Nothing answers on this port. Open it in the server's firewall and at your hosting provider.",
       "proxy_cannot_connect": "Cloudflare cannot connect to this port on the server. Open it in the server's firewall and at your hosting provider.",

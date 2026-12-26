@@ -13,6 +13,8 @@ import { isManualDns, PRE_FLIP_STATES, type Entry } from "./run-cutover-logic";
 export const OBJECT_CLEARED_ATTEST = "cutover.object-cleared";
 /** Operator attestation (subject = hostname, or none for every host): the HTTP-01 certificate gap after the flip is accepted. Same id on TLS_PREISSUE and CUTOVER. */
 export const HTTP01_GAP_ATTEST = "tls-preissue.http01-gap-accepted";
+/** Operator attestation (subject = hostname, or none for every host): the server has only IPv6, so the A records are deleted and visitors without IPv6 need a proxy. */
+export const IPV6_ONLY_ATTEST = "cutover.ipv6-only-accepted";
 /** Operator attestation (subject = hostname, or none for every host): the DNS records of the checklist were changed. */
 export const MANUAL_DNS_ATTEST = "cutover.manual-dns-switched";
 /** Operator attestation (subject = hostname): leave this manual-DNS host on the source for now (it is reported as not cut over). */
@@ -90,10 +92,11 @@ export const objectsVerified = (v: ObjectsVerification | null): boolean => !!v &
  *  - `objects-unverified`: policy `mirror`, the object data is not verified yet: wait.
  *  - `service-not-running`: a compose service the import created stopped: wait until it runs.
  *  - `http01-gap-not-accepted`: HTTP-01 host without a certificate and nobody accepted the gap: wait.
+ *  - `ipv6-only-not-accepted`: the server has no public IPv4 address on record, so the switch deletes the A records, and nobody accepted that: wait.
  *  - `manual-dns-deferred`: the operator left a manual-DNS host on the source: not cut over, no wait.
  *  - `host-left-out`: the operator left the host out of the run: not cut over, no wait.
  */
-export const HOLD_REASONS = ["host-left-out", "object-store-hold", "objects-unverified", "service-not-running", "http01-gap-not-accepted", "manual-dns-deferred"] as const;
+export const HOLD_REASONS = ["host-left-out", "object-store-hold", "objects-unverified", "service-not-running", "http01-gap-not-accepted", "ipv6-only-not-accepted", "manual-dns-deferred"] as const;
 export type HoldReason = (typeof HOLD_REASONS)[number];
 
 export interface Hold {
@@ -113,6 +116,8 @@ export interface HoldApp {
   status: string | null;
   /** The app IS an object store (a MinIO compose service). */
   objectStore: boolean;
+  /** Its server has a public IPv6 address on record and no IPv4 one. */
+  ipv6Only?: boolean;
 }
 
 export interface HoldInput {
@@ -154,7 +159,7 @@ export const isGapHost = (e: Entry): boolean => e.challenge === "http01" && e.ce
 
 /**
  * The holds of every host that has not flipped yet. One entry per host (the first matching rule wins, in the order object
- * store, service, TLS gap, manual deferral). Hosts past READY are never held: they flipped.
+ * store, service, TLS gap, IPv6-only server, manual deferral). Hosts past READY are never held: they flipped.
  */
 export function computeHolds(i: HoldInput): Map<string, Hold> {
   const out = new Map<string, Hold>();
@@ -182,6 +187,11 @@ export function computeHolds(i: HoldInput): Map<string, Hold> {
     }
     if (e.state === "READY" && isGapHost(e) && !gapAccepted(e, i.acceptHttp01Gap, i.tlsEvidence, i.cutoverEvidence)) {
       hold("http01-gap-not-accepted", "pending");
+      continue;
+    }
+    // a host switched by hand shows its records on the checklist
+    if (e.state === "READY" && app?.ipv6Only && !isManualDns(e) && !hasAttestationFor(i.cutoverEvidence, IPV6_ONLY_ATTEST, e.hostname, true)) {
+      hold("ipv6-only-not-accepted", "pending");
       continue;
     }
     if (isManualDns(e) && hasAttestationFor(i.cutoverEvidence, MANUAL_DNS_DEFER_ATTEST, e.hostname, false)) hold("manual-dns-deferred", "skip");

@@ -34,7 +34,7 @@ import { rollbackChoice, servingNow } from "./deployment-failure";
 import { classifyActor, classifyNote, finishedAtOf, parseRolloutState, predatesMove, rollbackSourceKind, toDeploymentRow, type ArchivedDeploymentRow } from "./deployment-view";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
-import { TeamAccessService, canAccessResource } from "../common/team-access.service";
+import { TeamAccessService, canAccessResource, projectRolePermissions, type PermissionScope } from "../common/team-access.service";
 import { ConfigService } from "@nestjs/config";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 // Lazy string-token lookup (ModuleRef) avoids a static applications→tunnel cycle.
@@ -164,6 +164,7 @@ import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-
 import { parseAppCarry, parseCarryServices, sameCarry, type ComposeCarry } from "../deploy/compose-carry";
 import { foreignOwnedImage } from "../deploy/owned-image";
 import { appNetworkNames, authorizeNetworks, authorizeNetworksIn } from "./network-grants";
+import { projectNetworkOf } from "./project-network";
 import { adoptedNetworkProof, projectMembers } from "./adopted-networks";
 import { assertOwnNames } from "./foreign-names";
 import { assertHostFoldersApart, assertNoProxyNetworkAddress, assertStoredCustomLabels } from "./stored-app-rules";
@@ -188,6 +189,7 @@ import {
   buildComposeGitUpScript,
   composeGitCloneDir,
 } from "../deploy/compose-git";
+import { COMPOSE_PROFILES } from "../deploy/compose-profiles";
 import { COMPOSE_FILE_MARKER, composeFileNote, isAutoComposePath, parseComposeFileChoice } from "../deploy/compose-files";
 import { RenderedComposeReader } from "../deploy/compose-render";
 import { knownSecrets, maskLogText, maskableValues, urlPasswords } from "./log-mask";
@@ -1536,7 +1538,7 @@ export class ApplicationsService {
     // The compose volumes the owners opted into backups, for every compose app of the page in ONE query (the list says what is backed up too).
     const optInByApp = await this.composeOptInMany(visible);
     const views = visible.map((a) =>
-      this.view(a, perms.get(a.teamId)?.has("apps:config") ?? false, perms.get(a.teamId)?.has("apps:deploy") ?? false, ctxByEnv.get(a.environmentId), ipByServer.get(a.serverId) ?? null, { serviceDomains: domainsByApp.get(a.id) ?? [], health: healthById.get(a.id), imageLive: liveById.get(a.id), move: moveByApp.get(a.id) ?? null, composeBackupOptIn: optInByApp.get(a.id) }),
+      this.view(a, perms.get(a.teamId)?.has("apps:config") ?? false, (perms.get(a.teamId)?.has("apps:deploy") ?? false) || projectRolePermissions(access.get(a.teamId)).has("apps:deploy"), ctxByEnv.get(a.environmentId), ipByServer.get(a.serverId) ?? null, { serviceDomains: domainsByApp.get(a.id) ?? [], health: healthById.get(a.id), imageLive: liveById.get(a.id), move: moveByApp.get(a.id) ?? null, composeBackupOptIn: optInByApp.get(a.id) }),
     );
     // `?q`: in-memory substring filter over non-secret fields of the already-authorized views.
     return filterByQuery(views, q, (a) => [a.name, a.domain, a.image, a.gitUrl, a.templateSlug]);
@@ -1551,7 +1553,7 @@ export class ApplicationsService {
 
   async get(userId: string, id: string): Promise<AppView> {
     const app = await this.require(userId, id);
-    const perms = await this.access.membershipPermissions(userId, app.teamId);
+    const perms = await this.access.membershipPermissions(userId, app.teamId, this.permissionScope(app));
     const ctx = await loadProjectCtx(this.prisma, app.environmentId);
     // Per-service domains are non-secret routing facts every viewer sees as links; reading them is not write-gated
     // (only the dedicated service-domains endpoint is). Only a compose app can have any.
@@ -2120,7 +2122,7 @@ export class ApplicationsService {
   /** Active previews for a parent app (members only). */
   async listPreviews(userId: string, parentId: string): Promise<AppView[]> {
     const parent = await this.require(userId, parentId);
-    const parentPerms = await this.access.membershipPermissions(userId, parent.teamId);
+    const parentPerms = await this.access.membershipPermissions(userId, parent.teamId, this.permissionScope(parent));
     const previews = await this.prisma.application.findMany({
       where: { parentAppId: parentId, isPreview: true },
       orderBy: { createdAt: "desc" },
@@ -3473,6 +3475,7 @@ export class ApplicationsService {
       // and refuses to run unless the stack still renders to the exact digest we validated (a TOCTOU lock).
       let gitComposeUp: string | null = null;
       if (isGitCompose) {
+        const renderScript = buildComposeGitRenderScript(spec); // a setting it refuses leaves the running stack as it is
         // The render re-clones (rm -rf's the clone dir, which can be the live stack's build/bind source), so
         // from here a failure is no longer a safe pre-swap failure.
         swapAttempted = true;
@@ -3480,7 +3483,7 @@ export class ApplicationsService {
         // The render output is NOT streamed to the deployment log: it carries the rendered compose (every interpolated value,
         // and anything the render read) before the hub has validated it. Only a pass / fail line and the policy reason are logged.
         const reader = new RenderedComposeReader();
-        const rr = await this.agentWs.sendCommand(app.serverId, buildComposeGitRenderScript(spec), "deploy", this.deployTimeoutMs(app), reader.onChunk, undefined, {
+        const rr = await this.agentWs.sendCommand(app.serverId, renderScript, "deploy", this.deployTimeoutMs(app), reader.onChunk, undefined, {
           sensitive: true, // clones with the app's git credential
         });
         const chosen = isAutoComposePath(spec.composePath) ? "" : ` (compose file path: ${spec.composePath})`;
@@ -4351,7 +4354,7 @@ export class ApplicationsService {
       action: "app.webhook.regenerate",
       target: id,
     });
-    const perms = await this.access.membershipPermissions(userId, app.teamId);
+    const perms = await this.access.membershipPermissions(userId, app.teamId, this.permissionScope(app));
     // Resolve the server IP like the other single-app paths so a domainless,
     // port-publishing app keeps its synthesized url in this response (consistency).
     return this.view(updated, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, undefined, await this.serverIp(updated.serverId), { imageLive: await this.loadImageLive(updated), composeBackupOptIn: (await this.composeOptInMany([updated])).get(updated.id) });
@@ -6028,7 +6031,7 @@ export class ApplicationsService {
   private readonly composePreviewBusy = new Set<string>();
 
   /**
-   * Resolved compose preview. The agent runs `docker compose config --no-interpolate` (no env value is sent to it),
+   * Resolved compose preview. The agent runs `docker compose config --no-interpolate` (it gets no env value but the names of the active profiles),
    * the hub parses the verified output, redacts literal environment / build-arg values and any known env value, and
    * returns the redacted YAML. Writer-only (apps:config) and `read:secrets`-scoped at the controller. The audit
    * record carries the byte size only, never the YAML. Never touches a live compose or clone directory.
@@ -6051,6 +6054,8 @@ export class ApplicationsService {
     try {
       const spec = this.toSpec(app);
       if (app.gitSourceId && gitCompose) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
+      const env = await this.resolveEnvLayers(app).then((r) => r.merged, () => null);
+      spec.env = env?.[COMPOSE_PROFILES] ? { [COMPOSE_PROFILES]: env[COMPOSE_PROFILES] } : {}; // which services there are; no other value leaves the hub
       let script: string;
       try {
         script = buildComposePreviewScript(spec);
@@ -6084,8 +6089,8 @@ export class ApplicationsService {
       // degrades to literal-only redaction (said so in `warnings`), never to returning anything unredacted.
       const known: string[] = [];
       try {
-        const { merged } = await this.resolveEnvLayers(app);
-        known.push(...Object.values(merged));
+        if (!env) throw new Error("unreadable");
+        known.push(...Object.entries(env).filter(([k]) => k !== COMPOSE_PROFILES).map(([, v]) => v)); // profile names are in the file itself
         known.push(...Object.values(this.appBuildArgs(app)), ...Object.values(this.appBuildSecrets(app)));
       } catch {
         warnings.push("the app environment could not be read; only literal environment and build-arg values were redacted");
@@ -7753,6 +7758,11 @@ export class ApplicationsService {
    */
   private async attachNetworkGrants(app: Application, spec: AppSpec): Promise<void> {
     if (app.clusterId) return;
+    const project = await projectNetworkOf(this.prisma, app);
+    if (project) {
+      spec.projectNetwork = project.name;
+      spec.networkGrants = { [project.name]: project.grant };
+    }
     const names = appNetworkNames(app);
     if (names.length === 0) return;
     let grants: Record<string, NetworkGrantRef>;
@@ -7780,7 +7790,7 @@ export class ApplicationsService {
       const adopted = await adoptedNetworkProof(this.prisma, app, n);
       grants[n] = { ...g, members, ...(adopted ? { adopted } : {}) };
     }
-    spec.networkGrants = grants;
+    spec.networkGrants = { ...spec.networkGrants, ...grants };
     if (spec.composeNetworks) spec.composeNetworks = spec.composeNetworks.map((r) => ({ ...r, grant: grants[r.network] }));
   }
 
@@ -8033,6 +8043,11 @@ export class ApplicationsService {
     return app;
   }
 
+  /** The app as the resource a permission is asked for: a role limited to projects holds its own only there. */
+  private permissionScope(app: Pick<Application, "id" | "environmentId">): PermissionScope {
+    return { resourceId: app.id, resolveProjectId: () => loadProjectCtx(this.prisma, app.environmentId).then((c) => c.projectId) };
+  }
+
   // Deploy-family callers pass "apps:deploy"; config/CRUD callers use the default "apps:config".
   private async requireWrite(
     userId: string,
@@ -8041,9 +8056,10 @@ export class ApplicationsService {
   ): Promise<Application> {
     const app = await this.prisma.application.findUnique({ where: { id } });
     if (!app) throw new NotFoundException("application not found");
-    await this.access.requirePermission(userId, app.teamId, permission);
+    const scope = this.permissionScope(app);
+    await this.access.requirePermission(userId, app.teamId, permission, scope);
     // a project-scoped member (a Client of one customer) writes only to the apps of their projects; free for everyone else
-    await this.access.requireResourceAccess(userId, app.teamId, { resourceId: app.id, resolveProjectId: () => loadProjectCtx(this.prisma, app.environmentId).then((c) => c.projectId) });
+    await this.access.requireResourceAccess(userId, app.teamId, scope);
     return app;
   }
 

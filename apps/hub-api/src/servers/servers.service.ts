@@ -48,6 +48,7 @@ import { isIpv6, isPublicIp, reconcileObservedIp, reconcileReportedIp, type Host
 import { filterByQuery } from "../common/query-filter";
 import { dnsCredsIssue, trimDnsCreds } from "../common/dns-creds";
 import { dnsProviderEnvCreds } from "../deploy/panel-router";
+import { isDnsProvider } from "../dns/dns-provider";
 import type { ProxyService } from "../applications/proxy.service";
 import type { NetworkSettingsInput } from "./dto/servers.schemas";
 import { MAX_BULK_SERVERS } from "./dto/servers.schemas";
@@ -853,16 +854,16 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       await this.access.requirePermission(userId, server.teamId, "integrations");
       const cred = await this.prisma.dnsCredential.findUnique({ where: { id: cfg.dnsFromCredentialId } });
       if (!cred || cred.teamId !== server.teamId) throw new BadRequestException("that DNS credential does not belong to this server's team");
-      if (cred.provider !== "cloudflare") throw new BadRequestException("only a cloudflare DNS credential can be used for DNS-01");
+      if (!isDnsProvider(cred.provider)) throw new BadRequestException("only a cloudflare or digitalocean DNS credential can be used for DNS-01");
       let token: string;
       try {
         token = this.crypto.decrypt(cred.apiTokenEnc);
       } catch {
         throw new BadRequestException("the DNS credential's token could not be read - re-save the credential");
       }
-      data.dnsProvider = "cloudflare";
+      data.dnsProvider = cred.provider;
       data.certMode = "le-dns";
-      data.dnsCredsEnc = this.crypto.encrypt(JSON.stringify(dnsProviderEnvCreds("cloudflare", token)));
+      data.dnsCredsEnc = this.crypto.encrypt(JSON.stringify(dnsProviderEnvCreds(cred.provider, token)));
       data.dnsCredential = { connect: { id: cred.id } };
       fromCredential = true;
     } else if (cfg.dnsFromCredentialId === null) {

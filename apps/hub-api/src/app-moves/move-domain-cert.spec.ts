@@ -38,6 +38,17 @@ describe("dnsReadiness (item 6: explicit evidence for both families)", () => {
     expect(await dnsReadiness(lookup(good, oldV6), "a.example.com", TO, { proxied: false, providerOk: false })).toMatchObject({ ready: false, unknown: false });
   });
 
+  it("a server with IPv6 only: ready when every answer is its AAAA and no A is left", async () => {
+    const TO6 = { v4: [] as string[], v6: ["2a01:4f8::7"] };
+    const none = answers(pubAll(ok()), { ...ok(), ns: ["ns1"] });
+    const v6 = answers(pubAll(ok("2a01:4f8::7")), { ...ok("2a01:4f8::7"), ns: ["ns1"] });
+    const opts = { proxied: false, providerOk: false };
+    expect(await dnsReadiness(lookup(none, v6), "a.example.com", TO6, opts)).toMatchObject({ ready: true, unknown: false });
+    expect((await dnsReadiness(lookup(good, v6), "a.example.com", TO6, opts)).ready).toBe(false); // an A record that leads elsewhere
+    expect((await dnsReadiness(lookup(none, none), "a.example.com", TO6, opts)).ready).toBe(false);
+    expect((await dnsReadiness(lookup(none, none), "a.example.com", { v4: [], v6: [] }, opts)).ready).toBe(false);
+  });
+
   it("one resolver still on the old address is not ready", async () => {
     const stale = answers({ ...pubAll(ok("5.6.7.8")), "8.8.8.8": ok("1.2.3.4") }, { ...ok("5.6.7.8"), ns: ["n"] });
     expect((await dnsReadiness(lookup(stale, noV6), "a.example.com", TO, { proxied: false, providerOk: false })).ready).toBe(false);

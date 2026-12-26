@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { PollingQueryClient } from "./idle-polling";
 import { AuthProvider } from "./auth";
 import { emitToast } from "./toast-bus";
+import { activeT } from "../i18n/active";
 import { I18nProvider } from "../i18n/provider";
 import { ConfirmProvider } from "../components/confirm";
 import { ToastProvider } from "../components/toast";
@@ -21,7 +22,7 @@ export function Providers({ children }: { children: ReactNode }) {
         // OPT IN to a success toast by setting meta.successMessage — so a save gives feedback without each
         // card wiring its own useToast (and without toasting every lifecycle mutation).
         mutationCache: new MutationCache({
-          onError: (e) => emitToast(e instanceof Error ? e.message : "Something went wrong", "error"),
+          onError: (e) => emitToast(e instanceof Error ? e.message : activeT("common.somethingWentWrong"), "error"),
           onSuccess: (_data, _vars, _ctx, mutation) => {
             const msg = mutation.meta?.successMessage;
             if (typeof msg === "string" && msg) emitToast(msg, "success");

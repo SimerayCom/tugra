@@ -15,6 +15,8 @@ describe("TagFilter", () => {
     expect(onChange).toHaveBeenCalledWith(["prod"]);
 
     rerender(<I18nProvider><TagFilter all={["prod", "api"]} selected={["prod"]} onChange={onChange} /></I18nProvider>);
+    expect(screen.getByRole("button", { name: "prod" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "api" })).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(screen.getByText("prod"));
     expect(onChange).toHaveBeenLastCalledWith([]);
   });
@@ -38,7 +40,7 @@ describe("the marks an import leaves", () => {
     wrap(<TagsCard tags={["imported", "coolify", "prod"]} canWrite onSave={onSave} />);
     expect(screen.queryByText("imported")).toBeNull();
     expect(screen.queryByText("coolify")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "remove prod" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove prod" }));
     expect(screen.getByText("No tags yet.")).toBeTruthy();
     fireEvent.click(screen.getByText("Save"));
     expect(onSave).toHaveBeenCalledWith(["imported", "coolify"]);
@@ -62,7 +64,7 @@ describe("TagsCard", () => {
     const save = screen.getByRole("button", { name: "Saving…" });
     expect(save.getAttribute("aria-busy")).toBe("true");
     expect((save as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "remove prod" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Remove prod" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(save);
     expect(onSave).not.toHaveBeenCalled();
   });

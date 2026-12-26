@@ -60,8 +60,8 @@
     "bytes": "{size}",
     "redirect": "Sends visitors to {location}",
     "none": "No answer",
-    "waited": "Waited for it to answer {count} times.",
-    "compared": "Compared with Coolify {count} times."
+    "waited": { "one": "Waited for it to answer {count} time.", "other": "Waited for it to answer {count} times." },
+    "compared": { "one": "Compared with Coolify {count} time.", "other": "Compared with Coolify {count} times." }
   },
   "reason": {
     "ok": "The two answer the same.",

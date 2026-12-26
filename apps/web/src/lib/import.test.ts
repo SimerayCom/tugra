@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import importMessages from "../i18n/locales/en/import.json";
 import { describe, it, expect } from "vitest";
-import { hasBlocker, blockingRisks, planSummary, itemsByKind, canApply, riskTone, opProgress, coverageApps, coverageCounts, hasDeferredCoverage, reasonText, serviceVerdictOf, serviceChoicesPayload, needsExplicitTarget } from "./import";
+import { volumeTransfersProgress, hasBlocker, blockingRisks, planSummary, itemsByKind, canApply, riskTone, opProgress, coverageApps, coverageCounts, hasDeferredCoverage, reasonText, serviceVerdictOf, serviceChoicesPayload, needsExplicitTarget } from "./import";
 import type { ImportPlan, ImportPlanItem, ImportOperation } from "./types";
 
 const item = (over: Partial<ImportPlanItem>): ImportPlanItem => ({
@@ -177,5 +177,18 @@ describe("service import helpers", () => {
     expect(needsExplicitTarget({ sourceServer: "localhost", verdict: "skipped" }, undefined)).toBe(false);
     expect(needsExplicitTarget({ sourceServer: "server-a", verdict: "importable" }, undefined)).toBe(false);
     expect(needsExplicitTarget({ verdict: "importable" }, undefined)).toBe(false);
+  });
+});
+
+describe("volumeTransfersProgress", () => {
+  const vol = (itemRef: string, state: "NONE" | "EXCLUDED" | "PENDING" | "COPYING" | "APPLYING" | "DONE" | "FAILED" | "ABORTED") => ({ itemRef, resourceName: null, state });
+  it("says nothing before a copy was asked for, and leaves out what is not copied", () => {
+    expect(volumeTransfersProgress([vol("a", "NONE"), vol("b", "EXCLUDED")])).toBeNull();
+    expect(volumeTransfersProgress([vol("a", "COPYING"), vol("b", "EXCLUDED"), vol("c", "PENDING")])).toMatchObject({ total: 2, done: 0, over: false });
+  });
+  it("is over when nothing waits or moves; an aborted copy is neither done nor failed", () => {
+    const p = volumeTransfersProgress([vol("a", "DONE"), vol("b", "FAILED"), vol("c", "ABORTED")]);
+    expect(p).toMatchObject({ total: 3, done: 1, failed: 1, over: true });
+    expect(p?.items[2].state).toBe("halted");
   });
 });

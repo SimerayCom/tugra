@@ -213,7 +213,7 @@ export function MoveAppModal({
 
           <div style={sectionTitle}>{t("apps.movePlan")}</div>
           <div style={{ fontSize: 12.5, color: "var(--c-tx2)", display: "flex", flexDirection: "column", gap: 4 }}>
-            {!cheap && result.plan.totalBytes > 0 && <span>{t("apps.moveTotalSize", { size: fmtBytes(result.plan.totalBytes), parts: result.plan.estimatedParts })}</span>}
+            {!cheap && result.plan.totalBytes > 0 && <span>{t("apps.moveTotalSize", { size: fmtBytes(result.plan.totalBytes), parts: result.plan.estimatedParts, n: result.plan.estimatedParts })}</span>}
             {result.plan.domain.from !== result.plan.domain.to && (
               <span>{t("apps.moveDomainChange", { from: result.plan.domain.from ?? t("apps.moveDomainNone"), to: result.plan.domain.to ?? t("apps.moveDomainNone") })}</span>
             )}

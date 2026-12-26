@@ -11,6 +11,7 @@ import { Btn, Card, Spinner } from "../ui";
 import { ErrorState } from "../error-state";
 import { WorldMap } from "../world-map";
 import { ChartCard, MetricChart, Sparkline, ToggleButton, METRIC_GRID_STYLE, METRIC_CHART_HEIGHT, type ChartSeries } from "../charts";
+import { formatFixed, formatNumber, formatPercent } from "../../lib/format";
 
 // Shared by the global Traffic page and the per-app Analytics tab.
 export const POLL_MS = 60_000; // access-log aggregates move slowly; no need to hammer the hub
@@ -42,17 +43,16 @@ const DEVICE_KEY_LABELS: Record<string, string> = {
 };
 const AGENT_OTHER_DIMS: TrafficBreakdownDim[] = ["browser", "os"];
 
-export const nf = new Intl.NumberFormat("en-US");
 
 export function StatTiles({ summary }: { summary: TrafficSummary }) {
   const { t } = useI18n();
   const totals = summary.totals;
   const errors = totals.s4xx + totals.s5xx;
   const tiles = [
-    { label: t("traffic.statRequests"), value: nf.format(totals.requests) },
+    { label: t("traffic.statRequests"), value: formatNumber(totals.requests) },
     { label: t("traffic.statBytes"), value: fmtBytes(totals.bytes) },
-    { label: t("traffic.statErrors"), value: nf.format(errors) },
-    { label: t("traffic.statErrorRate"), value: `${errorRatePct(totals).toFixed(1)}%` },
+    { label: t("traffic.statErrors"), value: formatNumber(errors) },
+    { label: t("traffic.statErrorRate"), value: formatPercent(errorRatePct(totals), 1) },
   ];
   const p95 = Number.isFinite(totals.p95Ms) && totals.p95Ms > 0 ? totals.p95Ms : 0; // 0 = no latency data
   // Buckets without latency data (0) are not real 0 ms readings: NaN leaves a gap, placed by time like the big chart.
@@ -75,7 +75,7 @@ export function StatTiles({ summary }: { summary: TrafficSummary }) {
         <div title={t("traffic.statUniqueHint")} style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("traffic.statUnique")}</div>
         {unique > 0 ? (
           <>
-            <div className="mono" style={tileStyle}>{nf.format(unique)}</div>
+            <div className="mono" style={tileStyle}>{formatNumber(unique)}</div>
             {uniqueSpark.filter((v) => Number.isFinite(v)).length >= 2 && (
               <div style={{ marginTop: 6 }}>
                 <Sparkline data={uniqueSpark} times={summary.times} interval={p95Interval} width={110} height={22} color="var(--c-a)" label={t("traffic.chartUnique")} />
@@ -90,7 +90,7 @@ export function StatTiles({ summary }: { summary: TrafficSummary }) {
         <div title={t("traffic.statP95Hint")} style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("traffic.statP95")}</div>
         {p95 > 0 ? (
           <>
-            <div className="mono" style={tileStyle}>{`${nf.format(Math.round(p95))} ms`}</div>
+            <div className="mono" style={tileStyle}>{`${formatNumber(Math.round(p95))} ms`}</div>
             {p95Spark.filter((v) => Number.isFinite(v)).length >= 2 && (
               <div style={{ marginTop: 6 }}>
                 <Sparkline data={p95Spark} times={summary.times} interval={p95Interval} width={110} height={22} color="var(--c-lapis)" label={t("traffic.chartP95")} />
@@ -105,9 +105,9 @@ export function StatTiles({ summary }: { summary: TrafficSummary }) {
         <div title={t("traffic.statBotsHint")} style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("traffic.statBots")}</div>
         {bots.classified > 0 ? (
           <>
-            <div className="mono" style={tileStyle}>{`${bots.botPct.toFixed(1)}%`}</div>
+            <div className="mono" style={tileStyle}>{formatPercent(bots.botPct, 1)}</div>
             <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4 }}>
-              {t("traffic.statBotsDetail", { human: nf.format(totals.humanRequests), bot: nf.format(totals.botRequests) })}
+              {t("traffic.statBotsDetail", { human: formatNumber(totals.humanRequests), bot: formatNumber(totals.botRequests) })}
             </div>
           </>
         ) : (
@@ -235,14 +235,14 @@ export function PathsTable({ data }: { data: TrafficPaths | undefined }) {
               {rows.map((p) => (
                 <tr key={p.path}>
                   <td className="mono" style={{ ...cellBase, wordBreak: "break-all", color: "var(--c-tx)" }}>{p.path}</td>
-                  <td style={{ ...cellBase, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{nf.format(p.requests)}</td>
+                  <td style={{ ...cellBase, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{formatNumber(p.requests)}</td>
                   <td style={{ ...cellBase, textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{fmtBytes(p.bytes)}</td>
                 </tr>
               ))}
               {other && other.requests > 0 && (
                 <tr style={{ color: "var(--c-tx3)" }}>
                   <td style={{ ...cellBase, fontStyle: "italic" }}>{t("traffic.otherPaths")}</td>
-                  <td style={{ ...cellBase, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{nf.format(other.requests)}</td>
+                  <td style={{ ...cellBase, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{formatNumber(other.requests)}</td>
                   <td style={{ ...cellBase, textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{fmtBytes(other.bytes)}</td>
                 </tr>
               )}
@@ -283,7 +283,7 @@ export function CountriesList({ rows, totalRequests, lang }: { rows: { country: 
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, marginBottom: 4 }}>
                     <span style={{ color: "var(--c-tx)", minWidth: 0, wordBreak: "break-word" }}>{name}</span>
                     <span className="mono" style={{ color: "var(--c-tx2)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                      {nf.format(c.requests)} · {c.pct.toFixed(1)}%
+                      {formatNumber(c.requests)} · {formatPercent(c.pct, 1)}
                     </span>
                   </div>
                   <div aria-hidden="true" style={{ height: 6, borderRadius: 3, background: "var(--c-el)", overflow: "hidden" }}>
@@ -297,7 +297,7 @@ export function CountriesList({ rows, totalRequests, lang }: { rows: { country: 
       )}
       {showCoverage && (
         <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "12px 0 0" }}>
-          {t("traffic.countriesCoverage", { located: nf.format(located), total: nf.format(totalRequests) })}
+          {t("traffic.countriesCoverage", { located: formatNumber(located), total: formatNumber(totalRequests) })}
         </p>
       )}
       {/* CC-BY attribution for the bundled DB-IP Lite database. */}
@@ -355,7 +355,7 @@ export function BreakdownCard({ dim, onDim, range, teamId, domain, appId }: { di
                   {keyLabel(r.key)}
                 </span>
                 <span className="mono" style={{ color: "var(--c-tx2)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                  {t("traffic.breakdownRow", { n: nf.format(r.requests), pct: r.pct.toFixed(1) })}
+                  {t("traffic.breakdownRow", { n: formatNumber(r.requests), pct: formatFixed(r.pct, 1) })}
                 </span>
               </div>
               <div aria-hidden="true" style={{ height: 6, borderRadius: 3, background: "var(--c-el)", overflow: "hidden" }}>

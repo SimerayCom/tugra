@@ -264,6 +264,7 @@ describe("the report of an update", () => {
       show({ run: { status: "running", phase: "pulling", finishedAt: null, steps: RUN.steps.slice(0, 2), current: "0.1.0" } });
       expect(await screen.findByRole("heading", { name: "Updating to 0.2.0" })).toBeInTheDocument();
       expect(document.querySelector('[data-step="pull"]')).toHaveAttribute("data-state", "active");
+      expect(screen.getByRole("progressbar", { name: "Step 3 of 5" })).toBeInTheDocument();
       vi.mocked(api.getUpdateRun).mockRejectedValue(new TypeError("Failed to fetch"));
       await vi.advanceTimersByTimeAsync(2500);
       await waitFor(() => expect(document.querySelector('[data-step="reconnect"]')).toHaveAttribute("data-state", "active"));

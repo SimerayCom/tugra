@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import apps from "../i18n/locales/en/apps.json";
-import { ackLabelKey, ackPayload, bannerWorthy, canContinue, codeText, detailVars, fmtSeconds, isTerminalPhase, moveSteps, pollInterval, splitBlockers, targetChoices, volumeProgress, warningText } from "./app-move";
+import { textAt } from "../i18n/text-at";
+import { appMoveProgress, ackLabelKey, ackPayload, bannerWorthy, canContinue, codeText, detailVars, fmtSeconds, isTerminalPhase, moveSteps, pollInterval, splitBlockers, targetChoices, volumeProgress, warningText } from "./app-move";
 import type { AppMove, MoveAckKey, MovePreflightResult } from "./types";
 
 const pf = (over: Partial<MovePreflightResult> = {}): MovePreflightResult => ({
@@ -82,7 +83,7 @@ describe("targetChoices readiness", () => {
 });
 
 describe("preflight finding texts", () => {
-  const t = (k: string, v?: Record<string, string | number>) => ((apps as unknown as Record<string, string>)[k.replace("apps.", "")] ?? k).replace(/\{(\w+)\}/g, (_m, n: string) => String(v?.[n] ?? `{${n}}`));
+  const t = (k: string, v?: Record<string, string | number>) => String(textAt(apps, k.replace("apps.", "")) ?? k).replace(/\{(\w+)\}/g, (_m, n: string) => String(v?.[n] ?? `{${n}}`));
   const text = (kind: "Blocker" | "Warn", code: string, details: Record<string, unknown>) => codeText(t, kind, code, "", detailVars(details));
 
   it("a number named fooBytes also reads as foo, in text (disk, image and version findings show real sizes)", () => {
@@ -160,29 +161,41 @@ describe("every shared move code has an i18n key", () => {
     return [...body.matchAll(/"([A-Za-z0-9_]+)"/g)].map((m) => m[1]);
   };
   const ackBlockers = [...new RegExp("APP_MOVE_ACK_BLOCKERS = \\{([\\s\\S]*?)\\}").exec(shared)![1].matchAll(/([a-z_]+):/g)].map((m) => m[1]);
-  const A = apps as unknown as Record<string, string>;
 
   it("blockers (including the acknowledgement ones)", () => {
     const codes = [...list("APP_MOVE_BLOCKER_CODES"), ...ackBlockers];
     expect(codes.length).toBeGreaterThan(30);
     expect(ackBlockers).toHaveLength(7);
-    for (const c of new Set(codes)) expect(typeof A[`moveBlocker_${c}`], `moveBlocker_${c}`).toBe("string");
+    for (const c of new Set(codes)) expect(typeof textAt(apps, `moveBlocker_${c}`), `moveBlocker_${c}`).toBe("string");
   });
   it("warnings", () => {
     const codes = list("APP_MOVE_WARNING_CODES");
     expect(codes.length).toBeGreaterThan(20);
-    for (const c of codes) expect(typeof A[`moveWarn_${c}`], `moveWarn_${c}`).toBe("string");
+    for (const c of codes) expect(typeof textAt(apps, `moveWarn_${c}`), `moveWarn_${c}`).toBe("string");
   });
   it("failure reasons", () => {
     const codes = list("APP_MOVE_FAILURE_REASONS");
     expect(codes.length).toBe(27);
-    for (const c of codes) expect(typeof A[`moveErr_${c}`], `moveErr_${c}`).toBe("string");
+    for (const c of codes) expect(typeof textAt(apps, `moveErr_${c}`), `moveErr_${c}`).toBe("string");
   });
   it("phases, acknowledgements and the deployment-trigger / rollback labels", () => {
-    for (const p of list("APP_MOVE_PHASES")) expect(typeof A[`movePhase_${p}`], `movePhase_${p}`).toBe("string");
+    for (const p of list("APP_MOVE_PHASES")) expect(typeof textAt(apps, `movePhase_${p}`), `movePhase_${p}`).toBe("string");
     const acks = list("APP_MOVE_ACKS");
     expect(acks).toHaveLength(7);
-    for (const a of acks) expect(typeof A[ackLabelKey(a as MoveAckKey).replace("apps.", "")], ackLabelKey(a as MoveAckKey)).toBe("string");
-    for (const k of ["trigger_move", "rollbackPredatesMove", "moveLockedTooltip", "moveStep_target", "moveStep_review", "moveStep_confirm", "moveStep_progress"]) expect(typeof A[k], k).toBe("string");
+    for (const a of acks) expect(typeof textAt(apps, ackLabelKey(a as MoveAckKey).replace("apps.", "")), ackLabelKey(a as MoveAckKey)).toBe("string");
+    for (const k of ["trigger_move", "rollbackPredatesMove", "moveLockedTooltip", "moveStep_target", "moveStep_review", "moveStep_confirm", "moveStep_progress"]) expect(typeof textAt(apps, k), k).toBe("string");
+  });
+});
+
+describe("appMoveProgress", () => {
+  const at = { createdAt: "2026-12-26T10:00:00Z", finishedAt: null };
+  it("reads the five steps in order", () => {
+    const p = appMoveProgress({ phase: "TRANSFERRING", failurePhase: null, ...at });
+    expect(p.items.map((i) => i.state)).toEqual(["done", "done", "running", "pending", "pending"]);
+    expect(p).toMatchObject({ total: 5, done: 2, failed: 0, over: false });
+  });
+  it("a failed move is over and stops at the step it failed in", () => {
+    const p = appMoveProgress({ phase: "FAILED", failurePhase: "DEPLOYING", ...at });
+    expect(p).toMatchObject({ done: 3, failed: 1, over: true });
   });
 });

@@ -9,10 +9,10 @@ the reference for what each cutover action does.
 
 ## What it promises (and what it does not)
 
-- **Cloudflare zone + DNS-01:** the certificate is issued on the Tugra server *before* DNS moves, so TLS is valid on
+- **Cloudflare or DigitalOcean zone + DNS-01:** the certificate is issued on the Tugra server *before* DNS moves, so TLS is valid on
   the first request after the switch. Stale resolvers keep reaching Coolify (which serves the same code) for at most
   the old TTL, or for about 60 s if you lowered it in time.
-- **Proxied (orange-cloud) records:** TTL does not apply; the origin switches at the Cloudflare edge within seconds. A
+- **Proxied (orange-cloud) records, Cloudflare only:** TTL does not apply; the origin switches at the Cloudflare edge within seconds. A
   pre-issued origin certificate is what keeps *Full (strict)* valid. Tugra keeps the record proxied and checks the
   zone's SSL mode (Flexible/Off blocks the flip; Full only warns).
 - **Zones Tugra cannot write to (manual DNS):** Tugra never touches your DNS. It prints the records and the TTL
@@ -43,22 +43,24 @@ the reference for what each cutover action does.
    (or `tugra servers dns-credential <serverId> <credentialId>`). The token is *copied* (encrypted) into the proxy's
    env file; a rotated credential does not propagate until you re-apply it. Applying recreates the proxy (seconds of
    ingress drop), so do it before traffic, never just for the cutover on a busy server. The token needs Zone:Read and
-   DNS:Edit on every zone you migrate; a token scoped per zone set is preferred. Set a **real ACME contact email**
+   DNS:Edit on every zone you migrate (at DigitalOcean: the domain scopes); a token scoped per zone set is preferred.
+   A server proves names at one provider, so hosts at another one use HTTP-01. Set a **real ACME contact email**
    (Settings) - Let's Encrypt rejects placeholders and the flip refuses while it is one.
 2. **Deploy dark.** The imported app is deployed on Tugra while DNS still points at Coolify.
 3. **`init`** - derives the hostnames (primary, aliases, compose service domains, an evidenced www/bare sibling),
-   resolves each Cloudflare zone through your team DNS credential (`--credential` to pick one) and reads the current
-   records read-only. Review: excluded/blocked hosts, `proxied`, `viaWildcard`, CAA warnings.
+   resolves each zone through your team DNS credentials (`--credential` to pick one) and reads the current
+   records read-only. A DigitalOcean domain is used only while its nameservers are DigitalOcean's; otherwise the host is
+   switched by hand. Review: excluded/blocked hosts, `proxied`, `viaWildcard`, CAA warnings.
 4. **`prepare-certs --challenge dns01`** (or `http01`) - turns on per-host DNS-01 for the app; a host the server's
    credential cannot see, or a CAA policy that forbids Let's Encrypt, is blocked. It does not deploy: **redeploy** the
    app (entries show `needsDeploy`).
 5. **`check`** - handshakes with the Tugra server's IP using each hostname as SNI and fetches the health path with
    the `Host` header (no redirects followed). A host becomes READY only when the certificate is valid for it and the
    app answers. `TRAEFIK DEFAULT CERT` means the router is not loaded or the certificate is not issued yet.
-6. **`ttl`**, then **wait at least the old TTL**. Cloudflare records are lowered (minimum 60 s); the earliest flip
+6. **`ttl`**, then **wait at least the old TTL**. Records Tugra can write are lowered (minimum 60 s); the earliest flip
    time is shown. For manual zones the panel gives the time to lower it by.
 7. **`plan`** - the exact record diff per host and the `planHash`. Read the warnings: stale AAAA deleted, CNAME
-   replaced, explicit record created for a wildcard-only host, proxied kept, TTL not waited, HTTP-01 gap.
+   replaced, A records deleted for a server that has only IPv6 (visitors without IPv6 then need a proxy in front), explicit record created for a wildcard-only host, proxied kept, TTL not waited, HTTP-01 gap.
 8. **`flip --confirm <planHash>`** - paced batches (5 hosts, 30 s apart by default; target TTL 60 s). A failed
    verification halts the run (`--no-stop-on-fail` to continue). Per host: ledger saved before the first write,
    write, read-back, three public resolvers plus the authoritative nameserver, then certificate and health through the
@@ -84,7 +86,7 @@ writes, dump Tugra back to Coolify first - there is no reverse sync.
 
 ## Seeding source certificates (optional)
 
-Only for hosts that cannot use DNS-01 (non-Cloudflare zones). Run the migrator with `--certs`: it reads the Coolify
+Only for hosts that cannot use DNS-01 (zones Tugra cannot write to). Run the migrator with `--certs`: it reads the Coolify
 proxy's `acme.json`, keeps only certificates for hostnames **the hub** lists for this op (the source never decides),
 drops the ACME account key, and uploads them over the migration token. The hub validates them (not expired, key matches
 the certificate), encrypts the private key at rest and stages it. Nothing is served until `seed-certs`: it stops the
@@ -140,6 +142,7 @@ When a run places resources on several Tugra servers or carries hosts that canno
 | `certState=default-cert` | Router not loaded (deploy the app) or certificate not issued yet; see `certError` (a Cloudflare 403 means the token does not cover the zone). |
 | `BLOCKED zone-not-covered` | The server's DNS credential cannot see this hostname's zone. |
 | `BLOCKED caa-blocks-letsencrypt` | A CAA record forbids Let's Encrypt; add `0 issue "letsencrypt.org"`. |
+| `BLOCKED no-target-ip` | The target server has no public IPv4 or IPv6 address on record. |
 | flip refused `acme-email` | The server's ACME email is missing or a placeholder. |
 | flip refused `ssl-mode-bad` | A proxied host in a zone whose SSL mode is Flexible/Off (redirect loop); set Full (strict). |
 | `CONFLICT record-changed` | A DNS record changed between the plan and the write; nothing was written for it. Re-plan. |

@@ -13,10 +13,11 @@ import { Card, EmptyState, StatusDot } from "./ui";
 import { TeamDot } from "./team-scope";
 import { Skeleton } from "./skeleton";
 import { formatStamp, formatTick, pickTimeTicks } from "./charts";
+import { formatPercent } from "../lib/format";
 
 const enc = encodeURIComponent;
 const METRIC_LABEL_KEY: Record<WallMetric, string> = { cpu: "fleet.colCpu", mem: "fleet.colMem", disk: "fleet.colDisk", net: "fleet.colNet" };
-const pctText = (v: number) => `${v.toFixed(0)}%`;
+const pctText = (v: number) => formatPercent(v);
 
 const sameCells = (a: (number | null)[], b: (number | null)[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 const sameStamps = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);

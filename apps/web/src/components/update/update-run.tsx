@@ -6,10 +6,11 @@ import { useT } from "../../i18n/provider";
 import { api, ApiError } from "../../lib/api";
 import { formatDateTime } from "../../lib/format-time";
 import type { InstanceUpdateRun, InstanceUpdateRunStatus } from "../../lib/types";
-import { UPDATE_SETTINGS_HREF, formatBytes, formatElapsed, goBackSteps, notePoints, recoverySteps, updateProgress, updateReviewHref, type ProgressState } from "../../lib/update-review";
+import { UPDATE_SETTINGS_HREF, formatBytes, formatElapsed, goBackSteps, notePoints, recoverySteps, updateProgress, updateReviewHref, updateRunProgress, type ProgressState } from "../../lib/update-review";
 import { CopyBtn } from "../copy-row";
 import { ErrorState } from "../error-state";
 import { PageHeader } from "../page-header";
+import { ProgressView } from "../progress-view";
 import { SkeletonTable } from "../skeleton";
 import { CopyBox, NoteBox, SeverityMark, type Severity } from "../status-parts";
 import { Btn, EmptyState, LinkBtn, SectionCard } from "../ui";
@@ -85,11 +86,6 @@ function Steps({ run, unreachable = false }: { run: InstanceUpdateRun; unreachab
 
 function Running({ run, unreachable }: { run: InstanceUpdateRun; unreachable: boolean }) {
   const t = useT();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const iv = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(iv);
-  }, []);
   const replacing = unreachable || run.phase === "recreating";
   return (
     <div>
@@ -98,7 +94,9 @@ function Running({ run, unreachable }: { run: InstanceUpdateRun; unreachable: bo
           <SeverityMark severity="run" label={t(unreachable ? "instanceUpdate.run.reconnecting" : "instanceUpdate.run.word.running")} />
           <span style={{ color: "var(--c-tx2)" }}>{t(unreachable ? "instanceUpdate.run.reconnectingText" : replacing ? "instanceUpdate.run.cannotCancel" : "instanceUpdate.run.canLeave")}</span>
         </div>
-        <div style={{ marginTop: 8, fontSize: 12, color: "var(--c-tx3)" }}>{t("instanceUpdate.run.elapsed", { time: formatElapsed(now - Date.parse(run.startedAt)) })}</div>
+        <div style={{ marginTop: 12 }}>
+          <ProgressView data={updateRunProgress(run, unreachable)} steps summaryOnly />
+        </div>
       </SectionCard>
       <Steps run={run} unreachable={unreachable} />
     </div>

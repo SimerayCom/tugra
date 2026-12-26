@@ -16,7 +16,7 @@ describe("BuildWaitNote", () => {
 
   it("names the server's limit, and the unreadable-memory case", () => {
     wrap(<BuildWaitNote wait={{ code: "cap", needBytes: GIB, freeBytes: 9 * GIB, running: 1, limit: 1 }} />);
-    expect(screen.getByRole("status").textContent).toBe("Waiting in the queue: this server runs at most 1 build(s) at once");
+    expect(screen.getByRole("status").textContent).toBe("Waiting in the queue: this server runs at most 1 build at once");
     cleanup();
     wrap(<BuildWaitNote wait={{ code: "unknown", needBytes: GIB, freeBytes: null, running: 1, limit: null }} />);
     expect(screen.getByRole("status").textContent).toContain("free memory could not be read");

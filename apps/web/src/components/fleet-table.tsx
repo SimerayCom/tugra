@@ -13,6 +13,7 @@ import { MeterBar } from "./meter-bar";
 import { HostIcons, hostKey } from "./host-icons";
 import { PanelChips } from "./panel-chips";
 import { Server, Cpu, MemoryStick, HardDrive, ArrowDownUp, Thermometer, Gpu, BatteryMedium, Clock, type LucideIcon } from "lucide-react";
+import { formatPercent } from "../lib/format";
 
 const TONE_COLOR: Record<string, string> = { ok: "var(--c-tx)", warn: "var(--c-am)", crit: "var(--c-r)" };
 const enc = encodeURIComponent;
@@ -146,7 +147,7 @@ const FleetRowView = memo(
         )}
         {!hidden.has("temp") && <MeterTd value={row.temp} tone={tempTone(row.temp)} text={row.temp === null ? "—" : `${row.temp.toFixed(0)}°C`} stale={row.stale} label={t("fleet.colTemp")} />}
         {!hidden.has("gpu") && <MeterTd value={row.gpuUtil} tone={metricTone(row.gpuUtil)} text={pctText(row.gpuUtil)} stale={row.stale} label={t("fleet.colGpu")} />}
-        {!hidden.has("battery") && <MeterTd value={row.battery} tone={batteryTone(row.battery, row.batteryState)} text={row.battery === null ? "—" : `${row.battery.toFixed(0)}%`} stale={row.stale} label={t("fleet.colBattery")} />}
+        {!hidden.has("battery") && <MeterTd value={row.battery} tone={batteryTone(row.battery, row.batteryState)} text={row.battery === null ? "—" : formatPercent(row.battery)} stale={row.stale} label={t("fleet.colBattery")} />}
         {!hidden.has("uptime") && <Td num className="mono" style={{ color: "var(--c-tx2)" }}>{formatUptime(s.uptimeSeconds)}</Td>}
         {!hidden.has("agent") && <Td className="mono" style={{ color: "var(--c-tx3)" }}>{s.agentVersion ?? "—"}</Td>}
         {!hidden.has("cluster") && <Td>
@@ -213,8 +214,8 @@ const FleetCardView = memo(
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 10, fontSize: 11, color: "var(--c-tx3)" }}>
           <span>{t("fleet.colNet")} <b style={{ color: "var(--c-tx2)", fontWeight: 500 }}>{row.net === null ? "—" : `${fmtBytes(row.net)}/s`}</b></span>
           {row.temp !== null && <span>{t("fleet.colTemp")} <b style={{ color: "var(--c-tx2)", fontWeight: 500 }}>{`${row.temp.toFixed(0)}°C`}</b></span>}
-          {row.gpuUtil !== null && <span>{t("fleet.colGpu")} <b style={{ color: "var(--c-tx2)", fontWeight: 500 }}>{`${row.gpuUtil.toFixed(0)}%`}</b></span>}
-          {row.battery !== null && <span>{t("fleet.colBattery")} <b style={{ color: "var(--c-tx2)", fontWeight: 500 }}>{`${row.battery.toFixed(0)}%`}</b></span>}
+          {row.gpuUtil !== null && <span>{t("fleet.colGpu")} <b style={{ color: "var(--c-tx2)", fontWeight: 500 }}>{formatPercent(row.gpuUtil)}</b></span>}
+          {row.battery !== null && <span>{t("fleet.colBattery")} <b style={{ color: "var(--c-tx2)", fontWeight: 500 }}>{formatPercent(row.battery)}</b></span>}
           <span>{t("fleet.colUptime")} <b style={{ color: "var(--c-tx2)", fontWeight: 500 }}>{formatUptime(s.uptimeSeconds)}</b></span>
           <span>{t("fleet.colAgent")} <b style={{ color: "var(--c-tx2)", fontWeight: 500 }}>{s.agentVersion ?? "—"}</b></span>
         </div>
@@ -244,7 +245,7 @@ function Gauge({ label, value, stale }: { label: string; value: number | null; s
   return (
     <div style={{ background: "var(--c-el)", borderRadius: "var(--r1)", padding: "8px 6px", textAlign: "center" }}>
       <div style={{ fontSize: 11, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: ".05em" }}>{label}</div>
-      <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: pctColor(value, stale) }}>{value === null ? "—" : `${value.toFixed(0)}%`}</div>
+      <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: pctColor(value, stale) }}>{value === null ? "—" : formatPercent(value)}</div>
     </div>
   );
 }
@@ -277,7 +278,7 @@ function SortTh({ k, label, num, icon: Icon, sortKey, sortDir, onSort }: {
   );
 }
 
-const pctText = (v: number | null) => (v === null ? "—" : `${v.toFixed(0)}%`);
+const pctText = (v: number | null) => (v === null ? "—" : formatPercent(v));
 
 /** A right-aligned table cell holding a MeterBar (bar + value). Replaces the old text-only PctTd. */
 function MeterTd({ value, tone, text, stale, label }: { value: number | null; tone: MetricTone; text: string; stale: boolean; label: string }) {

@@ -1,6 +1,8 @@
 import { serverBlock } from "./cta-readiness";
 import { formatBytes } from "./import";
+import type { ProgressData } from "../components/progress-view";
 import type { AppMove, AppMovePhase, MoveAckKey, MoveAcks, MovePreflightResult, ServerView } from "./types";
+import { formatUnit } from "./format";
 
 /** Phases in which the move is over (the banner stops polling, the lock is released). */
 export const TERMINAL_PHASES: readonly AppMovePhase[] = ["COMPLETED", "ROLLED_BACK", "FAILED"];
@@ -22,6 +24,20 @@ export function moveSteps(phase: AppMovePhase, failurePhase: AppMovePhase | null
     if (phase === "ROLLING_BACK" || phase === "ROLLED_BACK" || phase === "FAILED") return { key, state: i < reached ? ("done" as const) : i === reached ? ("failed" as const) : ("pending" as const) };
     return { key, state: i < reached ? ("done" as const) : i === reached ? ("active" as const) : ("pending" as const) };
   });
+}
+
+/** A move as shared progress data: its five steps, in order. */
+export function appMoveProgress(m: Pick<AppMove, "phase" | "failurePhase" | "createdAt" | "finishedAt">): ProgressData {
+  const items = moveSteps(m.phase, m.failurePhase).map((s) => ({ id: s.key, name: s.key, state: s.state === "active" ? ("running" as const) : s.state }));
+  return {
+    items,
+    total: items.length,
+    done: items.filter((i) => i.state === "done").length,
+    failed: items.filter((i) => i.state === "failed").length,
+    startedAt: m.createdAt,
+    finishedAt: m.finishedAt ?? undefined,
+    over: isTerminalPhase(m.phase),
+  };
 }
 
 /** 0..1 for a volume's byte bar (parts done over parts); 0 until it is packed. */
@@ -85,9 +101,9 @@ export function targetChoices(
 
 /** Seconds -> "45s" / "3m 20s" / "2h 5m". */
 export function fmtSeconds(sec: number): string {
-  if (sec < 60) return `${Math.max(0, Math.round(sec))}s`;
-  if (sec < 3600) return `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s`.replace(" 0s", "");
-  return `${Math.floor(sec / 3600)}h ${Math.round((sec % 3600) / 60)}m`.replace(" 0m", "");
+  if (sec < 60) return formatUnit(Math.max(0, Math.round(sec)), "second");
+  const [big, small, unit, sub] = sec < 3600 ? [Math.floor(sec / 60), Math.round(sec % 60), "minute", "second"] as const : [Math.floor(sec / 3600), Math.round((sec % 3600) / 60), "hour", "minute"] as const;
+  return small === 0 ? formatUnit(big, unit) : `${formatUnit(big, unit)} ${formatUnit(small, sub)}`;
 }
 
 /** The latest terminal move is worth showing on the app page for a day, or until the operator deals with it. */

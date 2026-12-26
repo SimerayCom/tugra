@@ -41,7 +41,7 @@ describe("move DNS list", () => {
   });
 
   it("TTL: 1 is automatic", () => {
-    expect([ttlLabel(1), ttlLabel(300), ttlLabel(null)]).toEqual(["auto", "300s", null]);
+    expect([ttlLabel(1, "auto"), ttlLabel(300, "auto"), ttlLabel(null, "auto")]).toEqual(["auto", "300s", null]);
   });
 });
 

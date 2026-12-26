@@ -6,7 +6,7 @@ import type { ProjectMoveCheck, ProjectMoveItemProgress, ProjectMoveView } from 
 import { api, type ProjectMoveDbPortChoice, type ProjectMovePreviewView } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { codeText, detailVars } from "../lib/app-move";
-import { MOVE_ACKS, ackBody, blockersOf, imageCarryStats, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, warningVars, splitAckBlockers, targetServers, type AckItem, type MoveAckKey } from "../lib/project-server-move";
+import { MOVE_ACKS, ackBody, blockersOf, imageCarryStats, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, projectMoveProgress, warningVars, splitAckBlockers, targetServers, type AckItem, type MoveAckKey } from "../lib/project-server-move";
 import { fmtBytes } from "../lib/fleet";
 import { formatDateTime } from "../lib/format-time";
 import { formatBytes, formatDuration } from "../lib/import";
@@ -19,6 +19,7 @@ import { ProjectMoveDbPorts } from "./project-move-db-ports";
 import { MoveRollbackReport } from "./move-rollback-report";
 import { ProjectMoveDns } from "./project-move-dns";
 import { SponsorThanks } from "./sponsor-thanks";
+import { ProgressView } from "./progress-view";
 
 const PHASE_TONE = { QUEUED: "muted", PRECHECK: "lapis", MOVING: "lapis", VERIFYING: "lapis", CUTOVER: "lapis", COMPLETED: "ok", ROLLING_BACK: "run", ROLLED_BACK: "muted", FAILED: "danger" } as const;
 const li: React.CSSProperties = { borderTop: "1px solid var(--c-bd)", padding: "8px 0", display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "center", minWidth: 0, fontSize: 13 };
@@ -174,6 +175,10 @@ function imageProgressText(t: ReturnType<typeof useT>, p: ProjectMoveItemProgres
 function Progress({ move }: { move: ProjectMoveView }) {
   const t = useT();
   const warnings = move.report?.warnings ?? [];
+  const progress = projectMoveProgress(move);
+  // going back is not counted in items moved; and once every item has arrived the hub still checks and switches
+  const undoing = move.phase === "ROLLING_BACK" || move.phase === "ROLLED_BACK";
+  const checking = moveIsActive(move) && progress.done === progress.total;
   return (
     <div data-testid="project-move-progress">
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -184,6 +189,9 @@ function Progress({ move }: { move: ProjectMoveView }) {
             {t("projectMove.failureDetail", { app: move.failureDetail.app, detail: move.failureDetail.detail })}
           </span>
         )}
+      </div>
+      <div style={{ marginTop: 8 }}>
+        <ProgressView data={progress} summaryOnly title={undoing ? t(`projectMove.phase.${move.phase}`) : undefined} indeterminate={checking || move.phase === "ROLLING_BACK"} />
       </div>
       {move.rollback && move.rollback.steps.length > 0 && <MoveRollbackReport report={move.rollback} phase={move.phase} />}
       {["QUEUED", "PRECHECK", "MOVING", "VERIFYING", "CUTOVER"].includes(move.phase) && (

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
+import type { ProjectMoveView } from "@tugra/shared";
 import { ApiError } from "./api";
-import { ackBody, blockersOf, imageCarryStats, splitAckBlockers, moveCanCancel, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, warningVars, soleServerName, targetServers } from "./project-server-move";
+import { ackBody, blockersOf, imageCarryStats, splitAckBlockers, moveCanCancel, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, projectMoveProgress, warningVars, soleServerName, targetServers } from "./project-server-move";
 
 describe("phases", () => {
   it("a move is active until it ends; cancel only before an app is cut over", () => {
@@ -124,5 +125,26 @@ describe("imageCarryStats", () => {
   it("a progress without parts or a start (a database's) has no image figures", () => {
     expect(imageCarryStats({ step: "backup", bytes: 5, total: null }, T0)).toBeNull();
     expect(imageCarryStats({ ...p(1, 4, 5), startedAt: "garbage" }, T0 + 1000)).toEqual({ pct: 25, bytesPerSec: null, etaSec: null });
+  });
+});
+
+describe("projectMoveProgress", () => {
+  const item = (name: string, phase: string) => ({ kind: "app", refId: name, name, phase }) as unknown as ProjectMoveView["items"][number];
+  const move = (phase: ProjectMoveView["phase"], items: ProjectMoveView["items"], over: { finishedAt?: string; failureDetail?: { app: string } } = {}) => ({ phase, items, createdAt: "2026-12-26T10:00:00Z", finishedAt: null, ...over });
+
+  it("counts what arrived, what moves and what waits", () => {
+    const p = projectMoveProgress(move("MOVING", [item("db", "moved"), item("web", "copying"), item("worker", "pending")]));
+    expect(p.items.map((i) => i.state)).toEqual(["done", "running", "pending"]);
+    expect(p).toMatchObject({ total: 3, done: 1, failed: 0, startedAt: "2026-12-26T10:00:00Z", over: false });
+    expect(p.finishedAt).toBeUndefined();
+  });
+  it("counts as failed only the item the failure names; the others were not reached", () => {
+    const p = projectMoveProgress(move("FAILED", [item("db", "moved"), item("web", "stopped"), item("worker", "stopped")], { finishedAt: "2026-12-26T10:05:00Z", failureDetail: { app: "web" } }));
+    expect(p.items.map((i) => i.state)).toEqual(["done", "failed", "halted"]);
+    expect(p).toMatchObject({ done: 1, failed: 1, over: true, finishedAt: "2026-12-26T10:05:00Z" });
+  });
+  it("shows no time for an undo: only the start of the move itself is known", () => {
+    expect(projectMoveProgress(move("ROLLING_BACK", [item("web", "stopped")])).startedAt).toBeUndefined();
+    expect(projectMoveProgress(move("ROLLED_BACK", [item("web", "rolled_back")], { finishedAt: "2026-12-29T10:00:00Z" })).startedAt).toBeUndefined();
   });
 });

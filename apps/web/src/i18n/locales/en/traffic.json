@@ -45,7 +45,7 @@
   "countriesDesc": "Share of requests with a known country. Requests whose country could not be determined are not included.",
   "countriesList": "Countries list",
   "mapLabel": "World map of requests by country; the Countries list has the same data",
-  "mapTooltip": "{country}: {n} requests",
+  "mapTooltip": { "one": "{country}: {n} request", "other": "{country}: {n} requests" },
   "mapTooltipNone": "{country}: no requests",
   "mapLegendFewer": "Fewer requests",
   "mapLegendMore": "More (up to {n})",

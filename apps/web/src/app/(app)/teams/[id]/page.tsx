@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Users } from "lucide-react";
 import { api, teamIconUrl } from "../../../../lib/api";
 import type { ClientAccess, Role, TeamMember, Project, TeamRole } from "../../../../lib/types";
-import { TEAM_PERMISSIONS } from "../../../../lib/types";
+import { PROJECT_ROLE_PERMISSIONS, TEAM_PERMISSIONS } from "../../../../lib/types";
 import { useT } from "../../../../i18n/provider";
 import { useToast } from "../../../../components/toast";
 import { Badge, Btn, Card, EmptyState, Spinner, Working, ActivitySpinner } from "../../../../components/ui";
@@ -15,6 +15,7 @@ import { IconBtn } from "../../../../components/icon-btn";
 import { useConfirm } from "../../../../components/confirm";
 import { IdentityCard } from "../../../../components/identity-card";
 import { MailNotConfiguredNote } from "../../../../components/mail-not-configured-note";
+import { roleLabel } from "../../../../lib/status";
 
 /** What the invite picker can hold: a built-in role, or one of the two customer-portal presets. */
 type InviteChoice = Role | "CLIENT_VIEW" | "CLIENT_DEPLOY";
@@ -133,7 +134,7 @@ export default function TeamDetailPage() {
         breadcrumb={[{ label: t("nav.teams"), href: "/teams" }, { label: team.name }]}
         title={team.name}
         accent={team.color}
-        badge={<Badge tone={isOwner ? "gold" : "muted"}>{team.role}</Badge>}
+        badge={<Badge tone={isOwner ? "gold" : "muted"}>{roleLabel(t, team.role)}</Badge>}
       />
 
       {canManage && <div style={{ marginBottom: 16 }}><MailNotConfiguredNote dismissible consequence={t("teams.inviteNoMail")} /></div>}
@@ -198,9 +199,9 @@ export default function TeamDetailPage() {
                         setRole.mutate({ userId: m.userId, assignment: builtin ? { role: v as Role } : { teamRoleId: v } });
                       }}
                     >
-                      <option value="VIEWER">VIEWER</option>
-                      <option value="ADMIN">ADMIN</option>
-                      {isOwner && <option value="OWNER">OWNER</option>}
+                      <option value="VIEWER">{roleLabel(t, "VIEWER")}</option>
+                      <option value="ADMIN">{roleLabel(t, "ADMIN")}</option>
+                      {isOwner && <option value="OWNER">{roleLabel(t, "OWNER")}</option>}
                       {m.role !== "OWNER" && (
                         <optgroup label={t("teams.clientBadge")}>
                           <option value="client:view">{t("teams.clientView")}</option>
@@ -216,15 +217,15 @@ export default function TeamDetailPage() {
                       )}
                     </select>
                   ) : (
-                    <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{m.roleName ?? m.role}</span>
+                    <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{m.roleName ?? roleLabel(t, m.role)}</span>
                   )}
                   {rolePicked !== null && <Working text={t("teams.roleSaving")} />}
                   {canManage && !lastOwner && (
                     <IconBtn label={t("common.remove")} danger loading={removeMember.isPending && removeMember.variables === m.userId} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) removeMember.mutate(m.userId); }}>×</IconBtn>
                   )}
                 </div>
-                {canManage && m.role === "VIEWER" && (!m.teamRoleId || !!m.clientAccess) && (
-                  <MemberAccessEditor teamId={id} member={m} projects={teamProjects} onSaved={refetch} />
+                {canManage && m.role === "VIEWER" && (!m.teamRoleId || !!m.clientAccess || !!m.projectScoped) && (
+                  <MemberAccessEditor key={m.teamRoleId ?? ""} teamId={id} member={m} projects={teamProjects} onSaved={refetch} />
                 )}
               </div>
             );
@@ -238,9 +239,9 @@ export default function TeamDetailPage() {
           <form onSubmit={(e) => { e.preventDefault(); invite.mutate(); }} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <input style={{ ...field, flex: 1, minWidth: 180 }} type="email" placeholder={t("teams.inviteEmail")} aria-label={t("teams.inviteEmail")} value={email} onChange={(e) => setEmail(e.target.value)} required />
             <select style={field} aria-label={t("teams.invite")} value={inviteRole} onChange={(e) => setInviteRole(e.target.value as InviteChoice)}>
-              <option value="VIEWER">VIEWER</option>
-              <option value="ADMIN">ADMIN</option>
-              {isOwner && <option value="OWNER">OWNER</option>}
+              <option value="VIEWER">{roleLabel(t, "VIEWER")}</option>
+              <option value="ADMIN">{roleLabel(t, "ADMIN")}</option>
+              {isOwner && <option value="OWNER">{roleLabel(t, "OWNER")}</option>}
               <optgroup label={t("teams.clientBadge")}>
                 <option value="CLIENT_VIEW">{t("teams.clientView")}</option>
                 <option value="CLIENT_DEPLOY">{t("teams.clientDeploy")}</option>
@@ -263,7 +264,7 @@ export default function TeamDetailPage() {
               {invitations.map((inv) => (
                 <div key={inv.id} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
                   <span style={{ flex: 1, fontSize: 13 }}>{inv.email}</span>
-                  <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{inv.clientAccess ? t("teams.clientBadge") : inv.role}</span>
+                  <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{inv.clientAccess ? t("teams.clientBadge") : roleLabel(t, inv.role)}</span>
                   <button disabled={revoke.isPending && revoke.variables === inv.id} aria-busy={(revoke.isPending && revoke.variables === inv.id) || undefined} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) revoke.mutate(inv.id); }} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx3)", fontSize: 11, cursor: "pointer", padding: "2px 8px", fontFamily: "inherit", display: "inline-flex", alignItems: "center", gap: 6 }}>{revoke.isPending && revoke.variables === inv.id && <ActivitySpinner size={10} />}{t("teams.revoke")}</button>
                 </div>
               ))}
@@ -300,16 +301,19 @@ function RolesCard({ teamId, roles, onChanged }: { teamId: string; roles: TeamRo
   const [name, setName] = useState("");
   const [perms, setPerms] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<string | null>(null); // role id being edited, or null (create)
+  const [scoped, setScoped] = useState(false); // limited to projects: chosen when the role is made, fixed after
+  const offered = scoped ? PROJECT_ROLE_PERMISSIONS : TEAM_PERMISSIONS;
 
-  const reset = () => { setName(""); setPerms(new Set()); setEditing(null); };
-  const startEdit = (r: TeamRole) => { setEditing(r.id); setName(r.name); setPerms(new Set(r.permissions)); };
+  const reset = () => { setName(""); setPerms(new Set()); setEditing(null); setScoped(false); };
+  const startEdit = (r: TeamRole) => { setEditing(r.id); setName(r.name); setPerms(new Set(r.permissions)); setScoped(!!r.projectScoped); };
+  const limit = (on: boolean) => { setScoped(on); if (on) setPerms((s) => new Set(PROJECT_ROLE_PERMISSIONS.filter((p) => s.has(p)))); };
   const toggle = (p: string) => setPerms((s) => { const n = new Set(s); n.has(p) ? n.delete(p) : n.add(p); return n; });
 
   const save = useMutation({
     mutationFn: () =>
       editing
         ? api.updateTeamRole(teamId, editing, { name: name.trim(), permissions: [...perms] })
-        : api.createTeamRole(teamId, { name: name.trim(), permissions: [...perms] }),
+        : api.createTeamRole(teamId, { name: name.trim(), permissions: [...perms], ...(scoped ? { projectScoped: true } : {}) }),
     onSuccess: () => { reset(); onChanged(); },
   });
   const del = useMutation({ mutationFn: (roleId: string) => api.deleteTeamRole(teamId, roleId), onSuccess: onChanged });
@@ -324,6 +328,7 @@ function RolesCard({ teamId, roles, onChanged }: { teamId: string; roles: TeamRo
             <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <span style={{ fontSize: 13, fontWeight: 600 }}>{r.name}</span>
               {r.portal && <Badge tone="lapis">{t("teams.clientBadge")}</Badge>}
+              {r.projectScoped && <Badge>{t("teams.projectRoleBadge")}</Badge>}
               <span style={{ flex: 1, fontSize: 11, color: "var(--c-tx3)" }}>
                 {r.portal ? t("teams.clientRoleNote") : r.permissions.length ? r.permissions.map((p) => t(`teams.perm_${p.replace(":", "_")}`)).join(", ") : t("teams.noPermissions")}
               </span>
@@ -337,8 +342,15 @@ function RolesCard({ teamId, roles, onChanged }: { teamId: string; roles: TeamRo
       <div style={{ borderTop: roles.length ? "1px solid var(--c-bd)" : "none", paddingTop: roles.length ? 12 : 0 }}>
         <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>{editing ? t("teams.editRole") : t("teams.addRole")}</div>
         <input style={{ ...field, width: "100%", marginBottom: 10, boxSizing: "border-box" }} placeholder={t("teams.roleName")} aria-label={t("teams.roleName")} value={name} onChange={(e) => setName(e.target.value)} />
+        {!editing && (
+          <label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, fontSize: 13, cursor: "pointer" }}>
+            <input type="checkbox" role="switch" checked={scoped} onChange={(e) => limit(e.target.checked)} />
+            {t("teams.projectRole")}
+          </label>
+        )}
+        {scoped && <p role="note" style={{ fontSize: 12, color: "var(--c-tx2)", margin: "0 0 10px" }}>{t("teams.projectRoleNote")}</p>}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 6, marginBottom: 12 }}>
-          {TEAM_PERMISSIONS.map((p) => (
+          {offered.map((p) => (
             <label key={p} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)", cursor: "pointer" }}>
               <input type="checkbox" checked={perms.has(p)} onChange={() => toggle(p)} />
               {t(`teams.perm_${p.replace(":", "_")}`)}
@@ -368,7 +380,8 @@ function MemberAccessEditor({
   onSaved: () => void;
 }) {
   const t = useT();
-  const [restricted, setRestricted] = useState(member.restrictedAccess);
+  const byRole = !!member.projectScoped; // the role itself is limited: there is no team-wide choice to make
+  const [restricted, setRestricted] = useState(byRole || member.restrictedAccess);
   const [selected, setSelected] = useState<Set<string>>(() => new Set(member.accessedProjects));
   const toggle = (pid: string) =>
     setSelected((prev) => {
@@ -384,13 +397,15 @@ function MemberAccessEditor({
   });
   return (
     <div style={{ marginLeft: 12, padding: "8px 12px", background: "var(--c-el)", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)" }}>
-      <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }}>
-        <input type="checkbox" checked={restricted} onChange={(e) => setRestricted(e.target.checked)} />
-        {t("teams.restrictAccess")}
-      </label>
+      {!byRole && (
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }}>
+          <input type="checkbox" checked={restricted} onChange={(e) => setRestricted(e.target.checked)} />
+          {t("teams.restrictAccess")}
+        </label>
+      )}
       {restricted && (
         <>
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 4px" }}>{t("teams.accessDesc")}</div>
+          <div style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 4px" }}>{t(byRole ? "teams.projectRoleAccess" : "teams.accessDesc")}</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 8 }}>
             {projects.length === 0 && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("teams.noProjects")}</span>}
             {projects.map((p) => (
@@ -403,6 +418,7 @@ function MemberAccessEditor({
         </>
       )}
       <Btn variant="ghost" onClick={() => save.mutate()} disabled={save.isPending}>{t("teams.saveAccess")}</Btn>
+      {save.isError && <span role="alert" style={{ fontSize: 11, color: "var(--c-r)", marginLeft: 8 }}>{(save.error as Error).message}</span>}
       {save.isSuccess && <span style={{ fontSize: 11, color: "var(--c-g)", marginLeft: 8 }}>{t("teams.accessSaved")}</span>}
     </div>
   );

@@ -8,7 +8,8 @@
     "start": "node server.mjs",
     "start:next": "next start -p 3001",
     "lint": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "i18n": "node scripts/i18n.mjs"
   },
   "dependencies": {
     "@icons-pack/react-simple-icons": "^13.13.0",

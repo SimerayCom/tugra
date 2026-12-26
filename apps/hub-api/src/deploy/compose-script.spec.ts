@@ -25,12 +25,15 @@ import { composeEnv } from "./compose-env";
 
 // A lifecycle command carries the hub's explicit dotenv (falling back to /dev/null for an app deployed before it was always written).
 const ENVF_PRE = 'TUGRA_ENVF=/etc/tugra/compose/abc/.env; [ -f "$TUGRA_ENVF" ] || TUGRA_ENVF=/dev/null';
-const opCmd = (sub: string): string => `${composeEnv()}docker compose -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.yml --env-file "$TUGRA_ENVF" ${sub}`;
+// what ends something, and the logs, reach the services of every profile; start and restart those of the published deploy
+const reach = (sub: string): string => (/^(stop|logs|down|rm)\b/.test(sub) ? "--profile '*' " : '--env-file "$TUGRA_PROF" ');
+const opCmd = (sub: string): string => `${composeEnv()}docker compose -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.yml --env-file "$TUGRA_ENVF" ${reach(sub)}${sub}`;
+const PROF_PRE = 'TUGRA_PROF=/etc/tugra/compose/abc/.profiles; [ -f "$TUGRA_PROF" ] || TUGRA_PROF=$TUGRA_ENVF';
 // A file-driven lifecycle command runs ONLY against a validated artifact (marker = the file's sha256); otherwise it acts on the
 // stack's Docker objects by their Compose labels. Both branches are in every lifecycle script.
 const GATE = `if [ -f '/etc/tugra/compose/abc/.validated' ] && [ -f '/etc/tugra/compose/abc/docker-compose.yml' ] && [ "$(sha256sum '/etc/tugra/compose/abc/docker-compose.yml' 2>/dev/null | cut -d' ' -f1)" = "$(cat '/etc/tugra/compose/abc/.validated' 2>/dev/null)" ]; then`;
 const LABELS = "docker ps -a --filter label=com.docker.compose.project.working_dir='/etc/tugra/compose/abc' --filter 'label=com.docker.compose.project=tugra_abc'";
-const op = (sub: string): string => `${ENVF_PRE}\n${GATE}\n  ${opCmd(sub)}`;
+const op = (sub: string): string => `${ENVF_PRE}\n${/^(start|restart)\b/.test(sub) ? `${PROF_PRE}\n` : ""}${GATE}\n  ${opCmd(sub)}`;
 
 // The suite is about the OTHER override features: its apps use an owner who opted in to raw sockets (no NET_RAW drop is stamped, see net-raw.ts and net-raw.spec.ts for the default path).
 const base: AppSpec = {
@@ -422,17 +425,17 @@ describe("lifecycle ops target the right compose file (pasted vs git)", () => {
   const git: AppSpec = { ...base, composeFile: null, composePath: "deploy/stack.yaml", gitUrl: "https://github.com/u/r.git", gitBranch: "main" };
 
   it("a pasted-compose app uses the stored compose dir", () => {
-    expect(buildComposeStopScript(pasted)).toContain('-f /etc/tugra/compose/abc/docker-compose.yml --env-file "$TUGRA_ENVF" stop');
+    expect(buildComposeStopScript(pasted)).toContain(`-f /etc/tugra/compose/abc/docker-compose.yml --env-file "$TUGRA_ENVF" --profile '*' stop`);
     expect(buildLogsScript(pasted)).toContain("-f /etc/tugra/compose/abc/docker-compose.yml --env-file");
     expect(buildComposeDownScript(pasted)).toContain("rm -rf /etc/tugra/compose/abc");
   });
 
   it("a git-compose app targets the clone path + removes the git working dir on down", () => {
-    expect(buildComposeStopScript(git)).toContain('-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" stop');
-    expect(buildComposeStartScript(git)).toContain('-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" start');
-    expect(buildComposeRestartScript(git)).toContain('-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" restart');
-    expect(buildLogsScript(git)).toContain('-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" logs');
-    expect(buildComposeDownScript(git)).toContain('-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" down');
+    expect(buildComposeStopScript(git)).toContain(`-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" --profile '*' stop`);
+    expect(buildComposeStartScript(git)).toContain(`-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" --profile '*' start`);
+    expect(buildComposeRestartScript(git)).toContain(`-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" --profile '*' restart`);
+    expect(buildLogsScript(git)).toContain(`-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" --profile '*' logs`);
+    expect(buildComposeDownScript(git)).toContain(`-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" --profile '*' down`);
     expect(buildComposeDownScript(git)).toContain("rm -rf /etc/tugra/compose-git/abc");
     // containers are still listed by project label (no compose file needed), unchanged for both
     expect(buildContainersScript(git)).toContain("label=com.docker.compose.project=tugra_abc");

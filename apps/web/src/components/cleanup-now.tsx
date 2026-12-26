@@ -5,10 +5,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { formatDateTime } from "../lib/format-time";
 import { formatBytes } from "../lib/import";
-import type { CleanupPreview, ServerView } from "../lib/types";
+import { runResult } from "../lib/fleet-run";
+import type { CleanupPreview, CleanupRunResult, ServerView } from "../lib/types";
 import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
-import { OpProgress } from "./progress-view";
+import { ProgressRun, useFleetJob } from "./progress-run";
 
 const panel: React.CSSProperties = { border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 12, margin: "8px 0 0", background: "var(--c-el)", fontSize: 12, color: "var(--c-tx2)" };
 const actions: React.CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 };
@@ -54,11 +55,23 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
     qc.invalidateQueries({ queryKey: ["metrics", id] });
     qc.invalidateQueries({ queryKey: ["server-events", id] });
   };
+  // The hub runs it in the background: leaving the page does not stop it, and coming back finds it again.
+  const { job, begin, forget } = useFleetJob<CleanupRunResult>(`cleanup:${id}`);
   const run = useMutation({
-    mutationFn: (approve: string | null) => (approve ? api.approveCleanup(id, approve) : api.cleanupServer(id)),
-    onSuccess: () => preview.reset(),
+    mutationFn: (approve: string | null) => api.startCleanup(id, approve ?? undefined),
+    onSuccess: (started) => {
+      begin(started);
+      preview.reset();
+    },
     onSettled: refresh,
   });
+  const cleaning = run.isPending || (!!job && !job.finishedAt);
+  const endedAt = job?.finishedAt;
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => {
+    if (endedAt) refreshRef.current();
+  }, [endedAt]);
   const dismiss = useMutation({ mutationFn: () => api.dismissCleanup(id), onSettled: refresh });
   const mode = useMutation({ mutationFn: (askFirst: boolean) => api.setCleanupConfig(id, { enabled: server.cleanupEnabled, askFirst }), onSettled: refresh });
   // The settings decide what a cleanup removes: a list shown before they changed no longer tells the truth, and the hub drops a waiting one.
@@ -87,13 +100,29 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
           run.reset();
           preview.mutate();
         }}
-        disabled={!online || run.isPending}
+        disabled={!online || cleaning}
         loading={preview.isPending}
         title={offlineTitle}
       >
-        {run.isPending ? t("servers.cleaning") : t("servers.cleanNow")}
+        {cleaning ? t("servers.cleaning") : t("servers.cleanNow")}
       </Btn>
-      {run.isPending && <OpProgress title={t("progressRun.cleanupRunning")} since={run.submittedAt} />}
+      {job && (
+        <div style={{ margin: "8px 0" }}>
+          <ProgressRun
+            job={job}
+            nameOf={() => server.name}
+            resultOf={(it) => runResult(t, "cleanup", it)}
+            title={t("progressRun.cleanupRunning")}
+            footer={
+              job.finishedAt ? (
+                <Btn variant="ghost" onClick={forget}>{t("bulk.close")}</Btn>
+              ) : (
+                <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "8px 0 0" }}>{t("progressRun.keepsRunning")}</p>
+              )
+            }
+          />
+        </div>
+      )}
       <div role="status" aria-live="polite">
         {preview.isPending && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.cleanupPreviewing")}</p>}
         {preview.isError && <p style={{ fontSize: 12, color: "var(--c-r)", margin: "6px 0 0" }}>{t("servers.cleanupPreviewFailed", { error: (preview.error as Error).message })}</p>}
@@ -102,21 +131,11 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
           <>
             {server.cleanupVolumes && <p style={{ fontSize: 12, margin: "6px 0 0", color: "var(--c-r)" }}>{t("servers.cleanConfirmVolumes")}</p>}
             <div style={actions}>
-              <Btn variant={server.cleanupVolumes ? "danger" : undefined} onClick={() => run.mutate(null)} loading={run.isPending}>{t("servers.cleanupWithoutPreview")}</Btn>
+              <Btn variant={server.cleanupVolumes ? "danger" : undefined} onClick={() => run.mutate(null)} disabled={cleaning} loading={run.isPending}>{t("servers.cleanupWithoutPreview")}</Btn>
             </div>
           </>
         )}
-        {(run.data || run.isError) && (
-          <p style={{ fontSize: 12, margin: "6px 0 0", color: !run.isError && run.data?.ok ? "var(--c-g, var(--c-tx2))" : "var(--c-r)" }}>
-            {run.isError
-              ? `${t("servers.cleanFailed")}: ${(run.error as Error).message}`
-              : run.data?.ok
-                ? run.data.reclaimed && run.data.reclaimed !== "0B"
-                  ? t("servers.cleanOk", { reclaimed: run.data.reclaimed })
-                  : t("servers.cleanOkNothing")
-                : `${t("servers.cleanFailed")}${run.data?.output ? `: ${run.data.output.slice(-200)}` : ""}`}
-          </p>
-        )}
+        {run.isError && <p style={{ fontSize: 12, margin: "6px 0 0", color: "var(--c-r)" }}>{`${t("servers.cleanFailed")}: ${(run.error as Error).message}`}</p>}
       </div>
 
       {preview.data && (
@@ -125,7 +144,7 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
           <PreviewList preview={preview.data} />
           {removesVolumes(preview.data) && <p style={{ margin: "6px 0 0", color: "var(--c-r)" }}>{t("servers.cleanConfirmVolumes")}</p>}
           <div style={actions}>
-            <Btn variant={removesVolumes(preview.data) ? "danger" : "primary"} onClick={() => run.mutate(null)} disabled={!online} loading={run.isPending}>
+            <Btn variant={removesVolumes(preview.data) ? "danger" : "primary"} onClick={() => run.mutate(null)} disabled={!online || cleaning} loading={run.isPending}>
               {t("servers.cleanupConfirm")}
             </Btn>
             <Btn variant="ghost" onClick={() => preview.reset()} disabled={run.isPending}>
@@ -141,7 +160,7 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
           <PreviewList preview={waiting} />
           {removesVolumes(waiting) && <p style={{ margin: "6px 0 0", color: "var(--c-r)" }}>{t("servers.cleanConfirmVolumes")}</p>}
           <div style={actions}>
-            <Btn variant={removesVolumes(waiting) ? "danger" : "primary"} onClick={() => run.mutate(waiting.preparedAt)} disabled={!online} loading={run.isPending} title={offlineTitle}>
+            <Btn variant={removesVolumes(waiting) ? "danger" : "primary"} onClick={() => run.mutate(waiting.preparedAt)} disabled={!online || cleaning} loading={run.isPending} title={offlineTitle}>
               {t("servers.cleanupApprove")}
             </Btn>
             <Btn variant="ghost" onClick={() => dismiss.mutate()} disabled={run.isPending} loading={dismiss.isPending}>

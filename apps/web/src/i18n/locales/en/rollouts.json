@@ -96,7 +96,7 @@
   "noCache": "Build without cache",
   "redeployNote": "Each app is redeployed from its current source (image, branch or compose). Version pinning across the fleet is coming next.",
   "preview": "Plan",
-  "previewWaves": "{n} waves: {sizes}",
+  "previewWaves": { "one": "{n} wave: {sizes}", "other": "{n} waves: {sizes}" },
   "blocked": "{n} can't join",
   "blocked_swarm_unsupported": "Swarm apps aren't supported yet",
   "blocked_ungated": "No health gate with auto-rollback (compose, or auto-rollback off)",

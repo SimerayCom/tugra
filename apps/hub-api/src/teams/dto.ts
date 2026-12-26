@@ -26,6 +26,8 @@ export type SetRoleInput = z.infer<typeof SetRoleSchema>;
 export const TeamRoleSchema = z.object({
   name: z.string().min(1).max(60),
   permissions: z.array(z.string()).default([]),
+  // Limited to the projects each member with this role is given. Set when the role is made; it cannot be changed later.
+  projectScoped: z.boolean().optional(),
 });
 export type TeamRoleInput = z.infer<typeof TeamRoleSchema>;
 

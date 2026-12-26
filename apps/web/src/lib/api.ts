@@ -9,6 +9,7 @@ import type { CoolifyChecklist, CoolifyDetect, CoolifyInventoryView } from "./co
 import type { CoolifySshRunView, SourceAgentGap } from "./coolify-ssh";
 import { HUB_UNREACHABLE_CODE, hubUnreachableMessage, isHubDownStatus, isNetworkFailure, reportHubDown } from "./hub-connection";
 import { observeServerDate } from "./clock-skew";
+import { hubErrorText } from "../i18n/active";
 import { browserTimeZone } from "./time-zone";
 import type { CampaignRunPlan, CampaignTeamPlan, CampaignView, EnvIntegrityCampaignReport, EnvIntegrityReport, EnvRepairResult, RunInPlaceView, SourceServerPlacementView, TakeoverView } from "@tugra/shared";
 import type { CampaignCreateBody, CampaignCreated } from "./campaign";
@@ -156,6 +157,7 @@ import type {
   FleetPatchCheckResult,
   FleetPatchCheckRow,
   FleetPatchApplyRow,
+  CleanupRunResult,
   FleetJob,
   FleetJobSummary,
   FleetPatchApplyResult,
@@ -431,8 +433,9 @@ export class ApiError extends Error {
 export function parseApiErrorBody(body: unknown, fallback: string): { message: string; code?: string; data?: Record<string, unknown> } {
   const obj = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
   const m = obj?.message;
-  const message = Array.isArray(m) ? m.join(", ") : typeof m === "string" ? m : fallback;
-  return { message, code: typeof obj?.code === "string" ? obj.code : undefined, data: obj };
+  const code = typeof obj?.code === "string" ? obj.code : undefined;
+  const message = hubErrorText(code, Array.isArray(m) ? m.join(", ") : typeof m === "string" ? m : fallback);
+  return { message, code, data: obj };
 }
 
 /**
@@ -630,6 +633,8 @@ export interface CutoverRunView {
   startedAt: string;
   heartbeatAt: string;
   lastError: string | null;
+  /** The hosts this run is about; absent from an older hub. */
+  hostnames?: string[];
 }
 
 export interface CutoverView {
@@ -1102,7 +1107,7 @@ export const api = {
   listTeamRoles(id: string) {
     return apiFetch<TeamRole[]>(`/teams/${id}/roles`);
   },
-  createTeamRole(id: string, input: { name: string; permissions: string[] }) {
+  createTeamRole(id: string, input: { name: string; permissions: string[]; projectScoped?: boolean }) {
     return apiFetch<TeamRole>(`/teams/${id}/roles`, { method: "POST", body: JSON.stringify(input) });
   },
   updateTeamRole(id: string, roleId: string, input: { name?: string; permissions?: string[] }) {
@@ -1298,17 +1303,11 @@ export const api = {
     return apiFetch<Application>(`/servers/${id}/adopt`, { method: "POST", body: JSON.stringify(input) });
   },
 
-  cleanupServer(id: string) {
-    return apiFetch<{ ok: boolean; reclaimed: string; output: string }>(`/servers/${id}/cleanup`, { method: "POST" });
-  },
   cleanupState(id: string) {
     return apiFetch<{ askFirst: boolean; waiting: CleanupPreview | null }>(`/servers/${id}/cleanup/state`);
   },
   cleanupPreview(id: string) {
     return apiFetch<CleanupPreview>(`/servers/${id}/cleanup/preview`, { method: "POST" });
-  },
-  approveCleanup(id: string, preparedAt: string) {
-    return apiFetch<{ ok: boolean; reclaimed: string; output: string }>(`/servers/${id}/cleanup/approve`, { method: "POST", body: JSON.stringify({ preparedAt }) });
   },
   dismissCleanup(id: string) {
     return apiFetch<{ ok: true }>(`/servers/${id}/cleanup/dismiss`, { method: "POST" });
@@ -1516,6 +1515,13 @@ export const api = {
   },
   startUpgradeAllJob(serverIds: string[], scope: PatchScope = "all") {
     return apiFetch<FleetJob<FleetPatchApplyRow>>(`/fleet/updates/apply/start`, { method: "POST", body: JSON.stringify({ serverIds, scope }) });
+  },
+  startServerScans(serverIds: string[]) {
+    return apiFetch<FleetJob>(`/fleet/scan/start`, { method: "POST", body: JSON.stringify({ serverIds }) });
+  },
+  /** Clean one server up in the background; `preparedAt` approves the preview that waits. */
+  startCleanup(serverId: string, preparedAt?: string) {
+    return apiFetch<FleetJob<CleanupRunResult>>(`/fleet/cleanup/start`, { method: "POST", body: JSON.stringify({ serverId, ...(preparedAt ? { preparedAt } : {}) }) });
   },
   listFleetJobs() {
     return apiFetch<FleetJobSummary[]>("/fleet/jobs");
@@ -3079,8 +3085,13 @@ export const api = {
   renameApiToken(id: string, name: string) {
     return apiFetch<ApiToken>(`/api-tokens/${id}`, { method: "PATCH", body: JSON.stringify({ name }) });
   },
-  rotateApiToken(id: string) {
-    return apiFetch<{ token: string; view: ApiToken }>(`/api-tokens/${id}/rotate`, { method: "POST" });
+  /** Scopes can only be taken away from a token, never added. */
+  narrowApiToken(id: string, scopes: ApiTokenScope[]) {
+    return apiFetch<ApiToken>(`/api-tokens/${id}`, { method: "PATCH", body: JSON.stringify({ scopes }) });
+  },
+  /** A new secret; with `expiresInDays` also a new expiry (null = never). */
+  rotateApiToken(id: string, expiresInDays?: number | null) {
+    return apiFetch<{ token: string; view: ApiToken }>(`/api-tokens/${id}/rotate`, { method: "POST", ...(expiresInDays === undefined ? {} : { body: JSON.stringify({ expiresInDays }) }) });
   },
   deleteApiToken(id: string) {
     return apiFetch<{ ok: true }>(`/api-tokens/${id}`, { method: "DELETE" });

@@ -1,4 +1,5 @@
 import {
+  canonicalIpv6,
   observedIp,
   isIpv6,
   isLoopbackIp,
@@ -75,6 +76,16 @@ describe("observedIp", () => {
 
   it("falls back to the peer when trusted-proxy is on but no header present", () => {
     expect(observedIp("203.0.113.7", undefined, true)).toBe("203.0.113.7");
+  });
+});
+
+describe("canonicalIpv6", () => {
+  it("writes an IPv6 address the way a resolver answers it, and leaves the rest alone", () => {
+    expect(canonicalIpv6("2A01:4F8:0:0:0:0:0:1")).toBe("2a01:4f8::1");
+    expect(canonicalIpv6("2a01:4f8::1")).toBe("2a01:4f8::1");
+    expect(canonicalIpv6("203.0.113.7")).toBe("203.0.113.7");
+    expect(canonicalIpv6("fe80::1%eth0")).toBe("fe80::1%eth0");
+    expect(canonicalIpv6("not an address")).toBe("not an address");
   });
 });
 

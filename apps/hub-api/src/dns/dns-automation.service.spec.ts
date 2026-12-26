@@ -7,6 +7,7 @@ import { CloudflareApiClient } from "../tunnel/cloudflare-api.client";
 import { SwarmProxyService } from "../clusters/swarm-proxy.service";
 import { DnsCredentialsService } from "./dns-credentials.service";
 import { DnsLookupService } from "./dns-lookup.service";
+import { DigitalOceanDnsClient } from "./digitalocean-dns.client";
 
 const APP = { id: "a1", teamId: "t1", serverId: "s1", clusterId: null as string | null, domain: null as string | null };
 const CRED = { token: "CFTOKEN", cfAccountId: null as string | null, provider: "cloudflare", teamId: "t1" };
@@ -17,7 +18,7 @@ function make(over: {
   app?: Partial<typeof APP>;
   server?: { publicIp: string | null; publicIpv6: string | null } | null;
   cred?: Partial<typeof CRED>;
-  credList?: Array<{ id: string; cfAccountId: string | null }>;
+  credList?: Array<{ id: string; cfAccountId: string | null; provider?: string }>;
   zoneName?: string;
   recordsAt?: (name: string) => Rec[];
   priorRecordIds?: Array<{ type: string; name: string; recordId: string }> | null;
@@ -56,14 +57,22 @@ function make(over: {
   const swarmProxy = { ingressInfo: jest.fn().mockResolvedValue(over.ingress ?? { replicas: 1, nodes: [] }) } as unknown as SwarmProxyService;
   const creds = {
     resolveToken: jest.fn().mockResolvedValue({ ...CRED, ...over.cred }),
-    cloudflareCredentialsForTeam: jest.fn().mockResolvedValue(over.credList ?? [{ id: "dc1", cfAccountId: null }]),
+    credentialsForTeam: jest.fn().mockResolvedValue((over.credList ?? [{ id: "dc1", cfAccountId: null }]).map((c) => ({ provider: "cloudflare", ...c }))),
   } as unknown as DnsCredentialsService;
   const lookup = {
     resolve4: over.resolve4Throws ? jest.fn().mockRejectedValue(over.resolve4Throws) : jest.fn().mockResolvedValue(over.resolve4 ?? []),
     resolve6: jest.fn().mockResolvedValue(over.resolve6 ?? []),
   } as unknown as DnsLookupService;
-  const svc = new DnsAutomationService(prisma, access, audit, cf, swarmProxy, creds, lookup);
-  return { svc, prisma, audit, access, cf, swarmProxy, creds, lookup };
+  const digitalocean = {
+    findZoneForHostname: jest.fn().mockResolvedValue({ zoneId: "example.com", zoneName: "example.com" }),
+    getZoneSslMode: jest.fn().mockResolvedValue("unknown"),
+    getZoneInfo: jest.fn().mockResolvedValue({ name: "example.com", status: "active", nameServers: ["ns1.digitalocean.com"] }),
+    listDnsRecords: jest.fn().mockResolvedValue([]),
+    createDnsRecord: jest.fn((_t, _z, r) => Promise.resolve({ recordId: "do-" + r.content })),
+    deleteDnsRecord: jest.fn().mockResolvedValue(undefined),
+  };
+  const svc = new DnsAutomationService(prisma, access, audit, cf, swarmProxy, creds, lookup, digitalocean as unknown as DigitalOceanDnsClient);
+  return { svc, prisma, audit, access, cf, swarmProxy, creds, lookup, digitalocean };
 }
 
 describe("DnsAutomationService.previewRecords", () => {
@@ -144,6 +153,21 @@ describe("DnsAutomationService.previewRecords", () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it("picks the one Cloudflare credential next to those of other providers, and the only one whatever its provider", async () => {
+    const both = make({ credList: [{ id: "do1", cfAccountId: null, provider: "digitalocean" }, { id: "dc1", cfAccountId: null }] });
+    expect((await both.svc.previewRecords("u1", "a1", { domain: "example.com" })).credentialId).toBe("dc1");
+    const only = make({ credList: [{ id: "do1", cfAccountId: null, provider: "digitalocean" }], cred: { provider: "digitalocean" } });
+    expect(await only.svc.previewRecords("u1", "a1", { domain: "example.com" })).toMatchObject({ credentialId: "do1", provider: "digitalocean", zoneId: "example.com" });
+    const two = make({ credList: [{ id: "do1", cfAccountId: null, provider: "digitalocean" }, { id: "do2", cfAccountId: null, provider: "digitalocean" }] });
+    await expect(two.svc.previewRecords("u1", "a1", { domain: "example.com" })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it("refuses a credential of a provider it has no client for", async () => {
+    const { svc, cf } = make({ cred: { provider: "route53" } });
+    await expect(svc.previewRecords("u1", "a1", { domain: "example.com", credentialId: "dc1" })).rejects.toBeInstanceOf(BadRequestException);
+    expect(cf.findZoneForHostname).not.toHaveBeenCalled();
+  });
+
   it("plans one A record per ingress node for a cluster app (round-robin), dropping private IPs", async () => {
     const { svc } = make({
       app: { clusterId: "c1" },
@@ -180,6 +204,20 @@ describe("DnsAutomationService.applyRecords", () => {
     const auditArg = (audit.log as jest.Mock).mock.calls[0][0];
     expect(JSON.stringify(auditArg)).not.toContain("CFTOKEN");
     expect(auditArg.meta).toMatchObject({ created: 2 });
+  });
+
+  it("writes to the provider of the credential and remembers it with the domain; the cleanup goes there too", async () => {
+    const { svc, prisma, cf, digitalocean } = make({
+      cred: { provider: "digitalocean" },
+      domainsForCleanup: [{ id: "d1", hostname: "example.com", dnsCredentialId: "do1", zoneId: "example.com", recordIds: [{ type: "A", name: "example.com", recordId: "77", created: true }] }],
+    });
+    await svc.applyRecords("u1", "a1", { domain: "example.com", credentialId: "do1", includeWww: false });
+    expect(digitalocean.createDnsRecord).toHaveBeenCalledWith("CFTOKEN", "example.com", expect.objectContaining({ type: "A", name: "example.com", content: "203.0.113.7", proxied: false }));
+    expect((prisma.domain.upsert as jest.Mock).mock.calls[0][0]).toMatchObject({ create: { provider: "digitalocean", zoneId: "example.com" }, update: { provider: "digitalocean" } });
+    await svc.cleanup("u1", "a1");
+    expect(digitalocean.deleteDnsRecord).toHaveBeenCalledWith("CFTOKEN", "example.com", "77");
+    expect(cf.createDnsRecord).not.toHaveBeenCalled();
+    expect(cf.deleteDnsRecord).not.toHaveBeenCalled();
   });
 
   it("persists the AUTO-PICKED credential id when none was specified", async () => {
@@ -391,13 +429,13 @@ describe("DnsAutomationService.verify", () => {
     await expect(svc.verify("u1", "a1")).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it("credentialIdsFor lists the team's Cloudflare credentials, oldest first (the move tries each for a name it has no row for)", async () => {
+  it("credentialIdsFor lists the team's DNS credentials, oldest first (the move tries each for a name it has no row for)", async () => {
     const { svc, creds } = make({ credList: [{ id: "dcA", cfAccountId: null }, { id: "dcB", cfAccountId: "acc" }] });
     await expect(svc.credentialIdsFor("t1")).resolves.toEqual(["dcA", "dcB"]);
-    expect(creds.cloudflareCredentialsForTeam).toHaveBeenCalledWith("t1");
+    expect(creds.credentialsForTeam).toHaveBeenCalledWith("t1");
   });
 
-  it("credentialInTeam: a credential counts only for its own team and only for Cloudflare", async () => {
+  it("credentialInTeam: a credential counts only for its own team", async () => {
     const { svc, creds } = make({});
     (creds.resolveToken as jest.Mock).mockResolvedValueOnce({ ...CRED, teamId: "t1", provider: "cloudflare" });
     await expect(svc.credentialInTeam("u1", "dc1", "t1")).resolves.toBe(true);

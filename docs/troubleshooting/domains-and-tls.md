@@ -133,13 +133,12 @@ certificate, and recreate the hub container (`docker compose up -d hub-api`). Ea
 at the next deploy of an app with a domain or with `POST /servers/<id>/proxy/start`; its ports are closed for a few
 seconds. Remove the line to go back to EC384, in the same way. Certificates that exist keep their key in both cases.
 
-## Cloudflare one-click DNS
+## One-click DNS
 
-For custom domains on Cloudflare, Tugra can create the records for you. v1 supports **Cloudflare only**
-(`dns/dto.ts`).
+For custom domains on Cloudflare or DigitalOcean, Tugra can create the records for you.
 
-1. Store a Cloudflare credential for the team (`POST /dns-credentials`, provider `cloudflare`, an API token that
-   can edit DNS on the zone). The token is verified against Cloudflare, encrypted, and never shown again.
+1. Store a DNS credential for the team (`POST /dns-credentials`, provider `cloudflare` or `digitalocean`, an API
+   token that can edit DNS on the zone). The token is verified with the provider, encrypted, and never shown again.
    `POST /dns-credentials/:id/test` re-checks it.
 2. Preview, which writes nothing:
 
@@ -164,12 +163,12 @@ Behavior worth knowing:
   **409** listing them. Re-run with `--overwrite` (`"overwrite": true`) only if you intend to repoint them.
   Records that already match are left alone (`noop`).
 - **Credential not found / zone not found**: with more than one credential on the team, pass
-  `--credential <id>` (`credentialId`). The token must have access to the zone that contains the domain.
+  `--credential <id>` (`credentialId`). A single Cloudflare one is still picked next to those of other providers. The token must have access to the zone that contains the domain.
 - **Scope**: auto-setup and cleanup need the `deploy` scope; a token with only `read` or `write` gets 403.
 - **Clusters**: one A record per ingress node is created, for failover.
 - **Cleanup**: `DELETE /apps/<id>/domain/dns` removes only records Tugra *created*; records that already
   existed or were repointed are left untouched. Deleting the app does this best-effort.
-- **Not on Cloudflare?** `GET /apps/<id>/domain/manual-records?domain=<d>` returns the exact records to create
+- **Another DNS provider?** `GET /apps/<id>/domain/manual-records?domain=<d>` returns the exact records to create
   by hand.
 
 ## Common fixes at a glance

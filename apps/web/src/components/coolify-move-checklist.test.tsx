@@ -206,7 +206,7 @@ describe("CoolifyMoveChecklist", () => {
     wrap(<CoolifyMoveChecklist />);
     await screen.findByTestId("shutdown-blocker-host");
     expect(screen.getByTestId("shutdown-blocker-host").textContent).toBe("2 apps, databases or services still run on the Coolify host itself. Copy them to another server first.");
-    expect(screen.getByTestId("shutdown-blocker-runs").textContent).toBe("1 campaign runs are not complete yet.");
+    expect(screen.getByTestId("shutdown-blocker-runs").textContent).toBe("1 campaign run is not complete yet.");
     expect(screen.getByTestId("shutdown-state").textContent).not.toContain("You can now shut Coolify down");
     cleanup();
     qc.clear();

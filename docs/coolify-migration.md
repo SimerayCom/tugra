@@ -212,8 +212,8 @@ migrator:
 - `--resync` — re-dump and overwrite an already-restored destination (use for the final cutover dump).
 - `--allow-insecure-http` — permit a non-loopback `http://` hub (cleartext; avoid).
 - `--certs` — **opt-in, off by default.** Also copy the Coolify proxy's Let's Encrypt certificates for the
-  hostnames of this import, for zones where Tugra cannot pre-issue a DNS-01 certificate (a non-Cloudflare
-  zone). **The certificates' private keys travel to your hub** (they are encrypted at rest and purged once
+  hostnames of this import, for zones where Tugra cannot pre-issue a DNS-01 certificate (a zone
+  at a provider it cannot write to). **The certificates' private keys travel to your hub** (they are encrypted at rest and purged once
   applied; the ACME account key is never sent). See [`runbooks/cutover.md`](runbooks/cutover.md#seeding-source-certificates-optional).
   `--proxy-container <name>` names the Coolify proxy container (default `coolify-proxy`).
 
@@ -543,14 +543,14 @@ writes are lost:
 4. **Cut over SSL and DNS with the cutover panel** (import wizard, once the import has settled), or the CLI
    `tugra import cutover <opId> ...`. It tracks every hostname through *certificate ready, DNS at source,
    switched, verified*, pre-issues the certificate on Tugra before DNS moves where it can, and switches
-   Cloudflare records in paced batches. Follow the order in the [cutover runbook](runbooks/cutover.md).
-   For a host you switch by hand (any non-Cloudflare DNS), the panel prints the exact records and the TTL
+   Cloudflare or DigitalOcean records in paced batches. Follow the order in the [cutover runbook](runbooks/cutover.md).
+   For a host you switch by hand (DNS at any other provider), the panel prints the exact records and the TTL
    guidance; `tugra apps domain <appId> <your-domain> --dry-run` remains available for single native apps.
 5. Verify the domain resolves and serves correctly, then **stop the Coolify app** (not just DNS-switch it)
    so stale-DNS clients can't keep writing to the old database and diverge. Tugra's Coolify token is
    read-only, so the panel **prints the steps** for stopping the source and never does it for you.
 
-What this does and does not promise: with a Cloudflare zone and DNS-01 the certificate is valid on the first
+What this does and does not promise: with a zone Tugra can write to and DNS-01 the certificate is valid on the first
 request after the switch; stale resolvers keep reaching Coolify for at most the old TTL (or 60 s if you lowered
 it in time). It is **not zero downtime**: a stateful app is down for the data move, and a zone Tugra cannot
 write to has a bounded gap while the certificate is issued after the switch.

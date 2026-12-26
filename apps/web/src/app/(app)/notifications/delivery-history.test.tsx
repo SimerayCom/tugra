@@ -38,8 +38,8 @@ describe("DeliveryHistory", () => {
     vi.spyOn(api, "listDeliveries").mockResolvedValue(rows as never);
     wrap(<DeliveryHistory channelId="c1" />);
     fireEvent.click(screen.getByText(/Delivery history/));
-    await waitFor(() => expect(screen.getByText("SENT")).toBeTruthy());
-    expect(screen.getByText("FAILED")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("Sent")).toBeTruthy());
+    expect(screen.getByText("Failed")).toBeTruthy();
     expect(screen.getByText("Deploy failed — blog")).toBeTruthy();
     expect(screen.getByText("Backup failed — shop")).toBeTruthy();
     expect(screen.getByText(/ECONNREFUSED/)).toBeTruthy(); // failed row error shown

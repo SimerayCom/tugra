@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { useT } from "../../../i18n/provider";
+import { LanguageSelect } from "../../../components/language-select";
 import { Card } from "../../../components/ui";
 import { TimeZoneSelect } from "../../../components/time-zone-select";
 import { api } from "../../../lib/api";
@@ -23,6 +24,7 @@ import {
   type UiStyle,
 } from "../../../lib/appearance";
 import { CUSTOM_PRESETS } from "../../../lib/theme-custom";
+import { formatPercent } from "../../../lib/format";
 
 /** One preference: a label, a hint and a wrapping row of mutually-exclusive options (a radio group). */
 function OptionGroup<T extends string>({
@@ -146,6 +148,8 @@ export function AppearanceCard() {
       <div style={{ fontWeight: 600 }}>{t("settings.appearance")}</div>
       <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 12 }}>{t("settings.appearanceDesc")}</div>
 
+      <LanguageSelect id="ap-language" label={t("common.language.title")} hint={t("common.language.hint")} style={{ padding: "14px 0", borderTop: "1px solid var(--c-bd)" }} />
+
       <OptionGroup<ThemeChoice>
         id="theme"
         label={t("settings.appearanceTheme")}
@@ -208,7 +212,7 @@ export function AppearanceCard() {
         label={t("settings.appearanceScale")}
         hint={t("settings.appearanceScaleHint")}
         value={ap.uiScale}
-        options={UI_SCALES.map((v) => ({ value: v, label: `${v}%` }))}
+        options={UI_SCALES.map((v) => ({ value: v, label: formatPercent(v) }))}
         onChange={ap.setUiScale}
       />
 

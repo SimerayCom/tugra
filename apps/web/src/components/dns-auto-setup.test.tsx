@@ -40,13 +40,38 @@ describe("DnsAutoSetup", () => {
     );
   });
 
+  it("connects a DigitalOcean account: its own token hint, no account id", async () => {
+    vi.spyOn(api, "listDnsCredentials").mockResolvedValue([]);
+    const createSpy = vi.spyOn(api, "createDnsCredential").mockResolvedValue({ ...CRED, provider: "digitalocean" } as never);
+    wrap(<DnsAutoSetup appId="a1" teamId="t1" domain="example.com" onApplied={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText("Account ID (optional)")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Account ID (optional)"), { target: { value: "acc" } });
+    fireEvent.change(screen.getByLabelText("DNS provider"), { target: { value: "digitalocean" } });
+    expect(screen.queryByLabelText("Account ID (optional)")).toBeNull();
+    expect(screen.getByText(/The domain must already be in your DigitalOcean account/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "do" } });
+    fireEvent.change(screen.getByLabelText("API token"), { target: { value: "TOKEN" } });
+    fireEvent.click(screen.getByText("Save credential"));
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith({ teamId: "t1", name: "do", provider: "digitalocean", apiToken: "TOKEN", cfAccountId: undefined }),
+    );
+  });
+
+  it("offers the team's credentials of every provider it can write to, and no other", async () => {
+    vi.spyOn(api, "listDnsCredentials").mockResolvedValue([CRED, { ...CRED, id: "dc2", name: "do", provider: "digitalocean" }, { ...CRED, id: "dc3", name: "r53", provider: "route53" }]);
+    wrap(<DnsAutoSetup appId="a1" teamId="t1" domain="example.com" onApplied={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText("cf (Cloudflare)")).toBeTruthy());
+    expect(screen.getByText("do (DigitalOcean)")).toBeTruthy();
+    expect(screen.queryByText(/r53/)).toBeNull();
+  });
+
   it("applies the auto-setup with the selected credential and fires onApplied", async () => {
     vi.spyOn(api, "listDnsCredentials").mockResolvedValue([CRED]);
     const applySpy = vi.spyOn(api, "autoSetupDomain").mockResolvedValue({ dryRun: false, hostname: "example.com", apex: true, status: "pending", records: [] } as never);
     const onApplied = vi.fn();
     wrap(<DnsAutoSetup appId="a1" teamId="t1" domain="example.com" onApplied={onApplied} />);
     // wait until the credential loads (the dropdown appears) so the buttons are enabled
-    await waitFor(() => expect(screen.getByText("Cloudflare credential")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("DNS credential")).toBeTruthy());
     fireEvent.click(screen.getByText("Set up DNS"));
     await waitFor(() =>
       expect(applySpy).toHaveBeenCalledWith("a1", { domain: "example.com", credentialId: "dc1", includeWww: true, overwrite: false }),
@@ -63,7 +88,7 @@ describe("DnsAutoSetup", () => {
       records: [{ type: "A", name: "example.com", content: "9.9.9.9", proxied: false, action: "conflict", existingId: "r1" }],
     } as never);
     wrap(<DnsAutoSetup appId="a1" teamId="t1" domain="example.com" onApplied={vi.fn()} />);
-    await waitFor(() => expect(screen.getByText("Cloudflare credential")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("DNS credential")).toBeTruthy());
     fireEvent.click(screen.getByText("Preview records"));
     await waitFor(() => expect(screen.getByText("9.9.9.9")).toBeTruthy());
     expect(screen.getByText("Overwrite records that point elsewhere")).toBeTruthy();
@@ -84,7 +109,7 @@ describe("DnsAutoSetup", () => {
       records: [{ type: "A", name: "example.com", content: "9.9.9.9", proxied: false, action: "conflict", existingId: "r1" }],
     } as never);
     const { rerender } = wrap(<DnsAutoSetup appId="a1" teamId="t1" domain="example.com" onApplied={vi.fn()} />);
-    await waitFor(() => expect(screen.getByText("Cloudflare credential")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("DNS credential")).toBeTruthy());
     fireEvent.click(screen.getByText("Preview records"));
     await waitFor(() => expect(screen.getByText("9.9.9.9")).toBeTruthy());
     fireEvent.click(screen.getByLabelText("Overwrite records that point elsewhere"));
@@ -103,7 +128,7 @@ describe("DnsAutoSetup", () => {
   it("shows no wildcard link when no serverId is given", async () => {
     vi.spyOn(api, "listDnsCredentials").mockResolvedValue([CRED]);
     wrap(<DnsAutoSetup appId="a1" teamId="t1" domain="example.com" onApplied={vi.fn()} />);
-    await waitFor(() => expect(screen.getByText("Cloudflare credential")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("DNS credential")).toBeTruthy());
     expect(screen.queryByRole("link", { name: /wildcard/i })).toBeNull();
   });
 
@@ -114,8 +139,8 @@ describe("DnsAutoSetup", () => {
       records: [{ type: "A", name: "example.com", content: "203.0.113.7" }],
     });
     wrap(<DnsAutoSetup appId="a1" teamId="t1" domain="example.com" onApplied={vi.fn()} />);
-    await waitFor(() => expect(screen.getByText("Not using Cloudflare? Set up manually")).toBeTruthy());
-    fireEvent.click(screen.getByText("Not using Cloudflare? Set up manually"));
+    await waitFor(() => expect(screen.getByText("Another DNS provider? Set up manually")).toBeTruthy());
+    fireEvent.click(screen.getByText("Another DNS provider? Set up manually"));
     await waitFor(() => expect(manualSpy).toHaveBeenCalledWith("a1", "example.com", true));
     await waitFor(() => expect(screen.getByText("203.0.113.7")).toBeTruthy());
   });

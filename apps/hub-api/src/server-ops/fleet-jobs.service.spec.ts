@@ -1,9 +1,13 @@
 import { NotFoundException } from "@nestjs/common";
-import { FleetJobsService } from "./fleet-jobs.service";
+import { FleetJobsService, JOB_STALE_MS, type FleetJob } from "./fleet-jobs.service";
 
 function memRedis() {
   const m = new Map<string, string>();
-  return { set: async (k: string, v: string) => void m.set(k, v), get: async (k: string) => m.get(k) ?? null };
+  return {
+    set: async (k: string, v: string) => void m.set(k, v),
+    get: async (k: string) => m.get(k) ?? null,
+    compareAndSet: async (k: string, expected: string | null, next: string) => (m.get(k) ?? null) === expected && !!m.set(k, next),
+  };
 }
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -106,5 +110,125 @@ describe("FleetJobsService list", () => {
     await redis.sadd("fleet:jobs:user:u1", "gone");
     expect(await svc.list("u1")).toEqual([]);
     expect(await redis.smembers("fleet:jobs:user:u1")).toEqual([]);
+  });
+});
+
+describe("FleetJobsService live log", () => {
+  it("keeps what the operation printed on its server's line, with secret-looking values masked also when they arrive in two pieces", async () => {
+    const svc = new FleetJobsService(memRedis() as never);
+    const job = await svc.start({
+      kind: "t", userId: "u1", targets: ["a", "b"], skipped: [], limit: 1,
+      run: async (id, line) => {
+        if (id === "b") return 1;
+        line.log("removing image one\nDB_PASSWORD=hun");
+        line.log("ter2pass\ndone\n");
+        return 1;
+      },
+    });
+    await tick();
+    const [a, b] = (await svc.get("u1", job.id)).items;
+    expect(a.log).toContain("removing image one\n");
+    expect(a.log).toContain("done\n");
+    expect(a.log).not.toContain("hunter2pass");
+    expect(a.log).not.toContain("hun");
+    expect(b.log).toBeUndefined();
+  });
+
+  it("shows only the end of a long output and never starts in the middle of a line", async () => {
+    const svc = new FleetJobsService(memRedis() as never);
+    const job = await svc.start({
+      kind: "t", userId: "u1", targets: ["a"], skipped: [], limit: 1,
+      run: async (_id, line) => { for (let i = 0; i < 3000; i++) line.log(`line ${i} end\n`); },
+    });
+    await tick();
+    const log = (await svc.get("u1", job.id)).items[0].log!;
+    expect(log.length).toBeLessThanOrEqual(8192);
+    expect(log).toMatch(/^line \d+ end\n/);
+    expect(log.endsWith("line 2999 end\n")).toBe(true);
+  });
+
+  it("writes the log while the operation still runs", async () => {
+    jest.useFakeTimers();
+    try {
+      const svc = new FleetJobsService(memRedis() as never);
+      const job = await svc.start({ kind: "t", userId: "u1", targets: ["a"], skipped: [], limit: 1, run: async (_id, line) => { line.log("step one\n"); await new Promise(() => undefined); } });
+      await jest.advanceTimersByTimeAsync(1_100);
+      expect((await svc.get("u1", job.id)).items[0]).toMatchObject({ state: "running", log: "step one\n" });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe("FleetJobsService after a hub restart", () => {
+  const stored = (over: Partial<FleetJob>): FleetJob => ({
+    id: "j1", kind: "t", userId: "u1", createdAt: "2026-01-01T00:00:00.000Z", total: 3, done: 1, failed: 0, skipped: [],
+    items: [{ serverId: "a", state: "done" }, { serverId: "b", state: "running" }, { serverId: "c", state: "pending" }],
+    ...over,
+  });
+  const read = async (job: FleetJob) => {
+    const redis = memRedis();
+    await redis.set("fleet:job:j1", JSON.stringify(job));
+    return { job: await new FleetJobsService(redis as never).get("u1", "j1"), kept: JSON.parse((await redis.get("fleet:job:j1"))!) as FleetJob };
+  };
+
+  it("ends a job whose beat stands still: the running server is unknown and failed, the waiting one was not touched", async () => {
+    const beatAt = new Date(Date.now() - JOB_STALE_MS - 1_000).toISOString();
+    const { job, kept } = await read(stored({ beatAt }));
+    expect(job.items.map((i) => i.state)).toEqual(["done", "failed", "halted"]);
+    expect(job).toMatchObject({ done: 2, failed: 1, finishedAt: beatAt, haltedReason: expect.stringContaining("restarted") });
+    expect(kept.finishedAt).toBe(beatAt);
+  });
+
+  it("is ended and recorded once, also when two readers find it together; what was never touched is not recorded", async () => {
+    const redis = memRedis();
+    await redis.set("fleet:job:j1", JSON.stringify(stored({})));
+    const log = jest.fn().mockResolvedValue(undefined);
+    const svc = new FleetJobsService(redis as never, { log } as never);
+    const [one, two] = await Promise.all([svc.get("u1", "j1"), svc.get("u1", "j1")]);
+    expect(one).toEqual(two);
+    expect(log.mock.calls.map(([e]) => e.target)).toEqual(["a", "b"]);
+  });
+
+  it("a job from a hub that wrote no beat is judged by its start", async () => {
+    expect((await read(stored({}))).job.finishedAt).toBeDefined();
+  });
+
+  it("leaves a job that is still driven, and a finished one, alone", async () => {
+    expect((await read(stored({ beatAt: new Date().toISOString() }))).job.finishedAt).toBeUndefined();
+    const done = stored({ finishedAt: "2026-01-01T00:01:00.000Z" });
+    expect((await read(done)).job).toEqual(done);
+  });
+
+  it("a long run keeps beating", async () => {
+    jest.useFakeTimers();
+    try {
+      const svc = new FleetJobsService(memRedis() as never);
+      const job = await svc.start({ kind: "t", userId: "u1", targets: ["a"], skipped: [], limit: 1, run: () => new Promise(() => undefined) });
+      await jest.advanceTimersByTimeAsync(JOB_STALE_MS * 3);
+      expect((await svc.get("u1", job.id)).items[0].state).toBe("running");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe("FleetJobsService outcome", () => {
+  it("leaves one line per server in the audit log, without results or output", async () => {
+    const log = jest.fn().mockResolvedValue(undefined);
+    const svc = new FleetJobsService(memRedis() as never, { log } as never);
+    await svc.start({ kind: "cleanup", userId: "u1", targets: ["a", "b"], skipped: [], limit: 2, run: async (id, line) => { line.log("x\n"); return { ok: id === "a" }; }, failed: (r) => !r.ok });
+    await tick();
+    expect(log.mock.calls.map(([e]) => e)).toEqual([
+      { actor: "u1", action: "fleet.job.finished", target: "a", meta: { job: expect.any(String), kind: "cleanup", ok: true } },
+      { actor: "u1", action: "fleet.job.finished", target: "b", meta: { job: expect.any(String), kind: "cleanup", ok: false } },
+    ]);
+  });
+
+  it("a run is finished also when the audit log cannot be written", async () => {
+    const svc = new FleetJobsService(memRedis() as never, { log: jest.fn().mockRejectedValue(new Error("db")) } as never);
+    const job = await svc.start({ kind: "t", userId: "u1", targets: ["a"], skipped: [], limit: 1, run: async () => 1 });
+    await tick();
+    expect((await svc.get("u1", job.id)).finishedAt).toBeDefined();
   });
 });

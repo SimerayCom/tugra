@@ -138,7 +138,8 @@ export function buildComposeGitRenderScript(app: AppSpec): string {
   // With no chosen path the file is found in the checkout and rendered by the same command an explicit path gets.
   const discover = isAutoComposePath(app.composePath);
   const { lines, envPath, prefix, mlFlags, fits } = cloneAndEnvSteps(app, composeFileArg(app), discover);
-  const render = (fileWord: string | null) => `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone, file: composeFileArg(app), fileWord })})`;
+  // `|| ...`: with `set -e` a failed render would end the script before it says so
+  const render = (fileWord: string | null) => `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone, file: composeFileArg(app), fileWord })}) || TUGRA_RENDERED=""`;
   lines.push(
     ...RENDER_IMAGE_PRELUDE,
     discover ? forFoundComposeFile(render) : render(null),
@@ -189,7 +190,7 @@ export function buildComposeGitUpScript(
   lines.push(
     ...(found ? [`echo ${shq(composeFileNote(found))}`] : []),
     ...RENDER_IMAGE_PRELUDE,
-    `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone: composeGitCloneDir(app), file: source })})`,
+    `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone: composeGitCloneDir(app), file: source })}) || { echo "TUGRA: docker compose could not render ${sayName(source)} again"; exit 1; }`,
     `TUGRA_SHA=$(printf %s "$TUGRA_RENDERED" | sha256sum | cut -d' ' -f1)`,
     // TOCTOU lock: the repo must still render to exactly what the hub validated. A mismatch means the branch
     // moved (or the render was non-deterministic) between validation and run → refuse rather than run unvetted.

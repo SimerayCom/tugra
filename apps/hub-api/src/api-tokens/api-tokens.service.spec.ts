@@ -120,6 +120,24 @@ describe("ApiTokensService", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it("rotate with a new expiry renews an expired token, and null takes the expiry away", async () => {
+    const { svc, update } = withToken({ id: "t1", userId: "u1", scopes: ["read"], expiresAt: new Date(Date.now() - 1000) });
+    const before = Date.now();
+    const res = await svc.rotate("u1", "t1", { expiresInDays: 30 });
+    const data = update.mock.calls[0][0].data;
+    expect(data.tokenHash).toBe(hashToken(res.token)); // the expired secret never comes back to life
+    expect(data.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 30 * 86400_000);
+    expect(data).not.toHaveProperty("scopes");
+    await svc.rotate("u1", "t1", { expiresInDays: null });
+    expect(update.mock.calls[1][0].data.expiresAt).toBeNull();
+  });
+
+  it("rotate leaves the expiry alone when none is given", async () => {
+    const { svc, update } = withToken({ id: "t1", userId: "u1", scopes: ["read"], expiresAt: new Date(Date.now() + 86400_000) });
+    await svc.rotate("u1", "t1");
+    expect(update.mock.calls[0][0].data).not.toHaveProperty("expiresAt");
+  });
+
   it("update de-duplicates scopes before storing", async () => {
     const { svc, update } = withToken({ id: "t1", userId: "u1", scopes: ["read", "write"] });
     await svc.update("u1", "t1", { scopes: ["read", "read", "write"] });
@@ -256,6 +274,13 @@ describe("ApiTokensService: a token limited to one project", () => {
     await expect(svc.update("u1", "t1", { scopes: ["read", "admin"] })).rejects.toThrow(/widen/);
     await svc.update("u1", "t1", { scopes: ["read"] });
     expect(update.mock.calls.at(-1)![0].data).toEqual({ projectScopes: ["read"] });
+  });
+
+  it("is not renewed when its owner can no longer open the project", async () => {
+    const { svc, update } = mk({});
+    (access.requireProjectAccess as jest.Mock).mockRejectedValueOnce(new ForbiddenException("not granted"));
+    await expect(svc.rotate("u1", "t1", { expiresInDays: 30 })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("a new secret keeps the limit", async () => {

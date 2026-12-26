@@ -15,6 +15,7 @@ import { CoolifySide } from "./coolify-side";
 import { EnvIntegrityPanel } from "./env-integrity";
 import { takeoverErrorText } from "./takeover-error";
 import { exactImageText } from "./exact-image-text";
+import { OpProgress } from "../progress-view";
 
 type T = ReturnType<typeof useT>;
 
@@ -40,6 +41,7 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
     refetchInterval: (query) => pollMs(current(query.state.data ?? [])),
   });
   const view = current(q.data ?? []);
+  const doing = view?.phase ?? (view?.status === "SWAPPING" ? { code: "switching" as const, name: undefined, count: undefined } : view?.status === "GIVING_BACK" ? { code: "giving-back" as const, name: undefined, count: undefined } : null);
   // The owner's choice of apps to rebuild with Tugra; until something is chosen, what a planned takeover already says
   const [chosen, setChosen] = useState<string[] | null>(null);
   // Apps that share writable data with Coolify's copy cannot be rebuilt beside it: said at the choice (from an earlier plan, or a refusal already seen here), never ticked
@@ -105,6 +107,8 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
             {view.failureCode && <span role="alert" style={{ fontSize: 12, color: "var(--c-r)" }}>{t(`coolifyInPlace.failure.${view.failureCode}`)}</span>}
           </div>
           <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t(`coolifyInPlace.hint.${view.status === "FAILED" && view.reversed ? "FAILED_REVERSED" : view.status}`)}</p>
+          {/* the hub says what it is doing, not since when */}
+          {doing && <OpProgress title={t(`inPlaceRun.phase.${doing.code}`, { name: doing.name ?? "", count: doing.count ?? 0 })} since={null} />}
           <CoolifySide side={view.coolifySide} status={view.status} />
           {view.runId && (
             <p data-testid="takeover-owned-by-run" role="note" style={{ margin: 0, fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>

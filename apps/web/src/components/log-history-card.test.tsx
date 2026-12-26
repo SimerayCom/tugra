@@ -69,6 +69,14 @@ describe("LogHistoryCard", () => {
     expect(screen.getByRole("region", { name: "Log lines" }).style.getPropertyValue("--c-g")).toBe("#34c759");
   });
 
+  it("a deployment that still works turns, a finished one keeps its mark", async () => {
+    vi.spyOn(api, "searchAppLogs").mockResolvedValue(answer({ deployments: [{ ...bad, status: "RUNNING" }, live] }));
+    show();
+    const running = await screen.findByRole("region", { name: /Deployment a41c9e2/ });
+    expect(within(running).getByTestId("activity-spinner")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: /Deployment b52d0f3/ })).queryByTestId("activity-spinner")).toBeNull();
+  });
+
   it("opens the lines around a match, of the app and of a build", async () => {
     vi.spyOn(api, "searchAppLogs").mockResolvedValue(answer());
     const around = vi.spyOn(api, "getAppLogContext").mockResolvedValue({ lines: ["before it", "the line", "after it"], match: 1 });

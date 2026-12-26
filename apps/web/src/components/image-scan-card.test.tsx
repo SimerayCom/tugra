@@ -75,6 +75,6 @@ describe("ImageScanFleetCard", () => {
     expect((await screen.findByRole("link", { name: "shop" })).getAttribute("href")).toBe("/apps/1");
     expect(screen.getByText("2 Critical")).toBeTruthy();
     expect(screen.queryByText("blog")).toBeNull();
-    expect(screen.getByText("1 apps could not be fully checked")).toBeTruthy();
+    expect(screen.getByText("1 app could not be fully checked")).toBeTruthy();
   });
 });

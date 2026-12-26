@@ -1,6 +1,7 @@
 {
   "progress": "{done} of {total} done",
   "finished": "Finished: {done} of {total}",
+  "step": "Step {n} of {total}",
   "running": "{n} running",
   "failed": "{n} failed",
   "skipped": "{n} skipped (no access)",
@@ -12,7 +13,7 @@
   "newRun": "Start a new run",
   "keepsRunning": "This keeps running in the hub if you close this window or leave the page; open it again to see where it is.",
   "hubBusy": "The panel could not reach the hub just now (it may be restarting or busy). Nothing was lost: try again in a moment.",
-  "patchSummary": "{updates} package updates pending in total; {reboot} server(s) need a reboot.",
+  "patchSummary": "Package updates pending in total: {updates}. Servers that need a reboot: {reboot}.",
   "state_halted": "Not started (the run stopped)",
   "canary": "Canary",
   "stage": "Group {n}",
@@ -24,13 +25,16 @@
   "backupRunning": "Backup running",
   "restoreRunning": "Restore running",
   "scanned": "Scanned",
-  "scanStaysOpen": "Keep this page open: the scan stops if you leave it.",
-  "runsTitle": "Your fleet runs from the last day",
+  "runsTitle": "Your fleet runs from the last week",
+  "openRuns": "Open",
+  "moreRuns": "and {n} more",
   "show": "Show",
   "hide": "Hide",
   "showRun": "Show run: {name}",
   "hideRun": "Hide run: {name}",
   "runGone": "This run is no longer available.",
   "kind_patch-check": "Check for OS updates",
-  "kind_patch-apply": "Install OS updates"
+  "kind_patch-apply": "Install OS updates",
+  "kind_server-scan": "Scan servers",
+  "kind_cleanup": "Clean up a server"
 }

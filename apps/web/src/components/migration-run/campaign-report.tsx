@@ -7,7 +7,7 @@ import { api } from "../../lib/api";
 import { useT } from "../../i18n/provider";
 import { formatDuration } from "../../lib/import";
 import { CAMPAIGN_REPORT_RUN_CAP, CAMPAIGN_ROLLUP_LIMIT, STEP_TITLE_KEY, buildCampaignReport, codeText, errorText, runListRefetchInterval, runRefetchInterval, validCampaign } from "../../lib/migration-run";
-import { campaignCancellable, campaignHeadline, campaignTitle, isGeneratedLabel, waveRanks } from "../../lib/campaign";
+import { campaignCancellable, campaignHeadline, campaignProgress, campaignTitle, isGeneratedLabel, standingOf, waveRanks } from "../../lib/campaign";
 import { needsYou } from "../../lib/run-stepper";
 import type { MigrationRunReport, MigrationRunSummary, MigrationRunView } from "../../lib/types";
 import { useTeamContext } from "../team-scope";
@@ -19,6 +19,7 @@ import { useToast } from "../toast";
 import { NeedsYouList, WaveRow, runName } from "./campaign-progress";
 import { EnvIntegrityFleet } from "../coolify-inplace/env-integrity";
 import { TypedConfirmDialog } from "./typed-confirm";
+import { ProgressView } from "../progress-view";
 import { runQueryKey } from "./use-run-actions";
 import { formatDateTime } from "../../lib/format-time";
 
@@ -232,6 +233,7 @@ export function CampaignReport({ campaign }: { campaign: string }) {
           <SectionCard title={t(headTitle, headParams)} style={{ marginBottom: 0 }}>
             <div data-testid="campaign-headline" data-kind={h.kind} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <p style={{ margin: 0, fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t(headSub, headParams)}</p>
+              {h.total > 1 && <ProgressView data={campaignProgress(standingOf(views, runs), h.kind === "cancelled" ? 0 : h.total)} summaryOnly />}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                 {h.action && startable.length > 0 && (
                   <Btn onClick={() => start.mutate()} loading={start.isPending} style={{ minHeight: 44, flex: "1 1 220px" }}>

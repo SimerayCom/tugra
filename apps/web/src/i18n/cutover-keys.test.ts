@@ -6,6 +6,7 @@ import servers from "./locales/en/servers.json";
 import apps from "./locales/en/apps.json";
 import en from "./locales/en";
 import { STATE_KEY, DNS_KEY, CERT_KEY, BLOCK_KEY, WARN_KEY } from "../lib/cutover";
+import { textAt } from "./text-at";
 
 const SRC = path.resolve(__dirname, "..");
 
@@ -19,9 +20,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 const sources = walk(SRC).map((f) => ({ f, src: readFileSync(f, "utf8") }));
 
-function lookup(tree: unknown, dotted: string): unknown {
-  return dotted.split(".").reduce<unknown>((n, k) => (n && typeof n === "object" ? (n as Record<string, unknown>)[k] : undefined), tree);
-}
+const lookup = textAt;
 function leaves(o: Record<string, unknown>, prefix = ""): Array<[string, unknown]> {
   return Object.entries(o).flatMap(([k, v]) => (v && typeof v === "object" ? leaves(v as Record<string, unknown>, `${prefix}${k}.`) : [[`${prefix}${k}`, v] as [string, unknown]]));
 }
@@ -56,7 +55,7 @@ describe("SSL/DNS cutover i18n coverage", () => {
     const dns = "source target mixed proxied tunnel unknown".split(" ");
     const certs = "unknown pending ready default-cert untrusted wrong-host expired error".split(" ");
     const blocks = "cluster-app tunnel-routed generated-host counterpart-not-served zone-not-covered no-dns-credential caa-blocks-letsencrypt record-changed record-changed-since-flip data-not-done no-target-ip app-closed".split(" ");
-    const warns = "stale-aaaa-deleted cname-replaced wildcard-explicit-record surplus-a-deleted proxied-kept proxied-dropped ttl-not-waited http01-gap stateful caa coverage-unverified health-pre-existing ssl-mode-weak ssl-mode-unknown ssl-mode-bad".split(" ");
+    const warns = "stale-aaaa-deleted cname-replaced wildcard-explicit-record surplus-a-deleted stale-a-deleted ipv6-only manual-dns zone-not-delegated proxied-kept proxied-dropped ttl-not-waited http01-gap stateful caa coverage-unverified health-pre-existing ssl-mode-weak ssl-mode-unknown ssl-mode-bad".split(" ");
     for (const [map, codes] of [[STATE_KEY, states], [DNS_KEY, dns], [CERT_KEY, certs], [BLOCK_KEY, blocks], [WARN_KEY, warns]] as const) {
       for (const c of codes) expect(typeof lookup(en, map[c] ?? "missing"), c).toBe("string");
     }

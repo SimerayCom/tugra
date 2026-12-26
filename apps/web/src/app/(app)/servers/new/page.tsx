@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../../../lib/api";
+import { roleLabel } from "../../../../lib/status";
 import { useT } from "../../../../i18n/provider";
 import { BackLink, Btn } from "../../../../components/ui";
 import { Field, Select, TextInput, fieldStyle } from "../../../../components/form";
@@ -96,7 +97,7 @@ function ManualForm() {
         <TextInput value={name} onChange={(e) => setName(e.target.value)} placeholder={t("servers.namePlaceholder")} />
       </Field>
       <Field label={t("common.team")}>
-        <TeamPicker value={teamId} onChange={setTeamId} autoSelectFirst required teams={teams.map((tm) => ({ id: tm.id, name: `${tm.name} (${tm.role})` }))} />
+        <TeamPicker value={teamId} onChange={setTeamId} autoSelectFirst required teams={teams.map((tm) => ({ id: tm.id, name: `${tm.name} (${roleLabel(t, tm.role)})` }))} />
       </Field>
       {err && <div style={{ color: "var(--c-r)", fontSize: 13 }}>{err}</div>}
       <div><Btn type="submit" disabled={busy}>{busy ? "…" : t("servers.create")}</Btn></div>
@@ -168,7 +169,7 @@ function BulkForm() {
       </Field>
       <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: -6 }}>{t("servers.bulkNamesHint", { n: unique.length })}</div>
       <Field label={t("common.team")}>
-        <TeamPicker value={teamId} onChange={setTeamId} autoSelectFirst required teams={teams.map((tm) => ({ id: tm.id, name: `${tm.name} (${tm.role})` }))} />
+        <TeamPicker value={teamId} onChange={setTeamId} autoSelectFirst required teams={teams.map((tm) => ({ id: tm.id, name: `${tm.name} (${roleLabel(t, tm.role)})` }))} />
       </Field>
       {err && <div style={{ color: "var(--c-r)", fontSize: 13 }}>{err}</div>}
       <div><Btn type="submit" disabled={busy || unique.length === 0 || !teamId}>{busy ? "…" : t("servers.bulkCreate", { n: unique.length })}</Btn></div>
@@ -211,7 +212,7 @@ function CloudForm() {
         <TextInput id="cloud-name" value={name} onChange={(e) => setName(e.target.value)} required />
       </Field>
       <Field label={t("common.team")}>
-        <TeamPicker value={teamId} onChange={(v) => { setTeamId(v); setCredentialId(""); }} autoSelectFirst required teams={teams.map((tm) => ({ id: tm.id, name: `${tm.name} (${tm.role})` }))} />
+        <TeamPicker value={teamId} onChange={(v) => { setTeamId(v); setCredentialId(""); }} autoSelectFirst required teams={teams.map((tm) => ({ id: tm.id, name: `${tm.name} (${roleLabel(t, tm.role)})` }))} />
       </Field>
       {teamCreds.length === 0 ? (
         <div style={{ fontSize: 13, color: "var(--c-tx3)" }}>

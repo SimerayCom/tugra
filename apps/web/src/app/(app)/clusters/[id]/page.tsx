@@ -9,6 +9,7 @@ import { api } from "../../../../lib/api";
 import { clickedInteractive } from "../../../../lib/row-nav";
 import { useT } from "../../../../i18n/provider";
 import { Btn, Card, Spinner } from "../../../../components/ui";
+import { OpProgress } from "../../../../components/progress-view";
 import { ErrorState } from "../../../../components/error-state";
 import { Modal } from "../../../../components/modal";
 import { TextInput } from "../../../../components/form";
@@ -17,6 +18,7 @@ import { useToast } from "../../../../components/toast";
 import { BulkRunModal } from "../../../../components/bulk-run-modal";
 import { NodeLabelsEditor } from "../../../../components/node-labels-editor";
 import type { ClusterDetail, SwarmStatus, SwarmView } from "../../../../lib/types";
+import { statusLabel } from "../../../../lib/status";
 
 const SWARM_COLOR: Record<SwarmStatus, string> = {
   NONE: "var(--c-tx3)",
@@ -194,7 +196,7 @@ export default function ClusterDetailPage() {
                 <span style={{ width: 8, height: 8, borderRadius: 999, background: s.status === "ONLINE" ? "var(--c-g)" : s.status === "OFFLINE" ? "var(--c-r)" : "var(--c-am)" }} />
                 <Link href={`/servers/${s.id}`} style={{ fontWeight: 600, fontSize: 13, color: "inherit", textDecoration: "none" }}>{s.name}</Link>
                 {s.publicIp && <span className="mono" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{s.publicIp}</span>}
-                <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{s.status}</span>
+                <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{statusLabel(t, s.status)}</span>
               </div>
             ))}
           </div>
@@ -283,7 +285,7 @@ export default function ClusterDetailPage() {
                     </span>
                   )}
                   {n.swarmError && <span style={{ fontSize: 12, color: "var(--c-r)" }}>{n.swarmError}</span>}
-                  <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{n.status}</span>
+                  <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{statusLabel(t, n.status)}</span>
                   {cluster.canWrite && n.swarmRole === "MANAGER" && n.serverId !== swarm.managerServerId && managerCount > 1 && (
                     <Btn
                       variant="ghost"
@@ -415,7 +417,7 @@ function ManageMembersModal({ cluster, onClose }: { cluster: ClusterDetail; onCl
           <label key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", padding: "6px 8px", borderRadius: "var(--r1)", fontSize: 13 }}>
             <input type="checkbox" checked={selected.has(s.id)} onChange={() => toggle(s.id)} style={{ accentColor: "var(--c-a)" }} />
             <span style={{ fontWeight: 600 }}>{s.name}</span>
-            <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{s.status}</span>
+            <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--c-tx3)" }}>{statusLabel(t, s.status)}</span>
           </label>
         ))}
       </div>
@@ -508,6 +510,7 @@ function FormSwarmModal({ cluster, onClose }: { cluster: ClusterDetail; onClose:
       </div>
       <div style={{ fontSize: 11, color: "var(--c-am)", marginTop: 10 }}>{t("clusters.swarmPortsWarn")}</div>
       {form.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{form.error instanceof Error ? form.error.message : t("clusters.swarmActionFailed")}</div>}
+      {form.isPending && <OpProgress title={t("clusters.formingSwarm")} />}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
         <Btn variant="ghost" onClick={onClose}>{t("common.cancel")}</Btn>
         <Btn onClick={() => form.mutate()} loading={form.isPending} disabled={!managerServerId}>{form.isPending ? t("clusters.formingSwarm") : t("clusters.formSwarm")}</Btn>
@@ -547,6 +550,7 @@ function AddNodeModal({ cluster, swarm, onClose }: { cluster: ClusterDetail; swa
         ))}
       </select>
       {join.isError && <div style={{ color: "var(--c-r)", fontSize: 12, marginTop: 8 }}>{join.error instanceof Error ? join.error.message : t("clusters.addNodeFailed")}</div>}
+      {join.isPending && <OpProgress title={t("clusters.joiningNode")} />}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
         <Btn variant="ghost" onClick={onClose}>{t("common.cancel")}</Btn>
         <Btn onClick={() => join.mutate()} loading={join.isPending} disabled={!serverId}>{join.isPending ? t("clusters.joiningNode") : t("clusters.addNode")}</Btn>
@@ -605,6 +609,7 @@ function AddManagerModal({ cluster, swarm, onClose }: { cluster: ClusterDetail; 
           {t("clusters.acknowledgeAndRetry")}
         </label>
       )}
+      {add.isPending && <OpProgress title={t("clusters.addingManager")} />}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
         <Btn variant="ghost" onClick={onClose}>{t("common.cancel")}</Btn>
         <Btn onClick={() => add.mutate()} loading={add.isPending} disabled={!serverId || (evenBlocked && !ack)}>{add.isPending ? t("clusters.addingManager") : t("clusters.addManager")}</Btn>

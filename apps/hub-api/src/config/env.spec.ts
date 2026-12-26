@@ -345,6 +345,13 @@ describe("validateEnv — default-on signed update checks", () => {
     expect(() => validateEnv({ ...dev, TUGRA_UPDATE_CHECKS: "yes" })).toThrow(/TUGRA_UPDATE_CHECKS/);
   });
 
+  it("PROJECT_NETWORKS is off unless it is set to on; a typo is refused, a blank value is not", () => {
+    expect(validateEnv(dev).PROJECT_NETWORKS).toBe("off");
+    expect(validateEnv({ ...dev, PROJECT_NETWORKS: "" }).PROJECT_NETWORKS).toBe("off");
+    expect(validateEnv({ ...dev, PROJECT_NETWORKS: "on" }).PROJECT_NETWORKS).toBe("on");
+    expect(() => validateEnv({ ...dev, PROJECT_NETWORKS: "true" })).toThrow(/PROJECT_NETWORKS/);
+  });
+
   it("a custom URL + key pair is left untouched", () => {
     const env = validateEnv({ ...dev, UPDATE_MANIFEST_URL: "https://mirror.example/versions.json", UPDATE_PUBLISHER_KEY: OFFICIAL_UPDATE_PUBLISHER_KEY });
     expect(env.UPDATE_MANIFEST_URL).toBe("https://mirror.example/versions.json");

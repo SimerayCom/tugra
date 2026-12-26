@@ -35,6 +35,7 @@ import { STRICT_STANCE } from "./compose-policy-rules";
 import { bindGuardSteps, guardPathsOf } from "./bind-guard-script";
 import { artifactGate, gatedLifecycle, labelLifecycleSteps, publishArtifactSteps, type LifecycleOp } from "./lifecycle-script";
 import { composeEnv, opEnvFile, trustedDotenv } from "./compose-env";
+import { ALL_PROFILES, COMPOSE_PROFILES, parseProfiles, profileSteps, publishedProfiles } from "./compose-profiles";
 import { buildEffectiveCompose } from "./compose-effective";
 import { composeHookDbNetworkOverride, composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
 import { composeRestartServices, DEFAULT_COMPOSE_RESTART } from "./compose-restart";
@@ -516,8 +517,10 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   }
   // ALWAYS an explicit, hub-written env file (empty when the app has none), passed with --env-file on every compose call:
   // without one Compose reads a `.env` it finds next to the compose file and, in some versions, lets COMPOSE_* settings in
-  // it pick other env files or projects. COMPOSE_* / DOCKER_* names are never written to it.
+  // it pick other env files or projects. Of the COMPOSE_* / DOCKER_* names only checked COMPOSE_PROFILES are written to it.
+  const profiles = profileSteps({ project: proj, dir, compose: composeText, profiles: parseProfiles(plan.fileEnv[COMPOSE_PROFILES]) });
   lines.push(
+    ...profiles.first,
     `printf %s ${shq(envFileB64(trustedDotenv(plan.fileEnv)))} | base64 -d > ${envPath}`,
     `chmod 600 ${envPath}`,
   );
@@ -548,6 +551,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   lines.push(...stepMark(app.markNonce, "start"), ...recheck);
   const upCmd = `${stem("--progress plain ")}up -d --pull never --remove-orphans`;
   lines.push(
+    ...profiles.before,
     // `--progress plain`: emit clean, append-only pull/build status (no TTY `\r`-animated "Downloading
     // [===>] MB" bars) so the deploy log reads like a tidy build log, not hundreds of progress frames.
     noCache ? composeUpGuard(upCmd) : upCmd,
@@ -558,7 +562,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   );
   lines.push(...composeDbNetworkSteps(app, proj));
   if (hooks) lines.push(...composeHookPostSteps(app, hooks, hookOpts));
-  lines.push(...publishArtifactSteps(art.next, art.file, art.marker));
+  lines.push(...publishArtifactSteps(art.next, art.file, art.marker), ...profiles.publish, ...profiles.done);
   const script = lines.join("\n");
   if (plan.shell.length > 0 || hooks) assertScriptFits(script);
   return script;
@@ -585,30 +589,33 @@ function composeOpEnv(app: AppSpec): { pre: string[]; prefix: string } {
   }
 }
 
-/** `<prelude>\n<prefix>docker compose -p P -f F <sub>`; just the command when there is nothing to carry. */
-function composeOpScript(app: AppSpec, sub: string, after = "", op: LifecycleOp): string {
+/** `<prelude>\n<prefix>docker compose -p P -f F <sub>`; just the command when there is nothing to carry. `reach` "all": one
+ *  that must not miss a service. "deployed" (start, restart): the services of the last successful deploy, because Compose waits for the
+ *  dependencies of a service that has no container too. A repository's rendered file has only those, so there it is all of them. */
+function composeOpScript(app: AppSpec, sub: string, after = "", op: LifecycleOp, reach: "all" | "deployed"): string {
   const adopted = adoptedCompose(app);
   if (adopted) return adoptedComposeScript(adopted, `${sub}${after}`);
   const { pre, prefix } = composeOpEnv(app);
   const envf = opEnvFile(composeOpEnvPath(app));
   const art = composeArtifact(app);
-  const cmd = `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}${sub}${after}`;
+  const published = reach === "deployed" && !isGitCompose(app) ? publishedProfiles(composeOpDir(app)) : null;
+  const cmd = `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}${published ? published.arg : ALL_PROFILES}${sub}${after}`;
   // Only a VALIDATED artifact is read; otherwise the stack's Docker objects are acted on by their Compose labels.
-  const script = [...pre, envf.pre, ...gatedLifecycle(artifactGate(art.file, art.marker), cmd, labelLifecycleSteps(composeProject(app), art.workingDir, op))].join("\n");
+  const script = [...pre, envf.pre, ...(published ? [published.pre] : []), ...gatedLifecycle(artifactGate(art.file, art.marker), cmd, labelLifecycleSteps(composeProject(app), art.workingDir, op))].join("\n");
   assertScriptFits(script);
   return script;
 }
 
 export function buildComposeStopScript(app: AppSpec): string {
-  return composeOpScript(app, "stop", "", { kind: "stop" });
+  return composeOpScript(app, "stop", "", { kind: "stop" }, "all");
 }
 
 export function buildComposeStartScript(app: AppSpec): string {
-  return composeOpScript(app, "start", "", { kind: "start" });
+  return composeOpScript(app, "start", "", { kind: "start" }, "deployed");
 }
 
 export function buildComposeRestartScript(app: AppSpec): string {
-  return composeOpScript(app, "restart", "", { kind: "restart" });
+  return composeOpScript(app, "restart", "", { kind: "restart" }, "deployed");
 }
 
 export interface ContainerInfo {
@@ -642,7 +649,7 @@ const VOLUME_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
 export function buildLogsScript(app: AppSpec, tail = 200): string {
   const n = Math.max(1, Math.min(2000, Math.floor(tail)));
   if (app.source === "COMPOSE") {
-    return composeOpScript(app, `logs --no-color --tail ${n}`, " 2>&1", { kind: "logs", tail: n });
+    return composeOpScript(app, `logs --no-color --tail ${n}`, " 2>&1", { kind: "logs", tail: n }, "all");
   }
   return `docker logs --tail ${n} ${containerName(app)} 2>&1`;
 }
@@ -674,8 +681,8 @@ export function buildComposeDownScript(
       // a stack that keeps volumes goes down without -v: its containers are removed first with their anonymous volumes (`rm -v` never
       // touches a named one), and its own named volumes are removed by label below
       selective
-        ? `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}rm -s -f -v >/dev/null 2>&1; ${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}down 2>/dev/null || true`
-        : `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}down${vol} 2>/dev/null || true`,
+        ? `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}${ALL_PROFILES}rm -s -f -v >/dev/null 2>&1; ${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}${ALL_PROFILES}down 2>/dev/null || true`
+        : `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}${ALL_PROFILES}down${vol} 2>/dev/null || true`,
       labelLifecycleSteps(composeProject(app), art.workingDir, { kind: "down", volumes: !!opts.volumes && !selective, anonymousVolumes: selective }),
     ),
     ...(selective && keepSafe

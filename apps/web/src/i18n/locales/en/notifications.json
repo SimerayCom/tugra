@@ -94,7 +94,7 @@
   "history": "Delivery history",
   "noDeliveries": "No deliveries yet",
   "historyError": "Couldn't load delivery history",
-  "attempts": "{n} attempts",
+  "attempts": { "one": "{n} attempt", "other": "{n} attempts" },
   "routing": "Routing",
   "routeTitle": "Send these alerts",
   "category_uptime": "Uptime",

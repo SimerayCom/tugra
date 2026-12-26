@@ -147,9 +147,29 @@ describe("planRecords", () => {
     expect(r.steps.map((s) => [s.type, stepAction(s)])).toEqual([["CNAME", "delete"], ["A", "create"]]);
     expect(r.warnings).toContain("cname-replaced");
   });
-  it("blocks a tunnel CNAME and a target without IPv4", () => {
+  it("blocks a tunnel CNAME and a target without an address", () => {
     expect(planRecords([rec("c", "CNAME", "abc.cfargotunnel.com", { proxied: true })], T, opts).blocked).toBe("tunnel-routed");
     expect(planRecords([rec("a", "A", "198.51.100.1")], { v4: [], v6: [] }, opts).blocked).toBe("no-target-ip");
+  });
+  it("a target with IPv6 only: the A records go, the AAAA is set in place, and the plan says who cannot reach it", () => {
+    const only6 = { v4: [], v6: ["2001:db8::7"] };
+    const before = [rec("a", "A", "198.51.100.1"), rec("q", "AAAA", "2001:db8::1"), rec("t", "TXT", "v=spf1 -all")];
+    const r = planRecords(before, only6, opts);
+    expect(r.blocked).toBeNull();
+    expect(r.steps.map((s) => [s.type, s.recordId, stepAction(s)])).toEqual([["AAAA", "q", "update"], ["A", "a", "delete"]]);
+    expect(r.warnings).toEqual(expect.arrayContaining(["stale-a-deleted", "ipv6-only"]));
+    expect(r.warnings).not.toContain("surplus-a-deleted");
+    const after = simulateApply(before, r.steps);
+    expect(after.map((x) => `${x.type} ${x.content}`).sort()).toEqual(["AAAA 2001:db8::7", "TXT v=spf1 -all"]);
+    expect(recordSetKey(simulateRevert(after, r.steps))).toBe(recordSetKey(before));
+  });
+  it("a target with IPv6 only behind the proxy is reachable by everyone, so nothing is said about it; without the proxy it is", () => {
+    const only6 = { v4: [], v6: ["2001:db8::7"] };
+    const orange = [rec("a", "A", "198.51.100.1", { proxied: true, ttl: 1 })];
+    const kept = planRecords(orange, only6, opts);
+    expect(kept.steps.map((s) => [s.type, stepAction(s), s.new?.proxied ?? null])).toEqual([["AAAA", "create", true], ["A", "delete", null]]);
+    expect(kept.warnings).not.toContain("ipv6-only");
+    expect(planRecords(orange, only6, { ...opts, keepProxied: false }).warnings).toContain("ipv6-only");
   });
   it("creates an explicit record for a wildcard-only host", () => {
     const r = planRecords([], T, { ...opts, viaWildcard: true });

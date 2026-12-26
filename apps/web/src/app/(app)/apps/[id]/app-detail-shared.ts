@@ -1,5 +1,6 @@
 import { Clock, Globe, Hammer, HardDrive, HeartPulse, type LucideIcon, ShieldAlert, SlidersHorizontal, Variable } from "lucide-react";
 import { type BuildType } from "../../../../lib/types";
+import { formatUnit } from "../../../../lib/format";
 
 // Icon per Configuration sub-nav group. Kept here (not in config-groups.ts) so that pure, tested file
 // stays presentation-free.
@@ -25,12 +26,12 @@ export const TRIGGER_KNOWN = new Set(["manual", "webhook", "preview", "rollback"
 
 /** Human-readable wall-clock duration from a millisecond count (e.g. 1500 → "2s", 83000 → "1m 23s"). */
 export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms} ms`;
+  if (ms < 1000) return formatUnit(ms, "ms");
   const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return formatUnit(s, "second");
   const m = Math.floor(s / 60);
   const rs = s % 60;
-  return rs ? `${m}m ${rs}s` : `${m}m`;
+  return rs ? `${formatUnit(m, "minute")} ${formatUnit(rs, "second")}` : formatUnit(m, "minute");
 }
 
 /** App-header action clusters: tight gap inside a group. */

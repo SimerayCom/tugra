@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -11,6 +11,7 @@ import { Badge, Btn } from "./ui";
 import { fieldStyle } from "./form";
 import { serverBlock } from "../lib/cta-readiness";
 import { BlockedNote } from "./cta-parts";
+import { ProgressView, type ProgressData, type ProgressState } from "./progress-view";
 
 const NODE_CHOICES = [12, 14, 16, 18, 20, 22, 24];
 /** The same rule the hub applies to a health-check path (empty = no check). */
@@ -22,6 +23,41 @@ const rowStyle: CSSProperties = { display: "grid", gap: 6, padding: "10px 0", bo
 const lineStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "4px 10px", flexWrap: "wrap", minWidth: 0 };
 const dim: CSSProperties = { color: "var(--c-tx3)", fontSize: 12, minWidth: 0, overflowWrap: "anywhere" };
 const note = (color = "var(--c-tx3)"): CSSProperties => ({ margin: "8px 0 0", fontSize: 12.5, color });
+
+const storeKey = (serverId: string) => `tugra.pm2Move.${serverId}`;
+/** The move this browser follows on a server, so that leaving the page does not lose sight of it. Storage can be blocked. */
+function storedJob(serverId: string): string | null {
+  try {
+    return window.localStorage.getItem(storeKey(serverId));
+  } catch {
+    return null;
+  }
+}
+function storeJob(serverId: string, id: string | null): void {
+  try {
+    if (id) window.localStorage.setItem(storeKey(serverId), id);
+    else window.localStorage.removeItem(storeKey(serverId));
+  } catch {
+    /* the move is then only followed while this page is open */
+  }
+}
+
+/** A PM2 move as shared progress data. A process that went back to PM2 was not moved: it counts as failed. */
+export function pm2MoveProgress(job: Pm2MoveJob): ProgressData {
+  const items = job.items.map((i) => {
+    const state: ProgressState = i.status === "moved" ? "done" : i.status === "queued" ? "pending" : i.status === "running" ? "running" : "failed";
+    return { id: i.key, name: i.name, state };
+  });
+  return {
+    items,
+    total: items.length,
+    done: items.filter((i) => i.state === "done").length,
+    failed: items.filter((i) => i.state === "failed").length,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt ?? undefined,
+    over: job.state === "done",
+  };
+}
 
 /** Map a failed call to its i18n key suffix. */
 export function pm2MoveErrorKey(e: unknown): "errOwner" | "errForbidden" | "errOutdated" | "errUnavailable" | "errTooLarge" | "errBusy" | "errGeneric" {
@@ -60,6 +96,11 @@ export function Pm2MovePanel({ serverId, online, canOps, capabilities }: { serve
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
+  useEffect(() => setJobId(storedJob(serverId)), [serverId]);
+  const follow = (id: string | null) => {
+    storeJob(serverId, id);
+    setJobId(id);
+  };
 
   const toInput = (c: typeof choices): Pm2MoveChoice[] =>
     Object.entries(c).map(([key, v]) => {
@@ -71,22 +112,31 @@ export function Pm2MovePanel({ serverId, online, canOps, capabilities }: { serve
   const start = useMutation({
     mutationFn: (items: StartItem[]) => api.startPm2Move(serverId, { items }),
     onSuccess: (job) => {
-      setJobId(job.id);
+      follow(job.id);
       setConfirming(false);
     },
   });
   const job = useQuery({
     queryKey: ["pm2-move-job", serverId, jobId],
     queryFn: () => api.getPm2MoveJob(serverId, jobId as string),
-    enabled: !!jobId,
+    enabled: !!jobId && !!user?.isInstanceOwner,
     refetchInterval: (q) => (q.state.data?.state === "done" ? false : 2000),
   });
+  // the hub keeps a move in memory for a while: one it no longer knows is forgotten here too
+  const gone = !job.data && job.error instanceof ApiError && job.error.status === 404;
+  useEffect(() => {
+    if (!gone) return;
+    storeJob(serverId, null);
+    setJobId(null);
+  }, [gone, serverId]);
 
   if (!user?.isInstanceOwner) return null;
   const plans = plan.data?.plans ?? [];
   const movable = plans.filter((p) => p.status === "ready");
   const picked = plans.filter((p) => selected.has(p.key) && p.status === "ready");
-  const running = !!jobId && job.data?.state !== "done";
+  // an id that cannot be read must not stand in the way of a new preview; every new try clears isError, so the failures are counted
+  const following = !!jobId && (!!job.data || job.errorUpdateCount === 0);
+  const running = following && job.data?.state !== "done";
   // The move needs the patch and deploy capabilities: say so (with the switch one click away) before the click, not as an error after it.
   const capBlock = capabilities ? serverBlock({ status: online ? "ONLINE" : "OFFLINE", canWrite: true, capabilities }, ["patch", "deploy"], { write: false }) : null;
   const disabledReason = !canOps ? t("servers.serverScan.needsOps") : !online ? t("servers.serverScan.offline") : undefined;
@@ -113,14 +163,15 @@ export function Pm2MovePanel({ serverId, online, canOps, capabilities }: { serve
     setConfirming(true);
   };
   const reset = () => {
-    setJobId(null);
+    follow(null);
     setConfirming(false);
     setSelected(new Set());
     qc.removeQueries({ queryKey: ["pm2-move-job", serverId] });
     prepare();
   };
 
-  if (!open) {
+  // a move that was left running (or has just ended) opens by itself
+  if (!open && !(jobId && job.data)) {
     return (
       <div style={{ marginTop: 8 }}>
         <Btn
@@ -146,7 +197,7 @@ export function Pm2MovePanel({ serverId, online, canOps, capabilities }: { serve
       <div style={{ ...lineStyle, justifyContent: "space-between" }}>
         <strong style={{ fontSize: 13 }}>{t("servers.pm2Move.title")}</strong>
         <span style={lineStyle}>
-          {!running && !confirming && !jobId && (
+          {!running && !confirming && !following && (
             <Btn variant="ghost" loading={plan.isPending} onClick={() => prepare()}>
               {t("servers.pm2Move.refresh")}
             </Btn>
@@ -156,7 +207,7 @@ export function Pm2MovePanel({ serverId, online, canOps, capabilities }: { serve
               variant="ghost"
               onClick={() => {
                 setOpen(false);
-                setJobId(null);
+                follow(null);
                 setConfirming(false);
               }}
             >
@@ -170,7 +221,7 @@ export function Pm2MovePanel({ serverId, online, canOps, capabilities }: { serve
       {plan.isError && <p role="alert" style={note("var(--c-r)")}>{t(`servers.pm2Move.${pm2MoveErrorKey(plan.error)}`)}</p>}
       {start.isError && <p role="alert" style={note("var(--c-r)")}>{t(`servers.pm2Move.${pm2MoveErrorKey(start.error)}`)}</p>}
 
-      {jobId ? (
+      {following ? (
         <JobView job={job.data} onAgain={reset} />
       ) : confirming ? (
         <Confirm plans={picked} busy={start.isPending} onBack={() => setConfirming(false)} onGo={() => start.mutate(picked.map((p): StartItem => ({ user: p.user, name: p.name, planHash: p.planHash, nodeMajor: choices[p.key]?.nodeMajor, probePath: choices[p.key]?.probePath || null })))} />
@@ -400,8 +451,9 @@ function JobView({ job, onAgain }: { job: Pm2MoveJob | undefined; onAgain: () =>
   const t = useT();
   if (!job) return <p style={note()}>{t("servers.pm2Move.preparing")}</p>;
   return (
-    <div style={{ marginTop: 10 }} aria-live="polite">
+    <div style={{ marginTop: 10 }}>
       <h4 style={{ margin: "0 0 4px", fontSize: 13 }}>{job.state === "done" ? t("servers.pm2Move.job.doneTitle") : t("servers.pm2Move.job.title")}</h4>
+      <ProgressView data={pm2MoveProgress(job)} summaryOnly />
       {job.items.map((i) => (
         <div key={i.key} style={rowStyle}>
           <div style={lineStyle}>

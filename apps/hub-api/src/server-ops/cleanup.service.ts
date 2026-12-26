@@ -77,6 +77,21 @@ export class CleanupService {
 
   /** Run the cleanup that waits for approval. `preparedAt` names the preview the person saw: a newer one needs a new look. */
   async approve(userId: string, serverId: string, preparedAt: string): Promise<{ ok: boolean; reclaimed: string; output: string }> {
+    await this.claim(userId, serverId, preparedAt);
+    return this.runner.runCleanup(serverId, userId);
+  }
+
+  /**
+   * "Clean now", or the approval of the waiting one, for a caller that does not wait for the end: everything that can refuse it is asked here,
+   * and the cleanup itself is what the returned function runs.
+   */
+  async prepareRun(userId: string, serverId: string, preparedAt?: string): Promise<(onOutput: (chunk: string) => void) => Promise<{ ok: boolean; reclaimed: string; output: string }>> {
+    if (preparedAt) await this.claim(userId, serverId, preparedAt);
+    else await this.requireWrite(userId, serverId);
+    return (onOutput) => this.runner.runCleanup(serverId, userId, { onOutput });
+  }
+
+  private async claim(userId: string, serverId: string, preparedAt: string): Promise<void> {
     await this.requireWrite(userId, serverId);
     // checked before the preview is taken off the server, so an offline agent does not lose it
     if (!this.agentWs.isOnline(serverId)) throw new ServiceUnavailableException("the server's agent is offline");
@@ -87,7 +102,6 @@ export class CleanupService {
     });
     if (claimed.count !== 1) throw new ConflictException("no cleanup with this preview is waiting for approval; reload and look again");
     await this.audit.log({ actor: userId, action: "server.cleanup.approve", target: serverId });
-    return this.runner.runCleanup(serverId, userId);
   }
 
   /** Drop the waiting preview; nothing is removed. The next scheduled run prepares a new one. */

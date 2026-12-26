@@ -11,6 +11,7 @@ import { fieldStyle } from "./form";
 import { useToast } from "./toast";
 import { TypedConfirmField } from "./typed-confirm-field";
 import type { OobFirewall, OobFirewallRisk, OobSnapshot, OobStatus, OobUpgradeOffer } from "../lib/types";
+import { formatDate } from "../lib/format-time";
 
 /** Where an upgrade is ordered: Contabo's own customer panel. */
 const CONTABO_PANEL_URL = "https://my.contabo.com/";
@@ -23,10 +24,7 @@ const row = { border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", paddin
 const listStyle = { listStyle: "none", margin: "0 0 10px", padding: 0, display: "grid", gap: 6 } as const;
 const actionsRow = { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 } as const;
 
-const day = (iso: string) => {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString();
-};
+const day = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso : formatDate(iso));
 
 /**
  * The provider operations beyond power, on the out-of-band card: snapshots, firewalls and upgrade offers. Each section

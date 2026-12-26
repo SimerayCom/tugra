@@ -13,14 +13,19 @@ import { useToast } from "./toast";
 import type { DnsAutoSetupResult } from "../lib/types";
 
 const NEW = "__new__";
+/** The providers the hub writes DNS records at. */
+const PROVIDERS: Record<string, { label: string; tokenHint: string }> = {
+  cloudflare: { label: "apps.dnsAutoProviderCloudflare", tokenHint: "apps.dnsAutoApiTokenHint" },
+  digitalocean: { label: "apps.dnsAutoProviderDigitalocean", tokenHint: "apps.dnsAutoApiTokenHintDigitalocean" },
+};
 const cell: React.CSSProperties = { padding: "6px 10px", fontSize: 12, textAlign: "left" };
 const mono: React.CSSProperties = { ...cell, fontFamily: "var(--font-mono, monospace)" };
 const errText: React.CSSProperties = { color: "var(--c-r)", fontSize: 12, marginTop: 6 };
 
 /**
- * One-click Cloudflare DNS auto-setup for a custom domain: pick (or connect) a team Cloudflare credential,
+ * One-click DNS auto-setup for a custom domain: pick (or connect) a team credential of a provider Tugra can write to,
  * preview the records, then create them + wire the app domain in one call. Also offers a manual-records fallback
- * (copy-paste for any DNS provider) when Cloudflare isn't used. All records are DNS-only (no proxy).
+ * (copy-paste) for any other DNS provider. All records are DNS-only (no proxy).
  */
 export function DnsAutoSetup({
   appId,
@@ -44,9 +49,10 @@ export function DnsAutoSetup({
   // Only trust the list once it has loaded AND we know the app's team — otherwise we'd briefly show other teams'
   // credential names and flash the "connect" form while loading.
   const credsReady = credsQ.isSuccess && !!teamId;
-  const creds = credsReady ? (credsQ.data ?? []).filter((c) => c.provider === "cloudflare" && c.teamId === teamId) : [];
+  const creds = credsReady ? (credsQ.data ?? []).filter((c) => c.provider in PROVIDERS && c.teamId === teamId) : [];
 
   const [credentialId, setCredentialId] = useState("");
+  const [cProvider, setCProvider] = useState("cloudflare");
   const [cName, setCName] = useState("");
   const [cToken, setCToken] = useState("");
   const [cAccount, setCAccount] = useState("");
@@ -72,9 +78,9 @@ export function DnsAutoSetup({
       api.createDnsCredential({
         teamId: teamId as string,
         name: cName.trim(),
-        provider: "cloudflare",
+        provider: cProvider,
         apiToken: cToken.trim(),
-        cfAccountId: cAccount.trim() || undefined,
+        cfAccountId: cProvider === "cloudflare" ? cAccount.trim() || undefined : undefined,
       }),
     onSuccess: (cred) => {
       setCToken("");
@@ -117,7 +123,7 @@ export function DnsAutoSetup({
   const showOverwrite = overwrite || (plan?.records ?? []).some((r) => r.action === "conflict");
   const runnable = !!host && !showConnect;
 
-  const options = [...creds.map((c) => ({ value: c.id, label: c.name })), { value: NEW, label: t("apps.dnsAutoAddNew") }];
+  const options = [...creds.map((c) => ({ value: c.id, label: t("apps.dnsAutoCredentialOption", { name: c.name, provider: t(PROVIDERS[c.provider].label) }) })), { value: NEW, label: t("apps.dnsAutoAddNew") }];
 
   return (
     <div style={{ marginTop: 12, border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 12 }}>
@@ -144,15 +150,20 @@ export function DnsAutoSetup({
 
       {showConnect && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: creds.length > 0 ? 8 : 0 }}>
+          <Field label={t("apps.dnsAutoProvider")} htmlFor="dns-c-provider">
+            <Select id="dns-c-provider" value={cProvider} onChange={setCProvider} options={Object.entries(PROVIDERS).map(([value, p]) => ({ value, label: t(p.label) }))} />
+          </Field>
           <Field label={t("apps.dnsAutoName")} htmlFor="dns-c-name">
             <TextInput id="dns-c-name" value={cName} placeholder={t("apps.dnsAutoNamePlaceholder")} onChange={(e) => setCName(e.target.value)} />
           </Field>
-          <Field label={t("apps.dnsAutoApiToken")} htmlFor="dns-c-token" hint={t("apps.dnsAutoApiTokenHint")}>
+          <Field label={t("apps.dnsAutoApiToken")} htmlFor="dns-c-token" hint={t(PROVIDERS[cProvider].tokenHint)}>
             <TextInput id="dns-c-token" type="password" autoComplete="new-password" value={cToken} onChange={(e) => setCToken(e.target.value)} />
           </Field>
-          <Field label={t("apps.dnsAutoAccountId")} htmlFor="dns-c-acct">
-            <TextInput id="dns-c-acct" value={cAccount} onChange={(e) => setCAccount(e.target.value)} />
-          </Field>
+          {cProvider === "cloudflare" && (
+            <Field label={t("apps.dnsAutoAccountId")} htmlFor="dns-c-acct">
+              <TextInput id="dns-c-acct" value={cAccount} onChange={(e) => setCAccount(e.target.value)} />
+            </Field>
+          )}
           <div>
             <Btn onClick={() => create.mutate()} disabled={create.isPending || !teamId || !cName.trim() || !cToken.trim()}>
               {create.isPending ? "…" : t("apps.dnsAutoSaveCredential")}

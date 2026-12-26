@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { I18nProvider } from "../../../i18n/provider";
@@ -55,5 +55,31 @@ describe("Servers page header and the team switcher", () => {
     show();
     expect(await screen.findByRole("button", { name: "2 in Northwind · 5 in all teams" })).toBeTruthy();
     await waitFor(() => expect(screen.queryByText(/2 total \(all teams\)/)).toBeNull());
+  });
+});
+
+describe("Servers page tags", () => {
+  const tagged = (id: string, tags: string[]) => ({ ...(srv(id, "t1") as object), tags }) as never;
+  const names = () => [...document.querySelectorAll("tbody tr.row-link")].map((r) => r.querySelector("a")?.textContent);
+
+  it("has one filter bar, and a tag in a row switches the same filter", async () => {
+    vi.mocked(api.listServers).mockResolvedValue([tagged("1", ["prod", "eu"]), tagged("2", ["prod"]), tagged("3", [])]);
+    show();
+    expect(await screen.findAllByText("Filter by tag:")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Filter by tag eu" }));
+    await waitFor(() => expect(names()).toEqual(["box-1"]));
+    expect(screen.getByRole("button", { name: "eu" })).toHaveAttribute("aria-pressed", "true"); // the chip in the bar
+    fireEvent.click(screen.getByRole("button", { name: "eu" }));
+    await waitFor(() => expect(names()).toEqual(["box-1", "box-2", "box-3"]));
+  });
+
+  it("a tag that left the last server stops filtering", async () => {
+    vi.mocked(api.listServers).mockResolvedValue([tagged("1", ["eu"]), tagged("2", ["prod"])]);
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Filter by tag eu" }));
+    await waitFor(() => expect(names()).toEqual(["box-1"]));
+    vi.mocked(api.listServers).mockResolvedValue([tagged("1", []), tagged("2", ["prod"])]);
+    await qc.invalidateQueries({ queryKey: ["servers"] });
+    await waitFor(() => expect(names()).toEqual(["box-1", "box-2"]));
   });
 });

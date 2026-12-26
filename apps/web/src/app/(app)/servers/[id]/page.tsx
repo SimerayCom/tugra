@@ -947,23 +947,23 @@ function PatchCard({
     if (!sum) {
       toast(dropped || exitCode !== 0 ? t("patching.recheckFailedToast") : t("patching.applied"), exitCode === 0 ? "info" : "error");
     } else if (exitCode !== 0) {
-      toast(t("patching.failedCounts", sum), "error");
+      toast(t("patching.failedCounts", { ...sum, n: sum.updated }), "error");
     } else if (dropped) {
-      toast(t(sum.remaining === 0 ? "patching.restartedDone" : "patching.restartedPartial", sum), sum.remaining === 0 ? "success" : "info");
+      toast(t(sum.remaining === 0 ? "patching.restartedDone" : "patching.restartedPartial", { ...sum, n: sum.updated }), sum.remaining === 0 ? "success" : "info");
     } else if (scope === "except-engine" && pkg === null && sum.remaining > 0 && onlyEngineLeft(after)) {
       // Exactly what this run is meant to leave behind: not "held back", and the apps never restarted.
-      toast(t("patching.appliedKeepEngine", sum), "success");
+      toast(t("patching.appliedKeepEngine", { ...sum, n: sum.updated }), "success");
     } else if (phasedToastKey(sum)) {
       // Ubuntu's phased rollout deferred these: not "held back", and they install by themselves later.
-      toast(t(phasedToastKey(sum)!, sum), "info");
+      toast(t(phasedToastKey(sum)!, { ...sum, n: sum.updated || sum.phased }), "info");
     } else if (forced && pkg && sum.remaining === 0) {
       toast(t("patching.appliedOne", { pkg }), "success");
     } else if (sum.remaining === 0) {
-      toast(sum.updated > 0 ? t("patching.appliedCounts", sum) : t("patching.appliedNothingLeft"), "success");
+      toast(sum.updated > 0 ? t("patching.appliedCounts", { ...sum, n: sum.updated }) : t("patching.appliedNothingLeft"), "success");
     } else if (pkg && !after.packages.some((p) => p.name === pkg)) {
-      toast(t("patching.appliedOneCounts", { pkg, remaining: sum.remaining }), "success");
+      toast(t("patching.appliedOneCounts", { pkg, remaining: sum.remaining, n: sum.remaining }), "success");
     } else {
-      toast(t(sum.updated > 0 ? "patching.appliedPartial" : "patching.appliedNone", sum), sum.updated > 0 ? "info" : "error");
+      toast(t(sum.updated > 0 ? "patching.appliedPartial" : "patching.appliedNone", { ...sum, n: sum.updated }), sum.updated > 0 ? "info" : "error");
     }
     if (shouldToastReboot(exitCode, sum, after)) toast(t("patching.rebootRequiredToast"), "info");
   };

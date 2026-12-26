@@ -7,6 +7,7 @@ import { useT } from "../../../i18n/provider";
 import { Spinner } from "../../../components/ui";
 import { deliveryColor } from "../../../lib/notifications";
 import { relativeTime } from "../../../lib/fleet";
+import { statusLabel } from "../../../lib/status";
 
 /** Per-channel delivery history — a lazily-loaded, collapsible read-only panel. Shows the frozen
  *  snapshot (title) + colored status + time; failed/dead rows reveal the sanitized lastError. Any
@@ -47,7 +48,7 @@ export function DeliveryHistory({ channelId }: { channelId: string }) {
                   border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "6px 10px",
                 }}
               >
-                <span style={{ fontSize: 11, fontWeight: 700, color: deliveryColor(d.status) }}>{d.status}</span>
+                <span style={{ fontSize: 11, fontWeight: 700, color: deliveryColor(d.status) }}>{statusLabel(t, d.status)}</span>
                 <span style={{ fontSize: 12, color: "var(--c-tx2)", flex: 1, minWidth: 0 }}>{d.title}</span>
                 {d.attempts > 1 && (
                   <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("notifications.attempts", { n: d.attempts })}</span>

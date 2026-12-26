@@ -1,6 +1,7 @@
 import type { AppMoveAck, ProjectMoveAck, ProjectMoveItemProgress, ProjectMovePhase, ProjectMoveView } from "@tugra/shared";
 import { APP_MOVE_ACK_BLOCKERS, PROJECT_MOVE_ACK_BLOCKERS } from "@tugra/shared/dist/app-move";
 import { ApiError, type ProjectMovePreviewView } from "./api";
+import type { ProgressData, ProgressState } from "../components/progress-view";
 
 const TERMINAL: readonly ProjectMovePhase[] = ["COMPLETED", "ROLLED_BACK", "FAILED"];
 export const moveIsActive = (m: Pick<ProjectMoveView, "phase"> | null | undefined): boolean => !!m && !TERMINAL.includes(m.phase);
@@ -127,4 +128,30 @@ export function imageCarryStats(p: ProjectMoveItemProgress, nowMs: number): { pc
   const elapsed = Number.isFinite(started) ? (nowMs - started) / 1000 : 0;
   if (elapsed <= 0) return { pct, bytesPerSec: null, etaSec: null };
   return { pct, bytesPerSec: p.bytes / elapsed, etaSec: done > 0 && done < total ? Math.round((elapsed * (total - done)) / done) : null };
+}
+
+/**
+ * A project move as shared progress data, one line per app and database. The hub marks every item of a failed move that did not
+ * arrive as not moved, without saying it was tried: only the one its failure names is counted as failed.
+ */
+export function projectMoveProgress(m: Pick<ProjectMoveView, "phase" | "items" | "createdAt" | "finishedAt"> & { failureDetail?: { app: string } | null }): ProgressData {
+  const items = m.items.map((i) => {
+    const phase: string = i.phase;
+    const state: ProgressState =
+      phase === "moved" ? "done"
+      : phase === "stopped" ? (m.failureDetail?.app === i.name ? "failed" : "halted")
+      : phase === "rolled_back" ? "halted"
+      : phase === "pending" ? "pending" : "running";
+    return { id: `${i.kind}:${i.refId}`, name: i.name, state };
+  });
+  return {
+    items,
+    total: items.length,
+    done: items.filter((i) => i.state === "done").length,
+    failed: items.filter((i) => i.state === "failed").length,
+    // the hub keeps the start of the move, not of its undo, which may come days later
+    startedAt: m.phase === "ROLLING_BACK" || m.phase === "ROLLED_BACK" ? undefined : m.createdAt,
+    finishedAt: m.finishedAt ?? undefined,
+    over: TERMINAL.includes(m.phase),
+  };
 }

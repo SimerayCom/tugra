@@ -10,5 +10,24 @@
   "hubBannerRetry": "Retry now",
   "newVersionTitle": "Tugra was updated",
   "newVersionDesc": "This tab still runs the previous version. Reloading picks up the new one.",
-  "reload": "Reload"
+  "reload": "Reload",
+  "crashDesc": "The app hit an unexpected error. Reloading usually fixes it.",
+  "code": {
+    "agent_offline": "The agent of this server is offline. Try again once it reconnects.",
+    "agent_too_old": "The agent of this server is too old for this. Update it and try again.",
+    "busy": "Something else is running on this server. Try again in a moment.",
+    "bad_request": "The request was not valid. Check what you entered.",
+    "capability_not_granted": "This server has not allowed that. Its owner can turn it on in the server's settings.",
+    "confirm_mismatch": "What you typed does not match. Type it exactly as shown.",
+    "confirm_name_mismatch": "The name you typed does not match. Type it exactly as shown.",
+    "deploy_in_progress": "A deploy is running. Try again when it has finished.",
+    "no_docker": "Docker is not available on this server.",
+    "not_deployed": "This app has not been deployed yet.",
+    "not_found": "It was not found. It may have been deleted.",
+    "plan_changed": "The plan changed since you looked at it. Make it again and check it.",
+    "project_token_not_allowed": "This token works in one project only and cannot be used here.",
+    "session_ended": "The import session has ended. Connect again.",
+    "two_factor_required": "Two-factor authentication is required for owners and admins.",
+    "volume_busy": "A backup, restore or import is running on this volume. Nothing was changed. Try again when it has finished."
+  }
 }

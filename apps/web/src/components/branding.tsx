@@ -94,14 +94,17 @@ export function BrandMark({ size = 36, nameSize = 19, showName = true, href, ver
 export function PoweredBy({ style }: { style?: React.CSSProperties }) {
   const b = useBranding();
   const t = useT();
+  // The name is a link in the middle of the sentence, and languages put it in different places.
+  const [before, after = ""] = t("common.poweredBy").split("{name}");
   return (
     <div style={{ textAlign: "center", fontSize: 11, color: "var(--c-tx3)", marginTop: 18, ...style }}>
       {!b.hidePoweredBy && (
         <>
-          Powered by{" "}
+          {before}
           <a href={SITE_URL} target="_blank" rel="noreferrer" style={{ color: "var(--c-tx3)" }}>
             Tugra
           </a>
+          {after}
           {" · "}
         </>
       )}

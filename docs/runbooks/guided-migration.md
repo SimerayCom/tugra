@@ -58,7 +58,7 @@ and every default is the safe one: a run created without those options behaves a
   (`tugra import run source-session`).
 - A **real ACME contact email** for the target proxy (Let's Encrypt rejects placeholders). Without it, steps up to
   DEPLOY_DARK still run; TLS and the cutover block.
-- For a DNS flip: a team **DNS credential** covering your zones (Cloudflare), or manual DNS (the run prints the records).
+- For a DNS flip: a team **DNS credential** covering your zones (Cloudflare or DigitalOcean), or manual DNS (the run prints the records).
   The same rules as the [cutover runbook](cutover.md) apply, including the Cloudflare SSL mode check.
 - The **source host must be able to reach the hub** over HTTPS; the migrator runs on the source host and pulls from the
   hub (the hub cannot start it unless you enrol an agent there, or use the Coolify-host loop, see the runner option
@@ -381,6 +381,9 @@ CUTOVER decides per **host**, so a host that cannot move does not stall the othe
   resolvers while it waits, and a confirmation the resolvers never showed is asked about again after 30 minutes.
 - **HTTP-01 gaps** are accepted per host (`tls-preissue.http01-gap-accepted`), or the host is **left out**
   (`cutover.host-left-out`). The decision gate still needs every host decided; a bulk accept exists.
+- **A target server with only an IPv6 address**: the switch deletes a host's A records, so each host waits for
+  `cutover.ipv6-only-accepted` (or is left out). If the server does have a public IPv4 address, set it on the server's
+  page instead.
 - Hosts flip **one target server at a time** (the stateless server first, dependants last) with the point of no return
   recorded once, per-group `autoRevert`, a per-server ACME check and one approval over all hosts. Imported compose
   services are tracked, flipped and verified like apps.

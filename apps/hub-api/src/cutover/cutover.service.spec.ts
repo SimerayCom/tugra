@@ -19,6 +19,10 @@ interface Opts {
   httpStatus?: number;
   permissionThrows?: boolean;
   generatedHost?: boolean;
+  /** the team's DNS credentials (default: one at Cloudflare) */
+  creds?: Array<{ id: string; provider: string }>;
+  /** where public DNS delegates example.com */
+  delegatedTo?: string[];
 }
 
 function make(o: Opts = {}) {
@@ -30,11 +34,23 @@ function make(o: Opts = {}) {
   const state = { sslOk: o.sslOk ?? true, httpStatus: o.httpStatus ?? 200, propagated: true, sleeps: [] as number[], applied: [] as string[] };
   const access = { requirePermission: jest.fn(async () => { if (o.permissionThrows) throw new ForbiddenException(); }) };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
+  const teamCreds = o.creds ?? [{ id: "cred1", provider: "cloudflare" }];
+  // the same zone at the other provider, which knows no proxy and is its own id there
+  const digitalocean = {
+    ...cf,
+    findZoneForHostname: jest.fn(async (_t: string, host: string) => {
+      if (host !== "example.com" && !host.endsWith(".example.com")) throw Object.assign(new Error("no domain"), { status: 404 });
+      return { zoneId: "example.com", zoneName: "example.com" };
+    }),
+    getZoneSslMode: jest.fn(async () => "unknown"),
+    getZoneInfo: jest.fn(async () => ({ name: "example.com", status: "active", nameServers: ["ns1.digitalocean.com", "ns2.digitalocean.com"] })),
+  };
   const creds = {
-    resolveToken: jest.fn(async () => ({ token: "TOK", cfAccountId: null, provider: "cloudflare", teamId: "team1" })),
-    cloudflareCredentialsForTeam: jest.fn(async () => [{ id: "cred1", cfAccountId: null }]),
+    resolveToken: jest.fn(async (_u?: string, id?: string) => ({ token: "TOK", cfAccountId: null, provider: teamCreds.find((c) => c.id === id)?.provider ?? "cloudflare", teamId: "team1" })),
+    credentialsForTeam: jest.fn(async () => teamCreds.map((c) => ({ ...c, cfAccountId: null }))),
   };
   const lookup = {
+    delegation: jest.fn(async (host: string) => ({ ok: true as const, apex: host.split(".").slice(-2).join("."), ns: o.delegatedTo ?? ["ns1.digitalocean.com", "ns2.digitalocean.com"] })),
     resolve4: jest.fn(async (h: string) => zone.records.filter((r) => r.name === h && r.type === "A").map((r) => r.content)),
     resolve6: jest.fn(async () => [] as string[]),
     resolveAuthoritative: jest.fn(async (h: string) => ({ addresses: state.propagated ? zone.records.filter((r) => r.name === h && r.type === "A").map((r) => r.content) : [OLD], ttl: 3600, ns: ["ns1"] })),
@@ -58,7 +74,7 @@ function make(o: Opts = {}) {
       tasks: tasks.map((t) => ({ result: { name: `src-${t.resourceId}` }, ...t })),
     })),
   };
-  const dnsAuto = new DnsAutomationService(prisma as never, access as never, audit as never, cf as never, {} as never, creds as never, lookup as never);
+  const dnsAuto = new DnsAutomationService(prisma as never, access as never, audit as never, cf as never, {} as never, creds as never, lookup as never, digitalocean as never);
   const svc = new CutoverService(prisma as never, access as never, audit as never, executor as never, dnsAuto, creds as never, lookup as never, probe as never, proxyConfig as never, agentWs as never, apps as never);
   svc.sleep = async (ms) => { state.sleeps.push(ms); };
   const appTask = (id: string, extra: Record<string, unknown> = {}) => ({ itemRef: `app:_:${id}`, kind: "app", status: "DONE", dependsOn: [], resourceType: "application", resourceId: id, ...extra });
@@ -70,7 +86,7 @@ function make(o: Opts = {}) {
       },
     });
   const row = (host: string) => prisma.cutoverDomain.rows.find((r) => r.hostname === host)!;
-  return { svc, prisma, zone, cf, state, access, audit, creds, lookup, probe, proxyConfig, agentWs, live, apps, dnsAuto, addApp, appTask, seedEntry, row, tasks };
+  return { svc, prisma, zone, cf, digitalocean, state, access, audit, creds, lookup, probe, proxyConfig, agentWs, live, apps, dnsAuto, addApp, appTask, seedEntry, row, tasks };
 }
 
 async function planAndFlip(m: ReturnType<typeof make>, input: Record<string, unknown> = {}) {
@@ -152,6 +168,130 @@ describe("CutoverService.init", () => {
     const v = await m.svc.init(U, OP, {});
     expect(v.entries.find((e) => e.hostname === "foo.other.net")).toMatchObject({ dnsMode: "manual", state: "PLANNED" });
     expect(v.entries.find((e) => e.hostname === "c.example.com")).toMatchObject({ state: "BLOCKED", blockReason: "cluster-app" });
+  });
+});
+
+describe("CutoverService for a server with IPv6 only", () => {
+  const IP6 = "2a01:4f8::7";
+  function make6(o: Opts = {}) {
+    const m = make(o);
+    m.prisma.__servers.set("srv1", { ...m.prisma.__servers.get("srv1"), publicIp: null, publicIpv6: IP6 });
+    const at = (h: string, type: string) => m.zone.records.filter((r) => r.name === h && r.type === type).map((r) => r.content);
+    const lookup = m.lookup as unknown as Record<string, jest.Mock>;
+    lookup.resolve6.mockImplementation(async (h: string) => at(h, "AAAA"));
+    lookup.resolveAuthoritative.mockImplementation(async (h: string, type: string) => ({ addresses: at(h, type), ttl: at(h, type).length ? 3600 : null, ns: ["ns1"] }));
+    lookup.resolvePublic.mockImplementation(async (h: string, type: string) => ({ "1.1.1.1": at(h, type), "8.8.8.8": at(h, type), "9.9.9.9": at(h, type) }));
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    return m;
+  }
+
+  it("is not blocked for the missing IPv4 address, and is checked over IPv6", async () => {
+    const m = make6({ zone: [rec("r1", H(1))] });
+    const v = await m.svc.init(U, OP, {});
+    expect(v.entries[0]).toMatchObject({ state: "PLANNED", blockReason: null });
+    await m.svc.check(U, OP, {});
+    expect(m.probe.sslAt).toHaveBeenCalledWith(IP6, H(1));
+  });
+
+  it("switches to an AAAA record, verifies that one and puts the A record back on revert", async () => {
+    const m = make6({ zone: [rec("r1", H(1))] });
+    await m.seedEntry("a1", H(1), { targetIps: { v4: [], v6: [IP6] } });
+    const { plan } = await planAndFlip(m);
+    expect(plan.entries[0].warnings).toEqual(expect.arrayContaining(["stale-a-deleted", "ipv6-only"]));
+    expect(m.row(H(1)).state).toBe("VERIFIED");
+    expect(m.lookup.resolvePublic).toHaveBeenCalledWith(H(1), "AAAA");
+    expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["AAAA", IP6]]);
+    await m.svc.revert(U, OP, { hostnames: [H(1)], acknowledgeDataLoss: true } as never);
+    expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["A", OLD]]);
+  });
+
+  it("an address the owner typed in its long form is the same address", async () => {
+    const m = make6({ zone: [rec("r1", H(1))] });
+    m.prisma.__servers.set("srv1", { ...m.prisma.__servers.get("srv1"), publicIpv6: "2A01:4F8:0:0:0:0:0:7" });
+    await m.seedEntry("a1", H(1), { targetIps: { v4: [], v6: [IP6] } });
+    await planAndFlip(m);
+    expect(m.row(H(1)).state).toBe("VERIFIED");
+    expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["AAAA", IP6]]);
+  });
+
+  it("is not verified while the public resolvers do not have the AAAA record yet", async () => {
+    const m = make6({ zone: [rec("r1", H(1))] });
+    (m.lookup as unknown as Record<string, jest.Mock>).resolvePublic.mockResolvedValue({ "1.1.1.1": [], "8.8.8.8": [], "9.9.9.9": [] });
+    await m.seedEntry("a1", H(1), { targetIps: { v4: [], v6: [IP6] } });
+    await planAndFlip(m);
+    expect(m.row(H(1))).toMatchObject({ state: "VERIFY_FAILED", lastError: "dns-not-propagated" });
+  });
+
+  it("a host switched by hand gets the AAAA record to create, and the TTL of the record it has now", async () => {
+    const m = make6();
+    m.prisma.__apps.set("a1", { ...m.prisma.__apps.get("a1"), domain: "foo.other.net" });
+    m.zone.records.push(rec("x", "foo.other.net", "2001:db8::9", { type: "AAAA" }));
+    await m.seedEntry("a1", "foo.other.net", { dnsMode: "manual", dnsCredentialId: null, zoneId: null, targetIps: { v4: [], v6: [IP6] } });
+    const { guidance } = await m.svc.ttl(U, OP, {});
+    expect(guidance).toEqual([expect.objectContaining({ hostname: "foo.other.net", oldTtl: 3600 })]);
+    const plan = await m.svc.flipPlan(U, OP, {});
+    expect(plan.copyPaste).toEqual([expect.objectContaining({ type: "AAAA", content: IP6 })]);
+    expect(plan.entries[0].warnings).toContain("ipv6-only");
+  });
+
+  it("a server without any public address stays blocked", async () => {
+    const m = make6({ zone: [rec("r1", H(1))] });
+    m.prisma.__servers.set("srv1", { ...m.prisma.__servers.get("srv1"), publicIpv6: null });
+    expect((await m.svc.init(U, OP, {})).entries[0]).toMatchObject({ state: "BLOCKED", blockReason: "no-target-ip" });
+  });
+});
+
+describe("CutoverService with a second DNS provider", () => {
+  const both = [{ id: "cred1", provider: "cloudflare" }, { id: "do1", provider: "digitalocean" }];
+
+  it("tracks a host at the provider public DNS delegates it to, even when an older copy of the zone is still at Cloudflare", async () => {
+    const m = make({ zone: [rec("r1", H(1))], creds: both });
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    const v = await m.svc.init(U, OP, {});
+    expect(v.entries[0]).toMatchObject({ dnsMode: "digitalocean", state: "PLANNED", dnsObserved: "source" });
+    expect(m.row(H(1))).toMatchObject({ dnsCredentialId: "do1", zoneId: "example.com" });
+  });
+
+  it("leaves a host at Cloudflare when that is where it is delegated to", async () => {
+    const m = make({ zone: [rec("r1", H(1))], creds: both, delegatedTo: ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"] });
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    const v = await m.svc.init(U, OP, {});
+    expect(v.entries[0]).toMatchObject({ dnsMode: "cloudflare" });
+    expect(m.row(H(1)).dnsCredentialId).toBe("cred1");
+  });
+
+  it("does not write to a domain its nameservers have left: the host is switched by hand and says why", async () => {
+    const m = make({ zone: [rec("r1", H(1))], creds: [{ id: "do1", provider: "digitalocean" }], delegatedTo: ["ns1.elsewhere.net"] });
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    const v = await m.svc.init(U, OP, {});
+    expect(v.entries[0]).toMatchObject({ dnsMode: "manual" });
+    expect(v.entries[0].warnings).toContain("zone-not-delegated");
+    // named by the owner it is held to the same
+    expect((await m.svc.init(U, OP, { dnsCredentialId: "do1" })).entries[0].dnsMode).toBe("manual");
+  });
+
+  it("a team with Cloudflare only is not asked where its names are delegated", async () => {
+    const m = make({ zone: [rec("r1", H(1))] });
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    await m.svc.init(U, OP, {});
+    expect(m.lookup.delegation).not.toHaveBeenCalled();
+  });
+
+  it("switches the record at that provider and nowhere else", async () => {
+    const m = make({ zone: [rec("r1", H(1))], creds: both });
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    await m.seedEntry("a1", H(1), { dnsMode: "digitalocean", dnsCredentialId: "do1", zoneId: "example.com", sslMode: "unknown" });
+    await planAndFlip(m);
+    expect(m.row(H(1)).state).toBe("VERIFIED");
+    expect(m.zone.records.filter((r) => r.name === H(1)).map((r) => r.content)).toEqual([IP]);
+    expect(m.creds.resolveToken).not.toHaveBeenCalledWith(U, "cred1");
+    expect(m.digitalocean.findZoneForHostname).not.toHaveBeenCalled(); // the switch goes by the zone recorded with the host
   });
 });
 
@@ -575,9 +715,9 @@ describe("settle", () => {
 
   it("a run whose heartbeat stopped is halted and frees the claim", async () => {
     const m = make();
-    await m.prisma.cutoverRun.create({ data: { opId: OP, activeKey: OP, params: {}, total: 1, heartbeatAt: new Date(Date.now() - 5 * 60_000) } });
+    await m.prisma.cutoverRun.create({ data: { opId: OP, activeKey: OP, params: { hostnames: [H(0)] }, total: 1, heartbeatAt: new Date(Date.now() - 5 * 60_000) } });
     const v = await m.svc.view(U, OP);
-    expect(v.run).toMatchObject({ status: "halted" });
+    expect(v.run).toMatchObject({ status: "halted", hostnames: [H(0)] });
     expect(m.prisma.cutoverRun.rows[0].activeKey).toBeNull();
   });
 });

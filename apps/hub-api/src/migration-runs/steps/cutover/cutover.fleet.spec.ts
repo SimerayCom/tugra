@@ -1,6 +1,6 @@
 import { Logger } from "@nestjs/common";
 import { H, IP, OLD, makeRig, zoneRec, type Rig, type RigOpts } from "./testing/cutover-rig";
-import { HTTP01_GAP_ATTEST, LEFT_OUT_ATTEST, MANUAL_DNS_ATTEST, MANUAL_DNS_DEFER_ATTEST, OBJECT_CLEARED_ATTEST } from "./cutover-holds";
+import { HTTP01_GAP_ATTEST, IPV6_ONLY_ATTEST, LEFT_OUT_ATTEST, MANUAL_DNS_ATTEST, MANUAL_DNS_DEFER_ATTEST, OBJECT_CLEARED_ATTEST } from "./cutover-holds";
 
 /**
  * CUTOVER fitted to the shape of a real fleet (grup-7): objects-storage dependants, compose services as flippable hosts,
@@ -422,6 +422,21 @@ describe("the HTTP-01 gap per host at CUTOVER (C10)", () => {
     expect(done.status).toBe("PASSED");
     expect(states(rig)).toMatchObject({ [H(2)]: "VERIFIED", [H(3)]: "READY" });
     expect(done.gate!.checks.find((c) => c.subject === H(3))).toMatchObject({ status: "warn", params: { reason: "host-left-out" } });
+  });
+});
+
+describe("a target server with IPv6 only", () => {
+  it("waits for a decision before the A record is deleted, then switches the host to an AAAA record", async () => {
+    const rig = await ready({ apps: [{ id: "a1", host: H(1) }], zone: zoneFor([H(1)]) });
+    rig.prisma.__servers.set("srv1", { ...rig.prisma.__servers.get("srv1"), publicIp: null, publicIpv6: "2a01:4f8::7" });
+    const flip = jest.spyOn(rig.cutover, "flip");
+    const r = await drive(rig);
+    expect(r.wait).toMatchObject({ code: "cutover.hosts-pending", params: { hosts: [H(1)], ipv6: [H(1)] }, attest: [IPV6_ONLY_ATTEST, LEFT_OUT_ATTEST] });
+    expect(flip).not.toHaveBeenCalled();
+    expect(rig.zone.records.map((x) => x.type)).toEqual(["A"]);
+    rig.driver.attest("CUTOVER", IPV6_ONLY_ATTEST, H(1));
+    await drive(rig);
+    expect(rig.zone.records.map((x) => [x.type, x.content])).toEqual([["AAAA", "2a01:4f8::7"]]);
   });
 });
 

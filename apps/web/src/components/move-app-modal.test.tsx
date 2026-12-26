@@ -151,7 +151,7 @@ describe("MoveAppModal", () => {
     expect(cont).toHaveProperty("disabled", true);
     fireEvent.click(screen.getByLabelText("I understand that data in host bind mounts is NOT copied."));
     expect(cont).toHaveProperty("disabled", true); // one of two
-    fireEvent.click(screen.getByLabelText("I understand the app's domain(s) change or must be pointed at the new server."));
+    fireEvent.click(screen.getByLabelText("I understand the app's domains change or must be pointed at the new server."));
     expect(cont).toHaveProperty("disabled", false);
     fireEvent.click(cont);
     // step 3: typing the exact app name gates the start
@@ -177,7 +177,7 @@ describe("MoveAppModal", () => {
     show();
     await pickTargetAndContinue("s2");
     await screen.findByText("What will happen");
-    const label = "I understand the app's domain(s) change or must be pointed at the new server.";
+    const label = "I understand the app's domains change or must be pointed at the new server.";
     fireEvent.click(screen.getByLabelText(label));
     expect((screen.getByLabelText(label) as HTMLInputElement).checked).toBe(true);
     // Back, and choose the same target again: the tick is still there

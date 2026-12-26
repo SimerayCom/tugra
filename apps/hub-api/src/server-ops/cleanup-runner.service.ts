@@ -75,7 +75,7 @@ export class CleanupRunnerService {
   async runCleanup(
     serverId: string,
     actor = "scheduler",
-    opts: { respectThreshold?: boolean; skipIfDeploying?: boolean } = {},
+    opts: { respectThreshold?: boolean; skipIfDeploying?: boolean; /** Docker's output as it comes in. */ onOutput?: (chunk: string) => void } = {},
   ): Promise<{ ok: boolean; reclaimed: string; output: string }> {
     const server = await this.prisma.server.findUnique({ where: { id: serverId } });
     if (!server) throw new Error("server not found");
@@ -107,9 +107,10 @@ export class CleanupRunnerService {
     try {
       // an agent with the closed operation catalog (protocol v3) builds the very same script itself from the arguments; an older one gets it signed
       const choice = { volumes: server.cleanupVolumes, cacheKeepGb: server.cleanupCacheKeepGb };
+      const live: [((chunk: string) => void)?] = opts.onOutput ? [opts.onOutput] : [];
       const r = this.agentWs.supportsOp(serverId, "cleanup.prune")
-        ? await this.agentWs.sendOp(serverId, "cleanup.prune", cleanupPruneArgs(choice), "cleanup", CLEANUP_TIMEOUT_MS)
-        : await this.agentWs.sendCommand(serverId, buildCleanupScript(choice), "cleanup", CLEANUP_TIMEOUT_MS);
+        ? await this.agentWs.sendOp(serverId, "cleanup.prune", cleanupPruneArgs(choice), "cleanup", CLEANUP_TIMEOUT_MS, ...live)
+        : await this.agentWs.sendCommand(serverId, buildCleanupScript(choice), "cleanup", CLEANUP_TIMEOUT_MS, ...live);
       ok = r.exitCode === 0;
 
       // Parse the FULL output first: each step prints its "Total reclaimed space:" / "Total:" at the END, so

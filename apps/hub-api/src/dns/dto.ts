@@ -1,11 +1,12 @@
 import { z } from "zod";
+import { DNS_PROVIDERS } from "./dns-provider";
 
-/** Create a team-scoped DNS-provider credential (one-click custom-domain auto-setup). v1: Cloudflare only.
+/** Create a team-scoped DNS-provider credential (one-click custom-domain auto-setup, cutover, DNS-01).
  *  `apiToken` is write-only — verified against the provider then encrypted; never returned. */
 export const CreateDnsCredentialSchema = z.object({
   teamId: z.string().min(1),
   name: z.string().min(1),
-  provider: z.enum(["cloudflare"]), // only cloudflare has a client in v1
+  provider: z.enum(DNS_PROVIDERS),
   apiToken: z.string().min(1),
   cfAccountId: z.string().min(1).optional(),
 });

@@ -4,6 +4,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useState, type Ke
 import { useT } from "../i18n/provider";
 import { useChartTimes, type ChartTimes } from "../lib/appearance";
 import { formatUtc, formatWithOptions, withUtc } from "../lib/format-time";
+import { formatFixed } from "../lib/format";
 
 /** Compact trend line for table rows. `fixedMax` pins the top of the scale (e.g. 100 for a percent series)
  *  so a quiet host reads as a low flat line instead of being stretched to fill the cell. */
@@ -683,8 +684,8 @@ export function MetricChart({
     return seriesStats(vals);
   }, [lone, items]);
   const ticks = useMemo(() => pickTimeTicks(validTimes), [validTimes]);
-  const fmt = (v: number) => `${v.toFixed(decimals)}${unit}`;
-  const fmtItem = (it: Item, v: number) => (finite(v) ? `${v.toFixed(decimals)}${it.unit}` : "—");
+  const fmt = (v: number) => `${formatFixed(v, decimals)}${unit}`;
+  const fmtItem = (it: Item, v: number) => (finite(v) ? `${formatFixed(v, decimals)}${it.unit}` : "—");
 
   const idx = active !== null && active < n ? active : null;
   const hoverFrac = idx !== null && xs[idx] !== undefined ? xs[idx] / width : 0;
@@ -772,10 +773,10 @@ export function MetricChart({
   ) : lone ? (
     <span style={{ fontSize: 18, fontWeight: 700, color: plotItems[0]?.color ?? color, whiteSpace: "nowrap" }} className="mono">
       {!plotItems[0]
-        ? (0).toFixed(decimals)
+        ? formatFixed(0, decimals)
         : plotItems[0].vals.length > 0 && !finite(plotItems[0].vals[plotItems[0].vals.length - 1])
           ? "—"
-          : lastOf(plotItems[0].vals).toFixed(decimals)}
+          : formatFixed(lastOf(plotItems[0].vals), decimals)}
       {unit}
     </span>
   ) : hasStack ? (
@@ -800,7 +801,7 @@ export function MetricChart({
           <span style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0 }}>
             <span style={{ fontSize: 13, color: "var(--c-tx2)" }}>{label}</span>
             <span style={{ fontSize: 11, color: "var(--c-tx3)" }} className="mono">
-              {axisMax.toFixed(decimals)}
+              {formatFixed(axisMax, decimals)}
               {unit}
             </span>
           </span>

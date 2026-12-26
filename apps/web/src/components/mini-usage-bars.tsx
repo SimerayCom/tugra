@@ -3,8 +3,9 @@
 import { latestTrendPoint, metricTone } from "../lib/fleet-view";
 import type { FleetTrendRow } from "../lib/types";
 import { MeterBar } from "./meter-bar";
+import { formatPercent } from "../lib/format";
 
-const pctText = (v: number | null) => (v === null ? "—" : `${Math.round(v)}%`);
+const pctText = (v: number | null) => (v === null ? "—" : formatPercent(Math.round(v)));
 
 /**
  * Two short bars (CPU, RAM) for the newest sample of a server's last 30 minutes. This is the Servers list's

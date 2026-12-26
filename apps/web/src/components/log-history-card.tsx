@@ -190,13 +190,14 @@ function Divider({ appId, d }: { appId: string; d: LogSearchDeployment | null })
   const t = useT();
   if (!d) return <div className="log-divider">{t("apps.logFinder.before")}</div>;
   const Icon = STATUS_ICON[d.status];
+  const working = d.status === "RUNNING" || d.status === "QUEUED";
   return (
     <Link className="log-divider" href={`/apps/${appId}/deployments/${d.id}`}>
       <span>{t("apps.logFinder.deployment", { name: deploymentName(d) })}</span>
       {d.commitMessage && <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{d.commitMessage}</span>}
       <span title={formatDateTime(d.at)}>{relativeTime(d.at, t)}</span>
       <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: deploymentColor(d.status) }}>
-        <Icon size={12} aria-hidden /> {t(`apps.logFinder.status_${d.status}`)}
+        {working ? <ActivitySpinner size={11} /> : <Icon size={12} aria-hidden />} {t(`apps.logFinder.status_${d.status}`)}
       </span>
     </Link>
   );

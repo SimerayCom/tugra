@@ -218,6 +218,19 @@ Every container Tugra runs for an app shares Docker networks with other apps and
   field key Docker does not know. This rule cannot be excused either. A compose value written as `${VAR}` is judged on its resolved value
   at every deploy.
 
+**Networks of a project (off by default).** With `PROJECT_NETWORKS=on` in the hub's `.env`, an app Tugra runs with `docker run` also joins a
+network of its own project (`tugra-scope-<project id>`) at its next deploy, and answers to its aliases there. This is a first step: the
+shared networks stay as they are, so the setting by itself separates nothing, and no connection between apps ends. Compose stacks, swarm
+apps, managed databases and apps with a hand-written `--network` do not join it yet. Each project takes one Docker network per server, and
+Docker's default address pools hold about 30 of them: set larger `default-address-pools` in the server's `daemon.json` first when it has
+more projects than that. When Docker cannot make the network, the deploy stops with the reason and the running version stays. Turning
+the setting off again takes effect at each app's next deploy; the empty networks are left on the server.
+
+**What shares a network.** `GET /admin/policy/network-reach?serverId=…` (instance owner, session only) lists, for every app of a server, how
+many apps and databases of other projects share a Docker network with it, and which of them its variables, database links or compose text
+point at. It reads the hub's records only and never returns a value. Swarm apps, networks attached by hand on the server and addresses an
+app builds in its own code are not in it.
+
 Upgrading: apps lose `NET_RAW` the next time they are deployed (nothing is restarted by the upgrade itself), and every compose app gets a
 small Tugra override file on its next deploy. If an app really needs raw sockets (a network scanner, a VPN that opens its own raw
 sockets), the owner turns the switch on for that app.

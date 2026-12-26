@@ -24,6 +24,7 @@ import { CutoverPlanService } from "./cutover-plan.service";
 import { CutoverWorld, type GitWebhookApp, type OpApp, type ServerFacts, type SwapRow } from "./cutover-world.service";
 import {
   HTTP01_GAP_ATTEST,
+  IPV6_ONLY_ATTEST,
   LEFT_OUT_ATTEST,
   MANUAL_DNS_STALE_MS,
   MANUAL_DNS_ATTEST,
@@ -83,7 +84,7 @@ export const SWAP_VERIFY_DEADLINE_MS = 5 * 60 * 1000;
 const FLIP_POLL_MS = 5_000;
 const SWAP_POLL_MS = 10_000;
 /** Re-exported: the attestation ids live with the pure hold rules (the web offers them per host). */
-export { HTTP01_GAP_ATTEST, LEFT_OUT_ATTEST, MANUAL_DNS_ATTEST, MANUAL_DNS_DEFER_ATTEST, OBJECT_CLEARED_ATTEST };
+export { HTTP01_GAP_ATTEST, IPV6_ONLY_ATTEST, LEFT_OUT_ATTEST, MANUAL_DNS_ATTEST, MANUAL_DNS_DEFER_ATTEST, OBJECT_CLEARED_ATTEST };
 const OBJECT_KEYS_TTL_MS = 30_000;
 /** Per-host gate rows offered at most this many per attestation (the next ones appear as these are released). */
 const ROW_CAP = 60;
@@ -310,7 +311,8 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
       const ids = ["DATA_SEED", "DATA_FINAL"].flatMap((k) => ctx.stepState(k as "DATA_SEED" | "DATA_FINAL").evidence.attachments.filter((a) => a.kind === "object-migration").map((a) => a.resourceId));
       obs.objects = await this.world.objectsVerification(run.teamId, [...new Set(ids)]);
     }
-    const holdApps = this.holdApps(obs.apps);
+    const ipv6Only = new Set(obs.servers.filter((s) => s.warnings?.includes("ipv6-only")).map((s) => s.serverId));
+    const holdApps = this.holdApps(obs.apps, (a) => ipv6Only.has(a.serverId || run.targetServerId));
     obs.dependants = policy === "external" ? new Map() : objectDependants(obs.entries, holdApps, obs.objectKeys);
     if (run.topology !== "two-box") return;
     obs.holds = computeHolds({ entries: obs.entries, apps: holdApps, objectKeys: obs.objectKeys, policy, objects: obs.objects, cutoverEvidence: ctx.step.evidence, tlsEvidence: ctx.stepState("TLS_PREISSUE").evidence, acceptHttp01Gap: run.options.acceptHttp01Gap });
@@ -369,8 +371,8 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     return env;
   }
 
-  private holdApps(apps: readonly OpApp[]): Map<string, HoldApp> {
-    return new Map(apps.map((a) => [a.appId, { appId: a.appId, kind: a.kind ?? "app", status: a.status ?? null, objectStore: a.objectStore === true }]));
+  private holdApps(apps: readonly OpApp[], ipv6Only: (a: OpApp) => boolean = () => false): Map<string, HoldApp> {
+    return new Map(apps.map((a) => [a.appId, { appId: a.appId, kind: a.kind ?? "app", status: a.status ?? null, objectStore: a.objectStore === true, ipv6Only: ipv6Only(a) }]));
   }
 
   /**
@@ -497,20 +499,21 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     if (leftOut.length > 0) checks.push(chk("cutover.hosts-left-out", "warn", "cutover.hosts-left-out", { params: { hosts: capHosts(leftOut), count: leftOut.length } }));
     const deferred = by("manual-dns-deferred");
     if (deferred.length > 0) checks.push(chk("cutover.manual-dns-deferred-hosts", "warn", "cutover.manual-dns-deferred", { params: { hosts: capHosts(deferred), count: deferred.length } }));
-    const pending = { objects: by("objects-unverified"), services: by("service-not-running"), gap: by("http01-gap-not-accepted") };
-    const anyPending = pending.objects.length + pending.services.length + pending.gap.length > 0;
+    const pending = { objects: by("objects-unverified"), services: by("service-not-running"), gap: by("http01-gap-not-accepted"), ipv6: by("ipv6-only-not-accepted") };
+    const anyPending = pending.objects.length + pending.services.length + pending.gap.length + pending.ipv6.length > 0;
     if (!anyPending) return { checks, wait: null };
     const hasWork = this.hasWork(obs);
     const status = hasWork ? "warn" : "fail";
     if (pending.objects.length > 0) checks.push(chk("cutover.hosts-pending", status, "cutover.objects-unverified", { subject: "objects", params: { hosts: capHosts(pending.objects), count: pending.objects.length }, evidence: "hub-verified" }));
     if (pending.services.length > 0) checks.push(chk("cutover.hosts-pending", status, "cutover.service-not-running", { subject: "services", params: { hosts: capHosts(pending.services), count: pending.services.length }, evidence: "hub-verified" }));
     if (pending.gap.length > 0) checks.push(chk("cutover.hosts-pending", status, "cutover.http01-gap-pending", { subject: "gap", params: { hosts: capHosts(pending.gap), count: pending.gap.length } }));
+    if (pending.ipv6.length > 0) checks.push(chk("cutover.hosts-pending", status, "cutover.ipv6-only-pending", { subject: "ipv6", params: { hosts: capHosts(pending.ipv6), count: pending.ipv6.length }, evidence: "hub-verified" }));
     if (hasWork) return { checks, wait: null };
-    // Every pending host can be released per host: its condition cleared, the gap accepted, or the host left out of the run.
-    const attest = [...(pending.objects.length > 0 ? [OBJECT_CLEARED_ATTEST] : []), ...(pending.gap.length > 0 ? [HTTP01_GAP_ATTEST] : []), LEFT_OUT_ATTEST];
+    // Every pending host can be released per host: its condition cleared, the gap or the IPv6-only address accepted, or the host left out of the run.
+    const attest = [...(pending.objects.length > 0 ? [OBJECT_CLEARED_ATTEST] : []), ...(pending.gap.length > 0 ? [HTTP01_GAP_ATTEST] : []), ...(pending.ipv6.length > 0 ? [IPV6_ONLY_ATTEST] : []), LEFT_OUT_ATTEST];
     return {
       checks,
-      wait: { kind: "operator", code: "cutover.hosts-pending", params: { hosts: capHosts([...pending.objects, ...pending.services, ...pending.gap]), objects: capHosts(pending.objects), services: capHosts(pending.services), gap: capHosts(pending.gap) }, ...(attest.length > 0 ? { attest } : {}) },
+      wait: { kind: "operator", code: "cutover.hosts-pending", params: { hosts: capHosts([...pending.objects, ...pending.services, ...pending.gap, ...pending.ipv6]), objects: capHosts(pending.objects), services: capHosts(pending.services), gap: capHosts(pending.gap), ...(pending.ipv6.length > 0 ? { ipv6: capHosts(pending.ipv6) } : {}) }, ...(attest.length > 0 ? { attest } : {}) },
     };
   }
 
@@ -527,6 +530,7 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     const pending = [...obs.holds.values()].filter((h) => h.kind === "pending").sort((a, b) => a.hostname.localeCompare(b.hostname));
     for (const h of pending.filter((x) => x.reason === "objects-unverified").slice(0, ROW_CAP)) rows.push(chk(OBJECT_CLEARED_ATTEST, "warn", "cutover.release-object-cleared", { subject: h.hostname, params: { host: h.hostname } }));
     for (const h of pending.filter((x) => x.reason === "http01-gap-not-accepted").slice(0, ROW_CAP)) rows.push(chk(HTTP01_GAP_ATTEST, "warn", "cutover.release-http01-gap", { subject: h.hostname, params: { host: h.hostname } }));
+    for (const h of pending.filter((x) => x.reason === "ipv6-only-not-accepted").slice(0, ROW_CAP)) rows.push(chk(IPV6_ONLY_ATTEST, "warn", "cutover.release-ipv6-only", { subject: h.hostname, params: { host: h.hostname } }));
     for (const h of pending.slice(0, ROW_CAP)) rows.push(chk(LEFT_OUT_ATTEST, "warn", "cutover.release-left-out", { subject: h.hostname, params: { host: h.hostname } }));
     const todo = manualToDo(this.manualReady(obs), ctx.step.evidence, ctx.now()).sort((a, b) => a.hostname.localeCompare(b.hostname));
     if (todo.length > 0) {
@@ -733,7 +737,7 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
   private releaseAttests(obs: CutoverObs): string[] {
     const pending = [...obs.holds.values()].filter((h) => h.kind === "pending");
     if (pending.length === 0) return [];
-    return [...(pending.some((h) => h.reason === "objects-unverified") ? [OBJECT_CLEARED_ATTEST] : []), ...(pending.some((h) => h.reason === "http01-gap-not-accepted") ? [HTTP01_GAP_ATTEST] : []), LEFT_OUT_ATTEST];
+    return [...(pending.some((h) => h.reason === "objects-unverified") ? [OBJECT_CLEARED_ATTEST] : []), ...(pending.some((h) => h.reason === "http01-gap-not-accepted") ? [HTTP01_GAP_ATTEST] : []), ...(pending.some((h) => h.reason === "ipv6-only-not-accepted") ? [IPV6_ONLY_ATTEST] : []), LEFT_OUT_ATTEST];
   }
 
   private readonly webhookGuided = new Set<string>();

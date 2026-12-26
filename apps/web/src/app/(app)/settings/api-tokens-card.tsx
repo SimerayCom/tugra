@@ -10,9 +10,10 @@ import { useT } from "../../../i18n/provider";
 import { useToast } from "../../../components/toast";
 import { ActivitySpinner, Badge, Btn, Card, EmptyState } from "../../../components/ui";
 import { tokenExpiry } from "../../../lib/api-token-expiry";
-import type { ApiToken } from "../../../lib/types";
+import type { ApiToken, ApiTokenScope } from "../../../lib/types";
 import { useConfirm } from "../../../components/confirm";
 import { ApiTokenForm, SCOPE_OPTIONS, field, type TokenKind } from "./api-token-form";
+import { ApiTokenNarrow, ApiTokenRenew } from "./api-token-edit";
 import { ApiTokenReveal } from "./api-token-reveal";
 import { ApiTokenUsage } from "./api-token-usage";
 import { formatDate, formatDateTime } from "../../../lib/format-time";
@@ -56,6 +57,7 @@ export function ApiTokensCard() {
   const [fresh, setFresh] = useState<{ token: string; kind: TokenKind } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [usageOpen, setUsageOpen] = useState<string | null>(null);
+  const [edit, setEdit] = useState<{ id: string; what: "renew" | "narrow" } | null>(null);
 
   const revoke = useMutation({
     mutationFn: (id: string) => api.deleteApiToken(id),
@@ -72,14 +74,29 @@ export function ApiTokensCard() {
     },
   });
   const rotate = useMutation({
-    mutationFn: (id: string) => api.rotateApiToken(id),
+    mutationFn: (v: { id: string; days?: number | null }) => (v.days === undefined ? api.rotateApiToken(v.id) : api.rotateApiToken(v.id, v.days)),
     onSuccess: (res) => {
       setCreating(false);
+      setEdit(null);
       setFresh({ token: res.token, kind: "custom" });
       qc.invalidateQueries({ queryKey: ["apiTokens"] });
       qc.invalidateQueries({ queryKey: ["apiTokenUsage", res.view.id] });
     },
   });
+
+  const narrow = useMutation({
+    mutationFn: (v: { id: string; scopes: ApiTokenScope[] }) => api.narrowApiToken(v.id, v.scopes),
+    onSuccess: () => {
+      setEdit(null);
+      void qc.invalidateQueries({ queryKey: ["apiTokens"] });
+    },
+  });
+  const openEdit = (id: string, what: "renew" | "narrow") => {
+    rotate.reset();
+    narrow.reset();
+    setEdit(edit?.id === id && edit.what === what ? null : { id, what });
+  };
+  const failure = (e: unknown) => (e ? (e instanceof Error && e.message ? e.message : t("settings.tokenChangeFailed")) : null);
 
   const scopeLabel = (sc: string) => {
     const o = SCOPE_OPTIONS.find((s) => s.key === sc);
@@ -134,7 +151,9 @@ export function ApiTokensCard() {
             </thead>
             <tbody>
               {tokens.map((tk) => {
-                const expired = tokenExpiry(tk.expiresAt).state === "expired";
+                const life = tokenExpiry(tk.expiresAt).state;
+                const expired = life === "expired";
+                const editOpen = edit?.id === tk.id ? edit.what : null;
                 const editing = renaming?.id === tk.id;
                 const showUsage = usageOpen === tk.id;
                 const orphan = !!tk.project && tk.project.name === null; // its project was deleted: the hub refuses the token
@@ -192,12 +211,22 @@ export function ApiTokensCard() {
                               {t("settings.tokenRename")}
                             </button>
                           )}
+                          {!orphan && (expired || life === "soon") && (
+                            <button type="button" className="tok-act" aria-expanded={editOpen === "renew"} onClick={() => openEdit(tk.id, "renew")} aria-label={t("settings.tokenRenewNamed", { name: tk.name })} style={linkBtn}>
+                              {t("settings.tokenRenew")}
+                            </button>
+                          )}
+                          {!orphan && !expired && tk.scopes.some((sc) => sc !== "read") && (
+                            <button type="button" className="tok-act" aria-expanded={editOpen === "narrow"} onClick={() => openEdit(tk.id, "narrow")} aria-label={t("settings.tokenNarrowNamed", { name: tk.name })} style={linkBtn}>
+                              {t("settings.tokenNarrow")}
+                            </button>
+                          )}
                           {!expired && !orphan && (
                             <button
                               type="button"
                               className="tok-act"
                               disabled={rotate.isPending}
-                              onClick={async () => { if (await confirm({ title: t("settings.tokenRotateTitle"), body: t("settings.tokenRotateBody", { name: tk.name }), danger: true })) rotate.mutate(tk.id); }}
+                              onClick={async () => { if (await confirm({ title: t("settings.tokenRotateTitle"), body: t("settings.tokenRotateBody", { name: tk.name }), danger: true })) rotate.mutate({ id: tk.id }); }}
                               aria-label={t("settings.tokenRotateNamed", { name: tk.name })}
                               style={linkBtn}
                             >
@@ -211,6 +240,17 @@ export function ApiTokensCard() {
                         </span>
                       </td>
                     </tr>
+                    {editOpen && !orphan && (
+                      <tr className="tok-usage-row">
+                        <td colSpan={6}>
+                          {editOpen === "renew" ? (
+                            <ApiTokenRenew token={tk} pending={rotate.isPending} error={failure(rotate.error)} onRenew={(days) => rotate.mutate({ id: tk.id, days })} onCancel={() => setEdit(null)} />
+                          ) : (
+                            <ApiTokenNarrow token={tk} pending={narrow.isPending} error={failure(narrow.error)} onNarrow={(scopes) => narrow.mutate({ id: tk.id, scopes })} onCancel={() => setEdit(null)} />
+                          )}
+                        </td>
+                      </tr>
+                    )}
                     {showUsage && (
                       <tr className="tok-usage-row">
                         <td colSpan={6}><ApiTokenUsage tokenId={tk.id} /></td>

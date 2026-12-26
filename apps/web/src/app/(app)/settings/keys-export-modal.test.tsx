@@ -51,7 +51,7 @@ describe("KeysExportModal", () => {
     fill("a-long-passphrase-1", "a-long-passphrase-1");
     fireEvent.click(screen.getByRole("button", { name: "Download sealed file" }));
     await waitFor(() => expect(api.exportDestinationKeys).toHaveBeenCalledWith("a-long-passphrase-1"));
-    expect(await screen.findByText(/Downloaded tugra-destination-keys-20261115\.enc \(2 destination key\(s\)\)/)).toBeTruthy();
+    expect(await screen.findByText(/Downloaded tugra-destination-keys-20261115\.enc \(2 destination keys\)/)).toBeTruthy();
     expect(name).toBe("tugra-destination-keys-20261115.enc");
     expect(await blob!.text()).toBe("Salted__12345678xxxx");
     expect(screen.getByRole("alert").textContent).toContain("d9");

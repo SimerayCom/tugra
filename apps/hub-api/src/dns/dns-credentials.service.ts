@@ -5,6 +5,8 @@ import { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { CloudflareApiClient } from "../tunnel/cloudflare-api.client";
 import { filterByQuery } from "../common/query-filter";
+import { DigitalOceanDnsClient } from "./digitalocean-dns.client";
+import { DNS_PROVIDERS } from "./dns-provider";
 import type { CreateDnsCredentialInput, UpdateDnsCredentialInput } from "./dto";
 
 export interface DnsCredentialView {
@@ -30,7 +32,7 @@ interface DnsCredentialRow {
 /**
  * Team-scoped DNS-provider API credentials (mirrors CloudCredentialsService). The token is verified against
  * the provider BEFORE it is encrypted+persisted, is NEVER returned by any view, and is gated by the
- * `integrations` team permission. v1 supports Cloudflare only.
+ * `integrations` team permission.
  */
 @Injectable()
 export class DnsCredentialsService {
@@ -40,6 +42,7 @@ export class DnsCredentialsService {
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
     private readonly cf: CloudflareApiClient,
+    private readonly digitalocean: DigitalOceanDnsClient = new DigitalOceanDnsClient(),
   ) {}
 
   private view(r: DnsCredentialRow, canWrite: boolean): DnsCredentialView {
@@ -67,14 +70,14 @@ export class DnsCredentialsService {
 
   async create(userId: string, dto: CreateDnsCredentialInput): Promise<DnsCredentialView> {
     await this.access.requirePermission(userId, dto.teamId, "integrations");
-    await this.verify(dto.apiToken, dto.cfAccountId); // verify BEFORE persisting anything
+    await this.verify(dto.provider, dto.apiToken, dto.cfAccountId); // verify BEFORE persisting anything
     const r = await this.prisma.dnsCredential.create({
       data: {
         teamId: dto.teamId,
         name: dto.name,
         provider: dto.provider,
         apiTokenEnc: this.crypto.encrypt(dto.apiToken),
-        cfAccountId: dto.cfAccountId ?? null,
+        cfAccountId: dto.provider === "cloudflare" ? (dto.cfAccountId ?? null) : null,
         lastVerifiedAt: new Date(),
       },
     });
@@ -87,7 +90,7 @@ export class DnsCredentialsService {
     if (!existing) throw new NotFoundException("dns credential not found");
     await this.access.requirePermission(userId, existing.teamId, "integrations");
     // Re-verify a new token before storing it, against the effective account id (incoming override else stored).
-    if (dto.apiToken) await this.verify(dto.apiToken, dto.cfAccountId !== undefined ? dto.cfAccountId : existing.cfAccountId);
+    if (dto.apiToken) await this.verify(existing.provider, dto.apiToken, dto.cfAccountId !== undefined ? dto.cfAccountId : existing.cfAccountId);
     const r = await this.prisma.dnsCredential.update({
       where: { id },
       data: {
@@ -114,7 +117,7 @@ export class DnsCredentialsService {
     const r = await this.prisma.dnsCredential.findUnique({ where: { id } });
     if (!r) throw new NotFoundException("dns credential not found");
     await this.access.requirePermission(userId, r.teamId, "integrations");
-    await this.verify(this.crypto.decrypt(r.apiTokenEnc), r.cfAccountId);
+    await this.verify(r.provider, this.crypto.decrypt(r.apiTokenEnc), r.cfAccountId);
     await this.prisma.dnsCredential.update({ where: { id }, data: { lastVerifiedAt: new Date() } });
     await this.audit.log({ actor: userId, action: "dns_credential.test", target: id });
     return { ok: true };
@@ -131,7 +134,7 @@ export class DnsCredentialsService {
     return { token: this.crypto.decrypt(r.apiTokenEnc), cfAccountId: r.cfAccountId, provider: r.provider, teamId: r.teamId };
   }
 
-  /** The team's Cloudflare credentials (id + account id), for picking a default when none is specified. */
+  /** The team's Cloudflare credentials (id + account id), for what only Cloudflare can answer. */
   async cloudflareCredentialsForTeam(teamId: string): Promise<Array<{ id: string; cfAccountId: string | null }>> {
     const rows = await this.prisma.dnsCredential.findMany({
       where: { teamId, provider: "cloudflare" },
@@ -141,8 +144,17 @@ export class DnsCredentialsService {
     return rows;
   }
 
-  private async verify(token: string, accountId?: string | null): Promise<void> {
-    const { valid } = await this.cf.verifyToken(token, accountId ?? undefined);
+  /** Every credential of the team Tugra can write DNS with, oldest first. */
+  async credentialsForTeam(teamId: string): Promise<Array<{ id: string; cfAccountId: string | null; provider: string }>> {
+    return this.prisma.dnsCredential.findMany({
+      where: { teamId, provider: { in: [...DNS_PROVIDERS] } },
+      select: { id: true, cfAccountId: true, provider: true },
+      orderBy: { createdAt: "asc" },
+    });
+  }
+
+  private async verify(provider: string, token: string, accountId?: string | null): Promise<void> {
+    const { valid } = provider === "digitalocean" ? await this.digitalocean.verifyToken(token) : await this.cf.verifyToken(token, accountId ?? undefined);
     if (!valid) throw new BadRequestException("the DNS provider rejected this API token");
   }
 }

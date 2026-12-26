@@ -56,7 +56,7 @@
   "paletteDomains": "Domains",
   "paletteNoResults": "No results for “{q}”",
   "paletteLoading": "Loading…",
-  "paletteCount": "{n} results",
+  "paletteCount": { "one": "{n} result", "other": "{n} results" },
   "paletteListLabel": "Search results",
   "shortcuts": "Keyboard shortcuts",
   "shortcutsThen": "then",

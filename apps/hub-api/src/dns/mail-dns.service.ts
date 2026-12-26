@@ -144,7 +144,7 @@ export class MailDnsService {
    *  writes). The token is returned SEPARATELY so it never becomes part of the MailDnsPlan a preview hands back. */
   private async plan(userId: string, req: MailDnsRequest): Promise<{ token: string; plan: MailDnsPlan }> {
     const cred = await this.creds.resolveToken(userId, req.credentialId); // enforces `integrations` on the cred's team
-    if (cred.provider !== "cloudflare") throw new BadRequestException("only the cloudflare provider is supported");
+    if (cred.provider !== "cloudflare") throw new BadRequestException("mail records can only be set up with a Cloudflare credential");
 
     let desired: MailDnsRecord[];
     try {

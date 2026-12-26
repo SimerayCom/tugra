@@ -86,7 +86,7 @@
     "host_check_failed": "This server is not ready for the move:",
     "target_disk_insufficient": "The target does not have enough free disk for the whole project: it needs {need} and {free} is free.",
     "target_disk_unknown": "The free disk space or the size of something to move could not be read, so it cannot be checked. Try again.",
-    "db_extension_unavailable": "{ref}: the image the new database will run does not ship the extension(s) it uses: {codes}. Run the same image on both servers, or one that has them, before moving.",
+    "db_extension_unavailable": "{ref}: the image the new database will run does not ship every extension it uses: {codes}. Run the same image on both servers, or one that has them, before moving.",
     "db_port_conflict": "{ref}: it publishes port {codes}, which is taken on the new server. Choose below what to do with it.",
     "db_port_invalid": "{ref}: port {codes} cannot be used on the new server (it is taken, out of range, or another database keeps it). Choose another.",
     "db_extension_version_differs": "{ref}: the new image would install its extensions at other versions than the ones in use ({codes}), because a restore creates the image's default version. Update them on the old database, or move with the image it runs.",
@@ -127,7 +127,7 @@
     "db_redis_modules_unverified": "{ref}: the modules it has loaded could not be checked against the image of the copy. A missing one would stop the move at the restore, before anything is switched.",
     "db_redis_maxmemory_exceeds_target": "{ref}: its memory limit is larger than the memory of the new server, so it could use more than the server has.",
     "db_redis_memory_not_carried": "{ref}: its memory limit or eviction policy is set at runtime or by its start command, not in its config file, so the copy starts without it. Put it in the database's config file first.",
-    "db_published_port_writers": "{name}: it publishes port {port} and {clients} client connection(s) were open when this was checked. Anything outside this project that writes to it keeps writing to the OLD server after the move, unless you point it at the new one."
+    "db_published_port_writers": "{name}: it publishes port {port} and had open client connections when this was checked: {clients}. Anything outside this project that writes to it keeps writing to the OLD server after the move, unless you point it at the new one."
   },
   "failureDetail": "{app}: {detail}",
   "failure": {
@@ -193,7 +193,7 @@
     "consistencyEstimated": "{objects} compared by estimate (estimated)",
     "keyspaces": "Databases: {list}.",
     "definersRewritten": "{count} objects were defined by an account the new server does not have: they now belong to its administrator.",
-    "usersCarried": "{count} accounts",
+    "usersCarried": { "one": "{count} account", "other": "{count} accounts" },
     "dnsBackTitle": "These names still point at the new server",
     "dnsBackText": "The move did not finish and the app is on the old server. Point each name below back at the old server.",
     "actionTitle": "Action required: DNS",
@@ -357,6 +357,7 @@
     "recordSet": "{type} {name}: set to {new}",
     "proxied": "proxied",
     "ttl": "TTL {ttl}",
+    "ttlAuto": "auto",
     "remove": "remove",
     "copy": "Copy the records",
     "tempTitle": "Answer at {address}",
@@ -404,8 +405,8 @@
       "cert_invalid": "The new server serves a certificate that is not valid for this name.",
       "proxy_unverified": "The name is behind a proxy and its record could not be checked at your DNS provider."
     },
-    "certTries": "Asked {n} times, next try {time}",
-    "certTriesDone": "Asked {n} times",
+    "certTries": { "one": "Asked {n} time, next try {time}", "other": "Asked {n} times, next try {time}" },
+    "certTriesDone": { "one": "Asked {n} time", "other": "Asked {n} times" },
     "probe": "The check address answered {status}",
     "reverse": "Points the name back at the old server",
     "observed": "Seen: {values}"

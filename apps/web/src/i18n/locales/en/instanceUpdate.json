@@ -147,7 +147,6 @@
     "title": "Update to {version}",
     "runningTitle": "Updating to {version}",
     "notFound": "This update report does not exist.",
-    "elapsed": "Elapsed {time}",
     "took": "Took",
     "steps": "Steps",
     "step": {

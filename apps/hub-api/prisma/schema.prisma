@@ -326,6 +326,10 @@ model TeamRole {
   // Customer-portal preset ("Client"): a member with this role only reaches the portal surface (their team's apps,
   // uptime and backups, plus deploy when granted) - every other route answers as if they were not a member.
   portal      Boolean          @default(false)
+  // Limited to the projects each member is given (Membership.accessedProjects). What it grants there is in `projectPermissions` and
+  // `permissions` stays empty, so a check that names no resource, and a hub that does not know these columns, finds nothing to allow.
+  projectScoped      Boolean  @default(false)
+  projectPermissions String[] @default([])
   memberships Membership[]
   invitations TeamInvitation[]
   createdAt   DateTime         @default(now())
@@ -3081,7 +3085,7 @@ model CutoverDomain {
   role            String         @default("primary") // primary | alias | counterpart | service
   state           String         @default("PLANNED")
   blockReason     String? // machine code for BLOCKED / CONFLICT / EXCLUDED
-  dnsMode         String         @default("manual") // cloudflare | manual
+  dnsMode         String         @default("manual") // cloudflare | digitalocean | manual
   dnsCredential   DnsCredential? @relation(fields: [dnsCredentialId], references: [id], onDelete: SetNull)
   dnsCredentialId String?
   zoneId          String?

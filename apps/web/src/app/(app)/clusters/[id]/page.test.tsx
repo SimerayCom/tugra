@@ -90,6 +90,21 @@ describe("ClusterDetailPage", () => {
     expect(await screen.findByText("node-c joined the swarm")).toBeTruthy(); // the modal closes silently otherwise
   });
 
+  it("shows a moving bar while a server joins the swarm", async () => {
+    vi.spyOn(api, "getSwarmStatus").mockResolvedValue(
+      ACTIVE_SWARM([
+        { serverId: "s1", name: "node-a", status: "ONLINE", swarmRole: "MANAGER", swarmError: null, swarmCapable: true },
+        { serverId: "s3", name: "node-c", status: "ONLINE", swarmRole: null, swarmError: null, swarmCapable: true },
+      ]),
+    );
+    vi.spyOn(api, "joinSwarmNode").mockReturnValue(new Promise<never>(() => {}));
+    wrap(<ClusterDetailPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add node" }));
+    const addButtons = await screen.findAllByRole("button", { name: "Add node" });
+    fireEvent.click(addButtons[addButtons.length - 1]);
+    expect(await screen.findByRole("progressbar", { name: "Joining…" })).toBeTruthy();
+  });
+
   it("hides 'Add node' when the ACTIVE swarm has no eligible candidate", async () => {
     vi.spyOn(api, "getSwarmStatus").mockResolvedValue(
       ACTIVE_SWARM([

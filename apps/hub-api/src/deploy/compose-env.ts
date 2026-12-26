@@ -13,6 +13,8 @@
  * Anything else the host happens to define is invisible to compose.
  */
 
+import { COMPOSE_PROFILES, parseProfiles } from "./compose-profiles";
+
 /** Docker client variables that carry a path or a switch (no credentials) and that a deploy genuinely depends on. */
 const KEPT_DOCKER_VARS = ["DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_BUILDKIT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH"] as const;
 
@@ -30,11 +32,14 @@ export function composeEnv(mlPrefix = ""): string {
  * The variables that may be written to the hub's dotenv file. `COMPOSE_*` (project name, file list, env-file list, profiles...)
  * and `DOCKER_*` (daemon endpoint, config dir, context...) are Compose / Docker CLI CONTROL variables: Compose imports
  * them from a dotenv file, so a tenant-set one could redirect which files or daemon the hub's command uses. They have no
- * business in an app's interpolation environment and are dropped here.
+ * business in an app's interpolation environment and are dropped here. The one exception is `COMPOSE_PROFILES`, checked name by name
+ * (compose-profiles.ts); a value that is not a list of profile names stops the deploy.
  */
 export function trustedDotenv(env: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) if (!/^(COMPOSE_|DOCKER_|EXPERIMENTAL_BUILDKIT_)/i.test(k)) out[k] = v;
+  const profiles = parseProfiles(env[COMPOSE_PROFILES]);
+  if (profiles.length) out[COMPOSE_PROFILES] = profiles.join(",");
   return out;
 }
 

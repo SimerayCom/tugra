@@ -40,12 +40,12 @@ describe("Add server page", () => {
     window.history.replaceState(null, "", "/servers/new?name=Box%20One&team=t1");
     wrap();
     expect((await screen.findByDisplayValue("Box One")) as HTMLInputElement).toBeTruthy();
-    await screen.findByRole("option", { name: "Team One (OWNER)" });
+    await screen.findByRole("option", { name: "Team One (Owner)" });
     await waitFor(() => expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("t1")); // the choice is made after the options are there
     cleanup();
     window.history.replaceState(null, "", "/servers/new?team=nope");
     wrap();
-    await screen.findByRole("option", { name: "Team One (OWNER)" });
+    await screen.findByRole("option", { name: "Team One (Owner)" });
     await waitFor(() => expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("t1")); // the first team, as always
     window.history.replaceState(null, "", "/");
   });

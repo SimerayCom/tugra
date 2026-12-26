@@ -15,6 +15,7 @@ import { MeterBar } from "./meter-bar";
 import { ResourceIcon } from "./resource-icon";
 import { SkeletonTable } from "./skeleton";
 import { useShowSystemContainers, splitSystem } from "../lib/system-containers";
+import { formatPercent } from "../lib/format";
 
 const HOTTEST_LIMIT = 8;
 // Over-fetch so hiding Tugra's own containers still leaves a full list of the user's.
@@ -139,9 +140,9 @@ function HottestRow({ row, rank }: { row: HottestContainerRow; rank: number }) {
         {row.label !== row.containerName && <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", wordBreak: "break-all", marginTop: 2 }}>{row.containerName}</div>}
       </Td>
       <Td><Link href={`/servers/${row.serverId}`} style={{ color: "var(--c-tx2)", textDecoration: "none" }}>{row.serverName}</Link></Td>
-      <Td><MeterBar value={row.cpu} tone={metricTone(row.cpu)} text={`${row.cpu.toFixed(0)}%`} label={t("servers.cpu")} /></Td>
+      <Td><MeterBar value={row.cpu} tone={metricTone(row.cpu)} text={formatPercent(row.cpu)} label={t("servers.cpu")} /></Td>
       <Td>
-        <MeterBar value={row.memPct} tone={metricTone(row.memPct)} text={`${row.memPct.toFixed(0)}%`} label={t("servers.ram")} />
+        <MeterBar value={row.memPct} tone={metricTone(row.memPct)} text={formatPercent(row.memPct)} label={t("servers.ram")} />
         <span style={{ display: "block", color: "var(--c-tx3)", fontSize: 11, marginTop: 3 }}>{fmtBytes(row.memUsed)} / {fmtBytes(row.memTotal)}</span>
       </Td>
       <Td className="mono" style={{ color: "var(--c-tx2)" }}>↓{fmtBytes(row.netRx)}/s ↑{fmtBytes(row.netTx)}/s</Td>

@@ -9,7 +9,7 @@
   },
   "total": {
     "title": "Monthly total",
-    "servers": "{n} servers",
+    "servers": { "one": "{n} server", "other": "{n} servers" },
     "none": "No prices yet",
     "estimates": "{amount} of this is estimated.",
     "vat": "Prices exclude VAT."
@@ -17,7 +17,7 @@
   "refresh": {
     "action": "Read prices from provider",
     "busy": "Reading…",
-    "done": "Updated {n} prices",
+    "done": { "one": "Updated {n} price", "other": "Updated {n} prices" },
     "nothing": "Nothing to update",
     "failed": "{name}: {message}"
   },

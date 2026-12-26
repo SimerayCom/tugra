@@ -40,6 +40,8 @@ function latestCpu(row: FleetTrendRow | undefined): number | null {
 
 const ALL_TEAMS = "__all__";
 
+const NO_TAGS: readonly string[] = [];
+
 export function ServerTable({
   servers,
   teams = [],
@@ -52,6 +54,8 @@ export function ServerTable({
   initialPageSize = SERVER_PAGE_SIZE,
   scope = null,
   canAdd = true,
+  tags = NO_TAGS,
+  onTagsChange,
 }: {
   /** The caller may add a server: without it the empty table offers nothing to press. */
   canAdd?: boolean;
@@ -61,6 +65,10 @@ export function ServerTable({
   teams?: { id: string; name: string; iconUpdatedAt?: string | null }[];
   status?: ServerStatus | null;
   onStatusChange?: (s: ServerStatus | null) => void;
+  /** The tags `servers` is already narrowed to. The page owns them (its filter bar and saved views use them too). */
+  tags?: readonly string[];
+  /** A click on a tag in a row. Absent → the tags are plain labels. */
+  onTagsChange?: (tags: string[]) => void;
   /** The agent version the fleet should run (newest release / the hub's own). Absent → no "outdated" hint. */
   agentTarget?: string | null;
   /** Row quick action "Update agent". Absent → the action is not offered. */
@@ -94,6 +102,7 @@ export function ServerTable({
   // The team column and group headers only earn their space when there is more than one team to tell apart.
   const showTeamCol = teamsInUse.length > 1;
   const activeTeam = teamFilter !== ALL_TEAMS && teamsInUse.some((x) => x.id === teamFilter) ? teamFilter : ALL_TEAMS;
+  const toggleTag = onTagsChange && ((tag: string) => onTagsChange(tags.includes(tag) ? tags.filter((x) => x !== tag) : [...tags, tag]));
   // filter (status chip + team + text) → sort → group by team → page. Memoised so a keystroke only re-runs the cheap pure steps.
   const rows = useMemo(() => {
     const byTeam = activeTeam === ALL_TEAMS ? servers : servers.filter((x) => x.teamId === activeTeam);
@@ -110,7 +119,8 @@ export function ServerTable({
     [rows, curPage, pageSize],
   );
   // A new filter always starts from the first page.
-  useEffect(() => { setPage(0); }, [status, query, activeTeam, groupTeams, pageSize]);
+  const tagKey = tags.join("\n");
+  useEffect(() => { setPage(0); }, [status, query, activeTeam, tagKey, groupTeams, pageSize]);
   const pageWritable = pageRows.filter((r) => r.canWrite);
   const pageSelected = pageWritable.filter((r) => selected.has(r.id)).length;
   const allPageSelected = pageWritable.length > 0 && pageSelected === pageWritable.length;
@@ -122,11 +132,14 @@ export function ServerTable({
   const writable = writableIds(servers, selected);
   const skipped = selected.size - writable.length;
   const toast = useToast();
-  const bulkScan = useBulkScan();
+  const bulkScan = useBulkScan((res) => toast(res.failed ? t("servers.scanBulk.partial", { ok: res.ok, failed: res.failed }) : t("servers.scanBulk.done", { n: res.ok }), res.failed ? "info" : "success"));
   const scanTargets = scannable(servers, selected);
   const startBulkScan = async () => {
-    const res = await bulkScan.run(scanTargets);
-    toast(res.failed ? t("servers.scanBulk.partial", { ok: res.ok, failed: res.failed }) : t("servers.scanBulk.done", { n: res.ok }), res.failed ? "info" : "success");
+    try {
+      await bulkScan.run(scanTargets);
+    } catch (e) {
+      toast(e instanceof Error && e.message ? e.message : t("progressRun.hubBusy"), "error");
+    }
   };
 
   const statusChip = (s: ServerStatus | null, label: string, color: string) => {
@@ -188,7 +201,7 @@ export function ServerTable({
     );
   };
   // The clear button unmounts with the no-results state, so hand focus to the search box instead of body.
-  const clearFilters = () => { setQuery(""); onStatusChange?.(null); searchRef.current?.focus(); };
+  const clearFilters = () => { setQuery(""); onStatusChange?.(null); if (tags.length) onTagsChange?.([]); searchRef.current?.focus(); };
   const pagerDisabledStyle: React.CSSProperties = { opacity: 0.5, cursor: "default" };
 
   const cell: React.CSSProperties = { padding: "10px 14px", fontSize: 13 };
@@ -307,7 +320,7 @@ export function ServerTable({
                           <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                             <Link href={`/servers/${s.id}`} style={{ color: "var(--c-tx)", textDecoration: "none" }}>{serverDisplayName(s, t)}</Link>
                             <PanelChips panels={s.panels} />
-                            <TagChips tags={s.tags} />
+                            <TagChips tags={s.tags} onSelect={toggleTag} selected={tags} />
                           </div>
                           <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>
                             <HostIcons server={s} />
@@ -411,7 +424,7 @@ export function ServerTable({
         </nav>
       )}
 
-      {bulkScan.report && <ScanProgress report={bulkScan.report} onClose={bulkScan.clear} />}
+      {bulkScan.job && <ScanProgress job={bulkScan.job} nameOf={(id) => servers.find((s) => s.id === id)?.name ?? id} onClose={bulkScan.clear} />}
       {selected.size > 0 && (
         <div style={{ position: "sticky", bottom: 16, marginTop: 16, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, padding: "10px 16px", background: "var(--c-sb)", border: "1px solid var(--c-a)", borderRadius: "var(--r2)", boxShadow: "0 10px 30px rgba(0,0,0,0.4)" }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>

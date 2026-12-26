@@ -301,8 +301,8 @@ function EnvironmentBlock({ env, projectId, canWrite, onChange }: { env: Environ
         <span style={{ fontWeight: 600, fontSize: 14 }}>{env.name}</span>
         {canWrite && <button onClick={() => setRenaming(true)} title={t("projects.renameEnvironment")} aria-label={t("projects.renameEnvironment")} style={{ background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", display: "inline-flex", padding: 2 }}><Pencil size={13} /></button>}
         {canWrite && !empty && <button onClick={() => setCloning(true)} title={t("projects.cloneEnvironment")} aria-label={t("projects.cloneEnvironment")} style={{ background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", display: "inline-flex", padding: 2 }}><Copy size={13} /></button>}
-        <Badge>{env.appCount} apps</Badge>
-        <Badge>{env.dbCount} dbs</Badge>
+        <Badge>{t("projects.appCount", { n: env.appCount })}</Badge>
+        <Badge>{t("projects.dbCount", { n: env.dbCount })}</Badge>
         <div style={{ flex: 1 }} />
         {canWrite && (
           <>

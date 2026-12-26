@@ -136,6 +136,45 @@ describe("ServerTable text filter", () => {
   });
 });
 
+describe("ServerTable tags", () => {
+  const tagged = [mk({ id: "1", name: "alpha", tags: ["prod", "eu"] }), mk({ id: "2", name: "bravo", tags: ["prod"] })];
+  const table = (props: Partial<React.ComponentProps<typeof ServerTable>>) => <I18nProvider><ServerTable servers={tagged} teams={teams} {...props} /></I18nProvider>;
+
+  it("a click on a tag in a row adds it to the filter of the page, a second one takes it out", () => {
+    const onTagsChange = vi.fn();
+    const { rerender } = render(table({ tags: ["prod"], onTagsChange }));
+    fireEvent.click(screen.getByRole("button", { name: "Filter by tag eu" }));
+    expect(onTagsChange).toHaveBeenLastCalledWith(["prod", "eu"]);
+    rerender(table({ tags: ["prod", "eu"], onTagsChange }));
+    expect(screen.getByRole("button", { name: "Filter by tag eu" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Filter by tag eu" }));
+    expect(onTagsChange).toHaveBeenLastCalledWith(["prod"]);
+  });
+
+  it("are cleared with the other filters, and are plain labels when nobody listens", () => {
+    const onTagsChange = vi.fn();
+    render(table({ tags: ["prod"], onTagsChange }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zulu" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(onTagsChange).toHaveBeenLastCalledWith([]);
+    cleanup();
+    render(table({}));
+    expect(screen.queryByRole("button", { name: /Filter by tag/ })).toBeNull();
+  });
+
+  it("a refresh that brings the same servers in a new list keeps the page the reader is on", () => {
+    const many = Array.from({ length: 27 }, (_, i) => mk({ id: String(i), name: `box-${i}`, tags: ["prod"] }));
+    const { rerender } = render(table({ servers: many, tags: ["prod"], initialPageSize: 25 }));
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    const last = ["box-25", "box-26"];
+    expect(order()).toEqual(last);
+    rerender(table({ servers: [...many], tags: ["prod"], initialPageSize: 25 }));
+    expect(order()).toEqual(last);
+    rerender(table({ servers: many, tags: [], initialPageSize: 25 })); // another filter starts from the first page
+    expect(order()[0]).toBe("box-0");
+  });
+});
+
 describe("ServerTable select-all + accessible names", () => {
   it("every row checkbox is named after its server; header select-all toggles indeterminate/all (writable only)", () => {
     renderTable(fleet);

@@ -37,7 +37,7 @@ export const userTags = (tags: string[]): string[] => (tags.includes("imported")
  * that toggles that tag as a list filter (`selected` marks the active ones). Only use the interactive form
  * where the chips are NOT nested inside a link.
  */
-export function TagChips({ tags: all, onSelect, selected = [] }: { tags: string[]; onSelect?: (tag: string) => void; selected?: string[] }) {
+export function TagChips({ tags: all, onSelect, selected = [] }: { tags: string[]; onSelect?: (tag: string) => void; selected?: readonly string[] }) {
   const t = useT();
   const tags = userTags(all);
   if (!tags.length) return null;
@@ -93,6 +93,8 @@ export function TagFilter({
         return (
           <button
             key={tag}
+            type="button"
+            aria-pressed={on}
             onClick={() => toggle(tag)}
             style={{
               ...chip,
@@ -110,6 +112,7 @@ export function TagFilter({
       })}
       {selected.length > 0 && (
         <button
+          type="button"
           onClick={() => onChange([])}
           style={{ background: "transparent", border: "none", color: "var(--c-lapis)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}
         >
@@ -165,7 +168,7 @@ export function TagsCard({
                 onClick={() => setValue(value.filter((x) => x !== tag))}
                 disabled={saving}
                 style={{ background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", padding: 0, fontFamily: "inherit", fontSize: 13 }}
-                aria-label={`remove ${tag}`}
+                aria-label={t("tags.remove", { tag })}
               >
                 ×
               </button>

@@ -5,6 +5,7 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { CloudflareApiClient } from "../tunnel/cloudflare-api.client";
+import { DigitalOceanDnsClient } from "./digitalocean-dns.client";
 
 const row = { id: "dc1", name: "cf", teamId: "t1", provider: "cloudflare", apiTokenEnc: "enc(TOKENVAL)", cfAccountId: null, lastVerifiedAt: null, createdAt: new Date() };
 
@@ -27,8 +28,9 @@ function make(over: { verifyValid?: boolean; access?: Partial<TeamAccessService>
         delete: jest.fn(),
       },
     } as unknown as PrismaService);
-  const svc = new DnsCredentialsService(prisma as PrismaService, access as TeamAccessService, audit, crypto, cf);
-  return { svc, prisma, access, crypto, cf, verifyToken, audit };
+  const verifyDigitalocean = jest.fn().mockResolvedValue({ valid: over.verifyValid ?? true });
+  const svc = new DnsCredentialsService(prisma as PrismaService, access as TeamAccessService, audit, crypto, cf, { verifyToken: verifyDigitalocean } as unknown as DigitalOceanDnsClient);
+  return { svc, prisma, access, crypto, cf, verifyToken, verifyDigitalocean, audit };
 }
 
 describe("DnsCredentialsService", () => {
@@ -50,6 +52,18 @@ describe("DnsCredentialsService", () => {
     const { svc, verifyToken } = make();
     await svc.create("u1", { teamId: "t1", name: "cf", provider: "cloudflare", apiToken: "ACCTOK", cfAccountId: "acc123" });
     expect(verifyToken).toHaveBeenCalledWith("ACCTOK", "acc123");
+  });
+
+  it("verifies a DigitalOcean token at DigitalOcean, on create, on a new token and on test, and keeps no account id for it", async () => {
+    const stored = { ...row, provider: "digitalocean" };
+    const db = { create: jest.fn().mockResolvedValue(stored), update: jest.fn().mockResolvedValue(stored), findUnique: jest.fn().mockResolvedValue(stored) };
+    const { svc, verifyToken, verifyDigitalocean } = make({ prisma: { dnsCredential: db } as unknown as PrismaService });
+    await svc.create("u1", { teamId: "t1", name: "do", provider: "digitalocean", apiToken: "NEW", cfAccountId: "acc" });
+    expect(db.create.mock.calls[0][0].data).toMatchObject({ provider: "digitalocean", cfAccountId: null });
+    await svc.update("u1", "dc1", { apiToken: "NEXT" });
+    await svc.test("u1", "dc1");
+    expect(verifyDigitalocean.mock.calls).toEqual([["NEW"], ["NEXT"], ["TOKENVAL"]]);
+    expect(verifyToken).not.toHaveBeenCalled();
   });
 
   it("create requires the 'integrations' permission and rejects (no persist) when Cloudflare rejects the token", async () => {
@@ -114,6 +128,14 @@ describe("DnsCredentialsService", () => {
     const { svc } = make({ prisma });
     await expect(svc.cloudflareCredentialsForTeam("t1")).resolves.toEqual([{ id: "dc1", cfAccountId: "acc1" }]);
     expect(findMany.mock.calls[0][0]).toMatchObject({ where: { teamId: "t1", provider: "cloudflare" }, select: { id: true, cfAccountId: true } });
+  });
+
+  it("credentialsForTeam lists the team's credentials of every supported provider (never the token)", async () => {
+    const rows = [{ id: "dc1", cfAccountId: null, provider: "digitalocean" }];
+    const findMany = jest.fn().mockResolvedValue(rows);
+    const { svc } = make({ prisma: { dnsCredential: { findMany } } as unknown as PrismaService });
+    await expect(svc.credentialsForTeam("t1")).resolves.toEqual(rows);
+    expect(findMany.mock.calls[0][0]).toMatchObject({ where: { teamId: "t1", provider: { in: ["cloudflare", "digitalocean"] } }, select: { id: true, cfAccountId: true, provider: true } });
   });
 
   it("remove / update / test 404 when the credential is missing", async () => {

@@ -10,6 +10,7 @@ import { autoServerId, installableServers } from "../lib/install";
 import { installPhase } from "../lib/install-progress";
 import { useT } from "../i18n/provider";
 import { Btn, Spinner } from "./ui";
+import { OpProgress } from "./progress-view";
 import { Field, Select, TextInput, fieldStyle } from "./form";
 import { Modal } from "./modal";
 import { TemplateLogo } from "../lib/template-icons";
@@ -314,11 +315,12 @@ function InstallProgress({ app, name, onClose }: { app: Application; name: strin
   }
 
   return (
+    <>
+    {/* outside the live region below: the time so far ticks and must not be read out */}
+    {phase === "installing" && <OpProgress title={t("home.installProgressInstalling", { name })} />}
     <div role="status" aria-live="polite" style={center}>
       {phase === "installing" && (
         <>
-          <Spinner />
-          <div style={{ fontWeight: 600 }}>{t("home.installProgressInstalling", { name })}</div>
           <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("home.installProgressWait")}</div>
           <Btn variant="ghost" onClick={goHome}>{t("home.installGoHome")}</Btn>
         </>
@@ -350,5 +352,6 @@ function InstallProgress({ app, name, onClose }: { app: Application; name: strin
         </>
       )}
     </div>
+    </>
   );
 }

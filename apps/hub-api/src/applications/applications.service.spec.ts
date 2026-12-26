@@ -10561,11 +10561,11 @@ describe("ApplicationsService — per-variable env flags", () => {
     it("an app without flags, and an app whose flagged env cannot be resolved, run the bare commands (stop / remove never depend on the env)", async () => {
       const plain = lifecycleDeps({ ...composeApp, envEnc: '{"A":"1"}', envMetaEnc: null });
       await plain.svc.stop("u1", "app1");
-      expect(plain.sent[0]).toContain(composeEnv() + 'docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml --env-file "$TUGRA_ENVF" stop');
+      expect(plain.sent[0]).toContain(composeEnv() + 'docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml --env-file "$TUGRA_ENVF" --profile \'*\' stop');
       const broken = lifecycleDeps({ ...composeApp, envMetaEnc: "garbage" });
       await broken.svc.stop("u1", "app1");
       await broken.svc.remove("u1", "app1");
-      expect(broken.sent[0]).toContain(composeEnv() + 'docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml --env-file "$TUGRA_ENVF" stop');
+      expect(broken.sent[0]).toContain(composeEnv() + 'docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml --env-file "$TUGRA_ENVF" --profile \'*\' stop');
       expect(broken.sent[1]).toContain("down");
     });
 

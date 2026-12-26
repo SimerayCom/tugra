@@ -3,9 +3,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { CAMPAIGN_STATUSES, CLEANUP_STATUSES, MOVE_OFF_SERVER_STAGES, MOVE_OFF_STEPS, TAKEOVER_STATUSES } from "@tugra/shared";
 import en from "./locales/en";
+import { textAt } from "./text-at";
 import { GUIDE_IDS } from "../lib/help-links";
 
-const lookup = (dotted: string): unknown => dotted.split(".").reduce<unknown>((n, k) => (n && typeof n === "object" ? (n as Record<string, unknown>)[k] : undefined), en);
+const lookup = (dotted: string): unknown => textAt(en, dotted);
 const SRC = path.resolve(__dirname, "..");
 const FILES = [
   "components/coolify-host-card.tsx",

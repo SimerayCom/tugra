@@ -293,7 +293,7 @@ export default function NotificationsPage() {
                       {c.enabled ? t("notifications.on") : t("notifications.off")}
                     </button>
                   ) : (
-                    !c.enabled && <Badge>off</Badge>
+                    !c.enabled && <Badge>{t("notifications.off")}</Badge>
                   )}
                 </div>
                 <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 3 }}>

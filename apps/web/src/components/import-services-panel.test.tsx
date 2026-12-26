@@ -11,6 +11,7 @@ import { ImportServicesPanel, SERVICES_PREVIEW_DEADLINE_MS } from "./import-serv
 import { ImportChecklist } from "./import-checklist";
 import { api } from "../lib/api";
 import importMessages from "../i18n/locales/en/import.json";
+import { textAt } from "../i18n/text-at";
 import type { ImportPlan, ImportServiceChoice, ImportServicePreview, ImportChecklistItem } from "../lib/types";
 
 // the review's start action opens the launch page through the router
@@ -369,8 +370,8 @@ describe("ImportWizard — services", () => {
   it("the preflight lists imported and not-imported service stacks separately; the apply waits for the explicit target", async () => {
     vi.spyOn(api, "previewImportServices").mockResolvedValue({ services: previews });
     await toPlan();
-    expect(screen.getByText("2 service stack(s) will be imported as stopped compose apps (nothing is deployed):")).toBeTruthy();
-    expect(screen.getByText("1 service stack(s) are NOT imported:")).toBeTruthy();
+    expect(screen.getByText("2 service stacks will be imported as stopped compose apps (nothing is deployed):")).toBeTruthy();
+    expect(screen.getByText("1 service stack is NOT imported:")).toBeTruthy();
     await screen.findByText("1 ready · 1 partial · 1 not imported");
     const applyBtn = screen.getByRole("button", { name: "Import to Tugra" }) as HTMLButtonElement;
     await waitFor(() => expect(applyBtn.disabled).toBe(true)); // observability sits on the source's host: pick its target first
@@ -433,7 +434,7 @@ describe("ImportChecklist", () => {
       { kind: "reach", severity: "info", params: { manual: 1 } },
     ];
     wrap(<ImportChecklist name="cf" items={items} />);
-    expect(screen.getByText("Copy the data of a, b into the new volume(s) before the first deploy.")).toBeTruthy();
+    expect(screen.getByText("Copy the data of the old volumes into the new ones before the first deploy: a, b.")).toBeTruthy();
     expect(screen.getByText("Point x.example.test, y.example.test at the target server (203.0.113.9).")).toBeTruthy();
     expect(screen.getByText(/Stop the source connector and repoint the Cloudflare public-hostname origins by hand/)).toBeTruthy();
     expect(screen.getByText("cf is private. No network was attached: add one in the app's network settings.")).toBeTruthy();
@@ -446,7 +447,7 @@ describe("ImportChecklist", () => {
 });
 
 describe("import services i18n", () => {
-  const lookup = (k: string): unknown => k.split(".").slice(1).reduce<unknown>((n, p) => (n && typeof n === "object" ? (n as Record<string, unknown>)[p] : undefined), importMessages);
+  const lookup = (k: string): unknown => textAt({ import: importMessages }, k);
   const read = (f: string) => readFileSync(path.resolve(__dirname, f), "utf8");
   const SRC = ["import-services-panel.tsx", "import-checklist.tsx", "import-wizard.tsx"].map(read).join("\n");
 

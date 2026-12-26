@@ -18,7 +18,7 @@ const CERT_TONE = { issued: "ok", pending: "run", waiting_dns: "warn", failed: "
 function RecordLine({ r }: { r: MoveDnsRecord }) {
   const t = useT();
   const text = r.newValue === null ? t("projectMove.dns.recordRemove", { type: r.type, name: r.name, old: r.oldValue ?? "-" }) : r.oldValue === null ? t("projectMove.dns.recordSet", { type: r.type, name: r.name, new: r.newValue }) : t("projectMove.dns.record", { type: r.type, name: r.name, old: r.oldValue, new: r.newValue });
-  const ttl = ttlLabel(r.ttl);
+  const ttl = ttlLabel(r.ttl, t("projectMove.dns.ttlAuto"));
   return (
     <div className="mono" data-testid="project-move-dns-record" style={row}>
       <span style={{ overflowWrap: "anywhere" }}>{text}</span>

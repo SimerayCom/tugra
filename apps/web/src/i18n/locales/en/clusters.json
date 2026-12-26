@@ -28,7 +28,7 @@
   "delete": "Delete cluster",
   "deleteConfirm": "Delete this cluster? Its servers are kept (only the grouping is removed).",
   "deleteFailed": "Couldn't delete the cluster.",
-  "nodeCount": "{n} servers",
+  "nodeCount": { "one": "{n} server", "other": "{n} servers" },
   "refresh": "Refresh",
   "swarm": "Docker Swarm",
   "swarmHint": "Turn this cluster into a Docker Swarm: one manager, the rest join as workers.",

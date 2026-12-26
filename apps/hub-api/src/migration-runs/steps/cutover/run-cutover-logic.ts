@@ -45,13 +45,13 @@ export const swapIsStateful = (entries: readonly Entry[], dataApps: ReadonlySet<
  * A host whose TTL the DNS preparation lowered but that never flipped (parked as BLOCKED, or still waiting): `ttlWaitUntil`
  * is set exactly while the lowered TTL has not been restored. Verified hosts are restored by `cutover.finalize`.
  */
-export const hasLoweredUnflippedTtl = (e: Entry): boolean => e.dnsMode === "cloudflare" && e.ttlWaitUntil !== null && (stateIn(e, PRE_FLIP_STATES) || e.state === "BLOCKED");
+export const hasLoweredUnflippedTtl = (e: Entry): boolean => !isManualDns(e) && e.ttlWaitUntil !== null && (stateIn(e, PRE_FLIP_STATES) || e.state === "BLOCKED");
 
-/** Latest moment every lowered-TTL, unflipped, unproxied Cloudflare host's old resolver caches have expired (null = no wait). */
+/** Latest moment every lowered-TTL, unflipped, unproxied provider host's old resolver caches have expired (null = no wait). */
 export function ttlWaitUntil(entries: readonly Entry[]): Date | null {
   let max: Date | null = null;
   for (const e of entries) {
-    if (e.dnsMode !== "cloudflare" || !e.ttlWaitUntil || !stateIn(e, PRE_FLIP_STATES)) continue;
+    if (isManualDns(e) || !e.ttlWaitUntil || !stateIn(e, PRE_FLIP_STATES)) continue;
     const d = new Date(e.ttlWaitUntil);
     if (!Number.isNaN(d.getTime()) && (!max || d > max)) max = d;
   }
@@ -61,7 +61,7 @@ export function ttlWaitUntil(entries: readonly Entry[]): Date | null {
 /** Entries whose DNS preparation is complete: TTL set on a provider host, targetTtl noted for a manual one, or parked. */
 export function isDnsPrepared(e: Entry): boolean {
   if (e.state === "EXCLUDED" || e.state === "BLOCKED" || e.state === "ROLLED_BACK") return true;
-  if (e.dnsMode === "cloudflare") return e.ttlWaitUntil !== null;
+  if (!isManualDns(e)) return e.ttlWaitUntil !== null;
   return e.targetTtl !== null;
 }
 

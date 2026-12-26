@@ -1,7 +1,7 @@
 import type { ServerView, ServerStatus } from "./types";
-import en from "../i18n/locales/en";
-import { translate } from "../i18n/translate";
+import { activeT } from "../i18n/active";
 import { hubNow } from "./clock-skew";
+import { formatFixed, formatUnit } from "./format";
 
 export function statusCounts(
   servers: ServerView[],
@@ -109,7 +109,6 @@ export function pct(used: number, total: number): number {
 }
 
 type TimeT = (key: string, vars?: Record<string, string | number>) => string;
-const defaultTimeT: TimeT = (key, vars) => translate(en, key, vars);
 
 /** Seconds since `iso`, measured on the hub's clock (browser clock + measured skew) and never negative: a browser
  *  running a few seconds behind the hub must not show a timestamp "from the future". */
@@ -117,8 +116,8 @@ export function secondsSince(iso: string, browserNowMs: number = Date.now()): nu
   return Math.max(0, Math.floor((hubNow(browserNowMs) - new Date(iso).getTime()) / 1000));
 }
 
-/** "just now" / "12s ago" / "5m ago" / "3h ago" / "2d ago". Pass the component's `t` to get the active locale. */
-export function relativeTime(iso: string | null, t: TimeT = defaultTimeT, browserNowMs: number = Date.now()): string {
+/** "just now" / "12s ago" / "5m ago" / "3h ago" / "2d ago". In the language of the panel. */
+export function relativeTime(iso: string | null, t: TimeT = activeT, browserNowMs: number = Date.now()): string {
   if (!iso) return "—";
   const s = secondsSince(iso, browserNowMs);
   if (Number.isNaN(s)) return "—";
@@ -132,7 +131,7 @@ export function relativeTime(iso: string | null, t: TimeT = defaultTimeT, browse
 }
 
 export function fmtBytes(n: number): string {
-  if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(1)} GB`;
+  if (n >= 1 << 30) return `${formatFixed(n / (1 << 30), 1)} GB`;
   if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(0)} MB`;
   if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(0)} KB`;
   return `${n} B`;
@@ -151,9 +150,9 @@ export function formatUptime(sec: number | null): string {
   const d = Math.floor(sec / 86400);
   const h = Math.floor((sec % 86400) / 3600);
   const m = Math.floor((sec % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
+  if (d > 0) return `${formatUnit(d, "day")} ${formatUnit(h, "hour")}`;
+  if (h > 0) return `${formatUnit(h, "hour")} ${formatUnit(m, "minute")}`;
+  return formatUnit(m, "minute");
 }
 
 export type Liveness = "online" | "stale" | "pending" | "offline";

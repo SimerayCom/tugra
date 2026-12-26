@@ -8,17 +8,18 @@ import { ImportExecutorService } from "../importer/import-executor.service";
 import { DnsAutomationService } from "../dns/dns-automation.service";
 import { DnsCredentialsService } from "../dns/dns-credentials.service";
 import { DnsLookupService } from "../dns/dns-lookup.service";
+import { isDnsProvider, nameServersMatch } from "../dns/dns-provider";
 import { ProxyConfigService } from "../proxy-config/proxy-config.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { APPLICATIONS_SERVICE } from "../applications/applications.tokens";
 import type { ApplicationsService } from "../applications/applications.service";
 import { validateAcmeEmail } from "../deploy/panel-router";
-import { isAlwaysBlockedIp, isIpv6, isPublicIp } from "../common/observed-ip";
+import { canonicalIpv6, isAlwaysBlockedIp, isIpv6, isPublicIp } from "../common/observed-ip";
 import { onHostNetwork } from "../common/host-exec";
 import { NetProbe } from "./net-probe";
 import { buildAcmeDiagScript, buildCutoverLoopbackProbeScript, buildLiveGateScript, parseAcmeDiagMarkers, parseCutoverProbeMarkers, parseLiveGate } from "./cutover-scripts";
 import {
-  type HealthClass, canTransition, caaAllowsLetsEncrypt, classifyHealth, classifyObserved, counterpartOf, deriveEntries, earliestFlip, isStateful, planHash as computePlanHash, planRecords,
+  type HealthClass, canTransition, caaAllowsLetsEncrypt, classifyHealth, classifyObserved, counterpartOf, deriveEntries, earliestFlip, isProviderDns, isStateful, planHash as computePlanHash, planRecords,
   REVERTIBLE, sanitizeText, sslModeVerdict, stepAction, ttlGuidance, classifyPort80, HEALTH_PRE_EXISTING_TAG, SOURCE_DEGRADED_TAG, isExcusableHealth,
   type CutoverState, type DnsObserved, type LedgerRecord, type ProviderRec, type TargetIps,
   PROBE_PATH_RE,
@@ -67,6 +68,15 @@ const checkedPath = (e: Pick<CutoverDomain, "precheck">): string => {
   const { path } = (e.precheck ?? {}) as { path?: unknown };
   return typeof path === "string" && PROBE_PATH_RE.test(path) ? path : "/";
 };
+
+/** The provider zone a host's records are in, and the credential that reaches it. */
+interface HostZone {
+  credId: string;
+  provider: string;
+  zoneId: string;
+  zoneName: string;
+  sslMode: string;
+}
 
 interface FlipParams {
   batchSize: number;
@@ -190,7 +200,7 @@ export class CutoverService {
     const ok = (ip: string | null | undefined): ip is string => !!ip && isPublicIp(ip) && !isAlwaysBlockedIp(ip);
     return {
       v4: ok(s?.publicIp) && !isIpv6(s!.publicIp!) ? [s!.publicIp!] : [],
-      v6: ok(s?.publicIpv6) && isIpv6(s!.publicIpv6!) ? [s!.publicIpv6!] : [],
+      v6: ok(s?.publicIpv6) && isIpv6(s!.publicIpv6!) ? [canonicalIpv6(s!.publicIpv6!)] : [],
     };
   }
 
@@ -209,6 +219,28 @@ export class CutoverService {
     return { name: s.name, ips: await this.targetIps(serverId), proxyBind: s.proxyBind, acmeEmailOk, dnsReady, dnsProvider: cfg?.dnsProvider ?? null, dnsCredentialId: s.dnsCredentialId };
   }
 
+  /** A zone found at a provider other than Cloudflare counts only while public DNS still leads the name to it. */
+  private async serves(z: { provider: string; zoneName: string; nameServers: string[] }, host: string): Promise<boolean> {
+    if (z.provider === "cloudflare") return true;
+    const live = await this.lookup.delegation(host).catch(() => ({ ok: false as const }));
+    return live.ok && live.apex === z.zoneName && nameServersMatch(z.nameServers, live.ns);
+  }
+
+  /** The host's public addresses, the IPv6 ones where it has no IPv4. */
+  private async addressesOf(host: string): Promise<string[]> {
+    const v4 = await this.lookup.resolve4(host).catch(() => [] as string[]);
+    return v4.length > 0 ? v4 : this.lookup.resolve6(host).catch(() => [] as string[]);
+  }
+
+  /** The TTL the zone's own nameservers give the host's address record, of either family; null when they give none. */
+  private async publishedTtl(host: string): Promise<number | null> {
+    for (const type of ["A", "AAAA"] as const) {
+      const { ttl } = await this.lookup.resolveAuthoritative(host, type).catch(() => ({ ttl: null as number | null }));
+      if (ttl !== null) return ttl;
+    }
+    return null;
+  }
+
   // ── observe one entry (DNS side) ───────────────────────────────────────────────────────────
 
   private async observe(
@@ -216,20 +248,20 @@ export class CutoverService {
     e: CutoverDomain,
     ips: TargetIps,
   ): Promise<{ recs: ProviderRec[] | null; observed: DnsObserved; proxied: boolean; tunnel: boolean; viaWildcard: boolean; ttl: number | null }> {
-    if (e.dnsMode === "cloudflare" && e.dnsCredentialId && e.zoneId) {
+    if (isProviderDns(e) && e.dnsCredentialId && e.zoneId) {
       const all = await this.dnsAuto.listRecordsFor(userId, e.dnsCredentialId, e.zoneId, e.hostname);
       const at = all.filter((r) => r.type === "A" || r.type === "AAAA" || r.type === "CNAME");
       const tunnel = at.some((r) => r.type === "CNAME" && /\.cfargotunnel\.com\.?$/i.test(r.content));
       const proxied = at.some((r) => r.proxied);
       let viaWildcard = false;
-      if (at.length === 0) viaWildcard = (await this.lookup.resolve4(e.hostname).catch(() => [])).length > 0;
+      if (at.length === 0) viaWildcard = (await this.addressesOf(e.hostname)).length > 0;
       const addrs = at.filter((r) => r.type === "A" || r.type === "AAAA").map((r) => r.content);
       const ttl = at.find((r) => r.type === "A")?.ttl ?? at[0]?.ttl ?? null;
       return { recs: all, observed: classifyObserved(addrs, ips, { proxied, tunnel }), proxied, tunnel, viaWildcard, ttl };
     }
     const [a, aaaa] = await Promise.all([this.lookup.resolve4(e.hostname).catch(() => []), this.lookup.resolve6(e.hostname).catch(() => [])]);
-    const auth = await this.lookup.resolveAuthoritative(e.hostname, "A").catch(() => ({ addresses: [] as string[], ttl: null as number | null, ns: [] as string[] }));
-    return { recs: null, observed: classifyObserved([...a, ...aaaa], ips, { proxied: false, tunnel: false }), proxied: false, tunnel: false, viaWildcard: false, ttl: auth.ttl };
+    const ttl = await this.publishedTtl(e.hostname);
+    return { recs: null, observed: classifyObserved([...a, ...aaaa], ips, { proxied: false, tunnel: false }), proxied: false, tunnel: false, viaWildcard: false, ttl };
   }
 
   // ── init ───────────────────────────────────────────────────────────────────────────────────
@@ -243,11 +275,15 @@ export class CutoverService {
     const c = await this.ctx(userId, opId);
     const apps = await this.loadApps(c.appIds);
     await this.requireConfig(userId, apps.keys(), apps);
+    let named: { id: string; provider: string } | null = null;
     if (input.dnsCredentialId) {
       const cred = await this.creds.resolveToken(userId, input.dnsCredentialId);
-      if (cred.provider !== "cloudflare") throw new BadRequestException("only the cloudflare provider is supported");
+      if (!isDnsProvider(cred.provider)) throw new BadRequestException("this DNS provider is not supported");
+      named = { id: input.dnsCredentialId, provider: cred.provider };
     }
-    const zoneCache = new Map<string, { credId: string; zoneId: string; zoneName: string; sslMode: string }>();
+    const zoneCache = new Map<string, HostZone>();
+    const served = new Map<string, Awaited<ReturnType<DnsAutomationService["findZoneFor"]>>>();
+    const undelegated = new Set<string>();
     let created = 0;
 
     for (const appId of c.appIds) {
@@ -256,15 +292,30 @@ export class CutoverService {
       const svc = await this.prisma.appServiceDomain.findMany({ where: { applicationId: appId }, select: { hostname: true } });
       const derived = deriveEntries(app, svc.map((s) => s.hostname));
       const ips = app.clusterId ? { v4: [], v6: [] } : await this.targetIps(app.serverId);
-      const credIds = input.dnsCredentialId ? [input.dnsCredentialId] : (await this.creds.cloudflareCredentialsForTeam(app.teamId)).map((x) => x.id);
+      const creds: Array<{ id: string; provider: string }> = named ? [named] : await this.creds.credentialsForTeam(app.teamId);
       const stateful = isStateful(c.itemRefByApp.get(appId) ?? null, c.op.tasks);
 
-      const zoneFor = async (host: string) => {
-        for (const z of zoneCache.values()) if (host === z.zoneName || host.endsWith(`.${z.zoneName}`)) if (credIds.includes(z.credId)) return z;
-        for (const credId of credIds) {
+      const cloudflare = creds.filter((x) => x.provider === "cloudflare");
+      const others = creds.filter((x) => x.provider !== "cloudflare");
+      const zoneFor = async (host: string): Promise<HostZone | null> => {
+        // a domain can be left behind at a provider that no longer serves it: writing there would change nothing visitors see, so the zone
+        // that public DNS names is asked for, and only its own nameservers prove it
+        const live = others.length ? await this.lookup.delegation(host).catch(() => ({ ok: false as const })) : null;
+        if (live?.ok) {
+          for (const { id: credId } of others) {
+            const key = `${credId}:${live.apex}`;
+            if (!served.has(key)) served.set(key, await this.dnsAuto.findZoneFor(userId, credId, live.apex).catch(() => null));
+            const found = served.get(key);
+            if (!found || found.zoneName !== live.apex) continue;
+            if (nameServersMatch(found.nameServers, live.ns)) return { credId, provider: found.provider, zoneId: found.zoneId, zoneName: found.zoneName, sslMode: found.sslMode };
+            undelegated.add(host);
+          }
+        }
+        for (const z of zoneCache.values()) if (host === z.zoneName || host.endsWith(`.${z.zoneName}`)) if (cloudflare.some((x) => x.id === z.credId)) return z;
+        for (const { id: credId } of cloudflare) {
           const found = await this.dnsAuto.findZoneFor(userId, credId, host).catch(() => null);
           if (found) {
-            const z = { credId, zoneId: found.zoneId, zoneName: found.zoneName, sslMode: found.sslMode };
+            const z: HostZone = { credId, provider: found.provider, zoneId: found.zoneId, zoneName: found.zoneName, sslMode: found.sslMode };
             zoneCache.set(`${credId}:${found.zoneName}`, z);
             return z;
           }
@@ -279,7 +330,7 @@ export class CutoverService {
         const z = await zoneFor(primary.hostname);
         const cp = counterpartOf(primary.hostname, z?.zoneName ?? null);
         if (cp && !rows.some((r) => r.hostname === cp)) {
-          const [pa, ca] = await Promise.all([this.lookup.resolve4(primary.hostname).catch(() => [] as string[]), this.lookup.resolve4(cp).catch(() => [] as string[])]);
+          const [pa, ca] = await Promise.all([this.addressesOf(primary.hostname), this.addressesOf(cp)]);
           const evidence = pa.length > 0 && ca.length > 0 && pa.slice().sort().join() === ca.slice().sort().join();
           if (evidence || app.domainRedirect) rows.push({ hostname: cp, role: "counterpart", ...(app.domainRedirect ? {} : { blockReason: "counterpart-not-served" }) });
         }
@@ -295,7 +346,7 @@ export class CutoverService {
         const z = app.clusterId ? null : await zoneFor(d.hostname);
         const base: Prisma.CutoverDomainUncheckedCreateInput = {
           opId, applicationId: appId, hostname: d.hostname, role: d.role,
-          dnsMode: z ? "cloudflare" : "manual", dnsCredentialId: z?.credId ?? null, zoneId: z?.zoneId ?? null, sslMode: z?.sslMode ?? null,
+          dnsMode: z?.provider ?? "manual", dnsCredentialId: z?.credId ?? null, zoneId: z?.zoneId ?? null, sslMode: z?.sslMode ?? null,
           challenge: app.dnsChallenge ? "dns01" : "http01", targetIps: ips as unknown as Prisma.InputJsonValue, stateful,
         };
         const entry = existing ?? (await this.prisma.cutoverDomain.create({ data: base }));
@@ -326,9 +377,9 @@ export class CutoverService {
               /* not blocking */
             }
           }
-          if (ips.v4.length === 0) blockReason = blockReason ?? "no-target-ip";
+          if (ips.v4.length === 0 && ips.v6.length === 0) blockReason = blockReason ?? "no-target-ip";
         }
-        if (!z && !app.clusterId) warnings.push("manual-dns");
+        if (!z && !app.clusterId) warnings.push(undelegated.has(d.hostname) ? "zone-not-delegated" : "manual-dns");
         if (z && proxied) {
           const v = sslModeVerdict(z.sslMode);
           if (v !== "ok") warnings.push(`ssl-mode-${v === "unknown" ? "unknown" : v === "bad" ? "bad" : "weak"}`);
@@ -418,6 +469,7 @@ export class CutoverService {
       if (!f.dnsReady) warnings.push("dns01-not-ready");
       if (f.proxyBind !== "public") warnings.push("port-80-bind");
       if (f.ips.v4.length === 0 && f.ips.v6.length === 0) warnings.push("public-ip");
+      else if (f.ips.v4.length === 0) warnings.push("ipv6-only");
       if (f.dnsReady && !f.dnsCredentialId) warnings.push("coverage-unverified");
       servers.push({
         serverId: sid, name: f.name, publicIp: s?.publicIp ?? null, publicIpv6: s?.publicIpv6 ?? null, proxyBind: f.proxyBind, acmeEmailOk: f.acmeEmailOk, dnsReady: f.dnsReady,
@@ -432,7 +484,7 @@ export class CutoverService {
     ]);
     return {
       opId,
-      run: run ? { id: run.id, status: run.status, batchesDone: run.batchesDone, total: run.total, startedAt: run.startedAt.toISOString(), heartbeatAt: run.heartbeatAt.toISOString(), lastError: run.lastError } : null,
+      run: run ? { id: run.id, status: run.status, batchesDone: run.batchesDone, total: run.total, startedAt: run.startedAt.toISOString(), heartbeatAt: run.heartbeatAt.toISOString(), lastError: run.lastError, hostnames: (run.params as unknown as { hostnames?: string[] } | null)?.hostnames } : null,
       summary: {
         total: rows.length, planned: cnt("PLANNED", "CERT_PENDING"), certReady: cnt("CERT_READY"), ready: cnt("READY"), switched: cnt("SWITCHED", "SWITCHING"), verified: cnt("VERIFIED"),
         blocked: cnt("BLOCKED"), conflict: cnt("CONFLICT"), failed: cnt("VERIFY_FAILED"), excluded: cnt("EXCLUDED"),
@@ -490,7 +542,7 @@ export class CutoverService {
       else if (facts.dnsCredentialId) {
         for (const e of list) {
           const z = await this.dnsAuto.findZoneFor(userId, facts.dnsCredentialId, e.hostname).catch(() => null);
-          if (!z) {
+          if (!z || !(await this.serves(z, e.hostname))) {
             failReason = "zone-not-covered";
             break;
           }
@@ -624,7 +676,7 @@ export class CutoverService {
     } catch {
       /* keep the previous observation */
     }
-    if (e.dnsMode === "cloudflare" && e.dnsCredentialId && e.zoneId && e.state !== "SWITCHED" && e.state !== "VERIFIED") {
+    if (isProviderDns(e) && e.dnsCredentialId && e.zoneId && e.state !== "SWITCHED" && e.state !== "VERIFIED") {
       patch.sslMode = await this.dnsAuto.zoneSslMode(userId, e.dnsCredentialId, e.zoneId).catch(() => e.sslMode ?? "unknown");
     }
     // 2. certificate on the TARGET (SNI straight at its IP)
@@ -698,7 +750,7 @@ export class CutoverService {
   // ── TTL ────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * Lower the TTL of the unproxied Cloudflare records so resolver caches expire before the flip. Manual-DNS hosts get
+   * Lower the TTL of the unproxied provider records so resolver caches expire before the flip. Manual-DNS hosts get
    * guidance (measured at the authoritative server) instead. Proxied records are skipped: TTL is not honoured for them.
    */
   async ttl(userId: string, opId: string, input: CutoverTtlInput): Promise<{ guidance: Array<{ hostname: string; oldTtl: number; lowerBefore: string }>; view: CutoverView }> {
@@ -710,7 +762,7 @@ export class CutoverService {
     const guidance: Array<{ hostname: string; oldTtl: number; lowerBefore: string }> = [];
     let lowered = 0;
     for (const e of rows) {
-      if (e.dnsMode === "cloudflare" && e.dnsCredentialId && e.zoneId) {
+      if (isProviderDns(e) && e.dnsCredentialId && e.zoneId) {
         const recs = (await this.dnsAuto.listRecordsFor(userId, e.dnsCredentialId, e.zoneId, e.hostname)).filter((r) => r.type === "A" || r.type === "AAAA" || r.type === "CNAME");
         const proxied = recs.some((r) => r.proxied);
         if (proxied || recs.length === 0) {
@@ -724,10 +776,10 @@ export class CutoverService {
         await this.set(e.id, { originalTtl: original, targetTtl: target, ttlLoweredAt: now, earliestFlipAt: earliestFlip(now, original, false) });
         lowered++;
       } else {
-        const auth = await this.lookup.resolveAuthoritative(e.hostname, "A").catch(() => ({ ttl: null as number | null }));
-        const g = ttlGuidance(auth.ttl ?? e.originalTtl, new Date());
+        const ttl = await this.publishedTtl(e.hostname);
+        const g = ttlGuidance(ttl ?? e.originalTtl, new Date());
         guidance.push({ hostname: e.hostname, oldTtl: g.oldTtl, lowerBefore: g.lowerBefore.toISOString() });
-        await this.set(e.id, { originalTtl: e.originalTtl ?? auth.ttl ?? null, targetTtl: target });
+        await this.set(e.id, { originalTtl: e.originalTtl ?? ttl, targetTtl: target });
       }
     }
     await this.auditLog(userId, "cutover.ttl", opId, { lowered, ttl: target });
@@ -750,8 +802,9 @@ export class CutoverService {
       const app = apps.get(e.applicationId);
       const ips = app && !app.clusterId ? await this.targetIps(app.serverId) : { v4: [], v6: [] };
       const closed = closedToVisitors(app?.ipAllowlist);
-      if (e.dnsMode !== "cloudflare" || !e.dnsCredentialId || !e.zoneId) {
-        out.push({ entry: e, steps: [], warnings: [], blocked: closed ? APP_CLOSED : ips.v4.length === 0 ? "no-target-ip" : null, manual: true });
+      if (!isProviderDns(e) || !e.dnsCredentialId || !e.zoneId) {
+        const none = ips.v4.length === 0 && ips.v6.length === 0;
+        out.push({ entry: e, steps: [], warnings: !none && ips.v4.length === 0 ? ["ipv6-only"] : [], blocked: closed ? APP_CLOSED : none ? "no-target-ip" : null, manual: true });
         continue;
       }
       const recs = await this.dnsAuto.listRecordsFor(userId, e.dnsCredentialId, e.zoneId, e.hostname);
@@ -777,7 +830,7 @@ export class CutoverService {
     return rows.filter((r) => r.state === "READY");
   }
 
-  /** Read-only: the exact record diff per READY host plus the confirm token. Decrypts the Cloudflare token (read:secrets). */
+  /** Read-only: the exact record diff per READY host plus the confirm token. Decrypts the DNS token (read:secrets). */
   async flipPlan(userId: string, opId: string, q: CutoverFlipPlanQuery): Promise<FlipPlan> {
     const c = await this.ctx(userId, opId);
     const hostnames = q.hostnames ? q.hostnames.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean) : undefined;
@@ -975,7 +1028,7 @@ export class CutoverService {
       return "conflict";
     }
     await this.cas(e.id, "SWITCHING", "SWITCHED", { flippedAt: new Date() });
-    await this.dnsAuto.upsertDomainRow(app.id, e.hostname, fresh.dnsCredentialId!, fresh.zoneId!, steps).catch(() => undefined);
+    await this.dnsAuto.upsertDomainRow(app.id, e.hostname, fresh.dnsMode, fresh.dnsCredentialId!, fresh.zoneId!, steps).catch(() => undefined);
     const ips = await this.targetIps(app.serverId);
     for (let attempt = 1; attempt <= VERIFY_ATTEMPTS; attempt++) {
       const v = await this.verifyOnce(userId, { ...fresh, ledger: steps as unknown as Prisma.JsonValue }, app, ips, steps);
@@ -1015,10 +1068,11 @@ export class CutoverService {
         }
       }
       if (!anyProxied) {
-        const pub = await this.lookup.resolvePublic(e.hostname, "A");
-        for (const r of Object.values(pub)) if (!ips.v4.every((x) => r.includes(x))) return { ok: false, reason: "dns-not-propagated" };
-        const auth = await this.lookup.resolveAuthoritative(e.hostname, "A");
-        if (auth.addresses.length === 0 || !ips.v4.every((x) => auth.addresses.includes(x))) return { ok: false, reason: "dns-not-authoritative" };
+        const [type, want] = ips.v4.length > 0 ? (["A", ips.v4] as const) : (["AAAA", ips.v6] as const);
+        const pub = await this.lookup.resolvePublic(e.hostname, type);
+        for (const r of Object.values(pub)) if (!want.every((x) => r.includes(x))) return { ok: false, reason: "dns-not-propagated" };
+        const auth = await this.lookup.resolveAuthoritative(e.hostname, type);
+        if (auth.addresses.length === 0 || !want.every((x) => auth.addresses.includes(x))) return { ok: false, reason: "dns-not-authoritative" };
       }
       const ssl = await this.probe.sslAt(ip, e.hostname);
       if (!ssl.ok) return { ok: false, reason: `cert-${ssl.reason ?? "error"}` };
@@ -1072,7 +1126,7 @@ export class CutoverService {
   private async revertEntry(userId: string, opId: string, entryId: string, force: boolean): Promise<void> {
     const e = await this.prisma.cutoverDomain.findUnique({ where: { id: entryId } });
     if (!e || !(await this.cas(e.id, [...REVERTIBLE, "CONFLICT"], "REVERTING"))) return;
-    if (e.dnsMode !== "cloudflare" || !e.dnsCredentialId || !e.zoneId) {
+    if (!isProviderDns(e) || !e.dnsCredentialId || !e.zoneId) {
       await this.cas(e.id, "REVERTING", "ROLLED_BACK", { revertedAt: new Date(), lastError: null });
       return;
     }
@@ -1095,7 +1149,7 @@ export class CutoverService {
     const apps = await this.loadApps([...new Set(rows.map((r) => r.applicationId))]);
     await this.requireConfig(userId, apps.keys(), apps);
     for (const e of rows) {
-      if (e.dnsMode === "cloudflare" && e.dnsCredentialId && e.zoneId && !e.proxied) {
+      if (isProviderDns(e) && e.dnsCredentialId && e.zoneId && !e.proxied) {
         const steps = Array.isArray(e.ledger) ? (e.ledger as unknown as LedgerRecord[]) : [];
         await this.dnsAuto.restoreTtls(userId, e.dnsCredentialId, e.zoneId, steps, e.originalTtl);
       }
@@ -1112,7 +1166,7 @@ export class CutoverService {
    */
   async restoreTtlsUnflipped(userId: string, opId: string): Promise<number> {
     await this.ctx(userId, opId);
-    const rows = (await this.entries(opId)).filter((e) => !!e.ttlLoweredAt && e.originalTtl != null && e.targetTtl != null && e.dnsMode === "cloudflare" && !!e.dnsCredentialId && !!e.zoneId && !e.ledger && (PRE_FLIP.includes(e.state as CutoverState) || e.state === "BLOCKED" || e.state === "EXCLUDED" || e.state === "ROLLED_BACK"));
+    const rows = (await this.entries(opId)).filter((e) => !!e.ttlLoweredAt && e.originalTtl != null && e.targetTtl != null && isProviderDns(e) && !!e.dnsCredentialId && !!e.zoneId && !e.ledger && (PRE_FLIP.includes(e.state as CutoverState) || e.state === "BLOCKED" || e.state === "EXCLUDED" || e.state === "ROLLED_BACK"));
     const apps = await this.loadApps([...new Set(rows.map((r) => r.applicationId))]);
     await this.requireConfig(userId, apps.keys(), apps);
     let restored = 0;

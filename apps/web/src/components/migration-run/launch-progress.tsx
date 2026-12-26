@@ -1,6 +1,7 @@
 "use client";
 
 import { useT } from "../../i18n/provider";
+import { ProgressBar } from "../progress-view";
 
 export type LaunchStepState = "done" | "working" | "waiting";
 
@@ -25,9 +26,7 @@ export function LaunchProgress({ names, done, phase }: { names: string[]; done: 
       <p role="status" aria-live="polite" style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>
         {phase === "starting" ? t("migrationRun.launch.progress.starting") : names.length === 0 ? t("migrationRun.launch.progress.creatingOne") : t("migrationRun.launch.progress.creating", { current, total: names.length, name: names[current - 1] ?? "" })}
       </p>
-      <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={t("migrationRun.launch.progress.title")} style={{ height: 6, borderRadius: 3, background: "var(--c-el)", overflow: "hidden" }}>
-        <div style={{ width: `${pct}%`, height: "100%", background: "var(--c-run)", transition: "width 0.4s" }} />
-      </div>
+      <ProgressBar value={pct} max={100} label={t("migrationRun.launch.progress.title")} color="var(--c-run)" />
       {names.length > 0 && (
         <ol style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 6 }}>
           {names.map((n, i) => {

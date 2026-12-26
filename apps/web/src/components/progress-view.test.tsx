@@ -67,4 +67,16 @@ describe("ProgressView", () => {
     const bar = screen.getByRole("progressbar", { name: "Backup running" });
     expect(bar.getAttribute("aria-valuenow")).toBeNull();
   });
+
+  it("names the step of an operation done in order, without a guess at the time left", () => {
+    render(<I18nProvider><ProgressView steps data={data(moving, { startedAt: at(0) })} /></I18nProvider>);
+    expect(screen.getByRole("status").textContent).toBe("Step 3 of 6");
+    expect(screen.queryByTestId("progress-left")).toBeNull();
+  });
+
+  it("reads a run without an end time as finished, with no duration", () => {
+    show(data([{ id: "a", name: "a", state: "done" }, { id: "b", name: "b", state: "halted" }], { over: true, startedAt: at(0), done: 1 }));
+    expect(screen.getByRole("status").textContent).toBe("Finished: 1 of 2");
+    expect(screen.getByTestId("progress-run").textContent).not.toMatch(/\d+m \d+s/);
+  });
 });

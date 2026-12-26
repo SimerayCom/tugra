@@ -271,6 +271,9 @@ export const envSchema = z
   // Per-app "image update available" check for IMAGE apps: how often (minutes) each app's own server probes the
   // upstream registry for a moved tag. 0 = the whole feature is off (operator kill switch, no probing at all).
   IMAGE_UPDATE_CHECK_INTERVAL_MIN: z.coerce.number().int().min(0).default(360),
+  // "on": an app also joins a network of its own project at its next deploy (applications/project-network.ts). The shared networks stay as
+  // they are. Off by default; any other value is refused at boot.
+  PROJECT_NETWORKS: z.enum(["on", "off"]).default("off"),
   // Signed-license entitlement. TUGRA_LICENSE is an optional signed license (EdDSA JWT) that unlocks the
   // Pro/Cloud edition — verified against Tugra's license public key, which is COMPILED IN (see
   // license/license-key.ts), NOT taken from the environment (an env-sourced trust anchor would let an

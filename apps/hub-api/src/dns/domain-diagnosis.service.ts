@@ -85,10 +85,11 @@ export class DomainDiagnosisService {
   async diagnose(userId: string, appId: string, name?: string): Promise<DomainDiagnosisView> {
     const { app, hostname, hostnames } = await this.load(userId, appId, name);
     const now = this.now();
-    const [server, expected, credentials] = await Promise.all([
-      this.prisma.server.findUnique({ where: { id: app.serverId }, select: { isLocal: true } }),
+    const [server, expected, credentials, allCredentials] = await Promise.all([
+      this.prisma.server.findUnique({ where: { id: app.serverId }, select: { isLocal: true, proxyBind: true } }),
       this.dns.targetIpsOf(app),
       this.creds.cloudflareCredentialsForTeam(app.teamId),
+      this.creds.credentialsForTeam(app.teamId),
     ]);
     const { https, path, orders } = this.factsOf(app, hostname);
     const ctx: DiagnosisContext = {
@@ -99,9 +100,10 @@ export class DomainDiagnosisService {
       running: app.status === "RUNNING",
       tunnel: app.tunnelExposed,
       cloudflareOnly: !!app.originLockRanges,
+      lockable: !app.clusterId && server?.proxyBind === "public",
       ownServer: server?.isLocal === true,
       httpChallenge: orders,
-      hasDnsToken: credentials.length > 0,
+      hasDnsToken: allCredentials.length > 0,
       provider: await this.provider(userId, credentials.map((c) => c.id), hostname),
       now,
     };
@@ -122,8 +124,8 @@ export class DomainDiagnosisService {
       ctx,
     );
     const found = d.steps[0].found;
-    // the retry has to see where the name leads first: behind a proxy nobody here can read, or without an IPv4 address, it never could
-    const visible = (ctx.provider !== null || !found.every((ip) => isCloudflareEdgeIp(ip))) && found.some((ip) => isIPv4(ip));
+    // the retry has to see where the name leads first: behind a proxy nobody here can read, or without an IPv4 address where the server has one, it never could
+    const visible = (ctx.provider !== null || !found.every((ip) => isCloudflareEdgeIp(ip))) && (expected.v4.length === 0 || found.some((ip) => isIPv4(ip)));
     const canRetryCertificate = d.failedStep === "certificate" && orders && visible && !app.clusterId;
     const next = canRetryCertificate ? this.nextAttempt(await this.store.history([hostname], now), hostname, now) : null;
     return { ...d, hostnames, canRetryCertificate, nextAttemptAt: next?.toISOString() ?? null };

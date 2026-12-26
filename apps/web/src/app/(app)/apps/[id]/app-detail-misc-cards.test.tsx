@@ -175,7 +175,7 @@ describe("ComposePreviewPanel", () => {
     finish(result);
     await waitFor(() => expect(screen.getByText("web")).toBeTruthy());
     expect(screen.getByLabelText("Resolved compose").textContent).toContain("PW: <redacted>");
-    expect(screen.getByText("1 values redacted")).toBeTruthy();
+    expect(screen.getByText("1 value redacted")).toBeTruthy();
     expect(screen.getByText("bind /etc escapes the clone")).toBeTruthy();
   });
 

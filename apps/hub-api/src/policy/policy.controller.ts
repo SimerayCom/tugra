@@ -11,6 +11,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { loadProjectCtx } from "../common/resource-project";
 import { GrantPolicyExceptionSchema, type GrantPolicyExceptionInput } from "./dto";
 import { PolicyExceptionsService } from "./policy-exceptions.service";
+import { NetworkReachService } from "./network-reach.service";
 import { PolicyImpactService } from "./policy-impact.service";
 
 /**
@@ -25,12 +26,19 @@ export class PolicyAdminController {
   constructor(
     private readonly impact: PolicyImpactService,
     private readonly exceptions: PolicyExceptionsService,
+    private readonly reach: NetworkReachService,
   ) {}
 
   /** Evaluate every existing app against the policy: compliant / needs change / critical. Reads rows only; writes nothing. */
   @Get("impact")
   analyze(@Query("appId") appId?: string) {
     return this.impact.analyze(appId ? { appId } : {});
+  }
+
+  /** The apps of one server that share a Docker network with other projects, and the ones among those their settings point at. Reads rows only. */
+  @Get("network-reach")
+  networkReach(@Query("serverId") serverId: string) {
+    return this.reach.analyze(serverId);
   }
 
   @Get("exceptions")

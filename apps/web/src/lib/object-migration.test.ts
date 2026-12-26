@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { bucketPct, isLive, needsMergeAck, nextActions, overallPct, parseExcludes, sortBySize } from "./object-migration";
+import { bucketPct, isLive, needsMergeAck, nextActions, objectMigrationProgress, overallPct, parseExcludes, sortBySize } from "./object-migration";
 import { statusLabelKey, warningText } from "./object-migration-labels";
 import type { ObjectBucketView, ObjectMigrationView } from "./types";
 
@@ -81,5 +81,25 @@ describe("misc", () => {
     expect(warningText(t, { code: "src_unreachable", level: "blocker" })).toBe("objectMigration.preflight.srcUnreachable|");
     expect(warningText(t, { code: "<script>alert(1)</script>", level: "warn" })).toBe("<script>alert(1)</script>");
     expect(statusLabelKey("SEEDED")).toBe("objectMigration.status.SEEDED");
+  });
+});
+
+describe("objectMigrationProgress", () => {
+  const sel = (srcBucket: string, status: ObjectBucketView["status"], over: Partial<ObjectBucketView> = {}) => b({ srcBucket, selected: true, status, ...over });
+  it("has nothing to say before the first pass", () => {
+    expect(objectMigrationProgress(m({ status: "PREFLIGHTED" }, [sel("a", "PENDING")]))).toBeNull();
+  });
+  it("counts the pass it is on: a bucket seeded earlier still waits for its final copy", () => {
+    const seed = objectMigrationProgress(m({ status: "SEEDING", phase: "seed" }, [sel("a", "SEEDED", { startedAt: "2026-12-26T10:00:00Z" }), sel("b", "SEEDING"), b({ srcBucket: "c" })]));
+    expect(seed).toMatchObject({ total: 2, done: 1, over: false, startedAt: "2026-12-26T10:00:00Z" });
+    const final = objectMigrationProgress(m({ status: "FINALIZING", phase: "final" }, [sel("a", "SEEDED"), sel("b", "FINAL")]));
+    expect(final?.items.map((i) => i.state)).toEqual(["pending", "done"]);
+  });
+  it("stands still between two passes, and a bucket that differs has failed the check", () => {
+    const rest = objectMigrationProgress(m({ status: "SEEDED", phase: "seed" }, [sel("a", "SEEDED", { startedAt: "2026-12-26T10:00:00Z", finishedAt: "2026-12-26T10:04:00Z" })]));
+    expect(rest).toMatchObject({ over: true, finishedAt: "2026-12-26T10:04:00Z" });
+    const checked = objectMigrationProgress(m({ status: "DONE", phase: "final" }, [sel("a", "VERIFIED"), sel("b", "DIFFERS")]));
+    expect(checked).toMatchObject({ done: 1, failed: 1, over: true });
+    expect(checked?.startedAt).toBeUndefined();
   });
 });

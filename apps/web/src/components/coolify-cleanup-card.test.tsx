@@ -338,4 +338,10 @@ describe("CoolifyCleanupCard: the last Coolify folders", () => {
     expect(within(box).getByText(/one\.tar\.gz\.gpg/)).toBeTruthy();
     expect(within(box).getByText(/two\.tar\.gz\.gpg/)).toBeTruthy();
   });
+
+  it("shows a moving bar while a cleanup runs, and none once it is through", async () => {
+    vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(view({ status: "CLEANING", confirmedAt: new Date().toISOString() }));
+    show();
+    expect((await screen.findByRole("progressbar", { name: "Removing…" })).getAttribute("aria-valuenow")).toBeNull();
+  });
 });

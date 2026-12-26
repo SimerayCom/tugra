@@ -78,6 +78,25 @@ describe("app page quick actions (phones)", () => {
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/apps/app1/deployments/d4"));
   });
 
+  it("lets a member who may only deploy ship the app, without the configuration tools", async () => {
+    mobile(false);
+    vi.spyOn(api, "getApp").mockResolvedValue({ ...app, canWrite: false, canDeploy: true });
+    const deploy = vi.spyOn(api, "deployApp").mockResolvedValue({ id: "d4" } as never);
+    wrap();
+    const group = await screen.findByRole("group", { name: "Deploy actions" });
+    expect(screen.queryByRole("group", { name: "Tools and more actions" })).toBeNull();
+    fireEvent.click(group.querySelector("button")!);
+    await waitFor(() => expect(deploy).toHaveBeenCalled());
+  });
+
+  it("offers a viewer no action", async () => {
+    mobile(false);
+    vi.spyOn(api, "getApp").mockResolvedValue({ ...app, canWrite: false, canDeploy: false });
+    wrap();
+    await screen.findByRole("heading", { name: "web" });
+    expect(screen.queryByRole("group", { name: "Deploy actions" })).toBeNull();
+  });
+
   it("is not rendered on a desktop viewport", async () => {
     mobile(false);
     wrap();
