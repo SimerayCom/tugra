@@ -41,7 +41,7 @@ export class McpController {
   @ProjectTokenAccess() // which tools: McpTool.projectToken
   @HttpCode(200)
   async handle(@CurrentUser() user: AuthUser, @Body() body: unknown, @Res({ passthrough: true }) res: McpHttpResponse) {
-    const ctx = { userId: user.userId, scopes: user.scopes, tokenId: user.tokenId, projectToken: !!user.project };
+    const ctx = { userId: user.userId, scopes: user.scopes, tokenId: user.tokenId, ...(user.project ? { projectToken: true } : {}) };
     // An OAuth grant is bound to the one team picked on the consent screen: every membership read below sees only
     // that team. PATs and sessions carry no team and run unconfined, exactly as before.
     if (user.oauthTeamId) return teamConfinement.run({ teamId: user.oauthTeamId }, () => this.dispatch(ctx, user, body, res));

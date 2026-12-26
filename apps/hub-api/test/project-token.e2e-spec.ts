@@ -62,6 +62,7 @@ describe("a token limited to one project (e2e)", () => {
     owner = { id: reg.body.user.id, token: reg.body.tokens.accessToken, teamId };
     const seal = (plain: string) => app.get(CryptoService).encrypt(plain.replace(/-secret/g, `-${SECRET}`));
     mine = await seedWorld(prisma, owner, MINE, run, seal);
+    await prisma.statusPage.deleteMany({ where: { teamId } }); // a team has one status page, and the second set brings its own
     theirs = await seedWorld(prisma, owner, THEIRS, run, seal);
     for (const w of [mine, theirs]) {
       const hidden = (k: string) => `${SECRET}-${k}`;

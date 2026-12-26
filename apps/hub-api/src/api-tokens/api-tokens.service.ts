@@ -187,7 +187,7 @@ export class ApiTokensService {
       .catch(() => undefined);
     if (project) {
       const scopes = knownProjectScopes(t.projectScopes);
-      return { userId: t.userId, scopes, tokenId: t.id, project: { ...project, logs: scopes.includes("read:logs") } };
+      return { userId: t.userId, scopes, tokenId: t.id, project: { id: project.id, teamId: project.teamId, logs: scopes.includes("read:logs") } };
     }
     return { userId: t.userId, scopes: t.scopes, tokenId: t.id };
   }
