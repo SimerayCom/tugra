@@ -36,7 +36,7 @@ interface SecretProviderRow {
  * by the `integrations` team permission. SecretStoresService knows the supported kinds (HashiCorp Vault KV v2,
  * Infisical). The deploy env resolver (AppSecretRefsService) fetches referenced
  * secrets through these providers at deploy time; readOnce() hands one value to a caller inside the hub that stores it
- * encrypted. No route answers with a secret value.
+ * encrypted. This service's own routes never answer with a secret value.
  */
 @Injectable()
 export class SecretProvidersService {
@@ -156,7 +156,8 @@ export class SecretProvidersService {
 
   /**
    * Read ONE secret now, for something of `teamId` that keeps its own encrypted copy (a new database's password). For callers inside the hub:
-   * the value must never reach a response, a log or an audit entry. Using a store is gated like managing it (`integrations`), and a store
+   * the value must never reach a log, an error or an audit entry. What the caller then shows of its copy follows the caller's own rules (a database
+   * shows its password to those who may change it). Using a store is gated like managing it (`integrations`), and a store
    * of another team is 404, as for an app's binding. Every message is free of the value.
    */
   async readOnce(userId: string, teamId: string, from: { providerId: string; remoteKey: string }): Promise<{ value: string; provider: { id: string; kind: string } }> {

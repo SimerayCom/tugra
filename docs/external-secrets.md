@@ -39,8 +39,9 @@ When you create a database (*New resource*, or `passwordFrom` on `POST /database
 generated: choose the store under **Password** and enter the location of one secret, written as for one variable. It needs Pro, the
 permission to create databases and the `integrations` permission on the team.
 
-Unlike an app's variable, the password is read once, when the database is created, and kept encrypted in Tugra like a generated one. A later
-change in the store does not change the database. The secret must not be empty, longer than 256 characters or contain a line break; if it
+Unlike an app's variable, the password is read once, when the database is created, and kept encrypted in Tugra like a generated one. It is
+then shown like one too: whoever may change the team's databases sees it in the connection details, also without the `integrations`
+permission. A later change in the store does not change the database. The secret must not be empty, longer than 256 characters or contain a line break; if it
 cannot be read, no database is created. libSQL has no password.
 
 ## Which value wins

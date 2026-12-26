@@ -12,7 +12,8 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
   operation and a few arguments, and the agent builds the script itself after checking each argument. This covers cleanup, OS updates and the
   reboot, the server scan, containers and volumes, container health, package lists and the everyday swarm calls. An operation is used only
   when the agent carries exactly the script this hub would send; an older agent, or one of another version, gets the signed script as before,
-  so nothing has to be updated together. Builds, deploys, backups, *Run command* and the terminal still use signed scripts.
+  so nothing has to be updated together. Everything else still uses signed scripts: builds, deploys, backups, *Run command*, the terminal, and
+  some steps next to the ones above, such as checking the sites around a reboot or reading the log of a container that crashed.
 - **Refuse signed scripts on a server (optional).** Write a capability into `/etc/tugra/agent-catalog-only` on the server, one per line, and
   restart the agent (`docker restart tugra-agent`): under it the agent then runs operations of its catalog only and answers any script with a refusal. Today
   `cleanup` can be set; other words are ignored and named in the agent's log. It says something about a server only together with its
