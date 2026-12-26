@@ -41,7 +41,13 @@ beforeEach(() => {
   h.copy.mockReset().mockResolvedValue(true);
   vi.spyOn(api, "listApiTokens").mockResolvedValue([]);
   vi.spyOn(api, "getInstanceSettings").mockResolvedValue(settings(true));
+  vi.spyOn(api, "listProjects").mockResolvedValue([]);
+  vi.spyOn(api, "listTeams").mockResolvedValue([]);
 });
+const openForm = (kind: string) => {
+  fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+  fireEvent.click(screen.getByRole("radio", { name: kind }));
+};
 afterEach(() => {
   vi.restoreAllMocks();
   cleanup();
@@ -78,9 +84,9 @@ describe("one-time reveal", () => {
 
   const create = async () => {
     wrap();
-    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    openForm("Custom");
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "ci" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     await screen.findByText("tugra_pat_SECRETVALUE");
   };
 
@@ -90,7 +96,7 @@ describe("one-time reveal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy token" }));
     await waitFor(() => expect(h.copy).toHaveBeenCalledWith("tugra_pat_SECRETVALUE"));
     expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "I saved it" }));
     await waitFor(() => expect(screen.queryByText("tugra_pat_SECRETVALUE")).toBeNull());
     expect(h.confirm).not.toHaveBeenCalled();
   });
@@ -98,11 +104,11 @@ describe("one-time reveal", () => {
   it("asks before closing when the token was never copied, and keeps it if you back out", async () => {
     h.confirm.mockResolvedValue(false);
     await create();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "I saved it" }));
     await waitFor(() => expect(h.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: "Close without copying?" })));
     expect(screen.getByText("tugra_pat_SECRETVALUE")).toBeTruthy();
     h.confirm.mockResolvedValue(true);
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "I saved it" }));
     await waitFor(() => expect(screen.queryByText("tugra_pat_SECRETVALUE")).toBeNull());
   });
 
@@ -112,7 +118,7 @@ describe("one-time reveal", () => {
     await create();
     fireEvent.click(screen.getByRole("button", { name: "Copy token" }));
     await waitFor(() => expect(h.copy).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "I saved it" }));
     await waitFor(() => expect(h.confirm).toHaveBeenCalled());
   });
 });
@@ -121,11 +127,11 @@ describe("Token for MCP preset", () => {
   it("creates a read-only 90-day token and offers the exact claude mcp add command", async () => {
     const createFn = vi.spyOn(api, "createApiToken").mockResolvedValue({ token: "tugra_pat_MCPTOKEN", view: tok({ scopes: ["read"] }) });
     wrap();
-    fireEvent.click(screen.getByRole("button", { name: "Token for MCP" }));
+    openForm("Token for MCP");
     // No scope picker for the preset: it is always read-only.
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("MCP");
-    fireEvent.click(screen.getByRole("button", { name: "Create MCP token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     await waitFor(() => expect(createFn).toHaveBeenCalledWith("MCP", ["read"], 90));
 
     const cmd = await screen.findByLabelText("Command to add this hub to Claude Code");
@@ -136,7 +142,7 @@ describe("Token for MCP preset", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
     await waitFor(() => expect(h.copy).toHaveBeenCalledWith(cmd.textContent));
     // Copying the command (which embeds the token) counts as saving it.
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "I saved it" }));
     await waitFor(() => expect(screen.queryByLabelText("Command to add this hub to Claude Code")).toBeNull());
     expect(h.confirm).not.toHaveBeenCalled();
   });
@@ -144,9 +150,9 @@ describe("Token for MCP preset", () => {
   it("does not show the command for a normal token", async () => {
     vi.spyOn(api, "createApiToken").mockResolvedValue({ token: "tugra_pat_plain", view: tok() });
     wrap();
-    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    openForm("Custom");
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "x" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     await screen.findByText("tugra_pat_plain");
     expect(screen.queryByLabelText("Command to add this hub to Claude Code")).toBeNull();
   });
@@ -207,5 +213,121 @@ describe("usage history", () => {
     wrap();
     fireEvent.click(await screen.findByRole("button", { name: "Show usage of token CI" }));
     expect(await screen.findByText("No calls yet.")).toBeTruthy();
+  });
+});
+
+describe("a token for one project", () => {
+  const project = (id: string, name: string, teamId = "tm1") => ({ id, teamId, name, isDefault: false, environments: [], role: "OWNER", canWrite: true, iconUpdatedAt: null, createdAt: "" }) as never;
+  const start = async () => {
+    wrap();
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await screen.findByLabelText("Project");
+  };
+
+  it("is what the form starts with, and reads logs only when allowed", async () => {
+    vi.spyOn(api, "listProjects").mockResolvedValue([project("p1", "Shop"), project("p2", "Platform")]);
+    const create = vi.spyOn(api, "createApiToken").mockResolvedValue({ token: "tugra_pat_ONE", view: tok({ scopes: ["read"] }) });
+    await start();
+    expect((screen.getByRole("radio", { name: "Read-only, one project" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "wallboard" } });
+    const submit = screen.getByRole("button", { name: "Create token" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true); // no project chosen yet
+    fireEvent.change(await screen.findByLabelText("Project"), { target: { value: "p2" } });
+    expect(screen.getByText("This token can: see apps and databases in Platform.")).toBeTruthy();
+    expect(screen.getByText("It cannot: change or deploy anything, read secret values, or see other projects.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "Allow reading logs (secret values hidden)" }));
+    expect(screen.getByText("This token can: see apps, databases and deployments in Platform, and read their logs.")).toBeTruthy();
+    fireEvent.click(submit);
+    await waitFor(() => expect(create).toHaveBeenCalledWith("wallboard", ["read", "read:logs"], 90, "p2"));
+  });
+
+  it("offers the CLI sign-in without the token in it, and the MCP command", async () => {
+    vi.spyOn(api, "listProjects").mockResolvedValue([project("p1", "Shop")]);
+    vi.spyOn(api, "createApiToken").mockResolvedValue({ token: "tugra_pat_ONE", view: tok({ scopes: ["read"] }) });
+    await start();
+    await waitFor(() => expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe("p1")); // the only one
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    const cli = await screen.findByLabelText("Command to sign the CLI in");
+    await waitFor(() => expect(cli.textContent).toMatch(/^tugra login --hub https?:/));
+    expect(cli.textContent).not.toContain("tugra_pat_ONE");
+    expect(screen.getByLabelText("Command to add this hub to Claude Code").textContent).toContain("tugra_pat_ONE");
+    // the CLI command does not hold the token: copying it does not count as saving the token
+    h.confirm.mockResolvedValue(false);
+    fireEvent.click(screen.getByRole("button", { name: "Copy CLI command" }));
+    await waitFor(() => expect(h.copy).toHaveBeenCalledWith(cli.textContent));
+    fireEvent.click(screen.getByRole("button", { name: "I saved it" }));
+    await waitFor(() => expect(h.confirm).toHaveBeenCalled());
+    expect(screen.getByText("tugra_pat_ONE")).toBeTruthy();
+  });
+
+  it("names the team only for projects that share a name", async () => {
+    vi.spyOn(api, "listProjects").mockResolvedValue([project("p1", "Default"), project("p2", "Default", "tm2"), project("p3", "Shop")]);
+    vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "tm1", name: "Blue" }, { id: "tm2", name: "Green" }] as never);
+    await start();
+    expect(await screen.findByRole("option", { name: "Default (Green)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Default (Blue)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Shop" })).toBeTruthy();
+  });
+
+  it("points to the projects page when there is none, and lets a failed load be tried again", async () => {
+    const list = vi.spyOn(api, "listProjects").mockRejectedValueOnce(new Error("x")).mockResolvedValue([]);
+    wrap();
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect((await screen.findByRole("link", { name: "Create a project first" })).getAttribute("href")).toBe("/projects");
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not offer log reading to a person who has none in that project's team, nor a Client's project", async () => {
+    vi.spyOn(api, "listProjects").mockResolvedValue([{ ...(project("p1", "Shop") as object), role: "VIEWER", canReadLogs: false } as never, project("p2", "Portal", "tm2")]);
+    vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "tm1", name: "Blue" }, { id: "tm2", name: "Green", clientAccess: "view" }] as never);
+    const create = vi.spyOn(api, "createApiToken").mockResolvedValue({ token: "tugra_pat_ONE", view: tok({ scopes: ["read"] }) });
+    await start();
+    await waitFor(() => expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe("p1")); // the Client's project is not in the list
+    expect(screen.queryByRole("option", { name: "Portal" })).toBeNull();
+    const logs = screen.getByRole("switch", { name: "Allow reading logs (secret values hidden)" }) as HTMLInputElement;
+    expect(logs.disabled).toBe(true);
+    expect(screen.getByText(/^Your role in this project's team cannot read logs/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("x", ["read"], 90, "p1"));
+  });
+
+  it("Custom with a project limit gives up and locks every scope it may not hold", async () => {
+    h.user = { isInstanceOwner: true };
+    vi.spyOn(api, "listProjects").mockResolvedValue([project("p1", "Shop")]);
+    const create = vi.spyOn(api, "createApiToken").mockResolvedValue({ token: "tugra_pat_C", view: tok() });
+    wrap();
+    openForm("Custom");
+    const box = (name: RegExp) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+    fireEvent.click(box(/^Deploy/));
+    fireEvent.click(box(/^Read logs/));
+    fireEvent.click(screen.getByRole("switch", { name: "Limit to a project" }));
+    for (const n of [/^Write/, /^Deploy/, /^Run tests/, /^Delete/, /^Read secrets/, /^Admin/]) {
+      expect(box(n).disabled).toBe(true);
+      expect(box(n).checked).toBe(false);
+    }
+    expect(box(/^Read logs/).checked).toBe(true);
+    expect(screen.getByText(/^Not available for a token limited to one project/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "c" } });
+    await waitFor(() => expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe("p1"));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("c", ["read", "read:logs"], 90, "p1"));
+  });
+
+  it("the list shows its project, or that the project is gone", async () => {
+    vi.spyOn(api, "listApiTokens").mockResolvedValue([
+      tok({ id: "a", name: "board", scopes: ["read", "read:logs"], project: { id: "p1", name: "Shop" } }),
+      tok({ id: "b", name: "old", scopes: ["read"], project: { id: "p9", name: null } }),
+    ]);
+    wrap();
+    expect(await screen.findByText("Project: Shop")).toBeTruthy();
+    expect(screen.getByText("Read-only")).toBeTruthy();
+    expect(screen.getByText("Read logs")).toBeTruthy();
+    expect(screen.getByText("This token no longer has access to anything.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Rotate token old" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Rotate token board" })).toBeTruthy();
   });
 });

@@ -2964,10 +2964,10 @@ export const api = {
   listApiTokens() {
     return apiFetch<ApiToken[]>("/api-tokens");
   },
-  createApiToken(name: string, scopes: ApiTokenScope[], expiresInDays?: number) {
+  createApiToken(name: string, scopes: ApiTokenScope[], expiresInDays?: number, projectId?: string) {
     return apiFetch<{ token: string; view: ApiToken }>("/api-tokens", {
       method: "POST",
-      body: JSON.stringify({ name, scopes, expiresInDays }),
+      body: JSON.stringify({ name, scopes, expiresInDays, projectId }),
     });
   },
   listApiTokenUsage(id: string) {

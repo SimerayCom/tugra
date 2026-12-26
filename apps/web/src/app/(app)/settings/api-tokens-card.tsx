@@ -12,12 +12,10 @@ import { ActivitySpinner, Badge, Btn, Card, EmptyState } from "../../../componen
 import { tokenExpiry } from "../../../lib/api-token-expiry";
 import type { ApiToken } from "../../../lib/types";
 import { useConfirm } from "../../../components/confirm";
-import { ApiTokenForm, SCOPE_OPTIONS, field } from "./api-token-form";
+import { ApiTokenForm, SCOPE_OPTIONS, field, type TokenKind } from "./api-token-form";
 import { ApiTokenReveal } from "./api-token-reveal";
 import { ApiTokenUsage } from "./api-token-usage";
 import { formatDate, formatDateTime } from "../../../lib/format-time";
-
-type FormMode = "custom" | "mcp" | null;
 
 /** Shown to the instance owner when token access is switched off: every token would be rejected. */
 function ApiOffNotice() {
@@ -54,8 +52,8 @@ export function ApiTokensCard() {
   const { user } = useAuth();
   const isOwner = !!user?.isInstanceOwner;
   const { data: tokens = [] } = useQuery({ queryKey: ["apiTokens"], queryFn: () => api.listApiTokens() });
-  const [mode, setMode] = useState<FormMode>(null);
-  const [fresh, setFresh] = useState<{ token: string; mcp: boolean } | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [fresh, setFresh] = useState<{ token: string; kind: TokenKind } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [usageOpen, setUsageOpen] = useState<string | null>(null);
 
@@ -76,8 +74,8 @@ export function ApiTokensCard() {
   const rotate = useMutation({
     mutationFn: (id: string) => api.rotateApiToken(id),
     onSuccess: (res) => {
-      setMode(null);
-      setFresh({ token: res.token, mcp: false });
+      setCreating(false);
+      setFresh({ token: res.token, kind: "custom" });
       qc.invalidateQueries({ queryKey: ["apiTokens"] });
       qc.invalidateQueries({ queryKey: ["apiTokenUsage", res.view.id] });
     },
@@ -98,11 +96,6 @@ export function ApiTokensCard() {
     return <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.tokenExpires", { date: formatDate(tk.expiresAt!) })}</span>;
   };
 
-  const open = (m: Exclude<FormMode, null>) => {
-    setFresh(null);
-    setMode((cur) => (cur === m ? null : m));
-  };
-
   return (
     <Card style={{ padding: 18 }}>
       <div style={{ fontWeight: 600, marginBottom: 2 }}>{t("settings.apiTokens")}</div>
@@ -110,26 +103,21 @@ export function ApiTokensCard() {
 
       <ApiOffNotice />
 
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <Btn onClick={() => open("custom")} aria-expanded={mode === "custom"} style={{ minHeight: 44 }}>{t("settings.tokenCreateOpen")}</Btn>
-        <Btn variant="ghost" onClick={() => open("mcp")} aria-expanded={mode === "mcp"} style={{ minHeight: 44 }}>{t("settings.tokenMcp")}</Btn>
-      </div>
+      {!creating && <Btn onClick={() => { setFresh(null); setCreating(true); }} style={{ minHeight: 44 }}>{t("settings.tokenCreateOpen")}</Btn>}
 
-      {mode && (
+      {creating && (
         <ApiTokenForm
-          key={mode}
-          mcp={mode === "mcp"}
           isOwner={isOwner}
-          onCancel={() => setMode(null)}
-          onCreated={(token) => {
-            setFresh({ token, mcp: mode === "mcp" });
-            setMode(null);
+          onCancel={() => setCreating(false)}
+          onCreated={(token, kind) => {
+            setFresh({ token, kind });
+            setCreating(false);
             qc.invalidateQueries({ queryKey: ["apiTokens"] });
           }}
         />
       )}
 
-      {fresh && <ApiTokenReveal token={fresh.token} mcp={fresh.mcp} onDone={() => setFresh(null)} />}
+      {fresh && <ApiTokenReveal token={fresh.token} kind={fresh.kind} onDone={() => setFresh(null)} />}
 
       {tokens.length > 0 && (
         <div style={{ marginTop: 14 }}>
@@ -149,6 +137,7 @@ export function ApiTokensCard() {
                 const expired = tokenExpiry(tk.expiresAt).state === "expired";
                 const editing = renaming?.id === tk.id;
                 const showUsage = usageOpen === tk.id;
+                const orphan = !!tk.project && tk.project.name === null; // its project was deleted: the hub refuses the token
                 return (
                   <React.Fragment key={tk.id}>
                     <tr>
@@ -178,8 +167,10 @@ export function ApiTokensCard() {
                         )}
                       </td>
                       <td data-label={t("settings.tokenColAccess")}>
-                        <span style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                          {tk.scopes.map((sc) => (
+                        <span style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
+                          {orphan && <span style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12, color: "var(--c-am)" }}><TriangleAlert size={14} aria-hidden style={{ flexShrink: 0 }} />{t("settings.tokenOrphan")}</span>}
+                          {!orphan && tk.project && <><Badge>{t("settings.tokenProjectBadge", { name: tk.project.name! })}</Badge><Badge>{t("settings.tokenReadOnly")}</Badge></>}
+                          {!orphan && tk.scopes.filter((sc) => !tk.project || sc !== "read").map((sc) => (
                             <span key={sc} title={sc} style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, background: "var(--c-el)", border: "1px solid var(--c-bd)", color: "var(--c-tx2)" }}>{scopeLabel(sc)}</span>
                           ))}
                         </span>
@@ -201,7 +192,7 @@ export function ApiTokensCard() {
                               {t("settings.tokenRename")}
                             </button>
                           )}
-                          {!expired && (
+                          {!expired && !orphan && (
                             <button
                               type="button"
                               className="tok-act"
@@ -215,7 +206,7 @@ export function ApiTokensCard() {
                           )}
                           <button type="button" className="tok-act" disabled={revoke.isPending && revoke.variables === tk.id} aria-busy={(revoke.isPending && revoke.variables === tk.id) || undefined} onClick={async () => { if (await confirm({ body: t("common.deleteNamedConfirm", { name: tk.name }), danger: true })) revoke.mutate(tk.id); }} style={{ ...linkBtn, color: "var(--c-r)", display: "inline-flex", alignItems: "center", gap: 6 }}>
                             {revoke.isPending && revoke.variables === tk.id && <ActivitySpinner />}
-                            {t("settings.revoke")}
+                            {orphan ? t("common.remove") : t("settings.revoke")}
                           </button>
                         </span>
                       </td>

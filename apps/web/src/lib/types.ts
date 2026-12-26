@@ -2237,6 +2237,8 @@ export interface Project {
   variableCount?: number;
   role: Role;
   canWrite: boolean;
+  /** The caller may read the logs of the apps in it; absent from a hub of an earlier version. */
+  canReadLogs?: boolean;
   iconUpdatedAt: string | null;
   color?: string | null;
   createdAt: string;
@@ -2249,8 +2251,6 @@ export interface EmptyDefaultProject {
   createdAt: string;
 }
 
-export interface DomainView {
-  id: string;
 export type DiagnosisStatus = "ok" | "info" | "warning" | "failed" | "unknown" | "waiting" | "skipped";
 /** A request for one of an app's domains, followed step by step. */
 export interface DomainDiagnosis {
@@ -2273,6 +2273,8 @@ export interface RetryCertificateResult {
   nextAttemptAt: string | null;
 }
 
+export interface DomainView {
+  id: string;
   appId: string;
   appStatus: AppStatus;
   teamId: string;
@@ -2833,6 +2835,8 @@ export interface ApiToken {
   createdAt: string;
   /** The user who minted it (tokens are personal). Null only if the owner row is unavailable. */
   createdBy?: { id: string; name: string | null; email: string } | null;
+  /** Set: the token reads this one project only. `name` is null once the project was deleted (the token then opens nothing). */
+  project?: { id: string; name: string | null } | null;
 }
 
 /** One entry of a token's bounded recent-use history (never contains the token). */
