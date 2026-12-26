@@ -252,7 +252,7 @@ export const CONTENT_WORKERS = 4;
 /**
  * One worker of the full content check: $1 source bucket, $2 destination bucket, $3 exclude globs (one per line), then base64 keys. Prints
  * `<compared> <different> <unread> <excluded>`. A read that fails is tried once more, then the object counts as unread. An object that is not
- * at the destination because the copy left it out (an exclude glob) is counted apart: it was never meant to be there.
+ * at the destination, or is another one there, because the copy left it out (an exclude glob) is counted apart: the copy never meant to write it.
  */
 export const CONTENT_WORKER = [
   "set -o pipefail",
@@ -265,7 +265,7 @@ export const CONTENT_WORKER = [
   '  k=$(printf %s "$b" | base64 -d && printf x) || { err=$((err+1)); continue; }; k=${k%x}',
   '  a=$(sum "src/$S/$k") || { err=$((err+1)); continue; }',
   '  z=$(sum "dst/$D/$k") || { if left_out "$k"; then skip=$((skip+1)); else err=$((err+1)); fi; continue; }',
-  '  n=$((n+1)); [ "$a" = "$z" ] || bad=$((bad+1))',
+  '  if [ "$a" != "$z" ]; then if left_out "$k"; then skip=$((skip+1)); continue; fi; bad=$((bad+1)); fi; n=$((n+1))',
   "done",
   'echo "$n $bad $err $skip"',
 ].join("\n");

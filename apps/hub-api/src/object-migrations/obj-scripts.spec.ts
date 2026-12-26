@@ -469,6 +469,14 @@ describe("the content check (run for real with a fake mc; jq and shuf as the age
     } finally {
       f.cleanup();
     }
+    // another object under that name at the destination is not a difference of the copy either
+    const old = fakeMc({ "a.txt": "one", "tmp/cache": "two" }, { "a.txt": "one", "tmp/cache": "older" });
+    try {
+      expect(full(old.dir, "tmp/*").total).toBe("TUGRA_OBJ_HASH 1 0 0 1");
+      expect(full(old.dir).total).toBe("TUGRA_OBJ_HASH 2 1 0 0");
+    } finally {
+      old.cleanup();
+    }
   }, 60_000);
 
   maybe("the full check: an empty bucket ends at zero, and a listing that fails is never a clean end", () => {
