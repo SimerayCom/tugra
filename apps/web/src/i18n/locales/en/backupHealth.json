@@ -52,7 +52,7 @@
   "place": {
     "local": "Local disk",
     "same_server": "{name} (on the same server)",
-    "other_server": "Disk of its previous server",
+    "other_server": "Disk of another server",
     "remote": "Remote storage",
     "removed": "Removed storage"
   },

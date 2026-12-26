@@ -81,6 +81,39 @@ describe("backupPlace", () => {
   });
 });
 
+describe("the volumes of a clustered app", () => {
+  const health = async (run: Record<string, unknown>, dest: Record<string, unknown>[] = []) => {
+    const none = { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn().mockResolvedValue([]) };
+    const servers = [{ id: "own", name: "old-box", publicIp: "192.0.2.1" }, { id: "w1", name: "worker-1", publicIp: "192.0.2.2" }].map((s) => ({ hostname: null, publicIpv6: null, reportedIps: [], status: "ONLINE", ...s }));
+    const row = { appId: "a1", volumeName: "data", status: "SUCCESS", createdAt: ago(2) };
+    const prisma = {
+      database: none, backup: none, baseBackup: none, restore: none, restoreSkip: none,
+      environment: { findMany: jest.fn().mockResolvedValue([]) },
+      application: { findMany: jest.fn().mockResolvedValue([{ id: "a1", name: "shop", teamId: "t1", serverId: "own", clusterId: "c1", constraintServerId: "w1", environmentId: "e1", status: "RUNNING", source: "IMAGE", volumes: [{ name: "data", path: "/data" }], volumeBackupEnabled: true, volumeBackupIntervalHours: 24, volumeBackupCron: null, volumeBackupPolicies: [] }]) },
+      server: { findMany: jest.fn(async ({ where }: { where: { id: { in: string[] } } }) => servers.filter((s) => where.id.in.includes(s.id))) },
+      backupDestination: { findMany: jest.fn().mockResolvedValue(dest) },
+      volumeBackup: {
+        groupBy: jest.fn(async ({ by }: { by: string[] }) => [{ ...row, ...(by.includes("status") ? { _max: { createdAt: row.createdAt } } : { _min: { createdAt: row.createdAt } }) }]),
+        findMany: jest.fn().mockResolvedValue([{ ...row, completedAt: null, destinationId: null, sizeBytes: 5000n, ...run }]),
+      },
+    };
+    const access = { accessByTeam: async () => new Map([["t1", { teamRole: "OWNER", accessedProjects: [], accessedResources: [] }]]), permissionsByTeam: async () => new Map() };
+    const svc = new BackupHealthService(prisma as never, access as never, { watchedSince: async () => null } as never, {} as never);
+    return (await svc.health("u1", now)).volumes[0]!;
+  };
+
+  it("a copy on the disk that holds the data is on the same server, not on another one", async () => {
+    expect(await health({ hostServerId: "w1" })).toMatchObject({ place: "local", problems: ["same_server"], serverName: "worker-1" });
+    expect(await health({ hostServerId: null })).toMatchObject({ place: "other_server" }); // made on the app's own server
+  });
+
+  it("a storage server that runs on that machine counts as the same server", async () => {
+    const dest = (sftpHost: string) => [{ id: "d1", name: "nas", teamId: "t1", type: "SFTP", s3Endpoint: null, sftpHost, encryptionEnabled: false }];
+    expect((await health({ destinationId: "d1" }, dest("192.0.2.2"))).place).toBe("same_server");
+    expect((await health({ destinationId: "d1" }, dest("192.0.2.1"))).place).toBe("remote");
+  });
+});
+
 describe("the bulk fix", () => {
   it("one that breaks off does not stop the others or undo them: each gets its own answer, and nothing it was not asked for is written", async () => {
     const cur = { backupEnabled: true, backupCron: "0 4 * * *", backupIntervalHours: null };

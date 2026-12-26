@@ -187,6 +187,19 @@ describe("VolumeBackupsService.restore", () => {
     expect(elsewhere.agentWs.sendCommand).not.toHaveBeenCalled();
   });
 
+  it("a clustered app: an old copy of an empty volume is not put over its data, a newer one that says it was empty is", async () => {
+    const app = { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", clusterId: "c1", constraintServerId: "s2", volumes: [{ name: "data", path: "/data" }] };
+    const backup = { id: "vb1", appId: "a1", volumeName: "data", filename: "20260101.tar.gz", destinationId: null, hostServerId: "s2", sizeBytes: 104n, emptyVolume: null as boolean | null };
+    const old = setup({ app, backup });
+    await expect(old.service.restore("u1", "a1", "vb1")).rejects.toMatchObject({ response: { code: "backup_empty" } });
+    expect(old.agentWs.sendCommand).not.toHaveBeenCalled();
+    for (const b of [{ ...backup, emptyVolume: true }, { ...backup, sizeBytes: 90_000n }]) {
+      const ok = setup({ app, backup: b });
+      await ok.service.restore("u1", "a1", "vb1");
+      expect(ok.agentWs.sendCommand).toHaveBeenCalled();
+    }
+  });
+
   it("a compose app's backup goes back into the stack's own volume (its real docker name), never a plain app's name", async () => {
     const compose = "services:\n  db:\n    image: postgres:16\n    volumes: [\"pgdata:/var/lib/postgresql/data\"]\nvolumes:\n  pgdata: {}\n  shared:\n    external: true\n";
     const app = { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", source: "COMPOSE", composeFile: compose, volumes: [] };

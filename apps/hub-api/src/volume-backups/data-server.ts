@@ -32,5 +32,5 @@ const EMPTY_ENCRYPTED_BYTES = 200n;
 /** Did this backup hold files? An older row that is too small to tell counts as empty. */
 export function heldFiles(b: { emptyVolume?: boolean | null; sizeBytes: bigint | null; filename: string }): boolean {
   if (b.emptyVolume != null) return !b.emptyVolume;
-  return b.sizeBytes === null || b.sizeBytes > (b.filename.endsWith(".gpg") ? EMPTY_ENCRYPTED_BYTES : EMPTY_ARCHIVE_BYTES);
+  return b.sizeBytes == null || b.sizeBytes > (b.filename.endsWith(".gpg") ? EMPTY_ENCRYPTED_BYTES : EMPTY_ARCHIVE_BYTES);
 }

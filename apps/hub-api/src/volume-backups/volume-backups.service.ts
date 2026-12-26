@@ -14,7 +14,7 @@ import { appVolumeName } from "../deploy/deploy-script";
 import { backupVolumesOf } from "./backup-volumes";
 import { ComposeDumpSchema, ComposeDumpsSchema, composeDumpsProblem, parseComposeDumps, type ComposeDump } from "./compose-dumps";
 import { composeProject } from "../deploy/compose-script";
-import { backupHostOf, dataServerOf, requireDataServer } from "./data-server";
+import { backupHostOf, dataServerOf, heldFiles, requireDataServer } from "./data-server";
 import { QUIESCE_STALE_MIN, VOLUME_BUSY_EXIT, VOLUME_IN_USE_EXIT, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
 import { VolumeBackupRunnerService, overwriteTarget } from "./volume-backup-runner.service";
 import { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
@@ -173,6 +173,10 @@ export class VolumeBackupsService {
       // app's server, so the file cannot be read here (an S3 or SFTP backup is unaffected).
       if (!isOffServerType(dest.type) && onOtherServer(backup, app)) {
         throw new ConflictException({ statusCode: 409, message: `this local backup was made on another server (${backupHostOf(backup, app)}) and is not on the server that holds this app's data`, code: "backup_on_other_server" });
+      }
+      // Backups of a clustered app used to be made on the app's own server, where the volume could be empty: such a copy would wipe the data.
+      if (app.clusterId && !item?.dump && backup.emptyVolume == null && !heldFiles(backup)) {
+        throw new ConflictException({ statusCode: 409, message: "this backup holds no files: it was made before Tugra looked for the server that holds this app's data. Nothing was changed; choose another backup", code: "backup_empty" });
       }
       const restoreId = randomUUID().replace(/-/g, "");
       const rbVolume = `tugra_restore_rb_${restoreId}`;

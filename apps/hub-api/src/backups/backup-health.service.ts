@@ -6,6 +6,7 @@ import { canAccessResource, TeamAccessService } from "../common/team-access.serv
 import { supportsBackup, type DbEngine } from "../databases/database-script";
 import { PrismaService } from "../prisma/prisma.service";
 import { backupVolumesOf, composeOptInOf } from "../volume-backups/backup-volumes";
+import { dataServerOf } from "../volume-backups/data-server";
 import { hasOwnSchedule, policyAlertId } from "../volume-backups/policy";
 import { BackupAlertsService, missingWindowMs } from "./backup-alerts.service";
 import { BACKUP_PLACES, backupPlace, HEALTH_PROBLEMS, HEALTH_STATES, HEALTH_UNKNOWNS, judgeHealth, type HealthSchedule, type HealthVerdict } from "./backup-health";
@@ -95,18 +96,19 @@ export class BackupHealthService {
       this.prisma.application.findMany({
         where: { teamId: { in: teamIds }, isPreview: false },
         orderBy: { name: "asc" },
-        select: { id: true, name: true, teamId: true, serverId: true, environmentId: true, status: true, source: true, volumes: true, composeFile: true, composeAdopt: true, composeDumps: true, volumeBackupEnabled: true, volumeBackupIntervalHours: true, volumeBackupCron: true, volumeBackupPolicies: true },
+        select: { id: true, name: true, teamId: true, serverId: true, environmentId: true, status: true, source: true, clusterId: true, constraintServerId: true, volumes: true, composeFile: true, composeAdopt: true, composeDumps: true, volumeBackupEnabled: true, volumeBackupIntervalHours: true, volumeBackupCron: true, volumeBackupPolicies: true },
       }),
     ]);
     const ctx = await loadProjectCtxMany(this.prisma, [...allDbs, ...allApps].map((x) => x.environmentId));
     const seen = (x: { id: string; teamId: string; environmentId: string }) => canAccessResource(access.get(x.teamId), x.id, ctx.get(x.environmentId)?.projectId ?? null);
     const dbs = allDbs.filter(seen);
-    const apps = allApps.filter(seen);
+    // the volumes of a clustered app are on the server it is kept on, which its backups are judged from
+    const apps = allApps.filter(seen).map((a) => ({ ...a, homeId: dataServerOf(a) ?? a.serverId }));
     const dbIds = dbs.map((d) => d.id);
     const appIds = apps.map((a) => a.id);
 
     const [servers, logical, physical, volumeRuns, tests] = await Promise.all([
-      this.prisma.server.findMany({ where: { id: { in: [...new Set([...dbs, ...apps].map((x) => x.serverId))] } }, select: SERVER_SELECT }),
+      this.prisma.server.findMany({ where: { id: { in: [...new Set([...dbs.map((d) => d.serverId), ...apps.map((a) => a.homeId)])] } }, select: SERVER_SELECT }),
       this.runsOf(dbIds, "backup"),
       this.runsOf(dbs.filter((d) => d.pitrEnabled && d.baseBackupEnabled).map((d) => d.id), "baseBackup"),
       this.volumeRunsOf(appIds),
@@ -115,12 +117,12 @@ export class BackupHealthService {
     const destIds = new Set([...logical.ok.values(), ...physical.ok.values(), ...volumeRuns.ok.values()].map((r) => r.destinationId).filter((x): x is string => !!x));
     const dests = new Map((await this.prisma.backupDestination.findMany({ where: { id: { in: [...destIds] } }, select: DEST_SELECT })).map((d) => [d.id, d]));
     const serverById = new Map(servers.map((s) => [s.id, s]));
-    const placeOf = (serverId: string, r: Run) => backupPlace(r.destinationId, r.destinationId ? dests.get(r.destinationId) : null, serverById.get(serverId), !!r.hostServerId && r.hostServerId !== serverId);
-    const stored = (x: { serverId: string; teamId: string }, ok: Run | undefined, schedules: HealthSchedule[], verdict: HealthVerdict, canWrite: boolean) => {
+    const placeOf = (serverId: string, r: Run, homeId = serverId) => backupPlace(r.destinationId, r.destinationId ? dests.get(r.destinationId) : null, serverById.get(homeId), (r.hostServerId ?? serverId) !== homeId);
+    const stored = (x: { serverId: string; teamId: string; homeId?: string }, ok: Run | undefined, schedules: HealthSchedule[], verdict: HealthVerdict, canWrite: boolean) => {
       const dest: Dest | undefined = ok?.destinationId ? dests.get(ok.destinationId) : undefined;
       const next = schedules.map((s) => (s.cron || s.intervalHours ? nextRestoreTest(s.cron ? { cron: s.cron } : { intervalHours: s.intervalHours! }, now) : null)).filter((d): d is Date => !!d);
       return {
-        place: ok ? placeOf(x.serverId, ok) : null,
+        place: ok ? placeOf(x.serverId, ok, x.homeId) : null,
         destination: dest && dest.teamId === x.teamId ? dest.name : null,
         encrypted: ok ? (dest?.encryptionEnabled ?? (ok.destinationId ? null : false)) : null,
         lastBackupAt: ok ? at(ok).toISOString() : null,
@@ -178,7 +180,7 @@ export class BackupHealthService {
 
     const volumes: VolumeHealth[] = [];
     for (const a of apps) {
-      const base = { appId: a.id, appName: a.name, teamId: a.teamId, serverName: serverById.get(a.serverId)?.name ?? null, serverOnline: serverById.get(a.serverId)?.status === "ONLINE" };
+      const base = { appId: a.id, appName: a.name, teamId: a.teamId, serverName: serverById.get(a.homeId)?.name ?? null, serverOnline: serverById.get(a.homeId)?.status === "ONLINE" };
       const canWrite = !!perms.get(a.teamId)?.has("backups");
       let names: string[];
       let covered: Set<string>;
@@ -203,7 +205,7 @@ export class BackupHealthService {
         const verdict = judgeHealth(
           {
             schedules,
-            lastOk: ok ? { at: at(ok), place: placeOf(a.serverId, ok) } : null,
+            lastOk: ok ? { at: at(ok), place: placeOf(a.serverId, ok, a.homeId) } : null,
             lastRun: last ? { at: at(last), failed: last.status === "FAILED" } : null,
             firstRunAt: first,
             waitingSince: schedules.length && !first ? await this.alerts.watchedSince("volume", own ? key : a.id) : null,

@@ -52,7 +52,7 @@
   "place": {
     "local": "Yerel disk",
     "same_server": "{name} (aynı sunucuda)",
-    "other_server": "Önceki sunucusunun diski",
+    "other_server": "Başka bir sunucunun diski",
     "remote": "Uzak depo",
     "removed": "Kaldırılmış depo"
   },

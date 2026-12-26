@@ -406,6 +406,10 @@ describe("InFlightService: wider sources (the hub is idle only when none of thes
       expect(out.find((i) => i.id === "b1")).toMatchObject({ serverIds: ["s1"], teamId: "t1" });
       expect(out.find((i) => i.id === "b4")).toMatchObject({ serverIds: [], teamId: null });
     });
+    it("a clustered app's volume backup is listed under the server that holds the data", async () => {
+      const { svc } = make({ volumeBackup: [{ id: "b3", createdAt: T0, volumeName: "data", app: { ...app, clusterId: "c1", constraintServerId: "w1" } }] });
+      expect((await svc.list())[0]).toMatchObject({ kind: "backup", serverIds: ["w1"] });
+    });
     it("asks for RUNNING backups only: a finished or failed one is not in the query", async () => {
       const { svc, prisma } = make({});
       await svc.list();
