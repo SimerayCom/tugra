@@ -96,7 +96,7 @@ export class UpdateWaitService implements OnApplicationBootstrap, OnModuleDestro
       const r = await this.updater.requestUpdate({ actor: w.actor, auto: false, expect: w.target, claim });
       if (r.status === "held" || r.status === "error") {
         // work started in between, or the release list did not answer: look again
-        if (claimed) await this.redis.set(UPDATE_WAIT_KEY, JSON.stringify(w), KEEP_S);
+        if (claimed) await this.goOn(w);
         return;
       }
       if (r.status === "started") {
@@ -107,10 +107,16 @@ export class UpdateWaitService implements OnApplicationBootstrap, OnModuleDestro
     } catch (e) {
       this.logger.warn(`could not look whether the hub is idle: ${e instanceof Error ? e.message : e}`);
       // it broke off between taking the wait and the start: the wait goes on (a start that did get through answers "in progress" next time)
-      if (w && claimed) await this.redis.set(UPDATE_WAIT_KEY, JSON.stringify(w), KEEP_S).catch(() => undefined);
+      if (w && claimed) await this.goOn(w).catch(() => undefined);
     } finally {
       this.looking = false;
     }
+  }
+
+  /** Put a taken wait back. The timer too: a try to take it back that came too late has stopped it. */
+  private async goOn(w: Wait): Promise<void> {
+    await this.redis.set(UPDATE_WAIT_KEY, JSON.stringify(w), KEEP_S);
+    this.arm();
   }
 
   private async end(w: Wait, why: string): Promise<void> {
