@@ -319,6 +319,23 @@ pre-update snapshot is your restore point: see
 [Restoring a pre-update snapshot](disaster-recovery.md#restoring-a-pre-update-snapshot). Keep an additional
 offsite copy for production instances.
 
+**A migration that was cut off** (the update waited too long, the host restarted) does not need the snapshot. Each migration is
+applied whole or not at all, so only its record is left open. The hub closes that record itself, when it stops and when it starts: a
+migration that went through counts as applied, one that did not runs again with the next start on that release. Nothing else in the
+database is touched. The hub's log says so in a line that begins with `[hub-start]`.
+
+A release from before this was added cannot do that. If the hub does not start and its log shows `P3009`, close the record with the
+newer image, then start the stack again:
+
+```sh
+TUGRA_VERSION=<the newer version> TUGRA_HUB_DIGEST= docker compose --env-file .env -f deploy/docker-compose.yml \
+  run --rm --no-deps hub-api node dist/prisma/settle-migration.js
+docker compose --env-file .env -f deploy/docker-compose.yml up -d
+```
+
+If it answers that it cannot be told whether the migration went through (this happens only on a database that was itself restored from
+a copy), nothing was changed: restore the pre-update snapshot.
+
 ## Publishing releases (maintainers)
 
 Cutting a release, generating the publisher keypair, and publishing the signed manifest are covered in
