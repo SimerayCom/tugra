@@ -305,7 +305,7 @@ export class VolumeBackupRunnerService {
    */
   private async recoverQuiesce(app: Application, v: { dump?: unknown; dockerName: string }, runId: string): Promise<void> {
     const home = dataServerOf(app);
-    if (volumeQuiesceOf(app.volumeBackupQuiesce) === "none" || v.dump || !home) return;
+    if (app.clusterId || volumeQuiesceOf(app.volumeBackupQuiesce) === "none" || v.dump || !home) return; // a clustered app is never stopped for its backup
     await this.agentWs.sendCommand(home, buildQuiesceRecoverScript(v.dockerName, runId), "backup", 120_000).catch(() => undefined);
   }
 
