@@ -39,6 +39,7 @@ export interface LibraryUpdate {
 export interface ImageLibraries extends SeverityCounts {
   status: "ok" | "pending" | "empty" | "failed" | "too_many";
   count: number;
+  matchedAt: string | null;
   findings: LibraryFinding[];
   updates: LibraryUpdate[];
 }
@@ -53,6 +54,8 @@ export interface ImageScanRow extends SeverityCounts {
   newerRelease: string | null;
   readAt: string;
   matchedAt: string | null;
+  /** The list of published issues it was compared with is days old. */
+  listStale: boolean;
   findings: ImageFinding[];
   libraries: ImageLibraries;
 }
@@ -70,6 +73,7 @@ export interface ImageScanSummaryRow extends SeverityCounts {
   status: ImageScanStatus;
   images: number;
   supportEnded: boolean;
+  listStale: boolean;
   readAt: string;
 }
 

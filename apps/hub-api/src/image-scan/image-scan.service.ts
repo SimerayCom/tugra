@@ -10,7 +10,7 @@ import { composeAppsByProject, resolveContainerLabel } from "../metrics/containe
 import { PrismaService } from "../prisma/prisma.service";
 import type { AppImageScanView, ImageScanSettingsView, ImageScanSummaryView, ScanStatus } from "./dto";
 import { newerRelease, supportEnded } from "./eol";
-import { VulnFeedService } from "./feed.service";
+import { VulnFeedService, unjudged } from "./feed.service";
 import { TOO_MANY_LIBRARIES, buildLibraryListScript, parseLibraryList, type Library, type LibraryKind } from "./libraries";
 import { FEEDS, LIBRARY_FEED, OS_FEEDS, countFindings, ecosystemOf, matchPackages, sortFindings, type Feed, type Finding, type SeverityCounts } from "./osv";
 import { buildPackageListScript, parsePackageList, type OsPackage } from "./packages";
@@ -28,6 +28,8 @@ const SERVERS_AT_ONCE = 3;
 /** Findings stored and shown per image; the counts are always of all of them. */
 const MAX_FINDINGS = 500;
 const MAX_UPDATES = 100;
+/** The lists are asked for every day. One this old misses what was published since: "no issues" in it is not said as such. */
+const STALE_LIST_MS = 3 * 24 * 3_600_000;
 const NO_COUNTS: SeverityCounts = { critical: 0, high: 0, medium: 0, low: 0, unknown: 0, fixable: 0 };
 const LIBRARY_KINDS: readonly LibraryKind[] = ["npm", "pypi"];
 const MANUAL_THROTTLE_MS = 60_000;
@@ -123,6 +125,7 @@ export class ImageScanService {
             newerRelease: newerOf(r),
             readAt: r.readAt.toISOString(),
             matchedAt: r.matchedAt?.toISOString() ?? null,
+            listStale: listStale(r, now),
             findings: r.findings as unknown as Finding[],
             libraries: librariesView(r),
           }))
@@ -163,7 +166,7 @@ export class ImageScanService {
       if (!e) {
         out.set(app.id, {
           appId: app.id, name: app.name, serverId: r.serverId, status, images: 1, ...n,
-          supportEnded: endOf(r, now) !== null, readAt: r.readAt.toISOString(),
+          supportEnded: endOf(r, now) !== null, listStale: listStale(r, now), readAt: r.readAt.toISOString(),
         });
         continue;
       }
@@ -171,6 +174,7 @@ export class ImageScanService {
       for (const k of COUNTED) e[k] += n[k];
       if (rank[status] > rank[e.status]) e.status = status;
       e.supportEnded ||= endOf(r, now) !== null;
+      e.listStale ||= listStale(r, now);
       if (r.readAt.toISOString() < e.readAt) e.readAt = r.readAt.toISOString();
     }
     return { enabled, apps: [...out.values()].sort((a, b) => b.critical - a.critical || b.high - a.high || b.medium - a.medium || a.name.localeCompare(b.name)) };
@@ -275,7 +279,7 @@ export class ImageScanService {
   }
 
   private async wipe(): Promise<void> {
-    await this.prisma.$transaction([this.prisma.imageScan.deleteMany({}), this.prisma.vulnAdvisory.deleteMany({}), this.prisma.vulnFeed.deleteMany({})]);
+    await this.prisma.$transaction([this.prisma.imageScan.deleteMany({}), this.prisma.vulnAdvisory.deleteMany({}), this.prisma.vulnHarmfulNames.deleteMany({}), this.prisma.vulnFeed.deleteMany({})]);
   }
 
   /** Servers whose container states are fresh: only there "not in the list" means "gone". */
@@ -382,12 +386,14 @@ export class ImageScanService {
   private async refreshLibraryFeeds(): Promise<boolean> {
     const due: LibraryKind[] = [];
     for (const kind of LIBRARY_KINDS) if (await this.feeds.due(LIBRARY_FEED[kind], [LIBRARY_FEED[kind]])) due.push(kind);
-    if (!due.length) return false;
+    // a new package can have a harmful-package record in the file that was left out when nothing used it
+    const waiting = await this.prisma.imageScan.findMany({ where: { libStatus: "ok", libMatchedAt: null }, select: { id: true } });
+    if (!due.length && !waiting.length) return false;
     const rows = await this.prisma.imageScan.findMany({ where: { libStatus: "ok" }, select: { libPackages: true } });
     const names = new Map<LibraryKind, Set<string>>(LIBRARY_KINDS.map((k) => [k, new Set<string>()]));
     for (const r of rows) for (const l of r.libPackages as unknown as Library[]) names.get(l.kind)?.add(l.name);
     let changed = false;
-    for (const kind of due) {
+    for (const kind of waiting.length ? LIBRARY_KINDS : due) {
       const used = names.get(kind)!;
       const feed = LIBRARY_FEED[kind];
       if (used.size && (await this.feeds.refresh(feed, [feed], new Date(), used))) changed = true;
@@ -399,7 +405,11 @@ export class ImageScanService {
   private async matchLibraries(where: Prisma.ImageScanWhereInput): Promise<void> {
     const ids = await this.prisma.imageScan.findMany({ where: { ...where, libStatus: "ok" }, select: { id: true } });
     const cover = new Map<LibraryKind, { at: Date; known: boolean } | null>();
-    for (const kind of LIBRARY_KINDS) if (ids.length) cover.set(kind, await this.feeds.coverage(LIBRARY_FEED[kind], LIBRARY_FEED[kind]));
+    const harmful = new Map<LibraryKind, ReadonlySet<string> | null>();
+    for (const kind of LIBRARY_KINDS) if (ids.length) {
+      cover.set(kind, await this.feeds.coverage(LIBRARY_FEED[kind], LIBRARY_FEED[kind]));
+      harmful.set(kind, await this.feeds.harmfulNames(LIBRARY_FEED[kind]));
+    }
     for (const { id } of ids) {
       const row = await this.prisma.imageScan.findUnique({ where: { id } });
       if (!row) continue;
@@ -407,12 +417,14 @@ export class ImageScanService {
       const kinds = LIBRARY_KINDS.filter((k) => libs.some((l) => l.kind === k));
       if (!kinds.every((k) => cover.get(k)?.known)) continue;
       const found: LibraryFinding[] = [];
+      let unknown = false;
       const open = new Map<LibraryKind, Awaited<ReturnType<VulnFeedService["lookup"]>>>();
       for (const kind of kinds) {
         const mine = libs.filter((l) => l.kind === kind);
         const at = new Map(mine.map((l) => [`${l.name} ${l.version}`, l]));
         const advisories = await this.feeds.lookup(LIBRARY_FEED[kind], mine.map((l) => l.name));
         open.set(kind, advisories);
+        unknown ||= unjudged(mine.map((l) => l.name), harmful.get(kind) ?? null, advisories);
         for (const f of matchPackages(kind, mine.map((l) => ({ name: l.name, version: l.version, source: l.name, sourceVersion: l.version })), advisories)) {
           const l = at.get(`${f.pkg} ${f.version}`);
           found.push({ ...f, kind, root: l?.root ?? "", tool: l?.tool ?? false });
@@ -427,7 +439,8 @@ export class ImageScanService {
           libCounts: { ...countFindings(found) },
           libFindings: found.slice(0, MAX_FINDINGS) as unknown as Prisma.InputJsonValue,
           libUpdates: updates.slice(0, MAX_UPDATES) as unknown as Prisma.InputJsonValue,
-          libMatchedAt: new Date(Math.min(...kinds.map((k) => cover.get(k)!.at.getTime()))),
+          // what was found is shown, but the list stays open until the missing record is here
+          libMatchedAt: unknown ? null : new Date(Math.min(...kinds.map((k) => cover.get(k)!.at.getTime()))),
         },
       });
     }
@@ -489,14 +502,22 @@ function libStatusOf(r: Omit<LibState, "libCounts">): "ok" | "pending" | "empty"
   return r.libStatus as "ok" | "empty" | "failed" | "too_many";
 }
 
+/** Is what is stored of this container? While its list is open, that is what was found so far. */
+const ownLibraries = (r: Pick<LibState, "containerId" | "libContainerId">): boolean => r.libContainerId === r.containerId;
+
+function listStale(r: Omit<LibState, "libCounts"> & Pick<ImageScan, "status" | "matchedAt">, now: Date): boolean {
+  const old = (at: Date | null) => at !== null && now.getTime() - at.getTime() > STALE_LIST_MS;
+  return (statusOf(r) === "ok" && old(r.matchedAt)) || (libStatusOf(r) === "ok" && old(r.libMatchedAt));
+}
+
 function libCountsOf(r: LibState): SeverityCounts {
-  return libStatusOf(r) === "ok" ? { ...NO_COUNTS, ...(r.libCounts as unknown as Partial<SeverityCounts>) } : { ...NO_COUNTS };
+  return ownLibraries(r) ? { ...NO_COUNTS, ...(r.libCounts as unknown as Partial<SeverityCounts>) } : { ...NO_COUNTS };
 }
 
 function librariesView(r: ImageScan): AppImageScanView["images"][number]["libraries"] {
   const status = libStatusOf(r);
-  const findings = status === "ok" ? (r.libFindings as unknown as LibraryFinding[]) : [];
-  return { status, count: status === "pending" ? 0 : r.libCount, ...libCountsOf(r), findings, updates: status === "ok" ? (r.libUpdates as unknown as LibraryUpdate[]) : [] };
+  const findings = ownLibraries(r) ? (r.libFindings as unknown as LibraryFinding[]) : [];
+  return { status, count: status === "pending" ? 0 : r.libCount, ...libCountsOf(r), matchedAt: status === "ok" ? (r.libMatchedAt?.toISOString() ?? null) : null, findings, updates: ownLibraries(r) ? (r.libUpdates as unknown as LibraryUpdate[]) : [] };
 }
 
 function newerOf(r: Pick<ImageScan, "distro" | "release">): string | null {

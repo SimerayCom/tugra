@@ -28,6 +28,7 @@ function world(opts: { enabled?: boolean; output?: string; libs?: string; known?
     imageScanSettings: { findUnique: async () => ({ enabled }), upsert: async ({ update }: any) => void (enabled = update.enabled) },
     vulnFeed: { findMany: async () => [], deleteMany: async () => ({}) },
     vulnAdvisory: { deleteMany: async () => ({}) },
+    vulnHarmfulNames: { deleteMany: async () => ({}) },
     server: { findMany: async () => [{ id: "s1" }] },
     containerState: { findMany: async ({ distinct }: any) => (distinct ? [{ serverId: "s1" }] : states) },
     application: { findMany: async () => apps, findUnique: async ({ where }: any) => apps.find((a) => a.id === where.id) ?? null },
@@ -63,7 +64,8 @@ function world(opts: { enabled?: boolean; output?: string; libs?: string; known?
   const feeds = {
     due: jest.fn(async (): Promise<{ etag: string | null } | null> => ({ etag: null })),
     refresh: jest.fn(async () => false),
-    coverage: jest.fn(async (): Promise<{ at: Date; known: boolean } | null> => ({ at: new Date("2026-12-24T00:00:00Z"), known: opts.known ?? true })),
+    coverage: jest.fn(async (): Promise<{ at: Date; known: boolean } | null> => ({ at: new Date(Date.now() - 3_600_000), known: opts.known ?? true })),
+    harmfulNames: jest.fn(async (): Promise<ReadonlySet<string> | null> => new Set<string>()),
     lookup: jest.fn(async (eco: string) => new Map<string, Advisory[]>(eco === "npm" ? [["lodash", [lodash]]] : [["openssl", [adv]]])),
   };
   const access = {
@@ -202,6 +204,35 @@ describe("ImageScanService", () => {
     w.feeds.coverage.mockImplementation((async (feed: string) => (feed === "npm" ? null : { at: new Date(), known: true })) as never);
     await w.svc.runPass();
     expect((await w.svc.appView("u", "app1")).images[0]).toMatchObject({ status: "ok", libraries: { status: "pending" } });
+  });
+
+  it("a package added after the list was fetched, with a harmful-package record: asked for again and open until it is here, never clean", async () => {
+    const w = world({ libs: libs("npm\tspam\t1.0.0\t/app\tA", "npm\tlodash\t4.17.20\t/app\tA") });
+    w.feeds.due.mockResolvedValue(null); // the list is from today
+    w.feeds.harmfulNames.mockResolvedValue(new Set(["spam"]));
+    await w.svc.runPass();
+    expect(w.feeds.refresh).toHaveBeenCalledWith("npm", ["npm"], expect.any(Date), new Set(["spam", "lodash"]));
+    // what is known of the others is shown
+    expect((await w.svc.appView("u", "app1")).images[0]!.libraries).toMatchObject({ status: "pending", matchedAt: null, high: 1, findings: [{ pkg: "lodash" }] });
+    expect((await w.svc.summary("u")).apps[0]).toMatchObject({ status: "pending", high: 1 });
+    const mal: Advisory = { id: "MAL-2026-1", severity: "critical", score: null, estimated: false, ranges: [["0", null]] };
+    w.feeds.lookup.mockImplementation(async (eco: string) => new Map<string, Advisory[]>(eco === "npm" ? [["spam", [mal]]] : []));
+    await w.svc.runPass();
+    expect((await w.svc.appView("u", "app1")).images[0]!.libraries).toMatchObject({ status: "ok", critical: 1, findings: [{ id: "MAL-2026-1", pkg: "spam" }] });
+  });
+
+  it("says when the list a result is from is days old", async () => {
+    const at = (days: number) => async () => ({ at: new Date(Date.now() - days * 24 * 3_600_000), known: true });
+    const w = world({ libs: libs("npm\tother\t1.0.0\t/app\tA") });
+    await w.svc.runPass();
+    expect((await w.svc.appView("u", "app1")).images[0]).toMatchObject({ listStale: false, libraries: { matchedAt: expect.any(String) } });
+    for (const old of ["Debian", "npm"]) {
+      const o = world({ libs: libs("npm\tother\t1.0.0\t/app\tA") });
+      o.feeds.coverage.mockImplementation(((feed: string) => at(feed === old ? 4 : 1)()) as never);
+      await o.svc.runPass();
+      expect((await o.svc.appView("u", "app1")).images[0]!.listStale).toBe(true);
+      expect((await o.svc.summary("u")).apps[0]!.listStale).toBe(true);
+    }
   });
 
   it("deletes what it collected when it is turned off", async () => {

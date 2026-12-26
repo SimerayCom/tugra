@@ -32,6 +32,9 @@ const cell = { padding: "6px 10px 6px 0", textAlign: "left", verticalAlign: "top
 
 const UPDATES = 5;
 
+/** The dates of the lists an image was compared with, the oldest first. */
+const listDates = (row: ImageScanRow): string[] => [row.matchedAt, row.libraries.matchedAt].filter((d): d is string => !!d).sort();
+
 /** What to do about it: which library to move to which version, and what a newer base image takes care of. */
 function Updates({ row, onRebuild }: { row: ImageScanRow; onRebuild?: () => void }) {
   const t = useT();
@@ -78,7 +81,8 @@ function ImageRow({ row, named, onRebuild }: { row: ImageScanRow; named: boolean
   const total = totalOf(counts);
   // an image without system packages is judged by its libraries alone, and one of an uncovered system still shows what they have
   const judged = (row.status === "ok" || (row.status === "empty" && libs.status === "ok")) && (libs.status === "ok" || libs.status === "empty");
-  const known = judged || total > 0;
+  const clean = judged && total === 0 && !row.listStale;
+  const known = clean || total > 0;
   const findings: Array<ImageFinding & Partial<LibraryFinding>> = [...row.findings, ...libs.findings].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || Number(a.fixed === null) - Number(b.fixed === null));
   const headline = row.status === "ok" || row.status === "empty" ? (libs.status === "too_many" ? "failed" : libs.status === "failed" || libs.status === "pending" ? libs.status : row.status) : row.status;
   const Icon = !known ? ShieldQuestion : total === 0 ? ShieldCheck : ShieldAlert;
@@ -88,10 +92,11 @@ function ImageRow({ row, named, onRebuild }: { row: ImageScanRow; named: boolean
       {named && <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6, overflowWrap: "anywhere" }}>{row.container}</div>}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <Icon size={18} color={tone} aria-hidden style={{ flexShrink: 0 }} />
-        {total > 0 ? <SeverityBadges counts={counts} /> : <span style={{ fontWeight: 600, fontSize: 14, color: tone }}>{t(judged ? "imageScan.clean" : `imageScan.${headline}`)}</span>}
+        {total > 0 ? <SeverityBadges counts={counts} /> : <span style={{ fontWeight: 600, fontSize: 14, color: tone }}>{t(clean ? "imageScan.clean" : judged ? "imageScan.stale" : `imageScan.${headline}`)}</span>}
         {row.distro && <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--c-tx3)" }}>{distroName(row.distro)} {row.release}</span>}
       </div>
-      {judged && total === 0 && <p style={note}>{t("imageScan.cleanNote", { n: row.packageCount + libs.count })}</p>}
+      {clean && <p style={note}>{t("imageScan.cleanNote", { n: row.packageCount + libs.count })}</p>}
+      {row.listStale && <p role="note" style={{ ...note, color: "var(--c-am)" }}>{t("imageScan.staleNote", { when: relativeTime(listDates(row)[0]!) })}</p>}
       {total > 0 && <p style={note}>{counts.fixable > 0 ? t("imageScan.fixable", { n: counts.fixable, total }) : t("imageScan.noneFixable")}</p>}
       {row.status === "uncovered" && <p style={note}>{t("imageScan.uncoveredNote", { distro: row.distro ? `${distroName(row.distro)} ${row.release}`.trim() : t("imageScan.uncoveredOther") })}</p>}
       {(row.status === "pending" || row.status === "failed" || (row.status === "empty" && libs.status === "empty")) && <p style={note}>{t(`imageScan.${row.status}Note`)}</p>}
@@ -170,6 +175,7 @@ export function AppImageScanCard({ id, onRebuild }: { id: string; onRebuild?: ()
   const data = q.data;
   if (!data?.enabled) return null;
   const oldest = data.images.map((i) => i.readAt).sort()[0];
+  const list = data.images.flatMap(listDates).sort()[0];
   return (
     <SectionCard title={t("imageScan.title")} desc={t("imageScan.desc")}>
       {data.images.length === 0 && <p style={{ ...note, margin: 0 }}>{t("imageScan.notYet")}</p>}
@@ -177,6 +183,7 @@ export function AppImageScanCard({ id, onRebuild }: { id: string; onRebuild?: ()
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 8 }}>
         {data.canScan && <Btn variant="ghost" loading={scan.isPending} onClick={() => scan.mutate()}>{t("imageScan.scanNow")}</Btn>}
         {oldest && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("imageScan.readAt", { when: relativeTime(oldest) })}</span>}
+        {list && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("imageScan.listAt", { when: relativeTime(list) })}</span>}
       </div>
       <p style={note}>{t("imageScan.languages")}</p>
     </SectionCard>
@@ -192,7 +199,7 @@ export function ImageScanFleetCard({ teamId }: { teamId: string | null }) {
   const { data } = useQuery({ queryKey: ["image-scan", "summary", teamId], queryFn: () => api.getImageScanSummary(teamId), staleTime: 60_000, refetchOnWindowFocus: false });
   if (!data?.enabled || data.apps.length === 0) return null;
   const serious = data.apps.filter((a) => a.critical > 0 || a.high > 0 || a.supportEnded);
-  const unchecked = data.apps.filter((a) => a.status !== "ok" && a.status !== "empty").length;
+  const unchecked = data.apps.filter((a) => a.listStale || (a.status !== "ok" && a.status !== "empty")).length;
   const shown = all ? serious : serious.slice(0, FLEET_ROWS);
   return (
     <SectionCard title={t("imageScan.fleetTitle")}>

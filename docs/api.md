@@ -230,7 +230,7 @@ and Alpine images) and compares it on the hub with the public OSV data; no packa
 | Endpoint | Scope | Notes |
 | --- | --- | --- |
 | `GET /image-scan/apps?teamId=` | `read` | Every scanned app you can see, with its counts by severity. |
-| `GET /image-scan/apps/:id` | `read` | One app's containers with their advisories. `status` is `ok`, `pending`, `uncovered` (no data for that distribution), `empty` (no system packages) or `failed`; only `ok` with no advisory means none is known. |
+| `GET /image-scan/apps/:id` | `read` | One app's containers with their advisories. `listStale: true` means the list of advisories is older than three days, `matchedAt` is its date. `status` is `ok`, `pending`, `uncovered` (no data for that distribution), `empty` (no system packages) or `failed`; only `ok` with no advisory and `listStale: false` means none is known. `libraries` has the npm and Python packages with a `status` of their own. |
 | `POST /image-scan/apps/:id/scan` | `deploy` | Read the app's containers now; `409` while the scan is off. |
 
 ## DNS auto-setup (custom domains)

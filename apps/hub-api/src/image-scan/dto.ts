@@ -48,6 +48,8 @@ export const ImageLibrariesSchema = z.object({
   status: z.enum(["ok", "pending", "empty", "failed", "too_many"]),
   count: z.number().int(),
   ...counts,
+  /** The day of the list these packages were compared with. */
+  matchedAt: z.string().nullable(),
   findings: z.array(ImageFindingSchema.extend({ kind: LibraryKindSchema, root: z.string(), tool: z.boolean() })),
   updates: z.array(LibraryUpdateSchema),
 });
@@ -65,6 +67,8 @@ export const ImageScanRowSchema = z.object({
   newerRelease: z.string().nullable(),
   readAt: z.string(),
   matchedAt: z.string().nullable(),
+  /** A list it was compared with is older than three days: no issue in it is not the same as no issue. */
+  listStale: z.boolean(),
   findings: z.array(ImageFindingSchema),
   libraries: ImageLibrariesSchema,
 });
@@ -87,6 +91,7 @@ export const ImageScanSummaryRowSchema = z.object({
   images: z.number().int(),
   ...counts,
   supportEnded: z.boolean(),
+  listStale: z.boolean(),
   readAt: z.string(),
 });
 export const ImageScanSummarySchema = z.object({ enabled: z.boolean(), apps: z.array(ImageScanSummaryRowSchema) });

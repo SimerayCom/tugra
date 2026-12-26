@@ -3870,6 +3870,13 @@ model VulnAdvisory {
   @@id([ecosystem, name])
 }
 
+// Every package name a language's file has a harmful-package record for. The records are kept only for names in use, so this tells a name
+// that is not in the file from one whose record is not here yet.
+model VulnHarmfulNames {
+  feed  String @id // "npm" | "PyPI"
+  names Bytes // gzip, one name per line
+}
+
 // The packages of one container's image and the advisories open for them. The package list is kept, so a new advisory file is matched
 // without asking the server again.
 model ImageScan {

@@ -1,8 +1,12 @@
+import { promisify } from "node:util";
+import { gunzip, gzip } from "node:zlib";
 import { Injectable, Logger } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { FeedDownloadError, withFeedFile } from "./feed-download";
-import { advisoriesOf, feedUrl, isMalware, zipEntries, type Advisory, type Feed, type ZipSource } from "./osv";
+import { LIBRARY_FEED, advisoriesOf, feedUrl, isMalware, zipEntries, type Advisory, type Feed, type ZipSource } from "./osv";
+
+type Read = { records: number; rows: Map<string, Map<string, Advisory[]>>; harmful: Set<string> };
 
 /** A kept file is asked for again after this long (the server answers "not changed" when it is not). */
 export const FEED_REFRESH_MS = 24 * 3_600_000;
@@ -12,6 +16,15 @@ export const FEED_RETRY_MS = 2 * 3_600_000;
 const MIN_RECORDS = 1_000;
 const WRITE_BATCH = 500;
 
+const LIBRARY_FEEDS: ReadonlySet<Feed> = new Set(Object.values(LIBRARY_FEED));
+
+/** Does one of these packages have a harmful-package record that is not among the kept advisories? Then nothing says it is clean. */
+export function unjudged(names: Iterable<string>, harmful: ReadonlySet<string> | null, kept: ReadonlyMap<string, readonly Advisory[]>): boolean {
+  if (!harmful) return true;
+  for (const n of names) if (harmful.has(n) && !kept.get(n)?.some((a) => isMalware(a.id))) return true;
+  return false;
+}
+
 /** The kept public advisories: one download per distribution, only the releases the fleet's images use. */
 @Injectable()
 export class VulnFeedService {
@@ -20,10 +33,10 @@ export class VulnFeedService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Is this feed to be asked for now: never fetched, a release it lacks, or older than a day (and not just failed). */
-  async due(feed: Feed, wanted: readonly string[], now = new Date()): Promise<{ etag: string | null } | null> {
+  async due(feed: Feed, wanted: readonly string[], now = new Date(), whole = false): Promise<{ etag: string | null } | null> {
     const row = await this.prisma.vulnFeed.findUnique({ where: { id: feed } });
     const kept = new Set(row?.ecosystems ?? []);
-    const missing = wanted.some((e) => !kept.has(e));
+    const missing = whole || wanted.some((e) => !kept.has(e));
     const since = (d: Date | null | undefined) => (d ? now.getTime() - d.getTime() : Infinity);
     if (row?.error && since(row.attemptAt) < FEED_RETRY_MS) return null;
     if (!missing && since(row?.fetchedAt) < FEED_REFRESH_MS) return null;
@@ -32,20 +45,21 @@ export class VulnFeedService {
   }
 
   /**
-   * Bring one feed up to date for the wanted releases. True when what is kept changed. Never throws. `names`: the packages in use. npm's file
-   * has some 200,000 records of packages published to do harm; only those of a name in use are kept, so a new name gets its own with the next file.
+   * Bring one feed up to date for the wanted releases. True when the kept list is newer or was confirmed to be the current one. Never throws.
+   * `names`: the packages in use. npm's file has some 200,000 records of packages published to do harm; only those of a name in use are kept,
+   * and the names of all of them, so the file is fetched again at once for a new name that has one.
    */
   async refresh(feed: Feed, wanted: readonly string[], now = new Date(), names?: ReadonlySet<string>): Promise<boolean> {
     if (!wanted.length) return false;
     const all = [...new Set([...wanted])].sort();
-    const due = await this.due(feed, all, now);
+    const due = await this.due(feed, all, now, names ? await this.lacks(feed, names) : false);
     if (!due) return false;
     await this.prisma.vulnFeed.upsert({ where: { id: feed }, create: { id: feed, attemptAt: now }, update: { attemptAt: now } });
     try {
       const got = await withFeedFile(feedUrl(feed), due.etag, (zip) => this.read(zip, new Set(all), names));
       if (!got) {
         await this.prisma.vulnFeed.update({ where: { id: feed }, data: { fetchedAt: now, error: null } });
-        return false;
+        return true; // the same list, but as of now
       }
       await this.store(feed, all, got.etag, got.result, now);
       return true;
@@ -57,14 +71,18 @@ export class VulnFeedService {
     }
   }
 
-  private async read(zip: ZipSource, wanted: ReadonlySet<string>, names?: ReadonlySet<string>): Promise<{ records: number; rows: Map<string, Map<string, Advisory[]>> }> {
+  private async read(zip: ZipSource, wanted: ReadonlySet<string>, names?: ReadonlySet<string>): Promise<Read> {
+    const harmful = new Set<string>();
     const rows = new Map<string, Map<string, Advisory[]>>();
     let records = 0;
     for await (const { name, data } of zipEntries(zip)) {
       if (!name.endsWith(".json")) continue;
       records++;
       for (const [eco, pkg, adv] of advisoriesOf(JSON.parse(data.toString("utf8")), wanted)) {
-        if (isMalware(adv.id) && !names?.has(pkg)) continue;
+        if (isMalware(adv.id)) {
+          harmful.add(pkg);
+          if (!names?.has(pkg)) continue;
+        }
         let byName = rows.get(eco);
         if (!byName) rows.set(eco, (byName = new Map()));
         const list = byName.get(pkg);
@@ -75,11 +93,12 @@ export class VulnFeedService {
       if (records % 200 === 0) await new Promise((r) => setImmediate(r));
     }
     if (records < MIN_RECORDS) throw new Error(`only ${records} advisories in the file`);
-    return { records, rows };
+    return { records, rows, harmful };
   }
 
   /** Replace the whole feed in one transaction: a reader sees the old file or the new one. */
-  private async store(feed: Feed, ecosystems: string[], etag: string | null, got: { records: number; rows: Map<string, Map<string, Advisory[]>> }, now: Date): Promise<void> {
+  private async store(feed: Feed, ecosystems: string[], etag: string | null, got: Read, now: Date): Promise<void> {
+    const names = LIBRARY_FEEDS.has(feed) ? new Uint8Array(await promisify(gzip)([...got.harmful].join("\n"))) : null;
     await this.prisma.$transaction(
       async (tx) => {
         await tx.vulnAdvisory.deleteMany({ where: { OR: [{ ecosystem: feed }, { ecosystem: { startsWith: `${feed}:` } }] } });
@@ -87,6 +106,7 @@ export class VulnFeedService {
           const all = [...byName].map(([name, advisories]) => ({ ecosystem, name, advisories: advisories as unknown as Prisma.InputJsonValue }));
           for (let i = 0; i < all.length; i += WRITE_BATCH) await tx.vulnAdvisory.createMany({ data: all.slice(i, i + WRITE_BATCH) });
         }
+        if (names) await tx.vulnHarmfulNames.upsert({ where: { feed }, create: { feed, names }, update: { names } });
         await tx.vulnFeed.update({ where: { id: feed }, data: { ecosystems, etag, records: got.records, fetchedAt: now, error: null } });
       },
       { timeout: 120_000, maxWait: 10_000 },
@@ -97,6 +117,21 @@ export class VulnFeedService {
   async lookup(ecosystem: string, sources: readonly string[]): Promise<Map<string, Advisory[]>> {
     const rows = await this.prisma.vulnAdvisory.findMany({ where: { ecosystem, name: { in: [...new Set(sources)] } } });
     return new Map(rows.map((r) => [r.name, r.advisories as unknown as Advisory[]]));
+  }
+
+  /** The names the kept file has a harmful-package record for; null when that is not known (no file yet). */
+  async harmfulNames(feed: Feed): Promise<ReadonlySet<string> | null> {
+    const row = await this.prisma.vulnHarmfulNames.findUnique({ where: { feed } });
+    if (!row) return null;
+    return new Set((await promisify(gunzip)(row.names)).toString("utf8").split("\n").filter(Boolean));
+  }
+
+  /** Is a harmful-package record of one of these names in the file, but not kept here? */
+  private async lacks(feed: Feed, names: ReadonlySet<string>): Promise<boolean> {
+    const harmful = await this.harmfulNames(feed);
+    if (!harmful) return true;
+    const hit = [...names].filter((n) => harmful.has(n));
+    return hit.length > 0 && unjudged(hit, harmful, await this.lookup(feed, hit));
   }
 
   /** When the kept advisories of a release are from, and whether the file knows that release at all. */

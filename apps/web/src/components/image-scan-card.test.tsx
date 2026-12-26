@@ -14,10 +14,10 @@ const wrap = (ui: React.ReactNode) =>
       <I18nProvider><ToastProvider>{ui}</ToastProvider></I18nProvider>
     </QueryClientProvider>,
   );
-const libraries = (over: Partial<ImageLibraries> = {}): ImageLibraries => ({ status: "empty", count: 0, critical: 0, high: 0, medium: 0, low: 0, unknown: 0, fixable: 0, findings: [], updates: [], ...over });
+const libraries = (over: Partial<ImageLibraries> = {}): ImageLibraries => ({ status: "empty", count: 0, critical: 0, high: 0, medium: 0, low: 0, unknown: 0, fixable: 0, matchedAt: null, findings: [], updates: [], ...over });
 const row = (over: Partial<ImageScanRow> = {}): ImageScanRow => ({
   container: "tugra_a", distro: "debian", release: "12", status: "ok", packageCount: 90, critical: 0, high: 0, medium: 0, low: 0, unknown: 0, fixable: 0, supportEnded: null, newerRelease: null,
-  readAt: "2026-12-24T09:00:00Z", matchedAt: "2026-12-24T09:00:00Z", findings: [], libraries: libraries(), ...over,
+  readAt: "2026-12-24T09:00:00Z", matchedAt: "2026-12-24T09:00:00Z", listStale: false, findings: [], libraries: libraries(), ...over,
 });
 const view = (images: ImageScanRow[], over: Partial<AppImageScan> = {}): AppImageScan => ({ enabled: true, canScan: true, images, ...over });
 
@@ -88,6 +88,15 @@ describe("AppImageScanCard", () => {
     expect(screen.queryByText("No known issues")).toBeNull();
   });
 
+  it("an old list: its date is shown, and nothing found in it is not called clean", async () => {
+    vi.spyOn(api, "getAppImageScan").mockResolvedValue(view([row({ listStale: true })]));
+    wrap(<AppImageScanCard id="a" />);
+    expect(await screen.findByText("No issues in an old list")).toBeTruthy();
+    expect(screen.getByText(/newer issues are missing here/)).toBeTruthy();
+    expect(screen.getByText(/^List of issues from/)).toBeTruthy();
+    expect(screen.queryByText("No known issues")).toBeNull();
+  });
+
   it("offers no rebuild to who may not deploy", async () => {
     vi.spyOn(api, "getAppImageScan").mockResolvedValue(view([row({ high: 1, fixable: 1 })]));
     wrap(<AppImageScanCard id="a" />);
@@ -113,16 +122,17 @@ describe("AppImageScanCard", () => {
 
 describe("ImageScanFleetCard", () => {
   it("lists the apps with serious issues and says how many could not be checked", async () => {
-    const base = { serverId: "s", images: 1, medium: 0, low: 0, unknown: 0, fixable: 0, supportEnded: false, readAt: "2026-12-24T09:00:00Z" };
+    const base = { serverId: "s", images: 1, medium: 0, low: 0, unknown: 0, fixable: 0, supportEnded: false, listStale: false, readAt: "2026-12-24T09:00:00Z" };
     vi.spyOn(api, "getImageScanSummary").mockResolvedValue({ enabled: true, apps: [
       { ...base, appId: "1", name: "shop", status: "ok", critical: 2, high: 1 },
       { ...base, appId: "2", name: "blog", status: "ok", critical: 0, high: 0 },
       { ...base, appId: "3", name: "bot", status: "uncovered", critical: 0, high: 0 },
+      { ...base, appId: "4", name: "old", status: "ok", critical: 0, high: 0, listStale: true },
     ] });
     wrap(<ImageScanFleetCard teamId={null} />);
     expect((await screen.findByRole("link", { name: "shop" })).getAttribute("href")).toBe("/apps/1");
     expect(screen.getByText("2 Critical")).toBeTruthy();
     expect(screen.queryByText("blog")).toBeNull();
-    expect(screen.getByText("1 apps could not be fully checked")).toBeTruthy();
+    expect(screen.getByText("2 apps could not be fully checked")).toBeTruthy();
   });
 });
