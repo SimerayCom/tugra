@@ -6,9 +6,10 @@ import { isReservedName } from "./reserved-names";
 export const APPS_NETWORK = "tugra-apps";
 
 /**
- * The network of one project on one server. Docker takes a container's way out through the network that sorts first by name: "tugra-scope-"
- * sorts after every shared network (tugra-apps, tugra-net, tugra-proxy), so joining it leaves that as it was. The prefix is reserved
- * (see reserved-names.ts), so no tenant can name the network of another project.
+ * The network of one project on one server. Docker picks a container's way out among its networks itself; engines in use have taken the first
+ * one by name, which its documentation does not promise. "tugra-scope-" sorts after every shared network (tugra-apps, tugra-net, tugra-proxy),
+ * so that choice stays where it was; every one of them leads out. The prefix is reserved (see reserved-names.ts), so no tenant can name the
+ * network of another project.
  */
 export const PROJECT_NETWORK_PREFIX = "tugra-scope-";
 export function projectNetworkName(projectId: string): string {

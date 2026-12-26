@@ -3295,7 +3295,7 @@ describe("container ops + networking", () => {
         expect(s).not.toContain("tugra-scope-");
       }
     });
-    it("its name sorts after the shared networks, so Docker keeps the container's way out where it was", () => {
+    it("its name sorts after the shared networks", () => {
       const all = ["tugra-apps", "tugra-net", "tugra-proxy", projectNetworkName("p1")];
       expect([...all].sort()).toEqual(all);
       expect(() => projectNetworkName("a b")).toThrow("invalid project id");
