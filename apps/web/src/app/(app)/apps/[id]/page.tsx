@@ -55,9 +55,10 @@ import { Tabs } from "../../../../components/tabs-nav";
 import { ConfigLayout } from "../../../../components/config-layout";
 import { CONFIG_GROUP_KEYS, backupVolumes, visibleConfigGroups, type ConfigCardId } from "../../../../lib/config-groups";
 import { resolveTab } from "../../../../lib/tab-param";
-import { LayoutDashboard, Settings2, Rocket, Activity, BarChart3, ScrollText, FolderOpen, Hammer, RotateCw, Play, Square, Terminal, CloudDownload, CloudUpload, Pencil, Trash2, Copy } from "lucide-react";
+import { LayoutDashboard, Settings2, Rocket, Activity, BarChart3, ScrollText, FolderOpen, Hammer, RotateCw, Play, Square, Terminal, CloudDownload, CloudUpload, Pencil, Trash2, Copy, Waypoints } from "lucide-react";
 import { CONFIG_GROUP_ICONS, actionGroup, actionGroupSep } from "./app-detail-shared";
 import { AnalyticsTab } from "./app-detail-analytics-tab";
+import { ObserveTab } from "../../../../components/observe/observe-tab";
 import { AppLinksMenu } from "./app-links-menu";
 import { SourceCard, BuildSettingsCard, BuildArgsCard, BuildSecretsCard, DeploySettingsCard, BuildConfigCard, ContainerCommandCard, RestartPolicyCard, ContainerPortCard, DeployHooksCard, CredentialsCard, WatchPathsCard } from "./app-detail-build-cards";
 import { ExtraDomainsCard, ServiceDomainsCard, DomainOptionsCard, CustomCertCard, RedirectsCard, BasicAuthCard, NetworkAliasesCard, NetworkingCard } from "./app-detail-domain-cards";
@@ -249,6 +250,8 @@ export default function AppDetailPage() {
     // Visitor analytics are read-level (like /traffic), so every viewer sees the tab.
     { key: "analytics", label: t("apps.tabAnalytics"), icon: BarChart3 },
     { key: "logs", label: t("apps.tabLogs"), icon: ScrollText },
+    // Same permission as the logs: what the app reports says as much about it.
+    ...(appData?.canWrite ? [{ key: "observe", label: t("apps.tabObserve"), icon: Waypoints }] : []),
     // Files listing is writer-only (the hub endpoint requires write permission), like logs/config.
     ...(appData?.canWrite ? [{ key: "files", label: t("apps.tabFiles"), icon: FolderOpen }] : []),
   ];
@@ -671,6 +674,8 @@ export default function AppDetailPage() {
       {tab === "logs" && (
         <LogsTab id={id} canWrite={appData.canWrite} isCompose={appData.source === "COMPOSE"} clustered={!!appData.clusterId} neverDeployed={appData.status === "NEW"} appName={appData.name} services={logServices} streamActive={streamActive} liveLines={live.lines} lastDeployLog={lastDep?.logs} failure={failureBox} />
       )}
+
+      {tab === "observe" && appData.canWrite && <ObserveTab app={appData} />}
 
       {tab === "files" && appData.canWrite && <FilesTab id={id} app={appData} />}
 

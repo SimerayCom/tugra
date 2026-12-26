@@ -1,0 +1,52 @@
+# Observe: traces, logs and metrics of your apps
+
+An app that uses [OpenTelemetry](https://opentelemetry.io/docs/languages/) can send what it measures to Tugra. The hub receives it, keeps it in an S3 bucket of yours and shows it on the app's **Observe** tab. There is no extra container to run, and nothing is collected until you turn it on for an app.
+
+## Turn it on
+
+You need:
+
+- `HUB_PUBLIC_URL` set on the hub, so that apps can reach it.
+- An S3 destination (**Destinations**) that the hub itself can reach. The hub writes and reads a small test file before it turns collecting on.
+- An OpenTelemetry SDK in the app. Tugra does not add one.
+
+Open the app, go to **Observe**, choose the destination, how many days and how many MB to keep, and select **Turn on**. Then deploy the app once: the deploy gives it these variables, which every OpenTelemetry SDK reads.
+
+| Variable | Value |
+| --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://your-hub/webhooks/otlp` |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `x-tugra-token=…` |
+
+If the app already has a variable that starts with `OTEL_EXPORTER_OTLP_`, Tugra adds none of them.
+
+A **compose app** has to pass the variables on to the services that should send:
+
+```yaml
+services:
+  api:
+    environment:
+      OTEL_SERVICE_NAME: api
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT}
+      OTEL_EXPORTER_OTLP_PROTOCOL: ${OTEL_EXPORTER_OTLP_PROTOCOL}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS}
+```
+
+Set `OTEL_SERVICE_NAME` when an app has more than one service. Without it the data appears under the app's name.
+
+## What is kept, and where
+
+- Compressed files under `tugra-observe/` in the bucket, one per app, signal and few minutes. If the destination encrypts backups, these files are encrypted with the same key.
+- The oldest data is deleted when the days or the MB you chose are reached. When you delete an app, its files are deleted too. When you delete the destination in Tugra, the files stay in the bucket.
+- The values of the app's variables, passwords in addresses, bearer tokens, and fields with a name like `password` or `cookie` are hidden before anything is stored. A secret your app writes in another form (encoded, or split) cannot be recognised, so do not record secrets in the first place.
+
+## Limits
+
+- OTLP over HTTP, as protobuf or JSON, plain or gzip. gRPC is not supported.
+- One request can have 4 MB, and one app can send 30 MB a minute. The hub answers `429` or `503` beyond that and SDKs send again.
+- New data waits up to five minutes in the hub's memory before it is written. You see it at once, a normal restart writes it, a crash of the hub loses it.
+- One view covers up to 24 hours. When there is more data than a view reads, it says how far back it goes.
+
+## Who can see it
+
+Members who can see the app's logs. An API token needs `read:logs` to read, `deploy` to change the settings and `read:secrets` to see the sending token. The sending token can only send data for its own app; **New token** replaces it at once.

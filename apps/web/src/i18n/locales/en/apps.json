@@ -51,6 +51,7 @@
   "tabMetrics": "Metrics",
   "tabLogs": "Logs",
   "tabAnalytics": "Analytics",
+  "tabObserve": "Observe",
   "analyticsAllDomains": "All app domains",
   "analyticsDomain": "Domain",
   "analyticsNoDomain": "This app has no domain, so there are no visitor requests to analyse. Analytics reads the proxy's access log for the app's own domains, aliases and per-service domains.",

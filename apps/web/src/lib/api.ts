@@ -1,4 +1,5 @@
 import type { AppImageScan, ImageScanSettings, ImageScanSummary } from "./image-scan";
+import type { ObserveInput, ObserveLogs, ObserveMetrics, ObserveSettings, TraceDetail, TraceList } from "./observe";
 import type { BackupFixResult, BackupHealth } from "./backup-health";
 import type { RestoreTestDetail, RestoreTestRun, RestoreTestSetting, TeamRestoreTests } from "./restore-tests";
 import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView, RetireView } from "@tugra/shared";
@@ -834,6 +835,34 @@ export const api = {
     return apiFetch<InstanceVersionSummary>("/instance/version");
   },
   // Known vulnerabilities in app images (off until the owner turns the scan on).
+  // ── OpenTelemetry data of an app ──
+  getObserve(id: string) {
+    return apiFetch<ObserveSettings>(`/apps/${id}/observe`);
+  },
+  setObserve(id: string, input: ObserveInput) {
+    return apiFetch<ObserveSettings>(`/apps/${id}/observe`, { method: "PUT", body: JSON.stringify(input) });
+  },
+  getObserveEnv(id: string) {
+    return apiFetch<{ env: Record<string, string> }>(`/apps/${id}/observe/env`);
+  },
+  rotateObserveToken(id: string) {
+    return apiFetch<ObserveSettings>(`/apps/${id}/observe/rotate-token`, { method: "POST" });
+  },
+  getObserveTraces(id: string, f: { from: number; to: number; q?: string; errors?: boolean }) {
+    const p = new URLSearchParams({ from: String(f.from), to: String(f.to), ...(f.q ? { q: f.q } : {}), ...(f.errors ? { errors: "1" } : {}) });
+    return apiFetch<TraceList>(`/apps/${id}/observe/traces?${p}`);
+  },
+  getObserveTrace(id: string, trace: string, at: number) {
+    return apiFetch<TraceDetail>(`/apps/${id}/observe/traces/${encodeURIComponent(trace)}?at=${at}`);
+  },
+  getObserveLogs(id: string, f: { from: number; to: number; q?: string; levels?: readonly string[]; trace?: string | null }) {
+    const p = new URLSearchParams({ from: String(f.from), to: String(f.to), ...(f.q ? { q: f.q } : {}), ...(f.levels?.length ? { level: f.levels.join(",") } : {}), ...(f.trace ? { trace: f.trace } : {}) });
+    return apiFetch<ObserveLogs>(`/apps/${id}/observe/logs?${p}`);
+  },
+  getObserveMetrics(id: string, f: { from: number; to: number; name?: string }) {
+    const p = new URLSearchParams({ from: String(f.from), to: String(f.to), ...(f.name ? { name: f.name } : {}) });
+    return apiFetch<ObserveMetrics>(`/apps/${id}/observe/metrics?${p}`);
+  },
   getAppImageScan(id: string) {
     return apiFetch<AppImageScan>(`/image-scan/apps/${id}`);
   },

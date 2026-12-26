@@ -9187,6 +9187,28 @@ describe("ApplicationsService — git/build settings", () => {
     return { svc: make(prisma, accessWith({}), agentWs), calls, depUpdate };
   }
 
+  it("an app whose OpenTelemetry data is collected is told where to send it, unless it already sends elsewhere", async () => {
+    const before = process.env.HUB_PUBLIC_URL;
+    process.env.HUB_PUBLIC_URL = "https://hub.example.com";
+    try {
+      const layers = async (env: Record<string, string>) => {
+        const { svc } = deployDeps(gitApp);
+        const inner = svc as unknown as { prisma: Record<string, unknown>; appEnv: () => Record<string, string>; resolveEnvLayers: (a: unknown) => Promise<{ merged: Record<string, string>; appEnv: Record<string, string> }> };
+        inner.prisma.appObserve = { findUnique: jest.fn().mockResolvedValue({ enabled: true, tokenEnc: "tok" }) };
+        jest.spyOn(inner, "appEnv").mockReturnValue(env);
+        return inner.resolveEnvLayers(gitApp);
+      };
+      const told = await layers({ A: "1" });
+      expect(told.merged).toMatchObject({ A: "1", OTEL_EXPORTER_OTLP_ENDPOINT: "https://hub.example.com/webhooks/otlp", OTEL_EXPORTER_OTLP_HEADERS: "x-tugra-token=tok" });
+      expect(told.appEnv).toEqual({ A: "1" });
+      const own = { OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector.example.com" };
+      expect((await layers(own)).merged).toEqual(own);
+    } finally {
+      if (before === undefined) delete process.env.HUB_PUBLIC_URL;
+      else process.env.HUB_PUBLIC_URL = before;
+    }
+  });
+
   it("an IMAGE app cannot run another app's private image (a Tugra-owned local ref): the deploy fails before anything is sent", async () => {
     for (const image of ["localhost/tugra-exact/app-other:aaaaaaaaaaaa", "tugra_other:v1"]) {
       const d = deployDeps({ ...app, source: "IMAGE", image, clusterId: null });

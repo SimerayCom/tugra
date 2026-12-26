@@ -40,5 +40,8 @@ describe("api/v1 global prefix (e2e)", () => {
     // Webhook deploy is a bare POST; an unknown token is handled by the controller, not a routing 404.
     expect((await request(srv()).post("/webhooks/deploy/nope").send({})).status).not.toBe(404);
     await request(srv()).post("/api/v1/webhooks/deploy/nope").send({}).expect(404);
+    // OpenTelemetry data: refused by its own token check, without a session or a CSRF token.
+    await request(srv()).post("/webhooks/otlp/v1/traces").set("content-type", "application/x-protobuf").send(Buffer.alloc(200_000)).expect(401);
+    await request(srv()).post("/api/v1/webhooks/otlp/v1/traces").send({}).expect(404);
   });
 });

@@ -2027,6 +2027,7 @@ model Application {
   logDrains                    LogDrain[]
   createdAt                    DateTime             @default(now())
   imageScans ImageScan[]
+  observe    AppObserve?
 
   @@unique([serverId, containerAlias])
   @@unique([registryId, pushImageName])
@@ -4050,4 +4051,35 @@ model UpdateRun {
 
   @@index([startedAt])
   @@index([status])
+}
+
+// Observe: an app may send its OpenTelemetry data (traces, logs, metrics) to this hub, which keeps it as files in an S3 destination.
+model AppObserve {
+  appId         String      @id
+  app           Application @relation(fields: [appId], references: [id], onDelete: Cascade)
+  enabled       Boolean     @default(true)
+  destinationId String // a BackupDestination of type S3 (loose: without it collecting stops, nothing else changes)
+  tokenHash     String      @unique // SHA-256 of the app's sending token
+  tokenEnc      String // the token itself, encrypted: goes into the app's environment at a deploy
+  retentionDays Int         @default(7)
+  maxMb         Int         @default(500)
+  lastAt        DateTime? // when data last arrived
+  error         String? // why the last file could not be stored
+  createdAt     DateTime    @default(now())
+}
+
+// One stored file of one app and signal. No relation to the app on purpose: the files of a deleted app are still to be removed.
+model ObserveChunk {
+  id            String   @id
+  appId         String
+  signal        String // traces | logs | metrics
+  destinationId String
+  key           String // the object key in the bucket
+  fromAt        DateTime
+  toAt          DateTime
+  items         Int
+  bytes         Int // as stored
+  createdAt     DateTime @default(now())
+
+  @@index([appId, signal, toAt])
 }

@@ -191,6 +191,7 @@ import {
 import { COMPOSE_FILE_MARKER, composeFileNote, isAutoComposePath, parseComposeFileChoice } from "../deploy/compose-files";
 import { RenderedComposeReader } from "../deploy/compose-render";
 import { maskLogText, maskableValues } from "./log-mask";
+import { observeEnv } from "../observe/observe-env";
 import { healthAnswerRecord, parseHealthAnswer } from "../deploy/health-answer";
 import { readRunSecrets, recordRunSecrets } from "./run-secrets";
 import { storedDeploymentText } from "./deployment-log-mask";
@@ -7603,7 +7604,10 @@ export class ApplicationsService {
     // External secret-store refs are fetched fresh and take the HIGHEST precedence: a managed secret wins
     // over a possibly-stale literal left in the app's plain env. A ref that can't be fetched fails the deploy.
     const secrets = await this.secretRefs.resolveSecretEnv(app);
-    return { merged: { ...merged, ...linked, ...appEnv, ...secrets }, appEnv, secretRefKeys: new Set(Object.keys(secrets)) }; // team < project < environment < linked DB < app-env < external secret
+    const own = { ...merged, ...linked, ...appEnv, ...secrets };
+    // Where to send OpenTelemetry data, when the app's data is collected and nothing else was set.
+    const observe = await observeEnv(this.prisma, this.crypto, app.id, own);
+    return { merged: { ...observe, ...own }, appEnv, secretRefKeys: new Set(Object.keys(secrets)) }; // team < project < environment < linked DB < app-env < external secret
   }
 
   /**
