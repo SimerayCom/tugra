@@ -65,7 +65,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm --filter @tugra/hub-api exec prisma migrate deploy
-      - run: pnpm --filter @tugra/hub-api test:e2e
+      # three workers, each with a database of its own (apps/hub-api/test/e2e-lanes.js)
+      - run: pnpm --filter @tugra/hub-api test:e2e --maxWorkers=3
 
   # One customer attacks every route and tool with another customer's ids (test/tenant-isolation.e2e-spec.ts). It takes about half an
   # hour, so it runs beside the other e2e tests, in two halves, each with its own database.

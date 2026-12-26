@@ -93,6 +93,7 @@ describe("Scheduled tasks after an app move (e2e, row 58)", () => {
     expect(sent.every((c) => c.cmd.includes("php artisan schedule:run"))).toBe(true);
 
     // and each run is recorded as having run
+    await waitFor(async () => (await prisma.scheduledTaskRun.count({ where: { taskId: task.id, status: "RUNNING" } })) === 0); // run-now does not wait for its run to end
     const runs = await prisma.scheduledTaskRun.findMany({ where: { taskId: task.id }, orderBy: { startedAt: "asc" } });
     expect(runs.map((r) => r.status)).toEqual(["SUCCESS", "SUCCESS", "SUCCESS"]);
     expect(runs.slice(1).every((r) => r.output === `ran on ${s2}`)).toBe(true);
