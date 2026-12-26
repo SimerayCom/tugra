@@ -60,9 +60,9 @@ export interface ContainerLimit {
   resources: ReadonlySet<string>;
 }
 
-/** Whether Tugra gave this container its name for one of `resources`: `tugra_<id>` or `tugra_db_<id>`, with the service or the task after it. Pure. */
+/** Whether Tugra gave this container its name for one of `resources`: `tugra_<id>` or `tugra_db_<id>`, with the service, the task or `_hook` after it. Pure. */
 function namedFor(name: string, resources: ReadonlySet<string>): boolean {
-  const id = /^tugra_(?:db_)?([a-z0-9]+)(?:[-.].*)?$/i.exec(name)?.[1];
+  const id = /^tugra_(?:db_)?([a-z0-9]+)(?:[-.].*|_hook)?$/i.exec(name)?.[1];
   return id !== undefined && resources.has(id);
 }
 

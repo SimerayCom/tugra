@@ -75,12 +75,13 @@ export class ObjectBackupsService {
 
   /** The policies of the apps the caller may open. One whose app is gone is the team's: a member who reaches only some projects does not see it. */
   private async reachable(rows: PolicyRow[], access: ReadonlyMap<string, MembershipAccess>): Promise<PolicyRow[]> {
-    if (!rows.some((r) => isScoped(access.get(r.teamId)))) return rows;
+    if (rows.every((r) => access.has(r.teamId) && !isScoped(access.get(r.teamId)))) return rows;
     const apps = await this.prisma.application.findMany({ where: { id: { in: rows.map((r) => r.appId).filter((x): x is string => !!x) } }, select: { id: true, environmentId: true } });
     const ctx = await loadProjectCtxMany(this.prisma, apps.map((a) => a.environmentId));
     const projectOf = new Map(apps.map((a) => [a.id, ctx.get(a.environmentId)?.projectId ?? null]));
     return rows.filter((r) => {
       const m = access.get(r.teamId);
+      if (!m) return false;
       return !isScoped(m) || (!!r.appId && projectOf.has(r.appId) && canAccessResource(m, r.appId, projectOf.get(r.appId) ?? null));
     });
   }

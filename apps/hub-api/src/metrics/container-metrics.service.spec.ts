@@ -475,8 +475,8 @@ describe("withinLimit", () => {
   it("what the container belongs to decides, and its name only when that is not known", () => {
     expect(withinLimit(limit, "s1", "shop-web-1", "app1")).toBe(true);
     expect(withinLimit(limit, "s1", "tugra_app1", "app2")).toBe(false);
-    for (const own of ["tugra_app1", "tugra_app1-web-1", "tugra_app1.1.x9", "tugra_db_db1"]) expect(withinLimit(limit, "s1", own)).toBe(true);
-    for (const other of ["tugra_app2", "tugra_app11", "tugra_ap", "tugra_db_app9", "tugra-hub-api-1", "app1", "x-tugra_app1", "nginx"]) expect(withinLimit(limit, "s1", other)).toBe(false);
+    for (const own of ["tugra_app1", "tugra_app1-web-1", "tugra_app1.1.x9", "tugra_app1_hook", "tugra_db_db1"]) expect(withinLimit(limit, "s1", own)).toBe(true);
+    for (const other of ["tugra_app2", "tugra_app11", "tugra_app2_hook", "tugra_ap", "tugra_db_app9", "tugra-hub-api-1", "app1", "x-tugra_app1", "nginx"]) expect(withinLimit(limit, "s1", other)).toBe(false);
   });
 });
 
