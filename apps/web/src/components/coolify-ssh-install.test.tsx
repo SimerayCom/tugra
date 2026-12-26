@@ -122,7 +122,7 @@ describe("CoolifySshInstall", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: /builder/ }));
     fireEvent.click(screen.getByRole("button", { name: "Install on 1 server" }));
     typeConfirm(1);
-    fireEvent.click(screen.getByRole("button", { name: "Check 1 servers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check 1 server" }));
     await waitFor(() => expect(start).toHaveBeenCalledWith("s1", expect.objectContaining({ coolifyServerUuids: ["edgeuuid0001"], confirm: "1" })));
   });
 
@@ -154,14 +154,14 @@ describe("CoolifySshInstall", () => {
     latest.mockResolvedValue(RUN([tv("edgeuuid0001", "edge", "ONLINE", { canRemove: true, tugraServerId: "new1" })], true));
     await waitFor(() => expect(screen.getByText("Online")).toBeTruthy(), { timeout: 6000 });
     expect(screen.getByText("Done: 1 online.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Remove 1 agents" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove 1 agent" })).toBeTruthy();
   }, 10000);
 
   it("undo asks for the typed count and removes the agents this run installed", async () => {
     vi.spyOn(api, "coolifySshLatest").mockResolvedValue(RUN([tv("edgeuuid0001", "edge", "ONLINE", { canRemove: true, tugraServerId: "n1" })], true));
     const un = vi.spyOn(api, "coolifySshUninstall").mockResolvedValue(RUN([tv("edgeuuid0001", "edge", "UNINSTALLING")]));
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Remove 1 agents" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove 1 agent" }));
     typeConfirm(1);
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(un).toHaveBeenCalledWith("s1", "run1", { confirm: "1" }));

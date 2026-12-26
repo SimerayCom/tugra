@@ -11,6 +11,7 @@ import { ImportServicesPanel, SERVICES_PREVIEW_DEADLINE_MS } from "./import-serv
 import { ImportChecklist } from "./import-checklist";
 import { api } from "../lib/api";
 import importMessages from "../i18n/locales/en/import.json";
+import { textAt } from "../i18n/text-at";
 import type { ImportPlan, ImportServiceChoice, ImportServicePreview, ImportChecklistItem } from "../lib/types";
 
 // the review's start action opens the launch page through the router
@@ -446,7 +447,7 @@ describe("ImportChecklist", () => {
 });
 
 describe("import services i18n", () => {
-  const lookup = (k: string): unknown => k.split(".").slice(1).reduce<unknown>((n, p) => (n && typeof n === "object" ? (n as Record<string, unknown>)[p] : undefined), importMessages);
+  const lookup = (k: string): unknown => textAt({ import: importMessages }, k);
   const read = (f: string) => readFileSync(path.resolve(__dirname, f), "utf8");
   const SRC = ["import-services-panel.tsx", "import-checklist.tsx", "import-wizard.tsx"].map(read).join("\n");
 

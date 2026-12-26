@@ -34,10 +34,10 @@
   "review": {
     "title": "Review",
     "desc": "Nothing is imported until you press Import.",
-    "chipSystems": "{n} servers matched",
-    "chipAlerts": "{n} alerts",
-    "chipChannels": "{n} channels",
-    "chipHistory": "{n} history points",
+    "chipSystems": { "one": "{n} server matched", "other": "{n} servers matched" },
+    "chipAlerts": { "one": "{n} alert", "other": "{n} alerts" },
+    "chipChannels": { "one": "{n} channel", "other": "{n} channels" },
+    "chipHistory": { "one": "{n} history point", "other": "{n} history points" },
     "refreshing": "Updating…"
   },
   "systems": {
@@ -119,7 +119,7 @@
       "genericPayload": "Tugra sends its own webhook format, so the receiver may need adjusting.",
       "multipleChats": "One channel per chat."
     },
-    "emails": "{n} email addresses in Beszel are not imported. Add an email channel in Tugra and attach it to the monitors."
+    "emails": { "one": "{n} email address in Beszel is not imported. Add an email channel in Tugra and attach it to the monitors.", "other": "{n} email addresses in Beszel are not imported. Add an email channel in Tugra and attach it to the monitors." }
   },
   "history": {
     "title": "History",
@@ -145,7 +145,7 @@
     "monitors": "{created} monitors created, {existing} already existed, {covered} covered by the built-in offline alert.",
     "channels": "{created} channels created, {existing} already existed.",
     "history": "{points} history points for {systems} servers.",
-    "failed": "{n} items could not be imported.",
+    "failed": { "one": "{n} item could not be imported.", "other": "{n} items could not be imported." },
     "failure": {
       "rejected": "Tugra refused it (for example a private address).",
       "error": "Something went wrong."

@@ -55,7 +55,7 @@
   },
   "team": {
     "personal": "Personal",
-    "members": "{n} members",
+    "members": { "one": "{n} member", "other": "{n} members" },
     "noTeam": "Not in a team",
     "noProject": "No project",
     "notifications": "Notifications",

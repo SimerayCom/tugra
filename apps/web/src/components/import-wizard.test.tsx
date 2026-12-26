@@ -10,6 +10,7 @@ import { subscribeToast } from "../lib/toast-bus";
 import { saveLaunchHandoff } from "../lib/launch-handoff";
 import type { ImportPlan, ImportOperation } from "../lib/types";
 import importMessages from "../i18n/locales/en/import.json";
+import { textAt } from "../i18n/text-at";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -2103,7 +2104,7 @@ describe("ImportWizard — editable mapping", () => {
 });
 
 describe("import wizard i18n", () => {
-  const lookup = (k: string): unknown => k.split(".").slice(1).reduce<unknown>((n, p) => (n && typeof n === "object" ? (n as Record<string, unknown>)[p] : undefined), importMessages);
+  const lookup = (k: string): unknown => textAt({ import: importMessages }, k);
   it("every literal import.* key used by the wizard resolves to a string in en/import.json", () => {
     const src = readFileSync(path.resolve(__dirname, "import-wizard.tsx"), "utf8");
     const used = new Set([...src.matchAll(/["'`](import\.[A-Za-z0-9_]+)["'`]/g)].map((m) => m[1]));

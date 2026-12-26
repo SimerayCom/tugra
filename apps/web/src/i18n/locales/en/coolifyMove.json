@@ -147,12 +147,12 @@
     "ready": "Every Coolify server is cleaned off, nothing runs on the Coolify host any more and every campaign run is complete. You can now shut Coolify down.",
     "notReady": "Not yet. Still open:",
     "blocker": {
-      "servers": "{count} servers still need work in steps A and B.",
-      "host": "{count} apps, databases or services still run on the Coolify host itself. Copy them to another server first.",
+      "servers": { "one": "{count} server still needs work in steps A and B.", "other": "{count} servers still need work in steps A and B." },
+      "host": { "one": "{count} app, database or service still runs on the Coolify host itself. Copy it to another server first.", "other": "{count} apps, databases or services still run on the Coolify host itself. Copy them to another server first." },
       "unlinked": "{count} of Coolify's servers are not matched to a server here, so Tugra cannot say whether they were moved.",
       "hostUnread": "Read the Coolify again so Tugra can see what still runs on the host.",
-      "runs": "{count} campaign runs are not complete yet.",
-      "moves": "{count} project moves are still running."
+      "runs": { "one": "{count} campaign run is not complete yet.", "other": "{count} campaign runs are not complete yet." },
+      "moves": { "one": "{count} project move is still running.", "other": "{count} project moves are still running." }
     },
     "noHub": "Connect the Coolify host first.",
     "removed": "The Coolify host was removed from Tugra on {when}."
@@ -168,7 +168,7 @@
     "title": "Campaign reports",
     "desc": "A campaign is made when servers are placed differently in the Import wizard. Each report shows its runs.",
     "none": "No campaign yet.",
-    "runs": "{count} runs",
+    "runs": { "one": "{count} run", "other": "{count} runs" },
     "open": "Open report",
     "error": "Could not load the campaigns.",
     "teams": "{count} teams",

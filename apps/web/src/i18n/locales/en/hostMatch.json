@@ -52,7 +52,7 @@
   "verify": {
     "action": "Check these machines automatically",
     "summary": "Matched only by address: {n}. Tugra can ask each machine who it is, through Coolify's own SSH access. Nothing is installed or changed on them.",
-    "consentTitle": "Check {n} machines",
+    "consentTitle": { "one": "Check {n} machine", "other": "Check {n} machines" },
     "consentBody": "Tugra reads each machine's SSH host key, machine id and Docker engine id through Coolify's own SSH access, and compares them with what its Tugra agent reports. The keys stay on the Coolify server. Nothing is installed or changed on the machines. The permission ends when the check is done.",
     "consentLabel": "Check now",
     "progress": "Checked {done} of {total}…",
@@ -90,7 +90,7 @@
   "bulk": {
     "button": "Confirm all suggested ({count})",
     "hint": "Only servers the hub is fairly sure of, with a connected agent. You still see each one below.",
-    "title": "Confirm {count} servers as the same machine?",
+    "title": { "one": "Confirm {count} server as the same machine?", "other": "Confirm {count} servers as the same machine?" },
     "body": "You are saying each Coolify server below is the same machine as the Tugra server next to it:",
     "line": "{coolify} is {tugra}",
     "confirm": "Confirm {count}",

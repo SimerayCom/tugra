@@ -8,6 +8,8 @@ import { I18nProvider } from "../i18n/provider";
 import { BeszelImport } from "./beszel-import";
 import { api, ApiError } from "../lib/api";
 import messages from "../i18n/locales/en/beszelImport.json";
+import { textAt } from "../i18n/text-at";
+import { isPlural } from "../i18n/translate";
 import type { BeszelApplyResult, BeszelPreview } from "../lib/beszel-import";
 
 afterEach(cleanup);
@@ -75,8 +77,8 @@ describe("BeszelImport", () => {
     await screen.findByText(messages.review.title);
     expect(api.beszelConnect).toHaveBeenCalledWith({ teamId: "t1", baseUrl: "https://beszel.example.com", identity: "me@example.com", password: "s3cret", keepCredentials: false });
     expect(api.beszelPreview).toHaveBeenCalledWith({ sessionId: "s1" });
-    expect(screen.getByText("1 servers matched")).toBeTruthy();
-    expect(screen.getByText("1 alerts")).toBeTruthy();
+    expect(screen.getByText("1 server matched")).toBeTruthy();
+    expect(screen.getByText("1 alert")).toBeTruthy();
     expect(screen.getByText("120 history points")).toBeTruthy();
   });
 
@@ -172,18 +174,17 @@ describe("BeszelImport", () => {
 });
 
 describe("beszelImport i18n coverage", () => {
-  const lookup = (tree: unknown, dotted: string): unknown => dotted.split(".").reduce<unknown>((n, k) => (n && typeof n === "object" ? (n as Record<string, unknown>)[k] : undefined), tree);
   it("every literal beszelImport.* key in the component, its page and the import page exists", () => {
     const files = ["components/beszel-import.tsx", "app/(app)/import/beszel/page.tsx", "app/(app)/import/page.tsx"];
     const used = new Set<string>();
     for (const f of files) for (const m of readFileSync(path.resolve(__dirname, "..", f), "utf8").matchAll(/["'`](beszelImport\.[A-Za-z0-9_.]+)["'`]/g)) used.add(m[1]);
     expect(used.size).toBeGreaterThan(40);
-    expect([...used].filter((k) => typeof lookup(messages, k.replace(/^beszelImport\./, "")) !== "string")).toEqual([]);
+    expect([...used].filter((k) => typeof textAt({ beszelImport: messages }, k) !== "string")).toEqual([]);
   });
   it("has no key that nothing references (no dead copy)", () => {
     const src = ["components/beszel-import.tsx", "app/(app)/import/beszel/page.tsx", "app/(app)/import/page.tsx"].map((f) => readFileSync(path.resolve(__dirname, "..", f), "utf8")).join("\n");
     const leaves: string[] = [];
-    const walk = (n: unknown, p: string) => (typeof n === "string" ? leaves.push(p) : Object.entries(n as object).forEach(([k, v]) => walk(v, p ? `${p}.${k}` : k)));
+    const walk = (n: unknown, p: string) => (typeof n === "string" || isPlural(n) ? leaves.push(p) : Object.entries(n as object).forEach(([k, v]) => walk(v, p ? `${p}.${k}` : k)));
     walk(messages, "");
     const dead = leaves.filter((k) => !src.includes(`beszelImport.${k}`));
     expect(dead).toEqual([]);
