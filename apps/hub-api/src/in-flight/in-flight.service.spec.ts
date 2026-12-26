@@ -514,6 +514,23 @@ describe("InFlightService: wider sources (the hub is idle only when none of thes
       await done;
       expect(await svc.list()).toEqual([]);
     });
+    it("a restore or backup of this process counts however long it takes, and once", async () => {
+      const db = { name: "shop", serverId: "s1", teamId: "t1" };
+      const old = new Date(Date.now() - 3 * 3_600_000);
+      const spec = { id: "db1", label: "shop", serverIds: ["s1"], teamId: "t1" };
+      for (const createdAt of [old, T0]) {
+        const { svc, registry } = make({
+          restore: [{ id: "r1", kind: "RESTORE", status: "RUNNING", createdAt, databaseId: "db1", targetDatabaseId: null, database: db }],
+          backup: createdAt === old ? [] : [{ id: "b1", status: "RUNNING", createdAt, databaseId: "db1", database: db }], // the query leaves the old one out
+        });
+        let end!: () => void;
+        const held = new Promise<void>((r) => (end = r));
+        const runs = [registry.overwriting(spec, () => held), registry.track({ kind: "backup", ...spec }, () => held)];
+        expect((await svc.list()).map((i) => i.kind).sort()).toEqual(["backup", "restore"]);
+        end();
+        await Promise.all(runs);
+      }
+    });
     it("a registered call that throws is removed too", async () => {
       const { svc, registry } = make({});
       await expect(registry.track({ kind: "swarm", label: "c1", serverIds: [] }, async () => { throw new Error("boom"); })).rejects.toThrow("boom");

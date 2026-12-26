@@ -1,4 +1,4 @@
-import { BadGatewayException, ConflictException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { BadGatewayException, ConflictException, Injectable, Logger, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { destinationSecrets } from "./destination";
 import { randomBytes } from "crypto";
 import { Backup, Database, Prisma, Restore, RestoreKind, RestoreStatus } from "@prisma/client";
@@ -31,6 +31,7 @@ import { LOCAL_DEST, objectKey, type DestinationSpec } from "./destination";
 import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
 import { sweepDatabaseParts } from "./sftp-parts";
+import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { ORPHAN_MS } from "../in-flight/in-flight.service";
 import { checkSummary, finishedSteps, startedSteps, withStep, type DrillStep } from "./drill-steps";
 
@@ -39,6 +40,24 @@ import { checkSummary, finishedSteps, startedSteps, withStep, type DrillStep } f
 // hold), there so that a script that hangs where no byte is counted (before the first byte, or in a stage after the last one) cannot hang forever.
 export const BACKUP_TIMEOUT_MS = 14 * 24 * 3_600_000;
 export const RESTORE_TIMEOUT_MS = 14 * 24 * 3_600_000;
+
+export interface RestoreRun {
+  db: Database;
+  command: string;
+  kind: RestoreKind;
+  createdBy: string;
+  auditAction: string;
+  auditMeta?: Record<string, unknown>;
+  backupId?: string | null;
+  sourceDatabaseId?: string | null;
+  // Receives the created Restore row's id as soon as it exists (before the command runs, so it fires on
+  // EVERY outcome including a thrown failure). The verify drill uses it to pin the exact attestation row.
+  onRecord?: (id: string) => void;
+  /** The restore script's own deadline (see buildRestoreScript): the command's timer ends a little after it instead of at the general ceiling. */
+  deadlineSec?: number;
+  /** A restore test: how long its temporary database took to start. Its steps are kept on the row. */
+  drillStartMs?: number;
+}
 
 @Injectable()
 export class BackupRunnerService {
@@ -52,6 +71,7 @@ export class BackupRunnerService {
     private readonly notifications: NotificationsService,
     private readonly alerts: BackupAlertsService,
     private readonly databases: DatabasesService,
+    @Optional() private readonly inFlight?: InFlightRegistry,
   ) {}
 
   /**
@@ -59,23 +79,17 @@ export class BackupRunnerService {
    * recorded FAILED, alerted on, and thrown — never silently reported as success. Shared by the user-facing
    * restore / restore-to / import-from-URL paths (via BackupsService) and the verify drill.
    */
-  async runRestore(opts: {
-    db: Database;
-    command: string;
-    kind: RestoreKind;
-    createdBy: string;
-    auditAction: string;
-    auditMeta?: Record<string, unknown>;
-    backupId?: string | null;
-    sourceDatabaseId?: string | null;
-    // Receives the created Restore row's id as soon as it exists (before the command runs, so it fires on
-    // EVERY outcome including a thrown failure). The verify drill uses it to pin the exact attestation row.
-    onRecord?: (id: string) => void;
-    /** The restore script's own deadline (see buildRestoreScript): the command's timer ends a little after it instead of at the general ceiling. */
-    deadlineSec?: number;
-    /** A restore test: how long its temporary database took to start. Its steps are kept on the row. */
-    drillStartMs?: number;
-  }): Promise<void> {
+  runRestore(opts: RestoreRun): Promise<void> {
+    // a restore test fills a throwaway: an update may cut it
+    if (opts.kind === RestoreKind.VERIFY || !this.inFlight) return this.restoreNow(opts);
+    return this.inFlight.overwriting(this.asWork(opts.db), () => this.restoreNow(opts));
+  }
+
+  private asWork(db: Database) {
+    return { id: db.id, label: db.name, serverIds: [db.serverId], teamId: db.teamId };
+  }
+
+  private async restoreNow(opts: RestoreRun): Promise<void> {
     const { db, command, kind, createdBy, auditAction, auditMeta } = opts;
     const rec = await this.prisma.restore.create({
       data: {
@@ -328,7 +342,7 @@ export class BackupRunnerService {
     try {
       if (destError) throw new Error(destError);
       if (this.databases.isErasing(db.id)) throw new Error("the data of this database is being erased");
-      const r = await this.agentWs.sendCommand(
+      const run = () => this.agentWs.sendCommand(
         db.serverId,
         buildBackupScript(this.toSpec(db), filename, dest, sizeNonce, ((b) => (b !== undefined ? { deadlineSec: b } : {}))(dispatchBudget(limit.deadlineAt))),
         "backup",
@@ -337,6 +351,7 @@ export class BackupRunnerService {
         undefined,
         { sensitive: true }, // storage credentials, the database password and the encryption key
       );
+      const r = await (this.inFlight ? this.inFlight.track({ kind: "backup", ...this.asWork(db) }, run) : run());
       succeeded = r.exitCode === 0;
       exitCode = r.exitCode;
       if (!succeeded) errorText = r.output;
@@ -455,7 +470,7 @@ export class BackupRunnerService {
     for (const { id } of plan.remove) {
       const b = byId.get(id)!;
       // asked again before every delete: a restore can start while the ones before are being removed
-      if (held.has(id) || (await this.isBeingRead(id))) {
+      if (held.has(id) || (await this.isBeingRead(id, RESTORE_TIMEOUT_MS))) {
         this.logger.log(`backup ${id} is past the retention limit and stays: a restore needs it`);
         continue;
       }
@@ -475,15 +490,19 @@ export class BackupRunnerService {
     }
   }
 
-  /** Whether a restore or a restore test is reading this backup right now. A row older than any run can be is a leftover and does not count. */
-  async isBeingRead(backupId: string): Promise<boolean> {
-    const since = new Date(Date.now() - ORPHAN_MS.pitr);
+  /**
+   * Whether a restore or a restore test is reading this backup right now. A row older than `maxAgeMs` is a leftover and does not count: the clean-up
+   * waits as long as a restore may take, an owner who deletes a backup is not held up that long by a row a crash left behind.
+   */
+  async isBeingRead(backupId: string, maxAgeMs: number = ORPHAN_MS.pitr): Promise<boolean> {
+    const since = new Date(Date.now() - maxAgeMs);
     return (await this.prisma.restore.count({ where: { backupId, status: RestoreStatus.RUNNING, createdAt: { gt: since } } })) > 0;
   }
 
   /**
    * A restore INTO this database that is running, was cut off or failed leaves it half filled, and a backup taken since then holds just that. Until
-   * a restore succeeds, the backups those restores used stay, and so does the newest one from before the first of them.
+   * a restore succeeds, the backups those restores used stay, and so does the newest one from before the first of them. So does a backup of this
+   * database that failed to restore into ANOTHER one, until a restore into that one succeeds.
    */
   private async heldForRestore(databaseId: string, rowsNewestFirst: Pick<Backup, "id" | "createdAt" | "completedAt">[]): Promise<Set<string>> {
     const into = { databaseId, kind: { in: [RestoreKind.RESTORE, RestoreKind.RESTORE_TO, RestoreKind.IMPORT_URL] } };
@@ -496,6 +515,15 @@ export class BackupRunnerService {
     const held = new Set(open.flatMap((r) => (r.backupId ? [r.backupId] : [])));
     const before = open.length ? rowsNewestFirst.find((b) => (b.completedAt ?? b.createdAt).getTime() <= open[0].createdAt.getTime()) : undefined;
     if (before) held.add(before.id);
+    const others = await this.prisma.restore.findMany({
+      where: { sourceDatabaseId: databaseId, databaseId: { not: databaseId }, kind: RestoreKind.RESTORE_TO, status: { not: RestoreStatus.SUCCESS } },
+      select: { backupId: true, databaseId: true, createdAt: true },
+    });
+    for (const r of others) {
+      if (!r.backupId || held.has(r.backupId)) continue;
+      const since = { databaseId: r.databaseId, kind: into.kind, status: RestoreStatus.SUCCESS, createdAt: { gt: r.createdAt } };
+      if (!(await this.prisma.restore.findFirst({ where: since, select: { id: true } }))) held.add(r.backupId);
+    }
     return held;
   }
 }

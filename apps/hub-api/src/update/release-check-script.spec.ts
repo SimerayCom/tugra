@@ -89,7 +89,7 @@ describe("the room and the copies, by the update helper's own functions", () => 
       `"exec -i") shift 3; exec "$@";;`,
       `"inspect -f") case "$*" in *Mounts*) echo /opt/tugra;; *) echo sha256:img;; esac;;`,
       `"info --format") case "$2$3" in *DockerRootDir*) echo ${dir};; esac;;`,
-      `"compose "*) echo 1000000;;`,
+      `"compose "*) cat >/dev/null; echo 1000000;;`, // like the real one, it reads the stdin it is given,
     ]);
     writeFileSync(join(dir, "df"), `#!/bin/bash\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x 9 9 ${o.avail ?? 90_000_000} 1%% /\\n'\n`);
     chmodSync(join(dir, "df"), 0o755);

@@ -11,8 +11,9 @@ function redisStub(lockAcquired = true) {
   const acquireLease = firstInWindow;
   // a watcher that validated the host lock announces itself under this key
   const get = jest.fn(async (k: string): Promise<string | null> => (k === "instance:update:watcher" ? '{"lock":true}' : null));
-  const svc = { firstInWindow, acquireLease, set, get, client: { lpush } } as unknown as RedisService;
-  return { svc, lpush, set, firstInWindow: acquireLease, get };
+  const releaseLease = jest.fn().mockResolvedValue(true);
+  const svc = { firstInWindow, acquireLease, releaseLease, set, get, client: { lpush } } as unknown as RedisService;
+  return { svc, lpush, set, firstInWindow: acquireLease, releaseLease, get };
 }
 
 function updateStub(verified: LatestEntryResult) {
@@ -363,6 +364,27 @@ describe("UpdaterService.requestUpdate while work is in flight", () => {
     const svc = new UpdaterService(r.svc, updateStub(verified()), work([RUN, swap]));
     expect(await svc.requestUpdate({ actor: "u1", auto: false, force: true })).toEqual({ status: "held", targetVersion: "1.2.4", inFlight: [swap] });
     expect(r.lpush).not.toHaveBeenCalled();
+  });
+
+  it("work that started between the look and the lease holds it too: the lease is given back and nothing is queued", async () => {
+    const restore: InFlightItem = { ...RUN, kind: "restore", id: "db1" };
+    const ask = async (second: () => Promise<InFlightItem[]>, force = false) => {
+      const r = redisStub();
+      const list = jest.fn().mockResolvedValueOnce([]).mockImplementationOnce(second);
+      const svc = new UpdaterService(r.svc, updateStub(verified()), { list } as unknown as InFlightService);
+      const res = await svc.requestUpdate({ actor: "u1", auto: false, force });
+      if (res.status === "started") expect(r.releaseLease).not.toHaveBeenCalled();
+      else {
+        expect(r.releaseLease).toHaveBeenCalledWith("instance:update:lock", r.firstInWindow.mock.calls[0][1]);
+        expect(r.lpush).not.toHaveBeenCalled();
+        expect(r.set).not.toHaveBeenCalled();
+      }
+      return res;
+    };
+    expect(await ask(async () => [restore])).toEqual({ status: "held", targetVersion: "1.2.4", inFlight: [restore] });
+    expect((await ask(async () => { throw new Error("db down"); })).status).toBe("error");
+    expect((await ask(async () => [restore], true)).status).toBe("started"); // forced
+    expect((await ask(async () => [{ ...restore, critical: true }], true)).status).toBe("held");
   });
 
   it("an up-to-date hub is never reported as held", async () => {

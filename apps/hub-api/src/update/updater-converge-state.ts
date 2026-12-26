@@ -34,6 +34,7 @@ export type ConvergeReason =
   | "refresh_running"
   | "lock_busy"
   | "waiting_for_old_updater"
+  | "restore_running"
   | "agent_error";
 
 export const CONVERGE_REASONS: readonly ConvergeReason[] = [
@@ -58,6 +59,7 @@ export const CONVERGE_REASONS: readonly ConvergeReason[] = [
   "refresh_running",
   "lock_busy",
   "waiting_for_old_updater",
+  "restore_running",
   "agent_error",
 ];
 

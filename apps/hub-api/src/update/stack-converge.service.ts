@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, Optional } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
 import { appVersion, isNewer, parseVersion } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
@@ -6,6 +6,7 @@ import { AuditService } from "../audit/audit.service";
 import { RedisService } from "../redis/redis.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { hubComposeProject } from "../hub-backup/hub-backup-script";
+import { InFlightService } from "../in-flight/in-flight.service";
 import { UpdateService } from "./update.service";
 import { UPDATE_HALF_STATE_KEY, UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_STATUS_KEY, UPDATE_WATCHER_KEY, mapHalfState, mapStatus } from "./updater.service";
 import type { UpdaterView } from "./dto";
@@ -168,6 +169,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
     private readonly redis: RedisService,
     private readonly agentWs: AgentWsServer,
     private readonly update: UpdateService,
+    @Optional() private readonly inFlight?: InFlightService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -564,6 +566,11 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
       if (!decision.refreshUpdater && !decision.refreshAgent) {
         await this.clearRecord();
         return "current";
+      }
+      // A refreshed agent ends what it runs, and a restore cut in the middle leaves a database half filled. None can start under this lease.
+      if (decision.refreshAgent && (await this.inFlight?.listForServers([local.id]))?.some((i) => i.kind === "restore")) {
+        await this.writeRecord(blockAttempt(rec, "restore_running"));
+        return "waiting";
       }
       // Digests come ONLY from the signed manifest, and only when it is for this very release.
       const verified = await this.update.verifyLatestEntry();

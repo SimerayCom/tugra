@@ -902,6 +902,7 @@ describe("DatabasesService.withSystemThrowaway (ungated system seam)", () => {
     const result = await svc.withSystemThrowaway(input, "actor1", async (eph) => { seen.push(eph as never); return "done"; });
     expect(result).toBe("done");
     expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0].data.temporary).toBe(true); // what lets the clean-up remove it later
     expect(seen[0].id).toBe("eph1");
     expect(del).toHaveBeenCalledWith({ where: { id: "eph1" } }); // reaped
     // The ungated seam must NOT grant per-resource access (the row is reaped in seconds).

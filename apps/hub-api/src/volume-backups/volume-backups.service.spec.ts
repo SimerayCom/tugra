@@ -41,7 +41,7 @@ function make(opts: { app?: Record<string, unknown> | null; requirePermThrows?: 
 const input = { volumeName: "data", url: "https://x.example/dump.tar.gz", gzip: true, encrypted: false } as const;
 
 /** The runner's one-restore-per-volume guard, not under test here. */
-const passThrough = (_server: string, _target: string, fn: () => Promise<unknown>) => fn();
+const passThrough = (_server: string, _target: string, _app: unknown, fn: () => Promise<unknown>) => fn();
 
 describe("VolumeBackupsService.importFromUrl", () => {
   it("requires the backups permission — nothing is dispatched otherwise", async () => {

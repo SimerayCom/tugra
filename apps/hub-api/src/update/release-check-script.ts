@@ -20,7 +20,7 @@ const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
 export function buildUpdateFactsScript(project: string, current: string): string {
   if (!VERSION_RE.test(current)) throw new Error("invalid version");
   const inner = [
-    "set -u",
+    "{ set -u", // read whole before it runs: the script comes on stdin, and a command inside (compose exec) reads stdin too
     "REPO_DIR=/repo; ENV_FILE=/repo/.env; COMPOSE_FILE=/repo/deploy/docker-compose.yml; DRY=0; TUGRA_SNAPSHOT_DRY=0",
     "log() { :; }",
     'compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }',
@@ -38,6 +38,7 @@ export function buildUpdateFactsScript(project: string, current: string): string
     `  HAVE="$(docker_root_free_bytes "$ROOT" "$IMG")" || exit 0`,
     `  fact need "$(($(disk_need_bytes '${current}') + DISK_BACKUP_BYTES))"; fact have "$HAVE"; fact path "$ROOT"; fact disk ok`,
     'else fact need "$DISK_NEED"; fact have "$DISK_HAVE"; fact path "$DISK_PATH"; fact disk short; fi',
+    "} </dev/null",
   ].join("\n");
   return [
     "set -u",

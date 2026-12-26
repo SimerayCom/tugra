@@ -57,7 +57,7 @@ export function failedAfter(request: AgentUpdateRow, rows: readonly AgentUpdateR
  * they would hold every update forever, so they are not counted.
  */
 export const ORPHAN_MS = {
-  /** backups, restores, restore drills, hub backups: the longest runner timeout is 1 h */
+  /** backups, restores, restore drills, hub backups. A database backup or restore of this process may take longer: it is in the registry until it ends */
   runner: 2 * 3_600_000,
   /** a point-in-time restore may replay for hours (the PITR service itself waits 14 h before it calls one orphaned) */
   pitr: 14 * 3_600_000,
@@ -134,13 +134,13 @@ export class InFlightService {
         where: { status: { in: [...DEPLOYMENT_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.deployment) } },
         select: { id: true, runServerId: true, startedAt: true, createdAt: true, application: { select: { name: true, serverId: true, buildServerId: true, teamId: true } } },
       }),
-      p.backup.findMany({ where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, createdAt: true, database: { select: { name: true, serverId: true, teamId: true } } } }),
+      p.backup.findMany({ where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, databaseId: true, createdAt: true, database: { select: { name: true, serverId: true, teamId: true } } } }),
       p.baseBackup.findMany({ where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, createdAt: true, database: { select: { name: true, serverId: true, teamId: true } } } }),
       p.volumeBackup.findMany({ where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, createdAt: true, volumeName: true, app: { select: { name: true, serverId: true, teamId: true } } } }),
       p.hubBackup.findMany({ where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, createdAt: true } }),
       p.restore.findMany({
         where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.pitr) } },
-        select: { id: true, kind: true, createdAt: true, targetDatabaseId: true, database: { select: { name: true, serverId: true, teamId: true } } },
+        select: { id: true, kind: true, databaseId: true, createdAt: true, targetDatabaseId: true, database: { select: { name: true, serverId: true, teamId: true } } },
       }),
       p.hubBackupDrill.findMany({ where: { status: "RUNNING", createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, createdAt: true } }),
       p.rollout.findMany({
@@ -280,9 +280,11 @@ export class InFlightService {
     for (const b of hubBackups) {
       items.push({ kind: "backup", id: b.id, label: "hub", serverIds: [], teamId: null, since: iso(null, b.createdAt) });
     }
+    const listed = new Set(dbBackups.map((b) => `backup:${b.databaseId}`));
     for (const r of restores) {
       const pitr = r.kind === "PITR";
-      if (!pitr && r.createdAt.getTime() < now - ORPHAN_MS.runner) continue; // only a point-in-time replay runs for hours
+      if (!pitr && r.createdAt.getTime() < now - ORPHAN_MS.runner) continue; // left behind, or one of this process: that one is in the registry
+      if (!pitr && r.kind !== "VERIFY") listed.add(`restore:${r.databaseId}`);
       const target = r.targetDatabaseId ? targetServerOf.get(r.targetDatabaseId) : null;
       items.push({
         kind: pitr ? "pitr-restore" : r.kind === "VERIFY" ? "restore-verify" : "restore",
@@ -314,8 +316,8 @@ export class InFlightService {
       const ids = uniq(o.tasks.map((t) => t.serverId));
       items.push({ kind: "bulk-command", id: o.id, label: o.id, serverIds: ids, teamId: teamOfServers(ids), since: iso(null, o.createdAt) });
     }
-    // Work that only exists in this process (a server patch, a swarm promote or ingress change).
-    items.push(...this.registry.snapshot());
+    // Work that only exists in this process (a server patch, a swarm promote or ingress change), and its long backups and restores.
+    items.push(...this.registry.snapshot().filter((i) => !listed.has(`${i.kind}:${i.id}`)));
 
     return items.sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
   }
