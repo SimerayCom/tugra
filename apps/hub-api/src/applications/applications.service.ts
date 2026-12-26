@@ -211,7 +211,7 @@ import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
 import { cleanGitUrl, sameGitRepo, stripHttpsUserinfo } from "../deploy/git-url";
 import { isSkipUnchangedPushAvailable } from "./skip-unchanged-push";
-import { loadForeignRepos } from "../deploy/private-images";
+import { loadForeignRepos, rememberUsedImage, usedImageReader, type UsedImage } from "../deploy/private-images";
 import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
 import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
@@ -1595,7 +1595,7 @@ export class ApplicationsService {
     spec.foreignImageRepos = await loadForeignRepos(this.prisma, this.crypto, app);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
-    const res = await this.agentWs.sendCommand(app.serverId, buildBuildOnlyScript(spec, "prebuild", app.disableBuildCache), "deploy", this.deployTimeoutMs(app), undefined, undefined, { sensitive: true });
+    const res = await this.agentWs.sendCommand(app.serverId, buildBuildOnlyScript(spec, "prebuild", app.disableBuildCache), "deploy", this.deployTimeoutMs(app), usedImageReader(spec.markNonce, (used) => void this.onUsedImage(app.id, used)), undefined, { sensitive: true });
     if (res.exitCode !== 0) {
       await this.audit.log({ actor: userId, action: "app.prebuild_failed", target: app.id, meta: { exitCode: res.exitCode } });
       throw new ServiceUnavailableException(`the early build failed (exit ${res.exitCode})`);
@@ -3018,6 +3018,11 @@ export class ApplicationsService {
     const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { source: true, gitUrl: true, serverId: true, buildServerId: true, clusterId: true } });
     const host = app ? buildHostOf(app) : null;
     if (host) await this.redriveBuildHost(host, appId);
+  }
+
+  /** A deploy or an early build of the app said it used this image with the app's registry login (see usedImageSteps). Never fails the deploy. */
+  async onUsedImage(appId: string, used: UsedImage): Promise<void> {
+    await rememberUsedImage(this.prisma, appId, used).catch((e: unknown) => this.logger.warn(`app ${appId}: the image ${used.repo} was not recorded: ${e instanceof Error ? e.message : String(e)}`));
   }
 
   /**

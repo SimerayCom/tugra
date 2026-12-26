@@ -7,7 +7,7 @@
 import { shq } from "./deploy-script";
 import { composeUpGuard, IMAGE_KEY_AWK } from "./image-fallback";
 import { stepMark } from "./failure-reason";
-import { foreignStackImageSteps } from "./private-images";
+import { foreignStackImageSteps, usedImageSteps, type UsedImageApp } from "./private-images";
 import { buildPolicyWriteSteps, cacheNamespaceArg, privateImageBuild } from "./build-isolation";
 
 const KEYS = `{{range $k, $v := .Config.Labels}}{{println $k}}{{end}}`;
@@ -67,9 +67,9 @@ export interface ComposeBuild {
  * `cmd(global)` is the `docker compose <global> -p ... -f ...` stem that `up` uses. `forced` comes after `composeRefreshSteps`, whose
  * `$TUGRA_PULL` says whether every image is to be pulled again. `build`: the stack may build (a repository). `hook`: the service of a
  * pre-deploy hook. Its image is pulled again on every deploy, so a migration runs in what its tag names now; one that only a profile turns on
- * is not in a plain `config` and is asked for by name.
+ * is not in a plain `config` and is asked for by name. `used`: the app, when it has a registry login (see usedImageSteps).
  */
-export function composeImagesSteps(cmd: (global?: string) => string, o: { forced: boolean; build: ComposeBuild | null; proxyLabels?: boolean; foreign?: ForeignImages; hook?: { service: string; profiled: boolean } | null }): string[] {
+export function composeImagesSteps(cmd: (global?: string) => string, o: { forced: boolean; build: ComposeBuild | null; proxyLabels?: boolean; foreign?: ForeignImages; used?: UsedImageApp; hook?: { service: string; profiled: boolean } | null }): string[] {
   if (o.hook?.profiled) {
     // the whole stack first, then the one service a plain `config` leaves out, with what it depends on
     return [...composeImagesSteps(cmd, { ...o, hook: null }), ...stackSteps(cmd, o, ` ${shq(o.hook.service)}`)];
@@ -77,10 +77,12 @@ export function composeImagesSteps(cmd: (global?: string) => string, o: { forced
   return [...(o.build ? ['TUGRA_BUILT=""'] : []), ...stackSteps(cmd, o, "")];
 }
 
-function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; build: ComposeBuild | null; proxyLabels?: boolean; foreign?: ForeignImages; hook?: { service: string } | null }, only: string): string[] {
+function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; build: ComposeBuild | null; proxyLabels?: boolean; foreign?: ForeignImages; used?: UsedImageApp; hook?: { service: string } | null }, only: string): string[] {
+  const said = usedImageSteps(o.used, `printf '%s\\n' $TUGRA_USED`); // before the pull: one that stops half way has left images too
   const pull = `${cmd("--progress plain ")}pull $TUGRA_NEED`;
   return [
     'TUGRA_NEED=""',
+    ...(said.length ? ['TUGRA_USED=""'] : []),
     `TUGRA_STACK=$(${cmd()}config${only})`,
     // a service may name the image another one builds (`web: {build, image: app}`, `worker: {image: app:latest}`): no registry has it, the build below makes it
     ...(o.build ? [`TUGRA_BUILT="$TUGRA_BUILT $(printf '%s\\n' "$TUGRA_STACK" | awk '${BUILT_AWK}' | tr -d ' ' | tr '\\n' ' ')"`] : []),
@@ -90,21 +92,23 @@ function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; buil
     '  case "$TUGRA_I" in localhost/tugra-exact/*) continue;; esac',
     ...(o.build ? ['  case "$TUGRA_BUILT " in *" $TUGRA_K "*) continue;; esac'] : []),
     ...(o.foreign ? foreignStackImageSteps(o.foreign.project, o.foreign.repos) : []),
+    ...(said.length ? ['  TUGRA_USED="$TUGRA_USED $TUGRA_I"'] : []),
     `  case "$TUGRA_P" in never) continue;; ""|missing|if_not_present) ;; *) ${o.forced ? ":" : 'TUGRA_NEED="$TUGRA_NEED $TUGRA_S"; continue'};; esac`,
     `  if ${o.hook ? `[ "$TUGRA_S" = ${shq(o.hook.service)} ] || ` : ""}${o.forced ? '[ -n "$TUGRA_PULL" ] || ' : ""}! docker image inspect "$TUGRA_I" >/dev/null 2>&1; then TUGRA_NEED="$TUGRA_NEED $TUGRA_S"; fi`,
     "done",
+    ...said,
     `if [ -n "$TUGRA_NEED" ]; then`,
     o.forced ? composeUpGuard(pull) : `  ${pull}`,
     "fi",
-    ...(o.build ? buildSteps(o.build, o.forced, only, o.foreign?.repos) : []),
+    ...(o.build ? buildSteps(o.build, o.forced, only, o.foreign?.repos, o.used) : []),
     ...(o.build ? stepMark(o.build.app.markNonce, "pull") : []), // the build is over: what follows is Tugra's own checks
     `TUGRA_IMGS=$(${cmd()}config --images${only})`,
     ...imageLabelSteps("$TUGRA_IMGS", o),
   ];
 }
 
-function buildSteps(b: ComposeBuild, forced: boolean, only: string, foreignRepos?: string[]): string[] {
+function buildSteps(b: ComposeBuild, forced: boolean, only: string, foreignRepos?: string[], used?: UsedImageApp): string[] {
   const cmd = `${b.cmd("--progress plain ")}build ${forced ? "${TUGRA_PULL:+--pull} --no-cache " : ""}${cacheNamespaceArg(b.app).trimEnd()}${only && ` --with-dependencies${only}`}`;
   // the app's registry login is in effect for the whole script here
-  return [...buildPolicyWriteSteps(b.app.id, b.policy, foreignRepos), ...stepMark(b.app.markNonce, "build"), privateImageBuild(cmd, { appId: b.app.id, policy: b.policy, foreignRepos })];
+  return [...buildPolicyWriteSteps(b.app.id, b.policy, foreignRepos), ...stepMark(b.app.markNonce, "build"), privateImageBuild(cmd, { appId: b.app.id, policy: b.policy, foreignRepos, used })];
 }

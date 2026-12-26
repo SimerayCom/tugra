@@ -1,5 +1,5 @@
 import { keepsNetRaw } from "../deploy/net-raw";
-import { isForeignPrivate } from "../deploy/private-images";
+import { isForeignPrivate, usedImageSteps } from "../deploy/private-images";
 import { BuildFailedError } from "../deploy/build-failed.error";
 import { loadBuildMemoryLimit } from "../applications/build-slots";
 import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { AGENT_FEATURE_CMD_JOURNAL } from "@tugra/shared";
 import { assertScriptFits, planEnv } from "../deploy/env-render";
 import { buildSwarmInfoScript, parseSwarmInfo } from "../deploy/swarm-script";
-import { appVolumeName, buildBuildOnlyScript, constraintExpr, envFileB64, imageRef, spreadPrefExpr, traefikLabels, type AppSpec, type RegistryAuth } from "../deploy/deploy-script";
+import { appVolumeName, buildBuildOnlyScript, constraintExpr, envFileB64, imageRef, shq, spreadPrefExpr, traefikLabels, type AppSpec, type RegistryAuth } from "../deploy/deploy-script";
 import {
   SWARM_OVERLAY,
   appEnvSecretPrefix,
@@ -172,6 +172,9 @@ export class SwarmDeployService {
         const own = await this.agentWs.sendCommand(managerId, foreignServiceImageScript(serviceName(app), ref, auth), "swarm", 300_000, opts.onChunk, undefined, { sensitive: true });
         if (own.exitCode !== 0) throw new BuildFailedError(own.exitCode, own.output, "image not available to this app");
       }
+      // every node that runs a task keeps a copy: say it when the image is private (best-effort, the manager only asks the registry)
+      const said = usedImageSteps(spec, `printf '%s\\n' ${shq(ref)}`);
+      if (said.length) await this.agentWs.sendCommand(managerId, said.join("\n"), "swarm", 90_000, opts.onChunk, undefined, { sensitive: true }).catch(() => undefined);
     }
 
     // A routed (domain) swarm app needs the cluster's swarm-mode Traefik up before its service labels can be

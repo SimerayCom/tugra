@@ -99,6 +99,24 @@ describe("SwarmDeployService.deploy", () => {
     expect(r).toMatchObject({ exitCode: 0, digest: "ghcr.io/org/app@sha256:dd", registryRef: null });
   });
 
+  it("IMAGE with a registry login: the manager is asked first whether the image is private, and a refused question stops nothing", async () => {
+    const nonce = "0123456789abcdef0123456789abcdef";
+    const sendImpl = jest.fn(async (_s: string, cmd: string) => {
+      if (cmd.includes("TUGRA_USED_IMAGE=")) throw new Error("the agent went away");
+      return { exitCode: 0, output: "TUGRA_ROLLOUT: converged" };
+    });
+    const { svc, send } = make({ sendImpl });
+    const onChunk = jest.fn();
+    const r = await svc.deploy(app(), spec({ markNonce: nonce, registryAuth: { url: "ghcr.io", user: "u", token: "t0ken" } } as Partial<AppSpec>), "dep1", { timeoutMs: 1000, onChunk });
+    expect(r.exitCode).toBe(0);
+    const calls = send.mock.calls as unknown[][];
+    expect(calls).toHaveLength(2);
+    expect(String(calls[0][1])).toContain(`TUGRA_USED_IMAGE=${nonce}:`);
+    expect(String(calls[0][1])).toContain("ghcr.io/org/app:1");
+    expect([calls[0][4], calls[0][6]]).toEqual([onChunk, { sensitive: true }]);
+    expect(String(calls[1][1])).toContain("docker service create --detach");
+  });
+
   describe("an app that keeps data on one node, whose swarm node id was never recorded", () => {
     const pinned = app({ constraintServerId: "mgr" });
     const stateful = spec({ volumes: [{ name: "data", path: "/data" }] });

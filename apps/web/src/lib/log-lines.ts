@@ -44,7 +44,7 @@ const ROLLOUT_MARKER = /^TUGRA_ROLLOUT:\s*(\S+)/;
 const COMMIT_MARKER = /^TUGRA_COMMIT=/;
 const COMMIT_MSG_MARKER = /^TUGRA_COMMIT_MSG_B64=/;
 /** The deploy script's signed step and cause markers, and its measurements. */
-const INTERNAL_MARKER = /^TUGRA_(?:STEP|TREE|BUILD_DONE|FAILURE|EVIDENCE|BUILD_PEAK|IMAGE_BYTES)=/;
+const INTERNAL_MARKER = /^TUGRA_(?:STEP|TREE|BUILD_DONE|FAILURE|EVIDENCE|BUILD_PEAK|IMAGE_BYTES|USED_IMAGE)=/;
 const BARE_ID = /^[0-9a-f]{64}$/;
 
 export type DeployLogSummary = {

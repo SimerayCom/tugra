@@ -92,6 +92,7 @@ export class ApplicationsModule implements OnModuleInit {
     // (one RUNNING per app, partial unique index). Mirrors ServerOpsModule's log-drain on-online piggyback.
     // A deploy whose image build is over frees its host's build slot at once (not only when the whole deploy ends).
     this.deployLogs.onBuildDone((appId) => void this.apps.onBuildFinished(appId).catch(() => undefined));
+    this.deployLogs.onUsedImage((appId, used) => void this.apps.onUsedImage(appId, used));
     this.agentWs.setDeployReDriveProvider((serverId) => {
       void this.recovery.adoptForServer(serverId).catch(() => undefined);
       void this.apps.redriveQueuedForServer(serverId).catch(() => undefined);

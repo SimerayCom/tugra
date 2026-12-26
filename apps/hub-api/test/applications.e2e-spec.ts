@@ -6,6 +6,7 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
+import { loadForeignRepos, rememberUsedImage } from "../src/deploy/private-images";
 import { CLOUDFLARE_RANGES_TAG } from "@tugra/shared";
 import { OriginLockRefreshService } from "../src/applications/origin-lock-refresh.service";
 
@@ -2052,6 +2053,33 @@ describe("Applications / deploy (e2e)", () => {
     } finally {
       await prisma.team.deleteMany({ where: { id: otherTeamId } }).catch(() => undefined);
       await prisma.user.deleteMany({ where: { email: otherEmail } }).catch(() => undefined);
+    }
+  });
+  it("a private image one project's deploy used is closed to other projects, also after that project is gone", async () => {
+    const env = async (name: string) => {
+      const project = await prisma.project.create({ data: { name, teamId } });
+      return { projectId: project.id, id: (await prisma.environment.create({ data: { name: "production", projectId: project.id } })).id };
+    };
+    const [own, other] = [await env("img-own"), await env("img-other")];
+    const created = await request(app.getHttpServer()).post("/apps").set("Authorization", `Bearer ${token}`).send({ name: "img-git", serverId, environmentId: own.id, source: "GIT", gitUrl: "https://git.example.com/a/b.git", buildType: "DOCKERFILE" }).expect(201);
+    const repo = `ghcr.io/acme/base-${Date.now()}`;
+    const plain = { decrypt: (x: string) => x };
+    const closed = async (environmentId: string) => (await loadForeignRepos(prisma, plain, { environmentId })).includes(repo);
+    try {
+      expect(await closed(other.id)).toBe(false);
+      for (let i = 0; i < 2; i += 1) await rememberUsedImage(prisma, created.body.id, { repo, isPrivate: true });
+      expect(await prisma.privateImage.count({ where: { repo } })).toBe(1);
+      expect([await closed(other.id), await closed(own.id)]).toEqual([true, false]);
+      await rememberUsedImage(prisma, created.body.id, { repo, isPrivate: false }); // the repository turned public
+      expect(await closed(other.id)).toBe(false);
+      await rememberUsedImage(prisma, created.body.id, { repo, isPrivate: true });
+      await prisma.application.delete({ where: { id: created.body.id } });
+      expect(await closed(other.id)).toBe(true);
+      await prisma.project.delete({ where: { id: own.projectId } });
+      expect(await closed(other.id)).toBe(true);
+    } finally {
+      await prisma.privateImage.deleteMany({ where: { repo } });
+      await prisma.project.deleteMany({ where: { id: { in: [own.projectId, other.projectId] } } });
     }
   });
   it("a read-only member sees a compose app's per-service links on GET, while the service-domains endpoint stays forbidden", async () => {

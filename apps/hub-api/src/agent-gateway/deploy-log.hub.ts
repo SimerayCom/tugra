@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { Observable, Subject } from "rxjs";
 import { FAILURE_EVIDENCE, FAILURE_REASONS, isMarkNonce, type FailureEvidence, type FailureReason } from "../deploy/build-cap";
 import { AGENT_CUT_MARK, parseStepLine, type DeployStep } from "../deploy/failure-reason";
+import { parseUsedImageLine, type UsedImage } from "../deploy/private-images";
 import { HEALTH_ANSWER_RE, type HealthAnswer } from "../deploy/health-answer";
 
 /** A live build-log event for a deployment. */
@@ -37,6 +38,8 @@ interface DeployStream {
   lastChars: number;
   /** This deploy's marker nonce: a `TUGRA_FAILURE=` line counts only with it (build output cannot know it). */
   nonce: string | null;
+  /** Images the deploy said it used (`TUGRA_USED_IMAGE=`), so far. */
+  usedImages: number;
 }
 
 /** What the build guard measured during a deploy (null = not seen). */
@@ -67,6 +70,7 @@ const FAILURE_RE = /^TUGRA_(FAILURE|EVIDENCE)=([a-z_]{1,32}):([0-9a-f]{16,64})\s
 /** An unfinished line keeps this much of its beginning: enough for a marker and for the start of any error line. */
 const TAIL_MAX = 4096;
 /** The end of the stream that is kept for a failed deploy: this many lines, this many characters, a longer line cut. */
+const USED_IMAGES_MAX = 100;
 const LAST_LINES = 200;
 const LAST_CHARS = 16 * 1024;
 const LAST_LINE_MAX = 2000;
@@ -82,10 +86,16 @@ const LAST_LINE_MAX = 2000;
 export class DeployLogHub {
   private readonly streams = new Map<string, DeployStream>();
   private readonly buildDoneListeners: ((appId: string) => void)[] = [];
+  private readonly usedImageListeners: ((appId: string, used: UsedImage) => void)[] = [];
 
   /** Be told when a deploy's image build is over (the deploy's own nonce-signed marker), once per deploy. */
   onBuildDone(listener: (appId: string) => void): void {
     this.buildDoneListeners.push(listener);
+  }
+
+  /** Be told of every image a deploy says it used with the app's registry login (nonce-signed, see usedImageSteps). */
+  onUsedImage(listener: (appId: string, used: UsedImage) => void): void {
+    this.usedImageListeners.push(listener);
   }
 
   /** Start (or restart) a stream for an app's deploy. `nonce` is the deploy's marker nonce (without one no failure reason is read). */
@@ -104,6 +114,7 @@ export class DeployLogHub {
       last: [],
       lastChars: 0,
       nonce: isMarkNonce(nonce) ? nonce : null,
+      usedImages: 0,
     });
   }
 
@@ -156,6 +167,19 @@ export class DeployLogHub {
           for (const l of this.buildDoneListeners) {
             try {
               l(s.appId);
+            } catch {
+              /* a listener never breaks the stream */
+            }
+          }
+        }
+        continue;
+      }
+      const used = parseUsedImageLine(clean, s.nonce);
+      if (used) {
+        if (s.usedImages++ < USED_IMAGES_MAX) {
+          for (const l of this.usedImageListeners) {
+            try {
+              l(s.appId, used);
             } catch {
               /* a listener never breaks the stream */
             }

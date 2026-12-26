@@ -39,7 +39,7 @@ import { buildEffectiveCompose } from "./compose-effective";
 import { composeHookDbNetworkOverride, composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
 import { composeRestartServices, DEFAULT_COMPOSE_RESTART } from "./compose-restart";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
-import { foreignStackImageSteps } from "./private-images";
+import { foreignStackImageSteps, usedImageSteps } from "./private-images";
 import { ADOPT_IMAGE_PRELUDE, adoptedComposeCmd, adoptedComposeScript, parseComposeAdopt, type ComposeAdopt } from "./compose-adopt";
 import { subnetRouteSteps } from "./compose-subnets";
 import { templateShellValues } from "../templates/template-shell-values";
@@ -420,7 +420,7 @@ function mountFp(s: string): string {
  * written into the user's project; Tugra's env / stored YAML / domain overrides do not apply (the project's own `.env`
  * and files are the source of truth). No `--remove-orphans`: services the files no longer declare are the user's to remove.
  */
-function buildAdoptedComposeUpScript(a: ComposeAdopt, noCache: boolean, app: Pick<AppSpec, "foreignImageRepos" | "registryAuth">): string {
+function buildAdoptedComposeUpScript(a: ComposeAdopt, noCache: boolean, app: Pick<AppSpec, "foreignImageRepos" | "registryAuth" | "markNonce">): string {
   // Every image, one that a service builds included: this `up` builds nothing that is on the server under that name (see private-images.ts).
   const own = app.foreignImageRepos?.length
     ? [
@@ -433,7 +433,7 @@ function buildAdoptedComposeUpScript(a: ComposeAdopt, noCache: boolean, app: Pic
   const up = noCache
     ? [...composeRefreshSteps(adoptedComposeCmd(a, "config"), { upPulls: true }), composeUpGuard(adoptedComposeCmd(a, "--progress plain up -d $TUGRA_PULL"))]
     : [adoptedComposeCmd(a, "--progress plain up -d")];
-  return ["set -e", ...ADOPT_IMAGE_PRELUDE, ...own, ...up, adoptedComposeCmd(a, "ps")].join("\n");
+  return ["set -e", ...ADOPT_IMAGE_PRELUDE, ...own, ...usedImageSteps(app, adoptedComposeCmd(a, "config --images")), ...up, adoptedComposeCmd(a, "ps")].join("\n");
 }
 
 export function buildComposeUpScript(app: AppSpec, noCache = false): string {
@@ -542,7 +542,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   const stem = (global = "") => `${composeEnv(mlPrefix(plan.shell))}docker compose ${global}-p ${proj} -f ${file} ${overrideArg}${envArg}`;
   if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config`));
   lines.push(...subnetRouteSteps(proj, composeText));
-  lines.push(...composeImagesSteps(stem, { forced: noCache, build: null, proxyLabels: app.allowProxyLabels, foreign: { project: proj, repos: app.foreignImageRepos }, hook: hooks?.pre ? hooks : null }));
+  lines.push(...composeImagesSteps(stem, { forced: noCache, build: null, proxyLabels: app.allowProxyLabels, foreign: { project: proj, repos: app.foreignImageRepos }, used: app, hook: hooks?.pre ? hooks : null }));
   const pre = hooks ? composeHookPreSteps(app, hooks, hookOpts) : [];
   if (pre.length) lines.push(...pre.slice(0, -1), ...recheck, pre[pre.length - 1]);
   lines.push(...stepMark(app.markNonce, "start"), ...recheck);

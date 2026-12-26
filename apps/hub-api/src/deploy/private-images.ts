@@ -8,8 +8,10 @@ import type { CryptoService } from "../crypto/crypto.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import { loadVariableLayers } from "../shared-variables/variable-layers";
 import { composeMembersCmd } from "../common/compose-members";
+import { isMarkNonce } from "./build-cap";
 import { interpolateScalar } from "./compose-interpolate";
 import { parseComposeYaml } from "./compose-yaml";
+import type { RegistryAuth } from "./deploy-script";
 import { normalizeImageRef } from "./owned-image";
 
 function shq(v: string): string {
@@ -43,7 +45,34 @@ function composeImageRefs(text: string | null): string[] {
   }
 }
 
-type ForeignRepoDb = Pick<PrismaService, "application" | "sharedVariable" | "projectVariable" | "environmentVariable">;
+/** The list stands in the script of a deploy more than once, and a script travels as one argument (SCRIPT_MAX_BYTES): this much of what deploys
+ *  used fits. */
+const USED_REPOS_MAX_CHARS = 16 * 1024;
+const USED_REPOS_MAX = 10_000;
+
+/** What fits of the used repositories, each once: every project's latest, then every project's next one, so that one project's many or long names
+ *  never push out another's. */
+function fairShare(used: { projectId: string | null; repo: string }[]): string[] {
+  const byProject = new Map<string | null, string[]>();
+  for (const u of used) {
+    const repos = byProject.get(u.projectId);
+    if (repos) repos.push(u.repo);
+    else byProject.set(u.projectId, [u.repo]);
+  }
+  const out = new Set<string>();
+  let room = USED_REPOS_MAX_CHARS;
+  const most = Math.max(0, ...[...byProject.values()].map((repos) => repos.length));
+  for (let i = 0; i < most; i += 1) {
+    for (const repos of byProject.values()) {
+      if (i >= repos.length || out.has(repos[i]) || repos[i].length + 1 > room) continue;
+      out.add(repos[i]);
+      room -= repos[i].length + 1;
+    }
+  }
+  return [...out];
+}
+
+type ForeignRepoDb = Pick<PrismaService, "application" | "privateImage" | "sharedVariable" | "projectVariable" | "environmentVariable">;
 
 /** What a deploy of the app would put in its compose file, without database links and secret stores: team, project, environment, app. An unreadable value is left out. */
 export async function ownVariables(prisma: ForeignRepoDb, crypto: Pick<CryptoService, "decrypt">, app: { teamId: string; environmentId: string; isPreview: boolean; parentAppId: string | null; env: unknown; envEnc: string | null }): Promise<Record<string, string>> {
@@ -75,7 +104,8 @@ function resolveRefs(refs: string[], env: Record<string, string>): string[] {
 
 /**
  * The repositories apps of OTHER projects use a registry login for or push to, on any server of the hub (an app may have moved and left its
- * images behind). Docker Hub's official images (`nginx`) are everybody's and never listed.
+ * images behind). Docker Hub's official images (`nginx`) are everybody's and never listed. The settings of an app name its images only in
+ * part (not what a Dockerfile or a compose file in a repository uses) and only while they stand, so what deploys really used is read too.
  */
 export async function loadForeignRepos(prisma: ForeignRepoDb, crypto: Pick<CryptoService, "decrypt">, own: { environmentId: string }): Promise<string[]> {
   const apps = await prisma.application.findMany({
@@ -99,6 +129,13 @@ export async function loadForeignRepos(prisma: ForeignRepoDb, crypto: Pick<Crypt
     }
     if (a.pushToRegistry && a.registry) refs.push(pushedRepo(a.registry, a));
   }
+  const used = await prisma.privateImage.findMany({
+    where: { OR: [{ projectId: null }, { project: { environments: { none: { id: own.environmentId } } } }] },
+    select: { projectId: true, repo: true },
+    orderBy: { seenAt: "desc" },
+    take: USED_REPOS_MAX,
+  });
+  refs.push(...fairShare(used));
   const repos = refs.map(imageRepo).filter((r): r is string => !!r && r.includes("/"));
   return [...new Set(repos)].sort();
 }
@@ -163,4 +200,93 @@ export function foreignStackImageSteps(project: string, repos: readonly string[]
     `    if ! { ${composeMembersCmd(project, { all: true })} | while read -r TUGRA_N; do docker inspect -f '{{.Image}}' "$TUGRA_N" 2>/dev/null; done | grep -qxF "$TUGRA_ID"; } && ! ${login.length ? `( ${['TUGRA_SEC_DIRS=""', ...login, registryPull('"$TUGRA_I"')].join(" &&\n")} )` : registryPull('"$TUGRA_I"')}; then printf '${IMAGE_NOT_YOURS_FMT}' "$TUGRA_I"; exit 1; fi;;`,
     "  esac",
   ];
+}
+
+/** The registry a login is for, as repoHost() writes it ("" is Docker Hub). */
+function loginHost(url: string | null | undefined): string {
+  const host = (url ?? "").trim().replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/s, "").toLowerCase();
+  return /^((index|registry-1)\.)?docker\.io$/.test(host) ? "" : host;
+}
+
+const engineAuth = (o: object) => Buffer.from(JSON.stringify(o), "utf8").toString("base64").replaceAll("+", "-").replaceAll("/", "_");
+
+/** A deploy script that knows the app's registry login and its own marker nonce. */
+export interface UsedImageApp {
+  registryAuth?: RegistryAuth | null;
+  markNonce?: string | null;
+}
+
+/** Seconds a script spends at most on these questions. */
+const USED_IMAGE_BUDGET_SEC = 60;
+
+/**
+ * Says which of the images in use came from a private repository through the app's own login: `TUGRA_USED_IMAGE=<nonce>:private:<repository>`,
+ * or `public` when the registry serves it to anybody. `names` is a command that prints references, one per line. An image of another
+ * registry, or one this login does not get (built on the server by hand, another project's), is not the app's to claim and nothing is said; nor
+ * when the registry gave the anonymous question no clear refusal (its rate limit, a timeout): that says nothing about the repository.
+ * Never fails the script. Nothing without a login or a nonce: such a script stays as it was.
+ */
+export function usedImageSteps(app: UsedImageApp | null | undefined, names: string): string[] {
+  if (!app?.registryAuth || !isMarkNonce(app.markNonce)) return [];
+  const auth = app.registryAuth;
+  const host = loginHost(auth.url);
+  const ask = (login: object, how: string) =>
+    `printf 'X-Registry-Auth: %s\\n' ${shq(engineAuth(login))} | curl ${how} --max-time 15 --unix-socket /var/run/docker.sock -H @- "http://docker/distribution/$TUGRA_I/json" 2>/dev/null`;
+  return [
+    `( TUGRA_END=$((SECONDS + ${USED_IMAGE_BUDGET_SEC})); TUGRA_SEEN=" "`,
+    `for TUGRA_I in $(${names} | LC_ALL=C grep -E '^[A-Za-z0-9][A-Za-z0-9._/:@-]*$' | LC_ALL=C sort -u | head -n 200); do`,
+    '  case "$TUGRA_I" in *..*) continue;; esac',
+    ...shellImageRepo(),
+    host ? `  case "$TUGRA_R" in ${shq(host)}/*) ;; *) continue;; esac` : '  case "$TUGRA_R" in localhost/*) continue;; */*) case "${TUGRA_R%%/*}" in *.*|*:*) continue;; esac;; *) continue;; esac',
+    '  case "$TUGRA_SEEN" in *" $TUGRA_R "*) continue;; esac',
+    '  [ "$SECONDS" -lt "$TUGRA_END" ] || break',
+    `  TUGRA_V=$(${ask({}, "-s -w ' %{http_code}'")}) || continue`,
+    `  case "$TUGRA_V" in *" 200") TUGRA_V=public;; *toomanyrequests*" 500") continue;; *" 40"[134]|*unauthorized*|*denied*|*"authentication required"*|*"not found"*|*"manifest unknown"*) ${ask({ username: auth.user, password: auth.token, serveraddress: host || "https://index.docker.io/v1/" }, "-sf -o /dev/null")} || continue; TUGRA_V=private;; *) continue;; esac`,
+    `  TUGRA_SEEN="$TUGRA_SEEN$TUGRA_R "; echo "TUGRA_USED_IMAGE=${app.markNonce}:$TUGRA_V:$TUGRA_R"`,
+    "done ) || true",
+  ];
+}
+
+const USED_IMAGE_RE = /^TUGRA_USED_IMAGE=([0-9a-f]{16,64}):(private|public):([a-z0-9._:/-]{1,255})\s*$/;
+
+export interface UsedImage {
+  repo: string;
+  isPrivate: boolean;
+}
+
+/** One output line of usedImageSteps with this nonce; null for anything else. */
+export function parseUsedImageLine(line: string, nonce: string | null | undefined): UsedImage | null {
+  const m = USED_IMAGE_RE.exec(line);
+  if (!m || !isMarkNonce(nonce) || m[1] !== nonce) return null;
+  return m[3].includes("/") && imageRepo(m[3]) === m[3] ? { repo: m[3], isPrivate: m[2] === "private" } : null;
+}
+
+/** An `onChunk` that calls `found` for every such line of a command's output, however the chunks are cut. */
+export function usedImageReader(nonce: string | null | undefined, found: (used: UsedImage) => void): (chunk: string) => void {
+  let tail = "";
+  return (chunk) => {
+    const lines = (tail + chunk).split("\n");
+    tail = (lines.pop() ?? "").slice(0, 4096); // the beginning is kept: the end of an overlong line is never read as a line of its own
+    for (const l of lines) {
+      const used = parseUsedImageLine(l, nonce);
+      if (used) found(used);
+    }
+  };
+}
+
+/** Repositories remembered per project: one project cannot fill the list the others get. */
+export const PRIVATE_IMAGES_PER_PROJECT = 100;
+
+/** Keeps what a deploy of the app said about one image. A repository that turned public is forgotten again. */
+export async function rememberUsedImage(prisma: Pick<PrismaService, "application" | "privateImage">, appId: string, used: UsedImage): Promise<void> {
+  const app = await prisma.application.findUnique({ where: { id: appId }, select: { environment: { select: { projectId: true } } } });
+  if (!app) return;
+  const key = { projectId: app.environment.projectId, repo: used.repo };
+  if (!used.isPrivate) {
+    await prisma.privateImage.deleteMany({ where: key });
+    return;
+  }
+  const { count } = await prisma.privateImage.updateMany({ where: key, data: { seenAt: new Date() } });
+  if (count > 0 || (await prisma.privateImage.count({ where: { projectId: key.projectId } })) >= PRIVATE_IMAGES_PER_PROJECT) return;
+  await prisma.privateImage.createMany({ data: [key], skipDuplicates: true });
 }

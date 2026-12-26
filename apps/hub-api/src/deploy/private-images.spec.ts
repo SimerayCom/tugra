@@ -40,13 +40,14 @@ describe("the repository of a reference", () => {
 
 describe("the repositories other projects have a login for", () => {
   const row = { id: "a1", image: null, composeFile: null, registryAuthEnc: null, pushToRegistry: false, pushImageName: null, registry: null };
-  const load = async (rows: object[], layers: { team?: object[]; project?: object[]; environment?: object[] } = {}) => {
+  const load = async (rows: object[], layers: { team?: object[]; project?: object[]; environment?: object[]; used?: (string | { projectId: string; repo: string })[] } = {}) => {
     const findMany = jest.fn().mockResolvedValue(rows);
     const layer = (v: object[] = []) => ({ findMany: jest.fn().mockResolvedValue(v) });
     const team = layer(layers.team);
+    const used = jest.fn().mockResolvedValue((layers.used ?? []).map((u) => (typeof u === "string" ? { projectId: null, repo: u } : u)));
     const crypto = { decrypt: (x: string) => { if (!x.startsWith("enc:")) throw new Error("unreadable"); return x.slice(4); } };
-    const prisma = { application: { findMany }, sharedVariable: team, projectVariable: layer(layers.project), environmentVariable: layer(layers.environment) };
-    return { repos: await loadForeignRepos(prisma as never, crypto, { environmentId: "e1" }), findMany, team };
+    const prisma = { application: { findMany }, sharedVariable: team, projectVariable: layer(layers.project), environmentVariable: layer(layers.environment), privateImage: { findMany: used } };
+    return { used, repos: await loadForeignRepos(prisma as never, crypto, { environmentId: "e1" }), findMany, team };
   };
 
   it("lists the images run with a login, those of a stack, and the pushed ones; official images are everybody's", async () => {
@@ -64,6 +65,26 @@ describe("the repositories other projects have a login for", () => {
     expect(repos).toEqual(["acme/web", "ghcr.io/acme/api", "ghcr.io/acme/flow", "ghcr.io/acme/shop/api", "u/tugra_p2"]);
     expect(imageRepo(registryImageRef(reg, { id: "p1", pushImageName: "shop/api" }, "v"))).toBe("ghcr.io/acme/shop/api");
     expect(findMany.mock.calls[0][0].where.environment).toEqual({ project: { environments: { none: { id: "e1" } } } });
+  });
+
+  it("adds what deploys of other projects really used: the base image of a Git app, an image of a compose file in a repository", async () => {
+    const git = { ...row, registryAuthEnc: "x" };
+    const { repos, used } = await load([git], { used: ["ghcr.io/acme/base", "acme/web", "nginx"] });
+    expect(repos).toEqual(["acme/web", "ghcr.io/acme/base"]);
+    // of other projects, and of projects that are gone
+    expect(used.mock.calls[0][0].where).toEqual({ OR: [{ projectId: null }, { project: { environments: { none: { id: "e1" } } } }] });
+    // a long list keeps the script of the deploy within its limit, the latest seen first
+    const many = await load([git], { used: Array.from({ length: 500 }, (_, i) => `ghcr.io/acme/${"x".repeat(80)}${i}`) });
+    expect(many.used.mock.calls[0][0]).toMatchObject({ orderBy: { seenAt: "desc" } });
+    expect(many.repos.join(" ").length).toBeLessThanOrEqual(16 * 1024);
+    expect(many.repos).toContain(`ghcr.io/acme/${"x".repeat(80)}0`);
+    // one project with many long names, all seen later, does not push out the names of another; a name two projects use counts once
+    const greedy = Array.from({ length: 100 }, (_, i) => ({ projectId: "p9", repo: `reg.example/${"y".repeat(230)}${i}` }));
+    const fair = await load([git], { used: [...greedy, { projectId: "p1", repo: "ghcr.io/acme/base" }, { projectId: "p1", repo: "acme/web" }, { projectId: "p2", repo: "acme/web" }] });
+    expect(fair.repos).toEqual(expect.arrayContaining(["ghcr.io/acme/base", "acme/web"]));
+    expect(fair.repos.filter((r) => r === "acme/web")).toHaveLength(1);
+    // an app from before the records exist closes nothing new
+    expect((await load([git])).repos).toEqual([]);
   });
 
   it("a name written with variables is read with the variables of that app, in the order a deploy uses", async () => {

@@ -21,7 +21,7 @@ import { adoptedRecheck, networkGrantSteps, type NetworkGrantRef } from "./netwo
 import type { ComposeCarry } from "./compose-carry";
 import type { ComposePolicyStance } from "./compose-policy-rules";
 import { pullOrLocalSteps } from "./image-fallback";
-import { appHasImage, isForeignPrivate } from "./private-images";
+import { appHasImage, isForeignPrivate, usedImageSteps } from "./private-images";
 import { createHash } from "node:crypto";
 import { DB_NET } from "../databases/database-script"; // single source for the managed-DB network name
 import { injectableBuildArgs, looksSensitiveKey } from "./build-args";
@@ -1407,7 +1407,7 @@ export function buildDirLockSteps(appId: string, bid: string, waitSec: number = 
     `  for lk in /etc/tugra/builds/${appId}-*.lock; do`,
     `    [ -e "$lk" ] || continue`,
     `    [ "$lk" = "$TUGRA_LK" ] && continue`,
-    `    ( flock -n 9 || exit 0; [ "$lk" -ef /proc/self/fd/9 ] || exit 0; b="\${lk%.lock}"; rm -rf "$b" "$b.Dockerfile" "$b.args.Dockerfile" "$b.args.Dockerfile.dockerignore" "$b.plan.json" "$b.plan.json.tmp" "$b.sources.json"; rm -f "$lk" ) 9>>"$lk" 2>/dev/null || true`,
+    `    ( flock -n 9 || exit 0; [ "$lk" -ef /proc/self/fd/9 ] || exit 0; b="\${lk%.lock}"; rm -rf "$b" "$b.Dockerfile" "$b.args.Dockerfile" "$b.args.Dockerfile.dockerignore" "$b.plan.json" "$b.plan.json.tmp" "$b.sources.json" "$b.sources.json.log"; rm -f "$lk" ) 9>>"$lk" 2>/dev/null || true`,
     `  done`,
     `fi`,
   ];
@@ -1431,7 +1431,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       `echo "TUGRA_COMMIT_MSG_B64=${Buffer.from(prebuilt.message ?? "", "utf8").toString("base64")}"`,
       `docker tag ${pre} ${tag}`,
       `docker rmi ${pre} >/dev/null 2>&1 || true`,
-      ...(app.registryPush ? [...stepMark(app.markNonce, "push"), ...buildRegistryPushSteps(tag, app.registryPush.tag, app.registryPush.auth, app.registryPush.alias)] : []),
+      ...pushSteps(app, tag),
       "else",
       `echo "TUGRA: the image built before the move is gone; building the pinned commit now"`,
       ...prepSteps(plain, version, noCache),
@@ -1592,6 +1592,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
           policy,
           foreignRepos: app.foreignImageRepos,
           login: registryLoginPrelude(app.registryAuth),
+          used: app,
         }) + inlineFail,
       );
       if (tidy) steps.push(`rm -f ${tidy}`);
@@ -1645,7 +1646,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `command -v pack >/dev/null 2>&1 || { curl -sSL https://github.com/buildpacks/pack/releases/download/v0.36.0/pack-v0.36.0-linux.tgz | tar -C ${BUILDER_TOOLS_DIR} -xz pack; }`,
         ...builderToolCheck("pack"),
         ...stepMark(app.markNonce, "build"),
-        ...buildpackImageSteps(pathWord(`${base}/project.toml`), app.foreignImageRepos, registryLoginPrelude(app.registryAuth)),
+        ...buildpackImageSteps(pathWord(`${base}/project.toml`), app.foreignImageRepos, registryLoginPrelude(app.registryAuth), app),
         `pack build ${tag} --path ${baseW} --builder heroku/builder:24 --pull-policy if-not-present${noCache ? " --clear-cache" : ""}${buildEnvFlagsC}`,
       );
     } else {
@@ -1688,13 +1689,14 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
           policy,
           foreignRepos: app.foreignImageRepos,
           login: registryLoginPrelude(app.registryAuth),
+          used: app,
         }),
         `rm -f ${plan} ${plan}.tmp`,
       );
     }
     steps.push(...login.close);
     // Push the freshly-built image to the team registry when requested.
-    if (app.registryPush) steps.push(...stepMark(app.markNonce, "push"), ...buildRegistryPushSteps(tag, app.registryPush.tag, app.registryPush.auth, app.registryPush.alias));
+    steps.push(...pushSteps(app, tag));
     // The image is built (and pushed); the clone is dead weight now. Reclaim the working tree + .git so a
     // build dir doesn't linger per GIT app between deploys (the next deploy re-clones anyway) or after an app
     // is deleted. Runs only on success — set -e aborts earlier on a build failure, leaving the tree to debug.
@@ -1714,9 +1716,21 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     `if [ -n "$TUGRA_D" ]; then echo "TUGRA_DIGEST=$TUGRA_D"; fi`,
     `docker tag ${shq(imageRef(app))} ${tag}`,
     ...registryLogoutSteps(app.registryAuth),
+    ...usedImageSteps(app, `printf '%s\\n' ${shq(imageRef(app))}`),
+    ...pushSteps(app, tag),
   ];
-  if (app.registryPush) imgSteps.push(...stepMark(app.markNonce, "push"), ...buildRegistryPushSteps(tag, app.registryPush.tag, app.registryPush.auth, app.registryPush.alias));
   return imgSteps;
+}
+
+/** The push of a fresh image to the team registry; its repository is the project's (see usedImageSteps). Nothing without one. */
+function pushSteps(app: AppSpec, tag: string): string[] {
+  const p = app.registryPush;
+  if (!p) return [];
+  return [
+    ...stepMark(app.markNonce, "push"),
+    ...buildRegistryPushSteps(tag, p.tag, p.auth, p.alias),
+    ...usedImageSteps({ registryAuth: p.auth, markNonce: app.markNonce }, `printf '%s\\n' ${shq(p.tag)}`),
+  ];
 }
 
 /** Login to a private registry into an isolated DOCKER_CONFIG ($sd), password via stdin. */

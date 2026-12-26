@@ -16,6 +16,20 @@ describe("the source policy", () => {
     for (const n of ["ghcr.io/acme/api:*", "ghcr.io/acme/api@*", "docker.io/acme/web:*", "docker.io/acme/web@*"]) expect(deny).toContain(`docker-image://${n}`);
     expect(buildSourcePolicy("a1", [])).toBe(buildSourcePolicy("a1"));
   });
+  it("is written as that very text, with each repository once in the script however long the list is", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tugra-policy-"));
+    try {
+      const file = join(dir, "p.json");
+      for (const repos of [[], REPOS, Array.from({ length: 400 }, (_, i) => `ghcr.io/acme/image-number-${i}`)]) {
+        const script = buildPolicyWriteSteps("a1", file, repos).join("\n");
+        expect(spawnSync("bash", ["-s"], { input: `set -e\n${script}`, encoding: "utf8" }).status).toBe(0);
+        expect(readFileSync(file, "utf8")).toBe(buildSourcePolicy("a1", repos));
+        for (const r of repos) expect(script.split(r === "acme/web" ? "docker.io/acme/web" : `'${r}'`)).toHaveLength(2);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 // Fake docker: `build` needs the images in USES, one after the other, each only when the last rule of the policy that names it allows it. `pull` needs the login of
@@ -236,7 +250,7 @@ describe("a build that uses such an image (real bash + fake docker)", () => {
     expect(git({ buildType: "NIXPACKS", foreignImageRepos: REPOS })).toMatch(/nixpacks build [\s\S]*due to policy/);
     expect(git({ buildType: "HEROKU", foreignImageRepos: REPOS })).toMatch(/project[.]toml[\s\S]*ghcr.io[/]acme[/]api[\s\S]*\npack build /);
     for (const buildType of ["NIXPACKS", "HEROKU"] as const) expect(git({ buildType, foreignImageRepos: [] })).toBe(git({ buildType }));
-    for (const buildType of ["STATIC", "NIXPACKS"]) expect([buildType, git({ buildType: buildType as AppSpec["buildType"], foreignImageRepos: REPOS }).includes("docker-image://ghcr.io/acme/api:*")]).toEqual([buildType, true]);
+    for (const buildType of ["STATIC", "NIXPACKS"]) expect([buildType, git({ buildType: buildType as AppSpec["buildType"], foreignImageRepos: REPOS }).includes("for TUGRA_R in 'ghcr.io/acme/api' 'docker.io/acme/web'; do printf")]).toEqual([buildType, true]);
     const compose = (repos?: string[]) => composeImagesSteps((g = "") => `docker compose ${g}`, { forced: false, build: { app: { id: "a1" }, policy, cmd: (g = "") => `docker compose ${g}` }, foreign: { project: "tugra_a1", repos } }).join("\n");
     expect(compose(REPOS)).toContain("due to policy");
     expect(compose([])).toBe(compose());

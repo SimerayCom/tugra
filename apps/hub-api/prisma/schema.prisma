@@ -365,9 +365,22 @@ model Project {
   icon          ProjectIcon?
   environments  Environment[]
   variables     ProjectVariable[]
+  privateImages PrivateImage[]
   createdAt     DateTime      @default(now())
 
   @@index([teamId])
+}
+
+// A repository an app of the project got an image from with its own registry login. A copy may stand on a server long after the app
+// dropped the login, took another image or was deleted, so the row outlives the app, and the project too (projectId null then).
+model PrivateImage {
+  id        String   @id @default(cuid())
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  projectId String?
+  repo      String // one spelling per repository, as imageRepo() writes it (deploy/private-images.ts)
+  seenAt    DateTime @default(now())
+
+  @@unique([projectId, repo])
 }
 
 // A project's custom icon (square PNG), kept off the Project row (Project.iconUpdatedAt is the marker).
