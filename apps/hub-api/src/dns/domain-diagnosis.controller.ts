@@ -32,6 +32,7 @@ export class DomainDiagnosisController {
   /** Ask Let's Encrypt for the domain's certificate again. When its limits leave no room, nothing is asked and `nextAttemptAt` says when it can be. */
   @Post("retry-certificate")
   @HttpCode(200)
+  @RequireScopes("write")
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiZodBody(DomainNameSchema)
   @ApiZodResponse(RetryCertificateSchema)
