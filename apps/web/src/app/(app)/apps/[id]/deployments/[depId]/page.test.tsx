@@ -117,6 +117,22 @@ describe("DeploymentDetailPage", () => {
     expect(fact("Starting and switching")).toBe("2s");
   });
 
+  it("shows where the time went, and nothing for a deployment that was not measured", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ stageTimings: { v: 1, ms: { build: 62000, soak: 30000 }, build: { steps: 5, cached: 3, installMs: 40000, exportMs: null } } }));
+    const { unmount } = wrap();
+    const list = await screen.findByRole("list", { name: "Time per stage" });
+    expect(list.textContent).toContain("Building the image1m 2s");
+    expect(list.textContent).toContain("3 of 5 steps from the cache · packages 40s");
+    expect(list.textContent).toContain("Watching the new version30s");
+    expect(list.textContent).not.toContain("Pulling images");
+    unmount();
+    qc.clear();
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep());
+    wrap();
+    expect(await screen.findByText("fix checkout")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Time per stage" })).toBeNull();
+  });
+
   it("renders env flag changes with a readable label and token chips, and a build-env change with the secret placeholder", async () => {
     vi.spyOn(api, "getDeployment").mockResolvedValue(
       dep({

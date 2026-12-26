@@ -16,6 +16,7 @@ import { gitWebUrls } from "../../../../lib/git-web-url";
 import { collapseCarriageReturns, summarizeDeployLog } from "../../../../lib/log-lines";
 import { TERMINAL_PRE_STYLE } from "../../../../lib/terminal-theme";
 import type { Application, DeploymentDetail } from "../../../../lib/types";
+import { StageTimings } from "./stage-timings";
 import { ROLLOUT_KNOWN, TRIGGER_KNOWN, formatDuration, rolloutColor } from "./app-detail-shared";
 
 const label: React.CSSProperties = { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 };
@@ -193,6 +194,8 @@ export function DeploymentDetailView({
           })}
         </ol>
       </div>
+
+      <StageTimings timings={d.stageTimings} heading={label} />
 
       {/* Facts grid */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 190px), 1fr))", gap: 14, paddingBottom: 14, marginBottom: 14, borderBottom: "1px solid var(--c-bd)" }}>

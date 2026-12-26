@@ -1,4 +1,19 @@
 {
+  "depStages": {
+    "title": "Aşama süreleri",
+    "source": "Kaynak kodu alma",
+    "pull": "İmajları indirme",
+    "build": "İmajı derleme",
+    "push": "İmajı gönderme",
+    "hook": "Dağıtım öncesi komut",
+    "start": "Yeni sürümü başlatma",
+    "health": "Sağlık kontrolü",
+    "cutover": "Trafiği yeni sürüme geçirme",
+    "soak": "Yeni sürümü izleme",
+    "cache": "{steps} adımın {cached} tanesi önbellekten",
+    "install": "paketler {time}",
+    "export": "imajı yazma {time}"
+  },
   "regLogin": {
     "title": "Kayıt deposu girişi",
     "hint_build": "Derleme özel bir temel imajla başlıyorsa gerekir. Giriş yalnız imaj derlenirken kullanılır. Pull request önizlemeleri bu giriş olmadan derlenir.",

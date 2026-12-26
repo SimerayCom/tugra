@@ -2,6 +2,7 @@ import { z } from "zod";
 import { asBuildWait } from "./build-slots";
 import type { Deployment } from "@prisma/client";
 import { diffSnapshots, type ConfigSnapshot } from "../deploy/config-snapshot";
+import { asStageTimings } from "../deploy/stage-timings";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
 
 /**
@@ -112,7 +113,7 @@ export function rollbackSourceKind(
  */
 export const PUBLIC_DEPLOYMENT_FIELDS = [
   "id", "appId", "status", "kind", "logs", "exitCode", "imageTag", "registryImage", "imageDigest", "durationMs", "runServerId", "trigger", "noCache",
-  "requestedBy", "startedAt", "commitSha", "commitMessage", "treeSha", "idempotencyKey", "buildPeakBytes", "imageBytes", "failureReason", "failureEvidence", "createdAt", "buildFinishedAt",
+  "requestedBy", "startedAt", "commitSha", "commitMessage", "treeSha", "idempotencyKey", "buildPeakBytes", "imageBytes", "failureReason", "failureEvidence", "createdAt", "buildFinishedAt", "stageTimings",
 ] as const;
 
 /** A deployment row reduced to {@link PUBLIC_DEPLOYMENT_FIELDS}: what every endpoint that returns a deployment row (deploy, an idempotent replay,
@@ -149,6 +150,7 @@ export function toDeploymentRow(d: Deployment, opts: DeploymentRowOpts) {
     buildPeakBytes: d.buildPeakBytes ?? null,
     imageBytes: d.imageBytes ?? null,
     buildFinishedAt: d.buildFinishedAt ?? null,
+    stageTimings: asStageTimings(d.stageTimings),
     failureReason: d.failureReason ?? null,
     failureEvidence: d.failureEvidence ?? null,
     waitReason: d.status === "QUEUED" ? asBuildWait((d as { waitReason?: unknown }).waitReason) : null,
@@ -185,6 +187,25 @@ export const DeploymentRowSchema = z.object({
   startedAt: z.string().datetime().nullable(),
   /** When the image build was over and the switch to the new version began; null = nothing was built, the build did not finish, or it is not known. */
   buildFinishedAt: z.string().datetime().nullable(),
+  /** How long each stage took, in milliseconds (a stage that did not run, or whose end is not known, is absent); null = not measured. */
+  stageTimings: z
+    .object({
+      v: z.literal(1),
+      ms: z.object({
+        source: z.number().optional(),
+        pull: z.number().optional(),
+        build: z.number().optional(),
+        push: z.number().optional(),
+        hook: z.number().optional(),
+        start: z.number().optional(),
+        health: z.number().optional(),
+        cutover: z.number().optional(),
+        soak: z.number().optional(),
+      }),
+      /** What BuildKit said: Dockerfile steps, how many came from the cache, time in installing packages and in writing the image. */
+      build: z.object({ steps: z.number().int(), cached: z.number().int(), installMs: z.number().nullable(), exportMs: z.number().nullable() }).nullable(),
+    })
+    .nullable(),
   commitSha: z.string().nullable(),
   commitMessage: z.string().nullable(),
   idempotencyKey: z.string().nullable(),

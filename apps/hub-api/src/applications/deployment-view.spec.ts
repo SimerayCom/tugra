@@ -49,6 +49,14 @@ describe("deployment-view helpers", () => {
     expect(row({}).buildFinishedAt).toBeNull();
   });
 
+  it("a row says how long each stage took, null for an older one", () => {
+    const t = { v: 1, ms: { build: 60000, health: 10000 }, build: { steps: 5, cached: 3, installMs: 4000, exportMs: null } };
+    const row = (over: object) => toDeploymentRow(base(over as never), { isCompose: false, prevSnapshot: null });
+    expect(row({ stageTimings: t }).stageTimings).toEqual(t);
+    expect(DeploymentRowSchema.shape.stageTimings.safeParse(row({ stageTimings: t }).stageTimings).success).toBe(true);
+    expect(row({}).stageTimings).toBeNull();
+  });
+
   it("finishedAtOf = (startedAt ?? createdAt) + durationMs; null while queued/running or without a duration", () => {
     expect(finishedAtOf(base())?.toISOString()).toBe("2026-11-14T10:00:05.000Z");
     expect(finishedAtOf(base({ startedAt: null }))?.toISOString()).toBe("2026-11-14T10:00:04.000Z");

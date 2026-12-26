@@ -8556,6 +8556,17 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       expect(String(data.logs)).toContain(`TUGRA_FAILURE=build_oom:${NONCE}`); // the stored log carries it too, though the head was cut
     });
 
+    it("records how long the stages took from the servers' own clocks", async () => {
+      const NONCE = "0123456789abcdef0123456789abcdef";
+      const f = fx();
+      const output = `TUGRA_STEP=start:${NONCE}:1700000000\nTUGRA_STEP=health:${NONCE}:1700000004\nTUGRA_STAGE=cutover:${NONCE}:1700000014\n`;
+      await f.svc.finalizeAdopted(row({ dispatchPlan: { ...plan, markNonce: NONCE, buildLogHead: `TUGRA_STEP=build:${NONCE}:1766780000\nTUGRA_STEP=push:${NONCE}:1766780060` } }), { exitCode: 0, output, killed: false });
+      expect((f.updateMany.mock.calls[0][0] as { data: Record<string, unknown> }).data.stageTimings).toEqual({ v: 1, ms: { build: 60000, start: 4000, health: 10000 }, build: null });
+      const older = fx();
+      await older.svc.finalizeAdopted(row(), { exitCode: 0, output: "ok", killed: false });
+      expect((older.updateMany.mock.calls[0][0] as { data: Record<string, unknown> }).data).not.toHaveProperty("stageTimings");
+    });
+
     it("reads why it failed from the step the output stopped in, and names nothing when the script did not end by itself", async () => {
       const NONCE = "0123456789abcdef0123456789abcdef";
       const output = `TUGRA_STEP=source:${NONCE}\nfatal: Remote branch nope not found in upstream origin\n`;

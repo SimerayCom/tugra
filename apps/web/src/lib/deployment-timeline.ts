@@ -1,4 +1,4 @@
-import type { Deployment, DeploymentDetail } from "./types";
+import { DEPLOYMENT_STAGES, type Deployment, type DeploymentDetail, type DeploymentStage, type DeploymentStageTimings } from "./types";
 
 export type TimelineStepKey = "queued" | "started" | "built" | "finished";
 export type TimelineStepState = "done" | "active" | "pending" | "skipped";
@@ -22,6 +22,16 @@ export interface DeploymentTimeline {
   rolloutMs: number | null;
   /** From the moment it was asked for to the end (queue wait + run); null until both are known. */
   totalMs: number | null;
+}
+
+/** The measured stages in the order they run, each with its share of the longest one (at least 1, so a short stage still shows). */
+export function stageRows(t: DeploymentStageTimings | null | undefined): { stage: DeploymentStage; ms: number; percent: number }[] {
+  const rows = DEPLOYMENT_STAGES.flatMap((stage) => {
+    const ms = t?.ms?.[stage];
+    return typeof ms === "number" ? [{ stage, ms }] : [];
+  });
+  const longest = Math.max(1, ...rows.map((r) => r.ms));
+  return rows.map((r) => ({ ...r, percent: Math.max(1, Math.round((r.ms / longest) * 100)) }));
 }
 
 const TERMINAL = new Set(["SUCCESS", "FAILED", "CANCELLED"]);

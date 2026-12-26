@@ -2802,6 +2802,7 @@ export interface Deployment {
   createdAt: string;
   startedAt?: string | null; // QUEUED → RUNNING moment; null while queued
   buildFinishedAt?: string | null; // the image build was over; null when nothing was built or it is not known
+  stageTimings?: DeploymentStageTimings | null; // how long each stage took; null when it was not measured (or an older hub)
   noCache?: boolean;
   /** QUEUED only: why the build waits (null = it does not, or an older hub). */
   waitReason?: BuildWait | null;
@@ -2815,6 +2816,16 @@ export interface Deployment {
   rollout?: string | null;
   /** The row has a persisted log (a slim list row carries logs: null even when true). */
   hasLogs?: boolean;
+}
+
+/** The stages of a deployment, in the order they run. */
+export const DEPLOYMENT_STAGES = ["source", "pull", "build", "push", "hook", "start", "health", "cutover", "soak"] as const;
+export type DeploymentStage = (typeof DEPLOYMENT_STAGES)[number];
+export interface DeploymentStageTimings {
+  v: 1;
+  ms: Partial<Record<DeploymentStage, number>>;
+  /** What BuildKit said about the build: Dockerfile steps, how many came from the cache, time in installing packages and in writing the image. */
+  build: { steps: number; cached: number; installMs: number | null; exportMs: number | null } | null;
 }
 
 /** A deployment the log search names. */

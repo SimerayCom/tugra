@@ -15,6 +15,7 @@ import { netRawFlags } from "./net-raw";
 import { SECRETS_ID_ARG, SECRET_ARG_FLAGS, isSecretBuildVar, secretMountSteps, secretsCacheId } from "./build-secret-args";
 import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce, stableCgroupName } from "./build-cap";
 import { stepMark } from "./failure-reason";
+import { stageMark } from "./stage-timings";
 import { healthAnswerLines, steadyTest } from "./health-answer";
 import { diagnoseCall, diagnoseFunction } from "./health-diagnosis";
 import { adoptedRecheck, networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
@@ -2770,6 +2771,7 @@ export function buildRollingDeployScript(
       ...head,
       `if [ "$healthy" = 1 ]; then`,
       ...aliasAttachLines(app, rollout, `docker rm -f ${rollout} 2>/dev/null || true; echo "TUGRA_ROLLOUT: alias_failed"; exit 3`),
+      ...stageMark(app.markNonce, "cutover").map((l) => `  ${l}`),
       ...drainLines("  "),
       ...(graceN ? [`  docker stop -t ${graceN} ${canonical} 2>/dev/null || true`] : []),
       `  docker rm -f ${canonical} 2>/dev/null || true`,
@@ -2802,6 +2804,7 @@ export function buildRollingDeployScript(
     ...head,
     `if [ "$healthy" = 1 ]; then`,
     ...aliasAttachLines(app, rollout, `docker rm -f ${rollout} 2>/dev/null || true; echo "TUGRA_ROLLOUT: alias_failed"; exit 3`),
+    ...stageMark(app.markNonce, "cutover").map((l) => `  ${l}`),
     ...drainLines("  "),
     // RETENTION: keep the OLD container (renamed __prev, stopped) through the soak window instead of
     // destroying it, so an instant auto-revert is possible if the new version breaks after cutover.
@@ -2814,6 +2817,7 @@ export function buildRollingDeployScript(
     ...cutover,
     // POST-CUTOVER SOAK: re-probe the now-live canonical container; a SUSTAINED failure reverts to __prev.
     `  if [ "$had_prev" = 1 ]; then`,
+    ...stageMark(app.markNonce, "soak").map((l) => `    ${l}`),
     soakRetries(soak) >= SOAK_FAIL_THRESHOLD
       ? `    echo "TUGRA: post-cutover soak: watching the new version for ${soak.windowSec}s; reverting automatically after ${SOAK_FAIL_THRESHOLD} consecutive failed checks"`
       : `    echo "TUGRA: post-cutover soak: watching the new version for ${soak.windowSec}s; this window is too short to trigger a revert"`,

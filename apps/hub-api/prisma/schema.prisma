@@ -2267,6 +2267,7 @@ model Deployment {
   phase          String? // "CLAIMED" (pre-dispatch) | "PREPARING" (swarm only: build/inspect running, nothing live touched yet — a hub restart safely re-queues it) | "DISPATCHED" (main deploy command on the agent) | "RECOVERING" (owner lost; adopt on reconnect)
   buildPeakBytes Float?  // peak memory of this deploy's image build (its own cgroup's memory.peak); sizes the next build of the app
   imageBytes     Float?  // size of the image this deploy built; sizes the disk the next build needs
+  stageTimings   Json?   // how long each stage of this deploy took (deploy/stage-timings.ts StageTimings); null = not measured
   failureReason  String? // machine-readable why a FAILED deploy failed (deploy/build-cap.ts FAILURE_REASONS, e.g. "build_oom"); null = not known
   failureEvidence String? // what the host saw during a FAILED build without proving it is why it failed (deploy/build-cap.ts FAILURE_EVIDENCE, e.g. "oom_kill"); null = nothing
   inputFingerprint String? // SHA-256 of everything a deploy was built and run from but the git tree (deploy/input-fingerprint.ts); null = unknown (older rows, rollbacks, moves): a push never skips against it

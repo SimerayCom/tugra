@@ -215,6 +215,7 @@ import { loadForeignRepos, rememberUsedImage, usedImageReader, type UsedImage } 
 import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
 import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
+import { stageTimingsOf, type StageTimings } from "../deploy/stage-timings";
 import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../deploy/failure-reason";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, loadBuildMemoryLimit, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
@@ -2968,6 +2969,12 @@ export class ApplicationsService {
     return healthAnswerRecord(this.deployLogs.marks?.(app.id)?.healthAnswer ?? parseHealthAnswer(output, nonce), !!app.healthSilentAt);
   }
 
+  /** How long each stage of this deploy took, as row data: from the live stream, or what `known` says. */
+  private stageData(appId: string, known?: StageTimings | null): { stageTimings?: Prisma.InputJsonValue } {
+    const t = known === undefined ? this.deployLogs.stages?.(appId) : known;
+    return t ? { stageTimings: t as unknown as Prisma.InputJsonValue } : {};
+  }
+
   /** The build guard's measurements of this deploy as row data: from the live stream, else from the (head of the) output. */
   private buildMarksData(appId: string, output: string): { buildPeakBytes?: number; imageBytes?: number } {
     const live = this.deployLogs.marks?.(appId) ?? { buildPeakBytes: null, imageBytes: null };
@@ -3403,6 +3410,7 @@ export class ApplicationsService {
             treeSha: sc ? parseTree(sd.output, markNonce) : null,
             inputFingerprint: ok ? inputFingerprint : null,
             ...(ok ? { liveAt: new Date() } : {}),
+            ...this.stageData(app.id),
             ...this.finishStamp(dep),
           },
         });
@@ -3603,6 +3611,7 @@ export class ApplicationsService {
             status: "CANCELLED",
             logs: `${(buildLog ? `${buildLog}\n${r.output}` : r.output)}\nCancelled by user${settled}`.slice(0, 65536),
             exitCode: r.exitCode,
+            ...this.stageData(app.id),
             ...this.finishStamp(dep),
           },
         });
@@ -3670,6 +3679,7 @@ export class ApplicationsService {
           ...(ok ? { liveAt: new Date() } : {}),
           // what the build guard measured (live stream: the agent's own result keeps only the head of a long build): sizes the next build
           ...this.buildMarksData(app.id, combinedOutput),
+          ...this.stageData(app.id),
           ...this.finishStamp(dep),
         },
       });
@@ -3750,6 +3760,7 @@ export class ApplicationsService {
           data: {
             status: "CANCELLED",
             logs: `${e instanceof Error ? e.message : "cancelled"}\nCancelled by user`.slice(0, 65536),
+            ...this.stageData(app.id),
             commitSha: cc?.sha ?? null,
             commitMessage: cc?.message ?? null,
             ...this.finishStamp(dep),
@@ -3768,6 +3779,7 @@ export class ApplicationsService {
             failureReason: failure.reason,
             failureEvidence: failure.evidence,
             ...(e instanceof BuildFailedError ? { exitCode: e.exitCode } : {}),
+            ...this.stageData(app.id),
             commitSha: cc?.sha ?? null,
             commitMessage: cc?.message ?? null,
             ...this.finishStamp(dep),
@@ -3863,6 +3875,7 @@ export class ApplicationsService {
         treeSha: cc ? parseTree(fullOutput, plan.markNonce) : null,
         inputFingerprint: ok ? plan.inputFingerprint ?? null : null,
         ...(ok ? { liveAt: new Date() } : {}),
+        ...this.stageData(app.id, stageTimingsOf([plan.buildLogHead, result.output], plan.markNonce)), // the hub was away: the servers' own clocks say
         ...this.finishStamp(dep),
         ...clear,
       },

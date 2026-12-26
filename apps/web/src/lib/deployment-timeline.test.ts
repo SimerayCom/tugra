@@ -1,5 +1,17 @@
 import { describe, it, expect } from "vitest";
-import { buildTimeline } from "./deployment-timeline";
+import { buildTimeline, stageRows } from "./deployment-timeline";
+
+describe("stageRows", () => {
+  it("keeps the order the stages run in, with each one's share of the longest", () => {
+    expect(stageRows({ v: 1, ms: { soak: 30000, build: 60000, source: 100 }, build: null })).toEqual([
+      { stage: "source", ms: 100, percent: 1 },
+      { stage: "build", ms: 60000, percent: 100 },
+      { stage: "soak", ms: 30000, percent: 50 },
+    ]);
+    expect(stageRows({ v: 1, ms: { pull: 0 }, build: null })).toEqual([{ stage: "pull", ms: 0, percent: 1 }]);
+    expect(stageRows(null)).toEqual([]);
+  });
+});
 
 describe("buildTimeline", () => {
   const base = { status: "SUCCESS" as const, createdAt: "2026-11-14T10:00:00.000Z", startedAt: "2026-11-14T10:00:02.000Z", durationMs: 8000, finishedAt: "2026-11-14T10:00:10.000Z" };

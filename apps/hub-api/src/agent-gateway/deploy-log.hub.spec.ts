@@ -243,6 +243,27 @@ describe("DeployLogHub", () => {
     expect(seen).toHaveLength(100);
   });
 
+  it("measures the stages of a deploy however long its log gets", () => {
+    const NONCE = "0123456789abcdef0123456789abcdef";
+    const clock = jest.spyOn(Date, "now");
+    const hub = new DeployLogHub();
+    const at = (s: number, chunk: string) => {
+      clock.mockReturnValue(1_766_780_000_000 + s * 1000);
+      hub.push("a", chunk);
+    };
+    hub.begin("a", NONCE);
+    expect(hub.stages("a")).toBeNull();
+    at(0, `TUGRA_STEP=source:${NONCE}\nTUGRA_STEP=bui`);
+    at(3, `ld:${NONCE}:1766780003.5\n#4 [1/2] RUN npm ci\n`);
+    at(4, "#4 0.1 noise\n".repeat(20000)); // far beyond the 64 KiB that are kept
+    at(40, "#4 DONE 36.0s\n");
+    at(41, `TUGRA_STEP=start:${NONCE}\n`);
+    clock.mockReturnValue(1_766_780_050_000);
+    expect(hub.stages("a")).toEqual({ v: 1, ms: { source: 3000, build: 38000, start: 9000 }, build: { steps: 1, cached: 0, installMs: 36000, exportMs: null } });
+    expect(hub.stages("b")).toBeNull();
+    clock.mockRestore();
+  });
+
   describe("the end of the stream", () => {
     const N = "0123456789abcdef0123456789abcdef";
     it("keeps the last lines and the step they belong to, however the chunks are cut", () => {
