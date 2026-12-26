@@ -1,4 +1,4 @@
-import { CreateAppSchema, EnvRecordSchema, SetEnvSchema, SetAutoDeploySchema, SetImageUpdateCheckSchema, SetContainerPortSchema, SetDeploySettingsSchema, SetExtraPortsSchema, SetBasicAuthSchema, SetBuildSchema, SetConfigMountContentSchema, SetContainerCommandSchema, SetDeployHooksSchema, SetDomainOptionsSchema, SetExtraDomainsSchema, SetHealthCheckSchema, SetLimitsSchema, SetRedirectsSchema, SetNetworksSchema, SetRestartPolicySchema, SetServiceDomainsSchema, SetSourceSchema, SetWatchPathsSchema } from "./dto";
+import { CreateAppSchema, EnvRecordSchema, SetEnvSchema, SetAutoDeploySchema, SetImageUpdateCheckSchema, SetContainerPortSchema, SetDeploySettingsSchema, SetExtraPortsSchema, SetBasicAuthSchema, SetBuildSchema, SetConfigMountContentSchema, SetContainerCommandSchema, SetCredentialsSchema, SetDeployHooksSchema, SetDomainOptionsSchema, SetExtraDomainsSchema, SetHealthCheckSchema, SetLimitsSchema, SetRedirectsSchema, SetNetworksSchema, SetRestartPolicySchema, SetServiceDomainsSchema, SetSourceSchema, SetWatchPathsSchema } from "./dto";
 
 describe("SetDeploySettingsSchema — post-cutover soak", () => {
   it("accepts a soak window in 0..600 (0 = off), on its own or with other fields", () => {
@@ -10,6 +10,14 @@ describe("SetDeploySettingsSchema — post-cutover soak", () => {
     expect(SetDeploySettingsSchema.safeParse({ postCutoverSoakSec: -1 }).success).toBe(false);
     expect(SetDeploySettingsSchema.safeParse({ postCutoverSoakSec: 601 }).success).toBe(false);
     expect(SetDeploySettingsSchema.safeParse({ postCutoverSoakSec: 1.5 }).success).toBe(false);
+  });
+});
+
+describe("SetCredentialsSchema — registry login", () => {
+  const ok = (registry: unknown) => SetCredentialsSchema.safeParse({ registry }).success;
+  it("is a team registry, a login written by hand, or null to remove it", () => {
+    for (const good of [{ registryId: "r1" }, { user: "u", token: "t" }, { url: "ghcr.io", user: "u", token: "t" }, null]) expect(ok(good)).toBe(true);
+    for (const bad of [{}, { registryId: "" }, { user: "u" }, { user: "u", token: "" }, "r1"]) expect(ok(bad)).toBe(false);
   });
 });
 

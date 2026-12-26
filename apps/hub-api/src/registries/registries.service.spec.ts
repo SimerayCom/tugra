@@ -59,6 +59,31 @@ describe("RegistriesService", () => {
     expect(update.mock.calls[1][0].data.passwordEnc).toBe("enc(new)");
   });
 
+  it("a new password reaches the apps that pull with this registry's login, and no other app", async () => {
+    const login = (l: object) => `enc(${JSON.stringify(l)})`;
+    const old = { id: "r1", teamId: "t1", url: "ghcr.io", username: "bot", passwordEnc: "enc(old-pw)" };
+    const update = jest.fn().mockImplementation(({ data }) => Promise.resolve({ ...old, ...data, name: "n", type: "ghcr", imagePrefix: null, createdAt: new Date() }));
+    const application = {
+      findMany: jest.fn().mockResolvedValue([
+        { id: "same", registryAuthEnc: login({ url: "ghcr.io", user: "bot", token: "old-pw" }) },
+        { id: "other-password", registryAuthEnc: login({ url: "ghcr.io", user: "bot", token: "mine" }) },
+        { id: "other-host", registryAuthEnc: login({ user: "bot", token: "old-pw" }) },
+        { id: "unreadable", registryAuthEnc: "???" },
+      ]),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    };
+    const $transaction = jest.fn().mockImplementation((ops: Promise<unknown>[]) => Promise.all(ops));
+    const svc = make({ registry: { findUnique: jest.fn().mockResolvedValue(old), update }, application, $transaction } as unknown as PrismaService, { requirePermission: jest.fn().mockResolvedValue(undefined) });
+    await svc.update("u1", "r1", { name: "renamed" });
+    await svc.update("u1", "r1", { url: "new.example.com", password: "new-pw" }); // its apps' images are still on the old host
+    expect(application.updateMany).not.toHaveBeenCalled();
+    await svc.update("u1", "r1", { username: "bot2", password: "new-pw" });
+    expect(application.findMany.mock.calls[0][0].where).toEqual({ teamId: "t1", registryAuthEnc: { not: null } });
+    expect(application.updateMany).toHaveBeenCalledTimes(1);
+    expect($transaction).toHaveBeenCalledTimes(1); // the registry and its apps change together
+    expect(application.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: { in: ["same"] }, registryAuthEnc: { in: [login({ url: "ghcr.io", user: "bot", token: "old-pw" })] } }, data: { registryAuthEnc: login({ url: "ghcr.io", user: "bot2", token: "new-pw" }), imageCheckError: null } });
+  });
+
   it("rejects a URL/username change without a new password (credential-exfil guard), allows it with one", async () => {
     const update = jest.fn().mockResolvedValue({ id: "r1", name: "n", teamId: "t1", type: "generic", url: "new.example.com", username: "u", imagePrefix: null, createdAt: new Date() });
     const prisma = {

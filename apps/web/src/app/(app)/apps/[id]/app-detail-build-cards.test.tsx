@@ -686,7 +686,7 @@ describe("CredentialsCard — deploy key feedback", () => {
       </QueryClientProvider>,
     );
   const card = () => (
-    <CredentialsCard id="a1" source="GIT" gitUrl="git@github.com:o/r.git" composePath={null} hasGitToken={false} hasGitSshKey gitSshPublicKey="ssh-ed25519 AAAA" registryUrl={null} registryUser={null} />
+    <CredentialsCard id="a1" teamId="t1" source="GIT" gitUrl="git@github.com:o/r.git" composePath={null} hasGitToken={false} hasGitSshKey gitSshPublicKey="ssh-ed25519 AAAA" registryUrl={null} registryUser={null} />
   );
   let toasts: string[];
   let off: () => void;
@@ -717,6 +717,63 @@ describe("CredentialsCard — deploy key feedback", () => {
     expect(rm).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(rm).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("CredentialsCard — registry login", () => {
+  const reg = (id: string, name: string, teamId = "t1") => ({ id, name, teamId, type: "ghcr", url: "ghcr.io", username: "bot", imagePrefix: null, createdAt: "", canWrite: true });
+  const show = (over: Partial<React.ComponentProps<typeof CredentialsCard>> = {}) =>
+    wrap(
+      <ConfirmProvider>
+        <CredentialsCard id="a1" teamId="t1" source="GIT" gitUrl="https://github.com/o/r.git" composePath={null} hasGitToken={false} hasGitSshKey={false} gitSshPublicKey={null} registryUrl={null} registryUser={null} {...over} />
+      </ConfirmProvider>,
+    );
+  const use = () => screen.getByRole("button", { name: "Use this login" }) as HTMLButtonElement;
+
+  it.each([
+    ["a Git app", {}, /base image/, true],
+    ["a compose app from a repository", { source: "COMPOSE", composePath: "compose.yml" }, /compose file/, true],
+    ["a pasted compose app", { source: "COMPOSE", gitUrl: null }, /compose file/, false],
+    ["a Dockerfile app", { gitUrl: null }, /base image/, false],
+    ["an image app", { source: "IMAGE", gitUrl: null }, /private image/, false],
+  ] as const)("%s takes one of the team's registries, and only the choice is sent", async (_n, over, hint, git) => {
+    vi.spyOn(api, "listRegistries").mockResolvedValue([reg("r1", "Company"), reg("r2", "Other team", "t2")] as never);
+    const set = vi.spyOn(api, "setAppCredentials").mockResolvedValue({ ok: true });
+    show(over);
+    expect(screen.getByText(hint)).toBeTruthy();
+    expect(!!screen.queryByLabelText("Git access token (PAT)")).toBe(git);
+    const which = await screen.findByLabelText("Login to use");
+    expect(screen.queryByText(/Other team/)).toBeNull();
+    expect(use().disabled).toBe(true);
+    expect(screen.queryByLabelText("Registry token / password")).toBeNull();
+    fireEvent.change(which, { target: { value: "r1" } });
+    fireEvent.click(use());
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { registry: { registryId: "r1" } }));
+  });
+
+  it("a login can be written by hand, and one without a password is not sent", async () => {
+    vi.spyOn(api, "listRegistries").mockResolvedValue([]);
+    const set = vi.spyOn(api, "setAppCredentials").mockResolvedValue({ ok: true });
+    show({ registryUrl: "ghcr.io", registryUser: "bot" });
+    expect(screen.getByText("Images are pulled from ghcr.io as bot.")).toBeTruthy();
+    fireEvent.change(await screen.findByLabelText("Registry username"), { target: { value: "me" } });
+    expect(use().disabled).toBe(true); // an empty password never clears the stored login
+    fireEvent.change(screen.getByLabelText("Registry token / password"), { target: { value: "pw-1" } });
+    fireEvent.click(use());
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { registry: { url: undefined, user: "me", token: "pw-1" } }));
+    await waitFor(() => expect((screen.getByLabelText("Registry token / password") as HTMLInputElement).value).toBe(""));
+  });
+
+  it("the login goes only with Remove, after a question", async () => {
+    vi.spyOn(api, "listRegistries").mockResolvedValue([]);
+    const set = vi.spyOn(api, "setAppCredentials").mockResolvedValue({ ok: true });
+    show({ registryUser: "bot" });
+    expect(screen.getByText("Images are pulled from Docker Hub as bot.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove login" }));
+    expect(await screen.findByText(/can no longer pull private images/)).toBeTruthy();
+    expect(set).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { registry: null }));
   });
 });
 

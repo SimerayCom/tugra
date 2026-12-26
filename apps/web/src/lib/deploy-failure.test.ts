@@ -33,11 +33,8 @@ describe("the failure box", () => {
     expect(failureFix("health_check", { ...git, source: "COMPOSE" })?.labelKey).toBe("apps.depFix_compose");
     expect(failureFix("health_check", { ...git, source: "COMPOSE", composePath: "c.yml" })).toBeNull();
     expect(failureFix("port_problem", { ...git, isPreview: true })).toBeNull();
-    // the login fields exist where an image or a compose file is entered by hand
-    expect(failureFix("registry_login", { ...git, source: "IMAGE" })?.href).toBe("/apps/a1?section=build");
-    expect(failureFix("registry_login", { ...git, source: "COMPOSE" })?.href).toBe("/apps/a1?section=build");
-    expect(failureFix("registry_login", git)).toBeNull();
-    expect(failureFix("registry_login", { ...git, source: "COMPOSE", composePath: "c.yml" })).toBeNull();
+    // every kind of app has the registry login on its card
+    for (const app of [git, { ...git, source: "IMAGE" }, { ...git, source: "COMPOSE" }, { ...git, source: "COMPOSE", composePath: "c.yml" }]) expect(failureFix("registry_login", app)?.href).toBe("/apps/a1?section=build");
     // the build server's disk can be the full one
     expect(failureFix("disk_full", { ...git, buildServerId: "s2" })).toEqual({ labelKey: "apps.depFix_disk_full_two", href: "/servers" });
     for (const code of ["build_failed", "app_exited", "interrupted", null] as const) expect(failureFix(code, git)).toBeNull();

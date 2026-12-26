@@ -90,7 +90,9 @@ export class RegistriesService {
     if ((urlChanged || userChanged) && !dto.password) {
       throw new BadRequestException("changing the registry URL or username requires re-entering the password");
     }
-    const r = await this.prisma.registry.update({
+    // not when the registry now names another host: the images of those apps are still on the old one
+    const renew = dto.password && !urlChanged ? await this.appLoginRenewal(existing, { url: existing.url ?? undefined, user: dto.username ?? existing.username, token: dto.password }) : [];
+    const save = this.prisma.registry.update({
       where: { id },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
@@ -102,8 +104,34 @@ export class RegistriesService {
         ...(dto.password ? { passwordEnc: this.crypto.encrypt(dto.password) } : {}),
       },
     });
+    const r = renew.length ? (await this.prisma.$transaction([save, ...renew]))[0] : await save;
     await this.audit.log({ actor: userId, action: "registry.update", target: id });
     return this.view(r, true);
+  }
+
+  /** The team's apps that pull with this registry's login hold a copy of it: they get the new one. A different login, written by hand, is left alone. */
+  private async appLoginRenewal(old: { teamId: string; url: string | null; username: string; passwordEnc: string }, next: RegistryAuth) {
+    if (!old.passwordEnc) return [];
+    const was = this.read(() => this.crypto.decrypt(old.passwordEnc));
+    if (was === null) return [];
+    const apps = await this.prisma.application.findMany({ where: { teamId: old.teamId, registryAuthEnc: { not: null } }, select: { id: true, registryAuthEnc: true } });
+    const same = apps.filter((a) => {
+      const login = this.read(() => JSON.parse(this.crypto.decrypt(a.registryAuthEnc!)) as RegistryAuth);
+      return login?.user === old.username && login.token === was && (login.url ?? null) === old.url;
+    });
+    if (!same.length) return [];
+    // as when the app's login is saved: a recorded refusal of the old login says nothing about the new one
+    const data = { registryAuthEnc: this.crypto.encrypt(JSON.stringify(next)), imageCheckError: null, imageUpstreamCheckedAt: null, imageCheckFailures: 0 };
+    // only where the login is still the one just read: someone may be saving another at this moment
+    return [this.prisma.application.updateMany({ where: { id: { in: same.map((a) => a.id) }, registryAuthEnc: { in: same.map((a) => a.registryAuthEnc!) } }, data })];
+  }
+
+  private read<T>(f: () => T): T | null {
+    try {
+      return f();
+    } catch {
+      return null; // a value this hub cannot read is not the registry's login
+    }
   }
 
   async remove(userId: string, id: string): Promise<void> {

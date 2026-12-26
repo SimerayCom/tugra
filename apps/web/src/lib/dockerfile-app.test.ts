@@ -15,7 +15,8 @@ describe("a Dockerfile app (no repository)", () => {
   it("shows the build cards and no repository card", () => {
     const shown = cards(facts);
     expect(shown).toContain("build");
-    for (const id of ["source", "credentials", "watchPaths", "preview", "webhooks"] as const) expect(shown).not.toContain(id);
+    expect(shown).toContain("credentials"); // the registry login of a private base image
+    for (const id of ["source", "watchPaths", "preview", "webhooks"] as const) expect(shown).not.toContain(id);
     expect(cards({ ...facts, gitUrl: "https://github.com/o/r.git" })).toEqual(expect.arrayContaining(["source", "credentials", "watchPaths", "preview"]));
   });
 });

@@ -88,7 +88,7 @@ const IMAGE: Rule[] = [
   DISK,
   { re: /toomanyrequests|pull rate limit/i, reason: "registry_login", weak: true, detail: "rate_limit" },
   { re: /pull access denied|repository does not exist or may require/i, reason: "registry_login", weak: true },
-  { re: /unauthorized|authentication required|no basic auth credentials|incorrect username or password|requested access to the resource is denied|insufficient_scope|authorization failed/i, reason: "registry_login" },
+  { re: /unauthorized|authentication required|no basic auth credentials|incorrect username or password|requested access to the resource is denied|insufficient_scope|authorization failed|: denied: denied/i, reason: "registry_login" },
   { re: /manifest unknown|manifest for .+ not found|name unknown|no matching manifest|not found: manifest|failed to resolve reference .+: not found/i, reason: "source_not_found", detail: "image" },
 ];
 

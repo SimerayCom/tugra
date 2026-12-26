@@ -19,6 +19,7 @@ import { inlineDockerfileProblem } from "../../../../lib/inline-dockerfile";
 import { DockerfileEditor, NO_REPO_PLACEHOLDER } from "../../../../components/dockerfile-editor";
 import { aliasRefPreview, registryRefPreview, validatePushName, validateTagTemplate } from "../../../../lib/push-ref";
 import { type AppSource, type BuildType, type SourceCommitMode } from "../../../../lib/types";
+import { RegistryLogin } from "./app-registry-login";
 import { AUTO_COMPOSE_PATH, BUILD_TYPE_LABEL, envField, normalizeBaseDir } from "./app-detail-shared";
 
 /** Edit a git-sourced app's watch paths: one glob per line (leading `!` = exclude). Empty = deploy on every
@@ -872,6 +873,7 @@ export function DeployHooksCard({ id, pre, post, source = "IMAGE", composeHookSe
 
 export function CredentialsCard({
   id,
+  teamId,
   source,
   gitUrl,
   composePath,
@@ -882,6 +884,7 @@ export function CredentialsCard({
   registryUser,
 }: {
   id: string;
+  teamId: string;
   source: string;
   gitUrl: string | null;
   composePath: string | null;
@@ -895,24 +898,15 @@ export function CredentialsCard({
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
-  // A GIT build OR a git-sourced COMPOSE app both clone a repo → both manage a deploy key / git token here.
-  const isGit = source === "GIT" || (source === "COMPOSE" && composePath != null);
+  // A GIT build OR a git-sourced COMPOSE app both clone a repo → both manage a deploy key / git token here. A Dockerfile app has no repo.
+  const isGit = (source === "GIT" && !!gitUrl) || (source === "COMPOSE" && composePath != null);
   // An ssh:// / git@ repo authenticates with a deploy key, not a token.
   const sshRepo = isGit && !!gitUrl && /^(ssh:\/\/|[\w.-]+@[\w.-]+:)/.test(gitUrl);
   const [gitToken, setGitToken] = useState("");
-  const [url, setUrl] = useState(registryUrl ?? "");
-  const [user, setUser] = useState(registryUser ?? "");
-  const [token, setToken] = useState("");
   const invalidate = () => qc.invalidateQueries({ queryKey: ["app", id] });
   const save = useMutation({
-    mutationFn: () =>
-      api.setAppCredentials(
-        id,
-        isGit
-          ? { gitToken: gitToken.trim() || null }
-          : { registry: user.trim() && token.trim() ? { url: url.trim() || undefined, user: user.trim(), token } : null },
-      ),
-    onSuccess: () => { setGitToken(""); setToken(""); invalidate(); },
+    mutationFn: () => api.setAppCredentials(id, { gitToken: gitToken.trim() || null }),
+    onSuccess: () => { setGitToken(""); invalidate(); },
   });
   const genKey = useMutation({
     mutationFn: () => api.generateGitSshKey(id),
@@ -970,15 +964,11 @@ export function CredentialsCard({
           </div>
           <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("apps.gitTokenHint")}</p>
         </div>
-      ) : (
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <input style={{ ...envField, width: 200 }} placeholder={t("apps.registryUrl")} value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t("apps.registryUrl")} />
-          <input style={{ ...envField, width: 150 }} placeholder={t("apps.registryUser")} value={user} onChange={(e) => setUser(e.target.value)} aria-label={t("apps.registryUser")} />
-          <input style={{ ...envField, flex: 1, minWidth: 160 }} type="password" placeholder={t("apps.registryToken")} value={token} onChange={(e) => setToken(e.target.value)} aria-label={t("apps.registryToken")} />
-          <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("apps.save")}</Btn>
-        </div>
-      )}
+      ) : null}
       {save.isSuccess && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.envRedeploy")}</div>}
+      <div style={isGit ? { marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--c-bd)" } : undefined}>
+        <RegistryLogin id={id} teamId={teamId} kind={source === "GIT" ? "build" : source === "COMPOSE" ? "compose" : "image"} registryUrl={registryUrl} registryUser={registryUser} primary={!isGit} />
+      </div>
     </SectionCard>
   );
 }

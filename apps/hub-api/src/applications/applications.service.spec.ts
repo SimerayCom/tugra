@@ -3337,9 +3337,10 @@ describe("ApplicationsService", () => {
     jest.spyOn(svc as unknown as { submitDeploy: (...a: unknown[]) => Promise<unknown> }, "submitDeploy").mockResolvedValue(undefined);
     const parent = {
       id: "app1", name: "web", teamId: "t1", serverId: "s1", environmentId: "e1", source: "GIT", gitUrl: "https://github.com/u/r.git",
-      previewEnabled: true, domain: "app.example.com", containerPort: 8080, envEnc: JSON.stringify({}),
+      previewEnabled: true, domain: "app.example.com", containerPort: 8080, envEnc: JSON.stringify({}), registryAuthEnc: "enc(login)",
     } as unknown as Parameters<typeof svc.upsertPreview>[0];
     await svc.upsertPreview(parent, 7, "feature-7");
+    expect(update.mock.calls[0][0].data.registryAuthEnc).toBe("enc(login)"); // and its registry login, added after the preview was made
     expect(update.mock.calls[0][0].data.containerPort).toBe(8080); // preview tracks the parent's (edited) port
     expect(update.mock.calls[0][0].data.environmentId).toBe("e1"); // and its environment: that decides which project's variables it inherits
   });
@@ -4882,6 +4883,20 @@ describe("ApplicationsService", () => {
     const data = update.mock.calls[0][0].data;
     expect(data.gitTokenEnc).toBe("enc(ghp_abc)");
     expect(data.registryAuthEnc).toBe('enc({"url":"reg.io","user":"u","token":"p"})');
+  });
+
+  it.each([["GIT", null], ["COMPOSE", "compose.yml"], ["COMPOSE", null], ["IMAGE", null]] as const)("a %s app (compose path %s) takes the login of one of its team's registries", async (source, composePath) => {
+    const update = jest.fn().mockResolvedValue({});
+    const findFirst = jest.fn().mockResolvedValue({ id: "r1", teamId: "t1", url: null, username: "bot", passwordEnc: "s3cr3t-pw" }); // the crypto stub's decrypt is identity
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...app, source, composePath }), update }, registry: { findFirst } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const svc = make(prisma, access, {} as AgentWsServer);
+    expect(await svc.setCredentials("u1", "app1", { registry: { registryId: "r1" } })).toBeUndefined();
+    expect(findFirst).toHaveBeenCalledWith({ where: { id: "r1", teamId: app.teamId } }); // never another team's
+    expect(update.mock.calls[0][0].data.registryAuthEnc).toBe('enc({"user":"bot","token":"s3cr3t-pw"})');
+    findFirst.mockResolvedValueOnce(null);
+    await expect(svc.setCredentials("u1", "app1", { registry: { registryId: "r9" } })).rejects.toThrow(/registry not found/);
+    expect(update).toHaveBeenCalledTimes(1);
   });
 
   it("clears a credential when set to null", async () => {

@@ -60,6 +60,12 @@ describe("visibleConfigGroups", () => {
     ]);
   });
 
+  it("every kind of app has the credentials card: each may pull a private image", () => {
+    for (const over of [{}, { source: "COMPOSE" }, { source: "COMPOSE", composePath: "c.yml" }, { source: "GIT", gitUrl: "https://x/y.git" }, { source: "GIT", gitUrl: null, hasInlineDockerfile: true }]) {
+      expect(group(facts(over as never), "build")!.cardIds).toContain("credentials");
+    }
+  });
+
   it("emits groups in CONFIG_GROUPS order", () => {
     const order = CONFIG_GROUPS.map((g) => g.key);
     const got = keysOf(facts());

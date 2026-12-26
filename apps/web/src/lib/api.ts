@@ -2688,7 +2688,7 @@ export const api = {
   },
   setAppCredentials(
     id: string,
-    creds: { gitToken?: string | null; registry?: { url?: string; user: string; token: string } | null },
+    creds: { gitToken?: string | null; registry?: { url?: string; user: string; token: string } | { registryId: string } | null },
   ) {
     return apiFetch<{ ok: true }>(`/apps/${id}/credentials`, {
       method: "PUT",
