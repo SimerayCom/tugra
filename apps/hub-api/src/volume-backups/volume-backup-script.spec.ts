@@ -623,6 +623,7 @@ describe("volume backup: stopped for a local copy only (quiesce: snapshot)", () 
         "#!/bin/sh",
         `echo "$*" >> "${dir}/log"`,
         'case "$*" in',
+        '  "ps -aq"*) echo helper1 ;;',
         "  ps*) printf 'c1\\nc2\\n' ;;",
         `  "volume ls"*) printf '%s\\n' ${left.map(([n]) => n).join(" ") || "''"} ;;`,
         ...left.map(([n, at]) => `  "volume inspect"*" ${n}") echo ${at} ;;`),
@@ -668,6 +669,20 @@ describe("volume backup: stopped for a local copy only (quiesce: snapshot)", () 
     }
   });
 
+  it("a backup kept on this server needs the room twice (the copy and the archive exist side by side); an uploaded one once", () => {
+    const room = "3000000 5000000"; // KB: one copy and the reserve fit, two do not
+    expect(run({ room }).code).toBe(VOLUME_NO_SPACE_EXIT);
+    const need = (d: DestinationSpec) => buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz", d, RUN, "snapshot").includes("TUGRA_NEED * 2");
+    expect([need(plain), need(S3)]).toEqual([true, false]);
+  });
+
+  it("what an earlier, killed run left stopped is started even when there is no room for this one's copy", () => {
+    const s = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz", plain, RUN, "snapshot").split("\n");
+    const recover = s.flatMap((l, i) => (l.startsWith("for f in $(find ") ? [i] : []));
+    expect(recover).toHaveLength(1);
+    expect(recover[0]).toBeLessThan(s.findIndex((l) => l.includes("docker volume create")));
+  });
+
   it("a local copy that fails: the app is started again, the copy is removed, nothing is uploaded", () => {
     const r = run({ fail: "copy" });
     expect(r.code).toBe(1);
@@ -700,8 +715,11 @@ describe("volume backup: stopped for a local copy only (quiesce: snapshot)", () 
     expect(r.log).not.toContain("volume rm tugra_volcopy_new");
   });
 
-  it("the hub's recovery of a killed run also removes its copy", () => {
-    expect(buildQuiesceRecoverScript("shop_data", RUN).split("\n").at(-1)).toBe(`docker volume rm ${COPY} >/dev/null 2>&1 || true`);
+  it("the hub's recovery of a killed run also removes its copy, and first the helper that may still write to it", () => {
+    const lines = buildQuiesceRecoverScript("shop_data", RUN).split("\n");
+    expect(lines.at(-2)).toContain(`docker ps -aq --filter volume=${COPY} `);
+    expect(lines.at(-2)).toContain('docker rm -f "$c"');
+    expect(lines.at(-1)).toBe(`docker volume rm ${COPY} >/dev/null 2>&1 || true`);
   });
 
   it("the room is measured with file sizes as tar writes them (run for real where the tools allow it)", () => {

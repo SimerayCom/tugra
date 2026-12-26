@@ -44,7 +44,7 @@ export const VOLUME_BUSY_BACKUP = "a restore or import is running on this volume
 export function volumeNoSpaceText(output: string): string {
   const m = /TUGRA_VOLUME_NO_SPACE need_kb=(\d+) free_kb=(\d+)/.exec(output);
   const gb = (kb: number): string => (kb / 1024 / 1024).toFixed(1);
-  const why = m ? `the copy needs ${gb(Number(m[1]) + LOCAL_COPY_RESERVE_KB)} GB and ${gb(Number(m[2]))} GB is free` : "the free space could not be read";
+  const why = m ? `it needs ${gb(Number(m[1]) + LOCAL_COPY_RESERVE_KB)} GB and ${gb(Number(m[2]))} GB is free` : "the free space could not be read";
   return `not enough free disk space on the server for a local copy of this volume (${why}): the app was not stopped and nothing was backed up. Free some space, or turn off "Start it again before the upload"`;
 }
 

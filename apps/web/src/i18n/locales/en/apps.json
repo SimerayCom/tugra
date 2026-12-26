@@ -263,7 +263,7 @@
   "volBackupQuiesce": "Stop the app while a volume is copied",
   "volBackupQuiesceDesc": "A copy of a running app's volume can catch a file half-written (a database in the middle of a write). With this on, the containers that use the volume are stopped for the copy and started again right after, even when the copy fails: the copy is consistent, and the app does not answer meanwhile. Database dumps are not affected.",
   "volBackupLocalCopy": "Start it again before the upload",
-  "volBackupLocalCopyDesc": "The volume is copied on this server's disk first, the app starts again, and the backup is uploaded from that copy: the app is down for a local copy only. It needs free space for one more copy of the volume; without it the backup fails and the app is not stopped.",
+  "volBackupLocalCopyDesc": "The volume is copied on this server's disk first, the app starts again, and the backup is uploaded from that copy: the app is down for a local copy only. It needs free space for one more copy of the volume, or two when the backup is kept on this server; without it the backup fails and the app is not stopped.",
   "adoptedHint": "Tugra runs this project from the files above, as they are. Edit them on the server. Environment variables, domains, mounts and networks set in Tugra do not apply, and the stack can't be moved to another server.",
   "deleteConfirmCompose": "Delete this compose app? Its containers AND its named volumes (all data) are removed. This cannot be undone — back up volumes first.",
   "keepVolumes": "Keep volumes (don't delete this app's data)",

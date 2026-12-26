@@ -66,7 +66,7 @@ export function buildVolumeBackupScript(
 ): string {
   if (quiesce === "snapshot") {
     const runId = sizeNonce ?? "run";
-    const pre = [...volumeLockLines(dockerVolume, "shared"), ...localCopySweepLines(), ...localCopyLines(dockerVolume, runId)];
+    const pre = [...volumeLockLines(dockerVolume, "shared"), ...localCopySweepLines(), ...localCopyLines(dockerVolume, runId, dest.type === "LOCAL")];
     return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${localCopyVolume(runId)}:/copy:ro ${BACKUP_HELPER_IMAGE} cat /copy/volume.tar`, pre, sizeNonce);
   }
   return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, [...volumeLockLines(dockerVolume, "shared"), ...localCopySweepLines(), ...(quiesce === "stop" ? quiesceLines(dockerVolume, sizeNonce ?? "run") : quiesceRecoverLines(dockerVolume))], sizeNonce);
@@ -140,22 +140,26 @@ const localCopyVolume = (runId: string): string => `tugra_volcopy_${safe(runId)}
  * not for the upload.
  *
  * The room for the copy is measured first, with the app still running: file sizes as tar writes them (a sparse file counts in full) plus a
- * reserve. Without it the run ends with VOLUME_NO_SPACE_EXIT and nothing was stopped: a full disk would hurt every app on the server.
+ * reserve, and twice that when the backup itself stays on this server (`keptHere`: copy and archive exist side by side, and an archive of
+ * compressed files is as large as they are). Without it the run ends with VOLUME_NO_SPACE_EXIT and nothing was stopped: a full disk would
+ * hurt every app on the server. What an earlier, killed run left stopped is started before that check, which may end the run.
  *
  * One EXIT trap for the whole run: it starts what is still stopped (as quiesceLines does, marker included) and removes the copy. Once the
  * containers were started again it leaves them alone, so an app someone stops during the upload stays stopped.
  */
-function localCopyLines(dockerVolume: string, runId: string): string[] {
+function localCopyLines(dockerVolume: string, runId: string, keptHere: boolean): string[] {
   const copy = localCopyVolume(runId);
   const vol = shq(dockerVolume);
   const measure =
     `find /data -type f -exec stat -c %s {} + 2>/dev/null | awk '{ s += $1; n++ } END { printf "%.0f ", (s + n * 1536) / 1024 }'; ` +
     `df -Pk /copy | tail -n 1 | awk '{ print $4 }'`;
-  const q = quiesceLines(dockerVolume, runId);
+  const recover = quiesceRecoverLines(dockerVolume);
+  const q = quiesceLines(dockerVolume, runId).slice(recover.length);
   const at = q.indexOf("trap tugra_quiesce_back EXIT");
   if (at < 0) throw new Error("quiesce lines without their trap");
   q[at] = 'TUGRA_COPY_UP=""'; // from here on containers may be stopped: the trap below starts them again
   return [
+    ...recover,
     "TUGRA_COPY_UP=1",
     `tugra_copy_exit() { r=0; [ -n "$TUGRA_COPY_UP" ] || ( tugra_quiesce_back ) || r=75; docker volume rm ${copy} >/dev/null 2>&1 || true; [ "$r" -eq 0 ] || exit "$r"; }`,
     "trap tugra_copy_exit EXIT",
@@ -163,6 +167,7 @@ function localCopyLines(dockerVolume: string, runId: string): string[] {
     `TUGRA_ROOM=$(docker run --rm -v ${vol}:/data:ro -v ${copy}:/copy ${BACKUP_HELPER_IMAGE} sh -c ${shq(measure)})`,
     'TUGRA_NEED="${TUGRA_ROOM%% *}"; TUGRA_FREE="${TUGRA_ROOM##* }"',
     `case "$TUGRA_NEED:$TUGRA_FREE" in :*|*:|*[!0-9:]*) echo "TUGRA_VOLUME_NO_SPACE unknown" >&2; exit ${VOLUME_NO_SPACE_EXIT} ;; esac`,
+    ...(keptHere ? ["TUGRA_NEED=$((TUGRA_NEED * 2))"] : []),
     `[ "$TUGRA_FREE" -ge $((TUGRA_NEED + ${LOCAL_COPY_RESERVE_KB})) ] || { echo "TUGRA_VOLUME_NO_SPACE need_kb=$TUGRA_NEED free_kb=$TUGRA_FREE" >&2; exit ${VOLUME_NO_SPACE_EXIT}; }`,
     ...q,
     ...boundedRun(`docker run --rm -v ${vol}:/data:ro -v ${copy}:/copy ${BACKUP_HELPER_IMAGE} tar -C /data -cf /copy/volume.tar .`),
@@ -206,9 +211,9 @@ function quiesceRecoverLines(dockerVolume: string, runId?: string): string[] {
 }
 
 /** Sent by the hub after a failed run that stops containers: starts the ones that run had stopped if it could not (it was killed), and
- *  removes its local copy ("snapshot"; a no-op otherwise). */
+ *  removes its local copy ("snapshot"; a no-op otherwise), with the helper container the daemon may still run on it. */
 export function buildQuiesceRecoverScript(dockerVolume: string, runId: string): string {
-  return ["set -e", ...quiesceRecoverLines(dockerVolume, runId), `docker volume rm ${localCopyVolume(runId)} >/dev/null 2>&1 || true`].join("\n");
+  return ["set -e", ...quiesceRecoverLines(dockerVolume, runId), `for c in $(docker ps -aq --filter volume=${localCopyVolume(runId)} 2>/dev/null || true); do docker rm -f "$c" >/dev/null 2>&1 || true; done`, `docker volume rm ${localCopyVolume(runId)} >/dev/null 2>&1 || true`].join("\n");
 }
 
 /**
