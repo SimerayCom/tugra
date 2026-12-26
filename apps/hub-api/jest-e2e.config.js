@@ -24,4 +24,6 @@ module.exports = {
   // Opens registration once for the shared e2e DB so the gate doesn't block the suite's multi-user specs.
   globalSetup: "<rootDir>/test/e2e-global-setup.js",
   globalTeardown: "<rootDir>/test/e2e-global-teardown.js",
+  // CI has everything the e2e specs need, so nothing is listed as skipped.
+  reporters: ["default", ["<rootDir>/jest-support/skips.js", { root: __dirname }]],
 };

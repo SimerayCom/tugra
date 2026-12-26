@@ -11,7 +11,8 @@
     },
     "lint": {},
     "test": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "env": ["TUGRA_PG_BIN", "TUGRA_REAL_*", "TUGRA_TEST_*", "TUGRA_DOCKER_LAB", "COOLIFY_READ_TEST_PG"]
     },
     "tugra-cli#test": {
       "dependsOn": ["^build"],
