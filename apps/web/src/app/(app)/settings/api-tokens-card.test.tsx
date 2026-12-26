@@ -136,6 +136,35 @@ describe("ApiTokensCard expiry, rename and rotate", () => {
     expect(screen.getByRole("button", { name: "Rotate token alive" })).toBeTruthy();
   });
 
+  it("renews an expired token with a new expiry and shows the new secret", async () => {
+    vi.spyOn(api, "listApiTokens").mockResolvedValue([tok("c", "dead", -day), tok("s", "soon", 3 * day), tok("a", "alive", 60 * day)]);
+    const rotate = vi.spyOn(api, "rotateApiToken").mockResolvedValue({ token: "tugra_pat_renewed", view: tok("c", "dead", 30 * day) });
+    wrap();
+    fireEvent.click(await screen.findByRole("button", { name: "Renew token dead" }));
+    expect(screen.getByRole("button", { name: "Renew token soon" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Renew token alive" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("New expiry"), { target: { value: "30" } });
+    fireEvent.submit(screen.getByRole("form", { name: "Renew token dead" }));
+    await waitFor(() => expect(rotate).toHaveBeenCalledWith("c", 30));
+    expect(await screen.findByText("tugra_pat_renewed")).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Renew token dead" })).toBeNull();
+  });
+
+  it("takes a scope away from a token, and offers it only where there is one to take", async () => {
+    vi.spyOn(api, "listApiTokens").mockResolvedValue([{ ...tok("a", "ci", null), scopes: ["read", "write", "deploy"] }, { ...tok("b", "viewer", null), scopes: ["read"] }]);
+    const narrow = vi.spyOn(api, "narrowApiToken").mockResolvedValue({ ...tok("a", "ci", null), scopes: ["read", "deploy"] });
+    wrap();
+    fireEvent.click(await screen.findByRole("button", { name: "Reduce access of token ci" }));
+    expect(screen.queryByRole("button", { name: "Reduce access of token viewer" })).toBeNull();
+    const save = screen.getByRole("button", { name: "Save the reduced access" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true); // nothing taken away yet
+    expect((screen.getByRole("checkbox", { name: "Read" }) as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Write" }));
+    fireEvent.submit(save.closest("form")!);
+    await waitFor(() => expect(narrow).toHaveBeenCalledWith("a", ["read", "deploy"]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save the reduced access" })).toBeNull());
+  });
+
   it("renames inline via PATCH and refreshes the list", async () => {
     const list = vi.spyOn(api, "listApiTokens").mockResolvedValue([tok("a", "ci-old", null)]);
     const rename = vi.spyOn(api, "renameApiToken").mockResolvedValue(tok("a", "ci-new", null));

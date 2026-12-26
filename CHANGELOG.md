@@ -14,6 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Domain check:** a name that goes through Cloudflare to an app that is not set to *Only through Cloudflare* now says what that means: the app and its rate limit see Cloudflare's address, and the server also answers direct requests.
 - **DigitalOcean DNS:** a team can now connect a DigitalOcean account next to Cloudflare. One-click domain setup, the DNS switch of imported apps and DNS-01 certificates work with it. A domain is only switched there while its nameservers are DigitalOcean's. Mail records and the proxy options stay with Cloudflare.
 - **Servers with only an IPv6 address:** the hostnames of an imported app can now be switched to such a server with an AAAA record. The plan warns that the A records are deleted and that visitors without IPv6 need a proxy in front. The domain check can ask for the certificate again there too.
+- **Roles limited to projects:** a custom role can be made to work only in the projects you choose for each member. Such a member sees those projects only and can deploy, restart, stop and roll back the apps in them. For now it can hold the *Deploy apps* permission and no other. Existing roles are not changed.
+- **App page:** a member who may deploy but not configure an app now gets the deploy, restart and stop buttons.
+- **API tokens:** an expired token, or one about to expire, can be renewed with a new secret and expiry, and access a token no longer needs can be taken away, both in Settings.
 
 ## [0.1.0-beta.105] - 2026-12-25
 

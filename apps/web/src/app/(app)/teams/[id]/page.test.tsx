@@ -119,6 +119,31 @@ describe("team detail page", () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith("t1", "u2", { teamRoleId: "r1" }));
   });
 
+  it("creates a role limited to projects, which can only be given what works inside one", async () => {
+    setup(team());
+    const create = vi.spyOn(api, "createTeamRole").mockResolvedValue({ id: "r1", name: "Deployer", permissions: ["apps:deploy"], projectScoped: true });
+    fireEvent.change(await screen.findByLabelText("Role name"), { target: { value: "Deployer" } });
+    fireEvent.click(screen.getByLabelText("Manage servers"));
+    fireEvent.click(screen.getByLabelText("Deploy apps"));
+    fireEvent.click(screen.getByRole("switch", { name: "Only in chosen projects" }));
+    expect(screen.queryByLabelText("Manage servers")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add role" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("t1", { name: "Deployer", permissions: ["apps:deploy"], projectScoped: true }));
+  });
+
+  it("gives a member of such a role projects, with no team-wide choice", async () => {
+    setup(team(), [
+      { userId: "u1", email: "o@example.com", name: null, role: "OWNER", teamRoleId: null, roleName: null, restrictedAccess: false, accessedProjects: [] },
+      { userId: "u2", email: "v@example.com", name: null, role: "VIEWER", teamRoleId: "r1", roleName: "Deployer", projectScoped: true, restrictedAccess: true, accessedProjects: [] },
+    ]);
+    vi.spyOn(api, "listProjects").mockResolvedValue([{ id: "p1", teamId: "t1", name: "Shop" }] as Awaited<ReturnType<typeof api.listProjects>>);
+    const save = vi.spyOn(api, "setTeamMemberAccess").mockResolvedValue({ ok: true } as Awaited<ReturnType<typeof api.setTeamMemberAccess>>);
+    fireEvent.click(await screen.findByLabelText("Shop"));
+    expect(screen.queryByLabelText("Restrict access to specific projects")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save access" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("t1", "u2", { restrictedAccess: true, accessedProjects: ["p1"] }));
+  });
+
   it("while a role change runs the select keeps the picked role, is locked, and a status line says what is happening", async () => {
     setup(team(), [
       { userId: "u1", email: "o@example.com", name: null, role: "OWNER", teamRoleId: null, roleName: null, restrictedAccess: false, accessedProjects: [] },

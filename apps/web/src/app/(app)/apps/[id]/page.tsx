@@ -451,7 +451,9 @@ export default function AppDetailPage() {
     />
   ) : null;
   // Room under the content for the fixed phone action bar (3 x 44px buttons + padding), so nothing hides behind it.
-  const quickBar = isMobile && (appData.canWrite || tab !== "logs");
+  // Deploying, starting, stopping and rolling back need their own permission: a role can have it without the configuration.
+  const canShip = appData.canWrite || appData.canDeploy;
+  const quickBar = isMobile && (canShip || tab !== "logs");
   return (
     <div style={{ padding: "var(--page-pad)", paddingBottom: quickBar ? "calc(84px + env(safe-area-inset-bottom, 0px))" : undefined }}>
       <PageHeader
@@ -461,7 +463,7 @@ export default function AppDetailPage() {
         status={headerStatus}
         badge={<>{appData.isPreview && <PreviewBadge provider={appData.prProvider} n={appData.prNumber} />}<ScopedTeamBadge teamId={appData.teamId} /><PendingChangesBadge id={id} running={appData.status === "RUNNING"} /></>}
         actions={
-          appData.canWrite ? (
+          canShip ? (
             <>
               {/* One primary (ship code) + a lifecycle group (restart/start, stop) + an overflow menu for
                   the rest (shell, rebuild, rename, clone, delete). Groups 2/3 carry a border-left separator. */}
@@ -487,7 +489,7 @@ export default function AppDetailPage() {
                 )}
                 <Btn icon={Square} variant="dangerGhost" loading={stop.isPending} disabled={!isRunning || moveLocked} title={lockTitle} onClick={async () => { if (await confirm({ body: t("apps.stopConfirm"), danger: true })) stop.mutate(); }}>{t("apps.stop")}</Btn>
               </div>
-              <div role="group" aria-label={t("apps.actionsTools")} style={actionGroupSep}>
+              {appData.canWrite && <div role="group" aria-label={t("apps.actionsTools")} style={actionGroupSep}>
                 <Menu
                   label={t("apps.more")}
                   items={[
@@ -513,7 +515,7 @@ export default function AppDetailPage() {
                     { key: "delete", label: t("apps.delete"), icon: Trash2, danger: true, disabled: moveLocked, title: lockTitle, onSelect: () => void confirmAndDelete() },
                   ]}
                 />
-              </div>
+              </div>}
             </>
           ) : undefined
         }
@@ -595,7 +597,7 @@ export default function AppDetailPage() {
           {appData.canWrite && (
             <Btn variant="ghost" icon={Settings2} onClick={() => goToSection("general")}>{t("apps.tabConfiguration")}</Btn>
           )}
-          {appData.canWrite && (
+          {canShip && (
             <Btn variant={failedDep ? "ghost" : "primary"} onClick={() => onDeploy()} disabled={deploy.isPending || moveLocked} title={lockTitle}>{t("apps.deploy")}</Btn>
           )}
         </div>
@@ -676,7 +678,7 @@ export default function AppDetailPage() {
 
       {quickBar && (
         <AppQuickActions
-          canWrite={appData.canWrite}
+          canWrite={canShip}
           running={isRunning}
           locked={moveLocked}
           lockTitle={lockTitle}

@@ -328,7 +328,9 @@ returns `405` with `Allow: POST`.
 - **Connect Claude Code:** in the panel, Settings, API Tokens, "Create token", "Token for MCP" creates a read-only token and
   shows the ready command: `claude mcp add --transport http tugra https://<your-hub>/api/v1/mcp --header "Authorization: Bearer <token>"`.
   Each token keeps a bounded history of its last 50 calls (time, IP, user agent, tool) at `GET /api/v1/api-tokens/:id/usage`
-  (session only); the token itself is never stored.
+  (session only); the token itself is never stored. `PATCH /api/v1/api-tokens/:id` renames a token or takes scopes away from it,
+  and `POST /api/v1/api-tokens/:id/rotate` gives it a new secret; with `{"expiresInDays": 90}` (or `null` for no expiry) it also gets a
+  new expiry, which is how an expired token is renewed (both session only).
 - **Methods:** `initialize`, `ping`, `notifications/initialized`, `notifications/cancelled`, `tools/list`,
   `tools/call`, `prompts/list`, `prompts/get`. Requests may be batched (a JSON array, capped at 20 messages; each message is charged against
   the burst limit); notifications (no `id`) return no body (`202`).

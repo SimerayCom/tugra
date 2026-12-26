@@ -1101,7 +1101,7 @@ export const api = {
   listTeamRoles(id: string) {
     return apiFetch<TeamRole[]>(`/teams/${id}/roles`);
   },
-  createTeamRole(id: string, input: { name: string; permissions: string[] }) {
+  createTeamRole(id: string, input: { name: string; permissions: string[]; projectScoped?: boolean }) {
     return apiFetch<TeamRole>(`/teams/${id}/roles`, { method: "POST", body: JSON.stringify(input) });
   },
   updateTeamRole(id: string, roleId: string, input: { name?: string; permissions?: string[] }) {
@@ -3064,8 +3064,13 @@ export const api = {
   renameApiToken(id: string, name: string) {
     return apiFetch<ApiToken>(`/api-tokens/${id}`, { method: "PATCH", body: JSON.stringify({ name }) });
   },
-  rotateApiToken(id: string) {
-    return apiFetch<{ token: string; view: ApiToken }>(`/api-tokens/${id}/rotate`, { method: "POST" });
+  /** Scopes can only be taken away from a token, never added. */
+  narrowApiToken(id: string, scopes: ApiTokenScope[]) {
+    return apiFetch<ApiToken>(`/api-tokens/${id}`, { method: "PATCH", body: JSON.stringify({ scopes }) });
+  },
+  /** A new secret; with `expiresInDays` also a new expiry (null = never). */
+  rotateApiToken(id: string, expiresInDays?: number | null) {
+    return apiFetch<{ token: string; view: ApiToken }>(`/api-tokens/${id}/rotate`, { method: "POST", ...(expiresInDays === undefined ? {} : { body: JSON.stringify({ expiresInDays }) }) });
   },
   deleteApiToken(id: string) {
     return apiFetch<{ ok: true }>(`/api-tokens/${id}`, { method: "DELETE" });

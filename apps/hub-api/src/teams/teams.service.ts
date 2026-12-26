@@ -9,7 +9,7 @@ import {
 import { randomBytes } from "node:crypto";
 import { ConfigService } from "@nestjs/config";
 import { Role } from "@prisma/client";
-import { TEAM_PERMISSIONS, type TeamPermission } from "@tugra/shared";
+import { PROJECT_ROLE_PERMISSIONS, TEAM_PERMISSIONS, type TeamPermission } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { MailService } from "../mail/mail.service";
@@ -44,6 +44,7 @@ export interface TeamMemberView {
   teamRoleId: string | null;
   roleName: string | null; // the custom role's name, when one is assigned
   clientAccess: ClientAccess | null; // set for a Client (customer portal) member
+  projectScoped: boolean; // the custom role is limited to `accessedProjects`
   restrictedAccess: boolean;
   accessedProjects: string[];
 }
@@ -52,7 +53,17 @@ export interface TeamRoleView {
   name: string;
   permissions: string[];
   portal: boolean; // a Client (customer portal) preset
+  projectScoped: boolean; // limited to the projects each member is given
 }
+
+/** A role as the API shows it: one list of permissions, whichever column holds them. */
+const roleView = (r: { id: string; name: string; permissions: string[]; portal: boolean; projectScoped?: boolean; projectPermissions?: string[] }): TeamRoleView => ({
+  id: r.id,
+  name: r.name,
+  permissions: r.projectScoped ? (r.projectPermissions ?? []) : r.permissions,
+  portal: r.portal,
+  projectScoped: !!r.projectScoped,
+});
 export interface InvitationView {
   id: string;
   email: string;
@@ -218,7 +229,7 @@ export class TeamsService {
     if (!(await this.access.teamRole(userId, id))) throw new ForbiddenException("not a member");
     const ms = await this.prisma.membership.findMany({
       where: { teamId: id },
-      include: { user: { select: { id: true, email: true, name: true } }, teamRole: { select: { name: true, portal: true, permissions: true } } },
+      include: { user: { select: { id: true, email: true, name: true } }, teamRole: { select: { name: true, portal: true, permissions: true, projectScoped: true } } },
       orderBy: { role: "asc" },
     });
     return ms.map((m) => ({
@@ -229,6 +240,7 @@ export class TeamsService {
       teamRoleId: m.teamRoleId,
       roleName: m.teamRole?.name ?? null,
       clientAccess: clientAccessOf(m.teamRole),
+      projectScoped: !!m.teamRole?.projectScoped,
       restrictedAccess: m.restrictedAccess,
       accessedProjects: m.accessedProjects,
     }));
@@ -250,10 +262,12 @@ export class TeamsService {
     if (!target) throw new NotFoundException("member not found");
     // Project scoping is only meaningful for a plain VIEWER — a custom role is permission-based and
     // team-wide, so refuse to set an (unenforceable) scope on one rather than imply false confinement.
-    // A customer-portal (Client) role is the exception: it is scoped to the projects of its customer.
+    // A customer-portal (Client) role is the exception: it is scoped to the projects of its customer. So is a role limited to
+    // projects, whose limit is the role's own and cannot be lifted for one member.
     if (target.teamRoleId) {
-      const role = await this.prisma.teamRole.findUnique({ where: { id: target.teamRoleId }, select: { portal: true } });
-      if (!role?.portal) throw new ConflictException("project scoping doesn't apply to a member with a custom role");
+      const role = await this.prisma.teamRole.findUnique({ where: { id: target.teamRoleId }, select: { portal: true, projectScoped: true } });
+      if (role?.projectScoped && !input.restrictedAccess) throw new ConflictException("this member's role is limited to projects; give them another role to lift that");
+      if (!role?.portal && !role?.projectScoped) throw new ConflictException("project scoping doesn't apply to a member with a custom role");
     }
     // Only keep project ids that actually belong to this team (drop cross-team / stale ids).
     const owned = await this.prisma.project.findMany({
@@ -302,8 +316,9 @@ export class TeamsService {
       }
       await this.prisma.membership.update({
         where: { userId_teamId: { userId: targetUserId, teamId: id } },
-        // a Client (portal) role starts confined to no project: the owner grants the customer's projects; it never inherits the whole team
-        data: { role: Role.VIEWER, teamRoleId: input.teamRoleId, ...(customRole.portal && target.teamRoleId !== input.teamRoleId ? { restrictedAccess: true, accessedProjects: [], accessedResources: [] } : {}) },
+        // a Client (portal) role starts confined to no project: the owner grants the customer's projects; it never inherits the whole team.
+        // So does a role limited to projects, and losing that role leaves a viewer of the same projects
+        data: { role: Role.VIEWER, teamRoleId: input.teamRoleId, ...((customRole.portal || customRole.projectScoped) && target.teamRoleId !== input.teamRoleId ? { restrictedAccess: true, accessedProjects: [], accessedResources: [] } : {}) },
       });
       await this.audit.log({ actor: userId, action: "team.member.role", target: id, meta: { targetUserId, teamRoleId: input.teamRoleId } });
       terminalAccessChanged({ userId: targetUserId });
@@ -334,28 +349,38 @@ export class TeamsService {
   async listRoles(userId: string, id: string): Promise<TeamRoleView[]> {
     if (!(await this.access.teamRole(userId, id))) throw new ForbiddenException("not a member");
     const roles = await this.prisma.teamRole.findMany({ where: { teamId: id }, orderBy: { name: "asc" } });
-    return roles.map((r) => ({ id: r.id, name: r.name, permissions: r.permissions, portal: r.portal }));
+    return roles.map(roleView);
   }
 
-  async createRole(userId: string, id: string, input: { name: string; permissions: string[] }): Promise<TeamRoleView> {
+  /** Where a role's permissions are kept: apart for one limited to projects, which can only hold what stays inside one of them. */
+  private roleGrants(perms: string[], projectScoped: boolean) {
+    const permissions = this.validPermissions(perms);
+    if (!projectScoped) return { permissions };
+    const extra = permissions.filter((p) => !(PROJECT_ROLE_PERMISSIONS as readonly string[]).includes(p));
+    if (extra.length) throw new BadRequestException(`not available for a role limited to projects: ${extra.join(", ")}`);
+    return { permissions: [], projectPermissions: permissions };
+  }
+
+  async createRole(userId: string, id: string, input: { name: string; permissions: string[]; projectScoped?: boolean }): Promise<TeamRoleView> {
     // Managing the role CATALOG is built-in-admin only (a custom role can't grant team administration).
     await this.access.requireRole(userId, id, MANAGE);
     const name = input.name.trim();
     if (!name) throw new ConflictException("role name is required");
+    const grants = this.roleGrants(input.permissions, !!input.projectScoped);
     const created = await this.prisma.teamRole
-      .create({ data: { teamId: id, name, permissions: this.validPermissions(input.permissions) } })
+      .create({ data: { teamId: id, name, ...grants, ...(input.projectScoped ? { projectScoped: true } : {}) } })
       .catch(() => {
         throw new ConflictException("a role with this name already exists");
       });
-    await this.audit.log({ actor: userId, action: "team.role.create", target: id, meta: { name } });
-    return { id: created.id, name: created.name, permissions: created.permissions, portal: created.portal };
+    await this.audit.log({ actor: userId, action: "team.role.create", target: id, meta: { name, ...(input.projectScoped ? { projectScoped: true } : {}) } });
+    return roleView(created);
   }
 
   /** The team's customer-portal preset for `access`, created on first use. Assign it to a member with setRole. */
   async ensureClientPreset(userId: string, id: string, access: ClientAccess): Promise<TeamRoleView> {
     await this.access.requireRole(userId, id, MANAGE);
     const r = await ensureClientRole(this.prisma, id, access);
-    return { id: r.id, name: r.name, permissions: r.permissions, portal: r.portal };
+    return roleView(r);
   }
 
   async updateRole(
@@ -372,13 +397,14 @@ export class TeamsService {
     if (role.portal && input.name !== undefined && input.name.trim() !== role.name) {
       throw new ConflictException("a client role cannot be renamed");
     }
+    const grants = input.permissions !== undefined && !role.portal ? this.roleGrants(input.permissions, role.projectScoped) : {};
     const updated = await this.prisma.teamRole
       .update({
         where: { id: roleId },
         data: {
           ...(input.name !== undefined ? { name: input.name.trim() } : {}),
           ...(input.permissions !== undefined
-            ? { permissions: role.portal ? clientPermissions(input.permissions) : this.validPermissions(input.permissions) }
+            ? role.portal ? { permissions: clientPermissions(input.permissions) } : grants
             : {}),
         },
       })
@@ -387,7 +413,7 @@ export class TeamsService {
       });
     await this.audit.log({ actor: userId, action: "team.role.update", target: id, meta: { roleId } });
     terminalAccessChanged();
-    return { id: updated.id, name: updated.name, permissions: updated.permissions, portal: updated.portal };
+    return roleView(updated);
   }
 
   async deleteRole(userId: string, id: string, roleId: string): Promise<void> {

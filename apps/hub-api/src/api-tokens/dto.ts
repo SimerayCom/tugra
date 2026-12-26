@@ -26,3 +26,7 @@ export const UpdateApiTokenSchema = z
   })
   .refine((d) => d.name !== undefined || d.scopes !== undefined, { message: "provide name and/or scopes" });
 export type UpdateApiTokenInput = z.infer<typeof UpdateApiTokenSchema>;
+
+// With the new secret, optionally a new life: this many days from now, or null for no expiry. Left out, the expiry stays as it is.
+export const RotateApiTokenSchema = z.object({ expiresInDays: z.number().int().min(1).max(3650).nullable().optional() });
+export type RotateApiTokenInput = z.infer<typeof RotateApiTokenSchema>;

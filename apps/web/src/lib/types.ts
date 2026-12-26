@@ -38,6 +38,7 @@ export interface TeamMember {
   teamRoleId: string | null;
   roleName: string | null; // the assigned custom role's name, when one is set
   clientAccess?: ClientAccess | null;
+  projectScoped?: boolean; // the custom role is limited to accessedProjects
   restrictedAccess: boolean;
   accessedProjects: string[];
 }
@@ -59,11 +60,15 @@ export const TEAM_PERMISSIONS = [
 ] as const;
 export type TeamPermission = (typeof TEAM_PERMISSIONS)[number];
 
+/** What a role limited to projects can grant (mirrors @tugra/shared PROJECT_ROLE_PERMISSIONS). */
+export const PROJECT_ROLE_PERMISSIONS: readonly TeamPermission[] = ["apps:deploy"];
+
 export interface TeamRole {
   id: string;
   name: string;
   permissions: string[];
   portal?: boolean; // a Client (customer portal) preset
+  projectScoped?: boolean; // limited to the projects each member is given; fixed when the role is made
 }
 
 export interface TeamInvitation {

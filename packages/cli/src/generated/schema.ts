@@ -53756,6 +53756,7 @@ export interface operations {
                     name: string;
                     /** @default [] */
                     permissions?: string[];
+                    projectScoped?: boolean;
                 };
             };
         };
@@ -71977,7 +71978,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    expiresInDays?: number | null;
+                };
+            };
+        };
         responses: {
             200: {
                 headers: {

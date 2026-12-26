@@ -253,6 +253,30 @@ describe("Teams (e2e)", () => {
     // …and can't manage the role catalog (that stays built-in-admin only — no self-escalation).
     await request(app.getHttpServer()).post(`/teams/${tid}/roles`).set("Authorization", bearerB).send({ name: "Hacker", permissions: ["servers:manage"] }).expect(403);
 
+    // A role limited to projects: B starts with none, deploys only in the one granted, and holds nothing across the team.
+    const auth = (r: request.Test, bearer: string) => r.set("Authorization", bearer);
+    const http = () => request(app.getHttpServer());
+    await auth(http().post(`/teams/${tid}/roles`), bearerA).send({ name: "Too wide", permissions: ["servers:manage"], projectScoped: true }).expect(400);
+    const limited = await auth(http().post(`/teams/${tid}/roles`), bearerA).send({ name: "Deployer", permissions: ["apps:deploy"], projectScoped: true }).expect(201);
+    expect(limited.body).toMatchObject({ permissions: ["apps:deploy"], projectScoped: true });
+    const mk = async (name: string) => {
+      const project = await prisma.project.create({ data: { teamId: tid, name, environments: { create: { name: "production", isDefault: true } } }, include: { environments: true } });
+      const row = await prisma.application.create({ data: { teamId: tid, serverId: server.id, name: `${name}-app`, image: "nginx:1.27", environmentId: project.environments[0].id } });
+      return { project, row };
+    };
+    const [mine, other] = [await mk("mine"), await mk("other")];
+    await auth(http().put(`/teams/${tid}/members/${userBId}`), bearerA).send({ teamRoleId: limited.body.id }).expect(200);
+    const seen = async () => (await auth(http().get("/apps"), bearerB).expect(200)).body.filter((a: { teamId: string }) => a.teamId === tid);
+    expect(await seen()).toEqual([]);
+    expect(await can(bearerB)).toEqual([]);
+    await auth(http().patch(`/teams/${tid}/members/${userBId}/access`), bearerA).send({ restrictedAccess: false, accessedProjects: [] }).expect(409);
+    await auth(http().patch(`/teams/${tid}/members/${userBId}/access`), bearerA).send({ restrictedAccess: true, accessedProjects: [mine.project.id] }).expect(200);
+    expect(await seen()).toEqual([expect.objectContaining({ id: mine.row.id, canDeploy: true, canWrite: false })]);
+    await auth(http().post(`/apps/${other.row.id}/deploy`), bearerB).expect(403);
+    await auth(http().patch(`/apps/${mine.row.id}`), bearerB).send({ name: "renamed" }).expect(403);
+    expect((await auth(http().post(`/apps/${mine.row.id}/deploy`), bearerB)).status).not.toBe(403);
+    await auth(http().put(`/teams/${tid}/members/${userBId}`), bearerA).send({ teamRoleId: role.body.id }).expect(200);
+
     // Deleting the role reverts B to their enum tier (VIEWER) → project creation is forbidden again.
     await request(app.getHttpServer()).delete(`/teams/${tid}/roles/${role.body.id}`).set("Authorization", bearerA).expect(200);
     await request(app.getHttpServer()).post("/projects").set("Authorization", bearerB).send({ teamId: tid, name: "nope2" }).expect(403);

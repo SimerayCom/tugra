@@ -80206,6 +80206,9 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "projectScoped": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -113134,6 +113137,25 @@
             }
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expiresInDays": {
+                    "nullable": true,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3650
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "",

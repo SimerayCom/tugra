@@ -173,6 +173,9 @@ export const TEAM_PERMISSIONS = [
 ] as const;
 export type TeamPermission = (typeof TEAM_PERMISSIONS)[number];
 
+/** What a custom role limited to projects can grant, in the projects its member is given: actions that stay inside one app. */
+export const PROJECT_ROLE_PERMISSIONS: readonly TeamPermission[] = ["apps:deploy"];
+
 /**
  * Canonical strings the hub signs (ed25519) and the agent verifies. Fixed,
  * delimited format (NOT JSON) so TS and Go produce byte-identical input.

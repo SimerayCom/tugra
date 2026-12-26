@@ -34,7 +34,7 @@ import { rollbackChoice, servingNow } from "./deployment-failure";
 import { classifyActor, classifyNote, finishedAtOf, parseRolloutState, predatesMove, rollbackSourceKind, toDeploymentRow, type ArchivedDeploymentRow } from "./deployment-view";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
-import { TeamAccessService, canAccessResource } from "../common/team-access.service";
+import { TeamAccessService, canAccessResource, projectRolePermissions, type PermissionScope } from "../common/team-access.service";
 import { ConfigService } from "@nestjs/config";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 // Lazy string-token lookup (ModuleRef) avoids a static applications→tunnel cycle.
@@ -1528,7 +1528,7 @@ export class ApplicationsService {
     // The compose volumes the owners opted into backups, for every compose app of the page in ONE query (the list says what is backed up too).
     const optInByApp = await this.composeOptInMany(visible);
     const views = visible.map((a) =>
-      this.view(a, perms.get(a.teamId)?.has("apps:config") ?? false, perms.get(a.teamId)?.has("apps:deploy") ?? false, ctxByEnv.get(a.environmentId), ipByServer.get(a.serverId) ?? null, { serviceDomains: domainsByApp.get(a.id) ?? [], health: healthById.get(a.id), imageLive: liveById.get(a.id), move: moveByApp.get(a.id) ?? null, composeBackupOptIn: optInByApp.get(a.id) }),
+      this.view(a, perms.get(a.teamId)?.has("apps:config") ?? false, (perms.get(a.teamId)?.has("apps:deploy") ?? false) || projectRolePermissions(access.get(a.teamId)).has("apps:deploy"), ctxByEnv.get(a.environmentId), ipByServer.get(a.serverId) ?? null, { serviceDomains: domainsByApp.get(a.id) ?? [], health: healthById.get(a.id), imageLive: liveById.get(a.id), move: moveByApp.get(a.id) ?? null, composeBackupOptIn: optInByApp.get(a.id) }),
     );
     // `?q`: in-memory substring filter over non-secret fields of the already-authorized views.
     return filterByQuery(views, q, (a) => [a.name, a.domain, a.image, a.gitUrl, a.templateSlug]);
@@ -1543,7 +1543,7 @@ export class ApplicationsService {
 
   async get(userId: string, id: string): Promise<AppView> {
     const app = await this.require(userId, id);
-    const perms = await this.access.membershipPermissions(userId, app.teamId);
+    const perms = await this.access.membershipPermissions(userId, app.teamId, this.permissionScope(app));
     const ctx = await loadProjectCtx(this.prisma, app.environmentId);
     // Per-service domains are non-secret routing facts every viewer sees as links; reading them is not write-gated
     // (only the dedicated service-domains endpoint is). Only a compose app can have any.
@@ -2112,7 +2112,7 @@ export class ApplicationsService {
   /** Active previews for a parent app (members only). */
   async listPreviews(userId: string, parentId: string): Promise<AppView[]> {
     const parent = await this.require(userId, parentId);
-    const parentPerms = await this.access.membershipPermissions(userId, parent.teamId);
+    const parentPerms = await this.access.membershipPermissions(userId, parent.teamId, this.permissionScope(parent));
     const previews = await this.prisma.application.findMany({
       where: { parentAppId: parentId, isPreview: true },
       orderBy: { createdAt: "desc" },
@@ -4344,7 +4344,7 @@ export class ApplicationsService {
       action: "app.webhook.regenerate",
       target: id,
     });
-    const perms = await this.access.membershipPermissions(userId, app.teamId);
+    const perms = await this.access.membershipPermissions(userId, app.teamId, this.permissionScope(app));
     // Resolve the server IP like the other single-app paths so a domainless,
     // port-publishing app keeps its synthesized url in this response (consistency).
     return this.view(updated, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, undefined, await this.serverIp(updated.serverId), { imageLive: await this.loadImageLive(updated), composeBackupOptIn: (await this.composeOptInMany([updated])).get(updated.id) });
@@ -8023,6 +8023,11 @@ export class ApplicationsService {
     return app;
   }
 
+  /** The app as the resource a permission is asked for: a role limited to projects holds its own only there. */
+  private permissionScope(app: Pick<Application, "id" | "environmentId">): PermissionScope {
+    return { resourceId: app.id, resolveProjectId: () => loadProjectCtx(this.prisma, app.environmentId).then((c) => c.projectId) };
+  }
+
   // Deploy-family callers pass "apps:deploy"; config/CRUD callers use the default "apps:config".
   private async requireWrite(
     userId: string,
@@ -8031,9 +8036,10 @@ export class ApplicationsService {
   ): Promise<Application> {
     const app = await this.prisma.application.findUnique({ where: { id } });
     if (!app) throw new NotFoundException("application not found");
-    await this.access.requirePermission(userId, app.teamId, permission);
+    const scope = this.permissionScope(app);
+    await this.access.requirePermission(userId, app.teamId, permission, scope);
     // a project-scoped member (a Client of one customer) writes only to the apps of their projects; free for everyone else
-    await this.access.requireResourceAccess(userId, app.teamId, { resourceId: app.id, resolveProjectId: () => loadProjectCtx(this.prisma, app.environmentId).then((c) => c.projectId) });
+    await this.access.requireResourceAccess(userId, app.teamId, scope);
     return app;
   }
 

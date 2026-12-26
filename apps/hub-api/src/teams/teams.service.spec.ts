@@ -401,3 +401,42 @@ describe("TeamsService - customer portal (Client role)", () => {
     expect(prisma.teamRole.deleteMany).toHaveBeenCalled();
   });
 });
+
+describe("TeamsService: roles limited to projects", () => {
+  const manage = { requireRole: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue(Role.OWNER) } as unknown as TeamAccessService;
+  const row = { id: "r1", teamId: "t1", name: "Deployer", portal: false, permissions: [], projectScoped: true, projectPermissions: ["apps:deploy"] };
+
+  it("keeps the permissions apart and shows them as one list", async () => {
+    const create = jest.fn().mockResolvedValue(row);
+    const out = await make({ teamRole: { create } } as unknown as PrismaService, manage).createRole("u1", "t1", { name: "Deployer", permissions: ["apps:deploy"], projectScoped: true });
+    expect(create).toHaveBeenCalledWith({ data: { teamId: "t1", name: "Deployer", permissions: [], projectPermissions: ["apps:deploy"], projectScoped: true } });
+    expect(out).toEqual({ id: "r1", name: "Deployer", permissions: ["apps:deploy"], portal: false, projectScoped: true });
+  });
+
+  it("refuses a permission that reaches past one project, on create and on update", async () => {
+    const prisma = { teamRole: { create: jest.fn(), update: jest.fn(), findFirst: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService;
+    await expect(make(prisma, manage).createRole("u1", "t1", { name: "X", permissions: ["apps:deploy", "servers:manage"], projectScoped: true })).rejects.toThrow(/servers:manage/);
+    await expect(make(prisma, manage).updateRole("u1", "t1", "r1", { permissions: ["apps:config"] })).rejects.toThrow(/apps:config/);
+    expect(prisma.teamRole.create).not.toHaveBeenCalled();
+    expect(prisma.teamRole.update).not.toHaveBeenCalled();
+  });
+
+  it("an ordinary role is stored as before", async () => {
+    const create = jest.fn().mockResolvedValue({ id: "r2", name: "Ops", portal: false, permissions: ["servers:ops"], projectScoped: false, projectPermissions: [] });
+    await make({ teamRole: { create } } as unknown as PrismaService, manage).createRole("u1", "t1", { name: "Ops", permissions: ["servers:ops"] });
+    expect(create).toHaveBeenCalledWith({ data: { teamId: "t1", name: "Ops", permissions: ["servers:ops"] } });
+  });
+
+  it("the member's projects can be chosen, the limit itself cannot be lifted", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = {
+      membership: { findUnique: jest.fn().mockResolvedValue({ userId: "u2", teamId: "t1", role: Role.VIEWER, teamRoleId: "r1" }), update },
+      teamRole: { findUnique: jest.fn().mockResolvedValue({ portal: false, projectScoped: true }) },
+      project: { findMany: jest.fn().mockResolvedValue([{ id: "p1" }]) },
+    } as unknown as PrismaService;
+    await expect(make(prisma, manage).setMemberAccess("u1", "t1", "u2", { restrictedAccess: false, accessedProjects: [] })).rejects.toThrow(ConflictException);
+    expect(update).not.toHaveBeenCalled();
+    await make(prisma, manage).setMemberAccess("u1", "t1", "u2", { restrictedAccess: true, accessedProjects: ["p1"] });
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { restrictedAccess: true, accessedProjects: ["p1"] } }));
+  });
+});

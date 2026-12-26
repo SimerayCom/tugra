@@ -14,7 +14,7 @@ import {
 } from "./api-token.util";
 import { canAccessProject, TeamAccessService } from "../common/team-access.service";
 import { knownProjectScopes } from "./project-token";
-import type { CreateApiTokenInput, UpdateApiTokenInput } from "./dto";
+import type { CreateApiTokenInput, RotateApiTokenInput, UpdateApiTokenInput } from "./dto";
 import { COALESCE_WINDOW_MS, MAX_USES_PER_TOKEN, type UseInfo } from "./api-token-usage";
 
 const OWNER_SELECT = { select: { id: true, name: true, email: true } } as const;
@@ -128,25 +128,28 @@ export class ApiTokensService {
     return this.view(updated, await this.projectNames(userId, [updated]));
   }
 
-  /** Issue a fresh secret for an existing token (same id/name/scopes/expiry). The OLD secret stops working
-   *  immediately (its hash is replaced); the new raw value is returned once, like create. */
-  async rotate(userId: string, id: string): Promise<{ token: string; view: ApiTokenView }> {
+  /** Issue a fresh secret for an existing token (same id/name/scopes, and the same expiry unless a new one is given). The OLD secret
+   *  stops working immediately (its hash is replaced); the new raw value is returned once, like create. */
+  async rotate(userId: string, id: string, dto: RotateApiTokenInput = {}): Promise<{ token: string; view: ApiTokenView }> {
     const t = await this.prisma.apiToken.findFirst({ where: { id, userId } });
     if (!t) throw new NotFoundException("token not found");
-    if (t.expiresAt && t.expiresAt.getTime() < Date.now()) {
+    const days = dto.expiresInDays;
+    if (days === undefined && t.expiresAt && t.expiresAt.getTime() < Date.now()) {
       // A rotated secret would inherit the past expiry and be rejected by validate() — refuse instead of
       // handing back a dead token with a misleading 200.
-      throw new BadRequestException("token has expired — create a new one instead of rotating");
+      throw new BadRequestException("token has expired — give it a new expiry (expiresInDays) or create a new one");
     }
+    // a longer life is a new grant: the project must still be one the owner may open
+    if (days !== undefined && t.projectId) await this.ownProject(userId, t.projectId);
     const raw = generateApiToken();
     const updated = await this.prisma.apiToken.update({
       where: { id },
-      data: { tokenHash: t.projectId ? hashProjectToken(raw) : hashToken(raw), prefix: tokenPrefix(raw), lastUsedAt: null },
+      data: { tokenHash: t.projectId ? hashProjectToken(raw) : hashToken(raw), prefix: tokenPrefix(raw), lastUsedAt: null, ...(days === undefined ? {} : { expiresAt: days === null ? null : new Date(Date.now() + days * 86400_000) }) },
       include: { user: OWNER_SELECT },
     });
     // The history belonged to the retired secret; the new one starts clean (matches lastUsedAt: null).
     await this.prisma.apiTokenUse.deleteMany({ where: { tokenId: id } });
-    await this.audit.log({ actor: userId, action: "api_token.rotate", target: id });
+    await this.audit.log({ actor: userId, action: "api_token.rotate", target: id, ...(days === undefined ? {} : { meta: { expiresInDays: days } }) });
     terminalAccessChanged({ tokenId: id });
     return { token: raw, view: this.view(updated, await this.projectNames(userId, [updated])) };
   }
