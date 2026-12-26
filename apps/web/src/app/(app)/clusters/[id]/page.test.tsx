@@ -124,6 +124,55 @@ describe("ClusterDetailPage", () => {
     await waitFor(() => expect(screen.getByText("zone=east")).toBeTruthy());
   });
 
+  // ── maintenance of one node ──
+  const MAINTENANCE = (availability: string) =>
+    ({
+      clusterId: "c1", swarmStatus: "ACTIVE", managerServerId: "s1", swarmLastError: null,
+      nodes: [
+        { serverId: "s1", name: "node-a", status: "ONLINE", swarmRole: "MANAGER", swarmError: null, swarmCapable: true, swarmNodeId: "nd1" },
+        { serverId: "s2", name: "node-b", status: "ONLINE", swarmRole: "WORKER", swarmError: null, swarmCapable: true, swarmNodeId: "nd2" },
+      ],
+      live: [
+        { id: "nd1", hostname: "node-a", role: "manager", state: "ready", availability: "active", labels: {} },
+        { id: "nd2", hostname: "node-b", role: "worker", state: "ready", availability, labels: {} },
+      ],
+    }) as never;
+  const EMPTY = { serverId: "s2", name: "node-b", role: "worker", availability: "active", services: [], dataApps: [], blocked: false, needsAcknowledgement: { drain: false, remove: false }, confirm: "w1" };
+
+  it("removing a node shows what happens first, and removes only from there", async () => {
+    vi.spyOn(api, "getSwarmStatus").mockResolvedValue(MAINTENANCE("active"));
+    const look = vi.spyOn(api, "previewNodeDrain").mockResolvedValue(EMPTY as never);
+    const leave = vi.spyOn(api, "leaveSwarmNode").mockResolvedValue(MAINTENANCE("active"));
+    wrap(<ClusterDetailPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove…" })); // the worker only: a manager is demoted first
+    const go = await screen.findByRole("button", { name: "Remove from cluster" });
+    await waitFor(() => expect((go as HTMLButtonElement).disabled).toBe(false));
+    expect(look).toHaveBeenCalledWith("c1", "s2");
+    expect(leave).not.toHaveBeenCalled();
+    fireEvent.click(go);
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("c1", "s2", { confirm: "w1", acknowledgeImpact: false }));
+    expect(await screen.findByText("node-b left the cluster.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove from cluster" })).toBeNull(); // the panel is closed
+  });
+
+  it("a drained node says so and can return to service; the others can be drained", async () => {
+    vi.spyOn(api, "getSwarmStatus").mockResolvedValue(MAINTENANCE("drain"));
+    const back = vi.spyOn(api, "activateNode").mockResolvedValue({ serverId: "s2", availability: "active" });
+    wrap(<ClusterDetailPage />);
+    expect(await screen.findByText("Drained")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Drain…" })).toHaveLength(1); // node-a
+    fireEvent.click(screen.getByRole("button", { name: "Return to service" }));
+    await waitFor(() => expect(back).toHaveBeenCalledWith("c1", "s2"));
+  });
+
+  it("someone who can only look sees the state, not the buttons", async () => {
+    vi.spyOn(api, "getCluster").mockResolvedValue({ ...DETAIL, canWrite: false } as never);
+    vi.spyOn(api, "getSwarmStatus").mockResolvedValue(MAINTENANCE("drain"));
+    wrap(<ClusterDetailPage />);
+    expect(await screen.findByText("Drained")).toBeTruthy();
+    for (const name of ["Drain…", "Return to service", "Remove…"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
   // ── multi-manager Raft HA ──
   const QUORUM_SWARM = (nodes: unknown[], quorum: unknown, managerServerId = "s1") =>
     ({ clusterId: "c1", swarmStatus: "ACTIVE", managerServerId, swarmLastError: null, nodes, live: null, quorum }) as never;

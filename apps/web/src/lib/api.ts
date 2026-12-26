@@ -57,6 +57,7 @@ import type {
   Cluster,
   ClusterDetail,
   AppClusterStatus,
+  NodeDrainPreview,
   SwarmView,
   IngressView,
   SavedView,
@@ -1203,8 +1204,19 @@ export const api = {
   dissolveSwarm(id: string) {
     return apiFetch<SwarmView>(`/clusters/${id}/swarm`, { method: "DELETE" });
   },
-  leaveSwarmNode(clusterId: string, serverId: string) {
-    return apiFetch<SwarmView>(`/clusters/${clusterId}/swarm/nodes/${serverId}`, { method: "DELETE" });
+  leaveSwarmNode(clusterId: string, serverId: string, answer: { confirm: string; acknowledgeImpact?: boolean }) {
+    const q = new URLSearchParams({ confirm: answer.confirm, ...(answer.acknowledgeImpact ? { acknowledgeImpact: "true" } : {}) });
+    return apiFetch<SwarmView>(`/clusters/${clusterId}/swarm/nodes/${serverId}?${q}`, { method: "DELETE" });
+  },
+  /** What draining or removing the node does to each service on it. Changes nothing. */
+  previewNodeDrain(clusterId: string, serverId: string) {
+    return apiFetch<NodeDrainPreview>(`/clusters/${clusterId}/swarm/nodes/${serverId}/drain`);
+  },
+  drainNode(clusterId: string, serverId: string, answer: { confirm: string; acknowledgeImpact?: boolean }) {
+    return apiFetch<{ serverId: string; availability: "drain"; clean: boolean }>(`/clusters/${clusterId}/swarm/nodes/${serverId}/drain`, { method: "POST", body: JSON.stringify(answer) });
+  },
+  activateNode(clusterId: string, serverId: string) {
+    return apiFetch<{ serverId: string; availability: "active" }>(`/clusters/${clusterId}/swarm/nodes/${serverId}/activate`, { method: "POST" });
   },
   setNodeLabels(clusterId: string, nodeId: string, body: { add: Record<string, string>; remove: string[] }) {
     return apiFetch<SwarmView>(`/clusters/${clusterId}/swarm/nodes/${encodeURIComponent(nodeId)}/labels`, { method: "PUT", body: JSON.stringify(body) });

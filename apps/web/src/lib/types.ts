@@ -166,6 +166,23 @@ export interface SwarmNodeView {
   swarmCapable: boolean;
   swarmNodeId: string | null;
 }
+/** What draining a node does to one service on it. */
+export type NodeDrainEffect = "moves" | "waits" | "starts_empty" | "stops" | "global";
+
+export interface NodeDrainPreview {
+  serverId: string;
+  name: string;
+  role: string;
+  availability: string;
+  services: { id: string; name: string; app: { id: string; name: string } | null; ingress: boolean; tasks: number; effect: NodeDrainEffect }[];
+  /** Apps whose volumes are on this server: they cannot start in the cluster once it leaves. */
+  dataApps: { id: string; name: string }[];
+  blocked: boolean;
+  needsAcknowledgement: { drain: boolean; remove: boolean };
+  /** Sent back to go on; it belongs to this very list. */
+  confirm: string;
+}
+
 export interface SwarmLiveNode {
   id: string;
   hostname: string;

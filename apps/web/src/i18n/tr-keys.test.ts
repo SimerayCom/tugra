@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import enApps from "./locales/en/apps.json";
+import enClusters from "./locales/en/clusters.json";
 import enCommon from "./locales/en/common.json";
 import enDatabases from "./locales/en/databases.json";
 import enDomains from "./locales/en/domains.json";
@@ -13,6 +14,7 @@ import enServers from "./locales/en/servers.json";
 import enSettings from "./locales/en/settings.json";
 import enStatusPage from "./locales/en/statusPage.json";
 import trApps from "./locales/tr/apps.json";
+import trClusters from "./locales/tr/clusters.json";
 import trCommon from "./locales/tr/common.json";
 import trDatabases from "./locales/tr/databases.json";
 import trDomains from "./locales/tr/domains.json";
@@ -36,6 +38,7 @@ const FILES = [
   { name: "apps", en: enApps, tr: trApps, whole: /^(dep(Fail|Serving_|NoRollback_|Fix_|Why_|Do_)|logFinder\.|healthSilent\.|depStages\.|depImage\.|depUnverified\.|tabObserve$|rollout_|regLogin\.|clusterData|clusterService|clusterStatefulHint$|registry(Url|User|Token)$)/ },
   { name: "servers", en: enServers, tr: trServers, whole: /^(room\.|cleanupKind_)/ },
   { name: "monitors", en: enMonitors, tr: trMonitors, whole: /^(job\.|channels|kuma\.(push\.|(reason|warning)\.push_))/ },
+  { name: "clusters", en: enClusters, tr: trClusters, whole: /^(drain|remove(Node|Open|Title|Intro|Data|Accept)|activate)/ },
   { name: "common", en: enCommon, tr: trCommon, whole: /^(severity\.|help\.guide\.move-from-portainer$)/ },
   { name: "databases", en: enDatabases, tr: trDatabases, whole: /^notStarted$/ },
   { name: "domains", en: enDomains, tr: trDomains, whole: /^/ },
