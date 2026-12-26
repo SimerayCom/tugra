@@ -9,6 +9,7 @@ import type { CoolifyChecklist, CoolifyDetect, CoolifyInventoryView } from "./co
 import type { CoolifySshRunView, SourceAgentGap } from "./coolify-ssh";
 import { HUB_UNREACHABLE_CODE, hubUnreachableMessage, isHubDownStatus, isNetworkFailure, reportHubDown } from "./hub-connection";
 import { observeServerDate } from "./clock-skew";
+import { hubErrorText } from "../i18n/active";
 import { browserTimeZone } from "./time-zone";
 import type { CampaignRunPlan, CampaignTeamPlan, CampaignView, EnvIntegrityCampaignReport, EnvIntegrityReport, EnvRepairResult, RunInPlaceView, SourceServerPlacementView, TakeoverView } from "@tugra/shared";
 import type { CampaignCreateBody, CampaignCreated } from "./campaign";
@@ -431,8 +432,9 @@ export class ApiError extends Error {
 export function parseApiErrorBody(body: unknown, fallback: string): { message: string; code?: string; data?: Record<string, unknown> } {
   const obj = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
   const m = obj?.message;
-  const message = Array.isArray(m) ? m.join(", ") : typeof m === "string" ? m : fallback;
-  return { message, code: typeof obj?.code === "string" ? obj.code : undefined, data: obj };
+  const code = typeof obj?.code === "string" ? obj.code : undefined;
+  const message = hubErrorText(code, Array.isArray(m) ? m.join(", ") : typeof m === "string" ? m : fallback);
+  return { message, code, data: obj };
 }
 
 /**

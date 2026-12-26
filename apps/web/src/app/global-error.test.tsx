@@ -23,7 +23,7 @@ describe("the page shown when the whole panel fails", () => {
     expect(reset).toHaveBeenCalledTimes(1);
   });
   it("speaks the language that was on the screen, and English for a text that language lacks", () => {
-    setActiveLocale("xx", { common: { crash: { title: "Bir sorun oldu" } } });
+    setActiveLocale("xx", { errors: { errorTitle: "Bir sorun oldu" } });
     show();
     expect(screen.getByText("Bir sorun oldu")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();

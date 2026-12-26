@@ -16,15 +16,15 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
     <html lang={activeLanguage()} data-theme="dark">
       <body>
         <div style={{ minHeight: "100dvh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 24, textAlign: "center" }}>
-          <div style={{ fontSize: 22, fontWeight: 700 }}>{activeT("common.crash.title")}</div>
+          <div style={{ fontSize: 22, fontWeight: 700 }}>{activeT("errors.errorTitle")}</div>
           <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: 0, maxWidth: 420 }}>
-            {activeT("common.crash.body")}
+            {activeT("errors.crashDesc")}
           </p>
           <button
             onClick={() => (isStaleBuildError(error) ? window.location.reload() : reset())}
             style={{ background: "var(--c-a)", color: "#0d0d11", fontWeight: 600, fontSize: 14, padding: "9px 16px", borderRadius: "var(--r1)", border: "none", cursor: "pointer", fontFamily: "inherit" }}
           >
-            {activeT("common.crash.reload")}
+            {activeT("errors.reload")}
           </button>
         </div>
       </body>

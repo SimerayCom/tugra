@@ -32,6 +32,9 @@ function lookup(dict: Messages, key: string, vars: Vars | undefined, lang: strin
   return (Number.isNaN(n) ? undefined : raw[pluralForm(lang, n)]) ?? raw.other;
 }
 
+/** The plain text `dict` itself has for a key, or null: no English in its place. */
+export const ownText = (dict: Messages, key: string): string | null => lookup(dict, key, undefined, "en");
+
 export type TranslateOptions = {
   /** Language of `dict`: it picks the plural form. */
   lang?: string;

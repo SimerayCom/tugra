@@ -65,11 +65,6 @@
     "ADMIN": "Admin",
     "VIEWER": "Viewer"
   },
-  "crash": {
-    "title": "Something went wrong",
-    "body": "The app hit an unexpected error. Reloading usually fixes it.",
-    "reload": "Reload"
-  },
   "poweredBy": "Powered by {name}",
   "severity": {
     "danger": "Problem",

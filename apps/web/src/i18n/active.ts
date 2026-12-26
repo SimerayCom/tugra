@@ -1,5 +1,5 @@
 import en from "./locales/en";
-import { translate, type Messages, type Vars } from "./translate";
+import { ownText, translate, type Messages, type Vars } from "./translate";
 
 /**
  * The language the panel is shown in, for code that runs outside React (formatters, the API client, toasts of failed
@@ -25,3 +25,13 @@ function warnMissing(key: string): void {
 
 export const activeT = (key: string, vars?: Vars): string =>
   translate(active.messages, key, vars, { lang: active.lang, fallback: en, onMissing: warnMissing });
+
+/**
+ * What the hub says about a failed request, in the language of the panel. The hub answers in English; an answer with a
+ * stable `code` has a text here (`errors.code.*`). In English, and in a language without that text, the hub's own
+ * sentence stays: it says more ("the server alpha is offline") than a general one could.
+ */
+export function hubErrorText(code: string | undefined, message: string): string {
+  if (!code || active.lang === "en") return message;
+  return ownText(active.messages, `errors.code.${code}`) ?? message;
+}
