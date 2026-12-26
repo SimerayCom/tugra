@@ -1,3 +1,5 @@
+import { formatFixed } from "./format";
+
 /** What the hub keeps of an app's OpenTelemetry data (hub: observe/dto.ts). */
 export type Attributes = Record<string, string | number | boolean>;
 
@@ -89,8 +91,8 @@ export function lineKeys(lines: readonly { at: number; service: string; message:
 }
 
 export function formatMs(ms: number): string {
-  if (ms >= 60_000) return `${(ms / 60_000).toFixed(1)} min`;
-  if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
+  if (ms >= 60_000) return `${formatFixed(ms / 60_000, 1)} min`;
+  if (ms >= 1000) return `${formatFixed(ms / 1000, 2)} s`;
   return `${ms >= 10 ? Math.round(ms) : Math.round(ms * 100) / 100} ms`;
 }
 

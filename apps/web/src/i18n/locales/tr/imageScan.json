@@ -8,7 +8,10 @@
   "unknown": "Derecesiz",
   "countLabel": "{n} {level}",
   "clean": "Bilinen sorun yok",
-  "cleanNote": "{n} paketinin hiçbirinde yayımlanmış bir sorun yok.",
+  "cleanNote": {
+    "one": "{n} paketinde yayımlanmış bir sorun yok.",
+    "other": "{n} paketinin hiçbirinde yayımlanmış bir sorun yok."
+  },
   "stale": "Eski listede sorun yok",
   "staleNote": "Yayımlanmış sorunların listesi {when} alındı; daha yeni sorunlar burada görünmez. Tugra yeni listeyi indirmeyi sürdürür; hub sahibi nedenini Ayarlar'da görür.",
   "listAt": "Sorun listesi {when} alındı",
@@ -27,7 +30,10 @@
   "scanNow": "Şimdi tara",
   "scanFailed": "Tarama çalışmadı",
   "notYet": "Henüz taranmadı. Yeni konteynerler yaklaşık 15 dakika içinde taranır.",
-  "showAll": "{n} sorunu göster",
+  "showAll": {
+    "one": "{n} sorunu göster",
+    "other": "{n} sorunu göster"
+  },
   "hide": "Sorunları gizle",
   "shownOf": "{total} sorunun en ciddi {n} tanesi listeleniyor.",
   "colIssue": "Sorun",
@@ -40,7 +46,10 @@
   "languages": "npm ve Python paketleri imajda yüklüyse denetlenir. Tek dosyada birleştirilmiş kod ile PHP, Ruby, Go ve Java kütüphaneleri henüz denetlenmiyor.",
   "fleetTitle": "Uygulama imajlarındaki bilinen açıklar",
   "fleetNone": "Denetlenebilen imajlarda kritik ya da yüksek dereceli sorun bulunmadı.",
-  "fleetUnchecked": "{n} uygulama tam olarak denetlenemedi",
+  "fleetUnchecked": {
+    "one": "{n} uygulama tam olarak denetlenemedi",
+    "other": "{n} uygulama tam olarak denetlenemedi"
+  },
   "fleetMore": "{n} uygulamanın tümünü göster",
   "fleetEnded": "Sistem artık desteklenmiyor",
   "settingsTitle": "İmaj güvenlik taraması",
@@ -51,7 +60,10 @@
   "settingsOn": "İmaj taraması açık",
   "settingsOff": "İmaj taraması kapalı",
   "settingsFailed": "Ayar kaydedilemedi",
-  "feedLine": "{id}: {n} sorun, {when} güncellendi",
+  "feedLine": {
+    "one": "{id}: {n} sorun, {when} güncellendi",
+    "other": "{id}: {n} sorun, {when} güncellendi"
+  },
   "feedNever": "{id}: henüz indirilmedi",
   "feedError": "{id}: son indirme başarısız ({reason})",
   "feedErr_unreachable": "bağlantı yok",
@@ -64,7 +76,7 @@
   "supportNext": "En yenisi {distro} {release}.",
   "libraries_pending": "npm ve Python paketleri denetleniyor. Bu birkaç dakika sürebilir.",
   "libraries_failed": "npm ve Python paketleri sunucuda okunamadı. Tugra daha sonra yeniden dener.",
-  "libraries_too_many": "Bu imajdaki npm ve Python paketleri tek seferde okunamayacak kadar çok; bu yüzden denetlenmedi.",
+  "libraries_too_many": "Bu imajda Tugra'nın tek seferde okuyabileceğinden çok npm ve Python paketi var; bu yüzden denetlenmedi.",
   "kind_npm": "npm",
   "kind_pypi": "Python",
   "harmful": "Zararlı paket: kaldırın",
