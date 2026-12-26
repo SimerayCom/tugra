@@ -27,7 +27,7 @@ const chip: CSSProperties = {
 };
 
 /** What an import marks the things it creates with (hub: apply-map.ts). */
-const IMPORT_TAGS: ReadonlySet<string> = new Set(["imported", "coolify", "dokploy", "caprover", "coolify-service"]);
+const IMPORT_TAGS: ReadonlySet<string> = new Set(["imported", "coolify", "dokploy", "caprover", "portainer", "coolify-service"]);
 
 /** The tags people gave a resource: the importer's own marks are left out, but only on what it imported. */
 export const userTags = (tags: string[]): string[] => (tags.includes("imported") ? tags.filter((x) => !IMPORT_TAGS.has(x)) : tags);

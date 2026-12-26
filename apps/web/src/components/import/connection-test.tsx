@@ -20,8 +20,8 @@ export type TestState = { status: "idle" } | { status: "testing" } | { status: "
  * Nothing is stored. A newer pair always wins over a slower, older answer.
  * `onResult` fires for each finished test (the wizard uses it to fill the source team label).
  */
-export function useConnectionTest(args: { kind: ImportRemoteKind; teamId: string; baseUrl: string; urlConfirmed: boolean; token: string; onResult?: (r: ImportTestResult) => void }): TestState {
-  const { kind, teamId, baseUrl, token, urlConfirmed } = args;
+export function useConnectionTest(args: { kind: ImportRemoteKind; teamId: string; baseUrl: string; urlConfirmed: boolean; token: string; /** Raised by a "Test connection" button: the same pair is tried again. */ attempt?: number; onResult?: (r: ImportTestResult) => void }): TestState {
+  const { kind, teamId, baseUrl, token, urlConfirmed, attempt = 0 } = args;
   const [state, setState] = useState<TestState>({ status: "idle" });
   const seq = useRef(0);
   const onResult = useRef(args.onResult);
@@ -47,7 +47,7 @@ export function useConnectionTest(args: { kind: ImportRemoteKind; teamId: string
       onResult.current?.(result);
     }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [kind, teamId, baseUrl, token, urlConfirmed]);
+  }, [kind, teamId, baseUrl, token, urlConfirmed, attempt]);
 
   return state;
 }
@@ -118,7 +118,7 @@ function Failure({ code, message, source, kind }: { code: ImportConnectFailureCo
       {message && (
         <MoreInfo label={t("import.test.details")} style={{ margin: "2px 0 12px" }}>
           <p style={{ margin: "0 0 6px", overflowWrap: "anywhere" }}>{message}</p>
-          <a href={guideUrl(kind === "caprover" ? "move-from-caprover" : kind === "dokploy" ? "move-from-dokploy" : "move-from-coolify")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.test.guide")}</a>
+          <a href={guideUrl(kind === "caprover" ? "move-from-caprover" : kind === "portainer" ? "move-from-portainer" : kind === "dokploy" ? "move-from-dokploy" : "move-from-coolify")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.test.guide")}</a>
         </MoreInfo>
       )}
     </div>

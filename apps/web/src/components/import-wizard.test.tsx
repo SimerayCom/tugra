@@ -709,6 +709,120 @@ describe("ImportWizard", () => {
     expect((screen.getByLabelText("Dashboard password") as HTMLInputElement).value).toBe("dash-pw");
   });
 
+  // ── Portainer source: its own steps (choose, preview, blockers, start) and a report that repeats the reviewed list ──
+  const SHOP = "service:env-1:stack-2";
+  const BLOG = "service:env-1:stack-1";
+  const stackPlan = {
+    ...plan,
+    sourceKind: "portainer",
+    warnings: [],
+    totals: { apps: 0, databases: 0, volumes: 0, blockers: 0 },
+    items: [
+      { itemRef: BLOG, kind: "service", name: "blog", proposed: {}, risks: [], dependsOn: [] },
+      { itemRef: SHOP, kind: "service", name: "shop", proposed: {}, risks: [], dependsOn: [] },
+    ],
+    preflight: {
+      databases: [],
+      appsWithVolumeData: 0,
+      hosts: [{ ref: "env-1", name: "main" }],
+      services: [
+        { name: "blog", itemRef: BLOG, members: 2, note: "", volumes: [{ key: "pgdata", dataPlane: "stream", bytes: 2048 }] },
+        { name: "shop", itemRef: SHOP, members: 1, note: "", volumes: [] },
+      ],
+    },
+    notMoved: [{ kind: "environment", name: "kube", reason: "a cluster is not read" }],
+  } as unknown as ImportPlan;
+  const stackCard = (itemRef: string, name: string, over: Record<string, unknown> = {}) => ({ itemRef, name, verdict: "ready", compat: "passthrough", members: [{ name: "web", status: "kept" }], env: { resolved: ["DB_PASSWORD"], missing: [], secretsAvailable: true }, domains: [], domainHints: [], volumes: [], ports: [{ service: "web", hostPort: 8080, protocol: "tcp" }], files: { needed: [], available: [] }, notCarried: [], blockers: [], floating: [], pinned: [], hold: false, ...over });
+  const openStacks = async () => {
+    wrap(<ImportWizard />);
+    await screen.findByRole("radio", { name: "Portainer" });
+    await waitFor(() => expect(qc.getQueryData(["teams"])).toBeTruthy());
+    fireEvent.click(screen.getByRole("radio", { name: "Portainer" }));
+    fireEvent.change(screen.getByLabelText("Portainer URL"), { target: { value: "https://portainer.example.com:9443" } });
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "ptr_abcdefgh" } });
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Read stacks" }));
+    await screen.findByText("Choose the stacks");
+  };
+
+  it("Portainer: choose, preview, blockers and start send exactly what was picked; the report repeats what is not moved", async () => {
+    vi.spyOn(api, "importConnect").mockResolvedValue({ sessionId: "s4", expiresAt: "2026-01-01T00:00:00.000Z" });
+    vi.spyOn(api, "importPlan").mockResolvedValue(stackPlan);
+    const previewSpy = vi.spyOn(api, "previewImportServices").mockResolvedValue({ services: [stackCard(BLOG, "blog"), stackCard(SHOP, "shop", { verdict: "skipped" })] } as never);
+    const applySpy = vi.spyOn(api, "importApply").mockResolvedValue({ opId: "op1" });
+    vi.spyOn(api, "getImportOperation").mockResolvedValue({ ...settledOp, sourceKind: "portainer", plan: stackPlan, tasks: [{ ...settledOp.tasks[0], itemRef: BLOG, kind: "service", name: "blog" }, { ...settledOp.tasks[0], itemRef: SHOP, kind: "service", name: "shop", status: "SKIPPED", resourceId: null, resourceType: null }] } as never);
+    await openStacks();
+    fireEvent.click(screen.getByRole("checkbox", { name: /shop/ })); // leave it out
+    await screen.findByRole("option", { name: "Server A" });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const card = await screen.findByRole("article", { name: "blog" });
+    expect(card.textContent).toContain("DB_PASSWORD");
+    expect(card.textContent).toContain("8080");
+    expect(screen.queryByRole("article", { name: "shop" })).toBeNull();
+    const reviewed = screen.getByTestId("not-moved").textContent;
+    expect(reviewed).toContain("kube");
+    const choices = { [BLOG]: { targetServerId: "srv1" }, [SHOP]: { skip: true } };
+    expect(previewSpy).toHaveBeenCalledWith({ sessionId: "s4", sourceKind: "portainer", choices, itemRefs: [BLOG, SHOP] });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByText("Nothing blocks the import.");
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByText("The source is not deleted.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Start import" }));
+    await screen.findByText("Import report");
+    expect(applySpy).toHaveBeenCalledWith({ sourceKind: "portainer", sessionId: "s4", targetServerId: "srv1", planHash: "a".repeat(32), serviceChoices: choices, ignoreStoredMapping: true });
+    expect(screen.getByText("1 of 2 stacks created.")).toBeTruthy();
+    expect(screen.getByTestId("report-not-created").textContent).toContain("shop");
+    expect(screen.getByTestId("not-moved").textContent).toBe(reviewed);
+  });
+
+  it("Portainer: a used port and an offline server are named and stop the start until they are gone", async () => {
+    vi.spyOn(api, "listServers").mockResolvedValue([{ id: "srv1", name: "fra-2", teamId: "t1", status: "OFFLINE", clusterId: null, tags: [] }] as never);
+    vi.spyOn(api, "importConnect").mockResolvedValue({ sessionId: "s4", expiresAt: "2026-01-01T00:00:00.000Z" });
+    vi.spyOn(api, "importPlan").mockResolvedValue(stackPlan);
+    vi.spyOn(api, "previewImportServices").mockResolvedValue({ services: [stackCard(BLOG, "blog", { ports: [{ service: "web", hostPort: 443, protocol: "tcp", inUse: true, usedBy: "proxy" }] }), stackCard(SHOP, "shop")] } as never);
+    await openStacks();
+    await screen.findByRole("option", { name: "fra-2 (offline)" });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("article", { name: "blog" });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const list = await screen.findByTestId("stack-blockers");
+    expect(list.textContent).toContain("The target server fra-2 is offline.");
+    expect(list.textContent).toContain("Port 443 of blog is already used on fra-2 by proxy.");
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+  });
+
+  it("Portainer: a refused token says so and offers no way on", async () => {
+    vi.spyOn(api, "importTest").mockResolvedValue({ ok: false, code: "unauthorized", message: "could not reach Portainer: Portainer API error 401" });
+    wrap(<ImportWizard />);
+    await screen.findByRole("radio", { name: "Portainer" });
+    await waitFor(() => expect(qc.getQueryData(["teams"])).toBeTruthy());
+    fireEvent.click(screen.getByRole("radio", { name: "Portainer" }));
+    fireEvent.change(screen.getByLabelText("Portainer URL"), { target: { value: "https://portainer.example.com:9443" } });
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "ptr_abcdefgh" } });
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await waitFor(() => expect(api.importTest).toHaveBeenCalled());
+    await screen.findByTestId("connection-test");
+    expect(screen.getByRole("button", { name: "Test connection" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Read stacks" })).toBeNull();
+  });
+
+  it("Portainer: nothing to import is said plainly, with what stays behind", async () => {
+    vi.spyOn(api, "importConnect").mockResolvedValue({ sessionId: "s4", expiresAt: "2026-01-01T00:00:00.000Z" });
+    vi.spyOn(api, "importPlan").mockResolvedValue({ ...stackPlan, items: [] });
+    wrap(<ImportWizard />);
+    await screen.findByRole("radio", { name: "Portainer" });
+    await waitFor(() => expect(qc.getQueryData(["teams"])).toBeTruthy());
+    fireEvent.click(screen.getByRole("radio", { name: "Portainer" }));
+    fireEvent.change(screen.getByLabelText("Portainer URL"), { target: { value: "https://portainer.example.com:9443" } });
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "ptr_abcdefgh" } });
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Read stacks" }));
+    await screen.findByText("Nothing to import");
+    expect(screen.getByTestId("not-moved").textContent).toContain("kube");
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+  });
+
   it("Coolify post-import copy is unchanged", async () => {
     vi.spyOn(api, "importConnect").mockResolvedValue({ sessionId: "s1", expiresAt: "2026-01-01T00:00:00.000Z" });
     vi.spyOn(api, "importPlan").mockResolvedValue(plan);

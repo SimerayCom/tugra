@@ -43,7 +43,7 @@ export function loadImportResume(store: Pick<Storage, "getItem"> = window.sessio
     const raw = store.getItem(IMPORT_RESUME_KEY);
     if (!raw) return null;
     const o = JSON.parse(raw) as Record<string, unknown>;
-    if (o.v !== 1 || (o.kind !== "coolify" && o.kind !== "dokploy" && o.kind !== "caprover") || typeof o.sessionId !== "string" || !SESSION_ID_RE.test(o.sessionId)) return null;
+    if (o.v !== 1 || (o.kind !== "coolify" && o.kind !== "dokploy" && o.kind !== "caprover" && o.kind !== "portainer") || typeof o.sessionId !== "string" || !SESSION_ID_RE.test(o.sessionId)) return null;
     const modes: Record<string, "volume"> = {};
     if (o.dbModes && typeof o.dbModes === "object" && !Array.isArray(o.dbModes)) {
       for (const [k, v] of Object.entries(o.dbModes as Record<string, unknown>)) if (v === "volume" && k !== "__proto__") modes[k] = "volume";

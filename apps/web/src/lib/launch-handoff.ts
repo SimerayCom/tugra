@@ -63,7 +63,7 @@ export function loadLaunchHandoff(store: Pick<Storage, "getItem"> = window.sessi
     const raw = store.getItem(LAUNCH_HANDOFF_KEY);
     if (!raw) return null;
     const o = JSON.parse(raw) as Record<string, unknown>;
-    if (o.v !== 1 || (o.kind !== "coolify" && o.kind !== "dokploy" && o.kind !== "caprover")) return null;
+    if (o.v !== 1 || (o.kind !== "coolify" && o.kind !== "dokploy" && o.kind !== "caprover" && o.kind !== "portainer")) return null;
     if (typeof o.sessionId !== "string" || !SESSION_ID_RE.test(o.sessionId) || typeof o.planHash !== "string" || !HASH_RE.test(o.planHash)) return null;
     const extras = o.extras && typeof o.extras === "object" && !Array.isArray(o.extras) ? (o.extras as ImportApplyExtras) : {};
     let scope: ImportScope | null = null;
