@@ -3,8 +3,7 @@
  * unreachable (network failure, or a proxy 502/503/504); the shell's connection banner subscribes, pings the
  * public status endpoint until it answers, then clears and refreshes every query.
  */
-import en from "../i18n/locales/en";
-import { translate } from "../i18n/translate";
+import { activeT } from "../i18n/active";
 
 /** Machine code carried on the ApiError thrown for an unreachable/restarting hub. */
 export const HUB_UNREACHABLE_CODE = "hub_unreachable";
@@ -23,7 +22,7 @@ export function isNetworkFailure(e: unknown, signal?: AbortSignal | null): boole
 
 /** The friendly, localised message shown instead of a raw "Failed to fetch" / "HTTP 502". */
 export function hubUnreachableMessage(): string {
-  return translate(en, "errors.hubUnreachable");
+  return activeT("errors.hubUnreachable");
 }
 
 type Listener = () => void;

@@ -165,7 +165,7 @@ describe("ServerTable tag filter", () => {
     expect(order()).toEqual(["alpha", "bravo", "charlie"]);
     cleanup();
     renderTable(fleet);
-    expect(screen.queryByText("Filter:")).toBeNull();
+    expect(screen.queryByText("Filter by tag:")).toBeNull();
   });
 
   it("a tag that left the last server stops filtering", () => {
