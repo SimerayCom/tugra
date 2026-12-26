@@ -1,0 +1,33 @@
+{
+  "maxAgeDays": 14,
+  "derived": [
+    { "output": "^packages/shared/dist/(.*?)\\.(?:js|d\\.ts)(?:\\.map)?$", "source": "packages/shared/src/$1.ts" },
+    { "output": "/\\.prisma/client(?:/|$)", "source": "apps/hub-api/prisma/schema.prisma" }
+  ],
+  "suites": [
+    {
+      "id": "hub",
+      "dir": "apps/hub-api",
+      "tests": ["apps/hub-api/src/**/*.spec.ts"],
+      "careful": [
+        "**/*{safety,tenant,isolation,permission,authz,auth,rbac,scope,secret,fence,security,escape,session,token,guard,access,policy,backup,restore,snapshot,volume,retention,purge,trash,cleanup,prune,freeze,rollback,migrat,data-seed,dump,pitr}*.spec.ts"
+      ],
+      "everything": [
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "tsconfig.base.json",
+        ".nvmrc",
+        "test-select.json",
+        "apps/hub-api/package.json",
+        "apps/hub-api/tsconfig*.json",
+        "apps/hub-api/jest.config.js",
+        "packages/shared/package.json",
+        "packages/shared/tsconfig.json"
+      ],
+      "types": { "run": "npx tsc --noEmit -p tsconfig.json", "dir": "apps/hub-api" },
+      "ownTransform": ["apps/hub-api/src/openapi/openapi.spec.ts"],
+      "env": ["CI", "DATABASE_URL", "REDIS_URL", "TEST_REDIS_URL", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "SECRETS_ENCRYPTION_KEY", "TUGRA_PG_BIN"]
+    }
+  ]
+}
