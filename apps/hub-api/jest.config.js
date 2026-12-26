@@ -8,4 +8,5 @@ module.exports = {
   // Set fail-closed env defaults BEFORE any module (incl. AppModule → validateEnv) loads, so specs pass
   // in a clean CI runner, not just a dev shell that happens to export them.
   setupFiles: ["<rootDir>/test-env.setup.ts"],
+  reporters: ["default", ["<rootDir>/../jest-support/skips.js", { root: __dirname, expected: require("./jest-support/expected-skips.json") }]],
 };

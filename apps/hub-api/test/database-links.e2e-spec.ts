@@ -6,8 +6,7 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+import { deploysEnded } from "./helpers/waits";
 
 describe("Database links (e2e)", () => {
   let app: INestApplication;
@@ -113,7 +112,7 @@ describe("Database links (e2e)", () => {
   it("injects the connection URI into the deploy env-file", async () => {
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, appId);
     const sent = commands.join("\n");
     expect(sent).toContain("--env-file /etc/tugra/env/");
     const decoded = [...sent.matchAll(/printf %s '([A-Za-z0-9+/=]+)'/g)].map((m) => Buffer.from(m[1], "base64").toString());

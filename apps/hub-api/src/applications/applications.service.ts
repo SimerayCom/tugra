@@ -199,6 +199,7 @@ import { AiService } from "./ai.service";
 import { TeamDefaultsService } from "../teams/team-defaults.service";
 import { normalizeTags } from "../common/tags";
 import { appLinks, appUrl, primaryHostPort } from "../common/app-url";
+import { assertTakesApps } from "../test-runs/test-worker-role";
 import { magicDomain } from "./magic-domain";
 import { inferComposeWeb } from "../deploy/compose-web";
 import { appIdOfContainer, liveContainerOf, memberOf, reduceHealth, UNKNOWN_HEALTH, CONTAINER_STATE_MAX_AGE_MS, type AppContainerHealth } from "./container-health";
@@ -855,10 +856,12 @@ export class ApplicationsService {
   async create(userId: string, dto: CreateAppInput): Promise<AppView> {
     const server = await this.prisma.server.findUnique({
       where: { id: dto.serverId },
+      include: { testWorker: true },
     });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "apps:config");
     if (dto.deploy) await this.access.requirePermission(userId, server.teamId, "apps:deploy");
+    assertTakesApps(server);
     // the request schema refuses this too, but an import from another panel calls this method directly
     if ([dto.baseDirectory, dto.dockerfilePath, dto.composePath].some((p) => p?.split("/").includes("..")))
       throw new BadRequestException("the build directory, the Dockerfile and the compose file must be inside the repository");
@@ -960,9 +963,10 @@ export class ApplicationsService {
     userId: string,
     input: { serverId: string; name: string; environmentId?: string; adopt: ComposeAdopt; running: boolean },
   ): Promise<AppView> {
-    const server = await this.prisma.server.findUnique({ where: { id: input.serverId } });
+    const server = await this.prisma.server.findUnique({ where: { id: input.serverId }, include: { testWorker: true } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "apps:config");
+    assertTakesApps(server);
     if (input.environmentId) await this.assertEnvInTeam(input.environmentId, server.teamId);
     const environmentId = input.environmentId ?? (await this.teamDefaults.resolveDefaultEnvironmentId(server.teamId));
     const app = await this.prisma.application.create({
@@ -1051,10 +1055,11 @@ export class ApplicationsService {
     // Target server: the source's own by default, or a chosen one that MUST be in the same team (no
     // cross-team clone). A different target resets the server-bound topology (cluster/placement/host ports).
     const targetServerId = input.serverId ?? src.serverId;
-    const server = await this.prisma.server.findUnique({ where: { id: targetServerId } });
+    const server = await this.prisma.server.findUnique({ where: { id: targetServerId }, include: { testWorker: true } });
     if (!server) throw new NotFoundException("server not found");
     if (server.teamId !== src.teamId) throw new ForbiddenException("target server is in another team");
     const crossServer = server.id !== src.serverId;
+    assertTakesApps(server);
 
     const warnings: string[] = [];
     if (crossServer) warnings.push("cloned_to_server");
@@ -1372,9 +1377,10 @@ export class ApplicationsService {
   ): Promise<AppView> {
     const tpl = this.catalog.get(slug);
     if (!tpl) throw new NotFoundException("template not found");
-    const server = await this.prisma.server.findUnique({ where: { id: input.serverId } });
+    const server = await this.prisma.server.findUnique({ where: { id: input.serverId }, include: { testWorker: true } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "apps:config");
+    assertTakesApps(server);
     if (input.deploy) await this.access.requirePermission(userId, server.teamId, "apps:deploy");
     if (!input.composeOverride) await this.assertMayRunTemplate(userId, server.teamId, slug);
     if (input.environmentId) await this.assertEnvInTeam(input.environmentId, server.teamId);

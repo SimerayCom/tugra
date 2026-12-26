@@ -200,8 +200,15 @@ export async function until(what: string, cond: () => boolean, ms = 60_000): Pro
   }
 }
 
-/** `describe` for specs that need a real Postgres: skipped (with a visible note) on a machine without one, but never in CI. */
+/**
+ * `describe` for specs that need a real Postgres: skipped (with a visible note) on a machine without one, but never in CI. CI also has to
+ * name the version it installed: without the name the newest one on the machine would be taken, whatever version that is.
+ */
 export function describePg(name: string, fn: (lab: () => PgLab) => void): void {
+  if (process.env.CI && !process.env.TUGRA_PG_BIN) {
+    describe(name, () => it("runs on the Postgres CI installed", () => { throw new Error("TUGRA_PG_BIN did not reach the tests (turbo.json lists the variables that do)"); }));
+    return;
+  }
   const bin = findPgBin();
   if (!bin) {
     if (process.env.CI) {

@@ -27,6 +27,7 @@ import {
   type TestWorkerView,
   type WaitReason,
 } from "./dto";
+import { describeLiving, isFree, livesOn } from "./test-worker-role";
 import { archOf, MAX_OPEN_RUNS, TestEngineService, waitedUntil } from "./test-engine.service";
 
 const HISTORY = 20;
@@ -252,7 +253,7 @@ export class TestRunsService {
         const h = held.get(w.serverId) ?? { cpuMilli: 0, memMb: 0, runs: 0 };
         const [{ wait }] = await this.engine.waits({ teamId: w.teamId, os: w.os, arch: null, cpuMilli: 0, memMb: 0 }, [w]);
         return {
-          serverId: w.serverId, serverName: w.server.name, teamId: w.teamId, enabled: w.enabled, cpuMilli: w.cpuMilli, memMb: w.memMb, maxRuns: w.maxRuns, os: w.os as TestOs, arch: archOf(w.server.arch),
+          serverId: w.serverId, serverName: w.server.name, teamId: w.teamId, enabled: w.enabled, cpuMilli: w.cpuMilli, memMb: w.memMb, maxRuns: w.maxRuns, besideApps: w.besideApps, os: w.os as TestOs, arch: archOf(w.server.arch),
           usedCpuMilli: h.cpuMilli, usedMemMb: h.memMb, runs: h.runs, wait, quarantinedAt: iso(w.quarantinedAt),
         };
       }),
@@ -264,6 +265,12 @@ export class TestRunsService {
     const server = await this.server(userId, serverId);
     const old = await this.prisma.testWorker.findUnique({ where: { serverId } });
     if (old && old.teamId !== server.teamId) await this.requireIdle(serverId); // it changed hands: the old team's runs end first
+    if (input.enabled && !input.besideApps) {
+      const living = await livesOn(this.prisma, serverId);
+      if (!isFree(living)) {
+        throw new ConflictException({ message: `this server already holds ${describeLiving(living)}; tests run on a server of their own unless you allow them beside apps (besideApps)`, code: "TEST_WORKER_HOSTS_APPS" });
+      }
+    }
     await this.prisma.testWorker.upsert({ where: { serverId }, create: { ...input, serverId, teamId: server.teamId }, update: { ...input, teamId: server.teamId } });
     await this.audit.log({ actor: userId, action: "test_worker.update", target: serverId, teamId: server.teamId, meta: { ...input } });
     this.engine.kick();

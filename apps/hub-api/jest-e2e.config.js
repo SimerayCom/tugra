@@ -17,9 +17,13 @@ module.exports = {
   // seeing a non-owner first user). This is a shared-DB TEST artifact (prod is a single hub + single DB), so
   // serializing files is the correct fix; within-file concurrency is unaffected. Reproduces only under the
   // CPU contention of a CI runner (passes on a fast dev box in parallel), so it reads as a mystery flake.
+  // `--maxWorkers=N` is safe: each worker then has its own database and Redis database (test/e2e-lanes.js).
   maxWorkers: 1,
   // Same fail-closed env defaults as the unit config (CI service DATABASE_URL/REDIS_URL win via ??=).
-  setupFiles: ["<rootDir>/src/test-env.setup.ts"],
+  setupFiles: ["<rootDir>/test/e2e-lane.setup.js", "<rootDir>/src/test-env.setup.ts"],
   // Opens registration once for the shared e2e DB so the gate doesn't block the suite's multi-user specs.
   globalSetup: "<rootDir>/test/e2e-global-setup.js",
+  globalTeardown: "<rootDir>/test/e2e-global-teardown.js",
+  // CI has everything the e2e specs need, so nothing is listed as skipped.
+  reporters: ["default", ["<rootDir>/jest-support/skips.js", { root: __dirname }]],
 };

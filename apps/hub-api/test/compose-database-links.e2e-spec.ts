@@ -6,8 +6,8 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
+import { deploysEnded } from "./helpers/waits";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // A real shape: an app stack that reads its managed database and cache from the variables a link injects.
 const COMPOSE = "services:\n  web:\n    image: nginx:alpine\n    environment:\n      DATABASE_URL: ${DATABASE_URL}\n      REDIS_URL: ${REDIS_URL}\n  worker:\n    image: nginx:alpine\n";
 
@@ -110,7 +110,7 @@ describe("Database links of a COMPOSE app (e2e)", () => {
     commands.length = 0;
     const dep = await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set(auth()).expect(200);
     expect(dep.body.status).toBe("SUCCESS");
-    await sleep(200);
+    await deploysEnded(prisma, appId);
     const sent = commands.join("\n");
     expect(sent).toContain(`docker compose -p tugra_${appId}`);
     // the step the platform adds: after the stack is up, every (non one-off) container of the project joins the network
@@ -144,7 +144,7 @@ describe("Database links of a COMPOSE app (e2e)", () => {
     commands.length = 0;
     const dep = await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set(auth()).expect(200);
     expect(dep.body.status).toBe("SUCCESS");
-    await sleep(200);
+    await deploysEnded(prisma, appId);
     const sent = commands.join("\n");
     const decoded = [...sent.matchAll(/printf %s '([A-Za-z0-9+/=]+)'/g)].map((m) => Buffer.from(m[1], "base64").toString());
     expect(decoded.some((d) => d.includes("DATABASE_URL=mysql://"))).toBe(false);

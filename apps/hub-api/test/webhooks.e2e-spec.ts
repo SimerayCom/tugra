@@ -7,29 +7,7 @@ import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { ApplicationsService } from "../src/applications/applications.service";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-// The webhook endpoint returns 202 before its fire-and-forget work runs (a preview even chains
-// upsert-preview -> deploy -> clone), so a fixed sleep raced that chain on a slow CI runner. Poll the
-// shared `commands` buffer (filled by the mock agent) until the expected script lands instead.
-const waitForCommand = async (commands: string[], needle: string, timeoutMs = 8000): Promise<void> => {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (commands.join("\n").includes(needle)) return;
-    await sleep(25);
-  }
-  throw new Error(`timed out after ${timeoutMs}ms waiting for a command containing ${JSON.stringify(needle)}`);
-};
-// Poll an async predicate until it is true — used to await a fire-and-forget deploy reaching a terminal
-// status (the webhook returns 202 before the deploy finishes), instead of a fixed sleep that races a slow runner.
-const waitFor = async (fn: () => Promise<boolean>, timeoutMs = 8000): Promise<void> => {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (await fn()) return;
-    await sleep(50);
-  }
-  throw new Error(`timed out after ${timeoutMs}ms waiting for condition`);
-};
+import { deploysEnded, until, waitForCommand } from "./helpers/waits";
 
 describe("Webhooks / auto-deploy (e2e)", () => {
   let app: INestApplication;
@@ -117,17 +95,24 @@ describe("Webhooks / auto-deploy (e2e)", () => {
       .expect(401);
   });
 
+  // A webhook answers before its deploy starts, so "no deploy" cannot be read off right after the answer. A push that does deploy is sent
+  // next: once that one has ended, it must be the only deployment that came.
+  const onlyTheNextPushDeploys = async (before: number) => {
+    const res = await request(app.getHttpServer()).post(`/webhooks/deploy/${webhookToken}`).set("X-Gitlab-Token", webhookSecret).send({ ref: "refs/heads/main" }).expect(202);
+    expect(res.body.deployed).toBe(true);
+    await deploysEnded(prisma, appId, before + 1);
+    expect(await prisma.deployment.count({ where: { appId } })).toBe(before + 1);
+  };
+
   it("ignores a push to a non-tracked branch (202, no deploy)", async () => {
-    const before = (await request(app.getHttpServer()).get(`/apps/${appId}/deployments`).set("Authorization", `Bearer ${token}`)).body.length;
+    const before = await prisma.deployment.count({ where: { appId } });
     const res = await request(app.getHttpServer())
       .post(`/webhooks/deploy/${webhookToken}`)
       .set("X-Gitlab-Token", webhookSecret)
       .send({ ref: "refs/heads/other" })
       .expect(202);
     expect(res.body.deployed).toBe(false);
-    await sleep(150);
-    const after = (await request(app.getHttpServer()).get(`/apps/${appId}/deployments`).set("Authorization", `Bearer ${token}`)).body.length;
-    expect(after).toBe(before);
+    await onlyTheNextPushDeploys(before);
   });
 
   it("deploys on a GitLab-token push to the tracked branch", async () => {
@@ -142,7 +127,7 @@ describe("Webhooks / auto-deploy (e2e)", () => {
     // the deployments until it records SUCCESS (no fixed-sleep race on a slow CI runner).
     await waitForCommand(commands, "git clone");
     let status = "";
-    await waitFor(async () => {
+    await until("the deploy to succeed", async () => {
       const r = await request(app.getHttpServer()).get(`/apps/${appId}/deployments`).set("Authorization", `Bearer ${token}`).expect(200);
       status = r.body[0]?.status ?? "";
       return status === "SUCCESS";
@@ -152,15 +137,14 @@ describe("Webhooks / auto-deploy (e2e)", () => {
   });
 
   it("skips the deploy when the head commit has [skip ci]", async () => {
-    commands.length = 0;
+    const before = await prisma.deployment.count({ where: { appId } });
     const res = await request(app.getHttpServer())
       .post(`/webhooks/deploy/${webhookToken}`)
       .set("X-Gitlab-Token", webhookSecret)
       .send({ ref: "refs/heads/main", head_commit: { message: "docs: tweak [skip ci]" } })
       .expect(202);
     expect(res.body.deployed).toBe(false);
-    await sleep(200);
-    expect(commands.join("\n")).not.toContain("git clone");
+    await onlyTheNextPushDeploys(before);
   });
 
   it("deploys on a valid GitHub HMAC signature", async () => {
@@ -256,7 +240,7 @@ describe("Webhooks / auto-deploy (e2e)", () => {
         .send(body)
         .expect(202);
       // the webhook answers 202 before the preview is gone
-      await waitFor(async () => (await request(app.getHttpServer()).get(`/apps/${pvId}/previews`).set(...auth()).expect(200)).body.length === 0);
+      await until("the preview to go", async () => (await request(app.getHttpServer()).get(`/apps/${pvId}/previews`).set(...auth()).expect(200)).body.length === 0);
     });
 
     // Waits for the preview row for `n` to exist / vanish (the webhook answers 202 before its fire-and-forget work).
@@ -284,14 +268,14 @@ describe("Webhooks / auto-deploy (e2e)", () => {
           .send(mr(action))
           .expect(202);
       expect((await post("open")).body.deployed).toBe(true);
-      await waitFor(async () => (await previewsOf()).some((p) => p.prNumber === 21));
+      await until("preview 21", async () => (await previewsOf()).some((p) => p.prNumber === 21));
       const pv = (await previewsOf()).find((p) => p.prNumber === 21)!;
       expect(pv.prProvider).toBe("gitlab");
       expect(pv.prHeadSha).toBe(SHA);
       expect(pv.name).toContain("MR !21");
       await waitForCommand(commands, "git clone");
       await post("merge");
-      await waitFor(async () => !(await previewsOf()).some((p) => p.prNumber === 21));
+      await until("preview 21 to go", async () => !(await previewsOf()).some((p) => p.prNumber === 21));
     });
 
     it("Gitea: a synchronized event redeploys the existing preview (still one row)", async () => {
@@ -315,14 +299,16 @@ describe("Webhooks / auto-deploy (e2e)", () => {
           .expect(202);
       };
       await post("opened");
-      await waitFor(async () => (await previewsOf()).some((p) => p.prNumber === 31));
+      await until("preview 31", async () => (await previewsOf()).some((p) => p.prNumber === 31));
+      const { id } = await prisma.application.findFirstOrThrow({ where: { parentAppId: pvId, prNumber: 31 }, select: { id: true } });
+      await deploysEnded(prisma, id); // the deploy of "opened"
       expect((await post("synchronized")).body.deployed).toBe(true);
-      await sleep(400);
+      await deploysEnded(prisma, id, 2);
       const rows = (await previewsOf()).filter((p) => p.prNumber === 31);
       expect(rows).toHaveLength(1);
       expect(rows[0].prProvider).toBe("gitea");
       await post("closed");
-      await waitFor(async () => !(await previewsOf()).some((p) => p.prNumber === 31));
+      await until("preview 31 to go", async () => !(await previewsOf()).some((p) => p.prNumber === 31));
     });
 
     it("Bitbucket Cloud: pullrequest:created (X-Hub-Signature sha256) creates a preview and fulfilled removes it", async () => {
@@ -345,31 +331,32 @@ describe("Webhooks / auto-deploy (e2e)", () => {
           .expect(202);
       };
       expect((await post("pullrequest:created", "OPEN")).body.deployed).toBe(true);
-      await waitFor(async () => (await previewsOf()).some((p) => p.prNumber === 41));
+      await until("preview 41", async () => (await previewsOf()).some((p) => p.prNumber === 41));
       expect((await previewsOf()).find((p) => p.prNumber === 41)!.prProvider).toBe("bitbucket");
       await post("pullrequest:fulfilled", "MERGED");
-      await waitFor(async () => !(await previewsOf()).some((p) => p.prNumber === 41));
+      await until("preview 41 to go", async () => !(await previewsOf()).some((p) => p.prNumber === 41));
     });
 
     it("a fork PR answers 202 deployed:false and creates nothing", async () => {
-      const b = JSON.stringify({
-        action: "opened", number: 51,
-        pull_request: {
-          number: 51,
-          head: { ref: "evil", sha: SHA, repo: { id: 99, full_name: "fork/r" } },
-          base: { ref: "main", repo: { id: 8, full_name: "u/r" } },
-        },
-      });
-      const res = await request(app.getHttpServer())
-        .post(`/webhooks/deploy/${pvToken}`)
-        .set("X-Gitea-Event", "pull_request")
-        .set("X-Gitea-Signature", createHmac("sha256", pvSecret).update(b).digest("hex"))
-        .set("Content-Type", "application/json")
-        .send(b)
-        .expect(202);
+      const post = (action: string, number: number, head: { ref: string; repo: { id: number; full_name: string } }) => {
+        const b = JSON.stringify({ action, number, pull_request: { number, head: { ...head, sha: SHA }, base: { ref: "main", repo: { id: 8, full_name: "u/r" } } } });
+        return request(app.getHttpServer())
+          .post(`/webhooks/deploy/${pvToken}`)
+          .set("X-Gitea-Event", "pull_request")
+          .set("X-Gitea-Signature", createHmac("sha256", pvSecret).update(b).digest("hex"))
+          .set("Content-Type", "application/json")
+          .send(b)
+          .expect(202);
+      };
+      const res = await post("opened", 51, { ref: "evil", repo: { id: 99, full_name: "fork/r" } });
       expect(res.body).toEqual({ deployed: false, reason: "fork pull request (ignored)" });
-      await sleep(300);
+      // the answer comes before a preview does, so a PR that gets one is sent next: when that one is there, the fork's would be too
+      const own = { ref: "feature-52", repo: { id: 8, full_name: "u/r" } };
+      expect((await post("opened", 52, own)).body.deployed).toBe(true);
+      await until("preview 52", async () => (await previewsOf()).some((p) => p.prNumber === 52));
       expect((await previewsOf()).some((p) => p.prNumber === 51)).toBe(false);
+      await post("closed", 52, own);
+      await until("preview 52 to go", async () => !(await previewsOf()).some((p) => p.prNumber === 52));
     });
 
     it("a PR event with a bad signature is rejected (401)", async () => {
@@ -414,7 +401,7 @@ describe("Webhooks / auto-deploy (e2e)", () => {
         expect(rows.map((r) => r.prNumber).sort()).toEqual([9041, 9042, 9043, 9044, 9045]);
       } finally {
         // the previews wait for build slots and drain in the background: leave none queued or running for the team's removal and later files
-        await waitFor(async () => {
+        await until("the previews' deploys to end", async () => {
           await prisma.deployment.updateMany({ where: { ...ofThese, status: "QUEUED" }, data: { status: "CANCELLED", exitCode: -1 } });
           return (await prisma.deployment.count({ where: { ...ofThese, status: { in: ["QUEUED", "RUNNING"] } } })) === 0;
         }, 60_000);
@@ -426,7 +413,7 @@ describe("Webhooks / auto-deploy (e2e)", () => {
       const preview = await prisma.application.findFirstOrThrow({ where: { parentAppId: parent.id, prNumber: 9045 } });
       let delivery: Promise<unknown> | undefined;
       // the deploys of the test before this one end first: one of them could hold the preview's row in the delivery's place
-      await waitFor(async () => (await prisma.deployment.count({ where: { application: { parentAppId: parent.id }, status: { in: ["QUEUED", "RUNNING"] } } })) === 0, 15_000);
+      await until("the deploys of the test before", async () => (await prisma.deployment.count({ where: { application: { parentAppId: parent.id }, status: { in: ["QUEUED", "RUNNING"] } } })) === 0, 15_000);
       // What the end of a deploy does: the preview's row locked, its status written, then what serves.
       await prisma.$transaction(
         async (tx) => {
@@ -435,7 +422,7 @@ describe("Webhooks / auto-deploy (e2e)", () => {
           const [me] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
           delivery = app.get(ApplicationsService).upsertPreview(parent, 9045, "feature-9045", { headSha: "f".repeat(40) });
           delivery.catch(() => undefined); // looked at below
-          await waitFor(async () => (await prisma.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity WHERE ${me.pid} = ANY (pg_blocking_pids(pid)) AND query LIKE 'UPDATE%Application%'`).length > 0);
+          await until("the delivery to wait for the locked row", async () => (await prisma.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity WHERE ${me.pid} = ANY (pg_blocking_pids(pid)) AND query LIKE 'UPDATE%Application%'`).length > 0);
           await tx.application.update({ where: { id: preview.id }, data: { servingDeploymentId: preview.servingDeploymentId } });
         },
         { timeout: 20_000 },

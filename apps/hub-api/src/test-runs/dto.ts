@@ -3,7 +3,7 @@ import { z } from "zod";
 export const RUN_STATES = ["QUEUED", "STARTING", "RUNNING", "CLEANING", "FINISHED"] as const;
 export const RUN_RESULTS = ["PASSED", "FAILED", "TIMED_OUT", "CANCELLED", "ERROR"] as const;
 /** Why a run waits. */
-export const WAIT_REASONS = ["engine_off", "no_worker", "wrong_platform", "too_large", "quarantined", "offline", "agent_outdated", "not_granted", "server_busy", "no_room", "waiting_turn"] as const;
+export const WAIT_REASONS = ["engine_off", "no_worker", "wrong_platform", "too_large", "quarantined", "offline", "agent_outdated", "not_granted", "hosts_apps", "server_busy", "no_room", "waiting_turn"] as const;
 /** Why a run has no verdict of its own (ERROR), or what a FAILED one ran into. */
 export const END_REASONS = [
   "no_docker", "no_limits", "image_missing", "image_volumes", "revision_mismatch", "start_failed", "out_of_memory", "container_lost", "worker_lost", "worker_removed",
@@ -210,6 +210,8 @@ export const SaveTestWorkerSchema = z
     cpuMilli: limits.cpuMilli,
     memMb: limits.memMb,
     maxRuns: z.number().int().min(1).max(64).default(1),
+    /** Left out or false: the server is for tests only. It must hold no app, database or other running container, and none can be put there. */
+    besideApps: z.boolean().default(false),
   })
   .strict();
 export type SaveTestWorkerInput = z.infer<typeof SaveTestWorkerSchema>;
@@ -222,6 +224,7 @@ export const TestWorkerViewSchema = z.object({
   cpuMilli: z.number().int(),
   memMb: z.number().int(),
   maxRuns: z.number().int(),
+  besideApps: z.boolean(),
   os: OsSchema,
   /** As the server reported it; null while it is not known. */
   arch: ArchSchema.nullable(),

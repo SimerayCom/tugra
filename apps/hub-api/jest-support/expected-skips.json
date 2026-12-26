@@ -1,0 +1,20 @@
+{
+  "src/app-moves/app-move-fence.real.spec.ts": { "tests": 3, "needs": "the docker:dind image" },
+  "src/backups/mongo-move.real.spec.ts": { "tests": 4, "needs": "TUGRA_REAL_MONGO=1 and the mongo:7 image" },
+  "src/backups/sftp.real.spec.ts": { "tests": 13, "needs": "TUGRA_REAL_SFTP=1" },
+  "src/coolify-takeover/coolify-agent-sql.pg.spec.ts": { "tests": 4, "needs": "COOLIFY_READ_TEST_PG, a database to read" },
+  "src/deploy/build-lock.docker.spec.ts": { "tests": 5, "needs": "the golang:1.25-bookworm image" },
+  "src/deploy/compose-db-network.docker.spec.ts": { "tests": 6, "needs": "the mariadb:11 image" },
+  "src/deploy/compose-hooks-db.docker.spec.ts": { "tests": 5, "needs": "the mariadb:11 image" },
+  "src/deploy/docker-run-names.docker.spec.ts": { "tests": 5, "needs": "the alpine:latest image" },
+  "src/deploy/env-lab.docker.spec.ts": { "tests": 3, "needs": "TUGRA_DOCKER_LAB=1" },
+  "src/deploy/image-digest.real.spec.ts": { "tests": 2, "needs": "the registry:2 and alpine:latest images" },
+  "src/deploy/net-raw.docker.spec.ts": { "tests": 4, "needs": "the python:3.12-slim and alpine:latest images" },
+  "src/image-carry/image-carry.real.spec.ts": { "tests": 3, "needs": "the docker:dind image" },
+  "src/project-moves/db-consistency-mysql.real.spec.ts": { "tests": 3, "needs": "TUGRA_REAL_MYSQL_PORT, a MySQL server" },
+  "src/project-moves/mongo-replset.real.spec.ts": { "tests": 2, "needs": "TUGRA_REAL_MONGO=1 and the mongo:7 image" },
+  "src/project-moves/redis-docker.real.spec.ts": { "tests": 3, "needs": "the redis:7 and redis:7-alpine images" },
+  "src/project-moves/redis-preflight.real.spec.ts": { "tests": 1, "needs": "the redis:7 and redis/redis-stack-server images" },
+  "src/project-moves/redis-version.real.spec.ts": { "tests": 3, "needs": "the redis:7 and redis:6.2 images" },
+  "src/project-moves/storage-minio.real.spec.ts": { "tests": 7, "needs": "the MinIO images" }
+}

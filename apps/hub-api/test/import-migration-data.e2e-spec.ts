@@ -8,8 +8,8 @@ import { AppModule } from "../src/app.module";
 import { AuditService } from "../src/audit/audit.service";
 import { configureApp } from "../src/app-config";
 import { PrismaService } from "../src/prisma/prisma.service";
+import { until } from "./helpers/waits";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
 // End-to-end DATA proof for S3: the source host (migration token) streams a DB dump to the hub, the hub
@@ -112,14 +112,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
   const put = (body: Buffer, q = "gzip=0&format=custom") =>
     request(api()).put(`/api/v1/import/migration/artifacts/${encodeURIComponent(ITEM)}?${q}`).set(H()).set("Content-Type", "application/octet-stream").send(body);
   const statusOf = () => request(api()).get(`/api/v1/import/migration/artifacts/${encodeURIComponent(ITEM)}/status`).set(H());
-  async function waitState(want: string, tries = 60): Promise<void> {
-    for (let i = 0; i < tries; i++) {
-      const r = await statusOf();
-      if (r.body.state === want) return;
-      await sleep(50);
-    }
-    throw new Error(`state never became ${want}`);
-  }
+  const waitState = (want: string): Promise<void> => until(`state ${want}`, async () => (await statusOf()).body.state === want);
 
   it("lists DB targets without exposing any resource id or credential", async () => {
     const res = await request(api()).get("/api/v1/import/migration/targets").set(H()).expect(200);
@@ -172,7 +165,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
     commands.length = 0;
     holdRestore = true;
     await request(api()).post(`/api/v1/import/migration/artifacts/${encodeURIComponent(ITEM)}/restore`).set(H()).expect(202);
-    for (let i = 0; i < 100 && !held; i++) await sleep(20); // wait until the restore command reaches the (held) agent
+    await until("the restore command at the (held) agent", () => held !== null);
     expect(held).not.toBeNull();
     expect((await statusOf()).body.state).toBe("restoring");
 
@@ -213,7 +206,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
       .set("X-Forwarded-Host", "evil.example")
       .set("X-Forwarded-Proto", "https")
       .expect(202);
-    for (let i = 0; i < 100 && !held; i++) await sleep(20);
+    await until("the restore command at the (held) agent", () => held !== null);
     expect(held).not.toBeNull();
     const url = /--max-redirs 5 '([^']+)'/.exec(commands.find((c) => c.includes("pg_restore"))!)![1];
     expect(new URL(url).host).toBe(`127.0.0.1:${port}`); // the configured address — NOT evil.example
@@ -242,17 +235,20 @@ describe("Importer migration DATA ingest (e2e)", () => {
     const audit = app.get(AuditService);
     const log = audit.log.bind(audit);
     let release = () => {};
+    let logged: Promise<void> | undefined;
     const gate = new Promise<void>((r) => (release = r));
     const spy = jest.spyOn(audit, "log").mockImplementation(async (e) => {
-      if ((e.meta as { status?: string } | undefined)?.status === "SUCCESS" && e.action === "import.migration.ingest") await gate;
+      if ((e.meta as { status?: string } | undefined)?.status === "SUCCESS" && e.action === "import.migration.ingest") return (logged = gate.then(() => log(e)));
       return log(e);
     });
     try {
       await restored();
+      await until("the audit entry of the restore", () => logged !== undefined);
       await upload();
     } finally {
       release();
-      await sleep(300); // the clean-up of the first restore runs now
+      await logged;
+      await new Promise((r) => setImmediate(r)); // the clean-up has now taken its turn; whatever touches the artifact next comes after it
       spy.mockRestore();
     }
   }
@@ -325,13 +321,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
       request(api()).post(`/api/v1/import/migration/artifacts/${encodeURIComponent(APPITEM)}/volumes/${name}/restore${q}`).set(H());
     const volStatus = (name: string) =>
       request(api()).get(`/api/v1/import/migration/artifacts/${encodeURIComponent(APPITEM)}/volumes/${name}/status`).set(H());
-    async function waitVol(name: string, want: string, tries = 80): Promise<void> {
-      for (let i = 0; i < tries; i++) {
-        if ((await volStatus(name)).body.state === want) return;
-        await sleep(50);
-      }
-      throw new Error(`volume state never became ${want}`);
-    }
+    const waitVol = (name: string, want: string): Promise<void> => until(`volume state ${want}`, async () => (await volStatus(name)).body.state === want);
 
     beforeAll(async () => {
       const envId = (await prisma.database.findUnique({ where: { id: dbId } }))!.environmentId;
@@ -392,7 +382,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
       commands.length = 0;
       holdVolume = true;
       await restoreVol("data").expect(202);
-      for (let i = 0; i < 120 && !held; i++) await sleep(20);
+      await until("the restore command at the (held) agent", () => held !== null);
       expect(held).not.toBeNull();
       expect((await volStatus("data")).body.state).toBe("restoring");
 

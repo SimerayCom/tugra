@@ -6,8 +6,8 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
+import { deploysEnded } from "./helpers/waits";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const DAY = 86_400_000;
 const SOCKET_COMPOSE = 'services:\n  web:\n    image: nginx:alpine\n    volumes:\n      - "/var/run/docker.sock:/var/run/docker.sock"';
 const OK_COMPOSE = "services:\n  web:\n    image: nginx:alpine\n    ports:\n      - 8097:80";
@@ -160,7 +160,7 @@ describe("Compose policy: enforcement, exceptions, impact analysis, collaboratio
       const ok = await deploy(id).expect(200);
       if (ok.body.status !== "SUCCESS") throw new Error(await deployLog(id));
       expect(ok.body.status).toBe("SUCCESS");
-      await sleep(150);
+      await deploysEnded(prisma, id);
       expect(commands.join("\n")).toContain("up -d");
 
       // an exception for one rule does not excuse another critical rule
@@ -207,7 +207,7 @@ describe("Compose policy: enforcement, exceptions, impact analysis, collaboratio
       const res = await request(http()).post(`/apps/${id}/rollback/${good!.id}`).set(auth("owner")).send({});
       expect(res.status).toBe(200);
       expect(res.body.status).toBe("FAILED");
-      await sleep(150);
+      await deploysEnded(prisma, id);
       expect(commands.join("\n")).not.toContain("docker.sock");
       expect(commands.join("\n")).not.toContain("down");
       expect(commands.join("\n")).not.toContain("up -d");

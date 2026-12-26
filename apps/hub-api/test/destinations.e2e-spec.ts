@@ -6,8 +6,7 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+import { waitForCommand } from "./helpers/waits";
 
 describe("Backup destinations + offsite (e2e)", () => {
   let app: INestApplication;
@@ -156,7 +155,7 @@ describe("Backup destinations + offsite (e2e)", () => {
       .expect(201);
     expect(res.body.status).toBe("SUCCESS");
     expect(res.body.sizeBytes).toBe("40960"); // parsed from mc stat --json
-    await sleep(50);
+    await waitForCommand(commands, "mc --quiet pipe");
 
     const sent = commands.join("\n");
     expect(sent).toContain("mc --quiet pipe tdest/my-bucket/tugra/");

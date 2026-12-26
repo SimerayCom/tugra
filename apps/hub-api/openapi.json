@@ -102274,6 +102274,7 @@
                               "offline",
                               "agent_outdated",
                               "not_granted",
+                              "hosts_apps",
                               "server_busy",
                               "no_room",
                               "waiting_turn",
@@ -102305,6 +102306,7 @@
                                     "offline",
                                     "agent_outdated",
                                     "not_granted",
+                                    "hosts_apps",
                                     "server_busy",
                                     "no_room",
                                     "waiting_turn"
@@ -102618,6 +102620,7 @@
                         "offline",
                         "agent_outdated",
                         "not_granted",
+                        "hosts_apps",
                         "server_busy",
                         "no_room",
                         "waiting_turn",
@@ -102649,6 +102652,7 @@
                               "offline",
                               "agent_outdated",
                               "not_granted",
+                              "hosts_apps",
                               "server_busy",
                               "no_room",
                               "waiting_turn"
@@ -102950,6 +102954,7 @@
                         "offline",
                         "agent_outdated",
                         "not_granted",
+                        "hosts_apps",
                         "server_busy",
                         "no_room",
                         "waiting_turn"
@@ -102981,6 +102986,7 @@
                               "offline",
                               "agent_outdated",
                               "not_granted",
+                              "hosts_apps",
                               "server_busy",
                               "no_room",
                               "waiting_turn"
@@ -103209,6 +103215,7 @@
                         "offline",
                         "agent_outdated",
                         "not_granted",
+                        "hosts_apps",
                         "server_busy",
                         "no_room",
                         "waiting_turn",
@@ -103240,6 +103247,7 @@
                               "offline",
                               "agent_outdated",
                               "not_granted",
+                              "hosts_apps",
                               "server_busy",
                               "no_room",
                               "waiting_turn"
@@ -103511,6 +103519,7 @@
                         "offline",
                         "agent_outdated",
                         "not_granted",
+                        "hosts_apps",
                         "server_busy",
                         "no_room",
                         "waiting_turn",
@@ -103771,6 +103780,7 @@
                         "offline",
                         "agent_outdated",
                         "not_granted",
+                        "hosts_apps",
                         "server_busy",
                         "no_room",
                         "waiting_turn",
@@ -103802,6 +103812,7 @@
                               "offline",
                               "agent_outdated",
                               "not_granted",
+                              "hosts_apps",
                               "server_busy",
                               "no_room",
                               "waiting_turn"
@@ -104847,6 +104858,9 @@
                       "maxRuns": {
                         "type": "integer"
                       },
+                      "besideApps": {
+                        "type": "boolean"
+                      },
                       "os": {
                         "type": "string",
                         "enum": [
@@ -104882,6 +104896,7 @@
                           "offline",
                           "agent_outdated",
                           "not_granted",
+                          "hosts_apps",
                           "server_busy",
                           "no_room",
                           "waiting_turn"
@@ -104900,6 +104915,7 @@
                       "cpuMilli",
                       "memMb",
                       "maxRuns",
+                      "besideApps",
                       "os",
                       "arch",
                       "usedCpuMilli",
@@ -105004,6 +105020,10 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 64
+                  },
+                  "besideApps": {
+                    "default": false,
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -105044,6 +105064,9 @@
                     "maxRuns": {
                       "type": "integer"
                     },
+                    "besideApps": {
+                      "type": "boolean"
+                    },
                     "os": {
                       "type": "string",
                       "enum": [
@@ -105079,6 +105102,7 @@
                         "offline",
                         "agent_outdated",
                         "not_granted",
+                        "hosts_apps",
                         "server_busy",
                         "no_room",
                         "waiting_turn"
@@ -105097,6 +105121,7 @@
                     "cpuMilli",
                     "memMb",
                     "maxRuns",
+                    "besideApps",
                     "os",
                     "arch",
                     "usedCpuMilli",
