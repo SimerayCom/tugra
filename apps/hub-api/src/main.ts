@@ -15,12 +15,22 @@ import {
 import { applyTransferTimeouts } from "./common/http-timeouts";
 import { securityHeadersMiddleware } from "./common/security-headers";
 import { largeJsonBody } from "./common/large-json";
+import { haConfig } from "./ha/ha-config";
+import { PgLeaseStore } from "./ha/hub-lease.store";
+import { leaderFence } from "./ha/leader-fence";
+import { HubCopy } from "./ha/run-hub";
 
-async function bootstrap() {
+/** Build the app and everything around it. `solo` = the hub runs alone; otherwise HubCopy decides when it starts and stops. */
+async function createHub(solo: boolean) {
   // rawBody is needed to verify HMAC webhook signatures over the exact payload bytes.
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create(AppModule, { rawBody: true, ...(solo ? {} : { abortOnError: false }) });
   // SIGTERM/SIGINT run the modules' destroy hooks (buffered telemetry and heartbeat times are flushed to the DB, queues close).
-  app.enableShutdownHooks();
+  if (solo) app.enableShutdownHooks();
+  else
+    app.use((_req: unknown, _res: unknown, next: () => void) => {
+      leaderFence.check(); // a paused copy that wakes up must not answer: another one may run the hub
+      next();
+    });
   // nosniff / no framing / no referrer on every hub response (also reachable on the raw hub port).
   app.use(securityHeadersMiddleware);
   // A monitoring backup can be a few hundred kB: allow 4 MB of JSON for the Uptime Kuma import routes only.
@@ -68,10 +78,32 @@ async function bootstrap() {
   });
   // File uploads/downloads can take minutes: don't let Node's 300 s request timeout cut a large body mid-stream.
   applyTransferTimeouts(app.getHttpServer());
+  return app;
+}
+
+async function bootstrap() {
   const port = process.env.HUB_PORT ? Number(process.env.HUB_PORT) : 3000;
-  await app.listen(port);
-  // eslint-disable-next-line no-console
-  console.log(`Tugra hub-api listening on :${port}`);
+  const ha = haConfig();
+  if (!ha) {
+    const app = await createHub(true);
+    await app.listen(port);
+    // eslint-disable-next-line no-console
+    console.log(`Tugra hub-api listening on :${port}`);
+    return;
+  }
+  const copy = new HubCopy({
+    ha,
+    hubPort: port,
+    store: PgLeaseStore.connect(),
+    start: async () => {
+      const app = await createHub(false);
+      await app.init();
+      return app;
+    },
+    exit: (code) => process.exit(code),
+  });
+  for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => void copy.stop());
+  await copy.run();
 }
 
 void bootstrap();

@@ -2,6 +2,7 @@ import { isIP } from "node:net";
 import { z } from "zod";
 import { isValidIpOrCidr } from "../common/ip-allowlist";
 import { DEFAULT_PART_MIB, MAX_PART_MIB, MIN_PART_MIB, clampPartMib } from "../app-moves/part-size";
+import { HA_PORT_DEFAULT, parseHostPort } from "../ha/ha-config";
 
 /**
  * Environment schema. The hub FAILS CLOSED — it will not boot with missing or
@@ -37,6 +38,15 @@ export const envSchema = z
   // window still succeeds (maxRetriesPerRequest stays unbounded, so a short blip is retried, not failed).
   REDIS_COMMAND_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
   HUB_PORT: z.coerce.number().int().positive().default(3000),
+  // Several hub copies on one database and Redis, off by default. "1" = this process first asks for the lease that lets one copy run the
+  // hub; the others wait and take over. Every copy needs the same .env and the same version. Unset = one hub, exactly as without the setting.
+  HUB_HA: z.enum(["0", "1"]).optional(),
+  // The internal port on which the running copy takes the connections the other copies pass on (default 3009). Never publish it.
+  HUB_HA_PORT: z.coerce.number().int().min(1).max(65_535).optional(),
+  // host:port under which the other copies reach HUB_HA_PORT. Default: this container's host name, which is enough on one Docker network.
+  HUB_HA_ADDRESS: z.string().optional().refine((v) => !v || parseHostPort(v) !== null, "HUB_HA_ADDRESS must be host:port (an IPv6 address in brackets)"),
+  // Seconds after which a copy that stopped answering is replaced (default 30).
+  HUB_HA_LEASE_SEC: z.coerce.number().int().min(10).max(300).optional(),
   JWT_ACCESS_SECRET: z.string().min(16, "JWT_ACCESS_SECRET must be at least 16 chars"),
   JWT_REFRESH_SECRET: z.string().min(16, "JWT_REFRESH_SECRET must be at least 16 chars"),
   SECRETS_ENCRYPTION_KEY: z.string().min(16, "SECRETS_ENCRYPTION_KEY must be at least 16 chars"),
@@ -307,6 +317,9 @@ export const envSchema = z
         path: ["HUB_SIGNING_KEY"],
         message: "HUB_SIGNING_KEY is required unless NODE_ENV is development or test (fail-closed)",
       });
+    }
+    if (v.HUB_HA === "1" && (v.HUB_HA_PORT ?? HA_PORT_DEFAULT) === v.HUB_PORT) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["HUB_HA_PORT"], message: "HUB_HA_PORT must differ from HUB_PORT" });
     }
     // Strict proxy trust with nothing to trust would silently collapse every source IP to the proxy address.
     if (v.HUB_TRUSTED_PROXY_STRICT === "true") {

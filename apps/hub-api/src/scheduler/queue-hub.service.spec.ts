@@ -16,19 +16,22 @@ jest.mock("../common/redis-connection", () => ({ redisConnectionOptions: (url: s
 const order: string[] = [];
 const queueCtor = jest.fn();
 const workerCtor = jest.fn();
+const processors: ((job: unknown) => Promise<unknown>)[] = [];
 jest.mock("bullmq", () => ({
   Queue: function Queue(name: string, opts: unknown) {
     queueCtor(name, opts);
     return { on: jest.fn(), close: jest.fn(async () => void order.push(`queue:${name}`)) };
   },
-  Worker: function Worker(name: string, _p: unknown, opts: unknown) {
+  Worker: function Worker(name: string, p: (job: unknown) => Promise<unknown>, opts: unknown) {
     workerCtor(name, opts);
+    processors.push(p);
     return { on: jest.fn(), close: jest.fn(async () => void order.push(`worker:${name}`)) };
   },
 }));
 
 import { QueueHubService } from "./queue-hub.service";
 import type { ConfigService } from "@nestjs/config";
+import { leaderFence } from "../ha/leader-fence";
 
 const config = (url = "rediss://:s3cret@redis.example:6380/3") => ({ get: (k: string) => (k === "REDIS_URL" ? url : undefined) }) as unknown as ConfigService;
 const OLD = process.env.NODE_ENV;
@@ -105,6 +108,24 @@ describe("QueueHubService", () => {
     order.length = 0;
     await hub.onModuleDestroy();
     expect(order).toEqual([]); // not closed twice
+  });
+
+  it("runs a job, but not in a copy that lost its lease", async () => {
+    processors.length = 0;
+    const hub = new QueueHubService(config());
+    const work = jest.fn().mockResolvedValue("done");
+    hub.worker("backups", work);
+    await expect(processors[0]({ id: "1" })).resolves.toBe("done");
+    expect(work).toHaveBeenCalledWith({ id: "1" });
+    const lost = jest.fn();
+    leaderFence.arm(() => false, lost);
+    try {
+      await expect(processors[0]({ id: "2" })).rejects.toThrow(/no longer the leader/);
+    } finally {
+      leaderFence.disarm();
+    }
+    expect(work).toHaveBeenCalledTimes(1);
+    expect(lost).toHaveBeenCalledTimes(1);
   });
 
   it("logs a Redis outage once per window, not once per socket per second", () => {

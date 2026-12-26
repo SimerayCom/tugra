@@ -4085,3 +4085,13 @@ model ObserveChunk {
 
   @@index([appId, signal, toAt])
 }
+
+// The hub copy that runs the app when several share this database (HUB_HA=1): one row, renewed by its holder. Unused without HUB_HA.
+model HubLeader {
+  id        String   @id
+  holder    String // one process, a new value on every start
+  address   String // host:port where the other copies reach it
+  epoch     Int // goes up with every change of leader
+  expiresAt DateTime @db.Timestamptz(3)
+  claimedAt DateTime @db.Timestamptz(3)
+}

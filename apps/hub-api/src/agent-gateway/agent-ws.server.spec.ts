@@ -2,6 +2,7 @@ import { ForbiddenException, HttpException, ServiceUnavailableException } from "
 import { canonicalCommand, canonicalCommandSensitive, canonicalOp, canonicalCoolifySecrets, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySsh, COMMAND_STATE_BUSY } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
 import { AgentWsServer, CoolifySecretsRemoteException, MAX_AGENT_FEATURES } from "./agent-ws.server";
+import { leaderFence } from "../ha/leader-fence";
 import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "./agent-offline.exception";
 
 /**
@@ -67,6 +68,20 @@ describe("AgentWsServer command streaming", () => {
     // The agent kills the process group → command_result (non-zero) → the original promise resolves.
     await deliver({ type: "command_result", reqId: startedReqId, exitCode: 137, output: "killed" });
     await expect(p).resolves.toEqual({ exitCode: 137, output: "killed" });
+  });
+
+  it("sends nothing to an agent once this hub copy lost its lease", async () => {
+    const { server, socket } = harness();
+    const lost = jest.fn();
+    leaderFence.arm(() => false, lost);
+    try {
+      await expect(server.sendCommand("s1", "echo hi", "deploy", 5000)).rejects.toThrow(/no longer the leader/);
+      expect(() => server.sendToAgent("s1", { type: "log_drains", drains: [] })).toThrow(/no longer the leader/);
+    } finally {
+      leaderFence.disarm();
+    }
+    expect(socket.send).not.toHaveBeenCalled();
+    expect(lost).toHaveBeenCalled();
   });
 
   it("cancelCommand is a no-op when the agent is offline (no throw)", () => {
