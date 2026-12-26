@@ -1,8 +1,10 @@
 import {
   classifyMirrorError,
+  contentVerdict,
   decodeOutputs,
   hasMarker,
   parseCfgResults,
+  parseContentStatus,
   parseDiff,
   parseDu,
   parseDuOutput,
@@ -211,5 +213,26 @@ describe("parseObjectLock: mc retention info --default --json", () => {
     expect(parseObjectLock("")).toBeNull();
     expect(parseObjectLock('{"status":"error","error":{"message":"Access Denied."}}')).toBeNull();
     expect(parseObjectLock("not json")).toBeNull();
+  });
+});
+
+describe("parseContentStatus / contentVerdict", () => {
+  it("needs the END marker; a missing total or end code stays null", () => {
+    expect(parseContentStatus("TUGRA_OBJ_CONTENT_STATE 0 running 0")).toBeNull();
+    expect(parseContentStatus("TUGRA_OBJ_CONTENT_STATE 0 running 0\nTUGRA_OBJ_CONTENT_STATUS_END")!.get(0)).toEqual({ state: "running", exitCode: 0, sum: null, rc: null });
+    expect(parseContentStatus("TUGRA_OBJ_CONTENT_STATE 0 odd 0\nTUGRA_OBJ_CONTENT_SUM 0 1 2\nTUGRA_OBJ_CONTENT_STATUS_END")!.get(0)).toMatchObject({ state: "unknown", sum: null });
+  });
+
+  it("CLEAN only for a finished check that read everything", () => {
+    const st = (sum: [number, number, number, number] | null, rc: number | null = 0, exitCode = 0) => ({ state: "exited" as const, exitCode, rc, sum: sum && { checked: sum[0], mismatched: sum[1], unread: sum[2], excluded: sum[3] } });
+    expect(contentVerdict(st([5, 0, 0, 0]), 5)).toBe("CLEAN");
+    expect(contentVerdict(st([0, 0, 0, 4]), 4)).toBe("CLEAN"); // everything was excluded from the copy
+    expect(contentVerdict(st([0, 0, 0, 0]), 0)).toBe("CLEAN");
+    expect(contentVerdict(st([0, 0, 0, 0]), null)).toBe("FAILED");
+    expect(contentVerdict(st([5, 0, 1, 0]), 6)).toBe("FAILED");
+    expect(contentVerdict(st([5, 0, 0, 0], null, 137), 9)).toBe("FAILED");
+    expect(contentVerdict(st([5, 0, 0, 0], 123, 123), 5)).toBe("FAILED");
+    expect(contentVerdict(st(null), 5)).toBe("FAILED");
+    expect(contentVerdict(st([5, 1, 0, 0], null, 137), 9)).toBe("DIFFERS"); // a difference that was seen stays one
   });
 });

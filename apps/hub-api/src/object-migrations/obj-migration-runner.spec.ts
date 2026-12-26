@@ -32,6 +32,8 @@ function makeAgent() {
     /** idx -> [state, exit, errs, last] */
     helpers: new Map<number, [string, number, number, string]>(),
     statusMissingEnd: false,
+    /** what the content status script answers per idx: state, exit, "<compared> <different> <unread> <excluded>", end code */
+    content: new Map<number, { state?: string; exit?: number; sum?: string; rc?: number }>(),
     diff: (script: string) => {
       const names = [...script.matchAll(/mcr diff --json 'src\/([a-z0-9.-]+)'/g)].map((m) => m[1]);
       return [...names.flatMap((n) => [`TUGRA_OBJ_DIFF ${n} 0 0 1 0 0`, `TUGRA_OBJ_SAMPLE ${n} 5 0 0`, out(`du_src_${n}`, MC_DU_JSON), out(`du_dst_${n}`, MC_DU_JSON)]), "TUGRA_OBJ_DIFF_END"].join("\n");
@@ -58,6 +60,13 @@ function makeAgent() {
             return [`TUGRA_OBJ_STATE ${i} ${h[0]} ${h[1]}`, `TUGRA_OBJ_PROG ${i} 3 5012`, out(`last_${i}`, h[3]), `TUGRA_OBJ_ERRS ${i} ${h[2]}`].join("\n");
           })
           .join("\n") + (state.statusMissingEnd ? "" : "\nTUGRA_OBJ_STATUS_END");
+    } else if (script.includes("TUGRA_OBJ_CONTENT_STATUS_END")) {
+      const idxs = [...script.matchAll(/TUGRA_OBJ_CONTENT_STATE (\d+) \$ST/g)].map((m) => Number(m[1]));
+      const rows = idxs.flatMap((i) => {
+        const c = state.content.get(i) ?? {};
+        return [`TUGRA_OBJ_CONTENT_STATE ${i} ${c.state ?? "running"} ${c.exit ?? 0}`, ...(c.sum ? [`TUGRA_OBJ_CONTENT_SUM ${i} ${c.sum}`] : []), ...(c.rc === undefined ? [] : [`TUGRA_OBJ_CONTENT_RC ${i} ${c.rc}`])];
+      });
+      output = [...rows, ...(state.statusMissingEnd ? [] : ["TUGRA_OBJ_CONTENT_STATUS_END"])].join("\n");
     } else if (script.includes("TUGRA_OBJ_DIFF_END")) output = state.diff(script);
     else if (script.includes("TUGRA_OBJ_CFG_END")) output = state.cfg(script);
     else if (script.includes("TUGRA_OBJ_CLEAN_END")) output = "TUGRA_OBJ_CLEAN_END";
@@ -539,6 +548,150 @@ describe("verify gating (DONE only after a clean verify of a FINAL pass)", () =>
     await h.prisma.objectMigrationBucket.updateMany({ where: { migrationId: m.id }, data: { status: "FINAL" } });
     await h.runner.verify(m.id);
     expect(h.agent.calls.filter((c) => c.includes("TUGRA_OBJ_DIFF_END"))).toHaveLength(3);
+  });
+});
+
+describe("full content check (every object read on both sides)", () => {
+  const contentStarts = (h: H) => h.agent.calls.filter((c) => c.includes("-content") && c.includes("TUGRA_OBJ_START_END"));
+  async function finalBuckets(h: H, n: number, over: Record<string, unknown> = {}) {
+    const m = await h.mk({ status: "FINAL" });
+    for (let i = 0; i < n; i++) await h.addBucket(m.id, i, `bk${i + 1}`, { status: "FINAL", srcObjects: 3n, ...over });
+    return m;
+  }
+
+  it("runs one bucket after the other, shows the running totals and ends CLEAN; the migration is VERIFYING meanwhile", async () => {
+    const h = setup();
+    const m = await finalBuckets(h, 2);
+    await h.runner.startContent(m.id);
+    let r = await h.reload(m.id);
+    expect(r.status).toBe("VERIFYING");
+    expect(r.buckets.map((b: any) => b.contentStatus)).toEqual(["RUNNING", "QUEUED"]);
+    h.agent.state.content.set(0, { sum: "2 0 0 0" });
+    await h.runner.tick(m.id);
+    r = await h.reload(m.id);
+    expect(r.buckets[0]).toMatchObject({ contentStatus: "RUNNING", contentChecked: 2n });
+    expect(contentStarts(h)).toHaveLength(1);
+    h.agent.state.content.set(0, { state: "exited", sum: "3 0 0 0", rc: 0 });
+    await h.runner.tick(m.id);
+    r = await h.reload(m.id);
+    expect(r.buckets[0]).toMatchObject({ contentStatus: "CLEAN", contentChecked: 3n, status: "FINAL", contentDiffers: false });
+    expect(r.buckets[1].contentStatus).toBe("RUNNING");
+    h.agent.state.content.set(1, { state: "exited", sum: "3 0 0 0", rc: 0 });
+    await h.runner.tick(m.id);
+    r = await h.reload(m.id);
+    expect(r.buckets[1].contentStatus).toBe("CLEAN");
+    expect(r.status).toBe("FINAL");
+    h.runner.onModuleDestroy();
+  });
+
+  it("a difference marks the bucket DIFFERS, and a sample that misses it does not clear it, also after a cancelled re-check", async () => {
+    const h = setup();
+    const m = await finalBuckets(h, 1, { status: "VERIFIED" });
+    await h.runner.startContent(m.id);
+    h.agent.state.content.set(0, { state: "exited", sum: "3 1 0 0", rc: 0 });
+    await h.runner.tick(m.id);
+    expect((await h.reload(m.id)).buckets[0]).toMatchObject({ contentStatus: "DIFFERS", contentMismatched: 1n, status: "DIFFERS" });
+    await h.runner.verify(m.id);
+    expect((await h.reload(m.id)).buckets[0].status).toBe("DIFFERS");
+    await h.runner.startContent(m.id);
+    await h.runner.cancel(m.id);
+    await h.runner.verify(m.id);
+    expect((await h.reload(m.id)).buckets[0]).toMatchObject({ contentStatus: null, status: "DIFFERS" });
+    // a clean check does
+    await h.runner.startContent(m.id);
+    h.agent.state.content.set(0, { state: "exited", sum: "3 0 0 0", rc: 0 });
+    await h.runner.tick(m.id);
+    await h.runner.verify(m.id);
+    expect((await h.reload(m.id)).buckets[0].status).toBe("VERIFIED");
+    h.runner.onModuleDestroy();
+  });
+
+  it.each([
+    ["an object that could not be read", { state: "exited", sum: "2 0 1 0", rc: 0 }],
+    ["a listing that failed", { state: "exited", exit: 1, sum: "2 0 0 0", rc: 1 }],
+    ["a helper that was killed", { state: "exited", exit: 137, sum: "2 0 0 0" }],
+    ["nothing read from a bucket that has objects", { state: "exited", sum: "0 0 0 0", rc: 0 }],
+  ])("%s is FAILED, never clean", async (_n, answer) => {
+    const h = setup();
+    const m = await finalBuckets(h, 1);
+    await h.runner.startContent(m.id);
+    h.agent.state.content.set(0, answer);
+    await h.runner.tick(m.id);
+    const r = await h.reload(m.id);
+    expect(r.buckets[0]).toMatchObject({ contentStatus: "FAILED", status: "FINAL" });
+    expect(r.status).toBe("FINAL");
+    h.runner.onModuleDestroy();
+  });
+
+  it("an offline agent or a cut-off answer changes nothing; a helper that is gone starts again, at most 3 times", async () => {
+    const h = setup();
+    const m = await finalBuckets(h, 1);
+    await h.runner.startContent(m.id);
+    h.agent.state.content.set(0, { state: "exited", sum: "3 0 0 0", rc: 0 });
+    h.agent.state.statusMissingEnd = true;
+    await h.runner.tick(m.id);
+    expect((await h.reload(m.id)).buckets[0].contentStatus).toBe("RUNNING");
+    h.agent.state.statusMissingEnd = false;
+    h.agent.state.offline = true;
+    await h.runner.tick(m.id);
+    expect((await h.reload(m.id)).buckets[0].contentStatus).toBe("RUNNING");
+    h.agent.state.offline = false;
+    h.agent.state.content.set(0, { state: "absent" });
+    for (let i = 0; i < 3; i++) await h.runner.tick(m.id);
+    expect(contentStarts(h)).toHaveLength(4);
+    expect((await h.reload(m.id)).buckets[0].contentStatus).toBe("RUNNING");
+    await h.runner.tick(m.id);
+    expect((await h.reload(m.id)).buckets[0].contentStatus).toBe("FAILED");
+    h.runner.onModuleDestroy();
+  });
+
+  it("an offline agent at the start brings the earlier result back and says so", async () => {
+    const h = setup();
+    const m = await finalBuckets(h, 1, { contentStatus: "CLEAN", contentChecked: 3n });
+    h.agent.state.offline = true;
+    await expect(h.runner.startContent(m.id)).rejects.toThrow(/offline/);
+    const r = await h.reload(m.id);
+    expect(r.buckets[0]).toMatchObject({ contentStatus: "CLEAN", contentChecked: 3n });
+    expect(r.status).toBe("FINAL");
+  });
+
+  it("a server runs one content check at a time, and it leaves a slot for a copy", async () => {
+    const h = setup();
+    const a = await finalBuckets(h, 1);
+    const b = await finalBuckets(h, 1);
+    await h.runner.startContent(a.id);
+    await h.runner.startContent(b.id);
+    expect((await h.reload(b.id)).buckets[0].contentStatus).toBe("QUEUED");
+    const c = await seeded(h, 2);
+    await h.runner.start(c.id, { phase: "seed", remove: false, bucketIds: ids(await h.reload(c.id)) });
+    expect((await h.reload(c.id)).buckets.map((x: any) => x.status).sort()).toEqual(["QUEUED", "SEEDING"]);
+    h.runner.onModuleDestroy();
+  });
+
+  it("cancel removes the helper and takes the check back; a new copy forgets the last result", async () => {
+    const h = setup();
+    const m = await finalBuckets(h, 1);
+    await h.runner.startContent(m.id);
+    await h.runner.cancel(m.id);
+    const r = await h.reload(m.id);
+    expect(r.buckets[0]).toMatchObject({ contentStatus: null, status: "FINAL" });
+    expect(r.status).toBe("FINAL");
+    expect(h.agent.calls.at(-1)).toContain("TUGRA_OBJ_CLEAN_END");
+    await h.prisma.objectMigrationBucket.updateMany({ where: { migrationId: m.id }, data: { contentStatus: "DIFFERS", contentDiffers: true } });
+    await h.runner.start(m.id, { phase: "final", remove: false, bucketIds: ids(r) });
+    expect((await h.reload(m.id)).buckets[0]).toMatchObject({ contentStatus: null, contentDiffers: false });
+    h.runner.onModuleDestroy();
+  });
+
+  it("after a hub restart a running check is followed again, and a verify that was cut off does not stay VERIFYING", async () => {
+    const h = setup();
+    const running = await finalBuckets(h, 1, { contentStatus: "RUNNING" });
+    const cut = await h.mk({ status: "VERIFYING" });
+    await h.addBucket(cut.id, 0, "bk1", { status: "FINAL" });
+    await h.runner.onModuleInit();
+    expect([...(h.runner as any).timers.keys()]).toEqual([running.id]);
+    expect((await h.reload(cut.id)).status).toBe("FINAL");
+    h.runner.onModuleDestroy();
   });
 });
 

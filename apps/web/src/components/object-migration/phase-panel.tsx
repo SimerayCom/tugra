@@ -4,7 +4,7 @@ import { useT } from "../../i18n/provider";
 import { Btn, SectionCard } from "../ui";
 import { fmtBytes } from "../../lib/fleet";
 import { bucketPct, nextActions, overallPct } from "../../lib/object-migration";
-import type { ObjectBucketStatus, ObjectMigrationView } from "../../lib/types";
+import type { ObjectBucketStatus, ObjectBucketView, ObjectMigrationView } from "../../lib/types";
 
 /** Literal keys so static key-usage checks keep working. */
 const BUCKET_STATUS_KEY: Record<ObjectBucketStatus, string> = {
@@ -33,17 +33,38 @@ const ERROR_KEY: Record<string, string> = {
 };
 const statusColor = (s: ObjectBucketStatus): string => (s === "FAILED" || s === "DIFFERS" ? "var(--c-r)" : s === "SEEDED" || s === "FINAL" || s === "VERIFIED" ? "var(--c-g)" : s === "PENDING" ? "var(--c-tx3)" : "var(--c-run)");
 
+/** One line about the full content check of a bucket; null when it has not run since the last copy. */
+function contentLine(b: ObjectBucketView, t: ReturnType<typeof useT>): { text: string; color: string } | null {
+  const n = b.contentChecked ?? 0;
+  const bad = b.contentMismatched ?? 0;
+  switch (b.contentStatus) {
+    case "QUEUED":
+      return { text: t("objectMigration.content.queued"), color: "var(--c-tx3)" };
+    case "RUNNING":
+      return { text: b.srcObjects ? t("objectMigration.content.runningOf", { n, total: b.srcObjects }) : t("objectMigration.content.running", { n }), color: "var(--c-run)" };
+    case "CLEAN":
+      return { text: t("objectMigration.content.clean", { n }), color: "var(--c-g)" };
+    case "DIFFERS":
+      return { text: t("objectMigration.content.differs", { bad, n }), color: "var(--c-r)" };
+    case "FAILED":
+      return { text: (b.contentUnread ?? 0) > 0 ? t("objectMigration.content.unread", { n: b.contentUnread ?? 0 }) : t("objectMigration.content.failed"), color: "var(--c-r)" };
+    default:
+      return null;
+  }
+}
+
 export interface PhaseHandlers {
   onSeed: () => void;
   onFinal: () => void;
   onVerify: () => void;
+  onVerifyContent: () => void;
   onCancel: () => void;
   mergeAck: boolean;
   onMergeAck: (v: boolean) => void;
   needsMergeAck: boolean;
   busy: boolean;
   /** The call that is running now (so its button shows progress); other buttons stay locked through `busy`. */
-  running?: "seed" | "verify" | "cancel" | null;
+  running?: "seed" | "verify" | "content" | "cancel" | null;
 }
 
 /** Seed / final / verify / cancel buttons + per-bucket progress bars, status, the verify result and the last classified error. */
@@ -65,9 +86,10 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
         <Btn onClick={h.onSeed} disabled={!act.seed || h.busy || (h.needsMergeAck && !h.mergeAck)} loading={h.running === "seed"}>{m.status === "FAILED" || m.status === "SEEDED" ? t("objectMigration.phase.resume") : t("objectMigration.phase.seed")}</Btn>
         <Btn variant="ghost" onClick={h.onFinal} disabled={!act.final || h.busy}>{t("objectMigration.phase.final")}</Btn>
         <Btn variant="ghost" onClick={h.onVerify} disabled={!act.verify || h.busy} loading={h.running === "verify"}>{t("objectMigration.phase.verify")}</Btn>
+        {(act.verifyContent || h.running === "content") && <Btn variant="ghost" onClick={h.onVerifyContent} disabled={h.busy} loading={h.running === "content"}>{t("objectMigration.phase.verifyContent")}</Btn>}
         {act.cancel && <Btn variant="ghost" onClick={h.onCancel} disabled={h.busy} loading={h.running === "cancel"}>{t("objectMigration.phase.cancel")}</Btn>}
       </div>
-      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("objectMigration.phase.seedHint")} {t("objectMigration.phase.finalHint")}</p>
+      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("objectMigration.phase.seedHint")} {t("objectMigration.phase.finalHint")}{act.verifyContent ? ` ${t("objectMigration.phase.verifyContentHint")}` : ""}</p>
       {total !== null && (
         <div role="progressbar" aria-valuenow={total} aria-valuemin={0} aria-valuemax={100} style={{ height: 8, background: "var(--c-sur)", borderRadius: 4, overflow: "hidden", marginBottom: 12 }}>
           <div style={{ width: `${total}%`, height: "100%", background: "var(--c-g)", transition: "width .4s" }} />
@@ -77,6 +99,7 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {selected.map((b) => {
           const pct = bucketPct(b);
+          const content = contentLine(b, t);
           return (
             <div key={b.srcBucket} style={{ borderBottom: "1px solid var(--c-bd)", paddingBottom: 8 }}>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline", fontSize: 12 }}>
@@ -106,6 +129,7 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
                     : t("objectMigration.verify.contentDiffer", { bad: b.sampleMismatched ?? 0, n: b.sampleChecked })}
                 </div>
               )}
+              {content && <div style={{ fontSize: 11, marginTop: 2, color: content.color }}>{content.text}</div>}
             </div>
           );
         })}

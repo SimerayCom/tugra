@@ -3752,6 +3752,12 @@ export interface ObjectBucketView {
   /** The content check: objects read on both sides and hashed, and how many hashed differently (null until verified). */
   sampleChecked?: number | null;
   sampleMismatched?: number | null;
+  /** The full content check (optional, after the final pass): every object read on both sides. Null when it has not run since the last copy. */
+  contentStatus?: "QUEUED" | "RUNNING" | "CLEAN" | "DIFFERS" | "FAILED" | null;
+  contentChecked?: number | null;
+  contentMismatched?: number | null;
+  contentUnread?: number | null;
+  contentFinishedAt?: string | null;
   versioning: string | null;
   configSummary: { policy: boolean; lifecycle: boolean; tags: boolean } | null;
   configStatus: string | null;

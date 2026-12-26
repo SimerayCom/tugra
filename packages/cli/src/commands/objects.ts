@@ -102,13 +102,17 @@ export function register(program: Command): void {
         { key: "status", header: "STATUS" },
         { key: "srcObjects", header: "OBJECTS" },
         { key: "srcBytes", header: "BYTES" },
+        { key: "contentStatus", header: "CONTENT" },
+        { key: "contentChecked", header: "COMPARED" },
+        { key: "contentMismatched", header: "DIFFERENT" },
       ]);
     });
   for (const [name, path, desc] of [
     ["preflight", "preflight", "Probe both endpoints and size every bucket (nothing is selected)"],
-    ["verify", "verify", "mc diff per selected bucket: compares keys and sizes (not a content hash)"],
+    ["verify", "verify", "Compare keys and sizes per selected bucket, then the content of a random sample of objects"],
+    ["verify-content", "verify-content", "After the final pass: read every object on both sides and compare its sha256 (runs in the background, see status)"],
     ["carry-config", "carry-config", "Apply the exported policy / lifecycle / tags to the destination buckets"],
-    ["cancel", "cancel", "Cancel the running copy (a later start resumes)"],
+    ["cancel", "cancel", "Cancel the running copy or content check (a later start resumes the copy)"],
   ] as const) {
     obj
       .command(`${name} <id>`)

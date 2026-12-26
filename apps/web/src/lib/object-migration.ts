@@ -5,8 +5,11 @@ import type { ObjectBucketView, ObjectMigrationView } from "./types";
 /** A bucket whose helper is in flight (poll fast while any is). */
 export const LIVE_BUCKET_STATUSES: ReadonlySet<string> = new Set(["QUEUED", "SEEDING", "FINALIZING"]);
 
+/** The full content check of this bucket is waiting or running. */
+export const isChecking = (b: ObjectBucketView): boolean => b.contentStatus === "QUEUED" || b.contentStatus === "RUNNING";
+
 export function isLive(m: ObjectMigrationView | undefined): boolean {
-  return !!m && (m.status === "SEEDING" || m.status === "FINALIZING" || m.status === "VERIFYING" || m.buckets.some((b) => LIVE_BUCKET_STATUSES.has(b.status)));
+  return !!m && (m.status === "SEEDING" || m.status === "FINALIZING" || m.status === "VERIFYING" || m.buckets.some((b) => LIVE_BUCKET_STATUSES.has(b.status) || isChecking(b)));
 }
 
 /** Largest first (unknown sizes last), then by name: the bucket table order. Never mutates. */
@@ -35,7 +38,7 @@ export function overallPct(m: ObjectMigrationView): number | null {
 }
 
 /** What the operator can do next, from the status (the stepper's single source of truth). */
-export function nextActions(m: ObjectMigrationView): { preflight: boolean; seed: boolean; final: boolean; verify: boolean; carry: boolean; cancel: boolean; select: boolean } {
+export function nextActions(m: ObjectMigrationView): { preflight: boolean; seed: boolean; final: boolean; verify: boolean; verifyContent: boolean; carry: boolean; cancel: boolean; select: boolean } {
   const live = isLive(m);
   const hasSel = m.buckets.some((b) => b.selected);
   const seeded = ["SEEDED", "FINAL", "DONE"].includes(m.status);
@@ -45,8 +48,10 @@ export function nextActions(m: ObjectMigrationView): { preflight: boolean; seed:
     seed: !live && m.canWrite && hasSel && ["PREFLIGHTED", "SEEDED", "FAILED"].includes(m.status),
     final: !live && m.canWrite && hasSel && ["SEEDED", "FINAL", "FAILED", "DONE"].includes(m.status),
     verify: !live && m.canWrite && ["SEEDED", "FINAL", "DONE", "FAILED"].includes(m.status) && m.buckets.some((b) => b.selected && ["SEEDED", "FINAL", "VERIFIED", "DIFFERS"].includes(b.status)),
+    // reads every object, so only once the source stands still: after the final pass
+    verifyContent: !live && m.canWrite && m.buckets.some((b) => b.selected && ["FINAL", "VERIFIED", "DIFFERS"].includes(b.status)),
     carry: !live && m.canWrite && seeded && m.buckets.some((b) => b.selected && (b.configStatus === "EXPORTED" || b.configStatus === "FAILED")),
-    cancel: live && m.canWrite && m.buckets.some((b) => LIVE_BUCKET_STATUSES.has(b.status)),
+    cancel: live && m.canWrite && m.buckets.some((b) => LIVE_BUCKET_STATUSES.has(b.status) || isChecking(b)),
   };
 }
 

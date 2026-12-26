@@ -107,7 +107,7 @@ describe("FreezeAckDialog", () => {
 });
 
 describe("PhasePanel", () => {
-  const h = (over: Partial<PhaseHandlers> = {}): PhaseHandlers => ({ onSeed: vi.fn(), onFinal: vi.fn(), onVerify: vi.fn(), onCancel: vi.fn(), mergeAck: false, onMergeAck: vi.fn(), needsMergeAck: false, busy: false, ...over });
+  const h = (over: Partial<PhaseHandlers> = {}): PhaseHandlers => ({ onSeed: vi.fn(), onFinal: vi.fn(), onVerify: vi.fn(), onVerifyContent: vi.fn(), onCancel: vi.fn(), mergeAck: false, onMergeAck: vi.fn(), needsMergeAck: false, busy: false, ...over });
 
   it("shows per-bucket progress bars, translated status, the CLASSIFIED error and the verify counts", () => {
     const mig = m({ status: "SEEDING", phase: "seed" }, [
@@ -135,6 +135,30 @@ describe("PhasePanel", () => {
     expect(screen.queryByText(/Content: 0 objects/)).toBeNull();
     expect(screen.getByText("Content: 20 objects read on both sides match")).toBeTruthy();
     expect(screen.getByText("Content: 2 of 20 objects read on both sides differ")).toBeTruthy();
+  });
+
+  it("the full content check is offered after the final pass and says where each bucket stands", () => {
+    const onVerifyContent = vi.fn();
+    const { unmount } = wrap(<PhasePanel m={m({ status: "FINAL" }, [
+      b({ idx: 0, srcBucket: "ok-bucket", selected: true, status: "FINAL", contentStatus: "CLEAN", contentChecked: 1200 }),
+      b({ idx: 1, srcBucket: "bad-bucket", selected: true, status: "DIFFERS", contentStatus: "DIFFERS", contentChecked: 40, contentMismatched: 3 }),
+      b({ idx: 2, srcBucket: "unread-bucket", selected: true, status: "FINAL", contentStatus: "FAILED", contentChecked: 40, contentUnread: 2 }),
+    ])} h={h({ onVerifyContent })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Compare every object" }));
+    expect(onVerifyContent).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/all 1200 objects are the same on both sides/)).toBeTruthy();
+    expect(screen.getByText(/3 of 40 compared objects differ/)).toBeTruthy();
+    expect(screen.getByText(/2 objects could not be read on one side/)).toBeTruthy();
+    unmount();
+    // while it runs: the progress and Cancel, nothing else to start
+    const running = wrap(<PhasePanel m={m({ status: "VERIFYING" }, [b({ selected: true, status: "FINAL", srcObjects: 90, contentStatus: "RUNNING", contentChecked: 20 })])} h={h()} />);
+    expect(screen.getByText("Full content check: 20 of 90 objects compared")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Compare every object" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    running.unmount();
+    // before the final pass the source still changes: not offered
+    wrap(<PhasePanel m={m({ status: "SEEDED" }, [b({ selected: true, status: "SEEDED" })])} h={h()} />);
+    expect(screen.queryByRole("button", { name: "Compare every object" })).toBeNull();
   });
 
   it("buttons follow the state machine: seeding => only Cancel; preflighted + selection => Start seed", () => {

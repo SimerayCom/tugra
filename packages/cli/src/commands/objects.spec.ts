@@ -75,12 +75,13 @@ describe("tugra objects", () => {
     await expect(run(["objects", "start", "m1", "--phase", "nuke"])).rejects.toThrow(/seed or final/);
   });
 
-  it("preflight / verify / carry-config / cancel POST the matching sub-resource", async () => {
+  it("preflight / verify / verify-content / carry-config / cancel POST the matching sub-resource", async () => {
     const fn = stub();
-    for (const a of ["preflight", "verify", "carry-config", "cancel"]) await run(["objects", a, "m1"]);
+    for (const a of ["preflight", "verify", "verify-content", "carry-config", "cancel"]) await run(["objects", a, "m1"]);
     expect(calls(fn).map((c) => `${c.init.method} ${c.url.replace("https://h/api/v1", "")}`)).toEqual([
       "POST /object-migrations/m1/preflight",
       "POST /object-migrations/m1/verify",
+      "POST /object-migrations/m1/verify-content",
       "POST /object-migrations/m1/carry-config",
       "POST /object-migrations/m1/cancel",
     ]);

@@ -3,10 +3,14 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  CONTENT_INNER,
+  CONTENT_WORKER,
   HELPER_FLAGS,
   SAMPLE_INNER,
   buildObjCleanupScript,
   buildObjConfigApplyScript,
+  buildObjContentStartScript,
+  buildObjContentStatusScript,
   buildObjDiffScript,
   buildObjDuScript,
   buildObjProbeScript,
@@ -15,7 +19,7 @@ import {
   objPrelude,
   type ObjSides,
 } from "./obj-scripts";
-import { parseCfgResults, parseDiff, parseDuOutput, parseProbe, parseStarted, parseStatus } from "./obj-parse";
+import { parseCfgResults, parseContentStatus, parseDiff, parseDuOutput, parseProbe, parseStarted, parseStatus } from "./obj-parse";
 import { MC_DIFF_JSON, MC_DU_JSON, MC_ILM_JSON, MC_LS_JSON, MC_MIRROR_JSON, MC_MIRROR_OUT_OF_ORDER_JSON, MC_POLICY_JSON, MC_TAGS_JSON, MC_VERSION_INFO_ENABLED } from "./testing/mc-fixtures";
 
 const ID = "ckobjmigabcdefghijklmnop"; // cuid-shaped
@@ -431,6 +435,90 @@ describe("the content check (run for real with a fake mc; jq and shuf as the age
       expect(sample(f.dir, 1000)).toBe("0 0 1");
     } finally {
       f.cleanup();
+    }
+  });
+
+  /** The full check as the helper runs it: the inner script with the worker as its 4th argument. Returns the last total and the end code. */
+  const full = (dir: string, exclude = "") => {
+    const r = spawnSync("bash", ["-c", CONTENT_INNER, "content", "bk", "bk2", exclude, CONTENT_WORKER], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: "utf8" });
+    const lines = r.stdout.trim().split("\n");
+    return { total: lines.filter((l) => l.startsWith("TUGRA_OBJ_HASH ")).at(-1), end: lines.at(-1), out: r.stdout };
+  };
+
+  maybe("the full check reads every object, over more than one batch and with odd keys, and prints counts only", () => {
+    const src: Record<string, string> = Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`dir/file ${i}.txt`, `body ${i}`]));
+    src["odd\nname"] = "x";
+    src["ends\n"] = "y";
+    const dst = { ...src, "dir/file 7.txt": "changed", "dir/file 41.txt": "changed too" };
+    const f = fakeMc(src, dst);
+    try {
+      const r = full(f.dir);
+      expect(r.total).toBe("TUGRA_OBJ_HASH 47 2 0 0");
+      expect(r.end).toBe("TUGRA_OBJ_HASH_END 0");
+      expect(r.out).not.toContain("file");
+    } finally {
+      f.cleanup();
+    }
+  }, 60_000);
+
+  maybe("the full check: an object left out by an exclude glob is counted apart, any other missing one is unread", () => {
+    const f = fakeMc({ "a.txt": "one", "tmp/cache": "two", "gone.txt": "three" }, { "a.txt": "one" });
+    try {
+      expect(full(f.dir, "tmp/*\n*.log").total).toBe("TUGRA_OBJ_HASH 1 0 1 1");
+      expect(full(f.dir).total).toBe("TUGRA_OBJ_HASH 1 0 2 0");
+    } finally {
+      f.cleanup();
+    }
+  }, 60_000);
+
+  maybe("the full check: an empty bucket ends at zero, and a listing that fails is never a clean end", () => {
+    const f = fakeMc({}, {});
+    try {
+      expect(full(f.dir)).toMatchObject({ total: "TUGRA_OBJ_HASH 0 0 0 0", end: "TUGRA_OBJ_HASH_END 0" });
+      writeFileSync(join(f.dir, "mc"), "#!/bin/sh\nexit 1\n");
+      chmodSync(join(f.dir, "mc"), 0o755);
+      expect(full(f.dir).end).toMatch(/^TUGRA_OBJ_HASH_END [1-9]/);
+    } finally {
+      f.cleanup();
+    }
+  });
+});
+
+describe("full content check scripts", () => {
+  const sides: ObjSides = { src: { endpoint: "https://a.example.com", accessKey: "AK1", secretKey: "SK1" }, dst: { endpoint: "https://b.example.com", accessKey: "AK2", secretKey: "SK2" } };
+  const ID = "ckmig00000000000000000001";
+
+  it("the start script runs one hardened, labelled helper per bucket, valid as shell", () => {
+    const s = buildObjContentStartScript(sides, { id: ID, buckets: [{ idx: 3, src: "bk1", dst: "bk-new", exclude: ["tmp/*", "*.log"] }] });
+    expect(spawnSync("bash", ["-n", "-c", s]).status).toBe(0);
+    expect(spawnSync("bash", ["-n", "-c", CONTENT_INNER]).status).toBe(0);
+    expect(spawnSync("bash", ["-n", "-c", CONTENT_WORKER]).status).toBe(0);
+    expect(s).toContain(`--name tugra-objmig-${ID}-3-content --label tugra.role=objmig --label tugra.objmig=${ID} --label tugra.objmig.idx=3`);
+    expect(s).toContain("$HELPER_FLAGS --log-driver json-file");
+    expect(s).not.toMatch(/docker\.sock|--overwrite|--remove/);
+  });
+
+  it("refuses a hostile id, bucket or glob before any shell is built", () => {
+    const b = { idx: 0, src: "bk1", dst: "bk1", exclude: [] as string[] };
+    expect(() => buildObjContentStartScript(sides, { id: "x; rm", buckets: [b] })).toThrow();
+    expect(() => buildObjContentStartScript(sides, { id: ID, buckets: [{ ...b, dst: "B AD" }] })).toThrow();
+    expect(() => buildObjContentStartScript(sides, { id: ID, buckets: [{ ...b, exclude: ["$(id)"] }] })).toThrow();
+  });
+
+  it("the status script turns the helper's log into state, total and end code; an absent helper says so", () => {
+    const dir = mkdtempSync(join(tmpdir(), "objcontent-"));
+    try {
+      writeFileSync(
+        join(dir, "docker"),
+        ["#!/bin/sh", 'case "$1 $*" in', '  inspect*-0-content*) echo "exited 0";;', "  inspect*) exit 1;;", '  logs*-0-content*) printf "TUGRA_OBJ_HASH 20 0 0 0\\nTUGRA_OBJ_HASH 31 1 0 2\\nTUGRA_OBJ_HASH_END 0\\n";;', "  logs*) exit 1;;", "esac", ""].join("\n"),
+      );
+      chmodSync(join(dir, "docker"), 0o755);
+      const r = spawnSync("bash", ["-c", buildObjContentStatusScript({ id: ID, idxs: [0, 1] })], { env: { PATH: `${dir}:/usr/bin:/bin` }, encoding: "utf8" });
+      const st = parseContentStatus(r.stdout)!;
+      expect(st.get(0)).toEqual({ state: "exited", exitCode: 0, sum: { checked: 31, mismatched: 1, unread: 0, excluded: 2 }, rc: 0 });
+      expect(st.get(1)).toMatchObject({ state: "absent", sum: null, rc: null });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

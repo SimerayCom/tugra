@@ -3049,6 +3049,13 @@ model ObjectMigrationBucket {
   // The content check after the key diff: how many sampled objects were read on both sides, and how many hashed differently.
   sampleChecked    Int?
   sampleMismatched Int?
+  // The full content check (optional, after the final pass): every object read on both sides and hashed. Counts only, never a key.
+  contentStatus     String? // QUEUED|RUNNING|CLEAN|DIFFERS|FAILED; null = never run since the last copy
+  contentChecked    BigInt?
+  contentMismatched BigInt?
+  contentUnread     BigInt?
+  contentFinishedAt DateTime?
+  contentDiffers    Boolean   @default(false) // the last finished check found a difference; stands until a clean check or a new copy
   versioning   String? // informational; versions are NOT carried
   config       Json? // exported anonymous policy / ilm / tags, each <=64 KiB, secret-free
   configStatus String? // NONE|EXPORTED|APPLIED|FAILED

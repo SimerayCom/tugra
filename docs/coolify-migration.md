@@ -642,6 +642,11 @@ A Coolify import does not copy object data. Use **Object migration** (Import pag
    and size only. A sampled object whose content differs marks the bucket as differing; one that cannot be read on either
    side means the bucket is not verified. The migration is **Done** only when every selected bucket verified clean after a
    final pass.
+   **Compare every object** (optional, after the final pass; `tugra objects verify-content <id>`) reads every object on both
+   sides and compares its sha256. It runs in the background, one bucket at a time per server, survives a hub restart and can
+   take as long as the copy did, with the same traffic on both stores. A difference marks the bucket as differing until a
+   clean check or a new copy; an object that cannot be read means the bucket is not confirmed. Objects left out by an
+   exclude glob are not counted, and objects that exist only on the destination are counted by **Verify**, not here.
 6. Optionally **apply the exported bucket settings** (policy, lifecycle, tags) to the destination.
 7. Set the new endpoint in the apps (the env-remap preview lists values that still point at the old service) and start them.
 

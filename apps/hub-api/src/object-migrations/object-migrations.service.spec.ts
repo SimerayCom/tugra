@@ -31,6 +31,7 @@ function setup(opts: { member?: boolean; write?: boolean } = {}) {
     preflight: jest.fn().mockResolvedValue([]),
     start: jest.fn().mockResolvedValue(undefined),
     verify: jest.fn().mockResolvedValue(undefined),
+    startContent: jest.fn().mockResolvedValue(undefined),
     carryConfig: jest.fn().mockResolvedValue({ applied: 1, failed: 0 }),
     cancel: jest.fn().mockResolvedValue(undefined),
     cleanup: jest.fn().mockResolvedValue(undefined),
@@ -290,6 +291,23 @@ describe("verify / carry-config / cancel / delete", () => {
     await expect(h2.svc.verify("u1", w.id)).rejects.toBeInstanceOf(ConflictException); // no buckets
   });
 
+  it("checking every object needs a finally copied bucket, and nothing else starts or is deleted while it runs", async () => {
+    const h = setup();
+    const v = await created(h);
+    await addBuckets(h, v.id, [{ status: "SEEDED" }]);
+    await setStatus(h, v.id, "SEEDED");
+    await expect(h.svc.verifyContent("u1", v.id)).rejects.toThrow(/after the final pass/);
+    await h.prisma.objectMigrationBucket.updateMany({ where: { migrationId: v.id }, data: { status: "FINAL" } });
+    await setStatus(h, v.id, "FINAL");
+    await h.svc.verifyContent("u1", v.id);
+    expect(h.runner.startContent).toHaveBeenCalledWith(v.id);
+    expect(h.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "object_migration.verify_content", meta: { buckets: 1 } }));
+    await h.prisma.objectMigrationBucket.updateMany({ where: { migrationId: v.id }, data: { contentStatus: "RUNNING" } });
+    for (const call of [() => h.svc.verifyContent("u1", v.id), () => h.svc.verify("u1", v.id), () => h.svc.remove("u1", v.id)]) await expect(call()).rejects.toBeInstanceOf(ConflictException);
+    await h.svc.cancel("u1", v.id);
+    expect(h.runner.cancel).toHaveBeenCalledWith(v.id);
+  });
+
   it("carry-config only after the data has been copied; verify/carry are refused mid-run", async () => {
     const h = setup();
     const v = await created(h);
@@ -328,7 +346,7 @@ describe("verify / carry-config / cancel / delete", () => {
     const h = setup();
     const v = await created(h);
     h.access.requirePermission.mockRejectedValue(new ForbiddenException("no"));
-    for (const call of [() => h.svc.preflight("u2", v.id), () => h.svc.setBuckets("u2", v.id, { buckets: [] }), () => h.svc.start("u2", v.id, { phase: "seed" }), () => h.svc.verify("u2", v.id), () => h.svc.carryConfig("u2", v.id), () => h.svc.cancel("u2", v.id), () => h.svc.remove("u2", v.id)]) {
+    for (const call of [() => h.svc.preflight("u2", v.id), () => h.svc.setBuckets("u2", v.id, { buckets: [] }), () => h.svc.start("u2", v.id, { phase: "seed" }), () => h.svc.verify("u2", v.id), () => h.svc.verifyContent("u2", v.id), () => h.svc.carryConfig("u2", v.id), () => h.svc.cancel("u2", v.id), () => h.svc.remove("u2", v.id)]) {
       await expect(call()).rejects.toBeInstanceOf(ForbiddenException);
     }
     for (const fn of Object.values(h.runner)) expect(fn).not.toHaveBeenCalled();

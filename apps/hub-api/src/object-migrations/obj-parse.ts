@@ -277,6 +277,55 @@ export function parseStatus(output: string): Map<number, HelperStatus> | null {
   return res;
 }
 
+export interface ContentStatus {
+  state: HelperState;
+  exitCode: number | null;
+  /** The running totals; null until the helper printed one. */
+  sum: { checked: number; mismatched: number; unread: number; excluded: number } | null;
+  /** The end marker's code; null while it has not been printed (still running, or the helper was killed). */
+  rc: number | null;
+}
+
+/** Per-idx state of the full content check. Null when the END marker is missing (the whole output is untrusted: nothing changes). */
+export function parseContentStatus(output: string): Map<number, ContentStatus> | null {
+  if (!hasMarker(output, "TUGRA_OBJ_CONTENT_STATUS_END")) return null;
+  const res = new Map<number, ContentStatus>();
+  const get = (i: number): ContentStatus => {
+    let s = res.get(i);
+    if (!s) res.set(i, (s = { state: "unknown", exitCode: null, sum: null, rc: null }));
+    return s;
+  };
+  for (const l of lines(output)) {
+    const t = l.trim();
+    let m = /^TUGRA_OBJ_CONTENT_STATE (\d+) (\S+) (-?\d+)$/.exec(t);
+    if (m) {
+      const s = get(Number(m[1]));
+      s.state = STATES.has(m[2]) ? (m[2] as HelperState) : "unknown";
+      s.exitCode = Number(m[3]);
+      continue;
+    }
+    m = /^TUGRA_OBJ_CONTENT_SUM (\d+) (\d+) (\d+) (\d+) (\d+)$/.exec(t);
+    if (m) {
+      get(Number(m[1])).sum = { checked: Number(m[2]), mismatched: Number(m[3]), unread: Number(m[4]), excluded: Number(m[5]) };
+      continue;
+    }
+    m = /^TUGRA_OBJ_CONTENT_RC (\d+) (\d+)$/.exec(t);
+    if (m) get(Number(m[1])).rc = Number(m[2]);
+  }
+  return res;
+}
+
+/**
+ * The verdict of a content check whose helper has ended. A difference that was seen is a difference, whatever happened after it. CLEAN needs
+ * the end marker, a clean exit, no unread object, and at least one object unless the source bucket is known to be empty.
+ */
+export function contentVerdict(st: ContentStatus, srcObjects: number | null): "CLEAN" | "DIFFERS" | "FAILED" {
+  if (st.sum && st.sum.mismatched > 0) return "DIFFERS";
+  if (!st.sum || st.rc !== 0 || st.exitCode !== 0 || st.sum.unread > 0) return "FAILED";
+  if (st.sum.checked + st.sum.excluded === 0 && srcObjects !== 0) return "FAILED";
+  return "CLEAN";
+}
+
 /**
  * A FIXED classification of a failed mirror (never mc's text: it carries object keys, which are customer data). The code
  * set is closed; anything unrecognised is `mirror-failed`.

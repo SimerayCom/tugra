@@ -3321,6 +3321,9 @@ export const api = {
   verifyObjectMigration(id: string) {
     return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/verify`, { method: "POST" });
   },
+  verifyObjectMigrationContent(id: string) {
+    return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/verify-content`, { method: "POST" });
+  },
   carryObjectMigrationConfig(id: string) {
     return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/carry-config`, { method: "POST" });
   },
