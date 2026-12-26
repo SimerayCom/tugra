@@ -688,7 +688,7 @@ describe("InstanceSettingsController — secrets key rotation (keyring)", () => 
 
 describe("the update review", () => {
   it("asks for a wait or a start, and writes which of the two it was", async () => {
-    const { ctrl, wait, audit, updater } = make({});
+    const { ctrl, wait, audit, updater } = make({ apiEnabled: false, apiAllowedIps: [] });
     wait.request.mockResolvedValueOnce({ status: "waiting", targetVersion: "0.2.0" }).mockResolvedValueOnce({ status: "started", targetVersion: "0.2.0" }).mockResolvedValueOnce({ status: "in-progress", targetVersion: "0.2.0" });
     expect(await ctrl.applyUpdate(OWNER, { whenIdle: true })).toMatchObject({ status: "waiting" });
     await ctrl.applyUpdate(OWNER, { whenIdle: true });
@@ -697,7 +697,7 @@ describe("the update review", () => {
     expect(updater.requestUpdate).not.toHaveBeenCalled();
   });
   it("an update started by hand ends a wait; taking a wait back is written once", async () => {
-    const { ctrl, wait, audit, updater } = make({});
+    const { ctrl, wait, audit, updater } = make({ apiEnabled: false, apiAllowedIps: [] });
     (updater.requestUpdate as jest.Mock).mockResolvedValueOnce({ status: "started", targetVersion: "0.2.0" });
     await ctrl.applyUpdate(OWNER, { force: true });
     expect(wait.cancel).toHaveBeenCalledTimes(1);
@@ -708,6 +708,6 @@ describe("the update review", () => {
     expect(audit.log).toHaveBeenCalledTimes(1);
   });
   it("a record that does not exist is a 404", async () => {
-    await expect(make({}).ctrl.updateRun("nope")).rejects.toThrow("update not found");
+    await expect(make({ apiEnabled: false, apiAllowedIps: [] }).ctrl.updateRun("nope")).rejects.toThrow("update not found");
   });
 });

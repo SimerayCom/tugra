@@ -469,6 +469,8 @@ export interface InstanceUpdateApply {
   targetVersion: string | null;
   /** `started`: the record of this update. */
   runId?: string;
+  /** `waiting`: what it waits for. */
+  inFlight?: InFlightItem[];
   /** `started` with force: the work that was updated through. */
   overridden?: InFlightItem[];
 }

@@ -13,7 +13,7 @@ import { decideViolations, type Violation } from "../deploy/compose-policy-rules
 import { collectTemplateExceptions } from "../deploy/compose-safety";
 import { composeDir, composeProject } from "../deploy/compose-script";
 import { assertSafeDockerOptions } from "../deploy/docker-options-safety";
-import { isSshGitUrl } from "../deploy/git-url";
+import { isSshGitUrl } from "../deploy/deploy-script";
 import { foreignOwnedImage } from "../deploy/owned-image";
 import { loadForeignRepos, ownVariables } from "../deploy/private-images";
 import { sourceCoversUrl, sourceHostRefusal } from "../git-sources/git-sources.service";

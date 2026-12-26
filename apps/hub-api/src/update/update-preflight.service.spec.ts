@@ -20,10 +20,10 @@ function rig(o: { entry?: object | null; online?: boolean; capabilities?: string
   const prisma = {
     server: {
       findFirst: jest.fn().mockResolvedValue(o.local === null ? null : { id: "hub", capabilities: o.capabilities ?? ["deploy"] }),
-      findMany: jest.fn().mockResolvedValue([{ id: "hub", name: "hub", lastSeenAt: null }, { id: "n2", name: "node-2", lastSeenAt: new Date(0) }]),
+      findMany: jest.fn(async (q: { where?: { id?: { in?: string[] } } }) => (q.where?.id?.in ? [{ id: "n1", name: "node-1" }] : [{ id: "hub", name: "hub", lastSeenAt: null }, { id: "n2", name: "node-2", lastSeenAt: new Date(0) }])),
       count: jest.fn().mockResolvedValue(2),
     },
-    application: { findMany: jest.fn().mockResolvedValue(["old", "new"].map((id) => ({ id, name: id, server: { name: "node-1" } }))) },
+    application: { findMany: jest.fn().mockResolvedValue(["old", "new"].map((id) => ({ id, name: id, serverId: "n1" }))) },
     hubBackupConfig: { findUnique: jest.fn().mockResolvedValue({ enabled: o.scheduled ?? true, destinationId: null, extraDestinationId: "d1" }) },
     backupDestination: { findMany: jest.fn().mockResolvedValue([{ id: "d1", name: "offsite", type: "S3" }]) },
     hubBackup: { findFirst: jest.fn().mockResolvedValue({ createdAt: new Date(1000), completedAt: new Date(2000) }) },

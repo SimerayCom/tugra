@@ -17,8 +17,8 @@ function rig(run: ReturnType<typeof row>, status: object | null) {
   });
   const prisma = {
     updateRun: { findFirst: jest.fn(async (q: { where?: { status: string } }) => (q.where && run.status !== q.where.status ? null : run)), findUnique: jest.fn(async () => run), updateMany },
-    application: { findMany: jest.fn().mockResolvedValue([{ id: "a", name: "shop", server: { name: "node-1" } }]) },
-    server: { count: jest.fn().mockResolvedValue(2) },
+    application: { findMany: jest.fn().mockResolvedValue([{ id: "a", name: "shop", serverId: "n1" }]) },
+    server: { count: jest.fn().mockResolvedValue(2), findMany: jest.fn().mockResolvedValue([{ id: "n1", name: "node-1" }]) },
   };
   const kv = new Map<string, string>();
   const redis = { get: jest.fn(async (k: string) => kv.get(k) ?? (k === "instance:update:status" && status ? JSON.stringify(status) : null)), set: jest.fn(async (k: string, v: string) => void kv.set(k, v)) };

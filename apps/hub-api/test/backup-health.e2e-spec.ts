@@ -36,7 +36,7 @@ describe("Backup health (e2e)", () => {
       users[who] = { id: r.body.user.id, token: r.body.tokens.accessToken, teamId: m.teamId };
     }
     teamId = users.owner.teamId;
-    const server = await prisma.server.create({ data: { name: "bh-node", teamId, publicIp: "203.0.113.7" } });
+    const server = await prisma.server.create({ data: { name: "bh-node", teamId, publicIp: "203.0.113.7", enrollToken: `bh-${run}` } });
     offsite = (await prisma.backupDestination.create({ data: { teamId, name: "offsite", type: "S3", s3Endpoint: "https://s3.example.com", encryptionEnabled: true } })).id;
     const onServer = (await prisma.backupDestination.create({ data: { teamId, name: "on-server", type: "S3", s3Endpoint: "http://203.0.113.7:9000" } })).id;
     const envs: Record<string, string> = {};

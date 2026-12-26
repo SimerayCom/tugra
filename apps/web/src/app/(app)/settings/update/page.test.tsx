@@ -199,7 +199,7 @@ describe("the report of an update", () => {
 
   it("rolled back: still on the old version, which step and why, details closed, try again", async () => {
     const { container } = show({ run: { status: "rolled_back", current: "0.1.0", apps: null, agentsBehind: null, error: "update to 0.2.0 failed health check; restored 0.1.0 and verified healthy" } });
-    expect(await screen.findByRole("heading", { name: "The update failed. You are still on 0.1.0" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "The update failed. You are still on 0.1.0." })).toBeInTheDocument();
     expect(screen.getByText("Rolled back")).toBeInTheDocument();
     expect(screen.getByText("It failed while recreating the panel. The new version did not come up healthy.")).toBeInTheDocument();
     expect(container.querySelector("details")!.open).toBe(false);

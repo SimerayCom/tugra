@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { buildDrillRoomScript, DRILL_DISK_RESERVE, judgeRoom, parseDrillRoom, type DrillRoom } from "./drill-room";
 
 const GIB = 1024 ** 3;
-const room = (o: Partial<DrillRoom> = {}): DrillRoom => ({ diskFree: 100 * GIB, memFree: 8 * GIB, memTotal: 16 * GIB, dataBytes: 5 * GIB, memUse: GIB, ...o });
+const room = (o: Partial<DrillRoom> = {}): DrillRoom => ({ diskFree: 100 * GIB, memFree: 8 * GIB, memTotal: 16 * GIB, dataBytes: 5 * GIB, memUse: GIB, sourceRunning: true, ...o });
 
 describe("is there room for a restore test", () => {
   it("needs one more copy of the data on the disk, with a reserve", () => {

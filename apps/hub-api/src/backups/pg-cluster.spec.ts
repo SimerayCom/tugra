@@ -141,8 +141,8 @@ describe("the MySQL / MariaDB drill flags a schema the backup does not carry", (
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "mycmp-"));
-    // a fake `docker`: prints the container's file (`<schema>\t<tables>\t<rows>` lines), whatever the query
-    writeFileSync(join(dir, "docker"), ["#!/bin/bash", 'for a in "$@"; do case "$a" in tugra_db_*) cat "$FAKE/$a";; esac; done'].join("\n"));
+    // a fake `docker`: prints the container's file (`<schema>\t<tables>\t<rows>` lines), whatever the query; a container that is not there fails, as in docker
+    writeFileSync(join(dir, "docker"), ["#!/bin/bash", 'for a in "$@"; do case "$a" in tugra_db_*) cat "$FAKE/$a" || exit 1;; esac; done'].join("\n"));
     chmodSync(join(dir, "docker"), 0o755);
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
