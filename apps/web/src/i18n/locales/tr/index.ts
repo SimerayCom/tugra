@@ -14,7 +14,7 @@ import servers from "./servers.json";
 import settings from "./settings.json";
 import statusPage from "./statusPage.json";
 
-// Not offered yet (see ../../registry.ts): a file or a text that is missing here is shown in English.
-const tr = { apps, attention, backupHealth, common, databases, domains, import: importNs, inFlight, instanceUpdate, monitors, restoreTests, screenStates, servers, settings, statusPage };
+// Written by scripts/i18n.mjs. A file or a text that is missing here is shown in English.
+const messages = { apps, attention, backupHealth, common, databases, domains, import: importNs, inFlight, instanceUpdate, monitors, restoreTests, screenStates, servers, settings, statusPage };
 
-export default tr;
+export default messages;
