@@ -412,6 +412,10 @@ describe("validateEnv — several hub copies (HUB_HA)", () => {
   it("refuses a value that would only fail when a copy takes over", () => {
     expect(() => validateEnv({ ...dev, HUB_HA: "yes" })).toThrow(/HUB_HA/);
     expect(() => validateEnv({ ...dev, HUB_HA: "1", HUB_HA_ADDRESS: "10.0.0.5" })).toThrow(/HUB_HA_ADDRESS/);
+    for (const v of ["ws://a.example.com/agent", "wss://a.example.com", "wss://203.0.113.7/agent", "a.example.com"]) {
+      expect(() => validateEnv({ ...dev, HUB_HA: "1", HUB_HA_AGENT_URLS: v })).toThrow(/HUB_HA_AGENT_URLS/);
+    }
+    expect(() => validateEnv({ ...dev, HUB_HA: "1", HUB_HA_AGENT_URLS: "wss://a.example.com/agent, wss://b.example.com/agent" })).not.toThrow();
     expect(() => validateEnv({ ...dev, HUB_HA: "1", HUB_HA_LEASE_SEC: "2" })).toThrow(/HUB_HA_LEASE_SEC/);
     expect(() => validateEnv({ ...dev, HUB_HA: "1", HUB_PORT: "3009" })).toThrow(/HUB_HA_PORT must differ/);
   });

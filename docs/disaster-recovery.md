@@ -4,6 +4,8 @@ Tugra backs up your **apps and databases** (scheduled backups, offsite S3, volum
 about the **control plane itself** — the Tugra hub's own state: how to move it to a new host, and how to
 keep a recovery copy if the host running the hub dies.
 
+To keep the panel up when that host fails, see [several hub copies](high-availability.md).
+
 ## What's at risk
 
 The hub stores everything in one Docker volume plus the repo-root `.env`:

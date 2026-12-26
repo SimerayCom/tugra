@@ -1,4 +1,6 @@
 import { hostname } from "node:os";
+import type { HubEndpoint } from "@tugra/shared";
+import { normalizeEndpoints } from "../agent-gateway/hub-endpoints";
 import { copyKey } from "./copy-tunnel";
 import { leaseTiming, type LeaseTiming } from "./hub-lease";
 
@@ -21,6 +23,17 @@ export function parseHostPort(v: string): { host: string; port: number } | null 
   if (!m) return null;
   const port = Number(m[3]);
   return port >= 1 && port <= 65_535 ? { host: (m[1] ?? m[2]) as string, port } : null;
+}
+
+/**
+ * The public agent addresses of the copies (HUB_HA_AGENT_URLS, comma-separated wss://host/agent). Agents get them in the signed list behind
+ * the panel's own address, so an agent whose usual copy is gone dials the next one by itself. Throws on anything an agent would refuse.
+ */
+export function parseAgentUrls(v: string | undefined): HubEndpoint[] {
+  const urls = (v ?? "").split(",").map((u) => u.trim()).filter(Boolean);
+  if (urls.length === 0) return [];
+  for (const u of urls) if (new URL(u).pathname !== "/agent") throw new Error(`an agent address ends in /agent: ${u}`);
+  return normalizeEndpoints(urls.map((url) => ({ url })));
 }
 
 /** The settings of several copies, or null: one hub that runs alone, which is the default. The values were validated at boot (config/env.ts). */

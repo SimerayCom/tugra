@@ -2,7 +2,7 @@ import { isIP } from "node:net";
 import { z } from "zod";
 import { isValidIpOrCidr } from "../common/ip-allowlist";
 import { DEFAULT_PART_MIB, MAX_PART_MIB, MIN_PART_MIB, clampPartMib } from "../app-moves/part-size";
-import { HA_PORT_DEFAULT, parseHostPort } from "../ha/ha-config";
+import { HA_PORT_DEFAULT, parseAgentUrls, parseHostPort } from "../ha/ha-config";
 
 /**
  * Environment schema. The hub FAILS CLOSED — it will not boot with missing or
@@ -45,6 +45,15 @@ export const envSchema = z
   HUB_HA_PORT: z.coerce.number().int().min(1).max(65_535).optional(),
   // host:port under which the other copies reach HUB_HA_PORT. Default: this container's host name, which is enough on one Docker network.
   HUB_HA_ADDRESS: z.string().optional().refine((v) => !v || parseHostPort(v) !== null, "HUB_HA_ADDRESS must be host:port (an IPv6 address in brackets)"),
+  // Public agent addresses of the copies (comma-separated wss://host/agent), given to agents behind the panel's own address.
+  HUB_HA_AGENT_URLS: z.string().optional().refine((v) => {
+    try {
+      parseAgentUrls(v);
+      return true;
+    } catch {
+      return false;
+    }
+  }, "HUB_HA_AGENT_URLS must be a comma-separated list of wss://<domain>/agent addresses"),
   // Seconds after which a copy that stopped answering is replaced (default 30).
   HUB_HA_LEASE_SEC: z.coerce.number().int().min(10).max(300).optional(),
   JWT_ACCESS_SECRET: z.string().min(16, "JWT_ACCESS_SECRET must be at least 16 chars"),

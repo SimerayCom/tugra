@@ -23,6 +23,7 @@ import {
 } from "../agent-gateway/hub-endpoints";
 import { certFingerprint, certSpkiPin, generateSelfSignedCert } from "../common/self-signed-cert";
 import { hubBaseUrl } from "../common/hub-url";
+import { parseAgentUrls } from "../ha/ha-config";
 import { ProxyService } from "./proxy.service";
 
 /** Where the panel is moving to. */
@@ -201,7 +202,9 @@ export class AgentEndpointsService implements OnApplicationBootstrap, OnModuleDe
   async pushList(serverId: string, list: HubEndpoint[]): Promise<boolean> {
     if (!this.agentWs.agentSupports(serverId, AGENT_FEATURE_HUB_ENDPOINTS)) return false;
     const rev = this.clock.next();
-    return this.agentWs.sendToAgent(serverId, { type: "hub_endpoints", serverId, rev, endpointsJson: serializeEndpoints(list) });
+    // The other hub copies come last and only here: they are no address the panel moves to or keeps routes for.
+    const copies = this.config.get<string>("HUB_HA") === "1" ? parseAgentUrls(this.config.get<string>("HUB_HA_AGENT_URLS")) : [];
+    return this.agentWs.sendToAgent(serverId, { type: "hub_endpoints", serverId, rev, endpointsJson: serializeEndpoints([...list, ...copies]) });
   }
 
   /** Push the current list to one server (no-op for the local server, an old agent, or an instance with nothing to push). */

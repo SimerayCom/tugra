@@ -191,6 +191,17 @@ describe("pushing and bookkeeping", () => {
     expect(y!.rev as number).toBeGreaterThan(x!.rev as number);
   });
 
+  it("adds the addresses of the other hub copies behind the panel's own, only with HUB_HA=1, and never treats them as a panel address", async () => {
+    const urls = { HUB_HA_AGENT_URLS: "wss://hub-a.example.com/agent, wss://hub-b.example.com/agent,wss://panel.example.com/agent" };
+    const off = make({ env: { ...domainEnv, ...urls }, servers: [srv("a")] });
+    await off.svc.pushAll();
+    expect(listOf(off)).toEqual([{ url: "wss://panel.example.com/agent" }]);
+    const on = make({ env: { ...domainEnv, ...urls, HUB_HA: "1" }, servers: [srv("a")] });
+    await on.svc.pushAll();
+    expect(listOf(on)).toEqual([{ url: "wss://panel.example.com/agent" }, { url: "wss://hub-a.example.com/agent" }, { url: "wss://hub-b.example.com/agent" }]);
+    expect(await on.svc.currentList()).toEqual([{ url: "wss://panel.example.com/agent" }]);
+  });
+
   it("pushes nothing when the instance has no address to offer, and never to the local server", async () => {
     const none = make({ env: { PANEL_IP_ROUTE: "0", WEB_PUBLIC_URL: "http://203.0.113.7:3001" }, servers: [srv("a")] });
     expect(await none.svc.pushAll()).toBe(0);
