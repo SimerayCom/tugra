@@ -256,6 +256,7 @@ card shows at the provider: `https://<host>/auth/oidc/callback` on a single-orig
 | `--public-ip <ip>` / `--detect-public-ip` | Pin this host's public IP (or opt in to a best-effort probe) so deployed-app URLs resolve from outside. |
 | `--doctor` | Check this host and the Tugra stack without changing anything (ports 80/443, firewall, cloud provider, IPv6/DNS, containers, proxy routes, certificate, agent) and print the fix for each problem. Exit `0` = fine, `1` = problems. See [Troubleshooting](#troubleshooting). |
 | `--restore-from <bundle>` | Restore a hub bundle made by `scripts/hub-migrate.sh pack` onto this host (see [Disaster recovery](disaster-recovery.md)). |
+| `--prepare-image` | On a new build server: make it ready to be snapshotted as a server image, without installing Tugra on it. Takes no other flag. See [Make a server image](server-image.md). |
 | `--yes`, `-y` | Assume yes for confirmation prompts. |
 | `--dry-run` | Generate `.env` and exit — touch no Docker. |
 | `-h`, `--help` | Print usage. |
