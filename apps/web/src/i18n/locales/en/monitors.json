@@ -121,6 +121,7 @@
       "dns_type": "This record type isn't supported.",
       "group": "Groups aren't monitors.",
       "incomplete": "Required settings are missing.",
+      "push_inverted": "It alerts when a ping comes. Tugra alerts when one is missing.",
       "duplicate_id": "Another monitor in this backup has the same id; only the first one is imported."
     },
     "warning": {
@@ -128,8 +129,19 @@
       "cert_expiry": "Certificate expiry alerts aren't imported.",
       "auth_method": "{method} sign-in isn't imported.",
       "headers_dropped": "{count} header(s) were skipped.",
+      "push_address": "It gets a new ping address. Kuma's address isn't taken over.",
+      "push_every": "Kuma expected a ping every {seconds} s. The shortest time here is {used} s.",
+      "push_message": "The message sent with a ping isn't kept.",
+      "push_resend": "The alert isn't repeated while the job is down.",
       "webhook_format": "Tugra sends its own JSON, not Kuma's custom body.",
       "ntfy_auth": "Username and password aren't imported. Add an access token instead."
+    },
+    "push": {
+      "title": "{n} scheduled jobs need a new ping address",
+      "titleOne": "1 scheduled job needs a new ping address",
+      "body": "These were push monitors in Kuma. After the import, put the new address in each job. Until its first ping Tugra sends no alert for it, so keep Kuma running until then.",
+      "doneTitle": "Now give these jobs their new address",
+      "doneBody": "Open each one, copy its ping address and replace Kuma's address in the job. A call with ?status=down still reports a failure."
     },
     "error": {
       "not_json": "That file isn't JSON.",

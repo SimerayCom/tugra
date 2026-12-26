@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlarmClock } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { useT } from "../i18n/provider";
+import { scheduleSentence } from "../lib/job-ping";
 import { defaultChannelSelection, defaultMonitorSelection } from "../lib/monitors";
 import type { KumaApplyResult, KumaContainer, KumaPlan, KumaSource, KumaWarning } from "../lib/types";
 import { Btn, Card, Working } from "./ui";
@@ -37,7 +39,22 @@ const chip = (color: string): React.CSSProperties => ({
 
 /** One localized warning line. */
 function warningText(t: ReturnType<typeof useT>, w: KumaWarning): string {
+  if (w.code === "push_schedule") return scheduleSentence({ everySec: Number(w.params?.every), cron: null, timezone: null, graceSec: Number(w.params?.grace) }, t);
   return t(`monitors.kuma.warning.${w.code}`, w.params ?? {});
+}
+
+/** Kuma's push monitors: the jobs behind them have to be pointed at a new address, which the import cannot do. */
+function PushNote({ title, body, children }: { title: string; body: string; children?: React.ReactNode }) {
+  return (
+    <Card style={{ padding: 16, border: "1px solid var(--c-am)" }}>
+      <h2 style={{ fontSize: 14, margin: "0 0 4px", display: "flex", gap: 8, alignItems: "center", color: "var(--c-am)" }}>
+        <AlarmClock size={16} aria-hidden style={{ flexShrink: 0 }} />
+        {title}
+      </h2>
+      <p style={{ margin: 0, fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>{body}</p>
+      {children}
+    </Card>
+  );
 }
 
 /** A localized message for a failed call: the hub's stable error code when we know it, else a generic line. */
@@ -153,39 +170,57 @@ export function KumaImport() {
   if (result) {
     const failed = result.totals.monitorsFailed + result.totals.channelsFailed;
     const failures = [...result.channels, ...result.monitors].filter((r) => r.status === "failed");
+    const jobRefs = new Set(plan?.monitors.filter((m) => m.type === "HEARTBEAT").map((m) => m.ref));
+    const jobs = result.monitors.filter((r) => r.status === "created" && r.id && jobRefs.has(r.ref));
     return (
-      <Card style={{ padding: 16 }}>
-        <h2 style={{ fontSize: 16, margin: "0 0 8px" }}>{t("monitors.kuma.doneTitle")}</h2>
-        <p role="status" style={{ margin: "0 0 8px", color: "var(--c-tx2)", fontSize: 14 }}>
-          {t("monitors.kuma.doneSummary", { monitors: result.totals.monitorsCreated, channels: result.totals.channelsCreated })}
-        </p>
-        {failed > 0 && (
-          <details style={{ marginBottom: 12 }}>
-            <summary style={{ cursor: "pointer", color: "var(--c-r)", fontSize: 13, minHeight: 44, display: "flex", alignItems: "center" }}>
-              {t("monitors.kuma.doneFailed", { n: failed })} · {t("monitors.kuma.more")}
-            </summary>
-            <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 12, color: "var(--c-tx3)" }}>
-              {failures.map((f) => (
-                <li key={`${f.ref}-${f.name}`}>
-                  {f.name}: {f.error}
+      <div style={{ display: "grid", gap: 16 }}>
+        {jobs.length > 0 && (
+          <PushNote title={t("monitors.kuma.push.doneTitle")} body={t("monitors.kuma.push.doneBody")}>
+            <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0 }}>
+              {jobs.map((j) => (
+                <li key={j.id}>
+                  <Link href={`/monitors/${j.id}`} style={{ display: "inline-flex", alignItems: "center", minHeight: 44, fontSize: 13, fontWeight: 600, overflowWrap: "anywhere" }}>
+                    {j.name}
+                  </Link>
                 </li>
               ))}
             </ul>
-          </details>
+          </PushNote>
         )}
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <Link href="/monitors" style={{ textDecoration: "none" }}>
-            <Btn>{t("monitors.kuma.viewMonitors")}</Btn>
-          </Link>
-          <Btn variant="ghost" onClick={startOver}>{t("monitors.kuma.startOver")}</Btn>
-        </div>
-      </Card>
+        <Card style={{ padding: 16 }}>
+          <h2 style={{ fontSize: 16, margin: "0 0 8px" }}>{t("monitors.kuma.doneTitle")}</h2>
+          <p role="status" style={{ margin: "0 0 8px", color: "var(--c-tx2)", fontSize: 14 }}>
+            {t("monitors.kuma.doneSummary", { monitors: result.totals.monitorsCreated, channels: result.totals.channelsCreated })}
+          </p>
+          {failed > 0 && (
+            <details style={{ marginBottom: 12 }}>
+              <summary style={{ cursor: "pointer", color: "var(--c-r)", fontSize: 13, minHeight: 44, display: "flex", alignItems: "center" }}>
+                {t("monitors.kuma.doneFailed", { n: failed })} · {t("monitors.kuma.more")}
+              </summary>
+              <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 12, color: "var(--c-tx3)" }}>
+                {failures.map((f) => (
+                  <li key={`${f.ref}-${f.name}`}>
+                    {f.name}: {f.error}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Link href="/monitors" style={{ textDecoration: "none" }}>
+              <Btn>{t("monitors.kuma.viewMonitors")}</Btn>
+            </Link>
+            <Btn variant="ghost" onClick={startOver}>{t("monitors.kuma.startOver")}</Btn>
+          </div>
+        </Card>
+      </div>
     );
   }
 
   // ── preview ──
   if (plan) {
     const importable = plan.monitors.filter((m) => m.action === "create");
+    const pushes = importable.filter((m) => m.type === "HEARTBEAT" && selected.has(m.ref)).length;
     return (
       <div style={{ display: "grid", gap: 16 }}>
         <Card style={{ padding: 16 }}>
@@ -194,6 +229,10 @@ export function KumaImport() {
           </p>
           <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--c-tx3)" }}>{t("monitors.kuma.previewNote")}</p>
         </Card>
+
+        {pushes > 0 && (
+          <PushNote title={pushes === 1 ? t("monitors.kuma.push.titleOne") : t("monitors.kuma.push.title", { n: pushes })} body={t("monitors.kuma.push.body")} />
+        )}
 
         <Card style={{ padding: 16 }}>
           <h2 style={{ fontSize: 14, margin: "0 0 8px" }}>{t("monitors.kuma.monitors")}</h2>
@@ -213,7 +252,7 @@ export function KumaImport() {
                       <span style={{ fontWeight: 600, fontSize: 13, color: "var(--c-tx2)" }}>{m.name}</span>
                     )}
                     <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere", flex: "1 1 160px" }}>
-                      {m.type ?? m.kumaType}
+                      {m.type === "HEARTBEAT" ? t("monitors.typeJob") : (m.type ?? m.kumaType)}
                       {m.target ? ` · ${m.target}` : ""}
                     </span>
                     <span style={chip(isNew ? "var(--c-g)" : m.action === "exists" ? "var(--c-tx3)" : "var(--c-am)")}>
@@ -221,7 +260,7 @@ export function KumaImport() {
                     </span>
                   </div>
                   {(m.reason || m.warnings.length > 0) && (
-                    <details style={{ marginLeft: 26 }}>
+                    <details open={m.type === "HEARTBEAT" && isNew} style={{ marginLeft: 26 }}>
                       <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--c-tx3)", minHeight: 32, display: "flex", alignItems: "center" }}>
                         {m.reason ? t(`monitors.kuma.reason.${m.reason}`) : t("monitors.kuma.more")}
                       </summary>

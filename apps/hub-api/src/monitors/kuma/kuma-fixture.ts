@@ -1,3 +1,10 @@
+/** Kuma "push" monitors: a job calls `/api/push/<pushToken>`. */
+export const PUSH_MONITORS = [
+  { id: 30, name: "Nightly backup", type: "push", pushToken: "kumaPushTok3n", interval: 86400, retryInterval: 1800, maxretries: 2, resendInterval: 0, active: true, upsideDown: false, notificationIDList: { "1": true } },
+  { id: 31, name: "Queue worker", type: "push", pushToken: "kumaPushTok4n", interval: 20, retryInterval: 20, maxretries: 0, resendInterval: 5, active: false, upsideDown: false, notificationIDList: {} },
+  { id: 32, name: "Must stay silent", type: "push", pushToken: "kumaPushTok5n", interval: 60, maxretries: 0, active: true, upsideDown: true, notificationIDList: {} },
+];
+
 /** A Kuma 1.x style backup (camelCase client export) with every monitor kind the importer maps. */
 export const BACKUP = {
   version: "1.23.16",

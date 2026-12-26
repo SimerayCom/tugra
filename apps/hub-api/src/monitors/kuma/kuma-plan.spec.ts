@@ -1,4 +1,4 @@
-import { BACKUP } from "./kuma-fixture";
+import { BACKUP, PUSH_MONITORS } from "./kuma-fixture";
 import { parseKumaBackup } from "./kuma-model";
 import { buildPlan, redactTarget } from "./kuma-plan";
 
@@ -43,6 +43,30 @@ describe("buildPlan", () => {
     expect(ch("3")).toMatchObject({ action: "unsupported", reason: "type" });
     expect(ch("5")).toMatchObject({ action: "unsupported", reason: "incomplete" });
     expect([...channels.keys()].sort()).toEqual(["2", "4"]); // only the ones apply would create
+  });
+
+  it("shows push monitors as jobs, with what changes, before anything is made; the same one again already exists", () => {
+    const d = parseKumaBackup(JSON.stringify({ ...BACKUP, monitorList: PUSH_MONITORS }));
+    const { view } = buildPlan(d, [], []);
+    expect(view.monitors.map((m) => [m.name, m.type, m.target, m.action, m.reason])).toEqual([
+      ["Nightly backup", "HEARTBEAT", null, "create", undefined],
+      ["Queue worker", "HEARTBEAT", null, "create", undefined],
+      ["Must stay silent", null, null, "unsupported", "push_inverted"],
+    ]);
+    expect(view.monitors[0].warnings.map((w) => w.code)).toContain("push_address");
+    expect(view.channels.find((c) => c.ref === "1")!.usedBy).toBe(1);
+    expect(JSON.stringify(view)).not.toContain("kumaPush");
+    // as the database holds them: a job is a metric row of its own metric; a real metric monitor of that name is something else
+    const again = buildPlan(d, [{ name: "nightly backup", type: "METRIC", metric: "HEARTBEAT", target: "" }, { name: "Queue worker", type: "METRIC", metric: "DISK", target: "" }], []).view;
+    expect(again.monitors.map((m) => m.action)).toEqual(["exists", "create", "unsupported"]);
+  });
+
+  it("two push monitors of one name become two jobs, and a second import finds both", () => {
+    const d = parseKumaBackup(JSON.stringify({ ...BACKUP, monitorList: [30, 31, 32].map((id) => ({ ...PUSH_MONITORS[0], id, name: id === 31 ? "backup " : "Backup" })) }));
+    const { view } = buildPlan(d, [], []);
+    expect(view.monitors.map((m) => [m.name.trim(), m.action])).toEqual([["Backup", "create"], ["backup  (31)", "create"], ["Backup (32)", "create"]]);
+    const again = buildPlan(d, view.monitors.map((m) => ({ name: m.name, type: "METRIC", metric: "HEARTBEAT", target: "" })), []).view;
+    expect(again.monitors.map((m) => m.action)).toEqual(["exists", "exists", "exists"]);
   });
 
   it("never puts a secret in the preview", () => {

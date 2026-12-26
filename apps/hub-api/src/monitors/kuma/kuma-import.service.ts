@@ -159,7 +159,7 @@ export class KumaImportService {
   private async plan(userId: string, teamId: string, source: KumaSource): Promise<InternalPlan> {
     const dump = await this.load(userId, teamId, source);
     const [existingMonitors, existingChannels] = await Promise.all([
-      this.prisma.monitor.findMany({ where: { teamId }, select: { name: true, type: true, target: true } }),
+      this.prisma.monitor.findMany({ where: { teamId }, select: { name: true, type: true, target: true, metric: true } }),
       this.prisma.notificationChannel.findMany({ where: { teamId }, select: { id: true, name: true, type: true } }),
     ]);
     return buildPlan(dump, existingMonitors, existingChannels);

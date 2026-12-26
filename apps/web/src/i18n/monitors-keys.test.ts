@@ -22,8 +22,8 @@ describe("monitors i18n coverage (uptime + Uptime Kuma import)", () => {
       for (const n of names) expect(typeof lookup(monitors, `${prefix}.${n}`), `${prefix}.${n}`).toBe("string");
     };
     expectKeys("kuma.status", ["create", "exists", "unsupported", "group", "failed", "created", "reused", "skipped"]);
-    expectKeys("kuma.reason", ["type", "target", "keyword", "dns_type", "group", "incomplete"]);
-    expectKeys("kuma.warning", ["retry_interval", "cert_expiry", "auth_method", "headers_dropped", "webhook_format", "ntfy_auth"]);
+    expectKeys("kuma.reason", ["type", "target", "keyword", "dns_type", "group", "incomplete", "duplicate_id", "push_inverted"]);
+    expectKeys("kuma.warning", ["retry_interval", "cert_expiry", "auth_method", "headers_dropped", "webhook_format", "ntfy_auth", "push_address", "push_every", "push_message", "push_resend"]); // push_schedule is a job sentence
     expectKeys("kuma.error", [
       "not_json", "not_kuma", "empty", "no_docker", "gone", "no_data", "no_sqlite", "copy_failed", "sql_error", "unreadable", "too_large", "pick_container", "not_found", "generic",
     ]);

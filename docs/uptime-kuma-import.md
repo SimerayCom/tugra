@@ -31,6 +31,7 @@ Notes on the server source:
 | TCP Port | Port (TCP) check |
 | Ping | Ping check (ICMP) |
 | DNS | DNS check: record type and resolver (A, AAAA, CNAME, MX, NS, TXT, SRV, CAA, PTR) |
+| Push | Scheduled job: the time between pings, the retries as grace time, paused. It gets a **new** ping address (see below) |
 | Interval, retries, resend interval, timeout, paused, upside down | Interval, retries, "re-notify every N", timeout, disabled, upside down |
 | Notifications | Alert channels: Telegram, Discord, Slack, Teams, Mattermost, Lark/Feishu, webhook, ntfy, Gotify, SMTP, Pushover |
 | Monitor to notification links | Monitor to channel links |
@@ -39,10 +40,22 @@ Request headers, basic-auth credentials and bodies are stored **encrypted** (one
 monitor, covered by the secrets key rotation) and are never returned by the API; the monitor only reports
 that request options are set.
 
-Not imported, and shown in the preview with a reason: groups, push, Docker, database, MQTT, real-browser and
+Not imported, and shown in the preview with a reason: groups, push monitors that are upside down, Docker, database, MQTT, real-browser and
 other Kuma types Tugra has no check for; certificate-expiry alerts; Kuma's separate retry interval (Tugra
 retries on the normal interval); NTLM / OAuth / mTLS sign-in; heartbeat history; status pages; maintenance
 windows; tags; proxies.
+
+## Push monitors get a new address
+
+A Kuma push monitor waits for a job to call its address. Tugra makes a scheduled job monitor of it, with an address of its
+own: Kuma's address and token are not read or taken over. The preview says so before anything is saved. After the import,
+open each job from the result list, copy its ping address and put it in the job in place of Kuma's.
+
+- Tugra sends no alert for a job before its first ping, so leave Kuma running until every job has called its new address.
+- `?status=down` still reports a failure. The other parameters Kuma knew (`msg`, `ping`) are ignored.
+- The shortest time between pings is 60 seconds, and so is the shortest grace time.
+- The alert is not repeated while a job is down.
+- When several push monitors have the same name, the later ones get their Kuma id behind it.
 
 ## Alerts are created only when you confirm
 

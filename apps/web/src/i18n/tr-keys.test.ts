@@ -15,7 +15,7 @@ const holes = (s: string) => [...new Set([...s.matchAll(/\{(\w+)\}/g)].map((m) =
 const FILES = [
   { name: "apps", en: enApps, tr: trApps, whole: /^(dep(Fail|Serving_|NoRollback_|Fix_|Why_|Do_)|logFinder\.)/ },
   { name: "servers", en: enServers, tr: trServers, whole: /^(room\.|cleanupKind_)/ },
-  { name: "monitors", en: enMonitors, tr: trMonitors, whole: /^(job\.|channels)/ },
+  { name: "monitors", en: enMonitors, tr: trMonitors, whole: /^(job\.|channels|kuma\.(push\.|(reason|warning)\.push_))/ },
 ];
 
 describe("Turkish texts", () => {

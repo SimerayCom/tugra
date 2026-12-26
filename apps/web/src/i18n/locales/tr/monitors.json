@@ -11,6 +11,24 @@
   "createChannel": "Bir kanal oluştur →",
   "emptyTitle": "Henüz izleme yok",
   "empty": "Çalışma süresini izlemek için bir web sitesi, port, DNS, sunucu ya da zamanlanmış iş kontrolü ekleyin.",
+  "kuma": {
+    "reason": {
+      "push_inverted": "Ping gelince uyarıyor. Tugra ping gelmeyince uyarır."
+    },
+    "warning": {
+      "push_address": "Yeni bir ping adresi alır. Kuma'daki adres taşınmaz.",
+      "push_every": "Kuma her {seconds} saniyede bir ping bekliyordu. Buradaki en kısa süre {used} saniye.",
+      "push_message": "Pingle gönderilen mesaj saklanmaz.",
+      "push_resend": "İş kapalı kaldıkça uyarı tekrarlanmaz."
+    },
+    "push": {
+      "title": "{n} zamanlanmış işin yeni ping adresine ihtiyacı var",
+      "titleOne": "1 zamanlanmış işin yeni ping adresine ihtiyacı var",
+      "body": "Bunlar Kuma'da push izlemeleriydi. İçe aktardıktan sonra her işe yeni adresini yazın. Tugra ilk pinge kadar o iş için uyarı göndermez, o zamana kadar Kuma'yı çalışır bırakın.",
+      "doneTitle": "Şimdi bu işlere yeni adreslerini verin",
+      "doneBody": "Her birini açın, ping adresini kopyalayın ve işteki Kuma adresinin yerine yazın. ?status=down ile yapılan çağrı yine hata bildirir."
+    }
+  },
   "job": {
     "intro": "Zamanlanmış bir iş çalışmayı bırakınca haber alın.",
     "schedule": "Zamanlama",
