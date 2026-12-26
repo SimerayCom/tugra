@@ -382,12 +382,15 @@ export function campaignProgress(runs: ReadonlyArray<Pick<MigrationRunSummary, "
   // a failed run can be retried: the campaign is over only when every run has its end
   const over = runs.length > 0 && items.length === runs.length && runs.every((r) => !!r.finishedAt);
   const ends = runs.flatMap((r) => r.finishedAt ?? []).sort();
+  // between two runs nothing moves: the clock stands at the last end, or is not shown when no run has one
+  const idle = !over && !items.some((i) => i.state === "running");
   return {
     items,
     total: items.length,
     done: items.filter((i) => i.state === "done").length,
     failed: items.filter((i) => i.state === "failed").length,
-    startedAt: runs.flatMap((r) => r.startedAt ?? []).sort()[0],
+    startedAt: idle && ends.length === 0 ? undefined : runs.flatMap((r) => r.startedAt ?? []).sort()[0],
+    pausedAt: idle ? ends[ends.length - 1] : undefined,
     finishedAt: over ? ends[ends.length - 1] : undefined,
   };
 }

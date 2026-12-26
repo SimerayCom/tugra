@@ -292,6 +292,11 @@ describe("Pm2MovePanel", () => {
       await openIt();
       expect(window.localStorage.getItem(KEY)).toBe("j1");
       expect(screen.getByRole("checkbox", { name: "api" })).toBeTruthy();
+      // the next try is on its way: the preview stays
+      vi.mocked(api.getPm2MoveJob).mockReturnValue(new Promise<never>(() => {}));
+      void qc.refetchQueries({ queryKey: ["pm2-move-job", "s1", "j1"] });
+      await waitFor(() => expect(qc.getQueryState(["pm2-move-job", "s1", "j1"])?.status).toBe("pending"));
+      expect(screen.getByRole("checkbox", { name: "api" })).toBeTruthy();
     });
   });
 });

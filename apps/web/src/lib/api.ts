@@ -630,6 +630,8 @@ export interface CutoverRunView {
   startedAt: string;
   heartbeatAt: string;
   lastError: string | null;
+  /** The hosts this run is about; absent from an older hub. */
+  hostnames?: string[];
 }
 
 export interface CutoverView {

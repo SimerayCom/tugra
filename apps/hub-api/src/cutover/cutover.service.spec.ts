@@ -715,9 +715,9 @@ describe("settle", () => {
 
   it("a run whose heartbeat stopped is halted and frees the claim", async () => {
     const m = make();
-    await m.prisma.cutoverRun.create({ data: { opId: OP, activeKey: OP, params: {}, total: 1, heartbeatAt: new Date(Date.now() - 5 * 60_000) } });
+    await m.prisma.cutoverRun.create({ data: { opId: OP, activeKey: OP, params: { hostnames: [H(0)] }, total: 1, heartbeatAt: new Date(Date.now() - 5 * 60_000) } });
     const v = await m.svc.view(U, OP);
-    expect(v.run).toMatchObject({ status: "halted" });
+    expect(v.run).toMatchObject({ status: "halted", hostnames: [H(0)] });
     expect(m.prisma.cutoverRun.rows[0].activeKey).toBeNull();
   });
 });

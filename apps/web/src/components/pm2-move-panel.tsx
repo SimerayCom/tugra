@@ -134,8 +134,8 @@ export function Pm2MovePanel({ serverId, online, canOps, capabilities }: { serve
   const plans = plan.data?.plans ?? [];
   const movable = plans.filter((p) => p.status === "ready");
   const picked = plans.filter((p) => selected.has(p.key) && p.status === "ready");
-  // an id that cannot be read must not stand in the way of a new preview
-  const following = !!jobId && (!!job.data || !job.isError);
+  // an id that cannot be read must not stand in the way of a new preview; every new try clears isError, so the failures are counted
+  const following = !!jobId && (!!job.data || job.errorUpdateCount === 0);
   const running = following && job.data?.state !== "done";
   // The move needs the patch and deploy capabilities: say so (with the switch one click away) before the click, not as an error after it.
   const capBlock = capabilities ? serverBlock({ status: online ? "ONLINE" : "OFFLINE", canWrite: true, capabilities }, ["patch", "deploy"], { write: false }) : null;

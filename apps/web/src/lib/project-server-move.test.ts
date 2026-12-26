@@ -143,4 +143,8 @@ describe("projectMoveProgress", () => {
     expect(p.items.map((i) => i.state)).toEqual(["done", "failed", "halted"]);
     expect(p).toMatchObject({ done: 1, failed: 1, over: true, finishedAt: "2026-12-26T10:05:00Z" });
   });
+  it("shows no time for an undo: only the start of the move itself is known", () => {
+    expect(projectMoveProgress(move("ROLLING_BACK", [item("web", "stopped")])).startedAt).toBeUndefined();
+    expect(projectMoveProgress(move("ROLLED_BACK", [item("web", "rolled_back")], { finishedAt: "2026-12-29T10:00:00Z" })).startedAt).toBeUndefined();
+  });
 });

@@ -484,7 +484,7 @@ export class CutoverService {
     ]);
     return {
       opId,
-      run: run ? { id: run.id, status: run.status, batchesDone: run.batchesDone, total: run.total, startedAt: run.startedAt.toISOString(), heartbeatAt: run.heartbeatAt.toISOString(), lastError: run.lastError } : null,
+      run: run ? { id: run.id, status: run.status, batchesDone: run.batchesDone, total: run.total, startedAt: run.startedAt.toISOString(), heartbeatAt: run.heartbeatAt.toISOString(), lastError: run.lastError, hostnames: (run.params as unknown as { hostnames?: string[] } | null)?.hostnames } : null,
       summary: {
         total: rows.length, planned: cnt("PLANNED", "CERT_PENDING"), certReady: cnt("CERT_READY"), ready: cnt("READY"), switched: cnt("SWITCHED", "SWITCHING"), verified: cnt("VERIFIED"),
         blocked: cnt("BLOCKED"), conflict: cnt("CONFLICT"), failed: cnt("VERIFY_FAILED"), excluded: cnt("EXCLUDED"),

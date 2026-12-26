@@ -324,6 +324,15 @@ describe("cutoverProgress", () => {
     expect(p?.items.map((i) => i.state)).toEqual(["failed", "halted", "halted"]);
     expect(p?.finishedAt).toBe("2026-11-01T10:05:00.000Z");
   });
+  it("a host whose switch failed is counted when the hub names the run's hosts; one left from an earlier run is not", () => {
+    const p = cutoverProgress(view([
+      entry({ hostname: "a.example.com", state: "CONFLICT" }),
+      entry({ hostname: "b.example.com", state: "READY" }),
+      entry({ hostname: "old.example.com", state: "CONFLICT" }),
+    ], { run: { ...run("halted", 2), hostnames: ["a.example.com", "b.example.com"] } }));
+    expect(p?.items.map((i) => i.state)).toEqual(["failed", "halted"]);
+    expect(p).toMatchObject({ total: 2, done: 0, failed: 1 });
+  });
   it("is empty without a run", () => {
     expect(cutoverProgress(view([]))).toBeNull();
   });

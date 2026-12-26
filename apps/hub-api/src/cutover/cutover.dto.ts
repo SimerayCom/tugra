@@ -124,7 +124,7 @@ export const CutoverServerViewSchema = z.object({
 export const CutoverViewSchema = z.object({
   opId: z.string(),
   run: z
-    .object({ id: z.string(), status: z.string(), batchesDone: z.number(), total: z.number(), startedAt: z.string(), heartbeatAt: z.string(), lastError: z.string().nullable() })
+    .object({ id: z.string(), status: z.string(), batchesDone: z.number(), total: z.number(), startedAt: z.string(), heartbeatAt: z.string(), lastError: z.string().nullable(), hostnames: z.array(z.string()).optional() })
     .nullable(),
   summary: z.object({
     total: z.number(), planned: z.number(), certReady: z.number(), ready: z.number(), switched: z.number(), verified: z.number(),

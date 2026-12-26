@@ -279,6 +279,11 @@ describe("campaignProgress", () => {
     expect(p).toMatchObject({ total: 4, done: 1, failed: 0, startedAt: "2026-12-26T10:00:00Z" });
     expect(p.finishedAt).toBeUndefined();
   });
+  it("the clock stands while no run is under way", () => {
+    const p = campaignProgress([run("a", "COMPLETED", "2026-12-26T11:00:00Z"), run("b", "QUEUED")], 2);
+    expect(p.pausedAt).toBe("2026-12-26T11:00:00Z");
+    expect(campaignProgress([run("a", "WAITING"), run("b", "QUEUED")]).pausedAt).toBeUndefined();
+  });
   it("ends with its last run; a run that was given back is neither done nor failed", () => {
     const p = campaignProgress([run("a", "COMPLETED", "2026-12-26T11:00:00Z"), run("b", "REVERSED", "2026-12-26T12:00:00Z")], 2);
     expect(p).toMatchObject({ done: 1, failed: 0, finishedAt: "2026-12-26T12:00:00Z" });

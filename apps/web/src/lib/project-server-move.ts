@@ -149,7 +149,8 @@ export function projectMoveProgress(m: Pick<ProjectMoveView, "phase" | "items" |
     total: items.length,
     done: items.filter((i) => i.state === "done").length,
     failed: items.filter((i) => i.state === "failed").length,
-    startedAt: m.createdAt,
+    // the hub keeps the start of the move, not of its undo, which may come days later
+    startedAt: m.phase === "ROLLING_BACK" || m.phase === "ROLLED_BACK" ? undefined : m.createdAt,
     finishedAt: m.finishedAt ?? undefined,
     over: TERMINAL.includes(m.phase),
   };
