@@ -86,7 +86,7 @@ export class DomainDiagnosisService {
     const { app, hostname, hostnames } = await this.load(userId, appId, name);
     const now = this.now();
     const [server, expected, credentials] = await Promise.all([
-      this.prisma.server.findUnique({ where: { id: app.serverId }, select: { isLocal: true } }),
+      this.prisma.server.findUnique({ where: { id: app.serverId }, select: { isLocal: true, proxyBind: true } }),
       this.dns.targetIpsOf(app),
       this.creds.cloudflareCredentialsForTeam(app.teamId),
     ]);
@@ -99,6 +99,7 @@ export class DomainDiagnosisService {
       running: app.status === "RUNNING",
       tunnel: app.tunnelExposed,
       cloudflareOnly: !!app.originLockRanges,
+      lockable: !app.clusterId && server?.proxyBind === "public",
       ownServer: server?.isLocal === true,
       httpChallenge: orders,
       hasDnsToken: credentials.length > 0,

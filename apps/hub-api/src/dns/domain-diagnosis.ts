@@ -11,7 +11,7 @@ export type DiagnosisStatus = (typeof DIAGNOSIS_STATUSES)[number];
 export const DIAGNOSIS_CODES = [
   "waiting", "found", "no_record", "dns_unreadable",
   "points_here", "elsewhere", "partly_elsewhere", "ipv6_elsewhere", "proxied_elsewhere", "behind_proxy", "server_address_unknown", "tunnel", "tunnel_missing",
-  "no_proxy", "cloudflare",
+  "no_proxy", "cloudflare", "cloudflare_unlocked",
   "open", "closed", "proxy_cannot_connect", "proxy_answers_first", "own_server", "private_address", "http_only",
   "routed", "no_route", "app_not_running", "locked_to_cloudflare", "tunnel_down", "no_answer",
   "answers", "app_down", "app_error", "redirect_loop",
@@ -70,6 +70,8 @@ export interface DiagnosisContext {
   tunnel: boolean;
   /** The app accepts requests from Cloudflare only. */
   cloudflareOnly: boolean;
+  /** The app could be set to accept Cloudflare only (one server, whose proxy takes the public ports itself). */
+  lockable: boolean;
   /** The hub runs on the app's own server: a connection it cannot open to itself says nothing about visitors. */
   ownServer: boolean;
   /** Port 80 has to be open for the certificate (the HTTP challenge). */
@@ -133,7 +135,8 @@ export async function diagnoseDomain(p: DiagnosisProbes, c: DiagnosisContext): P
       if (!add("target", wrong.length === 0 ? "ok" : "failed", code, want, seen)) return;
     }
 
-    if (edge) add("proxy", "info", "cloudflare", [], [c.provider && c.provider.sslMode !== "unknown" ? c.provider.sslMode : null]);
+    // without the lock the app and its rate limit see Cloudflare's address in place of each visitor's
+    if (edge) add("proxy", "info", proxied && !c.cloudflareOnly && c.lockable ? "cloudflare_unlocked" : "cloudflare", [], [c.provider && c.provider.sslMode !== "unknown" ? c.provider.sslMode : null]);
     else add("proxy", "ok", "no_proxy");
 
     const door = dns.v4[0] ?? dns.v6[0]; // where a visitor connects

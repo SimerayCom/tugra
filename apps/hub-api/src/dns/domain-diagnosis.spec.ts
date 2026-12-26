@@ -18,7 +18,7 @@ const probes = (n: Net): DiagnosisProbes => ({
   sslAt: async (ip) => n.tls?.[ip] ?? tls(),
 });
 const ctx = (over: Partial<DiagnosisContext> = {}): DiagnosisContext => ({
-  hostname: HOST, https: true, path: "/", expected: { v4: [IP], v6: [] }, running: true, tunnel: false, cloudflareOnly: false, ownServer: false, httpChallenge: true, hasDnsToken: true, provider: null, now: new Date("2026-12-26T20:00:00Z"), ...over,
+  hostname: HOST, https: true, path: "/", expected: { v4: [IP], v6: [] }, running: true, tunnel: false, cloudflareOnly: false, lockable: true, ownServer: false, httpChallenge: true, hasDnsToken: true, provider: null, now: new Date("2026-12-26T20:00:00Z"), ...over,
 });
 const run = (n: Net = {}, c: Partial<DiagnosisContext> = {}) => diagnoseDomain(probes(n), ctx(c));
 const step = (d: DomainDiagnosis, key: string) => d.steps.find((s) => s.key === key)!;
@@ -59,9 +59,16 @@ describe("each step, broken on purpose, is where the walk stops", () => {
   });
   it("3: the proxy in front never stops the walk; next to a failure it becomes a warning", async () => {
     const edge = { dns: { v4: [EDGE], v6: [] } };
-    expect(step(await run(edge), "proxy")).toMatchObject({ status: "info", code: "cloudflare" });
+    expect(step(await run(edge, { cloudflareOnly: true }), "proxy")).toMatchObject({ status: "info", code: "cloudflare" });
     const d = await run({ ...edge, http: { [`${EDGE}:80`]: http({ status: 522 }) } });
     expect(step(d, "proxy").status).toBe("warning");
+  });
+  it("3: a proxied name whose app is not locked to Cloudflare says so, and stays information", async () => {
+    const edge = { dns: { v4: [EDGE], v6: [] } };
+    expect(step(await run(edge), "proxy")).toMatchObject({ status: "info", code: "cloudflare_unlocked" });
+    expect(step(await run(edge, { lockable: false }), "proxy").code).toBe("cloudflare"); // no advice that would be refused
+    expect(step(await run(edge, { tunnel: true }), "proxy").code).toBe("cloudflare");
+    expect(step(await run(), "proxy").code).toBe("no_proxy");
   });
   it("4: port 80 is closed", async () => {
     stopsAt(await run({ http: { [`${IP}:80`]: http({ status: null, reason: "timeout" }) } }), "port80", "closed");

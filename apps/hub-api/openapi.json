@@ -111972,6 +111972,7 @@
                               "tunnel_missing",
                               "no_proxy",
                               "cloudflare",
+                              "cloudflare_unlocked",
                               "open",
                               "closed",
                               "proxy_cannot_connect",
