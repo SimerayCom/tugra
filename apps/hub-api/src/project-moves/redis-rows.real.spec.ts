@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { buildBackupScript, buildRestoreScript } from "../backups/backup-script";
 import { LOCAL_DEST } from "../backups/destination";
+import { intoLab } from "../backups/testing/db-lab";
 import { RedisRealLab, haveRedisServer } from "../backups/testing/redis-real-lab";
 import { compareRedis, parseRedisFingerprint, redisFingerprintCommand } from "./db-consistency-redis";
 import { parseXferBytes, xferProgressScript } from "./db-transfer-progress";
@@ -186,7 +187,7 @@ describe("row R1 / rollback: why a matching Redis copy is still not discarded (d
       const stamp = `python3 -c 'import time; print("TUGRA_SCRIPT_END", int(time.time()*1000))'`;
       const t0 = Date.now();
       const r = spawnSync("bash", ["-s"], {
-        input: `${script}\n${stamp}\n`.replaceAll("/etc/tugra/backups", join(rl.lab.dir, "backups")).replaceAll("/tmp/tugra-xfer.", join(rl.lab.dir, "xfer.")),
+        input: intoLab(`${script}\n${stamp}\n`, rl.lab.dir),
         encoding: "utf8",
         timeout: 60_000,
         env: { ...process.env, LAB: rl.lab.dir, PATH: `${join(rl.lab.dir, "bin")}:${process.env.PATH}` },
@@ -233,7 +234,7 @@ describe("row R1 / rollback: why a matching Redis copy is still not discarded (d
       slowGzip();
       const script = buildBackupScript(rl.spec("src1"), "t.rdb.gz", LOCAL_DEST);
       const file = join(rl.lab.dir, "backup-run.sh");
-      writeFileSync(file, `${script.replaceAll("/etc/tugra/backups", join(rl.lab.dir, "backups")).replaceAll("/tmp/tugra-xfer.", join(rl.lab.dir, "xfer."))}\necho "$?" > "${join(rl.lab.dir, "done")}"\n`);
+      writeFileSync(file, `${intoLab(script, rl.lab.dir)}\necho "$?" > "${join(rl.lab.dir, "done")}"\n`);
       chmodSync(file, 0o755);
       const child = spawn("bash", [file], { stdio: "ignore", env: { ...process.env, LAB: rl.lab.dir, PATH: `${join(rl.lab.dir, "bin")}:${process.env.PATH}` } });
       const project: number[] = []; // db-transfer-progress.ts: what the project move's runner reads

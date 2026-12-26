@@ -50,6 +50,13 @@ export interface Lab {
   cleanup(): void;
 }
 
+/**
+ * A hub script with every host path it writes to moved into the lab's own directory. The scripts use fixed names under /tmp (one restore per
+ * container on a real host), and jest runs spec files side by side: two labs with a container of the same name would delete each other's files.
+ */
+export const intoLab = (script: string, dir: string): string =>
+  script.replaceAll("/etc/tugra/backups", join(dir, "backups")).replaceAll("/tmp/tugra-xfer.", join(dir, "xfer.")).replaceAll("/tmp/tugra_db_", join(dir, "tugra_db_"));
+
 export function makeLab(): Lab {
   const dir = mkdtempSync(join(tmpdir(), "dblab-"));
   for (const d of ["bin", "docker.d", "backups"]) mkdirSync(join(dir, d), { recursive: true });
@@ -77,7 +84,7 @@ export function makeLab(): Lab {
     exists: (rel) => existsSync(join(dir, rel)),
     run: (script, env = {}) => {
       const r = spawnSync("bash", ["-s"], {
-        input: script.replaceAll("/etc/tugra/backups", join(dir, "backups")).replaceAll("/tmp/tugra-xfer.", join(dir, "xfer.")),
+        input: intoLab(script, dir),
         encoding: "utf8",
         timeout: 60_000,
         env: { ...process.env, LAB: dir, PATH: `${join(dir, "bin")}:${process.env.PATH}`, ...env },

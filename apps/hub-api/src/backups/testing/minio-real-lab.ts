@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { createServer, connect, type Server, type Socket } from "node:net";
-import { makeLab, type Lab } from "./db-lab";
+import { intoLab, makeLab, type Lab } from "./db-lab";
 import type { DestinationSpec } from "../destination";
 
 /**
@@ -123,7 +123,7 @@ export class MinioLab {
   runScript(script: string, env: Record<string, string> = {}): { done: Promise<{ status: number | null; out: string }>; child: ChildProcess } {
     // the agent runs a script from a file of its own, never from the shell's stdin (a command that reads stdin would eat the rest of it)
     const file = `${this.lab.dir}/script-${this.kids.length}.sh`;
-    writeFileSync(file, script.replaceAll("/etc/tugra/backups", `${this.lab.dir}/backups`).replaceAll("/tmp/tugra-xfer.", `${this.lab.dir}/xfer.`));
+    writeFileSync(file, intoLab(script, this.lab.dir));
     const child = spawn("bash", [file], { env: { ...process.env, LAB: this.lab.dir, PATH: `${this.lab.dir}/bin:${process.env.PATH}`, ...env }, stdio: ["pipe", "pipe", "pipe"] });
     this.kids.push(child);
     let out = "";

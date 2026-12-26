@@ -231,8 +231,8 @@ describe("KeyDB restore path (row 26): the Redis restore, with keydb-cli and key
     expect(r.status).toBe(0);
     const calls = lab.dockerCalls();
     expect(calls).toContain("kill tugra_db_dst1");
-    expect(calls).toMatch(/cp \/tmp\/tugra_db_dst1\.rdb tugra_db_dst1:\/data\/dump\.rdb/);
-    expect(calls.indexOf("kill tugra_db_dst1")).toBeLessThan(calls.indexOf("cp /tmp/tugra_db_dst1.rdb"));
+    expect(calls).toContain(`cp ${lab.dir}/tugra_db_dst1.rdb tugra_db_dst1:/data/dump.rdb\n`);
+    expect(calls.indexOf("kill tugra_db_dst1")).toBeLessThan(calls.indexOf(`cp ${lab.dir}/tugra_db_dst1.rdb`));
     expect(lab.read("cli.log")).not.toContain("redis-cli");
   });
 
