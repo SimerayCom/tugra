@@ -1,4 +1,5 @@
 import { VxApplyService, explainDumpApplyExit } from "./vx-apply.service";
+import { InFlightRegistry } from "../../in-flight/in-flight.registry";
 import { VxPartRegistry } from "./vx-part-registry";
 import { memTasks, memTransfers } from "./testing/vx-memdb";
 import { DB_DUMP_REF, DB_ID, DB_REF, GiB, OP, SERVER_ID, TEAM_ID } from "./testing/vx-fixtures";
@@ -21,7 +22,7 @@ const dumpCtx = (): VxCtx => ({
   server: { id: SERVER_ID, teamId: TEAM_ID, capabilities: ["backup"] },
 });
 
-function make(o: { dbStatus?: string; backups?: number; foreignRestores?: number; ourRestores?: number; script?: (s: string) => Promise<{ exitCode: number; output: string }>; provisionRejects?: boolean; decryptFails?: boolean; version?: string; image?: string; pgParentMount?: boolean } = {}) {
+function make(o: { inFlight?: InFlightRegistry; dbStatus?: string; backups?: number; foreignRestores?: number; ourRestores?: number; script?: (s: string) => Promise<{ exitCode: number; output: string }>; provisionRejects?: boolean; decryptFails?: boolean; version?: string; image?: string; pgParentMount?: boolean } = {}) {
   const transfers = memTransfers();
   const tasks = memTasks();
   const sent: Array<{ script: string; timeout: number }> = [];
@@ -73,7 +74,7 @@ function make(o: { dbStatus?: string; backups?: number; foreignRestores?: number
       return JSON.stringify({ username: "app", password: PASSWORD, database: "appdb" });
     }),
   };
-  const apply = new VxApplyService(prisma as never, agentWs as never, databases as never, audit as never, new VxPartRegistry(), crypto as never);
+  const apply = new VxApplyService(prisma as never, agentWs as never, databases as never, audit as never, new VxPartRegistry(), crypto as never, o.inFlight);
   return { apply, prisma, transfers, tasks, sent, restores, databases, audit, opts: o };
 }
 
@@ -112,6 +113,42 @@ describe("VxApplyService: the streamed dump's restore", () => {
     expect((task.steps as Array<{ name: string }>).map((s) => s.name)).toEqual(["source-verified", "copying", "copied", "applying", "db-provisioned", "restoring", "applied"]);
     expect(m.sent.at(-1)!.script).toContain("TUGRA_VX_CLEANUP_DONE"); // the staging is removed after success
     expect(m.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "import.migration.volume", meta: expect.objectContaining({ status: "SUCCESS" }) }));
+  });
+
+  describe("while Tugra itself is updated", () => {
+    const withUpdate = (locked: () => boolean) => new InFlightRegistry({ get: async (k: string) => (k === "instance:update:lock" && locked() ? "update:1" : null) } as never);
+    const noPause = (m: ReturnType<typeof make>, then: () => void = () => undefined) => jest.spyOn(m.apply as unknown as { pause: (ms: number) => Promise<void> }, "pause").mockImplementation(async () => then());
+
+    it("nothing is started or restored until the update is over; the restore is listed while it runs, and not after it", async () => {
+      let locked = true;
+      const inFlight = withUpdate(() => locked);
+      let listed: unknown[] = [];
+      const m = make({ inFlight, script: async () => ((listed = inFlight.snapshot()), { exitCode: 0, output: "TUGRA_VX_APPLY_OK entries=0\n" }) });
+      let looks = 0;
+      const pause = noPause(m, () => {
+        expect(m.sent).toHaveLength(0);
+        expect(m.databases.provision).not.toHaveBeenCalled();
+        if (++looks === 2) locked = false;
+      });
+      const row = await run(m);
+      expect(pause).toHaveBeenCalledTimes(2);
+      expect(row).toMatchObject({ state: "DONE", error: null });
+      expect(listed).toEqual([expect.objectContaining({ kind: "restore", id: DB_ID, serverIds: [SERVER_ID], teamId: TEAM_ID })]);
+      expect(inFlight.snapshot()).toEqual([]);
+    });
+
+    it("an update that does not end: the transfer fails, nothing was sent, no attempt is recorded, and the copied data stays", async () => {
+      const m = make({ inFlight: withUpdate(() => true) });
+      const start = Date.now();
+      const now = jest.spyOn(Date, "now").mockReturnValue(start);
+      noPause(m, () => void now.mockReturnValue(start + 31 * 60_000));
+      const row = await run(m);
+      now.mockRestore();
+      expect(row.state).toBe("FAILED");
+      expect(row.error).toMatch(/nothing was changed, re-run the migrator/);
+      expect(m.sent).toHaveLength(0);
+      expect(m.restores).toHaveLength(0);
+    });
   });
 
   it("a database this lane already started (a retry) is NOT provisioned again", async () => {

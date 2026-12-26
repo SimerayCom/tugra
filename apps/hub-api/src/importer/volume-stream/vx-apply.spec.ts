@@ -1,4 +1,5 @@
 import { VxApplyService, explainApplyExit, provisionWaitMs } from "./vx-apply.service";
+import { InFlightRegistry } from "../../in-flight/in-flight.registry";
 import { VxRecoveryService, APPLY_STALE_MS } from "./vx-recovery.service";
 import { VxPartRegistry } from "./vx-part-registry";
 import { memTasks, memTransfers } from "./testing/vx-memdb";
@@ -17,7 +18,7 @@ function appCtx(over: Partial<VxCtx> = {}): VxCtx {
 }
 const dbCtx = (): VxCtx => appCtx({ target: { itemRef: DB_VOL_REF, destType: "db-data", name: "data", mountPath: "/var/lib/postgresql/data", databaseItemRef: DB_REF, engine: "POSTGRES" }, dockerVolume: `tugra_dbv_${DB_ID}`, resourceType: "database", resourceId: DB_ID, ownerTaskItemRef: DB_REF, credentialsCarried: true });
 
-function make(o: { sendCommand?: (script: string) => Promise<{ exitCode: number; output: string }>; dbStatus?: string; deployments?: number; provisionRejects?: boolean } = {}) {
+function make(o: { inFlight?: InFlightRegistry; sendCommand?: (script: string) => Promise<{ exitCode: number; output: string }>; dbStatus?: string; deployments?: number; provisionRejects?: boolean } = {}) {
   const transfers = memTransfers();
   const tasks = memTasks();
   const sent: string[] = [];
@@ -50,7 +51,7 @@ function make(o: { sendCommand?: (script: string) => Promise<{ exitCode: number;
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const registry = new VxPartRegistry();
   const crypto = { decrypt: jest.fn((v: string) => v) };
-  const apply = new VxApplyService(prisma as never, agentWs as never, databases as never, audit as never, registry, crypto as never);
+  const apply = new VxApplyService(prisma as never, agentWs as never, databases as never, audit as never, registry, crypto as never, o.inFlight);
   return { apply, prisma, transfers, tasks, agentWs, databases, audit, sent, registry };
 }
 
@@ -93,6 +94,21 @@ describe("VxApplyService: app volume", () => {
     expect(m.transfers.rows[0]).toMatchObject({ state: "FAILED" });
     expect(m.transfers.rows[0].error).toMatch(/deployed during the copy/);
     expect(m.sent.some((s) => s.includes("-delete"))).toBe(false); // nothing was wiped
+  });
+
+  it("an update of Tugra is waited for before anything is wiped, and a deploy that landed meanwhile is still seen", async () => {
+    let locked = true;
+    const m = make({ inFlight: new InFlightRegistry({ get: async (k: string) => (k === "instance:update:lock" && locked ? "update:1" : null) } as never) });
+    jest.spyOn(m.apply as unknown as { pause: (ms: number) => Promise<void> }, "pause").mockImplementation(async () => {
+      expect(m.sent).toHaveLength(0);
+      m.prisma.deployment.count.mockResolvedValue(1);
+      locked = false;
+    });
+    const t = await seed(m, appCtx());
+    m.apply.start(appCtx(), t);
+    await settled(m, (t as { id: string }).id);
+    expect(m.transfers.rows[0].error).toMatch(/deployed during the copy/);
+    expect(m.sent.some((s) => s.includes("-delete"))).toBe(false);
   });
 
   it.each([

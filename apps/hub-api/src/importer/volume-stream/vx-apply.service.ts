@@ -1,10 +1,11 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { ConflictException, Injectable, Logger, Optional } from "@nestjs/common";
 import { RestoreKind, RestoreStatus, type MigrationVolumeTransfer } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../../audit/audit.service";
 import { AgentWsServer } from "../../agent-gateway/agent-ws.server";
 import { DatabasesService } from "../../databases/databases.service";
 import { CryptoService } from "../../crypto/crypto.service";
+import { InFlightRegistry } from "../../in-flight/in-flight.registry";
 import type { DbCredentials, DbEngine, DbSpec } from "../../databases/database-script";
 import { scrubRestoreOutput, scrubRunOutput } from "../../backups/backup-script";
 import { DUMP_REFUSED_EXIT } from "../../backups/restore-scan";
@@ -32,6 +33,9 @@ import { pinDatabaseBeforeStart } from "../exact-db-pin";
 const MiB = 1024 * 1024;
 const WIPE_TIMEOUT_MS = 30 * 60_000;
 const HEARTBEAT_MS = 30_000;
+/** An update that is running is waited for: the staged parts lie on the target, and nothing is lost meanwhile. */
+const UPDATE_LOOK_MS = 15_000;
+const UPDATE_WAIT_MS = 30 * 60_000;
 /** Hub constants the apply applies; never user text. */
 const PG_EXCLUDES = ["postmaster.pid"];
 
@@ -88,6 +92,7 @@ export class VxApplyService {
     private readonly audit: AuditService,
     private readonly registry: VxPartRegistry,
     private readonly crypto: CryptoService,
+    @Optional() private readonly inFlight?: InFlightRegistry,
   ) {}
 
   isRunning(transferId: string): boolean {
@@ -207,65 +212,100 @@ export class VxApplyService {
     ];
     try {
       await this.task(t, ctx, { steps, result: { progress: { partsDone: t.partsDone, rawBytes: Number(t.rawBytesFinal ?? 0) } } });
-      if (ctx.target.destType === "db-dump") return await this.runDumpApply(ctx, t, steps);
-      const rawBytes = Number(t.rawBytesFinal ?? 0);
-      const entries = t.entries ?? -1;
-      if (rawBytes < 1 || entries < 0) return await this.fail(ctx, t, "the transfer has no recorded size: copy it again", null, steps);
-
-      // 1. The destination must STILL be as-provisioned: a deploy/start that landed during the copy aborts the wipe.
-      const blocked = await this.destBlocked(ctx);
-      if (blocked) {
+      const work = () => (ctx.target.destType === "db-dump" ? this.runDumpApply(ctx, t, steps) : this.runVolumeApply(ctx, t, steps));
+      if (!(await this.outsideUpdate(ctx, t, work))) {
         steps[steps.length - 1].status = "FAILED";
-        return await this.fail(ctx, t, blocked, null, steps);
+        await this.fail(ctx, t, "an update of Tugra is running and did not end in time: nothing was changed, re-run the migrator to apply the copied data", null, steps);
       }
-
-      // 2. Empty the (disposable) destination so the snapshot inside the apply is of an EMPTY volume, never a partial one.
-      try {
-        await this.wipeDest(ctx, t.id);
-      } catch (e) {
-        steps[steps.length - 1].status = "FAILED";
-        return await this.fail(ctx, t, e instanceof Error ? e.message : "wipe failed", null, steps);
-      }
-
-      // 3. Apply.
-      const isDb = ctx.target.destType === "db-data";
-      let script: string;
-      try {
-        script = buildMigrationApplyScript({
-          transferId: t.id,
-          dockerVolume: ctx.dockerVolume,
-          restoreId: migrationRestoreId(t.id, t.attempt),
-          expectedEntries: entries,
-          rawBytes,
-          excludes: isDb ? PG_EXCLUDES : [],
-          ...(isDb ? { expectPgMajor: await this.expectedMajor(ctx) } : {}),
-        });
-      } catch (e) {
-        steps[steps.length - 1].status = "FAILED";
-        return await this.fail(ctx, t, e instanceof Error ? e.message : "could not build the apply", null, steps);
-      }
-      let exitCode: number | null = null;
-      let output = "";
-      try {
-        const r = await this.agentWs.sendCommand(ctx.targetServerId, script, "backup", MOVE_TIMEOUTS.apply(rawBytes));
-        exitCode = r.exitCode;
-        output = r.output;
-      } catch (e) {
-        steps[steps.length - 1].status = "FAILED";
-        return await this.fail(ctx, t, `the target could not be reached while applying (${e instanceof Error ? e.message : "error"}); the outcome is unknown, reset and copy again`, null, steps);
-      }
-      const applied = exitCode === 0 && parseMigrationApplyOk(output) === entries;
-      if (!applied) {
-        steps[steps.length - 1].status = "FAILED";
-        return await this.fail(ctx, t, explainApplyExit(exitCode === 0 ? null : exitCode), null, steps);
-      }
-      steps[steps.length - 1].status = "DONE";
-      steps.push({ name: "applied", status: "DONE" });
-      await this.task(t, ctx, { steps });
-      await this.postApply(ctx, t, steps);
     } finally {
       clearInterval(hb);
     }
+  }
+
+  /**
+   * The apply replaces data where it lies, and an update refreshes the agent that does it. So the two never overlap: an update that runs is waited
+   * for, and none refreshes this server's agent while the apply is listed. `work` starts with its own checks, so what changed during the wait is seen.
+   * False when the update did not end in time; `work` did not run then.
+   */
+  private async outsideUpdate(ctx: VxCtx, t: MigrationVolumeTransfer, work: () => Promise<void>): Promise<boolean> {
+    if (!this.inFlight) return work().then(() => true);
+    const until = Date.now() + UPDATE_WAIT_MS;
+    for (;;) {
+      let begun = false;
+      try {
+        await this.inFlight.overwriting({ id: ctx.resourceId, label: t.itemRef, serverIds: [ctx.targetServerId], teamId: ctx.teamId }, () => {
+          begun = true;
+          return work();
+        });
+        return true;
+      } catch (e) {
+        if (begun || !(e instanceof ConflictException)) throw e;
+        if (Date.now() >= until) return false;
+      }
+      await this.pause(UPDATE_LOOK_MS);
+    }
+  }
+
+  private pause(ms: number): Promise<void> {
+    return new Promise((done) => setTimeout(done, ms).unref?.());
+  }
+
+  private async runVolumeApply(ctx: VxCtx, t: MigrationVolumeTransfer, steps: Step[]): Promise<void> {
+    const rawBytes = Number(t.rawBytesFinal ?? 0);
+    const entries = t.entries ?? -1;
+    if (rawBytes < 1 || entries < 0) return await this.fail(ctx, t, "the transfer has no recorded size: copy it again", null, steps);
+
+    // 1. The destination must STILL be as-provisioned: a deploy/start that landed during the copy aborts the wipe.
+    const blocked = await this.destBlocked(ctx);
+    if (blocked) {
+      steps[steps.length - 1].status = "FAILED";
+      return await this.fail(ctx, t, blocked, null, steps);
+    }
+
+    // 2. Empty the (disposable) destination so the snapshot inside the apply is of an EMPTY volume, never a partial one.
+    try {
+      await this.wipeDest(ctx, t.id);
+    } catch (e) {
+      steps[steps.length - 1].status = "FAILED";
+      return await this.fail(ctx, t, e instanceof Error ? e.message : "wipe failed", null, steps);
+    }
+
+    // 3. Apply.
+    const isDb = ctx.target.destType === "db-data";
+    let script: string;
+    try {
+      script = buildMigrationApplyScript({
+        transferId: t.id,
+        dockerVolume: ctx.dockerVolume,
+        restoreId: migrationRestoreId(t.id, t.attempt),
+        expectedEntries: entries,
+        rawBytes,
+        excludes: isDb ? PG_EXCLUDES : [],
+        ...(isDb ? { expectPgMajor: await this.expectedMajor(ctx) } : {}),
+      });
+    } catch (e) {
+      steps[steps.length - 1].status = "FAILED";
+      return await this.fail(ctx, t, e instanceof Error ? e.message : "could not build the apply", null, steps);
+    }
+    let exitCode: number | null = null;
+    let output = "";
+    try {
+      const r = await this.agentWs.sendCommand(ctx.targetServerId, script, "backup", MOVE_TIMEOUTS.apply(rawBytes));
+      exitCode = r.exitCode;
+      output = r.output;
+    } catch (e) {
+      steps[steps.length - 1].status = "FAILED";
+      return await this.fail(ctx, t, `the target could not be reached while applying (${e instanceof Error ? e.message : "error"}); the outcome is unknown, reset and copy again`, null, steps);
+    }
+    const applied = exitCode === 0 && parseMigrationApplyOk(output) === entries;
+    if (!applied) {
+      steps[steps.length - 1].status = "FAILED";
+      return await this.fail(ctx, t, explainApplyExit(exitCode === 0 ? null : exitCode), null, steps);
+    }
+    steps[steps.length - 1].status = "DONE";
+    steps.push({ name: "applied", status: "DONE" });
+    await this.task(t, ctx, { steps });
+    await this.postApply(ctx, t, steps);
   }
 
   // ───────────────────────────── the streamed dump's restore ─────────────────────────────
