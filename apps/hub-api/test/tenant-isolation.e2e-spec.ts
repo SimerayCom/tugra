@@ -1,14 +1,13 @@
-import { INestApplication, RequestMethod } from "@nestjs/common";
-import { ModulesContainer } from "@nestjs/core";
+import type { INestApplication } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import type { Membership, Team, User } from "@prisma/client";
-import type { ZodTypeAny } from "zod";
 import type { CryptoService as Crypto } from "../src/crypto/crypto.service";
 import type { PrismaService as Prisma } from "../src/prisma/prisma.service";
 import { kindOf, meant, nobody, seedWorld, type Customer, type World } from "./helpers/tenant-world";
-import { fill, variants } from "./helpers/zod-fill";
+import { composeWith, gistOf, hubRoutes, sendAs, type Chosen, type Reply, type Route } from "./helpers/hub-routes";
+import { variants } from "./helpers/zod-fill";
 import { GUARDED_ROUTES, OPEN_BY_SECRET, UNPROVEN_ROUTES, UNPROVEN_TOOLS } from "./helpers/tenant-unproven";
 
 /**
@@ -25,11 +24,6 @@ import { GUARDED_ROUTES, OPEN_BY_SECRET, UNPROVEN_ROUTES, UNPROVEN_TOOLS } from 
 const ANN = "annprivate";
 const BOB = "bobown";
 type Row = { status: number; route: string; at?: string; note?: string };
-type Layer = { route?: { path: string | string[]; methods: Record<string, boolean> } };
-/** `asks`: ids taken one by one with `@Query("name")`, without a schema. */
-type Shape = { body?: ZodTypeAny; query?: ZodTypeAny; asks?: string[] };
-type Route = Shape & { method: string; path: string };
-type Reply = { status: number; text: string };
 /** `TENANT_PART=2/4` attacks the second quarter of the routes, so that several runs, each with its own database, can share the work. */
 const [PART, PARTS] = (process.env.TENANT_PART ?? "1/1").split("/").map(Number);
 
@@ -56,36 +50,6 @@ describe("one customer against another's resources (e2e)", () => {
     const jwt = new JwtService({ secret: process.env.JWT_ACCESS_SECRET });
     const { exp: _exp, iat: _iat, ...claims } = await jwt.verifyAsync<Record<string, unknown>>(r.body.tokens.accessToken);
     return { id: r.body.user.id, token: await jwt.signAsync(claims, { expiresIn: "6h" }), teamId: m.teamId };
-  };
-
-  /** The zod schemas each route validates its body and its query with. */
-  const schemas = (): Map<string, Shape> => {
-    const found = new Map<string, Shape>();
-    const BODY = 3;
-    const QUERY = 4;
-    for (const mod of app.get(ModulesContainer).values()) {
-      for (const { metatype } of mod.controllers.values()) {
-        if (typeof metatype !== "function") continue;
-        const bases = [Reflect.getMetadata("path", metatype) ?? ""].flat() as string[];
-        const proto = metatype.prototype as Record<string, unknown>;
-        for (const name of Object.getOwnPropertyNames(proto)) {
-          if (name === "constructor") continue; // the controller itself: it has a path, and no method
-          const handler = Object.getOwnPropertyDescriptor(proto, name)?.value as object | undefined;
-          if (typeof handler !== "function" || !Reflect.hasMetadata("path", handler)) continue;
-          const args = (Reflect.getMetadata("__routeArguments__", metatype, name) ?? {}) as Record<string, { data?: unknown; pipes: unknown[] }>;
-          const schemaOf = (type: number) =>
-            Object.entries(args).filter(([k]) => k.startsWith(`${type}:`)).flatMap(([, a]) => a.pipes).map((p) => (p as { schema?: ZodTypeAny }).schema).find(Boolean);
-          const asks = Object.entries(args).filter(([k]) => k.startsWith(`${QUERY}:`)).map(([, a]) => a.data).filter((d): d is string => typeof d === "string" && kindOf(d) !== null);
-          const verb = RequestMethod[Reflect.getMetadata("method", handler) as number].toLowerCase();
-          for (const base of bases) {
-            for (const own of [Reflect.getMetadata("path", handler)].flat() as string[]) {
-              found.set(`${verb} ${`/${base}/${own}`.replace(/\/+/g, "/").replace(/(.)\/$/, "$1")}`, { body: schemaOf(BODY), query: schemaOf(QUERY), asks });
-            }
-          }
-        }
-      }
-    }
-    return found;
   };
 
   beforeAll(async () => {
@@ -118,12 +82,7 @@ describe("one customer against another's resources (e2e)", () => {
     };
     his = await seedWorld(prisma, bob, BOB, run, seal);
 
-    const known = schemas();
-    const stack = (app.getHttpAdapter().getInstance() as { router: { stack: Layer[] } }).router.stack;
-    for (const l of stack) {
-      if (!l.route) continue;
-      for (const path of [l.route.path].flat().map(String)) for (const method of Object.keys(l.route.methods)) if (method !== "_all") routes.push({ method, path, ...known.get(`${method} ${path}`) });
-    }
+    routes.push(...hubRoutes(app));
   }, 900_000); // the whole hub is compiled in here, not while the file loads
 
   afterAll(async () => {
@@ -138,17 +97,7 @@ describe("one customer against another's resources (e2e)", () => {
     await app.close();
   });
 
-  const send = async (u: Customer, method: string, url: string, body?: unknown, query?: object): Promise<Reply> => {
-    const agent = request(app.getHttpServer()) as unknown as Record<string, (p: string) => request.Test>;
-    const req = agent[method](url).set("Authorization", `Bearer ${u.token}`).timeout({ response: 10_000, deadline: 12_000 }).redirects(0);
-    if (query) void req.query(query);
-    try {
-      const r = await (method === "get" || method === "head" ? req : req.send((body ?? {}) as object));
-      return { status: r.status, text: r.text ?? "" };
-    } catch (e) {
-      return { status: -1, text: String((e as Error).message) };
-    }
-  };
+  const send = (u: Customer, method: string, url: string, body?: unknown, query?: object) => sendAs(app, u, method, url, body, query);
 
   /** Everything of Ann's, as one string: an attack that changed any of it shows. */
   const snapshot = async () => {
@@ -199,41 +148,10 @@ describe("one customer against another's resources (e2e)", () => {
     return rest.toLowerCase().includes(ANN) || [ann.teamId, ann.id].some((id) => rest.includes(id));
   };
 
-  /** What a reply says once ids, names and times (also the time axis of a chart) are left out, to tell two refusals apart. */
-  const gist = (r: Reply) => {
-    let t = r.text;
-    for (const world of [hers, his, nobody(hers)]) for (const v of Object.values(world)) t = t.split(v).join("ID");
-    t = t.replace(/\b(c[a-z0-9]{24}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/g, "NEW"); // made for this very request
-    return `${r.status} ${t.split(ANN).join("WHO").split(BOB).join("WHO").replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME").replace(/"times":\[[\d,]*\]/g, "TIMES").replace(/"(requestId|traceId|path)":"[^"]*",?/g, "").replace(/(confirmToken\W{1,6})[0-9a-f]+/g, "$1TOKEN")}`;
-  };
+  const gist = (r: Reply) => gistOf(r, [hers, his, nobody(hers)], [ANN, BOB]);
 
-  type Chosen = (at: string) => boolean;
-  /** Values for parameters that name no resource, so that the request gets as far as the question whose it is. */
-  const PARAMS: Record<string, string> = { ":key": "IMPORT", ":slug": "redis" };
   /** The request with Ann's ids (or those of `other`) at the places `pick` chooses and Bob's everywhere else. */
-  const compose = (r: Route, variant: number, pick: Chosen, other: World = hers) => {
-    const places: string[] = [];
-    const sent: string[] = [];
-    const id = (kind: string, at: string) => {
-      if (!places.includes(at)) places.push(at);
-      const name = at.split(".").pop()!.replace(/^:|\[\]|\{\}/g, "");
-      const value = (pick(at) ? other : his)[meant(r.path, name, kind)];
-      sent.push(value);
-      return value;
-    };
-    const parts = r.path.split("/");
-    const url = parts
-      .map((s, i) => {
-        if (!s.startsWith(":")) return s;
-        const kind = kindOf(s.slice(1), parts[i - 1] ?? "");
-        return kind ? id(kind, `:${s.slice(1)}`) : (PARAMS[s] ?? "x");
-      })
-      .join("/");
-    const b = r.body && fill(r.body, variant, (k, at) => id(k, `body.${at}`));
-    const q = r.query && fill(r.query, variant, (k, at) => id(k, `query.${at}`));
-    const asked = Object.fromEntries((r.asks ?? []).map((name) => [name, id(kindOf(name)!, `query.${name}`)]));
-    return { url, body: b?.value, query: { ...(q?.value as object | undefined), ...asked }, places, sent, invalid: [b, q].filter((x) => x && !x.ok).map((x) => x!.issue).join("; ") };
-  };
+  const compose = (r: Route, variant: number, pick: Chosen, other: World = hers) => composeWith(r, variant, (at) => (pick(at) ? other : his));
 
   it("finds the routes, and Ann herself can open her resources with the ids used below", async () => {
     expect(routes.length).toBeGreaterThan(600);
