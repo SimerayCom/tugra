@@ -87,9 +87,7 @@ export class ObserveController {
   @ApiQuery({ name: "at" })
   @ApiZodResponse(TraceDetailSchema)
   trace(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("traceId") traceId: string, @Query("at") at?: string) {
-    const time = Number(at);
-    if (!at || !Number.isFinite(time) || time <= 0 || time > 8.64e14) throw new BadRequestException("at must be a unix time in milliseconds");
-    return this.observe.trace(user.userId, id, traceId, time);
+    return this.observe.trace(user.userId, id, traceId, Number(at || NaN));
   }
 
   @Get("logs")
@@ -143,7 +141,9 @@ export class OtlpController {
     const type = header(req, "content-type").split(";")[0]!.trim().toLowerCase();
     const json = type === "application/json";
     if (!json && type !== "application/x-protobuf") throw new BadRequestException("send application/x-protobuf or application/json");
-    await this.observe.ingest(sender, signal as Signal, json, await readOtlpBody(req, header(req, "content-encoding")));
+    this.observe.allow(sender.appId);
+    const body = await readOtlpBody(req, header(req, "content-encoding"), sender.appId, (bytes) => this.observe.spend(sender.appId, bytes));
+    await this.observe.ingest(sender, signal as Signal, json, body);
     // the answer has the type of the request; an empty message says that everything was taken
     res.setHeader("content-type", type);
     res.end(json ? "{}" : undefined);

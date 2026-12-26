@@ -11,6 +11,16 @@ export function otlpVariables(hubUrl: string, token: string): Record<string, str
   return { OTEL_EXPORTER_OTLP_ENDPOINT: `${hubUrl}${OTLP_PATH}`, OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf", OTEL_EXPORTER_OTLP_HEADERS: `${TOKEN_HEADER}=${token}` };
 }
 
+/** Does this environment send to this hub, with the token of the app? */
+export const sendsHere = (env: Record<string, string>): boolean => env.OTEL_EXPORTER_OTLP_HEADERS?.startsWith(`${TOKEN_HEADER}=`) ?? false;
+
+/** The values to hide in an app's logs. The hub's address and the protocol are no secrets, and hiding them would blank ordinary lines. */
+export function secretValuesOf(env: Record<string, string>): string[] {
+  if (!sendsHere(env)) return Object.values(env);
+  const { OTEL_EXPORTER_OTLP_ENDPOINT: _address, OTEL_EXPORTER_OTLP_PROTOCOL: _protocol, OTEL_EXPORTER_OTLP_HEADERS: header, ...rest } = env;
+  return [...Object.values(rest), header!, header!.slice(TOKEN_HEADER.length + 1)];
+}
+
 /**
  * What a deploy adds to the environment of an app that collects. Nothing when any exporter variable is already set: the app sends somewhere
  * else then, and must not send this hub's token there. Never throws: a deploy does not depend on it.

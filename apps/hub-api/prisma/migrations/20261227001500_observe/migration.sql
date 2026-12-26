@@ -2,6 +2,7 @@
 -- Additive: two new tables, off for every app until someone turns it on; an older hub never looks at them.
 -- Down: DROP TABLE "ObserveChunk"; DROP TABLE "AppObserve"; (the files stay in the bucket under tugra-observe/)
 CREATE TABLE "AppObserve" (
+  "id" TEXT NOT NULL,
   "appId" TEXT NOT NULL,
   "enabled" BOOLEAN NOT NULL DEFAULT true,
   "destinationId" TEXT NOT NULL,
@@ -12,8 +13,9 @@ CREATE TABLE "AppObserve" (
   "lastAt" TIMESTAMP(3),
   "error" TEXT,
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT "AppObserve_pkey" PRIMARY KEY ("appId")
+  CONSTRAINT "AppObserve_pkey" PRIMARY KEY ("id")
 );
+CREATE UNIQUE INDEX "AppObserve_appId_key" ON "AppObserve"("appId");
 CREATE UNIQUE INDEX "AppObserve_tokenHash_key" ON "AppObserve"("tokenHash");
 ALTER TABLE "AppObserve" ADD CONSTRAINT "AppObserve_appId_fkey" FOREIGN KEY ("appId") REFERENCES "Application"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 

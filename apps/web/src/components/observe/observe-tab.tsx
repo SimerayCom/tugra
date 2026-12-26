@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useT } from "../../i18n/provider";
 import { api } from "../../lib/api";
 import { OBSERVE_RANGES, type ObserveRange, type TraceRow } from "../../lib/observe";
@@ -18,6 +18,7 @@ type View = (typeof VIEWS)[number];
 /** What an app reports about itself over OpenTelemetry. Off until someone turns it on; then traces, logs and metrics, and their settings. */
 export function ObserveTab({ app }: { app: Application }) {
   const t = useT();
+  const qc = useQueryClient();
   const [view, setView] = useState<View>("traces");
   const [range, setRange] = useState<ObserveRange>("1h");
   const [trace, setTrace] = useState<Pick<TraceRow, "id" | "at"> | null>(null);
@@ -45,7 +46,10 @@ export function ObserveTab({ app }: { app: Application }) {
           ))}
         </div>
         {shown !== "settings" && (
-          <Select ariaLabel={t("observe.range")} value={range} onChange={(v) => setRange(v as ObserveRange)} options={Object.keys(OBSERVE_RANGES).map((r) => ({ value: r, label: t(`observe.range_${r}`) }))} style={{ width: "auto", marginLeft: "auto" }} />
+          <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
+            <Btn variant="ghost" onClick={() => void qc.invalidateQueries({ queryKey: [`observe-${shown}`, app.id] })}>{t("observe.refresh")}</Btn>
+            <Select ariaLabel={t("observe.range")} value={range} onChange={(v) => setRange(v as ObserveRange)} options={Object.keys(OBSERVE_RANGES).map((r) => ({ value: r, label: t(`observe.range_${r}`) }))} style={{ width: "auto" }} />
+          </div>
         )}
       </div>
       {shown === "settings" ? (

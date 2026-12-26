@@ -16,7 +16,8 @@ export interface ObserveSettings {
 }
 export interface ObserveInput {
   enabled: boolean;
-  destinationId: string;
+  /** Left out, the one in use stays. */
+  destinationId?: string;
   retentionDays: number;
   maxMb: number;
 }
@@ -72,6 +73,20 @@ export interface ObserveMetrics extends Read {
 const HOUR = 3_600_000;
 export const OBSERVE_RANGES = { "15m": HOUR / 4, "1h": HOUR, "6h": 6 * HOUR, "24h": 24 * HOUR } as const;
 export type ObserveRange = keyof typeof OBSERVE_RANGES;
+
+/** A key per log line that stays when newer lines arrive; lines that are equal in all of it are counted from the oldest. */
+export function lineKeys(lines: readonly { at: number; service: string; message: string }[]): string[] {
+  const seen = new Map<string, number>();
+  const keys: string[] = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!;
+    const same = `${l.at} ${l.service} ${l.message}`;
+    const n = seen.get(same) ?? 0;
+    seen.set(same, n + 1);
+    keys[i] = `${same} ${n}`;
+  }
+  return keys;
+}
 
 export function formatMs(ms: number): string {
   if (ms >= 60_000) return `${(ms / 60_000).toFixed(1)} min`;

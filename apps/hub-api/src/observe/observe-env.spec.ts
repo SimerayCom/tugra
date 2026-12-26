@@ -1,4 +1,14 @@
-import { observeEnv } from "./observe-env";
+import { observeEnv, secretValuesOf } from "./observe-env";
+
+describe("secretValuesOf", () => {
+  it("hides the token, with and without its header, but not the hub's address and the protocol", () => {
+    const env = { PASSWORD: "hunter2hunter2", OTEL_EXPORTER_OTLP_ENDPOINT: "https://hub.example.com/webhooks/otlp", OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf", OTEL_EXPORTER_OTLP_HEADERS: "x-tugra-token=tok" };
+    expect(secretValuesOf(env)).toEqual(["hunter2hunter2", "x-tugra-token=tok", "tok"]);
+  });
+  it("leaves the values of an app that sends elsewhere as they were", () => {
+    expect(secretValuesOf({ OTEL_EXPORTER_OTLP_ENDPOINT: "https://key@other.example", OTEL_EXPORTER_OTLP_HEADERS: "api-key=abc" })).toEqual(["https://key@other.example", "api-key=abc"]);
+  });
+});
 
 describe("observeEnv", () => {
   const before = process.env.HUB_PUBLIC_URL;

@@ -53,6 +53,17 @@ describe("ObserveTab", () => {
     expect(screen.getByRole("button", { name: "Turn on" })).toBeDisabled();
   });
 
+  it("can be turned off after its destination was deleted", async () => {
+    vi.spyOn(api, "getObserve").mockResolvedValue(on({ destinationId: null, destinationName: null }));
+    vi.spyOn(api, "getObserveTraces").mockResolvedValue({ traces: [], count: 0, failed: 0, p50: null, p95: null, ...read });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const set = vi.spyOn(api, "setObserve").mockResolvedValue(settings({ configured: true }));
+    wrap();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", { enabled: false, retentionDays: 7, maxMb: 500 }));
+  });
+
   it("reads the token only when it is asked for", async () => {
     vi.spyOn(api, "getObserve").mockResolvedValue(on({ lastAt: null }));
     const env = vi.spyOn(api, "getObserveEnv").mockResolvedValue({ env: { OTEL_EXPORTER_OTLP_HEADERS: "x-tugra-token=abc" } });
@@ -101,6 +112,16 @@ describe("ObserveTab", () => {
     fireEvent.change(await screen.findByLabelText("Metric"), { target: { value: "http.requests" } });
     expect(await screen.findByText(/added per second/)).toBeTruthy();
     expect(get.mock.calls.at(-1)![1]).toMatchObject({ name: "http.requests" });
+  });
+
+  it("reads the view again when it is asked to", async () => {
+    vi.spyOn(api, "getObserve").mockResolvedValue(on());
+    const list = vi.spyOn(api, "getObserveTraces").mockResolvedValue({ traces: [], count: 0, failed: 0, p50: null, p95: null, ...read });
+    wrap();
+    await screen.findByText("No traces in this time range.");
+    const before = list.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(list.mock.calls.length).toBe(before + 1));
   });
 
   it("keeps showing what is stored after it was turned off", async () => {

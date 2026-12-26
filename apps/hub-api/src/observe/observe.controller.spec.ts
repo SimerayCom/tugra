@@ -1,5 +1,5 @@
 import { PassThrough } from "node:stream";
-import { UnauthorizedException } from "@nestjs/common";
+import { HttpException, UnauthorizedException } from "@nestjs/common";
 import { OtlpController, readWindow } from "./observe.controller";
 import type { ObserveService } from "./observe.service";
 
@@ -20,7 +20,7 @@ describe("OtlpController", () => {
     return Object.assign(s, { headers }) as never;
   };
   const answer = () => ({ setHeader: jest.fn(), end: jest.fn() });
-  const service = () => ({ admit: jest.fn(async () => ({ appId: "a", name: "shop" })), ingest: jest.fn(async () => undefined) });
+  const service = () => ({ admit: jest.fn(async () => ({ appId: "a", name: "shop" })), ingest: jest.fn(async () => undefined), allow: jest.fn(), spend: jest.fn() });
 
   it("answers in the type it was asked in", async () => {
     const svc = service();
@@ -42,6 +42,12 @@ describe("OtlpController", () => {
     const c = new OtlpController(svc as unknown as ObserveService);
     await expect(c.take("profiles", request({}), answer())).rejects.toMatchObject({ status: 400 });
     await expect(c.take("logs", request({ "x-tugra-token": "t", "content-type": "text/plain" }), answer())).rejects.toMatchObject({ status: 400 });
+    svc.allow.mockImplementationOnce(() => {
+      throw new HttpException("slow down", 429);
+    });
+    const early = request({ "x-tugra-token": "t", "content-type": "application/json" }, "{}") as unknown as PassThrough;
+    await expect(c.take("logs", early as never, answer())).rejects.toMatchObject({ status: 429 });
+    expect(early.listenerCount("data")).toBe(0);
     svc.admit.mockRejectedValue(new UnauthorizedException());
     const unread = request({ "content-type": "application/json" }, "{}") as unknown as PassThrough;
     await expect(c.take("logs", unread as never, answer())).rejects.toMatchObject({ status: 401 });

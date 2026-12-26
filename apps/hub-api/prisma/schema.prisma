@@ -4056,7 +4056,8 @@ model UpdateRun {
 
 // Observe: an app may send its OpenTelemetry data (traces, logs, metrics) to this hub, which keeps it as files in an S3 destination.
 model AppObserve {
-  appId         String      @id
+  id            String      @id @default(cuid()) // the key rotation pages by it
+  appId         String      @unique
   app           Application @relation(fields: [appId], references: [id], onDelete: Cascade)
   enabled       Boolean     @default(true)
   destinationId String // a BackupDestination of type S3 (loose: without it collecting stops, nothing else changes)

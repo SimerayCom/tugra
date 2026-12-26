@@ -29,11 +29,14 @@ const SWEEP_EVERY = 15;
 /** A file is written when this much has come together, or when its first record has waited this long. */
 const FILE_BYTES = 1024 * 1024;
 const FILE_AGE_MS = 5 * 60_000;
-/** Kept in memory while the store cannot be reached; beyond it new data is refused, and the sender tries again. */
+/**
+ * Kept in memory while the store cannot be reached; beyond it new data is refused, and the sender tries again. Before the hub has no room
+ * left for apps whose store works, it gives up what waits for one that does not (makeRoom).
+ */
 const APP_MAX_WAITING = 4 * 1024 * 1024;
 const ALL_MAX_WAITING = 64 * 1024 * 1024;
 /** One request as records; a file stays below what unpack() accepts. */
-const BATCH_MAX = 24 * 1024 * 1024;
+const BATCH_MAX = 12 * 1024 * 1024;
 /** Accepted from one app per minute, unpacked. */
 const APP_PER_MINUTE = 30 * 1024 * 1024;
 const TOKEN_CACHE_MS = 30_000;
@@ -71,6 +74,8 @@ interface Waiting {
   to: number;
   sending: Batch | null;
   sendingBytes: number;
+  /** Since when its store fails; null while it works. */
+  failing: number | null;
   busy: Promise<void> | null;
 }
 interface Store {
@@ -178,13 +183,16 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
   async update(userId: string, appId: string, dto: UpdateObserveInput): Promise<ObserveView> {
     const app = await this.loadApp(userId, appId);
     const row = await this.prisma.appObserve.findUnique({ where: { appId } });
-    if (row?.destinationId !== dto.destinationId) await assertDestinationUsable(this.prisma, this.access, userId, dto.destinationId, app.teamId);
-    // turning it off, or a shorter time, must work while the store is out of reach
-    if (dto.enabled && (!row?.enabled || row.destinationId !== dto.destinationId)) await this.probe(dto.destinationId);
-    const values = { enabled: dto.enabled, destinationId: dto.destinationId, retentionDays: dto.retentionDays, maxMb: dto.maxMb };
+    const destinationId = dto.destinationId ?? row?.destinationId;
+    if (!destinationId) throw new BadRequestException("choose an S3 destination");
+    if (row?.destinationId !== destinationId) await assertDestinationUsable(this.prisma, this.access, userId, destinationId, app.teamId);
+    // turning it off, or a shorter time, must work while the store is out of reach or gone
+    if (dto.enabled && (!row?.enabled || row.destinationId !== destinationId)) await this.probe(destinationId);
+    const values = { enabled: dto.enabled, destinationId, retentionDays: dto.retentionDays, maxMb: dto.maxMb };
     if (row) await this.prisma.appObserve.update({ where: { appId }, data: { ...values, error: null } });
     else await this.prisma.appObserve.create({ data: { appId, ...values, ...this.mint() } });
     this.tokens.clear();
+    if (!dto.enabled) for (const w of this.waiting.values()) if (w.appId === appId) void this.flush(w); // the rest is stored now, or given up (failed)
     await this.audit.log({ actor: userId, action: "app.observe.update", target: appId, meta: values });
     return this.viewOf(appId);
   }
@@ -280,13 +288,27 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     await this.seen(sender.appId, now);
   }
 
-  private count(appId: string, bytes: number, now: number): void {
+  private usedOf(appId: string, now: number): { minute: number; bytes: number; seen: boolean } {
     const minute = Math.floor(now / 60_000);
     const c = this.minutes.get(appId);
-    const used = c?.minute === minute ? c : { minute, bytes: 0, seen: false };
-    if (used.bytes + bytes > APP_PER_MINUTE) throw new HttpException("this app sends more than is accepted per minute", 429);
+    return c?.minute === minute ? c : { minute, bytes: 0, seen: false };
+  }
+
+  /** Refuses an app that has used up its minute, before its body is read. */
+  allow(appId: string, now = Date.now()): void {
+    if (this.usedOf(appId, now).bytes >= APP_PER_MINUTE) throw tooMuch();
+  }
+
+  /** Counts work that led to nothing. */
+  spend(appId: string, bytes: number, now = Date.now()): void {
+    const used = this.usedOf(appId, now);
     used.bytes += bytes;
     setBounded(this.minutes, appId, used, 10_000);
+  }
+
+  private count(appId: string, bytes: number, now: number): void {
+    if (this.usedOf(appId, now).bytes + bytes > APP_PER_MINUTE) throw tooMuch();
+    this.spend(appId, bytes, now);
   }
 
   /** Once a minute at most: the panel shows when data last came. */
@@ -319,13 +341,14 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
       if (w.appId === appId) own += held;
     }
     // a batch of an app that has nothing waiting is taken whatever its size, or it could never be stored
-    if (all > ALL_MAX_WAITING || (own > 0 && own + bytes > APP_MAX_WAITING)) {
+    const full = own > 0 && own + bytes > APP_MAX_WAITING;
+    if (full || (all + bytes > ALL_MAX_WAITING && !this.makeRoom(all + bytes - ALL_MAX_WAITING))) {
       for (const w of this.waiting.values()) if (w.appId === appId) void this.flush(w);
       throw new ServiceUnavailableException("earlier data is still being stored; send it again");
     }
     const id = `${appId} ${signal}`;
     let w = this.waiting.get(id);
-    if (!w) this.waiting.set(id, (w = { id: randomUUID(), appId, signal, lines: [], bytes: 0, since: now, from: Infinity, to: 0, sending: null, sendingBytes: 0, busy: null }));
+    if (!w) this.waiting.set(id, (w = { id: randomUUID(), appId, signal, lines: [], bytes: 0, since: now, from: Infinity, to: 0, sending: null, sendingBytes: 0, failing: null, busy: null }));
     if (!w.lines.length) Object.assign(w, { since: now, from: Infinity, to: 0 });
     for (const l of lines) w.lines.push(l);
     w.bytes += bytes;
@@ -336,10 +359,30 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     if (w.bytes >= FILE_BYTES) void this.flush(w);
   }
 
+  /** Gives up what waits for stores that fail, the one that fails longest first. False when that is not enough. */
+  private makeRoom(need: number): boolean {
+    const failing = [...this.waiting.values()].filter((w) => w.failing !== null && w.bytes + w.sendingBytes > 0).sort((a, b) => a.failing! - b.failing!);
+    let left = need;
+    for (const w of failing) {
+      if (left <= 0) break;
+      left -= w.bytes + w.sendingBytes;
+      this.giveUp(w);
+    }
+    return left <= 0;
+  }
+
+  private giveUp(w: Waiting): void {
+    if (w.bytes + w.sendingBytes > 0) this.logger.warn(`telemetry of app ${w.appId} (${w.signal}) given up: its store does not take it`);
+    Object.assign(w, { sending: null, sendingBytes: 0, lines: [], bytes: 0, failing: null });
+  }
+
   /** Stores what waits, one file at a time. Never throws: what failed is tried again with the next tick. */
   private flush(w: Waiting): Promise<void> {
     w.busy ??= this.write(w)
-      .catch((e) => this.failed(w.appId, e))
+      .catch((e) => {
+        w.failing ??= Date.now();
+        return this.failed(w.appId, e);
+      })
       .finally(() => {
         w.busy = null;
       });
@@ -359,10 +402,13 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     const drop = () => {
       w.sending = null;
       w.sendingBytes = 0;
+      w.failing = null;
     };
     const row: AppObserve | null = await this.prisma.appObserve.findUnique({ where: { appId: w.appId } });
     if (!row) return drop(); // the app is gone
-    const destinationId = batch.target?.destinationId ?? row.destinationId;
+    // the settings point elsewhere since the last attempt: that is where it goes now
+    if (batch.target && batch.target.destinationId !== row.destinationId) batch.target = undefined;
+    const destinationId = row.destinationId;
     const { s3, passphrase } = await this.store(destinationId);
     batch.target ??= { destinationId, key: this.objectKey(s3, w.appId, w.signal, new Date(batch.from).toISOString().slice(0, 10), `${batch.from}-${batch.id}.jsonl.gz${passphrase === null ? "" : ".enc"}`) };
     const file = await pack(batch.lines, passphrase);
@@ -376,9 +422,10 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
 
   private async failed(appId: string, e: unknown): Promise<void> {
     this.logger.warn(`telemetry of app ${appId} not stored: ${reason(e)}`);
-    // a destination that was deleted or changed: the next attempt goes where the settings point now
-    for (const w of this.waiting.values()) if (w.appId === appId && w.sending && e instanceof BadRequestException) w.sending.target = undefined;
     await this.prisma.appObserve.updateMany({ where: { appId }, data: { error: reason(e) } }).catch(() => undefined);
+    // turned off: nobody will repair the store for what is left
+    const row = await this.prisma.appObserve.findUnique({ where: { appId }, select: { enabled: true } }).catch(() => undefined);
+    if (row && !row.enabled) for (const w of this.waiting.values()) if (w.appId === appId) this.giveUp(w);
   }
 
   // ---- cleaning up ----
@@ -394,32 +441,45 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async sweepOnce(now: number): Promise<void> {
-    const [held, settings] = await Promise.all([this.prisma.observeChunk.groupBy({ by: ["appId"], _sum: { bytes: true } }), this.prisma.appObserve.findMany({ select: { appId: true, retentionDays: true, maxMb: true } })]);
+    const [held, settings] = await Promise.all([this.prisma.observeChunk.groupBy({ by: ["appId"] }), this.prisma.appObserve.findMany({ select: { appId: true, retentionDays: true, maxMb: true } })]);
     const byApp = new Map(settings.map((s) => [s.appId, s]));
-    await mapLimit(held, 3, async (h) => {
-      const keep = byApp.get(h.appId);
-      const cutoff = keep ? now - keep.retentionDays * DAY_MS : Infinity;
-      let over = keep ? (h._sum.bytes ?? 0) - keep.maxMb * 1024 * 1024 : Infinity;
-      const oldest = await this.prisma.observeChunk.findMany({ where: { appId: h.appId }, orderBy: { toAt: "asc" }, take: 1_000 });
-      const stores = new Map<string, Store | null>();
-      for (const c of oldest) {
-        if (c.toAt.getTime() >= cutoff && over <= 0) break;
-        try {
-          if (!stores.has(c.destinationId)) {
-            const there = await this.prisma.backupDestination.findUnique({ where: { id: c.destinationId }, select: { id: true } });
-            stores.set(c.destinationId, there ? await this.store(c.destinationId) : null);
-          }
-          const store = stores.get(c.destinationId);
-          // without its destination nobody can reach the object any more: only the row goes
-          if (store) await s3Object.remove(store.s3, c.key);
-          await this.prisma.observeChunk.deleteMany({ where: { id: c.id } });
-          over -= c.bytes;
-        } catch (e) {
-          this.logger.warn(`telemetry file of app ${h.appId} not deleted: ${reason(e)}`);
-          return; // the store is out of reach: the next pass goes on here
-        }
+    await mapLimit(held, 3, async ({ appId }) => {
+      // a store that is out of reach keeps its files until the next pass; those in the others go meanwhile
+      const broken: string[] = [];
+      for (let more = true; more; ) {
+        const failed = await this.sweepApp(appId, byApp.get(appId), broken, now);
+        if (failed) broken.push(failed);
+        more = failed !== null;
       }
     });
+  }
+
+  /** One app's files outside `skip`. Returns the destination that failed, or null when it got through. */
+  private async sweepApp(appId: string, keep: { retentionDays: number; maxMb: number } | undefined, skip: string[], now: number): Promise<string | null> {
+    const where = { appId, destinationId: { notIn: skip } };
+    const cutoff = keep ? now - keep.retentionDays * DAY_MS : Infinity;
+    const total = (await this.prisma.observeChunk.aggregate({ where, _sum: { bytes: true } }))._sum.bytes ?? 0;
+    let over = keep ? total - keep.maxMb * 1024 * 1024 : Infinity;
+    const oldest = await this.prisma.observeChunk.findMany({ where, orderBy: { toAt: "asc" }, take: 1_000 });
+    const stores = new Map<string, Store | null>();
+    for (const c of oldest) {
+      if (c.toAt.getTime() >= cutoff && over <= 0) break;
+      try {
+        if (!stores.has(c.destinationId)) {
+          const there = await this.prisma.backupDestination.findUnique({ where: { id: c.destinationId }, select: { id: true } });
+          stores.set(c.destinationId, there ? await this.store(c.destinationId) : null);
+        }
+        const store = stores.get(c.destinationId);
+        // without its destination nobody can reach the object any more: only the row goes
+        if (store) await s3Object.remove(store.s3, c.key);
+        await this.prisma.observeChunk.deleteMany({ where: { id: c.id } });
+        over -= c.bytes;
+      } catch (e) {
+        this.logger.warn(`telemetry file of app ${appId} not deleted: ${reason(e)}`);
+        return c.destinationId;
+      }
+    }
+    return null;
   }
 
   // ---- reading ----
@@ -459,18 +519,25 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
       orderBy: { toAt: "desc" },
       take: READ_FILES + 1,
     });
+    const current = files.length ? (await this.prisma.appObserve.findUnique({ where: { appId }, select: { destinationId: true } }))?.destinationId : undefined;
     const stores = new Map<string, Promise<Store>>();
-    const open = async (c: (typeof files)[number]): Promise<string[]> => {
-      if (!stores.has(c.destinationId)) stores.set(c.destinationId, this.store(c.destinationId));
-      const { s3, passphrase } = await stores.get(c.destinationId)!;
-      const file = await s3Object.get(s3, c.key, MAX_UNPACKED).catch((e) => {
-        if (e instanceof S3Error && e.status === 404 && e.code !== "NoSuchBucket") return null; // removed in the bucket itself
-        throw e;
-      });
-      if (!file) missing = true;
-      return file ? unpack(file, passphrase) : [];
-    };
+    const lost = new Set<string>();
     let missing = false;
+    const open = async (c: (typeof files)[number]): Promise<string[]> => {
+      if (lost.has(c.destinationId)) return [];
+      try {
+        if (!stores.has(c.destinationId)) stores.set(c.destinationId, this.store(c.destinationId));
+        const { s3, passphrase } = await stores.get(c.destinationId)!;
+        return await unpack(await s3Object.get(s3, c.key, MAX_UNPACKED), passphrase);
+      } catch (e) {
+        const removed = e instanceof S3Error && e.status === 404 && e.code !== "NoSuchBucket"; // in the bucket itself
+        // a destination the app does not use any more, deleted or out of reach: what is in the new one is shown all the same
+        if (!removed && c.destinationId === current) throw e;
+        if (!removed) lost.add(c.destinationId);
+        missing = true;
+        return [];
+      }
+    };
     let bytes = 0;
     const AHEAD = 4;
     for (let i = 0; i < files.length; i += AHEAD) {
@@ -504,6 +571,7 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
   async trace(userId: string, appId: string, traceId: string, at: number): Promise<TraceDetail> {
     await this.loadApp(userId, appId);
     if (!/^[0-9a-f]{32}$/.test(traceId)) throw new BadRequestException("bad trace id");
+    if (!(at > 0 && at <= 8.64e14)) throw new BadRequestException("at must be a unix time in milliseconds");
     return this.turn(async () => {
       const spans: SpanRecord[] = [];
       let more = false;
@@ -575,6 +643,8 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     });
   }
 }
+
+const tooMuch = (): HttpException => new HttpException("this app sends more than is accepted per minute", 429);
 
 /** What went wrong, in words that hold no address, key or bucket content. */
 function reason(e: unknown): string {

@@ -4,6 +4,7 @@
  * oversize environment fails early, before any container swap.
  */
 import { BUILD_KEY_RE } from "../common/env-key";
+import { sendsHere } from "../observe/observe-env";
 import { BUILD_SECRETS_MAX_TOTAL_BYTES } from "../applications/dto"; // 48 KiB; the script travels as one bash -c argument
 
 export const BUILD_ARG_KEY = BUILD_KEY_RE;
@@ -33,8 +34,9 @@ export function injectableBuildArgs(app: { env?: Record<string, string>; buildAr
   const flaggedOnly = (app.buildFlagKeys?.length ?? 0) > 0;
   const out: Record<string, string> = {};
   let skipped = 0;
+  const telemetry = sendsHere(app.env ?? {}); // the token of the running app, which the build does not need: it would stay in the image's history
   for (const [k, v] of Object.entries(app.env ?? {})) {
-    if (flaggedOnly || !BUILD_ARG_KEY.test(k) || secretKeys.has(k) || NEVER_INJECTED.has(k)) {
+    if (flaggedOnly || !BUILD_ARG_KEY.test(k) || secretKeys.has(k) || NEVER_INJECTED.has(k) || (telemetry && k.startsWith("OTEL_EXPORTER_OTLP_"))) {
       skipped++;
       continue;
     }

@@ -43,11 +43,11 @@ function setup(over: Partial<Settings> | null = {}) {
     observeChunk: {
       upsert: jest.fn(async ({ create }: { create: Chunk }) => void chunks.set(create.id, create)),
       deleteMany: jest.fn(async ({ where }: { where: { id: string } }) => void chunks.delete(where.id)),
-      aggregate: jest.fn(async () => ({ _sum: { bytes: [...chunks.values()].reduce((n, c) => n + c.bytes, 0) }, _min: { fromAt: null } })),
-      groupBy: jest.fn(async () => [...new Set([...chunks.values()].map((c) => c.appId))].map((appId) => ({ appId, _sum: { bytes: [...chunks.values()].filter((c) => c.appId === appId).reduce((n, c) => n + c.bytes, 0) } }))),
-      findMany: jest.fn(async ({ where, orderBy }: { where: { appId: string; signal?: string; id?: { notIn: string[] }; toAt?: { gte: Date }; fromAt?: { lte: Date } }; orderBy: { toAt: "asc" | "desc" } }) =>
+      aggregate: jest.fn(async ({ where }: { where: { destinationId?: { notIn: string[] } } }) => ({ _sum: { bytes: [...chunks.values()].filter((c) => !where.destinationId?.notIn.includes(c.destinationId)).reduce((n, c) => n + c.bytes, 0) }, _min: { fromAt: null } })),
+      groupBy: jest.fn(async () => [...new Set([...chunks.values()].map((c) => c.appId))].map((appId) => ({ appId }))),
+      findMany: jest.fn(async ({ where, orderBy }: { where: { appId: string; signal?: string; destinationId?: { notIn: string[] }; id?: { notIn: string[] }; toAt?: { gte: Date }; fromAt?: { lte: Date } }; orderBy: { toAt: "asc" | "desc" } }) =>
         [...chunks.values()]
-          .filter((c) => c.appId === where.appId && (!where.signal || c.signal === where.signal) && !where.id?.notIn.includes(c.id) && (!where.toAt || c.toAt >= where.toAt.gte) && (!where.fromAt || c.fromAt <= where.fromAt.lte))
+          .filter((c) => c.appId === where.appId && (!where.signal || c.signal === where.signal) && !where.id?.notIn.includes(c.id) && !where.destinationId?.notIn.includes(c.destinationId) && (!where.toAt || c.toAt >= where.toAt.gte) && (!where.fromAt || c.fromAt <= where.fromAt.lte))
           .sort((a, b) => (a.toAt.getTime() - b.toAt.getTime()) * (orderBy.toAt === "asc" ? 1 : -1)),
       ),
     },
@@ -166,6 +166,53 @@ describe("ObserveService: keeping data", () => {
     expect(status).toBe(429);
   });
 
+  it("goes to the new destination when the settings change while the old one fails", async () => {
+    const d = setup();
+    d.dests.add("d2");
+    await d.svc.ingest(d.sender, "traces", true, spans(1), NOW);
+    d.put.mockRejectedValueOnce(new S3Error(403, "AccessDenied"));
+    await d.svc.tick(NOW + 5 * 60_000);
+    await settle();
+    await d.svc.update("u1", "app1", { enabled: true, destinationId: "d2", retentionDays: 7, maxMb: 500 });
+    await d.svc.tick(NOW + 6 * 60_000);
+    await settle();
+    expect([...d.chunks.values()].map((c) => c.destinationId)).toEqual(["d2"]);
+  });
+
+  it("does not let apps whose store fails take the room of the others", async () => {
+    const d = setup();
+    const big = logs(Array.from({ length: 900 }, () => "x ".repeat(4000)));
+    const row = await d.prisma.appObserve.findUnique({ where: { appId: "app1" } });
+    d.prisma.appObserve.findUnique.mockResolvedValue(row); // every app here collects
+    d.put.mockRejectedValue(new S3Error(403, "AccessDenied"));
+    for (let i = 0; i < 12; i++) {
+      await d.svc.ingest({ appId: `bad${i}`, name: "bad" }, "logs", true, big, NOW);
+      while (d.put.mock.calls.length <= i) await settle(); // packed in another thread first
+      await settle();
+    }
+    await expect(d.svc.ingest(d.sender, "logs", true, logs(["still taken"]), NOW)).resolves.toBeUndefined();
+  });
+
+  it("drops what cannot be stored once the app is turned off", async () => {
+    const d = setup();
+    await d.svc.ingest(d.sender, "traces", true, spans(1), NOW);
+    d.put.mockRejectedValue(new S3Error(403, "AccessDenied"));
+    await d.svc.update("u1", "app1", { enabled: false, retentionDays: 7, maxMb: 500 });
+    await settle();
+    expect((await d.svc.traces("u1", "app1", WINDOW, {})).count).toBe(0);
+  });
+
+  it("refuses an app before its body is read once files that unpack to too much used up its minute", () => {
+    const { svc } = setup();
+    for (let i = 0; i < 4; i++) {
+      expect(() => svc.allow("app1", NOW)).not.toThrow();
+      svc.spend("app1", 8 * 1024 * 1024, NOW);
+    }
+    expect(() => svc.allow("app1", NOW)).toThrow(/per minute/);
+    expect(() => svc.allow("app2", NOW)).not.toThrow();
+    expect(() => svc.allow("app1", NOW + 60_000)).not.toThrow();
+  });
+
   it("answers 400 to what is not OTLP", async () => {
     const d = setup();
     await expect(d.svc.ingest(d.sender, "logs", true, Buffer.from("{"), NOW)).rejects.toMatchObject({ status: 400 });
@@ -204,6 +251,15 @@ describe("ObserveService: cleaning up", () => {
     expect([...d.files.keys()]).toEqual(["k/mine"]);
   });
 
+  it("goes on in the other destinations when one is out of reach", async () => {
+    const d = setup();
+    d.dests.add("d2");
+    fill(d, chunk("stuck", 30), { ...chunk("old", 20), destinationId: "d2" }, { ...chunk("new", 1), destinationId: "d2" });
+    d.remove.mockRejectedValueOnce(new S3Error(403, "AccessDenied"));
+    await d.svc.sweep(NOW);
+    expect([...d.chunks.keys()]).toEqual(["stuck", "new"]);
+  });
+
   it("keeps the row while the object cannot be deleted, and drops it when its destination is gone", async () => {
     const d = setup();
     fill(d, chunk("old", 30));
@@ -233,6 +289,7 @@ describe("ObserveService: reading", () => {
     const id = hex(NOW + 1, 32);
     expect((await d.svc.trace("u1", "app1", id, NOW)).spans).toEqual([{ id: hex(1, 16), parent: null, name: "GET /", service: "shop", kind: 0, at: NOW, ms: 5, error: false, message: "", attributes: {}, events: [] }]);
     await expect(d.svc.trace("u1", "app1", "f".repeat(32), NOW)).rejects.toThrow(NotFoundException);
+    await expect(d.svc.trace("u1", "app1", id, NaN)).rejects.toMatchObject({ status: 400 });
   });
 
   it("filters log lines by text and level, newest first, and stops reading once it has enough", async () => {
@@ -262,6 +319,41 @@ describe("ObserveService: reading", () => {
   });
 });
 
+describe("ObserveService: a destination that was replaced", () => {
+  it.each(["deleted", "out of reach"])("shows what is in the new one while the old one is %s", async (how) => {
+    const d = setup();
+    await d.svc.ingest(d.sender, "logs", true, logs(["in the old one"], NOW - 1000), NOW);
+    await d.svc.tick(NOW + 5 * 60_000);
+    await settle();
+    d.dests.add("d2");
+    await d.svc.update("u1", "app1", { enabled: true, destinationId: "d2", retentionDays: 7, maxMb: 500 });
+    await d.svc.ingest(d.sender, "logs", true, logs(["in the new one"]), NOW);
+    await d.svc.tick(NOW + 5 * 60_000);
+    await settle();
+    const old = [...d.chunks.values()].find((c) => c.destinationId === "d1")!.key;
+    if (how === "deleted") d.dests.delete("d1");
+    else {
+      const get = d.get.getMockImplementation()!;
+      d.get.mockImplementation(async (s3, key, max) => {
+        if (key === old) throw new S3Error(403, "AccessDenied");
+        return get(s3, key, max);
+      });
+    }
+    const got = await d.svc.logs("u1", "app1", WINDOW, {});
+    expect(got.lines.map((l) => l.message)).toEqual(["in the new one"]);
+    expect(got.partial).toBe(true);
+  });
+
+  it("does not pass off a store in use that fails as an empty one", async () => {
+    const d = setup();
+    await d.svc.ingest(d.sender, "logs", true, logs(["x"]), NOW);
+    await d.svc.tick(NOW + 5 * 60_000);
+    await settle();
+    d.get.mockRejectedValue(new S3Error(403, "AccessDenied"));
+    await expect(d.svc.logs("u1", "app1", WINDOW, {})).rejects.toThrow(BadGatewayException);
+  });
+});
+
 describe("ObserveService: settings", () => {
   const input = { enabled: true, destinationId: "d1", retentionDays: 7, maxMb: 500 };
 
@@ -278,6 +370,13 @@ describe("ObserveService: settings", () => {
     d.put.mockRejectedValue(new S3Error(403, "AccessDenied"));
     await expect(d.svc.update("u1", "app1", input)).rejects.toThrow(BadGatewayException);
     expect(d.settings()).toBeNull();
+  });
+
+  it("can be turned off after its destination was deleted, but not on without one", async () => {
+    const d = setup();
+    d.dests.clear();
+    expect(await d.svc.update("u1", "app1", { enabled: false, retentionDays: 7, maxMb: 500 })).toMatchObject({ enabled: false, destinationId: null });
+    await expect(setup(null).svc.update("u1", "app1", { enabled: true, retentionDays: 7, maxMb: 500 })).rejects.toMatchObject({ status: 400 });
   });
 
   it("can be turned off while the store is out of reach, and keeps its token", async () => {

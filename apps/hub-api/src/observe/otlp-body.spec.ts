@@ -1,7 +1,9 @@
 import { PassThrough } from "node:stream";
 import { gzipSync } from "node:zlib";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { MAX_BODY, MAX_WIRE, otlpBody, readOtlpBody } from "./otlp-body";
+import { APP_IN_FLIGHT, MAX_BODY, MAX_WIRE, otlpBody, readOtlpBody as readBody } from "./otlp-body";
+
+const readOtlpBody = (req: IncomingMessage, encoding: string | undefined, app = "a", spent: (n: number) => void = () => undefined) => readBody(req, encoding, app, spent);
 
 const send = (body: Buffer): IncomingMessage => {
   const s = new PassThrough();
@@ -50,5 +52,23 @@ describe("readOtlpBody", () => {
       await expect(read).rejects.toMatchObject({ status: 400 });
     }
     expect((await readOtlpBody(send(Buffer.from("ok")), undefined)).toString()).toBe("ok");
+  });
+
+  it("counts a small file that unpacks to too much", async () => {
+    const spent = jest.fn();
+    await expect(readOtlpBody(send(gzipSync(Buffer.alloc(MAX_BODY + 1))), "gzip", "a", spent)).rejects.toMatchObject({ status: 413 });
+    expect(spent).toHaveBeenCalledWith(MAX_BODY);
+  });
+
+  it("one app that sends slowly does not hold up another", async () => {
+    const slow = Array.from({ length: 3 }, () => new PassThrough());
+    const reads = slow.map((s) => readOtlpBody(s as unknown as IncomingMessage, undefined, "slow"));
+    const ends = Promise.allSettled(reads);
+    for (const s of slow) s.write(Buffer.alloc(APP_IN_FLIGHT / 2 - 1024));
+    await expect(Promise.race(reads)).rejects.toMatchObject({ status: 503 });
+    expect((await readOtlpBody(send(Buffer.from("ok")), undefined, "other")).toString()).toBe("ok");
+    for (const s of slow) s.end();
+    await ends;
+    expect((await readOtlpBody(send(Buffer.from("ok")), undefined, "slow")).toString()).toBe("ok");
   });
 });

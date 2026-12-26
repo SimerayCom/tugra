@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMs, placeSpans, type TraceSpan } from "./observe";
+import { formatMs, lineKeys, placeSpans, type TraceSpan } from "./observe";
 
 const span = (id: string, parent: string | null, at: number, ms: number): TraceSpan => ({ id, parent, name: id, service: "api", kind: 1, at, ms, error: false, message: "", attributes: {}, events: [] });
 
@@ -18,6 +18,16 @@ describe("placeSpans", () => {
   it("draws a trace without any duration", () => {
     expect(placeSpans([span("a", null, 7, 0)])[0]).toMatchObject({ left: 0, width: 0.5 });
     expect(placeSpans([])).toEqual([]);
+  });
+});
+
+describe("lineKeys", () => {
+  it("keeps the key of every line when newer ones arrive above, equal ones too", () => {
+    const line = (at: number, message: string) => ({ at, service: "api", message });
+    const before = [line(2, "b"), line(1, "a"), line(1, "a")];
+    const keys = lineKeys(before);
+    expect(new Set(keys).size).toBe(3);
+    expect(lineKeys([line(3, "c"), line(2, "b"), ...before]).slice(2)).toEqual(keys);
   });
 });
 

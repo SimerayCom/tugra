@@ -5,13 +5,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useI18n, useT } from "../../i18n/provider";
 import { api } from "../../lib/api";
 import { formatClock, formatDateTime, formatMedium } from "../../lib/format-time";
-import { LOG_LEVELS, OBSERVE_RANGES, formatMs, placeSpans, type Attributes, type LogLevel, type ObserveRange, type TraceRow, type TraceSpan } from "../../lib/observe";
+import { LOG_LEVELS, OBSERVE_RANGES, formatMs, lineKeys, placeSpans, type Attributes, type LogLevel, type ObserveRange, type TraceRow, type TraceSpan } from "../../lib/observe";
 import { MetricChart } from "../charts";
 import { Checkbox, Select, TextInput } from "../form";
 import { RetryNote } from "../retry-note";
 import { Badge, Btn, Card, Spinner } from "../ui";
 
-const REFRESH_MS = 30_000;
+/** A long window goes through many stored files each time: it is read again when the view is opened, not on its own. */
+const refreshOf = (range: ObserveRange) => (OBSERVE_RANGES[range] <= OBSERVE_RANGES["1h"] ? 30_000 : false);
 const small = { margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 } as const;
 const row = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 12px" } as const;
 const rowButton = { display: "block", width: "100%", textAlign: "left", background: "none", border: 0, borderTop: "1px solid var(--c-bd)", padding: "10px 0", color: "inherit", font: "inherit", cursor: "pointer" } as const;
@@ -62,7 +63,7 @@ export function TracesPanel({ id, range, open, onOpen, onLogs }: { id: string; r
   const { t } = useI18n();
   const [q, setQ] = useState("");
   const [errors, setErrors] = useState(false);
-  const list = useQuery({ queryKey: ["observe-traces", id, range, q, errors], queryFn: () => api.getObserveTraces(id, { ...windowOf(range), q, errors }), refetchInterval: REFRESH_MS, enabled: !open });
+  const list = useQuery({ queryKey: ["observe-traces", id, range, q, errors], queryFn: () => api.getObserveTraces(id, { ...windowOf(range), q, errors }), refetchInterval: refreshOf(range), enabled: !open });
   if (open) return <TraceView id={id} trace={open} onBack={() => onOpen(null)} onLogs={() => onLogs(open.id)} />;
   const d = list.data;
   return (
@@ -152,7 +153,9 @@ export function LogsPanel({ id, range, trace, onTrace, onClearTrace }: { id: str
   const [least, setLeast] = useState<LogLevel>("trace");
   const [openAt, setOpenAt] = useState<string | null>(null);
   const levels = least === "trace" ? [] : LOG_LEVELS.slice(LOG_LEVELS.indexOf(least));
-  const logs = useQuery({ queryKey: ["observe-logs", id, range, q, least, trace], queryFn: () => api.getObserveLogs(id, { ...windowOf(range), q, levels, trace }), refetchInterval: REFRESH_MS });
+  const logs = useQuery({ queryKey: ["observe-logs", id, range, q, least, trace], queryFn: () => api.getObserveLogs(id, { ...windowOf(range), q, levels, trace }), refetchInterval: refreshOf(range) });
+  // a line keeps its key when newer ones arrive above it: equal lines are counted from the oldest
+  const keys = lineKeys(logs.data?.lines ?? []);
   return (
     <Card style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={row}>
@@ -163,7 +166,7 @@ export function LogsPanel({ id, range, trace, onTrace, onClearTrace }: { id: str
       <Result query={logs} empty={logs.data && !logs.data.lines.length ? t("observe.noLogs") : null}>
         <div>
           {logs.data?.lines.map((l, i) => {
-            const key = `${l.at}-${i}`;
+            const key = keys[i]!;
             const open = openAt === key;
             return (
               <div key={key}>
@@ -193,7 +196,7 @@ export function LogsPanel({ id, range, trace, onTrace, onClearTrace }: { id: str
 export function MetricsPanel({ id, range }: { id: string; range: ObserveRange }) {
   const t = useT();
   const [picked, setPicked] = useState("");
-  const data = useQuery({ queryKey: ["observe-metrics", id, range, picked], queryFn: () => api.getObserveMetrics(id, { ...windowOf(range), name: picked || undefined }), refetchInterval: REFRESH_MS, placeholderData: (before) => before });
+  const data = useQuery({ queryKey: ["observe-metrics", id, range, picked], queryFn: () => api.getObserveMetrics(id, { ...windowOf(range), name: picked || undefined }), refetchInterval: refreshOf(range), placeholderData: (before) => before });
   const names = data.data?.names ?? [];
   const metric = data.data?.metric?.name === picked ? data.data.metric : null;
   const unit = metric ? [/^\{.*\}$|^1$/.test(metric.unit) ? "" : metric.unit, metric.shows === "perSecond" ? "/s" : ""].join("") : "";

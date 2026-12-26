@@ -4,7 +4,7 @@ import { LOG_LEVELS } from "./otlp";
 export const RETENTION_MAX_DAYS = 90;
 export const UpdateObserveSchema = z.object({
   enabled: z.boolean(),
-  destinationId: z.string().min(1).max(64).describe("an S3 destination of the team"),
+  destinationId: z.string().min(1).max(64).optional().describe("an S3 destination of the team; left out, the one in use stays"),
   retentionDays: z.number().int().min(1).max(RETENTION_MAX_DAYS).default(7),
   maxMb: z.number().int().min(50).max(102_400).default(500).describe("the oldest data goes first when an app has more"),
 });

@@ -37,6 +37,7 @@
   "view_logs": "Loglar",
   "view_metrics": "Metrikler",
   "view_settings": "Ayarlar",
+  "refresh": "Yenile",
   "range": "Zaman aralığı",
   "range_15m": "Son 15 dakika",
   "range_1h": "Son 1 saat",

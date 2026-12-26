@@ -70,3 +70,12 @@ describe("injectableBuildArgs with build-time flags", () => {
     expect(r.flaggedOnly).toBe(false);
   });
 });
+
+describe("injectableBuildArgs and the telemetry of the running app", () => {
+  const OTEL = { OTEL_EXPORTER_OTLP_ENDPOINT: "https://hub.example.com/webhooks/otlp", OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf" };
+  it("keeps this hub's token out of the image, and passes what the app set itself", () => {
+    expect(injectableBuildArgs({ env: { API_URL: "x", ...OTEL, OTEL_EXPORTER_OTLP_HEADERS: "x-tugra-token=tok" } }).args).toEqual({ API_URL: "x" });
+    const own = { ...OTEL, OTEL_EXPORTER_OTLP_HEADERS: "api-key=abc" };
+    expect(injectableBuildArgs({ env: own }).args).toEqual(own);
+  });
+});

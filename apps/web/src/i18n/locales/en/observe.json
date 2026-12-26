@@ -37,6 +37,7 @@
   "view_logs": "Logs",
   "view_metrics": "Metrics",
   "view_settings": "Settings",
+  "refresh": "Refresh",
   "range": "Time range",
   "range_15m": "Last 15 minutes",
   "range_1h": "Last hour",

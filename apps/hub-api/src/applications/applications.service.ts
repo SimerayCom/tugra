@@ -191,7 +191,7 @@ import {
 import { COMPOSE_FILE_MARKER, composeFileNote, isAutoComposePath, parseComposeFileChoice } from "../deploy/compose-files";
 import { RenderedComposeReader } from "../deploy/compose-render";
 import { maskLogText, maskableValues } from "./log-mask";
-import { observeEnv } from "../observe/observe-env";
+import { observeEnv, secretValuesOf } from "../observe/observe-env";
 import { healthAnswerRecord, parseHealthAnswer } from "../deploy/health-answer";
 import { readRunSecrets, recordRunSecrets } from "./run-secrets";
 import { storedDeploymentText } from "./deployment-log-mask";
@@ -7672,7 +7672,7 @@ export class ApplicationsService {
 
   /** Remember the secret values a container is about to be started with, for the log mask (run-secrets.ts). A failure never stops the run. */
   private async rememberRunSecrets(app: Application, spec: AppSpec): Promise<void> {
-    const values = [...Object.values(spec.env ?? {}), ...Object.values(spec.buildArgs ?? {}), ...Object.values(spec.buildSecrets ?? {}), spec.gitToken, spec.registryAuth?.token, spec.registryPush?.auth.token];
+    const values = [...secretValuesOf(spec.env ?? {}), ...Object.values(spec.buildArgs ?? {}), ...Object.values(spec.buildSecrets ?? {}), spec.gitToken, spec.registryAuth?.token, spec.registryPush?.auth.token];
     await recordRunSecrets(this.prisma, this.crypto, app, values).catch((e: unknown) =>
       this.logger.warn(`app ${app.id}: the values to hide in its logs could not be recorded (${e instanceof Error ? e.name : "error"})`),
     );

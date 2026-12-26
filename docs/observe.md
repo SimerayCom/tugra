@@ -38,6 +38,8 @@ Set `OTEL_SERVICE_NAME` when an app has more than one service. Without it the da
 
 - Compressed files under `tugra-observe/` in the bucket, one per app, signal and few minutes. If the destination encrypts backups, these files are encrypted with the same key.
 - The oldest data is deleted when the days or the MB you chose are reached. When you delete an app, its files are deleted too. When you delete the destination in Tugra, the files stay in the bucket.
+- When you choose another destination, new data goes there. What is in the old one is still shown and still deleted in time, as long as Tugra can reach it.
+- When the store cannot be reached for long, Tugra gives up what waits in memory for that app rather than refuse data of other apps. The *Observe* tab says that storing fails.
 - The values of the app's variables, passwords in addresses, bearer tokens, and fields with a name like `password` or `cookie` are hidden before anything is stored. A secret your app writes in another form (encoded, or split) cannot be recognised, so do not record secrets in the first place.
 
 ## Limits
@@ -45,6 +47,7 @@ Set `OTEL_SERVICE_NAME` when an app has more than one service. Without it the da
 - OTLP over HTTP, as protobuf or JSON, plain or gzip. gRPC is not supported.
 - One request can have 4 MB, and one app can send 30 MB a minute. The hub answers `429` or `503` beyond that and SDKs send again.
 - New data waits up to five minutes in the hub's memory before it is written. You see it at once, a normal restart writes it, a crash of the hub loses it.
+- Views of up to an hour are read again every 30 seconds, longer ones when you select **Refresh**.
 - One view covers up to 24 hours. When there is more data than a view reads, it says how far back it goes.
 
 ## Who can see it

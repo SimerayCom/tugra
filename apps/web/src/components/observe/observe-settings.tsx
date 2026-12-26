@@ -33,10 +33,10 @@ export function ObserveSetup({ app, settings }: { app: Application; settings: Ob
   const mbOk = Number.isInteger(Number(mb)) && Number(mb) >= 50 && Number(mb) <= 102_400;
   const save = useMutation({
     mutationFn: (enabled: boolean) => {
-      // turning it off never waits for a valid form
+      // turning it off never waits for a valid form, and works after the destination was deleted
       const input: ObserveInput = enabled
         ? { enabled, destinationId, retentionDays: Number(days), maxMb: Number(mb) }
-        : { enabled, destinationId: settings.destinationId ?? destinationId, retentionDays: settings.retentionDays, maxMb: settings.maxMb };
+        : { enabled, retentionDays: settings.retentionDays, maxMb: settings.maxMb };
       return api.setObserve(app.id, input);
     },
     onSuccess: (view) => {
