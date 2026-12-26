@@ -20,12 +20,15 @@ function make(o: { reads?: string[]; trial?: string; keep?: string; undo?: strin
     return { exitCode: 0, output };
   });
   const prisma = {
-    server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", publicIp: "203.0.113.10", publicIpv6: "2001:db8::10" }) },
+    server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", publicIp: "203.0.113.10", publicIpv6: "2001:db8::10", reportedIps: ["10.0.0.5", "172.17.0.1"] }) },
     backupDestination: { findMany: jest.fn().mockResolvedValue(o.dests ?? []) },
   };
   const access = { requirePermission: o.denied ? jest.fn().mockRejectedValue(new ForbiddenException()) : jest.fn().mockResolvedValue(undefined) };
   const audit = { log: jest.fn(async (e: { action: string }) => void order.push(`audit:${e.action}`)) };
-  const dns = { resolve4: jest.fn(async (h: string) => o.dns?.[h] ?? []), resolve6: jest.fn().mockRejectedValue(new Error("SERVFAIL")) };
+  const dns = { resolve4: jest.fn(async (h: string) => o.dns?.[h] ?? []), resolve6: jest.fn(async (h: string) => {
+      if (h === "broken.example.com") throw new Error("SERVFAIL");
+      return [];
+    }) };
   const ws = { supportsOp: () => false, agentSupports: () => false, sendOp: jest.fn(), sendCommand };
   return { svc: new SshKexService(prisma as never, access as never, audit as never, ws as never, dns as never), sendCommand, access, order };
 }
@@ -41,7 +44,7 @@ describe("SshKexService", () => {
       trialEndsAt: null,
       blocker: null,
       logins: [{ user: "root", address: "198.51.100.4", count: 3 }],
-      sftpDestinations: { names: [], others: 0 },
+      sftpDestinations: { names: [], others: 0, unknown: 0 },
     });
     expect(t.access.requirePermission).toHaveBeenCalledWith("u1", "t1", "servers:ops");
     expect(t.order).toEqual(["ssh.kex-read"]);
@@ -94,10 +97,22 @@ describe("SshKexService", () => {
       ],
     });
     const v = await t.svc.read("u1", "s1");
-    expect(v.sftpDestinations).toEqual({ names: ["by-ip", "by-ipv6"], others: 1 });
+    expect(v.sftpDestinations).toEqual({ names: ["by-ip", "by-ipv6"], others: 1, unknown: 0 });
     expect(v.blocker).toBe("tugra_sftp");
     await expect(t.svc.trial("u1", "s1")).rejects.toThrow(/SFTP/);
     expect(t.order).not.toContain("ssh.kex-trial");
+  });
+
+  it("a private address names this server within its team only, a Docker bridge address never, and a failed lookup is said", async () => {
+    const t = make({
+      dests: [
+        { name: "private", teamId: "t1", sftpHost: "10.0.0.5", sftpPort: 22 },
+        { name: "same-private-elsewhere", teamId: "t2", sftpHost: "10.0.0.5", sftpPort: 22 },
+        { name: "bridge", teamId: "t1", sftpHost: "172.17.0.1", sftpPort: 22 },
+        { name: "broken", teamId: "t1", sftpHost: "broken.example.com", sftpPort: 22 },
+      ],
+    });
+    expect((await t.svc.read("u1", "s1")).sftpDestinations).toEqual({ names: ["private"], others: 0, unknown: 1 });
   });
 
   it("a trial the server took back is an error with its reason; no answer is not a success", async () => {

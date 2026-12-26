@@ -5,6 +5,8 @@ import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { DnsLookupService } from "../dns/dns-lookup.service";
+import { isDockerBridgeV4, isLoopbackIp, normalizeIp } from "../common/observed-ip";
+import { isPrivateAddress } from "../importer/server-match";
 import { sendFixed, type FixedOp } from "./fixed-ops";
 import { parseHostExec } from "./patch-script";
 import { PQ_KEX, parseSshKexKeep, parseSshKexRead, parseSshKexTrial, parseSshKexUndo, type SshKexRead, type SshKexTrialCode } from "./ssh-kex-script";
@@ -29,6 +31,7 @@ interface ServerRow {
   teamId: string;
   publicIp: string | null;
   publicIpv6: string | null;
+  reportedIps: string[];
 }
 
 /**
@@ -76,7 +79,7 @@ export class SshKexService {
     const server = await this.requireServer(userId, serverId);
     await this.audit.log({ actor: userId, action: "server.ssh_kex.undo", target: serverId });
     const res = parseSshKexUndo(await this.run(serverId, "ssh.kex-undo"));
-    if (res === "reload_failed") throw new ConflictException("Tugra's setting was removed, but sshd refuses the rest of the server's configuration, so it was not reloaded — run `sshd -t` on the server");
+    if (res === "reload_failed") throw new ConflictException("Tugra's setting was removed, but sshd refuses the rest of the server's configuration, so it was not reloaded — run `sshd -t` on the server, correct what it names and undo again");
     if (!res) throw new ServiceUnavailableException("the server did not say how it ended — check again");
     return this.view(server);
   }
@@ -98,31 +101,42 @@ export class SshKexService {
     return r.output;
   }
 
-  /** SFTP destinations of any team whose host is this server and whose port is its sshd's (an SFTP container on another port is not concerned). */
+  /**
+   * SFTP destinations of any team whose host is this server and whose port is its sshd's (an SFTP container on another port is not concerned).
+   * A private address says which server only within the team. A name that cannot be looked up is counted, not taken for another server.
+   */
   private async sftpOn(server: ServerRow, ports: number[]): Promise<SshKexView["sftpDestinations"]> {
-    const mine = new Set([server.publicIp, server.publicIpv6].filter((x): x is string => !!x).map((x) => x.toLowerCase()));
+    const known = [server.publicIp ?? "", server.publicIpv6 ?? "", ...server.reportedIps].map(normalizeIp);
+    const mine = new Set(known.filter((ip) => isIP(ip) !== 0 && !isLoopbackIp(ip) && !isDockerBridgeV4(ip)).map((ip) => ip.toLowerCase()));
     const rows = await this.prisma.backupDestination.findMany({ where: { type: "SFTP" }, select: { name: true, teamId: true, sftpHost: true, sftpPort: true } });
     const onPort = rows.filter((d) => !!d.sftpHost && (ports.length === 0 || ports.includes(d.sftpPort ?? 22)));
-    const byHost = new Map<string, Promise<boolean>>();
-    const here = (host: string): Promise<boolean> => {
-      let p = byHost.get(host);
-      if (!p) byHost.set(host, (p = this.addresses(host).then((ips) => ips.some((ip) => mine.has(ip.toLowerCase())))));
-      return p;
-    };
-    const hits = (await Promise.all(onPort.map(async (d) => ((await here(d.sftpHost as string)) ? [d] : [])))).flat();
-    const own = hits.filter((d) => d.teamId === server.teamId);
-    return { names: own.map((d) => d.name).sort(), others: hits.length - own.length };
+    const hosts = [...new Set(onPort.map((d) => d.sftpHost as string))];
+    const looked = new Map(await Promise.all(hosts.map(async (h) => [h, await this.addresses(h)] as const)));
+    const out: SshKexView["sftpDestinations"] = { names: [], others: 0, unknown: 0 };
+    for (const d of onPort) {
+      const own = d.teamId === server.teamId;
+      const { ips, failed } = looked.get(d.sftpHost as string) ?? { ips: [], failed: true };
+      if (ips.some((ip) => mine.has(ip) && (own || !isPrivateAddress(ip)))) {
+        if (own) out.names.push(d.name);
+        else out.others++;
+      } else if (failed) out.unknown++;
+    }
+    out.names.sort();
+    return out;
   }
 
-  private async addresses(host: string): Promise<string[]> {
+  private async addresses(host: string): Promise<{ ips: string[]; failed: boolean }> {
     const h = host.replace(/^\[|\]$/g, "");
-    if (isIP(h)) return [h];
-    const all = await Promise.all([this.dns.resolve4(h).catch(() => []), this.dns.resolve6(h).catch(() => [])]);
-    return all.flat();
+    if (isIP(h)) return { ips: [normalizeIp(h).toLowerCase()], failed: false };
+    const all = await Promise.allSettled([this.dns.resolve4(h), this.dns.resolve6(h)]);
+    return {
+      ips: all.flatMap((r) => (r.status === "fulfilled" ? r.value.map((ip) => normalizeIp(ip).toLowerCase()) : [])),
+      failed: all.some((r) => r.status === "rejected"),
+    };
   }
 
   private async requireServer(userId: string, serverId: string): Promise<ServerRow> {
-    const server = await this.prisma.server.findUnique({ where: { id: serverId }, select: { id: true, teamId: true, publicIp: true, publicIpv6: true } });
+    const server = await this.prisma.server.findUnique({ where: { id: serverId }, select: { id: true, teamId: true, publicIp: true, publicIpv6: true, reportedIps: true } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "servers:ops");
     return server;

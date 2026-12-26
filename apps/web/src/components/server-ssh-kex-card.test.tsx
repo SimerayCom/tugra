@@ -20,7 +20,7 @@ const view = (over: Partial<SshKexView> = {}): SshKexView => ({
   trialEndsAt: null,
   blocker: null,
   logins: [{ user: "root", address: "198.51.100.4", count: 3 }],
-  sftpDestinations: { names: [], others: 0 },
+  sftpDestinations: { names: [], others: 0, unknown: 0 },
   ...over,
 });
 const trialView = (over: Partial<SshKexView> = {}) => view({ state: "trial", drops: [], trialEndsAt: new Date(Date.now() + 900_000).toISOString(), ...over });
@@ -91,16 +91,30 @@ describe("post-quantum SSH only card", () => {
     expect(button(texts.undo)).toBeTruthy();
   });
 
-  it("a trial whose timer is gone says that the server will not go back by itself", async () => {
+  it("a trial whose timer is gone says so", async () => {
     await check(trialView({ trialEndsAt: null }));
     expect(screen.getByText(texts.trialNoTimer)).toBeTruthy();
   });
 
   it("Tugra's own SFTP backups on this server: no trial, and which destinations", async () => {
-    await check(view({ blocker: "tugra_sftp", sftpDestinations: { names: ["nightly"], others: 2 } }));
+    await check(view({ blocker: "tugra_sftp", sftpDestinations: { names: ["nightly"], others: 2, unknown: 0 } }));
     expect(button(texts.trial)).toBeNull();
     expect(screen.getByText("nightly")).toBeTruthy();
     expect(screen.getByText("2 more, of other teams")).toBeTruthy();
+  });
+
+  it("destinations that could not be looked up are said, and do not stop the trial", async () => {
+    await check(view({ sftpDestinations: { names: [], others: 0, unknown: 2 } }));
+    expect(screen.getByText(texts.sftpUnknown.replace("{count}", "2"))).toBeTruthy();
+    expect(button(texts.trial)).toBeTruthy();
+  });
+
+  it("a trial that started although its answer was lost is shown after the error", async () => {
+    vi.spyOn(api, "startServerSshKexTrial").mockRejectedValue(new Error("lost"));
+    await check(view());
+    vi.spyOn(api, "getServerSshKex").mockResolvedValue(trialView());
+    fireEvent.click(button(texts.trial)!);
+    await waitFor(() => expect(button(texts.keep)).toBeTruthy());
   });
 
   it("a trial the server took back shows the reason and leaves the button", async () => {

@@ -978,7 +978,7 @@ export interface SshKexView {
   trialEndsAt: string | null;
   blocker: "no_sshd" | "no_systemd" | "no_include" | "unsupported" | "tugra_sftp" | null;
   logins: Array<{ user: string; address: string; count: number }> | null;
-  sftpDestinations: { names: string[]; others: number };
+  sftpDestinations: { names: string[]; others: number; unknown: number };
 }
 export type RebootRequest = { mode: "now"; confirmName: string } | { mode: "scheduled"; at: string; confirmName: string };
 

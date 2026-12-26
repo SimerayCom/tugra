@@ -50236,6 +50236,7 @@ export interface operations {
                         sftpDestinations: {
                             names: string[];
                             others: number;
+                            unknown: number;
                         };
                     };
                 };
@@ -50320,6 +50321,7 @@ export interface operations {
                         sftpDestinations: {
                             names: string[];
                             others: number;
+                            unknown: number;
                         };
                     };
                 };
@@ -50404,6 +50406,7 @@ export interface operations {
                         sftpDestinations: {
                             names: string[];
                             others: number;
+                            unknown: number;
                         };
                     };
                 };
@@ -50488,6 +50491,7 @@ export interface operations {
                         sftpDestinations: {
                             names: string[];
                             others: number;
+                            unknown: number;
                         };
                     };
                 };

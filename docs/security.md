@@ -230,8 +230,9 @@ only* makes a server's sshd accept nothing else. It is off until you turn it on,
 
 1. **Check this server** reads what sshd offers now, what would stay and go, and who logged in over SSH in the last 30 days, as far as the
    server's journal goes.
-2. **Start a 15-minute trial** writes one file, `/etc/ssh/sshd_config.d/00-tugra-kex.conf`, and reloads sshd. Before the reload a timer on
-   the server itself is armed that takes the file away again, so losing the connection to the hub does not lock you out. When sshd refuses the
+2. **Start a 15-minute trial** writes one file, `/etc/ssh/sshd_config.d/00-tugra-kex.conf`, and reloads sshd. Before that the
+   server itself is set up to take the file away again: a timer after 15 minutes, and a unit at boot if it restarts meanwhile. Losing the
+   connection to the hub does not lock you out. When sshd refuses the
    file, another line of its configuration wins, or a test connection from the server to itself no longer gets through, the setting is taken
    back at once.
 3. Connect with every machine and tool that uses the server, then **Keep it** or **Undo**. Undo works at any later time: it removes the file
@@ -243,7 +244,6 @@ What to know before the trial:
 - OpenSSH 8.9 or newer and PuTTY 0.78 or newer can connect. Older clients cannot, nor can tools whose own SSH library lacks these key
   exchanges. libssh2 up to 1.11.1 is one of those, and `curl` often uses it for `sftp://`.
 - Tugra's SFTP backups use such a client. The trial is refused while an SFTP backup destination in Tugra points at this server's sshd.
-- If the server restarts during a trial, its timer is gone and the setting stays until you keep or undo it. The card says so.
 - Open sessions stay open. Tugra's agent does not use SSH.
 
 The SSH connections Tugra itself opens (Git over SSH, for example) keep OpenSSH's defaults: they use a hybrid key exchange when the other side

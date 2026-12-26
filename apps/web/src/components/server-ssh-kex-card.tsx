@@ -45,9 +45,9 @@ export function ServerSshKexCard({ id, canWrite, online = true }: { id: string; 
     qc.setQueryData(SSH_KEX_QUERY_KEY(id), v);
     toast(t(key), "success");
   };
-  const trial = useMutation({ mutationFn: () => api.startServerSshKexTrial(id), onSuccess: onDone("sshKex.done.trial") });
+  const trial = useMutation({ mutationFn: () => api.startServerSshKexTrial(id), onSuccess: onDone("sshKex.done.trial"), onError: () => q.refetch() });
   const keep = useMutation({ mutationFn: () => api.keepServerSshKex(id), onSuccess: onDone("sshKex.done.keep"), onError: () => q.refetch() });
-  const undo = useMutation({ mutationFn: () => api.undoServerSshKex(id), onSuccess: onDone("sshKex.done.undo") });
+  const undo = useMutation({ mutationFn: () => api.undoServerSshKex(id), onSuccess: onDone("sshKex.done.undo"), onError: () => q.refetch() });
   const busy = trial.isPending || keep.isPending || undo.isPending;
   const start = (m: typeof trial) => {
     for (const x of [trial, keep, undo]) x.reset();
@@ -93,6 +93,7 @@ export function ServerSshKexCard({ id, canWrite, online = true }: { id: string; 
             <li>{t("sshKex.clientsCoolify")}</li>
           </ul>
           <Logins v={v} />
+          {v.sftpDestinations.unknown > 0 && <p style={{ ...text, color: "var(--c-am)" }}>{t("sshKex.sftpUnknown", { count: v.sftpDestinations.unknown })}</p>}
           <p style={text}>{t("sshKex.trialHow")}</p>
           <Btn icon={FlaskConical} loading={trial.isPending} disabled={off} onClick={() => start(trial)}>{t("sshKex.trial")}</Btn>
         </>
