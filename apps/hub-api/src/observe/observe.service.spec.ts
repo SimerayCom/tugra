@@ -78,9 +78,10 @@ const spans = (n: number, at = NOW, name = "GET /") =>
 const logs = (texts: string[], at = NOW) => Buffer.from(JSON.stringify({ resourceLogs: [{ scopeLogs: [{ logRecords: texts.map((m) => ({ timeUnixNano: `${at}000000`, severityNumber: 9, body: { stringValue: m } })) }] }] }));
 const WINDOW = { from: NOW - DAY / 2, to: NOW + 1000 };
 
-/** Lets writes that were started without waiting finish. */
-const settle = async () => {
-  for (let i = 0; i < 20; i++) await new Promise((go) => setImmediate(go));
+/** Waits for the writes that were started without waiting for them. */
+const settle = async (svc: ObserveService) => {
+  const { waiting } = svc as unknown as { waiting: Map<string, { busy: Promise<void> | null }> };
+  await Promise.all([...waiting.values()].map((w) => w.busy));
 };
 
 afterEach(() => jest.restoreAllMocks());
@@ -114,7 +115,7 @@ describe("ObserveService: keeping data", () => {
     expect(d.put).not.toHaveBeenCalled();
     expect((await d.svc.logs("u1", "app1", WINDOW, {})).lines.map((l) => l.message)).toEqual([`login with ${MASK}`]);
     await d.svc.tick(NOW + 5 * 60_000);
-    await settle();
+    await settle(d.svc);
     const [chunk] = [...d.chunks.values()];
     expect(chunk).toMatchObject({ appId: "app1", signal: "logs", items: 1, destinationId: "d1" });
     expect(chunk!.key).toMatch(/^tugra-observe\/app1\/logs\/2026-12-26\/\d+-[0-9a-f-]{36}\.jsonl\.gz$/);
@@ -129,12 +130,12 @@ describe("ObserveService: keeping data", () => {
     await d.svc.ingest(d.sender, "traces", true, spans(2), NOW);
     d.put.mockRejectedValueOnce(new S3Error(503, "SlowDown"));
     await d.svc.tick(NOW + 5 * 60_000);
-    await settle();
+    await settle(d.svc);
     expect(d.chunks.size).toBe(0);
     expect(d.settings()!.error).toBe("the object store answered 503 (SlowDown)");
     expect((await d.svc.traces("u1", "app1", WINDOW, {})).count).toBe(2);
     await d.svc.tick(NOW + 6 * 60_000);
-    await settle();
+    await settle(d.svc);
     expect(d.chunks.size).toBe(1);
     expect(d.put.mock.calls[0]![1]).toBe(d.put.mock.calls[1]![1]);
     expect(d.settings()!.error).toBeNull();
@@ -146,7 +147,7 @@ describe("ObserveService: keeping data", () => {
     const files = d.prisma.observeChunk.findMany.getMockImplementation()!;
     d.prisma.observeChunk.findMany.mockImplementationOnce(async (q) => {
       await d.svc.tick(NOW + 5 * 60_000); // written between the two reads
-      await settle();
+      await settle(d.svc);
       return files(q);
     });
     const got = await d.svc.traces("u1", "app1", WINDOW, {});
@@ -172,10 +173,10 @@ describe("ObserveService: keeping data", () => {
     await d.svc.ingest(d.sender, "traces", true, spans(1), NOW);
     d.put.mockRejectedValueOnce(new S3Error(403, "AccessDenied"));
     await d.svc.tick(NOW + 5 * 60_000);
-    await settle();
+    await settle(d.svc);
     await d.svc.update("u1", "app1", { enabled: true, destinationId: "d2", retentionDays: 7, maxMb: 500 });
     await d.svc.tick(NOW + 6 * 60_000);
-    await settle();
+    await settle(d.svc);
     expect([...d.chunks.values()].map((c) => c.destinationId)).toEqual(["d2"]);
   });
 
@@ -187,8 +188,7 @@ describe("ObserveService: keeping data", () => {
     d.put.mockRejectedValue(new S3Error(403, "AccessDenied"));
     for (let i = 0; i < 12; i++) {
       await d.svc.ingest({ appId: `bad${i}`, name: "bad" }, "logs", true, big, NOW);
-      while (d.put.mock.calls.length <= i) await settle(); // packed in another thread first
-      await settle();
+      await settle(d.svc);
     }
     await expect(d.svc.ingest(d.sender, "logs", true, logs(["still taken"]), NOW)).resolves.toBeUndefined();
   });
@@ -198,8 +198,7 @@ describe("ObserveService: keeping data", () => {
     await d.svc.ingest(d.sender, "traces", true, spans(1), NOW);
     d.put.mockRejectedValue(new S3Error(403, "AccessDenied"));
     await d.svc.update("u1", "app1", { enabled: false, retentionDays: 7, maxMb: 500 });
-    while (!d.put.mock.calls.length) await settle(); // packed in another thread first
-    await settle();
+    await settle(d.svc);
     expect((await d.svc.traces("u1", "app1", WINDOW, {})).count).toBe(0);
   });
 
@@ -298,7 +297,7 @@ describe("ObserveService: reading", () => {
     for (let i = 0; i < 12; i++) {
       await d.svc.ingest(d.sender, "logs", true, logs(Array.from({ length: 200 }, (_, n) => `line ${i}-${n}`), NOW - i * 60_000), NOW);
       await d.svc.tick(NOW + 5 * 60_000);
-      await settle();
+      await settle(d.svc);
     }
     expect(d.chunks.size).toBe(12);
     const got = await d.svc.logs("u1", "app1", WINDOW, {});
@@ -314,7 +313,7 @@ describe("ObserveService: reading", () => {
     const d = setup();
     await d.svc.ingest(d.sender, "traces", true, spans(1), NOW);
     await d.svc.tick(NOW + 5 * 60_000);
-    await settle();
+    await settle(d.svc);
     d.files.clear();
     expect(await d.svc.traces("u1", "app1", WINDOW, {})).toMatchObject({ count: 0, partial: true });
   });
@@ -325,12 +324,12 @@ describe("ObserveService: a destination that was replaced", () => {
     const d = setup();
     await d.svc.ingest(d.sender, "logs", true, logs(["in the old one"], NOW - 1000), NOW);
     await d.svc.tick(NOW + 5 * 60_000);
-    await settle();
+    await settle(d.svc);
     d.dests.add("d2");
     await d.svc.update("u1", "app1", { enabled: true, destinationId: "d2", retentionDays: 7, maxMb: 500 });
     await d.svc.ingest(d.sender, "logs", true, logs(["in the new one"]), NOW);
     await d.svc.tick(NOW + 5 * 60_000);
-    await settle();
+    await settle(d.svc);
     const old = [...d.chunks.values()].find((c) => c.destinationId === "d1")!.key;
     if (how === "deleted") d.dests.delete("d1");
     else {
@@ -349,7 +348,7 @@ describe("ObserveService: a destination that was replaced", () => {
     const d = setup();
     await d.svc.ingest(d.sender, "logs", true, logs(["x"]), NOW);
     await d.svc.tick(NOW + 5 * 60_000);
-    await settle();
+    await settle(d.svc);
     d.get.mockRejectedValue(new S3Error(403, "AccessDenied"));
     await expect(d.svc.logs("u1", "app1", WINDOW, {})).rejects.toThrow(BadGatewayException);
   });
