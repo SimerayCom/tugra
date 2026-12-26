@@ -405,7 +405,7 @@ describe("server detail feedback", () => {
     stubs.fns.checkUpdates = async () => pkgInfo({ count: 0, packages: [] });
     mount();
     const line = await screen.findByTestId("patch-last-check");
-    expect(line.textContent).toMatch(/Last checked .*: 4 update\(s\) available, 1 of them security updates\. A reboot is pending\./);
+    expect(line.textContent).toMatch(/Last checked .*: 4 updates available, 1 of them security updates\. A reboot is pending\./);
     await clickCheck();
     await waitFor(() => expect(screen.queryByTestId("patch-last-check")).toBeNull());
   });
@@ -486,7 +486,7 @@ describe("server detail feedback", () => {
     await clickCheck();
     expect(await screen.findByText("docker-ce")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Update all" }));
-    await waitFor(() => expect(toastTexts()).toContain("2 package(s) updated — the server is up to date."));
+    await waitFor(() => expect(toastTexts()).toContain("2 packages updated — the server is up to date."));
     await waitFor(() => expect(toastTexts()).toContain("Updates applied — a reboot is required to finish them."));
     expect(calls).toBe(2); // no manual second click
     expect(screen.queryByText("docker-ce")).toBeNull();
@@ -545,7 +545,7 @@ describe("server detail feedback", () => {
     mount();
     await clickCheck();
     fireEvent.click((await screen.findAllByRole("button", { name: "Update" }))[0]);
-    await waitFor(() => expect(toastTexts()).toContain("curl updated — 1 package(s) still pending."));
+    await waitFor(() => expect(toastTexts()).toContain("curl updated — 1 package still pending."));
     expect(screen.queryByText("curl")).toBeNull();
     expect(screen.getByText("openssl")).toBeInTheDocument();
   });
@@ -577,7 +577,7 @@ describe("server detail feedback", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Update all" }));
     expect(await screen.findByText(/reconnecting/)).toBeInTheDocument();
     expect(screen.queryByText("docker-ce")).toBeNull(); // stale rows are not shown while waiting
-    await waitFor(() => expect(toastTexts()).toContain("2 package(s) updated. The agent restarted during the update and is back online — the server is up to date."));
+    await waitFor(() => expect(toastTexts()).toContain("2 packages updated. The agent restarted during the update and is back online — the server is up to date."));
     expect(screen.getByText("Your server is up to date.")).toBeInTheDocument();
     expect(downChecks).toBe(3);
     expect(toasts.filter((x) => x.type === "error")).toHaveLength(0);
@@ -624,7 +624,7 @@ describe("server detail feedback", () => {
     mount();
     await clickCheck();
     fireEvent.click(await screen.findByRole("button", { name: "Update all" }));
-    await waitFor(() => expect(toasts.some((x) => x.type === "error" && /did not finish cleanly — 1 package\(s\) updated, 1 still pending/.test(x.message))).toBe(true));
+    await waitFor(() => expect(toasts.some((x) => x.type === "error" && /did not finish cleanly — 1 package updated, 1 still pending/.test(x.message))).toBe(true));
     expect(toastTexts()).not.toContain("Updates applied");
   });
 
@@ -708,7 +708,7 @@ describe("server patching: Ubuntu phased updates", () => {
     mount();
     await clickCheck();
     fireEvent.click(await within(await screen.findByTestId("phased-updates")).findByRole("button", { name: "Install now" }));
-    await waitFor(() => expect(toastTexts()).toContain("snapd updated — 1 package(s) still pending."));
+    await waitFor(() => expect(toastTexts()).toContain("snapd updated — 1 package still pending."));
     expect(upgradePhased).toHaveBeenCalledWith("s1", "snapd");
     expect(upgradeOne).not.toHaveBeenCalled();
     expect(upgradeAll).not.toHaveBeenCalled();
@@ -1042,7 +1042,7 @@ describe("server patching: update without restarting Docker", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Update (keep apps running)" }));
     await waitFor(() => expect(upgradeAll).toHaveBeenCalledWith("s1", "except-engine"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() => expect(toastTexts()).toContain("1 package(s) updated. 2 container engine package(s) were left alone so your apps kept running."));
+    await waitFor(() => expect(toastTexts()).toContain("1 package updated. Container engine packages left alone so your apps kept running: 2."));
     expect(toasts.some((x) => x.type === "error")).toBe(false);
   });
 

@@ -154,7 +154,7 @@
   "bulkTab": "Add many",
   "provisionTab": "Provision from cloud",
   "bulkNames": "Server names (one per line)",
-  "bulkNamesHint": "{n} server(s) will be created — each gets its own install command.",
+  "bulkNamesHint": { "one": "{n} server will be created — it gets its own install command.", "other": "{n} servers will be created — each gets its own install command." },
   "bulkCreate": "Create {n} servers",
   "bulkCreated": "{n} servers created",
   "bulkCreatedHint": "Run each command on its server. Each shows Pending until its agent connects.",

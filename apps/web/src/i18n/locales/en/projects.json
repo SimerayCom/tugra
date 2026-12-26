@@ -19,7 +19,7 @@
   "renameEnvironment": "Rename environment",
   "cloneEnvironment": "Clone environment",
   "cloneEnvironmentHint": "Creates a new environment in this project with a copy of every app and database — configuration only, no data. Domains, host ports and webhooks reset, databases get fresh credentials, and nothing is deployed until you deploy it.",
-  "envCloned": "Environment cloned — {count} resource(s) copied. Deploy them when ready.",
+  "envCloned": { "one": "Environment cloned — {count} resource copied. Deploy it when ready.", "other": "Environment cloned — {count} resources copied. Deploy them when ready." },
   "envCloneFailed": "Some resources couldn't be cloned: {names}",
   "envCloneError": "Couldn't clone the environment.",
   "addEnvironment": "+ Add environment",

@@ -4,6 +4,7 @@ import path from "node:path";
 import backups from "./locales/en/backups.json";
 import destinations from "./locales/en/destinations.json";
 import settings from "./locales/en/settings.json";
+import { textAt } from "./text-at";
 
 const SRC = path.resolve(__dirname, "..");
 
@@ -46,7 +47,7 @@ describe("G3-A backup UI i18n coverage", () => {
       expect(source, k).toContain(`destinations.${k}`);
     }
     for (const k of NEW_SETTINGS) {
-      expect(typeof (settings as Record<string, unknown>)[k], k).toBe("string");
+      expect(typeof textAt(settings, k), k).toBe("string");
       expect(source, k).toContain(`settings.${k}`);
     }
   });

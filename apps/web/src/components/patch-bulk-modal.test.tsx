@@ -65,9 +65,9 @@ describe("PatchBulkModal", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Keep apps running/ }));
     expect(screen.getByText(/Docker restarts on every selected server/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Apply updates" }));
-    expect(await screen.findByText(/Docker restarts on 1 server\(s\), so every app/)).toBeInTheDocument();
+    expect(await screen.findByText(/Docker restarts on 1 server, so every app/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByText(/Docker restarts on 1 server\(s\), so every app/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Docker restarts on 1 server, so every app/)).toBeNull());
     expect(spy).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Apply updates" }));
     fireEvent.click(await screen.findByRole("button", { name: "Update and restart apps" }));
