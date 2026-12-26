@@ -8,7 +8,7 @@ import { buildStopList, UNRESOLVED_CHECK } from "../freeze.handler";
 import { freezeItemOf } from "../source-control/host-freeze-script";
 import { buildHostLoopScript, onlyFlags, wrapHostLoopCommand, type LoopHostInput, type LoopScriptStep } from "../source-control/host-loop-script";
 import { HostCommandError, type HostCommandInput, type RunHostCommandPort } from "./inventory-contract";
-import { dataItemsOfHost, serverRefOfItem, sourceHostsOf } from "./host-hosts";
+import { phaseItemsOfHost, serverRefOfItem, sourceHostsOf } from "./host-hosts";
 
 /**
  * Builds the commands the run facade mints for `kind: host-loop | inventory` (`POST /steps/:key/command`): the one script that
@@ -55,7 +55,7 @@ export class HostCommandService implements RunHostCommandPort {
           .map((s) => freezeItemOf(s));
         if (items.length) hosts.push({ ref, flags: [], freezeItems: items });
       } else {
-        const items = dataItemsOfHost(ref, snap);
+        const items = phaseItemsOfHost(phase as MigratorPhase, ref, snap);
         if (items.length) hosts.push({ ref, flags: [...migratorFlags(phase as MigratorPhase, run, snap), ...onlyFlags(items)], freezeItems: [] });
       }
     }

@@ -12,7 +12,7 @@ import type { DataSnapshot } from "./data-contract";
 import { migratorFlags, type MigratorPhase } from "./data-logic";
 
 export interface RunCommands {
-  /** The bootstrap with no flags (`--arms databases`, the migrator's default). */
+  /** The step's main command: the same text as `commands.run`. Never the bare bootstrap, whose default (`--arms databases`) leaves every volume out. */
   command: string;
   commands: { dryRun: string; run: string; resume: string };
 }
@@ -34,5 +34,5 @@ export function runCommandsFor(stepKey: StepKey, token: string, hubBase: string,
   if (!phase) return null;
   const bootstrap = buildMigrationCommand(token, hubBase); // validates the token and the base; `--certs` travels as a flag below
   const main = join(bootstrap, migratorFlags(phase, run, snap));
-  return { command: bootstrap, commands: { dryRun: join(bootstrap, migratorFlags("inspect", run, snap)), run: main, resume: main } };
+  return { command: main, commands: { dryRun: join(bootstrap, migratorFlags("inspect", run, snap)), run: main, resume: main } };
 }

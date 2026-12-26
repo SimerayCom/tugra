@@ -3,6 +3,7 @@ import type {
   MigrationRunApprovalBinding,
   MigrationRunExactImage,
   MigrationRunCheckStatus,
+  MigrationRunCommandResult,
   MigrationRunConfirmKind,
   MigrationRunCreateInput,
   MigrationRunEvent,
@@ -476,6 +477,21 @@ export function timerEndOf(na: { notBefore?: string | null; params?: MigrationRu
   const end = na.params?.windowEndsAt;
   if (typeof end === "string" && ISO_TIME_RE.test(end)) return end;
   return na.notBefore ?? stepNotBefore ?? null;
+}
+
+/**
+ * The migrator commands to show, each text once. A step often has the same text for several of them (the inspect phase only inspects, a
+ * re-run of the final copy resumes it): the same line under "Copy the data" would promise a copy that does not run. A hub older than the
+ * three commands sends only `command`; next to them it is never shown, because an old hub sends it without the flag that copies volumes.
+ */
+export function migratorCommandRows(r: Pick<MigrationRunCommandResult, "command" | "commands">): Array<{ id: "single" | "inspect" | "copy" | "resume"; text: string }> {
+  if (!r.commands) return [{ id: "single", text: r.command }];
+  const rows = [
+    { id: "inspect" as const, text: r.commands.dryRun },
+    { id: "copy" as const, text: r.commands.run },
+    { id: "resume" as const, text: r.commands.resume },
+  ];
+  return rows.filter((row, i) => rows.findIndex((x) => x.text === row.text) === i);
 }
 
 export function secondsUntil(iso: string | null | undefined, now: number): number | null {

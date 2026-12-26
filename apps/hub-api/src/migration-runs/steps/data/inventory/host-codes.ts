@@ -12,6 +12,7 @@ export const HOST_LOOP_CODES = {
   sourceRunning: "data-seed.source-running",
   stopMigrators: "data-seed.host-loop-stop-migrators",
   noHosts: "data.host-loop-no-hosts",
+  seedNoHost: "data-seed.host-loop-no-host",
   // per-host gate checks
   hostOk: "host-loop.host-ok",
   hostFailed: "host-loop.host-failed",

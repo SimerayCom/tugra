@@ -231,7 +231,8 @@ The migrator prints **one JSON line** on stdout (a scrubbed human log goes to st
 ```
 
 `ok:true` (exit 0) means every in-scope database is **restored or already-restored** — or nothing was in
-scope (`noTargets`) or it was a `--dry-run`, both of which restore nothing, so check `counts.restored` /
+scope (`noTargets`; a databases-only run does not look at volumes, so add `--arms all` when the data is in one)
+or it was a `--dry-run`, both of which restore nothing, so check `counts.restored` /
 `alreadyRestored` and the `dryRun` / `noTargets` flags before trusting exit 0. `ok:false` is either a
 **partial** run (exit 1 — some item `failed` / `skipped` / `unsupported` / `restore-unconfirmed`; the item
 is **not a crash**, just a database the one-click path couldn't move) or an **abort** (exits 2–6, 130 — see

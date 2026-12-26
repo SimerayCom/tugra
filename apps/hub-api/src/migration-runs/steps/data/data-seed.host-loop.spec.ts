@@ -164,6 +164,19 @@ describe("DATA_SEED with the coolify-host-loop runner", () => {
     expect(await handler.act(h.ctx, await handler.observe(h.ctx))).toMatchObject({ outcome: "fail", code: HOST_LOOP_CODES.noHosts, retryable: false });
   });
 
+  it("a data item the source did not place on a server is named by the dry-run and stops the step, instead of a wait no host can end", async () => {
+    const { handler, data, ctx, takeInventories } = build();
+    const lost = "volume:_:svcccccccccccccccccccccc:data";
+    data.snap.volumes = [...data.snap.volumes, volume(lost)];
+    takeInventories();
+    const h = ctx();
+    expect(await handler.dryRun(h.ctx)).toContainEqual({ code: HOST_LOOP_CODES.seedNoHost, level: "block", params: { count: 1, names: [lost] } });
+    expect(await handler.act(h.ctx, await handler.observe(h.ctx))).toMatchObject({ outcome: "fail", code: HOST_LOOP_CODES.seedNoHost, params: { count: 1, names: [lost] }, retryable: true });
+    // left out of the copy by the owner: nothing to place
+    data.snap.volumes = [volume(`volume:srv-a:${UDB}:data`), volume(lost, { excluded: true })];
+    expect(await handler.act(h.ctx, await handler.observe(h.ctx))).toMatchObject({ outcome: "wait", wait: { code: HOST_LOOP_CODES.seedRun } });
+  });
+
   it("the dry-run shows the loop plan and the cross-check findings as blocks/warnings", async () => {
     const { handler, ctx, takeInventories, reports } = build();
     takeInventories();

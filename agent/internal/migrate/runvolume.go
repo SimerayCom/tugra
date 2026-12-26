@@ -87,6 +87,20 @@ func selectVolumeTargets(all []Target, only stringList) []Target {
 	return out
 }
 
+// volumesLeftOut counts the volumes this migration would copy that a databases-only run does not look at.
+func volumesLeftOut(c *cli, all []Target) int {
+	if c.arms != "databases" {
+		return 0
+	}
+	n := 0
+	for _, tg := range selectVolumeTargets(all, c.only) {
+		if tg.VolumeIngest != "excluded" {
+			n++
+		}
+	}
+	return n
+}
+
 // partRawBytes is the part size this run uses: the hub policy (the hub enforces it), optionally pinned by --part-mib.
 func (v *volRunner) partRawBytes() (int, error) {
 	pol := v.policy.PartRawBytes
