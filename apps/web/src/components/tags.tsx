@@ -93,6 +93,8 @@ export function TagFilter({
         return (
           <button
             key={tag}
+            type="button"
+            aria-pressed={on}
             onClick={() => toggle(tag)}
             style={{
               ...chip,
@@ -110,6 +112,7 @@ export function TagFilter({
       })}
       {selected.length > 0 && (
         <button
+          type="button"
           onClick={() => onChange([])}
           style={{ background: "transparent", border: "none", color: "var(--c-lapis)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}
         >

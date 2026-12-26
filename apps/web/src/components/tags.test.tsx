@@ -15,6 +15,8 @@ describe("TagFilter", () => {
     expect(onChange).toHaveBeenCalledWith(["prod"]);
 
     rerender(<I18nProvider><TagFilter all={["prod", "api"]} selected={["prod"]} onChange={onChange} /></I18nProvider>);
+    expect(screen.getByRole("button", { name: "prod" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "api" })).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(screen.getByText("prod"));
     expect(onChange).toHaveBeenLastCalledWith([]);
   });

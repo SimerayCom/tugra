@@ -136,6 +136,47 @@ describe("ServerTable text filter", () => {
   });
 });
 
+describe("ServerTable tag filter", () => {
+  const tagged = [
+    mk({ id: "1", name: "alpha", tags: ["prod", "eu"] }),
+    mk({ id: "2", name: "bravo", tags: ["prod"] }),
+    mk({ id: "3", name: "charlie" }),
+  ];
+  const chip = (row: string, tag: string) =>
+    within([...document.querySelectorAll<HTMLElement>("tbody tr.row-link")].find((r) => r.querySelector("a")?.textContent === row)!).getByRole("button", { name: `Filter by tag ${tag}` });
+
+  it("a tag on a row narrows the list, a second one narrows it further, and a second click lets go", () => {
+    renderTable(tagged);
+    fireEvent.click(chip("bravo", "prod"));
+    expect(order()).toEqual(["alpha", "bravo"]);
+    expect(chip("alpha", "prod")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(chip("alpha", "eu"));
+    expect(order()).toEqual(["alpha"]);
+    fireEvent.click(chip("alpha", "eu"));
+    expect(order()).toEqual(["alpha", "bravo"]);
+  });
+
+  it("is cleared with the other filters, and shows no bar when no server has a tag", () => {
+    renderTable(tagged);
+    fireEvent.click(chip("bravo", "prod"));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "charlie" } });
+    expect(screen.getByText("No results")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(order()).toEqual(["alpha", "bravo", "charlie"]);
+    cleanup();
+    renderTable(fleet);
+    expect(screen.queryByText("Filter:")).toBeNull();
+  });
+
+  it("a tag that left the last server stops filtering", () => {
+    const { rerender } = renderTable(tagged);
+    fireEvent.click(chip("alpha", "eu"));
+    expect(order()).toEqual(["alpha"]);
+    rerender(<I18nProvider><ServerTable servers={tagged.map((x) => ({ ...x, tags: x.tags.filter((tag) => tag !== "eu") }))} teams={teams} /></I18nProvider>);
+    expect(order()).toEqual(["alpha", "bravo", "charlie"]);
+  });
+});
+
 describe("ServerTable select-all + accessible names", () => {
   it("every row checkbox is named after its server; header select-all toggles indeterminate/all (writable only)", () => {
     renderTable(fleet);
