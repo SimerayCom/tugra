@@ -139,6 +139,8 @@
     "updater-not-ready": "The update helper is not ready yet. Refresh it in Settings, or try again in a minute.",
     "error": "The new release could not be read. Try again.",
     "other": "The update did not start. Check again.",
+    "mustFinish": "The update did not start. Some of the work listed above cannot be stopped halfway. Wait until it ends.",
+    "restoreStarted": "The update did not start. Another restore began meanwhile. Check the list above.",
     "noRecord": "The update has started, but its report could not be saved."
   },
   "run": {

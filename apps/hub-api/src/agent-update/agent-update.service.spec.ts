@@ -331,6 +331,25 @@ describe("agent update while work is in flight", () => {
     expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "agent.update.force" }));
   });
 
+  it("force cuts a restore off only when it is named: one server, many, all outdated", async () => {
+    const restore = { ...run, kind: "restore" as const, id: "r1", label: "shop" };
+    const perms = new Map([["t1", new Set(["servers:manage"])]]);
+    const { svc, sendAgentUpdate, audit } = make({ server: s1, servers: [s1, s2], perms, inFlight: [run, restore], sent: true, roles: new Map([["t1", Role.OWNER]]) });
+    const err = await svc.updateOne("u1", "s1", true, ["other"]).catch((e) => e);
+    expect(err.getStatus()).toBe(409);
+    expect(err.getResponse()).toMatchObject({ code: "migration-active", inFlight: [run, restore] });
+    expect(sendAgentUpdate).not.toHaveBeenCalled();
+    for (const res of [await svc.updateFleet("u1", ["s1", "s2"], true), await svc.updateOutdated("u1", true)]) {
+      expect(res.results).toContainEqual({ serverId: "s1", status: "held", reason: "restore-running", inFlight: [run, restore] });
+      expect(res.results).toContainEqual({ serverId: "s2", status: "sent" });
+    }
+    expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "agent.update.force" }));
+    expect((await svc.updateOne("u1", "s1", true, ["r1"])).sent).toBe(1);
+    expect((await svc.updateFleet("u1", ["s1"], true, ["r1"])).sent).toBe(1);
+    expect((await svc.updateOutdated("u1", true, ["r1"])).held).toBe(0);
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "agent.update.force", target: "s1", meta: expect.objectContaining({ count: 2 }) }));
+  });
+
   it("single: force with nothing in flight is a plain update (no force audit)", async () => {
     const { svc, audit } = make({ server: s1, sent: true });
     await svc.updateOne("u1", "s1", true);

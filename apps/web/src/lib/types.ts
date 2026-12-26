@@ -315,6 +315,8 @@ export interface InFlightItem {
   teamId: string | null;
   /** ISO time the work started. */
   since: string;
+  /** Even a forced update waits for it. */
+  critical?: boolean;
 }
 /** An automatic update that is waiting for the hub to be idle: since when, and what it saw on the latest tick. */
 export interface InstanceUpdateHold {
@@ -1028,7 +1030,7 @@ export type BulkCapabilityResult =
 export interface AgentUpdateItem {
   serverId: string;
   status: "sent" | "offline" | "skipped" | "held"; // sent = dispatched; the new version shows once the agent reconnects; held = work is in flight on that server
-  reason?: string; // skip reason: already-current | no-digest-for-arch | capability-not-granted | not-permitted; held reason: migration-active | force-not-permitted
+  reason?: string; // skip reason: already-current | no-digest-for-arch | capability-not-granted | not-permitted; held reason: migration-active | force-not-permitted | restore-running (a forced update, and a restore nobody named)
   inFlight?: InFlightItem[]; // held: what is running on the server
 }
 /** How many remote agents run an older version than the hub (the "3/24 agents" notice). */

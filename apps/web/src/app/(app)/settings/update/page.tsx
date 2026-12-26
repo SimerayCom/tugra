@@ -8,7 +8,7 @@ import { api, ApiError } from "../../../../lib/api";
 import { useAuth } from "../../../../lib/auth";
 import { relativeTime } from "../../../../lib/fleet";
 import { formatDateTime } from "../../../../lib/format-time";
-import { heldFromError } from "../../../../lib/in-flight";
+import { cutRestoresText, heldFromError, restoreIds, updateAnywayLabel } from "../../../../lib/in-flight";
 import type { InstanceUpdatePreflight, InstanceUpdateStatus } from "../../../../lib/types";
 import { UPDATE_SETTINGS_HREF, formatBytes, goBackSteps, updateReviewHref } from "../../../../lib/update-review";
 import { useLoadError } from "../../../../hooks/useLoadError";
@@ -293,7 +293,7 @@ function Actions({ p, status, checking, onCheckAgain, againPending }: { p: Insta
     void qc.invalidateQueries({ queryKey: ["updatePreflight"] });
   };
   const start = useMutation({
-    mutationFn: (how: { force?: true; whenIdle?: true }) => api.applyInstanceUpdate({ ...how, target: p.target! }), // what was reviewed, not whatever is newest by now
+    mutationFn: (how: { force?: true; cutRestores?: string[]; whenIdle?: true }) => api.applyInstanceUpdate({ ...how, target: p.target! }), // what was reviewed, not whatever is newest by now
     onMutate: () => setProblem(null),
     onSuccess: (r) => {
       setAsk(null);
@@ -302,9 +302,11 @@ function Actions({ p, status, checking, onCheckAgain, againPending }: { p: Insta
       else if (r.status !== "waiting") setProblem(START_FAILED.has(r.status) ? r.status : "other");
       refresh();
     },
-    onError: (e) => {
+    onError: (e, how) => {
       // work that started since the page was read is no failure: the list above shows it and the buttons change with it
-      if (!heldFromError(e)) setProblem(e instanceof ApiError && e.status === 409 ? "in-progress" : "other");
+      const held = heldFromError(e);
+      if (held && how.force) setProblem(held.some((i) => i.critical) ? "mustFinish" : "restoreStarted");
+      else if (!held) setProblem(e instanceof ApiError && e.status === 409 ? "in-progress" : "other");
       setAsk(null);
       refresh();
     },
@@ -314,6 +316,7 @@ function Actions({ p, status, checking, onCheckAgain, againPending }: { p: Insta
   const waiting = status?.waiting && !status.waiting.ended ? status.waiting : null;
   const ended = status?.waiting?.ended ?? null;
   const work = p.inFlight ?? [];
+  const cut = cutRestoresText(t, work);
   const row = (children: ReactNode) => <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>{children}</div>;
 
   if (waiting) {
@@ -333,7 +336,7 @@ function Actions({ p, status, checking, onCheckAgain, againPending }: { p: Insta
   const unchecked = !checking && p.check.state !== "checked";
   const settled = !checking && (!unchecked || withoutCheck);
   const label = t(status?.halfUpdate ? "instanceUpdate.finishUpdate" : "instanceUpdate.updateNow");
-  const confirm = (body: string, yes: string, no: string, onYes: () => void) => (
+  const confirm = (body: ReactNode, yes: string, no: string, onYes: () => void) => (
     <div role="group" aria-label={yes} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <NoteBox tone="warn">{body}</NoteBox>
       {row(
@@ -350,7 +353,7 @@ function Actions({ p, status, checking, onCheckAgain, againPending }: { p: Insta
         {ended && <NoteBox tone="warn">{t(`instanceUpdate.waiting.${ended === "expired" || ended === "superseded" ? ended : "ended"}`)}</NoteBox>}
         {problem && <div role="alert"><NoteBox tone={problem === "noRecord" ? "info" : "danger"}>{t(`instanceUpdate.startFailed.${problem}`)}</NoteBox></div>}
         {ask === "stop"
-          ? confirm(t("instanceUpdate.confirmStop"), t("instanceUpdate.confirmStopYes"), t("instanceUpdate.confirmStopNo"), () => start.mutate({ force: true }))
+          ? confirm(<>{t("instanceUpdate.confirmStop")}{cut && <p style={{ margin: "8px 0 0", fontWeight: 600, overflowWrap: "anywhere" }}>{cut}</p>}</>, cut ? updateAnywayLabel(t, work) : t("instanceUpdate.confirmStopYes"), t("instanceUpdate.confirmStopNo"), () => start.mutate({ force: true, ...(cut ? { cutRestores: restoreIds(work) } : {}) }))
           : ask === "unchecked"
             ? confirm(t("instanceUpdate.confirmUnchecked"), t("instanceUpdate.confirmUncheckedYes"), t("instanceUpdate.confirmUncheckedNo"), () => {
                 // with work running the next question is about that work

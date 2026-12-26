@@ -243,6 +243,21 @@ describe("server detail feedback", () => {
     expect(await screen.findByRole("button", { name: "Update agent" })).toBeEnabled();
   });
 
+  it("work is running on the server: a restore is named, and the forced update carries its id", async () => {
+    nav.tab = "updates";
+    const calls: unknown[][] = [];
+    stubs.fns.getServer = async () => server({ agentVersion: "0.1.0" });
+    stubs.fns.getAgentFleetStatus = async () => ({ current: "0.2.0", total: 1, outdated: 1, outdatedServerIds: ["s1"], autoUpdate: false, hubBehind: false, failed: [], held: [{ serverId: "s1", inFlight: [{ kind: "restore", id: "r1", label: "shop", serverIds: ["s1"], teamId: "t1", since: "2026-12-26T10:00:00.000Z" }] }] });
+    stubs.fns.updateAgent = async (...a: unknown[]) => (calls.push(a), { status: "ok", total: 1, sent: 1, offline: 0, skipped: 0, results: [{ serverId: "s1", status: "sent" }] });
+    mount();
+    await screen.findByTestId("agent-update-held");
+    fireEvent.click(await screen.findByRole("button", { name: "Update agent" }));
+    expect(await screen.findByText(/A restore is overwriting data right now: shop\./)).toBeInTheDocument();
+    expect(calls).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Update and cut off the restore" }));
+    await waitFor(() => expect(calls).toEqual([["s1", true, ["r1"]]]));
+  });
+
   it("an agent update that failed on the server says where and why, and the card stops waiting", async () => {
     nav.tab = "updates";
     let failed: unknown[] = [];

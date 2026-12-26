@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import en from "../i18n/locales/en";
 import { translate } from "../i18n/translate";
-import { heldFromError, heldSummary, inFlightHref, inFlightLines } from "./in-flight";
+import { cutRestoresText, heldFromError, heldSummary, inFlightHref, inFlightLines, restoreIds, updateAnywayLabel } from "./in-flight";
 import { ApiError } from "./api";
 import type { InFlightItem, InFlightKind } from "./types";
 
@@ -29,6 +29,23 @@ describe("in-flight wording", () => {
   it("one plain line per item for text-only places, capped with a 'more' line", () => {
     const items = [1, 2, 3, 4].map((n) => item("backup", `b${n}`, { label: `db${n}` }));
     expect(inFlightLines(t, items, 2)).toBe("Backup: db1\nBackup: db2\nand 2 more");
+  });
+});
+
+describe("restores a forced update would cut off", () => {
+  it("names every one of them, however many, and only them", () => {
+    const many = Array.from({ length: 9 }, (_, n) => item(n % 2 ? "restore" : "pitr-restore", `r${n}`, { label: `db${n}` }));
+    const text = cutRestoresText(t, [item("deployment", "d1", { label: "web" }), item("restore-verify", "v1", { label: "check" }), ...many])!;
+    for (const m of many) expect(text).toContain(m.label);
+    expect(text).not.toContain("web");
+    expect(text).not.toContain("check");
+    expect(restoreIds([item("backup"), ...many])).toEqual(many.map((m) => m.id));
+    expect(cutRestoresText(t, [many[0]])).toBe("A restore is overwriting data right now: db0. The update can cut it off. Its data is then incomplete until you restore it again.");
+  });
+  it("without one there is nothing to name and the button is the usual one", () => {
+    expect(cutRestoresText(t, [item("deployment")])).toBeNull();
+    expect(updateAnywayLabel(t, [item("deployment")])).toBe("Update anyway");
+    expect(updateAnywayLabel(t, [item("restore")])).toBe("Update and cut off the restore");
   });
 });
 

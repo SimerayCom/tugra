@@ -7,10 +7,11 @@ import { bulkSummary } from "../lib/bulk";
 import { useT } from "../i18n/provider";
 import type { AgentUpdateItem, AgentUpdateResponse, InFlightItem, ServerView } from "../lib/types";
 import { Modal } from "./modal";
+import { NoteBox } from "./status-parts";
 import { Btn } from "./ui";
 import { InFlightList } from "./in-flight-list";
 import { ProgressView, type ProgressData, type ProgressItem } from "./progress-view";
-import { heldSummary } from "../lib/in-flight";
+import { cutRestoresText, heldSummary, restoreIds, updateAnywayLabel } from "../lib/in-flight";
 
 /**
  * Update the Tugra agent across many selected servers at once (fleet op). The hub signs a digest-pinned
@@ -40,7 +41,8 @@ export function AgentUpdateBulkModal({
     mutationFn: async (force: boolean): Promise<AgentUpdateResponse> => {
       if (!force || !first) return api.bulkUpdateAgent(selectedIds);
       const heldIds = first.results.filter((r) => r.status === "held" && r.reason !== "force-not-permitted").map((r) => r.serverId);
-      const second = await api.bulkUpdateAgent(heldIds, true);
+      const named = restoreIds(first.results.filter((r) => heldIds.includes(r.serverId)).flatMap((r) => r.inFlight ?? [])); // the ones the question named
+      const second = await api.bulkUpdateAgent(heldIds, true, named);
       const done = first.results.filter((r) => r.status !== "held" || !heldIds.includes(r.serverId));
       const results = [...done, ...second.results];
       return { ...second, results, total: results.length, sent: results.filter((r) => r.status === "sent").length, offline: results.filter((r) => r.status === "offline").length, skipped: results.filter((r) => r.status === "skipped").length, held: results.filter((r) => r.status === "held").length };
@@ -58,6 +60,9 @@ export function AgentUpdateBulkModal({
   const heldCanForce = heldRows.some((r) => r.reason !== "force-not-permitted");
   const heldItems = new Map<string, InFlightItem>();
   for (const r of heldRows) for (const i of r.inFlight ?? []) heldItems.set(`${i.kind}:${i.id}`, i);
+
+  const forcible = heldRows.filter((r) => r.reason !== "force-not-permitted").flatMap((r) => r.inFlight ?? []);
+  const cut = cutRestoresText(t, forcible);
 
   const rowLabel = (r: AgentUpdateItem): string => {
     if (r.status === "sent") return t("bulk.agentSent");
@@ -148,8 +153,9 @@ export function AgentUpdateBulkModal({
               {heldCanForce && confirmForce && (
                 <div data-testid="agent-update-force-confirm" style={{ marginTop: 8 }}>
                   <p style={{ fontSize: 12, color: "var(--c-tx2)", margin: "0 0 8px", lineHeight: 1.5 }}>{t("inFlight.updateAnywayAgentBody")}</p>
+                  {cut && <div style={{ marginBottom: 8, overflowWrap: "anywhere" }}><NoteBox tone="danger">{cut}</NoteBox></div>}
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <Btn variant="danger" onClick={() => apply.mutate(true)} loading={apply.isPending}>{t("inFlight.updateAnyway")}</Btn>
+                    <Btn variant="danger" onClick={() => apply.mutate(true)} loading={apply.isPending}>{updateAnywayLabel(t, forcible)}</Btn>
                     <Btn variant="ghost" onClick={() => setConfirmForce(false)} disabled={apply.isPending}>{t("inFlight.wait")}</Btn>
                   </div>
                 </div>

@@ -37,6 +37,9 @@
   "updateAnywayTitle": "Update while work is running?",
   "updateAnywayAgentBody": "The work listed here is still running on this server. An update restarts its agent, so a run that is cut off may need to be resumed or rolled back afterwards. Waiting until it finishes is safer.",
   "updateAnyway": "Update anyway",
+  "cutRestores_one": "A restore is overwriting data right now: {names}. The update can cut it off. Its data is then incomplete until you restore it again.",
+  "cutRestores_other": "Restores are overwriting data right now: {names}. The update can cut them off. Their data is then incomplete until you restore it again.",
+  "updateCutRestores": "Update and cut off the restore",
   "wait": "Wait",
   "forceNotPermitted": "Only an owner or admin of the team can update through running work."
 }

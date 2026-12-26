@@ -10,7 +10,7 @@ import { UpdateService } from "../update/update.service";
 import type { ChannelEntry } from "../update/update-manifest";
 import { planTargets } from "../bulk/bulk.service";
 import { AGENT_UPDATE_ACTION, AGENT_UPDATE_FAILED_ACTION, InFlightService } from "../in-flight/in-flight.service";
-import type { InFlightItem } from "../in-flight/in-flight.dto";
+import { cutsUnnamedRestore, type InFlightItem } from "../in-flight/in-flight.dto";
 
 /** One server's outcome. `sent` = signed agent_update dispatched; the new version becomes visible when
  *  the recreated agent reconnects. `skipped` carries a reason (already-current / no-digest / not-permitted /
@@ -38,8 +38,17 @@ export interface AgentUpdateResponse {
 export const MIGRATION_ACTIVE = "migration-active";
 /** A forced update was asked for by someone who is not an owner or admin of the server's team: the hold stands. */
 export const FORCE_NOT_PERMITTED = "force-not-permitted";
+/** A forced update would cut off a restore that was not named in `cutRestores`. */
+export const RESTORE_RUNNING = "restore-running";
 /** The `skipped` reason of a server protected from fleet-wide operations (updated only from its own page). */
 export const PROTECTED = "protected";
+
+/** Why a busy server stays held in a fleet-wide update; null when it goes ahead. */
+function holdReason(held: readonly InFlightItem[], force: boolean, admin: boolean, cutRestores: readonly string[]): string | null {
+  if (!force) return MIGRATION_ACTIVE;
+  if (!admin) return FORCE_NOT_PERMITTED;
+  return cutsUnnamedRestore(held, cutRestores) ? RESTORE_RUNNING : null;
+}
 
 type ServerRow = { id: string; teamId: string; arch: string | null; agentVersion: string | null; bulkProtected?: boolean | null };
 
@@ -138,9 +147,10 @@ export class AgentUpdateService {
   /**
    * Update a single server. Requires the caller's `servers:manage` on that team (throws 403 otherwise). While work is in flight on the
    * server the answer is 409 `migration-active` with the list; `force` goes ahead anyway, for an owner or admin of the team only (403 for
-   * anyone else), and is audited with the list.
+   * anyone else), and is audited with the list. The restart ends a running restore half way: force goes through one only when its id is in
+   * `cutRestores`, otherwise the answer is the same 409.
    */
-  async updateOne(userId: string, serverId: string, force = false): Promise<AgentUpdateResponse> {
+  async updateOne(userId: string, serverId: string, force = false, cutRestores: readonly string[] = []): Promise<AgentUpdateResponse> {
     const server = await this.prisma.server.findUnique({
       where: { id: serverId },
       select: { id: true, teamId: true, arch: true, agentVersion: true },
@@ -152,6 +162,7 @@ export class AgentUpdateService {
     if (held.length > 0) {
       if (!force) throw new ConflictException({ statusCode: 409, message: "work is in flight on this server: a migration, takeover, cutover, move or transfer is running", code: MIGRATION_ACTIVE, inFlight: held });
       if (!(await this.isTeamAdmin(userId, server.teamId))) throw new ForbiddenException("only an owner or admin of the team can update through a running migration");
+      if (cutsUnnamedRestore(held, cutRestores)) throw new ConflictException({ statusCode: 409, message: "a restore is running on this server: name it in cutRestores to cut it off", code: MIGRATION_ACTIVE, inFlight: held });
     }
 
     const verified = await this.update.verifyLatestEntry();
@@ -164,9 +175,9 @@ export class AgentUpdateService {
   /**
    * Update many servers. Not-permitted targets are skipped (not a 403) — bulk semantics. Servers with work in flight are left alone and
    * reported as `held` with the list; the rest are updated. `force` includes the held ones in teams where the caller is owner or admin
-   * (audited per server); elsewhere they stay held.
+   * (audited per server); elsewhere they stay held, and so does a server with a running restore that `cutRestores` does not name.
    */
-  async updateFleet(userId: string, serverIds: string[], force = false): Promise<AgentUpdateResponse> {
+  async updateFleet(userId: string, serverIds: string[], force = false, cutRestores: readonly string[] = []): Promise<AgentUpdateResponse> {
     const servers = (await this.prisma.server.findMany({
       where: { id: { in: serverIds } },
       select: { id: true, teamId: true, arch: true, agentVersion: true, bulkProtected: true },
@@ -190,8 +201,9 @@ export class AgentUpdateService {
       }
       const held = busy.get(server.id);
       if (held) {
-        if (!(force && adminOf.has(server.teamId))) {
-          results.push({ serverId: server.id, status: "held", reason: force ? FORCE_NOT_PERMITTED : MIGRATION_ACTIVE, inFlight: held });
+        const why = holdReason(held, force, adminOf.has(server.teamId), cutRestores);
+        if (why) {
+          results.push({ serverId: server.id, status: "held", reason: why, inFlight: held });
           continue;
         }
         overridden.set(server.id, held);
@@ -230,8 +242,8 @@ export class AgentUpdateService {
 
   /** One click: update every outdated agent the caller manages to the hub's release (same signed, digest-pinned path
    *  as the single update). Refuses while the hub itself is behind the published release. Servers with work in flight are
-   *  held (reported, not updated) unless `force` and the caller is owner or admin of their team. */
-  async updateOutdated(userId: string, force = false): Promise<AgentUpdateResponse> {
+   *  held (reported, not updated) unless `force` and the caller is owner or admin of their team (a running restore must be named in `cutRestores`). */
+  async updateOutdated(userId: string, force = false, cutRestores: readonly string[] = []): Promise<AgentUpdateResponse> {
     const { current } = await this.update.getStatus();
     const outdated = outdatedAgents(await this.managedAgents(userId), current);
     if (outdated.length === 0) return this.summarize([]);
@@ -249,8 +261,9 @@ export class AgentUpdateService {
       }
       const held = busy.get(s.id);
       if (held) {
-        if (!(force && adminOf.has(s.teamId))) {
-          results.push({ serverId: s.id, status: "held", reason: force ? FORCE_NOT_PERMITTED : MIGRATION_ACTIVE, inFlight: held });
+        const why = holdReason(held, force, adminOf.has(s.teamId), cutRestores);
+        if (why) {
+          results.push({ serverId: s.id, status: "held", reason: why, inFlight: held });
           continue;
         }
         overridden.set(s.id, held);

@@ -366,13 +366,22 @@ describe("UpdaterService.requestUpdate while work is in flight", () => {
     expect(r.lpush).not.toHaveBeenCalled();
   });
 
+  it("force cuts a restore off only when it is named; the answer lists every restore, so that all of them can be named", async () => {
+    const one: InFlightItem = { ...RUN, kind: "restore", id: "r1", label: "shop" };
+    const two: InFlightItem = { ...RUN, kind: "pitr-restore", id: "r2", label: "blog" };
+    const check: InFlightItem = { ...RUN, kind: "restore-verify", id: "v1" };
+    const ask = (cutRestores?: string[]) => new UpdaterService(redisStub().svc, updateStub(verified()), work([RUN, one, two, check])).requestUpdate({ actor: "u1", auto: false, force: true, cutRestores });
+    for (const cut of [undefined, [], ["r1"], ["v1", "other"]]) expect(await ask(cut)).toEqual({ status: "held", targetVersion: "1.2.4", inFlight: [one, two] });
+    expect(await ask(["r1", "r2"])).toMatchObject({ status: "started", overridden: [RUN, one, two, check] });
+  });
+
   it("work that started between the look and the lease holds it too: the lease is given back and nothing is queued", async () => {
     const restore: InFlightItem = { ...RUN, kind: "restore", id: "db1" };
-    const ask = async (second: () => Promise<InFlightItem[]>, force = false) => {
+    const ask = async (second: () => Promise<InFlightItem[]>, force = false, cutRestores?: string[]) => {
       const r = redisStub();
       const list = jest.fn().mockResolvedValueOnce([]).mockImplementationOnce(second);
       const svc = new UpdaterService(r.svc, updateStub(verified()), { list } as unknown as InFlightService);
-      const res = await svc.requestUpdate({ actor: "u1", auto: false, force });
+      const res = await svc.requestUpdate({ actor: "u1", auto: false, force, cutRestores });
       if (res.status === "started") expect(r.releaseLease).not.toHaveBeenCalled();
       else {
         expect(r.releaseLease).toHaveBeenCalledWith("instance:update:lock", r.firstInWindow.mock.calls[0][1]);
@@ -383,7 +392,9 @@ describe("UpdaterService.requestUpdate while work is in flight", () => {
     };
     expect(await ask(async () => [restore])).toEqual({ status: "held", targetVersion: "1.2.4", inFlight: [restore] });
     expect((await ask(async () => { throw new Error("db down"); })).status).toBe("error");
-    expect((await ask(async () => [restore], true)).status).toBe("started"); // forced
+    expect((await ask(async () => [RUN], true)).status).toBe("started"); // forced
+    expect((await ask(async () => [restore], true)).status).toBe("held"); // nobody agreed to lose this one
+    expect((await ask(async () => [restore], true, ["db1"])).status).toBe("started");
     expect((await ask(async () => [{ ...restore, critical: true }], true)).status).toBe("held");
   });
 
