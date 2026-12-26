@@ -97,8 +97,11 @@ export async function locateZone(dns: MoveDnsApi, lookup: DelegationLookup, inpu
   }
   if (errors > 0) return { problem: "provider_error", ...(last ? { detail: last } : {}) };
   if (found.size === 0) return { problem: "no_zone" };
-  if (found.size > 1) return { problem: "zone_ambiguous" };
-  const z = [...found.values()][0];
+  // a copy of the zone left at a provider the name is not delegated to is no candidate; one whose nameservers could not be read may be
+  const zones = [...found.values()];
+  const live = zones.filter((z) => z.nameServers.length === 0 || nameServersMatch(z.nameServers, d.ns));
+  if (live.length > 1) return { problem: "zone_ambiguous" };
+  const z = live[0] ?? zones[0];
   if (!nameServersMatch(z.nameServers, d.ns)) return { problem: "zone_not_delegated" };
   if (z.status !== "active") return { problem: "zone_inactive" };
   return { credentialId: z.credentialId, zoneId: z.zoneId };

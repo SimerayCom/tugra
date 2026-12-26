@@ -206,6 +206,15 @@ describe("CutoverService for a server with IPv6 only", () => {
     expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["A", OLD]]);
   });
 
+  it("an address the owner typed in its long form is the same address", async () => {
+    const m = make6({ zone: [rec("r1", H(1))] });
+    m.prisma.__servers.set("srv1", { ...m.prisma.__servers.get("srv1"), publicIpv6: "2A01:4F8:0:0:0:0:0:7" });
+    await m.seedEntry("a1", H(1), { targetIps: { v4: [], v6: [IP6] } });
+    await planAndFlip(m);
+    expect(m.row(H(1)).state).toBe("VERIFIED");
+    expect(m.zone.records.map((r) => [r.type, r.content])).toEqual([["AAAA", IP6]]);
+  });
+
   it("is not verified while the public resolvers do not have the AAAA record yet", async () => {
     const m = make6({ zone: [rec("r1", H(1))] });
     (m.lookup as unknown as Record<string, jest.Mock>).resolvePublic.mockResolvedValue({ "1.1.1.1": [], "8.8.8.8": [], "9.9.9.9": [] });

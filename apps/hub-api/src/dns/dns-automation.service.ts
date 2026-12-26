@@ -5,7 +5,7 @@ import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { CloudflareApiClient, type DnsRecord } from "../tunnel/cloudflare-api.client";
 import { SwarmProxyService } from "../clusters/swarm-proxy.service";
-import { isAlwaysBlockedIp, isIpv6, isPublicIp } from "../common/observed-ip";
+import { canonicalIpv6, isAlwaysBlockedIp, isIpv6, isPublicIp } from "../common/observed-ip";
 import { DnsCredentialsService } from "./dns-credentials.service";
 import { DnsLookupService } from "./dns-lookup.service";
 import { DigitalOceanDnsClient } from "./digitalocean-dns.client";
@@ -771,11 +771,11 @@ export class DnsAutomationService {
     if (app.clusterId) {
       const info = await this.swarmProxy.ingressInfo(app.clusterId);
       const ips = info.nodes.map((n) => n.ip).filter(routable);
-      return { v4: unique(ips.filter((ip) => !isIpv6(ip))), v6: unique(ips.filter((ip) => isIpv6(ip))) };
+      return { v4: unique(ips.filter((ip) => !isIpv6(ip))), v6: unique(ips.filter((ip) => isIpv6(ip)).map(canonicalIpv6)) };
     }
     const server = await this.prisma.server.findUnique({ where: { id: app.serverId }, select: { publicIp: true, publicIpv6: true } });
     const v4 = routable(server?.publicIp) && !isIpv6(server!.publicIp!) ? [server!.publicIp!] : [];
-    const v6 = routable(server?.publicIpv6) && isIpv6(server!.publicIpv6!) ? [server!.publicIpv6!] : [];
+    const v6 = routable(server?.publicIpv6) && isIpv6(server!.publicIpv6!) ? [canonicalIpv6(server!.publicIpv6!)] : [];
     return { v4, v6 };
   }
 

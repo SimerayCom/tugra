@@ -20,6 +20,11 @@ import { isHostedHub, isPublicIp as isStrictlyPublicIp } from "./public-ip";
 // web server's forwarded-header guard). This module keeps the env-reading wrappers the hub calls.
 export { isCgnatV4, isIpv6, isLoopbackIp, isPrivateV4, isPublicIp, normalizeIp, parseForwardedToken };
 
+/** An IPv6 address as resolvers and DNS providers write it (`2A01:4F8:0:0:0:0:0:1` is `2a01:4f8::1`). Anything else is given back as it is. */
+export function canonicalIpv6(ip: string): string {
+  return isIP(ip) === 6 && !ip.includes("%") ? new URL(`http://[${ip}]`).hostname.slice(1, -1) : ip;
+}
+
 /** The 172.16.0.0/12 slice Docker hands its bridge networks (default bridge 172.17, user networks 172.18-31).
  *  It is a valid RFC1918 range, but an agent reporting one is almost always exposing a docker-internal address
  *  that is NOT reachable from other devices — so a real LAN IP (10.x / 192.168.x) is preferred over it. */

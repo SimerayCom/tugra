@@ -14,7 +14,7 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { APPLICATIONS_SERVICE } from "../applications/applications.tokens";
 import type { ApplicationsService } from "../applications/applications.service";
 import { validateAcmeEmail } from "../deploy/panel-router";
-import { isAlwaysBlockedIp, isIpv6, isPublicIp } from "../common/observed-ip";
+import { canonicalIpv6, isAlwaysBlockedIp, isIpv6, isPublicIp } from "../common/observed-ip";
 import { onHostNetwork } from "../common/host-exec";
 import { NetProbe } from "./net-probe";
 import { buildAcmeDiagScript, buildCutoverLoopbackProbeScript, buildLiveGateScript, parseAcmeDiagMarkers, parseCutoverProbeMarkers, parseLiveGate } from "./cutover-scripts";
@@ -200,7 +200,7 @@ export class CutoverService {
     const ok = (ip: string | null | undefined): ip is string => !!ip && isPublicIp(ip) && !isAlwaysBlockedIp(ip);
     return {
       v4: ok(s?.publicIp) && !isIpv6(s!.publicIp!) ? [s!.publicIp!] : [],
-      v6: ok(s?.publicIpv6) && isIpv6(s!.publicIpv6!) ? [s!.publicIpv6!] : [],
+      v6: ok(s?.publicIpv6) && isIpv6(s!.publicIpv6!) ? [canonicalIpv6(s!.publicIpv6!)] : [],
     };
   }
 

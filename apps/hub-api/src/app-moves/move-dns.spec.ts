@@ -215,6 +215,20 @@ describe("item 2: the zone a name is changed in", () => {
     expect(t.p.writes).toHaveLength(0);
   });
 
+  it("a copy left at a provider the name is not delegated to does not hide the zone that serves it", async () => {
+    const t = make();
+    t.p.credentials = ["credA", "credB"];
+    t.p.zones = [{ name: "example.com", id: "example.com", status: "active", cred: "credA", ns: ["ns1.elsewhere.net", "ns2.elsewhere.net"] }, { name: "example.com", id: "zone-example.com", status: "active", cred: "credB" }];
+    t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "live" }, "zone-example.com");
+    t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "copy" }, "example.com");
+    const snapshots = new Map([["app.example.com", snapOf(t.p.zone("zone-example.com"))]]);
+    expect((await repointDomains(t.deps, t.input({ snapshots })))[0]).toMatchObject({ outcome: "repointed" });
+    expect(t.p.writes.map((w) => w.id)).toEqual(["live"]);
+    // two copies, neither of them the delegated one
+    t.p.zones[1].ns = ["ns3.elsewhere.net"];
+    expect((await repointDomains(t.deps, t.input({ snapshots })))[0]).toMatchObject({ outcome: "review", reason: "zone_not_delegated" });
+  });
+
   it("an inactive zone is refused", async () => {
     const t = make();
     t.p.zones = [{ name: "example.com", id: "zone-example.com", status: "pending", cred: "*" }];
