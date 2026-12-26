@@ -733,6 +733,7 @@ describe("ImportWizard", () => {
     notMoved: [{ kind: "environment", name: "kube", reason: "a cluster is not read" }],
   } as unknown as ImportPlan;
   const stackCard = (itemRef: string, name: string, over: Record<string, unknown> = {}) => ({ itemRef, name, verdict: "ready", compat: "passthrough", members: [{ name: "web", status: "kept" }], env: { resolved: ["DB_PASSWORD"], missing: [], secretsAvailable: true }, domains: [], domainHints: [], volumes: [], ports: [{ service: "web", hostPort: 8080, protocol: "tcp" }], files: { needed: [], available: [] }, notCarried: [], blockers: [], floating: [], pinned: [], hold: false, ...over });
+  const writable = (over: Record<string, unknown> = {}) => vi.spyOn(api, "listServers").mockResolvedValue([{ id: "srv1", name: "Server A", teamId: "t1", status: "ONLINE", clusterId: null, tags: [], canWrite: true, ...over }] as never);
   const openStacks = async () => {
     wrap(<ImportWizard />);
     await screen.findByRole("radio", { name: "Portainer" });
@@ -746,6 +747,7 @@ describe("ImportWizard", () => {
   };
 
   it("Portainer: choose, preview, blockers and start send exactly what was picked; the report repeats what is not moved", async () => {
+    writable();
     vi.spyOn(api, "importConnect").mockResolvedValue({ sessionId: "s4", expiresAt: "2026-01-01T00:00:00.000Z" });
     vi.spyOn(api, "importPlan").mockResolvedValue(stackPlan);
     const previewSpy = vi.spyOn(api, "previewImportServices").mockResolvedValue({ services: [stackCard(BLOG, "blog"), stackCard(SHOP, "shop", { verdict: "skipped" })] } as never);
@@ -773,12 +775,12 @@ describe("ImportWizard", () => {
     expect(screen.getByText("1 of 2 stacks created.")).toBeTruthy();
     expect(screen.getByTestId("report-not-created").textContent).toContain("shop");
     expect(screen.getByTestId("not-moved").textContent).toBe(reviewed);
-    expect(screen.getByText("Copy the volumes")).toBeTruthy(); // its data is in volumes: no word of databases made empty
+    expect(await screen.findByText("Copy the volumes")).toBeTruthy(); // its data is in volumes: no word of databases made empty
     expect(screen.queryByText("Migrate database data")).toBeNull();
   });
 
   it("Portainer: a used port and an offline server are named and stop the start until they are gone", async () => {
-    vi.spyOn(api, "listServers").mockResolvedValue([{ id: "srv1", name: "fra-2", teamId: "t1", status: "OFFLINE", clusterId: null, tags: [] }] as never);
+    writable({ name: "fra-2", status: "OFFLINE" });
     vi.spyOn(api, "importConnect").mockResolvedValue({ sessionId: "s4", expiresAt: "2026-01-01T00:00:00.000Z" });
     vi.spyOn(api, "importPlan").mockResolvedValue(stackPlan);
     vi.spyOn(api, "previewImportServices").mockResolvedValue({ services: [stackCard(BLOG, "blog", { ports: [{ service: "web", hostPort: 443, protocol: "tcp", inUse: true, usedBy: "proxy" }] }), stackCard(SHOP, "shop")] } as never);
@@ -804,7 +806,7 @@ describe("ImportWizard", () => {
     fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "ptr_abcdefgh" } });
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
     await waitFor(() => expect(api.importTest).toHaveBeenCalled());
-    await screen.findByTestId("connection-test");
+    expect((await screen.findByTestId("connection-failure")).textContent).toContain("Portainer did not accept this token.");
     expect(screen.getByRole("button", { name: "Test connection" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Read stacks" })).toBeNull();
   });

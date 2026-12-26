@@ -204,7 +204,7 @@ export function StackSteps({ plan, kind, sourceName, sessionId, servers, teamNam
               </fieldset>
             );
           })}
-          {notMoved.length > 0 && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "14px 0 0" }}>{t("import.stacks.notMovedHint", { n: notMoved.length })}</p>}
+          {notMoved.length > 0 && <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "14px 0 0" }}>{t(notMoved.length === 1 ? "import.stacks.notMovedHint_one" : "import.stacks.notMovedHint_other", { n: notMoved.length })}</p>}
           {nav(<Btn onClick={() => setStep("preview")} disabled={pick.selected.size === 0 || !target}>{t("import.stacks.continue")}</Btn>)}
         </>
       )}
