@@ -51,8 +51,8 @@ describe("following a deploy", () => {
   });
 
   it("an answer that will not change ends the wait at once", async () => {
-    expect([0, 429, 502, 503, 504].map((s) => isPassing(new ApiError(s, "")))).toEqual([true, true, true, true, true]);
-    expect([401, 403, 404, 500].map((s) => isPassing(new ApiError(s, "")))).toEqual([false, false, false, false]);
+    expect([0, 429, 500, 502, 503, 504].map((s) => isPassing(new ApiError(s, "")))).toEqual([true, true, true, true, true, true]);
+    expect([401, 403, 404].map((s) => isPassing(new ApiError(s, "")))).toEqual([false, false, false]);
     const get = jest.fn(async () => { throw new ApiError(401, "revoked"); });
     await expect(followDeployment(get, dep("RUNNING"), 60_000, () => undefined, clock())).rejects.toThrow("revoked");
     expect(get).toHaveBeenCalledTimes(1);
@@ -94,8 +94,8 @@ describe("tugra apps deploy", () => {
   /** The deploy answers with a row that is already over, so no test waits. */
   function hub(row: DeploymentShape, list: { status: number; body: unknown } = { status: 200, body: [] }) {
     const calls: string[] = [];
-    globalThis.fetch = (async (url: string, init: { method: string }) => {
-      calls.push(`${init.method} ${url.replace("https://h/api/v1", "")}`);
+    globalThis.fetch = (async (url: string, init: { method: string; body?: string }) => {
+      calls.push(`${init.method} ${url.replace("https://h/api/v1", "")}${init.method === "POST" ? ` ${init.body}` : ""}`);
       const [status, body] = init.method === "POST" ? [200, row] : url.endsWith("/failure") ? [200, failure] : [list.status, list.body];
       return new Response(JSON.stringify(body), { status });
     }) as unknown as typeof fetch;
@@ -110,7 +110,7 @@ describe("tugra apps deploy", () => {
   it("without --wait it only starts the deploy, as before", async () => {
     const calls = hub(dep("QUEUED"));
     await run();
-    expect(calls).toEqual(["POST /apps/a1/deploy"]);
+    expect(calls).toEqual(["POST /apps/a1/deploy {}"]);
     expect(out).toBe("deploy triggered for app a1\n");
     expect(process.exitCode).toBeUndefined();
   });
@@ -118,7 +118,7 @@ describe("tugra apps deploy", () => {
   it("with --wait a failed deploy ends with 1 and says why", async () => {
     const calls = hub(dep("FAILED"));
     await run("--wait");
-    expect(calls).toEqual(["GET /apps/a1/deployments?slim=1", "POST /apps/a1/deploy", "GET /apps/a1/deployments/d1/failure"]);
+    expect(calls).toEqual(["GET /apps/a1/deployments?slim=1", 'POST /apps/a1/deploy {"detach":true}', "GET /apps/a1/deployments/d1/failure"]);
     expect(out).toContain("d1  FAILED\nwhy: missing_env (DATABASE_URL)\n");
     expect(process.exitCode).toBe(1);
   });

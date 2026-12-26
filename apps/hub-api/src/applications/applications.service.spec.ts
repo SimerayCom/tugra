@@ -1767,6 +1767,19 @@ describe("ApplicationsService", () => {
     expect(sendCommand).not.toHaveBeenCalled();
   });
 
+  it("detach: answers while the build still runs", async () => {
+    const running = { id: "d1", appId: "app1", status: "RUNNING" };
+    const app = { id: "app1" };
+    const svc = make({} as PrismaService, { requirePermission: jest.fn() } as unknown as TeamAccessService, {} as AgentWsServer);
+    const inner = svc as unknown as { requireWrite: unknown; submitDeploy: unknown };
+    inner.requireWrite = jest.fn().mockResolvedValue(app);
+    const submit = (inner.submitDeploy = jest.fn().mockResolvedValue(running));
+    expect(await svc.deploy("u1", "app1", { detach: true })).toBe(running);
+    expect(submit).toHaveBeenLastCalledWith(app, "u1", false, null, { detach: true });
+    await svc.deploy("u1", "app1");
+    expect(submit).toHaveBeenLastCalledWith(app, "u1", false, null, { detach: false });
+  });
+
   it("rejects a submit when the per-app queue is full (409)", async () => {
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(app) },

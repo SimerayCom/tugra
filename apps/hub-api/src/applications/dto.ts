@@ -1010,6 +1010,8 @@ export type PreviewConfigInput = z.infer<typeof PreviewConfigSchema>;
 
 export const DeploySchema = z.object({
   noCache: z.boolean().optional(),
+  /** Answer as soon as the deploy has started or is queued, instead of when it is over. */
+  detach: z.boolean().optional(),
 });
 export type DeployInput = z.infer<typeof DeploySchema>;
 

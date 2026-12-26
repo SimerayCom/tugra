@@ -1685,10 +1685,12 @@ describe("deploy-script", () => {
     });
 
     it.each(["DOCKERFILE", "STATIC", "RAILPACK", "HEROKU", "NIXPACKS"] as const)("%s: a preview is built without the login, and the log says so", (buildType) => {
-      const s = buildRunScript({ ...git, buildType, registryAuth, preview: true }, "v1");
-      expect(s).toContain("a preview is built without the app");
-      expect(s).not.toMatch(/TUGRA_LOGIN|TUGRA_DOCKER_HOME/);
-      expect(s).not.toContain(Buffer.from("secret123").toString("base64"));
+      const spec = { ...git, buildType, markNonce: nonce, foreignImageRepos: ["reg.io/other/base"] };
+      const s = buildRunScript({ ...spec, registryAuth, preview: true }, "v1");
+      const said = `echo 'TUGRA: a preview is built without the app'\\''s registry login'\n`;
+      expect(s).toContain(said);
+      // nor for a single image the build stops at: apart from that line it is the script of an app without a login
+      expect(s.replace(said, "")).toBe(buildRunScript({ ...spec, preview: true }, "v1"));
       expect(buildRunScript({ ...git, buildType, preview: true }, "v1")).toBe(buildRunScript({ ...git, buildType }, "v1"));
     });
 

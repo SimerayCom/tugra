@@ -395,8 +395,9 @@ export class TugraClient {
   listApps(): Promise<Row[]> {
     return this.request("GET", "/apps");
   }
-  deployApp(id: string): Promise<DeploymentShape> {
-    return this.request("POST", `/apps/${encodeURIComponent(id)}/deploy`, {});
+  /** `detach`: the hub answers once the deploy has started or is queued; without it an idle app answers when the build is over. */
+  deployApp(id: string, opts: { detach?: true } = {}): Promise<DeploymentShape> {
+    return this.request("POST", `/apps/${encodeURIComponent(id)}/deploy`, opts);
   }
   /** GET /apps/:id/deployments: the newest ones, without their logs. */
   listDeployments(appId: string): Promise<DeploymentShape[]> {

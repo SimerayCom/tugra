@@ -1509,6 +1509,8 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     const base = app.baseDirectory && !noRepo ? `${bd}/${app.baseDirectory}` : bd;
     const baseW = pathWord(base);
     const login = buildLoginSteps(app);
+    // what the build may ask of the registry with the app's login: a preview asks as anybody on this server does
+    const own: AppSpec = app.preview ? { ...app, registryAuth: undefined } : app;
     const steps = [...login.open, ...stepMark(app.markNonce, "source"), ...(bid !== app.id ? buildDirLockSteps(app.id, bid) : []), ...(noRepo ? [`rm -rf ${bd} && mkdir -p ${bd}`] : gitCloneSteps(app, bd))];
     if (app.baseDirectory && !noRepo) {
       // The clone is untrusted: a `baseDirectory` like `apps/api` could be a symlink to `/` or `/etc`, which
@@ -1591,8 +1593,8 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
           appId: app.id,
           policy,
           foreignRepos: app.foreignImageRepos,
-          login: registryLoginPrelude(app.registryAuth),
-          used: app,
+          login: registryLoginPrelude(own.registryAuth),
+          used: own,
         }) + inlineFail,
       );
       if (tidy) steps.push(`rm -f ${tidy}`);
@@ -1646,7 +1648,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `command -v pack >/dev/null 2>&1 || { curl -sSL https://github.com/buildpacks/pack/releases/download/v0.36.0/pack-v0.36.0-linux.tgz | tar -C ${BUILDER_TOOLS_DIR} -xz pack; }`,
         ...builderToolCheck("pack"),
         ...stepMark(app.markNonce, "build"),
-        ...buildpackImageSteps(pathWord(`${base}/project.toml`), app.foreignImageRepos, registryLoginPrelude(app.registryAuth), app),
+        ...buildpackImageSteps(pathWord(`${base}/project.toml`), app.foreignImageRepos, registryLoginPrelude(own.registryAuth), own),
         `pack build ${tag} --path ${baseW} --builder heroku/builder:24 --pull-policy if-not-present${noCache ? " --clear-cache" : ""}${buildEnvFlagsC}`,
       );
     } else {
@@ -1688,8 +1690,8 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
           appId: app.id,
           policy,
           foreignRepos: app.foreignImageRepos,
-          login: registryLoginPrelude(app.registryAuth),
-          used: app,
+          login: registryLoginPrelude(own.registryAuth),
+          used: own,
         }),
         `rm -f ${plan} ${plan}.tmp`,
       );

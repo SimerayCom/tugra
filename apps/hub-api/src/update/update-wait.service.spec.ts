@@ -86,6 +86,18 @@ describe("update when idle", () => {
     await r.svc.look();
     expect(r.requestUpdate).toHaveBeenCalledTimes(back ? 2 : 3);
   });
+  it("taken back while the release turned out to be another one: nothing is said about the wait", async () => {
+    const r = rig(HELD);
+    await r.svc.request("u1");
+    r.list.mockResolvedValue([]);
+    r.requestUpdate.mockImplementationOnce(async (o: { claim: () => Promise<boolean> }) => {
+      await o.claim();
+      await r.svc.cancel();
+      return { status: "in-progress", targetVersion: "0.2.0" };
+    });
+    await r.svc.look();
+    expect(await r.svc.view()).toBeNull();
+  });
   it("taken back too late: the answer is no, because the update has started", async () => {
     const r = rig(HELD);
     await r.svc.request("u1");

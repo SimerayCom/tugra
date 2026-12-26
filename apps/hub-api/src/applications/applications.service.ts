@@ -1558,7 +1558,7 @@ export class ApplicationsService {
     return (d?.configSnapshot as ConfigSnapshot | null | undefined)?.composeFileUsed;
   }
 
-  async deploy(userId: string, id: string, opts?: { noCache?: boolean }, idempotencyKey?: string) {
+  async deploy(userId: string, id: string, opts?: { noCache?: boolean; detach?: boolean }, idempotencyKey?: string) {
     const app = await this.requireWrite(userId, id, "apps:deploy");
     // No 409 on a busy app any more: submitDeploy queues it and runs it when the current deploy finishes.
     // idempotencyKey (the client's Idempotency-Key header) is the DURABLE at-most-once enqueue backstop; it is
@@ -1568,7 +1568,7 @@ export class ApplicationsService {
     if (idempotencyKey?.trim().startsWith("checks:")) throw new BadRequestException("Idempotency-Key values starting with 'checks:' are reserved");
     // `move:` is the app-move runner's own dispatch namespace (move:<moveId> = the deploy a move runs on the target).
     if (idempotencyKey?.trim().startsWith("move:")) throw new BadRequestException("Idempotency-Key values starting with 'move:' are reserved");
-    return this.submitDeploy(app, userId, opts?.noCache ?? false, idempotencyKey ?? null);
+    return this.submitDeploy(app, userId, opts?.noCache ?? false, idempotencyKey ?? null, { detach: opts?.detach === true });
   }
 
   /**

@@ -8,8 +8,8 @@ const LOST_MS = 5 * 60_000;
 /** The exit code says how the deploy ended, so a CI step needs no parsing: 0 live, 1 failed, 2 not known (cancelled, or still running when the wait ended). */
 export const exitCodeOf = (d: Pick<DeploymentShape, "status">): number => (d.status === "SUCCESS" ? 0 : d.status === "FAILED" ? 1 : 2);
 export const isOver = (d: Pick<DeploymentShape, "status">): boolean => d.status !== "QUEUED" && d.status !== "RUNNING";
-/** No answer, or one that says to come back: worth asking again. Anything else (a removed app, a revoked token) stays as it is. */
-export const isPassing = (e: unknown): boolean => e instanceof ApiError && [0, 429, 502, 503, 504].includes(e.status);
+/** No answer, or one that says to come back (500 is what the panel answers while the hub behind it is away): worth asking again. Anything else (a removed app, a revoked token) stays as it is. */
+export const isPassing = (e: unknown): boolean => e instanceof ApiError && [0, 429, 500, 502, 503, 504].includes(e.status);
 
 const SERVING: Record<string, string> = {
   previous: "the previous version is still running",
@@ -64,7 +64,8 @@ export async function deployAndWait(client: TugraClient, appId: string, opts: { 
     if (e instanceof ApiError && e.status === 403) throw new ApiError(403, `--wait cannot follow the deploy, so nothing was deployed: ${e.message} (the token needs read:logs besides deploy)`, e.code);
     throw e;
   }
-  const started = await client.deployApp(appId);
+  // detached: a long build would otherwise outlast the time a request may go without an answer
+  const started = await client.deployApp(appId, { detach: true });
   let end: DeploymentShape;
   try {
     end = await followDeployment(() => readDeployment(client, appId, started.id), started, opts.timeoutMs, (d) => (opts.json ? undefined : printLine(`${d.id}  ${d.status}`)), clock);

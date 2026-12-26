@@ -106,7 +106,7 @@ export class UpdateWaitService implements OnApplicationBootstrap, OnModuleDestro
       if (r.status === "started") {
         this.logger.log(`the hub is idle: updating to ${w.target}`);
         this.onModuleDestroy();
-      } else if (claimed || (await this.read())) await this.end(w, r.status);
+      } else if (claimed ? !this.takenBack : await this.read()) await this.end(w, r.status);
       else this.onModuleDestroy(); // taken back meanwhile: nothing to say about it
     } catch (e) {
       this.logger.warn(`could not look whether the hub is idle: ${e instanceof Error ? e.message : e}`);
