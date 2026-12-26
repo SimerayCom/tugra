@@ -5,6 +5,7 @@
  */
 import { hostLoopTargets, type ServerMapped } from "../../../core/run-contract";
 import type { DataSnapshot } from "../data-contract";
+import type { MigratorPhase } from "../data-logic";
 
 export type HostItems = Pick<DataSnapshot, "databases" | "volumes" | "apps" | "services">;
 
@@ -25,6 +26,18 @@ export function sourceHostsOf(run: ServerMapped, items: HostItems): string[] {
 export function dataItemsOfHost(host: string, items: Pick<DataSnapshot, "databases" | "volumes">): string[] {
   return [...items.databases.map((d) => d.itemRef), ...items.volumes.filter((v) => !v.excluded).map((v) => v.itemRef)].filter((r) => serverRefOfItem(r) === host).sort();
 }
+
+/**
+ * The items of one host a migrator PHASE works on. The warm-db phase runs with `--arms databases`: a host that only holds volumes has
+ * nothing to do in it, so it gets no migrator (one that starts there finds no target and looks like a failed copy).
+ */
+export function phaseItemsOfHost(phase: MigratorPhase, host: string, items: Pick<DataSnapshot, "databases" | "volumes">): string[] {
+  return dataItemsOfHost(host, phase === "warm-db" ? { databases: items.databases, volumes: [] } : items);
+}
+
+/** The data items still to copy that the source did not place on a server (`_`): the loop can start no migrator for them. */
+export const unplacedDataItems = (items: Pick<DataSnapshot, "databases" | "volumes">): string[] =>
+  dataItemsOfHost("_", { databases: items.databases.filter((d) => !d.unsupportedReason && d.task !== "done"), volumes: items.volumes.filter((v) => v.state !== "DONE") });
 
 /** `app itemRef -> custom container name prefix` of the apps that have one (their container is `<prefix>-<timestamp>`, not `<uuid>-<timestamp>`). */
 export const containerPrefixesOfSnapshot = (items: Pick<DataSnapshot, "apps">): Map<string, string> =>

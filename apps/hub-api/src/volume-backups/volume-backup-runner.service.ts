@@ -26,6 +26,9 @@ import {
   dumpBackupFilename,
   VOLUME_BUSY_EXIT,
   VOL_BACKUP_DIR,
+  VOLUME_NO_SPACE_EXIT,
+  LOCAL_COPY_RESERVE_KB,
+  volumeQuiesceOf,
   volumeBackupFilename,
   volumeBackupPath,
 } from "./volume-backup-script";
@@ -36,6 +39,14 @@ export const BACKUP_TIMEOUT_MS = 300_000;
 
 /** What a backup or restore that met another one on the same volume says (the host's lock, see volumeLockLines). */
 export const VOLUME_BUSY_BACKUP = "a restore or import is running on this volume: it was not backed up; run the backup again when the restore has finished";
+
+/** What a backup says that found no room for the local copy of the volume (the script's own figures, see localCopyLines). */
+export function volumeNoSpaceText(output: string): string {
+  const m = /TUGRA_VOLUME_NO_SPACE need_kb=(\d+) free_kb=(\d+)/.exec(output);
+  const gb = (kb: number): string => (kb / 1024 / 1024).toFixed(1);
+  const why = m ? `it needs ${gb(Number(m[1]) + LOCAL_COPY_RESERVE_KB)} GB and ${gb(Number(m[2]))} GB is free` : "the free space could not be read";
+  return `not enough free disk space on the server for a local copy of this volume (${why}): the app was not stopped and nothing was backed up. Free some space, or turn off "Start it again before the upload"`;
+}
 
 /** What a restore of this item overwrites: the docker volume, or the dump's database. */
 export function overwriteTarget(appId: string, v: { name: string; dockerName: string; dump?: unknown }): string {
@@ -179,7 +190,7 @@ export class VolumeBackupRunnerService {
           app.serverId,
           v.dump
             ? buildComposeDumpScript(app.id, v.name, composeProject(app), v.dump, filename, dest, sizeNonce)
-            : buildVolumeBackupScript(app.id, v.name, v.dockerName, filename, dest, sizeNonce, app.volumeBackupQuiesce === "stop" ? "stop" : "none"),
+            : buildVolumeBackupScript(app.id, v.name, v.dockerName, filename, dest, sizeNonce, volumeQuiesceOf(app.volumeBackupQuiesce)),
           "backup",
           BACKUP_TIMEOUT_MS,
         );
@@ -212,7 +223,7 @@ export class VolumeBackupRunnerService {
             sizeBytes: sz,
             sizeNote: size.sizeNote,
             exitCode: r.exitCode,
-            errorTail: ok ? null : r.exitCode === VOLUME_BUSY_EXIT ? VOLUME_BUSY_BACKUP : gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets),
+            errorTail: ok ? null : r.exitCode === VOLUME_BUSY_EXIT ? VOLUME_BUSY_BACKUP : r.exitCode === VOLUME_NO_SPACE_EXIT ? volumeNoSpaceText(r.output) : gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets),
             durationMs: completedAt.getTime() - startedAt,
             completedAt,
           },
@@ -272,12 +283,12 @@ export class VolumeBackupRunnerService {
    * size pool, every other volume shares the app pool. The newest SUCCESS of each volume is never removed.
    */
   /**
-   * After a failed stop-copy-start run: start the containers it stopped, if it could not itself (the agent killed it at the timeout, on
+   * After a failed run that stops containers ("stop", "snapshot"): start the ones it stopped, if it could not itself (the agent killed it at the timeout, on
    * a cancel or a restart). Reads the run's marker on the host; nothing to do when the run cleaned up. Never throws: a server that cannot
    * be reached now is handled by the next run, which recovers before it stops anything.
    */
   private async recoverQuiesce(app: Application, v: { dump?: unknown; dockerName: string }, runId: string): Promise<void> {
-    if (app.volumeBackupQuiesce !== "stop" || v.dump) return;
+    if (volumeQuiesceOf(app.volumeBackupQuiesce) === "none" || v.dump) return;
     await this.agentWs.sendCommand(app.serverId, buildQuiesceRecoverScript(v.dockerName, runId), "backup", 120_000).catch(() => undefined);
   }
 

@@ -26,6 +26,7 @@ import { MetricChart, METRIC_GRID_STYLE, METRIC_CHART_HEIGHT } from "../../../..
 import { ServerContainersCard } from "../../../../components/server-containers-card";
 import { ServerVolumesCard } from "../../../../components/server-volumes-card";
 import { ServerRebootCard } from "../../../../components/server-reboot-card";
+import { ServerSshKexCard } from "../../../../components/server-ssh-kex-card";
 import { ServerOobCard } from "../../../../components/server-oob-card";
 import { LiveGauges } from "../../../../components/live-gauges";
 import { GpuCard } from "../../../../components/gpu-card";
@@ -363,6 +364,7 @@ export default function ServerDetailPage() {
           <TagsCard tags={server.tags} canWrite={server.canWrite} onSave={(next) => tags.mutate(next)} saving={tags.isPending} />
           <ServerRebootCard id={id} serverName={server.name} canWrite={server.canWrite} online={server.status === "ONLINE"} />
           <ServerOobCard id={id} serverName={server.name} />
+          <ServerSshKexCard id={id} canWrite={server.canWrite} online={server.status === "ONLINE"} />
           <ProxyCard id={id} canWrite={server.canWrite} online={server.status === "ONLINE"} />
           <TrafficAnalyticsCard id={id} enabled={server.trafficAnalytics} canWrite={server.canWrite} />
           <ProxyDynamicCard id={id} canWrite={server.canWrite} online={server.status === "ONLINE"} />

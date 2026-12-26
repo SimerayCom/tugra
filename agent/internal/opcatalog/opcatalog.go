@@ -11,13 +11,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-// Ops lists the operations this agent knows (advertised as op:<name> features).
-var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart", "builder.prune", "docker.running-count", "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list", "container.start", "container.stop", "container.restart", "container.remove", "test.start", "test.status", "test.logs", "test.stop", "test.cleanup"}
+// Ops lists the operations this agent knows (advertised as op:<name> features). New ones go at the end: a hub reads a bounded list and drops the rest.
+var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart", "builder.prune", "docker.running-count", "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list", "container.start", "container.stop", "container.restart", "container.remove", "test.start", "test.status", "test.logs", "test.stop", "test.cleanup",
+	"cleanup.preview", "cleanup.preview-volumes", "cleanup.journal-usage", "cleanup.logs-usage", "volume.list", "volume.sizes", "swarm.info", "swarm.proxy-status", "swarm.classic-proxy",
+	"volume.remove", "container.health", "image.packages", "service.ps", "service.scale", "service.restart", "service.remove", "service.logs", "service.task-container",
+	"ssh.kex-read", "ssh.kex-trial", "ssh.kex-keep", "ssh.kex-undo"}
+
+// CatalogOnlyCapabilities are the capabilities whose every command has an operation here, so a server can refuse signed scripts under them
+// (config.LoadCatalogOnly). A capability joins the list when its last script did.
+var CatalogOnlyCapabilities = []string{"cleanup"}
 
 // Build returns the shell script of `op` for its arguments (a JSON object of strings, exactly as signed), or an error.
 func Build(op, argsJSON string) (string, error) {
@@ -25,13 +33,15 @@ func Build(op, argsJSON string) (string, error) {
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return "", fmt.Errorf("op %s: arguments are not a JSON object of strings", op)
 	}
-	switch op {
-	case "cleanup.prune":
-		return cleanupPrune(args)
-	case "images.remove":
-		return imagesRemove(args)
-	case "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list":
-		// no arguments: the hub-made script the agent carries (fixed.json); all read-only but reboot.start
+	if t, ok := template(op); ok {
+		s, err := t.fill(args)
+		if err != nil {
+			return "", fmt.Errorf("op %s: %w", op, err)
+		}
+		return s, nil
+	}
+	if slices.Contains(FixedOps, op) {
+		// no arguments: the hub-made script the agent carries (fixed.json); all read-only but reboot.start and the ssh.kex-* that change Tugra's own sshd drop-in
 		if err := only(args); err != nil {
 			return "", err
 		}
@@ -39,6 +49,12 @@ func Build(op, argsJSON string) (string, error) {
 			return s, nil
 		}
 		return "", fmt.Errorf("operation %s is not carried by this agent", op)
+	}
+	switch op {
+	case "cleanup.prune":
+		return cleanupPrune(args)
+	case "images.remove":
+		return imagesRemove(args)
 	case "patch.apply":
 		return patchApply(args)
 	// the classic proxy (apps/hub-api src/deploy/deploy-script.ts buildProxy*Script): its name is fixed, never an argument

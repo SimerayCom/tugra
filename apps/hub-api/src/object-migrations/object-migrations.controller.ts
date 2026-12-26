@@ -71,12 +71,20 @@ export class ObjectMigrationsController {
     return this.svc.start(user.userId, id, body);
   }
 
-  /** `mc diff` per selected bucket: compares keys and sizes (not a content hash). */
+  /** `mc diff` per selected bucket (keys and sizes), then the content of a random sample of objects. */
   @Post(":id/verify")
   @HttpCode(200)
   @RequireScopes("write")
   verify(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.svc.verify(user.userId, id);
+  }
+
+  /** Read EVERY object on both sides and compare its sha256, in the background (after the final pass). */
+  @Post(":id/verify-content")
+  @HttpCode(202)
+  @RequireScopes("write")
+  verifyContent(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.svc.verifyContent(user.userId, id);
   }
 
   /** Apply the exported anonymous policy / lifecycle / tags to the destination buckets (after the data). */

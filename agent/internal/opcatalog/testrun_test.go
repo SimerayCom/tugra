@@ -204,6 +204,11 @@ func TestTestOperationsBelongToTheirOwnCapability(t *testing.T) {
 			t.Errorf("%s: capability %q", op, RequiredCapability(op))
 		}
 	}
+	for _, op := range Ops {
+		if strings.HasPrefix(op, "ssh.") && RequiredCapability(op) != "patch" {
+			t.Errorf("%s: capability %q", op, RequiredCapability(op))
+		}
+	}
 	if RequiredCapability("cleanup.prune") != "" {
 		t.Error("the other operations keep the hub's capability")
 	}

@@ -57,6 +57,7 @@ function make(db: Record<string, unknown>, sendResult: { output: string; exitCod
     { forApp: jest.fn() } as unknown as import("../metrics/container-metrics.service").ContainerMetricsService,
     crypto,
     { resolveDefaultEnvironmentId: jest.fn() } as unknown as import("../teams/team-defaults.service").TeamDefaultsService,
+    {} as never,
   );
   return { svc, sendCommand, update };
 }

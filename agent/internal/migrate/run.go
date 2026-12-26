@@ -346,6 +346,9 @@ func RunCLI(args []string, version string, stdout, stderr io.Writer) (code int) 
 
 	if len(inScope) == 0 && len(volScope) == 0 {
 		out.NoTargets = true
+		if n := volumesLeftOut(c, targets.Targets); n > 0 {
+			logf("nothing was copied: this run moves databases only, and the migration has %d volume(s) to copy. Run it again with --arms all", n)
+		}
 		code = exitOK
 		if c.verify && ctx.Err() == nil && !c.dryRun && c.speedtestMiB == 0 {
 			code = verifyPhase(ctx, run, verifyScope, &out, code)

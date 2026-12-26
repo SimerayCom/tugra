@@ -29,6 +29,13 @@ func RequiredCapability(op string) string {
 	if strings.HasPrefix(op, "test.") {
 		return TestCapability
 	}
+	// they read and change the host's sshd: never under a capability that was granted for something smaller
+	if strings.HasPrefix(op, "ssh.") {
+		return "patch"
+	}
+	if t, ok := template(op); ok {
+		return t.Capability
+	}
 	return ""
 }
 

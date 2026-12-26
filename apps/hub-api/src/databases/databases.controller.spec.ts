@@ -4,6 +4,7 @@ import { firstValueFrom, of } from "rxjs";
 import type { Database } from "@prisma/client";
 import { DatabasesController } from "./databases.controller";
 import { DatabasesService } from "./databases.service";
+import { setLicensedEdition } from "../common/edition";
 import { McpService } from "../mcp/mcp.service";
 import type { AuditService } from "../audit/audit.service";
 
@@ -18,7 +19,7 @@ const row = (engine: string) =>
 function view(engine: string) {
   const crypto = { decrypt: (s: string) => s.replace(/^enc:/, "") };
   const none = {} as never;
-  const svc = new DatabasesService(none, none, none, none, none, none, crypto as never, none);
+  const svc = new DatabasesService(none, none, none, none, none, none, crypto as never, none, none);
   return (svc as unknown as { view(...a: unknown[]): Record<string, unknown> }).view(row(engine), "OWNER", true, undefined, "203.0.113.9");
 }
 
@@ -75,5 +76,29 @@ describe("database view per token scope", () => {
         expectNone(text);
       }
     }
+  });
+});
+
+describe("a password from a secret store", () => {
+  const ORIGINAL = process.env.TUGRA_EDITION;
+  afterEach(() => {
+    setLicensedEdition(null);
+    if (ORIGINAL === undefined) delete process.env.TUGRA_EDITION;
+    else process.env.TUGRA_EDITION = ORIGINAL;
+  });
+
+  it("needs Pro, as binding one to an app does; creating a database without it does not", async () => {
+    delete process.env.TUGRA_EDITION;
+    const create = jest.fn().mockResolvedValue({ id: "db1" });
+    const controller = new DatabasesController({ create } as unknown as DatabasesService);
+    const user = { userId: "u1" } as never;
+    const body = { name: "orders", serverId: "s1", engine: "POSTGRES" as const };
+    const withStore = { ...body, passwordFrom: { providerId: "sp1", remoteKey: "secret/orders#DB_PASSWORD" } };
+    expect(() => controller.create(user, withStore)).toThrow(/pro edition/);
+    expect(create).not.toHaveBeenCalled();
+    await controller.create(user, body);
+    process.env.TUGRA_EDITION = "pro";
+    await controller.create(user, withStore);
+    expect(create.mock.calls.map((c) => c[1])).toEqual([body, withStore]);
   });
 });

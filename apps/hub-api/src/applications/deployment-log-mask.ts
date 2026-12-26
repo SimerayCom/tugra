@@ -4,14 +4,12 @@
  * the hub no longer knows, so whatever is assigned to a secret-looking name (`KEY=…`, `password: …`, `--build-arg X_TOKEN=…`) is hidden
  * too, as are private key blocks and a token used as the user of a URL.
  */
-import { MASK, MIN_MASKED_LENGTH, maskLogText, plainTextWith } from "./log-mask";
+import { CAMEL_KEY, MASK, MIN_MASKED_LENGTH, SECRET_WORD, maskLogText, plainTextWith } from "./log-mask";
 
 /** A stored deployment log is cut at 65,000 or 65,536 characters (a few lines of its own text may stand before the cut). */
 const CUT_FROM = 65_000;
 const CUT_MARK = "\n…(truncated)";
 
-const SECRET_WORD = /passw(?:or)?d|passphrase|secret|token|api[_.-]?key|private[_.-]?key|access[_.-]?key|credential|authorization|(?:^|[_.-])(?:pass|pwd|auth|key|dsn)(?:$|[_.-])/i;
-const CAMEL_KEY = /[a-z0-9](?:Key|Pass|Pwd|Auth)$/;
 // the lookbehind lets a match start only where a name starts, which keeps a long run without `=` or `:` linear
 const ASSIGNED = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)\\?["']?[ \t]*(?::=|=|:(?!\/\/))[ \t]*/g;
 const FLAG = /(?<![A-Za-z0-9_-])(--[A-Za-z0-9-]+)[ \t]+(?!-)/g;

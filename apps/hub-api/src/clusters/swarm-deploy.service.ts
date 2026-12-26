@@ -7,10 +7,12 @@ import type { Application } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { SwarmProxyService } from "./swarm-proxy.service";
+import { sendFixed } from "../server-ops/fixed-ops";
+import { pollsOf, sendTemplated } from "../server-ops/template-ops";
 import { createHash } from "node:crypto";
 import { AGENT_FEATURE_CMD_JOURNAL } from "@tugra/shared";
 import { assertScriptFits, planEnv } from "../deploy/env-render";
-import { buildSwarmInfoScript, parseSwarmInfo } from "../deploy/swarm-script";
+import { parseSwarmInfo } from "../deploy/swarm-script";
 import { appVolumeName, buildBuildOnlyScript, constraintExpr, envFileB64, imageRef, shq, spreadPrefExpr, traefikLabels, type AppSpec, type RegistryAuth } from "../deploy/deploy-script";
 import {
   SWARM_OVERLAY,
@@ -214,7 +216,7 @@ export class SwarmDeployService {
 
   /** The swarm node id of a server whose record has none (it could not be read when the swarm was formed), read from the server and stored. */
   private async readNodeId(serverId: string): Promise<string | null> {
-    const r = await this.agentWs.sendCommand(serverId, buildSwarmInfoScript(), "swarm", 30_000); // an offline or outdated agent says so itself
+    const r = await sendFixed(this.agentWs, serverId, "swarm.info", 30_000); // an offline or outdated agent says so itself
     const info = r.exitCode === 0 ? parseSwarmInfo(r.output) : null;
     if (info?.localNodeState !== "active" || !info.nodeId) return null;
     await this.prisma.server.update({ where: { id: serverId }, data: { swarmNodeId: info.nodeId } });
@@ -350,39 +352,36 @@ export class SwarmDeployService {
   async scale(app: Application, replicas: number): Promise<{ exitCode: number; output: string }> {
     const managerId = await this.resolveManager(app.clusterId!);
     const pollSec = effectivePollSec(Math.max(1, replicas), app.healthCmd);
-    return this.agentWs.sendCommand(
-      managerId,
-      buildServiceScaleScript(serviceName(app), replicas, pollSec),
-      "swarm",
-      (pollSec + 30) * 1000,
-    );
+    const name = serviceName(app);
+    const args = { name, replicas: String(replicas), polls: pollsOf(pollSec) };
+    return sendTemplated(this.agentWs, managerId, "service.scale", args, buildServiceScaleScript(name, replicas, pollSec), (pollSec + 30) * 1000);
   }
 
   async restart(app: Application): Promise<{ exitCode: number; output: string }> {
     const managerId = await this.resolveManager(app.clusterId!);
     const replicas = Math.max(1, app.replicas ?? 1);
     const pollSec = effectivePollSec(replicas, app.healthCmd);
-    return this.agentWs.sendCommand(
-      managerId,
-      buildServiceRestartScript(serviceName(app), replicas, pollSec),
-      "swarm",
-      (pollSec + 30) * 1000,
-    );
+    const name = serviceName(app);
+    const args = { name, replicas: String(replicas), polls: pollsOf(pollSec) };
+    return sendTemplated(this.agentWs, managerId, "service.restart", args, buildServiceRestartScript(name, replicas, pollSec), (pollSec + 30) * 1000);
   }
 
   async remove(app: Application): Promise<void> {
     const managerId = await this.resolveManager(app.clusterId!);
-    await this.agentWs.sendCommand(managerId, buildServiceRemoveScript(serviceName(app)), "swarm");
+    const name = serviceName(app);
+    await sendTemplated(this.agentWs, managerId, "service.remove", { name }, buildServiceRemoveScript(name));
   }
 
   async status(app: Application): Promise<{ exitCode: number; output: string }> {
     const managerId = await this.resolveManager(app.clusterId!);
-    return this.agentWs.sendCommand(managerId, buildServicePsScript(serviceName(app)), "swarm");
+    const name = serviceName(app);
+    return sendTemplated(this.agentWs, managerId, "service.ps", { name }, buildServicePsScript(name));
   }
 
   async logs(app: Application, tail = 200, since?: string): Promise<{ exitCode: number; output: string }> {
     const managerId = await this.resolveManager(app.clusterId!);
-    return this.agentWs.sendCommand(managerId, buildServiceLogsScript(serviceName(app), tail, since), "swarm");
+    const name = serviceName(app);
+    return sendTemplated(this.agentWs, managerId, "service.logs", { name, tail: String(Math.max(0, Math.floor(tail))) }, buildServiceLogsScript(name, tail, since));
   }
 
   /** Resolve a RUNNING replica to open a shell into: {serverId of the node hosting it, its container name}.
@@ -392,7 +391,7 @@ export class SwarmDeployService {
   async resolveTaskExec(app: Application): Promise<{ serverId: string; container: string }> {
     const managerId = await this.resolveManager(app.clusterId!);
     const svc = serviceName(app);
-    const ps = await this.agentWs.sendCommand(managerId, buildServicePsScript(svc), "swarm");
+    const ps = await sendTemplated(this.agentWs, managerId, "service.ps", { name: svc }, buildServicePsScript(svc));
     if (ps.exitCode !== 0) throw new ServiceUnavailableException("could not list the service's tasks");
     // Nodes (by hostname) currently running a task of this service.
     const nodesRunning = new Set<string>();
@@ -423,7 +422,7 @@ export class SwarmDeployService {
     // member (joinWorker refuses a node lacking it), whereas "deploy" is revocable independent of swarm
     // membership — using "deploy" here could fail with a confusing "deploy not granted" on a node an
     // operator deliberately locked down to just terminal + swarm.
-    const r = await this.agentWs.sendCommand(pick.id, buildServiceTaskContainerScript(svc), "swarm");
+    const r = await sendTemplated(this.agentWs, pick.id, "service.task-container", { name: svc }, buildServiceTaskContainerScript(svc));
     const container = r.output.split("\n").map((l) => l.trim()).find(Boolean);
     if (r.exitCode !== 0 || !container) throw new BadRequestException("could not resolve the replica's container");
     return { serverId: pick.id, container };

@@ -48,6 +48,15 @@ describe("ProxyConfigService.resolveFor — accessLog", () => {
   });
 });
 
+describe("ProxyConfigService.resolveFor — certificate key type", () => {
+  it("names a key type only when the operator chose RSA4096", async () => {
+    const at = async (v?: string) => (await make({ serverRow: localHttp, env: { ACME_KEY_TYPE: v } }).svc.resolveFor("s1")).acmeKeyType;
+    expect(await at("RSA4096")).toBe("RSA4096");
+    expect(await at("EC384")).toBeUndefined();
+    expect(await at()).toBeUndefined();
+  });
+});
+
 describe("ProxyConfigService.resolveFor — panel decision", () => {
   it("returns a panel for a LOCAL server with a panel domain + valid email (resolver 'le')", async () => {
     const { svc } = make({ serverRow: localHttp, panelDomain: "app.example.com" });

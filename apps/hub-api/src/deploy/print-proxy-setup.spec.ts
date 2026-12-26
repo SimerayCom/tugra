@@ -11,6 +11,12 @@ describe("print-proxy-setup CLI", () => {
     );
   });
 
+  it("honors ACME_KEY_TYPE; blank is the EC384 default", () => {
+    const at = (v: string) => renderProxySetupFromEnv({ PANEL_DOMAIN: "app.example.com", ACME_KEY_TYPE: v } as NodeJS.ProcessEnv);
+    expect(at("RSA4096")).toContain("--certificatesresolvers.le.acme.keytype=RSA4096");
+    expect(at("")).toContain("--certificatesresolvers.le.acme.keytype=EC384");
+  });
+
   it("honors PANEL_CERT_RESOLVER=le-dns and PROXY_BIND", () => {
     const s = renderProxySetupFromEnv({
       PANEL_DOMAIN: "app.example.com",

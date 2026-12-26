@@ -231,7 +231,8 @@ The migrator prints **one JSON line** on stdout (a scrubbed human log goes to st
 ```
 
 `ok:true` (exit 0) means every in-scope database is **restored or already-restored** — or nothing was in
-scope (`noTargets`) or it was a `--dry-run`, both of which restore nothing, so check `counts.restored` /
+scope (`noTargets`; a databases-only run does not look at volumes, so add `--arms all` when the data is in one)
+or it was a `--dry-run`, both of which restore nothing, so check `counts.restored` /
 `alreadyRestored` and the `dryRun` / `noTargets` flags before trusting exit 0. `ok:false` is either a
 **partial** run (exit 1 — some item `failed` / `skipped` / `unsupported` / `restore-unconfirmed`; the item
 is **not a crash**, just a database the one-click path couldn't move) or an **abort** (exits 2–6, 130 — see
@@ -641,6 +642,11 @@ A Coolify import does not copy object data. Use **Object migration** (Import pag
    and size only. A sampled object whose content differs marks the bucket as differing; one that cannot be read on either
    side means the bucket is not verified. The migration is **Done** only when every selected bucket verified clean after a
    final pass.
+   **Compare every object** (optional, after the final pass; `tugra objects verify-content <id>`) reads every object on both
+   sides and compares its sha256. It runs in the background, one bucket at a time per server, survives a hub restart and can
+   take as long as the copy did, with the same traffic on both stores. A difference marks the bucket as differing until a
+   clean check or a new copy; an object that cannot be read means the bucket is not confirmed. Objects left out by an
+   exclude glob are not counted, and objects that exist only on the destination are counted by **Verify**, not here.
 6. Optionally **apply the exported bucket settings** (policy, lifecycle, tags) to the destination.
 7. Set the new endpoint in the apps (the env-remap preview lists values that still point at the old service) and start them.
 

@@ -1,4 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
@@ -45,6 +47,47 @@ describe(".github/workflows/release.yml", () => {
     // the first record of a version stays: a re-run never overwrites it
     expect(publish).toContain('if [ ! -e "releases/$VERSION" ]; then');
     expect(publish).toMatch(/git add versions\.json versions\.json\.sig host releases \.nojekyll/);
+  });
+
+  it("verifies the four attestations with the updater's own check before the manifest is signed", () => {
+    const steps = doc.jobs["publish-manifest"].steps as Array<{ run?: string }>;
+    const at = steps.findIndex((s) => s.run?.includes("pv_check_release"));
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBeLessThan(steps.findIndex((s) => s.run?.includes("scripts/sign-manifest.mjs")));
+    expect(steps[at].run).toMatch(/set -euo pipefail[\s\S]*exit 1/);
+  });
+
+  it("that step, executed on the digest files the merge job writes: every image and both agent platforms are asked for; a digest that is missing or malformed stops it", () => {
+    const run = (doc.jobs["publish-manifest"].steps as Array<{ run?: string }>).find((s) => s.run?.includes("pv_check_release"))!.run!;
+    const hex = (c: string) => c.repeat(64);
+    const exec = (over: Record<string, string> = {}, answer = 0) => {
+      const dir = mkdtempSync(join(tmpdir(), "release-step-"));
+      try {
+        mkdirSync(join(dir, "scripts", "lib"), { recursive: true });
+        mkdirSync(join(dir, "digests"));
+        for (const f of ["hostfiles.sh", "provenance.sh"]) copyFileSync(join(REPO_ROOT, "scripts", "lib", f), join(dir, "scripts", "lib", f));
+        // the real library with only its two registry reads replaced; the digest rule of pv_check_image is kept
+        writeFileSync(join(dir, "scripts", "lib", "provenance.sh"), `${readFileSync(join(REPO_ROOT, "scripts", "lib", "provenance.sh"), "utf8")}
+pv_check_image() { PV_ERROR="refused $1"; _hf_hex_or_fail "$2" && [ -n "$2" ] && echo "image $1 $2 $3" && return ${answer}; }
+_pv_check_agent_platforms() { echo "platforms $*"; }
+`);
+        const files: Record<string, string> = { "hub.digest": `sha256:${hex("a")}\n`, "web.digest": `sha256:${hex("b")}\n`, "updater.digest": `sha256:${hex("c")}\n`, "agent.digest": `sha256:${hex("d")}\n`, "agent-digests.json": JSON.stringify({ amd64: `sha256:${hex("e")}`, arm64: `sha256:${hex("f")}` }), ...over };
+        for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, "digests", f), text);
+        const r = spawnSync("bash", ["-c", run], { cwd: dir, encoding: "utf8", env: { ...process.env, VERSION: "1.2.3" } });
+        return { code: r.status, out: r.stdout.trim().split("\n"), err: r.stderr };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    expect(exec()).toMatchObject({
+      code: 0,
+      out: [`image hub ${hex("a")} 1.2.3`, `image web ${hex("b")} 1.2.3`, `image updater ${hex("c")} 1.2.3`, `image agent ${hex("d")} 1.2.3`, `platforms ${hex("d")} ${hex("e")} ${hex("f")}`, "All four images were built by this workflow"],
+    });
+    expect(exec({ "updater.digest": "" }).code).not.toBe(0);
+    expect(exec({ "agent-digests.json": JSON.stringify({ amd64: `sha256:${hex("e")}` }) }).code).not.toBe(0);
+    const refused = exec({}, 1);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("::error::refused hub");
   });
 
   it("derives the version via the tested script (not inline YAML logic)", () => {

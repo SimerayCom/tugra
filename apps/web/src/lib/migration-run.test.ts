@@ -28,6 +28,7 @@ import {
   appsSwitched,
   campaignReportHref,
   heldWorkersOf,
+  migratorCommandRows,
   sourceHostLabel,
   sourceHostNames,
   defaultPlacement,
@@ -624,6 +625,13 @@ describe("run list helpers", () => {
       { campaign: "wave-2", total: 6, completed: 1, live: 1, failed: 1, other: 3, stopped: 2 },
     ]);
     for (const c of campaignRollup(rows)) expect(c.completed + c.live + c.failed + c.other).toBe(c.total);
+  });
+  it("shows each migrator command once, and the bare command only when a hub sends nothing else", () => {
+    const rows = (dryRun: string, run: string, resume: string) => migratorCommandRows({ command: "bare", commands: { dryRun, run, resume } });
+    expect(rows("look", "look", "look")).toEqual([{ id: "inspect", text: "look" }]);
+    expect(rows("look", "copy", "copy")).toEqual([{ id: "inspect", text: "look" }, { id: "copy", text: "copy" }]);
+    expect(rows("look", "copy", "resume").map((r) => r.id)).toEqual(["inspect", "copy", "resume"]);
+    expect(migratorCommandRows({ command: "script" })).toEqual([{ id: "single", text: "script" }]);
   });
   it("words the evidence kinds: the two newer kinds are never drawn like a hub-verified one", () => {
     expect(evidenceTone("hub-verified")).toBe("ok");

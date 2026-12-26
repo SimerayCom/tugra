@@ -207,4 +207,20 @@ describe("CleanupRunnerService: the journal trim through the catalog", () => {
     expect(sendOp).toHaveBeenCalledWith("s1", "host.journal-vacuum", { keepMb: "800" }, "cleanup", 60_000);
     expect(sendCommand).not.toHaveBeenCalled();
   });
+
+  it("the preview asks an agent that carries both reads by name; volumes choose which one, and no script goes", async () => {
+    const sendOp = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+    const sendCommand = jest.fn();
+    const svc = new CleanupRunnerService(
+      {} as unknown as PrismaService,
+      { log: jest.fn() } as unknown as AuditService,
+      { sendCommand, sendOp, supportsOp: () => true, agentSupports: () => true } as unknown as AgentWsServer,
+      { fireForEvent: jest.fn() } as unknown as NotificationsService,
+    );
+    const limits = { id: "s1", cleanupCacheKeepGb: null, cleanupJournalKeepMb: null };
+    await svc.preview({ ...limits, cleanupVolumes: true });
+    await svc.preview({ ...limits, cleanupVolumes: false });
+    expect(sendOp.mock.calls.map((c) => c[1])).toEqual(["cleanup.preview-volumes", "cleanup.journal-usage", "cleanup.preview", "cleanup.journal-usage"]);
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
 });

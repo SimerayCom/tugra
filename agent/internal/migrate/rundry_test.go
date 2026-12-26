@@ -260,6 +260,26 @@ func TestArmsSelection(t *testing.T) {
 			t.Errorf("default must stay databases-only: %+v calls=%v", out.Items, hub.calls)
 		}
 	})
+	t.Run("a databases-only run of a volumes-only migration says what it left out", func(t *testing.T) {
+		volume := `{"itemRef":"volume:srv1:5f3a9c:data","kind":"volume","volumeIngest":"stream-v2","dest":{"type":"app-volume","name":"data","mountPath":"/x"}}`
+		excluded := strings.Replace(volume, "stream-v2", "excluded", 1)
+		for _, tc := range []struct {
+			row  string
+			said bool
+		}{{volume, true}, {excluded, false}} {
+			hub := &vxHub{targets: `{"opId":"op1","targets":[` + tc.row + `],"maxArtifactBytes":268435456,"vxProtocol":1,"vx":{"partRawBytes":134217728,"maxBytes":100,"maxParts":10}}`}
+			srv := httptest.NewServer(hub.handler(t))
+			(&volDocker{}).install(t)
+			out, code, stderr := runVol(t, srv)
+			srv.Close()
+			if !out.NoTargets || code != exitOK {
+				t.Errorf("out=%+v code=%d", out, code)
+			}
+			if strings.Contains(stderr, "--arms all") != tc.said {
+				t.Errorf("said=%v want %v: %s", !tc.said, tc.said, stderr)
+			}
+		}
+	})
 	t.Run("--arms volumes ignores databases", func(t *testing.T) {
 		hub := &vxHub{targets: mixed, disk: `{"ok":true,"unknown":false,"details":{}}`}
 		srv := httptest.NewServer(hub.handler(t))

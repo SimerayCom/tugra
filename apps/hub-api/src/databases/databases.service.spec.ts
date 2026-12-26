@@ -49,6 +49,7 @@ function make(
   },
   logStream: { stream: jest.Mock } = { stream: jest.fn() },
   containerMetricsSvc: { forApp: jest.Mock } = { forApp: jest.fn() },
+  secretStores: { readOnce: jest.Mock } = { readOnce: jest.fn() },
 ) {
   return new DatabasesService(
     prisma as PrismaService,
@@ -59,6 +60,7 @@ function make(
     containerMetricsSvc as unknown as import("../metrics/container-metrics.service").ContainerMetricsService,
     crypto,
     teamDefaults as unknown as import("../teams/team-defaults.service").TeamDefaultsService,
+    secretStores as unknown as import("../secret-providers/secret-providers.service").SecretProvidersService,
   );
 }
 
@@ -1011,6 +1013,58 @@ describe("DatabasesService.setSsl (R22)", () => {
     await expect(same.svc.setSsl("u1", "d1", true)).resolves.toEqual({ changed: false, restartRequired: false });
     expect(same.update).not.toHaveBeenCalled();
     await expect(run({ engine: "MYSQL" }).svc.setSsl("u1", "d1", true)).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe("DatabasesService: a new database's password from a secret store", () => {
+  const PW = "from the store: p@ss/w#rd'";
+  const from = { providerId: "sp1", remoteKey: "secret/orders#DB_PASSWORD" };
+  const setup = (readOnce: jest.Mock, requirePermission: jest.Mock = jest.fn().mockResolvedValue(undefined)) => {
+    const create = jest.fn().mockImplementation(({ data }) => ({ id: "dbs", createdAt: new Date(), ...data }));
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) }, database: { create } } as unknown as PrismaService;
+    const access = { requirePermission, teamRole: jest.fn().mockResolvedValue("OWNER") } as unknown as TeamAccessService;
+    (audit.log as jest.Mock).mockClear();
+    return { svc: make(prisma, access, undefined, undefined, undefined, undefined, { readOnce }), create };
+  };
+  const stored = (create: jest.Mock) => JSON.parse(crypto.decrypt(create.mock.calls[0][0].data.credentials)) as { password: string };
+
+  it("keeps the store's value as the password, reads it for the server's team, and logs the store only", async () => {
+    const readOnce = jest.fn().mockResolvedValue({ value: PW, provider: { id: "sp1", kind: "vault" } });
+    const { svc, create } = setup(readOnce);
+    await svc.create("u1", { name: "orders", serverId: "s1", engine: "POSTGRES", passwordFrom: from });
+    expect(readOnce).toHaveBeenCalledTimes(1);
+    expect(readOnce).toHaveBeenCalledWith("u1", "t1", from);
+    expect(stored(create).password).toBe(PW);
+    expect(audit.log).toHaveBeenCalledWith({ actor: "u1", action: "database.create", target: "dbs", meta: { passwordProviderId: "sp1", kind: "vault" } });
+  });
+
+  it("without it a password is generated and no store is asked", async () => {
+    const readOnce = jest.fn();
+    const { svc, create } = setup(readOnce);
+    await svc.create("u1", { name: "orders", serverId: "s1", engine: "POSTGRES" });
+    expect(readOnce).not.toHaveBeenCalled();
+    expect(stored(create).password).toMatch(/^[A-Za-z0-9_-]{32}$/);
+  });
+
+  it("creates nothing when the store cannot be read, the value is too long or too short, or the engine has no password", async () => {
+    const failed = setup(jest.fn().mockRejectedValue(new BadRequestException("could not read the secret")));
+    await expect(failed.svc.create("u1", { name: "o", serverId: "s1", engine: "MYSQL", passwordFrom: from })).rejects.toThrow("could not read the secret");
+    const long = setup(jest.fn().mockResolvedValue({ value: "x".repeat(257), provider: { id: "sp1", kind: "vault" } }));
+    await expect(long.svc.create("u1", { name: "o", serverId: "s1", engine: "REDIS", passwordFrom: from })).rejects.toThrow(/at most 256/);
+    const short = setup(jest.fn().mockResolvedValue({ value: "hunter2", provider: { id: "sp1", kind: "vault" } }));
+    await expect(short.svc.create("u1", { name: "o", serverId: "s1", engine: "REDIS", passwordFrom: from })).rejects.toThrow(/at least 8/);
+    const asked = jest.fn();
+    const none = setup(asked);
+    await expect(none.svc.create("u1", { name: "o", serverId: "s1", engine: "LIBSQL", passwordFrom: from })).rejects.toThrow(/no password/);
+    expect(asked).not.toHaveBeenCalled();
+    for (const s of [failed, long, short, none]) expect(s.create).not.toHaveBeenCalled();
+  });
+
+  it("someone who may not create databases there never reaches the store", async () => {
+    const readOnce = jest.fn();
+    const { svc } = setup(readOnce, jest.fn().mockRejectedValue(new ForbiddenException("no")));
+    await expect(svc.create("u1", { name: "o", serverId: "s1", engine: "POSTGRES", passwordFrom: from })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(readOnce).not.toHaveBeenCalled();
   });
 });
 

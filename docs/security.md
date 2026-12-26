@@ -8,6 +8,18 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
 - **Signed agent protocol.** The agent dials out to the hub over WSS (no inbound ports); the hub signs
   every command with an ed25519 key that the agent pins, and rejects anything unsigned. Each server is
   granted a capability set the agent enforces fail-closed. See [architecture](architecture.md).
+- **The agent's own catalog of operations.** For a growing part of its work the hub sends no script at all: it signs the name of an
+  operation and a few arguments, and the agent builds the script itself after checking each argument. This covers cleanup, OS updates and the
+  reboot, the server scan, containers and volumes, container health, package lists and the everyday swarm calls. An operation is used only
+  when the agent carries exactly the script this hub would send; an older agent, or one of another version, gets the signed script as before,
+  so nothing has to be updated together. Everything else still uses signed scripts: builds, deploys, backups, *Run command*, the terminal, and
+  some steps next to the ones above, such as checking the sites around a reboot or reading the log of a container that crashed.
+- **Refuse signed scripts on a server (optional).** Write a capability into `/etc/tugra/agent-catalog-only` on the server, one per line, and
+  restart the agent (`docker restart tugra-agent`): under it the agent then runs operations of its catalog only and answers any script with a refusal. Today
+  `cleanup` can be set; other words are ignored and named in the agent's log. It says something about a server only together with its
+  capabilities: a server that also has *Deploy* still runs signed scripts under that one. If the hub and the agent are of different versions,
+  a cleanup page can say that the agent must be updated first. To go back, remove the line and restart the agent. The file stays when the
+  agent updates itself (`TUGRA_CATALOG_ONLY=cleanup` in the agent's environment does the same, but an update does not carry it over).
 - **Agent ↔ hub transport and identity.** The agent pins the hub's signing key at enroll and every hub endpoint (including
   ones the hub later pushes in a signed list) must present that key *and* prove it with a per-connection signature. On a
   bare-IP install the hub serves `wss://` with a persisted self-signed certificate whose fingerprint is in the install
@@ -210,6 +222,33 @@ Upgrading: apps lose `NET_RAW` the next time they are deployed (nothing is resta
 small Tugra override file on its next deploy. If an app really needs raw sockets (a network scanner, a VPN that opens its own raw
 sockets), the owner turns the switch on for that app.
 
+## Post-quantum SSH on your servers
+
+A recorded SSH session can be opened years later if the key exchange that protected it is broken by then. OpenSSH answers this with hybrid
+key exchanges (ML-KEM or NTRU Prime together with X25519), and recent versions already prefer them. *Server → Maintenance → Post-quantum SSH
+only* makes a server's sshd accept nothing else. It is off until you turn it on, and an update of Tugra never changes a server's sshd.
+
+1. **Check this server** reads what sshd offers now, what would stay and go, and who logged in over SSH in the last 30 days, as far as the
+   server's journal goes.
+2. **Start a 15-minute trial** writes one file, `/etc/ssh/sshd_config.d/00-tugra-kex.conf`, and reloads sshd. Before that the
+   server itself is set up to take the file away again: a timer after 15 minutes, and a unit at boot if it restarts meanwhile. Losing the
+   connection to the hub does not lock you out. When sshd refuses the
+   file, another line of its configuration wins, or a test connection from the server to itself no longer gets through, the setting is taken
+   back at once.
+3. Connect with every machine and tool that uses the server, then **Keep it** or **Undo**. Undo works at any later time: it removes the file
+   and reloads sshd. By hand, the same is `rm /etc/ssh/sshd_config.d/00-tugra-kex.conf`, then `systemctl reload ssh` (`sshd` on RHEL).
+
+What to know before the trial:
+
+- The server needs OpenSSH 8.9 or newer, systemd, and an `sshd_config` that reads `/etc/ssh/sshd_config.d/*.conf`.
+- OpenSSH 8.9 or newer and PuTTY 0.78 or newer can connect. Older clients cannot, nor can tools whose own SSH library lacks these key
+  exchanges. libssh2 up to 1.11.1 is one of those, and `curl` often uses it for `sftp://`.
+- Tugra's SFTP backups use such a client. The trial is refused while an SFTP backup destination in Tugra points at this server's sshd.
+- Open sessions stay open. Tugra's agent does not use SSH.
+
+The SSH connections Tugra itself opens (Git over SSH, for example) keep OpenSSH's defaults: they use a hybrid key exchange when the other side
+has one, and still reach an older Git server.
+
 ## Outbound connections
 
 Every connection a Tugra hub can make, with its default state and off-switch. Nothing here carries app
@@ -260,7 +299,8 @@ One `POST https://api.tugra.io/v1/hubs/report` per day (the first about a minute
 The one-click / auto self-update runs through a deliberately minimal `tugra-updater` sidecar with a fixed
 command set; the hub verifies the release manifest's ed25519 signature and refuses downgrades/channel-skips
 before queueing anything. The sidecar then checks the signed release metadata again by itself and installs only the image
-digests it finds there, whatever the queued job says. The same verified manifest supplies the per-arch agent image digests, so with checks on
+digests it finds there, whatever the queued job says, and for an official release only images that this repository's release
+workflow built (their Sigstore attestation). The same verified manifest supplies the per-arch agent image digests, so with checks on
 new agent installs are digest-pinned by default. The sidecar's docker-socket surface is documented in
 [SECURITY.md](../SECURITY.md); the publisher/signing side (how the signed manifest is produced) is in
 [Releasing](RELEASING.md).

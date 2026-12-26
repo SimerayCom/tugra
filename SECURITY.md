@@ -41,6 +41,11 @@ Docker socket — a root-equivalent surface — so it is deliberately minimal:
   the queue can still start an update to a newer release the publisher did sign, on any channel, and the check does not limit
   what a compromised hub may ask its own agents to do.
   `TUGRA_RELEASE_CHECK=0` in `.env` turns this check off.
+- For an official release it also checks **who built** those images: their Sigstore attestation must come from this
+  repository's release workflow on GitHub Actions, for the tag of that version. It is verified offline against a pinned Sigstore root
+  and Rekor key (certificate chain at the logged time, log signature, statement signature, workflow identity, image digest); a
+  missing or bad one refuses the update. `TUGRA_PROVENANCE_CHECK=0` in `.env` turns this one off. Limits: the certificate's CT
+  timestamp and the log's inclusion proof are not checked, and agents that the hub updates on other servers use the signed digests only.
 - It reaches Redis only on the internal compose network (no external port).
 - The hub verifies the release manifest's **ed25519 signature** before queueing any update, refuses any
   **downgrade** and any **channel-skip**, and auto-update applies **patch releases only** (a minor/major

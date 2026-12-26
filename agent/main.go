@@ -26,6 +26,7 @@ import (
 	"github.com/SimerayCom/tugra/agent/internal/journal"
 	"github.com/SimerayCom/tugra/agent/internal/keys"
 	"github.com/SimerayCom/tugra/agent/internal/migrate"
+	"github.com/SimerayCom/tugra/agent/internal/opcatalog"
 	"github.com/SimerayCom/tugra/agent/internal/protocol"
 	"github.com/SimerayCom/tugra/agent/internal/scan"
 	"github.com/SimerayCom/tugra/agent/internal/testrun"
@@ -137,6 +138,14 @@ func main() {
 			log.Printf("WARNING: the hub is reached over plain ws:// - commands are signed but environment values and secrets travel readable on the network. Use a wss:// hub address.")
 		}
 	}
+	// where the server's owner asked for it, signed scripts are refused and only the operations this agent carries run
+	catalogOnly, notCovered := config.LoadCatalogOnly(envOr("TUGRA_CATALOG_ONLY", ""), config.CatalogOnlyFile, opcatalog.CatalogOnlyCapabilities)
+	if len(catalogOnly) > 0 {
+		log.Printf("catalog only: signed scripts are refused under %s", strings.Join(catalogOnly, ", "))
+	}
+	if len(notCovered) > 0 {
+		log.Printf("WARNING: catalog only is not available for %s and is ignored there; available: %s", strings.Join(notCovered, ", "), strings.Join(opcatalog.CatalogOnlyCapabilities, ", "))
+	}
 	cfg := config.Config{
 		HubURL:       bootstrap.URL,
 		HubPin:       bootstrap.Pin,
@@ -148,6 +157,7 @@ func main() {
 		StatePath:    filepath.Join(home, ".tugra", "agent.json"),
 		Capabilities: bootstrapCaps,
 		CapsBypass:   capsBypass,
+		CatalogOnly:  catalogOnly,
 		// The agent's own image, re-invoked as the sandboxed fsd helper. Learned locally
 		// (install/compose sets it), never from the hub. Empty ⇒ file ops stay unavailable (fail-closed).
 		AgentImage: envOr("TUGRA_AGENT_IMAGE", ""),

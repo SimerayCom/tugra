@@ -198,12 +198,18 @@ func (hc *hubConn) count(typ, reqID string) int {
 // process-level journal, and returns a stop func.
 func startAgent(t *testing.T, h *fakeHub, reg *journal.Registry) (stop func()) {
 	t.Helper()
+	return startAgentCatalogOnly(t, h, reg)
+}
+
+// startAgentCatalogOnly starts the agent on a server that takes only catalog operations under these capabilities (none = as startAgent).
+func startAgentCatalogOnly(t *testing.T, h *fakeHub, reg *journal.Registry, catalogOnly ...string) (stop func()) {
+	t.Helper()
 	dir := t.TempDir()
 	store, _ := config.LoadStore(filepath.Join(dir, "agent.json"))
 	store.ServerID = "s1"
 	store.Seal = "seal"
 	_ = store.Save()
-	cfg := config.Config{HubURL: h.url, Version: "test", Journal: reg, CapsBypass: false}
+	cfg := config.Config{HubURL: h.url, Version: "test", Journal: reg, CapsBypass: false, CatalogOnly: catalogOnly}
 	kp := keys.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	doneCh := make(chan struct{})

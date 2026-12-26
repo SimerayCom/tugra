@@ -221,6 +221,8 @@ export function opArgsJson(args: Readonly<Record<string, string>>): string {
 /** An agent that runs protocol v3 `op` frames from its closed catalog; `op:<name>` says which operations it knows. */
 export const AGENT_FEATURE_OP_CATALOG = "op_catalog_v1";
 export const agentOpFeature = (op: string): string => `op:${op}`;
+/** A server whose owner refuses signed scripts under a capability: its agent runs only catalog operations there. */
+export const agentCatalogOnlyFeature = (capability: string): string => `catalog_only:${capability}`;
 
 /** Signed payload to cancel an in-flight command: just the reqId of the running command to kill. The agent
  *  verifies this (hub-origin proof) before killing that command's process group — the command was already

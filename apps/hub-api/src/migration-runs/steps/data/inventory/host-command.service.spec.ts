@@ -65,6 +65,8 @@ describe("HostCommandService", () => {
     const r = await svc(snap).build(input({ run: run({ options: { warmDbSeed: true } }) }));
     expect(r.command).toContain("'--arms' 'databases'");
     expect(r.command).toContain("cmrun00000001-seed-2");
+    expect(r.hosts).toEqual(["srv-a"]); // srv-b only holds a volume: a databases-only migrator there would find nothing to move
+    expect(r.command).not.toContain("'volume:");
   });
 
   it("FREEZE: the hosts that run stop-list items, each with its own items; the attested unresolved guard lifts allowUnresolved", async () => {

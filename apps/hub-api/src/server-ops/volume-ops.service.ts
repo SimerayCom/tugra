@@ -6,12 +6,12 @@ import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { composeProject } from "../deploy/compose-script";
+import { sendFixed } from "./fixed-ops";
+import { sendTemplated } from "./template-ops";
 import {
   VOLUME_NAME_RE,
   VolumeListError,
-  buildVolumeListScript,
   buildVolumeRemoveScript,
-  buildVolumeSizesScript,
   inVolume,
   packedVolumeList,
   parseVolumeList,
@@ -70,7 +70,7 @@ export class VolumeOpsService {
   /** Bytes by volume name. Docker walks every volume for it, so the page asks only when told to. */
   async sizes(userId: string, serverId: string): Promise<{ sizes: Record<string, number> }> {
     await this.server(userId, serverId);
-    const r = await this.agentWs.sendCommand(serverId, buildVolumeSizesScript(), "bulk", 90_000);
+    const r = await sendFixed(this.agentWs, serverId, "volume.sizes", 90_000);
     if (r.exitCode !== 0) throw new ServiceUnavailableException(`could not measure the volumes (exit ${r.exitCode})`);
     return { sizes: parseVolumeSizes(r.output) };
   }
@@ -84,7 +84,7 @@ export class VolumeOpsService {
     if (!row) throw new BadRequestException("unknown volume on this server");
     if (row.keep) throw new ConflictException(KEEP_TEXT[row.keep]);
     // The script looks again right before it removes: a container may have started since the list was read.
-    const r = await this.agentWs.sendCommand(serverId, buildVolumeRemoveScript(name), "bulk", 60_000);
+    const r = await sendTemplated(this.agentWs, serverId, "volume.remove", { name }, buildVolumeRemoveScript(name), 60_000);
     const result = r.exitCode === 0 ? parseVolumeRemove(r.output) : "failed";
     if (result === "used") throw new ConflictException(KEEP_TEXT.used);
     if (result === "unsure") throw new ServiceUnavailableException("Docker did not say what uses this volume, so it was kept; try again");
@@ -101,7 +101,7 @@ export class VolumeOpsService {
   }
 
   private async read(server: { id: string; teamId: string }): Promise<HostVolume[]> {
-    const r = await this.agentWs.sendCommand(server.id, buildVolumeListScript(), "bulk", 30_000);
+    const r = await sendFixed(this.agentWs, server.id, "volume.list", 30_000);
     if (r.exitCode !== 0) throw new ServiceUnavailableException(`could not list volumes (exit ${r.exitCode})`);
     let listing: VolumeListing;
     try {

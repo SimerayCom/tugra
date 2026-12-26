@@ -43,6 +43,7 @@ export default function ObjectMigrationPage() {
   const save = useMutation({ mutationFn: (rows: Array<{ srcBucket: string; dstBucket: string; selected: boolean; exclude: string[] }>) => api.setObjectMigrationBuckets(id, rows), onSuccess: done, onError: fail });
   const start = useMutation({ mutationFn: (input: Parameters<typeof api.startObjectMigration>[1]) => api.startObjectMigration(id, input), onSuccess: (v) => { done(v); setFinalOpen(false); }, onError: fail });
   const verify = useMutation({ mutationFn: () => api.verifyObjectMigration(id), onSuccess: done, onError: fail });
+  const verifyContent = useMutation({ mutationFn: () => api.verifyObjectMigrationContent(id), onSuccess: done, onError: fail });
   const carry = useMutation({ mutationFn: () => api.carryObjectMigrationConfig(id), onSuccess: done, onError: fail });
   const cancel = useMutation({ mutationFn: () => api.cancelObjectMigration(id), onSuccess: done, onError: fail });
   const remove = useMutation({ mutationFn: () => api.deleteObjectMigration(id), onSuccess: () => { toast(t("objectMigration.deleted"), "success"); router.push("/migrations/objects"); }, onError: fail });
@@ -51,7 +52,7 @@ export default function ObjectMigrationPage() {
   if (isLoading || !m) return <div style={{ padding: "var(--page-pad)" }}><Spinner /></div>;
 
   const act = nextActions(m);
-  const busy = preflight.isPending || save.isPending || start.isPending || verify.isPending || carry.isPending || cancel.isPending;
+  const busy = preflight.isPending || save.isPending || start.isPending || verify.isPending || verifyContent.isPending || carry.isPending || cancel.isPending;
   const blockers = m.warnings.filter((w) => w.level === "blocker");
   const notices = m.warnings.filter((w) => w.level !== "blocker");
   const onDelete = async () => {
@@ -100,12 +101,13 @@ export default function ObjectMigrationPage() {
             onSeed: () => start.mutate({ phase: "seed", mergeIntoExisting: mergeAck || undefined }),
             onFinal: () => setFinalOpen(true),
             onVerify: () => verify.mutate(),
+            onVerifyContent: () => verifyContent.mutate(),
             onCancel: () => cancel.mutate(),
             mergeAck,
             onMergeAck: setMergeAck,
             needsMergeAck: needsMergeAck(m),
             busy,
-            running: start.isPending && start.variables?.phase === "seed" ? "seed" : verify.isPending ? "verify" : cancel.isPending ? "cancel" : null,
+            running: start.isPending && start.variables?.phase === "seed" ? "seed" : verify.isPending ? "verify" : verifyContent.isPending ? "content" : cancel.isPending ? "cancel" : null,
           }}
         />
       )}

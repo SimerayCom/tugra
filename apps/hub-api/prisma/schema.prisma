@@ -2000,7 +2000,8 @@ model Application {
   volumeBackupRetentionDays    Int?
   volumeBackupMaxSizeGb        Int?
   // How a volume backup treats the app while it copies: "none" copies the live volume; "stop" stops the containers that mount it for the
-  // copy and starts them again (consistent data at the cost of downtime). A database dump is not affected.
+  // copy and starts them again (consistent data at the cost of downtime); "snapshot" stops them only for a copy on the server's disk and
+  // uploads from it. A database dump is not affected.
   volumeBackupQuiesce          String               @default("none")
   // A COMPOSE app's database dumps, taken with its volume backups: [{ service, dump, restore }] (volume-backups/compose-dumps.ts).
   composeDumps                 Json?
@@ -3049,6 +3050,13 @@ model ObjectMigrationBucket {
   // The content check after the key diff: how many sampled objects were read on both sides, and how many hashed differently.
   sampleChecked    Int?
   sampleMismatched Int?
+  // The full content check (optional, after the final pass): every object read on both sides and hashed. Counts only, never a key.
+  contentStatus     String? // QUEUED|RUNNING|CLEAN|DIFFERS|FAILED; null = never run since the last copy
+  contentChecked    BigInt?
+  contentMismatched BigInt?
+  contentUnread     BigInt?
+  contentFinishedAt DateTime?
+  contentDiffers    Boolean   @default(false) // the last finished check found a difference; stands until a clean check or a new copy
   versioning   String? // informational; versions are NOT carried
   config       Json? // exported anonymous policy / ilm / tags, each <=64 KiB, secret-free
   configStatus String? // NONE|EXPORTED|APPLIED|FAILED

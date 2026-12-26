@@ -6,12 +6,11 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
-import { dnsCredsB64 } from "../deploy/deploy-script";
+import { acmeKeyTypeOf, dnsCredsB64 } from "../deploy/deploy-script";
+import { sendFixed } from "../server-ops/fixed-ops";
 import {
-  buildClassicProxyRunningScript,
   buildSwarmProxyCertDirScript,
   buildSwarmProxyEnsureScript,
-  buildSwarmProxyStatusScript,
   buildSwarmProxyTeardownScript,
   type SwarmProxyDns,
 } from "../deploy/swarm-proxy-script";
@@ -194,7 +193,7 @@ export class SwarmProxyService {
       );
     }
     const checks = await Promise.all(
-      joined.map(async (s) => ({ s, r: await this.agentWs.sendCommand(s.id, buildClassicProxyRunningScript(), "swarm").catch(() => ({ exitCode: 1, output: "" })) })),
+      joined.map(async (s) => ({ s, r: await sendFixed(this.agentWs, s.id, "swarm.classic-proxy", 20_000).catch(() => ({ exitCode: 1, output: "" })) })),
     );
     const collided = checks.find((c) => c.r.exitCode === 0 && c.r.output.trim());
     if (collided) {
@@ -219,7 +218,9 @@ export class SwarmProxyService {
     const accessLog = pool.some((p) => p.trafficAnalytics);
     // The visitor's address (host-mode ingress): folded in only when on, like the access log, so a cluster without it keeps its hash.
     const clientIp = mgr.ingressClientIp === true;
-    const alKey = (accessLog ? "|accesslog" : "") + (clientIp ? "|clientip" : "");
+    // An operator's RSA4096 (ACME_KEY_TYPE) likewise: the EC384 default keeps the hash.
+    const acmeKeyType = acmeKeyTypeOf(this.config.get<string>("ACME_KEY_TYPE"));
+    const alKey = (accessLog ? "|accesslog" : "") + (clientIp ? "|clientip" : "") + (acmeKeyType === "EC384" ? "" : `|key=${acmeKeyType}`);
     let dns: SwarmProxyDns | null = null;
     let confighash: string;
     if (dnsCfg) {
@@ -244,14 +245,14 @@ export class SwarmProxyService {
     );
     await this.agentWs.sendCommand(
       mgr.id,
-      buildSwarmProxyEnsureScript({ nodeIds, unlabelNodeIds, replicas: pool.length, acmeEmail: email, confighash, secretPrefix, dns, accessLog, clientIp }),
+      buildSwarmProxyEnsureScript({ nodeIds, unlabelNodeIds, replicas: pool.length, acmeEmail: email, confighash, secretPrefix, dns, accessLog, clientIp, acmeKeyType }),
       "swarm",
       60_000,
     );
 
     // Verify the proxy actually converged to <poolSize>/<poolSize> (a constraint/label miss could leave tasks
     // Pending). `docker service ls` reports "<running>/<desired>"; desired == pool.length (≤3, single digit).
-    const status = await this.agentWs.sendCommand(mgr.id, buildSwarmProxyStatusScript(), "swarm").catch(() => ({ exitCode: 1, output: "" }));
+    const status = await sendFixed(this.agentWs, mgr.id, "swarm.proxy-status", 20_000).catch(() => ({ exitCode: 1, output: "" }));
     const replicas = status.output.trim();
     const expect = `${pool.length}/${pool.length}`;
     if (status.exitCode !== 0 || !replicas.startsWith(expect)) {
@@ -264,7 +265,7 @@ export class SwarmProxyService {
     // online manager when the primary is down, instead of blacking out like the old manager() did.
     const mgr = await this.primary(clusterId);
     const dispatchTo = await this.dispatchManager(clusterId, mgr.id, mgr.status);
-    return this.agentWs.sendCommand(dispatchTo, buildSwarmProxyStatusScript(), "swarm");
+    return sendFixed(this.agentWs, dispatchTo, "swarm.proxy-status", 20_000);
   }
 
   /** Teardown the swarm proxy (on dissolve) and CONFIRM it's gone. Returns true only when the manager

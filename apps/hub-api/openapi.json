@@ -48624,6 +48624,26 @@
                   "environmentId": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "passwordFrom": {
+                    "type": "object",
+                    "properties": {
+                      "providerId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "remoteKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      }
+                    },
+                    "required": [
+                      "providerId",
+                      "remoteKey"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -62699,7 +62719,8 @@
                       "type": "string",
                       "enum": [
                         "none",
-                        "stop"
+                        "stop",
+                        "snapshot"
                       ]
                     },
                     "destinationId": {
@@ -62966,7 +62987,8 @@
                     "type": "string",
                     "enum": [
                       "none",
-                      "stop"
+                      "stop",
+                      "snapshot"
                     ]
                   }
                 },
@@ -73114,6 +73136,746 @@
         "responses": {
           "200": {
             "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/ssh-kex": {
+      "get": {
+        "operationId": "ServerOpsController_sshKexRead",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "native",
+                        "trial",
+                        "on"
+                      ]
+                    },
+                    "version": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "keeps": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "drops": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "trialEndsAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "blocker": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "no_sshd",
+                        "no_systemd",
+                        "no_include",
+                        "unsupported",
+                        "tugra_sftp"
+                      ]
+                    },
+                    "logins": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "user": {
+                            "type": "string"
+                          },
+                          "address": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "user",
+                          "address",
+                          "count"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "sftpDestinations": {
+                      "type": "object",
+                      "properties": {
+                        "names": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "others": {
+                          "type": "number"
+                        },
+                        "unknown": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "names",
+                        "others",
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "version",
+                    "keeps",
+                    "drops",
+                    "trialEndsAt",
+                    "blocker",
+                    "logins",
+                    "sftpDestinations"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/ssh-kex/trial": {
+      "post": {
+        "operationId": "ServerOpsController_sshKexTrial",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "native",
+                        "trial",
+                        "on"
+                      ]
+                    },
+                    "version": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "keeps": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "drops": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "trialEndsAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "blocker": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "no_sshd",
+                        "no_systemd",
+                        "no_include",
+                        "unsupported",
+                        "tugra_sftp"
+                      ]
+                    },
+                    "logins": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "user": {
+                            "type": "string"
+                          },
+                          "address": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "user",
+                          "address",
+                          "count"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "sftpDestinations": {
+                      "type": "object",
+                      "properties": {
+                        "names": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "others": {
+                          "type": "number"
+                        },
+                        "unknown": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "names",
+                        "others",
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "version",
+                    "keeps",
+                    "drops",
+                    "trialEndsAt",
+                    "blocker",
+                    "logins",
+                    "sftpDestinations"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/ssh-kex/keep": {
+      "post": {
+        "operationId": "ServerOpsController_sshKexKeep",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "native",
+                        "trial",
+                        "on"
+                      ]
+                    },
+                    "version": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "keeps": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "drops": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "trialEndsAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "blocker": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "no_sshd",
+                        "no_systemd",
+                        "no_include",
+                        "unsupported",
+                        "tugra_sftp"
+                      ]
+                    },
+                    "logins": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "user": {
+                            "type": "string"
+                          },
+                          "address": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "user",
+                          "address",
+                          "count"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "sftpDestinations": {
+                      "type": "object",
+                      "properties": {
+                        "names": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "others": {
+                          "type": "number"
+                        },
+                        "unknown": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "names",
+                        "others",
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "version",
+                    "keeps",
+                    "drops",
+                    "trialEndsAt",
+                    "blocker",
+                    "logins",
+                    "sftpDestinations"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/ssh-kex/undo": {
+      "post": {
+        "operationId": "ServerOpsController_sshKexUndo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "native",
+                        "trial",
+                        "on"
+                      ]
+                    },
+                    "version": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "keeps": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "drops": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "trialEndsAt": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "blocker": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "no_sshd",
+                        "no_systemd",
+                        "no_include",
+                        "unsupported",
+                        "tugra_sftp"
+                      ]
+                    },
+                    "logins": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "user": {
+                            "type": "string"
+                          },
+                          "address": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "user",
+                          "address",
+                          "count"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "sftpDestinations": {
+                      "type": "object",
+                      "properties": {
+                        "names": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "others": {
+                          "type": "number"
+                        },
+                        "unknown": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "names",
+                        "others",
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "version",
+                    "keeps",
+                    "drops",
+                    "trialEndsAt",
+                    "blocker",
+                    "logins",
+                    "sftpDestinations"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           },
           "401": {
             "description": "Missing or invalid authentication.",
@@ -90989,6 +91751,84 @@
         ],
         "responses": {
           "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "object-migrations"
+        ]
+      }
+    },
+    "/api/v1/object-migrations/{id}/verify-content": {
+      "post": {
+        "operationId": "ObjectMigrationsController_verifyContent",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
             "description": ""
           },
           "401": {

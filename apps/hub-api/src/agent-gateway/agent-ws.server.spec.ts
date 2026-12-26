@@ -1865,4 +1865,24 @@ describe("AgentWsServer protocol v3: catalog operations (op frames)", () => {
     await expect(h.server.sendOp("s1", "cleanup.prune", { volumes: "false" }, "cleanup")).rejects.toThrow(/not granted/);
     expect(h.socket.send).not.toHaveBeenCalled();
   });
+
+  it("a server that takes catalog operations only under a capability is never sent a signed script there; its operations and other capabilities go on", async () => {
+    const h = harness();
+    withOps(h, ["op_catalog_v1", "op:cleanup.prune", "catalog_only:cleanup"]);
+    h.servers.grantedCapabilities.mockResolvedValue(["cleanup", "deploy"]);
+    const beforeSend = jest.fn();
+    await expect(h.server.sendCommand("s1", "docker system df", "cleanup", 1000, undefined, undefined, { beforeSend })).rejects.toMatchObject({ status: 409, response: { code: "agent_catalog_only", capability: "cleanup" } });
+    expect(beforeSend).not.toHaveBeenCalled();
+    expect(h.socket.send).not.toHaveBeenCalled();
+    const op = h.server.sendOp("s1", "cleanup.prune", { volumes: "false", retentionHours: "168", cacheKeepGb: "10" }, "cleanup", 5000);
+    await flush();
+    expect(h.lastSent()).toMatchObject({ type: "op", op: "cleanup.prune" });
+    await h.deliver({ type: "command_result", reqId: h.lastSent().reqId, exitCode: 0, output: "" });
+    await op;
+    const cmd = h.server.sendCommand("s1", "docker ps", "deploy", 5000);
+    await flush();
+    expect(h.lastSent()).toMatchObject({ type: "command", capability: "deploy" });
+    await h.deliver({ type: "command_result", reqId: h.lastSent().reqId, exitCode: 0, output: "" });
+    await cmd;
+  });
 });

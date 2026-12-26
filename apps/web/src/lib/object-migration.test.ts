@@ -49,8 +49,15 @@ describe("nextActions / isLive", () => {
   it("while a helper is live: only cancel; everything else is disabled", () => {
     const live = m({ status: "SEEDING" }, [b({ selected: true, status: "SEEDING" })]);
     expect(isLive(live)).toBe(true);
-    expect(nextActions(live)).toEqual({ preflight: false, select: false, seed: false, final: false, verify: false, carry: false, cancel: true });
+    expect(nextActions(live)).toEqual({ preflight: false, select: false, seed: false, final: false, verify: false, verifyContent: false, carry: false, cancel: true });
     expect(isLive(m({ status: "VERIFYING" }))).toBe(true);
+  });
+  it("the full content check: after the final pass only; while it runs the page polls and only cancel is left", () => {
+    expect(nextActions(m({ status: "SEEDED" }, [b({ selected: true, status: "SEEDED" })])).verifyContent).toBe(false);
+    expect(nextActions(m({ status: "FINAL" }, [b({ selected: true, status: "FINAL" })])).verifyContent).toBe(true);
+    const running = m({ status: "VERIFYING" }, [b({ selected: true, status: "FINAL", contentStatus: "QUEUED" })]);
+    expect(isLive(running)).toBe(true);
+    expect(nextActions(running)).toMatchObject({ verifyContent: false, verify: false, final: false, cancel: true });
   });
   it("a viewer (canWrite false) gets no actions", () => {
     expect(Object.values(nextActions(m({ canWrite: false, status: "SEEDED" }, [b({ selected: true, status: "SEEDED" })]))).every((v) => v === false)).toBe(true);

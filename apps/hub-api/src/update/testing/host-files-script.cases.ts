@@ -625,6 +625,57 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
       expect(out).toContain("NOT checked against its signature");
     });
 
+    describe("the provenance gate of an official release (provenance-script.spec.ts covers the check itself)", () => {
+      /** The rig's publisher taken for the official one, and a check that answers as told. `lib: null` = the file is missing. */
+      const officialRig = (lib: string | null, extraEnv: string[] = []) => {
+        const rig = signedRig({ beta: entry() }, extraEnv);
+        writeFileSync(join(rig.repo, "scripts", "lib", "hostfiles.sh"), REAL_HOSTFILES.replace(/^HF_OFFICIAL_PUBLISHER_KEY=.*$/m, `HF_OFFICIAL_PUBLISHER_KEY="${rig.pub}"`), { mode: 0o755 });
+        if (lib !== null) writeFileSync(join(rig.repo, "scripts", "lib", "provenance.sh"), lib, { mode: 0o755 });
+        return rig;
+      };
+      const answers = (rc: 0 | 1) => `PV_ERROR=""
+pv_check_release() { echo "provenance $1 $HF_REL_HUB $HF_REL_WEB" >> "$SHIM_LOG"; PV_ERROR="the hub image has no build attestation"; return ${rc}; }
+pv_check_image() { echo "provenance-image $*" >> "$SHIM_LOG"; PV_ERROR="the $1 image has no build attestation"; return ${rc}; }
+`;
+
+      it("asks about the signed digests before anything is changed, and goes on when they are proven", () => {
+        const rig = officialRig(answers(0));
+        const { log } = run(rig, { targetVersion: "0.2.0" });
+        expect(finalStatus(log)).toContain('"phase":"done"');
+        expect(log).toContain(`provenance 0.2.0 ${SIGNED.hubDigest} ${SIGNED.webDigest}`);
+        expect(log.indexOf("provenance 0.2.0")).toBeLessThan(log.indexOf("pg_dump"));
+      });
+      it("an image that is not proven refuses the update; so does a missing check", () => {
+        const bad = officialRig(answers(1));
+        refused(bad, run(bad, { targetVersion: "0.2.0" }).log, /the hub image has no build attestation/);
+        const none = officialRig(null);
+        refused(none, run(none, { targetVersion: "0.2.0" }).log, /updater's scripts are incomplete/);
+      });
+      it("TUGRA_PROVENANCE_CHECK=0 turns off this check only, and the log says so", () => {
+        const rig = officialRig(answers(1), ["TUGRA_PROVENANCE_CHECK=0"]);
+        const { log, out } = run(rig, { targetVersion: "0.2.0" });
+        expect(finalStatus(log)).toContain('"phase":"done"');
+        expect(out).toContain("who built the images is NOT checked");
+        expect(log).not.toContain("provenance 0.2.0");
+        const forged = officialRig(answers(1), ["TUGRA_PROVENANCE_CHECK=0"]);
+        refused(forged, run(forged, { targetVersion: "0.2.0", hubDigest: hx("9") }).log, /are not the ones the publisher signed/);
+      });
+      it("a publisher of your own is not asked for it", () => {
+        const rig = signedRig({ beta: entry() });
+        writeFileSync(join(rig.repo, "scripts", "lib", "provenance.sh"), answers(1), { mode: 0o755 });
+        const { log } = run(rig, { targetVersion: "0.2.0" });
+        expect(finalStatus(log)).toContain('"phase":"done"');
+        expect(log).not.toContain("provenance 0.2.0");
+      });
+      it("the start-up refresh pulls no updater image that is not proven", () => {
+        const rig = officialRig(answers(1));
+        const { log, out } = run(rig, {}, { SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0", SHIM_UPDATER_WANT: "ghcr.io/simeraycom/tugra-updater:0.2.0" });
+        expect(log).toContain(`provenance-image updater ${UPDATER_DIGEST} 0.2.0`);
+        expect(log).not.toContain("docker pull");
+        expect(out).toContain("not pulling the updater image: the updater image has no build attestation");
+      });
+    });
+
     it("a release signed without image digests: allowed for a publisher of your own, never for the official key", () => {
       const rig = signedRig({ beta: { version: "0.2.0" } });
       const check = (official: boolean) =>

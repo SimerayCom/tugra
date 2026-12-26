@@ -14,7 +14,7 @@ import { appVolumeName } from "../deploy/deploy-script";
 import { backupVolumesOf } from "./backup-volumes";
 import { ComposeDumpSchema, ComposeDumpsSchema, composeDumpsProblem, parseComposeDumps, type ComposeDump } from "./compose-dumps";
 import { composeProject } from "../deploy/compose-script";
-import { QUIESCE_STALE_MIN, VOLUME_BUSY_EXIT, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl } from "./volume-backup-script";
+import { QUIESCE_STALE_MIN, VOLUME_BACKUP_QUIESCE, VOLUME_BUSY_EXIT, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl, volumeQuiesceOf } from "./volume-backup-script";
 import { VolumeBackupRunnerService, overwriteTarget } from "./volume-backup-runner.service";
 import { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
 import { RestoreCommandsService, RestoreStillOutException } from "../backups/restore-commands.service";
@@ -66,8 +66,8 @@ export const VolumeBackupConfigViewSchema = z.object({
   retention: z.number(),
   retentionDays: z.number().nullable(),
   maxSizeGb: z.number().nullable(),
-  /** "stop": the containers that mount a volume are stopped while it is copied (consistent; the app is down meanwhile). */
-  quiesce: z.enum(["none", "stop"]),
+  /** "stop": the containers that mount a volume are stopped until its backup is stored; "snapshot": only for a copy on the server's disk. */
+  quiesce: z.enum(VOLUME_BACKUP_QUIESCE),
   destinationId: z.string().nullable(),
   // null = the implicit server-disk path (unencrypted); else whether the chosen destination encrypts.
   destinationEncrypted: z.boolean().nullable(),
@@ -404,7 +404,7 @@ export class VolumeBackupsService {
       retention: app.volumeBackupRetention,
       retentionDays: app.volumeBackupRetentionDays,
       maxSizeGb: app.volumeBackupMaxSizeGb,
-      quiesce: app.volumeBackupQuiesce === "stop" ? ("stop" as const) : ("none" as const),
+      quiesce: volumeQuiesceOf(app.volumeBackupQuiesce),
       destinationId: app.volumeBackupDestinationId,
       destinationEncrypted,
       policies: policies.map((p) => this.policyView(p)),

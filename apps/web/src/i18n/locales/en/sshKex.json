@@ -1,0 +1,47 @@
+{
+  "title": "Post-quantum SSH only",
+  "desc": "Stop this server's SSH from accepting classical key exchanges, so a session recorded today cannot be opened later. Off until you turn it on.",
+  "check": "Check this server",
+  "offline": "The server's agent is offline: this can be read once it is back.",
+  "state": {
+    "off": "Classical allowed",
+    "native": "Post-quantum only",
+    "trial": "Trial running",
+    "on": "Post-quantum only"
+  },
+  "native": "{version} on this server already offers only post-quantum hybrid key exchanges. There is nothing to change.",
+  "blocker": {
+    "no_sshd": "This server has no OpenSSH server, so there is nothing to set.",
+    "no_systemd": "This server has no systemd. The trial could not end by itself, so Tugra does not offer it here.",
+    "no_include": "This server's sshd_config does not read /etc/ssh/sshd_config.d, so Tugra has no file of its own to put the setting in.",
+    "unsupported": "{version} on this server knows no post-quantum key exchange. It needs OpenSSH 8.9 or newer.",
+    "tugra_sftp": "Tugra sends SFTP backups to this server, and its SFTP client cannot do these key exchanges: the backups would stop. Move these destinations first:"
+  },
+  "keeps": "Stays:",
+  "drops": "Goes away:",
+  "onlyThese": "Accepted:",
+  "clientsTitle": "What can still connect",
+  "clientsOk": "OpenSSH 8.9 or newer, and PuTTY 0.78 or newer.",
+  "clientsOld": "Older clients cannot connect any more. Many backup, SFTP and deploy tools bring their own SSH library: try each one that uses this server.",
+  "clientsCoolify": "If a Coolify still manages this server over SSH, it must pass the trial too.",
+  "logins": "Logged in over SSH in the last 30 days, as far as the server's log goes. These are the machines to try:",
+  "loginCount": "{count}×",
+  "loginsNone": "The server's log shows no SSH login in the last 30 days.",
+  "loginsUnknown": "The server's log could not be read, so Tugra cannot say who logs in over SSH.",
+  "sftpOthers": "{count} more, of other teams",
+  "sftpUnknown": "SFTP backup destinations whose host name could not be looked up: {count}. If one of them is this server, its backups would stop.",
+  "trialHow": "The trial lasts 15 minutes. Then the server goes back by itself, even if you lose the connection or it restarts. Open sessions stay open, and Tugra's agent does not use SSH.",
+  "trial": "Start a 15-minute trial",
+  "trialUntil": "Only post-quantum key exchanges are accepted now. The server goes back by itself at {at} unless you keep the setting.",
+  "trialNoTimer": "Only post-quantum key exchanges are accepted now. The server's timer for the trial is gone, so it goes back only at its next restart: keep the setting or undo it.",
+  "trialTest": "Open a new SSH connection from every machine and tool that uses this server. If they all get in, keep it.",
+  "keep": "Keep it",
+  "undo": "Undo",
+  "onHint": "New SSH connections with a classical key exchange are refused. Undo brings back what the server accepted before.",
+  "onSftp": "Tugra SFTP backup destinations use this server's SSH. Their backups fail while this is on:",
+  "done": {
+    "trial": "The trial has started.",
+    "keep": "Post-quantum SSH only is on.",
+    "undo": "The server accepts what it accepted before."
+  }
+}

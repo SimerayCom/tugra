@@ -5,11 +5,14 @@ import { CryptoService } from "../crypto/crypto.service";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
 import { RedisService } from "../redis/redis.service";
 import { validatePanelDomain, optionalAcmeEmail, dnsProviderEnvCreds, type PanelProxyConfig, type PanelResolver } from "../deploy/panel-router";
+import { acmeKeyTypeOf, type AcmeKeyType } from "../deploy/deploy-script";
 import { graceRoutes, parseGrace } from "../agent-gateway/hub-endpoints";
 import { PANEL_PENDING_KEY, parsePanelPending } from "./panel-pending";
 
 export interface ResolvedProxyConfig {
   acmeEmail?: string;
+  /** Set only when the operator chose another key type than the default (ACME_KEY_TYPE=RSA4096). */
+  acmeKeyType?: AcmeKeyType;
   bind?: string | null;
   dnsProvider?: string | null;
   dnsCreds?: Record<string, string> | null;
@@ -94,7 +97,16 @@ export class ProxyConfigService implements OnApplicationBootstrap {
     }
 
     const panel = await this.resolvePanel(s?.isLocal === true, acmeEmail, dnsUsable);
-    return { acmeEmail, bind, dnsProvider, dnsCreds, accessLog: s?.trafficAnalytics === true, ...(panel ? { panel } : {}) };
+    const acmeKeyType = acmeKeyTypeOf(this.config.get<string>("ACME_KEY_TYPE"));
+    return {
+      acmeEmail,
+      bind,
+      dnsProvider,
+      dnsCreds,
+      accessLog: s?.trafficAnalytics === true,
+      ...(acmeKeyType === "EC384" ? {} : { acmeKeyType }),
+      ...(panel ? { panel } : {}),
+    };
   }
 
   /** The panel config — ONLY for the local server, when a panel domain is set or the host-less IP route is on

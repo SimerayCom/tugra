@@ -75,6 +75,8 @@
     "seed": "Start seed copy",
     "final": "Final pass",
     "verify": "Verify",
+    "verifyContent": "Compare every object",
+    "verifyContentHint": "Compare every object reads all objects on both sides in the background and can take as long as the copy did; you can leave this page.",
     "cancel": "Cancel",
     "resume": "Resume",
     "seedHint": "A live copy of missing objects. It never overwrites and needs no downtime.",
@@ -104,6 +106,15 @@
     "extra": "Extra on the destination: {n}",
     "ok": "Keys and sizes match",
     "notRun": "Not verified yet"
+  },
+  "content": {
+    "queued": "Full content check: waiting for its turn (one bucket at a time per server)",
+    "running": "Full content check: {n} objects compared so far",
+    "runningOf": "Full content check: {n} of {total} objects compared",
+    "clean": "Full content check: all {n} objects are the same on both sides",
+    "differs": "Full content check: {bad} of {n} compared objects differ. Run the final pass again, then compare again.",
+    "unread": "Full content check: {n} objects could not be read on one side, so the bucket is not confirmed. Try again.",
+    "failed": "Full content check did not finish. Try again."
   },
   "config": {
     "title": "Bucket settings",

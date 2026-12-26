@@ -194,7 +194,10 @@ unless you pass `?discardBackups=true`. The "server disk" default (no destinatio
   running volume** (not point-in-time snapshots); for a database prefer its per-database backup, which is
   transaction-consistent. Where a consistent copy matters more than the app staying up during it, tick **Stop the app
   while a volume is copied**: the containers that use the volume are stopped for its copy and started again right
-  after, even when the copy fails (API `quiesce: "stop"`; database dumps are not affected). A compose app's named volumes are backed up the same way (never an `external: true`
+  after, even when the copy fails (API `quiesce: "stop"`; database dumps are not affected). With **Start it again before the
+  upload** as well (API `quiesce: "snapshot"`) the volume is copied on the server's own disk first and the backup is uploaded from
+  that copy, so the app is down for a local copy only. It needs free space for one more copy of the volume and 1 GB beside it (for two when the backup is kept on this server); without
+  it the backup fails before the app is stopped. A compose app's named volumes are backed up the same way (never an `external: true`
   volume). For a database inside a compose stack, add a **database dump** on the app's volume backups card: a
   dump command run in the service's container (templates for PostgreSQL, MySQL, MariaDB and MongoDB read the
   credentials from the container's own environment) and a restore command that reads the dump on its standard

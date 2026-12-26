@@ -24,7 +24,7 @@ import type { LauncherStatus } from "./launcher/migrator-launcher";
 import { vxPartRawBytes } from "../../../importer/volume-stream/vx-constants";
 import { attestableFindings, carryDecisions, crossCheckChecks } from "./inventory/cross-check";
 import { HOST_LOOP_CODES } from "./inventory/host-codes";
-import { containerPrefixesOfSnapshot, dataItemsOfHost, planRefsOf, sourceHostsOf } from "./inventory/host-hosts";
+import { containerPrefixesOfSnapshot, dataItemsOfHost, phaseItemsOfHost, planRefsOf, sourceHostsOf, unplacedDataItems } from "./inventory/host-hosts";
 import { loopVerdict } from "./inventory/host-protocol";
 import { loadHostView, loopByHost, type HostView } from "./inventory/host-view";
 import { HOST_REPORT_PORT, type HostReportPort } from "./inventory/inventory-contract";
@@ -87,6 +87,8 @@ export class DataSeedHandler implements StepHandler<SeedObs>, OnModuleInit {
     if (run.options.sourceRunner === "coolify-host-loop") {
       const hosts = sourceHostsOf(run, snap);
       items.push(hosts.length ? { code: HOST_LOOP_CODES.dryPlan, level: "info", params: { hosts: hosts.length, keyDir: hostLoopOf(run.options).keyDir, parallel: hostLoopOf(run.options).parallel } } : { code: HOST_LOOP_CODES.noHosts, level: "block" });
+      const unplaced = unplacedDataItems(snap);
+      if (hosts.length && unplaced.length) items.push({ code: HOST_LOOP_CODES.seedNoHost, level: "block", params: { count: unplaced.length, names: unplaced.slice(0, 20) } });
     }
     // the docker-vs-API cross-check, as the dry-run sees it (a run with no inventory yet reports nothing until the host-loop runner needs it)
     const view = await loadHostView(this.reports, run.id);
@@ -326,19 +328,22 @@ export class DataSeedHandler implements StepHandler<SeedObs>, OnModuleInit {
       const pending = snap.volumes.filter((v) => !v.excluded && !v.inventory).length;
       const attest = attestableFindings(this.hostChecks(ctx, snap, obs.hosts));
       if (isLoop) {
+        // an item the source did not place on a server is run by no host: say so instead of waiting for a report that cannot come
+        const unplaced = unplacedDataItems(snap);
+        if (unplaced.length) return { outcome: "fail", code: HOST_LOOP_CODES.seedNoHost, params: { count: unplaced.length, names: unplaced.slice(0, 20) }, retryable: true };
         // one script on the Coolify host runs the migrator on every source host; a host that failed is named so a re-run (which resumes) can fix it
         const loop = loopByHost(obs.hosts, "DATA_SEED");
-        const bad = loopHosts.filter((h) => dataItemsOfHost(h, snap).length > 0 && loopVerdict(loop.get(h) ?? null) === "bad");
+        const working = loopHosts.filter((h) => phaseItemsOfHost(phase, h, snap).length > 0);
+        const bad = working.filter((h) => loopVerdict(loop.get(h) ?? null) === "bad");
         // BEFORE the operator can run the script: an abort must know which hosts it may have started a migrator on
-        const offered = loopHosts.filter((h) => dataItemsOfHost(h, snap).length > 0);
         const known = (compOf(ctx) as StepComp & { loopHosts?: string[] }).loopHosts ?? [];
-        if (offered.some((h) => !known.includes(h))) await ctx.recordCompensation({ loopHosts: [...new Set([...known, ...offered])].sort() });
+        if (working.some((h) => !known.includes(h))) await ctx.recordCompensation({ loopHosts: [...new Set([...known, ...working])].sort() });
         return {
           outcome: "wait",
           wait: {
             kind: "operator",
             code: bad.length ? HOST_LOOP_CODES.seedHostFailed : HOST_LOOP_CODES.seedRun,
-            params: { phase, flags, pending, hosts: loopHosts.filter((h) => dataItemsOfHost(h, snap).length > 0).length, failing: bad.length, names: bad.slice(0, 20), hubTokenActive: snap.tokenActive },
+            params: { phase, flags, pending, hosts: working.length, failing: bad.length, names: bad.slice(0, 20), hubTokenActive: snap.tokenActive },
             offersCommand: true,
             commandKind: "host-loop",
             ...(attest.length ? { attest } : {}),

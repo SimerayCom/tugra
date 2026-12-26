@@ -7,7 +7,8 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { scrubRestoreOutput } from "../backups/backup-script";
 import { buildCleanupScript, cleanupPruneArgs, buildJournalVacuumScript, journalVacuumArgs } from "./cleanup-script";
 import { onHostNamespaces } from "../common/host-exec";
-import { buildCleanupPreviewScript, buildJournalUsageScript, toCleanupPreview, type CleanupPreview } from "./cleanup-preview";
+import { sendFixed } from "./fixed-ops";
+import { toCleanupPreview, type CleanupPreview } from "./cleanup-preview";
 
 const CLEANUP_TIMEOUT_MS = 300_000;
 
@@ -31,11 +32,10 @@ export class CleanupRunnerService {
 
   /** What a cleanup of this server would remove now. Read-only; throws when docker cannot be asked. */
   async preview(server: Pick<Server, "id" | "cleanupVolumes" | "cleanupCacheKeepGb" | "cleanupJournalKeepMb">, now: Date = new Date()): Promise<CleanupPreview> {
-    const r = await this.agentWs.sendCommand(server.id, buildCleanupPreviewScript({ volumes: server.cleanupVolumes }), "cleanup", 60_000);
+    const r = await sendFixed(this.agentWs, server.id, server.cleanupVolumes ? "cleanup.preview-volumes" : "cleanup.preview", 60_000);
     if (r.exitCode !== 0) throw new Error("could not read what a cleanup would remove");
     // the journal lives on the host; when it cannot be read its estimate is left unknown
-    const journal = await this.agentWs
-      .sendCommand(server.id, onHostNamespaces(buildJournalUsageScript(), { deadlineSec: 55 }), "cleanup", 60_000)
+    const journal = await sendFixed(this.agentWs, server.id, "cleanup.journal-usage", 60_000)
       .then((j) => (j.exitCode === 0 ? j.output : null))
       .catch(() => null);
     return toCleanupPreview({ output: r.output, journalOutput: journal, volumes: server.cleanupVolumes, cacheKeepGb: server.cleanupCacheKeepGb, journalKeepMb: server.cleanupJournalKeepMb, now });

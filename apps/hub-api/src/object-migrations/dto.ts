@@ -57,6 +57,8 @@ export { checkS3Endpoint };
 export type ObjectMigrationStatus = "DRAFT" | "PREFLIGHTED" | "SEEDING" | "SEEDED" | "FINALIZING" | "FINAL" | "VERIFYING" | "DONE" | "FAILED";
 export type ObjectBucketStatus = "PENDING" | "QUEUED" | "SEEDING" | "SEEDED" | "FINALIZING" | "FINAL" | "VERIFIED" | "DIFFERS" | "FAILED";
 
+export type ObjectContentStatus = "QUEUED" | "RUNNING" | "CLEAN" | "DIFFERS" | "FAILED";
+
 /** Written by every preflight that got as far as the per-bucket object-lock check (bucket entries then carry
  *  `object_lock_not_carried` / `object_lock_unknown`, or nothing for "no lock"). A migration preflighted before this
  *  marker existed has no record of that check, so `start` asks for a fresh preflight. Not shown in the view. */
@@ -88,6 +90,13 @@ export interface ObjectBucketView {
   /** The content check: objects read on both sides and hashed, and how many hashed differently (null until verified). */
   sampleChecked: number | null;
   sampleMismatched: number | null;
+  /** The full content check (optional, after the final pass); null when it has not run since the last copy. */
+  contentStatus: ObjectContentStatus | null;
+  /** Objects compared so far, how many of them differ, and how many could not be read on one side. */
+  contentChecked: number | null;
+  contentMismatched: number | null;
+  contentUnread: number | null;
+  contentFinishedAt: Date | null;
   versioning: string | null;
   /** What was exported from the source (presence only; the documents themselves are not returned). */
   configSummary: { policy: boolean; lifecycle: boolean; tags: boolean } | null;

@@ -156,9 +156,15 @@ first-party `ghcr.io/…:${TUGRA_VERSION}` images are intentionally **not** pinn
 empty is exactly the old tag-only ref. The self-update sidecar sets them from the signed manifest's
 `imageDigests` (see [Upgrade](upgrade.md)); the `agent` and `updater` services are unchanged.
 
-> **Status:** digests are recorded in the signed manifest and used to pin updates by content hash. Verifying
-> *who built* a digest (cosign / attestation checks inside the updater) is a later step — until then the
-> provenance attestation above stays a manual `gh attestation verify`.
+Digests are recorded in the signed manifest and pin updates by content hash. The updater also verifies *who built* them: it reads
+each image's provenance attestation from GHCR and checks it with `openssl` (`scripts/lib/provenance.sh`, no cosign needed).
+
+> **Sigstore's trust root is pinned in that file** (Fulcio root + intermediate, Rekor key). `publish-manifest` runs the same check
+> on the four images before it signs the manifest, so an attestation the updater could not verify stops the release and never
+> reaches a server. Installed updaters use the root of *their* release: when Sigstore announces a new root, or before
+> `actions/attest-build-provenance` is moved to a version that writes another bundle format, first ship a release whose
+> `provenance.sh` accepts both, and only then switch. An install that skipped that release needs
+> `TUGRA_PROVENANCE_CHECK=0` for one update, or `git pull && ./scripts/install.sh`.
 
 ## Notes & caveats
 

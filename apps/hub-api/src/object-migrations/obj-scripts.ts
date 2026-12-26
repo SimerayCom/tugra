@@ -246,6 +246,83 @@ export function buildObjDiffScript(sides: ObjSides, buckets: Array<{ src: string
   return lines.join("\n");
 }
 
+/** Objects one worker of the full content check takes at a time, and how many workers read at once (each reads one object at a time). */
+export const CONTENT_BATCH = 20;
+export const CONTENT_WORKERS = 4;
+/**
+ * One worker of the full content check: $1 source bucket, $2 destination bucket, $3 exclude globs (one per line), then base64 keys. Prints
+ * `<compared> <different> <unread> <excluded>`. A read that fails is tried once more, then the object counts as unread. An object that is not
+ * at the destination, or is another one there, because the copy left it out (an exclude glob) is counted apart: the copy never meant to write it.
+ */
+export const CONTENT_WORKER = [
+  "set -o pipefail",
+  "S=$1; D=$2; X=$3; shift 3; n=0; bad=0; err=0; skip=0",
+  'sum() { local r; r=$(mc cat "$1" 2>/dev/null | sha256sum) || { sleep 2; r=$(mc cat "$1" 2>/dev/null | sha256sum) || return 1; }; printf %s "$r"; }',
+  // unquoted on the right of ==, so the glob is matched as a pattern; its characters are validated by the hub
+  'left_out() { local g; while IFS= read -r g; do [ -n "$g" ] || continue; [[ $1 == $g || /$1 == $g ]] && return 0; done <<< "$X"; return 1; }',
+  "for b in \"$@\"; do",
+  // the x keeps a key's own trailing newline, which $( ) would drop
+  '  k=$(printf %s "$b" | base64 -d && printf x) || { err=$((err+1)); continue; }; k=${k%x}',
+  '  a=$(sum "src/$S/$k") || { err=$((err+1)); continue; }',
+  '  z=$(sum "dst/$D/$k") || { if left_out "$k"; then skip=$((skip+1)); else err=$((err+1)); fi; continue; }',
+  '  if [ "$a" != "$z" ]; then if left_out "$k"; then skip=$((skip+1)); continue; fi; bad=$((bad+1)); fi; n=$((n+1))',
+  "done",
+  'echo "$n $bad $err $skip"',
+].join("\n");
+/**
+ * The full content check, run as `bash -c` in one detached helper: $1 source bucket, $2 destination bucket, $3 exclude globs, $4 the worker.
+ * The listing is streamed (no key list on the helper's small tmpfs). `TUGRA_OBJ_HASH <compared> <different> <unread> <excluded>` is the running
+ * total; `TUGRA_OBJ_HASH_END <rc>` is only printed at the end, and rc is not 0 when the listing itself failed.
+ */
+export const CONTENT_INNER = [
+  // GOMAXPROCS: a few mc at once stay inside the helper's process limit, also on a server with many cores
+  "set -o pipefail; export GOMAXPROCS=2",
+  'echo "TUGRA_OBJ_HASH 0 0 0 0"',
+  'mc ls --recursive --json "src/$1" 2>/dev/null | jq -r \'select(.type == "file") | .key | @base64\' ' +
+    `| xargs -r -P ${CONTENT_WORKERS} -n ${CONTENT_BATCH} bash -c "$4" worker "$1" "$2" "$3" ` +
+    '| { n=0; bad=0; err=0; skip=0; while read -r a b c d; do n=$((n+a)); bad=$((bad+b)); err=$((err+c)); skip=$((skip+d)); echo "TUGRA_OBJ_HASH $n $bad $err $skip"; done; }',
+  'rc=$?; echo "TUGRA_OBJ_HASH_END $rc"; exit "$rc"',
+].join("\n");
+
+/** 5b. Start (detached) the full content check of these buckets: read-only on both sides, one helper per bucket. */
+export function buildObjContentStartScript(sides: ObjSides, opts: { id: string; buckets: ObjStartBucket[] }): string {
+  const id = assertId(opts.id);
+  const lines = [objPrelude(sides)];
+  for (const b of opts.buckets) {
+    const idx = assertIdx(b.idx);
+    for (const g of b.exclude) if (!GLOB_RE.test(g) || g.includes("..")) throw new Error("invalid exclude glob");
+    const name = `tugra-objmig-${id}-${idx}-content`;
+    lines.push(
+      `docker rm -f ${name} >/dev/null 2>&1 || true`,
+      `CID=$(docker run -d --name ${name} --label tugra.role=objmig --label tugra.objmig=${id} --label tugra.objmig.idx=${idx} \\`,
+      `  $HELPER_FLAGS --log-driver json-file --log-opt max-size=10m --log-opt max-file=2 --entrypoint bash "$IMG" \\`,
+      `  -c ${shq(CONTENT_INNER)} content ${shq(assertBucket(b.src))} ${shq(assertBucket(b.dst))} ${shq(b.exclude.join("\n"))} ${shq(CONTENT_WORKER)}) \\`,
+      `  && printf 'TUGRA_OBJ_STARTED %s %.12s\\n' ${idx} "$CID" || echo "TUGRA_OBJ_ERR ${idx} run-failed"`,
+    );
+  }
+  lines.push("echo TUGRA_OBJ_START_END");
+  return lines.join("\n");
+}
+
+/** 5c. Poll the full content check: container state, the last running total and the end marker. No credentials needed. */
+export function buildObjContentStatusScript(opts: { id: string; idxs: number[] }): string {
+  const id = assertId(opts.id);
+  const lines = ["set -u"];
+  for (const raw of opts.idxs) {
+    const idx = assertIdx(raw);
+    const name = `tugra-objmig-${id}-${idx}-content`;
+    lines.push(
+      `ST="$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' ${name} 2>/dev/null)" || ST="absent 0"`,
+      `echo "TUGRA_OBJ_CONTENT_STATE ${idx} $ST"`,
+      `LOG="$(docker logs --tail 5 ${name} 2>/dev/null)"`,
+      `printf '%s\\n' "$LOG" | sed -n 's/^TUGRA_OBJ_HASH \\([0-9][0-9 ]*\\)$/TUGRA_OBJ_CONTENT_SUM ${idx} \\1/p' | tail -n 1`,
+      `printf '%s\\n' "$LOG" | sed -n 's/^TUGRA_OBJ_HASH_END \\([0-9][0-9]*\\)$/TUGRA_OBJ_CONTENT_RC ${idx} \\1/p' | tail -n 1`,
+    );
+  }
+  lines.push("echo TUGRA_OBJ_CONTENT_STATUS_END");
+  return lines.join("\n");
+}
+
 export interface ObjConfigApply {
   /** destination bucket */
   dst: string;

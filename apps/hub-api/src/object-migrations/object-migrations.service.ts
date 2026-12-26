@@ -4,10 +4,11 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService } from "../common/team-access.service";
-import { ObjMigrationRunnerService, LIVE_BUCKET } from "./obj-migration-runner.service";
+import { ObjMigrationRunnerService, ACTIVE_CONTENT, CONTENT_RESET, LIVE_BUCKET, contentEligible } from "./obj-migration-runner.service";
 import type {
   CreateObjectMigrationInput,
   ObjectBucketStatus,
+  ObjectContentStatus,
   ObjectBucketView,
   ObjectMigrationStatus,
   ObjectMigrationView,
@@ -20,6 +21,8 @@ import { checkS3Endpoint } from "./endpoint";
 
 const ACTIVE = new Set(["QUEUED", "SEEDING", "FINALIZING"]);
 const num = (v: bigint | null): number | null => (v === null ? null : Number(v));
+
+const isChecking = (b: { contentStatus: string | null }): boolean => !!b.contentStatus && ACTIVE_CONTENT.has(b.contentStatus);
 
 type Row = ObjectMigration & { buckets: ObjectMigrationBucket[] };
 
@@ -43,6 +46,11 @@ export function toObjectMigrationView(m: Row, canWrite: boolean): ObjectMigratio
       diffMissing: b.diffMissing,
       sampleChecked: b.sampleChecked,
       sampleMismatched: b.sampleMismatched,
+      contentStatus: b.contentStatus as ObjectContentStatus | null,
+      contentChecked: num(b.contentChecked),
+      contentMismatched: num(b.contentMismatched),
+      contentUnread: num(b.contentUnread),
+      contentFinishedAt: b.contentFinishedAt,
       diffDiffer: b.diffDiffer,
       diffExtra: b.diffExtra,
       versioning: b.versioning,
@@ -155,7 +163,7 @@ export class ObjectMigrationsService {
   }
 
   private assertIdle(m: Row, what: string): void {
-    if (m.buckets.some((b) => ACTIVE.has(b.status)) || m.status === "VERIFYING") throw new ConflictException(`cannot ${what} while helpers are running: cancel first`);
+    if (m.buckets.some((b) => ACTIVE.has(b.status) || isChecking(b)) || m.status === "VERIFYING") throw new ConflictException(`cannot ${what} while helpers are running: cancel first`);
   }
 
   // ───────────────────────────── preflight / buckets ─────────────────────────────
@@ -196,7 +204,7 @@ export class ObjectMigrationsService {
           dstBucket: v.dst,
           exclude: v.exclude,
           // a changed destination invalidates the measured destination counts: the next start demands a fresh preflight
-          ...(v.dstChanged ? { dstObjects: null, dstBytes: null } : {}),
+          ...(v.dstChanged ? { dstObjects: null, dstBytes: null, ...CONTENT_RESET } : {}),
         },
       });
     }
@@ -266,6 +274,17 @@ export class ObjectMigrationsService {
     return this.get(userId, id);
   }
 
+  /** The full content check: reads every object of the finally copied buckets on both sides, in the background. */
+  async verifyContent(userId: string, id: string): Promise<ObjectMigrationView> {
+    const m = await this.authorizeWrite(userId, id);
+    this.assertIdle(m, "check every object");
+    const eligible = m.buckets.filter(contentEligible);
+    if (eligible.length === 0) throw new ConflictException("checking every object runs after the final pass: before it, the source still changes");
+    await this.runner.startContent(id);
+    await this.audit.log({ actor: userId, action: "object_migration.verify_content", target: id, meta: { buckets: eligible.length } });
+    return this.get(userId, id);
+  }
+
   async carryConfig(userId: string, id: string): Promise<ObjectMigrationView> {
     const m = await this.authorizeWrite(userId, id);
     this.assertIdle(m, "carry the bucket configuration");
@@ -277,7 +296,7 @@ export class ObjectMigrationsService {
 
   async cancel(userId: string, id: string): Promise<ObjectMigrationView> {
     const m = await this.authorizeWrite(userId, id);
-    if (!m.buckets.some((b) => ACTIVE.has(b.status))) throw new ConflictException("nothing is running");
+    if (!m.buckets.some((b) => ACTIVE.has(b.status) || isChecking(b))) throw new ConflictException("nothing is running");
     await this.runner.cancel(id);
     await this.audit.log({ actor: userId, action: "object_migration.cancel", target: id, meta: {} });
     return this.get(userId, id);
@@ -285,7 +304,7 @@ export class ObjectMigrationsService {
 
   async remove(userId: string, id: string): Promise<{ ok: true }> {
     const m = await this.authorizeWrite(userId, id);
-    if (m.buckets.some((b) => LIVE_BUCKET.has(b.status) || b.status === "QUEUED")) throw new ConflictException("a helper is still running: cancel first");
+    if (m.buckets.some((b) => LIVE_BUCKET.has(b.status) || b.status === "QUEUED" || isChecking(b))) throw new ConflictException("a helper is still running: cancel first");
     await this.runner.cleanup(m);
     await this.prisma.objectMigration.delete({ where: { id } }); // cascades the bucket rows; the encrypted credentials go with it
     await this.audit.log({ actor: userId, action: "object_migration.delete", target: id, meta: { name: m.name } });

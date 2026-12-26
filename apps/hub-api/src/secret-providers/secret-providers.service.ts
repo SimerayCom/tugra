@@ -4,6 +4,7 @@ import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { filterByQuery } from "../common/query-filter";
+import { isSafeEnvValue } from "../common/env-key";
 import { SecretStoreError } from "./store-request";
 import { SecretStoresService, isSecretStoreKind, type SecretStoreKind } from "./secret-stores.service";
 import type { CreateSecretProviderInput, UpdateSecretProviderInput } from "./dto";
@@ -34,7 +35,8 @@ interface SecretProviderRow {
  * against the store BEFORE it is encrypted+persisted, is NEVER returned by any view, and management is gated
  * by the `integrations` team permission. SecretStoresService knows the supported kinds (HashiCorp Vault KV v2,
  * Infisical). The deploy env resolver (AppSecretRefsService) fetches referenced
- * secrets through these providers at deploy time — this service never returns a secret value.
+ * secrets through these providers at deploy time; readOnce() hands one value to a caller inside the hub that stores it
+ * encrypted. This service's own routes never answer with a secret value.
  */
 @Injectable()
 export class SecretProvidersService {
@@ -150,6 +152,30 @@ export class SecretProvidersService {
     await this.prisma.secretProvider.update({ where: { id }, data: { lastVerifiedAt: new Date() } });
     await this.audit.log({ actor: userId, action: "secret_provider.test", target: id });
     return { ok: true };
+  }
+
+  /**
+   * Read ONE secret now, for something of `teamId` that keeps its own encrypted copy (a new database's password). For callers inside the hub:
+   * the value must never reach a log, an error or an audit entry. What the caller then shows of its copy follows the caller's own rules (a database
+   * shows its password to those who may change it). Using a store is gated like managing it (`integrations`), and a store
+   * of another team is 404, as for an app's binding. Every message is free of the value.
+   */
+  async readOnce(userId: string, teamId: string, from: { providerId: string; remoteKey: string }): Promise<{ value: string; provider: { id: string; kind: string } }> {
+    const p = await this.prisma.secretProvider.findFirst({ where: { id: from.providerId, teamId } });
+    if (!p) throw new NotFoundException("secret provider not found");
+    await this.access.requirePermission(userId, teamId, "integrations");
+    const kind = this.kind(p.kind);
+    let value: string;
+    try {
+      const key = this.stores.locator(kind, from.remoteKey, false);
+      value = await this.stores.reader(kind, p.address, this.crypto.decrypt(p.tokenEnc)).one(key);
+    } catch (e) {
+      const why = e instanceof SecretStoreError || e instanceof BadRequestException ? e.message : "the secret store could not be read";
+      throw new BadRequestException(`could not read the secret from "${p.name}": ${why}`);
+    }
+    if (!value) throw new BadRequestException(`the secret in "${p.name}" is empty`);
+    if (!isSafeEnvValue(value)) throw new BadRequestException(`the secret in "${p.name}" contains a line break or a NUL character`);
+    return { value, provider: { id: p.id, kind } };
   }
 
   /** Verify a credential against its store. A rejected token → BadRequest; an unreachable store → BadRequest

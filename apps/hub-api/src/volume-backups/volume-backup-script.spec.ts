@@ -1,6 +1,8 @@
 import {
   buildVolumeBackupScript,
   buildVolumeRestoreScript,
+  buildQuiesceRecoverScript,
+  VOLUME_NO_SPACE_EXIT,
   quiesceLines,
   buildVolumeImportScript,
   buildVolumeDeleteScript,
@@ -599,6 +601,136 @@ describe("volume backup: stop-copy-start (quiesce: stop)", () => {
     expect(plain).not.toContain("TUGRA_QUIESCE stopped");
     expect(plain).not.toContain("tugra_quiesce_back"); // nothing of its own to start again (it only recovers an earlier run's stale marker)
     expect(buildVolumeBackupScript("a1", "data", "shop_data", "f.tar.gz", LOCAL, undefined, "stop")).toContain("docker stop -t 30");
+  });
+});
+
+describe("volume backup: stopped for a local copy only (quiesce: snapshot)", () => {
+  const fs = jest.requireActual("node:fs") as typeof import("node:fs");
+  const os = jest.requireActual("node:os") as typeof import("node:os");
+  const path = jest.requireActual("node:path") as typeof import("node:path");
+  const RUN = "0123456789abcdef";
+  const COPY = `tugra_volcopy_${RUN}`;
+  const plain = { type: "LOCAL" as const, encryption: { enabled: false, key: "" } };
+  /** The real script against a docker that logs what it is asked. `room` is "<need> <free>" in KB; `fail` names the step that fails; the
+   *  destination directory is a temp one. */
+  const run = (o: { room?: string; fail?: "copy" | "upload" | "start"; dest?: DestinationSpec; leftovers?: Record<string, number> } = {}) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbs-"));
+    const store = path.join(dir, "store");
+    const left = Object.entries(o.leftovers ?? {});
+    fs.writeFileSync(
+      path.join(dir, "docker"),
+      [
+        "#!/bin/sh",
+        `echo "$*" >> "${dir}/log"`,
+        'case "$*" in',
+        '  "ps -aq"*) echo helper1 ;;',
+        "  ps*) printf 'c1\\nc2\\n' ;;",
+        `  "volume ls"*) printf '%s\\n' ${left.map(([n]) => n).join(" ") || "''"} ;;`,
+        ...left.map(([n, at]) => `  "volume inspect"*" ${n}") echo ${at} ;;`),
+        `  *"df -Pk"*) echo "${o.room ?? "100 99999999"}" ;;`,
+        `  *"tar -C /data -cf /copy/volume.tar"*) ${o.fail === "copy" ? "exit 1" : ":"} ;;`,
+        `  *"cat /copy/volume.tar") ${o.fail === "upload" ? "exit 1" : "printf TARBYTES"} ;;`,
+        `  "start c2") ${o.fail === "start" ? "exit 1" : ":"} ;;`,
+        "esac",
+        "exit 0",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const script = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz", o.dest ?? plain, RUN, "snapshot").replaceAll("/etc/tugra/volume-backups/a1", `${store}/a1`);
+    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:/usr/bin:/bin`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_VOL_LOCK_DIR: path.join(dir, "l") }, encoding: "utf8" });
+    const log = fs.readFileSync(path.join(dir, "log"), "utf8").split("\n").filter(Boolean);
+    const markers = fs.existsSync(path.join(dir, "q")) ? fs.readdirSync(path.join(dir, "q")) : [];
+    const at = (part: string) => log.findIndex((l) => l.includes(part));
+    return { code: r.status, out: r.stdout + r.stderr, log, markers, at, file: path.join(store, "a1/data/t.tar.gz") };
+  };
+
+  it("stops, copies on the server, starts again, and only then uploads from the copy; the copy is removed at the end", () => {
+    const r = run();
+    expect(r.at("df -Pk")).toBeGreaterThan(-1);
+    expect(r.at("df -Pk")).toBeLessThan(r.at("stop -t 30 c1 c2")); // the room is checked with the app still up
+    expect(r.at("stop -t 30 c1 c2")).toBeLessThan(r.at("tar -C /data -cf /copy/volume.tar"));
+    expect(r.at("tar -C /data -cf /copy/volume.tar")).toBeLessThan(r.at("start c1"));
+    expect(r.at("start c2")).toBeLessThan(r.at("cat /copy/volume.tar"));
+    expect(r.log.filter((l) => l.startsWith("start "))).toEqual(["start c1", "start c2"]); // once: an app stopped during the upload stays stopped
+    expect(r.log.at(-1)).toBe(`volume rm ${COPY}`);
+    expect(r.markers).toEqual([]);
+    expect(spawnSync("gunzip", ["-c", r.file], { encoding: "utf8" }).stdout).toBe("TARBYTES");
+  });
+
+  it("no room for the copy: ends with its own code before anything is stopped", () => {
+    for (const room of ["5000000 5500000", "", "100 -"]) {
+      const r = run({ room });
+      expect(r.code).toBe(VOLUME_NO_SPACE_EXIT);
+      expect(r.out).toContain("TUGRA_VOLUME_NO_SPACE");
+      expect(r.at("stop -t 30")).toBe(-1);
+      expect(r.at("start c1")).toBe(-1);
+      expect(r.log.at(-1)).toBe(`volume rm ${COPY}`);
+    }
+  });
+
+  it("a backup kept on this server needs the room twice (the copy and the archive exist side by side); an uploaded one once", () => {
+    const room = "3000000 5000000"; // KB: one copy and the reserve fit, two do not
+    expect(run({ room }).code).toBe(VOLUME_NO_SPACE_EXIT);
+    const need = (d: DestinationSpec) => buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz", d, RUN, "snapshot").includes("TUGRA_NEED * 2");
+    expect([need(plain), need(S3)]).toEqual([true, false]);
+  });
+
+  it("what an earlier, killed run left stopped is started even when there is no room for this one's copy", () => {
+    const s = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz", plain, RUN, "snapshot").split("\n");
+    const recover = s.flatMap((l, i) => (l.startsWith("for f in $(find ") ? [i] : []));
+    expect(recover).toHaveLength(1);
+    expect(recover[0]).toBeLessThan(s.findIndex((l) => l.includes("docker volume create")));
+  });
+
+  it("a local copy that fails: the app is started again, the copy is removed, nothing is uploaded", () => {
+    const r = run({ fail: "copy" });
+    expect(r.code).toBe(1);
+    expect(r.log.filter((l) => l.startsWith("start "))).toEqual(["start c1", "start c2"]);
+    expect(r.at("cat /copy/volume.tar")).toBe(-1);
+    expect(r.log.at(-1)).toBe(`volume rm ${COPY}`);
+    expect(r.markers).toEqual([]);
+  });
+
+  it("an upload that fails is a failed backup and does not touch the app again; the same for an encrypted LOCAL one, whose own clean-up trap keeps this one", () => {
+    const r = run({ fail: "upload" });
+    expect(r.code).not.toBe(0);
+    expect(r.log.filter((l) => l.startsWith("start "))).toEqual(["start c1", "start c2"]);
+    expect(r.log.at(-1)).toBe(`volume rm ${COPY}`);
+    const enc = buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz.gpg", ENC, RUN, "snapshot").split("\n");
+    expect(enc.filter((l) => /^trap .* EXIT$/.test(l)).at(-1)).toMatch(/^trap 'rm -f .*\.part 2>\/dev\/null \|\| true; tugra_copy_exit' EXIT$/);
+  });
+
+  it("a container that does not start again fails the run (75) and leaves its marker for the hub", () => {
+    const r = run({ fail: "start" });
+    expect(r.code).toBe(75);
+    expect(r.at("cat /copy/volume.tar")).toBe(-1);
+    expect(r.markers).toEqual([`shop_data.${RUN}.ids`]);
+  });
+
+  it("removes the copies of runs that ended long ago, never a recent one", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const r = run({ leftovers: { tugra_volcopy_old: now - 3600, tugra_volcopy_new: now - 60 } });
+    expect(r.log).toContain("volume rm tugra_volcopy_old");
+    expect(r.log).not.toContain("volume rm tugra_volcopy_new");
+  });
+
+  it("the hub's recovery of a killed run also removes its copy, and first the helper that may still write to it", () => {
+    const lines = buildQuiesceRecoverScript("shop_data", RUN).split("\n");
+    expect(lines.at(-2)).toContain(`docker ps -aq --filter volume=${COPY} `);
+    expect(lines.at(-2)).toContain('docker rm -f "$c"');
+    expect(lines.at(-1)).toBe(`docker volume rm ${COPY} >/dev/null 2>&1 || true`);
+  });
+
+  it("the room is measured with file sizes as tar writes them (run for real where the tools allow it)", () => {
+    const measure = /sh -c '((?:[^']|'\\'')*df -Pk(?:[^']|'\\'')*)'/.exec(buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz", plain, RUN, "snapshot"))![1].replaceAll("'\\''", "'");
+    if (spawnSync("stat", ["-c", "%s", "/"]).status !== 0) return; // BSD stat
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbm-"));
+    fs.writeFileSync(path.join(dir, "a b"), "x".repeat(10_240));
+    fs.truncateSync(path.join(dir, "a b"), 1024 * 1024); // sparse: counts in full
+    const out = spawnSync("sh", ["-c", measure.replace("/data", dir).replace("/copy", dir)], { encoding: "utf8" }).stdout.trim();
+    expect(out).toMatch(/^\d+ \d+$/);
+    expect(Number(out.split(" ")[0])).toBeGreaterThanOrEqual(1024);
   });
 });
 

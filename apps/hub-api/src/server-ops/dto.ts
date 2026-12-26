@@ -299,6 +299,28 @@ export const RebootStatusSchema = z.object({
   last: RebootViewSchema.nullable(),
 });
 
+/** Why the trial cannot be started on this server; null when it can. */
+export const SSH_KEX_BLOCKERS = ["no_sshd", "no_systemd", "no_include", "unsupported", "tugra_sftp"] as const;
+export const SshKexViewSchema = z.object({
+  /** off: sshd offers classical key exchanges too; native: it already offers only hybrid ones, without Tugra; trial / on: Tugra's setting. */
+  state: z.enum(["off", "native", "trial", "on"]),
+  /** The server's OpenSSH, e.g. "OpenSSH 9.6p1". */
+  version: z.string().nullable(),
+  /** The post-quantum hybrid key exchanges that stay (or are all that is offered). */
+  keeps: z.array(z.string()),
+  /** What sshd offers now and would stop offering. */
+  drops: z.array(z.string()),
+  /** When a trial ends by itself; null outside a trial, or when the server's timer is gone (it restarted meanwhile). */
+  trialEndsAt: z.string().nullable(),
+  blocker: z.enum(SSH_KEX_BLOCKERS).nullable(),
+  /** Who logged in over SSH in the last 30 days, as far as the server's journal goes; null when it cannot be read. */
+  logins: z.array(z.object({ user: z.string(), address: z.string(), count: z.number() })).nullable(),
+  /** Tugra's own SFTP backup destinations on this server's sshd (they would stop working): names of this team's, how many of other
+   * teams, and how many whose host name could not be looked up. */
+  sftpDestinations: z.object({ names: z.array(z.string()), others: z.number(), unknown: z.number() }),
+});
+export type SshKexView = z.infer<typeof SshKexViewSchema>;
+
 export const RebootPreviewSchema = z.object({
   /** Containers running now that a reboot briefly takes down. */
   containers: z.number(),

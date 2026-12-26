@@ -190,7 +190,7 @@ import {
 } from "../deploy/compose-git";
 import { COMPOSE_FILE_MARKER, composeFileNote, isAutoComposePath, parseComposeFileChoice } from "../deploy/compose-files";
 import { RenderedComposeReader } from "../deploy/compose-render";
-import { maskLogText, maskableValues } from "./log-mask";
+import { knownSecrets, maskLogText, maskableValues, urlPasswords } from "./log-mask";
 import { healthAnswerRecord, parseHealthAnswer } from "../deploy/health-answer";
 import { readRunSecrets, recordRunSecrets } from "./run-secrets";
 import { PortAllocatorService } from "./port-allocator.service";
@@ -615,6 +615,9 @@ const CANCEL_SETTLE_TEXT: Record<string, string> = {
  *  are compared only when given; heartbeatAt is restamped by every adoption claim, so it also tells a row that was claimed and
  *  released again since it was read. */
 export type InterruptedGuard = { ownerId: string | null; agentReqId: string | null; phase?: string | null; heartbeatAt?: Date | null };
+
+/** Which variables of a resolved spec came from a secret store: a short or all-digit value of those is a secret all the same. */
+const storeKeys = new WeakMap<AppSpec, ReadonlySet<string>>();
 
 @Injectable()
 export class ApplicationsService {
@@ -4773,18 +4776,21 @@ export class ApplicationsService {
     try {
       const shared = allVariableRows(await loadVariableLayers(this.prisma, app));
       const values: string[] = [];
+      const known: string[] = []; // secrets for certain: hidden also when short or all digits
       for (const v of shared) values.push(this.crypto.decrypt(v.valueEnc));
       const appEnv = this.appEnv(app);
       values.push(...Object.values(appEnv));
-      values.push(...Object.values(await this.dbLinks.resolveLinkedEnv(app, new Set(Object.keys(appEnv)))));
-      values.push(...Object.values(await this.secretRefs.resolveSecretEnv(app)));
+      for (const from of [await this.dbLinks.resolveLinkedEnv(app, new Set(Object.keys(appEnv))), await this.secretRefs.resolveSecretEnv(app)]) {
+        values.push(...Object.values(from));
+        known.push(...knownSecrets(from));
+      }
       values.push(...Object.values(this.appBuildArgs(app)), ...Object.values(this.appBuildSecrets(app)));
       const git = this.appGitToken(app);
       if (git) values.push(git);
       const reg = this.appRegistryAuth(app);
       if (reg?.token) values.push(reg.token);
-      for (const s of await readRunSecrets(this.prisma, this.crypto, app.id)) values.push(s.value);
-      return maskableValues(values);
+      for (const s of await readRunSecrets(this.prisma, this.crypto, app.id)) known.push(s.value); // only what was worth hiding is kept there
+      return maskableValues(values, [...known, ...urlPasswords([...values, ...known])]);
     } catch {
       throw new ServiceUnavailableException("could not load the values to hide in this app's logs; try again, or read them with a token that has read:secrets");
     }
@@ -7603,6 +7609,7 @@ export class ApplicationsService {
     const legacy = autoMultilineLegacy(merged, meta);
     if (legacy.issue) throw new Error(legacy.issue.message);
     meta = legacy.meta;
+    storeKeys.set(spec, secretRefKeys);
     const buildSecretKeys = new Set(Object.keys(this.appBuildSecrets(app)));
     // Validate the app's own values plus any auto-flagged shared/linked/secret value, so the multiline count and
     // total budgets cover every value that will actually ride the multiline transport.
@@ -7646,7 +7653,8 @@ export class ApplicationsService {
   /** Remember the secret values a container is about to be started with, for the log mask (run-secrets.ts). A failure never stops the run. */
   private async rememberRunSecrets(app: Application, spec: AppSpec): Promise<void> {
     const values = [...Object.values(spec.env ?? {}), ...Object.values(spec.buildArgs ?? {}), ...Object.values(spec.buildSecrets ?? {}), spec.gitToken, spec.registryAuth?.token];
-    await recordRunSecrets(this.prisma, this.crypto, app, values).catch((e: unknown) =>
+    const stored = Object.fromEntries(Object.entries(spec.env ?? {}).filter(([k]) => storeKeys.get(spec)?.has(k)));
+    await recordRunSecrets(this.prisma, this.crypto, app, values, [...knownSecrets(stored), ...urlPasswords(values)]).catch((e: unknown) =>
       this.logger.warn(`app ${app.id}: the values to hide in its logs could not be recorded (${e instanceof Error ? e.name : "error"})`),
     );
   }

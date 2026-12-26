@@ -20,6 +20,7 @@ import type {
   PasskeyLoginOptions,
   BulkCapabilityResult,
   RebootPreview,
+  SshKexView,
   RebootRequest,
   RebootStatus,
   RebootView,
@@ -1443,6 +1444,19 @@ export const api = {
   getServerRebootPreview(id: string) {
     return apiFetch<RebootPreview>(`/servers/${id}/reboot/preview`);
   },
+  /** Post-quantum SSH only: what this server accepts now, what would stay, and who logged in lately. Runs a short read on the server. */
+  getServerSshKex(id: string) {
+    return apiFetch<SshKexView>(`/servers/${id}/ssh-kex`);
+  },
+  startServerSshKexTrial(id: string) {
+    return apiFetch<SshKexView>(`/servers/${id}/ssh-kex/trial`, { method: "POST" });
+  },
+  keepServerSshKex(id: string) {
+    return apiFetch<SshKexView>(`/servers/${id}/ssh-kex/keep`, { method: "POST" });
+  },
+  undoServerSshKex(id: string) {
+    return apiFetch<SshKexView>(`/servers/${id}/ssh-kex/undo`, { method: "POST" });
+  },
   requestServerReboot(id: string, body: RebootRequest) {
     return apiFetch<RebootView>(`/servers/${id}/reboot`, { method: "POST", body: JSON.stringify(body) });
   },
@@ -2318,7 +2332,7 @@ export const api = {
   // cron / retentionDays / maxSizeGb: omitted leaves the stored value, null clears it.
   setVolumeBackupConfig(
     appId: string,
-    cfg: { enabled: boolean; intervalHours?: number | null; cron?: string | null; retention?: number; retentionDays?: number | null; maxSizeGb?: number | null; destinationId?: string | null; quiesce?: "none" | "stop" },
+    cfg: { enabled: boolean; intervalHours?: number | null; cron?: string | null; retention?: number; retentionDays?: number | null; maxSizeGb?: number | null; destinationId?: string | null; quiesce?: "none" | "stop" | "snapshot" },
   ) {
     return apiFetch<Application>(`/apps/${appId}/volume-backups/config`, { method: "PUT", body: JSON.stringify(cfg) });
   },
@@ -2835,6 +2849,7 @@ export const api = {
     version?: string;
     hostPort?: number;
     environmentId?: string;
+    passwordFrom?: { providerId: string; remoteKey: string };
   }) {
     return apiFetch<Database>("/databases", {
       method: "POST",
@@ -3320,6 +3335,9 @@ export const api = {
   },
   verifyObjectMigration(id: string) {
     return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/verify`, { method: "POST" });
+  },
+  verifyObjectMigrationContent(id: string) {
+    return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/verify-content`, { method: "POST" });
   },
   carryObjectMigrationConfig(id: string) {
     return apiFetch<ObjectMigrationView>(`/object-migrations/${encodeURIComponent(id)}/carry-config`, { method: "POST" });

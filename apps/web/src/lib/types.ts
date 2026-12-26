@@ -969,6 +969,17 @@ export interface RebootPreview {
   hostsHub: boolean;
   agentOnline: boolean;
 }
+/** Post-quantum SSH only on a server (GET /servers/:id/ssh-kex). `keeps`: the hybrid key exchanges that stay; `drops`: what would no longer be accepted. */
+export interface SshKexView {
+  state: "off" | "native" | "trial" | "on";
+  version: string | null;
+  keeps: string[];
+  drops: string[];
+  trialEndsAt: string | null;
+  blocker: "no_sshd" | "no_systemd" | "no_include" | "unsupported" | "tugra_sftp" | null;
+  logins: Array<{ user: string; address: string; count: number }> | null;
+  sftpDestinations: { names: string[]; others: number; unknown: number };
+}
 export type RebootRequest = { mode: "now"; confirmName: string } | { mode: "scheduled"; at: string; confirmName: string };
 
 // Fleet-wide OS patching across many servers at once (non-writable servers are skipped, not errored).
@@ -3105,8 +3116,8 @@ export interface VolumeBackupConfig {
   retention: number;
   retentionDays: number | null;
   maxSizeGb: number | null;
-  /** "stop": the containers that mount a volume are stopped while it is copied. */
-  quiesce?: "none" | "stop";
+  /** "stop": the containers that mount a volume are stopped until its backup is stored; "snapshot": only for a copy on the server's disk. */
+  quiesce?: "none" | "stop" | "snapshot";
   destinationId: string | null;
   destinationEncrypted: boolean | null;
   policies: VolumeBackupPolicy[];
@@ -3752,6 +3763,12 @@ export interface ObjectBucketView {
   /** The content check: objects read on both sides and hashed, and how many hashed differently (null until verified). */
   sampleChecked?: number | null;
   sampleMismatched?: number | null;
+  /** The full content check (optional, after the final pass): every object read on both sides. Null when it has not run since the last copy. */
+  contentStatus?: "QUEUED" | "RUNNING" | "CLEAN" | "DIFFERS" | "FAILED" | null;
+  contentChecked?: number | null;
+  contentMismatched?: number | null;
+  contentUnread?: number | null;
+  contentFinishedAt?: string | null;
   versioning: string | null;
   configSummary: { policy: boolean; lifecycle: boolean; tags: boolean } | null;
   configStatus: string | null;

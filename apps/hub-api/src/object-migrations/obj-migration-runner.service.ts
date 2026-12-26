@@ -9,6 +9,8 @@ import type { ObjectBucketStatus, ObjectMigrationStatus, ObjectMigrationWarning 
 import {
   buildObjCleanupScript,
   buildObjConfigApplyScript,
+  buildObjContentStartScript,
+  buildObjContentStatusScript,
   buildObjDiffScript,
   buildObjDuScript,
   buildObjProbeScript,
@@ -17,16 +19,26 @@ import {
   type ObjConfigApply,
   type ObjSides,
 } from "./obj-scripts";
-import { classifyMirrorError, parseCfgResults, parseDiff, parseDuOutput, parseProbe, parseStarted, parseStatus, type ExportedConfig, type HelperStatus, type ObjErrorCode } from "./obj-parse";
+import { classifyMirrorError, contentVerdict, parseCfgResults, parseContentStatus, parseDiff, parseDuOutput, parseProbe, parseStarted, parseStatus, type ContentStatus, type ExportedConfig, type HelperStatus, type ObjErrorCode } from "./obj-parse";
 
 /** Helpers a single target server runs at once, across ALL migrations (excess selected buckets wait QUEUED). */
 export const MAX_HELPERS_PER_SERVER = 2;
+/** Full content checks at once on a server. It can run for hours, so it never takes the last slot of a copy. */
+export const MAX_CONTENT_PER_SERVER = 1;
 const MAX_BUCKETS = 500;
 const DU_GROUP = 3;
 const MAX_REISSUE = 3;
 
 export const LIVE_BUCKET: ReadonlySet<string> = new Set(["SEEDING", "FINALIZING"]);
 const ACTIVE_BUCKET: ReadonlySet<string> = new Set(["QUEUED", "SEEDING", "FINALIZING"]);
+
+export const ACTIVE_CONTENT: ReadonlySet<string> = new Set(["QUEUED", "RUNNING"]);
+/** Takes the last full content check off the screen. `contentDiffers` stays: a check that is cancelled does not undo a difference found before. */
+const CONTENT_CLEAR = { contentStatus: null, contentChecked: null, contentMismatched: null, contentUnread: null, contentFinishedAt: null } as const;
+/** What a new copy into a bucket does to the last full content check: it no longer says anything. */
+export const CONTENT_RESET = { ...CONTENT_CLEAR, contentDiffers: false } as const;
+/** The full content check compares a source that stands still, so only a bucket whose final pass is done can be checked. */
+export const contentEligible = (b: { selected: boolean; status: string }): boolean => b.selected && ["FINAL", "VERIFIED", "DIFFERS"].includes(b.status);
 
 const TIMEOUTS = { probe: 240_000, du: 620_000, start: 60_000, status: 60_000, diff: 620_000, cfg: 180_000, clean: 60_000 };
 
@@ -38,10 +50,11 @@ type MigrationWithBuckets = ObjectMigration & { buckets: ObjectMigrationBucket[]
 
 /** Pure: the migration's status from its selected buckets. Never reports success without every selected bucket being
  *  there: DONE only when EVERY selected bucket was VERIFIED after a final pass. */
-export function deriveMigrationStatus(current: string, phase: string | null, buckets: Array<{ selected: boolean; status: string }>): ObjectMigrationStatus {
+export function deriveMigrationStatus(current: string, phase: string | null, buckets: Array<{ selected: boolean; status: string; contentStatus?: string | null }>): ObjectMigrationStatus {
   if (current === "DRAFT") return "DRAFT";
   const sel = buckets.filter((b) => b.selected);
   if (sel.some((b) => ACTIVE_BUCKET.has(b.status))) return phase === "final" ? "FINALIZING" : "SEEDING";
+  if (sel.some((b) => b.contentStatus && ACTIVE_CONTENT.has(b.contentStatus))) return "VERIFYING";
   if (sel.length === 0) return "PREFLIGHTED";
   if (sel.some((b) => b.status === "FAILED")) return "FAILED";
   if (sel.every((b) => b.status === "VERIFIED")) return "DONE";
@@ -66,6 +79,8 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly ticking = new Set<string>();
   private readonly reissues = new Map<string, number>();
+  /** Servers a content check is being started on, so two migrations never start the same one twice. */
+  private readonly contentStarting = new Set<string>();
   private destroyed = false;
 
   constructor(
@@ -75,11 +90,16 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
     private readonly audit: AuditService,
   ) {}
 
-  /** Hub restart: re-attach to every migration that still has active buckets (the poll re-issues a vanished helper). */
+  /** Hub restart: re-attach to every migration that still has active buckets or a running content check (the poll re-issues a vanished
+   *  helper). A plain verify runs inside a request, so one that is still "VERIFYING" here was cut off: its status is worked out again. */
   async onModuleInit(): Promise<void> {
     try {
       const rows = await this.prisma.objectMigration.findMany({ where: { buckets: { some: { status: { in: [...ACTIVE_BUCKET] } } } }, select: { id: true } });
-      for (const r of rows) this.ensurePolling(r.id);
+      const checking = await this.prisma.objectMigration.findMany({ where: { buckets: { some: { contentStatus: { in: [...ACTIVE_CONTENT] } } } }, select: { id: true } });
+      const attached = new Set([...rows, ...checking].map((r) => r.id));
+      for (const id of attached) this.ensurePolling(id);
+      const verifying = await this.prisma.objectMigration.findMany({ where: { status: "VERIFYING" }, select: { id: true } });
+      for (const r of verifying) if (!attached.has(r.id)) await this.refreshStatus(r.id, {});
     } catch (e) {
       this.logger.warn(`object-migration reconcile skipped: ${e instanceof Error ? e.constructor.name : "error"}`);
     }
@@ -215,18 +235,22 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
   // ───────────────────────────── start / poll ─────────────────────────────
 
   /** Mark the selected, startable buckets QUEUED for `phase` and start up to the slot cap. On a dispatch failure the
-   *  buckets go back to their previous status and the error propagates (an offline agent is a clean 503 for the caller). */
+   *  buckets go back to their previous status and full-check result (nothing was copied, so a difference it found still stands) and the
+   *  error propagates (an offline agent is a clean 503 for the caller). */
   async start(id: string, opts: { phase: "seed" | "final"; remove: boolean; bucketIds: string[] }): Promise<void> {
     const before = (await this.load(id))?.buckets ?? [];
-    const prior = new Map(before.filter((b) => opts.bucketIds.includes(b.id)).map((b) => [b.id, b.status]));
+    const prior = new Map(before.filter((b) => opts.bucketIds.includes(b.id)).map((b) => [b.id, b]));
     await this.prisma.objectMigration.update({ where: { id }, data: { phase: opts.phase, removeExtraneous: opts.phase === "final" ? opts.remove : undefined, cancelRequested: false } });
-    await this.prisma.objectMigrationBucket.updateMany({ where: { id: { in: opts.bucketIds } }, data: { status: "QUEUED", lastError: null, doneObjects: null, doneBytes: null, startedAt: null, finishedAt: null } });
+    await this.prisma.objectMigrationBucket.updateMany({ where: { id: { in: opts.bucketIds } }, data: { status: "QUEUED", lastError: null, doneObjects: null, doneBytes: null, startedAt: null, finishedAt: null, ...CONTENT_RESET } });
     try {
       const m = await this.load(id);
       if (!m) return;
       await this.fillSlots(m.targetServerId, true);
     } catch (e) {
-      for (const [bid, status] of prior) await this.prisma.objectMigrationBucket.update({ where: { id: bid }, data: { status } });
+      for (const [bid, b] of prior) {
+        const check = b.contentStatus && ACTIVE_CONTENT.has(b.contentStatus) ? CONTENT_CLEAR : { contentStatus: b.contentStatus, contentChecked: b.contentChecked, contentMismatched: b.contentMismatched, contentUnread: b.contentUnread, contentFinishedAt: b.contentFinishedAt };
+        await this.prisma.objectMigrationBucket.update({ where: { id: bid }, data: { status: b.status, ...check, contentDiffers: b.contentDiffers } });
+      }
       await this.refreshStatus(id, {});
       throw e;
     }
@@ -238,7 +262,8 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
    *  dispatch error (the user-triggered start); the poll loop swallows it and retries next tick. */
   async fillSlots(serverId: string, strict = false): Promise<void> {
     const live = await this.prisma.objectMigrationBucket.count({ where: { status: { in: [...LIVE_BUCKET] }, migration: { targetServerId: serverId } } });
-    let free = MAX_HELPERS_PER_SERVER - live;
+    const checking = await this.prisma.objectMigrationBucket.count({ where: { contentStatus: "RUNNING", migration: { targetServerId: serverId } } });
+    let free = MAX_HELPERS_PER_SERVER - live - checking;
     if (free <= 0) return;
     const queued = await this.prisma.objectMigrationBucket.findMany({
       where: { status: "QUEUED", migration: { targetServerId: serverId, cancelRequested: false } },
@@ -312,10 +337,24 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
         }
         if (status) for (const b of live) await this.settle(m, b, status.get(b.idx));
       }
-      if (!m.cancelRequested) await this.fillSlots(m.targetServerId).catch(() => undefined);
+      const checking = m.buckets.filter((b) => b.contentStatus === "RUNNING");
+      if (checking.length > 0 && !m.cancelRequested) {
+        let status: Map<number, ContentStatus> | null = null;
+        try {
+          const r = await this.run(m, buildObjContentStatusScript({ id: m.id, idxs: checking.map((b) => b.idx) }), TIMEOUTS.status);
+          status = parseContentStatus(r.output);
+        } catch {
+          status = null; // agent offline / timeout: retry next tick
+        }
+        if (status) for (const b of checking) await this.settleContent(m, b, status.get(b.idx));
+      }
+      if (!m.cancelRequested) {
+        await this.fillSlots(m.targetServerId).catch(() => undefined);
+        await this.fillContentSlot(m.targetServerId).catch(() => undefined);
+      }
       await this.refreshStatus(id, {});
       const fresh = await this.load(id);
-      if (fresh && fresh.buckets.some((b) => ACTIVE_BUCKET.has(b.status)) && !fresh.cancelRequested) this.ensurePolling(id);
+      if (fresh && fresh.buckets.some((b) => ACTIVE_BUCKET.has(b.status) || (b.contentStatus && ACTIVE_CONTENT.has(b.contentStatus))) && !fresh.cancelRequested) this.ensurePolling(id);
     } finally {
       this.ticking.delete(id);
     }
@@ -389,7 +428,8 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
             });
             continue;
           }
-          const clean = row.missing === 0 && row.differ === 0 && sample.mismatched === 0;
+          // a difference the full content check found stands until a clean check or a new copy: a sample that misses it does not clear it
+          const clean = row.missing === 0 && row.differ === 0 && sample.mismatched === 0 && !b.contentDiffers;
           const afterFinal = b.status !== "SEEDED";
           await this.prisma.objectMigrationBucket.update({
             where: { id: b.id },
@@ -410,6 +450,104 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
     } finally {
       await this.refreshStatus(id, {});
     }
+  }
+
+  // ───────────────────────────── full content check ─────────────────────────────
+
+  /** Queue the full content check of every finally copied bucket and start the first one. When nothing could be started the earlier results
+   *  come back and the error propagates (an offline agent is a clean 503 for the caller). */
+  async startContent(id: string): Promise<void> {
+    const m = await this.load(id);
+    if (!m) return;
+    const targets = m.buckets.filter(contentEligible);
+    await this.prisma.objectMigrationBucket.updateMany({ where: { id: { in: targets.map((b) => b.id) } }, data: { ...CONTENT_CLEAR, contentStatus: "QUEUED" } });
+    try {
+      await this.fillContentSlot(m.targetServerId, id);
+    } catch (e) {
+      for (const b of targets) {
+        await this.prisma.objectMigrationBucket.update({
+          where: { id: b.id },
+          data: { contentStatus: b.contentStatus, contentChecked: b.contentChecked, contentMismatched: b.contentMismatched, contentUnread: b.contentUnread, contentFinishedAt: b.contentFinishedAt },
+        });
+      }
+      await this.refreshStatus(id, {});
+      throw e;
+    }
+    await this.refreshStatus(id, {});
+    this.ensurePolling(id);
+  }
+
+  /** Start the oldest queued content check of this server when none runs and a helper slot is free. `strictFor` rethrows a dispatch error of
+   *  that migration (the one a person just asked for); otherwise the poll retries on its next tick. */
+  private async fillContentSlot(serverId: string, strictFor?: string): Promise<void> {
+    if (this.contentStarting.has(serverId)) return;
+    this.contentStarting.add(serverId);
+    try {
+      await this.startNextContent(serverId, strictFor);
+    } finally {
+      this.contentStarting.delete(serverId);
+    }
+  }
+
+  private async startNextContent(serverId: string, strictFor?: string): Promise<void> {
+    const running = await this.prisma.objectMigrationBucket.count({ where: { contentStatus: "RUNNING", migration: { targetServerId: serverId } } });
+    if (running >= MAX_CONTENT_PER_SERVER) return;
+    const live = await this.prisma.objectMigrationBucket.count({ where: { status: { in: [...LIVE_BUCKET] }, migration: { targetServerId: serverId } } });
+    if (live + running >= MAX_HELPERS_PER_SERVER) return;
+    const [next] = await this.prisma.objectMigrationBucket.findMany({
+      where: { contentStatus: "QUEUED", migration: { targetServerId: serverId, cancelRequested: false } },
+      orderBy: [{ migration: { createdAt: "asc" } }, { idx: "asc" }],
+      include: { migration: true },
+      take: 1,
+    });
+    if (!next) return;
+    try {
+      await this.dispatchContent(next.migration, next, "QUEUED");
+    } catch (e) {
+      if (strictFor === next.migrationId) throw e;
+      this.logger.debug(`object content check deferred: ${e instanceof Error ? e.constructor.name : "error"}`);
+    }
+  }
+
+  /** Start one content helper. The row only moves on from the state it was read in: a cancel in between wins, and its helper is removed. */
+  private async dispatchContent(m: ObjectMigration, b: ObjectMigrationBucket, from: "QUEUED" | "RUNNING"): Promise<void> {
+    const r = await this.run(m, buildObjContentStartScript(this.sides(m), { id: m.id, buckets: [{ idx: b.idx, src: b.srcBucket, dst: b.dstBucket, exclude: b.exclude }] }), TIMEOUTS.start);
+    const parsed = parseStarted(r.output);
+    const started = parsed.complete && parsed.started.has(b.idx);
+    const moved = await this.prisma.objectMigrationBucket.updateMany({
+      where: { id: b.id, contentStatus: from },
+      data: started ? { contentStatus: "RUNNING", contentChecked: 0n, contentMismatched: 0n, contentUnread: 0n } : { contentStatus: "FAILED", contentFinishedAt: new Date() },
+    });
+    if (started && moved.count === 0) await this.run(m, buildObjCleanupScript(m.id, b.idx), TIMEOUTS.clean).catch(() => undefined);
+  }
+
+  /** Apply the observed state of ONE content helper. A missing or unknown observation changes nothing. */
+  private async settleContent(m: MigrationWithBuckets, b: ObjectMigrationBucket, st: ContentStatus | undefined): Promise<void> {
+    if (!st || st.state === "unknown") return;
+    const key = `${m.id}:${b.idx}:content`;
+    const where = { id: b.id, contentStatus: "RUNNING" };
+    if (st.state === "absent") {
+      // Removed by hand or with the host's containers: a check only reads, so it starts over, a bounded number of times.
+      const n = (this.reissues.get(key) ?? 0) + 1;
+      this.reissues.set(key, n);
+      if (n > MAX_REISSUE) {
+        this.reissues.delete(key);
+        await this.prisma.objectMigrationBucket.updateMany({ where, data: { contentStatus: "FAILED", contentFinishedAt: new Date() } });
+      } else await this.dispatchContent(m, b, "RUNNING").catch(() => undefined);
+      return;
+    }
+    const counts = st.sum ? { contentChecked: big(st.sum.checked), contentMismatched: big(st.sum.mismatched), contentUnread: big(st.sum.unread) } : {};
+    if (st.state !== "exited" && st.state !== "dead") {
+      await this.prisma.objectMigrationBucket.updateMany({ where, data: counts });
+      return;
+    }
+    const verdict = contentVerdict(st, b.srcObjects === null ? null : Number(b.srcObjects));
+    await this.prisma.objectMigrationBucket.updateMany({
+      where,
+      data: { ...counts, contentStatus: verdict, contentFinishedAt: new Date(), ...(verdict === "FAILED" ? {} : { contentDiffers: verdict === "DIFFERS" }), ...(verdict === "DIFFERS" && contentEligible(b) ? { status: "DIFFERS" } : {}) },
+    });
+    this.reissues.delete(key);
+    await this.run(m, buildObjCleanupScript(m.id, b.idx), TIMEOUTS.clean).catch(() => undefined);
   }
 
   // ───────────────────────────── config carry ─────────────────────────────
@@ -473,6 +611,8 @@ export class ObjMigrationRunnerService implements OnModuleInit, OnModuleDestroy 
       clearTimeout(t);
       this.timers.delete(id);
     }
+    // the checks first: one that is starting right now finds its row taken back and removes its own helper (dispatchContent)
+    await this.prisma.objectMigrationBucket.updateMany({ where: { migrationId: id, contentStatus: { in: [...ACTIVE_CONTENT] } }, data: CONTENT_CLEAR });
     try {
       await this.run(m, buildObjCleanupScript(id), TIMEOUTS.clean);
     } catch {

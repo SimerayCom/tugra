@@ -7,7 +7,7 @@ import { useT } from "../../i18n/provider";
 import { Btn } from "../ui";
 import { CopyBtn } from "../copy-row";
 import { formatDuration } from "../../lib/import";
-import { secondsUntil } from "../../lib/migration-run";
+import { migratorCommandRows, secondsUntil } from "../../lib/migration-run";
 import type { MigrationRunCommandKind, MigrationRunCommandResult, MigrationRunStepKey } from "../../lib/types";
 import { useRunPlumbing } from "./use-run-actions";
 
@@ -67,14 +67,9 @@ export function CommandBlock({
               {left !== null && <> {t("migrationRun.command.expires", { time: formatDuration(left) ?? "0 s" })}</>}
             </div>
           )}
-          <CommandRow label={t(rowLabel)} text={result.command} />
-          {result.commands && (
-            <>
-              <CommandRow label={t("migrationRun.command.inspect")} text={result.commands.dryRun} />
-              <CommandRow label={t("migrationRun.command.copy")} text={result.commands.run} />
-              <CommandRow label={t("migrationRun.command.resume")} text={result.commands.resume} />
-            </>
-          )}
+          {migratorCommandRows(result).map((row) => (
+            <CommandRow key={row.id} label={t(row.id === "single" ? rowLabel : `migrationRun.command.${row.id}`)} text={row.text} />
+          ))}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {!tokenless && <Btn variant="ghost" onClick={() => mint.mutate(true)} loading={mint.isPending}>{t("migrationRun.command.reissue")}</Btn>}
             <Btn variant="ghost" onClick={() => setResult(null)}>{t("migrationRun.command.hide")}</Btn>

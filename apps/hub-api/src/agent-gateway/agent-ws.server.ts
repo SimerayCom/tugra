@@ -31,10 +31,10 @@ import type {
 } from "@tugra/shared";
 import { AGENT_RETURN_WINDOW_MS } from "../scheduler/agent-return";
 import { sensitiveByDefault } from "./sensitive-command";
-import { PROTOCOL_VERSION, checkAgentCompat, canonicalCommand, canonicalCommandSensitive, canonicalOp, opArgsJson, AGENT_FEATURE_OP_CATALOG, agentOpFeature, AGENT_FEATURE_CMD_SENSITIVE, canonicalCommandCancel, canonicalCommandStatus, canonicalTermStart, canonicalLogStart, canonicalAgentUpdate, canonicalFs, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, AGENT_FEATURE_FS2, AGENT_FEATURE_CTR_PROJECT, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySecrets, AGENT_FEATURE_COOLIFY_SECRETS, COOLIFY_SECRETS_REFUSAL_CODES, COOLIFY_SECRETS_MAX_REFS_PER_FRAME, COOLIFY_FRAME_MAX_EXP_SEC, canonicalCoolifySsh, AGENT_FEATURE_COOLIFY_SSH } from "@tugra/shared";
+import { PROTOCOL_VERSION, checkAgentCompat, canonicalCommand, canonicalCommandSensitive, canonicalOp, opArgsJson, AGENT_FEATURE_OP_CATALOG, agentOpFeature, agentCatalogOnlyFeature, AGENT_FEATURE_CMD_SENSITIVE, canonicalCommandCancel, canonicalCommandStatus, canonicalTermStart, canonicalLogStart, canonicalAgentUpdate, canonicalFs, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, AGENT_FEATURE_FS2, AGENT_FEATURE_CTR_PROJECT, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySecrets, AGENT_FEATURE_COOLIFY_SECRETS, COOLIFY_SECRETS_REFUSAL_CODES, COOLIFY_SECRETS_MAX_REFS_PER_FRAME, COOLIFY_FRAME_MAX_EXP_SEC, canonicalCoolifySsh, AGENT_FEATURE_COOLIFY_SSH } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
 import { HubSigningService } from "./hub-signing.service";
-import { AgentUpdateRequiredException, AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "./agent-offline.exception";
+import { AgentCatalogOnlyException, AgentUpdateRequiredException, AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "./agent-offline.exception";
 
 /** A sink for one live container-log stream (chunks + terminal exit), keyed by streamId. */
 export interface LogListener {
@@ -62,7 +62,7 @@ import { requestClientIp } from "../common/observed-ip";
  * The most features an agent's list is read for. Each operation of the agent's catalog is one feature (`op:<name>`, appended after the
  * protocol features), so the bound leaves room for the catalog to grow; past it the ops are what is dropped, which only sends signed scripts.
  */
-export const MAX_AGENT_FEATURES = 128;
+export const MAX_AGENT_FEATURES = 256;
 
 /** Normalize an agent's advertised feature list (bounded, strings only). */
 function featureSet(raw: unknown): Set<string> {
@@ -690,6 +690,8 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
     if (!(await this.isCapabilityGranted(serverId, capability))) {
       throw new ForbiddenException(`capability "${capability}" is not granted for this server`);
     }
+    // The server takes catalog operations only under this capability: say so instead of sending what its agent will refuse.
+    if (this.agentSupports(serverId, agentCatalogOnlyFeature(capability))) throw new AgentCatalogOnlyException(capability);
     const reqId = opts.reqId ?? randomUUID();
     assertValidReqId(reqId);
     if (this.pending.has(reqId)) throw new Error(`a command with reqId ${reqId} is already in flight`);

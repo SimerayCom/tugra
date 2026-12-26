@@ -240,7 +240,7 @@ describe("CleanupService.diskUsage through the agent's operation catalog (protoc
     const sendCommand = jest.fn().mockRejectedValue(new Error("agent went away"));
     const r = await make(prisma, access, {}, {}, { sendOp, sendCommand, supportsOp: (_s: string, op: string) => op === "docker.disk-usage" } as never).diskUsage("u1", "s1");
     expect(sendOp).toHaveBeenCalledWith("s1", "docker.disk-usage", {}, "cleanup", 60_000);
-    expect(sendCommand.mock.calls.map((c) => c[1]).join()).not.toContain("docker system df"); // only the size of the logs has no catalog operation
+    expect(sendCommand.mock.calls.map((c) => c[1]).join()).not.toContain("docker system df"); // the size of the logs goes signed: this agent has no operation for it
     expect(r.logsBytes).toBeNull(); // could not be measured: never "0"
     expect(r.images).toMatchObject({ totalCount: 3, reclaimable: "500MB" });
   });

@@ -134,6 +134,8 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
   const [dest, setDest] = useState("");
   // stop the containers that mount a volume while it is copied (a consistent copy; the app is down meanwhile)
   const [quiesce, setQuiesce] = useState(false);
+  // ... and start them again once the volume is copied on the server's disk: the upload reads that copy
+  const [localCopy, setLocalCopy] = useState(false);
   // Hydrate the form ONCE per app. A later refetch (window focus, or a per-volume policy save invalidating this
   // query) must not overwrite the operator's unsaved schedule/retention/destination edits; the card's own save
   // leaves the form already holding the saved values.
@@ -145,7 +147,8 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
     setSchedule(scheduleFromFields(cfg.intervalHours, cfg.cron));
     setRetention(retentionFromFields(cfg.retention, cfg.retentionDays, cfg.maxSizeGb));
     setDest(cfg.destinationId ?? "");
-    setQuiesce(cfg.quiesce === "stop");
+    setQuiesce(cfg.quiesce === "stop" || cfg.quiesce === "snapshot");
+    setLocalCopy(cfg.quiesce === "snapshot");
   }, [cfg, id]);
   const invalidate = () => qc.invalidateQueries({ queryKey: ["volBackups", id] });
   // The backup call returns once the run has finished, so the toast reports the outcome (a FAILED run is not an HTTP error).
@@ -190,7 +193,7 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
   const save = useMutation({
     mutationFn: () => {
       const r = retentionToFields(retention);
-      return api.setVolumeBackupConfig(id, { enabled: sched, ...scheduleToFields(schedule), retention: r.retention ?? 7, retentionDays: r.retentionDays, maxSizeGb: r.maxSizeGb, destinationId: dest || null, quiesce: quiesce ? "stop" : "none" });
+      return api.setVolumeBackupConfig(id, { enabled: sched, ...scheduleToFields(schedule), retention: r.retention ?? 7, retentionDays: r.retentionDays, maxSizeGb: r.maxSizeGb, destinationId: dest || null, quiesce: quiesce ? (localCopy ? "snapshot" : "stop") : "none" });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["app", id] }); qc.invalidateQueries({ queryKey: ["volBackupConfig", id] }); },
     meta: { successMessage: t("apps.saved") },
@@ -295,6 +298,15 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
             {t("apps.volBackupQuiesce")}
           </label>
           <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("apps.volBackupQuiesceDesc")}</span>
+          {quiesce && (
+            <>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", minHeight: 32 }}>
+                <input type="checkbox" checked={localCopy} onChange={(e) => setLocalCopy(e.target.checked)} />
+                {t("apps.volBackupLocalCopy")}
+              </label>
+              <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("apps.volBackupLocalCopyDesc")}</span>
+            </>
+          )}
         </div>
         <VolumePolicyTable appId={id} volumes={volumes} policies={cfg?.policies ?? []} />
       </BackupPolicyCard>

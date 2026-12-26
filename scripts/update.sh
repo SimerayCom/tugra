@@ -41,6 +41,10 @@
 # HERE (hf_signed_release in lib/hostfiles.sh). The job's are only compared with them: one that differs, a release the publisher
 # never signed, or metadata that cannot be fetched refuses the update before anything is changed, so nothing that
 # can write to this queue can choose an image. TUGRA_RELEASE_CHECK=0 in .env turns it off (the job is then believed, as before this check existed).
+#
+# PROVENANCE GATE: for a release of ours the same images must also carry the Sigstore attestation of our release workflow
+# (lib/provenance.sh, curl + openssl only), so the publisher key alone cannot install an image either. TUGRA_PROVENANCE_CHECK=0 in
+# .env turns only this second check off. A publisher of your own (UPDATE_PUBLISHER_KEY) has no such workflow and is not asked for one.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
@@ -201,6 +205,9 @@ TUGRA_SNAPSHOT_DRY="$DRY"
 . "$SCRIPT_DIR/lib/snapshot.sh"
 # shellcheck source=lib/hostfiles.sh
 . "$SCRIPT_DIR/lib/hostfiles.sh"
+# shellcheck source=lib/provenance.sh
+# (guarded like paneldomain.sh below; an update that needs it and does not find it is refused)
+if [ -f "$SCRIPT_DIR/lib/provenance.sh" ]; then . "$SCRIPT_DIR/lib/provenance.sh"; fi
 # shellcheck source=lib/images.sh
 . "$SCRIPT_DIR/lib/images.sh"
 # shellcheck source=lib/stacklock.sh
@@ -672,6 +679,8 @@ pull_updater_image_for() {
 SIGNED_PINS=0
 # The signature gate is on unless the operator turned it off (process env or .env).
 release_check_on() { [ "$(_snap_cfg TUGRA_RELEASE_CHECK 1)" != "0" ]; }
+# Does the provenance check apply to what hf_signed_release just loaded? Only for a release of ours, and not when the operator turned it off.
+provenance_needed() { [ "$HF_REL_OFFICIAL" -eq 1 ] && [ "$(_snap_cfg TUGRA_PROVENANCE_CHECK 1)" != "0" ]; }
 
 # Remove Tugra's own release images older than the previous release. Opt-out: TUGRA_PRUNE_IMAGES=0 (env or .env).
 # Usage: prune_old_release_images <current (new) version> <previous version>
@@ -857,6 +866,23 @@ _do_update() {
       log "release check: $target is signed by the publisher"
     else
       log "WARNING: your publisher signed release $target without image digests — pulling by tag"
+    fi
+  fi
+
+  # PROVENANCE GATE, still before anything is written or pulled: the signed digests must also be images our release workflow built.
+  if [ "$SIGNED_PINS" -eq 1 ] && [ "$HF_REL_OFFICIAL" -eq 1 ]; then
+    if ! provenance_needed; then
+      log "WARNING: TUGRA_PROVENANCE_CHECK=0 — who built the images is NOT checked"
+    elif ! declare -F pv_check_release >/dev/null 2>&1; then
+      log "scripts/lib/provenance.sh is missing — aborting, nothing was changed"
+      fail_update "$target" "update refused: the updater's scripts are incomplete (run git pull && ./scripts/install.sh); nothing was changed"
+      return 0
+    elif ! pv_check_release "$target"; then
+      log "provenance check: $PV_ERROR — aborting, nothing was changed"
+      fail_update "$target" "update refused: $PV_ERROR (TUGRA_PROVENANCE_CHECK=0 in .env skips this check); nothing was changed"
+      return 0
+    else
+      log "provenance check: the images of $target were built by Tugra's release workflow"
     fi
   fi
 
@@ -1230,7 +1256,10 @@ catch_up_updater() {
   if ! release_check_on; then
     pull_updater_image_for "${want##*:}" || log "warning: could not pull the updater image"
   elif declare -F hf_signed_release >/dev/null 2>&1 && hf_signed_release "${want##*:}" && [ -n "$HF_REL_UPDATER" ]; then
-    pull_updater_image_for "${want##*:}" "$HF_REL_UPDATER" || log "warning: could not pull the updater image"
+    if provenance_needed && { ! declare -F pv_check_image >/dev/null 2>&1 || ! pv_check_image updater "$HF_REL_UPDATER" "${want##*:}"; }; then
+      log "not pulling the updater image: ${PV_ERROR:-scripts/lib/provenance.sh is missing}"
+    else pull_updater_image_for "${want##*:}" "$HF_REL_UPDATER" || log "warning: could not pull the updater image"
+    fi
   else
     log "not pulling the updater image: ${HF_REL_ERROR:-the signed release names no digest for it}"
   fi
