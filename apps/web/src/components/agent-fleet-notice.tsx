@@ -8,7 +8,7 @@ import { useToast } from "./toast";
 import { Btn } from "./ui";
 import { useOptionalConfirm } from "./confirm";
 import { InFlightList } from "./in-flight-list";
-import { inFlightLines } from "../lib/in-flight";
+import { cutRestoresText, inFlightLines, restoreIds, updateAnywayLabel } from "../lib/in-flight";
 import type { AgentUpdateResponse, InFlightItem } from "../lib/types";
 
 /**
