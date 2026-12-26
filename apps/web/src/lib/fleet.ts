@@ -1,6 +1,7 @@
 import type { ServerView, ServerStatus } from "./types";
 import { activeT } from "../i18n/active";
 import { hubNow } from "./clock-skew";
+import { formatFixed, formatUnit } from "./format";
 
 export function statusCounts(
   servers: ServerView[],
@@ -130,7 +131,7 @@ export function relativeTime(iso: string | null, t: TimeT = activeT, browserNowM
 }
 
 export function fmtBytes(n: number): string {
-  if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(1)} GB`;
+  if (n >= 1 << 30) return `${formatFixed(n / (1 << 30), 1)} GB`;
   if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(0)} MB`;
   if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(0)} KB`;
   return `${n} B`;
@@ -149,9 +150,9 @@ export function formatUptime(sec: number | null): string {
   const d = Math.floor(sec / 86400);
   const h = Math.floor((sec % 86400) / 3600);
   const m = Math.floor((sec % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
+  if (d > 0) return `${formatUnit(d, "day")} ${formatUnit(h, "hour")}`;
+  if (h > 0) return `${formatUnit(h, "hour")} ${formatUnit(m, "minute")}`;
+  return formatUnit(m, "minute");
 }
 
 export type Liveness = "online" | "stale" | "pending" | "offline";

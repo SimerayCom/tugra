@@ -3,6 +3,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { CheckCircle2, CircleDashed, Loader2, XCircle } from "lucide-react";
 import { useT } from "../i18n/provider";
+import { formatUnit } from "../lib/format";
 
 /** One line's result as the caller words it: text and a tone. */
 export interface RunResult {
@@ -54,7 +55,7 @@ export function seconds(from: string | undefined, to: string | undefined): numbe
 
 export function fmtDur(s: number | null): string {
   if (s == null) return "";
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+  return s < 60 ? formatUnit(s, "second") : `${formatUnit(Math.floor(s / 60), "minute")} ${formatUnit(s % 60, "second")}`;
 }
 
 /**

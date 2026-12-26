@@ -2,6 +2,7 @@ import { serverBlock } from "./cta-readiness";
 import { formatBytes } from "./import";
 import type { ProgressData } from "../components/progress-view";
 import type { AppMove, AppMovePhase, MoveAckKey, MoveAcks, MovePreflightResult, ServerView } from "./types";
+import { formatUnit } from "./format";
 
 /** Phases in which the move is over (the banner stops polling, the lock is released). */
 export const TERMINAL_PHASES: readonly AppMovePhase[] = ["COMPLETED", "ROLLED_BACK", "FAILED"];
@@ -100,9 +101,9 @@ export function targetChoices(
 
 /** Seconds -> "45s" / "3m 20s" / "2h 5m". */
 export function fmtSeconds(sec: number): string {
-  if (sec < 60) return `${Math.max(0, Math.round(sec))}s`;
-  if (sec < 3600) return `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s`.replace(" 0s", "");
-  return `${Math.floor(sec / 3600)}h ${Math.round((sec % 3600) / 60)}m`.replace(" 0m", "");
+  if (sec < 60) return formatUnit(Math.max(0, Math.round(sec)), "second");
+  const [big, small, unit, sub] = sec < 3600 ? [Math.floor(sec / 60), Math.round(sec % 60), "minute", "second"] as const : [Math.floor(sec / 3600), Math.round((sec % 3600) / 60), "hour", "minute"] as const;
+  return small === 0 ? formatUnit(big, unit) : `${formatUnit(big, unit)} ${formatUnit(small, sub)}`;
 }
 
 /** The latest terminal move is worth showing on the app page for a day, or until the operator deals with it. */

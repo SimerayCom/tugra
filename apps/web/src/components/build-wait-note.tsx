@@ -2,8 +2,9 @@
 import { Clock } from "lucide-react";
 import { useT } from "../i18n/provider";
 import type { BuildWait } from "../lib/types";
+import { formatFixed } from "../lib/format";
 
-const gb = (b: number | null | undefined): string => (b == null ? "?" : (b / 1024 ** 3).toFixed(1));
+const gb = (b: number | null | undefined): string => (b == null ? "?" : formatFixed(b / 1024 ** 3, 1));
 
 /** Why a queued deploy waits for its build (the hub's build admission): one plain line, so the user sees why nothing happens yet. */
 export function BuildWaitNote({ wait, compact }: { wait: BuildWait | null | undefined; compact?: boolean }) {

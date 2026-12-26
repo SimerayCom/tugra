@@ -6,6 +6,7 @@ import { Btn, SectionCard } from "../ui";
 import { fmtBytes } from "../../lib/fleet";
 import { parseExcludes, sortBySize } from "../../lib/object-migration";
 import type { ObjectBucketView } from "../../lib/types";
+import { formatNumber } from "../../lib/format";
 
 export interface BucketEdit {
   selected: boolean;
@@ -75,9 +76,9 @@ export function BucketTable({
                     <span className="mono" style={{ fontSize: 13, fontWeight: 600, wordBreak: "break-all" }}>{b.srcBucket}</span>
                     <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>
                       {b.srcBytes === null ? t("objectMigration.buckets.unknownSize") : fmtBytes(b.srcBytes)}
-                      {b.srcObjects !== null ? ` - ${b.srcObjects.toLocaleString()} ${t("objectMigration.buckets.objects")}` : ""}
+                      {b.srcObjects !== null ? ` - ${formatNumber(b.srcObjects)} ${t("objectMigration.buckets.objects")}` : ""}
                     </span>
-                    {(b.dstObjects ?? 0) > 0 && <span style={{ fontSize: 11, color: "var(--c-am)" }}>{t("objectMigration.buckets.destExists", { n: (b.dstObjects ?? 0).toLocaleString() })}</span>}
+                    {(b.dstObjects ?? 0) > 0 && <span style={{ fontSize: 11, color: "var(--c-am)" }}>{t("objectMigration.buckets.destExists", { n: formatNumber(b.dstObjects ?? 0) })}</span>}
                     {objectLocked.has(b.srcBucket) && <span data-testid={`bucket-locked-${b.srcBucket}`} style={{ fontSize: 11, color: "var(--c-r)" }}>{t("objectMigration.buckets.objectLocked")}</span>}
                   </div>
                   {e.selected && (

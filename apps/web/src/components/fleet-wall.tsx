@@ -11,6 +11,7 @@ import { Card, EmptyState, StatusDot } from "./ui";
 import { TeamDot } from "./team-scope";
 import { MetricChart } from "./charts";
 import { MeterBar } from "./meter-bar";
+import { formatPercent } from "../lib/format";
 
 const enc = encodeURIComponent;
 const TONE_COLOR: Record<string, string> = { ok: "var(--c-tx)", warn: "var(--c-am)", crit: "var(--c-r)" };
@@ -42,7 +43,7 @@ function useSeen<T extends HTMLElement>(): [React.RefObject<T | null>, boolean] 
   return [ref, seen];
 }
 
-const valueText = (metric: WallMetric, v: number | null) => (v === null ? "—" : metric === "net" ? `${fmtBytes(v)}/s` : `${v.toFixed(0)}%`);
+const valueText = (metric: WallMetric, v: number | null) => (v === null ? "—" : metric === "net" ? `${fmtBytes(v)}/s` : formatPercent(v));
 
 /** Fleet metrics wall: small multiples, ONE compact card per server, all plotting the same metric so the
  *  fleet's shape reads at a glance. Built purely from the already-fetched rows + batch trend (no per-server

@@ -1,4 +1,5 @@
 import { readChartTimes, type ChartTimes } from "./appearance";
+import { dateLocale } from "./format";
 import { currentTimeZone, isValidTimeZone, zoneFormatter } from "./time-zone";
 
 /**
@@ -48,7 +49,7 @@ function withUtcIn(local: string, ts: Input, mode: ChartTimes, zone: string | un
 /** Any Intl format of the instant in the effective zone (charts, one-off shapes). "—" for an invalid date. */
 export function formatWithOptions(ts: Input, opts: Intl.DateTimeFormatOptions, zone?: string): string {
   const d = toDate(ts);
-  return valid(d) ? zoneFormatter(zoneOr(zone), opts).format(d) : NONE;
+  return valid(d) ? zoneFormatter(zoneOr(zone), opts, dateLocale()).format(d) : NONE;
 }
 
 const DATE_PART: Intl.DateTimeFormatOptions = { year: "numeric", month: "numeric", day: "numeric" };

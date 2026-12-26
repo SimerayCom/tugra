@@ -94,6 +94,13 @@
     "offline": "Offline"
   },
   "more": "More",
+  "units": {
+    "day": "{n}d",
+    "hour": "{n}h",
+    "minute": "{n}m",
+    "second": "{n}s",
+    "ms": "{n} ms"
+  },
   "language": {
     "title": "Language",
     "hint": "The language of the panel. What the hub sends as text, such as an error of a server, stays in English.",

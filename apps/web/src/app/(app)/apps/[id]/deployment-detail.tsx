@@ -17,6 +17,7 @@ import { collapseCarriageReturns, summarizeDeployLog } from "../../../../lib/log
 import { TERMINAL_PRE_STYLE } from "../../../../lib/terminal-theme";
 import type { Application, DeploymentDetail } from "../../../../lib/types";
 import { ROLLOUT_KNOWN, TRIGGER_KNOWN, formatDuration, rolloutColor } from "./app-detail-shared";
+import { formatFixed } from "../../../../lib/format";
 
 const label: React.CSSProperties = { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 };
 const chip = (color: string): React.CSSProperties => ({ fontSize: 11, fontWeight: 700, color, border: `1px solid ${color}`, borderRadius: "999px", padding: "1px 7px", letterSpacing: "0.02em" });
@@ -137,7 +138,7 @@ export function DeploymentDetailView({
       : []),
     ...(d.exitCode != null ? [{ label: t("apps.exitLabel"), node: <span className="mono">{d.exitCode}</span> }] : []),
     ...(d.noCache ? [{ label: t("apps.noCacheLabel"), node: t("apps.noCacheOff") }] : []),
-    ...(d.buildPeakBytes ? [{ label: t("apps.depBuildPeak"), node: <span className="mono">{t("apps.depBuildPeakValue", { gb: (d.buildPeakBytes / 1024 ** 3).toFixed(1) })}</span> }] : []),
+    ...(d.buildPeakBytes ? [{ label: t("apps.depBuildPeak"), node: <span className="mono">{t("apps.depBuildPeakValue", { gb: formatFixed(d.buildPeakBytes / 1024 ** 3, 1) })}</span> }] : []),
   ];
 
   const stepLabel = (k: string) => t(`apps.dep${k.charAt(0).toUpperCase()}${k.slice(1)}`);

@@ -1,5 +1,6 @@
 import type { ImportPlan, ImportPlanItem, ImportRisk, ImportRiskLevel, ImportOperation, ImportCoverageApp, ImportAck, ImportServiceChoice, ImportServicePreview, ImportServiceVerdict, VolumeTransferView, VxCommands, VxGate } from "./types";
 import type { ProgressData, ProgressState } from "../components/progress-view";
+import { formatFixed } from "./format";
 
 // Pure view helpers for the import wizard. No network, no React — the data shaping the plan-review and
 // apply-timeline screens render from (and the only part worth unit-testing).
@@ -206,8 +207,8 @@ const MiB = 1024 ** 2;
 /** "1.5 GiB" / "320 MiB" / "12 KiB" / "0 B": binary units, one decimal above 10 only when it adds information. */
 export function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "0 B";
-  if (n >= GiB) return `${(n / GiB).toFixed(n >= 10 * GiB ? 0 : 1)} GiB`;
-  if (n >= MiB) return `${(n / MiB).toFixed(n >= 10 * MiB ? 0 : 1)} MiB`;
+  if (n >= GiB) return `${formatFixed(n / GiB, n >= 10 * GiB ? 0 : 1)} GiB`;
+  if (n >= MiB) return `${formatFixed(n / MiB, n >= 10 * MiB ? 0 : 1)} MiB`;
   if (n >= 1024) return `${Math.round(n / 1024)} KiB`;
   return `${Math.round(n)} B`;
 }

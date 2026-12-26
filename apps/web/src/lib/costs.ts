@@ -143,15 +143,7 @@ export interface RescaleView {
   finishedAt: string | null;
 }
 
-/** Money in integer minor units to a short, locale-aware string ("€5.99", "$24"). Whole amounts drop the decimals. */
-export function formatMoney(cents: number, currency: string): string {
-  const whole = Math.abs(cents) % 100 === 0;
-  try {
-    return new Intl.NumberFormat("en", { style: "currency", currency, minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 }).format(cents / 100);
-  } catch {
-    return `${(cents / 100).toFixed(whole ? 0 : 2)} ${currency}`;
-  }
-}
+export { formatMoney } from "./format";
 
 const PROVIDER_NAMES: Record<string, string> = {
   hetzner: "Hetzner",

@@ -9,6 +9,7 @@ import { equirectangular, heightFor, polygonsToPath } from "../lib/geo/project";
 import { useI18n } from "../i18n/provider";
 import { alpha2ToNumeric, numericToAlpha2 } from "../lib/country-codes";
 import { countryName } from "../lib/traffic";
+import { formatNumber } from "../lib/format";
 
 // Equirectangular, cropped to the inhabited latitudes (Antarctica is dropped, so the southern edge sits just below Tierra del Fuego).
 const LAT_TOP = 84;
@@ -20,7 +21,6 @@ const ANTARCTICA = "010"; // no visitors, and it would eat a third of the vertic
 // The bundled dataset ships Kosovo without an ISO numeric id; GeoIP databases report it as the user-assigned code "XK".
 const KOSOVO_FEATURE_NAME = "Kosovo";
 
-const nf = new Intl.NumberFormat("en-US");
 const TOUCH_TIP_MS = 4000; // a tap-opened tooltip dismisses itself after this long
 const isTouchLike = (e: PointerEvent) => e.pointerType === "touch" || e.pointerType === "pen";
 
@@ -116,7 +116,7 @@ export function WorldMap({ rows }: { rows: { country: string; requests: number }
       x: Math.min(Math.max(e.clientX - box.left, 0), box.width),
       y: Math.max(e.clientY - box.top, 0),
       sticky: touch,
-      text: n > 0 ? t("traffic.mapTooltip", { country: name, n: nf.format(n) }) : t("traffic.mapTooltipNone", { country: name }),
+      text: n > 0 ? t("traffic.mapTooltip", { country: name, n: formatNumber(n) }) : t("traffic.mapTooltipNone", { country: name }),
     });
   };
 
@@ -176,7 +176,7 @@ export function WorldMap({ rows }: { rows: { country: string; requests: number }
             <span key={i} style={{ width: 22, height: 8, borderRadius: 2, background: binFill(i + 1) }} />
           ))}
         </span>
-        <span>{max > 0 ? t("traffic.mapLegendMore", { n: nf.format(max) }) : t("traffic.mapLegendNone")}</span>
+        <span>{max > 0 ? t("traffic.mapLegendMore", { n: formatNumber(max) }) : t("traffic.mapLegendNone")}</span>
       </figcaption>
     </figure>
   );
