@@ -150,7 +150,7 @@ export class VolumeBackupsService {
     const target = item?.dockerName || (app.source === "COMPOSE" ? null : appVolumeName(app, backup.volumeName));
     if (!target && !item?.dump) throw new NotFoundException("this backup's volume is not one of the app's volumes any more");
     // One restore or import per volume at a time (two concurrent wipe+extracts corrupt each other), and no backup of it meanwhile.
-    await this.runner.whileOverwriting(app.serverId, overwriteTarget(appId, item ?? { name: backup.volumeName, dockerName: target as string }), async () => {
+    await this.runner.whileOverwriting(app.serverId, overwriteTarget(appId, item ?? { name: backup.volumeName, dockerName: target as string }), app, async () => {
       // Read from the backup's OWN destination, not the app's current one.
       const dest = await this.runner.destinationSpecById(backup.destinationId);
       // A LOCAL file lives on the disk of the server that ran the backup; after an app move that is no longer this
@@ -272,7 +272,7 @@ export class VolumeBackupsService {
     // only one of the app's own volumes (a compose app's named volumes included, never an external one): no arbitrary-volume write
     const target = backupVolumesOf(app, { composeOptIn: "all" }).find((v) => v.name === input.volumeName && !v.dump);
     if (!target) throw new BadRequestException("unknown volume for this app");
-    const r = await this.runner.whileOverwriting(app.serverId, target.dockerName, () => this.agentWs.sendCommand(
+    const r = await this.runner.whileOverwriting(app.serverId, target.dockerName, app, () => this.agentWs.sendCommand(
       app.serverId,
       buildVolumeImportScript(target.dockerName, input.url, randomUUID().replace(/-/g, ""), {
         encrypted: input.encrypted,

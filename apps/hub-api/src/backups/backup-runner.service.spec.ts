@@ -1,3 +1,4 @@
+import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { BadGatewayException, ServiceUnavailableException } from "@nestjs/common";
 import { BackupRunnerService, BACKUP_TIMEOUT_MS, RESTORE_TIMEOUT_MS, DeadlinePassedError, commandTimeoutMs, secondsLeft, dispatchBudget, DEADLINE_MARGIN_SEC } from "./backup-runner.service";
 import { resolveImage } from "../databases/database-script";
@@ -524,6 +525,18 @@ describe("BackupRunnerService.runRestore — result verification", () => {
     expect(fireForEvent).toHaveBeenCalledWith("t1", "backup_restore_failed", expect.objectContaining({ exitCode: null }));
   });
 
+  it("no restore into a database starts while an update runs: no row, no command", async () => {
+    const create = jest.fn();
+    const sendCommand = jest.fn();
+    const updating = new InFlightRegistry({ get: async (k: string) => (k === "instance:update:lock" ? "update:x" : null) } as never);
+    const svc = new BackupRunnerService({ restore: { create } } as never, { log: jest.fn() } as never, {} as never, { sendCommand } as never, {} as never, noAlerts(), noDbs(), updating);
+    for (const kind of ["RESTORE", "RESTORE_TO", "IMPORT_URL"]) {
+      await expect(svc.runRestore({ db: restoreDb, command: "cmd", kind: kind as never, createdBy: "u1", auditAction: "database.restore" })).rejects.toMatchObject({ status: 409 });
+    }
+    expect(create).not.toHaveBeenCalled();
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
   it("fires onRecord with the row id before running the command", async () => {
     const { svc } = make({ output: "ok", exitCode: 0 });
     const seen: string[] = [];
@@ -591,6 +604,10 @@ describe("BackupRunnerService.verifyBackup — restore-verify drill", () => {
     expect(sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "backup", RESTORE_TIMEOUT_MS, undefined, undefined, { sensitive: true });
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ kind: "VERIFY", databaseId: "db1", backupId: "bk", createdBy: "u1" }) }));
     expect(row).toMatchObject({ kind: "VERIFY", status: "SUCCESS" });
+    // it loads into the throwaway only: the live database is named by nothing but the line that counts what it holds
+    const lines = String((sendCommand.mock.calls as unknown[][])[0][1]).split("\n");
+    expect(lines.some((l) => l.includes("tugra_db_eph1"))).toBe(true);
+    expect(lines.filter((l) => l.includes("tugra_db_db1")).map((l) => l.slice(0, 6))).toEqual(["__src="]);
   });
 
   it("forwards a NON-standard source image to the throwaway", async () => {

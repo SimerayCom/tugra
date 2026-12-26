@@ -94,7 +94,11 @@ export class UpdateWaitService implements OnApplicationBootstrap, OnModuleDestro
       if (!again || again.since !== w.since) return;
       const claim = async () => (claimed = (await this.redis.client.del(UPDATE_WAIT_KEY)) > 0);
       const r = await this.updater.requestUpdate({ actor: w.actor, auto: false, expect: w.target, claim });
-      if (r.status === "held" || r.status === "error") return; // work started in between, or the release list did not answer: look again
+      if (r.status === "held" || r.status === "error") {
+        // work started in between, or the release list did not answer: look again
+        if (claimed) await this.redis.set(UPDATE_WAIT_KEY, JSON.stringify(w), KEEP_S);
+        return;
+      }
       if (r.status === "started") {
         this.logger.log(`the hub is idle: updating to ${w.target}`);
         this.onModuleDestroy();

@@ -87,8 +87,8 @@ describe("VolumeBackupRunnerService.runBackup — aggregated notification", () =
     const { svc } = make(send);
     let done!: () => void;
     const target = "tugra_appv_app1_data";
-    const restoring = svc.whileOverwriting(app.serverId, target, () => new Promise<void>((r) => (done = r)));
-    await expect(svc.whileOverwriting(app.serverId, target, async () => undefined)).rejects.toThrow(/already running for this volume/);
+    const restoring = svc.whileOverwriting(app.serverId, target, app, () => new Promise<void>((r) => (done = r)));
+    await expect(svc.whileOverwriting(app.serverId, target, app, async () => undefined)).rejects.toThrow(/already running for this volume/);
     await expect(svc.runBackup("app1", "u1")).rejects.toMatchObject({ response: { code: "volume_restore_running" } });
     expect(send).not.toHaveBeenCalled();
     await svc.runBackup("app1", "scheduler");

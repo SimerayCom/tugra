@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger } from "@nestjs/common";
+import { ConflictException, Injectable, Logger, Optional } from "@nestjs/common";
 import { destinationSecrets } from "../backups/destination";
 import { Application, VolumeBackup } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -16,6 +16,7 @@ import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention, type RetentionRow } from
 import { SHARED_POOL, isCarvedOut, policyAlertId, poolBudgetGb, poolKeyOf } from "./policy";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
 import { sweepVolumeParts } from "../backups/sftp-parts";
+import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { AppMoveInProgressException, findActiveMove } from "../common/app-move-guard";
 import {
   buildComposeDumpScript,
@@ -49,13 +50,13 @@ export class VolumeBackupRunnerService {
   // restore apart; this answers before anything is sent, and stands in on a host without flock.
   private readonly overwriting = new Set<string>();
 
-  /** Run `fn` as the only restore or import of `target` on the server. */
-  async whileOverwriting<T>(serverId: string, target: string, fn: () => Promise<T>): Promise<T> {
+  /** Run `fn` as the only restore or import of `target` (of `app`) on the server, and not while an update runs. */
+  async whileOverwriting<T>(serverId: string, target: string, app: Pick<Application, "name" | "teamId">, fn: () => Promise<T>): Promise<T> {
     const key = `${serverId}:${target}`;
     if (this.overwriting.has(key)) throw new ConflictException("a restore is already running for this volume");
     this.overwriting.add(key);
     try {
-      return await fn();
+      return await (this.inFlight ? this.inFlight.overwriting({ id: target, label: `${app.name}:${target}`, serverIds: [serverId], teamId: app.teamId }, fn) : fn());
     } finally {
       this.overwriting.delete(key);
     }
@@ -72,6 +73,7 @@ export class VolumeBackupRunnerService {
     private readonly agentWs: AgentWsServer,
     private readonly notifications: NotificationsService,
     private readonly alerts: BackupAlertsService,
+    @Optional() private readonly inFlight?: InFlightRegistry,
   ) {}
 
   /**

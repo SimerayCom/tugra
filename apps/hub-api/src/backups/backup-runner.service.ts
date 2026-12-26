@@ -1,4 +1,4 @@
-import { BadGatewayException, ConflictException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { BadGatewayException, ConflictException, Injectable, Logger, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { destinationSecrets } from "./destination";
 import { randomBytes } from "crypto";
 import { Backup, Database, Prisma, Restore, RestoreKind, RestoreStatus } from "@prisma/client";
@@ -31,6 +31,7 @@ import { LOCAL_DEST, objectKey, type DestinationSpec } from "./destination";
 import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
 import { sweepDatabaseParts } from "./sftp-parts";
+import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { ORPHAN_MS } from "../in-flight/in-flight.service";
 import { checkSummary, finishedSteps, startedSteps, withStep, type DrillStep } from "./drill-steps";
 
@@ -39,6 +40,24 @@ import { checkSummary, finishedSteps, startedSteps, withStep, type DrillStep } f
 // hold), there so that a script that hangs where no byte is counted (before the first byte, or in a stage after the last one) cannot hang forever.
 export const BACKUP_TIMEOUT_MS = 14 * 24 * 3_600_000;
 export const RESTORE_TIMEOUT_MS = 14 * 24 * 3_600_000;
+
+export interface RestoreRun {
+  db: Database;
+  command: string;
+  kind: RestoreKind;
+  createdBy: string;
+  auditAction: string;
+  auditMeta?: Record<string, unknown>;
+  backupId?: string | null;
+  sourceDatabaseId?: string | null;
+  // Receives the created Restore row's id as soon as it exists (before the command runs, so it fires on
+  // EVERY outcome including a thrown failure). The verify drill uses it to pin the exact attestation row.
+  onRecord?: (id: string) => void;
+  /** The restore script's own deadline (see buildRestoreScript): the command's timer ends a little after it instead of at the general ceiling. */
+  deadlineSec?: number;
+  /** A restore test: how long its temporary database took to start. Its steps are kept on the row. */
+  drillStartMs?: number;
+}
 
 @Injectable()
 export class BackupRunnerService {
@@ -52,6 +71,7 @@ export class BackupRunnerService {
     private readonly notifications: NotificationsService,
     private readonly alerts: BackupAlertsService,
     private readonly databases: DatabasesService,
+    @Optional() private readonly inFlight?: InFlightRegistry,
   ) {}
 
   /**
@@ -59,23 +79,17 @@ export class BackupRunnerService {
    * recorded FAILED, alerted on, and thrown — never silently reported as success. Shared by the user-facing
    * restore / restore-to / import-from-URL paths (via BackupsService) and the verify drill.
    */
-  async runRestore(opts: {
-    db: Database;
-    command: string;
-    kind: RestoreKind;
-    createdBy: string;
-    auditAction: string;
-    auditMeta?: Record<string, unknown>;
-    backupId?: string | null;
-    sourceDatabaseId?: string | null;
-    // Receives the created Restore row's id as soon as it exists (before the command runs, so it fires on
-    // EVERY outcome including a thrown failure). The verify drill uses it to pin the exact attestation row.
-    onRecord?: (id: string) => void;
-    /** The restore script's own deadline (see buildRestoreScript): the command's timer ends a little after it instead of at the general ceiling. */
-    deadlineSec?: number;
-    /** A restore test: how long its temporary database took to start. Its steps are kept on the row. */
-    drillStartMs?: number;
-  }): Promise<void> {
+  runRestore(opts: RestoreRun): Promise<void> {
+    // a restore test fills a throwaway: an update may cut it
+    if (opts.kind === RestoreKind.VERIFY || !this.inFlight) return this.restoreNow(opts);
+    return this.inFlight.overwriting(this.asWork(opts.db), () => this.restoreNow(opts));
+  }
+
+  private asWork(db: Database) {
+    return { id: db.id, label: db.name, serverIds: [db.serverId], teamId: db.teamId };
+  }
+
+  private async restoreNow(opts: RestoreRun): Promise<void> {
     const { db, command, kind, createdBy, auditAction, auditMeta } = opts;
     const rec = await this.prisma.restore.create({
       data: {
@@ -328,7 +342,7 @@ export class BackupRunnerService {
     try {
       if (destError) throw new Error(destError);
       if (this.databases.isErasing(db.id)) throw new Error("the data of this database is being erased");
-      const r = await this.agentWs.sendCommand(
+      const run = () => this.agentWs.sendCommand(
         db.serverId,
         buildBackupScript(this.toSpec(db), filename, dest, sizeNonce, ((b) => (b !== undefined ? { deadlineSec: b } : {}))(dispatchBudget(limit.deadlineAt))),
         "backup",
@@ -337,6 +351,7 @@ export class BackupRunnerService {
         undefined,
         { sensitive: true }, // storage credentials, the database password and the encryption key
       );
+      const r = await (this.inFlight ? this.inFlight.track({ kind: "backup", ...this.asWork(db) }, run) : run());
       succeeded = r.exitCode === 0;
       exitCode = r.exitCode;
       if (!succeeded) errorText = r.output;

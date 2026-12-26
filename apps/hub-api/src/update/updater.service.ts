@@ -6,7 +6,7 @@ import { UpdateService } from "./update.service";
 import { InFlightService } from "../in-flight/in-flight.service";
 import type { InFlightItem } from "../in-flight/in-flight.dto";
 import { SHA256_HEX } from "./update-manifest";
-import { UPDATE_STATUS_KEY, mapStatus } from "./update-status";
+import { UPDATE_LOCK_KEY, UPDATE_STATUS_KEY, mapStatus } from "./update-status";
 import { UpdateRunsService } from "./update-runs.service";
 import { UpdatePreflightService } from "./update-preflight.service";
 import type { HalfUpdateView, UpdateApplyResult, UpdateHoldView, UpdateProgress } from "./dto";
@@ -15,8 +15,7 @@ import type { HalfUpdateView, UpdateApplyResult, UpdateHoldView, UpdateProgress 
 // lock and LPUSHes a job onto a Redis queue that the `tugra-updater` sidecar (docker.sock) drains; the
 // sidecar reports progress back into the status key. All three keys live in Redis so they survive the
 // hub-api container being recreated mid-update.
-export const UPDATE_LOCK_KEY = "instance:update:lock";
-export { UPDATE_STATUS_KEY, mapStatus } from "./update-status";
+export { UPDATE_LOCK_KEY, UPDATE_STATUS_KEY, mapStatus } from "./update-status";
 const LOCK_KEY = UPDATE_LOCK_KEY;
 const STATUS_KEY = UPDATE_STATUS_KEY;
 export const UPDATE_QUEUE_KEY = "instance:update:queue";
@@ -173,6 +172,19 @@ export class UpdaterService {
     const lockToken = `update:${randomUUID()}`;
     const acquired = await this.redis.acquireLease(LOCK_KEY, lockToken, LOCK_TTL_S);
     if (!acquired) return { status: "in-progress", targetVersion: latest };
+
+    // Work that started between the look and the lease. From here on nothing that overwrites data in place starts (InFlightRegistry.overwriting):
+    // whichever of the two was second sees the other.
+    let late: InFlightItem[] | null;
+    try {
+      late = (await this.inFlight.list()).filter((i) => !force || i.critical === true);
+    } catch {
+      late = force ? [] : null;
+    }
+    if (!late || late.length > 0) {
+      await this.redis.releaseLease(LOCK_KEY, lockToken);
+      return late ? { status: "held", targetVersion: latest, inFlight: late } : { status: "error", targetVersion: latest };
+    }
 
     await this.redis.set(
       STATUS_KEY,

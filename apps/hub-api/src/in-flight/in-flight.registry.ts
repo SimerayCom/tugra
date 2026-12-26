@@ -1,5 +1,7 @@
-import { Injectable } from "@nestjs/common";
+import { ConflictException, Injectable, Optional } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
+import { RedisService } from "../redis/redis.service";
+import { UPDATE_LOCK_KEY, UPDATE_STATUS_KEY, mapStatus } from "../update/update-status";
 import type { InFlightItem, InFlightKind } from "./in-flight.dto";
 
 /**
@@ -11,6 +13,8 @@ import type { InFlightItem, InFlightKind } from "./in-flight.dto";
 export class InFlightRegistry {
   private readonly active = new Map<string, InFlightItem>();
 
+  constructor(@Optional() private readonly redis?: RedisService) {}
+
   /** `id` is the thing the work is on (a cluster id, a server id) so the panel can link to it; it may repeat across concurrent calls. */
   async track<T>(spec: { kind: InFlightKind; id?: string; label: string; serverIds: string[]; teamId?: string | null }, fn: () => Promise<T>): Promise<T> {
     const key = randomBytes(6).toString("hex");
@@ -19,6 +23,28 @@ export class InFlightRegistry {
       return await fn();
     } finally {
       this.active.delete(key);
+    }
+  }
+
+  /**
+   * Work that replaces data where it lies (a restore, an import). An update refreshes this server's agent, which ends what the agent runs: the
+   * data would be left half old, half new. So none starts while an update runs. It is registered BEFORE it asks, and an update looks at this
+   * list once more AFTER it took its lease: whichever of the two was second sees the other.
+   */
+  overwriting<T>(spec: { id: string; label: string; serverIds: string[]; teamId: string | null }, fn: () => Promise<T>): Promise<T> {
+    return this.track({ kind: "restore", ...spec }, async () => {
+      if (await this.updating()) throw new ConflictException("an update is running: nothing was changed, start this again when it is finished");
+      return fn();
+    });
+  }
+
+  private async updating(): Promise<boolean> {
+    if (!this.redis) return false;
+    try {
+      if (await this.redis.get(UPDATE_LOCK_KEY)) return true;
+      return ["queued", "pulling", "recreating"].includes(mapStatus(await this.redis.get(UPDATE_STATUS_KEY)).phase);
+    } catch {
+      return false; // without Redis no update is handed out either
     }
   }
 
