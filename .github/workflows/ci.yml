@@ -51,12 +51,15 @@ jobs:
       # The project-move specs run the hub's SQL and shell against a real PostgreSQL (throwaway clusters over unix sockets, see
       # apps/hub-api/src/project-moves/testing/pg-lab.ts). The server binaries are installed from the distribution at a pinned major
       # version, and the specs are told where they are, so a runner image that changes its default PostgreSQL cannot change what is tested.
-      - name: PostgreSQL 16 server binaries for the SQL specs
+      # The Redis specs start redis-server processes of their own (the redis service above is a container, not a program on the PATH) and
+      # skip where there is none, so it is installed here too; its version is checked so that a missing one fails instead.
+      - name: PostgreSQL 16 and Redis server binaries for the specs that run real servers
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-16
-          sudo systemctl stop postgresql || true
+          sudo apt-get install -y --no-install-recommends postgresql-16 redis-server
+          sudo systemctl stop postgresql redis-server || true
           /usr/lib/postgresql/16/bin/postgres --version | grep -q "(PostgreSQL) 16"
+          redis-server --version | grep -q "v=7"
           echo "TUGRA_PG_BIN=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
       - run: pnpm build
       - run: pnpm lint
