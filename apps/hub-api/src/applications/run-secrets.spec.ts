@@ -1,4 +1,4 @@
-import { mergeRunSecrets, readRunSecrets, recordRunSecrets, RUN_SECRET_KEEP_MS, RUN_SECRETS_MAX, type RunSecret } from "./run-secrets";
+import { mergeRunSecrets, readRunSecrets, recordRunSecrets, rememberedValues, RUN_SECRET_KEEP_MS, RUN_SECRETS_MAX, type RunSecret } from "./run-secrets";
 
 const T0 = Date.parse("2026-01-01T00:00:00Z");
 const DAY = 86_400_000;
@@ -76,5 +76,14 @@ describe("recordRunSecrets / readRunSecrets", () => {
     expect(d.appRunSecrets.upsert).not.toHaveBeenCalled();
     d.appRunSecrets.findUnique.mockResolvedValue({ valuesEnc: "enc:bm90IGpzb24=" });
     await expect(readRunSecrets(d as never, cipher, "a1")).rejects.toThrow();
+  });
+});
+
+describe("rememberedValues", () => {
+  it("hides a remembered value whatever it looks like, and the password inside a remembered address", () => {
+    const at = "2026-12-26T00:00:00.000Z";
+    const values = rememberedValues([{ value: "40718263", at }, { value: "postgres://app:s3cretpw@db/x", at }]);
+    expect(values).toEqual(expect.arrayContaining(["40718263", "postgres://app:s3cretpw@db/x", "s3cretpw"]));
+    expect(rememberedValues([])).toEqual([]);
   });
 });

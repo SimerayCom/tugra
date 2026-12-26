@@ -362,6 +362,17 @@ describe("SwarmDeployService.deploy", () => {
       expect(String(h.send.mock.calls[2][1])).not.toContain("--update-order");
     });
 
+    it("a restart that keeps data is never the catalog's plain one, also on an agent that has it", async () => {
+      const h = setup();
+      const sendOp = jest.fn(async () => ({ exitCode: 0, output: "" }));
+      Object.assign(h.agent, { supportsOp: () => true, agentSupports: () => true, sendOp });
+      await h.svc.restart(row());
+      expect(sendOp).not.toHaveBeenCalled();
+      expect(String(h.send.mock.calls[0][1])).toContain("--update-order stop-first");
+      await h.svc.restart(app());
+      expect(sendOp).toHaveBeenCalledWith("mgr", "service.restart", expect.objectContaining({ name: "tugra_abc" }), "swarm", expect.any(Number));
+    });
+
     it("retire takes the service away, waits for its last task, and throws when it may still be there", async () => {
       const h = setup();
       await h.svc.retire(row());

@@ -441,6 +441,15 @@ describe("VolumeBackupRunnerService: the backup runs where the data is, and lost
     expect(send.mock.calls.some((c) => String(c[1]).includes("docker stop"))).toBe(false);
   });
 
+  it("nor for a local copy: it is copied as it runs, and a failed run has nothing to start again", async () => {
+    const send = jest.fn(async () => ({ exitCode: 1, output: "" }));
+    await make({ ...clustered, volumeBackupQuiesce: "snapshot" }, send as never).svc.runBackup("app1", "u1");
+    const sent = (send.mock.calls as unknown as [string, string][]).map((c) => c[1]);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.some((c) => c.includes("docker stop") || c.includes("tugra_volcopy_"))).toBe(false);
+    expect(sent.some((c) => c.startsWith("set -e\nf="))).toBe(false); // no recovery either
+  });
+
   it("an empty volume is an error only when an earlier backup of it has files", async () => {
     const script = async (rows: Row[]) => {
       const send = jest.fn(sized(1000));
