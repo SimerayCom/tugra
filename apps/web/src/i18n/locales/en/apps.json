@@ -1209,7 +1209,7 @@
     "olderMeasure": "Do not compare it with earlier deployments: what their size meant depended on the server's Docker version."
   },
   "depUnverified": {
-    "text": "The container kept running after it started, but this app has no health check, so nobody asked whether it answers.",
+    "text": "The container kept running after it started, but nobody asked whether it answers: this app has no health check, or it has one for HTTP but no domain or port to ask on.",
     "action": "Set up a health check"
   },
   "depStages": {

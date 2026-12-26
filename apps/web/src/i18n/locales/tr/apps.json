@@ -14,7 +14,7 @@
   "rollout_rollback_failed": "Geri alınamadı",
   "rollout_failed": "Başarısız",
   "depUnverified": {
-    "text": "Kapsayıcı başladıktan sonra çalışmayı sürdürdü, ama bu uygulamanın sağlık kontrolü yok; cevap verip vermediğine bakılmadı.",
+    "text": "Kapsayıcı başladıktan sonra çalışmayı sürdürdü, ama cevap verip vermediğine bakılmadı: uygulamanın sağlık kontrolü yok ya da HTTP kontrolü var ama soracak alan adı veya portu yok.",
     "action": "Sağlık kontrolü ayarla"
   },
   "depStages": {
