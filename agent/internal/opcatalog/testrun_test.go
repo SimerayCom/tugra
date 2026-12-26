@@ -80,7 +80,7 @@ func TestATestStartsWithoutNetworkRootOrSocketAndInsideItsLimits(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"[--pull][never]", "[--name][tugra-test-crun1-1]", "[--network][none]", "[--read-only]", "[--user][65534:65534]", "[--cap-drop][ALL]", "[--security-opt][no-new-privileges]",
-		"[--cpus][1.500]", "[--memory][2048m][--memory-swap][2048m]", "[--pids-limit][256]", "size=512m]", "[--entrypoint][pnpm][ghcr.io/x/tests@" + testDigest + "][test][it's; $(id)]"} {
+		"[--cpus][1.500]", "[--memory][2048m][--memory-swap][2048m]", "[--pids-limit][256]", "[--tmpfs][/tmp:rw,exec,nosuid,nodev,mode=1777,size=512m]", "[--entrypoint][pnpm][ghcr.io/x/tests@" + testDigest + "][test][it's; $(id)]"} {
 		if !strings.Contains(run, want) {
 			t.Errorf("docker run lacks %s:\n%s", want, run)
 		}

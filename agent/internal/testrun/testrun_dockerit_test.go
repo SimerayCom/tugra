@@ -89,13 +89,13 @@ func (a attempt) logs() string {
 
 func TestARealTestContainerIsIsolatedAndLeavesNothing(t *testing.T) {
 	image := itImage(t)
-	a := start(t, image, `id -u; ls -A /sys/class/net; ls /var/run/docker.sock 2>&1; touch /etc/x 2>&1; touch /tmp/x && echo scratch-ok; wget -T 3 -qO- http://169.254.169.254/ 2>&1; grep CapEff /proc/self/status; exit 3`, 60)
+	a := start(t, image, `id -u; ls -A /sys/class/net; ls /var/run/docker.sock 2>&1; touch /etc/x 2>&1; touch /tmp/x && echo scratch-ok; printf '#!/bin/sh\necho script-ran\n' >/tmp/s; cp /bin/busybox /tmp/busybox; chmod +x /tmp/s; /tmp/s; /tmp/busybox echo program-ran; wget -T 3 -qO- http://169.254.169.254/ 2>&1; grep CapEff /proc/self/status; exit 3`, 60)
 	if s := a.ended(); !strings.Contains(s, "exit=3 oom=false") {
 		t.Fatalf("status: %s", s)
 	}
 	out := a.logs()
 	t.Log(out)
-	for _, want := range []string{"65534", "Read-only file system", "scratch-ok", "docker.sock: No such file", "CapEff:\t0000000000000000"} {
+	for _, want := range []string{"65534", "Read-only file system", "scratch-ok", "script-ran", "program-ran", "docker.sock: No such file", "CapEff:\t0000000000000000"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the container's own view lacks %q", want)
 		}

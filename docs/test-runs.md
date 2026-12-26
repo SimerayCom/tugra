@@ -38,8 +38,8 @@ and the MCP tool `submit_test_run` do the same and return at once with the run's
 ## What a test can reach
 
 The container has no network, no root user, no added privileges, no volumes, no variables of your apps and no Docker
-socket. Its file system is read-only except `/tmp`, which lives in memory and counts towards the memory limit. Tests that
-need a database or a network are not supported yet.
+socket. Its file system is read-only except `/tmp`, which lives in memory and counts towards the memory limit; a test can
+build a program there and run it. Tests that need a database or a network are not supported yet.
 
 ## Why a run waits
 

@@ -135,7 +135,8 @@ func testStart(name string, args map[string]string) (string, error) {
 		"--network none --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges",
 		fmt.Sprintf("--cpus %d.%03d", limits["cpuMilli"]/1000, limits["cpuMilli"]%1000),
 		"--memory " + mem + " --memory-swap " + mem + " --pids-limit " + strconv.Itoa(limits["pids"]) + " --ulimit core=0",
-		"--tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=" + strconv.Itoa(limits["scratchMb"]) + "m -e HOME=/tmp",
+		// exec: Docker's default for a tmpfs is noexec, and go test, cargo test and others build a program here and run it
+		"--tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=" + strconv.Itoa(limits["scratchMb"]) + "m -e HOME=/tmp",
 		"--restart no --no-healthcheck --log-driver json-file --log-opt max-size=5m --log-opt max-file=1",
 		"--entrypoint " + quoted[0] + " " + image,
 	}, " ")
