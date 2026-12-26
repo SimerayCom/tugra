@@ -2251,6 +2251,28 @@ export interface EmptyDefaultProject {
 
 export interface DomainView {
   id: string;
+export type DiagnosisStatus = "ok" | "info" | "warning" | "failed" | "unknown" | "waiting" | "skipped";
+/** A request for one of an app's domains, followed step by step. */
+export interface DomainDiagnosis {
+  hostname: string;
+  hostnames: string[];
+  checkedAt: string;
+  result: "ok" | "partial" | "failed";
+  failedStep: string | null;
+  steps: Array<{ key: string; status: DiagnosisStatus; code: string; expected: string[]; found: string[] }>;
+  special: "cloudflare_proxy" | "origin_certificate" | "full_strict" | "no_dns_token" | null;
+  sslMode: string | null;
+  certificate: { issuer: string | null; validTo: string | null; daysRemaining: number | null; names: string[] } | null;
+  records: Array<{ type: "A" | "AAAA"; name: string; content: string }>;
+  canRetryCertificate: boolean;
+  nextAttemptAt: string | null;
+}
+export interface RetryCertificateResult {
+  state: "issued" | "asked" | "waiting";
+  reason: "dns" | "proxy" | "limit" | "server_offline" | null;
+  nextAttemptAt: string | null;
+}
+
   appId: string;
   appStatus: AppStatus;
   teamId: string;

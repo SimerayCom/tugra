@@ -103,7 +103,9 @@ import type {
   DbEngine,
   ArchivedDeployment,
   Deployment,
+  DomainDiagnosis,
   DomainView,
+  RetryCertificateResult,
   Heartbeat,
   KumaApplyResult,
   KumaContainer,
@@ -2667,6 +2669,12 @@ export const api = {
   },
   listDomains() {
     return apiFetch<DomainView[]>("/apps/domains");
+  },
+  diagnoseDomain(id: string, hostname?: string) {
+    return apiFetch<DomainDiagnosis>(`/apps/${id}/domains/diagnose`, { method: "POST", body: JSON.stringify(hostname ? { hostname } : {}) });
+  },
+  retryDomainCertificate(id: string, hostname: string) {
+    return apiFetch<RetryCertificateResult>(`/apps/${id}/domains/retry-certificate`, { method: "POST", body: JSON.stringify({ hostname }) });
   },
   setAppDomain(id: string, domain: string | null) {
     return apiFetch<{ ok: true }>(`/apps/${id}/domain`, {
