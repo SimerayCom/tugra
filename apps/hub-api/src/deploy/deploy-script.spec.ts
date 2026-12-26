@@ -1676,6 +1676,14 @@ describe("deploy-script", () => {
       expect(s).not.toContain("secret123");
     });
 
+    it.each(["DOCKERFILE", "STATIC", "RAILPACK", "HEROKU", "NIXPACKS"] as const)("%s: the image is measured and the build said to be over once, before the push", (buildType) => {
+      const s = buildRunScript({ ...git, buildType, markNonce: nonce, registryPush: { tag: "push.io/a:v1", auth: { url: "push.io", user: "p", token: "other" } } } as AppSpec, "v1");
+      expect(s.split(`TUGRA_BUILD_DONE=${nonce}`)).toHaveLength(2);
+      const order = [`TUGRA_STEP=build:${nonce}`, "docker history --human=false", `TUGRA_BUILD_DONE=${nonce}`, `TUGRA_STEP=push:${nonce}`].map((x) => s.indexOf(x));
+      expect(order).not.toContain(-1);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    });
+
     it("the build's own secrets do not share the login's folder", () => {
       const s = buildRunScript({ ...git, buildType: "DOCKERFILE", registryAuth }, "v1");
       const made = [...s.matchAll(/^sd=\$\(mktemp/gm)].map((m) => m.index!);

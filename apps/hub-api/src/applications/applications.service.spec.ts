@@ -8969,6 +8969,20 @@ describe("ApplicationsService.deploymentDetail", () => {
     expect(d).not.toHaveProperty("agentReqId");
   });
 
+  it("a measured image comes with the one measured before it; a deployment without a measurement asks for none", async () => {
+    const f = fx();
+    const findFirst = f.prisma.deployment.findFirst as jest.Mock;
+    expect((await f.svc.deploymentDetail("u1", "app1", "d2")).imageBefore).toBeNull();
+    expect(findFirst.mock.calls.some(([a]) => "imageBytes" in a.where)).toBe(false);
+    const real = findFirst.getMockImplementation()!;
+    findFirst.mockImplementation(async (a: { where: Record<string, unknown> }) => {
+      if ("imageBytes" in a.where) return { imageBytes: 206e6, imageEngine: null };
+      const row = await real(a);
+      return row && a.where.id === "d2" ? { ...row, imageBytes: 1040e6, imageContentBytes: 206e6, imageEngine: "29.1.3/containerd" } : row;
+    });
+    expect(await f.svc.deploymentDetail("u1", "app1", "d2")).toMatchObject({ imageBytes: 1040e6, imageContentBytes: 206e6, imageEngine: "29.1.3/containerd", imageBefore: { imageBytes: 206e6, imageEngine: null } });
+  });
+
   it("neither the list nor the detail returns the input fingerprint, the serving time, the dispatch plan (it holds the marker nonce) or the lease columns", async () => {
     const f = fx();
     const detail = await f.svc.deploymentDetail("u1", "app1", "d2");

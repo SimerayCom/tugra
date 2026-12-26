@@ -2266,7 +2266,9 @@ model Deployment {
   heartbeatAt    DateTime? // last owner heartbeat (10s) — multi-hub expiry signal (not used for decisions on a single hub)
   phase          String? // "CLAIMED" (pre-dispatch) | "PREPARING" (swarm only: build/inspect running, nothing live touched yet — a hub restart safely re-queues it) | "DISPATCHED" (main deploy command on the agent) | "RECOVERING" (owner lost; adopt on reconnect)
   buildPeakBytes Float?  // peak memory of this deploy's image build (its own cgroup's memory.peak); sizes the next build of the app
-  imageBytes     Float?  // size of the image this deploy built; sizes the disk the next build needs
+  imageBytes     Float?  // unpacked size of the image this deploy built; sizes the disk the next build needs (rows without imageEngine: docker's own .Size, which means packed or unpacked by image store)
+  imageContentBytes Float? // packed (compressed) size of that image; null = not measured, or the server does not keep it
+  imageEngine    String? // Docker version and image store that held it (deploy/build-cap.ts imageMeasureSteps), e.g. "29.1.3/containerd"
   stageTimings   Json?   // how long each stage of this deploy took (deploy/stage-timings.ts StageTimings); null = not measured
   failureReason  String? // machine-readable why a FAILED deploy failed (deploy/build-cap.ts FAILURE_REASONS, e.g. "build_oom"); null = not known
   failureEvidence String? // what the host saw during a FAILED build without proving it is why it failed (deploy/build-cap.ts FAILURE_EVIDENCE, e.g. "oom_kill"); null = nothing

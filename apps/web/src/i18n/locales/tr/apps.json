@@ -1,4 +1,11 @@
 {
+  "depImage": {
+    "title": "İmaj boyutu",
+    "unpacked": "{size} açılmış",
+    "packed": "{size} sıkıştırılmış, sunucu diskinde {disk}",
+    "dockerChanged": "Bu sunucunun Docker sürümü önceki dağıtımdan beri değişti: {from}, şimdi {to}. Açılmış boyut ikisinde de aynı anlama gelir.",
+    "olderMeasure": "Önceki dağıtımlarla karşılaştırmayın: onların boyutunun anlamı sunucunun Docker sürümüne göre değişiyordu."
+  },
   "depStages": {
     "title": "Aşama süreleri",
     "source": "Kaynak kodu alma",

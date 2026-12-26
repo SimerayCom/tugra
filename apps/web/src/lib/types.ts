@@ -2808,6 +2808,12 @@ export interface Deployment {
   waitReason?: BuildWait | null;
   /** Peak memory of this deploy's image build, bytes (null = not measured). */
   buildPeakBytes?: number | null;
+  /** Unpacked size of the built image, bytes; without an imageEngine its meaning depended on the server's Docker. */
+  imageBytes?: number | null;
+  /** Packed (compressed) size of that image, bytes; null = not measured, or the server does not keep it. */
+  imageContentBytes?: number | null;
+  /** Docker version and image store that held it, e.g. `29.1.3/containerd`. */
+  imageEngine?: string | null;
   /** Why a FAILED deploy failed, when the hub knows (a DeploymentFailure code). */
   failureReason?: string | null;
   /** What points at why it failed without proving it (`oom_kill` or a DeploymentFailure code). */
@@ -2880,6 +2886,8 @@ export interface DeploymentDetail extends Deployment {
   finishedAt: string | null;
   actor: { kind: DeploymentActorKind; name: string | null };
   note: DeploymentNote | null;
+  /** The measured image of the nearest older deployment (absent from an older hub). */
+  imageBefore?: { imageBytes: number; imageEngine: string | null } | null;
 }
 
 export type DbEngine =

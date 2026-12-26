@@ -213,7 +213,7 @@ import { cleanGitUrl, sameGitRepo, stripHttpsUserinfo } from "../deploy/git-url"
 import { isSkipUnchangedPushAvailable } from "./skip-unchanged-push";
 import { loadForeignRepos, rememberUsedImage, usedImageReader, type UsedImage } from "../deploy/private-images";
 import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
-import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
+import { imageMeasureOf, isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageMeasure, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
 import { stageTimingsOf, type StageTimings } from "../deploy/stage-timings";
 import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../deploy/failure-reason";
@@ -2909,9 +2909,9 @@ export class ApplicationsService {
   /** The disk the next build of an app needs (build-slots.ts buildDiskNeedBytes from its last measured image). */
   private async buildDiskNeed(appId: string): Promise<number> {
     const last = await this.prisma.deployment
-      .findFirst({ where: { appId, imageBytes: { not: null } }, orderBy: { createdAt: "desc" }, select: { imageBytes: true } })
+      .findFirst({ where: { appId, imageBytes: { not: null } }, orderBy: { createdAt: "desc" }, select: { imageBytes: true, imageContentBytes: true } })
       .catch(() => null);
-    return buildDiskNeedBytes(last?.imageBytes ?? null);
+    return buildDiskNeedBytes(last?.imageBytes ? last.imageBytes + (last.imageContentBytes ?? 0) : null); // a containerd store keeps both forms
   }
 
   /** Settle a cancelled zero-downtime deploy to ONE serving container (buildRollingCancelSettleScript); returns the log line saying how. */
@@ -2976,11 +2976,11 @@ export class ApplicationsService {
   }
 
   /** The build guard's measurements of this deploy as row data: from the live stream, else from the (head of the) output. */
-  private buildMarksData(appId: string, output: string): { buildPeakBytes?: number; imageBytes?: number } {
+  private buildMarksData(appId: string, output: string): { buildPeakBytes?: number; imageBytes?: number; imageContentBytes?: number | null; imageEngine?: string | null } {
     const live = this.deployLogs.marks?.(appId) ?? { buildPeakBytes: null, imageBytes: null };
     const peak = live.buildPeakBytes ?? parseBuildPeak(output);
-    const img = live.imageBytes ?? parseImageBytes(output);
-    return { ...(peak ? { buildPeakBytes: peak } : {}), ...(img ? { imageBytes: img } : {}) };
+    const img = live.imageBytes ? imageMeasureOf(live) : parseImageMeasure(output);
+    return { ...(peak ? { buildPeakBytes: peak } : {}), ...(img.imageBytes ? (img as { imageBytes: number }) : {}) };
   }
 
   /**
@@ -4657,8 +4657,17 @@ export class ApplicationsService {
       d.status === "QUEUED" ||
       (d.status === "RUNNING" && !isSwarmDispatch(d) && (this.activeDeployCommands.has(d.id) || (!!d.agentReqId && !!d.agentServerId && (d.phase === "DISPATCHED" || d.phase === "RECOVERING"))));
     const finishedAt = finishedAtOf(d);
+    // the measured image before this one: the page says when the two were not measured by the same Docker
+    const imageBefore = d.imageBytes
+      ? await this.prisma.deployment.findFirst({
+          where: { appId: id, createdAt: { lt: d.createdAt }, imageBytes: { not: null } },
+          orderBy: { createdAt: "desc" },
+          select: { imageBytes: true, imageEngine: true },
+        })
+      : null;
     return {
       ...row,
+      imageBefore: imageBefore?.imageBytes ? { imageBytes: imageBefore.imageBytes, imageEngine: imageBefore.imageEngine ?? null } : null,
       // The base is meaningful only when THIS row has a snapshot to diff (a QUEUED/legacy row without one shows no diff).
       diffBase: base && d.configSnapshot ? { id: base.id, createdAt: base.createdAt } : null,
       isCurrent: latestSuccess?.id === d.id,

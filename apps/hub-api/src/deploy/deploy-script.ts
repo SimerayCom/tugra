@@ -1640,6 +1640,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...builderToolCheck("railpack"),
         ...stepMark(app.markNonce, "build"),
         `railpack build ${baseW} --name ${tag}${buildEnvFlagsC}`,
+        ...buildMeasureSteps(tag, app.markNonce ?? undefined),
       );
     } else if (app.buildType === "HEROKU") {
       // Heroku / Cloud Native Buildpacks via the pack CLI.
@@ -1651,6 +1652,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...stepMark(app.markNonce, "build"),
         ...buildpackImageSteps(pathWord(`${base}/project.toml`), app.foreignImageRepos, registryLoginPrelude(own.registryAuth), own),
         `pack build ${tag} --path ${baseW} --builder heroku/builder:24 --pull-policy if-not-present${noCache ? " --clear-cache" : ""}${buildEnvFlagsC}`,
+        ...buildMeasureSteps(tag, app.markNonce ?? undefined),
       );
     } else {
       // Nixpacks: materialise the build plan first so we can (a) inject curl/wget into the
@@ -1695,6 +1697,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
           used: own,
         }),
         `rm -f ${plan} ${plan}.tmp`,
+        ...buildMeasureSteps(tag, app.markNonce ?? undefined),
       );
     }
     steps.push(...login.close);

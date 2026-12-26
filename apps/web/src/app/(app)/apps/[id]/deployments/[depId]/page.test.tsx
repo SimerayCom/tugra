@@ -117,6 +117,14 @@ describe("DeploymentDetailPage", () => {
     expect(fact("Starting and switching")).toBe("2s");
   });
 
+  it("shows the size of the image, packed and unpacked, and why an earlier one cannot be compared", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ imageBytes: 1024 ** 3, imageContentBytes: 256 * 1024 ** 2, imageEngine: "29.1.3/containerd", imageBefore: { imageBytes: 206e6, imageEngine: null } }));
+    wrap();
+    expect(await screen.findByText("1.0 GB unpacked")).toBeTruthy();
+    expect(screen.getByText("256 MB compressed, 1.3 GB on the server's disk")).toBeTruthy();
+    expect(screen.getByText(/Do not compare it with earlier deployments/)).toBeTruthy();
+  });
+
   it("shows where the time went, and nothing for a deployment that was not measured", async () => {
     vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ stageTimings: { v: 1, ms: { build: 62000, soak: 30000 }, build: { steps: 5, cached: 3, installMs: 40000, exportMs: null } } }));
     const { unmount } = wrap();

@@ -10,7 +10,8 @@ import { useT } from "../../../../i18n/provider";
 import { useChartTimes } from "../../../../lib/appearance";
 import { formatClock, formatDateTime } from "../../../../lib/format-time";
 import { deploymentColor, shortDigest } from "../../../../lib/apps";
-import { buildTimeline } from "../../../../lib/deployment-timeline";
+import { buildTimeline, imageSizeOf } from "../../../../lib/deployment-timeline";
+import { formatSize } from "../../../../lib/backups";
 import { relativeTime } from "../../../../lib/fleet";
 import { gitWebUrls } from "../../../../lib/git-web-url";
 import { collapseCarriageReturns, summarizeDeployLog } from "../../../../lib/log-lines";
@@ -52,6 +53,7 @@ export function DeploymentDetailView({
   const chartTimes = useChartTimes();
   const toast = useToast();
   const timeline = buildTimeline(d);
+  const image = imageSizeOf(d);
   const links = gitWebUrls(app.gitUrl, d.commitSha);
   const isLive = d.status === "RUNNING" && !!live && !live.done && !live.ended;
   // RUNNING on the hub, but nothing to follow here: the command runs on the agent and the hub (restarted / recovering)
@@ -139,6 +141,22 @@ export function DeploymentDetailView({
     ...(d.exitCode != null ? [{ label: t("apps.exitLabel"), node: <span className="mono">{d.exitCode}</span> }] : []),
     ...(d.noCache ? [{ label: t("apps.noCacheLabel"), node: t("apps.noCacheOff") }] : []),
     ...(d.buildPeakBytes ? [{ label: t("apps.depBuildPeak"), node: <span className="mono">{t("apps.depBuildPeakValue", { gb: (d.buildPeakBytes / 1024 ** 3).toFixed(1) })}</span> }] : []),
+    ...(image
+      ? [{
+          label: t("apps.depImage.title"),
+          node: (
+            <>
+              <div>{t("apps.depImage.unpacked", { size: formatSize(String(image.unpacked)) })}</div>
+              {image.packed != null && <div style={{ fontSize: 12, color: "var(--c-tx2)" }}>{t("apps.depImage.packed", { size: formatSize(String(image.packed)), disk: formatSize(String(image.onDisk)) })}</div>}
+              {image.note && (
+                <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 3 }}>
+                  {image.note.key === "dockerChanged" ? t("apps.depImage.dockerChanged", { from: image.note.from, to: image.note.to }) : t("apps.depImage.olderMeasure")}
+                </div>
+              )}
+            </>
+          ),
+        }]
+      : []),
   ];
 
   const stepLabel = (k: string) => t(`apps.dep${k.charAt(0).toUpperCase()}${k.slice(1)}`);

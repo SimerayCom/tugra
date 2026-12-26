@@ -1,5 +1,22 @@
 import { describe, it, expect } from "vitest";
-import { buildTimeline, stageRows } from "./deployment-timeline";
+import { buildTimeline, imageSizeOf, stageRows } from "./deployment-timeline";
+
+describe("imageSizeOf", () => {
+  const now = { imageBytes: 1040e6, imageContentBytes: 206e6, imageEngine: "29.1.3/containerd" };
+  it("keeps the unpacked, the packed and the disk size apart", () => {
+    expect(imageSizeOf(now)).toEqual({ unpacked: 1040e6, packed: 206e6, onDisk: 1246e6, note: null });
+    expect(imageSizeOf({ imageBytes: 1040e6, imageContentBytes: null, imageEngine: "28.5.2/classic" })).toEqual({ unpacked: 1040e6, packed: null, onDisk: 1040e6, note: null });
+  });
+  it("says when the deployment before was measured by another Docker, or in the older way", () => {
+    expect(imageSizeOf({ ...now, imageBefore: { imageBytes: 1040e6, imageEngine: now.imageEngine } })?.note).toBeNull();
+    expect(imageSizeOf({ ...now, imageBefore: { imageBytes: 1040e6, imageEngine: "28.5.2/classic" } })?.note).toEqual({ key: "dockerChanged", from: "28.5.2 (classic)", to: "29.1.3 (containerd)" });
+    expect(imageSizeOf({ ...now, imageBefore: { imageBytes: 206e6, imageEngine: null } })?.note).toEqual({ key: "olderMeasure" });
+  });
+  it("shows nothing for a size of the older way: nobody knows afterwards which one it was", () => {
+    expect(imageSizeOf({ imageBytes: 206e6, imageContentBytes: null, imageEngine: null })).toBeNull();
+    expect(imageSizeOf({})).toBeNull();
+  });
+});
 
 describe("stageRows", () => {
   it("keeps the order the stages run in, with each one's share of the longest", () => {

@@ -113,7 +113,7 @@ export function rollbackSourceKind(
  */
 export const PUBLIC_DEPLOYMENT_FIELDS = [
   "id", "appId", "status", "kind", "logs", "exitCode", "imageTag", "registryImage", "imageDigest", "durationMs", "runServerId", "trigger", "noCache",
-  "requestedBy", "startedAt", "commitSha", "commitMessage", "treeSha", "idempotencyKey", "buildPeakBytes", "imageBytes", "failureReason", "failureEvidence", "createdAt", "buildFinishedAt", "stageTimings",
+  "requestedBy", "startedAt", "commitSha", "commitMessage", "treeSha", "idempotencyKey", "buildPeakBytes", "imageBytes", "imageContentBytes", "imageEngine", "failureReason", "failureEvidence", "createdAt", "buildFinishedAt", "stageTimings",
 ] as const;
 
 /** A deployment row reduced to {@link PUBLIC_DEPLOYMENT_FIELDS}: what every endpoint that returns a deployment row (deploy, an idempotent replay,
@@ -149,6 +149,8 @@ export function toDeploymentRow(d: Deployment, opts: DeploymentRowOpts) {
     // the build guard's measurements stay as columns; why a queued build waits is shown only while it is queued
     buildPeakBytes: d.buildPeakBytes ?? null,
     imageBytes: d.imageBytes ?? null,
+    imageContentBytes: d.imageContentBytes ?? null,
+    imageEngine: d.imageEngine ?? null,
     buildFinishedAt: d.buildFinishedAt ?? null,
     stageTimings: asStageTimings(d.stageTimings),
     failureReason: d.failureReason ?? null,
@@ -220,8 +222,12 @@ export const DeploymentRowSchema = z.object({
   hasLogs: z.boolean(),
   /** Peak memory of this deploy's image build, bytes (null = not measured). */
   buildPeakBytes: z.number().nullable(),
-  /** Size of the image this deploy built, bytes (null = not measured). */
+  /** Unpacked size of the image this deploy built, bytes (null = not measured). Without an `imageEngine` it was read in an older way, whose meaning depended on the server's Docker. */
   imageBytes: z.number().nullable(),
+  /** Packed (compressed) size of that image, bytes; null = not measured, or the server does not keep it. */
+  imageContentBytes: z.number().nullable(),
+  /** Docker version and image store of the server that built it, e.g. `29.1.3/containerd`. */
+  imageEngine: z.string().nullable(),
   /** Machine-readable why a FAILED deploy failed (`build_oom`: the build was killed for memory); null = not known. */
   failureReason: z.string().nullable(),
   /** What the host saw during a FAILED build without proving it is why it failed (`oom_kill`: a process was killed for memory); null = nothing. */
@@ -235,6 +241,8 @@ export const DeploymentRowSchema = z.object({
 export const DeploymentDetailSchema = DeploymentRowSchema.extend({
   /** The row whose snapshot `configChanges` is diffed against (null = no older snapshot exists). */
   diffBase: z.object({ id: z.string(), createdAt: z.string().datetime() }).nullable(),
+  /** The measured image of the nearest older deployment; null = none, or this deployment has no measurement. */
+  imageBefore: z.object({ imageBytes: z.number(), imageEngine: z.string().nullable() }).nullable(),
   /** This deploy is the app's current version (latest SUCCESS). */
   isCurrent: z.boolean(),
   cancellable: z.boolean(),

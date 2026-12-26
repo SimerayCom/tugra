@@ -1199,6 +1199,13 @@
   "depBuilt": "Image built",
   "depBuildTime": "Building the image",
   "depRolloutTime": "Starting and switching",
+  "depImage": {
+    "title": "Image size",
+    "unpacked": "{size} unpacked",
+    "packed": "{size} compressed, {disk} on the server's disk",
+    "dockerChanged": "The Docker of this server changed since the deployment before: {from} to {to}. The unpacked size means the same with both.",
+    "olderMeasure": "Do not compare it with earlier deployments: what their size meant depended on the server's Docker version."
+  },
   "depStages": {
     "title": "Time per stage",
     "source": "Getting the source code",

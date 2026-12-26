@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { Observable, Subject } from "rxjs";
-import { FAILURE_EVIDENCE, FAILURE_REASONS, isMarkNonce, type FailureEvidence, type FailureReason } from "../deploy/build-cap";
+import { FAILURE_EVIDENCE, FAILURE_REASONS, IMAGE_ENGINE_RE, isMarkNonce, type FailureEvidence, type FailureReason } from "../deploy/build-cap";
 import { AGENT_CUT_MARK, parseStepLine, type DeployStep } from "../deploy/failure-reason";
 import { StageClock, type StageTimings } from "../deploy/stage-timings";
 import { parseUsedImageLine, type UsedImage } from "../deploy/private-images";
@@ -49,6 +49,9 @@ interface DeployStream {
 export interface DeployBuildMarks {
   buildPeakBytes: number | null;
   imageBytes: number | null;
+  /** The image's packed size and the Docker that measured it (build-cap.ts imageMeasureSteps). */
+  imageContentBytes?: number | null;
+  imageEngine?: string | null;
   /** Why the build failed, when the host said so (`TUGRA_FAILURE=<reason>`, a known reason only). */
   failureReason?: FailureReason | null;
   /** What the host observed during a failed build without proving it is why it failed (same nonce rule). */
@@ -67,7 +70,7 @@ const shortLine = (l: string): string => (l.length <= LAST_LINE_MAX ? l : `${l.s
 const isHighSurrogate = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
 
 const ROLLOUT_RE = /^TUGRA_ROLLOUT:\s*([a-z_]{1,32})\s*$/;
-const MARK_RE = /^TUGRA_(BUILD_PEAK|IMAGE_BYTES)=(\d{1,15})\s*$/;
+const MARK_RE = /^TUGRA_(BUILD_PEAK|IMAGE_BYTES|IMAGE_CONTENT_BYTES)=(\d{1,15})\s*$/;
 const BUILD_DONE_RE = /^TUGRA_BUILD_DONE=([0-9a-f]{16,64})\s*$/;
 const FAILURE_RE = /^TUGRA_(FAILURE|EVIDENCE)=([a-z_]{1,32}):([0-9a-f]{16,64})\s*$/;
 /** An unfinished line keeps this much of its beginning: enough for a marker and for the start of any error line. */
@@ -208,12 +211,18 @@ export class DeployLogHub {
         s.marks.rolloutState = ro[1];
         continue;
       }
+      const engine = IMAGE_ENGINE_RE.exec(clean);
+      if (engine) {
+        s.marks.imageEngine = engine[1];
+        continue;
+      }
       const m = MARK_RE.exec(clean);
       if (!m) continue;
       const n = Number(m[2]);
       if (!Number.isSafeInteger(n) || n <= 0) continue;
       if (m[1] === "BUILD_PEAK") s.marks.buildPeakBytes = n;
-      else s.marks.imageBytes = n;
+      else if (m[1] === "IMAGE_BYTES") s.marks.imageBytes = n;
+      else s.marks.imageContentBytes = n;
     }
   }
 

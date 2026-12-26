@@ -168,6 +168,13 @@ describe("DeployLogHub", () => {
     expect(hub.marks("nope")).toEqual({ buildPeakBytes: null, imageBytes: null });
   });
 
+  it("reads both sizes of the image and the Docker that measured them", () => {
+    const hub = new DeployLogHub();
+    hub.begin("a");
+    hub.push("a", "TUGRA_IMAGE_BYTES=1116000000\nTUGRA_IMAGE_CONTENT_BYTES=216000000\nTUGRA_IMAGE_ENGINE=29.1.3/containerd\nTUGRA_IMAGE_ENGINE=29 <b>/other\n");
+    expect(hub.marks("a")).toEqual({ buildPeakBytes: null, imageBytes: 1116000000, imageContentBytes: 216000000, imageEngine: "29.1.3/containerd" });
+  });
+
   it("ignores a marker that is only part of a longer line", () => {
     const hub = new DeployLogHub();
     hub.begin("a");
