@@ -68,6 +68,24 @@ export function inFlightLines(t: Tr, items: readonly InFlightItem[], max = 5): s
   return shown.join("\n");
 }
 
+/** The running restores: a forced update cuts them off only when they are named (`cutRestores`), after a question that names them. */
+export function restoresIn(items: readonly InFlightItem[]): InFlightItem[] {
+  return items.filter((i) => i.kind === "restore" || i.kind === "pitr-restore");
+}
+export function restoreIds(items: readonly InFlightItem[]): string[] {
+  return restoresIn(items).map((i) => i.id);
+}
+
+/** What "Update anyway" would do to the running restores, every one by name; null when none runs. */
+export function cutRestoresText(t: Tr, items: readonly InFlightItem[]): string | null {
+  const names = [...new Set(restoresIn(items).map((i) => i.label))];
+  return names.length ? t(`inFlight.cutRestores_${names.length === 1 ? "one" : "other"}`, { names: names.join(", ") }) : null;
+}
+/** The button that agrees to an update through running work; it says so when that cuts a restore off. */
+export function updateAnywayLabel(t: Tr, items: readonly InFlightItem[]): string {
+  return t(restoresIn(items).length ? "inFlight.updateCutRestores" : "inFlight.updateAnyway");
+}
+
 /** The held items out of a 409 `migration-active` ApiError body (`inFlight`), or null when it is some other error. */
 export function heldFromError(e: unknown): InFlightItem[] | null {
   const err = e as { status?: number; code?: string; data?: Record<string, unknown> } | null;

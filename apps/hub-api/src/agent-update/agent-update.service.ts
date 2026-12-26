@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Role, ServerStatus } from "@prisma/client";
 import { isNewer, parseVersion } from "@tugra/shared";
@@ -10,7 +10,8 @@ import { UpdateService } from "../update/update.service";
 import type { ChannelEntry } from "../update/update-manifest";
 import { planTargets } from "../bulk/bulk.service";
 import { AGENT_UPDATE_ACTION, AGENT_UPDATE_FAILED_ACTION, InFlightService } from "../in-flight/in-flight.service";
-import type { InFlightItem } from "../in-flight/in-flight.dto";
+import { InFlightRegistry } from "../in-flight/in-flight.registry";
+import { cutsUnnamedRestore, type InFlightItem } from "../in-flight/in-flight.dto";
 
 /** One server's outcome. `sent` = signed agent_update dispatched; the new version becomes visible when
  *  the recreated agent reconnects. `skipped` carries a reason (already-current / no-digest / not-permitted /
@@ -38,8 +39,17 @@ export interface AgentUpdateResponse {
 export const MIGRATION_ACTIVE = "migration-active";
 /** A forced update was asked for by someone who is not an owner or admin of the server's team: the hold stands. */
 export const FORCE_NOT_PERMITTED = "force-not-permitted";
+/** A forced update would cut off a restore that was not named in `cutRestores`. */
+export const RESTORE_RUNNING = "restore-running";
 /** The `skipped` reason of a server protected from fleet-wide operations (updated only from its own page). */
 export const PROTECTED = "protected";
+
+/** Why a busy server stays held in a fleet-wide update; null when it goes ahead. */
+function holdReason(held: readonly InFlightItem[], force: boolean, admin: boolean, cutRestores: readonly string[]): string | null {
+  if (!force) return MIGRATION_ACTIVE;
+  if (!admin) return FORCE_NOT_PERMITTED;
+  return cutsUnnamedRestore(held, cutRestores) ? RESTORE_RUNNING : null;
+}
 
 type ServerRow = { id: string; teamId: string; arch: string | null; agentVersion: string | null; bulkProtected?: boolean | null };
 
@@ -133,14 +143,16 @@ export class AgentUpdateService {
     private readonly update: UpdateService,
     private readonly config: ConfigService,
     private readonly inFlight: InFlightService,
+    @Optional() private readonly registry?: InFlightRegistry,
   ) {}
 
   /**
    * Update a single server. Requires the caller's `servers:manage` on that team (throws 403 otherwise). While work is in flight on the
    * server the answer is 409 `migration-active` with the list; `force` goes ahead anyway, for an owner or admin of the team only (403 for
-   * anyone else), and is audited with the list.
+   * anyone else), and is audited with the list. The restart ends a running restore half way: force goes through one only when its id is in
+   * `cutRestores`, otherwise the answer is the same 409.
    */
-  async updateOne(userId: string, serverId: string, force = false): Promise<AgentUpdateResponse> {
+  async updateOne(userId: string, serverId: string, force = false, cutRestores: readonly string[] = []): Promise<AgentUpdateResponse> {
     const server = await this.prisma.server.findUnique({
       where: { id: serverId },
       select: { id: true, teamId: true, arch: true, agentVersion: true },
@@ -148,15 +160,23 @@ export class AgentUpdateService {
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "servers:manage");
 
-    const held = await this.inFlight.listForServers([serverId]);
-    if (held.length > 0) {
+    const agreed = async (held: InFlightItem[]): Promise<void> => {
+      if (held.length === 0) return;
       if (!force) throw new ConflictException({ statusCode: 409, message: "work is in flight on this server: a migration, takeover, cutover, move or transfer is running", code: MIGRATION_ACTIVE, inFlight: held });
       if (!(await this.isTeamAdmin(userId, server.teamId))) throw new ForbiddenException("only an owner or admin of the team can update through a running migration");
-    }
+      if (cutsUnnamedRestore(held, cutRestores)) throw new ConflictException({ statusCode: 409, message: "a restore is running on this server: name it in cutRestores to cut it off", code: MIGRATION_ACTIVE, inFlight: held });
+    };
+    const held = await this.inFlight.listForServers([serverId]);
+    await agreed(held);
 
     const verified = await this.update.verifyLatestEntry();
     if (verified.status !== "ok") return { status: verified.status, ...EMPTY };
-    const results = [await this.applyServer(server, verified.entry, userId)];
+    const results = [await this.applyServer(server, verified.entry, userId, held.length > 0 ? cutRestores : [])];
+    if (results[0].status === "held") {
+      // a restore began meanwhile
+      await agreed(results[0].inFlight ?? []);
+      throw new ConflictException({ statusCode: 409, message: "a restore is running on this server", code: MIGRATION_ACTIVE, inFlight: results[0].inFlight });
+    }
     if (held.length > 0) await this.auditForce(userId, results, new Map([[serverId, held]]));
     return this.summarize(results);
   }
@@ -164,9 +184,9 @@ export class AgentUpdateService {
   /**
    * Update many servers. Not-permitted targets are skipped (not a 403) — bulk semantics. Servers with work in flight are left alone and
    * reported as `held` with the list; the rest are updated. `force` includes the held ones in teams where the caller is owner or admin
-   * (audited per server); elsewhere they stay held.
+   * (audited per server); elsewhere they stay held, and so does a server with a running restore that `cutRestores` does not name.
    */
-  async updateFleet(userId: string, serverIds: string[], force = false): Promise<AgentUpdateResponse> {
+  async updateFleet(userId: string, serverIds: string[], force = false, cutRestores: readonly string[] = []): Promise<AgentUpdateResponse> {
     const servers = (await this.prisma.server.findMany({
       where: { id: { in: serverIds } },
       select: { id: true, teamId: true, arch: true, agentVersion: true, bulkProtected: true },
@@ -190,13 +210,14 @@ export class AgentUpdateService {
       }
       const held = busy.get(server.id);
       if (held) {
-        if (!(force && adminOf.has(server.teamId))) {
-          results.push({ serverId: server.id, status: "held", reason: force ? FORCE_NOT_PERMITTED : MIGRATION_ACTIVE, inFlight: held });
+        const why = holdReason(held, force, adminOf.has(server.teamId), cutRestores);
+        if (why) {
+          results.push({ serverId: server.id, status: "held", reason: why, inFlight: held });
           continue;
         }
         overridden.set(server.id, held);
       }
-      results.push(await this.applyServer(server, verified.entry, userId));
+      results.push(await this.applyServer(server, verified.entry, userId, held ? cutRestores : []));
     }
     await this.auditForce(userId, results, overridden);
     return this.summarize(results);
@@ -230,8 +251,8 @@ export class AgentUpdateService {
 
   /** One click: update every outdated agent the caller manages to the hub's release (same signed, digest-pinned path
    *  as the single update). Refuses while the hub itself is behind the published release. Servers with work in flight are
-   *  held (reported, not updated) unless `force` and the caller is owner or admin of their team. */
-  async updateOutdated(userId: string, force = false): Promise<AgentUpdateResponse> {
+   *  held (reported, not updated) unless `force` and the caller is owner or admin of their team (a running restore must be named in `cutRestores`). */
+  async updateOutdated(userId: string, force = false, cutRestores: readonly string[] = []): Promise<AgentUpdateResponse> {
     const { current } = await this.update.getStatus();
     const outdated = outdatedAgents(await this.managedAgents(userId), current);
     if (outdated.length === 0) return this.summarize([]);
@@ -249,13 +270,14 @@ export class AgentUpdateService {
       }
       const held = busy.get(s.id);
       if (held) {
-        if (!(force && adminOf.has(s.teamId))) {
-          results.push({ serverId: s.id, status: "held", reason: force ? FORCE_NOT_PERMITTED : MIGRATION_ACTIVE, inFlight: held });
+        const why = holdReason(held, force, adminOf.has(s.teamId), cutRestores);
+        if (why) {
+          results.push({ serverId: s.id, status: "held", reason: why, inFlight: held });
           continue;
         }
         overridden.set(s.id, held);
       }
-      results.push(await this.applyServer(s, verified.entry, userId));
+      results.push(await this.applyServer(s, verified.entry, userId, held ? cutRestores : []));
     }
     await this.auditForce(userId, results, overridden);
     return this.summarize(results);
@@ -277,7 +299,8 @@ export class AgentUpdateService {
     return this.applyServer(server, entry, "auto-update");
   }
 
-  private async applyServer(server: ServerRow, entry: ChannelEntry, userId: string): Promise<AgentUpdateItem> {
+  /** `mayCut`: the restores the caller has agreed to cut off (checked: a forced update by an owner or admin). */
+  private async applyServer(server: ServerRow, entry: ChannelEntry, userId: string, mayCut: readonly string[] = []): Promise<AgentUpdateItem> {
     const arch = normalizeArch(server.arch);
     const sha256 = arch ? entry.agentSha256?.[arch] : undefined;
     if (!sha256) return { serverId: server.id, status: "skipped", reason: "no-digest-for-arch" };
@@ -289,7 +312,15 @@ export class AgentUpdateService {
     }
 
     const image = agentImageRef(this.config.get<string>("AGENT_IMAGE"), entry.version);
-    const sent = await this.agentWs.sendAgentUpdate(server.id, entry.version, image, sha256);
+    const send = () => this.sendUpdate(server, entry.version, image, sha256, userId, mayCut);
+    return this.registry ? this.registry.replacingAgent(server.id, send) : send();
+  }
+
+  private async sendUpdate(server: ServerRow, version: string, image: string, sha256: string, userId: string, mayCut: readonly string[]): Promise<AgentUpdateItem> {
+    // The list the caller looked at is some time old by now (a fleet goes one by one), and the restart leaves the data of a restore half written.
+    const now = await this.inFlight.listForServers([server.id]);
+    if (cutsUnnamedRestore(now, mayCut)) return { serverId: server.id, status: "held", reason: RESTORE_RUNNING, inFlight: now };
+    const sent = await this.agentWs.sendAgentUpdate(server.id, version, image, sha256);
     if (!sent) {
       // sendAgentUpdate is false when offline OR the deploy capability isn't granted — distinguish for ops.
       return this.agentWs.isOnline(server.id)
@@ -300,7 +331,7 @@ export class AgentUpdateService {
       actor: userId,
       action: "agent.update.request",
       target: server.id,
-      meta: { from: server.agentVersion, to: entry.version, image, sha256 },
+      meta: { from: server.agentVersion, to: version, image, sha256 },
     });
     return { serverId: server.id, status: "sent" };
   }

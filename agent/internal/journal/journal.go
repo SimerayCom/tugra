@@ -65,6 +65,8 @@ type Entry struct {
 	ExitCode   int    `json:"exitCode"`
 	Killed     bool   `json:"killed,omitempty"` // process group killed by a command_cancel (or agent shutdown)
 	Output     string `json:"output,omitempty"`
+	// InterruptedAt is when an agent first found it cut off (unix ms): its age counts from there.
+	InterruptedAt int64 `json:"interruptedAt,omitempty"`
 	// Interrupted is set at LOAD time for an entry persisted without FinishedAt: the agent process restarted
 	// while it ran, so its outcome is unknown. Never written to disk.
 	Interrupted bool `json:"-"`
@@ -115,6 +117,10 @@ func New(dir string) *Registry {
 				}
 				if e.FinishedAt == 0 {
 					e.Interrupted = true
+					if e.InterruptedAt == 0 {
+						e.InterruptedAt = r.now().UnixMilli()
+						r.persistLocked(&e)
+					}
 				}
 				r.entries[e.ReqID] = &e
 			}
@@ -264,8 +270,19 @@ func (r *Registry) Len() int {
 	return len(r.entries)
 }
 
-// pruneLocked drops finished/interrupted entries beyond maxEntries (oldest first) or older than maxAge. Running
-// entries are never evicted.
+// ended is when an entry stopped counting as running: a command may run for days, and its result is kept from its end on.
+func (e *Entry) ended() int64 {
+	if e.FinishedAt != 0 {
+		return e.FinishedAt
+	}
+	if e.InterruptedAt != 0 {
+		return e.InterruptedAt
+	}
+	return e.StartedAt
+}
+
+// pruneLocked drops finished/interrupted entries beyond maxEntries (longest ended first) or ended longer than maxAge ago.
+// Running entries are never evicted.
 func (r *Registry) pruneLocked() {
 	cut := r.now().Add(-maxAge).UnixMilli()
 	var finished []*Entry
@@ -275,13 +292,13 @@ func (r *Registry) pruneLocked() {
 		}
 		finished = append(finished, e)
 	}
-	sort.Slice(finished, func(i, j int) bool { return finished[i].StartedAt < finished[j].StartedAt })
+	sort.Slice(finished, func(i, j int) bool { return finished[i].ended() < finished[j].ended() })
 	drop := 0
 	if len(finished) > maxEntries {
 		drop = len(finished) - maxEntries
 	}
 	for i, e := range finished {
-		if i < drop || e.StartedAt < cut {
+		if i < drop || e.ended() < cut {
 			delete(r.entries, e.ReqID)
 			if r.dir != "" {
 				_ = os.Remove(r.path(e.ReqID))

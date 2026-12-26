@@ -345,8 +345,8 @@ describe("InstanceSettingsController", () => {
     const { ctrl, updater, audit } = make({ apiEnabled: true, apiAllowedIps: [] });
     const item = { kind: "migration-run", id: "run1", label: "coolify.example.com", serverIds: ["s1"], teamId: "t1", since: "2026-11-27T10:00:00.000Z" };
     (updater.requestUpdate as jest.Mock).mockResolvedValue({ status: "started", targetVersion: "0.2.0", overridden: [item] });
-    await ctrl.applyUpdate(OWNER, { force: true });
-    expect(updater.requestUpdate).toHaveBeenCalledWith({ actor: "owner1", auto: false, force: true });
+    await ctrl.applyUpdate(OWNER, { force: true, cutRestores: ["r1"] });
+    expect(updater.requestUpdate).toHaveBeenCalledWith({ actor: "owner1", auto: false, force: true, cutRestores: ["r1"] });
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "instance_update.apply" }));
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "instance_update.force", actor: "owner1", meta: { to: "0.2.0", inFlight: [{ kind: "migration-run", id: "run1", label: "coolify.example.com" }], count: 1 } }));
   });

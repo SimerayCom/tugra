@@ -52,9 +52,21 @@ describe("AgentUpdateBulkModal with work in flight", () => {
     expect(confirm.textContent).toContain("may need to be resumed or rolled back");
     expect(bulk).toHaveBeenCalledTimes(1); // nothing forced until confirmed
     fireEvent.click(within(confirm).getByRole("button", { name: "Update anyway" }));
-    await waitFor(() => expect(bulk).toHaveBeenCalledWith(["a"], true));
+    await waitFor(() => expect(bulk).toHaveBeenCalledWith(["a"], true, []));
     await waitFor(() => expect(screen.queryByTestId("agent-update-held")).toBeNull());
     expect(screen.getAllByText("Dispatched")).toHaveLength(2);
+  });
+
+  it("a running restore is named before it is cut off, and only the shown ones are agreed to", async () => {
+    const restore = { ...RUN, kind: "restore" as const, id: "r1", label: "shop" };
+    const bulk = vi.spyOn(api, "bulkUpdateAgent").mockResolvedValue(res({ held: 1, results: [{ serverId: "a", status: "held", reason: "migration-active", inFlight: [RUN, restore] }] }));
+    renderIt();
+    fireEvent.click(screen.getByRole("button", { name: "Update agent" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Update held servers anyway" }));
+    const confirm = screen.getByTestId("agent-update-force-confirm");
+    expect(confirm.textContent).toContain("A restore is overwriting data right now: shop.");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Update and cut off the restore" }));
+    await waitFor(() => expect(bulk).toHaveBeenLastCalledWith(["a"], true, ["r1"]));
   });
 
   it("Wait on the confirm step sends nothing", async () => {

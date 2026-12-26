@@ -888,8 +888,8 @@ export const api = {
     return apiFetch<InstanceUpdateStatus>("/instance/update/check", { method: "POST" });
   },
   // Start the updater (owner). Throws ApiError 409 when an update is already in progress, or 409 `migration-active`
-  // (body.inFlight lists the work) while something is running; `force` updates anyway.
-  applyInstanceUpdate(how: { force?: true; whenIdle?: true; target?: string } = {}) {
+  // (body.inFlight lists the work) while something is running; `force` updates anyway, and cuts a running restore off only when `cutRestores` has its id.
+  applyInstanceUpdate(how: { force?: true; cutRestores?: string[]; whenIdle?: true; target?: string } = {}) {
     return apiFetch<InstanceUpdateApply>("/instance/update", { method: "POST", body: JSON.stringify(how) });
   },
   /** Takes "Update when idle" back. */
@@ -1521,9 +1521,10 @@ export const api = {
       body: JSON.stringify({ serverIds, scope }),
     });
   },
-  // 409 `migration-active` (body.inFlight lists the work) while something runs on the server; `force` goes ahead (owner/admin of the team).
-  updateAgent(id: string, force = false) {
-    return apiFetch<AgentUpdateResponse>(`/servers/${id}/agent-update`, { method: "POST", ...(force ? { body: JSON.stringify({ force: true }) } : {}) });
+  // 409 `migration-active` (body.inFlight lists the work) while something runs on the server; `force` goes ahead (owner/admin of the team),
+  // through a running restore only when `cutRestores` has its id.
+  updateAgent(id: string, force = false, cutRestores: string[] = []) {
+    return apiFetch<AgentUpdateResponse>(`/servers/${id}/agent-update`, { method: "POST", ...(force ? { body: JSON.stringify({ force: true, cutRestores }) } : {}) });
   },
   listServerAudit(id: string, cursor?: string) {
     const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
@@ -1536,10 +1537,10 @@ export const api = {
   updateOutdatedAgents(force = false) {
     return apiFetch<AgentUpdateResponse>(`/fleet/agent-update/outdated`, { method: "POST", ...(force ? { body: JSON.stringify({ force: true }) } : {}) });
   },
-  bulkUpdateAgent(serverIds: string[], force = false) {
+  bulkUpdateAgent(serverIds: string[], force = false, cutRestores: string[] = []) {
     return apiFetch<AgentUpdateResponse>(`/fleet/agent-update`, {
       method: "POST",
-      body: JSON.stringify(force ? { serverIds, force: true } : { serverIds }),
+      body: JSON.stringify(force ? { serverIds, force: true, cutRestores } : { serverIds }),
     });
   },
 

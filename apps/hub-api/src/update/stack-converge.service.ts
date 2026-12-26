@@ -7,6 +7,7 @@ import { RedisService } from "../redis/redis.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { hubComposeProject } from "../hub-backup/hub-backup-script";
 import { InFlightService } from "../in-flight/in-flight.service";
+import { isRestore } from "../in-flight/in-flight.dto";
 import { UpdateService } from "./update.service";
 import { UPDATE_HALF_STATE_KEY, UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_STATUS_KEY, UPDATE_WATCHER_KEY, mapHalfState, mapStatus } from "./updater.service";
 import { UPDATE_SCOPE_KEY } from "./update-status";
@@ -568,9 +569,9 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
         await this.clearRecord();
         return "current";
       }
-      // A refreshed agent ends what it runs: a restore cut in the middle leaves a database half filled (none can start under this lease), one to a point in time may be hours in,
-      // and imported data that is being unpacked is listed as its transfer once the hub that sent it has restarted.
-      if (decision.refreshAgent && (await this.inFlight?.listForServers([local.id]))?.some((i) => ["restore", "pitr-restore", "volume-transfer"].includes(i.kind))) {
+      // A refreshed agent ends what it runs, and a restore cut in the middle leaves a database half filled. None starts under this lease (InFlightRegistry.refuseDuringUpdate).
+      // Imported data that is being unpacked is listed as its transfer once the hub that sent it has restarted.
+      if (decision.refreshAgent && (await this.inFlight?.listForServers([local.id]))?.some((i) => isRestore(i) || i.kind === "volume-transfer")) {
         await this.writeRecord(blockAttempt(rec, "restore_running"));
         return "waiting";
       }

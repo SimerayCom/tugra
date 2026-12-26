@@ -1,5 +1,6 @@
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { BadGatewayException, ServiceUnavailableException } from "@nestjs/common";
+import { RestoreStillOutException } from "./restore-commands.service";
 import { BackupRunnerService, BACKUP_TIMEOUT_MS, RESTORE_TIMEOUT_MS, DeadlinePassedError, commandTimeoutMs, secondsLeft, dispatchBudget, DEADLINE_MARGIN_SEC } from "./backup-runner.service";
 import { resolveImage } from "../databases/database-script";
 import { PrismaService } from "../prisma/prisma.service";
@@ -530,6 +531,38 @@ describe("BackupRunnerService.runRestore — result verification", () => {
     await expect(svc.runRestore({ db: restoreDb, command: "cmd", kind: "RESTORE" as never, createdBy: "u1", auditAction: "database.restore" })).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(update).toHaveBeenCalledWith({ where: { id: "r1" }, data: expect.objectContaining({ status: "FAILED", exitCode: null }) });
     expect(fireForEvent).toHaveBeenCalledWith("t1", "backup_restore_failed", expect.objectContaining({ exitCode: null }));
+  });
+
+  it("a restore is followed by its row, a restore test is not; what is learnt later closes the row", async () => {
+    const run = jest.fn().mockResolvedValue({ exitCode: 0, output: "ok" });
+    const commands = { run } as { run: jest.Mock; late?: (id: string, end: { exitCode: number | null; output: string }) => Promise<void> };
+    const row = { id: "r1", status: "RUNNING", database: { id: "db1", name: "shop", teamId: "t1", engine: "POSTGRES" } };
+    const update = jest.fn().mockResolvedValue({});
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "ok" });
+    const prisma = { restore: { create: jest.fn().mockResolvedValue({ id: "r1" }), update, updateMany, findUnique: jest.fn(async () => row) } };
+    const svc = new BackupRunnerService(prisma as never, { log: jest.fn() } as never, {} as never, { sendCommand } as never, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as never, noAlerts(), noDbs(), undefined, commands as never);
+    const opts = { db: restoreDb, command: "cmd", createdBy: "u1", auditAction: "database.restore", auditMeta: { backupId: "bk" } };
+    await svc.runRestore({ ...opts, kind: "RESTORE" as never });
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ serverId: "s1", restoreId: "r1", audit: { actor: "u1", action: "database.restore", target: "db1", meta: { backupId: "bk" } } }), "cmd", RESTORE_TIMEOUT_MS, true);
+    expect(sendCommand).not.toHaveBeenCalled();
+    await svc.runRestore({ ...opts, kind: "VERIFY" as never });
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+
+    // the agent went away in the middle: the row stays RUNNING, which keeps the data and the backup it reads, and the caller is told why
+    update.mockClear();
+    run.mockRejectedValueOnce(new RestoreStillOutException());
+    await expect(svc.runRestore({ ...opts, kind: "RESTORE" as never })).rejects.toThrow(/may still be running/);
+    expect(update).not.toHaveBeenCalled();
+
+    await commands.late!("r1", { exitCode: 0, output: "ok" });
+    expect(updateMany).toHaveBeenCalledWith({ where: { id: "r1", status: "RUNNING" }, data: expect.objectContaining({ status: "SUCCESS", exitCode: 0 }) });
+    await commands.late!("r1", { exitCode: null, output: "the agent restarted" });
+    expect(update).toHaveBeenCalledWith({ where: { id: "r1" }, data: expect.objectContaining({ status: "FAILED", exitCode: null, errorTail: expect.stringContaining("restarted") }) });
+    update.mockClear();
+    row.status = "FAILED";
+    await commands.late!("r1", { exitCode: 1, output: "x" });
+    expect(update).not.toHaveBeenCalled(); // it was already told as failed
   });
 
   it("no restore into a database starts while an update runs: no row, no command", async () => {

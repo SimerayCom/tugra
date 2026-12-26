@@ -128,7 +128,7 @@ describe("AgentFleetNotice", () => {
     expect(dialog.textContent).toContain("Migration: coolify.example.com");
     expect(dialog.textContent).toContain("may need to be resumed or rolled back");
     fireEvent.click(screen.getByRole("button", { name: "Update anyway" }));
-    await waitFor(() => expect(forced).toHaveBeenCalledWith(["a"], true));
+    await waitFor(() => expect(forced).toHaveBeenCalledWith(["a"], true, []));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Update sent to 3 agents", "success"));
   });
 

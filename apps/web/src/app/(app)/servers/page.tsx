@@ -19,10 +19,10 @@ import { useTeamScope } from "../../../components/team-scope";
 import type { ServerStatus } from "../../../lib/types";
 import { SkeletonTable } from "../../../components/skeleton";
 import { useToast } from "../../../components/toast";
-import type { ServerView } from "../../../lib/types";
+import type { InFlightItem, ServerView } from "../../../lib/types";
 import { HelpLink } from "../../../components/help-link";
 import { useOptionalConfirm } from "../../../components/confirm";
-import { heldFromError, heldSummary, inFlightLines } from "../../../lib/in-flight";
+import { cutRestoresText, heldFromError, heldSummary, inFlightLines, restoreIds, updateAnywayLabel } from "../../../lib/in-flight";
 import { useCan } from "../../../hooks/useCan";
 
 export default function ServersPage() {
@@ -57,26 +57,30 @@ function ServersPageInner() {
   const confirm = useOptionalConfirm();
   const updateAgent = useMutation({
     // Work is running on the server (a migration, deploy, backup, ...): the hub answers 409 with the list and the row asks "Update anyway?".
+    // A restore that began while the question was open is asked about as well.
     mutationFn: async (s: ServerView) => {
-      try {
-        return await api.updateAgent(s.id);
-      } catch (e) {
-        const held = heldFromError(e);
-        if (!held) throw e;
-        const go = confirm
-          ? await confirm({
-              title: t("inFlight.updateAnywayTitle"),
-              body: `${t("inFlight.updateAnywayAgentBody")}\n\n${inFlightLines(t, held)}`,
-              confirmLabel: t("inFlight.updateAnyway"),
-              cancelLabel: t("inFlight.wait"),
-              danger: true,
-            })
-          : false;
-        if (!go) {
-          toast(heldSummary(t, held), "info");
-          return null;
+      let agreed: InFlightItem[] | null = null;
+      for (;;) {
+        try {
+          return await (agreed ? api.updateAgent(s.id, true, restoreIds(agreed)) : api.updateAgent(s.id));
+        } catch (e) {
+          const held = heldFromError(e);
+          if (!held) throw e;
+          const go = confirm
+            ? await confirm({
+                title: t("inFlight.updateAnywayTitle"),
+                body: [t("inFlight.updateAnywayAgentBody"), inFlightLines(t, held), cutRestoresText(t, held)].filter(Boolean).join("\n\n"),
+                confirmLabel: updateAnywayLabel(t, held),
+                cancelLabel: t("inFlight.wait"),
+                danger: true,
+              })
+            : false;
+          if (!go) {
+            toast(heldSummary(t, held), "info");
+            return null;
+          }
+          agreed = held;
         }
-        return api.updateAgent(s.id, true);
       }
     },
     onMutate: (s) => setUpdating((prev) => new Set(prev).add(s.id)),

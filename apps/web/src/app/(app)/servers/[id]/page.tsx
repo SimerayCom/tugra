@@ -20,7 +20,7 @@ import { diskPctSeries, humanizeRatePair } from "../../../../lib/metrics";
 import type { MetricsRange, PatchInfo, PatchScope, ServerStatus, ServerView, AgentUpdateResponse, InFlightItem } from "../../../../lib/types";
 import { InFlightList } from "../../../../components/in-flight-list";
 import { UpdateAnywayDialog } from "../../../../components/update-anyway-dialog";
-import { heldFromError, heldSummary } from "../../../../lib/in-flight";
+import { heldFromError, heldSummary, restoreIds } from "../../../../lib/in-flight";
 import { useT } from "../../../../i18n/provider";
 import { MetricChart, METRIC_GRID_STYLE, METRIC_CHART_HEIGHT } from "../../../../components/charts";
 import { ServerContainersCard } from "../../../../components/server-containers-card";
@@ -553,7 +553,7 @@ function AgentUpdateCard({ id, version, online = true }: { id: string; version: 
   const failure = fleet?.failed?.find((f) => f.serverId === id && f.to !== version) ?? null;
   const failureStep = failure ? (["validate", "pull", "resolve", "helper"].includes(failure.phase) ? failure.phase : "other") : null;
   const update = useMutation({
-    mutationFn: (force: boolean) => api.updateAgent(id, force),
+    mutationFn: (force: InFlightItem[] | false) => (force ? api.updateAgent(id, true, restoreIds(force)) : api.updateAgent(id)), // the work that was shown
     onSuccess: (r) => {
       setMsg(buildMsg(r));
       setHeldNow(null);
@@ -624,7 +624,7 @@ function AgentUpdateCard({ id, version, online = true }: { id: string; version: 
         </div>
       )}
       {askForce && heldNow && (
-        <UpdateAnywayDialog items={heldNow} loading={update.isPending} onCancel={() => setAskForce(false)} onConfirm={() => update.mutate(true)} />
+        <UpdateAnywayDialog items={heldNow} loading={update.isPending} onCancel={() => setAskForce(false)} onConfirm={() => update.mutate(heldNow)} />
       )}
       {failure && failureStep && !restarting && (
         <div role="alert" data-testid="agent-update-failed" style={{ fontSize: 13, color: "var(--c-r)" }}>

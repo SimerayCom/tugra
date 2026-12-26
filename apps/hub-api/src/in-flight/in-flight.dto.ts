@@ -40,3 +40,12 @@ export const InFlightItemSchema = z.object({
   critical: z.boolean().optional(),
 });
 export type InFlightItem = z.infer<typeof InFlightItemSchema>;
+
+/** Work that is overwriting data in place: cut off, it leaves that data incomplete. (A restore check fills a throwaway.) */
+export const isRestore = (i: InFlightItem): boolean => i.kind === "restore" || i.kind === "pitr-restore";
+
+/** The ids of the running restores the caller agrees to cut off with a forced update. */
+export const CutRestoresSchema = z.array(z.string().max(200)).max(200).optional();
+
+/** "Force" alone never cuts a restore off: does `items` hold one the caller has not named? */
+export const cutsUnnamedRestore = (items: readonly InFlightItem[], cutRestores: readonly string[] = []): boolean => items.some((i) => isRestore(i) && !cutRestores.includes(i.id));

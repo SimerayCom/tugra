@@ -64,7 +64,7 @@ updated once with `git pull && ./scripts/install.sh` (below).
 
 ### Updates wait for running work
 
-An update restarts the hub or an agent, so it does not start while work is running that the restart would cut off: migrations, Coolify takeovers, DNS cutovers, project and app moves, volume and object transfers, Coolify cleanups, import applies, deployments, backups and restores (including point-in-time restores and restore checks), staged rollouts, swarm changes, server patching, reboots and agent updates still settling. Work that is only scheduled for later does not count. A hub update waits for anything on the hub; an agent update waits only for work that touches that server. Settings → Updates and the server pages list what is running. An automatic update is skipped on that check, says why in the update status, and runs on the first check after the hub is idle. A manual update answers `409` with code `migration-active` and the list. **Update anyway** (`"force": true` in the API) updates through it: the hub update is for the instance owner, an agent update for an owner or admin of the team, and both are written to the audit log with the list. A run that is cut off may need to be resumed or rolled back afterwards.
+An update restarts the hub or an agent, so it does not start while work is running that the restart would cut off: migrations, Coolify takeovers, DNS cutovers, project and app moves, volume and object transfers, Coolify cleanups, import applies, deployments, backups and restores (including point-in-time restores and restore checks), staged rollouts, swarm changes, server patching, reboots and agent updates still settling. Work that is only scheduled for later does not count. A hub update waits for anything on the hub; an agent update waits only for work that touches that server. Settings → Updates and the server pages list what is running. An automatic update is skipped on that check, says why in the update status, and runs on the first check after the hub is idle. A manual update answers `409` with code `migration-active` and the list. **Update anyway** (`"force": true` in the API) updates through it: the hub update is for the instance owner, an agent update for an owner or admin of the team, and both are written to the audit log with the list. A run that is cut off may need to be resumed or rolled back afterwards. A running restore is asked about by name, because the data it overwrites is left incomplete when it is cut off: in the API, `"force": true` alone still answers `409`, and `"cutRestores": ["<id>"]` (the ids from the list) agrees to it.
 
 ### An update can not leave a half state
 
@@ -318,6 +318,23 @@ migrated schema (this is often why a failed health check ends in `recovery_requi
 pre-update snapshot is your restore point: see
 [Restoring a pre-update snapshot](disaster-recovery.md#restoring-a-pre-update-snapshot). Keep an additional
 offsite copy for production instances.
+
+**A migration that was cut off** (the update waited too long, the host restarted) does not need the snapshot. Each migration is
+applied whole or not at all, so only its record is left open. The hub closes that record itself, when it stops and when it starts: a
+migration that went through counts as applied, one that did not runs again with the next start on that release. Nothing else in the
+database is touched. The hub's log says so in a line that begins with `[hub-start]`.
+
+A release from before this was added cannot do that. If the hub does not start and its log shows `P3009`, close the record with the
+newer image, then start the stack again:
+
+```sh
+TUGRA_VERSION=<the newer version> TUGRA_HUB_DIGEST= docker compose --env-file .env -f deploy/docker-compose.yml \
+  run --rm --no-deps hub-api node dist/prisma/settle-migration.js
+docker compose --env-file .env -f deploy/docker-compose.yml up -d
+```
+
+If it answers that it cannot be told whether the migration went through (this happens only on a database that was itself restored from
+a copy), nothing was changed: restore the pre-update snapshot.
 
 ## Publishing releases (maintainers)
 

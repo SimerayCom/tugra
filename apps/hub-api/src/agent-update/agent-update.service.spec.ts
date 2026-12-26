@@ -57,7 +57,7 @@ function make(over: {
   const list = jest.fn().mockResolvedValue(over.inFlight ?? []);
   const inFlight = { list, listForServers: jest.fn(async (ids: string[]) => (over.inFlight ?? []).filter((i) => i.serverIds.some((x) => ids.includes(x)))) } as unknown as InFlightService;
   const svc = new AgentUpdateService(prisma, access, audit, agentWs, update, config, inFlight);
-  return { svc, audit, access, sendAgentUpdate, agentWs, update, requirePermission, prisma };
+  return { svc, audit, access, sendAgentUpdate, agentWs, update, requirePermission, prisma, inFlight: inFlight as unknown as { listForServers: jest.Mock } };
 }
 
 describe("normalizeArch", () => {
@@ -329,6 +329,40 @@ describe("agent update while work is in flight", () => {
     await expect(svc.updateOne("u1", "s1", true)).rejects.toBeInstanceOf(ForbiddenException);
     expect(sendAgentUpdate).not.toHaveBeenCalled();
     expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "agent.update.force" }));
+  });
+
+  it("force cuts a restore off only when it is named: one server, many, all outdated", async () => {
+    const restore = { ...run, kind: "restore" as const, id: "r1", label: "shop" };
+    const perms = new Map([["t1", new Set(["servers:manage"])]]);
+    const { svc, sendAgentUpdate, audit } = make({ server: s1, servers: [s1, s2], perms, inFlight: [run, restore], sent: true, roles: new Map([["t1", Role.OWNER]]) });
+    const err = await svc.updateOne("u1", "s1", true, ["other"]).catch((e) => e);
+    expect(err.getStatus()).toBe(409);
+    expect(err.getResponse()).toMatchObject({ code: "migration-active", inFlight: [run, restore] });
+    expect(sendAgentUpdate).not.toHaveBeenCalled();
+    for (const res of [await svc.updateFleet("u1", ["s1", "s2"], true), await svc.updateOutdated("u1", true)]) {
+      expect(res.results).toContainEqual({ serverId: "s1", status: "held", reason: "restore-running", inFlight: [run, restore] });
+      expect(res.results).toContainEqual({ serverId: "s2", status: "sent" });
+    }
+    expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "agent.update.force" }));
+    expect((await svc.updateOne("u1", "s1", true, ["r1"])).sent).toBe(1);
+    expect((await svc.updateFleet("u1", ["s1"], true, ["r1"])).sent).toBe(1);
+    expect((await svc.updateOutdated("u1", true, ["r1"])).held).toBe(0);
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "agent.update.force", target: "s1", meta: expect.objectContaining({ count: 2 }) }));
+  });
+
+  it("fleet: a restore that starts while the servers before it are updated holds that server; the others go", async () => {
+    const { svc, sendAgentUpdate, inFlight } = make({ servers: [s1, { ...s1, id: "s2" }], perms: new Map([["t1", new Set(["servers:manage"])]]), sent: true });
+    inFlight.listForServers.mockImplementation(async (ids: string[]) => (ids[0] === "s2" ? [{ ...run, kind: "restore", id: "r1", serverIds: ["s2"] }] : []));
+    const res = await svc.updateFleet("u1", ["s1", "s2"]);
+    expect(res.results.map((r) => [r.serverId, r.status, r.reason])).toEqual([["s1", "sent", undefined], ["s2", "held", "restore-running"]]);
+    expect(sendAgentUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("single: a restore that starts while the release is read holds the update", async () => {
+    const { svc, sendAgentUpdate, inFlight } = make({ server: s1, sent: true });
+    inFlight.listForServers.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...run, kind: "restore", id: "r1" }]);
+    await expect(svc.updateOne("u1", "s1")).rejects.toBeInstanceOf(ConflictException);
+    expect(sendAgentUpdate).not.toHaveBeenCalled();
   });
 
   it("single: force with nothing in flight is a plain update (no force audit)", async () => {

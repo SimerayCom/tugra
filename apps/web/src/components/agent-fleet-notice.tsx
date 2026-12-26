@@ -8,7 +8,7 @@ import { useToast } from "./toast";
 import { Btn } from "./ui";
 import { useOptionalConfirm } from "./confirm";
 import { InFlightList } from "./in-flight-list";
-import { inFlightLines } from "../lib/in-flight";
+import { cutRestoresText, inFlightLines, restoreIds, updateAnywayLabel } from "../lib/in-flight";
 import type { AgentUpdateResponse, InFlightItem } from "../lib/types";
 
 /**
@@ -49,16 +49,17 @@ export function AgentFleetNotice() {
       const heldIds = first.results.filter((r) => r.status === "held" && r.reason !== "force-not-permitted").map((r) => r.serverId);
       if (heldIds.length === 0 || !confirm) return first;
       const items = new Map<string, InFlightItem>();
-      for (const r of first.results) for (const i of r.inFlight ?? []) items.set(`${i.kind}:${i.id}`, i);
+      for (const r of first.results) if (heldIds.includes(r.serverId)) for (const i of r.inFlight ?? []) items.set(`${i.kind}:${i.id}`, i);
+      const work = [...items.values()];
       const go = await confirm({
         title: t("inFlight.updateAnywayTitle"),
-        body: `${t("servers.agentFleetHeldBody", { n: heldIds.length })}\n\n${inFlightLines(t, [...items.values()])}\n\n${t("inFlight.updateAnywayAgentBody")}`,
-        confirmLabel: t("inFlight.updateAnyway"),
+        body: [t("servers.agentFleetHeldBody", { n: heldIds.length }), inFlightLines(t, work), t("inFlight.updateAnywayAgentBody"), cutRestoresText(t, work)].filter(Boolean).join("\n\n"),
+        confirmLabel: updateAnywayLabel(t, work),
         cancelLabel: t("inFlight.wait"),
         danger: true,
       });
       if (!go) return first;
-      const forced = await api.bulkUpdateAgent(heldIds, true);
+      const forced = await api.bulkUpdateAgent(heldIds, true, restoreIds(work));
       return { ...forced, total: first.total, sent: first.sent + forced.sent, offline: first.offline + forced.offline, skipped: first.skipped + forced.skipped };
     },
     onSuccess: (res) => {

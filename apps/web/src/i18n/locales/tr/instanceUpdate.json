@@ -139,6 +139,8 @@
     "updater-not-ready": "Güncelleme yardımcısı henüz hazır değil. Ayarlar'dan yenileyin ya da bir dakika sonra yeniden deneyin.",
     "error": "Yeni sürüm okunamadı. Yeniden deneyin.",
     "other": "Güncelleme başlamadı. Yeniden bakın.",
+    "mustFinish": "Güncelleme başlamadı. Yukarıdaki işlerin bazıları yarıda durdurulamaz. Bitmelerini bekleyin.",
+    "restoreStarted": "Güncelleme başlamadı. Bu sırada başka bir geri yükleme başladı. Yukarıdaki listeye bakın.",
     "noRecord": "Güncelleme başladı ama raporu kaydedilemedi."
   },
   "run": {

@@ -4,6 +4,8 @@ import enCommon from "./locales/en/common.json";
 import enDatabases from "./locales/en/databases.json";
 import enDomains from "./locales/en/domains.json";
 import enImport from "./locales/en/import.json";
+import enInFlight from "./locales/en/inFlight.json";
+import enInstanceUpdate from "./locales/en/instanceUpdate.json";
 import enMonitors from "./locales/en/monitors.json";
 import enServers from "./locales/en/servers.json";
 import enSettings from "./locales/en/settings.json";
@@ -13,6 +15,8 @@ import trCommon from "./locales/tr/common.json";
 import trDatabases from "./locales/tr/databases.json";
 import trDomains from "./locales/tr/domains.json";
 import trImport from "./locales/tr/import.json";
+import trInFlight from "./locales/tr/inFlight.json";
+import trInstanceUpdate from "./locales/tr/instanceUpdate.json";
 import trMonitors from "./locales/tr/monitors.json";
 import trServers from "./locales/tr/servers.json";
 import trSettings from "./locales/tr/settings.json";
@@ -32,6 +36,8 @@ const FILES = [
   { name: "databases", en: enDatabases, tr: trDatabases, whole: /^notStarted$/ },
   { name: "domains", en: enDomains, tr: trDomains, whole: /^/ },
   { name: "import", en: enImport, tr: trImport, whole: /(Portainer(Option|Hint)?$|^reason_portainer_|^stacks\.|^migrateStack)/ },
+  { name: "inFlight", en: enInFlight, tr: trInFlight, whole: /^/ },
+  { name: "instanceUpdate", en: enInstanceUpdate, tr: trInstanceUpdate, whole: /^/ },
   { name: "settings", en: enSettings, tr: trSettings, whole: /^(token(Kind|Project|Limit|Allow|NoLogs|NoProjects|Can|ReadOnly|Orphan|Cli|CopyCli|Done)|updaterReason_restore_running$)/ },
   { name: "statusPage", en: enStatusPage, tr: trStatusPage, whole: /^state\.waiting$/ },
 ];

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { InFlightItemSchema } from "../in-flight/in-flight.dto";
+import { CutRestoresSchema, InFlightItemSchema } from "../in-flight/in-flight.dto";
 import { STOP_SETTINGS, UNREAD_WHY } from "./next-deploy-dto";
 
 /**
@@ -214,11 +214,14 @@ export type MemberVersionView = z.infer<typeof MemberVersionViewSchema>;
  */
 /**
  * Body of POST /instance/update. `force` updates even while a migration, takeover, cutover, move or transfer is running (the run may then
- * need to be resumed or rolled back). The route is instance-owner only; the override is audited with the list it went over.
+ * need to be resumed or rolled back). A running restore is cut off only when its id is in `cutRestores`. The route is instance-owner only; the
+ * override is audited with the list it went over.
  */
 export const ApplyUpdateInputSchema = z
   .object({
     force: z.boolean().optional(),
+    /** With `force`: the ids of the running restores (from `inFlight`) to cut off. One that is not named holds the update. */
+    cutRestores: CutRestoresSchema,
     /** Start as soon as nothing is running (at once when nothing is); taken back with DELETE /instance/update/wait. */
     whenIdle: z.boolean().optional(),
     /** The release that was reviewed. When another one is the newest by now, nothing starts: the answer is `superseded`. */

@@ -9,12 +9,13 @@ import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
 import { AgentUpdateService } from "./agent-update.service";
-import { InFlightItemSchema } from "../in-flight/in-flight.dto";
+import { CutRestoresSchema, InFlightItemSchema } from "../in-flight/in-flight.dto";
 
-// `force` updates a server even while work is in flight on it (owner or admin of the team only; audited).
-const FleetSchema = z.object({ serverIds: z.array(z.string()).min(1), force: z.boolean().optional() });
+// `force` updates a server even while work is in flight on it (owner or admin of the team only; audited);
+// a running restore is cut off only when `cutRestores` names its id.
+const FleetSchema = z.object({ serverIds: z.array(z.string()).min(1), force: z.boolean().optional(), cutRestores: CutRestoresSchema });
 type FleetInput = z.infer<typeof FleetSchema>;
-const ForceSchema = z.object({ force: z.boolean().optional() });
+const ForceSchema = z.object({ force: z.boolean().optional(), cutRestores: CutRestoresSchema });
 type ForceInput = z.infer<typeof ForceSchema>;
 
 const AgentUpdateItemSchema = z.object({
@@ -54,13 +55,13 @@ export class AgentUpdateController {
   constructor(private readonly agentUpdate: AgentUpdateService) {}
 
   // 409 `migration-active` (with `inFlight`) while a migration, takeover, cutover, move or transfer is running on the server;
-  // `force: true` goes ahead for an owner or admin of the team and is audited.
+  // `force: true` goes ahead for an owner or admin of the team and is audited; a running restore must be named in `cutRestores`.
   @Post("servers/:id/agent-update")
   @RequireScopes("deploy")
   @ApiZodBody(ForceSchema, { required: false })
   @ApiZodResponse(AgentUpdateResponseSchema)
   updateOne(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(ForceSchema)) body: ForceInput) {
-    return this.agentUpdate.updateOne(user.userId, id, body.force === true);
+    return this.agentUpdate.updateOne(user.userId, id, body.force === true, body.cutRestores);
   }
 
   // "3/24 agents are on an older version": counts only the remote agents of teams the caller manages (servers:manage),
@@ -78,7 +79,7 @@ export class AgentUpdateController {
   @ApiZodBody(ForceSchema, { required: false })
   @ApiZodResponse(AgentUpdateResponseSchema)
   updateOutdated(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(ForceSchema)) body: ForceInput) {
-    return this.agentUpdate.updateOutdated(user.userId, body.force === true);
+    return this.agentUpdate.updateOutdated(user.userId, body.force === true, body.cutRestores);
   }
 
   @Post("fleet/agent-update")
@@ -86,6 +87,6 @@ export class AgentUpdateController {
   @ApiZodBody(FleetSchema)
   @ApiZodResponse(AgentUpdateResponseSchema)
   updateFleet(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(FleetSchema)) body: FleetInput) {
-    return this.agentUpdate.updateFleet(user.userId, body.serverIds, body.force === true);
+    return this.agentUpdate.updateFleet(user.userId, body.serverIds, body.force === true, body.cutRestores);
   }
 }

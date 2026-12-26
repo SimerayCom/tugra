@@ -107,6 +107,50 @@ func TestOutputKeeperHeadAndTail(t *testing.T) {
 	}
 }
 
+// A command may run longer than maxAge: its result is kept from its end on, or the hub could never learn it.
+func TestPruneCountsFromTheEnd(t *testing.T) {
+	r := New(t.TempDir())
+	now := time.Now()
+	r.now = func() time.Time { return now }
+	r.Begin("long", "restore")
+	now = now.Add(maxAge + 24*time.Hour)
+	for i := 0; i < maxEntries; i++ {
+		id := "g" + itoa(i)
+		r.Begin(id, "x")
+		r.Finish(id, 0, false)
+	}
+	now = now.Add(time.Minute)
+	r.Finish("long", 0, false)
+	if e, d := r.Status("long"); d != Done || e.ExitCode != 0 {
+		t.Fatalf("the result of a long command must be kept: %v", d)
+	}
+	now = now.Add(maxAge + time.Hour)
+	r.Begin("next", "x")
+	r.Finish("next", 0, false)
+	if _, d := r.Status("long"); d != Unknown {
+		t.Fatal("a result older than maxAge must be pruned")
+	}
+}
+
+func TestInterruptedLongCommandIsKept(t *testing.T) {
+	dir := t.TempDir()
+	r := New(dir)
+	r.now = func() time.Time { return time.Now().Add(-maxAge - 24*time.Hour) }
+	r.Begin("long", "restore")
+	var at int64
+	for i := 0; i < 2; i++ { // the second restart must not make it younger
+		e, d := New(dir).Status("long")
+		if d != Interrupted {
+			t.Fatalf("a long command that was cut off must be reported as interrupted: %v", d)
+		}
+		if i == 0 {
+			at = e.InterruptedAt
+		} else if e.InterruptedAt != at {
+			t.Fatalf("interruptedAt changed: %d -> %d", at, e.InterruptedAt)
+		}
+	}
+}
+
 func TestPruneCapsFinishedNeverRunning(t *testing.T) {
 	dir := t.TempDir()
 	r := New(dir)

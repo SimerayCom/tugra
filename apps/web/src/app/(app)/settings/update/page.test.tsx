@@ -123,6 +123,18 @@ describe("before the update", () => {
     await waitFor(() => expect(apply).toHaveBeenLastCalledWith({ force: true, target: "0.2.0" }));
   });
 
+  it("a restore is running: the question names it, the yes sends its id, and one that began meanwhile is not cut off unasked", async () => {
+    const restore = { ...JOB, kind: "restore" as const, id: "r1", label: "shop" };
+    const apply = vi.spyOn(api, "applyInstanceUpdate").mockRejectedValue(new ApiError(409, "x", "migration-active", { inFlight: [restore, { ...restore, id: "r2" }] }));
+    show({ pre: { inFlight: [JOB, restore] } });
+    fireEvent.click(await screen.findByRole("button", { name: "Update anyway" }));
+    expect(screen.getByText(/A restore is overwriting data right now: shop\./)).toBeInTheDocument();
+    expect(apply).not.toHaveBeenCalled();
+    fireEvent.click(button("Update and cut off the restore"));
+    await waitFor(() => expect(apply).toHaveBeenCalledWith({ force: true, cutRestores: ["r1"], target: "0.2.0" }));
+    expect(await screen.findByText(/Another restore began meanwhile/)).toBeInTheDocument();
+  });
+
   it("while it waits: what for, until when, and Cancel", async () => {
     const cancel = vi.spyOn(api, "cancelWaitingUpdate").mockResolvedValue({ cancelled: true });
     show({ pre: { inFlight: [JOB] }, status: { inFlight: [JOB], waiting: { target: "0.2.0", since: "2026-12-26T10:00:00Z", until: "2026-12-26T16:00:00Z", ended: null } } });

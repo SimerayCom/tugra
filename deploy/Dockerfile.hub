@@ -49,6 +49,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log /var/log/alternatives.log
 WORKDIR /app/apps/hub-api
 COPY --from=build /out/ ./
+COPY deploy/hub-start.sh ./start.sh
 COPY --from=build /notices/ /usr/share/doc/tugra-hub/
 ENV PATH="/app/apps/hub-api/node_modules/.bin:${PATH}"
 
@@ -68,6 +69,5 @@ ENV CHECKPOINT_DISABLE=1 \
     PRISMA_HIDE_UPDATE_MESSAGE=1
 
 EXPOSE 3000
-# Apply migrations, then boot. DATABASE_URL/REDIS_URL come from compose env.
-# `exec` makes node the container main process, so `docker stop` (SIGTERM) reaches it and the hub flushes buffered telemetry.
-CMD ["sh", "-c", "prisma migrate deploy && exec node dist/main.js"]
+# Apply migrations, then boot (deploy/hub-start.sh). DATABASE_URL/REDIS_URL come from compose env.
+CMD ["sh", "start.sh"]

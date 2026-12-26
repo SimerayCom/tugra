@@ -59,7 +59,7 @@ services:
     # Container memory ceiling (HUB_MEM_LIMIT, set by the tiny/small RAM profiles; 0 = none). It sits above the heap cap plus the
     # measured native overhead (query engine, Buffers, code), so the cap bites first and a runaway cannot take Postgres with it.
     mem_limit: "${HUB_MEM_LIMIT:-0}"
-    # The hub image self-runs `prisma migrate deploy` before boot (see deploy/Dockerfile.hub), so no
+    # The hub image self-runs `prisma migrate deploy` before boot (see deploy/hub-start.sh), so no
     # separate migration step is needed — only a healthy database first.
     #
     # Forward the whole repo-root .env into the container so OPTIONAL operator config actually reaches the

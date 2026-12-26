@@ -4,7 +4,7 @@ import { appVersion, isAutoApplicable, isNewer, parseVersion } from "@tugra/shar
 import { RedisService } from "../redis/redis.service";
 import { UpdateService } from "./update.service";
 import { InFlightService } from "../in-flight/in-flight.service";
-import type { InFlightItem } from "../in-flight/in-flight.dto";
+import { cutsUnnamedRestore, isRestore, type InFlightItem } from "../in-flight/in-flight.dto";
 import { SHA256_HEX } from "./update-manifest";
 import { UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_STATUS_KEY, mapStatus } from "./update-status";
 import { UpdateRunsService } from "./update-runs.service";
@@ -115,9 +115,10 @@ export class UpdaterService {
   /**
    * `force` updates through work in flight (the caller must already be an instance owner; the controller audits it). Without it, a
    * hub update never starts while a migration, takeover, cutover, move, transfer or cleanup is running: the answer is `held` with the list.
+   * A restore overwrites data, so force alone does not cut one off: `cutRestores` names the ones the caller agreed to lose.
    * `claim` is asked once, when nothing else stands in the way: an update that waited and was taken back meanwhile answers false.
    */
-  async requestUpdate({ actor, auto, force = false, expect, claim }: { actor: string; auto: boolean; force?: boolean; expect?: string; claim?: () => Promise<boolean> }): Promise<UpdateApplyResult> {
+  async requestUpdate({ actor, auto, force = false, cutRestores, expect, claim }: { actor: string; auto: boolean; force?: boolean; cutRestores?: readonly string[]; expect?: string; claim?: () => Promise<boolean> }): Promise<UpdateApplyResult> {
     // Re-verify the signed manifest at apply time — never trust a possibly-stale cache.
     const verified = await this.update.verifyLatestEntry();
     if (verified.status !== "ok") return { status: verified.status, targetVersion: null };
@@ -148,15 +149,17 @@ export class UpdaterService {
     try {
       running = await this.inFlight.list();
     } catch (e) {
-      // Cannot tell what is running: do not update blind. (A forced update goes on: the owner already chose to.)
+      // Cannot tell what is running: do not update blind. (A forced update goes on: the owner already chose to. The restores it would cut off
+      // are known without the database.)
       this.logger.warn(`could not read what is in flight: ${String((e as Error)?.message ?? e)}`);
       if (!force) return { status: "error", targetVersion: latest };
-      running = [];
+      running = await this.inFlight.restoresWithoutDb();
     }
     if (running.length > 0 && !force) return { status: "held", targetVersion: latest, inFlight: running };
-    // a forced update still never cuts a server's switch or a freeze in half: those are named, and the update waits for them
-    const critical = running.filter((i) => i.critical === true);
-    if (critical.length > 0) return { status: "held", targetVersion: latest, inFlight: critical };
+    // a forced update still never cuts a server's switch or a freeze in half (the update waits for them), nor a restore nobody named
+    const holds = (items: InFlightItem[]) => (force ? items.filter((i) => i.critical === true || (isRestore(i) && cutsUnnamedRestore(items, cutRestores))) : items);
+    const kept = holds(running);
+    if (kept.length > 0) return { status: "held", targetVersion: latest, inFlight: kept };
 
     // Nothing is queued for a watcher that has not confirmed it can take the host stack lock (an older updater, or one whose flock
     // does not work): it would update unlocked. It is refreshed first (StackConvergeService) and announces itself when it is ready.
@@ -176,9 +179,9 @@ export class UpdaterService {
     // whichever of the two was second sees the other.
     let late: InFlightItem[] | null;
     try {
-      late = (await this.inFlight.list()).filter((i) => !force || i.critical === true);
+      late = holds(await this.inFlight.list());
     } catch {
-      late = force ? [] : null;
+      late = force ? holds(await this.inFlight.restoresWithoutDb()) : null;
     }
     if (!late || late.length > 0) {
       await this.redis.releaseLease(LOCK_KEY, lockToken);

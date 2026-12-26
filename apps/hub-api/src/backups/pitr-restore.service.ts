@@ -7,12 +7,14 @@ import {
   NotFoundException,
   OnApplicationBootstrap,
   OnModuleDestroy,
+  Optional,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { destinationSecrets } from "./destination";
 import { Database, DbStatus, Restore, RestoreKind, RestoreStatus } from "@prisma/client";
 import { z } from "zod";
 import { PrismaService } from "../prisma/prisma.service";
+import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
@@ -144,6 +146,7 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
     /** Source ids with a start() in progress or a replay running — claimed SYNCHRONOUSLY so a double submit can't
      *  pass the DB check twice while the first request is still listing WAL; shared with the retention prune. */
     private readonly claims: PitrClaimsService,
+    @Optional() private readonly inFlight?: InFlightRegistry,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -274,6 +277,7 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
       if (run.length > MAX_STAGE_SEGMENTS) throw new UnprocessableEntityException("too much WAL to replay in one restore; take a newer base backup first");
       const names = [...run.map((o) => o.name), ...objects.filter((o) => o.name.endsWith(".history")).map((o) => o.name)];
 
+      await this.inFlight?.refuseDuringUpdate([src.serverId]);
       // From here on a row exists: every throw must leave nothing behind.
       const target = await this.databases.createRecoveryTarget(src, { name: input.name, environmentId: input.environmentId }, userId);
       let release: (() => void) | undefined;
@@ -293,6 +297,8 @@ export class PitrRestoreService implements OnApplicationBootstrap, OnModuleDestr
             createdBy: userId,
           },
         });
+        // An update looks for this row after it took its lease, and we ask after writing it: whichever was second sees the other.
+        await this.inFlight?.refuseDuringUpdate([src.serverId]);
         // The retention prune checks for a RUNNING Restore row before each delete, and we check the base after
         // writing ours: whichever side went second sees the other, so a base pruned between the window read
         // and this point is caught here instead of failing minutes later mid-seed.

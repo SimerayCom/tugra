@@ -32,6 +32,7 @@ import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
 import { sweepDatabaseParts } from "./sftp-parts";
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
+import { RestoreCommandsService, RestoreStillOutException, type RestoreEnd } from "./restore-commands.service";
 import { ORPHAN_MS } from "../in-flight/in-flight.service";
 import { checkSummary, finishedSteps, startedSteps, withStep, type DrillStep } from "./drill-steps";
 
@@ -72,7 +73,10 @@ export class BackupRunnerService {
     private readonly alerts: BackupAlertsService,
     private readonly databases: DatabasesService,
     @Optional() private readonly inFlight?: InFlightRegistry,
-  ) {}
+    @Optional() private readonly commands?: RestoreCommandsService,
+  ) {
+    if (commands) commands.late = (id, end) => this.settleLate(id, end);
+  }
 
   /**
    * Run a restore command, recording the attempt + its outcome. A non-zero exit or an offline agent is
@@ -113,8 +117,15 @@ export class BackupRunnerService {
 
     let r: { exitCode: number; output: string };
     try {
-      r = await this.agentWs.sendCommand(db.serverId, command, "backup", commandTimeoutMs(RESTORE_TIMEOUT_MS, opts.deadlineSec), undefined, undefined, { sensitive: true }); // storage credentials and the encryption key
+      const timeoutMs = commandTimeoutMs(RESTORE_TIMEOUT_MS, opts.deadlineSec);
+      // sensitive: storage credentials and the encryption key. A restore test fills a throwaway that goes with this process: it is not followed.
+      r =
+        this.commands && kind !== RestoreKind.VERIFY
+          ? await this.commands.run({ serverId: db.serverId, item: this.asWork(db), restoreId: rec.id, audit: { actor: createdBy, action: auditAction, target: db.id, meta: auditMeta ?? {} } }, command, timeoutMs, true)
+          : await this.agentWs.sendCommand(db.serverId, command, "backup", timeoutMs, undefined, undefined, { sensitive: true });
     } catch (e) {
+      // it may still be writing: the row stays RUNNING, which keeps the data and the backup it reads (as long as any running restore does), and settleLate closes it
+      if (e instanceof RestoreStillOutException) throw e;
       await this.failRestore(rec.id, db, null, e instanceof Error ? e.message : String(e), told("", null));
       await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "FAILED" } });
       throw new ServiceUnavailableException("restore could not run (agent offline)");
@@ -129,6 +140,18 @@ export class BackupRunnerService {
       data: { status: RestoreStatus.SUCCESS, exitCode: 0, note: restoreNote(r.output), completedAt: new Date(), ...told(r.output, 0) },
     });
     await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "SUCCESS" } });
+  }
+
+  /** The outcome of a restore whose caller is gone (the hub restarted, or gave up on the agent). */
+  private async settleLate(id: string, end: RestoreEnd): Promise<void> {
+    const row = await this.prisma.restore.findUnique({ where: { id }, include: { database: true } });
+    if (!row) return;
+    if (end.exitCode === 0) {
+      await this.prisma.restore.updateMany({
+        where: { id, status: RestoreStatus.RUNNING },
+        data: { status: RestoreStatus.SUCCESS, exitCode: 0, note: restoreNote(end.output), completedAt: new Date() },
+      });
+    } else if (row.status === RestoreStatus.RUNNING) await this.failRestore(id, row.database, end.exitCode, end.output);
   }
 
   private async failRestore(id: string, db: Database, exitCode: number | null, output: string, extra: Prisma.RestoreUpdateInput = {}): Promise<void> {

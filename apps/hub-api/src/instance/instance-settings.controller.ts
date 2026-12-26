@@ -199,7 +199,7 @@ export class InstanceSettingsController {
    * then queues the job for the `tugra-updater` sidecar (the hub can't recreate its own container). Returns
    * a typed status; 409 if an update is already running. Progress streams from GET update/stream.
    * While a migration, takeover, cutover, move, transfer or cleanup is running the answer is 409 `migration-active` with the list
-   * (`inFlight`); `force: true` updates anyway (this route is instance-owner only) and the override is audited with that list.
+   * (`inFlight`); `force: true` updates anyway, but cuts a running restore off only when `cutRestores` names its id (this route is instance-owner only) and the override is audited with that list.
    */
   @Post("update")
   @HttpCode(200)
@@ -212,10 +212,10 @@ export class InstanceSettingsController {
       if (wait.status === "started" || wait.status === "waiting") await this.audit.log({ actor: user.userId, action: wait.status === "started" ? "instance_update.apply" : "instance_update.wait", target: "singleton", meta: { to: wait.targetVersion } });
       return wait;
     }
-    const res = await this.updater.requestUpdate({ actor: user.userId, auto: false, force: body.force === true, expect: body.target });
+    const res = await this.updater.requestUpdate({ actor: user.userId, auto: false, force: body.force === true, cutRestores: body.cutRestores, expect: body.target });
     if (res.status === "in-progress") throw new ConflictException("an update is already in progress");
     if (res.status === "held") {
-      throw new ConflictException({ statusCode: 409, message: "work is in flight: a migration, takeover, cutover, move or transfer is running", code: "migration-active", inFlight: res.inFlight ?? [] });
+      throw new ConflictException({ statusCode: 409, message: body.force ? "work is in flight that a forced update does not cut off by itself: a restore must be named in cutRestores, and a server's switch or a freeze must finish" : "work is in flight: a migration, takeover, cutover, move or transfer is running", code: "migration-active", inFlight: res.inFlight ?? [] });
     }
     if (res.status === "started") {
       await this.updateWait.cancel(); // the owner did not wait for it
