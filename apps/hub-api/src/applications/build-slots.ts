@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { BUILD_FLOOR_MIB, BUILD_LIMIT_MAX_MIB } from "../deploy/build-cap";
 
 /**
  * When an image build may start on a server. A build (a Nuxt or Next production build, a `nest build`) easily takes 2-4 GiB and it
@@ -76,6 +77,16 @@ export function admitBuild(i: { needBytes: number; runningNeeds: readonly number
 export function buildLimitOf(server: { maxConcurrentBuilds?: number | null }): number | null {
   const set = server.maxConcurrentBuilds;
   return typeof set === "number" && Number.isInteger(set) && set >= 1 ? Math.min(BUILD_SLOTS_MAX, set) : null;
+}
+
+/** The memory limit (MiB) the operator set for the builds of a server, or null (automatic; also when it cannot be read). */
+export async function loadBuildMemoryLimit(prisma: Pick<Prisma.TransactionClient, "server">, serverId: string): Promise<number | null> {
+  try {
+    const set = (await prisma.server.findUnique({ where: { id: serverId }, select: { buildMemoryLimitMb: true } }))?.buildMemoryLimitMb;
+    return typeof set === "number" && set >= BUILD_FLOOR_MIB ? Math.min(BUILD_LIMIT_MAX_MIB, Math.floor(set)) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The fields of an app that decide whether, and where, its deploy builds an image. */

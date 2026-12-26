@@ -96,6 +96,34 @@ describe("MonitorsService.list scoping", () => {
   });
 });
 
+describe("MonitorsService.update: the warning level", () => {
+  const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue(Role.OWNER) };
+  const disk = (over: object = {}) => ({ ...monitor, type: "METRIC", metric: "DISK", serverId: "s1", thresholdPct: 90, warnPct: 80, warnedAt: new Date(), jobPing: null, ...over });
+  const change = async (row: object, dto: object) => {
+    const update = jest.fn().mockImplementation(async ({ data }) => ({ ...row, ...data }));
+    const prisma = {
+      monitor: { findUnique: jest.fn().mockResolvedValue(row), update },
+      notificationChannel: { findMany: jest.fn().mockResolvedValue([{ id: "c1", teamId: "t1" }]), count: jest.fn().mockResolvedValue(1) },
+      monitorChannel: { deleteMany: jest.fn(), createMany: jest.fn() },
+    } as unknown as PrismaService;
+    await make(prisma, access, { schedule: jest.fn(), unschedule: jest.fn() }).update("u1", "m1", dto);
+    return update.mock.calls[0][0].data;
+  };
+  it("must be below the limit, and only a percent metric has one", async () => {
+    await expect(change(disk(), { warnPct: 90 })).rejects.toThrow(/below the critical level/);
+    await expect(change(disk(), { warnPct: 85, thresholdPct: 85 })).rejects.toThrow(/below the critical level/);
+    await expect(change(disk({ metric: "LOAD5", thresholdPct: null, warnPct: null }), { warnPct: 50 })).rejects.toThrow(/warning level/);
+  });
+  it("starts over when it changes, and stays as it was when it does not", async () => {
+    expect(await change(disk(), { warnPct: 70 })).toMatchObject({ warnPct: 70, warnedAt: null });
+    expect(await change(disk(), { warnPct: null })).toMatchObject({ warnPct: null, warnedAt: null });
+    expect(await change(disk(), { name: "x" })).not.toHaveProperty("warnedAt");
+  });
+  it("goes when someone who does not know of it moves the limit below it", async () => {
+    expect(await change(disk(), { thresholdPct: 75 })).toMatchObject({ thresholdPct: 75, warnPct: null });
+  });
+});
+
 describe("MonitorsService.update", () => {
   it("forbids a non-writer", async () => {
     const prisma = { monitor: { findUnique: jest.fn().mockResolvedValue(monitor) } } as unknown as PrismaService;
@@ -337,7 +365,7 @@ describe("MonitorsService.createForServer / removeForServer", () => {
     const prisma = { monitor: { findFirst, create } } as unknown as PrismaService;
     await make(prisma, {} as TeamAccessService, { schedule }).createForServer(server);
     const data = create.mock.calls[0][0].data;
-    expect(data).toMatchObject({ type: "METRIC", metric: "DISK", thresholdPct: 90, serverId: "s1", teamId: "t1", auto: true });
+    expect(data).toMatchObject({ type: "METRIC", metric: "DISK", thresholdPct: 90, warnPct: 80, serverId: "s1", teamId: "t1", auto: true });
     expect(schedule).toHaveBeenCalledWith("auto-s1", 30);
   });
 

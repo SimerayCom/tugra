@@ -43,7 +43,7 @@ describe("CleanupNow", () => {
     vi.spyOn(api, "cleanupPreview").mockResolvedValue(preview);
     vi.spyOn(api, "cleanupServer").mockReturnValue(new Promise<never>(() => undefined));
     view(server());
-    fireEvent.click(screen.getByRole("button", { name: "Clean now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clean up now" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove and free space" }));
     expect(await screen.findByRole("progressbar", { name: "Cleanup running" })).toBeInTheDocument();
   });
@@ -52,7 +52,7 @@ describe("CleanupNow", () => {
     vi.spyOn(api, "cleanupPreview").mockResolvedValue(preview);
     const clean = vi.spyOn(api, "cleanupServer").mockResolvedValue({ ok: true, reclaimed: "2GB", output: "" });
     view(server());
-    fireEvent.click(screen.getByRole("button", { name: "Clean now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clean up now" }));
     expect(await screen.findByText("Expected to free about 2.0 GiB")).toBeInTheDocument();
     expect(screen.getByText("size not known")).toBeInTheDocument();
     expect(clean).not.toHaveBeenCalled();
@@ -63,7 +63,7 @@ describe("CleanupNow", () => {
   it("a list shown before the settings changed is taken away", async () => {
     vi.spyOn(api, "cleanupPreview").mockResolvedValue(preview);
     const shown = view(server({ cleanupVolumes: false }));
-    fireEvent.click(screen.getByRole("button", { name: "Clean now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clean up now" }));
     expect(await screen.findByRole("button", { name: "Remove and free space" })).toBeInTheDocument();
     shown.rerender(tree(server({ cleanupVolumes: true }), shown.client));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Remove and free space" })).toBeNull());
@@ -73,7 +73,7 @@ describe("CleanupNow", () => {
     vi.spyOn(api, "cleanupPreview").mockRejectedValue(new Error("timed out"));
     const clean = vi.spyOn(api, "cleanupServer").mockResolvedValue({ ok: true, reclaimed: "2GB", output: "" });
     view(server());
-    fireEvent.click(screen.getByRole("button", { name: "Clean now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clean up now" }));
     fireEvent.click(await screen.findByRole("button", { name: "Clean without the list" }));
     await waitFor(() => expect(clean).toHaveBeenCalledWith("s1"));
   });
@@ -99,6 +99,6 @@ describe("CleanupNow", () => {
 
   it("does nothing while the agent is offline", () => {
     view(server({ status: "OFFLINE" }));
-    expect((screen.getByRole("button", { name: "Clean now" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Clean up now" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

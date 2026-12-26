@@ -501,6 +501,7 @@ model Server {
   cleanupCron              String? // optional 5-field cron; when set, overrides cleanupIntervalHours
   cleanupThresholdPct      Int? // disk usage % at/above which a cleanup ALSO runs (extra trigger on top of the schedule, at most hourly)
   maxConcurrentBuilds      Int? // image builds this server runs at once; null = automatic (one per 6 GiB of RAM, 1..4). Extra builds wait QUEUED
+  buildMemoryLimitMb       Int? // the most memory (MiB) its image builds may use together; null = automatic, what is free (deploy/build-cap.ts)
   cleanupExplicit          Boolean                   @default(false) // true once an operator saved a cleanup config (UI/API/bulk): the default-on backfill never overrides an explicit choice
   description              String? // free-text operator note shown on the server page
   timezone                 String? // IANA tz (e.g. Europe/Istanbul); applied to the cleanup cron schedule
@@ -1115,6 +1116,8 @@ model Monitor {
   serverId       String? // METRIC: which server's metrics to watch
   metric         String? // METRIC: DISK | CPU | MEM | LOAD1 | LOAD5 | LOAD15 | TEMP | NET
   thresholdPct   Int? // METRIC (DISK/CPU/MEM): alarm when usage >= this %
+  warnPct        Int? // METRIC (DISK/CPU/MEM): warn once when usage reaches this %, below thresholdPct; the monitor stays UP. null = no warning
+  warnedAt       DateTime? // when that warning was sent; cleared when usage is back under warnPct
   thresholdValue Float? // METRIC (LOAD*, TEMP in °C, NET in MB/s): alarm when the reading >= this
   intervalSec    Int                 @default(30)
   retries        Int                 @default(1)

@@ -9,6 +9,8 @@ import { isJobPing } from "./job-ping";
 import { DEFAULT_RECOVERY_CHECKS, nextState, type Transition } from "./transition";
 
 const MAX_COMMIT_ATTEMPTS = 5;
+/** Usage has to fall this many points under warnPct before the warning is over: a disk at the line must not warn again and again. */
+const WARN_CLEAR_PCT = 2;
 
 /**
  * The columns a probe's verdict depends on (what is checked, against which limit, how). A result is recorded only while the
@@ -229,6 +231,7 @@ export class MonitorRunnerService {
     if (isJobPing(m)) return { status: m.status, ms: 0, msg: "", important: false };
 
     let r;
+    let usedPct: number | null = null; // METRIC (percent kinds): what a fresh sample says, rounded as the check compares it
     let sampleTs: Date | null = null; // METRIC: the agent's time of the sample judged (one sample is one piece of evidence)
     if (m.type === "METRIC") {
       const now = Date.now();
@@ -291,6 +294,10 @@ export class MonitorRunnerService {
         }
       }
       sampleTs = row?.ts ?? null;
+      if (row && sample && isPctMetric(kind) && now - row.ts.getTime() <= maxAgeMs) {
+        const v = readingOf(kind, sample);
+        if (v != null && Number.isFinite(v)) usedPct = Math.round(v);
+      }
       r = metricCheckResult(kind, sample, limit, {
         ts: row?.ts,
         now,
@@ -326,6 +333,7 @@ export class MonitorRunnerService {
       teamId: m.teamId,
     };
     await this.announce(m.id, committed, ctx);
+    if (usedPct !== null) await this.warn(m.id, usedPct, committed.t.status, ctx).catch(() => undefined); // tried again at the next check
     return { status: committed.t.status, ms: r.ms, msg: r.msg, important: committed.t.important, cause: r.cause ?? null };
   }
 
@@ -372,6 +380,29 @@ export class MonitorRunnerService {
     } else if (pendingBefore) {
       await this.retryPending(monitorId, pendingBefore, t.status, ctx);
     }
+  }
+
+  /**
+   * The first limit of a percent monitor (warnPct): told once when usage reaches it, and once more when usage is clearly back under it
+   * (an incident tool closes on that). At the second limit the outage alert says it, so the warning only counts as given. `warnedAt` is
+   * claimed before the alert is sent, so two checks never send two; one that no channel took is given back for the next check, and with
+   * nobody to tell it is not claimed at all: the first channel the monitor gets hears it.
+   */
+  private async warn(monitorId: string, usedPct: number, status: MonitorStatus, ctx: Record<string, unknown>): Promise<void> {
+    const m = await this.prisma.monitor.findUnique({ where: { id: monitorId }, select: { metric: true, warnPct: true, warnedAt: true, thresholdPct: true, enabled: true, channels: { where: { channel: { enabled: true } }, select: { channelId: true }, take: 1 } } });
+    if (!m || m.warnPct == null || !m.enabled) return;
+    const over = usedPct >= m.warnPct;
+    if (over ? m.warnedAt !== null : m.warnedAt === null || usedPct > m.warnPct - WARN_CLEAR_PCT) return;
+    if (over && !m.channels.length) return;
+    const at = over ? new Date() : null;
+    const { count } = await this.prisma.monitor.updateMany({ where: { id: monitorId, warnPct: m.warnPct, warnedAt: m.warnedAt }, data: { warnedAt: at } });
+    if (count === 0 || (over && m.thresholdPct != null && usedPct >= m.thresholdPct) || status === "DOWN") return;
+    const said = { ...ctx, status: over ? "WARNING" : "UP", metric: m.metric, warnPct: m.warnPct, thresholdPct: m.thresholdPct, usedPct };
+    let told = 0;
+    const track = { onHanded: async () => void told++ };
+    let failed = await this.notifications.fireForMonitorAccepted(monitorId, said, {}, track).catch(() => null);
+    if (failed?.length) failed = await this.notifications.fireForMonitorAccepted(monitorId, said, { only: failed }, track).catch(() => failed);
+    if (told === 0 && (failed === null || failed.length)) await this.prisma.monitor.updateMany({ where: { id: monitorId, warnedAt: at }, data: { warnedAt: m.warnedAt } });
   }
 
   /**

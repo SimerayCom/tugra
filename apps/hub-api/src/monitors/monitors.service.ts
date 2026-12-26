@@ -27,6 +27,15 @@ import type { CreateMonitorInput, UpdateMonitorInput } from "./dto";
 
 /** Default alarm threshold for the auto disk monitor created on server enroll (usage ≥ this % → DOWN). */
 const DEFAULT_DISK_THRESHOLD_PCT = 90;
+/** The auto disk monitor warns this early (its warnPct). */
+const DEFAULT_DISK_WARN_PCT = 80;
+
+/** A warning only makes sense on a percent metric and below the limit. */
+function assertWarning(metric: string | null | undefined, warnPct: number | null | undefined, thresholdPct: number | null | undefined): void {
+  if (warnPct == null) return;
+  if (!isPctMetric(metric)) throw new BadRequestException("only a disk, CPU or memory monitor has a warning level");
+  if (thresholdPct != null && warnPct >= thresholdPct) throw new BadRequestException("the warning level must be below the critical level");
+}
 
 export const MonitorViewSchema = z.object({
   id: z.string(),
@@ -36,6 +45,7 @@ export const MonitorViewSchema = z.object({
   serverId: z.string().nullable(),
   metric: z.string().nullable(),
   thresholdPct: z.number().nullable(),
+  warnPct: z.number().nullable(), // DISK/CPU/MEM: usage from which a warning is sent; the monitor stays UP until thresholdPct
   thresholdValue: z.number().nullable(),
   status: z.nativeEnum(MonitorStatus),
   intervalSec: z.number(),
@@ -157,6 +167,7 @@ export class MonitorsService implements OnApplicationBootstrap {
     await this.access.requirePermission(userId, dto.teamId, 'monitors');
     if (dto.type === "HEARTBEAT") return this.createJob(userId, dto);
     await this.assertTeamOwnsTargets(dto.teamId, dto.serverId, dto.channelIds);
+    assertWarning(dto.metric, dto.warnPct, dto.thresholdPct);
     const m = await this.prisma.monitor.create({
       data: {
         name: dto.name,
@@ -165,6 +176,7 @@ export class MonitorsService implements OnApplicationBootstrap {
         serverId: dto.serverId ?? null,
         metric: dto.metric ?? null,
         thresholdPct: dto.thresholdPct ?? null,
+        warnPct: dto.warnPct ?? null,
         thresholdValue: dto.thresholdValue ?? null,
         teamId: dto.teamId,
         intervalSec: dto.intervalSec ?? 30,
@@ -365,6 +377,13 @@ export class MonitorsService implements OnApplicationBootstrap {
       if (dto.thresholdPct !== undefined && !isPctMetric(m.metric)) throw new BadRequestException("this metric uses thresholdValue");
       if (dto.thresholdValue !== undefined && isPctMetric(m.metric)) throw new BadRequestException("this metric uses thresholdPct");
     }
+    const thresholdPct = dto.thresholdPct ?? m.thresholdPct;
+    assertWarning(m.metric, dto.warnPct, thresholdPct);
+    // a limit moved to or below the warning by someone who did not speak of the warning leaves no room for it
+    const kept = m.warnPct != null && thresholdPct != null && m.warnPct >= thresholdPct ? null : m.warnPct;
+    const warnPct = dto.warnPct === undefined ? kept : dto.warnPct;
+    // A new level starts over: a disk that is already past it is said at the next check.
+    const warnAgain = (warnPct ?? null) !== (m.warnPct ?? null);
     if (dto.target !== undefined) {
       if (m.type === "METRIC") throw new BadRequestException("a metric monitor has no address; it watches its server");
       if (m.auto && m.appId) {
@@ -383,6 +402,8 @@ export class MonitorsService implements OnApplicationBootstrap {
         timeoutMs: dto.timeoutMs ?? undefined,
         resendEvery: dto.resendEvery ?? undefined,
         thresholdPct: dto.thresholdPct ?? undefined,
+        warnPct,
+        ...(warnAgain ? { warnedAt: null } : {}),
         thresholdValue: dto.thresholdValue ?? undefined,
         enabled: dto.enabled ?? undefined,
         ...this.optionColumns(dto, m.httpOptionsEnc),
@@ -614,6 +635,7 @@ export class MonitorsService implements OnApplicationBootstrap {
         serverId: server.id,
         metric: "DISK",
         thresholdPct: DEFAULT_DISK_THRESHOLD_PCT,
+        warnPct: DEFAULT_DISK_WARN_PCT,
         teamId: server.teamId,
         auto: true,
       },
@@ -705,6 +727,7 @@ export class MonitorsService implements OnApplicationBootstrap {
       serverId: m.serverId,
       metric: isJobPing(m) ? null : m.metric,
       thresholdPct: m.thresholdPct,
+      warnPct: m.warnPct ?? null,
       thresholdValue: m.thresholdValue,
       status: m.status,
       intervalSec: m.intervalSec,

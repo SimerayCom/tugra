@@ -128,6 +128,7 @@ export const ServerViewSchema = z.object({
   cleanupJournalKeepMb: z.number().int().nullable(),
   cleanupImagesKeep: z.number().int().nullable(),
   maxConcurrentBuilds: z.number().int().nullable(), // the operator's upper limit of builds at once (null = automatic, by free memory)
+  buildMemoryLimitMb: z.number().int().nullable(), // the most memory (MiB) its builds may use together (null = automatic, what is free)
   description: z.string().nullable(),
   timezone: z.string().nullable(),
   lastCleanupAt: z.date().nullable(),
@@ -616,12 +617,12 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Set the upper limit of image builds the server runs at once (null = automatic: by free memory, build-slots.ts). Builds over it wait QUEUED. */
-  async setBuildSlots(userId: string, id: string, maxConcurrentBuilds: number | null): Promise<void> {
+  async setBuildLimits(userId: string, id: string, limits: { maxConcurrentBuilds?: number | null; buildMemoryLimitMb?: number | null }): Promise<void> {
     const server = await this.prisma.server.findUnique({ where: { id } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "servers:manage");
-    await this.prisma.server.update({ where: { id }, data: { maxConcurrentBuilds } });
-    await this.audit.log({ actor: userId, action: "server.builds.update", target: id, meta: { maxConcurrentBuilds } });
+    await this.prisma.server.update({ where: { id }, data: limits });
+    await this.audit.log({ actor: userId, action: "server.builds.update", target: id, meta: limits });
   }
 
   /** Protect a server from fleet-wide operations (bulk commands, fleet OS updates, scheduled and disk-triggered cleanup, agent rollouts)
@@ -1247,6 +1248,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       cleanupJournalKeepMb?: number | null;
       cleanupImagesKeep?: number | null;
       maxConcurrentBuilds?: number | null;
+      buildMemoryLimitMb?: number | null;
       description?: string | null;
       timezone?: string | null;
       lastCleanupAt?: Date | null;
@@ -1313,6 +1315,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       cleanupJournalKeepMb: s.cleanupJournalKeepMb ?? null,
       cleanupImagesKeep: s.cleanupImagesKeep ?? null,
       maxConcurrentBuilds: s.maxConcurrentBuilds ?? null,
+      buildMemoryLimitMb: s.buildMemoryLimitMb ?? null,
       description: s.description ?? null,
       timezone: s.timezone ?? null,
       lastCleanupAt: s.lastCleanupAt ?? null,

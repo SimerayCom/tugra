@@ -101,6 +101,8 @@ export interface AppSpec {
   markNonce?: string | null;
   /** The disk a build of this app needs (twice its last image, at least 5 GiB; build-cap.ts). Unset → the default. Never persisted. */
   buildDiskNeedBytes?: number | null;
+  /** The operator's memory limit (MiB) for builds on the server this one runs on (build-cap.ts). Unset → automatic. Never persisted. */
+  buildMemoryLimitMb?: number | null;
   /** Init + update git submodules after clone/pin. undefined/false -> none (byte-identical). */
   gitSubmodules?: boolean;
   /** true -> install-check + `git lfs pull`; false -> GIT_LFS_SKIP_SMUDGE=1 (deterministic); undefined -> untouched. */
@@ -1577,7 +1579,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...(ip ? [] : dockerfileInCloneSteps(srcDf, bd)),
         ...argWrite,
         ...ignoreWrite,
-        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id), undefined, app.buildMemoryLimitMb),
         ...stepMark(app.markNonce, "build"),
         privateImageBuild(`docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}${hasHidden ? SECRET_ARG_FLAGS : ""}${cacheNs}-t ${tag} -f ${dfFlag} ${baseW}`, {
           appId: app.id,
@@ -1613,7 +1615,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir, [...argKeysOf(flags), ...(commitBuild ? ["SOURCE_COMMIT"] : [])])))} | base64 -d > ${genDockerfile}`,
         `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${genNginx}`,
         ...(mounted ? [...secretsDirPrelude(), ...secretMountSteps(`${base}/Dockerfile.tugra`, mounted, [], hidden, { firstStageOnly: true })] : []),
-        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id), undefined, app.buildMemoryLimitMb),
         ...stepMark(app.markNonce, "build"),
         `docker build $TUGRA_CGP${nc}${flags}${app.buildCommand ? commitArg : ""}${mounted ? SECRET_ARG_FLAGS : ""}${cacheNs}-t ${tag} -f ${mounted ? shq(mounted) : genDockerfile} ${baseW}${buildFailedTail(mounted ? `rm -f ${shq(mounted)}` : "")}`,
         ...(mounted ? [`rm -f ${shq(mounted)}`, 'rm -f "$sd"/ba_*'] : []),

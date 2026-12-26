@@ -9,6 +9,7 @@ import {
   buildLimitOf,
   buildNeedBytes,
   freeMemoryOf,
+  loadBuildMemoryLimit,
   runningBuildsWhere,
   takesBuildSlot,
 } from "./build-slots";
@@ -75,6 +76,12 @@ describe("build admission", () => {
     expect(buildHostOf({ source: "GIT", serverId: "s1" })).toBe("s1");
     expect(buildHostOf({ source: "GIT", serverId: "s1", buildServerId: "b1" })).toBe("b1");
     expect(buildHostOf({ source: "COMPOSE", gitUrl: "https://x/y.git", serverId: "s1" })).toBe("s1");
+  });
+
+  it("reads the operator's memory limit; one that is absent, too small or unreadable means automatic, never a failed deploy", async () => {
+    const of = (r: unknown) => loadBuildMemoryLimit({ server: { findUnique: async () => r } } as never, "s1");
+    expect(await Promise.all([of({ buildMemoryLimitMb: 2048 }), of({ buildMemoryLimitMb: null }), of(null), of({ buildMemoryLimitMb: 100 })])).toEqual([2048, null, null, null]);
+    expect(await loadBuildMemoryLimit({ server: { findUnique: async () => Promise.reject(new Error("db")) } } as never, "s1")).toBeNull();
   });
 
   it("has no build host for an image app, a stored compose stack or a swarm app", () => {

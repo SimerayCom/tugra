@@ -145,6 +145,7 @@ const REGISTRY: Record<string, EventTemplate> = {
   coolify_start_blocked: coolifyGuardTemplate,
   monitor_up: monitorTemplate,
   monitor_down: monitorTemplate,
+  monitor_warning: monitorTemplate,
   rollout_halted: rolloutTemplate,
   rollout_completed: rolloutTemplate,
   rollout_rolled_back: rolloutTemplate,

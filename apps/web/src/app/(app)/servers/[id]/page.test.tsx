@@ -353,7 +353,7 @@ describe("server detail feedback", () => {
     const clean = vi.fn(async () => ({ ok: true, reclaimed: "0B", output: "" }));
     stubs.fns.cleanupServer = clean;
     mount();
-    const btn = (await screen.findByRole("button", { name: "Clean now" })) as HTMLButtonElement;
+    const btn = (await screen.findByRole("button", { name: "Clean up now" })) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     expect(btn.getAttribute("title")).toMatch(/agent is offline/);
     fireEvent.click(btn);
@@ -947,7 +947,7 @@ describe("docker cleanup card (default-on, what it does and does not delete)", (
     mount();
     const text = await stateText();
     expect(text).toContain("Automatic cleanup is off");
-    expect(text).toContain("Nothing is pruned on this server unless you press “Clean now”");
+    expect(text).toContain("Nothing is pruned on this server unless you press “Clean up now”");
     expect(text).not.toContain("Runs on schedule");
   });
 

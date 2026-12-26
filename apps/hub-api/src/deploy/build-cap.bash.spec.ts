@@ -357,6 +357,20 @@ d("build guard (real bash + stub docker)", () => {
     expect(buildCgroupName("carry-CMX1.ab")).toBe("bcarrycmx1ab");
   });
 
+  it("the operator's memory limit lowers the cap, never raises it, and leaves the script as it was when there is none", () => {
+    const cap = (limit: number | null, freeMib: number) => {
+      const lines = buildGuardHostScript(limit).split("\n").filter((l) => l.startsWith("max=") || l.startsWith('[ "$max"'));
+      return Number(spawnSync("bash", ["-c", [`avail=${freeMib * 1048576}; cur=0`, ...lines, 'echo "$((max / 1048576))"'].join("\n")], { encoding: "utf8" }).stdout);
+    };
+    expect([cap(null, 8000), cap(2048, 8000), cap(16_384, 8000), cap(2048, 1500), cap(768, 8000), cap(2048, 100)]).toEqual([7680, 2048, 7680, 1180, 768, 768]);
+    expect(buildGuardHostScript(null)).toBe(buildGuardHostScript());
+    for (const bad of [0, 767, -1, Number.NaN, 2 ** 40]) expect(() => buildGuardHostScript(bad)).toThrow(/invalid memory limit/);
+    const base = { id: "app1", name: "web", image: null, port: 3000, env: {}, domain: null, source: "GIT", gitUrl: "https://g/x.git", gitBranch: "main" } as unknown as AppSpec;
+    const df = (over: object) => buildRunScript({ ...base, buildType: "DOCKERFILE", ...over } as AppSpec, "v1");
+    expect(df({ buildMemoryLimitMb: null })).toBe(df({}));
+    expect(df({ buildMemoryLimitMb: 2048 })).not.toBe(df({}));
+  });
+
   it("a Dockerfile build and a static build pass the flag to docker build and measure after it", () => {
     const base = { id: "app1", name: "web", image: null, port: 3000, env: {}, domain: null, source: "GIT", gitUrl: "https://g/x.git", gitBranch: "main" } as unknown as AppSpec;
     const df = buildRunScript({ ...base, buildType: "DOCKERFILE", buildDiskNeedBytes: 7 * GIB } as AppSpec, "v1");

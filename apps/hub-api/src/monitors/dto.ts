@@ -64,6 +64,8 @@ export const CreateMonitorSchema = z
     serverId: z.string().min(1).optional(),
     metric: z.enum(METRIC_KINDS).optional(),
     thresholdPct: z.number().int().min(1).max(100).optional(),
+    /** DISK/CPU/MEM: warn once when usage reaches this %, before the limit. */
+    warnPct: z.number().int().min(1).max(99).nullable().optional(),
     /** Limit for the absolute-unit kinds: load average, temperature in °C, bandwidth in MB/s. */
     thresholdValue: z.number().positive().max(100_000).optional(),
     teamId: z.string().min(1),
@@ -105,6 +107,8 @@ export const UpdateMonitorSchema = z.object({
   resendEvery: z.number().int().min(0).optional(),
   /** New limit of a metric monitor: thresholdPct for DISK/CPU/MEM, thresholdValue for the rest. */
   thresholdPct: z.number().int().min(1).max(100).optional(),
+  /** DISK/CPU/MEM: warn once when usage reaches this %, before the limit; null = no warning. */
+  warnPct: z.number().int().min(1).max(99).nullable().optional(),
   thresholdValue: z.number().positive().max(100_000).optional(),
   enabled: z.boolean().optional(),
   channelIds: z.array(z.string()).optional(),

@@ -21,8 +21,12 @@ export function eventFamily(type: string): string {
   return parts.length > 1 ? parts.slice(0, -1).join("_") : type;
 }
 
-/** Correlation key linking a failure to its recovery ("monitor:<id>"), or undefined when the event has no entity. */
+/**
+ * Correlation key linking a failure to its recovery ("monitor:<id>"), or undefined when the event has no entity. The early warning of a
+ * monitor and its end have a key of their own: folded into the outage's, a critical alert would join a warning someone already acknowledged.
+ */
 export function incidentKey(type: string, ctx: Record<string, unknown>): string | undefined {
   const entity = entityKey(ctx);
-  return entity ? `${eventFamily(type)}:${entity}` : undefined;
+  const family = type === "monitor_warning" || (type === "monitor_up" && ctx.warnPct != null) ? "monitor_warning" : eventFamily(type);
+  return entity ? `${family}:${entity}` : undefined;
 }

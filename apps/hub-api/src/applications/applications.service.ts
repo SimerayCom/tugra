@@ -216,7 +216,7 @@ import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow
 import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
 import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../deploy/failure-reason";
-import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
+import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, loadBuildMemoryLimit, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
 import { MOVE_TIMEOUTS } from "../app-moves/app-move-scripts";
@@ -1591,6 +1591,7 @@ export class ApplicationsService {
     this.assertStoredCustomLabels(app);
     const spec = this.toSpec(app);
     spec.markNonce = randomBytes(16).toString("hex"); // its own build cgroup: two early builds never share the `prebuild` version's
+    spec.buildMemoryLimitMb = await loadBuildMemoryLimit(this.prisma, app.serverId);
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);
     spec.buildCacheSalt = this.buildCacheSalt(app.id);
@@ -1688,6 +1689,8 @@ export class ApplicationsService {
     if (o.markNonce) spec.markNonce = o.markNonce;
     // The disk the build guard asks for: twice this app's last image (build-cap.ts). Read here, not in toSpec (one query per deploy).
     if (o.dispatch && !isCompose && app.source === "GIT") spec.buildDiskNeedBytes = await this.buildDiskNeed(app.id);
+    const buildHost = o.dispatch && !isCompose ? buildHostOf(app) : null; // a swarm app's is known at deploy time only (swarm-deploy.service.ts)
+    if (buildHost) spec.buildMemoryLimitMb = await loadBuildMemoryLimit(this.prisma, buildHost);
     // App move: build the commit the app ran before the move, never the branch head (per-deploy; the app row is untouched).
     if (o.moveBuild) {
       spec.gitCommit = o.moveBuild.sha;
@@ -2605,13 +2608,14 @@ export class ApplicationsService {
     return { git: true, pin, prebuild: !!pin && movePrebuildEligible(app) };
   }
 
-  /** The command that builds the app's image on the TARGET without starting it (run before the source is stopped; the
+  /** The command that builds the app's image on the TARGET (`hostId`) without starting it (run before the source is stopped; the
    *  app row still names the source). Same spec as a real deploy's build (env, build args and secrets, git credentials) at
    *  the pinned commit, tagged `tugra_<id>:mv<moveId>`, never pushed. The later move deploy retags it. */
-  async moveBuildScript(app: Application, moveId: string, pin: MovePin, version: string = movePrebuildVersion(moveId)): Promise<{ script: string; timeoutMs: number; nonce: string }> {
+  async moveBuildScript(app: Application, moveId: string, pin: MovePin, version: string = movePrebuildVersion(moveId), hostId?: string): Promise<{ script: string; timeoutMs: number; nonce: string }> {
     if (!movePrebuildEligible(app)) throw new BadRequestException("this app is not built on its deploy server");
     const spec = this.toSpec(app);
     spec.markNonce = randomBytes(16).toString("hex"); // every build invocation, a retry of a move's prebuild included, has its own markers and cgroup
+    if (hostId) spec.buildMemoryLimitMb = await loadBuildMemoryLimit(this.prisma, hostId);
     spec.gitCommit = pin.sha;
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);

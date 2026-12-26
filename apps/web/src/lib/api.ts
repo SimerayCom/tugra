@@ -210,6 +210,7 @@ import type {
   DiskUsage,
   CleanupPreview,
   GpuReport,
+  ServerEvent,
   ScanView,
   Pm2MoveChoice,
   Pm2MoveJob,
@@ -1286,6 +1287,9 @@ export const api = {
   diskUsage(id: string) {
     return apiFetch<DiskUsage>(`/servers/${id}/disk-usage`);
   },
+  getServerEvents(id: string) {
+    return apiFetch<ServerEvent[]>(`/servers/${id}/events`);
+  },
   getServerGpus(id: string) {
     return apiFetch<GpuReport>(`/servers/${id}/gpus`);
   },
@@ -1707,6 +1711,7 @@ export const api = {
     serverId?: string;
     metric?: "DISK" | "CPU" | "MEM" | "LOAD1" | "LOAD5" | "LOAD15" | "TEMP" | "NET";
     thresholdPct?: number;
+    warnPct?: number | null;
     thresholdValue?: number;
     everySec?: number;
     cron?: string;
@@ -1735,6 +1740,7 @@ export const api = {
       timeoutMs?: number;
       resendEvery?: number;
       thresholdPct?: number;
+      warnPct?: number | null;
       thresholdValue?: number;
       everySec?: number;
       cron?: string;
@@ -2623,6 +2629,9 @@ export const api = {
   },
   setServerBuildSlots(id: string, maxConcurrentBuilds: number | null) {
     return apiFetch<{ ok: true }>(`/servers/${id}/builds`, { method: "PUT", body: JSON.stringify({ maxConcurrentBuilds }) });
+  },
+  setServerBuildMemory(id: string, buildMemoryLimitMb: number | null) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/builds`, { method: "PUT", body: JSON.stringify({ buildMemoryLimitMb }) });
   },
   // Move a server to another team. The teams it may go to, a dry run (blockers + links that get dropped), the move
   // itself (409 `server_transfer_blocked` when resources of the old team are still on it) and the bulk form (one

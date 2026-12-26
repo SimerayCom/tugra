@@ -9,8 +9,9 @@ import { api } from "../../../../lib/api";
 import { filterAudit } from "../../../../lib/audit";
 import { ErrorState } from "../../../../components/error-state";
 import { installPhase } from "../../../../lib/server-install";
+import { useScrollToHash } from "../../../../hooks/useScrollToHash";
 import { useTabState } from "../../../../hooks/useTabState";
-import { CleanupNow } from "../../../../components/cleanup-now";
+import { DiskMemoryCard } from "../../../../components/disk-memory-card";
 import { CopyBtn } from "../../../../components/copy-row";
 import { InstallTransportNote } from "../../../../components/install-transport-note";
 import { useConfirm } from "../../../../components/confirm";
@@ -113,6 +114,7 @@ export default function ServerDetailPage() {
     { key: "activity", label: t("servers.tabActivity"), icon: ScrollText },
   ];
   const [tab, setTab] = useTabState("overview", tabDefs.map((d) => d.key));
+  useScrollToHash("cleanup-", tab === "maintenance"); // `#cleanup-disk`: the way here from a deploy that found the disk full
   // Push live samples into the metrics cache while the overview gauges or the live monitoring charts
   // are on screen (both read ["metrics", id]). The overview gauges are always live, so the stream runs
   // there regardless of the monitoring range; on the monitoring tab it only runs in live mode, since
@@ -357,6 +359,7 @@ export default function ServerDetailPage() {
 
       {tab === "maintenance" && (
         <>
+          <DiskMemoryCard server={server} nowMs={Date.now()} />
           <TagsCard tags={server.tags} canWrite={server.canWrite} onSave={(next) => tags.mutate(next)} saving={tags.isPending} />
           <ServerRebootCard id={id} serverName={server.name} canWrite={server.canWrite} online={server.status === "ONLINE"} />
           <ServerOobCard id={id} serverName={server.name} />
@@ -1264,7 +1267,7 @@ function BuildSlotsCard({ id, server }: { id: string; server: ServerView }) {
             <option key={n} value={String(n)}>{t("servers.buildsInForce", { n })}</option>
           ))}
         </select>
-        <Btn onClick={() => save.mutate()} disabled={save.isPending || value === current}>{t("servers.save")}</Btn>
+        <Btn variant="ghost" onClick={() => save.mutate()} disabled={save.isPending || value === current}>{t("servers.save")}</Btn>
       </div>
       <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.buildsHint")}</p>
     </SectionCard>
@@ -1300,8 +1303,6 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
     qc.invalidateQueries({ queryKey: ["server-disk-usage", id] });
     qc.invalidateQueries({ queryKey: ["metrics", id] }); // the disk gauge reads metrics — refresh after a prune
   };
-  // Read-only disk-usage breakdown so the operator can see WHAT is filling the disk; refreshed after a clean.
-  const diskUsage = useQuery({ queryKey: ["server-disk-usage", id], queryFn: () => api.diskUsage(id), staleTime: 30_000, retry: false });
   const save = useMutation({
     // A cron expression (when given) overrides the plain interval server-side; blank clears it. thresholdPct
     // (when set) is an extra trigger: a cleanup also runs when disk usage reaches it; blank clears it.
@@ -1318,10 +1319,8 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
   const diskPart = server.cleanupThresholdPct != null ? t("servers.cleanupRunsAtDisk", { pct: server.cleanupThresholdPct }) : t("servers.cleanupRunsNoDisk");
 
   return (
-    <Card id="cleanup-card" style={{ padding: 16, marginTop: 20 }}>
+    <Card id="cleanup-card" style={{ padding: 16, marginTop: 20, scrollMarginTop: 72 }}>
       <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 8 }}>{t("servers.cleanup")}</div>
-      {/* a cleanup runs on the server; the settings below are the hub's and stay editable while the agent is away */}
-      <CleanupNow server={server} />
       <div role="status" data-testid="cleanup-state" style={{ margin: "0 0 12px", fontSize: 12, color: "var(--c-tx2)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, color: server.cleanupEnabled ? "var(--c-g, var(--c-tx))" : "var(--c-tx)" }}>
           <span aria-hidden style={{ width: 8, height: 8, borderRadius: "50%", background: server.cleanupEnabled ? "var(--c-g, currentColor)" : "var(--c-tx3)" }} />
@@ -1337,20 +1336,6 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 4px" }}>{t("servers.cleanupDesc")}</p>
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 4px" }}>{t("servers.cleanupKeeps")}</p>
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("servers.cleanupDefaults")}</p>
-      {diskUsage.data && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 16, margin: "0 0 12px", fontSize: 12, color: "var(--c-tx2)" }}>
-          {(["diskImages", "diskContainers", "diskVolumes", "diskBuildCache"] as const).map((label, i) => {
-            const row = [diskUsage.data!.images, diskUsage.data!.containers, diskUsage.data!.volumes, diskUsage.data!.buildCache][i];
-            return (
-              <div key={label}>
-                <span style={{ color: "var(--c-tx3)" }}>{t(`servers.${label}`)}:</span> {row.size}
-                {row.reclaimable && row.reclaimable !== "0B" ? ` (${row.reclaimable} ${t("servers.diskReclaimable")})` : ""}
-              </div>
-            );
-          })}
-        </div>
-      )}
-      {diskUsage.isError && <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("servers.diskUnavailable")}</div>}
       <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
           <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />

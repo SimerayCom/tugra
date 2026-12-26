@@ -1,4 +1,8 @@
-import { buildCleanupScript, buildDiskUsageScript, buildJournalVacuumScript, parseDiskUsage, RETAG_RUNNING_IMAGES } from "./cleanup-script";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildCleanupScript, buildDiskUsageScript, buildJournalVacuumScript, buildLogsUsageScript, parseDiskUsage, parseLogsUsage, RETAG_RUNNING_IMAGES } from "./cleanup-script";
 
 describe("disk usage", () => {
   it("buildDiskUsageScript asks docker for one JSON object per line (no user input)", () => {
@@ -120,5 +124,30 @@ describe("host.journal-vacuum: the agent's catalog operation (protocol v3)", () 
     expect(cs.journalVacuumArgs(null)).toEqual({ keepMb: "500" });
     expect(cs.journalVacuumArgs(10)).toEqual({ keepMb: "50" });
     expect(cs.journalVacuumArgs(99999)).toEqual({ keepMb: "20000" });
+  });
+});
+
+describe("what the logs of a server take", () => {
+  const run = (root: string) => {
+    const bin = mkdtempSync(join(tmpdir(), "logs-bin-"));
+    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho ${root}\n`);
+    chmodSync(join(bin, "docker"), 0o755);
+    return spawnSync("sh", ["-c", buildLogsUsageScript()], { env: { PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" }).stdout;
+  };
+  it("adds up the container logs, rotated ones too, and leaves other files out", () => {
+    const root = mkdtempSync(join(tmpdir(), "logs-root-"));
+    const dir = join(root, "containers", "abc");
+    mkdirSync(dir, { recursive: true });
+    const before = parseLogsUsage(run(root))!; // this machine's own journal, when it has one
+    writeFileSync(join(dir, "abc-json.log"), Buffer.alloc(300 * 1024, 1));
+    writeFileSync(join(dir, "abc-json.log.1"), Buffer.alloc(200 * 1024, 1));
+    writeFileSync(join(dir, "config.v2.json"), Buffer.alloc(900 * 1024, 1));
+    const added = (parseLogsUsage(run(root))! - before) / 1024;
+    expect(added).toBeGreaterThanOrEqual(500);
+    expect(added).toBeLessThan(600);
+  });
+  it("a server whose containers directory is not there is not measured", () => {
+    expect(parseLogsUsage(run("/nowhere"))).toBeNull();
+    expect(parseLogsUsage("sh: awk: not found\nTUGRA_LOGS kb=\n")).toBeNull();
   });
 });

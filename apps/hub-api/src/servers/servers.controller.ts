@@ -17,6 +17,7 @@ import {
   type MessageEvent,
 } from "@nestjs/common";
 import { BUILD_SLOTS_MAX } from "../applications/build-slots";
+import { BUILD_FLOOR_MIB, BUILD_LIMIT_MAX_MIB } from "../deploy/build-cap";
 import { z } from "zod";
 import { filter, from, interval, map, merge, mergeMap, takeUntil, type Observable } from "rxjs";
 import { ApiTags, ApiSecurity } from "@nestjs/swagger";
@@ -68,7 +69,13 @@ const SetServerDetailsSchema = z
   .refine((d) => d.description !== undefined || d.timezone !== undefined, { message: "provide description and/or timezone" });
 
 /** The upper limit of image builds this server runs at once (1..8), or null for automatic (by free memory and each build's measured need). */
-const SetBuildSlotsSchema = z.object({ maxConcurrentBuilds: z.number().int().min(1).max(BUILD_SLOTS_MAX).nullable() });
+const SetBuildLimitsSchema = z
+  .object({
+    maxConcurrentBuilds: z.number().int().min(1).max(BUILD_SLOTS_MAX).nullable().optional(),
+    /** MiB for all builds together; null = automatic. */
+    buildMemoryLimitMb: z.number().int().min(BUILD_FLOOR_MIB).max(BUILD_LIMIT_MAX_MIB).nullable().optional(),
+  })
+  .refine((b) => b.maxConcurrentBuilds !== undefined || b.buildMemoryLimitMb !== undefined, { message: "nothing to change" });
 const SetProtectionSchema = z.object({ bulkProtected: z.boolean() });
 
 @ApiTags("servers")
@@ -282,13 +289,13 @@ export class ServersController {
 
   @Put(":id/builds")
   @HttpCode(200)
-  @ApiZodBody(SetBuildSlotsSchema)
+  @ApiZodBody(SetBuildLimitsSchema)
   async setBuildSlots(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
-    @Body(new ZodValidationPipe(SetBuildSlotsSchema)) body: z.infer<typeof SetBuildSlotsSchema>,
+    @Body(new ZodValidationPipe(SetBuildLimitsSchema)) body: z.infer<typeof SetBuildLimitsSchema>,
   ) {
-    await this.servers.setBuildSlots(user.userId, id, body.maxConcurrentBuilds);
+    await this.servers.setBuildLimits(user.userId, id, body);
     return { ok: true };
   }
 

@@ -31,7 +31,7 @@ describe("dispatchedSpecHash", () => {
 
   it("normalises out what differs per invocation: the nonce, the build disk need, the git token, the label-scrub flag, the move overrides and the deployment id in tags", () => {
     const f = h().fingerprint;
-    expect(h(app, { ...spec, markNonce: "z".repeat(32), gitToken: "ghs_tokenB", buildDiskNeedBytes: 99, customLabelsScrub: false, prebuilt: { version: "v", sha: "s" } }).fingerprint).toBe(f);
+    expect(h(app, { ...spec, markNonce: "z".repeat(32), gitToken: "ghs_tokenB", buildDiskNeedBytes: 99, buildMemoryLimitMb: 2048, customLabelsScrub: false, prebuilt: { version: "v", sha: "s" } }).fingerprint).toBe(f);
     // the same spec rendered for a push under another deployment id hashes like the dispatched one
     expect(h(app, { ...spec, registryPush: { tag: "reg.example.com/acme/tugra_a1:skipcheck0000", auth: { user: "u", token: "t" } } }, "skipcheck0000").fingerprint).toBe(f);
   });

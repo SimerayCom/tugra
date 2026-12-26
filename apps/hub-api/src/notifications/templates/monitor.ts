@@ -1,7 +1,7 @@
 import { cloudflareReason } from "../../monitors/cloudflare";
 import { base, clamp, fields, num, s, type EventTemplate } from "../event";
 
-/** monitor_up | monitor_down — one template, direction from ev.type (derived from ctx.status). */
+/** monitor_up | monitor_down | monitor_warning (a metric over its first limit, or back under it) — one template, direction from ev.type (derived from ctx.status). */
 export const monitorTemplate: EventTemplate = {
   render(ev, env) {
     const c = ev.ctx;
@@ -19,6 +19,19 @@ export const monitorTemplate: EventTemplate = {
         summary: env.t(up ? "monitor.job.up" : failed ? "monitor.job.failed" : "monitor.job.missed", { monitor: name }),
         critical: !up,
         fields: fields([{ label: env.t("monitor.job.lastPing"), value: s(c, "lastPingAt"), inline: true }]),
+        links: link,
+      });
+    }
+    const level = c.warnPct == null ? null : num(c, "warnPct");
+    if (level !== null) {
+      const metric = env.t(`monitor.warning.name_${s(c, "metric")}`);
+      const key = up ? "cleared" : "over";
+      return base(ev, {
+        level: up ? "success" : "warning",
+        title: env.t(`monitor.warning.${key}Title`, { monitor: name, metric }),
+        summary: env.t(`monitor.warning.${key}`, { monitor: name, metric, used: num(c, "usedPct"), pct: level }),
+        critical: false,
+        fields: fields([{ label: env.t("monitor.warning.criticalAt"), value: c.thresholdPct == null ? "" : `${num(c, "thresholdPct")}%`, inline: true }]),
         links: link,
       });
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { formatDateTime } from "../lib/format-time";
@@ -36,10 +36,11 @@ function PreviewList({ preview }: { preview: CleanupPreview }) {
 }
 
 /**
- * "Clean now" with a look first: the button asks the server what would be removed, and nothing goes until the person confirms. It also
- * holds the server's mode (automatic or ask first) and the scheduled cleanup that waits for approval.
+ * "Clean up now" with a look first: the button asks the server what would be removed, and nothing goes until the person confirms. It also
+ * holds the server's mode (automatic or ask first) and the scheduled cleanup that waits for approval. `primary` = cleaning is the next thing to
+ * do; `onPanel` hears when a list with its own confirm button is open, so that the screen keeps one main button.
  */
-export function CleanupNow({ server }: { server: ServerView }) {
+export function CleanupNow({ server, primary = true, onPanel }: { server: ServerView; primary?: boolean; onPanel?: (open: boolean) => void }) {
   const t = useT();
   const qc = useQueryClient();
   const id = server.id;
@@ -71,10 +72,15 @@ export function CleanupNow({ server }: { server: ServerView }) {
   const removesVolumes = (p: CleanupPreview) => p.items.some((i) => i.kind === "volumes");
   const offlineTitle = online ? undefined : t("servers.cleanOffline");
   const failed = mode.error ?? dismiss.error;
+  const panelOpen = !!preview.data || !!waiting || (preview.isError && online);
+  const onPanelRef = useRef(onPanel);
+  onPanelRef.current = onPanel;
+  useEffect(() => onPanelRef.current?.(panelOpen), [panelOpen]);
 
   return (
     <div style={{ margin: "0 0 12px" }}>
       <Btn
+        variant={primary && !panelOpen ? "primary" : "ghost"}
         onClick={() => {
           run.reset();
           preview.mutate();

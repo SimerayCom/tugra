@@ -563,6 +563,8 @@ export interface ServerView {
   cleanupCron: string | null;
   cleanupThresholdPct: number | null;
   maxConcurrentBuilds: number | null;
+  /** The most memory (MiB) the server's builds may use together; null = automatic. */
+  buildMemoryLimitMb?: number | null;
   /** Fleet-wide operations (bulk commands, fleet OS updates, automatic cleanup, agent rollouts) leave this server alone. */
   bulkProtected?: boolean;
   /** The last OS update check the hub keeps (manual, fleet or the daily scheduled one); null when never checked. */
@@ -1273,6 +1275,8 @@ export interface Monitor {
   serverId: string | null;
   metric: string | null;
   thresholdPct: number | null;
+  /** DISK/CPU/MEM: usage from which a warning is sent; the monitor stays up until thresholdPct. */
+  warnPct?: number | null;
   thresholdValue?: number | null; // load average, °C or MB/s limit for LOAD*, TEMP and NET metric monitors
   status: MonitorStatus;
   intervalSec: number;
@@ -3013,7 +3017,14 @@ export interface DiskUsage {
   containers: DiskUsageRow;
   volumes: DiskUsageRow;
   buildCache: DiskUsageRow;
+  /** null = could not be measured (absent from an older hub). */
+  logsBytes?: number | null;
 }
+
+/** GET /servers/:id/events: what ran out of disk or memory on a server, and its cleanups, newest first. */
+export type ServerEvent =
+  | { kind: "deploy"; at: string; appId: string; appName: string; deploymentId: string; shortage: "memory" | "disk"; proven: boolean }
+  | { kind: "cleanup"; at: string; ok: boolean; reclaimed: string };
 
 /** Persisted GPU detection snapshot (GET /servers/:id/gpus). `inventory: null` + readiness "unknown" = never probed — NOT "no GPU". */
 export interface GpuDevice {

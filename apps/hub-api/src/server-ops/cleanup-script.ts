@@ -20,6 +20,8 @@
  * Steps run best-effort (each `|| rc=1`), so one hiccup (a concurrent prune, an unsupported builder) never
  * aborts the rest; the overall exit is non-zero only if a step actually failed.
  */
+import { LOG_STORE_ROOT } from "@tugra/shared";
+
 const DEFAULT_RETENTION_HOURS = 168; // keep BuildKit cache from the last 7 days (recent apps' build speed)
 const MAX_RETENTION_HOURS = 24 * 365;
 /** BuildKit cache kept by size after the age sweep (GB). */
@@ -108,6 +110,8 @@ export interface DiskUsage {
   containers: DiskUsageRow;
   volumes: DiskUsageRow;
   buildCache: DiskUsageRow;
+  /** Bytes of logs on the server (containers, system journal, the app logs Tugra keeps), or null when they could not be measured. */
+  logsBytes: number | null;
 }
 
 /** `docker system df` as one JSON object per line (Images / Containers / Local Volumes / Build Cache). Fixed
@@ -116,14 +120,32 @@ export function buildDiskUsageScript(): string {
   return "docker system df --format '{{json .}}'";
 }
 
+/**
+ * (on the host) What logs take: the container log files, the journal and the app logs Tugra keeps. Prints nothing when Docker's containers
+ * directory is not there, so a server that keeps its logs elsewhere is "not measured" and never "0".
+ */
+export function buildLogsUsageScript(): string {
+  return [
+    `root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null); [ -n "$root" ] || root=/var/lib/docker`,
+    `[ -d "$root/containers" ] || exit 0`,
+    `kb=$({ find "$root/containers" -type f -name '*-json.log*' -exec du -k {} + ; for d in /var/log/journal /run/log/journal ${LOG_STORE_ROOT}; do [ -d "$d" ] && du -sk "$d"; done; } 2>/dev/null | awk '{ s += $1 } END { printf "%.0f", s }')`,
+    `echo "TUGRA_LOGS kb=$kb"`,
+  ].join("\n");
+}
+
+export function parseLogsUsage(output: string): number | null {
+  const m = /^TUGRA_LOGS kb=(\d{1,15})$/m.exec(output);
+  return m ? Number(m[1]) * 1024 : null;
+}
+
 const ZERO_ROW: DiskUsageRow = { totalCount: 0, active: 0, size: "0B", reclaimable: "0B" };
 
 /** Parse `docker system df --format '{{json .}}'`. Each line is a JSON object of STRING fields
  *  (TotalCount/Active/Size/Reclaimable; Reclaimable like "800MB (66%)"). Bad lines are skipped and any
  *  missing category defaults to zero, so the result always has all four rows. */
 export function parseDiskUsage(output: string): DiskUsage {
-  const result: DiskUsage = { images: { ...ZERO_ROW }, containers: { ...ZERO_ROW }, volumes: { ...ZERO_ROW }, buildCache: { ...ZERO_ROW } };
-  const byType: Record<string, keyof DiskUsage> = { Images: "images", Containers: "containers", "Local Volumes": "volumes", "Build Cache": "buildCache" };
+  const result: DiskUsage = { images: { ...ZERO_ROW }, containers: { ...ZERO_ROW }, volumes: { ...ZERO_ROW }, buildCache: { ...ZERO_ROW }, logsBytes: null };
+  const byType: Record<string, Exclude<keyof DiskUsage, "logsBytes">> = { Images: "images", Containers: "containers", "Local Volumes": "volumes", "Build Cache": "buildCache" };
   for (const line of output.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("{")) continue;

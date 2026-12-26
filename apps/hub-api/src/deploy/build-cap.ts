@@ -40,6 +40,8 @@ export const BUILD_SLICE = "tugrabuild.slice";
 export const BUILD_HEADROOM_MIB = 320;
 /** The cap never goes below this, so a build on a box that is already short of memory still gets a fair try. */
 export const BUILD_FLOOR_MIB = 768;
+/** The largest limit an operator can set for a server's builds (1 TiB). */
+export const BUILD_LIMIT_MAX_MIB = 1024 * 1024;
 /** systemd's default CPUWeight/IOWeight is 100: a build gets a fifth of what a running app gets when both want the CPU or disk. */
 export const BUILD_WEIGHT = 20;
 /** The disk a build needs when the app has no image size on record yet. */
@@ -119,8 +121,13 @@ function cgroupDir(cg: string | null, root: string): { pre: string[]; dir: strin
   };
 }
 
-/** What the host runs before a build: print the free space of Docker's data root, reset the app's own cgroup, then cap the slice. Markers only, never a value. */
-export function buildGuardHostScript(): string {
+/**
+ * What the host runs before a build: print the free space of Docker's data root, reset the app's own cgroup, then cap the slice. Markers
+ * only, never a value. `limitMib` is the operator's own limit: the cap is that or what is free, whichever is less.
+ */
+export function buildGuardHostScript(limitMib?: number | null): string {
+  const limit = limitMib == null ? null : Math.round(limitMib);
+  if (limit !== null && !(limit >= BUILD_FLOOR_MIB && limit <= BUILD_LIMIT_MAX_MIB)) throw new Error("build-cap: invalid memory limit");
   return [
     `root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null); [ -n "$root" ] || root=/var/lib/docker`,
     `da=$(df -P -k "$root" 2>/dev/null | awk 'NR==2{printf "%.0f", $4*1024}'); [ -n "$da" ] && echo "TUGRA_DISK avail=$da"`,
@@ -135,6 +142,7 @@ export function buildGuardHostScript(): string {
     `cg="\${TUGRA_BCG:-}"; case "$cg" in *[!a-z0-9]*) ;; c?*) d=/sys/fs/cgroup/${BUILD_SLICE}/$cg; [ -d "$d" ] && find "$d" -depth -type d -exec rmdir {} \\; 2>/dev/null; [ -d "$d" ] && echo "TUGRA_CGBUSY" ;; esac; true`,
     `cur=$(cat /sys/fs/cgroup/${BUILD_SLICE}/memory.current 2>/dev/null || echo 0)`,
     `max=$((avail + cur - ${BUILD_HEADROOM_MIB} * 1048576))`,
+    ...(limit === null ? [] : [`[ "$max" -le $((${limit} * 1048576)) ] || max=$((${limit} * 1048576))`]),
     `[ "$max" -ge $((${BUILD_FLOOR_MIB} * 1048576)) ] || max=$((${BUILD_FLOOR_MIB} * 1048576))`,
     `systemctl set-property --runtime ${BUILD_SLICE} MemoryMax=$max MemorySwapMax=0 CPUWeight=${BUILD_WEIGHT} IOWeight=${BUILD_WEIGHT} >/dev/null 2>&1 || { echo "TUGRA_BUILDCAP skip=systemctl"; exit 0; }`,
     `echo "TUGRA_BUILDCAP ok max=$max"`,
@@ -221,7 +229,7 @@ export function buildFailedTail(cleanup = ""): string {
  * when it stays short), and set `$TUGRA_CGP` to the `--cgroup-parent` flag (with a trailing space) or to "". The host helper travels
  * base64 (piped to bash), so none of its text (its own `docker run`, `docker rm -f`, labels) shows up as a line of the deploy script.
  */
-export function buildGuardSteps(version: string, diskNeedBytes: number = DEFAULT_BUILD_DISK_BYTES, nonce?: string, uniq: string | undefined = nonce, stable?: string, lockDir = "/etc/tugra/builds"): string[] {
+export function buildGuardSteps(version: string, diskNeedBytes: number = DEFAULT_BUILD_DISK_BYTES, nonce?: string, uniq: string | undefined = nonce, stable?: string, lockDir = "/etc/tugra/builds", limitMib?: number | null): string[] {
   const need = Math.max(1, Math.round(diskNeedBytes));
   const own = buildCgroupName(version, uniq);
   if (stable !== undefined && !/^c[a-f0-9]{24}$/.test(stable)) throw new Error("build-cap: invalid stable cgroup name");
@@ -233,7 +241,7 @@ export function buildGuardSteps(version: string, diskNeedBytes: number = DEFAULT
         `if command -v flock >/dev/null 2>&1 && mkdir -p ${lockDir} 2>/dev/null; then exec 8>>${lockDir}/.cg-${stable}.lock; if flock -n 8; then TUGRA_BCG=${stable}; else exec 8>&-; echo "TUGRA: another build of this app is running; this one does not reuse cached build steps"; fi; fi`,
       ]
     : [];
-  const guard = `printf %s '${helperB64(buildGuardHostScript())}' | base64 -d | bash 2>&1`;
+  const guard = `printf %s '${helperB64(buildGuardHostScript(limitMib))}' | base64 -d | bash 2>&1`;
   const disk = `printf %s "$TUGRA_BC" | sed -n 's/.*TUGRA_DISK avail=\\([0-9]*\\).*/\\1/p' | head -n 1`;
   const gib = (v: string) => `$(tugra_gb ${v})`;
   return [
