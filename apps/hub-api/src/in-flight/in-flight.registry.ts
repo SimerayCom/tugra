@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, Optional } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
 import { RedisService } from "../redis/redis.service";
-import { UPDATE_LOCK_KEY, UPDATE_STATUS_KEY, mapStatus } from "../update/update-status";
+import { UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_STATUS_KEY, mapStatus } from "../update/update-status";
 import type { InFlightItem, InFlightKind } from "./in-flight.dto";
 
 /**
@@ -42,7 +42,10 @@ export class InFlightRegistry {
     if (!this.redis) return false;
     try {
       if (await this.redis.get(UPDATE_LOCK_KEY)) return true;
-      return ["queued", "pulling", "recreating"].includes(mapStatus(await this.redis.get(UPDATE_STATUS_KEY)).phase);
+      const { phase } = mapStatus(await this.redis.get(UPDATE_STATUS_KEY));
+      // without its lease a queued update counts only while the helper can still pick it up
+      if (phase === "queued") return (await this.redis.client.llen(UPDATE_QUEUE_KEY)) > 0;
+      return phase === "pulling" || phase === "recreating";
     } catch {
       return false; // without Redis no update is handed out either
     }

@@ -3,6 +3,7 @@ import type { UpdateProgress } from "./dto";
 export const UPDATE_STATUS_KEY = "instance:update:status";
 /** Held from the moment an update is queued until the helper's last word (its TTL is only a backstop, shorter than a slow update). */
 export const UPDATE_LOCK_KEY = "instance:update:lock";
+export const UPDATE_QUEUE_KEY = "instance:update:queue";
 
 const EMPTY_PROGRESS_FIELDS = { code: null, needBytes: null, haveBytes: null, path: null } as const;
 

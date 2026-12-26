@@ -60,6 +60,7 @@ const KNOWN_REASONS = new Set([
   "refresh_running",
   "lock_busy",
   "waiting_for_old_updater",
+  "restore_running",
   "agent_error",
 ]);
 

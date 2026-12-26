@@ -152,6 +152,8 @@ interface Opts {
   redis?: FakeRedis;
   world?: World;
   init?: Record<string, string>;
+  /** kinds of work running on the hub's own server */
+  running?: () => string[];
 }
 
 function rig(o: Opts = {}) {
@@ -199,7 +201,7 @@ function rig(o: Opts = {}) {
   };
   const update = { isConfigured: jest.fn().mockReturnValue(o.configured ?? true), isForcedOff: jest.fn().mockReturnValue(false), verifyLatestEntry: jest.fn().mockResolvedValue(entry) } as unknown as UpdateService;
   const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
-  const svc = new StackConvergeService(prisma, audit, redis as unknown as RedisService, agentWs, update);
+  const svc = new StackConvergeService(prisma, audit, redis as unknown as RedisService, agentWs, update, { listForServers: async () => (o.running?.() ?? []).map((kind) => ({ kind })) } as never);
   const refreshCommands = () => world.commands.filter((c) => !c.includes("TUGRA_PROBE") && !c.includes("TUGRA_REAP"));
   const record = () => (redis.data.get(CONVERGE_RECORD_KEY) ? JSON.parse(redis.data.get(CONVERGE_RECORD_KEY)!.v) : null);
   return { svc, redis, world, agentWs, audit, update, prisma, refreshCommands, record };
@@ -887,6 +889,19 @@ describe("a stopped or missing service never becomes `current` (item 3)", () => 
     await cur.svc.reconcile();
     expect(await cur.svc.refreshNow()).not.toBe("current");
     await cur.svc.settled();
+  });
+});
+
+describe("a restore on the hub's own server", () => {
+  it("the agent that runs it is not replaced under it: nothing is sent, the lease is given back, and it goes on once the restore is over", async () => {
+    let running = ["restore"];
+    const r = rig({ world: newWorld({ agent: { present: true, running: true, version: "0.1.0-beta.17" } }), running: () => running });
+    expect(await r.svc.reconcile()).toBe("waiting");
+    expect(r.refreshCommands()).toHaveLength(0);
+    expect(await r.svc.view()).toMatchObject({ reason: "restore_running", attempts: 0 });
+    expect(r.redis.data.has(UPDATE_LOCK_KEY)).toBe(false);
+    running = ["deployment"];
+    expect(await r.svc.reconcile()).toBe("scheduled");
   });
 });
 

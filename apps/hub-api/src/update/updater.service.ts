@@ -6,7 +6,7 @@ import { UpdateService } from "./update.service";
 import { InFlightService } from "../in-flight/in-flight.service";
 import type { InFlightItem } from "../in-flight/in-flight.dto";
 import { SHA256_HEX } from "./update-manifest";
-import { UPDATE_LOCK_KEY, UPDATE_STATUS_KEY, mapStatus } from "./update-status";
+import { UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_STATUS_KEY, mapStatus } from "./update-status";
 import { UpdateRunsService } from "./update-runs.service";
 import { UpdatePreflightService } from "./update-preflight.service";
 import type { HalfUpdateView, UpdateApplyResult, UpdateHoldView, UpdateProgress } from "./dto";
@@ -15,10 +15,9 @@ import type { HalfUpdateView, UpdateApplyResult, UpdateHoldView, UpdateProgress 
 // lock and LPUSHes a job onto a Redis queue that the `tugra-updater` sidecar (docker.sock) drains; the
 // sidecar reports progress back into the status key. All three keys live in Redis so they survive the
 // hub-api container being recreated mid-update.
-export { UPDATE_LOCK_KEY, UPDATE_STATUS_KEY, mapStatus } from "./update-status";
+export { UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_STATUS_KEY, mapStatus } from "./update-status";
 const LOCK_KEY = UPDATE_LOCK_KEY;
 const STATUS_KEY = UPDATE_STATUS_KEY;
-export const UPDATE_QUEUE_KEY = "instance:update:queue";
 /** Written by a watcher that has VALIDATED the host stack lock here (scripts/update.sh announce_watcher); expires on its own. An update is queued only while it is present. */
 export const UPDATE_WATCHER_KEY = "instance:update:watcher";
 const QUEUE_KEY = UPDATE_QUEUE_KEY;
