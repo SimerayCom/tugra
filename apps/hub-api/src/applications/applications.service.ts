@@ -30,7 +30,7 @@ import { APP_MOVE_TERMINAL, assertNoActiveMove, findActiveMove } from "../common
 import { AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
 import { DeployLeaseService } from "./deploy-lease.service";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
-import { appendHookOutput, decideDeployOutcome, isDispatchPlan, isSwarmDispatch, withKeptUnhealthyNote, type DispatchPlan } from "./deploy-outcome";
+import { appendHookOutput, decideDeployOutcome, isDispatchPlan, isSwarmDispatch, withKeptUnhealthyNote, withStreamEnd, type DispatchPlan } from "./deploy-outcome";
 import { classifyActor, classifyNote, finishedAtOf, parseRolloutState, predatesMove, rollbackSourceKind, toDeploymentRow, type ArchivedDeploymentRow } from "./deployment-view";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
@@ -214,6 +214,7 @@ import { loadForeignRepos } from "../deploy/private-images";
 import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
 import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
+import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../deploy/failure-reason";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
@@ -2918,14 +2919,24 @@ export class ApplicationsService {
   }
 
   /**
-   * Why a deploy failed, when its output says so (`TUGRA_FAILURE=`): from the live stream (the agent's own result keeps only the head of
-   * a long build's output), else from the output. null for a deploy that did not fail.
+   * Why a deploy failed: the reason its script signed (`TUGRA_FAILURE=`), else what the step it stopped in says (failure-reason.ts). Read
+   * from the live stream where the agent's own result, which keeps only the head of a long output, was cut. null for a deploy that did not
+   * fail. `exitCode`: a script that did not end by itself (a timeout, a lost agent) stopped in a step without that step being why.
    */
-  private failureOf(appId: string, ok: boolean, output: string, nonce: string | null | undefined): FailureInfo {
+  private failureOf(appId: string, ok: boolean, output: string, nonce: string | null | undefined, exitCode: number | null): FailureInfo {
     if (ok || !isMarkNonce(nonce)) return { reason: null, evidence: null };
     const live = this.deployLogs.marks?.(appId);
     const parsed = parseFailureInfo(output, nonce);
-    return { reason: live?.failureReason ?? parsed.reason, evidence: live?.failureEvidence ?? parsed.evidence };
+    const signed = { reason: live?.failureReason ?? parsed.reason, evidence: live?.failureEvidence ?? parsed.evidence };
+    if (exitCode === null || exitCode < 0) return mergeFailure(signed, { reason: null, evidence: null });
+    const own = lastStepOf(output, nonce);
+    const at = own.cut ? this.deployLogs.tail?.(appId) : own; // a cut output does not say how far the deploy got
+    return mergeFailure(signed, at?.step ? classifyFailure(at) : { reason: null, evidence: null });
+  }
+
+  /** The log to store for a deploy: a failed one keeps the end of its output, where the error is (withStreamEnd). */
+  private failedLog(appId: string, ok: boolean, output: string): string {
+    return ok ? output.slice(0, 65536) : withStreamEnd(output, this.deployLogs.tail?.(appId)?.last);
   }
 
   /**
@@ -3357,7 +3368,7 @@ export class ApplicationsService {
         const ok = sd.exitCode === 0;
         const rolledBack = sd.exitCode === 3; // Swarm's native --update-failure-action rollback restored the previous live spec
         const sc = app.source === "GIT" && !isDockerfileApp(app) ? parseCommit(sd.output) : null; // only GIT emits a real marker; gating blocks forged ones
-        const swarmFailure = this.failureOf(app.id, ok, sd.output, markNonce);
+        const swarmFailure = this.failureOf(app.id, ok, sd.output, markNonce, sd.exitCode);
         // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
         // change together, so nothing that holds the lock ever sees one without the other.
         await this.underAppLock(app.id, async (tx) => {
@@ -3366,10 +3377,10 @@ export class ApplicationsService {
           data: {
             status: ok ? "SUCCESS" : "FAILED",
             kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-            logs: withFailureNote(sd.output.slice(0, 65536), swarmFailure, markNonce),
+            logs: withFailureNote(this.failedLog(app.id, ok, sd.output), swarmFailure, markNonce),
             exitCode: sd.exitCode,
             failureReason: swarmFailure.reason,
-            failureEvidence: swarmFailure.reason ? null : swarmFailure.evidence,
+            failureEvidence: swarmFailure.evidence,
             imageTag: null, // no local retag on a swarm — the registry ref is the artifact
             registryImage: ok ? sd.registryRef : null,
             imageDigest: ok ? sd.digest : null,
@@ -3450,7 +3461,7 @@ export class ApplicationsService {
           sensitive: true, // clones with the app's git credential
         });
         const chosen = isAutoComposePath(spec.composePath) ? "" : ` (compose file path: ${spec.composePath})`;
-        if (rr.exitCode !== 0) throw new Error(`could not clone/render the compose from the repository${chosen}\n${stripRenderedMarkers(rr.output)}`);
+        if (rr.exitCode !== 0) throw new BuildFailedError(rr.exitCode, stripRenderedMarkers(rr.output), `could not clone/render the compose from the repository${chosen}`);
         const rendered = reader.read(rr.output);
         if (rendered.problem !== undefined) throw new Error(`could not read the rendered compose from the repository: ${rendered.problem}`);
         // Throws BadRequestException (→ FAILED) if the rendered stack would escape the host; the clone dir is
@@ -3615,7 +3626,7 @@ export class ApplicationsService {
       // GIT (and git-compose) deploys echo the deployed commit right after the clone; gate on those so a
       // pasted-IMAGE/COMPOSE build (or a hook) can't forge a marker — no real one is emitted there.
       const cc = isGitSourced(app) ? parseCommit(combinedOutput) : null;
-      const failure = this.failureOf(app.id, ok, combinedOutput, markNonce);
+      const failure = this.failureOf(app.id, ok, combinedOutput, markNonce, code);
       // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
       // change together, so nothing that holds the lock ever sees one without the other.
       await this.underAppLock(app.id, async (tx) => {
@@ -3625,10 +3636,10 @@ export class ApplicationsService {
           status: ok ? "SUCCESS" : "FAILED",
           kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
           // Prepend the build-server phase output so the persisted record has the full log.
-          logs: withKeptUnhealthyNote(withFailureNote(combinedOutput.slice(0, 65536), failure, markNonce), keptUnhealthy),
+          logs: withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, combinedOutput), failure, markNonce), keptUnhealthy),
           exitCode: code,
           failureReason: failure.reason,
-          failureEvidence: failure.reason ? null : failure.evidence,
+          failureEvidence: failure.evidence,
           // Compose stacks are multi-image → no single rollback tag; a rolled-back
           // deploy's image never went live → no rollback tag either.
           imageTag: ok && !isCompose ? runTag(app, dep.id) : null,
@@ -3733,14 +3744,15 @@ export class ApplicationsService {
         this.deployLogs.finish(app.id, { status: "FAILED", exitCode: -1, deploymentId: dep.id });
         await this.audit.log({ actor, action: "app.deploy.cancel", target: app.id });
       } else {
-        const failure = this.failureOf(app.id, false, e instanceof Error ? e.message : "", markNonce);
+        const thrown = e instanceof Error ? e.message : "failed";
+        const failure = mergeFailure(failureOfError(e), this.failureOf(app.id, false, thrown, markNonce, e instanceof BuildFailedError ? e.exitCode : null));
         await this.prisma.deployment.update({
           where: { id: dep.id },
           data: {
             status: "FAILED",
-            logs: withFailureNote(e instanceof Error ? e.message : "failed", failure, markNonce),
+            logs: withFailureNote(e instanceof BuildFailedError ? this.failedLog(app.id, false, thrown) : thrown, failure, markNonce),
             failureReason: failure.reason,
-            failureEvidence: failure.reason ? null : failure.evidence,
+            failureEvidence: failure.evidence,
             ...(e instanceof BuildFailedError ? { exitCode: e.exitCode } : {}),
             commitSha: cc?.sha ?? null,
             commitMessage: cc?.message ?? null,
@@ -3817,7 +3829,7 @@ export class ApplicationsService {
     }
     const { ok, rolledBack, keptUnhealthy } = decideDeployOutcome(result.exitCode, plan, this.rolloutStateOf(app.id, result.output));
     const cc = plan.gitSourced ? parseCommit(output) : null;
-    const failure = this.failureOf(app.id, ok, fullOutput, plan.markNonce); // read from the whole output, before it is cut for display
+    const failure = this.failureOf(app.id, ok, fullOutput, plan.markNonce, result.exitCode); // read from the whole output, before it is cut for display
     // One transaction under the app's lock: the CAS on the row, the app's status and the serving pointer change together.
     const settled = await this.underAppLock(app.id, async (tx) => {
       const { count } = await tx.deployment.updateMany({
@@ -3825,10 +3837,10 @@ export class ApplicationsService {
       data: {
         status: ok ? "SUCCESS" : "FAILED",
         kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-        logs: withKeptUnhealthyNote(withFailureNote(output, failure, plan.markNonce), keptUnhealthy),
+        logs: withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, fullOutput), failure, plan.markNonce), keptUnhealthy),
         exitCode: result.exitCode,
         failureReason: failure.reason,
-        failureEvidence: failure.reason ? null : failure.evidence,
+        failureEvidence: failure.evidence,
         imageTag: ok && !plan.isCompose ? plan.runTag : null,
         registryImage: ok ? plan.registryRef : null,
         imageDigest: ok && !plan.isCompose ? (plan.swarm ? parseServiceImageDigest(output) : parseImageDigest(output)) : null,
@@ -3886,7 +3898,7 @@ export class ApplicationsService {
         ...(seen.phase !== undefined ? { phase: seen.phase } : {}),
         ...(seen.heartbeatAt !== undefined ? { heartbeatAt: seen.heartbeatAt } : {}),
       },
-      data: { status: "FAILED", exitCode: -1, logs: `${INTERRUPTED_DEPLOY_NOTE}\n${detail}`, ownerId: null, phase: null },
+      data: { status: "FAILED", exitCode: -1, failureReason: "interrupted", logs: `${INTERRUPTED_DEPLOY_NOTE}\n${detail}`, ownerId: null, phase: null },
     });
     if (count !== 1) return false;
     this.cancelRequested.delete(dep.id);
@@ -4747,15 +4759,29 @@ export class ApplicationsService {
     const asked = filterAfterMask ? { ...query, limit: LOG_HISTORY_MAX_LINES } : query;
     const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, asked), "deploy", 60_000);
     if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
-    if (r.output.includes("TUGRA_LOGSTORE_EMPTY")) return { output: "", stored: false };
-    if (!filterAfterMask) return { output: masked(r.output, hide).slice(-262144), stored: true };
-    // an output the agent cut: its marker and the half line before it are dropped (a cut secret cannot be masked, and the marker says
-    // nothing the caller may know)
-    const cut = r.output.lastIndexOf("\n…(truncated)");
-    const whole = cut >= 0 ? r.output.slice(0, r.output.lastIndexOf("\n", cut - 1) + 1) : r.output;
-    const lines = masked(whole, hide).split("\n").filter((l) => l.includes(wanted.text));
-    const kept = lines.slice(-wanted.limit);
-    return { output: (kept.length ? `${kept.join("\n")}\n` : "").slice(-262144), stored: true };
+    const answer = parseLogHistory(r.output);
+    const text = masked(answer.output, hide).replace(/\n$/, "");
+    const lines = text ? text.split("\n") : [];
+    return { lines, match: answer.at !== null && answer.at < lines.length ? answer.at : null };
+  }
+
+  /** What a log search needs to know of the app's deployments (writer-only, like the logs): newest first, without their logs. */
+  async logSearchFacts(userId: string, id: string) {
+    const app = await this.requireWrite(userId, id);
+    const rows = await this.prisma.deployment.findMany({
+      where: { appId: id },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+      select: { id: true, status: true, kind: true, createdAt: true, startedAt: true, buildFinishedAt: true, liveAt: true, durationMs: true, failureReason: true, commitSha: true, commitMessage: true },
+    });
+    return { rows, builds: app.source === "GIT" };
+  }
+
+  /** The build and deploy logs of these deployments of the app. */
+  async deploymentLogTexts(userId: string, id: string, depIds: readonly string[]): Promise<Map<string, string>> {
+    await this.requireWrite(userId, id);
+    const rows = await this.prisma.deployment.findMany({ where: { appId: id, id: { in: [...depIds] } }, select: { id: true, logs: true } });
+    return new Map(rows.map((r) => [r.id, r.logs ?? ""]));
   }
 
   /**

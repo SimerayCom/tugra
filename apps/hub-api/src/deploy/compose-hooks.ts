@@ -18,6 +18,7 @@
  */
 
 import { BadRequestException } from "@nestjs/common";
+import { stepMark } from "./failure-reason";
 import { parseComposeYaml } from "./compose-yaml";
 import { composeEnv } from "./compose-env";
 import { shq, type AppSpec } from "./deploy-script";
@@ -106,6 +107,7 @@ export function composeHookPreSteps(app: AppSpec, p: ComposeHookPlan, o: Compose
   const svc = shq(p.service);
   const name = composeHookContainerName(app);
   return [
+    ...stepMark(app.markNonce, "hook"),
     `echo "TUGRA_PREDEPLOY: running"`,
     `docker rm -f ${name} >/dev/null 2>&1 || true`,
     ...(o.dbNet

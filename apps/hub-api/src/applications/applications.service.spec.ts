@@ -8425,6 +8425,22 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       expect(String(data.logs)).toContain(`TUGRA_FAILURE=build_oom:${NONCE}`); // the stored log carries it too, though the head was cut
     });
 
+    it("reads why it failed from the step the output stopped in, and names nothing when the script did not end by itself", async () => {
+      const NONCE = "0123456789abcdef0123456789abcdef";
+      const output = `TUGRA_STEP=source:${NONCE}\nfatal: Remote branch nope not found in upstream origin\n`;
+      const data = async (exitCode: number, out = output) => {
+        const f = fx();
+        await f.svc.finalizeAdopted(row({ dispatchPlan: { ...plan, markNonce: NONCE } }), { exitCode, output: out, killed: false });
+        return (f.updateMany.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+      };
+      expect(await data(128)).toMatchObject({ failureReason: "source_not_found", failureEvidence: null });
+      expect(await data(-1)).toMatchObject({ failureReason: null, failureEvidence: null });
+      expect(await data(1, `TUGRA_STEP=health:${NONCE}\napp | Error: API_KEY is not set\nTUGRA_FAILURE=app_exited:${NONCE}\n`)).toMatchObject({ failureReason: "app_exited", failureEvidence: "missing_env" });
+      // the agent cut the output and no live stream says how far it got: no guess
+      expect(await data(1, `TUGRA_STEP=build:${NONCE}\nx\n…(truncated)`)).toMatchObject({ failureReason: null, failureEvidence: null });
+      expect(await data(0)).toMatchObject({ status: "SUCCESS", failureReason: null });
+    });
+
     it("an adopted output with the markers of another deploy (no nonce in the plan, or another one) records neither", async () => {
       const f = fx();
       await f.svc.finalizeAdopted(row(), { exitCode: 137, output: `TUGRA_FAILURE=build_oom:${"a".repeat(32)}\n`, killed: false });
@@ -8455,7 +8471,7 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       expect(f.deployLogs.finish).not.toHaveBeenCalled();
       const g = fx();
       await g.svc.finalizeAdopted(row({ dispatchPlan: { nope: true } }), { exitCode: 0, output: "", killed: false });
-      expect(g.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", exitCode: -1, logs: expect.stringContaining("Deployment interrupted") }) }));
+      expect(g.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", exitCode: -1, failureReason: "interrupted", logs: expect.stringContaining("Deployment interrupted") }) }));
       expect(g.appUpdate).not.toHaveBeenCalled();
       const h = fx();
       (h.svc as unknown as { prisma: { application: { findUnique: jest.Mock } } }).prisma.application.findUnique.mockResolvedValue(null);
@@ -8477,7 +8493,7 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
     it("settleInterrupted writes the legacy boot-reap shape (FAILED, -1, note + detail), clears the lease, never touches the app, and drains", async () => {
       const f = fx();
       await expect(f.svc.settleInterrupted({ id: "d1", appId: "app1" }, "the agent restarted", { ownerId: TEST_BOOT_ID, agentReqId: "dep-d1" })).resolves.toBe(true);
-      expect(f.updateMany).toHaveBeenCalledWith({ where: { id: "d1", status: "RUNNING", ownerId: TEST_BOOT_ID, agentReqId: "dep-d1" }, data: { status: "FAILED", exitCode: -1, logs: expect.stringMatching(/^Deployment interrupted:.*\nthe agent restarted$/s), ownerId: null, phase: null } });
+      expect(f.updateMany).toHaveBeenCalledWith({ where: { id: "d1", status: "RUNNING", ownerId: TEST_BOOT_ID, agentReqId: "dep-d1" }, data: { status: "FAILED", exitCode: -1, logs: expect.stringMatching(/^Deployment interrupted:.*\nthe agent restarted$/s), failureReason: "interrupted", ownerId: null, phase: null } });
       expect(f.appUpdate).not.toHaveBeenCalled();
       expect(f.deployLogs.finish).toHaveBeenCalledWith("app1", { status: "FAILED", exitCode: -1, deploymentId: "d1" });
     });

@@ -80,7 +80,7 @@ export class DeploymentReconcileService implements OnApplicationBootstrap {
     // migration (or by a legacy path) has phase NULL. Those are exactly the orphans this reap exists for.
     const { count } = await this.prisma.deployment.updateMany({
       where: { status: "RUNNING", AND: [{ OR: [{ phase: null }, { phase: { not: "RECOVERING" } }] }, notOurs] },
-      data: { status: "FAILED", exitCode: -1, logs: INTERRUPTED_DEPLOY_NOTE, ownerId: null, phase: null },
+      data: { status: "FAILED", exitCode: -1, failureReason: "interrupted", logs: INTERRUPTED_DEPLOY_NOTE, ownerId: null, phase: null },
     });
     if (count > 0) {
       this.logger.warn(`reaped ${count} deployment(s) left RUNNING by a hub restart (marked FAILED)`);

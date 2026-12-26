@@ -27,7 +27,7 @@ describe("DeploymentReconcileService", () => {
     await svc.onApplicationBootstrap();
     expect(updateMany).toHaveBeenNthCalledWith(3, {
       where: { status: "RUNNING", AND: [{ OR: [{ phase: null }, { phase: { not: "RECOVERING" } }] }, { OR: [{ ownerId: null }, { ownerId: { not: BOOT } }] }] },
-      data: { status: "FAILED", exitCode: -1, logs: INTERRUPTED_DEPLOY_NOTE, ownerId: null, phase: null },
+      data: { status: "FAILED", exitCode: -1, failureReason: "interrupted", logs: INTERRUPTED_DEPLOY_NOTE, ownerId: null, phase: null },
     });
     // CRUCIAL: a bare `phase: { not: ... }` would compile to `phase <> x`, which never matches NULL — the reap must
     // carry an explicit `phase: null` branch or every legacy orphan survives and wedges its app.

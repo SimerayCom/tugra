@@ -296,6 +296,7 @@ export class SwarmDeployService {
     const script = [
       buildOverlayEnsureScript(SWARM_OVERLAY),
       buildServiceDeployScript({
+        markNonce: spec.markNonce ?? null,
         keepNetRaw: keepsNetRaw(spec),
         serviceName: serviceName(app),
         ref,

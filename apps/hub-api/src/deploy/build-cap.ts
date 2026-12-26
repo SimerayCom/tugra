@@ -51,11 +51,28 @@ const OOM_LOG_TAIL = "; move the build to a build server or free memory";
 const KILL_LOG_LEAD = "TUGRA: a process was killed for memory during the build";
 /** The log line of a build that hit its memory limit with no kill recorded for it. */
 const LIMIT_LOG_LEAD = "TUGRA: the build hit its memory limit";
-/** Why a deploy failed, as the deploy log says it with `TUGRA_FAILURE=<reason>`; anything else in a log is ignored. */
-export const FAILURE_REASONS = ["build_oom"] as const;
+/**
+ * Why a deploy failed: named by the deploy log itself (`TUGRA_FAILURE=<reason>:<nonce>`) or read from what git, Docker or BuildKit said in
+ * the step that failed (failure-reason.ts). The list is closed and short on purpose; a failure outside it has no reason.
+ */
+export const FAILURE_REASONS = [
+  "build_oom",
+  "build_failed",
+  "app_exited",
+  "source_not_found",
+  "registry_login",
+  "health_check",
+  "port_problem",
+  "missing_env",
+  "disk_full",
+  "interrupted",
+] as const;
 export type FailureReason = (typeof FAILURE_REASONS)[number];
-/** What was observed during a failed build without being proven to be why it failed, as the deploy log says it with `TUGRA_EVIDENCE=<kind>:<nonce>`. */
-export const FAILURE_EVIDENCE = ["oom_kill"] as const;
+/**
+ * What was observed during a failed deploy without being proven to be why it failed: `oom_kill` (a process killed for memory during the
+ * build, `TUGRA_EVIDENCE=<kind>:<nonce>`) or a reason the output only points at. Shown as "probably", never as the cause.
+ */
+export const FAILURE_EVIDENCE = ["oom_kill", ...FAILURE_REASONS] as const;
 export type FailureEvidence = (typeof FAILURE_EVIDENCE)[number];
 /** What a failed deploy's output says about why: the proven cause and/or the evidence seen on the way. */
 export interface FailureInfo {

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -124,6 +124,20 @@ describe("service-script builders", () => {
   it("publishes routing-mesh ports for domain-less reachability", () => {
     const s = buildServiceDeployScript(opts({ publish: ["8080:80"] }));
     expect(s).toContain("--publish '8080:80'");
+  });
+
+  it("copies what Swarm says about the tasks of this deploy only, the newest last", () => {
+    const s = buildServiceDeployScript(opts({ markNonce: "0123456789abcdef" }));
+    const line = /docker service ps [^\n]*?sed 's\/\^\/task \| \/'/.exec(s)![0];
+    const said = [
+      "2026-12-26T10:00:05.1Z|pending: no suitable node (insufficient memory on 1 node)",
+      "2026-12-26 10:00:03.2 +0000 UTC|failed: task: non-zero exit (1)",
+      "2026-12-26 10:00:06.2 +0000 UTC|starting: ",
+      "2026-12-23 09:00:00.2 +0000 UTC|failed: No such image: old",
+    ].join("\n");
+    const fake = `docker() { if [ "$1" = service ]; then echo id1; else cat <<'X'\n${said}\nX\nfi; }\nxargs() { shift; "$@"; }\nTUGRA_T0='2026-12-26 10:00:00'\n${line}`;
+    expect(execFileSync("bash", ["-c", fake], { encoding: "utf8" }).trim().split("\n")).toEqual(["task | failed: task: non-zero exit (1)", "task | pending: no suitable node (insufficient memory on 1 node)"]);
+    expect(buildServiceDeployScript(opts())).not.toContain("TUGRA_T0");
   });
 
   it("poll classifies converged (0) / rolled_back (3) / paused → failed, and captures the pinned digest", () => {

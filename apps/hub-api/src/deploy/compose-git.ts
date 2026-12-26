@@ -16,6 +16,7 @@
  */
 
 import { composeImagesSteps } from "./image-label-guard";
+import { stepMark } from "./failure-reason";
 import { composeNetRawDropServices } from "./net-raw";
 import { composeDbNetworkSteps } from "./compose-db-network";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
@@ -84,6 +85,7 @@ function cloneAndEnvSteps(app: AppSpec, file: string, discover: boolean): { line
     "set -e",
     `mkdir -p ${composeGitDir(app)}`,
     `CLONE=${clone}`,
+    ...stepMark(app.markNonce, "source"),
     ...gitCloneSteps(app, clone),
     ...symlinkGuardSteps(),
     // Second line of defence: refuse BEFORE the render when the compose names `include:` or an env_file / extends / label_file
@@ -200,7 +202,7 @@ export function buildComposeGitUpScript(
   if (writeOverride) {
     lines.push(`printf %s ${shq(b64(composeOverride({ ...app, composeCarry: carry }, restartServices, netRawServices)))} | base64 -d > ${overridePath}`);
   }
-  lines.push(...registryLoginPrelude(app.registryAuth));
+  lines.push(...stepMark(app.markNonce, "pull"), ...registryLoginPrelude(app.registryAuth));
   const overrideArg = writeOverride ? `-f ${overridePath} ` : "";
   // Hooks run inside this already-cloned, sha-locked tree (never a re-clone), against the stored validated render.
   const hookDbYaml = hooks ? composeHookDbNetworkOverride(app, hooks.service, renderedCompose) : null;
@@ -217,6 +219,7 @@ export function buildComposeGitUpScript(
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
   const upCmd = `${stem("--progress plain ")}up -d --pull never --force-recreate --remove-orphans`;
   lines.push(
+    ...stepMark(app.markNonce, "start"),
     noCache ? composeUpGuard(upCmd) : upCmd,
     ...registryLogoutSteps(app.registryAuth),
     `${composeEnv(prefix)}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}ps`,

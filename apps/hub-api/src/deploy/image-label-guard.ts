@@ -6,6 +6,7 @@
  */
 import { shq } from "./deploy-script";
 import { composeUpGuard, IMAGE_KEY_AWK } from "./image-fallback";
+import { stepMark } from "./failure-reason";
 import { foreignStackImageSteps } from "./private-images";
 import { buildPolicyWriteSteps, cacheNamespaceArg, privateImageBuild } from "./build-isolation";
 
@@ -55,7 +56,7 @@ export interface ForeignImages {
 
 /** A stack that builds: `cmd` is the same command with the source policy at `policy` in its environment (see build-isolation.ts). */
 export interface ComposeBuild {
-  app: { id: string; buildCacheSalt?: string };
+  app: { id: string; buildCacheSalt?: string; markNonce?: string | null };
   policy: string;
   cmd: (global?: string) => string;
 }
@@ -96,6 +97,7 @@ function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; buil
     o.forced ? composeUpGuard(pull) : `  ${pull}`,
     "fi",
     ...(o.build ? buildSteps(o.build, o.forced, only, o.foreign?.repos) : []),
+    ...(o.build ? stepMark(o.build.app.markNonce, "pull") : []), // the build is over: what follows is Tugra's own checks
     `TUGRA_IMGS=$(${cmd()}config --images${only})`,
     ...imageLabelSteps("$TUGRA_IMGS", o),
   ];
@@ -104,5 +106,5 @@ function stackSteps(cmd: (global?: string) => string, o: { forced: boolean; buil
 function buildSteps(b: ComposeBuild, forced: boolean, only: string, foreignRepos?: string[]): string[] {
   const cmd = `${b.cmd("--progress plain ")}build ${forced ? "${TUGRA_PULL:+--pull} --no-cache " : ""}${cacheNamespaceArg(b.app).trimEnd()}${only && ` --with-dependencies${only}`}`;
   // the app's registry login is in effect for the whole script here
-  return [...buildPolicyWriteSteps(b.app.id, b.policy, foreignRepos), privateImageBuild(cmd, { appId: b.app.id, policy: b.policy, foreignRepos })];
+  return [...buildPolicyWriteSteps(b.app.id, b.policy, foreignRepos), ...stepMark(b.app.markNonce, "build"), privateImageBuild(cmd, { appId: b.app.id, policy: b.policy, foreignRepos })];
 }
