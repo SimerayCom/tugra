@@ -17,7 +17,7 @@ describe("FrontDoor of a copy that waits", () => {
   let door: FrontDoor;
   let port: number;
   beforeEach(async () => {
-    door = new FrontDoor();
+    door = new FrontDoor(Buffer.alloc(32));
     port = await door.listen(0, "127.0.0.1");
   });
   afterEach(() => door.close());

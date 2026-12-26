@@ -98,7 +98,11 @@ async function bootstrap() {
     start: async () => {
       const app = await createHub(false);
       await app.init();
-      return app;
+      return {
+        listen: (p) => app.listen(p),
+        close: () => app.close(),
+        take: (socket) => void app.getHttpServer().emit("connection", socket),
+      };
     },
     exit: (code) => process.exit(code),
   });

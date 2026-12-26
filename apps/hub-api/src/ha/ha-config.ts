@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { copyKey } from "./copy-tunnel";
 import { leaseTiming, type LeaseTiming } from "./hub-lease";
 
 export const HA_PORT_DEFAULT = 3009;
@@ -10,6 +11,8 @@ export interface HaConfig {
   port: number;
   /** host:port under which the other copies reach that port. */
   address: string;
+  /** What the copies prove to each other that they belong to the same installation. */
+  key: Buffer;
 }
 
 /** `host:port`, with an IPv6 address in brackets. Null when it is neither. */
@@ -28,5 +31,6 @@ export function haConfig(env: NodeJS.ProcessEnv = process.env): HaConfig | null 
     timing: leaseTiming(Number(env.HUB_HA_LEASE_SEC || HA_LEASE_SEC_DEFAULT) * 1_000),
     port,
     address: env.HUB_HA_ADDRESS?.trim() || `${hostname()}:${port}`,
+    key: copyKey(env.SECRETS_ENCRYPTION_KEY ?? ""),
   };
 }

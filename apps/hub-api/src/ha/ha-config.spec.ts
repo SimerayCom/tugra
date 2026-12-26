@@ -9,18 +9,27 @@ describe("haConfig", () => {
     expect(haConfig({ HUB_HA: "0", HUB_HA_PORT: "4000", HUB_HA_ADDRESS: "x:1" })).toBeNull();
   });
   it("uses the container's host name and the defaults, blank values included", () => {
-    expect(haConfig({ HUB_HA: "1", HUB_HA_PORT: "", HUB_HA_ADDRESS: "", HUB_HA_LEASE_SEC: "" })).toEqual({
+    expect(haConfig({ HUB_HA: "1", HUB_HA_PORT: "", HUB_HA_ADDRESS: "", HUB_HA_LEASE_SEC: "" })).toMatchObject({
       timing: { ttlMs: 30_000, renewMs: 6_000, marginMs: 6_000 },
       port: 3009,
       address: `${hostname()}:3009`,
     });
   });
   it("takes the operator's values", () => {
-    expect(haConfig({ HUB_HA: "1", HUB_HA_PORT: "4100", HUB_HA_ADDRESS: "10.0.0.5:4200", HUB_HA_LEASE_SEC: "20" })).toEqual({
+    expect(haConfig({ HUB_HA: "1", HUB_HA_PORT: "4100", HUB_HA_ADDRESS: "10.0.0.5:4200", HUB_HA_LEASE_SEC: "20" })).toMatchObject({
       timing: { ttlMs: 20_000, renewMs: 4_000, marginMs: 4_000 },
       port: 4100,
       address: "10.0.0.5:4200",
     });
+  });
+});
+
+describe("the key between the copies", () => {
+  it("is the same in every copy with the same .env, differs with another one, and is not the secret itself", () => {
+    const key = (secret: string) => haConfig({ HUB_HA: "1", SECRETS_ENCRYPTION_KEY: secret })!.key.toString("hex");
+    expect(key("0123456789abcdef")).toBe(key("0123456789abcdef"));
+    expect(key("0123456789abcdef")).not.toBe(key("0123456789abcdeg"));
+    expect(key("0123456789abcdef")).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 

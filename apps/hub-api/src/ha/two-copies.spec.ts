@@ -36,6 +36,7 @@ function world() {
     });
     const line = new LeaseLine(shared);
     let timer: NodeJS.Timeout | undefined;
+    const leaders: (string | null)[] = [];
     const servers = { grantedCapabilities: jest.fn().mockResolvedValue(["backup", "deploy", "database"]) };
     const gateway = new AgentWsServer({} as never, servers as never, {} as never, {} as never, { sign: () => "SIG" } as never, {} as never);
     (gateway as unknown as { sockets: Map<string, unknown> }).sockets.set("s1", {
@@ -58,6 +59,7 @@ function world() {
       timer = setInterval(() => void dispatch(), 10_000);
       return {
         listen: async () => void events.push(`${name}:listen`),
+        take: () => undefined,
         close: async () => {
           clearInterval(timer);
           events.push(`${name}:close`);
@@ -65,14 +67,15 @@ function world() {
       };
     });
     const hub = new HubCopy({
-      ha: { timing: T, port: 3009, address: `${name}:3009` },
+      ha: { timing: T, port: 3009, address: `${name}:3009`, key: Buffer.alloc(32) },
       hubPort: 3000,
       store: line,
       start,
       exit,
-      door: { listen: async () => 3000, close: async () => undefined },
+      door: { listen: async () => 3000, close: async () => undefined, setLeader: (l) => void leaders.push(l && `${l.host}:${l.port}#${l.epoch}`) },
+      copies: () => ({ listen: async () => 3009, refuseNew: () => undefined, close: () => undefined }),
     });
-    return { name, hub, line, start, exit, dispatch };
+    return { name, hub, line, start, exit, dispatch, leaders };
   }
   return { shared, sent, events, copy };
 }
@@ -135,6 +138,8 @@ describe("two hub copies on one database", () => {
     await a.dispatch(); // whatever the old copy still tries
     await pass(60_000);
     expect(w.events).toEqual(["a:start", "a:listen", "a:close", "a:exit:0", "b:start", "b:listen"]);
+    expect(b.leaders[0]).toBe("a:3009#1"); // it passed connections on to a, and to nobody once it took over
+    expect(b.leaders.at(-1)).toBeNull();
     expectOneAtATime(w.sent);
   });
 

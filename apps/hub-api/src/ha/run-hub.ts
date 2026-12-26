@@ -1,12 +1,16 @@
+import type { Socket } from "node:net";
 import { Logger } from "@nestjs/common";
+import { CopyListener } from "./copy-tunnel";
 import { FrontDoor } from "./front-door";
-import type { HaConfig } from "./ha-config";
+import { parseHostPort, type HaConfig } from "./ha-config";
 import { HubLease, type LeaseStore } from "./hub-lease";
 import { type LeaderFence, leaderFence } from "./leader-fence";
 
 /** The whole hub (every scheduler, queue worker, boot cleanup and the agent gateway), built but not yet reachable. */
 export interface RunningHub {
   listen(port: number): Promise<unknown>;
+  /** Serve a connection that another copy accepted, as if it had arrived on the hub port. */
+  take(socket: Socket): void;
   close(): Promise<void>;
 }
 
@@ -19,7 +23,8 @@ export interface RunHubOptions {
   /** Ends the process. */
   exit: (code: number) => void;
   fence?: LeaderFence;
-  door?: Pick<FrontDoor, "listen" | "close">;
+  door?: Pick<FrontDoor, "listen" | "close" | "setLeader">;
+  copies?: (epoch: number, take: (socket: Socket) => void) => Pick<CopyListener, "listen" | "refuseNew" | "close">;
 }
 
 /**
@@ -31,16 +36,18 @@ export interface RunHubOptions {
  */
 export class HubCopy {
   private readonly logger = new Logger("HubLeader");
-  private readonly door: Pick<FrontDoor, "listen" | "close">;
+  private readonly door: Pick<FrontDoor, "listen" | "close" | "setLeader">;
+  private copies: Pick<CopyListener, "listen" | "refuseNew" | "close"> | null = null;
   private readonly lease: HubLease;
   private readonly fence: LeaderFence;
   private hub: RunningHub | null = null;
   private ending = false;
+  private stopping = false;
   private seen = "";
 
   constructor(private readonly o: RunHubOptions) {
     this.fence = o.fence ?? leaderFence;
-    this.door = o.door ?? new FrontDoor();
+    this.door = o.door ?? new FrontDoor(o.ha.key);
     this.lease = new HubLease(o.store, o.ha.timing, o.ha.address);
   }
 
@@ -48,11 +55,14 @@ export class HubCopy {
     await this.door.listen(this.o.hubPort);
     this.logger.log(`several hub copies (HUB_HA=1): waiting for the lease as ${this.o.ha.address}`);
     const epoch = await this.lease.waitForTurn((leader) => {
+      const at = leader && parseHostPort(leader.address);
+      this.door.setLeader(leader && at ? { ...at, epoch: leader.epoch } : null);
       const now = leader ? `${leader.address} runs the hub (epoch ${leader.epoch})` : "no copy runs the hub";
       if (now !== this.seen) this.logger.log(now);
       this.seen = now;
     });
     if (epoch === null) return; // stopped while waiting
+    this.door.setLeader(null); // 503 until the app is up
     this.logger.log(`this copy runs the hub now (epoch ${epoch})`);
     this.fence.arm(
       () => this.lease.isValid(),
@@ -65,6 +75,9 @@ export class HubCopy {
       this.hub = hub;
       await this.door.close();
       await hub.listen(this.o.hubPort);
+      const take = (socket: Socket) => hub.take(socket);
+      this.copies = this.o.copies?.(epoch, take) ?? new CopyListener(this.o.ha.key, epoch, take);
+      await this.copies.listen(this.o.ha.port);
     } catch (e) {
       if (this.ending) return;
       this.logger.error(`the hub did not start: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
@@ -82,10 +95,12 @@ export class HubCopy {
 
   /** SIGTERM / SIGINT: finish like a hub that runs alone, then let another copy in. */
   async stop(): Promise<void> {
-    if (this.ending) return;
+    if (this.ending || this.stopping) return; // a second signal must not cut the first one short
+    this.stopping = true;
     if (this.hub) {
       const hub = this.hub;
       this.hub = null;
+      this.copies?.refuseNew();
       await hub.close().catch((e) => this.logger.warn(`shutdown: ${e instanceof Error ? e.message : String(e)}`));
       if (this.ending) return; // the lease was lost meanwhile
     }
@@ -95,6 +110,7 @@ export class HubCopy {
   private async leave(code: number): Promise<void> {
     this.ending = true;
     this.fence.shut(); // nothing may leave once another copy can start
+    this.copies?.close();
     await this.lease.release();
     await this.door.close().catch(() => undefined);
     await this.o.store.close().catch(() => undefined);
