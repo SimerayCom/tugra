@@ -157,8 +157,20 @@ env_put() {
   mv "$tmp" "$file" || { rm -f "$tmp"; log "could not replace $file — it was not changed"; return 1; }
 }
 set_env() { env_put "$ENV_FILE" "$1" "$2"; }
+# What every status of a run also says, for the hub's update report: the release it started from, the steps so far with their
+# times, and the restore point once there is one. Output only: nothing in this script reads it back.
+STATUS_FROM=""
+STATUS_STEPS=""
+status_step() { STATUS_STEPS="${STATUS_STEPS:+$STATUS_STEPS,}{\"step\":\"$1\",\"at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; }
+status_facts() {
+  [ -n "$STATUS_STEPS" ] || return 0
+  printf ',"from":"%s","steps":[%s]' "$(json_str "$STATUS_FROM")" "$STATUS_STEPS"
+  if [ -n "${SNAPSHOT_PATH:-}" ]; then printf ',"snapshot":"%s"' "$(json_str "$SNAPSHOT_PATH")"; fi
+  if [ "${HF_APPLIED:-0}" = 1 ] && [ -n "${HF_BACKUP_DIR:-}" ]; then printf ',"files":"%s"' "$(json_str "$HF_BACKUP_DIR")"; fi
+  return 0
+}
 # set_status <phase> <target> [<error as a JSON string literal>] [<extra JSON members, each starting with a comma>]
-set_status() { redis SET "$STATUS_KEY" "{\"phase\":\"$1\",\"targetVersion\":\"$2\",\"error\":${3:-null}${4:-}}" EX "$STATUS_TTL"; }
+set_status() { redis SET "$STATUS_KEY" "{\"phase\":\"$1\",\"targetVersion\":\"$2\",\"error\":${3:-null}${4:-}$(status_facts)}" EX "$STATUS_TTL"; }
 # Release the update lease only if it is still OURS: the hub queues the job with the token it took the lease with (lockToken), and
 # a lease that lapsed and was taken by someone else is not touched. A job from an older hub carries no token: plain DEL as before.
 JOB_LOCK_TOKEN=""
@@ -293,7 +305,7 @@ set_recovery_required() {
   log "RECOVERY REQUIRED — restore manually: set TUGRA_VERSION=$prev${pins} in $ENV_FILE${files} then run: docker compose --env-file $ENV_FILE -f $COMPOSE_FILE up -d --no-deps hub-api web"
   # Write the status WITHOUT a TTL (unlike set_status, which EXpires after STATUS_TTL) so the recovery state
   # can't silently lapse back to idle, plus a durable marker the hub gates new updates on until it is cleared.
-  redis SET "$STATUS_KEY" "{\"phase\":\"recovery_required\",\"targetVersion\":\"$target\",\"error\":\"update to $target failed and the previous version could not be restored and verified — manual recovery required (set TUGRA_VERSION=$prev${pins}${files} and recreate hub-api + web)$(snap_note)\"}"
+  redis SET "$STATUS_KEY" "{\"phase\":\"recovery_required\",\"targetVersion\":\"$target\",\"error\":\"update to $target failed and the previous version could not be restored and verified — manual recovery required (set TUGRA_VERSION=$prev${pins}${files} and recreate hub-api + web)$(snap_note)\",\"recovery\":{\"version\":\"$(json_str "$prev")\",\"hubDigest\":\"$prevHub\",\"webDigest\":\"$prevWeb\",\"pins\":$([ -n "$pins" ] && echo true || echo false),\"filesDir\":\"$([ -z "$files" ] || json_str "$HF_BACKUP_DIR")\"}$(status_facts)}"
   redis SET "instance:update:recovery_required" "{\"targetVersion\":\"$target\",\"previousVersion\":\"$prev\"}"
 }
 
@@ -819,6 +831,8 @@ _do_update() {
   REC_PREV="$current"; REC_PREV_HUB="$prevHub"; REC_PREV_WEB="$prevWeb"; REC_NEW_HUB=""; REC_NEW_WEB=""
   persist_recovery   # before anything is pulled, written or recreated: a deadline later on still knows what to put back
   log "updating $current -> $target"
+  STATUS_FROM="$current"; STATUS_STEPS=""; SNAPSHOT_PATH=""
+  status_step snapshot
   set_status pulling "$target"   # the hub knows no separate "snapshotting" phase; the snapshot runs under "pulling"
 
   # SIGNATURE GATE, before anything is written or pulled: from here on every digest is the publisher's own, not the job's.
@@ -931,6 +945,8 @@ _do_update() {
   # labels — all while .env still names what runs. A failure here has nothing to roll back; only the release's
   # compose/scripts (applied above) are put back. A half-finished update (.env ahead of what runs) whose target cannot
   # be pulled is repaired instead: .env goes back to the running release, so it never names images that are not there.
+  status_step pull
+  set_status pulling "$target"
   if ! pull_target_images "$target" "$hubDigest" "$webDigest" "$touched"; then
     log "$PULL_ERROR — .env was not changed"
     local repaired=""
@@ -974,6 +990,7 @@ _do_update() {
     return 0
   fi
 
+  status_step recreate
   set_status recreating "$target"
   if ! compose up -d --no-deps hub-api web; then
     log "recreate failed — restoring $current"
@@ -981,7 +998,7 @@ _do_update() {
     # them to the new image. Actively bring the previous version back and VERIFY it, rather than only
     # rewriting the .env tag (which left a broken old/new mix running).
     if recover_all "$current" "$prevHub" "$prevWeb" "$hubDigest" "$webDigest"; then
-      set_status failed "$target" "\"recreate failed; restored $current$(snap_note)\""
+      set_status failed "$target" "\"recreate failed; restored $current$(snap_note)\"" ',"result":"rolled_back"'
     else
       set_recovery_required "$target" "$current" "$prevHub" "$prevWeb" "$hubDigest" "$webDigest"
     fi
@@ -997,7 +1014,7 @@ _do_update() {
     # Restore AND verify the previous version. The old code re-ran `up` without re-checking health and still
     # reported "rolled back" even when that recreate failed — a false reassurance to the operator.
     if recover_all "$current" "$prevHub" "$prevWeb" "$hubDigest" "$webDigest"; then
-      set_status failed "$target" "\"update to $target failed health check; restored $current and verified healthy$(snap_note)\""
+      set_status failed "$target" "\"update to $target failed health check; restored $current and verified healthy$(snap_note)\"" ',"result":"rolled_back"'
     else
       set_recovery_required "$target" "$current" "$prevHub" "$prevWeb" "$hubDigest" "$webDigest"
     fi

@@ -138,7 +138,7 @@ export function RunStepper({ run }: { run: MigrationRunView }) {
         </div>
         {model.working && moving && (
           <div className="tg-run-bar" aria-hidden style={{ position: "relative", height: 4, borderRadius: 2, background: "var(--c-bd)", overflow: "hidden" }}>
-            <span style={{ position: "absolute", top: 0, bottom: 0, width: "40%", borderRadius: 2, background: "var(--c-a)" }} />
+            <span style={{ position: "absolute", top: 0, bottom: 0, width: "40%", borderRadius: 2, background: "var(--c-run)" }} />
           </div>
         )}
         {simple && inPlace.data && (

@@ -44,6 +44,22 @@ describe("UpdaterService.requestUpdate: admission only for a lock-capable watche
     expect(r.lpush).not.toHaveBeenCalled();
     expect(r.firstInWindow).not.toHaveBeenCalled();
   });
+  it("another release than the reviewed one: nothing starts, and the review reads the list again", async () => {
+    const r = redisStub();
+    const forgetLatest = jest.fn();
+    const svc = new UpdaterService(r.svc, updateStub(ok), noWork, undefined, { forgetLatest } as never);
+    expect((await svc.requestUpdate({ actor: "u1", auto: false, expect: "0.0.0" })).status).toBe("superseded");
+    expect(forgetLatest).toHaveBeenCalledTimes(1);
+    expect(r.lpush).not.toHaveBeenCalled();
+  });
+  it("a waiting update is claimed right before the lease: taken back meanwhile, nothing is queued", async () => {
+    const r = redisStub();
+    const svc = new UpdaterService(r.svc, updateStub(ok), noWork);
+    expect((await svc.requestUpdate({ actor: "u1", auto: false, claim: async () => false })).status).toBe("superseded");
+    expect(r.firstInWindow).not.toHaveBeenCalled();
+    expect(r.lpush).not.toHaveBeenCalled();
+    expect((await svc.requestUpdate({ actor: "u1", auto: false, claim: async () => true })).status).toBe("started");
+  });
   it("it queues once the watcher announces itself", async () => {
     const r = redisStub();
     const svc = new UpdaterService(r.svc, updateStub(ok), noWork);

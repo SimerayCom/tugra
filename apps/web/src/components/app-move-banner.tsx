@@ -92,7 +92,7 @@ export function AppMoveBanner({ appId, teamId, move, canWrite }: { appId: string
 
   const name = (id: string): string => servers.find((s) => s.id === id)?.name ?? id;
   const terminal = isTerminalPhase(current.phase);
-  const accent = current.phase === "COMPLETED" ? "var(--c-g)" : current.phase === "FAILED" ? "var(--c-r)" : "var(--c-am)";
+  const accent = current.phase === "COMPLETED" ? "var(--c-g)" : current.phase === "FAILED" ? "var(--c-r)" : terminal ? "var(--c-am)" : "var(--c-run)";
   const reason = current.failureReason ? codeText(t, "Err", current.failureReason) : "";
   const steps = moveSteps(current.phase, current.failurePhase);
   const date = current.archiveUntil ? formatDate(current.archiveUntil) : "";
@@ -163,7 +163,7 @@ export function AppMoveBanner({ appId, teamId, move, canWrite }: { appId: string
                 <div key={v.name} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12 }}>
                   <span className="mono" style={{ minWidth: 90 }}>{v.name}</span>
                   <div style={barTrack} role="progressbar" aria-label={v.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(volumeProgress(v) * 100)}>
-                    <div style={{ width: `${Math.round(volumeProgress(v) * 100)}%`, height: "100%", background: "var(--c-lapis)", transition: "width .3s" }} />
+                    <div style={{ width: `${Math.round(volumeProgress(v) * 100)}%`, height: "100%", background: "var(--c-run)", transition: "width .3s" }} />
                   </div>
                   <span style={{ color: "var(--c-tx3)" }}>{v.parts > 0 ? t("apps.moveBannerParts", { done: v.partsDone, total: v.parts }) : "…"}</span>
                 </div>

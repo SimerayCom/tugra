@@ -85,8 +85,8 @@ export const STATE_KEY: Record<StepperState, string> = {
 /** The colour of a state (the words carry the meaning; colour only helps). */
 export const STATE_COLOR: Record<StepperState, string> = {
   todo: "var(--c-tx3)",
-  working: "var(--c-a)",
-  waiting: "var(--c-a)",
+  working: "var(--c-run)",
+  waiting: "var(--c-run)",
   "needs-you": "var(--c-am)",
   done: "var(--c-g)",
   failed: "var(--c-r)",

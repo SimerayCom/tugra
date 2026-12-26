@@ -165,6 +165,7 @@ export const UNPROVEN_ROUTES: Record<string, string> = {
   "POST /fleet/updates/check body.serverIds[]": BULK,
   "POST /fleet/updates/check/start body.serverIds[]": BULK,
   "POST /fleet/backup-config body.databaseIds[]": BULK,
+  "POST /backup-health/bulk body.databaseIds[]": "BackupHealthService.fix answers for each database on its own, through BackupsService.setSchedule; another team's database and an unknown id both read denied.",
   "POST /monitors/channels/bulk body.monitorIds[]": "MonitorsService.setChannelsBulk: planTargets for the monitors, and only channels of the monitor's own team.",
   "POST /monitors/channels/bulk body.channelIds[]": "MonitorsService.setChannelsBulk: planTargets for the monitors, and only channels of the monitor's own team.",
   "POST /monitors/channels/bulk all": "MonitorsService.setChannelsBulk: planTargets for the monitors, and only channels of the monitor's own team.",

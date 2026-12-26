@@ -29,6 +29,7 @@ import { sftpCat, sftpCommit, sftpExists, sftpRemove, sftpRemoveDir, sftpPartKey
 import { BOUND_FN, boundedRun } from "./bounded-run";
 import { CONTROL_CALL_SEC, CONTROL_KILL_GRACE_SEC, CONTROL_TIMEOUT_LINE } from "./control-timeout";
 import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines, pgClusterRestorePreflightLines, pgRestoreProbeCommand, pgRestoreCancelCommand, clusterManifestName } from "./pg-cluster";
+import { drillMark } from "./drill-steps";
 import { companionDecode, companionObject } from "./companion-object";
 import { MYSQL_ROOT_CLIENT, MYSQL_USERS_OBJECT, mysqlBackupAfterLines, mysqlCarryRestoreLines } from "./mysql-move";
 import { randomBytes } from "node:crypto";
@@ -551,6 +552,8 @@ export function buildRestoreScript(
   //   rules and the hub's outer ceiling apply
   opts: {
     verifyAgainst?: DbSpec;
+    /** a restore test without a comparison (the live server is not running): it prints its step marks all the same */
+    drill?: boolean;
     deadlineSec?: number;
     format?: number | null;
     /** a project move's restore: the accounts and grants travel with the data (see mysql-move.ts) */
@@ -569,9 +572,9 @@ export function buildRestoreScript(
   const watch = xferFile();
   const cluster = (marks: XferMarks): string[] =>
     db.engine === "POSTGRES"
-      ? [...pgClusterRestoreLines(db, storageDbId, filename, dest, xferStage(watch), marks, opts.format ?? null), ...(opts.verifyAgainst ? pgClusterCompareLines(opts.verifyAgainst, db) : [])]
+      ? [...pgClusterRestoreLines(db, storageDbId, filename, dest, xferStage(watch), marks, opts.format ?? null), ...(opts.verifyAgainst ? [drillMark("check"), ...pgClusterCompareLines(opts.verifyAgainst, db)] : [])]
       : (db.engine === "MYSQL" || db.engine === "MARIADB") && opts.verifyAgainst
-        ? mysqlCompareLines(opts.verifyAgainst, db)
+        ? [drillMark("check"), ...mysqlCompareLines(opts.verifyAgainst, db)]
         : [];
   // a project move's restore also carries what lives beside the data (see mysql-move.ts, redis-move.ts, mongo-move.ts). The byte count judges only the
   // stream: the stream's own stage marks the end of the object when the last byte has passed, so what follows (the accounts, the switch of a staged
@@ -616,17 +619,20 @@ export function buildRestoreScript(
     ...(tagged ? { restore: { probe, cancel } } : {}),
   });
   const marks = { start: xferMark(watch, "start"), end: xferMark(watch, "end") };
+  const drill = opts.drill || opts.verifyAgainst !== undefined;
   return [
     `__run="tugra-restore-$$-$(date +%s)"`,
     CONTROL_TIMEOUT_LINE,
     xferFileLine(storageDbId, filename),
     ...watcher,
+    ...(drill ? [drillMark("restore")] : []),
     ...preflight,
     marks.start,
     restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode, { tagRun: tagged }),
     marks.end,
     ...cluster(marks),
     ...aclLines,
+    ...(drill ? [drillMark("end")] : []),
   ].join("\n");
 }
 

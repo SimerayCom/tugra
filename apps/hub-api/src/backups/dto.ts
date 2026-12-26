@@ -37,12 +37,37 @@ export const VerifyConfigSchema = z
     enabled: z.boolean(),
     intervalHours: z.number().int().min(VERIFY_MIN_HOURS).max(24 * 30).optional(),
     cron: CRON.nullable().optional(),
+    // Wins over `enabled` when given: "default" clears the database's own choice and schedule, and the team's switch decides.
+    mode: z.enum(["default", "on", "off"]).optional(),
   })
   .refine((c) => !c.cron || (minCronGapMs(c.cron) ?? 0) >= VERIFY_MIN_HOURS * 3_600_000, {
     message: `the verify cron may run at most once every ${VERIFY_MIN_HOURS} hours (each run provisions a real database)`,
     path: ["cron"],
   });
 export type VerifyConfigInput = z.infer<typeof VerifyConfigSchema>;
+
+/** The team's switch for scheduled restore tests. `cron` null = once a week, each database at its own moment. */
+export const TeamRestoreTestsSchema = z
+  .object({ teamId: z.string().min(1).max(64), enabled: z.boolean(), cron: CRON.nullable().optional() })
+  .refine((c) => !c.cron || (minCronGapMs(c.cron) ?? 0) >= VERIFY_MIN_HOURS * 3_600_000, {
+    message: `restore tests may run at most once every ${VERIFY_MIN_HOURS} hours (each one restores a real database)`,
+    path: ["cron"],
+  });
+export type TeamRestoreTestsInput = z.infer<typeof TeamRestoreTestsSchema>;
+
+/** The bulk fix of the backup health page. What is left out stays as each database has it. */
+export const BackupFixSchema = z
+  .object({
+    databaseIds: z.array(z.string().min(1).max(64)).min(1).max(200),
+    schedule: z
+      .object({ cron: CRON.nullable().optional(), intervalHours: z.number().int().min(1).max(24 * 30).optional() })
+      .refine((s) => !!s.cron || !!s.intervalHours, { message: "a schedule needs a cron or an interval" })
+      .optional(),
+    // null = the server's own disk
+    destinationId: z.string().min(1).max(64).nullable().optional(),
+  })
+  .refine((c) => c.schedule !== undefined || c.destinationId !== undefined, { message: "nothing to change" });
+export type BackupFixInput = z.infer<typeof BackupFixSchema>;
 
 // Minimum interval between scheduled physical base backups: a base is a full-cluster copy (checkpoint + IO +
 // upload), so it is floored well above the logical minimum. The cron is floored to the same bound.

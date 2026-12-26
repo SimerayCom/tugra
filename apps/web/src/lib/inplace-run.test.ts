@@ -31,7 +31,7 @@ describe("outcomeOf", () => {
   it("tones: problems are red, going on is amber", () => {
     expect(outcomeTone("rebuild_failed")).toBe("danger");
     expect(outcomeTone("rebuilt_check_failed")).toBe("danger");
-    expect(outcomeTone("rebuilding")).toBe("warn");
+    expect(outcomeTone("rebuilding")).toBe("run");
     expect(outcomeTone("rebuilt_verified")).toBe("ok");
   });
 });

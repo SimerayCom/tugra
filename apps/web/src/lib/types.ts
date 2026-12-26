@@ -356,6 +356,74 @@ export interface InstanceUpdateStatus {
   inFlight: InFlightItem[];
   /** Set while an automatic update waits for `inFlight` to end; null otherwise. */
   hold: InstanceUpdateHold | null;
+  /** "Update when idle" was asked for; `ended` says why it is over without an update (null = it still waits). */
+  waiting: InstanceUpdateWait | null;
+  /** The newest update this hub started. */
+  lastRun: InstanceUpdateRunBrief | null;
+}
+
+export interface InstanceUpdateWait {
+  target: string;
+  since: string;
+  until: string;
+  ended: string | null;
+}
+
+export type InstanceUpdateRunStatus = "running" | "succeeded" | "rolled_back" | "failed" | "recovery";
+export interface InstanceUpdateRunBrief {
+  id: string;
+  from: string;
+  to: string;
+  status: InstanceUpdateRunStatus;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+/** Apps a release refuses at their next deploy; the running version of each stays up. */
+export interface UpdateAffectedApps {
+  total: number;
+  more: number;
+  stopping: { appId: string; name: string; server: string; setting: "compose" | "options" | "folders" | "labels" | "networks" | "image" | "source"; reason: string; fix: string | null; already: boolean }[];
+  unread: { appId: string; name: string; server: string; why: "git_compose" | "adopted" | "variables" | "error" }[];
+}
+
+/** GET /instance/update/preflight. */
+export interface InstanceUpdatePreflight {
+  status: "ready" | "up-to-date" | "needs-intermediate" | "unconfigured" | "error";
+  current: string;
+  target: string | null;
+  publishedAt: string | null;
+  changelogUrl: string | null;
+  check: { state: "none" | "running" | "checked" | "unchecked"; startedAt: string | null; checkedAt: string | null; reason: string | null };
+  apps: UpdateAffectedApps | null;
+  disk: { state: "ok" | "short" | "off" | "unknown"; needBytes: number | null; haveBytes: number | null; path: string | null };
+  agents: { total: number; offline: { id: string; name: string; lastSeenAt: string | null }[] };
+  inFlight: InFlightItem[] | null;
+  snapshot: { on: boolean | null; dir: string | null; last: { path: string; bytes: number | null; at: string | null } | null; checkout: string | null };
+  scheduled: { enabled: boolean; destination: string | null; offServer: boolean; lastBackupAt: string | null; lastTestAt: string | null };
+}
+
+export type InstanceUpdateStep = "snapshot" | "pull" | "recreate";
+/** GET /instance/update/runs/:id. */
+export interface InstanceUpdateRun extends InstanceUpdateRunBrief {
+  current: string;
+  auto: boolean;
+  phase: "queued" | "pulling" | "recreating" | null;
+  steps: { step: InstanceUpdateStep; at: string; durationMs: number | null }[];
+  code: string | null;
+  error: string | null;
+  needBytes: number | null;
+  haveBytes: number | null;
+  checkout: string | null;
+  snapshot: string | null;
+  files: string | null;
+  recovery: { version: string; hubDigest: string; webDigest: string; pins: boolean; filesDir: string | null } | null;
+  checkedBefore: boolean;
+  apps: UpdateAffectedApps | null;
+  interrupted: string[];
+  notes: string | null;
+  changelogUrl: string | null;
+  agentsBehind: number | null;
 }
 
 /**
@@ -397,8 +465,12 @@ export interface InstanceUpdaterRefreshResult {
 
 /** Result of POST /instance/update (starting the updater). `started` = queued for the sidecar. */
 export interface InstanceUpdateApply {
-  status: "started" | "up-to-date" | "in-progress" | "unconfigured" | "error" | "notify-only" | "needs-intermediate" | "held" | "updater-not-ready";
+  status: "started" | "up-to-date" | "in-progress" | "unconfigured" | "error" | "notify-only" | "needs-intermediate" | "held" | "updater-not-ready" | "superseded" | "waiting";
   targetVersion: string | null;
+  /** `started`: the record of this update. */
+  runId?: string;
+  /** `waiting`: what it waits for. */
+  inFlight?: InFlightItem[];
   /** `started` with force: the work that was updated through. */
   overridden?: InFlightItem[];
 }
@@ -1138,6 +1210,36 @@ export interface DashboardDeployRow {
   trigger: string | null;
   createdAt: string;
   durationMs: number | null;
+}
+export type AttentionSeverity = "down" | "failed" | "at_risk" | "heads_up";
+export type AttentionKind =
+  | "server_offline" | "monitor_down" | "ping_missed"
+  | "deploy_failed" | "restore_test_failed" | "update_failed" | "certificate_error"
+  | "disk_filling" | "no_backup_schedule" | "backup_overdue" | "exposed_service" | "hub_health"
+  | "certificate_expiring" | "app_stopping";
+export interface AttentionItem {
+  key: string;
+  kind: AttentionKind;
+  id: string;
+  name: string;
+  since: string | null;
+  canAct: boolean;
+  /** The deployment, restore test or app setting it is about. */
+  ref?: string;
+  days?: number;
+  usedPct?: number;
+  count?: number;
+  outcome?: string;
+  warning?: HubHealthWarning;
+  until?: string;
+}
+/** GET /dashboard/attention: worst first; three or more of a kind share a row. */
+export interface Attention {
+  rows: { kind: AttentionKind; severity: AttentionSeverity; total: number; items: AttentionItem[] }[];
+  counts: Record<AttentionSeverity, number>;
+  snoozed: AttentionItem[];
+  /** What could not be read. */
+  unread: ("servers" | "monitors" | "pings" | "deploys" | "backups" | "updates" | "certificates" | "disks" | "hub" | "apps")[];
 }
 export interface DashboardInsights {
   diskForecast: DashboardDiskForecastRow[];
@@ -2681,7 +2783,7 @@ export type DbEngine =
   | "DRAGONFLY"
   | "CLICKHOUSE"
   | "LIBSQL";
-export type DbStatus = "NEW" | "RUNNING" | "STOPPED" | "FAILED";
+export type DbStatus = "NEW" | "PROVISIONING" | "RUNNING" | "STOPPED" | "FAILED";
 
 /** One app secret-ref as returned by GET /apps/:id/secret-refs — the locator only, never a secret value. */
 /** "Deploy only when the checks pass" of one app, and the push that waits for its checks now. */

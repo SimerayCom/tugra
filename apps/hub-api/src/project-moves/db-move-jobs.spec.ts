@@ -31,6 +31,7 @@ function world(o: { copyRefuses?: Array<"backup" | "verify" | "base">; srcFails?
     if (id === "src" && o.srcFails && cfg.enabled) throw new Error("refused");
     const r = rows[id];
     if (kind === "backup") Object.assign(r, { backupEnabled: cfg.enabled, ...(cfg.enabled ? { backupCron: cfg.cron ?? null, backupIntervalHours: cfg.intervalHours ?? null, backupRetention: cfg.retention ?? r.backupRetention, backupDestinationId: cfg.destinationId ?? null } : {}) });
+    if (kind === "verify" && "restoreTestMode" in r) r.restoreTestMode = cfg.mode ? (cfg.mode === "default" ? null : String(cfg.mode)) : cfg.enabled ? "on" : "off";
     if (kind === "verify") Object.assign(r, { verifyEnabled: cfg.enabled, ...(cfg.enabled ? { verifyCron: cfg.cron ?? null, verifyIntervalHours: cfg.intervalHours ?? null } : {}) });
     if (kind === "base") Object.assign(r, { baseBackupEnabled: cfg.enabled, ...(cfg.enabled ? { baseBackupCron: cfg.cron ?? null, baseBackupIntervalHours: cfg.intervalHours ?? null } : {}) });
     arm();
@@ -78,6 +79,46 @@ describe("handOverJobs: the source's jobs go off only once the copy is shown to 
     const w = world();
     w.rows.src = row({ ...OFF });
     expect(await handOverJobs(w.deps, "u1", "src", "copy", snapshotOf(w.rows.src))).toEqual({ moved: true, reasons: [] });
+    expect(w.calls).toEqual([]);
+  });
+});
+
+describe("restore tests across a move: the database's own choice goes with it", () => {
+  const plain = (mode: string | null, o: Partial<JobRow> = {}) => row({ ...OFF, restoreTestMode: mode, ...o });
+  it("off stays off on the copy, on stays on, and one that follows its team has nothing to carry; the source is not tested any more", async () => {
+    for (const [mode, copyMode] of [["off", "off"], ["on", "on"], [null, null]] as const) {
+      const w = world();
+      w.rows.src = plain(mode, { verifyEnabled: mode === "on" });
+      w.rows.copy = plain(null);
+      const snap = snapshotOf(w.rows.src);
+      expect(await handOverJobs(w.deps, "u1", "src", "copy", snap)).toEqual({ moved: true, reasons: [] });
+      expect(w.rows.copy.restoreTestMode).toBe(copyMode);
+      expect(w.rows.src.restoreTestMode).toBe("off");
+      await restoreSourceJobs(w.deps, "u1", "src", snap);
+      expect(w.rows.src).toMatchObject({ restoreTestMode: mode, verifyEnabled: mode === "on", verifyCron: null });
+    }
+  });
+  it("a time left over from a schedule that was switched off does not switch tests on at the copy", async () => {
+    const w = world();
+    w.rows.src = plain(null, { verifyCron: "0 5 * * 0" });
+    w.rows.copy = plain(null);
+    expect(await handOverJobs(w.deps, "u1", "src", "copy", snapshotOf(w.rows.src))).toEqual({ moved: true, reasons: [] });
+    expect(w.rows.copy).toMatchObject({ restoreTestMode: null, verifyEnabled: false });
+  });
+  it("a copy that did not take the off keeps the source's jobs", async () => {
+    const w = world({ copyRefuses: ["verify"] });
+    w.rows.src = plain("off");
+    w.rows.copy = plain(null);
+    const set = w.deps.backups.setVerifySchedule;
+    w.deps.backups.setVerifySchedule = async (u, id, cfg) => { if (id === "copy") throw new Error("refused"); return set(u, id, cfg); };
+    expect(await handOverJobs(w.deps, "u1", "src", "copy", snapshotOf(w.rows.src))).toEqual({ moved: false, reasons: ["verify_not_set"] });
+  });
+  it("a move that began before the choice existed is judged as it was", async () => {
+    const w = world();
+    const snap = JSON.parse(JSON.stringify(snapshotOf(w.rows.src)));
+    delete snap.verify.mode;
+    w.rows.src.restoreTestMode = "on";
+    await restoreSourceJobs(w.deps, "u1", "src", snap);
     expect(w.calls).toEqual([]);
   });
 });

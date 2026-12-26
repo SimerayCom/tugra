@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, Header, HttpCode, type MessageEvent, Param, Patch, Post, Req, Sse, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Header, HttpCode, type MessageEvent, NotFoundException, Param, Patch, Post, Req, Sse, UseGuards } from "@nestjs/common";
 import { distinctUntilChanged, from, interval, map, mergeMap, type Observable, takeWhile } from "rxjs";
 import { ApiTags, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
@@ -39,7 +39,10 @@ import { MailService } from "../mail/mail.service";
 import { UpdateService } from "../update/update.service";
 import { UpdaterService, isTerminalPhase } from "../update/updater.service";
 import { StackConvergeService } from "../update/stack-converge.service";
-import { ApplyUpdateInputSchema, OwnerUpdateStatusViewSchema, UpdateApplyResultSchema, UpdaterRefreshResultSchema, type ApplyUpdateInput } from "../update/dto";
+import { UpdatePreflightService } from "../update/update-preflight.service";
+import { UpdateRunsService } from "../update/update-runs.service";
+import { UpdateWaitService } from "../update/update-wait.service";
+import { ApplyUpdateInputSchema, OwnerUpdateStatusViewSchema, UpdateApplyResultSchema, UpdatePreflightViewSchema, UpdateRunViewSchema, UpdaterRefreshResultSchema, type ApplyUpdateInput } from "../update/dto";
 import { TelemetryService } from "../telemetry/telemetry.service";
 import { ConfigService } from "@nestjs/config";
 import { AuthService } from "../auth/auth.service";
@@ -73,15 +76,18 @@ export class InstanceSettingsController {
     private readonly config: ConfigService,
     private readonly auth: AuthService,
     private readonly twoFactorPolicy: TwoFactorPolicyService,
+    private readonly updateRuns: UpdateRunsService,
+    private readonly updatePreflight: UpdatePreflightService,
+    private readonly updateWait: UpdateWaitService,
   ) {}
 
   /** The update status plus the update helper's own version (read from Redis, never from docker). */
   private async updateView() {
     const status = await this.update.getStatus();
-    const [updater, halfUpdate, inFlight, recorded] = await Promise.all([this.converge.view(), this.updater.getHalfUpdate(), this.updater.listInFlight().catch(() => []), this.updater.getHold()]);
+    const [updater, halfUpdate, inFlight, recorded, waiting, lastRun] = await Promise.all([this.converge.view(), this.updater.getHalfUpdate(), this.updater.listInFlight().catch(() => []), this.updater.getHold(), this.updateWait.view(), this.updateRuns.latest().catch(() => null)]);
     // A recorded hold only counts while it still holds: an update is waiting, and something is still running.
     const hold = recorded && status.updateAvailable && inFlight.length > 0 ? { ...recorded, items: inFlight } : null;
-    return { ...status, updater, halfUpdate, inFlight, hold };
+    return { ...status, updater, halfUpdate, inFlight, hold, waiting, lastRun };
   }
 
   /**
@@ -200,18 +206,64 @@ export class InstanceSettingsController {
   @ApiZodBody(ApplyUpdateInputSchema, { required: false })
   @ApiZodResponse(UpdateApplyResultSchema)
   async applyUpdate(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(ApplyUpdateInputSchema)) body: ApplyUpdateInput) {
-    const res = await this.updater.requestUpdate({ actor: user.userId, auto: false, force: body.force === true });
+    if (body.whenIdle) {
+      const wait = await this.updateWait.request(user.userId, body.target);
+      if (wait.status === "in-progress") throw new ConflictException("an update is already in progress");
+      if (wait.status === "started" || wait.status === "waiting") await this.audit.log({ actor: user.userId, action: wait.status === "started" ? "instance_update.apply" : "instance_update.wait", target: "singleton", meta: { to: wait.targetVersion } });
+      return wait;
+    }
+    const res = await this.updater.requestUpdate({ actor: user.userId, auto: false, force: body.force === true, expect: body.target });
     if (res.status === "in-progress") throw new ConflictException("an update is already in progress");
     if (res.status === "held") {
       throw new ConflictException({ statusCode: 409, message: "work is in flight: a migration, takeover, cutover, move or transfer is running", code: "migration-active", inFlight: res.inFlight ?? [] });
     }
     if (res.status === "started") {
+      await this.updateWait.cancel(); // the owner did not wait for it
       await this.audit.log({ actor: user.userId, action: "instance_update.apply", target: "singleton" });
       if (res.overridden?.length) {
         await this.audit.log({ actor: user.userId, action: "instance_update.force", target: "singleton", meta: { to: res.targetVersion, inFlight: res.overridden.slice(0, 20).map(({ kind, id, label }) => ({ kind, id, label })), count: res.overridden.length } });
       }
     }
     return res;
+  }
+
+  /** Take back "Update when idle". `cancelled: false` when nothing was waiting (any more). */
+  @Delete("update/wait")
+  @HttpCode(200)
+  async cancelWaitingUpdate(@CurrentUser() user: AuthUser) {
+    const cancelled = await this.updateWait.cancel();
+    if (cancelled) await this.audit.log({ actor: user.userId, action: "instance_update.wait_cancel", target: "singleton" });
+    return { cancelled };
+  }
+
+  /**
+   * Everything to know before the update: the apps the new release refuses at their next deploy, the hub's disk, agents that are offline,
+   * work an update would interrupt, and the two copies of the hub. Changes nothing. The apps are checked by POST to the same path.
+   */
+  @Get("update/preflight")
+  @Header("Cache-Control", "no-store")
+  @ApiZodResponse(UpdatePreflightViewSchema)
+  updatePreflightView() {
+    return this.updatePreflight.view();
+  }
+
+  /** Ask the new release which apps it would refuse. Downloads its hub image and reads settings only; answers at once, GET tells how it goes. */
+  @Post("update/preflight")
+  @HttpCode(202)
+  @ApiZodResponse(UpdatePreflightViewSchema, { status: 202 })
+  async startUpdatePreflight() {
+    await this.updatePreflight.start();
+    return this.updatePreflight.view();
+  }
+
+  /** One update, while it runs and long after: how it ended, its steps, the copies it left and the apps it affects. */
+  @Get("update/runs/:id")
+  @Header("Cache-Control", "no-store")
+  @ApiZodResponse(UpdateRunViewSchema)
+  async updateRun(@Param("id") id: string) {
+    const run = await this.updateRuns.view(id);
+    if (!run) throw new NotFoundException("update not found");
+    return run;
   }
 
   /**

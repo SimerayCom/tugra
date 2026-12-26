@@ -56,11 +56,17 @@ export class DashboardService {
     return { diskForecast, backups, deploys };
   }
 
+  /** Apps and databases the caller may see, in one team or in all of theirs. */
+  async visible(userId: string, teamId?: string) {
+    const accessByTeam = await this.access.accessByTeam(userId);
+    return this.visibleResources(accessByTeam, [...accessByTeam.keys()].filter((id) => !teamId || id === teamId));
+  }
+
   /** Apps and databases the caller may see, with names (so no second lookup is needed). */
   private async visibleResources(accessByTeam: Awaited<ReturnType<TeamAccessService["accessByTeam"]>>, teamIds: string[]) {
     const [apps, dbs] = await Promise.all([
       this.prisma.application.findMany({ where: { teamId: { in: teamIds }, isPreview: false }, select: { id: true, name: true, teamId: true, environmentId: true } }),
-      this.prisma.database.findMany({ where: { teamId: { in: teamIds } }, select: { id: true, name: true, teamId: true, environmentId: true } }),
+      this.prisma.database.findMany({ where: { teamId: { in: teamIds }, temporary: false }, select: { id: true, name: true, teamId: true, environmentId: true } }),
     ]);
     const ctx = await loadProjectCtxMany(this.prisma, [...apps, ...dbs].map((r) => r.environmentId));
     const ok = <T extends { id: string; teamId: string; environmentId: string }>(r: T) =>
@@ -68,7 +74,7 @@ export class DashboardService {
     return { apps: apps.filter(ok), dbs: dbs.filter(ok) };
   }
 
-  private async diskForecast(userId: string, teamId?: string): Promise<DashboardInsights["diskForecast"]> {
+  async diskForecast(userId: string, teamId?: string): Promise<DashboardInsights["diskForecast"]> {
     const key = `${userId}:${teamId ?? ""}`;
     const hit = this.forecastCache.get(key);
     if (hit && Date.now() - hit.at < FORECAST_TTL_MS) return hit.rows;
@@ -85,6 +91,16 @@ export class DashboardService {
     } finally {
       this.forecastInflight.delete(key);
     }
+  }
+
+  /** How full each server's disk is by its newest sample, for every server and never from the cache above. */
+  async diskUsedPct(serverIds: string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (const { serverId, sample } of await this.metrics.latestForServers(serverIds)) {
+      const [total, used] = [Number(sample.diskTotal), Number(sample.diskUsed)];
+      if (total > 0 && Number.isFinite(used)) out.set(serverId, Math.round((used / total) * 1000) / 10);
+    }
+    return out;
   }
 
   private async computeDiskForecast(userId: string, teamId?: string): Promise<DashboardInsights["diskForecast"]> {

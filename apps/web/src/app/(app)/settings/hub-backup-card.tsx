@@ -153,7 +153,7 @@ export function HubBackupCard() {
         <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
           {data.items.slice(0, 8).map((b) => (
             <div key={b.id} style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 12, borderTop: "1px solid var(--c-bd)", paddingTop: 6 }}>
-              <span style={{ fontWeight: 700, color: b.status === "SUCCESS" ? "var(--c-g)" : b.status === "FAILED" ? "var(--c-r)" : "var(--c-am)" }}>{b.status}</span>
+              <span style={{ fontWeight: 700, color: b.status === "SUCCESS" ? "var(--c-g)" : b.status === "FAILED" ? "var(--c-r)" : "var(--c-run)" }}>{b.status}</span>
               <span style={{ color: "var(--c-tx3)" }}>{formatDateTime(b.createdAt)}</span>
               <span style={{ flex: 1 }} />
               <button onClick={() => api.deleteHubBackupItem(b.id).then(invalidate)} aria-label={t("common.remove")} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-r)", fontSize: 11, cursor: "pointer", padding: "2px 8px", font: "inherit" }}>{t("settings.hubBackup_delete")}</button>

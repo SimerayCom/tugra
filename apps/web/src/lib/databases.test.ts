@@ -1,14 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { dbColor, isDbTransitional, defaultPort, engineLabel, engineSupportsBackup, fromDatetimeLocal, toDatetimeLocal } from "./databases";
+import { dbColor, dbStatusLabel, isDbTransitional, defaultPort, engineLabel, engineSupportsBackup, fromDatetimeLocal, toDatetimeLocal } from "./databases";
 
 describe("database helpers", () => {
   it("maps db status to a color", () => {
     expect(dbColor("RUNNING")).toContain("--c-g");
     expect(dbColor("FAILED")).toContain("--c-r");
     expect(dbColor("STOPPED")).toContain("--c-am");
-    expect(dbColor("NEW")).toContain("--c-am");
-    expect(dbColor("PROVISIONING")).toContain("--c-am");
-    expect(dbColor("STARTING")).toContain("--c-am");
+    expect(dbColor("NEW")).toContain("--c-tx3");
+    expect(dbColor("PROVISIONING")).toContain("--c-run");
+    expect(dbColor("STARTING")).toContain("--c-run");
     expect(dbColor("SOMETHING_ELSE")).toContain("--c-tx3");
     expect(isDbTransitional("NEW")).toBe(true);
     expect(isDbTransitional("RUNNING")).toBe(false);
@@ -45,5 +45,15 @@ describe("point-in-time picker values", () => {
     expect(toDatetimeLocal(d, "Asia/Tokyo")).toBe("2026-11-27T21:30:10");
     expect(fromDatetimeLocal("", "UTC")).toBeNull();
     expect(fromDatetimeLocal("garbage", "UTC")).toBeNull();
+  });
+});
+
+describe("dbStatusLabel", () => {
+  it("a database that was never started says so, in a color that claims no progress", () => {
+    const t = (k: string) => (k === "databases.notStarted" ? "Not started" : k === "common.status.RUNNING" ? "Running" : k);
+    expect(dbStatusLabel(t, "NEW")).toBe("Not started");
+    expect(dbStatusLabel(t, "RUNNING")).toBe("Running");
+    expect(dbStatusLabel(t, "SOMETHING_ELSE")).toBe("SOMETHING_ELSE");
+    expect(dbColor("NEW")).not.toBe(dbColor("PROVISIONING"));
   });
 });

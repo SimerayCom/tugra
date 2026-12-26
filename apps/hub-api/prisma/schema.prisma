@@ -65,6 +65,7 @@ model User {
   passkeys           Passkey[]
   verificationTokens VerificationToken[]
   pushSubscriptions  PushSubscription[]
+  attentionSnoozes   AttentionSnooze[]
   createdAt          DateTime                @default(now())
   updatedAt          DateTime                @updatedAt
 }
@@ -140,6 +141,18 @@ model Passkey {
 }
 
 // A user's named fleet filter (status + tags) for the servers/fleet table.
+/// A line of the dashboard's "Needs attention" list one person has put off (dashboard/attention.ts).
+model AttentionSnooze {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  key       String // names the problem AND its occurrence: the next failed deploy of the same app is another key
+  until     DateTime
+  createdAt DateTime @default(now())
+
+  @@unique([userId, key])
+}
+
 model SavedView {
   id        String   @id @default(cuid())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -289,6 +302,11 @@ model Team {
   testWorkers        TestWorker[]
   testProfiles       TestProfile[]
   testRuns           TestRun[]
+  // Scheduled restore tests of the databases that make no choice of their own (Database.restoreTestMode null). On for a new team; the teams that
+  // existed when this came were written as off, with one notice (restoreTestNotice) that offers to turn it on. restoreTestCron null = weekly, spread.
+  restoreTestEnabled Boolean               @default(true)
+  restoreTestCron    String?
+  restoreTestNotice  Boolean               @default(false)
   createdAt          DateTime              @default(now())
 }
 
@@ -2281,6 +2299,10 @@ model Database {
   verifyIntervalHours     Int?
   // Optional 5-field cron; when set it drives the verify schedule and overrides verifyIntervalHours.
   verifyCron              String?
+  // The database's own choice about scheduled restore tests: "on" | "off"; null follows the team (see backups/restore-test-plan.ts).
+  restoreTestMode         String?
+  // A database a restore test started for itself and will remove: never tested, counted or offered as someone's data.
+  temporary               Boolean           @default(false)
   // Last time a scheduled OR on-demand verify SUCCEEDED — powers the UI "last verified" line and the
   // verify-liveness watchdog's reference point.
   lastVerifiedAt          DateTime?
@@ -2315,6 +2337,7 @@ model Database {
   backups                 Backup[]
   baseBackups             BaseBackup[]
   restores                Restore[]
+  restoreSkips            RestoreSkip[]
   appLinks                AppDatabaseLink[]
   createdAt               DateTime          @default(now())
 
@@ -2382,9 +2405,26 @@ model Restore {
   errorTail        String? // last ~2KB of output; writer-only exposure
   // What the restore wants said about itself on a SUCCESS row, e.g. `legacy_unverified:3` (restored in legacy mode, without manifest verification, 3 other databases)
   note             String?
+  steps            Json? // a restore test's steps with their state and time (backups/drill-steps.ts); null = an older run or another kind
+  checkSummary     Json? // what a restore test found in the copy (databases, tables), or that it was not compared
   createdBy        String
   createdAt        DateTime      @default(now())
   completedAt      DateTime?
+
+  @@index([databaseId, createdAt])
+}
+
+// A restore test that did not start (no room, server away or busy). Not a Restore row: SUCCESS and FAILED there are verdicts on the
+// backup, and a skipped test says nothing about it. `reason` is one of backups/drill.service.ts DRILL_SKIP_REASONS.
+model RestoreSkip {
+  id         String   @id @default(cuid())
+  database   Database @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+  databaseId String
+  backupId   String? // the backup that would have been tested (may be deleted later → no FK)
+  reason     String
+  detail     Json? // bytes needed and free, when that is the reason
+  createdBy  String
+  createdAt  DateTime @default(now())
 
   @@index([databaseId, createdAt])
 }
@@ -3928,4 +3968,33 @@ model TestLease {
 
   @@unique([runId, attempt])
   @@index([serverId, releasedAt])
+}
+
+// One update of the hub itself. It outlives the restart in the middle of the update, so its result can be read later.
+model UpdateRun {
+  id            String    @id @default(cuid())
+  fromVersion   String
+  toVersion     String
+  actor         String // user id | "auto-update"
+  auto          Boolean   @default(false)
+  status        String    @default("running") // running | succeeded | rolled_back | failed (nothing changed) | recovery
+  code          String?
+  error         String?
+  needBytes     BigInt?
+  haveBytes     BigInt?
+  steps         Json? // [{ step: "snapshot" | "pull" | "recreate", at }]
+  snapshotPath  String? // as the update helper names it
+  filesPath     String? // the compose file and scripts it replaced
+  checkout      String? // the install folder on the server
+  recovery      Json? // { version, hubDigest, webDigest, pins, filesDir }: what to put back by hand
+  checkedBefore Boolean   @default(false)
+  apps          Json? // the affected apps (next-deploy.ts report)
+  interrupted   Json? // the work the owner chose to update through
+  notes         String?
+  changelogUrl  String?
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+
+  @@index([startedAt])
+  @@index([status])
 }

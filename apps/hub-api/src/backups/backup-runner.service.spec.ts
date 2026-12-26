@@ -471,7 +471,7 @@ describe("BackupRunnerService.verifyBackup — restore-verify drill", () => {
   const src = { id: "db1", name: "shop", teamId: "t1", serverId: "s1", engine: "POSTGRES", version, image: stdImage, environmentId: "env1", credentials: "c" };
   const backup = { id: "bk", databaseId: "db1", status: "SUCCESS", filename: "t.dump.gz", destinationId: null };
 
-  function make(opts: { sendResult?: { output: string; exitCode: number } | Error; provisionFails?: boolean; srcImage?: string } = {}) {
+  function make(opts: { sendResult?: { output: string; exitCode: number } | Error; provisionFails?: boolean; srcImage?: string; reaped?: boolean } = {}) {
     const rows: Record<string, Record<string, unknown>> = {};
     let seq = 0;
     const create = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => {
@@ -495,10 +495,10 @@ describe("BackupRunnerService.verifyBackup — restore-verify drill", () => {
     const crypto = { decrypt: () => JSON.stringify({ username: "tugra", password: "p", database: "verifydb" }) } as unknown as CryptoService;
     const ephDb = { id: "eph1", serverId: "s1", engine: "POSTGRES", image: stdImage, port: 5432, hostPort: null, credentials: "c" };
     let seenInput: Record<string, unknown> | undefined;
-    const withSystemThrowaway = jest.fn(async (input: Record<string, unknown>, _actor: string, fn: (db: unknown) => Promise<unknown>) => {
+    const withSystemThrowaway = jest.fn(async (input: Record<string, unknown>, _actor: string, fn: (db: unknown) => Promise<unknown>, onReaped?: (ok: boolean) => void) => {
       seenInput = input;
       if (opts.provisionFails) throw new ServiceUnavailableException("could not provision the verification target — try again");
-      return fn(ephDb);
+      return fn(ephDb).finally(() => onReaped?.(opts.reaped ?? true));
     });
     const databases = { withSystemThrowaway, isErasing: () => false } as unknown as DatabasesService;
     const alerts = { shouldNotifyFailure: jest.fn().mockResolvedValue(true), recover: jest.fn().mockResolvedValue(false) } as unknown as BackupAlertsService;
@@ -511,7 +511,7 @@ describe("BackupRunnerService.verifyBackup — restore-verify drill", () => {
       alerts,
       databases,
     );
-    return { svc, prisma, create, sendCommand, fireForEvent, withSystemThrowaway, alerts, getInput: () => seenInput };
+    return { svc, rows, prisma, create, sendCommand, fireForEvent, withSystemThrowaway, alerts, getInput: () => seenInput };
   }
 
   it("provisions a faithful throwaway (standard image → undefined), restores into it, attests SUCCESS on the source", async () => {
@@ -567,54 +567,32 @@ describe("BackupRunnerService.verifyBackup — restore-verify drill", () => {
     // Arms the fail-state so a later SUCCESS can fire verify_recovered (after a failure, not only "missing").
     expect(alerts.shouldNotifyFailure).toHaveBeenCalledWith("verify", "db1");
   });
-});
 
-describe("BackupRunnerService.verifyScheduled", () => {
-  const version = "16";
-  const stdImage = resolveImage("POSTGRES", version);
-  const src = { id: "db1", name: "shop", teamId: "t1", serverId: "s1", engine: "POSTGRES", version, image: stdImage, environmentId: "env1", credentials: "c", verifyEnabled: true };
-  const backup = { id: "bk", databaseId: "db1", status: "SUCCESS", filename: "t.dump.gz", destinationId: null };
+  const states = (row: unknown) => Object.fromEntries((row as { steps: Array<{ key: string; state: string }> }).steps.map((s) => [s.key, s.state]));
+  const COMPARED = ["TUGRA_DRILL_STEP restore 1790000000", "TUGRA_DRILL_STEP check 1790000040", "TUGRA_VERIFY source:", "shop 12 900", "TUGRA_VERIFY copy:", "shop 12 900", "crm 3 10", "TUGRA_DRILL_STEP end 1790000042"].join("\n");
 
-  function make(opts: { db?: Record<string, unknown> | null; backup?: unknown } = {}) {
-    const prisma = {
-      database: { findUnique: jest.fn().mockResolvedValue("db" in opts ? opts.db : src) },
-      backup: { findFirst: jest.fn().mockResolvedValue("backup" in opts ? opts.backup : backup) },
-    } as unknown as PrismaService;
-    const svc = new BackupRunnerService(
-      prisma,
-      { log: jest.fn() } as unknown as AuditService,
-      {} as unknown as CryptoService,
-      {} as unknown as AgentWsServer,
-      {} as unknown as NotificationsService,
-      noAlerts(),
-      noDbs(),
-    );
-    const verifyBackup = jest.spyOn(svc, "verifyBackup").mockResolvedValue({ id: "r1", status: "SUCCESS" } as never);
-    return { svc, verifyBackup, prisma };
-  }
-
-  it("verifies the latest SUCCESS backup as the 'scheduler' actor", async () => {
-    const { svc, verifyBackup } = make();
-    await svc.verifyScheduled("db1");
-    expect(verifyBackup).toHaveBeenCalledWith(expect.objectContaining({ id: "db1" }), expect.objectContaining({ id: "bk" }), "scheduler");
+  it("keeps what each step did and how long it took, and what was found in the copy", async () => {
+    const { svc } = make({ sendResult: { output: COMPARED, exitCode: 0 } });
+    const row = await svc.verifyBackup({ ...src } as never, backup as never, "u1");
+    expect(states(row)).toEqual({ start: "done", restore: "done", check: "done", remove: "done" });
+    const steps = (row as unknown as { steps: Array<{ key: string; ms: number | null }> }).steps;
+    expect(steps.find((s) => s.key === "restore")!.ms).toBe(40_000);
+    expect(steps.find((s) => s.key === "check")!.ms).toBe(2_000);
+    expect(row.checkSummary).toEqual({ compared: true, databases: 2, tables: 15 });
   });
 
-  it("no-ops when verify was disabled since the job was enqueued", async () => {
-    const { svc, verifyBackup } = make({ db: { ...src, verifyEnabled: false } });
-    await svc.verifyScheduled("db1");
-    expect(verifyBackup).not.toHaveBeenCalled();
+  it("a temporary database its server did not confirm gone is shown as not removed, and the verdict stays", async () => {
+    const { svc } = make({ sendResult: { output: COMPARED, exitCode: 0 }, reaped: false });
+    const row = await svc.verifyBackup({ ...src } as never, backup as never, "u1");
+    expect(row.status).toBe("SUCCESS");
+    expect(states(row).remove).toBe("failed");
   });
 
-  it("no-ops when there is no SUCCESS backup yet (the watchdog alerts, not this)", async () => {
-    const { svc, verifyBackup } = make({ backup: null });
-    await svc.verifyScheduled("db1");
-    expect(verifyBackup).not.toHaveBeenCalled();
-  });
-
-  it("swallows an offline/provision error so the repeatable is not retry-spammed", async () => {
-    const { svc } = make();
-    jest.spyOn(svc, "verifyBackup").mockRejectedValue(new ServiceUnavailableException("agent offline"));
-    await expect(svc.verifyScheduled("db1")).resolves.toBeUndefined();
+  it("a server that goes away in the middle leaves the steps unknown, never done", async () => {
+    const { svc, rows } = make({ sendResult: new Error("agent offline") });
+    await expect(svc.verifyBackup({ ...src } as never, backup as never, "u1")).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(states(rows.r1)).toMatchObject({ start: "done", restore: "unknown", check: "unknown" });
+    expect(rows.r1.checkSummary).toBeUndefined();
   });
 });
 

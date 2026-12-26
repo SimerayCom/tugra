@@ -10,7 +10,7 @@ export function heartbeatSummary(beats: Heartbeat[]): { up: number; down: number
 export function monitorColor(status: MonitorStatus): string {
   if (status === "UP") return "var(--c-g)";
   if (status === "DOWN") return "var(--c-r)";
-  return "var(--c-am)";
+  return "var(--c-run)"; // PENDING: not checked yet
 }
 
 export function uptimeText(percent: number): string {

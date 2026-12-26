@@ -15,8 +15,8 @@ const TerminalView = dynamic(() => import("../../../components/terminal"), { ssr
 
 const STATUS_COLOR: Record<TerminalStatus, string> = {
   open: "var(--c-g)",
-  connecting: "var(--c-am)",
-  reconnecting: "var(--c-am)",
+  connecting: "var(--c-run)",
+  reconnecting: "var(--c-run)",
   closed: "var(--c-tx3)",
   denied: "var(--c-r)",
 };

@@ -54,7 +54,8 @@ function statusColor(s: ImportTaskStatus): string {
   if (s === "DONE") return "var(--c-g)";
   if (s === "FAILED" || s === "FAILED_VERIFY") return "var(--c-r)";
   if (s === "SKIPPED" || s === "ROLLED_BACK" || s === "CANCELLED") return "var(--c-tx3)";
-  return "var(--c-am)"; // PENDING | RUNNING | AWAITING_CUTOVER
+  if (s === "AWAITING_CUTOVER") return "var(--c-am)"; // waits for the owner
+  return "var(--c-run)"; // PENDING | RUNNING
 }
 
 /** Per-source copy, addressed through literal keys (so static key-usage checks keep working). */

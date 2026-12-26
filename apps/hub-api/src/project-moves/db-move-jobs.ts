@@ -16,6 +16,8 @@ export interface JobRow {
   verifyEnabled: boolean;
   verifyIntervalHours: number | null;
   verifyCron: string | null;
+  /** The database's own choice about restore tests ("on" | "off"; null follows the team). */
+  restoreTestMode?: string | null;
   baseBackupEnabled: boolean;
   baseBackupIntervalHours: number | null;
   baseBackupCron: string | null;
@@ -25,14 +27,14 @@ export interface JobRow {
 export interface SourceJobs {
   backup: { enabled: boolean; intervalHours: number | null; cron: string | null; retention: number; retentionDays: number | null; maxSizeGb: number | null; destinationId: string | null };
   /** `on`: the drill has a schedule (the move's own rule: a cron or an interval, as before). */
-  verify: { on: boolean; enabled: boolean; intervalHours: number | null; cron: string | null };
+  verify: { on: boolean; enabled: boolean; intervalHours: number | null; cron: string | null; /** absent in a move that began on a hub without it */ mode?: string | null };
   base: { enabled: boolean; intervalHours: number | null; cron: string | null };
 }
 
 export function snapshotOf(r: JobRow): SourceJobs {
   return {
     backup: { enabled: !!r.backupEnabled, intervalHours: r.backupIntervalHours ?? null, cron: r.backupCron ?? null, retention: r.backupRetention, retentionDays: r.backupRetentionDays ?? null, maxSizeGb: r.backupMaxSizeGb ?? null, destinationId: r.backupDestinationId ?? null },
-    verify: { on: !!(r.verifyCron || r.verifyIntervalHours), enabled: !!r.verifyEnabled, intervalHours: r.verifyIntervalHours ?? null, cron: r.verifyCron ?? null },
+    verify: { on: !!(r.verifyCron || r.verifyIntervalHours), enabled: !!r.verifyEnabled, intervalHours: r.verifyIntervalHours ?? null, cron: r.verifyCron ?? null, mode: r.restoreTestMode },
     base: { enabled: !!r.baseBackupEnabled, intervalHours: r.baseBackupIntervalHours ?? null, cron: r.baseBackupCron ?? null },
   };
 }
@@ -68,7 +70,21 @@ const when = (cron: string | null, intervalHours: number | null): Record<string,
 /** Does the row carry the snapshot's backup schedule? */
 const backupMatches = (r: JobRow, b: SourceJobs["backup"]): boolean =>
   !!r.backupEnabled === b.enabled && (!b.enabled || ((r.backupCron ?? null) === b.cron && (r.backupIntervalHours ?? null) === b.intervalHours && (r.backupDestinationId ?? null) === b.destinationId && r.backupRetention === b.retention));
-const verifyMatches = (r: JobRow, v: SourceJobs["verify"]): boolean => !v.on || (!!r.verifyEnabled === v.enabled && (r.verifyCron ?? null) === v.cron && (r.verifyIntervalHours ?? null) === v.intervalHours);
+const sameSchedule = (r: JobRow, v: SourceJobs["verify"]): boolean => (r.verifyCron ?? null) === v.cron && (r.verifyIntervalHours ?? null) === v.intervalHours;
+/**
+ * What the copy has to be told about restore tests: the source's own schedule or choice, or nothing when the source only follows its team, as
+ * the copy does. A time left over from a schedule that was switched off is no choice.
+ */
+const toCarry = (v: SourceJobs["verify"]): "on" | "off" | null => (v.mode === "off" ? "off" : v.mode === "on" || v.enabled || (v.mode === undefined && v.on) ? "on" : null);
+const copyTests = (r: JobRow, v: SourceJobs["verify"]): boolean => {
+  const c = toCarry(v);
+  return !c || (c === "off" ? r.restoreTestMode === "off" : !!r.verifyEnabled && (!v.on || sameSchedule(r, v)));
+};
+/** Is the source's row as the snapshot has it? A schedule that was on counts as back when it is on again, whichever way the row says so. */
+const verifyMatches = (r: JobRow, v: SourceJobs["verify"]): boolean => {
+  if (v.mode === undefined) return !v.on || (!!r.verifyEnabled === v.enabled && sameSchedule(r, v));
+  return !!r.verifyEnabled === v.enabled && (!v.on || sameSchedule(r, v)) && (v.enabled || (r.restoreTestMode ?? null) === v.mode);
+};
 const baseMatches = (r: JobRow, b: SourceJobs["base"]): boolean => !!r.baseBackupEnabled === b.enabled && (!b.enabled || ((r.baseBackupCron ?? null) === b.cron && (r.baseBackupIntervalHours ?? null) === b.intervalHours));
 
 export interface HandOver {
@@ -87,15 +103,17 @@ export async function handOverJobs(d: JobsDeps, actor: string, srcId: string, co
   const reasons: HandOver["reasons"] = [];
   const settle = async (set: () => Promise<unknown>): Promise<void> => void (await set().catch(() => undefined));
   const setBackup = () => d.backups.setSchedule(actor, copyId, { enabled: true, ...when(snap.backup.cron, snap.backup.intervalHours), retention: snap.backup.retention, retentionDays: snap.backup.retentionDays, maxSizeGb: snap.backup.maxSizeGb, destinationId: snap.backup.destinationId });
-  const setVerify = () => d.backups.setVerifySchedule(actor, copyId, { enabled: true, ...when(snap.verify.cron, snap.verify.intervalHours) });
+  const carry = toCarry(snap.verify);
+  const testsArmed = async (id: string) => !(carry === "on" && snap.verify.on) || (await armed(d, id, "verify", snap.verify.cron, snap.verify.intervalHours));
+  const setVerify = () => d.backups.setVerifySchedule(actor, copyId, carry === "off" ? { enabled: false } : { enabled: true, ...when(snap.verify.cron, snap.verify.intervalHours) });
   const setBase = () => d.backups.setBaseBackupSchedule(actor, copyId, { enabled: true, ...when(snap.base.cron, snap.base.intervalHours) });
   if (snap.backup.enabled) await settle(setBackup);
-  if (snap.verify.on) await settle(setVerify);
+  if (carry) await settle(setVerify);
   const heldBy = async (): Promise<Record<Family, boolean>> => {
     const copy = await d.prisma.database.findUnique({ where: { id: copyId } });
     return {
       backup: !snap.backup.enabled || (!!copy && backupMatches(copy, snap.backup) && (await armed(d, copyId, "backup", snap.backup.cron, snap.backup.intervalHours))),
-      verify: !!copy && verifyMatches(copy, { ...snap.verify, enabled: true }) && (!snap.verify.on || (await armed(d, copyId, "verify", snap.verify.cron, snap.verify.intervalHours))),
+      verify: !!copy && copyTests(copy, snap.verify) && (await testsArmed(copyId)),
       base: !!copy && baseMatches(copy, snap.base) && (!snap.base.enabled || (await armed(d, copyId, "base", snap.base.cron, snap.base.intervalHours))),
     };
   };
@@ -103,7 +121,7 @@ export async function handOverJobs(d: JobsDeps, actor: string, srcId: string, co
   // a row that matches while its job is not armed (the queue refused after the row was written): arm it again once, then judge. The base
   // schedule is the PITR step's to set (it needs recovery on): it is only armed again when its row is there already.
   if (!held.backup && snap.backup.enabled) await settle(setBackup);
-  if (!held.verify && snap.verify.on) await settle(setVerify);
+  if (!held.verify && carry) await settle(setVerify);
   if (!held.base && snap.base.enabled) {
     const row = await d.prisma.database.findUnique({ where: { id: copyId } });
     if (row && baseMatches(row, snap.base)) await settle(setBase);
@@ -115,7 +133,8 @@ export async function handOverJobs(d: JobsDeps, actor: string, srcId: string, co
   if (reasons.length > 0) return { moved: false, reasons };
   // every job is on the copy, armed: the source's go off (best effort; the source is stopped)
   if (snap.backup.enabled) await settle(() => d.backups.setSchedule(actor, srcId, { enabled: false }));
-  if (snap.verify.on) await settle(() => d.backups.setVerifySchedule(actor, srcId, { enabled: false }));
+  // also when it only followed its team: a database that is set aside is not tested any more
+  if (snap.verify.on || (snap.verify.mode !== undefined && snap.verify.mode !== "off")) await settle(() => d.backups.setVerifySchedule(actor, srcId, { enabled: false }));
   if (snap.base.enabled) await settle(() => d.backups.setBaseBackupSchedule(actor, srcId, { enabled: false }));
   return { moved: true, reasons: [] };
 }
@@ -137,8 +156,9 @@ export async function restoreSourceJobs(d: JobsDeps, actor: string, srcId: strin
   }
   if (snap.verify.on && snap.verify.enabled && !(verifyMatches(now, snap.verify) && (await armed(d, srcId, "verify", snap.verify.cron, snap.verify.intervalHours)))) {
     await d.backups.setVerifySchedule(actor, srcId, { enabled: true, ...when(snap.verify.cron, snap.verify.intervalHours) });
-  } else if (snap.verify.on && !snap.verify.enabled && !verifyMatches(now, snap.verify)) {
-    await d.backups.setVerifySchedule(actor, srcId, { enabled: false, ...when(snap.verify.cron, snap.verify.intervalHours) });
+  } else if (!verifyMatches(now, snap.verify)) {
+    const mode = snap.verify.mode === undefined ? {} : { mode: snap.verify.mode ?? "default" };
+    await d.backups.setVerifySchedule(actor, srcId, { enabled: snap.verify.enabled, ...mode, ...when(snap.verify.cron, snap.verify.intervalHours) });
   }
   if (snap.base.enabled && !(baseMatches(now, snap.base) && (await armed(d, srcId, "base", snap.base.cron, snap.base.intervalHours)))) {
     await d.backups.setBaseBackupSchedule(actor, srcId, { enabled: true, ...when(snap.base.cron, snap.base.intervalHours) });

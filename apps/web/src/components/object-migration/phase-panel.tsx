@@ -31,7 +31,7 @@ const ERROR_KEY: Record<string, string> = {
   "helper-missing": "objectMigration.error.helper-missing",
   "verify-failed": "objectMigration.error.verify-failed",
 };
-const statusColor = (s: ObjectBucketStatus): string => (s === "FAILED" || s === "DIFFERS" ? "var(--c-r)" : s === "SEEDED" || s === "FINAL" || s === "VERIFIED" ? "var(--c-g)" : "var(--c-am)");
+const statusColor = (s: ObjectBucketStatus): string => (s === "FAILED" || s === "DIFFERS" ? "var(--c-r)" : s === "SEEDED" || s === "FINAL" || s === "VERIFIED" ? "var(--c-g)" : s === "PENDING" ? "var(--c-tx3)" : "var(--c-run)");
 
 export interface PhaseHandlers {
   onSeed: () => void;
@@ -87,7 +87,7 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
               </div>
               {pct !== null && (b.status === "SEEDING" || b.status === "FINALIZING") && (
                 <div role="progressbar" aria-label={b.srcBucket} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} style={{ height: 5, background: "var(--c-sur)", borderRadius: 3, overflow: "hidden", marginTop: 4 }}>
-                  <div style={{ width: `${pct}%`, height: "100%", background: "var(--c-a)" }} />
+                  <div style={{ width: `${pct}%`, height: "100%", background: "var(--c-run)" }} />
                 </div>
               )}
               {b.lastError && <div role="alert" style={{ fontSize: 11, color: "var(--c-r)", marginTop: 3 }}>{t(ERROR_KEY[b.lastError] ?? "objectMigration.error.mirror-failed")}</div>}

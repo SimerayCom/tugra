@@ -12,7 +12,7 @@ export function rolloutStatusColor(status: RolloutStatus): string {
   switch (status) {
     case "RUNNING":
     case "ROLLING_BACK":
-      return "var(--c-a)";
+      return "var(--c-run)";
     case "HALTED":
     case "ROLLBACK_FAILED":
       return "var(--c-am)";
@@ -28,7 +28,7 @@ export function targetStatusColor(status: RolloutTargetStatus): string {
   switch (status) {
     case "DEPLOYING":
     case "REVERTING":
-      return "var(--c-a)";
+      return "var(--c-run)";
     case "SUCCEEDED":
     case "ROLLED_BACK":
       return "var(--c-g)";

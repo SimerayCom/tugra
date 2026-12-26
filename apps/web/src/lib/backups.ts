@@ -3,13 +3,16 @@ import type { BackupStatus, RestoreStatus } from "./types";
 export function backupColor(s: BackupStatus): string {
   if (s === "SUCCESS") return "var(--c-g)";
   if (s === "FAILED") return "var(--c-r)";
-  return "var(--c-am)";
+  return "var(--c-run)";
 }
+
+/** A test restore that never came back with a verdict (the server or the panel went away): it says nothing about the backup, so it is no failure. */
+export const cutOff = (r: { kind: string; status: string; exitCode: number | null }) => r.kind === "VERIFY" && r.status === "FAILED" && r.exitCode === null;
 
 export function restoreColor(s: RestoreStatus): string {
   if (s === "SUCCESS") return "var(--c-g)";
   if (s === "FAILED") return "var(--c-r)";
-  return "var(--c-am)"; // RUNNING
+  return "var(--c-run)"; // RUNNING
 }
 
 /** Human-readable size from a byte count (string from the API's serialized BigInt). */

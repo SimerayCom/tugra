@@ -14,7 +14,7 @@ const toneColor: Record<ReturnType<typeof transferTone>, string> = {
   ok: "var(--c-g)",
   warn: "var(--c-am)",
   bad: "var(--c-r)",
-  busy: "var(--c-a)",
+  busy: "var(--c-run)",
   muted: "var(--c-tx3)",
 };
 

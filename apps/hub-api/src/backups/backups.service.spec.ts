@@ -88,6 +88,7 @@ function make(
     notifications as NotificationsService,
     { onScheduleChanged: jest.fn().mockResolvedValue(undefined) } as unknown as BackupAlertsService,
     baseRunner as BaseBackupRunnerService,
+    { run: (...a: Parameters<BackupRunnerService["verifyBackup"]>) => (runner as BackupRunnerService).verifyBackup(...a) } as never, // the gate of a restore test has its own spec
   );
 }
 
@@ -176,63 +177,76 @@ describe("BackupsService", () => {
     const update = jest.fn().mockResolvedValue({ ...db, verifyEnabled: true, verifyIntervalHours: 24 });
     const prisma = { database: { findUnique: jest.fn().mockResolvedValue(db), update } } as unknown as PrismaService;
     const requirePermission = jest.fn().mockResolvedValue(undefined);
-    const scheduler = { scheduleVerify: jest.fn(), scheduleVerifyCron: jest.fn(), unscheduleVerify: jest.fn() } as unknown as BackupSchedulerService;
+    const scheduler = { syncRestoreTests: jest.fn() } as unknown as BackupSchedulerService;
     const svc = make(prisma, { requirePermission } as unknown as TeamAccessService, {}, scheduler);
     await svc.setVerifySchedule("u1", "db1", { enabled: true, intervalHours: 24 });
     expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "backups");
     expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "databases");
-    expect(scheduler.scheduleVerify).toHaveBeenCalledWith("db1", 24 * 3600);
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { restoreTestMode: "on", verifyEnabled: true, verifyIntervalHours: 24 } }));
+    expect(scheduler.syncRestoreTests).toHaveBeenCalledWith(["db1"]);
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "database.verify.schedule" }));
   });
 
-  it("a verify cron drives scheduleVerifyCron and overrides the interval", async () => {
+  it("a verify cron is stored beside the interval (the plan lets the cron win)", async () => {
     const update = jest.fn().mockResolvedValue({ ...db, verifyEnabled: true, verifyIntervalHours: 24, verifyCron: "0 4 * * 0" });
     const prisma = { database: { findUnique: jest.fn().mockResolvedValue(db), update } } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-    const scheduler = { scheduleVerify: jest.fn(), scheduleVerifyCron: jest.fn(), unscheduleVerify: jest.fn() } as unknown as BackupSchedulerService;
+    const scheduler = { syncRestoreTests: jest.fn() } as unknown as BackupSchedulerService;
     const svc = make(prisma, access, {}, scheduler);
     await svc.setVerifySchedule("u1", "db1", { enabled: true, cron: "0 4 * * 0", intervalHours: 24 });
-    expect(scheduler.scheduleVerifyCron).toHaveBeenCalledWith("db1", "0 4 * * 0");
-    expect(scheduler.scheduleVerify).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { restoreTestMode: "on", verifyEnabled: true, verifyIntervalHours: 24, verifyCron: "0 4 * * 0" } }));
+    expect(scheduler.syncRestoreTests).toHaveBeenCalledWith(["db1"]);
   });
 
-  it("disabling the verify schedule unschedules its repeatable", async () => {
+  it("switching it off is the database's own 'off', which its team cannot turn on", async () => {
     const update = jest.fn().mockResolvedValue({ ...db, verifyEnabled: false });
     const prisma = { database: { findUnique: jest.fn().mockResolvedValue(db), update } } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-    const scheduler = { scheduleVerify: jest.fn(), scheduleVerifyCron: jest.fn(), unscheduleVerify: jest.fn() } as unknown as BackupSchedulerService;
+    const scheduler = { syncRestoreTests: jest.fn() } as unknown as BackupSchedulerService;
     const svc = make(prisma, access, {}, scheduler);
     await svc.setVerifySchedule("u1", "db1", { enabled: false });
-    expect(scheduler.unscheduleVerify).toHaveBeenCalledWith("db1");
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { restoreTestMode: "off", verifyEnabled: false, verifyIntervalHours: null } }));
+    expect(scheduler.syncRestoreTests).toHaveBeenCalledWith(["db1"]);
+  });
+
+  it("back to the default clears the database's choice and schedule and never writes verifyEnabled on, also in a team that has the tests on", async () => {
+    const update = jest.fn().mockResolvedValue(db);
+    const prisma = { database: { findUnique: jest.fn().mockResolvedValue(db), update }, team: { findUnique: jest.fn().mockResolvedValue({ restoreTestEnabled: true }) } } as unknown as PrismaService;
+    const requirePermission = jest.fn().mockResolvedValue(undefined);
+    const scheduler = { syncRestoreTests: jest.fn() } as unknown as BackupSchedulerService;
+    const svc = make(prisma, { requirePermission } as unknown as TeamAccessService, {}, scheduler);
+    await svc.setVerifySchedule("u1", "db1", { enabled: true, mode: "default" });
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { restoreTestMode: null, verifyEnabled: false, verifyIntervalHours: null, verifyCron: null } }));
+    expect(scheduler.syncRestoreTests).toHaveBeenCalledWith(["db1"]);
   });
 
   it("refuses to enable verify for an engine with no backup pipeline and never persists it", async () => {
     const update = jest.fn();
     const prisma = { database: { findUnique: jest.fn().mockResolvedValue({ ...db, engine: "LIBSQL" }), update } } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-    const scheduler = { scheduleVerify: jest.fn(), unscheduleVerify: jest.fn() } as unknown as BackupSchedulerService;
+    const scheduler = { syncRestoreTests: jest.fn() } as unknown as BackupSchedulerService;
     const svc = make(prisma, access, {}, scheduler);
     await expect(svc.setVerifySchedule("u1", "db1", { enabled: true, intervalHours: 24 })).rejects.toThrow(/not supported/);
     expect(update).not.toHaveBeenCalled();
-    expect(scheduler.scheduleVerify).not.toHaveBeenCalled();
+    expect(scheduler.syncRestoreTests).not.toHaveBeenCalled();
   });
 
   it("denying 'databases' blocks arming the verify schedule (no persist, no schedule)", async () => {
     const update = jest.fn();
     const prisma = { database: { findUnique: jest.fn().mockResolvedValue(db), update } } as unknown as PrismaService;
     const requirePermission = jest.fn().mockImplementation((_u: string, _t: string, p: string) => (p === "databases" ? Promise.reject(new ForbiddenException("nope")) : Promise.resolve(undefined)));
-    const scheduler = { scheduleVerify: jest.fn(), scheduleVerifyCron: jest.fn(), unscheduleVerify: jest.fn() } as unknown as BackupSchedulerService;
+    const scheduler = { syncRestoreTests: jest.fn() } as unknown as BackupSchedulerService;
     const svc = make(prisma, { requirePermission } as unknown as TeamAccessService, {}, scheduler);
     await expect(svc.setVerifySchedule("u1", "db1", { enabled: true, intervalHours: 24 })).rejects.toThrow(/nope/);
     expect(update).not.toHaveBeenCalled();
-    expect(scheduler.scheduleVerify).not.toHaveBeenCalled();
+    expect(scheduler.syncRestoreTests).not.toHaveBeenCalled();
   });
 
   it("arming verify on a CUSTOM-image source requires apps:config, and a denial blocks it", async () => {
     const update = jest.fn();
     const prisma = { database: { findUnique: jest.fn().mockResolvedValue({ ...db, image: "ghcr.io/acme/pg:custom" }), update } } as unknown as PrismaService;
     const requirePermission = jest.fn().mockImplementation((_u: string, _t: string, p: string) => (p === "apps:config" ? Promise.reject(new ForbiddenException("nope")) : Promise.resolve(undefined)));
-    const scheduler = { scheduleVerify: jest.fn(), scheduleVerifyCron: jest.fn(), unscheduleVerify: jest.fn() } as unknown as BackupSchedulerService;
+    const scheduler = { syncRestoreTests: jest.fn() } as unknown as BackupSchedulerService;
     const svc = make(prisma, { requirePermission } as unknown as TeamAccessService, {}, scheduler);
     await expect(svc.setVerifySchedule("u1", "db1", { enabled: true, intervalHours: 24 })).rejects.toThrow(/nope/);
     expect(update).not.toHaveBeenCalled();

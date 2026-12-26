@@ -1,3 +1,4 @@
+import { statusLabel } from "./status";
 import type { DbEngine, DbStatus } from "./types";
 import { fromZonedInputValue, toZonedInputValue } from "./time-zone";
 
@@ -10,8 +11,14 @@ export function dbColor(s: DbStatus | string): string {
   if (s === "RUNNING") return "var(--c-g)";
   if (s === "FAILED") return "var(--c-r)";
   if (s === "STOPPED") return "var(--c-am)";
-  if (isDbTransitional(s)) return "var(--c-am)"; // amber; callers add a pulse while transitional
+  if (s === "NEW") return "var(--c-tx3)"; // never started: nothing is under way
+  if (isDbTransitional(s)) return "var(--c-run)"; // callers add a pulse while transitional
   return "var(--c-tx3)";
+}
+
+/** NEW is a database that was created, cloned or imported and never started: "New" would read as if it had just come up. */
+export function dbStatusLabel(t: (key: string) => string, s: DbStatus | string): string {
+  return s === "NEW" ? t("databases.notStarted") : statusLabel(t, s);
 }
 
 const LABELS: Record<DbEngine, string> = {

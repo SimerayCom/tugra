@@ -1,4 +1,6 @@
 import type { AppImageScan, ImageScanSettings, ImageScanSummary } from "./image-scan";
+import type { BackupFixResult, BackupHealth } from "./backup-health";
+import type { RestoreTestDetail, RestoreTestRun, RestoreTestSetting, TeamRestoreTests } from "./restore-tests";
 import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView, RetireView } from "@tugra/shared";
 import type { SettingsApplyBody, SettingsApplyResult, SettingsPreview } from "./import-settings";
 import type { BulkTransferResponse, TransferPlan } from "./server-transfer";
@@ -34,6 +36,8 @@ import type {
   InstanceUpdateApply,
   InstanceUpdaterRefreshResult,
   InstanceUpdateStatus,
+  InstanceUpdatePreflight,
+  InstanceUpdateRun,
   InstanceVersionSummary,
   HubHealth,
   TelemetryStatus,
@@ -145,7 +149,7 @@ import type {
   InvitationPreview,
   PatchInfo,
   PatchScope,
-  DashboardInsights,
+  Attention, DashboardInsights,
   FleetPatchCheckResult,
   FleetPatchCheckRow,
   FleetPatchApplyRow,
@@ -880,8 +884,22 @@ export const api = {
   },
   // Start the updater (owner). Throws ApiError 409 when an update is already in progress, or 409 `migration-active`
   // (body.inFlight lists the work) while something is running; `force` updates anyway.
-  applyInstanceUpdate(force = false) {
-    return apiFetch<InstanceUpdateApply>("/instance/update", { method: "POST", ...(force ? { body: JSON.stringify({ force: true }) } : {}) });
+  applyInstanceUpdate(how: { force?: true; whenIdle?: true; target?: string } = {}) {
+    return apiFetch<InstanceUpdateApply>("/instance/update", { method: "POST", body: JSON.stringify(how) });
+  },
+  /** Takes "Update when idle" back. */
+  cancelWaitingUpdate() {
+    return apiFetch<{ cancelled: boolean }>("/instance/update/wait", { method: "DELETE" });
+  },
+  getUpdatePreflight() {
+    return apiFetch<InstanceUpdatePreflight>("/instance/update/preflight");
+  },
+  /** Ask the new release which apps it would refuse; the answer comes back in getUpdatePreflight(). */
+  startUpdatePreflight() {
+    return apiFetch<InstanceUpdatePreflight>("/instance/update/preflight", { method: "POST" });
+  },
+  getUpdateRun(id: string) {
+    return apiFetch<InstanceUpdateRun>(`/instance/update/runs/${encodeURIComponent(id)}`);
   },
   // Owner-only: refresh the update helper (tugra-updater) onto this hub's release. Answers at once; progress and the
   // failure reason come back in `updater` of getInstanceUpdate().
@@ -1237,6 +1255,13 @@ export const api = {
   // Digests behind the Command Center cards (disk-fill forecast, backup digest, recent deploys); team-scoped on the hub.
   getDashboardInsights(teamId?: string) {
     return apiFetch<DashboardInsights>(`/dashboard/insights${teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""}`);
+  },
+  getAttention(teamId?: string) {
+    return apiFetch<Attention>(`/dashboard/attention${teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""}`);
+  },
+  /** Puts lines of "Needs attention" off for the signed-in person alone; 0 days brings them back. */
+  snoozeAttention(body: { keys: string[]; days: 0 | 1 | 7 }) {
+    return apiFetch<{ ok: true }>("/dashboard/attention/snooze", { method: "POST", body: JSON.stringify(body) });
   },
   containerAction(id: string, container: string, action: "start" | "restart" | "stop" | "remove", confirmName?: string) {
     return apiFetch<{ ok: true }>(`/servers/${id}/containers/action`, {
@@ -2824,11 +2849,37 @@ export const api = {
     });
   },
   // Arm/disarm the scheduled restore-verify drill (prove the latest backup restores, on a cron/interval).
-  setVerifyConfig(dbId: string, cfg: { enabled: boolean; intervalHours?: number; cron?: string | null }) {
+  // `mode` wins over `enabled`: "default" follows the team.
+  setVerifyConfig(dbId: string, cfg: { enabled: boolean; mode?: "default" | "on" | "off"; intervalHours?: number; cron?: string | null }) {
     return apiFetch<{ ok: true }>(`/databases/${dbId}/verify-config`, {
       method: "PUT",
       body: JSON.stringify(cfg),
     });
+  },
+  getBackupHealth() {
+    return apiFetch<BackupHealth>("/backup-health");
+  },
+  // One answer per database; what is left out stays as each database has it.
+  fixBackups(input: { databaseIds: string[]; schedule?: { cron: string | null; intervalHours?: number }; destinationId?: string }) {
+    return apiFetch<BackupFixResult[]>("/backup-health/bulk", { method: "POST", body: JSON.stringify(input) });
+  },
+  getRestoreTest(dbId: string) {
+    return apiFetch<RestoreTestSetting>(`/databases/${dbId}/restore-test`);
+  },
+  listRestoreTestRuns(dbId: string) {
+    return apiFetch<RestoreTestRun[]>(`/databases/${dbId}/restore-tests`);
+  },
+  getRestoreTestRun(dbId: string, runId: string) {
+    return apiFetch<RestoreTestDetail>(`/databases/${dbId}/restore-tests/${runId}`);
+  },
+  listRestoreTests() {
+    return apiFetch<TeamRestoreTests[]>("/backup-health/restore-tests");
+  },
+  setTeamRestoreTests(cfg: { teamId: string; enabled: boolean; cron?: string | null }) {
+    return apiFetch<TeamRestoreTests>("/backup-health/restore-tests", { method: "PUT", body: JSON.stringify(cfg) });
+  },
+  dismissRestoreTestNotice(teamId: string) {
+    return apiFetch<{ ok: true }>("/backup-health/restore-tests/dismiss-notice", { method: "POST", body: JSON.stringify({ teamId }) });
   },
   // Scheduled physical base backups (the PITR anchors). Postgres-only; at most once every 6 hours.
   setBaseBackupConfig(dbId: string, cfg: { enabled: boolean; intervalHours?: number; cron?: string | null }) {

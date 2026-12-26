@@ -127,7 +127,7 @@ export function CertsCard({ domains, feed }: { domains: DomainView[]; feed?: Fee
 
 // ── Backups ──────────────────────────────────────────────────────────────────────────────────────
 
-const backupColor = (s: DashboardBackupRow["status"]) => (s === "FAILED" ? "var(--c-r)" : s === "SUCCESS" ? "var(--c-g)" : "var(--c-am)");
+const backupColor = (s: DashboardBackupRow["status"]) => (s === "FAILED" ? "var(--c-r)" : s === "SUCCESS" ? "var(--c-g)" : "var(--c-run)");
 
 export function BackupsCard({ teamId }: { teamId: string | null }) {
   const t = useT();
@@ -240,7 +240,7 @@ export function UptimeCard({ servers, monitors, feed }: { servers: ServerView[];
 
 // ── Recent deploys ───────────────────────────────────────────────────────────────────────────────
 
-const deployColor = (s: DashboardDeployRow["status"]) => (s === "FAILED" ? "var(--c-r)" : s === "SUCCESS" ? "var(--c-g)" : s === "CANCELLED" ? "var(--c-tx3)" : "var(--c-am)");
+const deployColor = (s: DashboardDeployRow["status"]) => (s === "FAILED" ? "var(--c-r)" : s === "SUCCESS" ? "var(--c-g)" : s === "CANCELLED" ? "var(--c-tx3)" : "var(--c-run)");
 
 export function DeploysCard({ teamId }: { teamId: string | null }) {
   const t = useT();

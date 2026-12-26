@@ -1,0 +1,8 @@
+{
+  "details": "Technical details",
+  "stale": "This could not be refreshed. It shows what was known {when}.",
+  "readOnly": "Your role can view this but not change it. Ask a team owner.",
+  "serverOffline": "Server offline",
+  "offlineWhy": "{server} is offline. This can start when it is back.",
+  "offlineWhyPlain": "The server is offline. This can start when it is back."
+}

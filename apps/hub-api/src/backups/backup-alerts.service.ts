@@ -4,6 +4,7 @@ import { parseExpression } from "cron-parser";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { RESTORE_TEST_SELECT, restoreTestOn, restoreTestSchedule } from "./restore-test-plan";
 import { hasOwnSchedule, isCarvedOut, policyAlertId } from "../volume-backups/policy";
 import { backupVolumesOf, composeOptInOf } from "../volume-backups/backup-volumes";
 
@@ -277,21 +278,26 @@ export class BackupAlertsService {
    */
   async checkVerifyLiveness(now: Date = new Date()): Promise<number> {
     const dbs = await this.prisma.database.findMany({
-      where: { verifyEnabled: true, OR: [{ verifyIntervalHours: { not: null } }, { verifyCron: { not: null } }] },
-      select: { id: true, name: true, teamId: true, engine: true, version: true, verifyIntervalHours: true, verifyCron: true, lastVerifiedAt: true },
+      where: { OR: [{ verifyEnabled: true }, { restoreTestMode: "on" }, { restoreTestMode: null, team: { restoreTestEnabled: true } }] },
+      select: { ...RESTORE_TEST_SELECT, name: true, teamId: true, version: true, lastVerifiedAt: true },
     });
     let fired = 0;
     for (const d of dbs) {
-      const window = missingWindowMs({ intervalHours: d.verifyIntervalHours, cron: d.verifyCron }, now);
+      if (!restoreTestOn(d, d.team)) continue;
+      const window = missingWindowMs(restoreTestSchedule(d, d.team).schedule, now);
       if (window == null) continue;
       const lastAttempt = await this.prisma.restore.findFirst({
         where: { databaseId: d.id, kind: RestoreKind.VERIFY },
         orderBy: { createdAt: "desc" },
         select: { createdAt: true, completedAt: true },
       });
+      // Never tested, but it came due and was skipped (no room, server away): waiting is counted from the first skip. Neither: there was no
+      // backup to test yet, and that is not an overdue test.
+      const firstSkip = lastAttempt ? null : await this.prisma.restoreSkip.findFirst({ where: { databaseId: d.id }, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
       // referenceTime: latest attempt → its time; none ever → first-seen watch marker (skip the first tick so
       // enabling verify on an old db does not alert instantly).
-      const ref = await this.referenceTime("verify", d.id, lastAttempt, null, now);
+      const ref = await this.referenceTime("verify", d.id, lastAttempt, firstSkip, now);
+      if (!lastAttempt && !firstSkip) continue;
       if (ref == null || now.getTime() - ref.getTime() <= window) continue;
       if (!(await this.claimMissing("verify", d.id))) continue;
       await this.notifications
@@ -354,6 +360,12 @@ export class BackupAlertsService {
     } catch {
       /* best-effort */
     }
+  }
+
+  /** Since when the watchdog has been waiting for this resource; null when it has not looked yet or cannot tell. */
+  async watchedSince(kind: BackupKind, id: string): Promise<Date | null> {
+    const v = Number(await this.redis.get(watchKey(kind, id)).catch(() => null));
+    return Number.isFinite(v) && v > 0 ? new Date(v) : null;
   }
 
   /** Atomically claim the right to fire `backup_missing` (true only the first time until a success clears it). */

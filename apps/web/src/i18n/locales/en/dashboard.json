@@ -12,14 +12,6 @@
   "pending": "Pending",
   "offline": "Offline",
   "goToFleet": "Go to fleet table →",
-  "attention": "Needs attention",
-  "allGood": "All systems nominal — nothing needs attention.",
-  "attentionServer": "Server offline",
-  "attentionMonitor": "Monitor down",
-  "attentionSslExpiring": "SSL certificate expiring",
-  "attentionSslError": "SSL certificate error",
-  "attentionExposed": "Databases or admin tools listening on all interfaces (see the server scan)",
-  "attentionExposedCount": "{n} exposed",
   "recentActivity": "Recent activity",
   "viewAll": "View all →",
   "noActivity": "No recent activity yet.",
@@ -215,9 +207,6 @@
     "server_gpus_refresh": "GPU inventory refreshed.",
     "auth_profile_update": "{actor} updated their profile."
   },
-  "showFewer": "Show fewer",
   "createFirstProject": "Create project",
-  "importProjects": "Import",
-  "attentionHub": "Hub health",
-  "attentionHubWarn": "{n} to check"
+  "importProjects": "Import"
 }

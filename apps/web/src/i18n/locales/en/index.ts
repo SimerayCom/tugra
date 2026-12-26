@@ -1,6 +1,8 @@
 import apps from "./apps.json";
+import attention from "./attention.json";
 import audit from "./audit.json";
 import auth from "./auth.json";
+import backupHealth from "./backupHealth.json";
 import backups from "./backups.json";
 import beszelImport from "./beszelImport.json";
 import bulk from "./bulk.json";
@@ -30,6 +32,7 @@ import feedback from "./feedback.json";
 import fleet from "./fleet.json";
 import home from "./home.json";
 import identity from "./identity.json";
+import instanceUpdate from "./instanceUpdate.json";
 import testRuns from "./testRuns.json";
 import imageScan from "./imageScan.json";
 import inFlight from "./inFlight.json";
@@ -52,9 +55,11 @@ import pwa from "./pwa.json";
 import reboot from "./reboot.json";
 import registries from "./registries.json";
 import cloudCredentials from "./cloudCredentials.json";
+import screenStates from "./screenStates.json";
 import secretProviders from "./secretProviders.json";
 import clusters from "./clusters.json";
 import resources from "./resources.json";
+import restoreTests from "./restoreTests.json";
 import rollouts from "./rollouts.json";
 import servers from "./servers.json";
 import settings from "./settings.json";
@@ -68,6 +73,6 @@ import traffic from "./traffic.json";
 
 // Split into namespace files (this JSON gets large); merged here.
 
-const en = { apps, audit, auth, backups, beszelImport, bulk, charts, common, coolifyTakeover, coolifyAgent, coolifyCleanup, coolifyInPlace, inPlaceRun, coolifyInstall, coolifyMove, coolifySecrets, hostMatch, placement, projectMove, costs, cutover, dashboard, databases, logdrains, destinations, domains, errors, feedback, fleet, home, identity, imageScan, inFlight, import: importNs, migrationRun, monitors, nav, notifications, objectMigration, objectBackups, oauth, oob, onboarding, patching, portal, progressRun, statusPage, pickers, projects, pwa, reboot, registries, cloudCredentials, secretProviders, clusters, resources, rollouts, servers, settings, sources, shared, tags, teams, templates, terminal, testRuns, traffic };
+const en = { apps, attention, audit, auth, backupHealth, backups, beszelImport, bulk, charts, common, coolifyTakeover, coolifyAgent, coolifyCleanup, coolifyInPlace, inPlaceRun, coolifyInstall, coolifyMove, coolifySecrets, hostMatch, placement, projectMove, costs, cutover, dashboard, databases, logdrains, destinations, domains, errors, feedback, fleet, home, identity, imageScan, inFlight, instanceUpdate, import: importNs, migrationRun, monitors, nav, notifications, objectMigration, objectBackups, oauth, oob, onboarding, patching, portal, progressRun, statusPage, pickers, projects, pwa, reboot, registries, cloudCredentials, secretProviders, clusters, resources, restoreTests, rollouts, screenStates, servers, settings, sources, shared, tags, teams, templates, terminal, testRuns, traffic };
 
 export default en;

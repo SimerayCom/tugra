@@ -50,6 +50,6 @@ describe("containerBadges", () => {
   });
 
   it("flags a running container whose healthcheck is still starting", () => {
-    expect(containerBadges({ status: "running", health: "starting" })).toEqual([{ key: "starting", tone: "warn" }]);
+    expect(containerBadges({ status: "running", health: "starting" })).toEqual([{ key: "starting", tone: "run" }]);
   });
 });

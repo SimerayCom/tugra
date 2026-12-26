@@ -1840,7 +1840,7 @@ describe("ProjectMoveRunnerService: every app's image is built before anything s
 
 describe("ProjectMoveRunnerService: the copy takes over the backups", () => {
   it("gives the copy the source's schedule and drill, then turns the set-aside source's off (its backups stay)", async () => {
-    const { svc, w } = make({ dbBackups: { backupEnabled: true, backupCron: "0 3 * * *", backupRetention: 30, backupDestinationId: "dest1", verifyCron: "0 5 * * 0" } });
+    const { svc, w } = make({ dbBackups: { backupEnabled: true, backupCron: "0 3 * * *", backupRetention: 30, backupDestinationId: "dest1", verifyEnabled: true, verifyCron: "0 5 * * 0" } });
     await svc.run("pm1");
     expect(w.move.phase).toBe("COMPLETED");
     expect(inOrder(w, "schedule:d1copy:on:0 3 * * *:30:dest1", "verify:d1copy:on:0 5 * * 0", "schedule:d1:off", "verify:d1:off", "db.stop:d1")).toBe(true);

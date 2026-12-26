@@ -71,7 +71,7 @@ export function normalizeBaseDir(s: string): string | null {
 export function taskRunColor(status: string): string {
   if (status === "SUCCESS") return "var(--c-g)";
   if (status === "FAILED") return "var(--c-r)";
-  return "var(--c-am)"; // RUNNING
+  return "var(--c-run)"; // RUNNING
 }
 
 export const volField: React.CSSProperties = {

@@ -1,43 +1,22 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../../lib/api";
 import { useAuth } from "../../../lib/auth";
 import { useT } from "../../../i18n/provider";
-import { Badge, Btn, Card } from "../../../components/ui";
+import { Badge, Btn, Card, LinkBtn } from "../../../components/ui";
 import { Field, Select, useSaveFeedback } from "../../../components/form";
 import { useToast } from "../../../components/toast";
 import { relativeTime } from "../../../lib/fleet";
-import {
-  failureMessage,
-  formatElapsed,
-  updateSteps,
-  useUpdateStream,
-  type UpdatePhase,
-  type UpdateStepId,
-  type UpdateStepState,
-} from "../../../hooks/useUpdateStream";
-import { CheckCircle2, Circle, Loader2, XCircle } from "lucide-react";
+import { formatElapsed, updateReviewHref } from "../../../lib/update-review";
+import { Loader2 } from "lucide-react";
 import { InFlightList } from "../../../components/in-flight-list";
-import { UpdateAnywayDialog } from "../../../components/update-anyway-dialog";
+import { SeverityMark } from "../../../components/status-parts";
+import { RUN_SEVERITY } from "../../../components/update/update-run";
 import { heldSummary } from "../../../lib/in-flight";
-import type { InFlightItem, InstanceUpdaterStatus } from "../../../lib/types";
-
-const WORKING: UpdatePhase[] = ["starting", "queued", "pulling", "recreating", "reconnecting"];
-
-const STEP_LABEL: Record<UpdateStepId, string> = {
-  queued: "settings.updateStepQueued",
-  pulling: "settings.updateStepPulling",
-  recreating: "settings.updateStepRecreating",
-  reconnecting: "settings.updateStepReconnecting",
-};
-const STEP_STATE_LABEL: Record<UpdateStepState, string> = {
-  pending: "settings.updateStepPending",
-  active: "settings.updateStepActive",
-  done: "settings.updateStepDone",
-  failed: "settings.updateStepFailed",
-};
+import type { InstanceUpdaterStatus } from "../../../lib/types";
 
 /** Ticks once a second while `running`; freezes at `endedAt` once the run finishes. */
 /** The channel "Automatic" resolves to for a running build: a prerelease (0.1.0-beta.N, rc, dev) follows Beta,
@@ -57,98 +36,6 @@ function useElapsed(startedAt: number | null, endedAt: number | null): number {
   }, [startedAt, endedAt]);
   if (startedAt == null) return 0;
   return (endedAt ?? now) - startedAt;
-}
-
-function StepMark({ state, label }: { state: UpdateStepState; label: string }) {
-  const common = { size: 18, "aria-hidden": true as const, style: { flexShrink: 0 } };
-  return (
-    <span role="img" aria-label={label} style={{ display: "inline-flex" }}>
-      {state === "done" ? (
-        <CheckCircle2 {...common} style={{ ...common.style, color: "var(--c-g)" }} />
-      ) : state === "failed" ? (
-        <XCircle {...common} style={{ ...common.style, color: "var(--c-r)" }} />
-      ) : state === "active" ? (
-        <Loader2 {...common} className="tg-upd-spin" style={{ ...common.style, color: "var(--c-a)" }} />
-      ) : (
-        <Circle {...common} style={{ ...common.style, color: "var(--c-tx3)" }} />
-      )}
-    </span>
-  );
-}
-
-/**
- * Why the run failed: the disk shortfall with its numbers and remedy, or the cause the update helper reported; the generic text
- * only when it reported none. A recovery_required stack keeps its own (manual recovery) message.
- */
-function FailureText({ upd }: { upd: ReturnType<typeof useUpdateStream> }) {
-  const t = useT();
-  const m = upd.phase === "recovery_required" ? { key: upd.messageKey } : failureMessage(upd.failure, upd.messageKey);
-  return (
-    <span data-testid="update-failure" data-code={upd.failure?.code ?? ""} style={{ fontSize: 12, color: "var(--c-r)", overflowWrap: "anywhere" }}>
-      {t(m.key, "params" in m ? m.params : undefined)}
-    </span>
-  );
-}
-
-/**
- * The visible "Update now" run: a 4-step stepper (Queued → Pulling → Recreating → Reconnecting), an
- * indeterminate bar while working, elapsed time and the target version. Steps wrap/stack on narrow widths.
- */
-function UpdateProgress({ upd }: { upd: ReturnType<typeof useUpdateStream> }) {
-  const t = useT();
-  const working = WORKING.includes(upd.phase);
-  const failed = upd.phase === "failed" || upd.phase === "recovery_required";
-  const elapsed = useElapsed(upd.startedAt, upd.endedAt);
-  const steps = updateSteps(upd.phase, upd.failedStep);
-  // The hub is recreated during step 3, dropping the stream: say so rather than look frozen.
-  const hubRestarting = working && (upd.phase === "recreating" || upd.phase === "reconnecting");
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      data-testid="update-progress"
-      style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 12, margin: "0 0 14px", display: "flex", flexDirection: "column", gap: 10 }}
-    >
-      <style>{`
-        @keyframes tg-upd-slide { 0% { left: -40%; } 100% { left: 100%; } }
-        .tg-upd-spin { animation: spin 0.9s linear infinite; }
-        .tg-upd-bar > span { animation: tg-upd-slide 1.4s ease-in-out infinite; }
-        @media (prefers-reduced-motion: reduce) { .tg-upd-spin, .tg-upd-bar > span { animation-duration: 4s; } }
-      `}</style>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", fontSize: 12, color: "var(--c-tx2)" }}>
-        <span>{upd.target ? t("settings.updateTarget", { version: upd.target }) : t("settings.updateStarting")}</span>
-        <span data-testid="update-elapsed">{t("settings.updateElapsed", { time: formatElapsed(elapsed) })}</span>
-      </div>
-      {working && (
-        <div className="tg-upd-bar" aria-hidden style={{ position: "relative", height: 4, borderRadius: 2, background: "var(--c-bd)", overflow: "hidden" }}>
-          <span style={{ position: "absolute", top: 0, bottom: 0, width: "40%", borderRadius: 2, background: "var(--c-a)" }} />
-        </div>
-      )}
-      <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10 }}>
-        {steps.map((s) => (
-          <li key={s.id} data-step={s.id} data-state={s.state} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13 }}>
-            <StepMark state={s.state} label={t(STEP_STATE_LABEL[s.state])} />
-            <span style={{ minWidth: 0 }}>
-              <span style={{ color: s.state === "failed" ? "var(--c-r)" : s.state === "pending" ? "var(--c-tx3)" : "var(--c-tx)", fontWeight: s.state === "active" ? 600 : 400 }}>
-                {t(STEP_LABEL[s.id])}
-              </span>
-              {s.id === "recreating" && s.state === "active" && hubRestarting && (
-                <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)" }}>{t("settings.updateHubRestarting")}</span>
-              )}
-            </span>
-          </li>
-        ))}
-      </ol>
-      {upd.phase === "done" && (
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 13, color: "var(--c-g)" }}>{t("settings.updatedTo", { version: upd.target ?? "" })}</span>
-          <Btn onClick={() => window.location.reload()}>{t("settings.updateReload")}</Btn>
-          <span style={{ fontSize: 12, color: "var(--c-tx3)", flexBasis: "100%" }}>{t("settings.updateReloadHint")}</span>
-        </div>
-      )}
-      {failed && upd.messageKey && <FailureText upd={upd} />}
-    </div>
-  );
 }
 
 const KNOWN_REASONS = new Set([
@@ -246,7 +133,7 @@ function UpdaterPanel({ updater, updateRunning }: { updater: InstanceUpdaterStat
           {refreshing ? (
             <>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <Loader2 size={14} aria-hidden style={{ color: "var(--c-a)", animation: "spin 0.9s linear infinite" }} />
+                <Loader2 size={14} aria-hidden style={{ color: "var(--c-run)", animation: "spin 0.9s linear infinite" }} />
                 <span data-testid="updater-step">{t(updater.step === "restarting" ? "settings.updaterStepRestarting" : "settings.updaterStepPreparing")}</span>
               </span>
               {Number.isFinite(startedMs) && <span style={{ display: "block", color: "var(--c-tx3)", marginTop: 2 }}>{t("settings.updaterElapsed", { time: formatElapsed(elapsed) })}</span>}
@@ -281,8 +168,8 @@ function UpdaterPanel({ updater, updateRunning }: { updater: InstanceUpdaterStat
 /**
  * Owner-only self-update panel: shows the running vs latest version, lets the owner pick a release
  * channel + toggle auto-update, and re-check on demand. Rendered for every settings visitor but returns
- * null unless the user owns the instance (the hub enforces the same guard). When an update is available, "Update now"
- * applies it in one click.
+ * null unless the user owns the instance (the hub enforces the same guard). An available update is reviewed and started
+ * on its own page.
  */
 export function UpdatesCard() {
   const t = useT();
@@ -297,7 +184,7 @@ export function UpdatesCard() {
     // Editable form seeded from `data`; a focus refetch mid-edit would clobber the selects.
     refetchOnWindowFocus: false,
     // A refresh of the update helper runs on the hub: follow it until it ends.
-    refetchInterval: (q) => (q.state.data?.updater?.state === "refreshing" ? 3000 : false),
+    refetchInterval: (q) => (q.state.data?.updater?.state === "refreshing" || q.state.data?.lastRun?.status === "running" ? 3000 : false),
   });
 
   const [channel, setChannel] = useState("auto");
@@ -357,27 +244,10 @@ export function UpdatesCard() {
     },
   });
 
-  const upd = useUpdateStream();
-  const working = WORKING.includes(upd.phase);
-  // Work is running on the hub: "Update now" asks before cutting it off. `ask` is what the owner saw on the card, `upd.held` what the hub answered.
-  const [ask, setAsk] = useState<InFlightItem[] | null>(null);
   const running = data?.inFlight ?? [];
-  // "Update anyway" was pressed: the dialog stays up, its button spinning, until the hub has answered.
-  const [forcing, setForcing] = useState(false);
-  const confirmItems = upd.held ?? ask;
-  useEffect(() => {
-    if (forcing && upd.phase !== "starting") {
-      setForcing(false);
-      setAsk(null);
-    }
-  }, [forcing, upd.phase]);
-  // The page keeps running the OLD web bundle after the hub updates — celebrate, and the card offers a Reload.
-  const phase = upd.phase;
-  const target = upd.target;
-  useEffect(() => {
-    if (phase === "done") toast(t("settings.updatedTo", { version: target ?? "" }), "success");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase]);
+  const lastRun = data?.lastRun ?? null;
+  const working = lastRun?.status === "running";
+  const waiting = data?.waiting && !data.waiting.ended ? data.waiting : null;
 
   if (!isOwner) return null;
 
@@ -420,11 +290,8 @@ export function UpdatesCard() {
         </p>
       )}
 
-      {/* Run in progress / finished: the stepper. The button below is hidden for the whole run (no double-fire). */}
-      {(working || upd.phase === "done" || upd.phase === "failed" || upd.phase === "recovery_required") && <UpdateProgress upd={upd} />}
-
       {/* An earlier update stopped half-way: say so and offer to finish it (not while a run is in progress or done). */}
-      {data?.halfUpdate && !working && upd.phase !== "done" && upd.phase !== "recovery_required" && (
+      {data?.halfUpdate && !working && (
         <p role="status" data-testid="update-half-note" style={{ fontSize: 12, color: "var(--c-tx2)", margin: "0 0 14px", overflowWrap: "anywhere" }}>
           <strong>{t("settings.updateHalfTitle")}.</strong>{" "}
           {t(data.updateAvailable ? "settings.updateHalfNote" : "settings.updateHalfNoRelease", {
@@ -435,7 +302,7 @@ export function UpdatesCard() {
       )}
 
       {/* Work is running: an update would cut it off, so it waits (an automatic one retries each check and runs the first time the hub is idle). */}
-      {data?.updateAvailable && running.length > 0 && !working && upd.phase !== "done" && (
+      {data?.updateAvailable && running.length > 0 && !working && (
         <div
           role="status"
           data-testid="update-held"
@@ -455,18 +322,19 @@ export function UpdatesCard() {
         </div>
       )}
 
-      {!working && upd.phase !== "done" && (
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", margin: "0 0 14px" }}>
-          {/* Don't invite another update when the stack needs manual recovery. */}
-          {data?.updateAvailable && upd.phase !== "recovery_required" && (
-            <Btn onClick={() => (running.length > 0 ? setAsk(running) : upd.start())} loading={upd.phase === "starting"}>
-              {data.halfUpdate ? t("settings.updateFinish") : t("settings.updateNow")}
-            </Btn>
-          )}
-          {/* Non-started outcomes (already up to date, notify-only, in progress…); failures render inside the stepper. */}
-          {upd.messageKey && upd.phase !== "failed" && upd.phase !== "recovery_required" && (
-            <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t(upd.messageKey)}</span>
-          )}
+      {waiting && <p role="status" style={{ fontSize: 12, color: "var(--c-tx2)", margin: "0 0 14px" }}>{t("instanceUpdate.card.waiting", { version: waiting.target })}</p>}
+
+      {/* What an update affects, the update itself and its report have a page of their own. */}
+      {lastRun && (
+        <div data-testid="update-last-run" style={{ display: "flex", alignItems: "center", gap: "4px 10px", flexWrap: "wrap", fontSize: 13, margin: "0 0 14px" }}>
+          <span style={{ color: "var(--c-tx3)" }}>{t(working ? "instanceUpdate.card.running" : "instanceUpdate.run.last")}: {lastRun.to}</span>
+          <SeverityMark severity={RUN_SEVERITY[lastRun.status]} label={t(`instanceUpdate.run.word.${lastRun.status}`)} />
+          <Link href={updateReviewHref(lastRun.id)} className="tg-link">{t(working ? "instanceUpdate.card.open" : "instanceUpdate.run.lastLink")}</Link>
+        </div>
+      )}
+      {data?.updateAvailable && !working && (
+        <div style={{ margin: "0 0 14px" }}>
+          <LinkBtn href={updateReviewHref()}>{t(data.halfUpdate ? "instanceUpdate.card.finish" : "instanceUpdate.card.review")}</LinkBtn>
         </div>
       )}
 
@@ -527,21 +395,6 @@ export function UpdatesCard() {
           {check.isPending ? t("settings.updateChecking") : t("settings.updateCheck")}
         </Btn>
       </div>
-
-      {confirmItems && (
-        <UpdateAnywayDialog
-          items={confirmItems}
-          loading={upd.phase === "starting"}
-          onCancel={() => {
-            setAsk(null);
-            upd.dismissHeld();
-          }}
-          onConfirm={() => {
-            setForcing(true);
-            void upd.start({ force: true });
-          }}
-        />
-      )}
     </Card>
   );
 }

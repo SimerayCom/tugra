@@ -269,17 +269,18 @@ describe("BackupAlertsService.checkApps — cron schedules and per-volume polici
 });
 
 describe("BackupAlertsService — restore-verify watchdog + recovery", () => {
-  function makeVerify(opts: { dbs?: unknown[]; lastAttempt?: unknown } = {}) {
+  function makeVerify(opts: { dbs?: unknown[]; lastAttempt?: unknown; firstSkip?: unknown } = {}) {
     const redis = fakeRedis();
     const fireForEvent = jest.fn().mockResolvedValue(undefined);
     const prisma = {
       database: { findMany: jest.fn().mockResolvedValue(opts.dbs ?? []) },
       restore: { findFirst: jest.fn().mockResolvedValue(opts.lastAttempt ?? null) },
+      restoreSkip: { findFirst: jest.fn().mockResolvedValue(opts.firstSkip ?? null) },
     } as unknown as PrismaService;
     const svc = new BackupAlertsService(prisma, redis as unknown as RedisService, { fireForEvent } as unknown as NotificationsService);
     return { svc, redis, fireForEvent };
   }
-  const vdb = { id: "db1", name: "shop", teamId: "t1", engine: "POSTGRES", version: "16", verifyIntervalHours: 24, verifyCron: null, lastVerifiedAt: null };
+  const vdb = { id: "db1", name: "shop", teamId: "t1", engine: "POSTGRES", version: "16", restoreTestMode: null as string | null, verifyEnabled: true, verifyIntervalHours: 24, verifyCron: null, lastVerifiedAt: null, team: { restoreTestEnabled: false, restoreTestCron: null as string | null } };
 
   it("fires verify_missing ONCE when the last drill is older than the window (then dedupes)", async () => {
     const t = makeVerify({ dbs: [vdb], lastAttempt: { createdAt: ago(100 * H), completedAt: ago(100 * H) } });
@@ -301,6 +302,31 @@ describe("BackupAlertsService — restore-verify watchdog + recovery", () => {
     expect(await t.svc.checkVerifyLiveness(now)).toBe(0);
     expect(t.fireForEvent).not.toHaveBeenCalled();
     expect(t.redis.m.has("backupalert:watch:verify:db1")).toBe(true);
+  });
+
+  it("a database that was never tested is not called overdue, however long ago the test was switched on", async () => {
+    const t = makeVerify({ dbs: [vdb], lastAttempt: null });
+    t.redis.m.set("backupalert:watch:verify:db1", String(ago(100 * H).getTime()));
+    expect(await t.svc.checkVerifyLiveness(now)).toBe(0);
+    expect(t.fireForEvent).not.toHaveBeenCalled();
+  });
+
+  it("a test that came due and was skipped every time is overdue once the window has passed since the first skip", async () => {
+    const t = makeVerify({ dbs: [vdb], firstSkip: { createdAt: ago(100 * H) } });
+    expect(await t.svc.checkVerifyLiveness(now)).toBe(1);
+    expect(t.fireForEvent).toHaveBeenCalledWith("t1", "verify_missing", expect.objectContaining({ dbId: "db1", lastVerifiedAt: "" }));
+    const soon = makeVerify({ dbs: [vdb], firstSkip: { createdAt: ago(1 * H) } });
+    expect(await soon.svc.checkVerifyLiveness(now)).toBe(0);
+  });
+
+  it("counts the tests a database gets from its team, by the team's schedule; not one that says off", async () => {
+    const byTeam = { ...vdb, verifyEnabled: false, verifyIntervalHours: null, team: { restoreTestEnabled: true, restoreTestCron: "0 3 * * 1" } };
+    const old = { createdAt: ago(20 * 24 * H), completedAt: ago(20 * 24 * H) };
+    const t = makeVerify({ dbs: [byTeam], lastAttempt: old });
+    expect(await t.svc.checkVerifyLiveness(now)).toBe(1);
+    expect(t.fireForEvent).toHaveBeenCalledWith("t1", "verify_missing", expect.objectContaining({ windowHours: "336" }));
+    const off = makeVerify({ dbs: [{ ...byTeam, restoreTestMode: "off" }], lastAttempt: old });
+    expect(await off.svc.checkVerifyLiveness(now)).toBe(0);
   });
 
   it("recover('verify') fires verify_recovered (not backup_recovered) after a missing alert", async () => {

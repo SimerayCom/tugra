@@ -116,7 +116,7 @@ export class ProjectMovesService {
     const [appRows, dbRows] = await Promise.all([
       this.prisma.application.findMany({ where: { environmentId: { in: envIds }, teamId: project.teamId, isPreview: false }, select: { id: true, name: true, serverId: true, status: true, image: true, composeFile: true, clusterId: true } }),
       this.prisma.database.findMany({
-        where: { environmentId: { in: envIds }, teamId: project.teamId },
+        where: { environmentId: { in: envIds }, teamId: project.teamId, temporary: false },
         select: { id: true, name: true, engine: true, serverId: true, status: true, backupDestinationId: true, volumes: true, pitrEnabled: true, image: true, hostPort: true },
       }),
     ]);

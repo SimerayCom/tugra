@@ -43,7 +43,7 @@ const QUICK_ACTIONS: { labelKey: string; href: string }[] = [
 ];
 const srOnly: React.CSSProperties = { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0,0,0,0)" };
 const statusColor = (s?: string): string | null =>
-  !s ? null : s === "RUNNING" || s === "ONLINE" ? "var(--c-g)" : s === "FAILED" || s === "OFFLINE" ? "var(--c-r)" : "var(--c-am)";
+  !s ? null : s === "RUNNING" || s === "ONLINE" ? "var(--c-g)" : s === "FAILED" || s === "OFFLINE" ? "var(--c-r)" : s === "PROVISIONING" || s === "STARTING" || s === "DEPLOYING" ? "var(--c-run)" : "var(--c-am)";
 
 /**
  * ⌘K command palette: fuzzy search over quick actions, nav destinations, and (fleet mode) live apps,

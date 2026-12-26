@@ -621,7 +621,7 @@ function AgentUpdateCard({ id, version, online = true }: { id: string; version: 
         </div>
       )}
       {askForce && heldNow && (
-        <UpdateAnywayDialog scope="agent" items={heldNow} loading={update.isPending} onCancel={() => setAskForce(false)} onConfirm={() => update.mutate(true)} />
+        <UpdateAnywayDialog items={heldNow} loading={update.isPending} onCancel={() => setAskForce(false)} onConfirm={() => update.mutate(true)} />
       )}
       {failure && failureStep && !restarting && (
         <div role="alert" data-testid="agent-update-failed" style={{ fontSize: 13, color: "var(--c-r)" }}>
@@ -995,10 +995,10 @@ function PatchCard({
       <PatchWindowSetting key={`${win?.enabled}:${win?.hour}:${win?.reboot}`} id={id} serverName={serverName} current={win} timezone={timezone} protectedServer={protectedServer} />
 
       {phase === "waiting" && (
-        <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-am)", marginBottom: 10 }}><Spinner /> {t("patching.waitingAgent")}</div>
+        <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-run)", marginBottom: 10 }}><Spinner /> {t("patching.waitingAgent")}</div>
       )}
       {phase === "running" && (
-        <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-am)", marginBottom: 10 }}><Spinner /> {t("patching.stillRunning")}</div>
+        <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-run)", marginBottom: 10 }}><Spinner /> {t("patching.stillRunning")}</div>
       )}
       {phase === "rechecking" && (
         <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx3)", marginBottom: 10 }}><Spinner /> {t("patching.rechecking")}</div>
@@ -1020,7 +1020,7 @@ function PatchCard({
             </div>
           )}
           {list.applyRunning && (
-            <div role="status" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-am)", marginBottom: 10 }}><Spinner /> {t("patching.runningBanner")}</div>
+            <div role="status" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-run)", marginBottom: 10 }}><Spinner /> {t("patching.runningBanner")}</div>
           )}
           {list.dpkgInterrupted && (
             <div role="alert" data-testid="dpkg-interrupted" style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, color: "var(--c-am)", border: "1px solid var(--c-am)", borderRadius: "var(--r1)", padding: "8px 10px", marginBottom: 10 }}>
@@ -1771,8 +1771,8 @@ function DynamicConfigRow({ id, name, initial, canWrite, online, onChanged }: { 
 
 const TUNNEL_COLOR: Record<string, string> = {
   connected: "var(--c-g)",
-  connecting: "var(--c-am)",
-  pending: "var(--c-am)",
+  connecting: "var(--c-run)",
+  pending: "var(--c-run)",
   error: "var(--c-r)",
   disabled: "var(--c-tx3)",
 };

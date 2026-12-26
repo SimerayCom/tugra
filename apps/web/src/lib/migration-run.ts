@@ -394,7 +394,7 @@ export function runStatusColor(s: MigrationRunStatus): string {
     case "ABORTING":
     case "ROLLING_BACK":
     case "REVERSING":
-      return "var(--c-a)";
+      return "var(--c-run)";
     case "WAITING":
     case "PAUSED":
     case "DRY_RUN_DONE":
@@ -415,10 +415,10 @@ export function stepStatusColor(s: MigrationRunStepStatus): string {
     case "PASSED":
       return "var(--c-g)";
     case "RUNNING":
-      return "var(--c-a)";
+    case "WAITING_TIMER":
+      return "var(--c-run)";
     case "WAITING_OPERATOR":
     case "WAITING_APPROVAL":
-    case "WAITING_TIMER":
       return "var(--c-am)";
     case "FAILED":
       return "var(--c-r)";
