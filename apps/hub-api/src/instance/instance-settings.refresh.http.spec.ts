@@ -19,6 +19,7 @@ import { MailService } from "../mail/mail.service";
 import { TelemetryService } from "../telemetry/telemetry.service";
 import { UpdateService } from "../update/update.service";
 import { UpdaterService } from "../update/updater.service";
+import { UpdatePreflightService } from "../update/update-preflight.service";
 import { StackConvergeService } from "../update/stack-converge.service";
 import { InstanceSettingsController } from "./instance-settings.controller";
 import { InstanceSettingsService } from "./instance-settings.service";
@@ -57,6 +58,7 @@ describe("POST /api/v1/instance/update/updater/refresh (HTTP)", () => {
         stub(InstanceSettingsService),
         stub(UpdateService),
         stub(UpdaterService),
+        stub(UpdatePreflightService),
         stub(CryptoService),
         stub(LicenseService),
         stub(TelemetryService),

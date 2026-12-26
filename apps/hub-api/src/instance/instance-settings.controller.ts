@@ -39,7 +39,8 @@ import { MailService } from "../mail/mail.service";
 import { UpdateService } from "../update/update.service";
 import { UpdaterService, isTerminalPhase } from "../update/updater.service";
 import { StackConvergeService } from "../update/stack-converge.service";
-import { ApplyUpdateInputSchema, OwnerUpdateStatusViewSchema, UpdateApplyResultSchema, UpdaterRefreshResultSchema, type ApplyUpdateInput } from "../update/dto";
+import { UpdatePreflightService } from "../update/update-preflight.service";
+import { ApplyUpdateInputSchema, OwnerUpdateStatusViewSchema, UpdateApplyResultSchema, UpdatePreflightViewSchema, UpdaterRefreshResultSchema, type ApplyUpdateInput } from "../update/dto";
 import { TelemetryService } from "../telemetry/telemetry.service";
 import { ConfigService } from "@nestjs/config";
 import { AuthService } from "../auth/auth.service";
@@ -73,6 +74,7 @@ export class InstanceSettingsController {
     private readonly config: ConfigService,
     private readonly auth: AuthService,
     private readonly twoFactorPolicy: TwoFactorPolicyService,
+    private readonly updatePreflight: UpdatePreflightService,
   ) {}
 
   /** The update status plus the update helper's own version (read from Redis, never from docker). */
@@ -212,6 +214,26 @@ export class InstanceSettingsController {
       }
     }
     return res;
+  }
+
+  /**
+   * Everything to know before the update: the apps the new release refuses at their next deploy, the hub's disk, agents that are offline,
+   * work an update would interrupt, and the two copies of the hub. Changes nothing. The apps are checked by POST to the same path.
+   */
+  @Get("update/preflight")
+  @Header("Cache-Control", "no-store")
+  @ApiZodResponse(UpdatePreflightViewSchema)
+  updatePreflightView() {
+    return this.updatePreflight.view();
+  }
+
+  /** Ask the new release which apps it would refuse. Downloads its hub image and reads settings only; answers at once, GET tells how it goes. */
+  @Post("update/preflight")
+  @HttpCode(202)
+  @ApiZodResponse(UpdatePreflightViewSchema, { status: 202 })
+  async startUpdatePreflight() {
+    await this.updatePreflight.start();
+    return this.updatePreflight.view();
   }
 
   /**

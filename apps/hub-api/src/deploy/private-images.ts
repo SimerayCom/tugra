@@ -46,7 +46,7 @@ function composeImageRefs(text: string | null): string[] {
 type ForeignRepoDb = Pick<PrismaService, "application" | "sharedVariable" | "projectVariable" | "environmentVariable">;
 
 /** What a deploy of the app would put in its compose file, without database links and secret stores: team, project, environment, app. An unreadable value is left out. */
-async function ownVariables(prisma: ForeignRepoDb, crypto: Pick<CryptoService, "decrypt">, app: { teamId: string; environmentId: string; isPreview: boolean; parentAppId: string | null; env: unknown; envEnc: string | null }): Promise<Record<string, string>> {
+export async function ownVariables(prisma: ForeignRepoDb, crypto: Pick<CryptoService, "decrypt">, app: { teamId: string; environmentId: string; isPreview: boolean; parentAppId: string | null; env: unknown; envEnc: string | null }): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   const layers = await loadVariableLayers(prisma, app);
   for (const v of [...layers.team, ...layers.project, ...layers.environment]) {

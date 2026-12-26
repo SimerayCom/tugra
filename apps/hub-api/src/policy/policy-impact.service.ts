@@ -142,7 +142,7 @@ export class PolicyImpactService {
   }
 
   /** A user network the app joins that belongs to another team or project (no identity of the owner is returned). */
-  private async networkViolations(row: Awaited<ReturnType<PrismaService["application"]["findFirstOrThrow"]>>): Promise<Violation[]> {
+  async networkViolations(row: Awaited<ReturnType<PrismaService["application"]["findFirstOrThrow"]>>): Promise<Violation[]> {
     const names = appNetworkNames(row);
     if (names.length === 0) return [];
     const out: Violation[] = [];

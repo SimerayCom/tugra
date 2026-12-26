@@ -21,7 +21,6 @@ import { Application, AppStatus, Deployment, Prisma, Role } from "@prisma/client
 import type { FsEntry, TeamPermission } from "@tugra/shared";
 import { AGENT_FEATURE_CMD_JOURNAL, CLOUDFLARE_ALLOWLIST_ENTRY, hasCloudflareLock, isResourceIconKey } from "@tugra/shared";
 import { composeOpenPorts, type ComposeOpenPort } from "../deploy/compose-open-ports";
-import { asksFixedAddress } from "../deploy/proxy-network";
 import { claimHosts, claimWaitingExtras } from "./hostname-claims";
 import { CLOUDFLARE_LOCK_CLUSTER_REFUSAL, originLockOutdated, originLockRecordAfter, originLockTagOf } from "./origin-lock-guard";
 import { OriginPullStateSchema, originPullState, type OriginPullState } from "./origin-pull-state";
@@ -123,7 +122,6 @@ import {
 import { parseCustomCert, certCoversHost } from "./custom-cert";
 import { carriedSshKey, generateEd25519DeployKey, type CarriedSshKey } from "../git-sources/ssh-keygen";
 import { assertSafeDockerOptions, dockerOptionLabels, needsProxyLabelGrant, validateHostMounts } from "../deploy/docker-options-safety";
-import { hostBindsOf, nestedHostBind } from "../deploy/host-bind-guard";
 import { assertSafeCustomLabels } from "../deploy/custom-labels";
 import { buildAppliedLabels } from "./applied-labels";
 import { AppDatabaseLinksService } from "./app-database-links.service";
@@ -167,6 +165,7 @@ import { foreignOwnedImage } from "../deploy/owned-image";
 import { appNetworkNames, authorizeNetworks, authorizeNetworksIn } from "./network-grants";
 import { adoptedNetworkProof, projectMembers } from "./adopted-networks";
 import { assertOwnNames } from "./foreign-names";
+import { assertHostFoldersApart, assertNoProxyNetworkAddress, assertStoredCustomLabels } from "./stored-app-rules";
 import { assertServingExceptionsActive, loadPolicyStance, usedPolicyExceptionIds } from "./policy-stance";
 import { classifyViolation, decideViolations, formatBlocking, STRICT_STANCE } from "../deploy/compose-policy-rules";
 import type { NetworkGrantRef } from "../deploy/network-grant-script";
@@ -231,16 +230,6 @@ const DEFAULT_DEPLOY_IMAGE_KEEP = 5; // versioned images retained for rollback w
 // one volume during a rolling overlap would corrupt it, so such apps must hard-cutover.
 const RISKY_DOCKER_OPTS = /(^|\s)(--ip6?|-p|--publish|--network|--name|-v|--volume|--mount)(\s|=|$)/;
 
-/**
- * A domained classic app runs on the proxy network first (`--network tugra-proxy`); a fixed address asked for in its docker options would be
- * taken there, where the proxy has a fixed address too (proxy-network.ts). Refused, so no tenant can sit on the proxy's address while it
- * restarts. An app without a domain is not on the proxy network and keeps the option (its own --network decides). Swarm services ignore it.
- */
-function assertNoProxyNetworkAddress(app: { domain: string | null; clusterId: string | null; source: string }, dockerOptions: string | null | undefined): void {
-  if (!app.domain || app.clusterId || app.source === "COMPOSE" || !dockerOptions?.trim()) return;
-  const flag = asksFixedAddress(tokenizeDockerOptions(dockerOptions));
-  if (flag) throw new BadRequestException(`dockerOptions contains a disallowed flag: ${flag} on a routed app (its first network is the proxy network, where addresses are Tugra's to give)`);
-}
 /** One externally-openable address of an app (always http or https). */
 export const AppLinkSchema = z.object({
   kind: z.enum(["primary", "alias", "service", "port"]),
@@ -7268,45 +7257,12 @@ export class ApplicationsService {
     return Object.fromEntries(entries) as Record<string, string>;
   }
 
-  /**
-   * No host folder of this app may sit inside a folder that it or another app of the same server can write, or the other way round: the
-   * container that can write the outer one could swap the inner one for a link, and the next restart would follow it anywhere. Judged on the
-   * SETTINGS of every app, so two deploys at the same time cannot both miss it; the server checks what really runs (host-bind-guard.ts).
-   */
-  private async assertHostFoldersApart(app: Application): Promise<void> {
-    if (app.allowPrivilegedDockerOptions || app.clusterId) return; // a swarm service binds no host folder
-    let own: ReturnType<typeof hostBindsOf>;
-    try {
-      own = hostBindsOf(app);
-    } catch (e) {
-      throw new BadRequestException((e as Error).message);
-    }
-    if (own.length === 0) return;
-    const rows = await this.prisma.application.findMany({
-      where: { serverId: app.serverId, clusterId: null, id: { not: app.id }, source: { not: "COMPOSE" } },
-      select: { source: true, hostMounts: true, dockerOptions: true },
-    });
-    const others = rows.flatMap((r) => {
-      try {
-        return hostBindsOf(r);
-      } catch {
-        return []; // a path that is refused anyway: that app cannot be deployed with it, and what it runs now is read on the server
-      }
-    });
-    const hit = nestedHostBind(own, others);
-    if (!hit) return;
-    const mine = hit.ownIs === "inner" ? hit.inner : hit.outer;
-    throw new BadRequestException(
-      `the host folder ${mine} sits inside, or around, another folder that is bound on this server, and the outer one can be written: bind the same outer folder in both places, or make the outer one read-only`,
-    );
+  private assertHostFoldersApart(app: Application): Promise<void> {
+    return assertHostFoldersApart(this.prisma, app);
   }
 
-  /** Fail-closed re-validation of the STORED custom labels at deploy/rollback time (a hand-edited row with a
-   *  reserved key, or one that now collides with a raw `--label` in dockerOptions, must not reach a script).
-   *  dockerOptions are not applied on swarm, so the collision check is skipped for cluster apps. */
   private assertStoredCustomLabels(app: Application): void {
-    if (app.source === "COMPOSE" || app.customLabels == null) return;
-    assertSafeCustomLabels(app.customLabels, { dockerOptions: app.clusterId ? null : app.dockerOptions });
+    assertStoredCustomLabels(app);
   }
 
   /** Did a recent deploy of this swarm app carry custom labels? Drives the one-shot stateless scrub that strips

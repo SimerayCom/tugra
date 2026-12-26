@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { InFlightItemSchema } from "../in-flight/in-flight.dto";
+import { STOP_SETTINGS, UNREAD_WHY } from "./next-deploy-dto";
 
 /**
  * The owner-facing update status returned by GET /instance/update. `latest`/`changelogUrl` are null until
@@ -88,6 +89,57 @@ export type HalfUpdateView = z.infer<typeof HalfUpdateViewSchema>;
  */
 export const UpdateHoldViewSchema = z.object({ since: z.string(), checkedAt: z.string(), items: z.array(InFlightItemSchema) });
 export type UpdateHoldView = z.infer<typeof UpdateHoldViewSchema>;
+
+/** The apps a release refuses at their next deploy. The running version of each stays up. */
+export const AffectedAppsSchema = z.object({
+  /** How many apps were looked at. */
+  total: z.number().int().nonnegative(),
+  /** Apps left out of the lists below because there were too many. */
+  more: z.number().int().nonnegative(),
+  stopping: z.array(
+    z.object({ appId: z.string(), name: z.string(), server: z.string(), setting: z.enum(STOP_SETTINGS), reason: z.string(), fix: z.string().nullable(), already: z.boolean() }),
+  ),
+  /** Apps that cannot be judged from what the hub stores, and why. */
+  unread: z.array(z.object({ appId: z.string(), name: z.string(), server: z.string(), why: z.enum(UNREAD_WHY) })),
+});
+export type AffectedApps = z.infer<typeof AffectedAppsSchema>;
+
+/** Why the affected apps are not known. */
+export const UNCHECKED_REASONS = ["no_local_agent", "agent_offline", "no_capability", "no_digest", "disk", "no_hub_container", "pull_failed", "wrong_image", "no_check_in_release", "too_slow", "run_failed"] as const;
+export type UncheckedReason = (typeof UNCHECKED_REASONS)[number];
+
+/** GET /instance/update/preflight: everything the owner should know before the update. POST to the same path starts the check of the apps. */
+export const UpdatePreflightViewSchema = z.object({
+  status: z.enum(["ready", "up-to-date", "needs-intermediate", "unconfigured", "error"]),
+  current: z.string(),
+  target: z.string().nullable(),
+  publishedAt: z.string().nullable(),
+  changelogUrl: z.string().nullable(),
+  /** `none`: not asked yet. `unchecked`: it was tried and `reason` says why there is no answer. */
+  check: z.object({
+    state: z.enum(["none", "running", "checked", "unchecked"]),
+    startedAt: z.string().nullable(),
+    checkedAt: z.string().nullable(),
+    reason: z.enum(UNCHECKED_REASONS).nullable(),
+  }),
+  /** Only when `check.state` is `checked`. */
+  apps: AffectedAppsSchema.nullable(),
+  /** Measured by the check with the update helper's own rule. `off`: switched off in the install's settings. */
+  disk: z.object({ state: z.enum(["ok", "short", "off", "unknown"]), needBytes: z.number().nullable(), haveBytes: z.number().nullable(), path: z.string().nullable() }),
+  agents: z.object({ total: z.number().int(), offline: z.array(z.object({ id: z.string(), name: z.string(), lastSeenAt: z.string().nullable() })) }),
+  /** What an update would interrupt; null when it could not be read. */
+  inFlight: z.array(InFlightItemSchema).nullable(),
+  /** The copy an update takes by itself, on the hub's disk. `on` null: not known. */
+  snapshot: z.object({
+    on: z.boolean().nullable(),
+    dir: z.string().nullable(),
+    last: z.object({ path: z.string(), bytes: z.number().nullable(), at: z.string().nullable() }).nullable(),
+    checkout: z.string().nullable(),
+  }),
+  /** The hub's scheduled backup, a different copy. `lastTestAt` is the last successful restore test of IT, not of the update's copy. */
+  scheduled: z.object({ enabled: z.boolean(), destination: z.string().nullable(), offServer: z.boolean(), lastBackupAt: z.string().nullable(), lastTestAt: z.string().nullable() }),
+});
+export type UpdatePreflightView = z.infer<typeof UpdatePreflightViewSchema>;
 
 export const OwnerUpdateStatusViewSchema = UpdateStatusViewSchema.extend({
   updater: UpdaterViewSchema,
