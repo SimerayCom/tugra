@@ -1,3 +1,5 @@
+import { BadRequestException, ForbiddenException } from "@nestjs/common";
+import { BackupHealthService } from "./backup-health.service";
 import { backupPlace, endpointHost, judgeHealth, type HealthInput } from "./backup-health";
 
 const now = new Date("2026-12-20T12:00:00Z");
@@ -76,5 +78,28 @@ describe("backupPlace", () => {
     expect(endpointHost("s3.example.com")).toBe("s3.example.com");
     expect(endpointHost("https://S3.example.com/x")).toBe("s3.example.com");
     expect(endpointHost("http://")).toBeNull();
+  });
+});
+
+describe("the bulk fix", () => {
+  it("one that breaks off does not stop the others or undo them: each gets its own answer, and nothing it was not asked for is written", async () => {
+    const cur = { backupEnabled: true, backupCron: "0 4 * * *", backupIntervalHours: null };
+    const setSchedule = jest.fn(async (_user: string, id: string, _cfg: unknown) => {
+      if (id === "broke") throw new Error("connection lost");
+      if (id === "pitr") throw new BadRequestException("not while PITR is on");
+      if (id === "theirs") throw new ForbiddenException();
+    });
+    const prisma = { database: { findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (where.id === "gone" ? null : cur)) } };
+    const svc = new BackupHealthService(prisma as never, {} as never, {} as never, { setSchedule } as never);
+    expect(await svc.fix("u1", { databaseIds: ["a", "broke", "pitr", "theirs", "gone", "b", "a"], destinationId: "d1" })).toEqual([
+      { databaseId: "a", ok: true, error: null, message: null },
+      { databaseId: "broke", ok: false, error: "failed", message: null },
+      { databaseId: "pitr", ok: false, error: "refused", message: "not while PITR is on" },
+      { databaseId: "theirs", ok: false, error: "denied", message: null },
+      { databaseId: "gone", ok: false, error: "denied", message: null },
+      { databaseId: "b", ok: true, error: null, message: null },
+    ]);
+    // the schedule stays as each has it, and the retention is not touched
+    expect(setSchedule).toHaveBeenLastCalledWith("u1", "b", { enabled: true, cron: "0 4 * * *", intervalHours: undefined, destinationId: "d1" });
   });
 });

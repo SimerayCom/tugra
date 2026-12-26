@@ -1142,6 +1142,9 @@ suite("update.sh and the host stack lock (lib/stacklock.sh, a kernel flock)", ()
       expect(status).toContain(`TUGRA_HUB_DIGEST=${PIN_H}`);
       expect(status).toContain(`TUGRA_WEB_DIGEST=${PIN_W}`);
       expect(recoveryMarker(log)[0]).toContain('"previousVersion":"0.1.0"');
+      // the restore point the stopped job took is still there, and named
+      const dump = /pre-update backup: (\S+?\.dump)/.exec(status)?.[1];
+      expect(dump && existsSync(dump)).toBe(true);
       expect(sleepers("4304")).toBe("0");
     }, 90000);
 
