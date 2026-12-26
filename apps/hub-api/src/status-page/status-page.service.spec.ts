@@ -134,8 +134,21 @@ describe("StatusPageService management", () => {
   });
 
   it("a non-member cannot read the settings", async () => {
-    const svc = make({}, { teamRole: jest.fn().mockResolvedValue(null) });
+    const svc = make({}, { membershipAccess: jest.fn().mockResolvedValue(null) });
     await expect(svc.get("u1", "t1")).rejects.toThrow(NotFoundException);
+  });
+
+  it("a member of some projects reads only the monitors of the page that they may see", async () => {
+    const rows = [["m1", "a1"], ["m2", "a2"], ["m3", null], ["m4", "gone"]].map(([monitorId, appId]) => ({ monitorId, label: `label ${monitorId}`, monitor: { appId } }));
+    const prisma = {
+      statusPage: { findUnique: jest.fn().mockResolvedValue({ id: "p1", slug: "acme", title: "Acme", description: null, enabled: false, monitors: rows, maintenance: [] }) },
+      application: { findMany: jest.fn().mockResolvedValue([{ id: "a1", environmentId: "e1" }, { id: "a2", environmentId: "e2" }]) },
+      environment: { findMany: jest.fn().mockResolvedValue([{ id: "e1", name: "production", project: { id: "pr1", name: "One" } }, { id: "e2", name: "production", project: { id: "pr2", name: "Two" } }]) },
+    };
+    const seen = async (m: MembershipAccess) => (await make(prisma, { membershipAccess: jest.fn().mockResolvedValue(m) }).get("u1", "t1")).page!.monitors.map((x) => x.monitorId);
+    expect(await seen(member({ role: "VIEWER", restrictedAccess: true, accessedProjects: ["pr1"] }))).toEqual(["m1"]);
+    expect(await seen(member({ role: "VIEWER", restrictedAccess: true, accessedResources: ["a2"] }))).toEqual(["m2"]);
+    for (const all of [member(), member({ role: "VIEWER" })]) expect(await seen(all)).toEqual(["m1", "m2", "m3", "m4"]);
   });
 
   it("maintenance needs an existing page and announces to subscribers when published", async () => {

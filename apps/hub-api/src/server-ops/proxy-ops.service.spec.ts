@@ -207,6 +207,20 @@ describe("ProxyOpsService dynamic configs", () => {
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "server.proxy.dynamic.put" }));
   });
 
+  it("the files are read by a member of the whole team, not by one who may reach only some projects", async () => {
+    const read = (role: Role, restrictedAccess: boolean) => {
+      const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) }, proxyDynamicConfig: { findMany: jest.fn().mockResolvedValue([{ name: "mw", content: "http: {}", updatedAt: new Date(0) }]) } } as unknown as PrismaService;
+      const access = {
+        teamRole: jest.fn().mockResolvedValue(role),
+        membershipAccess: jest.fn().mockResolvedValue({ role, teamRoleId: null, restrictedAccess, accessedProjects: ["p1"], accessedResources: [] }),
+      } as unknown as TeamAccessService;
+      return new ProxyOpsService(prisma, access, audit, {} as AgentWsServer, {} as unknown as ProxyConfigService, {} as unknown as SwarmProxyService).listDynamicConfigs("u1", "s1");
+    };
+    await expect(read(Role.VIEWER, true)).rejects.toBeInstanceOf(ForbiddenException);
+    expect((await read(Role.VIEWER, false)).configs).toHaveLength(1);
+    expect((await read(Role.OWNER, true)).configs).toHaveLength(1);
+  });
+
   it("rejects invalid YAML and a non-mapping doc BEFORE touching the proxy", async () => {
     const send = jest.fn();
     const { svc } = makeDyn(Role.OWNER, send);

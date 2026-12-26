@@ -39,10 +39,13 @@ const URL_CREDENTIAL = /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]*:)[^\s@/]+@/gi;
 const BEARER = /\b(Bearer[ \t]+)[A-Za-z0-9._~+/=-]{8,}/g;
 
 /* eslint-disable no-control-regex */
-// Every pattern stops at the next escape character or line end, which keeps a line full of them linear.
+// Every pattern stops at the next escape character or line end, which keeps a line full of them linear. A window title, link or device string
+// that nothing ends is not one: only its first characters go, never the rest of the line. The one-character forms are not read as codes after
+// a character of the same range: that is text in the wrong encoding ("ş" becomes "\u00c5\u009f").
 const TERMINAL_CODES: readonly RegExp[] = [
-  /(?:\u001b[\]PX^_]|[\u0090\u0098\u009d-\u009f])[^\u0007\u001b\u009c\n]*(?:\u0007|\u009c|\u001b\\)?/g, // window titles, links, device strings
-  /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]?/g, // colours, cursor movement; also one that a cut left unfinished
+  /\u001b[\]PX^_][^\u0007\u001b\u009c\n]*(?:\u0007|\u009c|\u001b\\|(?=\u001b))/g, // window titles, links, device strings
+  /(?<![\u0080-\u00ff])[\u0090\u0098\u009d-\u009f][^\u0007\u001b\u0090\u0098\u009c-\u009f\n]*(?:\u0007|\u009c|\u001b\\)/g,
+  /(?:\u001b\[|(?<![\u0080-\u00ff])\u009b)[0-?]*[ -/]*[@-~]?/g, // colours, cursor movement; also one that a cut left unfinished
   /\u001b[ -/]*[0-~]?/g,
   /\\(?:u001b|x1b|033|e)\[[0-9;]{0,32}m/gi, // a colour written out, as a JSON logger does
   /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g,
@@ -55,12 +58,23 @@ export function plainLogText(text: string): string {
   return TERMINAL_HINT.test(text) ? TERMINAL_CODES.reduce((t, code) => t.replace(code, ""), text) : text;
 }
 
+/** Ends an unfinished code in front of a value; it is a control character, so it goes with the codes. */
+const GUARD = "\u0000";
+
+/** {@link plainLogText}, but a code that was cut short does not take the first character of a known value (or of "Bearer") for its own end. */
+export function plainTextWith(text: string, values: readonly string[]): string {
+  if (!TERMINAL_HINT.test(text)) return text;
+  let out = text;
+  for (const v of values) if (out.includes(v)) out = out.split(v).join(GUARD + v);
+  return plainLogText(out.replace(/Bearer(?=[ \t])/g, `${GUARD}$&`));
+}
+
 /**
  * The log text with every known value (from {@link maskableValues}), URL credential and bearer token replaced by MASK. It comes back as plain
- * text: the codes go before the first value is looked for, or a short value would be hidden inside a longer one that a code splits.
+ * text: the codes go before the first value is hidden, or a short value would be hidden inside a longer one that a code splits.
  */
 export function maskLogText(text: string, values: readonly string[]): string {
-  let out = plainLogText(text);
+  let out = plainTextWith(text, values);
   for (const v of values) if (out.includes(v)) out = out.split(v).join(MASK);
   if (out.includes("://")) out = out.replace(URL_CREDENTIAL, `$1${MASK}@`);
   return out.replace(BEARER, `$1${MASK}`);

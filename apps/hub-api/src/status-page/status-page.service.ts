@@ -2,8 +2,9 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { ConfigService } from "@nestjs/config";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { TeamAccessService, isScoped } from "../common/team-access.service";
+import { TeamAccessService, canAccessResource, isScoped, type MembershipAccess } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
+import { loadProjectCtxMany } from "../common/resource-project";
 import { webBaseUrl } from "../common/web-url";
 import { escapeHtml } from "../mail/templates";
 import { isJobPing } from "../monitors/job-ping";
@@ -81,8 +82,20 @@ export class StatusPageService {
 
   // ---- management (team-scoped) ----------------------------------------------------------------------------------
 
-  private async requireMember(userId: string, teamId: string): Promise<void> {
-    if (!(await this.access.teamRole(userId, teamId))) throw new NotFoundException("team not found");
+  private async requireMember(userId: string, teamId: string): Promise<MembershipAccess> {
+    const member = await this.access.membershipAccess(userId, teamId);
+    if (!member) throw new NotFoundException("team not found");
+    return member;
+  }
+
+  /** Of the page's monitors, the ones this member sees in the monitor list too. */
+  private async visibleTo<T extends { monitorId: string; monitor: { appId: string | null } }>(member: MembershipAccess, rows: T[]): Promise<T[]> {
+    if (!isScoped(member)) return rows;
+    const ids = [...new Set(rows.flatMap((r) => r.monitor.appId ?? []))];
+    const apps = ids.length ? await this.prisma.application.findMany({ where: { id: { in: ids } }, select: { id: true, environmentId: true } }) : [];
+    const projects = await loadProjectCtxMany(this.prisma, apps.map((a) => a.environmentId));
+    const projectOf = new Map(apps.map((a) => [a.id, projects.get(a.environmentId)?.projectId ?? null]));
+    return rows.filter(({ monitorId, monitor }) => canAccessResource(member, monitor.appId ?? monitorId, monitor.appId ? projectOf.get(monitor.appId) ?? null : null));
   }
 
   /** The page shows monitors of the whole team, so a member who may reach only some of its projects does not edit it. */
@@ -96,10 +109,10 @@ export class StatusPageService {
   }
 
   async get(userId: string, teamId: string): Promise<StatusPageManageView> {
-    await this.requireMember(userId, teamId);
+    const member = await this.requireMember(userId, teamId);
     const page = await this.prisma.statusPage.findUnique({
       where: { teamId },
-      include: { monitors: { where: { monitor: { teamId } }, orderBy: { position: "asc" } }, maintenance: { orderBy: { startsAt: "desc" }, take: 50 } },
+      include: { monitors: { where: { monitor: { teamId } }, orderBy: { position: "asc" }, include: { monitor: { select: { appId: true } } } }, maintenance: { orderBy: { startsAt: "desc" }, take: 50 } },
     });
     if (!page) return { page: null, emailAvailable: this.subscribers.emailAvailable() };
     const now = new Date();
@@ -110,7 +123,7 @@ export class StatusPageService {
         title: page.title,
         description: page.description,
         enabled: page.enabled,
-        monitors: page.monitors.map((m) => ({ monitorId: m.monitorId, label: m.label })),
+        monitors: (await this.visibleTo(member, page.monitors)).map((m) => ({ monitorId: m.monitorId, label: m.label })),
         maintenance: page.maintenance.map((m) => ({
           id: m.id,
           title: m.title,

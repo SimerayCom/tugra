@@ -4,7 +4,7 @@ import { sendFixed } from "./fixed-ops";
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
-import { TeamAccessService } from "../common/team-access.service";
+import { TeamAccessService, isScoped } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentCommandTimeoutException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
 import { CLOUDFLARE_ALLOWLIST_ENTRY } from "@tugra/shared";
@@ -48,10 +48,12 @@ export class ServerScanService {
     @Optional() private readonly origin?: OriginExposureProbe,
   ) {}
 
-  /** The stored report. Any team member; never talks to the agent. A malformed stored row is "never scanned". */
+  /** The stored report: everything on the host, so for a member who may reach the whole team. Never talks to the agent. A malformed stored row is "never scanned". */
   async getView(userId: string, serverId: string): Promise<ScanView> {
     const server = await this.load(serverId);
-    if (!(await this.access.teamRole(userId, server.teamId))) throw new ForbiddenException("not a member of this team");
+    const member = await this.access.membershipAccess(userId, server.teamId);
+    if (!member) throw new ForbiddenException("not a member of this team");
+    if (isScoped(member)) throw new ForbiddenException("your access is limited to some projects of this team");
     return this.view(server.scanReport, server.scannedAt);
   }
 

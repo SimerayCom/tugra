@@ -189,6 +189,15 @@ describe("server detail feedback", () => {
     expect(await screen.findByLabelText(/Type the server name box/)).toBeInTheDocument();
   });
 
+  it("the proxy files are not called empty to a member who may not read them", async () => {
+    nav.tab = "maintenance";
+    const { ApiError } = await import("../../../../lib/api");
+    stubs.fns.listProxyDynamicConfigs = async () => { throw new ApiError(403, "your access is limited to some projects of this team"); };
+    mount();
+    expect(await screen.findByText("The reverse proxy that routes traffic and manages SSL for apps with a domain.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("No custom dynamic configuration files yet.")).toBeNull());
+  });
+
   it("proxy dynamic config save toasts saved and applied", async () => {
     nav.tab = "maintenance";
     stubs.fns.listProxyDynamicConfigs = async () => ({ configs: [{ name: "rl", content: "a: 1" }] });
