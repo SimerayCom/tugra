@@ -143,9 +143,11 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     // a later try of a schedule that was switched off in the meantime does not run
     if ((st.attempt > 0 || st.waits > 0 || job.data.after) && !(await this.prisma.database.findUnique({ where: { id: databaseId }, select: { backupEnabled: true } }))?.backupEnabled) return;
     if (await this.waitForEarlier(name, databaseId, st, job.data.after)) return;
-    if (await this.waitForMaintenance(this.queue, name, databaseId, st)) return;
+    if (await this.waitForMaintenance(this.queue, name, databaseId, st, job.data.after)) return;
     const retryInMin = retryDelayMin(st.attempt);
     const row = await this.runner.runBackup(databaseId, "scheduler", { retryInMin, retried: st.attempt });
+    // the connection was lost and the dump may go on: this job's place in its chain waits for the outcome
+    if (row?.status === "RUNNING") return this.lookAgain(name, databaseId, st, row.id);
     if (row?.status === "FAILED" && retryInMin != null) await this.later(this.queue, name, databaseId, { attempt: st.attempt + 1, waits: 0 }, retryInMin);
   }
 
@@ -185,17 +187,31 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
   }
 
   /**
-   * The dump an earlier hub started goes on without it, and the queue hands its job to the next hub: a second dump of the same database would run beside
-   * the first. The job looks again later (`after` is the row it waits for), and has nothing left to do when that backup succeeded. True: do not run now.
+   * A dump goes on without the hub or the connection that started it, and a second one of the same database would run beside it. The job looks again
+   * later (`after` is the row it waits for; it is in the queue, so a restarted hub goes on with it). When that backup succeeded nothing is left to do.
+   * When it failed it is tried again like any failed run, once: not when a scheduled backup was made since. True: do not run now.
    */
   private async waitForEarlier(name: string, databaseId: string, st: RetryState, after: string | undefined): Promise<boolean> {
     if (!this.queue || !this.left) return false;
     const id = await this.left.stillOut(databaseId);
-    if (!id) return !!after && (await this.prisma.backup.findUnique({ where: { id: after }, select: { status: true } }))?.status === "SUCCESS";
-    // one waiting look per database: a second trigger in the same step finds this one already queued
-    const step = Math.floor(Date.now() / EARLIER_WAIT_MS) + 1;
-    await this.queue.add(name, { databaseId, ...st, after: id }, { delay: step * EARLIER_WAIT_MS - Date.now(), jobId: `${name.replace(/:/g, "-")}-after-${step}`, removeOnComplete: true, removeOnFail: true });
+    if (id) {
+      await this.lookAgain(name, databaseId, st, id);
+      return true;
+    }
+    if (!after) return false;
+    const earlier = await this.prisma.backup.findUnique({ where: { id: after }, select: { status: true, createdAt: true } });
+    if (earlier?.status === "SUCCESS") return true;
+    if (earlier?.status !== "FAILED") return false; // its row is gone, or its server is away or refuses: the usual rules decide
+    const retryInMin = retryDelayMin(st.attempt);
+    const since = await this.prisma.backup.findFirst({ where: { databaseId, createdBy: "scheduler", createdAt: { gt: earlier.createdAt } }, select: { id: true } });
+    if (!since && retryInMin != null) await this.later(this.queue, name, databaseId, { attempt: st.attempt + 1, waits: 0 }, retryInMin);
     return true;
+  }
+
+  /** One waiting look per database: a second trigger in the same step finds this one already queued. */
+  private async lookAgain(name: string, databaseId: string, st: RetryState, after: string): Promise<void> {
+    const step = Math.floor(Date.now() / EARLIER_WAIT_MS) + 1;
+    await this.queue?.add(name, { databaseId, ...st, after }, { delay: step * EARLIER_WAIT_MS - Date.now(), jobId: `${name.replace(/:/g, "-")}-after-${step}`, removeOnComplete: true, removeOnFail: true });
   }
 
   /** Why this database's server should not take a backup right now (see backup-retry.ts), or null. */
@@ -210,20 +226,20 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
   }
 
   /** A scheduled run that comes due during maintenance waits and looks again (never recorded as failed); true when it was put off. */
-  private async waitForMaintenance(queue: Queue | undefined, name: string, databaseId: string, st: RetryState): Promise<boolean> {
+  private async waitForMaintenance(queue: Queue | undefined, name: string, databaseId: string, st: RetryState, after?: string): Promise<boolean> {
     if (!queue || st.waits >= MAINTENANCE_MAX_WAITS) return false; // out of waits: run, and fail loudly if it must
     const hold = await this.holdFor(databaseId).catch(() => null);
     if (!hold) return false;
     this.logger.log(`${name} waits ${MAINTENANCE_WAIT_MIN} min for maintenance to end (${hold})`);
-    await this.later(queue, name, databaseId, { attempt: st.attempt, waits: st.waits + 1 }, MAINTENANCE_WAIT_MIN);
+    await this.later(queue, name, databaseId, { attempt: st.attempt, waits: st.waits + 1 }, MAINTENANCE_WAIT_MIN, after);
     return true;
   }
 
   /** One delayed try of `name`. The id is unique per step, so a doubled trigger never queues the same step twice. */
-  private async later(queue: Queue | undefined, name: string, databaseId: string, st: RetryState, minutes: number): Promise<void> {
+  private async later(queue: Queue | undefined, name: string, databaseId: string, st: RetryState, minutes: number, after?: string): Promise<void> {
     if (!queue) return;
     await queue
-      .add(name, { databaseId, ...st }, { delay: minutes * 60_000, jobId: `${name.replace(/:/g, "-")}-a${st.attempt}-w${st.waits}`, removeOnComplete: true, removeOnFail: true })
+      .add(name, { databaseId, ...st, ...(after ? { after } : {}) }, { delay: minutes * 60_000, jobId: `${name.replace(/:/g, "-")}-a${st.attempt}-w${st.waits}`, removeOnComplete: true, removeOnFail: true })
       .catch((e) => this.logger.warn(`could not queue a later try of ${name}: ${e instanceof Error ? e.message : e}`));
   }
 

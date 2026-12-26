@@ -29,7 +29,7 @@ describe("backup retry rules", () => {
 });
 
 describe("BackupSchedulerService — a scheduled backup waits out maintenance and is tried again after a failure", () => {
-  const setup = async (o: { online?: boolean; rebootActive?: boolean; status?: string; backupEnabled?: boolean; stillOut?: string | null; earlier?: string } = {}) => {
+  const setup = async (o: { online?: boolean; rebootActive?: boolean; status?: string; backupEnabled?: boolean; stillOut?: string | null; earlier?: string; newer?: boolean } = {}) => {
     const prev = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
     const prisma = {
@@ -37,7 +37,10 @@ describe("BackupSchedulerService — a scheduled backup waits out maintenance an
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue({ id: "db1", serverId: "s1", backupEnabled: o.backupEnabled ?? true }),
       },
-      backup: { findUnique: jest.fn(async () => ({ status: o.earlier ?? "RUNNING" })) },
+      backup: {
+        findUnique: jest.fn(async () => ({ status: o.earlier ?? "RUNNING", createdAt: new Date("2026-12-27T01:00:00Z") })),
+        findFirst: jest.fn(async ({ where }: { where: { createdBy: string; createdAt: { gt: Date } } }) => (o.newer && where.createdBy === "scheduler" && where.createdAt.gt.getTime() === Date.parse("2026-12-27T01:00:00Z") ? { id: "b10" } : null)),
+      },
       serverReboot: { findFirst: jest.fn().mockImplementation(({ where }) => Promise.resolve(where.state && o.rebootActive ? { id: "r1" } : null)) },
     } as unknown as PrismaService;
     const runner = { runBackup: jest.fn().mockResolvedValue({ id: "b1", status: o.status ?? "SUCCESS" }) } as unknown as BackupRunnerService;
@@ -75,14 +78,59 @@ describe("BackupSchedulerService — a scheduled backup waits out maintenance an
     expect(b.data).toEqual(a.data);
   });
 
-  it("it succeeded in the meantime: that was this run's backup; it failed: the run is made now", async () => {
-    const ok = await setup({ earlier: "SUCCESS" });
-    await ok.svc.handleJob({ name: "backup:db1", data: { databaseId: "db1", after: "b9" } });
-    expect(ok.runner.runBackup).not.toHaveBeenCalled();
-    expect(ok.added("backups")).toEqual([]);
-    const lost = await setup({ earlier: "FAILED" });
-    await lost.svc.handleJob({ name: "backup:db1", data: { databaseId: "db1", after: "b9" } });
-    expect(lost.runner.runBackup).toHaveBeenCalledTimes(1);
+  it("the connection is lost during the run: its place in the chain waits for the outcome, and nothing is tried yet", async () => {
+    const t = await setup({ status: "RUNNING" });
+    await t.svc.handleJob({ name: "backup:db1", data: { databaseId: "db1", attempt: 1 } });
+    expect(t.runner.runBackup).toHaveBeenCalledTimes(1);
+    expect(t.added("backups")).toEqual([
+      { name: "backup:db1", data: { databaseId: "db1", attempt: 1, waits: 0, after: "b1" }, opts: expect.objectContaining({ jobId: expect.stringMatching(/^backup-db1-after-\d+$/) }) },
+    ]);
+  });
+
+  it("it succeeded in the meantime: that was this run's backup, and nothing is left to do", async () => {
+    const t = await setup({ earlier: "SUCCESS" });
+    await t.svc.handleJob({ name: "backup:db1", data: { databaseId: "db1", after: "b9" } });
+    expect(t.runner.runBackup).not.toHaveBeenCalled();
+    expect(t.added("backups")).toEqual([]);
+  });
+
+  it.each([
+    [0, 1, 600_000],
+    [1, 2, 1_800_000],
+  ])("it failed in the meantime (try %i): tried again like any failed run", async (attempt, next, delay) => {
+    const t = await setup({ earlier: "FAILED" });
+    await t.svc.handleJob({ name: "backup:db1", data: { databaseId: "db1", attempt, after: "b9" } });
+    expect(t.runner.runBackup).not.toHaveBeenCalled();
+    expect(t.added("backups")).toEqual([
+      { name: "backup:db1", data: { databaseId: "db1", attempt: next, waits: 0 }, opts: expect.objectContaining({ delay, jobId: `backup-db1-a${next}-w0` }) },
+    ]);
+  });
+
+  it("it failed: no try beyond the last one, and none when a scheduled backup was made since", async () => {
+    const last = await setup({ earlier: "FAILED" });
+    await last.svc.handleJob({ name: "backup:db1", data: { databaseId: "db1", attempt: 2, after: "b9" } });
+    const made = await setup({ earlier: "FAILED", newer: true });
+    await made.svc.handleJob({ name: "backup:db1", data: { databaseId: "db1", after: "b9" } });
+    for (const t of [last, made]) {
+      expect(t.runner.runBackup).not.toHaveBeenCalled();
+      expect(t.added("backups")).toEqual([]);
+    }
+  });
+
+  it("two jobs that waited for the same backup set up the same try, under one id", async () => {
+    const t = await setup({ earlier: "FAILED" });
+    await t.svc.handleJob({ name: "backup:db1", data: { databaseId: "db1", after: "b9" } });
+    await t.svc.handleJob({ name: "backup:db1", data: { databaseId: "db1", waits: 1, after: "b9" } });
+    expect(new Set(t.added("backups").map((j) => j.opts.jobId))).toEqual(new Set(["backup-db1-a1-w0"]));
+  });
+
+  it("the server is still away: the wait for maintenance keeps the backup it waits for", async () => {
+    const t = await setup({ online: false });
+    await t.svc.handleJob({ name: "backup:db1", data: { databaseId: "db1", after: "b9" } });
+    expect(t.runner.runBackup).not.toHaveBeenCalled();
+    expect(t.added("backups")).toEqual([
+      { name: "backup:db1", data: { databaseId: "db1", attempt: 0, waits: 1, after: "b9" }, opts: expect.objectContaining({ delay: 600_000 }) },
+    ]);
   });
 
   it("after the last wait it runs anyway", async () => {

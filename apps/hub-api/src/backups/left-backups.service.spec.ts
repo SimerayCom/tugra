@@ -1,11 +1,14 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ForbiddenException } from "@nestjs/common";
 import { AgentDisconnectedException } from "../agent-gateway/agent-offline.exception";
 import type { AdoptedCommand } from "../agent-gateway/agent-ws.server";
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { BACKUP_TIMEOUT_MS, BackupRunnerService } from "./backup-runner.service";
-import { buildDumpAliveScript, dumpAlive } from "./backup-script";
+import type { DbEngine } from "../databases/database-script";
+import { buildDumpAliveScript, dumpAlive, dumpDbToStdout } from "./backup-script";
 import { LeftBackupsService, TRACE_GRACE_MS } from "./left-backups.service";
 import { RestoreCommandsService } from "./restore-commands.service";
 import { sizeRecordFor } from "./size-fixture";
@@ -67,7 +70,7 @@ function hub(o: Options = {}) {
   const left = () => rows.find((r) => r.id === "left") as Row;
   /** Whatever happened: no dump was sent, no row was made or removed, and the last good backup is as it was. */
   const nothingLost = () => {
-    expect(sent.filter((s) => s.includes("pg_dump") || s.includes("rm "))).toEqual([]);
+    expect(sent.filter((s) => !s.includes("TUGRA_DUMP=") && (s.includes("pg_dump") || s.includes("rm ")))).toEqual([]);
     expect(create).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
     expect(rows.find((r) => r.id === "good")).toMatchObject({ status: "SUCCESS" });
@@ -124,6 +127,9 @@ describe("a backup an earlier hub left RUNNING", () => {
     ["the connection drops again", { adopt: async () => Promise.reject(new AgentDisconnectedException()) }],
     ["an agent without a journal still runs the dump", { journal: false, ageMs: 5 * DAY, alive: async () => ({ exitCode: 0, output: "TUGRA_DUMP=running\n" }) }],
     ["the journal does not know it but the dump runs", { alive: async () => ({ exitCode: 0, output: "TUGRA_DUMP=running\n" }) }],
+    ["the agent restarted, but the reader still runs in the database's container", { adopt: async () => ({ kind: "interrupted", output: "" }), alive: async () => ({ exitCode: 0, output: "TUGRA_DUMP=running\n" }) }],
+    ["its script was stopped, but the reader still runs", { adopt: async () => ({ kind: "result", exitCode: -1, output: "", killed: true }), alive: async () => ({ exitCode: 0, output: "TUGRA_DUMP=running\n" }) }],
+    ["the agent restarted and Docker does not answer yet", { adopt: async () => ({ kind: "interrupted", output: "" }), alive: async () => ({ exitCode: 1, output: "" }) }],
     ["the look for the dump fails", { journal: false, alive: async () => ({ exitCode: 1, output: "" }) }],
     ["the look for the dump says nothing", { journal: false, alive: async () => ({ exitCode: 0, output: "" }) }],
     ["no trace yet, but it was started moments ago", { journal: false, ageMs: TRACE_GRACE_MS - 60_000 }],
@@ -150,6 +156,12 @@ describe("a backup an earlier hub left RUNNING", () => {
     const old = hub({ journal: false, alive: refuse, ageMs: BACKUP_TIMEOUT_MS + DAY });
     await old.svc.look();
     expect(old.left().status).toBe("FAILED");
+  });
+
+  it("the agent restarted and refuses the question: failed, since it refuses a new dump as well", async () => {
+    const t = hub({ adopt: async () => ({ kind: "interrupted", output: "" }), alive: async () => Promise.reject(new ForbiddenException("not granted")) });
+    await t.svc.look();
+    expect(t.left()).toMatchObject({ status: "FAILED", errorTail: expect.stringContaining("the agent restarted") });
   });
 
   it("the server never came back: closed once its agent could not say anything any more", async () => {
@@ -201,7 +213,31 @@ describe("the backup a scheduled run has to wait for", () => {
 
 describe("the look for a running dump", () => {
   const ns = `left_${process.pid}`;
-  const look = (file: string) => dumpAlive(execFileSync("bash", ["-c", buildDumpAliveScript(ns, file)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+  let bin: string;
+  beforeEach(() => {
+    bin = mkdtempSync(join(tmpdir(), "docker-"));
+    docker();
+  });
+  afterEach(() => rmSync(bin, { recursive: true, force: true }));
+  /** A docker that lists `top` as the processes of the database's container (null: it cannot), and says whether that container runs. */
+  const docker = (o: { up?: boolean; top?: string | null; running?: boolean } = {}) =>
+    writeFileSync(
+      join(bin, "docker"),
+      [
+        "#!/usr/bin/env bash",
+        `case "$1" in`,
+        `  version) exit ${o.up === false ? 1 : 0};;`,
+        `  top) [ "$2" = tugra_db_db1 ] || exit 1; ${o.top === null ? "exit 1" : `printf '%s\n' 'UID PID CMD' '${o.top ?? "postgres 1 postgres"}'`};;`,
+        `  inspect) echo ${o.running === true};;`,
+        "  *) exit 9;;",
+        "esac",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+  const look = (file: string, engine: DbEngine = "POSTGRES") =>
+    dumpAlive(
+      execFileSync("bash", ["-c", buildDumpAliveScript(ns, file, { container: "tugra_db_db1", engine })], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }),
+    );
 
   it("finds nothing without a trace, and nothing when the script of the trace is gone", () => {
     expect(look("a.gz")).toBe(false);
@@ -225,6 +261,37 @@ describe("the look for a running dump", () => {
       run.kill("SIGKILL");
       rmSync(script, { force: true });
       rmSync(`/tmp/tugra-xfer.${ns}.c.gz.${run.pid}.progress`, { force: true });
+    }
+  });
+
+  it.each([
+    ["POSTGRES", "root 9 pg_dump -Fc -Z0 --no-owner --no-acl -U u d"],
+    ["MYSQL", "root 9 mysqldump --single-transaction --quick -uu d"],
+    ["MARIADB", "root 9 mariadb-dump --single-transaction --quick -uu d"],
+    ["MONGO", "root 9 mongodump --config /tmp/x --username u --archive"],
+    ["REDIS", "root 9 redis-cli --no-auth-warning SAVE"],
+    ["DRAGONFLY", "root 9 redis-cli --no-auth-warning SAVE RDB tugra_backup"],
+    ["CLICKHOUSE", "root 9 clickhouse-client --query BACKUP DATABASE d TO File(x)"],
+  ] as [DbEngine, string][])("finds the reader that outlived its script in the container of a %s database", (engine, top) => {
+    docker({ top });
+    expect(look("d.gz", engine)).toBe(true);
+    docker();
+    expect(look("d.gz", engine)).toBe(false);
+  });
+
+  it("a database that is stopped or gone has no reader; one that runs but cannot be listed, or a Docker that is away, says nothing", () => {
+    docker({ top: null, running: false });
+    expect(look("e.gz")).toBe(false);
+    docker({ top: null, running: true });
+    expect(() => look("e.gz")).toThrow();
+    docker({ up: false });
+    expect(() => look("e.gz")).toThrow();
+  });
+
+  it("knows the readers the dump commands start", () => {
+    for (const engine of ["POSTGRES", "MYSQL", "MARIADB", "MONGO", "REDIS", "KEYDB", "DRAGONFLY", "CLICKHOUSE"] as DbEngine[]) {
+      const pattern = /grep -qE -e '([^']+)'/.exec(buildDumpAliveScript(ns, "f", { container: "c", engine }))?.[1];
+      expect(dumpDbToStdout(engine, "c", { username: "u", password: "p", database: "d" }, { own: true })).toMatch(new RegExp(pattern!));
     }
   });
 

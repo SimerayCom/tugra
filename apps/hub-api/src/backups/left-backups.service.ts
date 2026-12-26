@@ -3,6 +3,7 @@ import type { Backup, Database } from "@prisma/client";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentCatalogOnlyException } from "../agent-gateway/agent-offline.exception";
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
+import { dbContainerName, type DbEngine } from "../databases/database-script";
 import { PrismaService } from "../prisma/prisma.service";
 import { BACKUP_TIMEOUT_MS, BackupRunnerService, backupReqId } from "./backup-runner.service";
 import { buildDumpAliveScript, dumpAlive } from "./backup-script";
@@ -28,8 +29,8 @@ const lost = (output: string): RestoreEnd => ({ exitCode: null, output });
  * RUNNING. Such a row would hold every change of point-in-time recovery for ever.
  *
  * The agent goes on with a dump when its hub is gone, so a row is never closed because of its age or of a restart alone. The agent is asked: a dump
- * that still runs is waited for, one that ended gets its real outcome. Only when the agent keeps no record of it and no such dump runs on the server
- * is it recorded as failed. Nothing is started here and no stored backup is removed.
+ * that still runs is waited for, one that ended well gets its real outcome. It is recorded as failed only when nothing of the dump runs on the server
+ * any more, because a failed one may be tried again. Nothing is started here and no stored backup is removed.
  */
 @Injectable()
 export class LeftBackupsService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -101,6 +102,7 @@ export class LeftBackupsService implements OnApplicationBootstrap, OnModuleDestr
     const { serverId } = row.database;
     const limit = row.createdAt.getTime() + BACKUP_TIMEOUT_MS + LATE_MS;
     if (!this.agentWs.isOnline(serverId)) return Date.now() > limit + KEEP_MS ? lost("the server did not come back in time to say how it ended") : null;
+    let failed: RestoreEnd | null = null;
     if (this.commands.journals(serverId)) {
       const wait = Math.max(LOOKUP_MS, limit - Date.now());
       const db = row.database;
@@ -108,22 +110,28 @@ export class LeftBackupsService implements OnApplicationBootstrap, OnModuleDestr
       const r = await this.inFlight.track({ kind: "backup", id: db.id, label: db.name, serverIds: [serverId], teamId: db.teamId }, () =>
         this.agentWs.adoptCommand(serverId, backupReqId(row.id), () => undefined, wait),
       );
-      if (r.kind === "result") return { exitCode: r.exitCode, output: r.output };
-      if (r.kind === "interrupted") return lost("the agent restarted while it ran, which ended it");
+      if (r.kind === "result") {
+        if (r.exitCode === 0) return { exitCode: 0, output: r.output };
+        failed = { exitCode: r.exitCode, output: r.output };
+      }
+      if (r.kind === "interrupted") failed = lost("the agent restarted while it ran, which ended it");
       if (r.kind === "no_reply") return Date.now() > limit ? lost("the agent did not say how it ended") : null;
     }
-    // sent by a hub before this version, or to an agent without a journal: look for the dump itself
-    if (Date.now() > limit) return lost("the hub restarted while it ran, and nobody can say how it ended");
+    if (Date.now() > limit) return failed ?? lost("the hub restarted while it ran, and nobody can say how it ended");
+    // Without a record (sent by a hub before this version, or to an agent without a journal) the dump itself is looked for. With one, its reader may
+    // still be at work in the database's container after its script was killed.
     let r: { exitCode: number; output: string };
     try {
-      r = await this.agentWs.sendCommand(serverId, buildDumpAliveScript(row.databaseId, row.filename), "backup", 20_000);
+      r = await this.agentWs.sendCommand(serverId, buildDumpAliveScript(row.databaseId, row.filename, { container: dbContainerName(row.database), engine: row.database.engine as DbEngine }), "backup", 20_000);
       this.refused.delete(row.id);
     } catch (e) {
       if (!(e instanceof ForbiddenException || e instanceof AgentCatalogOnlyException)) throw e;
+      if (failed) return failed;
       this.refused.add(row.id);
       return null;
     }
     if (r.exitCode !== 0 || dumpAlive(r.output) !== false) return null;
+    if (failed) return failed;
     return Date.now() - row.createdAt.getTime() < TRACE_GRACE_MS ? null : lost("the hub restarted while it ran, and nobody can say how it ended");
   }
 }

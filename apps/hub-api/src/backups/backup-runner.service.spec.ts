@@ -122,10 +122,17 @@ describe("BackupRunnerService.runBackup — the connection drops while the dump 
     expect((t.svc as unknown as { running: Set<string> }).running.size).toBe(0);
   });
 
-  it("the outcome is lost for good: failed", async () => {
+  it("the agent restarted: the row stays RUNNING until nothing of the dump runs on the server any more", async () => {
     const t = journaled(drop(), { exitCode: null, output: "the agent restarted while it ran, which ended it" });
+    expect(await t.svc.runBackup("db1", "u1")).toMatchObject({ status: "RUNNING" });
+    expect(t.update).not.toHaveBeenCalled();
+    expect(t.fireForEvent).not.toHaveBeenCalled();
+  });
+
+  it("the agent comes back and says it failed: failed", async () => {
+    const t = journaled(drop(), { exitCode: 1, output: "no space left" });
     await t.svc.runBackup("db1", "u1");
-    expect(t.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", errorTail: expect.stringContaining("the agent restarted") }) }));
+    expect(t.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", errorTail: expect.stringContaining("no space left") }) }));
   });
 
   it("an agent without a journal gets the plain command, and the row stays RUNNING: its dump may go on", async () => {

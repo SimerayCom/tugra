@@ -461,7 +461,7 @@ export class BackupRunnerService {
 
   /**
    * Send the dump and wait for its end. The agent goes on with it when the connection drops, so it is asked for the outcome when it is back, and the
-   * dump is not taken for a failed one; an agent without a journal cannot say, so its server is looked at later (LeftBackupsService). A run with a
+   * dump is not taken for a failed one; when nobody can say, its server is looked at later (LeftBackupsService). A run with a
    * deadline is not waited for: its caller has to go on.
    */
   private async dump(serverId: string, backupId: string, script: string, deadlineSec: number | undefined): Promise<{ exitCode: number; output: string }> {
@@ -476,8 +476,8 @@ export class BackupRunnerService {
       if (deadlineSec !== undefined || !this.commands || !(e instanceof AgentDisconnectedException || e instanceof AgentCommandTimeoutException)) throw e;
       if (!journaled) throw new BackupStillOutException();
       const end = await this.commands.follow({ reqId, serverId, until });
-      if (end === "away") throw new BackupStillOutException();
-      if (end.exitCode === null) throw new AgentDisconnectedException(end.output);
+      // no outcome (the agent restarted, or knows nothing of it): what the dump started may still run, so the look decides that too
+      if (end === "away" || end.exitCode === null) throw new BackupStillOutException();
       return { exitCode: end.exitCode, output: end.output };
     }
   }

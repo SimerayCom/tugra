@@ -247,16 +247,41 @@ const xferPrefix = (nsId: string, filename: string): string =>
  */
 const xferFileLine = (nsId: string, filename: string): string => `__xf="${xferPrefix(nsId, filename)}.$$.progress"; export __xf`;
 
+/** How the process that reads the database looks in its container, per engine (see {@link dumpDbToStdout}): an extended regular expression. */
+function dumpReaderPattern(engine: DbEngine): string {
+  switch (engine) {
+    case "POSTGRES":
+      return "pg_dump";
+    case "MYSQL":
+    case "MARIADB":
+      return "mysqldump|mariadb-dump";
+    case "MONGO":
+      return "mongodump";
+    case "CLICKHOUSE":
+      return "BACKUP DATABASE";
+    default:
+      return "--no-auth-warning SAVE";
+  }
+}
+
 /**
- * Does the run that writes this backup still go on? Its byte-count file names the pid of its script, and stays until the script ends. A script that was
- * killed leaves the file behind, so the pid must also still be a script of the agent. Changes nothing. Read the answer with {@link dumpAlive}.
+ * Does anything of the run that writes this backup still go on? Two things can:
+ *  - its script. The byte-count file names the script's pid and stays until the script ends. A script that was killed leaves the file behind, so the
+ *    pid must also still be a script of the agent;
+ *  - the process that reads the database. The script and the upload end with the agent's container, but a `docker exec` that loses its client keeps
+ *    running in the database's container: that backup is lost, and a new dump would still run beside the old one. `docker top` lists it from outside.
+ * Changes nothing. Docker not answering is a failure, never a "none". Read the answer with {@link dumpAlive}.
  */
-export function buildDumpAliveScript(nsId: string, filename: string): string {
+export function buildDumpAliveScript(nsId: string, filename: string, db: { container: string; engine: DbEngine }): string {
   return [
     `for f in ${xferPrefix(nsId, filename)}.*.progress; do`,
     `  p=\${f%.progress}; p=\${p##*.}`,
     `  if tr '\\0' ' ' 2>/dev/null < "/proc/$p/cmdline" | grep -q tugra-cmd-; then echo TUGRA_DUMP=running; exit 0; fi`,
     `done`,
+    `docker version >/dev/null 2>&1 || exit 1`,
+    `if t=$(docker top ${db.container} 2>/dev/null); then`,
+    `  if grep -qE -e ${shq(dumpReaderPattern(db.engine))} <<< "$t"; then echo TUGRA_DUMP=running; exit 0; fi`,
+    `elif [ "$(docker inspect -f '{{.State.Running}}' ${db.container} 2>/dev/null)" = true ]; then exit 1; fi`,
     `echo TUGRA_DUMP=none`,
   ].join("\n");
 }
