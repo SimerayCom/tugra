@@ -60,8 +60,11 @@ const until = async (there: () => boolean, ms = 8_000) => {
     const ours = async () => String(await admin.client("LIST")).split("\n").filter((l) => /name=(tugra:bullmq|bull:)/.test(l)).length;
     const before = await ours();
     const h = await bootHub();
+    let served = false;
+    h.ticks.handle("reboot-due", async () => void (served = true));
     for (let i = 0; i < 15; i++) await h.ticks.register({ name: `t${i}`, every: 60_000, run: async () => undefined });
-    await sleep(300);
+    await h.ticks.enqueueAt("reboot-due", { rebootId: "sockets" }, "reboot-sockets", new Date());
+    await until(() => served); // the worker is connected and at work, with every tick registered before this job
     const after = await ours();
     expect(after - before).toBe(2); // the shared client + the scheduler worker's blocking client
     const probe = new Redis(URL, { maxRetriesPerRequest: null });
@@ -181,9 +184,9 @@ const until = async (there: () => boolean, ms = 8_000) => {
     h.ticks.handle("reboot-due", async (job) => void seen.push((job.data as { rebootId: string }).rebootId));
     await h.ticks.enqueueAt("reboot-due", { rebootId: "r1" }, "reboot-r1", new Date(Date.now() + 600));
     await h.ticks.enqueueAt("reboot-due", { rebootId: "r1" }, "reboot-r1", new Date(Date.now() + 600)); // re-added after a restart: same id
-    await until(() => seen.length > 0);
-    await sleep(1200); // a second copy would be due by now
-    expect(seen).toEqual(["r1"]);
+    await h.ticks.enqueueAt("reboot-due", { rebootId: "r2" }, "reboot-r2", new Date(Date.now() + 1200));
+    await until(() => seen.includes("r2")); // due after r1, so a second copy of r1 would have run before it
+    expect(seen).toEqual(["r1", "r2"]);
     await h.stop();
   }, 15_000);
 
