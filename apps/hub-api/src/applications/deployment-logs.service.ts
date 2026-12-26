@@ -10,7 +10,7 @@ import { ApplicationsService } from "./applications.service";
 import { explainFailure, lineNumbers, visible, type DeploymentFailure } from "./deployment-failure";
 import { maskDeploymentRow, maskDeploymentText } from "./deployment-log-mask";
 import { isLogTime, normaliseLogHistory, type LogHistoryAnswer, type LogHistoryQuery } from "./log-history";
-import { maskableValues } from "./log-mask";
+import { knownSecrets, maskableValues, urlPasswords } from "./log-mask";
 import { buildContext, keptFrom, logSections, searchBuilds, searchedDeployments, type LogContext, type LogSearch, type LogSource } from "./log-search";
 import { deploymentEnd, logSegments } from "./log-segments";
 import { readRunSecrets } from "./run-secrets";
@@ -25,8 +25,6 @@ const CUT_LINE = "\n…(truncated)";
 
 /** Colour codes and progress frames out, before any masking: a value with one inside it would not be recognised, and is whole again after. */
 const readable = (log: string): string => log.split("\n").map(visible).join("\n");
-
-const URL_PASSWORD = /^[a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]*:([^\s@/]+)@/i;
 
 /**
  * The deployment logs of an app for a token with `read:logs` but not `read:secrets`: what ApplicationsService returns (with its own
@@ -174,23 +172,22 @@ export class DeploymentLogsService {
     if (!app) throw new NotFoundException("application not found");
     try {
       const values: string[] = [];
+      const known: string[] = []; // secrets for certain: hidden also when short or all digits
       for (const v of allVariableRows(await loadVariableLayers(this.prisma, app))) values.push(this.crypto.decrypt(v.valueEnc));
       const env = this.appEnv(app);
       values.push(...Object.values(env));
-      values.push(...Object.values(await this.dbLinks.resolveLinkedEnv(app, new Set(Object.keys(env)))));
-      values.push(...Object.values(await this.secretRefs.resolveSecretEnv(app)));
+      for (const from of [await this.dbLinks.resolveLinkedEnv(app, new Set(Object.keys(env))), await this.secretRefs.resolveSecretEnv(app)]) {
+        values.push(...Object.values(from));
+        known.push(...knownSecrets(from));
+      }
       for (const enc of [app.buildArgsEnc, app.buildSecretsEnc]) if (enc) values.push(...Object.values(JSON.parse(this.crypto.decrypt(enc)) as Record<string, string>));
       for (const enc of [app.gitTokenEnc, app.gitSshKeyEnc, app.webhookSecret, app.certKeyEnc]) if (enc) values.push(this.crypto.decrypt(enc));
       if (app.registryAuthEnc) {
         const { token } = JSON.parse(this.crypto.decrypt(app.registryAuthEnc)) as { token?: string };
         if (token) values.push(token);
       }
-      for (const s of await readRunSecrets(this.prisma, this.crypto, app.id)) values.push(s.value);
-      for (const v of [...values]) {
-        const password = typeof v === "string" ? URL_PASSWORD.exec(v)?.[1] : undefined;
-        if (password) values.push(password, safeDecode(password));
-      }
-      return maskableValues(values);
+      for (const s of await readRunSecrets(this.prisma, this.crypto, app.id)) known.push(s.value); // only what was worth hiding is kept there
+      return maskableValues(values, [...known, ...urlPasswords([...values, ...known])]);
     } catch {
       throw new ServiceUnavailableException("could not load the values to hide in this app's deployment logs; try again, or read them with a token that has read:secrets");
     }
@@ -198,13 +195,5 @@ export class DeploymentLogsService {
 
   private appEnv(app: Application): Record<string, string> {
     return app.envEnc ? (JSON.parse(this.crypto.decrypt(app.envEnc)) as Record<string, string>) : ((app.env as Record<string, string>) ?? {});
-  }
-}
-
-function safeDecode(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
   }
 }

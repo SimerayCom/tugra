@@ -1,4 +1,4 @@
-import { MASK, maskLogText, maskableValues, plainLogText } from "./log-mask";
+import { MASK, knownSecrets, maskLogText, maskableValues, plainLogText, urlPasswords } from "./log-mask";
 
 describe("masking an app's logs for a token that may read logs but not secrets", () => {
   it("hides every known secret value, longest first, wherever it appears", () => {
@@ -27,6 +27,25 @@ describe("masking an app's logs for a token that may read logs but not secrets",
     expect(out).not.toContain("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7");
     expect(out).not.toContain("q1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x1c2v3b4n5m6");
     expect(out).toContain("2026-12-22T00:00:01Z stdout ••••");
+  });
+
+  it("a value known to be a secret is hidden also when it is short or all digits, where it stands alone", () => {
+    const values = maskableValues(["3000"], ["40718263", "h!nt7", "abc", "true"]);
+    expect(values).toEqual(["40718263", "h!nt7"]);
+    expect(maskLogText("pw=40718263 id 1407182639 40718263\n'h!nt7' h!nt72 on 3000", values)).toBe(`pw=${MASK} id 1407182639 ${MASK}\n'${MASK}' h!nt72 on 3000`);
+    expect(maskLogText("pw \u001b[31m40718263\u001b[0m end", values)).toBe(`pw ${MASK} end`);
+    expect(maskLogText("redis://default:40718263@cache", values)).toBe(`redis://default:${MASK}@cache`);
+  });
+
+  it("what counts as a secret for certain: the password of a URL, a secret-looking name, a value that is no plain word or short number", () => {
+    expect(knownSecrets({ PORT: "3000", LOG_LEVEL: "verbose", DB_PASSWORD: "4071", PIN: "407182", DATABASE_URL: "postgres://app:p%40ss@db/app" })).toEqual([
+      "4071",
+      "407182",
+      "postgres://app:p%40ss@db/app",
+      "p%40ss",
+      "p@ss",
+    ]);
+    expect(urlPasswords(["https://example.com", "redis://:12%@cache", null])).toEqual(["12%"]);
   });
 
   it("treats a value as text, not a pattern", () => {

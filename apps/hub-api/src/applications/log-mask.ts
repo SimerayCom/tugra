@@ -7,27 +7,89 @@
  */
 export const MASK = "••••";
 
-/** Values shorter than this are not masked: ports, flags and short words would blank out the whole log. */
+/** Values shorter than this are not masked: ports, flags and short words would blank out the whole log. A value known to be a password or a
+ *  secret (see {@link knownSecrets}) is masked from MIN_KNOWN_LENGTH on, but only where it stands alone. */
 export const MIN_MASKED_LENGTH = 8;
+export const MIN_KNOWN_LENGTH = 4;
 
 const PUBLIC_WORDS = new Set(["production", "development", "localhost", "staging", "undefined"]);
+const SHORT_PUBLIC_WORDS = new Set(["true", "false", "null", "none", "test", "local", "prod", "info", "debug", "warn", "error", "enabled"]);
+
+/** A name that says its value is a secret (`DB_PASSWORD`, `API_KEY`, `sessionToken`). */
+export const SECRET_WORD = /passw(?:or)?d|passphrase|secret|token|api[_.-]?key|private[_.-]?key|access[_.-]?key|credential|authorization|(?:^|[_.-])(?:pass|pwd|auth|key|dsn)(?:$|[_.-])/i;
+export const CAMEL_KEY = /[a-z0-9](?:Key|Pass|Pwd|Auth)$/;
+
+const URL_PASSWORD = /^[a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]*:([^\s@/]+)@/i;
+
+/** The password inside a value that is a URL, as written there and decoded. */
+export function urlPasswords(values: Iterable<string | null | undefined>): string[] {
+  const out: string[] = [];
+  for (const v of values) {
+    const password = typeof v === "string" ? URL_PASSWORD.exec(v)?.[1] : undefined;
+    if (!password) continue;
+    out.push(password);
+    try {
+      out.push(decodeURIComponent(password));
+    } catch {
+      // not percent-encoded: it stands as written
+    }
+  }
+  return out;
+}
+
+/**
+ * Of variables that come from a secret store or a linked database: the values that are secrets for certain, so that a short or all-digit
+ * password is hidden too. A whole path of a store also holds ports, flags and log levels: a value counts when its name says so, or when it
+ * has six characters or more that are not all letters.
+ */
+export function knownSecrets(env: Readonly<Record<string, string>>): string[] {
+  const named = Object.entries(env).filter(([k, v]) => SECRET_WORD.test(k) || CAMEL_KEY.test(k) || (v.length >= 6 && !/^\p{L}+$/u.test(v)));
+  return [...named.map(([, v]) => v), ...urlPasswords(Object.values(env))];
+}
+
+/** Too short or too plain to be replaced anywhere: it is hidden only where no letter or digit touches it. */
+const standsAlone = (v: string): boolean => v.length < MIN_MASKED_LENGTH || /^\d+$/.test(v);
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/** `text` with every occurrence of the value `v` replaced by `to`. */
+function replaceValue(text: string, v: string, to: string): string {
+  if (!text.includes(v)) return text;
+  if (!standsAlone(v)) return text.split(v).join(to);
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf(v); at >= 0; at = text.indexOf(v, at)) {
+    const end = at + v.length;
+    if (WORD_CHAR.test(text[at - 1] ?? "") || WORD_CHAR.test(text[end] ?? "")) {
+      at += 1;
+      continue;
+    }
+    out += text.slice(from, at) + to;
+    from = at = end;
+  }
+  return out + text.slice(from);
+}
 
 /**
  * The distinct values worth hiding, longest first (so a longer value is never half-replaced by a shorter one inside it). A value of
  * several lines (a PEM key, a JSON credential) is also hidden line by line: logs are stored and shown a line at a time, each with its own
- * time and stream in front, so the value never appears there in one piece.
+ * time and stream in front, so the value never appears there in one piece. `known` are values that are secrets for certain: a short or
+ * all-digit one is worth hiding too.
  */
-export function maskableValues(values: Iterable<string | null | undefined>): string[] {
+export function maskableValues(values: Iterable<string | null | undefined>, known: Iterable<string | null | undefined> = []): string[] {
   const out = new Set<string>();
-  const add = (raw: string) => {
+  const add = (raw: string, certain: boolean) => {
     const v = plainLogText(raw).trim();
-    if (v.length < MIN_MASKED_LENGTH || /^\d+$/.test(v) || PUBLIC_WORDS.has(v.toLowerCase())) return;
+    if (v.length < (certain ? MIN_KNOWN_LENGTH : MIN_MASKED_LENGTH) || PUBLIC_WORDS.has(v.toLowerCase())) return;
+    if (certain ? SHORT_PUBLIC_WORDS.has(v.toLowerCase()) : /^\d+$/.test(v)) return;
     out.add(v);
   };
-  for (const raw of values) {
-    if (typeof raw !== "string") continue;
-    add(raw);
-    if (/[\r\n]/.test(raw)) for (const line of raw.split(/\r?\n/)) add(line);
+  for (const [list, certain] of [[values, false], [known, true]] as const) {
+    for (const raw of list) {
+      if (typeof raw !== "string") continue;
+      add(raw, certain);
+      // a line of a longer value is not itself known to be a secret
+      if (/[\r\n]/.test(raw)) for (const line of raw.split(/\r?\n/)) add(line, false);
+    }
   }
   return [...out].sort((a, b) => b.length - a.length);
 }
@@ -65,7 +127,7 @@ const GUARD = "\u0000";
 export function plainTextWith(text: string, values: readonly string[]): string {
   if (!TERMINAL_HINT.test(text)) return text;
   let out = text;
-  for (const v of values) if (out.includes(v)) out = out.split(v).join(GUARD + v);
+  for (const v of values) out = replaceValue(out, v, GUARD + v);
   return plainLogText(out.replace(/Bearer(?=[ \t])/g, `${GUARD}$&`));
 }
 
@@ -75,7 +137,7 @@ export function plainTextWith(text: string, values: readonly string[]): string {
  */
 export function maskLogText(text: string, values: readonly string[]): string {
   let out = plainTextWith(text, values);
-  for (const v of values) if (out.includes(v)) out = out.split(v).join(MASK);
+  for (const v of values) out = replaceValue(out, v, MASK);
   if (out.includes("://")) out = out.replace(URL_CREDENTIAL, `$1${MASK}@`);
   return out.replace(BEARER, `$1${MASK}`);
 }

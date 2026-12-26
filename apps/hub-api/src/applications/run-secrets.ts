@@ -41,9 +41,9 @@ export async function readRunSecrets(db: Db, crypto: Cipher, appId: string): Pro
   return row ? (JSON.parse(crypto.decrypt(row.valuesEnc)) as RunSecret[]) : [];
 }
 
-/** Remember the values of a run that is about to be dispatched. */
-export async function recordRunSecrets(db: Db, crypto: Cipher, app: { id: string; servingDeploymentId: string | null }, values: Iterable<string | null | undefined>, now: Date = new Date()): Promise<void> {
-  const current = maskableValues(values);
+/** Remember the values of a run that is about to be dispatched; `certain` are secrets whatever they look like (knownSecrets in log-mask.ts). */
+export async function recordRunSecrets(db: Db, crypto: Cipher, app: { id: string; servingDeploymentId: string | null }, values: Iterable<string | null | undefined>, certain: Iterable<string | null | undefined> = [], now: Date = new Date()): Promise<void> {
+  const current = maskableValues(values, certain);
   const known = await readRunSecrets(db, crypto, app.id);
   if (!current.length && !known.length) return;
   const dep = app.servingDeploymentId

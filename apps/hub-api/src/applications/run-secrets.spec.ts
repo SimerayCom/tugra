@@ -50,23 +50,29 @@ describe("recordRunSecrets / readRunSecrets", () => {
     };
   };
 
+  it("keeps a short or all-digit value that is a secret for certain", async () => {
+    const d = db();
+    await recordRunSecrets(d as never, cipher, APP, ["3000", "first-secret"], ["40718263", "true"], at(0));
+    expect(vals(await readRunSecrets(d as never, cipher, "a1"))).toEqual(["first-secret", "40718263"]);
+  });
+
   it("stores only what the mask would hide, encrypted, and adds the next run to it", async () => {
     const d = db();
-    await recordRunSecrets(d as never, cipher, APP, ["first-secret", "3000", null, "production"], at(0));
+    await recordRunSecrets(d as never, cipher, APP, ["first-secret", "3000", null, "production"], [], at(0));
     expect(d.stored()!.valuesEnc).not.toContain("first-secret");
-    await recordRunSecrets(d as never, cipher, APP, ["second-secret"], at(1));
+    await recordRunSecrets(d as never, cipher, APP, ["second-secret"], [], at(1));
     expect(vals(await readRunSecrets(d as never, cipher, "a1"))).toEqual(["second-secret", "first-secret"]);
     expect(d.appRunSecrets.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ where: { appId: "a1" }, create: expect.objectContaining({ appId: "a1" }) }));
   });
   it("a serving deployment without start and live times (an older row) is dated by its creation", async () => {
     const d = db();
-    await recordRunSecrets(d as never, cipher, APP, ["first-secret"], at(-5));
-    await recordRunSecrets(d as never, cipher, APP, ["second-secret"], at(100)); // created at day 0, long live: what ran before it is forgotten
+    await recordRunSecrets(d as never, cipher, APP, ["first-secret"], [], at(-5));
+    await recordRunSecrets(d as never, cipher, APP, ["second-secret"], [], at(100)); // created at day 0, long live: what ran before it is forgotten
     expect(vals(await readRunSecrets(d as never, cipher, "a1"))).toEqual(["second-secret"]);
   });
   it("writes nothing for an app without secrets, and an unreadable row throws", async () => {
     const d = db();
-    await recordRunSecrets(d as never, cipher, APP, ["3000"], at(0));
+    await recordRunSecrets(d as never, cipher, APP, ["3000"], [], at(0));
     expect(d.appRunSecrets.upsert).not.toHaveBeenCalled();
     d.appRunSecrets.findUnique.mockResolvedValue({ valuesEnc: "enc:bm90IGpzb24=" });
     await expect(readRunSecrets(d as never, cipher, "a1")).rejects.toThrow();
