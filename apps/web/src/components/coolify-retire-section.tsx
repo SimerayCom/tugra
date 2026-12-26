@@ -10,6 +10,7 @@ import { sizeText } from "../lib/coolify-cleanup";
 import { Badge, Btn } from "./ui";
 import { useConfirm } from "./confirm";
 import { useToast } from "./toast";
+import { OpProgress, ProgressView, type ProgressData } from "./progress-view";
 
 const TONE = { BACKING_UP: "lapis", ARCHIVING: "lapis", RETIRED: "ok", UNDOING: "lapis", UNDONE: "muted", FAILED: "danger" } as const;
 const dim: React.CSSProperties = { fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 };
@@ -20,6 +21,19 @@ export function retireFailureKey(code: string | null | undefined): string {
 }
 
 const running = (v: RetireView | null | undefined): boolean => !!v && (v.status === "BACKING_UP" || v.status === "ARCHIVING" || v.status === "UNDOING");
+
+/** The two steps of a running retire (backup, then archive) as shared progress data; null when none runs. */
+export function retireProgress(v: Pick<RetireView, "status" | "createdAt"> | null | undefined): ProgressData | null {
+  if (v?.status !== "BACKING_UP" && v?.status !== "ARCHIVING") return null;
+  const archiving = v.status === "ARCHIVING";
+  return {
+    items: [{ id: "backup", name: "backup", state: archiving ? "done" : "running" }, { id: "archive", name: "archive", state: archiving ? "running" : "pending" }],
+    total: 2,
+    done: archiving ? 1 : 0,
+    failed: 0,
+    startedAt: v.createdAt,
+  };
+}
 
 /**
  * "Retire from Coolify", shown on the cleanup card once the checklist is complete. One primary button; the destination picker lists only
@@ -51,6 +65,7 @@ export function CoolifyRetireSection({ serverId, serverName, online }: { serverI
     onSuccess: (v) => qc.setQueryData(key, v),
   });
   const v = latest.data ?? null;
+  const progress = retireProgress(v);
   const err = start.error ?? undo.error ?? removeKey.error;
   const errKey = err instanceof ApiError ? (err.code === "confirm_name_mismatch" ? "coolifyCleanup.error.confirm_name_mismatch" : err.status === 403 ? "coolifyCleanup.error.forbidden" : retireFailureKey(err.code)) : err ? "coolifyCleanup.error.generic" : null;
   const canStart = !v || v.status === "UNDONE" || v.status === "FAILED";
@@ -78,6 +93,8 @@ export function CoolifyRetireSection({ serverId, serverName, online }: { serverI
         {v && <Badge tone={TONE[v.status]}>{t(`coolifyCleanup.retire.status.${v.status}`)}</Badge>}
       </div>
       <p style={{ ...dim, margin: 0 }}>{t("coolifyCleanup.retire.intro")}</p>
+      {progress && <ProgressView data={progress} steps summaryOnly />}
+      {v?.status === "UNDOING" && <OpProgress title={t("coolifyCleanup.retire.status.UNDOING")} since={null} />}
 
       {canStart && usable.length === 0 && dests.isSuccess && <p role="note" style={{ ...dim, color: "var(--c-am)", margin: 0 }}>{t("coolifyCleanup.retire.noDestination")}</p>}
       {canStart && usable.length > 1 && (

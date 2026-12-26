@@ -2,6 +2,7 @@
 // The shapes mirror @tugra/shared (coolify-ssh.ts). Nothing here holds a token, a key or a command line.
 import type { CoolifySshRunView, CoolifySshTargetState, CoolifySshTargetView } from "@tugra/shared";
 import type { ChecklistRow } from "./coolify-takeover";
+import type { ProgressData, ProgressState } from "../components/progress-view";
 
 export type { CoolifySshRunView, CoolifySshTargetState, CoolifySshTargetView } from "@tugra/shared";
 
@@ -46,6 +47,27 @@ export function runCounts(run: Pick<CoolifySshRunView, "targets"> | null | undef
     removable: n((t) => t.canRemove),
     working: n((t) => ["PLANNED", "PROBING", "TOKEN_MINTED", "INSTALLING", "WAIT_ENROLL", "UNINSTALLING"].includes(t.state)),
   };
+}
+
+/**
+ * What the hub is doing now (check, install or removal) as shared progress data, one line per server it is about; null when nothing works.
+ * The run keeps no times of its own.
+ */
+export function sshRunProgress(run: Pick<CoolifySshRunView, "targets"> | null | undefined): ProgressData | null {
+  const phase = runPhase(run);
+  if (!run || (phase !== "probing" && phase !== "installing" && phase !== "uninstalling")) return null;
+  const stateOf = (s: CoolifySshTargetState): ProgressState | null => {
+    if (phase === "uninstalling") return s === "UNINSTALLING" ? "running" : s === "REMOVED" ? "done" : null;
+    if (s === "FAILED") return "failed";
+    if (phase === "probing") return s === "PLANNED" ? "pending" : s === "PROBING" ? "running" : "done";
+    if (INSTALLING.includes(s)) return "running";
+    return s === "READY" ? "pending" : s === "ONLINE" || s === "VERIFIED" ? "done" : null;
+  };
+  const items = run.targets.flatMap((x) => {
+    const state = stateOf(x.state);
+    return state ? [{ id: x.id, name: x.name, state }] : [];
+  });
+  return { items, total: items.length, done: items.filter((i) => i.state === "done").length, failed: items.filter((i) => i.state === "failed").length };
 }
 
 /** Poll while something is working, stop when the run is finished. */

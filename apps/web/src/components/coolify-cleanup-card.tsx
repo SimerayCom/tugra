@@ -15,6 +15,7 @@ import { CoolifyRetireSection } from "./coolify-retire-section";
 import { CoolifyLeftoversSection } from "./coolify-leftovers-section";
 import { scanQueryKey } from "./server-scan-card";
 import { scanSteps } from "../lib/scan-steps";
+import { OpProgress } from "./progress-view";
 
 const STATUS_TONE = { CHECKING: "muted", INCOMPLETE: "warn", READY: "ok", CLEANING: "lapis", CLEANED: "ok", FAILED: "danger" } as const;
 const RESULT_TONE = { ok: "ok", absent: "muted", in_use: "warn", running: "warn", mounted: "warn", changed: "warn", refused: "muted", failed: "danger" } as const satisfies Record<CleanupResultCode, string>;
@@ -188,6 +189,8 @@ export function CoolifyCleanupCard({ serverId, serverName, online, teamId }: { s
           </Btn>
         )}
       </div>
+      {/* the hub writes the results when it is through, not one by one: a moving bar. The date is that of the first removal, so a later one shows no time */}
+      {v?.status === "CLEANING" && <OpProgress title={t("coolifyCleanup.confirm.removing")} since={v.cleanedAt ? null : v.confirmedAt} />}
       {guard && (
         <p role="note" data-testid="cleanup-guard" style={{ color: "var(--c-am)", fontSize: 12.5, margin: "10px 0 0", lineHeight: 1.5 }}>
           {t(GUARD_KEY[guard])}

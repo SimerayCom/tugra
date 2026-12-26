@@ -459,4 +459,14 @@ describe("TakeoverPanel", () => {
     const member = await screen.findByTestId("takeover-member");
     expect(member.style.flexWrap).toBe("wrap");
   });
+  it("says what the hub is doing on the server while it works, and nothing between two steps", async () => {
+    const spy = vi.spyOn(api, "listInPlace").mockResolvedValue([view("TESTING", [item()], { phase: { code: "starting", name: "web" } })]);
+    const first = mount();
+    expect(await screen.findByRole("progressbar", { name: "Now: starting web beside Coolify" })).toBeTruthy();
+    first.unmount();
+    spy.mockResolvedValue([view("TESTING", [item()], { phase: null })]);
+    mount();
+    await screen.findByTestId("takeover-rollup");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
 });

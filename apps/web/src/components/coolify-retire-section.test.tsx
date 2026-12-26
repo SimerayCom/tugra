@@ -133,4 +133,11 @@ describe("CoolifyRetireSection", () => {
     expect(await screen.findByText(/Coolify's key is the only key on this server/)).toBeTruthy();
     expect(screen.getByText(/Your own public key/)).toBeTruthy();
   });
+
+  it("shows which of the two steps a running retire is on", async () => {
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest({})]);
+    vi.spyOn(api, "coolifyRetireLatest").mockResolvedValue(view({ status: "ARCHIVING", undoable: false, retiredAt: null }));
+    show();
+    expect(await screen.findByText("Step 2 of 2")).toBeTruthy();
+  });
 });

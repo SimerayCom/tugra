@@ -210,11 +210,11 @@ export function ProgressView({ data, title, indeterminate, steps, bar, keepOrder
 
 /**
  * One operation the hub reports nothing countable about (a single backup, restore, cleanup or scan): the same header, a moving
- * bar and the time so far.
+ * bar and the time so far. `since` null: nobody knows when it began, so no time is shown.
  */
-export function OpProgress({ title, since }: { title: string; since?: string | number }) {
+export function OpProgress({ title, since }: { title: string; since?: string | number | null }) {
   const [mounted] = useState(() => new Date().toISOString());
-  const startedAt = since ? new Date(since).toISOString() : mounted;
+  const startedAt = since === null ? undefined : since ? new Date(since).toISOString() : mounted;
   return (
     <div style={{ margin: "8px 0" }}>
       <ProgressView title={title} indeterminate data={{ items: [], total: 1, done: 0, failed: 0, startedAt }} />

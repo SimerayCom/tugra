@@ -5,12 +5,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { formatDateTime } from "../lib/format-time";
-import { confirmText, pollInterval, runCounts, runPhase, sshCandidates, stateTone, type CoolifySshRunView } from "../lib/coolify-ssh";
+import { confirmText, pollInterval, runCounts, runPhase, sshCandidates, sshRunProgress, stateTone, type CoolifySshRunView } from "../lib/coolify-ssh";
 import type { CoolifyChecklist } from "../lib/coolify-takeover";
 import { Badge, Btn, SectionCard } from "./ui";
 import { Checkbox, Select } from "./form";
 import { useConfirm } from "./confirm";
 import { useToast } from "./toast";
+import { ProgressView } from "./progress-view";
 
 type T = ReturnType<typeof useT>;
 
@@ -80,6 +81,7 @@ export function CoolifySshInstall({ serverId, rows, teams, ownerOfInventory }: {
   const phase = runPhase(run);
   const counts = runCounts(run);
   const busy = counts.working > 0;
+  const progress = sshRunProgress(run);
 
   const onError = (e: unknown) => toast(errorText(t, e), "error");
   const set = (r: CoolifySshRunView) => qc.setQueryData(key, r);
@@ -125,6 +127,7 @@ export function CoolifySshInstall({ serverId, rows, teams, ownerOfInventory }: {
           {busy && <p role="status" style={{ margin: "0 0 6px", fontSize: 13, color: "var(--c-tx2)" }}>{phase === "probing" ? t("coolifyInstall.card.checking", { count: counts.total }) : t("coolifyInstall.run.working")}</p>}
           {!busy && phase === "ready" && <p role="status" style={{ margin: "0 0 6px", fontSize: 13, color: "var(--c-tx2)" }}>{t("coolifyInstall.probe.done", { ready: counts.ready, skipped: counts.skipped, failed: counts.failed })}</p>}
           {!busy && phase === "done" && counts.online > 0 && <p role="status" style={{ margin: "0 0 6px", fontSize: 13, color: "var(--c-g)" }}>{t("coolifyInstall.run.finished", { online: counts.online })}</p>}
+          {progress && <ProgressView data={progress} summaryOnly />}
           <Row run={run} t={t} />
           {phase === "ready" && !run.finished && <p style={{ margin: "6px 0 0", fontSize: 11, color: "var(--c-tx3)" }}>{t("coolifyInstall.run.expires", { when: formatDateTime(run.expiresAt) })}</p>}
         </div>
