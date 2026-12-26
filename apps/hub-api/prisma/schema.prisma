@@ -2315,6 +2315,7 @@ model Database {
   backups                 Backup[]
   baseBackups             BaseBackup[]
   restores                Restore[]
+  restoreSkips            RestoreSkip[]
   appLinks                AppDatabaseLink[]
   createdAt               DateTime          @default(now())
 
@@ -2382,9 +2383,26 @@ model Restore {
   errorTail        String? // last ~2KB of output; writer-only exposure
   // What the restore wants said about itself on a SUCCESS row, e.g. `legacy_unverified:3` (restored in legacy mode, without manifest verification, 3 other databases)
   note             String?
+  steps            Json? // a restore test's steps with their state and time (backups/drill-steps.ts); null = an older run or another kind
+  checkSummary     Json? // what a restore test found in the copy (databases, tables), or that it was not compared
   createdBy        String
   createdAt        DateTime      @default(now())
   completedAt      DateTime?
+
+  @@index([databaseId, createdAt])
+}
+
+// A restore test that did not start (no room, server away or busy). Not a Restore row: SUCCESS and FAILED there are verdicts on the
+// backup, and a skipped test says nothing about it. `reason` is one of backups/drill.service.ts DRILL_SKIP_REASONS.
+model RestoreSkip {
+  id         String   @id @default(cuid())
+  database   Database @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+  databaseId String
+  backupId   String? // the backup that would have been tested (may be deleted later → no FK)
+  reason     String
+  detail     Json? // bytes needed and free, when that is the reason
+  createdBy  String
+  createdAt  DateTime @default(now())
 
   @@index([databaseId, createdAt])
 }

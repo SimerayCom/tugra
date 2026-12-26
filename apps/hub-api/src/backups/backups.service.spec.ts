@@ -88,6 +88,7 @@ function make(
     notifications as NotificationsService,
     { onScheduleChanged: jest.fn().mockResolvedValue(undefined) } as unknown as BackupAlertsService,
     baseRunner as BaseBackupRunnerService,
+    { run: (...a: Parameters<BackupRunnerService["verifyBackup"]>) => (runner as BackupRunnerService).verifyBackup(...a) } as never, // the gate of a restore test has its own spec
   );
 }
 

@@ -25,6 +25,7 @@ function make(row: { pitrEnabled: boolean; backupDestinationId: string | null })
     {} as NotificationsService,
     { onScheduleChanged: jest.fn() } as unknown as BackupAlertsService,
     {} as BaseBackupRunnerService,
+    {} as never,
   );
   return { svc, update };
 }

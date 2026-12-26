@@ -1,7 +1,7 @@
 import { BadGatewayException, ConflictException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
 import { destinationSecrets } from "./destination";
 import { randomBytes } from "crypto";
-import { Backup, Database, Restore, RestoreKind, RestoreStatus } from "@prisma/client";
+import { Backup, Database, Prisma, Restore, RestoreKind, RestoreStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
@@ -31,6 +31,7 @@ import { LOCAL_DEST, objectKey, type DestinationSpec } from "./destination";
 import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
 import { sweepDatabaseParts } from "./sftp-parts";
+import { checkSummary, finishedSteps, startedSteps, withStep, type DrillStep } from "./drill-steps";
 
 // A dump or restore runs while data moves and stops after XFER_STALL_SEC without a byte (see backup-script.ts), whatever the database's size: a
 // multi-day transfer of a huge database is fine, a true stall is not. This is only the outer ceiling (two weeks, below the 2^31 ms a timer can
@@ -71,6 +72,8 @@ export class BackupRunnerService {
     onRecord?: (id: string) => void;
     /** The restore script's own deadline (see buildRestoreScript): the command's timer ends a little after it instead of at the general ceiling. */
     deadlineSec?: number;
+    /** A restore test: how long its temporary database took to start. Its steps are kept on the row. */
+    drillStartMs?: number;
   }): Promise<void> {
     const { db, command, kind, createdBy, auditAction, auditMeta } = opts;
     const rec = await this.prisma.restore.create({
@@ -81,8 +84,11 @@ export class BackupRunnerService {
         kind,
         status: RestoreStatus.RUNNING,
         createdBy,
+        ...(opts.drillStartMs !== undefined ? { steps: asJson(startedSteps(opts.drillStartMs)) } : {}),
       },
     });
+    const told = (output: string, exitCode: number | null) =>
+      opts.drillStartMs === undefined ? {} : { steps: asJson(finishedSteps(output, exitCode, opts.drillStartMs)), ...(exitCode === null ? {} : { checkSummary: asJson(checkSummary(output)) }) };
     opts.onRecord?.(rec.id);
     if (this.databases.isErasing(db.id)) {
       await this.failRestore(rec.id, db, null, "the data of this database is being erased");
@@ -94,27 +100,27 @@ export class BackupRunnerService {
     try {
       r = await this.agentWs.sendCommand(db.serverId, command, "backup", commandTimeoutMs(RESTORE_TIMEOUT_MS, opts.deadlineSec), undefined, undefined, { sensitive: true }); // storage credentials and the encryption key
     } catch (e) {
-      await this.failRestore(rec.id, db, null, e instanceof Error ? e.message : String(e));
+      await this.failRestore(rec.id, db, null, e instanceof Error ? e.message : String(e), told("", null));
       await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "FAILED" } });
       throw new ServiceUnavailableException("restore could not run (agent offline)");
     }
     if (r.exitCode !== 0) {
-      await this.failRestore(rec.id, db, r.exitCode, r.output);
+      await this.failRestore(rec.id, db, r.exitCode, r.output, told(r.output, r.exitCode));
       await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "FAILED", exitCode: r.exitCode } });
       throw new BadGatewayException("restore failed");
     }
     await this.prisma.restore.update({
       where: { id: rec.id },
-      data: { status: RestoreStatus.SUCCESS, exitCode: 0, note: restoreNote(r.output), completedAt: new Date() },
+      data: { status: RestoreStatus.SUCCESS, exitCode: 0, note: restoreNote(r.output), completedAt: new Date(), ...told(r.output, 0) },
     });
     await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "SUCCESS" } });
   }
 
-  private async failRestore(id: string, db: Database, exitCode: number | null, output: string): Promise<void> {
+  private async failRestore(id: string, db: Database, exitCode: number | null, output: string, extra: Prisma.RestoreUpdateInput = {}): Promise<void> {
     await this.prisma.restore.update({
       where: { id },
       // Scrub customer row data (pg/mysql echo values in errors) before storing.
-      data: { status: RestoreStatus.FAILED, exitCode, errorTail: scrubRestoreOutput(output), completedAt: new Date() },
+      data: { status: RestoreStatus.FAILED, exitCode, errorTail: scrubRestoreOutput(output), completedAt: new Date(), ...extra },
     });
     // Best-effort: a notification failure must not mask the restore error. Scrub the raw output for
     // the ctx too (pg/mysql echo customer row values).
@@ -139,9 +145,10 @@ export class BackupRunnerService {
    * This is the cycle-safe home for the drill: BackupSchedulerService injects this runner, and this runner
    * reaches DatabasesService (which has no backups dependency) — so a scheduled verify never routes through
    * BackupsService. User-facing privilege checks ('backups'/'databases'/'apps:config') are the CALLER's job
-   * (BackupsService.verifyBackupNow); `createdBy` is only an audit/actor label, never an authz input.
+   * (BackupsService.verifyBackupNow); `createdBy` is only an audit/actor label, never an authz input. Whether the
+   * test may start at all (room on the server, one test per server) is DrillService's: nothing else calls this.
    */
-  async verifyBackup(src: Database, backup: Backup, createdBy: string): Promise<Restore> {
+  async verifyBackup(src: Database, backup: Backup, createdBy: string, onRecord?: () => void): Promise<Restore> {
     // Read from the backup's OWN destination — the source's current destination may have changed since.
     const dest = await this.destinationSpecById(backup.destinationId);
     // Faithful throwaway: only forward the image when it is NON-standard (a standard image is left for the
@@ -149,6 +156,9 @@ export class BackupRunnerService {
     const standardImage = resolveImage(src.engine as DbEngine, src.version);
     const customImage = src.image !== standardImage ? src.image : undefined;
     let recordId: string | undefined;
+    const began = Date.now();
+    let testedAt = began;
+    let removed: boolean | null = null;
     try {
       await this.databases.withSystemThrowaway(
         {
@@ -164,7 +174,9 @@ export class BackupRunnerService {
         },
         createdBy,
         async (ephDb) => {
+          const drillStartMs = Date.now() - began;
           await this.runRestore({
+            drillStartMs,
             // Row HOMED ON SOURCE (survives teardown); same server, so sendCommand(src.serverId) reaches the
             // throwaway container, while the restore pipeline targets the throwaway's own spec.
             db: src,
@@ -177,16 +189,22 @@ export class BackupRunnerService {
             auditMeta: { backupId: backup.id, ephemeral: ephDb.id },
             onRecord: (id) => {
               recordId = id;
+              onRecord?.();
             },
-          });
+          }).finally(() => (testedAt = Date.now()));
         },
+        (ok) => (removed = ok),
       );
     } catch (e) {
       // A non-zero restore exit (BadGateway) means the drill RAN and the backup did not restore — a
       // successful verification with a FAILED result, so fall through and return the FAILED VERIFY row.
       // Anything else (agent offline → ServiceUnavailable, provision failure → 503) propagates.
-      if (!(e instanceof BadGatewayException)) throw e;
+      if (!(e instanceof BadGatewayException)) {
+        if (recordId) await this.recordRemoval(recordId, removed, Date.now() - testedAt);
+        throw e;
+      }
     }
+    if (recordId) await this.recordRemoval(recordId, removed, Date.now() - testedAt);
     // Pin to the EXACT row this drill created — a re-query by (databaseId, kind, backupId) could return a
     // concurrent or prior same-backup drill's row and misreport this call's result.
     const row = recordId ? await this.prisma.restore.findUnique({ where: { id: recordId } }) : null;
@@ -207,25 +225,15 @@ export class BackupRunnerService {
     return row;
   }
 
-  /**
-   * The scheduled restore-verify tick: verify the LATEST successful backup of `databaseId`. No-ops when the
-   * schedule was disabled since the job was enqueued, the engine lost backup support, or there is no SUCCESS
-   * backup yet (the liveness watchdog, not this, alerts on a drill that never runs). An offline agent / failed
-   * provision is swallowed (logged) so the repeatable is not retry-spammed — the watchdog catches a drill that
-   * stops producing attestations. A RAN-but-FAILED drill is recorded + alerted inside {@link verifyBackup}.
-   */
-  async verifyScheduled(databaseId: string): Promise<void> {
-    const src = await this.prisma.database.findUnique({ where: { id: databaseId } });
-    if (!src || !src.verifyEnabled || !supportsBackup(src.engine as DbEngine)) return;
-    const backup = await this.prisma.backup.findFirst({
-      where: { databaseId, status: "SUCCESS" },
-      orderBy: { createdAt: "desc" },
-    });
-    if (!backup) return;
+  /** The last step of a restore test: its temporary database is gone, or could not be removed. Best-effort: it never changes the verdict. */
+  private async recordRemoval(id: string, removed: boolean | null, ms: number): Promise<void> {
     try {
-      await this.verifyBackup(src, backup, "scheduler");
+      const row = await this.prisma.restore.findUnique({ where: { id }, select: { steps: true } });
+      if (!Array.isArray(row?.steps)) return;
+      const steps = withStep(row.steps as unknown as DrillStep[], "remove", removed === null ? "unknown" : removed ? "done" : "failed", ms);
+      await this.prisma.restore.update({ where: { id }, data: { steps: asJson(steps) } });
     } catch (e) {
-      this.logger.warn(`scheduled verify for database ${databaseId} could not run: ${e instanceof Error ? e.message : e}`);
+      this.logger.warn(`could not record the end of restore test ${id}: ${e instanceof Error ? e.message : e}`);
     }
   }
 
@@ -458,6 +466,8 @@ export class BackupRunnerService {
     }
   }
 }
+
+const asJson = (v: unknown): Prisma.InputJsonValue => v as Prisma.InputJsonValue;
 
 export { parseSize };
 

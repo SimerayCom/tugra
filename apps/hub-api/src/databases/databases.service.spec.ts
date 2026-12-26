@@ -916,6 +916,17 @@ describe("DatabasesService.withSystemThrowaway (ungated system seam)", () => {
     expect(del).toHaveBeenCalledWith({ where: { id: "eph1" } });
   });
 
+  it("tells whether the server confirmed the removal", async () => {
+    const reaped = async (last: Promise<unknown>) => {
+      const { svc, sendCommand } = setup();
+      const seen: boolean[] = [];
+      await svc.withSystemThrowaway(input, "actor1", async () => void sendCommand.mockReturnValue(last), (ok) => seen.push(ok));
+      return seen;
+    };
+    expect(await reaped(Promise.resolve({ exitCode: 0, output: "" }))).toEqual([true]);
+    expect(await reaped(Promise.resolve({ exitCode: 1, output: "" }))).toEqual([false]);
+  });
+
   it("reaps and propagates when fn throws", async () => {
     const { svc, del } = setup();
     await expect(svc.withSystemThrowaway(input, "actor1", async () => { throw new Error("boom"); })).rejects.toThrow("boom");

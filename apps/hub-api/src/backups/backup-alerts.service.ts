@@ -292,6 +292,8 @@ export class BackupAlertsService {
       // referenceTime: latest attempt → its time; none ever → first-seen watch marker (skip the first tick so
       // enabling verify on an old db does not alert instantly).
       const ref = await this.referenceTime("verify", d.id, lastAttempt, null, now);
+      // "overdue" is said of a test that stopped, not of one still to run for the first time (it may be waiting for a backup, or for room)
+      if (!lastAttempt) continue;
       if (ref == null || now.getTime() - ref.getTime() <= window) continue;
       if (!(await this.claimMissing("verify", d.id))) continue;
       await this.notifications

@@ -434,6 +434,8 @@ export class DatabasesService {
     },
     actor: string,
     fn: (ephDb: Database) => Promise<T>,
+    /** told once the throwaway is reaped: whether its server confirmed the removal */
+    onReaped?: (ok: boolean) => void,
   ): Promise<T> {
     const server = await this.prisma.server.findUnique({ where: { id: input.serverId } });
     if (!server) throw new NotFoundException("server not found");
@@ -465,7 +467,8 @@ export class DatabasesService {
       return await fn(live);
     } finally {
       // Always reap (no app links a throwaway, so removeRow proceeds even if the agent teardown fails).
-      await this.removeRow(db, { keepVolume: false }, actor).catch(() => undefined);
+      const reaped = await this.removeRow(db, { keepVolume: false }, actor).catch(() => false);
+      onReaped?.(reaped);
     }
   }
 
@@ -820,8 +823,8 @@ export class DatabasesService {
   }
 
   /** Removal core (no RBAC): refuse while apps link it, tear the container/volumes down, delete the row, audit.
-   *  Shared by {@link remove} and {@link withSystemThrowaway}'s reap. */
-  private async removeRow(db: Database, opts: { keepVolume?: boolean; walRestore?: boolean }, actor: string): Promise<void> {
+   *  Shared by {@link remove} and {@link withSystemThrowaway}'s reap. True when the server confirmed the teardown. */
+  private async removeRow(db: Database, opts: { keepVolume?: boolean; walRestore?: boolean }, actor: string): Promise<boolean> {
     // Refuse while apps still link this database — deleting it would break their injected connection
     // URIs. Name the apps so the user knows what to unlink first (the DB-level FK is NO ACTION as a
     // backstop, but this gives a friendly 409 instead of a raw constraint error).
@@ -834,7 +837,7 @@ export class DatabasesService {
     // destroyed). `walSpool` is false for every non-PITR row, so their remove script stays byte-identical.
     // A Postgres row may be a PITR replay target (FAILED-kept or promoted): also reclaim its staged-WAL dir — an
     // idempotent rm -rf of a dir that only ever exists for such targets. Non-Postgres remove scripts are unchanged.
-    await this.agentWs
+    const torn = await this.agentWs
       .sendCommand(
         db.serverId,
         buildDbRemoveScript({ id: db.id, volumes: this.dbVolumes(db) }, { ...opts, walSpool: db.pitrEnabled, walRestore: opts.walRestore ?? db.engine === "POSTGRES", ssl: db.ssl, legacyAnon: pgDataLayout(db) === "legacy-anon", configFile: supportsConfigFile(db.engine as DbEngine) }),
@@ -843,6 +846,7 @@ export class DatabasesService {
       .catch(() => undefined);
     await this.prisma.database.delete({ where: { id: db.id } });
     await this.audit.log({ actor, action: "database.remove", target: db.id, meta: { keepVolume: !!opts.keepVolume } });
+    return torn?.exitCode === 0;
   }
 
   /**

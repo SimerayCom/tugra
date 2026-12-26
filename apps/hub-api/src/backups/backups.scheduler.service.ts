@@ -6,6 +6,7 @@ import { putOffUntilAgent } from "../scheduler/agent-return";
 import { reapIfGone } from "../common/orphan-reap";
 import { PrismaService } from "../prisma/prisma.service";
 import { BackupRunnerService } from "./backup-runner.service";
+import { DrillService } from "./drill.service";
 import { BaseBackupRunnerService } from "./base-backup-runner.service";
 import { BackupAlertsService } from "./backup-alerts.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
@@ -16,13 +17,21 @@ const QUEUE = "backups";
  *  followed by the WAL-aware retention pass, and the shared "backups" Worker runs with concurrency 1 — one base
  *  on it would stall every logical backup, verify drill and the watchdog for every database on the hub. */
 const BASE_QUEUE = "base-backups";
+/** Scheduled restore tests get their own queue too: one restores a whole database, for hours on a big one, and must not hold the backups back. A few
+ *  run at once, never two on one server (DrillService). Older hubs ran them on the "backups" queue; boot moves the schedules over. */
+const DRILL_QUEUE = "restore-tests";
+const DRILL_CONCURRENCY = 3;
+/** A test that comes due while its server is away or at work looks again this often, and is recorded as skipped when the wait is over. The wait ends
+ *  before the shortest schedule (VERIFY_MIN_HOURS) comes round again. */
+const DRILL_WAIT_MIN = 5;
+export const DRILL_WAIT_MAX_MS = 11 * 3_600_000;
 /** Tick (shared scheduler queue) that runs the missing-backup watchdog (not a per-database backup). Older hubs ran it as
  *  a repeatable on the "backups" queue; handleJob still answers one that fires late, and boot removes the old key. */
 const WATCHDOG_JOB = "watchdog";
 const WATCHDOG_TICK = "backup-watchdog";
 const WATCHDOG_EVERY_MS = 3_600_000; // hourly
 
-type RepeatJob = { name: string; data: { databaseId?: string; attempt?: number; waits?: number } };
+type RepeatJob = { name: string; data: { databaseId?: string; attempt?: number; waits?: number; dueAt?: number } };
 
 /** Mirrors MonitorSchedulerService: BullMQ repeatable jobs, disabled in tests. */
 @Injectable()
@@ -30,6 +39,7 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
   private readonly logger = new Logger(BackupSchedulerService.name);
   private queue?: Queue;
   private baseQueue?: Queue;
+  private drillQueue?: Queue;
 
   constructor(
     private readonly hub: QueueHubService,
@@ -39,6 +49,7 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     private readonly alerts: BackupAlertsService,
     private readonly baseRunner: BaseBackupRunnerService,
     private readonly agentWs: AgentWsServer,
+    private readonly drills: DrillService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -50,6 +61,8 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     this.hub.worker(QUEUE, (job) => this.handleJob(job as RepeatJob));
     this.baseQueue = this.hub.queue(BASE_QUEUE);
     this.hub.worker(BASE_QUEUE, (job) => this.handleBaseJob(job as RepeatJob));
+    this.drillQueue = this.hub.queue(DRILL_QUEUE);
+    this.hub.worker(DRILL_QUEUE, (job) => this.handleDrillJob(job as RepeatJob), { concurrency: DRILL_CONCURRENCY });
 
     // Missing-backup watchdog: a schedule that silently stops producing runs fires nothing by itself, so
     // check periodically that every backup-enabled database has a recent SUCCESS. Idempotent re-register.
@@ -73,6 +86,8 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     }
     this.logger.log(`scheduled ${ok}/${dbs.length} database backup(s)`);
 
+    // an older hub kept the restore tests on the backups queue: they would run twice, and there they hold the backups back
+    await this.dropRepeatables(this.queue, (name) => name.startsWith("verify:")).catch((e) => this.logger.warn(`could not clear the old restore test schedules: ${e instanceof Error ? e.message : e}`));
     // Enroll the verify schedules the same way (own per-db try/catch so a stale bad verifyCron can't crash boot).
     const verifyDbs = await this.prisma.database.findMany({
       where: { verifyEnabled: true, OR: [{ verifyIntervalHours: { not: null } }, { verifyCron: { not: null } }] },
@@ -97,7 +112,7 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     await this.alerts.checkVerifyLiveness();
   }
 
-  /** The shared-queue dispatcher: watchdog, verify drills, logical backups (the fall-through). */
+  /** The shared-queue dispatcher: watchdog, logical backups (the fall-through). */
   async handleJob(job: RepeatJob): Promise<void> {
     if (job.name === WATCHDOG_JOB) {
       await this.runWatchdog();
@@ -107,11 +122,8 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     const stillExists = () => this.prisma.database.findUnique({ where: { id: databaseId }, select: { id: true } }).then(Boolean);
     // Named families MUST come before the backup fall-through, or their ticks would run a logical backup.
     if (job.name.startsWith("verify:")) {
-      // Orphan self-heal: the database was deleted → stop this repeatable instead of failing every tick.
-      const db = await this.prisma.database.findUnique({ where: { id: databaseId }, select: { serverId: true } });
-      if (!(await reapIfGone(databaseId, async () => !!db, (i) => this.unscheduleVerify(i)))) return;
-      if (await putOffUntilAgent(this.queue, this.agentWs, job, db?.serverId)) return;
-      await this.runner.verifyScheduled(databaseId);
+      // one an older hub had already queued here: it belongs to the restore test queue, never to a logical backup
+      await this.drillQueue?.add(job.name, { databaseId }, { jobId: `${job.name.replace(/:/g, "-")}-moved`, removeOnComplete: true, removeOnFail: true });
       return;
     }
     if (job.name.startsWith("base:")) {
@@ -129,6 +141,27 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     const retryInMin = retryDelayMin(st.attempt);
     const row = await this.runner.runBackup(databaseId, "scheduler", { retryInMin, retried: st.attempt });
     if (row?.status === "FAILED" && retryInMin != null) await this.later(this.queue, name, databaseId, { attempt: st.attempt + 1, waits: 0 }, retryInMin);
+  }
+
+  /** The restore test queue's dispatcher. */
+  async handleDrillJob(job: RepeatJob): Promise<void> {
+    if (!job.name.startsWith("verify:")) return;
+    const databaseId = job.data.databaseId as string;
+    // Orphan self-heal: the database was deleted → stop this repeatable instead of failing every tick.
+    const db = await this.prisma.database.findUnique({ where: { id: databaseId }, select: { serverId: true } });
+    if (!(await reapIfGone(databaseId, async () => !!db, (i) => this.unscheduleVerify(i)))) return;
+    if (await putOffUntilAgent(this.drillQueue, this.agentWs, job, db?.serverId)) return;
+    const dueAt = typeof job.data.dueAt === "number" ? job.data.dueAt : Date.now();
+    const lastTry = !this.drillQueue || Date.now() - dueAt >= DRILL_WAIT_MAX_MS;
+    if ((await this.drills.verifyScheduled(databaseId, lastTry)) !== "wait" || !this.drillQueue) return;
+    // one waiting look per database: a second trigger in the same step finds this one already queued
+    const at = (Math.floor(Date.now() / (DRILL_WAIT_MIN * 60_000)) + 1) * DRILL_WAIT_MIN * 60_000;
+    await this.drillQueue.add(job.name, { databaseId, dueAt }, { delay: at - Date.now(), jobId: `${job.name.replace(/:/g, "-")}-wait-${at / 60_000}`, removeOnComplete: true, removeOnFail: true });
+  }
+
+  private async dropRepeatables(queue: Queue | undefined, match: (name: string) => boolean): Promise<void> {
+    if (!queue) return;
+    for (const r of await queue.getRepeatableJobs()) if (match(r.name)) await queue.removeRepeatableByKey(r.key);
   }
 
   /** The base-queue dispatcher: scheduled physical base backups only. */
@@ -220,30 +253,23 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     }
   }
 
-  // ── restore-verify drill: a SECOND repeatable family, keyed `verify:<id>` so it never collides with
-  //    `backup:<id>` or the watchdog. Mirrors schedule/scheduleCron/unschedule exactly. ──
+  // ── restore-verify drill: a SECOND repeatable family, keyed `verify:<id>`, on its OWN queue (see DRILL_QUEUE). ──
 
   async scheduleVerify(databaseId: string, intervalSec: number): Promise<void> {
-    if (!this.queue) return;
+    if (!this.drillQueue) return;
     await this.unscheduleVerify(databaseId);
-    await this.queue.add(`verify:${databaseId}`, { databaseId }, { repeat: { every: intervalSec * 1000 } });
+    await this.drillQueue.add(`verify:${databaseId}`, { databaseId }, { repeat: { every: intervalSec * 1000 } });
   }
 
   /** Schedule the verify drill on a cron pattern (e.g. "0 4 * * 0" — 04:00 every Sunday). */
   async scheduleVerifyCron(databaseId: string, cron: string): Promise<void> {
-    if (!this.queue) return;
+    if (!this.drillQueue) return;
     await this.unscheduleVerify(databaseId);
-    await this.queue.add(`verify:${databaseId}`, { databaseId }, { repeat: { pattern: cron } });
+    await this.drillQueue.add(`verify:${databaseId}`, { databaseId }, { repeat: { pattern: cron } });
   }
 
   async unscheduleVerify(databaseId: string): Promise<void> {
-    if (!this.queue) return;
-    const reps = await this.queue.getRepeatableJobs();
-    for (const r of reps) {
-      if (r.name === `verify:${databaseId}`) {
-        await this.queue.removeRepeatableByKey(r.key);
-      }
-    }
+    await this.dropRepeatables(this.drillQueue, (name) => name === `verify:${databaseId}`);
   }
 
   // ── scheduled physical base backups: a THIRD repeatable family, keyed `base:<id>`, on its OWN queue (see
@@ -276,7 +302,7 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
    * queues are off (tests). A project move reads it to prove that a schedule it wrote on a row is also armed.
    */
   async repeatables(databaseId: string, family: "backup" | "verify" | "base"): Promise<Array<{ pattern: string | null; every: number | null }> | null> {
-    const q = family === "base" ? this.baseQueue : this.queue;
+    const q = family === "base" ? this.baseQueue : family === "verify" ? this.drillQueue : this.queue;
     if (!q) return null;
     const reps = await q.getRepeatableJobs();
     return reps.filter((r) => r.name === `${family}:${databaseId}`).map((r) => ({ pattern: r.pattern ?? null, every: r.every ? Number(r.every) : null }));

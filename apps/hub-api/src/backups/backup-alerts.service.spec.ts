@@ -303,6 +303,13 @@ describe("BackupAlertsService — restore-verify watchdog + recovery", () => {
     expect(t.redis.m.has("backupalert:watch:verify:db1")).toBe(true);
   });
 
+  it("a database that was never tested is not called overdue, however long ago the test was switched on", async () => {
+    const t = makeVerify({ dbs: [vdb], lastAttempt: null });
+    t.redis.m.set("backupalert:watch:verify:db1", String(ago(100 * H).getTime()));
+    expect(await t.svc.checkVerifyLiveness(now)).toBe(0);
+    expect(t.fireForEvent).not.toHaveBeenCalled();
+  });
+
   it("recover('verify') fires verify_recovered (not backup_recovered) after a missing alert", async () => {
     const t = makeVerify();
     t.redis.m.set("backupalert:missing:verify:db1", "1");

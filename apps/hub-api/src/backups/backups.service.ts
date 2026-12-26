@@ -20,6 +20,7 @@ import { buildBackupExportUrlScript, buildDeleteBackupScript, buildImportScript,
 import { baseNs } from "./base-backup-script";
 import { parseShareUrl } from "./destination";
 import { BackupRunnerService, dispatchBudget, secondsLeft } from "./backup-runner.service";
+import { DrillService } from "./drill.service";
 import { BaseBackupRunnerService } from "./base-backup-runner.service";
 import { BackupSchedulerService } from "./backups.scheduler.service";
 import { BackupAlertsService } from "./backup-alerts.service";
@@ -112,6 +113,7 @@ export class BackupsService {
     private readonly notifications: NotificationsService,
     private readonly alerts: BackupAlertsService,
     private readonly baseRunner: BaseBackupRunnerService,
+    private readonly drills: DrillService,
   ) {}
 
   async listRestores(userId: string, dbId: string): Promise<RestoreView[]> {
@@ -273,7 +275,7 @@ export class BackupsService {
     if (!isStandardDbImage(src.engine as DbEngine, src.version, src.image)) {
       await this.access.requirePermission(userId, src.teamId, "apps:config");
     }
-    const row = await this.runner.verifyBackup(src, backup, userId);
+    const row = await this.drills.run(src, backup, userId);
     return this.restoreView(row);
   }
 

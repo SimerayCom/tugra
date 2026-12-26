@@ -49,7 +49,8 @@ function deliver(added: Added[], run: (j: Job) => Promise<void>) {
 const hub = () => new FakeHub().asService();
 const queued = (svc: object) => {
   const added: Added[] = [];
-  (svc as { queue: unknown }).queue = { add: async (name: string, data: Record<string, unknown>, opts: Added["opts"]) => void added.push({ name, data, opts }), getRepeatableJobs: async () => [], removeRepeatableByKey: async () => true };
+  const q = { add: async (name: string, data: Record<string, unknown>, opts: Added["opts"]) => void added.push({ name, data, opts }), getRepeatableJobs: async () => [], removeRepeatableByKey: async () => true };
+  Object.assign(svc, { queue: q, drillQueue: q });
   return added;
 };
 
@@ -90,8 +91,8 @@ const kinds = {
   "restore check of a database": (ws: AgentWsServer) => {
     const db = { serverId: "s1", verifyEnabled: true };
     const ran = jest.fn().mockResolvedValue(undefined);
-    const svc = new BackupSchedulerService(hub(), new FakeTicks().asService(), { database: { findUnique: async () => db } } as never, { verifyScheduled: async (id: string) => (db.verifyEnabled ? ran(id) : undefined) } as never, {} as never, {} as never, ws);
-    return { svc, ran, off: () => void (db.verifyEnabled = false), job: { name: "verify:d1", data: { databaseId: "d1" } }, run: (j: Job) => svc.handleJob(j as never) };
+    const svc = new BackupSchedulerService(hub(), new FakeTicks().asService(), { database: { findUnique: async () => db } } as never, {} as never, {} as never, {} as never, ws, { verifyScheduled: async (id: string) => (db.verifyEnabled ? ran(id) : undefined) } as never);
+    return { svc, ran, off: () => void (db.verifyEnabled = false), job: { name: "verify:d1", data: { databaseId: "d1" } }, run: (j: Job) => svc.handleDrillJob(j as never) };
   },
 };
 
