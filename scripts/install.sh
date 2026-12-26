@@ -1528,7 +1528,7 @@ fi
 # Once the owner exists the setup code claims nothing (the hub ignores it): it does not stay in .env. Only an explicit "initialized":true
 # from this hub blanks it; a hub that cannot be asked, or one still waiting for its owner, keeps it. A blank key is never regenerated.
 if [ "$HEALTHY" = "1" ] && [ -n "$(env_get SETUP_CODE)" ] && command -v curl >/dev/null 2>&1; then
-  _st="$(curl -fsS --max-time 5 "$(hub_probe_url | sed 's#/health$#/instance/status#')" 2>/dev/null || true)"
+  _st="$(curl -fsS --max-time 5 "$(hub_probe_url | sed 's#/health$#/api/v1/instance/status#')" 2>/dev/null || true)"
   case "$_st" in
     *'"initialized":true'*)
       set_env SETUP_CODE ""

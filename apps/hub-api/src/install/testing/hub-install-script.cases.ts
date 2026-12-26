@@ -776,7 +776,7 @@ exit 0
     // curl: SHIM_CURL_FAIL_MATCH fails only the calls whose arguments contain that text (e.g. the proxy probe, not the hub health check).
     writeFileSync(
       join(shims, "curl"),
-      `#!/bin/bash\necho "curl $*" >> "$SHIM_LOG"\ncase "$*" in *"/instance/status"*) if [ -n "$SHIM_STATUS" ]; then echo "$SHIM_STATUS"; exit 0; fi; exit 22 ;; esac\nif [ -n "$SHIM_CURL_FAIL_MATCH" ]; then case "$*" in *"$SHIM_CURL_FAIL_MATCH"*) exit 1 ;; esac; fi\n# SHIM_CURL_STRICT_RC: the certificate-verifying probe (--resolve without -k) fails with this exit code (60 = untrusted cert)\nif [ -n "$SHIM_CURL_STRICT_RC" ]; then case "$*" in *--resolve*) case "$*" in *-fsSk*) ;; *) exit "$SHIM_CURL_STRICT_RC" ;; esac ;; esac; fi\nexit "\${SHIM_CURL_RC:-0}"\n`,
+      `#!/bin/bash\necho "curl $*" >> "$SHIM_LOG"\ncase "$*" in *"/api/v1/instance/status"*) if [ -n "$SHIM_STATUS" ]; then echo "$SHIM_STATUS"; exit 0; fi; exit 22 ;; *"/instance/status"*) exit 22 ;; esac\nif [ -n "$SHIM_CURL_FAIL_MATCH" ]; then case "$*" in *"$SHIM_CURL_FAIL_MATCH"*) exit 1 ;; esac; fi\n# SHIM_CURL_STRICT_RC: the certificate-verifying probe (--resolve without -k) fails with this exit code (60 = untrusted cert)\nif [ -n "$SHIM_CURL_STRICT_RC" ]; then case "$*" in *--resolve*) case "$*" in *-fsSk*) ;; *) exit "$SHIM_CURL_STRICT_RC" ;; esac ;; esac; fi\nexit "\${SHIM_CURL_RC:-0}"\n`,
     );
     // ss: the faked listening sockets ($SHIM_SS, rows like "LISTEN 0 511 0.0.0.0:80 0.0.0.0:*"); getent: the faked DNS answer ($SHIM_GETENT, IPs).
     writeFileSync(join(shims, "ss"), `#!/bin/sh\n[ -n "$SHIM_SS" ] && printf '%s\\n' "$SHIM_SS"\nexit 0\n`);
