@@ -73,6 +73,7 @@ export const ProjectViewSchema = z.object({
   variableCount: z.number().optional(), // the project's own shared variables, its environments' not included (detail view only)
   role: z.nativeEnum(Role),
   canWrite: z.boolean(),
+  canReadLogs: z.boolean(), // the caller may read the logs of the apps in it (the API token form asks)
   iconUpdatedAt: z.date().nullable(), // set when a custom icon was uploaded (list-view cache-bust marker)
   color: z.string().nullable(), // chosen accent colour (#rrggbb), null = default
   createdAt: z.date(),
@@ -142,6 +143,7 @@ export class ProjectsService {
       isDefault: p.isDefault,
       role: access.get(p.teamId)!.role,
       canWrite: perms.get(p.teamId)?.has("projects") ?? false,
+      canReadLogs: perms.get(p.teamId)?.has("apps:config") ?? false,
       iconUpdatedAt: p.iconUpdatedAt,
       color: p.color,
       environments: p.environments.map((e) => ({
@@ -198,6 +200,7 @@ export class ProjectsService {
       isDefault: project.isDefault,
       role,
       canWrite,
+      canReadLogs: perms.get(project.teamId)?.has("apps:config") ?? false,
       iconUpdatedAt: project.iconUpdatedAt,
       color: project.color,
       environments: project.environments.map((e) => {

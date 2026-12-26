@@ -9,6 +9,7 @@ import { api } from "../../lib/api";
 import { fmtBytes, formatUptime, relativeTime } from "../../lib/fleet";
 import { formatDuration } from "../../lib/backups";
 import { LIST_LIMIT, limitRows } from "../../lib/dashboard-lists";
+import { domainCheckHref } from "../../lib/domain-check";
 import { CERT_WARN_DAYS, certsExpiringSoon, checkUpdatesBatched, migrationDigest, osUpdateDigest, outdatedAgents, uptimeSummary } from "../../lib/dashboard-health";
 import type { DashboardBackupRow, DashboardDeployRow, DomainView, Monitor, ServerView } from "../../lib/types";
 import { useT } from "../../i18n/provider";
@@ -111,7 +112,7 @@ export function CertsCard({ domains, feed }: { domains: DomainView[]; feed?: Fee
               : c.daysRemaining === 1 ? t("dashboard.certDaysLeftOne")
               : t("dashboard.certDaysLeft", { n: c.daysRemaining });
             return (
-              <ListRow key={`${c.appId}-${c.domain}`} index={i} href={`/apps/${c.appId}`} style={rowPad}>
+              <ListRow key={`${c.appId}-${c.domain}`} index={i} href={domainCheckHref(c.appId, c.domain)} style={rowPad}>
                 <ShieldCheck size={15} color={bad ? "var(--c-r)" : "var(--c-am)"} aria-hidden style={{ flexShrink: 0 }} />
                 <div style={{ ...grow, fontWeight: 600, fontSize: 13, ...ellipsis }}>{c.domain}</div>
                 <span style={{ fontSize: 12, fontWeight: 600, color: bad ? "var(--c-r)" : "var(--c-am)", whiteSpace: "nowrap" }}>{text}</span>

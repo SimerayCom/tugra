@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { cleanDomain } from "../lib/domain";
 import { useT } from "../i18n/provider";
 import { Btn, SectionCard } from "./ui";
+import { CheckDomainLink } from "./domain-check";
 import { Field, TextInput, useSaveFeedback } from "./form";
 
 /**
@@ -37,6 +38,7 @@ export function DomainCard({ id, domain, https }: { id: string; domain: string |
     <SectionCard
       title={t("apps.setDomain")}
       desc={t("apps.domainRedeployNote")}
+      right={domain ? <CheckDomainLink appId={id} /> : undefined}
       footer={
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <div style={{ flex: 1 }} />

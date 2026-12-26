@@ -41,6 +41,9 @@ type Target struct {
 	// ContainerPrefix is the owning app's custom container name prefix (Coolify settings.custom_container_name_prefix): its
 	// container is `<prefix>-<deploy timestamp>` instead of `<uuid>-<deploy timestamp>`. Additive and optional; app volumes only.
 	ContainerPrefix string `json:"containerPrefix"`
+	// ComposeSource names the compose member that mounts the volume, for a source whose container names are not derived from its refs.
+	// Additive and optional.
+	ComposeSource *ComposeSource `json:"composeSource"`
 	// StreamedByMigrator marks a streamed-dump row a plain migrator run asked for itself (its dump was over the artifact cap): a
 	// re-run of the databases arm resumes it. Additive and optional.
 	StreamedByMigrator bool `json:"streamedByMigrator"`

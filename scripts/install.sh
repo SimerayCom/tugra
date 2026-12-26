@@ -78,6 +78,9 @@
 #   --restore-from <f>  Restore a hub bundle made by `scripts/hub-migrate.sh pack` onto THIS host (moves an
 #                       existing hub here, no pg_dump). Overwrites this host's .env + hub volume. See
 #                       docs/disaster-recovery.md.
+#   --prepare-image     On a new build server: make it ready to be snapshotted as a server image, without installing Tugra on it.
+#                       Every server made from the image installs Tugra on its first start, with its own secrets. Takes no other
+#                       flag and needs a release (TUGRA_VERSION). See docs/server-image.md and scripts/lib/image.sh.
 #   --uninstall         Take Tugra's own stack off this host: its containers and networks, the tugra-proxy container,
 #                       the tugra-panel network and /etc/tugra. The volumes (the hub's data) and .env stay, so running
 #                       the installer again brings the same hub back. Other containers (the apps and databases Tugra
@@ -185,6 +188,7 @@ EOF
   printf '\033[0m  \033[2mOpen-core PaaS for fleets and AI agents · tugra.io\033[0m\n\n'
 }
 
+ARGC=$#
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain)   DOMAIN="${2:-}"; shift 2 ;;
@@ -224,6 +228,11 @@ while [ $# -gt 0 ]; do
     --restore-from) RESTORE_FROM="${2:-}"; RESTORE_SET=1; shift 2 ;;
     --sync-checkout) SYNC_CHECKOUT_ONLY=1; shift ;;
     --doctor) DOCTOR=1; shift ;;
+    --prepare-image)
+      # Nothing given here could reach the servers made from the image, so another flag is refused instead of being dropped quietly.
+      [ "$ARGC" = "1" ] || { err "--prepare-image takes no other flag. Nothing was changed."; exit 1; }
+      [ -f "$SCRIPT_DIR/lib/image.sh" ] || { err "scripts/lib/image.sh not found next to this installer"; exit 1; }
+      exec bash "$SCRIPT_DIR/lib/image.sh" prepare ;;
     --uninstall) UNINSTALL=1; shift ;;
     --delete-data) DELETE_DATA=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
@@ -1540,5 +1549,7 @@ fi
 
 # Exit non-zero if the hub never became healthy, so `curl … | sh` and CI can detect a failed install.
 [ "$HEALTHY" = "0" ] && exit 1
+# On a server made from an image whose first start did not finish (lib/image.sh): it is finished now, by whoever ran this.
+if [ -e "${TUGRA_IMAGE_ROOT:-}/var/lib/tugra/first-boot.started" ]; then : > "${TUGRA_IMAGE_ROOT:-}/var/lib/tugra/first-boot.done" || true; fi
 [ "$CHANNEL_FAILED" = "1" ] && exit 1
 exit 0

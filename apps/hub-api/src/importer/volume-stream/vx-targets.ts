@@ -39,6 +39,8 @@ export interface VxVolumeTarget {
   containerPrefix?: string;
   /** `service`: the volume belongs to an imported compose service (a stopped compose app); it reuses the app-volume lane end to end. */
   ownerKind?: "service";
+  /** A stack found by its compose labels instead of a container name (Portainer): the project, the member that mounts the volume and the daemon it runs on. */
+  composeSource?: { project: string; service: string; daemonId?: string };
   databaseItemRef?: string;
   engine?: string;
   engineVersion?: string;
@@ -55,6 +57,8 @@ export interface ServiceVolumeRow {
   policy: string;
   /** Where the SOURCE container mounts the volume (the first mount of the first kept member that has one); null when the result has none. */
   mountPath: string | null;
+  /** The compose service whose mount {@link mountPath} is. */
+  service?: string;
 }
 
 /**
@@ -80,14 +84,25 @@ export function validServiceMountPath(p: unknown): p is string {
 export function serviceVolumesOf(result: unknown): ServiceVolumeRow[] {
   const v = result && typeof result === "object" ? (result as { volumes?: unknown }).volumes : undefined;
   if (!Array.isArray(v)) return [];
+  const known = (result as { sourceMembers?: unknown }).sourceMembers;
   const out: ServiceVolumeRow[] = [];
   for (const x of v as Array<{ key?: unknown; policy?: unknown; mounts?: unknown }>) {
     if (!x || typeof x !== "object" || typeof x.key !== "string") continue;
-    const mounts = Array.isArray(x.mounts) ? (x.mounts as Array<{ path?: unknown }>) : [];
-    const first = mounts.find((m) => m && validServiceMountPath(m.path));
-    out.push({ key: x.key, policy: typeof x.policy === "string" ? x.policy : "copy", mountPath: first ? (first.path as string) : null });
+    const mounts = Array.isArray(x.mounts) ? (x.mounts as Array<{ path?: unknown; service?: unknown }>) : [];
+    const valid = mounts.filter((m) => m && validServiceMountPath(m.path));
+    // a service that had no container at the source (a one-off job, a profile) cannot lead to the volume: one that had is asked for first
+    const first = valid.find((m) => Array.isArray(known) && known.includes(m.service)) ?? valid[0];
+    out.push({ key: x.key, policy: typeof x.policy === "string" ? x.policy : "copy", mountPath: first ? (first.path as string) : null, ...(typeof first?.service === "string" ? { service: first.service } : {}) });
   }
   return out;
+}
+
+const COMPOSE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+/** The compose project a service task was read from, when its source names one. */
+export function composeSourceOf(result: unknown): { project: string; daemonId?: string } | undefined {
+  const c = result && typeof result === "object" ? (result as { composeSource?: { project?: unknown; daemonId?: unknown } }).composeSource : undefined;
+  if (!c || typeof c.project !== "string" || !COMPOSE_NAME_RE.test(c.project)) return undefined;
+  return { project: c.project, ...(typeof c.daemonId === "string" && c.daemonId ? { daemonId: c.daemonId.slice(0, 200) } : {}) };
 }
 
 /**
@@ -188,11 +203,12 @@ export function buildVolumeTargets(opts: {
       // a compose SERVICE (search engine, document converter, ...): each copy volume is an app-volume target owned by the service's app.
       // An object store (MinIO) is the exception: its buckets move through Object migration, never as a raw volume copy.
       if (isObjectStoreResult(t.result)) continue;
+      const src = composeSourceOf(t.result);
       for (const v of serviceVolumesOf(t.result)) {
         if (!serviceVolumeStreamable(v)) continue;
         const ref = volumeItemRef(t.itemRef, v.key);
         if (!ref) continue;
-        out.push({ itemRef: ref, destType: "app-volume", name: v.key, mountPath: v.mountPath as string, appItemRef: t.itemRef, ownerKind: "service" });
+        out.push({ itemRef: ref, destType: "app-volume", name: v.key, mountPath: v.mountPath as string, appItemRef: t.itemRef, ownerKind: "service", ...(src && v.service ? { composeSource: { ...src, service: v.service } } : {}) });
       }
     } else if (t.resourceType === "database" && t.kind === "database" && opts.dbStreamRefs?.has(t.itemRef)) {
       const db = opts.dbs.get(t.resourceId);

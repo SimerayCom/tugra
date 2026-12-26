@@ -40,7 +40,7 @@ describe("buildVolumeTargets: compose services", () => {
   });
   it("takes the first usable mount of a volume shared by several members and refuses an unsafe path", () => {
     const shared = vol("shared", { mounts: [{ service: "a", path: "../etc" }, { service: "b", path: "/srv/x" }, { service: "c", path: "/srv/y" }] });
-    expect(serviceVolumesOf({ volumes: [shared] })).toEqual([{ key: "shared", policy: "copy", mountPath: "/srv/x" }]);
+    expect(serviceVolumesOf({ volumes: [shared] })).toEqual([{ key: "shared", policy: "copy", mountPath: "/srv/x", service: "b" }]);
     for (const bad of ["", "rel/path", "/a/../b", "/a b", "/a;rm", "/a\nb", "/" + "x".repeat(400), 7, null]) expect(validServiceMountPath(bad)).toBe(false);
     expect(validServiceMountPath("/data.ms")).toBe(true);
     expect(serviceVolumeStreamable({ key: "k", policy: "copy", mountPath: null })).toBe(false);
@@ -56,6 +56,16 @@ describe("buildVolumeTargets: compose services", () => {
   it("marks an explicit exclusion on a service volume like on any other", () => {
     const t = buildVolumeTargets({ tasks: [lite(svcTask())], dbs: noDbs, dbVolumeRefs: new Set(), excluded: { [SVC_VOL_REF]: { reason: "rebuilt from the database", at: "x", by: "u" } } });
     expect(t[0].excluded).toEqual({ reason: "rebuilt from the database", at: "x", by: "u" });
+  });
+  it("a stack that says where it runs hands the project, member and machine to the copy", () => {
+    const result = { ...svcResult([vol("search-data")]), composeSource: { project: "shop", daemonId: "D1" } };
+    expect(buildVolumeTargets({ tasks: [lite(svcTask({ result }))], dbs: noDbs, dbVolumeRefs: new Set() })[0].composeSource).toEqual({ project: "shop", service: "search", daemonId: "D1" });
+  });
+  it("asks for a service that had a container at the source before one that had none", () => {
+    const shared = { ...vol("search-data"), mounts: [{ service: "job", path: "/in" }, { service: "search", path: "/data.ms" }] };
+    const at = (sourceMembers?: string[]) => buildVolumeTargets({ tasks: [lite(svcTask({ result: { ...svcResult([shared]), ...(sourceMembers ? { sourceMembers } : {}), composeSource: { project: "shop" } } }))], dbs: noDbs, dbVolumeRefs: new Set() })[0].composeSource?.service;
+    expect(at(["search"])).toBe("search");
+    expect(at()).toBe("job");
   });
   it("names the docker volume the way the service's compose project does", () => {
     expect(serviceVolumeName({ id: SVC_ID }, "search-data")).toBe(`tugra_${SVC_ID}_search-data`);

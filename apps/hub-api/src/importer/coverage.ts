@@ -33,7 +33,7 @@ export function buildCoverage(fleet: ForeignFleet, options: ImportOptions): Impo
     const a = analyzeService(svc);
     const r = a.result;
     if (!r) continue;
-    const entries: Entry[] = r.dropped.map((d) => ({ field: d.field, reason: d.reason, level: d.level }));
+    const entries: Entry[] = r.dropped.map((d) => ({ ...d }));
     for (const v of r.volumes) if (v.policy === "empty") entries.push({ field: `volume:${v.key}`, reason: "starts empty on the target (coordination state is rebuilt)", level: "info" });
     // R39/R53: a volume the import means to copy but the streamed lane cannot carry (its name or mount is unusable) is said so at plan time
     // an object store's volume is never streamed (the buckets move through Object migration): it is not "unusable", see the objectData row

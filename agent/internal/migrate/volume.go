@@ -95,7 +95,15 @@ func ResolveVolume(ctx context.Context, tg Target, override, dockerPath string, 
 		}
 		prefix = tg.ContainerPrefix
 	}
-	id, err := resolveContainerID(sourceRef, prefix, override, rows, tg.Dest.Type == "app-volume")
+	var id string
+	if tg.ComposeSource != nil && override == "" {
+		// Named by its labels, and by nothing else: no other rule may pick a container for it.
+		if id, err = resolveComposeMember(ctx, tg.ComposeSource, dockerPath, env); err != nil {
+			return nil, err
+		}
+	} else {
+		id, err = resolveContainerID(sourceRef, prefix, override, rows, tg.Dest.Type == "app-volume")
+	}
 	if err == ErrNotFound && override == "" && isServiceVolume(tg) {
 		// A Coolify SERVICE is a compose project named by its uuid (the sourceRef); its members are named `<member>-<uuid>`,
 		// so no container carries the bare uuid. The member that holds this volume is the one that mounts the target's path.

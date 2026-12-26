@@ -4,7 +4,8 @@ import React, { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ensureHubPublicUrl, hubPublicUrl } from "../../../lib/api";
 import { copyText } from "../../../lib/clipboard";
-import { claudeMcpAddCommand } from "../../../lib/mcp-command";
+import { claudeMcpAddCommand, cliLoginCommand } from "../../../lib/mcp-command";
+import type { TokenKind } from "./api-token-form";
 import { useT } from "../../../i18n/provider";
 import { useToast } from "../../../components/toast";
 import { useConfirm } from "../../../components/confirm";
@@ -12,14 +13,17 @@ import { Btn } from "../../../components/ui";
 
 /**
  * The one-time reveal of a fresh secret. It stays on screen until the user confirms; closing without having
- * copied asks first, because the hub never shows the token again. For the MCP preset it also offers the
- * ready-to-run `claude mcp add` command (which embeds the token, so copying it counts as saving it).
+ * copied asks first, because the hub never shows the token again. For the MCP and the one-project
+ * tokens it also offers the ready-to-run `claude mcp add` command (which embeds the token, so copying it counts as saving it), and for the
+ * latter the CLI sign-in (which asks for the token, so copying it does not).
  */
-export function ApiTokenReveal({ token, mcp, onDone }: { token: string; mcp: boolean; onDone: () => void }) {
+export function ApiTokenReveal({ token, kind, onDone }: { token: string; kind: TokenKind; onDone: () => void }) {
   const t = useT();
   const toast = useToast();
   const confirm = useConfirm();
-  const [copied, setCopied] = useState<"token" | "command" | null>(null);
+  const mcp = kind !== "custom";
+  const cli = kind === "project";
+  const [copied, setCopied] = useState<"token" | "command" | "cli" | null>(null);
   const [saved, setSaved] = useState(false);
   // The hub's public origin (the SPA's own origin can differ in the two-port quick start).
   const { data: origin, isFetched } = useQuery({ queryKey: ["hubPublicUrl"], queryFn: () => ensureHubPublicUrl(), enabled: mcp, staleTime: Infinity });
@@ -33,12 +37,13 @@ export function ApiTokenReveal({ token, mcp, onDone }: { token: string; mcp: boo
     setSaved(false);
   }, [token]);
 
-  const copy = async (what: "token" | "command") => {
-    const ok = await copyText(what === "token" ? token : command);
+  const login = cliLoginCommand(origin ?? hubPublicUrl());
+  const copy = async (what: "token" | "command" | "cli") => {
+    const ok = await copyText(what === "token" ? token : what === "cli" ? login : command);
     toast(ok ? t("common.copied") : t("common.copyFailed"), ok ? "success" : "error");
     if (ok) {
       setCopied(what);
-      setSaved(true);
+      if (what !== "cli") setSaved(true);
     }
   };
 
@@ -64,13 +69,26 @@ export function ApiTokenReveal({ token, mcp, onDone }: { token: string; mcp: boo
         </Btn>
       </div>
 
+      {cli && (
+        <div>
+          <div style={{ fontSize: 13, fontWeight: 600 }}>{t("settings.tokenCliTitle")}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6 }}>{t("settings.tokenCliHint")}</div>
+          <div style={box}>
+            <code className="mono" aria-label={t("settings.tokenCliLabel")} style={code}>{commandReady ? login : t("common.loading")}</code>
+            <Btn variant="ghost" disabled={!commandReady} onClick={() => void copy("cli")} aria-label={t("settings.tokenCopyCli")} style={{ minHeight: 44 }}>
+              {copied === "cli" ? t("settings.tokenCopied") : t("settings.tokenCopyCommand")}
+            </Btn>
+          </div>
+        </div>
+      )}
+
       {mcp && (
         <div>
           <div style={{ fontSize: 13, fontWeight: 600 }}>{t("settings.tokenMcpCommandTitle")}</div>
           <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6 }}>{t("settings.tokenMcpCommandHint")}</div>
           <div style={box}>
             <code className="mono" aria-label={t("settings.tokenMcpCommandLabel")} style={code}>{commandReady ? command : t("common.loading")}</code>
-            <Btn variant={copied === "command" ? "ghost" : "primary"} disabled={!commandReady} onClick={() => void copy("command")} style={{ minHeight: 44 }}>
+            <Btn variant="ghost" disabled={!commandReady} onClick={() => void copy("command")} style={{ minHeight: 44 }}>
               {copied === "command" ? t("settings.tokenCopied") : t("settings.tokenCopyCommand")}
             </Btn>
           </div>

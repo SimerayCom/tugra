@@ -1,5 +1,5 @@
 import type { AgentPlanAdditions, HostEvidence, HostLinkedBy, HostMatchStatus, PlacementKind, PlanTeam } from "@tugra/shared";
-import type { Unmapped } from "./reason";
+import type { Reasoned, Unmapped } from "./reason";
 /**
  * Neutral, source-agnostic description of what a competitor PaaS (Coolify/Dokploy/CapRover/Dokku) is
  * running, produced by an {@link ImportSource}'s `discover()`. Every adapter maps its own data model onto
@@ -332,9 +332,34 @@ export interface ForeignService {
   members?: ForeignServiceMember[];
   /** The source server's display name (display only). */
   serverName?: string;
+  /** The stack's published host ports are kept (its users reach it on them). Absent = they are dropped, as for a source that routes by domain. */
+  keepPorts?: true;
+  /** How the stack's containers are found on the source server: its compose project, and the Docker daemon it runs on. */
+  composeSource?: ComposeSource;
+  /** Volume key -> the docker volume that holds its data on the source. */
+  sourceVolumes?: Record<string, string>;
+  /** Volume key -> size at the source, when the source reports it. */
+  volumeBytes?: Record<string, number>;
+  /** Names of the variables the source keeps a value for: a literal moved out of the compose never takes one of them. */
+  envNames?: string[];
+  /** What the adapter changed or left out while it read the stack. Names and fixed reasons only. */
+  notes?: Array<Unmapped & { level: "warn" | "info" }>;
 }
 
 /** One compose service of a {@link ForeignService}. `name` IS the compose service key. */
+/** A stack that is a plain compose project on its server. `daemonId` tells two servers with a project of the same name apart. */
+export interface ComposeSource {
+  project: string;
+  daemonId?: string;
+}
+
+/** Something the source has that this import leaves behind, with the fixed reason. Shown before the start and in the final report. */
+export type NotMoved = {
+  kind: "environment" | "stack" | "container" | "volume" | "registry";
+  name: string;
+  serverRef?: string;
+} & Reasoned;
+
 export interface ForeignServiceMember {
   name: string;
   kind: "app" | "db";
@@ -382,6 +407,8 @@ export interface ForeignFleet {
   /** The source's project → environment tree (Dokploy). Optional — sources with no such tree (Coolify,
    *  local-docker) omit it and every resource lands in the single `input.environmentId`. */
   projects?: ForeignProject[];
+  /** What the source has and the import does not move (a source that lists everything it sees). NOT part of planHash. */
+  notMoved?: NotMoved[];
   warnings: string[];
   /** The `warnings` that are about specific items (an unhealthy app, a database's S3 backup), with the plan itemRefs they are about. Every text here is
    *  ALSO in `warnings`; a review narrowed to some servers keeps only the ones of the items it moves. Optional: a source without it has no scoped notes. */
@@ -430,6 +457,8 @@ export interface ImportPlan {
   totals: { apps: number; databases: number; volumes: number; blockers: number; services?: number };
   /** Source-level notices that are NOT per-item (e.g. "N compose-managed containers skipped"). Carried
    *  through from the discovered fleet so the review UI can show what the plan does NOT cover. */
+  /** What stays at the source, with a reason each ({@link ForeignFleet.notMoved}). Kept with the operation, so the report shows the reviewed list. NOT hashed. */
+  notMoved?: NotMoved[];
   warnings: string[];
   /** The notes of `warnings` that are about specific items, with the itemRefs they are about (additive; the review scopes the notes like the items). */
   scopedWarnings?: Array<{ text: string; itemRefs: string[] }>;
@@ -476,7 +505,7 @@ export interface ImportPreflight extends AgentPlanAdditions {
   databases: Array<{ name: string; /** The plan itemRef of the database (additive, outside planHash): a scoped preview keeps the rows of the items it keeps, whatever their names. */ itemRef?: string; engine: string; dataPlane: DbDataPlane; reason: string; /** The source's scheduled backups of this database (Coolify): not carried, recreate them in Tugra after the import. */ backup?: NonNullable<ForeignDb["backupSchedule"]> }>;
   /** Services (compose / one-click stacks) are discovered but NOT imported yet — surfaced here so they are
    *  never a silent drop on the review screen. */
-  services: Array<{ name: string; /** The plan itemRef of the stack (additive, outside planHash). */ itemRef?: string; /** The stack's members still on a floating tag, with the image the source writes and the concrete version the source's own member record shows for it (when it differs). Additive, outside planHash. */ floating?: Array<{ member: string; image: string; seen?: string }>; /** Every kept member that is not on a digest, with the image the source's compose writes for it (what an exact-image pin replaces). Additive, outside planHash. */ images?: Array<{ member: string; image: string }>; members: number; note: string; /** A MinIO object store: its data moves through Object migration. */ objectStore?: true; verdict?: "importable" | "partial" | "skipped"; hold?: boolean; volumes?: Array<{ key: string; dataPlane: string; /** Present for a host-path bind (it needs the bind-mount acknowledgement like an app's). */ origin?: "host-bind" }> }>;
+  services: Array<{ name: string; /** The plan itemRef of the stack (additive, outside planHash). */ itemRef?: string; /** The stack's members still on a floating tag, with the image the source writes and the concrete version the source's own member record shows for it (when it differs). Additive, outside planHash. */ floating?: Array<{ member: string; image: string; seen?: string }>; /** Every kept member that is not on a digest, with the image the source's compose writes for it (what an exact-image pin replaces). Additive, outside planHash. */ images?: Array<{ member: string; image: string }>; members: number; note: string; /** A MinIO object store: its data moves through Object migration. */ objectStore?: true; verdict?: "importable" | "partial" | "skipped"; hold?: boolean; volumes?: Array<{ key: string; dataPlane: string; /** Present for a host-path bind (it needs the bind-mount acknowledgement like an app's). */ origin?: "host-bind"; /** Size at the source, when the source reports it. */ bytes?: number }> }>;
   /** Number of apps that declare a volume whose DATA must be copied (config-only was the old behavior). */
   appsWithVolumeData: number;
   volumeDataNote?: string;

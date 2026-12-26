@@ -1,7 +1,8 @@
 import { analyzeService, ns } from "./import-planner";
-import { transformServiceCompose } from "./import-service-map";
+import { transformServiceCompose, type ServiceTransformResult } from "./import-service-map";
 import type { ForeignService, ServiceBundle } from "./foreign-fleet";
 import type { ServiceChoice } from "./dto";
+import { publishedPortsOf, type PreviewPort } from "./target-ports";
 import type { PrismaService } from "../prisma/prisma.service";
 
 /** Why the name a service would get is not free: an app of that name is already on the target team (`team`), or another item of this
@@ -25,9 +26,11 @@ export interface ServicePreview {
   env: { resolved: string[]; missing: string[]; secretsAvailable: boolean };
   domains: Array<{ service: string; hostname: string; port: number }>;
   domainHints: Array<{ service: string; port: number }>;
-  volumes: Array<{ key: string; origin: "named" | "host-bind"; policy: "copy" | "empty" | "skip"; dataPlane: string; mounts: Array<{ service: string; path: string }> }>;
+  volumes: Array<{ key: string; origin: "named" | "host-bind"; policy: "copy" | "empty" | "skip"; dataPlane: string; mounts: Array<{ service: string; path: string }>; /** Size at the source, when the source reports it. */ bytes?: number }>;
+  /** The host ports it publishes. `inUse`: something else on the chosen target server has that port already. */
+  ports: PreviewPort[];
   files: { needed: string[]; available: string[] };
-  notCarried: Array<{ field: string; reason: string; level: "warn" | "info" }>;
+  notCarried: ServiceTransformResult["dropped"];
   blockers: Array<{ code: string; message: string }>;
   floating: string[];
   pinned: string[];
@@ -78,7 +81,7 @@ export function buildServicePreview(svc: ForeignService, choice: ServiceChoice |
   const itemRef = ns("service", svc.serverRef, svc.sourceRef);
   const blockers = a.risks.filter((r) => r.level === "blocker").map((r) => ({ code: r.code, message: r.message }));
   if (!svc.composeFile) {
-    return { itemRef, name: choice?.name ?? svc.name, ...(svc.serverName ? { sourceServer: svc.serverName } : {}), verdict: "skipped", compat: "blocked", members: [], env: { resolved: [], missing: [], secretsAvailable: false }, domains: [], domainHints: [], volumes: [], files: { needed: [], available: [] }, notCarried: [], blockers, floating: [], pinned: [], hold: false };
+    return { itemRef, name: choice?.name ?? svc.name, ...(svc.serverName ? { sourceServer: svc.serverName } : {}), verdict: "skipped", compat: "blocked", members: [], env: { resolved: [], missing: [], secretsAvailable: false }, domains: [], domainHints: [], volumes: [], ports: [], files: { needed: [], available: [] }, notCarried: [], blockers, floating: [], pinned: [], hold: false };
   }
   const r = transformServiceCompose({ svc, raw: svc.composeFile, bundle: bundle ? { values: bundle.values, files: bundle.files } : undefined, choice });
   const kept = new Set(r.membersKept);
@@ -95,9 +98,10 @@ export function buildServicePreview(svc: ForeignService, choice: ServiceChoice |
     env: { resolved: Object.keys(r.env).sort(), missing: bundle ? r.missingEnv : r.unverifiedKeys, secretsAvailable: !!bundle },
     domains: r.domains,
     domainHints: r.domainHints,
-    volumes: r.volumes.map((v) => ({ key: v.key, origin: v.origin, policy: v.policy, dataPlane: v.dataPlane, mounts: v.mounts })),
+    volumes: r.volumes.map((v) => ({ key: v.key, origin: v.origin, policy: v.policy, dataPlane: v.dataPlane, mounts: v.mounts, ...(svc.volumeBytes?.[v.key] !== undefined ? { bytes: svc.volumeBytes[v.key] } : {}) })),
+    ports: choice?.skip ? [] : publishedPortsOf(r.compose, r.env),
     files: { needed: r.neededFiles, available: r.configMounts.map((m) => `${m.serviceName}:${m.target}`).sort() },
-    notCarried: r.dropped.map((d) => ({ field: d.field, reason: d.reason, level: d.level })),
+    notCarried: r.dropped.map((d) => ({ ...d })),
     blockers: [...blockers, ...(r.gate !== "ok" && blockers.length === 0 ? [{ code: "service.gate", message: `refused by the safety gate (${r.gate.code})` }] : [])],
     floating: r.floating,
     pinned: r.pinned,

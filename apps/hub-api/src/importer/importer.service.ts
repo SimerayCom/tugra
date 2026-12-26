@@ -24,6 +24,7 @@ import { isRemoteSourceKind, type ImportConnectAgentInput, type ImportHostLinkIn
 import { mapLimit } from "./sources/map-limit";
 import { validateServiceChoices } from "./service-choices";
 import { buildServicePreview, serviceNameClashes, type ServicePreview } from "./service-preview";
+import { markPorts, portsInUse } from "./target-ports";
 import { ImportMappingService, type MappingSession } from "./import-mapping.service";
 import type { ResolvedMapping } from "./import-mapping";
 import { baseUrlHost, matchTugraServer, type MatchCandidate, type TugraMatch } from "./server-match";
@@ -564,7 +565,8 @@ export class ImporterService {
       const plan = planImport(fleet, { sourceKind: session.sourceKind });
       const choices = validateServiceChoices(fleet, plan.items, input.choices);
       const services = fleet.services.filter((s) => !only || only.has(ns("service", s.serverRef, s.sourceRef))).sort((a, b) => (ns("service", a.serverRef, a.sourceRef) < ns("service", b.serverRef, b.sourceRef) ? -1 : 1));
-      const clashes = await serviceNameClashes(this.prisma, { sessionTeamId: session.teamId, callerTeamIds: await this.teamIdsOf(userId), services, choices, importAppNames: fleet.apps.map((a) => a.name) });
+      const callerTeamIds = await this.teamIdsOf(userId);
+      const clashes = await serviceNameClashes(this.prisma, { sessionTeamId: session.teamId, callerTeamIds, services, choices, importAppNames: fleet.apps.map((a) => a.name) });
       const cards = await mapLimit(services, 4, async (svc) => {
         let bundle;
         try {
@@ -577,6 +579,13 @@ export class ImporterService {
         return buildServicePreview(svc, choices[ns("service", svc.serverRef, svc.sourceRef)], bundle, clashes.get(ns("service", svc.serverRef, svc.sourceRef)));
       });
       await this.prisma.importSession.update({ where: { id: session.id }, data: { lastUsedAt: new Date() } });
+      const targetOf = (c: ServicePreview): string | undefined => choices[c.itemRef]?.targetServerId;
+      const withPorts = cards.filter((c) => c.ports.length > 0 && targetOf(c));
+      const used = await portsInUse(this.prisma, [...new Set(withPorts.map((c) => targetOf(c)!))], callerTeamIds);
+      for (const c of withPorts) {
+        const others = withPorts.filter((o) => o !== c && targetOf(o) === targetOf(c)).flatMap((o) => o.ports.map((p) => ({ ...p, name: o.name })));
+        c.ports = markPorts(c.ports, [...(used.get(targetOf(c)!) ?? []), ...others]);
+      }
       return { services: cards };
     } finally {
       await source.close();

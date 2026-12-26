@@ -36,7 +36,7 @@ printed. `cert rm` asks you to type the app name (or pass `--yes`) and needs the
 
 Step by step in the panel: [Move from Coolify](move-from-coolify.md), [Move from Dokploy](move-from-dokploy.md).
 
-(CapRover imports run from the web wizard, MCP or the REST API: see [Move from CapRover](move-from-caprover.md).)
+(CapRover and Portainer imports run from the web wizard, MCP or the REST API: see [Move from CapRover](move-from-caprover.md) and [Move from Portainer](move-from-portainer.md).)
 
 Two groups under `tugra import` cover a migration (procedure:
 [guided migration runbook](runbooks/guided-migration.md), [Coolify migration](coolify-migration.md)):

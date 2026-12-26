@@ -2,7 +2,7 @@ import type { ImportPlan, ImportRemoteKind } from "./types";
 import { type ScopeSelection, emptySelection, hostTugra, inPlaceBlock, sourceHostRows, sourceProjectRows } from "./import-scope";
 
 /**
- * What a page that sends the user to the import knows already: which source (Coolify, Dokploy or CapRover), where it lives, and optionally a
+ * What a page that sends the user to the import knows already: which source (Coolify, Dokploy, CapRover or Portainer), where it lives, and optionally a
  * source server or project to start from. It travels through same-tab storage, never the URL, so a crafted link cannot aim the
  * import at someone else's host. It never holds a token.
  */
@@ -48,7 +48,7 @@ export function parseImportFocus(raw: string | null): ImportFocus | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
   const out: ImportFocus = {};
-  if (o.kind === "coolify" || o.kind === "dokploy" || o.kind === "caprover") out.kind = o.kind;
+  if (o.kind === "coolify" || o.kind === "dokploy" || o.kind === "caprover" || o.kind === "portainer") out.kind = o.kind;
   if (typeof o.address === "string" && URL_RE.test(o.address) && o.address.length <= 300) out.address = o.address;
   const fromServerName = short(o.fromServerName);
   if (fromServerName) out.fromServerName = fromServerName;

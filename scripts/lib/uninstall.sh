@@ -79,6 +79,8 @@ tugra_uninstall() {
     for v in $(_un_stack_volumes); do docker volume rm "$v" >/dev/null 2>&1 || rc=1; done
     rm -f "$ENV_FILE" 2>/dev/null || rc=1
   fi
+  # On a server made from an image (lib/image.sh): its first start must not install Tugra again.
+  if [ -e "${UNINSTALL_FS_ROOT:-}/var/lib/tugra/first-boot.started" ]; then : > "${UNINSTALL_FS_ROOT:-}/var/lib/tugra/first-boot.done" || rc=1; fi
   if [ "$rc" -eq 0 ]; then printf 'Tugra was removed from this host.\n'; else printf 'Tugra was removed in part: some items could not be removed (see the plan above).\n' >&2; fi
   return "$rc"
 }

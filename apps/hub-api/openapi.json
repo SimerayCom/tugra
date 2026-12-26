@@ -53232,7 +53232,8 @@
                     "enum": [
                       "coolify",
                       "dokploy",
-                      "caprover"
+                      "caprover",
+                      "portainer"
                     ]
                   },
                   "teamId": {
@@ -53455,7 +53456,8 @@
                     "enum": [
                       "coolify",
                       "dokploy",
-                      "caprover"
+                      "caprover",
+                      "portainer"
                     ]
                   },
                   "teamId": {
@@ -53665,6 +53667,35 @@
                       "sessionId"
                     ],
                     "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "sourceKind": {
+                        "type": "string",
+                        "enum": [
+                          "portainer"
+                        ]
+                      },
+                      "sessionId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dbDataModes": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "enum": [
+                            "volume"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "sourceKind",
+                      "sessionId"
+                    ],
+                    "additionalProperties": false
                   }
                 ]
               }
@@ -53756,7 +53787,8 @@
                     "enum": [
                       "coolify",
                       "dokploy",
-                      "caprover"
+                      "caprover",
+                      "portainer"
                     ]
                   },
                   "choices": {
@@ -53987,7 +54019,8 @@
                     "enum": [
                       "coolify",
                       "dokploy",
-                      "caprover"
+                      "caprover",
+                      "portainer"
                     ]
                   },
                   "opId": {
@@ -54093,7 +54126,8 @@
                     "enum": [
                       "coolify",
                       "dokploy",
-                      "caprover"
+                      "caprover",
+                      "portainer"
                     ]
                   },
                   "opId": {
@@ -54469,7 +54503,8 @@
                                 "enum": [
                                   "coolify",
                                   "dokploy",
-                                  "caprover"
+                                  "caprover",
+                                  "portainer"
                                 ]
                               },
                               "scopeKey": {
@@ -54808,7 +54843,8 @@
                                 "enum": [
                                   "coolify",
                                   "dokploy",
-                                  "caprover"
+                                  "caprover",
+                                  "portainer"
                                 ]
                               },
                               "scopeKey": {
@@ -55147,7 +55183,348 @@
                                 "enum": [
                                   "coolify",
                                   "dokploy",
-                                  "caprover"
+                                  "caprover",
+                                  "portainer"
+                                ]
+                              },
+                              "scopeKey": {
+                                "type": "string",
+                                "maxLength": 64
+                              }
+                            },
+                            "required": [
+                              "sourceKind"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "include": {
+                                  "type": "boolean"
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "maxLength": 400
+                                },
+                                "project": {
+                                  "type": "string",
+                                  "maxLength": 400
+                                },
+                                "environment": {
+                                  "type": "string",
+                                  "maxLength": 400
+                                },
+                                "containerAlias": {
+                                  "nullable": true,
+                                  "type": "string",
+                                  "maxLength": 64
+                                },
+                                "dbIdentifier": {
+                                  "type": "string",
+                                  "maxLength": 63
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "default": {}
+                          },
+                          "projects": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string",
+                                  "maxLength": 400
+                                },
+                                "environments": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string",
+                                    "maxLength": 400
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "default": {}
+                          },
+                          "gitSources": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string",
+                                  "maxLength": 400
+                                }
+                              },
+                              "required": [
+                                "name"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "default": {}
+                          },
+                          "acks": {
+                            "default": [],
+                            "maxItems": 5000,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 340
+                            }
+                          }
+                        },
+                        "required": [
+                          "version"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "mappingHash": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{32}$"
+                      },
+                      "reconcile": {
+                        "type": "boolean"
+                      },
+                      "ignoreStoredMapping": {
+                        "type": "boolean"
+                      },
+                      "saveMapping": {
+                        "type": "boolean"
+                      },
+                      "dbDataModes": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "enum": [
+                            "volume"
+                          ]
+                        }
+                      },
+                      "serverMap": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        }
+                      }
+                    },
+                    "required": [
+                      "sourceKind",
+                      "sessionId",
+                      "targetServerId",
+                      "planHash"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "sourceKind": {
+                        "type": "string",
+                        "enum": [
+                          "portainer"
+                        ]
+                      },
+                      "sessionId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "targetServerId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "environmentId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "planHash": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{32}$"
+                      },
+                      "acks": {
+                        "maxItems": 2000,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "app.env.unresolved",
+                                "app.env.key.invalid"
+                              ]
+                            },
+                            "itemRef": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 300
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "serviceChoices": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "skip": {
+                              "type": "boolean"
+                            },
+                            "name": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$"
+                            },
+                            "environmentId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "targetServerId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "serviceDomains": {
+                              "maxItems": 20,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "service": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+                                  },
+                                  "hostname": {
+                                    "type": "string",
+                                    "maxLength": 253,
+                                    "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+                                  },
+                                  "port": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 65535
+                                  }
+                                },
+                                "required": [
+                                  "service",
+                                  "hostname",
+                                  "port"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "hostnameMap": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string",
+                                "maxLength": 253,
+                                "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+                              }
+                            },
+                            "volumes": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "policy": {
+                                    "type": "string",
+                                    "enum": [
+                                      "copy",
+                                      "empty",
+                                      "skip"
+                                    ]
+                                  },
+                                  "owner": {
+                                    "type": "object",
+                                    "properties": {
+                                      "uid": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 65535
+                                      },
+                                      "gid": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 65535
+                                      }
+                                    },
+                                    "required": [
+                                      "uid",
+                                      "gid"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "policy"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "dropMembers": {
+                              "maxItems": 32,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+                              }
+                            },
+                            "pinImages": {
+                              "type": "boolean"
+                            },
+                            "pins": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string",
+                                "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9.-]{0,100}:[0-9]{1,5}\\/)?[A-Za-z0-9][A-Za-z0-9._/-]{0,200}(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?$"
+                              }
+                            },
+                            "privateNetwork": {
+                              "type": "boolean"
+                            },
+                            "hold": {
+                              "type": "boolean"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "imagePins": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "maxLength": 300,
+                          "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9.-]{0,100}:[0-9]{1,5}\\/)?[A-Za-z0-9][A-Za-z0-9._/-]{0,200}(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?$"
+                        }
+                      },
+                      "mapping": {
+                        "type": "object",
+                        "properties": {
+                          "version": {
+                            "type": "number",
+                            "enum": [
+                              1
+                            ]
+                          },
+                          "scope": {
+                            "type": "object",
+                            "properties": {
+                              "sourceKind": {
+                                "type": "string",
+                                "enum": [
+                                  "coolify",
+                                  "dokploy",
+                                  "caprover",
+                                  "portainer"
                                 ]
                               },
                               "scopeKey": {
@@ -55579,7 +55956,8 @@
                     "enum": [
                       "coolify",
                       "dokploy",
-                      "caprover"
+                      "caprover",
+                      "portainer"
                     ]
                   },
                   "planHash": {
@@ -55656,7 +56034,8 @@
                             "enum": [
                               "coolify",
                               "dokploy",
-                              "caprover"
+                              "caprover",
+                              "portainer"
                             ]
                           },
                           "scopeKey": {
@@ -56272,7 +56651,8 @@
                             "enum": [
                               "coolify",
                               "dokploy",
-                              "caprover"
+                              "caprover",
+                              "portainer"
                             ]
                           },
                           "scopeKey": {
@@ -63326,6 +63706,9 @@
                       "canWrite": {
                         "type": "boolean"
                       },
+                      "canReadLogs": {
+                        "type": "boolean"
+                      },
                       "iconUpdatedAt": {
                         "nullable": true,
                         "type": "string",
@@ -63348,6 +63731,7 @@
                       "environments",
                       "role",
                       "canWrite",
+                      "canReadLogs",
                       "iconUpdatedAt",
                       "color",
                       "createdAt"
@@ -63608,6 +63992,9 @@
                     "canWrite": {
                       "type": "boolean"
                     },
+                    "canReadLogs": {
+                      "type": "boolean"
+                    },
                     "iconUpdatedAt": {
                       "nullable": true,
                       "type": "string",
@@ -63630,6 +64017,7 @@
                     "environments",
                     "role",
                     "canWrite",
+                    "canReadLogs",
                     "iconUpdatedAt",
                     "color",
                     "createdAt"
@@ -64276,6 +64664,9 @@
                     "canWrite": {
                       "type": "boolean"
                     },
+                    "canReadLogs": {
+                      "type": "boolean"
+                    },
                     "iconUpdatedAt": {
                       "nullable": true,
                       "type": "string",
@@ -64298,6 +64689,7 @@
                     "environments",
                     "role",
                     "canWrite",
+                    "canReadLogs",
                     "iconUpdatedAt",
                     "color",
                     "createdAt"
@@ -64571,6 +64963,9 @@
                     "canWrite": {
                       "type": "boolean"
                     },
+                    "canReadLogs": {
+                      "type": "boolean"
+                    },
                     "iconUpdatedAt": {
                       "nullable": true,
                       "type": "string",
@@ -64593,6 +64988,7 @@
                     "environments",
                     "role",
                     "canWrite",
+                    "canReadLogs",
                     "iconUpdatedAt",
                     "color",
                     "createdAt"
@@ -64953,6 +65349,9 @@
                     "canWrite": {
                       "type": "boolean"
                     },
+                    "canReadLogs": {
+                      "type": "boolean"
+                    },
                     "iconUpdatedAt": {
                       "nullable": true,
                       "type": "string",
@@ -64975,6 +65374,7 @@
                     "environments",
                     "role",
                     "canWrite",
+                    "canReadLogs",
                     "iconUpdatedAt",
                     "color",
                     "createdAt"
@@ -65630,6 +66030,9 @@
                     "canWrite": {
                       "type": "boolean"
                     },
+                    "canReadLogs": {
+                      "type": "boolean"
+                    },
                     "iconUpdatedAt": {
                       "nullable": true,
                       "type": "string",
@@ -65652,6 +66055,7 @@
                     "environments",
                     "role",
                     "canWrite",
+                    "canReadLogs",
                     "iconUpdatedAt",
                     "color",
                     "createdAt"
@@ -82379,7 +82783,8 @@
                             "enum": [
                               "coolify",
                               "dokploy",
-                              "caprover"
+                              "caprover",
+                              "portainer"
                             ]
                           },
                           "scopeKey": {
@@ -111446,6 +111851,491 @@
         ]
       }
     },
+    "/api/v1/apps/{id}/domains/diagnose": {
+      "post": {
+        "operationId": "DomainDiagnosisController_diagnose",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "hostname": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 253
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "hostname": {
+                      "type": "string"
+                    },
+                    "hostnames": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "checkedAt": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "partial",
+                        "failed"
+                      ]
+                    },
+                    "failedStep": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "record",
+                        "target",
+                        "proxy",
+                        "port80",
+                        "port443",
+                        "route",
+                        "app",
+                        "certificate"
+                      ]
+                    },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string",
+                            "enum": [
+                              "record",
+                              "target",
+                              "proxy",
+                              "port80",
+                              "port443",
+                              "route",
+                              "app",
+                              "certificate"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "info",
+                              "warning",
+                              "failed",
+                              "unknown",
+                              "waiting",
+                              "skipped"
+                            ]
+                          },
+                          "code": {
+                            "type": "string",
+                            "enum": [
+                              "waiting",
+                              "found",
+                              "no_record",
+                              "dns_unreadable",
+                              "points_here",
+                              "elsewhere",
+                              "partly_elsewhere",
+                              "ipv6_elsewhere",
+                              "proxied_elsewhere",
+                              "behind_proxy",
+                              "server_address_unknown",
+                              "tunnel",
+                              "tunnel_missing",
+                              "no_proxy",
+                              "cloudflare",
+                              "open",
+                              "closed",
+                              "proxy_cannot_connect",
+                              "proxy_answers_first",
+                              "own_server",
+                              "private_address",
+                              "http_only",
+                              "routed",
+                              "no_route",
+                              "app_not_running",
+                              "locked_to_cloudflare",
+                              "tunnel_down",
+                              "no_answer",
+                              "answers",
+                              "app_down",
+                              "app_error",
+                              "redirect_loop",
+                              "valid",
+                              "expiring",
+                              "not_issued",
+                              "wrong_host",
+                              "expired",
+                              "untrusted",
+                              "certificate_unread",
+                              "origin_certificate_needed",
+                              "full_strict_mismatch"
+                            ]
+                          },
+                          "expected": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "found": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "status",
+                          "code",
+                          "expected",
+                          "found"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "special": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "cloudflare_proxy",
+                        "origin_certificate",
+                        "full_strict",
+                        "no_dns_token"
+                      ]
+                    },
+                    "sslMode": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "certificate": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "issuer": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "validTo": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "daysRemaining": {
+                          "nullable": true,
+                          "type": "number"
+                        },
+                        "names": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "issuer",
+                        "validTo",
+                        "daysRemaining",
+                        "names"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "records": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "A",
+                              "AAAA"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "canRetryCertificate": {
+                      "type": "boolean"
+                    },
+                    "nextAttemptAt": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "hostname",
+                    "hostnames",
+                    "checkedAt",
+                    "result",
+                    "failedStep",
+                    "steps",
+                    "special",
+                    "sslMode",
+                    "certificate",
+                    "records",
+                    "canRetryCertificate",
+                    "nextAttemptAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/domains/retry-certificate": {
+      "post": {
+        "operationId": "DomainDiagnosisController_retry",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "hostname": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 253
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "issued",
+                        "asked",
+                        "waiting"
+                      ]
+                    },
+                    "reason": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "dns",
+                        "proxy",
+                        "limit",
+                        "server_offline"
+                      ]
+                    },
+                    "nextAttemptAt": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "reason",
+                    "nextAttemptAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/v1/api-tokens": {
       "get": {
         "operationId": "ApiTokensController_list",
@@ -111510,6 +112400,24 @@
                           "email"
                         ],
                         "additionalProperties": false
+                      },
+                      "project": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "required": [
@@ -111520,7 +112428,8 @@
                       "expiresAt",
                       "lastUsedAt",
                       "createdAt",
-                      "createdBy"
+                      "createdBy",
+                      "project"
                     ],
                     "additionalProperties": false
                   }
@@ -111617,6 +112526,11 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3650
+                  },
+                  "projectId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
                   }
                 },
                 "required": [
@@ -111691,6 +112605,24 @@
                             "email"
                           ],
                           "additionalProperties": false
+                        },
+                        "project": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "nullable": true,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -111701,7 +112633,8 @@
                         "expiresAt",
                         "lastUsedAt",
                         "createdAt",
-                        "createdBy"
+                        "createdBy",
+                        "project"
                       ],
                       "additionalProperties": false
                     }
@@ -112003,6 +112936,24 @@
                         "email"
                       ],
                       "additionalProperties": false
+                    },
+                    "project": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "nullable": true,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -112013,7 +112964,8 @@
                     "expiresAt",
                     "lastUsedAt",
                     "createdAt",
-                    "createdBy"
+                    "createdBy",
+                    "project"
                   ],
                   "additionalProperties": false
                 }
@@ -112244,6 +113196,24 @@
                             "email"
                           ],
                           "additionalProperties": false
+                        },
+                        "project": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "nullable": true,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -112254,7 +113224,8 @@
                         "expiresAt",
                         "lastUsedAt",
                         "createdAt",
-                        "createdBy"
+                        "createdBy",
+                        "project"
                       ],
                       "additionalProperties": false
                     }

@@ -177,6 +177,10 @@ model ApiToken {
   tokenHash  String        @unique
   prefix     String
   scopes     String[]      @default(["read"]) // read | write | deploy | admin | read:secrets
+  // A token limited to one project: its grants are here and `scopes` is empty, and its hash is made differently, so a hub that does not know
+  // these columns refuses it. No relation on purpose: when the project goes, the limit has to stay.
+  projectId     String?
+  projectScopes String[] @default([])
   expiresAt  DateTime?
   expiryWarnedDays Int? // the nearest expiry threshold (days) already warned about; null = none
   lastUsedAt DateTime?

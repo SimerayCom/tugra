@@ -107,7 +107,9 @@ import type {
   DbEngine,
   ArchivedDeployment,
   Deployment,
+  DomainDiagnosis,
   DomainView,
+  RetryCertificateResult,
   Heartbeat,
   KumaApplyResult,
   KumaContainer,
@@ -2729,6 +2731,12 @@ export const api = {
   listDomains() {
     return apiFetch<DomainView[]>("/apps/domains");
   },
+  diagnoseDomain(id: string, hostname?: string) {
+    return apiFetch<DomainDiagnosis>(`/apps/${id}/domains/diagnose`, { method: "POST", body: JSON.stringify(hostname ? { hostname } : {}) });
+  },
+  retryDomainCertificate(id: string, hostname: string) {
+    return apiFetch<RetryCertificateResult>(`/apps/${id}/domains/retry-certificate`, { method: "POST", body: JSON.stringify({ hostname }) });
+  },
   setAppDomain(id: string, domain: string | null) {
     return apiFetch<{ ok: true }>(`/apps/${id}/domain`, {
       method: "PUT",
@@ -3043,10 +3051,10 @@ export const api = {
   listApiTokens() {
     return apiFetch<ApiToken[]>("/api-tokens");
   },
-  createApiToken(name: string, scopes: ApiTokenScope[], expiresInDays?: number) {
+  createApiToken(name: string, scopes: ApiTokenScope[], expiresInDays?: number, projectId?: string) {
     return apiFetch<{ token: string; view: ApiToken }>("/api-tokens", {
       method: "POST",
-      body: JSON.stringify({ name, scopes, expiresInDays }),
+      body: JSON.stringify({ name, scopes, expiresInDays, projectId }),
     });
   },
   listApiTokenUsage(id: string) {

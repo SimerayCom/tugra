@@ -8,3 +8,8 @@ export function mcpUrl(hubOrigin: string): string {
 export function claudeMcpAddCommand(hubOrigin: string, token: string, serverName = "tugra"): string {
   return `claude mcp add --transport http ${serverName} ${mcpUrl(hubOrigin)} --header "Authorization: Bearer ${token}"`;
 }
+
+/** Signs the CLI in to this hub. Without the token on purpose: the CLI asks for it, so it stays out of the shell history. */
+export function cliLoginCommand(hubOrigin: string): string {
+  return `tugra login --hub ${hubOrigin.replace(/\/+$/, "")}`;
+}

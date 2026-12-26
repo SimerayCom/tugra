@@ -10,6 +10,7 @@ import { OobController } from "../cloud/oob.controller";
 import { ServersController } from "../servers/servers.controller";
 import { TestProfilesController, TestRunsController, TestWorkersController } from "../test-runs/test-runs.controller";
 import { ApplicationsController } from "../applications/applications.controller";
+import { DomainDiagnosisController } from "../dns/domain-diagnosis.controller";
 
 /**
  * The token-scope matrix of the routes that run code on a host, destroy data, spend money or hand out a secret. A personal access token
@@ -47,6 +48,8 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["live build logs stay raw-only", ApplicationsController, "streamLogs", ["read:secrets"]],
   ["AI analysis of a build log stays raw-only", ApplicationsController, "analyzeDeployment", ["write", "read:secrets"]],
   ["live container logs stay raw-only", ApplicationsController, "streamContainerLogs", ["read:secrets"]],
+  ["follow a domain step by step (changes nothing)", DomainDiagnosisController, "diagnose", ["read"]],
+  ["ask for a domain's certificate again", DomainDiagnosisController, "retry", ["write"]],
   ["start a test run of a profile", TestRunsController, "submit", ["tests"]],
   ["cancel a test run", TestRunsController, "cancel", ["tests"]],
   ["what a test run printed (masked)", TestRunsController, "results", ["read:logs"]],

@@ -1755,7 +1755,9 @@ export interface ImportServicePreview {
   env: { resolved: string[]; missing: string[]; secretsAvailable: boolean };
   domains: Array<{ service: string; hostname: string; port: number }>;
   domainHints: Array<{ service: string; port: number }>;
-  volumes: Array<{ key: string; origin: "named" | "host-bind"; policy: "copy" | "empty" | "skip"; dataPlane: string; mounts: Array<{ service: string; path: string }> }>;
+  volumes: Array<{ key: string; origin: "named" | "host-bind"; policy: "copy" | "empty" | "skip"; dataPlane: string; mounts: Array<{ service: string; path: string }>; /** Size at the source, where it says. */ bytes?: number }>;
+  /** The host ports it publishes; `inUse`: something on the chosen target server has the port already. Absent on an older hub. */
+  ports?: Array<{ service: string; hostPort: number; hostPortEnd?: number; protocol: "tcp" | "udp"; inUse?: true; usedBy?: string }>;
   files: { needed: string[]; available: string[] };
   notCarried: ImportCoverageEntry[];
   blockers: Array<{ code: string; message: string }>;
@@ -1774,7 +1776,7 @@ export interface ImportChecklistItem {
 /** An applied service task's secret-free summary. */
 export interface ImportServiceTaskView {
   members: string[];
-  dropped: Array<{ field: string; reason: string }>;
+  dropped: Array<{ field: string; reason: string; reasonCode?: string; reasonParams?: Record<string, string | number> }>;
   configMounts: number;
   serviceDomains: { applied: number; unmapped: Array<{ field: string; reason: string }> };
   privateNetwork?: { network: string; alias: string };
@@ -1784,7 +1786,7 @@ export interface ImportServiceTaskView {
   steps: Array<{ name: string; status: string }>;
 }
 /** The remote PaaS sources the wizard can connect to (local-docker adoption has its own UI on a server's page). */
-export type ImportRemoteKind = "coolify" | "dokploy" | "caprover";
+export type ImportRemoteKind = "coolify" | "dokploy" | "caprover" | "portainer";
 /** One field present on the source that Tugra does not carry: a field NAME + a fixed reason, never a value. */
 export interface ImportCoverageEntry {
   field: string;
@@ -1862,7 +1864,7 @@ export interface ImportTugraMatch {
 }
 export interface ImportPreflight {
   databases: Array<{ name: string; /** The plan itemRef of the database: a scoped preview keeps the rows of the items it keeps, whatever their names. */ itemRef?: string; engine: string; dataPlane: DbDataPlane; reason: string; backup?: { schedules?: number; s3?: boolean; interval?: string; targets?: string[] } }>;
-  services: Array<{ name: string; /** The plan itemRef of the stack. */ itemRef?: string; members: number; note: string; objectStore?: true; verdict?: ImportServiceVerdict; hold?: boolean; volumes?: Array<{ key: string; dataPlane: string; origin?: "host-bind" }> }>;
+  services: Array<{ name: string; /** The plan itemRef of the stack. */ itemRef?: string; members: number; note: string; objectStore?: true; verdict?: ImportServiceVerdict; hold?: boolean; volumes?: Array<{ key: string; dataPlane: string; origin?: "host-bind"; /** Size at the source, where it says. */ bytes?: number }> }>;
   appsWithVolumeData: number;
   volumeDataNote?: string;
   volumes?: Array<{ app: string; /** The plan itemRef of the app that owns the volume. */ itemRef?: string; mountPath: string; type?: "named" | "bind"; dataPlane: "hub-staged" | "manual-large" | "manual" | "unknown-size" | "stream"; reason: string; fidelity?: string }>;
@@ -1894,12 +1896,23 @@ export interface ImportPreflight {
   /** Apps already failing at the source (exited, unhealthy, crash-looping): they migrate as they are. */
   sourceHealth?: Array<{ itemRef: string; name: string; health: "unhealthy" | "unknown" | "exited"; status?: string; restartCount: number | null }>;
 }
+/** Something the source has that the import leaves behind (a Swarm stack, a container outside any stack, a registry login), with the reason. */
+export interface ImportNotMoved {
+  kind: "environment" | "stack" | "container" | "volume" | "registry";
+  name: string;
+  serverRef?: string;
+  reason: string;
+  reasonCode?: string;
+  reasonParams?: Record<string, string | number>;
+}
 export interface ImportPlan {
   sourceKind: string;
   mode: "copy" | "takeover";
   items: ImportPlanItem[];
   totals: { apps: number; databases: number; volumes: number; blockers: number; services?: number };
   warnings: string[];
+  /** What stays at the source (additive, outside planHash). Absent for a source that does not list it, and on an older hub. */
+  notMoved?: ImportNotMoved[];
   /** The notes of `warnings` that are about specific items, with the itemRefs they are about (additive, outside planHash). Absent on an older hub. */
   scopedWarnings?: Array<{ text: string; itemRefs: string[] }>;
   planHash: string;
@@ -2341,6 +2354,8 @@ export interface Project {
   variableCount?: number;
   role: Role;
   canWrite: boolean;
+  /** The caller may read the logs of the apps in it; absent from a hub of an earlier version. */
+  canReadLogs?: boolean;
   iconUpdatedAt: string | null;
   color?: string | null;
   createdAt: string;
@@ -2351,6 +2366,28 @@ export interface EmptyDefaultProject {
   id: string;
   teamId: string;
   createdAt: string;
+}
+
+export type DiagnosisStatus = "ok" | "info" | "warning" | "failed" | "unknown" | "waiting" | "skipped";
+/** A request for one of an app's domains, followed step by step. */
+export interface DomainDiagnosis {
+  hostname: string;
+  hostnames: string[];
+  checkedAt: string;
+  result: "ok" | "partial" | "failed";
+  failedStep: string | null;
+  steps: Array<{ key: string; status: DiagnosisStatus; code: string; expected: string[]; found: string[] }>;
+  special: "cloudflare_proxy" | "origin_certificate" | "full_strict" | "no_dns_token" | null;
+  sslMode: string | null;
+  certificate: { issuer: string | null; validTo: string | null; daysRemaining: number | null; names: string[] } | null;
+  records: Array<{ type: "A" | "AAAA"; name: string; content: string }>;
+  canRetryCertificate: boolean;
+  nextAttemptAt: string | null;
+}
+export interface RetryCertificateResult {
+  state: "issued" | "asked" | "waiting";
+  reason: "dns" | "proxy" | "limit" | "server_offline" | null;
+  nextAttemptAt: string | null;
 }
 
 export interface DomainView {
@@ -2957,6 +2994,8 @@ export interface ApiToken {
   createdAt: string;
   /** The user who minted it (tokens are personal). Null only if the owner row is unavailable. */
   createdBy?: { id: string; name: string | null; email: string } | null;
+  /** Set: the token reads this one project only. `name` is null once the project was deleted (the token then opens nothing). */
+  project?: { id: string; name: string | null } | null;
 }
 
 /** One entry of a token's bounded recent-use history (never contains the token). */

@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { MIGRATION_RUNS_FACADE, type MigrationRunsFacade } from "../migration-runs/core/run-contract";
 import { AuditService } from "../audit/audit.service";
+import { projectTokenView } from "../api-tokens/project-token";
 import { canReadSecrets, scopeSatisfies } from "../api-tokens/scopes";
 import { ApplicationsService } from "../applications/applications.service";
 import { AppDatabaseLinksService } from "../applications/app-database-links.service";
@@ -33,6 +34,14 @@ export interface McpAuthCtx {
   userId: string;
   scopes: string[];
   tokenId?: string;
+  /** The token is limited to one project: only the tools opened to it exist. */
+  projectToken?: boolean;
+}
+
+/** Whether the tool exists for this caller: a project token has only the ones opened to it, and the log tools only with its log permission. */
+function usable(ctx: McpAuthCtx, tool: McpTool): boolean {
+  if (!ctx.projectToken) return true;
+  return !!tool.projectToken && (!tool.projectToken.logs || scopeSatisfies(ctx.scopes, "read:logs"));
 }
 
 interface JsonRpcRequest {
@@ -109,14 +118,14 @@ export class McpService {
         // #8: only advertise tools the token's scopes actually satisfy (scope-based visibility).
         return this.result(id, {
           tools: this.tools
-            .filter((t) => scopeSatisfies(ctx.scopes, t.scope))
+            .filter((t) => usable(ctx, t) && scopeSatisfies(ctx.scopes, t.scope))
             .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
         });
 
       case "tools/call": {
         const name = params?.name;
         const tool = this.tools.find((t) => t.name === name);
-        if (!tool) return this.error(id, -32602, `Unknown tool: ${name}`);
+        if (!tool || !usable(ctx, tool)) return this.error(id, -32602, `Unknown tool: ${name}`);
         // Enforce the tool's scope even if the client called it without it appearing in tools/list.
         if (!scopeSatisfies(ctx.scopes, tool.scope)) {
           return this.error(id, -32001, `Insufficient scope for tool: ${name} (requires ${tool.scope})`);
@@ -127,7 +136,8 @@ export class McpService {
         const auditArgs = this.redactArgs(args, tool.sensitiveArgs);
         const sanitizeOpts = { maskCredentials: !canReadSecrets(ctx.scopes) };
         try {
-          const data = await tool.execute(this.deps, ctx.userId, args, { scopes: ctx.scopes });
+          const answer = await tool.execute(this.deps, ctx.userId, args, { scopes: ctx.scopes });
+          const data = ctx.projectToken ? projectTokenView(answer, tool.projectToken?.view) : answer;
           const sanitized = sanitizeToolResult(data, sanitizeOpts);
           this.auditCall(ctx, name!, auditArgs, "ok");
           return this.result(id, { content: [{ type: "text", text: JSON.stringify(sanitized) }] });

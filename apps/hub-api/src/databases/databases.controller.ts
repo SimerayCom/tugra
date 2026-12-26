@@ -14,6 +14,7 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { parseDate, str } from "../audit/audit.controller";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
+import { ProjectTokenAccess } from "../api-tokens/project-token";
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { RedactSecretsInterceptor } from "../api-tokens/redact-secrets.interceptor";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
@@ -59,6 +60,7 @@ export class DatabasesController {
   constructor(private readonly databases: DatabasesService) {}
 
   @Get()
+  @ProjectTokenAccess({ view: "database" })
   @ApiZodResponse(DatabaseViewSchema, { isArray: true })
   @Paginated()
   list(@CurrentUser() user: AuthUser, @Query("q") q?: string) {
@@ -76,6 +78,7 @@ export class DatabasesController {
   }
 
   @Get(":id")
+  @ProjectTokenAccess({ view: "database" })
   @ApiZodResponse(DatabaseViewSchema)
   get(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.databases.get(user.userId, id);

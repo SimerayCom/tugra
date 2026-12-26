@@ -30,6 +30,8 @@ import { ImportServicesPanel } from "./import-services-panel";
 import { ConnectionStatus, useConnectionTest } from "./import/connection-test";
 import { AgentConnectPanel } from "./import/agent-connect";
 import { ResumeNote } from "./import/resume-note";
+import { StackSteps } from "./import/stack-steps";
+import { NotMovedList } from "./import/not-moved-list";
 import { ProgressBar } from "./progress-view";
 import { coolifyTeams, settingsTeamOf, teamScope } from "../lib/import-team";
 import { TeamMapStep } from "./import/team-map-step";
@@ -63,6 +65,7 @@ const SRC = {
   coolify: { title: "import.sourceCoolify", hint: "import.sourceCoolifyHint", url: "import.baseUrl", ph: "import.baseUrlPlaceholder", tok: "import.token", tokHint: "import.tokenHint", fail: "import.connectFailed", name: "import.sourceNameCoolify", option: "import.sourceCoolifyOption" },
   dokploy: { title: "import.sourceDokploy", hint: "import.sourceDokployHint", url: "import.baseUrlDokploy", ph: "import.baseUrlPlaceholderDokploy", tok: "import.tokenDokploy", tokHint: "import.tokenHintDokploy", fail: "import.connectFailedDokploy", name: "import.sourceNameDokploy", option: "import.sourceDokployOption" },
   caprover: { title: "import.sourceCaprover", hint: "import.sourceCaproverHint", url: "import.baseUrlCaprover", ph: "import.baseUrlPlaceholderCaprover", tok: "import.tokenCaprover", tokHint: "import.tokenHintCaprover", fail: "import.connectFailedCaprover", name: "import.sourceNameCaprover", option: "import.sourceCaproverOption" },
+  portainer: { title: "import.sourcePortainer", hint: "import.sourcePortainerHint", url: "import.baseUrlPortainer", ph: "import.baseUrlPlaceholderPortainer", tok: "import.tokenPortainer", tokHint: "import.tokenHintPortainer", fail: "import.connectFailedPortainer", name: "import.sourceNamePortainer", option: "import.sourcePortainerOption" },
 } as const;
 /** Where the source panel creates API tokens, from the address typed so far. Null until it is a plain http(s) address, and for CapRover (a password, no token page). */
 export function tokenPageUrl(kind: ImportRemoteKind, baseUrl: string): string | null {
@@ -70,18 +73,20 @@ export function tokenPageUrl(kind: ImportRemoteKind, baseUrl: string): string | 
   try {
     const u = new URL(baseUrl.trim());
     if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-    return `${u.origin}${kind === "coolify" ? "/security/api-tokens" : "/dashboard/settings/profile"}`;
+    return `${u.origin}${kind === "coolify" ? "/security/api-tokens" : kind === "portainer" ? "/#!/account" : "/dashboard/settings/profile"}`;
   } catch {
     return null;
   }
 }
-const NEEDS_KEY = { coolify: "import.needsCoolify", dokploy: "import.needsDokploy", caprover: "import.needsCaprover" } as const;
-const SOURCE_KINDS: readonly ImportRemoteKind[] = ["coolify", "dokploy", "caprover"];
+const NEEDS_KEY = { coolify: "import.needsCoolify", dokploy: "import.needsDokploy", caprover: "import.needsCaprover", portainer: "import.needsPortainer" } as const;
+const SOURCE_KINDS: readonly ImportRemoteKind[] = ["coolify", "dokploy", "caprover", "portainer"];
+/** The sources a guided run reads; the others run from this wizard only. */
+const guidedKind = (k: ImportRemoteKind): boolean => k === "coolify" || k === "dokploy";
 /** The notes the plan card lists; the rest is a count (an owner with many unhealthy apps does not get a wall of text). */
 const WARNINGS_SHOWN = 12;
 
 /** An operation's source kind (a string from the hub) narrowed to a wizard source; anything unknown reads as Coolify. */
-const asRemoteKind = (k: string | null | undefined): ImportRemoteKind => (k === "dokploy" || k === "caprover" ? k : "coolify");
+const asRemoteKind = (k: string | null | undefined): ImportRemoteKind => (k === "dokploy" || k === "caprover" || k === "portainer" ? k : "coolify");
 
 /** Why a re-read of a kept session failed, in plain words: the agent's own reasons where the hub named one, else its message. */
 function resumeReason(e: unknown, t: (key: string, vars?: Record<string, string | number>) => string): string {
@@ -98,7 +103,7 @@ function resumeReason(e: unknown, t: (key: string, vars?: Record<string, string 
   return t("import.recover.reason.network");
 }
 
-/** The import wizard: pick a source (Coolify / Dokploy / CapRover) → connect → preview (secret-free plan) → apply onto a
+/** The import wizard: pick a source (Coolify / Dokploy / CapRover / Portainer) → connect → preview (secret-free plan) → apply onto a
  *  target Tugra server → watch the live timeline. Local-docker container adoption keeps its own UI on a server's page. */
 export function ImportWizard() {
   const t = useT();
@@ -117,6 +122,7 @@ export function ImportWizard() {
   /** True once the address field was left after its last edit: only then may the token be sent to it for the test. */
   const [urlConfirmed, setUrlConfirmed] = useState(false);
   const [token, setToken] = useState("");
+  const [testAttempt, setTestAttempt] = useState(0);
   const [scopeLabel, setScopeLabel] = useState("");
   // The label is filled from the source team once the token tests; typing in it stops that.
   const [labelTouched, setLabelTouched] = useState(false);
@@ -352,6 +358,7 @@ export function ImportWizard() {
     baseUrl,
     urlConfirmed,
     token,
+    attempt: testAttempt,
     onResult: (r) => {
       if (r.ok && r.suggestedLabel && !labelTouchedRef.current) setScopeLabel(r.suggestedLabel);
     },
@@ -474,6 +481,28 @@ export function ImportWizard() {
     );
   }
 
+  // A source whose unit is a compose stack has its own steps: choose, preview, blockers, start.
+  if (plan && sessionId && kind === "portainer") {
+    return (
+      <div style={{ display: "grid", gap: 16 }}>
+        {resumedStep && <div style={{ maxWidth: 720 }}><ResumeNote onDismiss={() => setResumedStep(false)} /></div>}
+        <StackSteps
+          plan={plan}
+          kind={kind}
+          sourceName={t(src.name)}
+          sessionId={sessionId}
+          servers={writableServers.map((s) => ({ id: s.id, name: s.name, teamId: s.teamId, status: s.status }))}
+          teamNames={Object.fromEntries(teams.map((x) => [x.id, x.name]))}
+          onApplied={setOpId}
+          onStartOver={startOver}
+          onRecheck={recheck}
+          rechecking={planM.isPending}
+          onSessionEnded={sessionEnded}
+        />
+      </div>
+    );
+  }
+
   if (plan && sessionId && !scope && plan.mapping?.features?.includes("mapping-v1")) {
     return (
       <div style={{ display: "grid", gap: 16 }}>
@@ -564,7 +593,7 @@ export function ImportWizard() {
       <MoreInfo label={t("import.needsMore")} style={{ margin: "0 0 14px" }}>
         {tokenPageUrl(kind, baseUrl) && (
           <p style={{ margin: "0 0 6px" }}>
-            <a href={tokenPageUrl(kind, baseUrl) ?? undefined} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t(kind === "coolify" ? "import.tokenPageCoolify" : "import.tokenPageDokploy")}</a>
+            <a href={tokenPageUrl(kind, baseUrl) ?? undefined} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t(kind === "coolify" ? "import.tokenPageCoolify" : kind === "portainer" ? "import.tokenPagePortainer" : "import.tokenPageDokploy")}</a>
           </p>
         )}
         {kind === "coolify" && (
@@ -686,6 +715,11 @@ export function ImportWizard() {
             {t("import.tokenMoreCaprover")}{" "}
             <a href={guideUrl("move-from-caprover")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
           </p>
+        ) : kind === "portainer" ? (
+          <p style={{ margin: 0 }}>
+            {t("import.tokenMorePortainer")}{" "}
+            <a href={guideUrl("move-from-portainer")} target="_blank" rel="noopener noreferrer" style={{ color: "var(--c-lapis)" }}>{t("import.tokenMore.guide")}</a>
+          </p>
         ) : (
           <p style={{ margin: 0 }}>
             {t("import.tokenMoreDokploy")}{" "}
@@ -702,9 +736,15 @@ export function ImportWizard() {
         <p id="imp-scope-hint" style={{ fontSize: 12, color: "var(--c-tx3)", margin: "-6px 0 0" }}>{t("import.review.scopeLabelHelp")}</p>
       </MoreInfo>
 
-      <Btn onClick={() => connect.mutate()} loading={busy} disabled={!connectTeam || !baseUrl.trim() || !token.trim()}>
-        {connect.isPending ? t("import.connecting") : planM.isPending ? t("import.planning") : t("import.connect")}
-      </Btn>
+      {kind === "portainer" && !busy && !(test.status === "done" && test.result.ok) ? (
+        <Btn onClick={() => { setUrlConfirmed(true); setTestAttempt((n) => n + 1); }} loading={test.status === "testing"} disabled={!connectTeam || !baseUrl.trim() || !token.trim()}>
+          {t("import.stacks.test")}
+        </Btn>
+      ) : (
+        <Btn onClick={() => connect.mutate()} loading={busy} disabled={!connectTeam || !baseUrl.trim() || !token.trim()}>
+          {connect.isPending ? t("import.connecting") : planM.isPending ? t("import.planning") : kind === "portainer" ? t("import.stacks.read") : t("import.connect")}
+        </Btn>
+      )}
       </>
       )}
 
@@ -1020,7 +1060,7 @@ function PlanView({
         </Btn>
         </>
         )}
-        {kind !== "caprover" && (
+        {guidedKind(kind) && (
           // the guided move starts on its own page; the one action is here and again at the end of the review
           <div style={{ marginTop: guidedOnly ? 4 : 14 }}>
             <GuidedStartAction props={startProps} testId="guided-start-top" variant={guidedOnly ? "primary" : "ghost"} />
@@ -1044,7 +1084,7 @@ function PlanView({
       <Section title={t("import.appsSection")} items={groups.app} />
       <Section title={t("import.databasesSection")} items={groups.database} />
       {groups.volume.length > 0 && <Section title={t("import.volumesSection")} items={groups.volume} />}
-      {kind !== "caprover" && <GuidedStartBar props={startProps} />}
+      {guidedKind(kind) && <GuidedStartBar props={startProps} />}
     </div>
   );
 }
@@ -1093,6 +1133,8 @@ function Timeline({ opId, onReset, settings }: { opId: string; onReset: () => vo
   const canRollback = prog.settled && op.tasks.some((task) => task.status === "DONE" && (task.resourceType === "application" || task.resourceType === "database"));
   // Post-import steps only make sense once something has actually landed (same condition as rollback).
   const showPostSteps = canRollback;
+  // a source that lists what it leaves behind: the reviewed list is kept with the operation, so the report says the same
+  const report = op.plan?.sourceKind === "portainer" ? op.plan : null;
   return (
     <>
     <Card style={{ padding: 20, maxWidth: 720 }}>
@@ -1109,6 +1151,7 @@ function Timeline({ opId, onReset, settings }: { opId: string; onReset: () => vo
           </Btn>
         )}
         {prog.settled && <Btn variant="ghost" onClick={onReset}>{t("import.startOver")}</Btn>}
+        {prog.settled && report && <Btn onClick={() => document.getElementById("import-report")?.scrollIntoView({ behavior: "smooth", block: "start" })}>{t("import.stacks.viewReport")}</Btn>}
       </div>
 
       <ProgressBar value={prog.pct} max={100} height={8} track="var(--c-sur)" color={prog.failed > 0 ? "var(--c-am)" : "var(--c-g)"} label={t("import.timelineTitle")} style={{ marginBottom: 6 }} />
@@ -1156,13 +1199,44 @@ function Timeline({ opId, onReset, settings }: { opId: string; onReset: () => vo
             <ImportVolumeTransfers opId={opId} />
           </>
         )}
-        <RemapEnvCard opId={opId} sourceKind={asRemoteKind(op.sourceKind)} />
+        {!report && <RemapEnvCard opId={opId} sourceKind={asRemoteKind(op.sourceKind)} />}
         {op.tasks.some((task) => task.git && task.git.status !== "linked" && task.git.status !== "public_ok") && <GitRelinkCard opId={opId} />}
         {settings && <ImportSettingsPanel sessionId={settings.sessionId} kind={settings.kind} opId={opId} teamId={settings.teamId} servers={settings.servers} />}
         <CutoverPanel opId={opId} />
       </>
     )}
+    {prog.settled && report && <StackReport op={op} plan={report} />}
     </>
+  );
+}
+
+/** The end of a stack import: what was created, what failed or was left out, and everything that stayed at the source, each with its reason. */
+function StackReport({ op, plan }: { op: ImportOperation; plan: ImportPlan }) {
+  const t = useT();
+  const stacks = op.tasks.filter((x) => x.kind === "service");
+  const rest = stacks.filter((x) => x.status !== "DONE");
+  const notMoved = plan.notMoved ?? [];
+  return (
+    <SectionCard id="import-report" title={t("import.stacks.reportTitle")} style={{ padding: 20, maxWidth: 720, marginTop: 16, marginBottom: 0 }}>
+      <p style={{ fontSize: 13, margin: 0 }}>{t("import.stacks.reportCreated", { done: stacks.length - rest.length, total: stacks.length })}</p>
+      <p style={{ fontSize: 13, fontWeight: 600, margin: "6px 0 0" }}>{t("import.stacks.sourceKept")}</p>
+      {rest.length > 0 && (
+        <ul data-testid="report-not-created" style={{ margin: "12px 0 0", padding: 0, listStyle: "none", fontSize: 13 }}>
+          {rest.map((x, i) => (
+            <li key={x.itemRef ?? i} style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px", padding: "8px 0", borderBottom: "1px solid var(--c-bd)" }}>
+              <span className="mono" style={{ flex: "1 1 180px", overflowWrap: "anywhere" }}>{x.name ?? plan.items.find((i2) => i2.itemRef === x.itemRef)?.name ?? x.itemRef}</span>
+              <span style={{ flex: "2 1 260px", color: x.status === "SKIPPED" ? "var(--c-tx2)" : "var(--c-r)", overflowWrap: "anywhere" }}>{x.status === "SKIPPED" ? t("import.stacks.reportLeftOut") : x.message ?? x.status}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {notMoved.length > 0 && (
+        <>
+          <h4 style={{ fontSize: 13, fontWeight: 600, margin: "18px 0 4px" }}>{t("import.stacks.notMovedTitle", { n: notMoved.length })}</h4>
+          <NotMovedList rows={notMoved} />
+        </>
+      )}
+    </SectionCard>
   );
 }
 
@@ -1196,7 +1270,7 @@ function MigrateDataCard({ opId, sourceKind = "coolify" }: { opId: string; sourc
   const flags = { stopSource, allowBind };
   const shown = vxCmds ? vxCommandsWithFlags(vxCmds, flags) : null;
   return (
-    <SectionCard title={t("import.migrateTitle")} desc={t("import.migrateDesc", { source: t(SRC[sourceKind].name) })} style={{ padding: 20, maxWidth: 720, marginTop: 16, marginBottom: 0 }}>
+    <SectionCard title={t(sourceKind === "portainer" ? "import.migrateStackTitle" : "import.migrateTitle")} desc={sourceKind === "portainer" ? t("import.migrateStackDesc") : t("import.migrateDesc", { source: t(SRC[sourceKind].name) })} style={{ padding: 20, maxWidth: 720, marginTop: 16, marginBottom: 0 }}>
       {shown && (
         <div style={{ marginBottom: 14 }}>
           <div style={{ fontWeight: 600, fontSize: 13 }}>{t("import.vx.commands.title")}</div>
@@ -1488,7 +1562,7 @@ function ServiceTaskDetails({ task }: { task: ImportOpTask }) {
           <ul style={{ margin: "4px 0 0", paddingLeft: 16 }}>
             {unmapped.map((u, i) => (
               <li key={`${u.field}-${i}`} style={{ wordBreak: "break-word" }}>
-                <span className="mono" style={{ wordBreak: "break-all" }}>{u.field}</span>: {u.reason}
+                <span className="mono" style={{ wordBreak: "break-all" }}>{u.field}</span>: {reasonText(t, u)}
               </li>
             ))}
           </ul>

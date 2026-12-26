@@ -153,6 +153,14 @@ describe("CapRover source kind", () => {
     expect(ImportApplySchema.safeParse({ sourceKind: "caprover", sessionId: "s1", targetServerId: "t1", planHash: "short" }).success).toBe(false);
   });
 
+  it("portainer connects, tests, plans and applies like the others", () => {
+    const c = { sourceKind: "portainer", teamId: "t1", baseUrl: "https://portainer.example.com:9443", token: "ptr_x" };
+    expect(ImportConnectSchema.safeParse(c).success).toBe(true);
+    expect(ImportTestSchema.safeParse(c).success).toBe(true);
+    expect(ImportPlanRequestSchema.safeParse({ sourceKind: "portainer", sessionId: "s1" }).success).toBe(true);
+    expect(ImportApplySchema.safeParse({ sourceKind: "portainer", sessionId: "s1", targetServerId: "t1", planHash: "a".repeat(32) }).success).toBe(true);
+  });
+
   it("guided migration runs stay Coolify and Dokploy only", () => {
     expect([...RUN_SOURCE_KINDS]).toEqual(["coolify", "dokploy"]);
   });

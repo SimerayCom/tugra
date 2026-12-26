@@ -64,6 +64,8 @@ import { CloudModule } from "./cloud/cloud.module";
 import { CostsModule } from "./costs/costs.module";
 import { TunnelModule } from "./tunnel/tunnel.module";
 import { DnsModule } from "./dns/dns.module";
+import { ProjectTokenInterceptor } from "./api-tokens/project-token.interceptor";
+import { DomainDiagnosisModule } from "./dns/domain-diagnosis.module";
 import { SecretProvidersModule } from "./secret-providers/secret-providers.module";
 import { ApiTokensModule } from "./api-tokens/api-tokens.module";
 import { SavedViewsModule } from "./saved-views/saved-views.module";
@@ -160,6 +162,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     CostsModule,
     TunnelModule,
     DnsModule,
+    DomainDiagnosisModule,
     SecretProvidersModule,
     ApiTokensModule,
     SavedViewsModule,
@@ -198,6 +201,8 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     // Customer portal: marks whether the request is on the Client surface (memberships of a Client role are
     // invisible to every other route; see common/portal-surface.ts).
     { provide: APP_INTERCEPTOR, useClass: PortalSurfaceInterceptor },
+    // A token limited to one project: the handler runs inside that project, and only the allowed fields leave (api-tokens/project-token.ts).
+    { provide: APP_INTERCEPTOR, useClass: ProjectTokenInterceptor },
     // Establishes the per-request audit auth-context (pat+tokenId | session) that AuditService.log stamps.
     { provide: APP_INTERCEPTOR, useClass: AuditContextInterceptor },
     // Idempotency-Key replay for POSTs (closest-but-one to the handler it dedupes).

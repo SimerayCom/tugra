@@ -1,7 +1,7 @@
 import * as readline from "node:readline";
 import type { Command } from "commander";
 import { setProfile, removeProfile, loadConfig, setCurrent, getActiveProfile } from "../config";
-import { TugraClient } from "../client";
+import { ApiError, TugraClient } from "../client";
 import { normalizeHub, maskToken } from "../session";
 import { printJson, printLine, printTable } from "../output";
 
@@ -22,7 +22,12 @@ export async function doLogin(
   const save = deps.save ?? setProfile;
   // Probe a known list endpoint: a 200 that isn't a JSON array means --hub points at something that isn't a
   // Tugra API — reject now rather than saving a profile that makes every later command crash opaquely.
-  const probe = await makeClient({ hub, token }).listServers(); // ApiError (401/403) surfaces the reason verbatim
+  const client = makeClient({ hub, token });
+  const probe = await client.listServers().catch((e: unknown) => {
+    // A token limited to one project cannot list servers, but it can list the project's apps.
+    if (e instanceof ApiError && e.code === "project_token_not_allowed") return client.listApps();
+    throw e; // ApiError (401/403) surfaces the reason verbatim
+  });
   if (!Array.isArray(probe)) throw new Error(`${hub} doesn't look like a Tugra hub (unexpected response)`);
   save(input.profile, { hub, token });
   return { profile: input.profile, hub };

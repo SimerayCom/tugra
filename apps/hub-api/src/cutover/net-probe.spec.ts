@@ -103,6 +103,10 @@ describe("probeHttpAt", () => {
         res.writeHead(200);
         const iv = setInterval(() => res.write("x".repeat(2048)), 1);
         res.on("close", () => clearInterval(iv));
+      } else if (req.url === "/stream") {
+        res.writeHead(200);
+        const iv = setInterval(() => res.write(":"), 50);
+        res.on("close", () => clearInterval(iv));
       } else res.writeHead(200).end("ok");
     });
     await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
@@ -116,6 +120,9 @@ describe("probeHttpAt", () => {
     expect(await probeHttpAt("127.0.0.1", "app.example.com", { tls: false, port: hport })).toMatchObject({ status: 200 });
     expect(hostsSeen).toContain("app.example.com");
   });
+  it("a page that streams without end is answered with its status once the time is up", async () => {
+    expect(await probeHttpAt("127.0.0.1", "app.example.com", { tls: false, port: hport, path: "/stream", timeoutMs: 400 })).toMatchObject({ status: 200, traefik404: false });
+  }, 5000);
   it("does not follow redirects and surfaces the Location", async () => {
     expect(await probeHttpAt("127.0.0.1", "a.example.com", { tls: false, port: hport, path: "/redir" })).toMatchObject({ status: 301, location: "https://elsewhere.example.com/" });
   });

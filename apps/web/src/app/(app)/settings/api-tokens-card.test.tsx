@@ -25,12 +25,19 @@ const wrap = () =>
     </QueryClientProvider>,
   );
 
-const openForm = () => fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+const openForm = () => {
+  fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
+};
+/** The switch above the scopes is no scope. */
+const scopeBoxes = () => screen.getAllByRole("checkbox");
 
 describe("ApiTokensCard scope selector", () => {
   beforeEach(() => {
     qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     h.user = { isInstanceOwner: false };
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    vi.spyOn(api, "listTeams").mockResolvedValue([]);
     vi.spyOn(api, "listApiTokens").mockResolvedValue([]);
     vi.spyOn(api, "createApiToken").mockResolvedValue({
       token: "tugra_pat_new",
@@ -56,7 +63,7 @@ describe("ApiTokensCard scope selector", () => {
     // and the delete scope (T184): not owner-only, a narrower grant than admin
     expect(screen.getByText("Delete")).toBeTruthy();
     expect(screen.getByText("Run tests")).toBeTruthy();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(6);
+    expect(scopeBoxes()).toHaveLength(6);
   });
 
   it("shows all eight scopes for the instance owner", () => {
@@ -65,13 +72,13 @@ describe("ApiTokensCard scope selector", () => {
     openForm();
     expect(screen.getByText("Admin")).toBeTruthy();
     expect(screen.getByText("Read secrets")).toBeTruthy();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(8);
+    expect(scopeBoxes()).toHaveLength(8);
   });
 
   it("keeps the read scope locked (checked + disabled)", () => {
     wrap();
     openForm();
-    const read = screen.getAllByRole("checkbox")[0] as HTMLInputElement;
+    const read = scopeBoxes()[0] as HTMLInputElement;
     expect(read.checked).toBe(true);
     expect(read.disabled).toBe(true);
   });
@@ -79,11 +86,11 @@ describe("ApiTokensCard scope selector", () => {
   it("submits the ticked scopes (read baseline + deploy) to createApiToken", async () => {
     wrap();
     openForm();
-    const boxes = screen.getAllByRole("checkbox"); // [read, write, deploy]
+    const boxes = scopeBoxes(); // [read, write, deploy]
     fireEvent.click(boxes[2]); // tick deploy
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "ci-deploy" } });
     fireEvent.change(screen.getByLabelText("Expires"), { target: { value: "never" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     await waitFor(() => expect(api.createApiToken).toHaveBeenCalledWith("ci-deploy", ["read", "deploy"]));
   });
 
@@ -91,7 +98,7 @@ describe("ApiTokensCard scope selector", () => {
     wrap();
     openForm();
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "readonly" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     await waitFor(() => expect(api.createApiToken).toHaveBeenCalledWith("readonly", ["read"], 90));
   });
 });
@@ -152,6 +159,8 @@ describe("ApiTokensCard expiry, rename and rotate", () => {
   });
 
   it("offers 30 / 90 / 365 days or never, and omits the expiry for never", async () => {
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    vi.spyOn(api, "listTeams").mockResolvedValue([]);
     vi.spyOn(api, "listApiTokens").mockResolvedValue([]);
     const create = vi.spyOn(api, "createApiToken").mockResolvedValue({ token: "t", view: tok("n", "x", null) });
     wrap();
@@ -160,14 +169,14 @@ describe("ApiTokensCard expiry, rename and rotate", () => {
     expect([...sel.options].map((o) => o.value).sort()).toEqual(["30", "365", "90", "never"]);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "ci" } });
     fireEvent.change(sel, { target: { value: "30" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith("ci", ["read"], 30));
-    fireEvent.click(await screen.findByRole("button", { name: "Done" })); // saved? not copied -> confirm mocked true
+    fireEvent.click(await screen.findByRole("button", { name: "I saved it" })); // saved? not copied -> confirm mocked true
     openForm();
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "forever" } });
     fireEvent.change(screen.getByLabelText("Expires"), { target: { value: "never" } });
     expect(screen.getByRole("note").textContent).toMatch(/never expires/);
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     await waitFor(() => expect(create).toHaveBeenLastCalledWith("forever", ["read"]));
   });
 });

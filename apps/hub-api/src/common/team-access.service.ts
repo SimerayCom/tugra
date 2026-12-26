@@ -4,6 +4,7 @@ import { TEAM_PERMISSIONS, type TeamPermission } from "@tugra/shared";
 import { noteAuthorizedTeam } from "../audit/audit-context";
 import { PrismaService } from "../prisma/prisma.service";
 import { portalMembershipsHidden } from "./portal-surface";
+import { confinedToProject, projectConfinement } from "./project-confinement";
 import { teamHiddenByConfinement } from "./team-confinement";
 
 /** Roles that bypass per-resource scoping entirely — they manage the whole team. */
@@ -70,6 +71,14 @@ function visible(m: { teamId?: string; teamRole?: { portal: boolean } | null } |
   return !(portalMembershipsHidden() && m?.teamRole?.portal);
 }
 
+/** A membership as a project token sees it: read-only, and only that project. None at all when the user may not open the project themselves. */
+function confined<T extends MembershipAccess>(m: T): T | null {
+  const s = projectConfinement.getStore();
+  if (!s) return m;
+  if (!canAccessProject(m, s.projectId)) return null;
+  return { ...m, role: Role.VIEWER, teamRoleId: null, teamRole: null, restrictedAccess: true, accessedProjects: [s.projectId], accessedResources: [] };
+}
+
 const PORTAL_FLAG = { teamRole: { select: { portal: true } } } as const;
 
 /** Shared team membership / role checks (used by servers, monitors, channels). */
@@ -82,7 +91,7 @@ export class TeamAccessService {
       where: { userId },
       select: { teamId: true, role: true, ...PORTAL_FLAG },
     });
-    return new Map(ms.filter(visible).map((m) => [m.teamId, m.role]));
+    return new Map(ms.filter(visible).map((m) => [m.teamId, confinedToProject() ? Role.VIEWER : m.role]));
   }
 
   async teamIds(userId: string): Promise<string[]> {
@@ -95,7 +104,8 @@ export class TeamAccessService {
       where: { userId_teamId: { userId, teamId } },
       select: { role: true, ...PORTAL_FLAG },
     });
-    return m && visible(m) ? m.role : null;
+    if (!m || !visible(m)) return null;
+    return confinedToProject() ? Role.VIEWER : m.role;
   }
 
   async requireRole(
@@ -115,6 +125,9 @@ export class TeamAccessService {
   /** Enforce a resource permission; throws 403 if the member's effective set lacks it. */
   async requirePermission(userId: string, teamId: string, permission: TeamPermission): Promise<void> {
     if (teamHiddenByConfinement(teamId)) throw new ForbiddenException("insufficient permission for this team");
+    // a project token writes nothing; what it may still pass is the permission the logs are guarded with, if the user holds it
+    const limit = projectConfinement.getStore();
+    if (limit && !(limit.logs && permission === "apps:config")) throw new ForbiddenException("insufficient permission for this team");
     const m = await this.prisma.membership.findUnique({
       where: { userId_teamId: { userId, teamId } },
       select: { role: true, teamRole: { select: { permissions: true, portal: true } } },
@@ -132,7 +145,8 @@ export class TeamAccessService {
       where: { userId_teamId: { userId, teamId } },
       select: { role: true, teamRole: { select: { permissions: true, portal: true } } },
     });
-    return m && visible(m) ? resolvePermissions(m) : null;
+    if (!m || !visible(m)) return null;
+    return confinedToProject() ? new Set() : resolvePermissions(m);
   }
 
   /** Bulk effective permissions for every team the user belongs to (list-view canWrite, no N+1). */
@@ -141,7 +155,7 @@ export class TeamAccessService {
       where: { userId },
       select: { teamId: true, role: true, teamRole: { select: { permissions: true, portal: true } } },
     });
-    return new Map(ms.filter(visible).map((m) => [m.teamId, resolvePermissions(m)]));
+    return new Map(ms.filter(visible).map((m) => [m.teamId, confinedToProject() ? new Set<TeamPermission>() : resolvePermissions(m)]));
   }
 
   // ---- per-resource scoping -------------------------------------------------
@@ -163,7 +177,7 @@ export class TeamAccessService {
       where: { userId_teamId: { userId, teamId } },
       select: { role: true, teamRoleId: true, restrictedAccess: true, accessedProjects: true, accessedResources: true, ...PORTAL_FLAG },
     });
-    return m && visible(m) ? m : null;
+    return m && visible(m) ? confined(m) : null;
   }
 
   /** Bulk scoping for every team the user belongs to (for list-view filtering, no N+1). */
@@ -172,7 +186,12 @@ export class TeamAccessService {
       where: { userId },
       select: { teamId: true, role: true, teamRoleId: true, restrictedAccess: true, accessedProjects: true, accessedResources: true, ...PORTAL_FLAG },
     });
-    return new Map(ms.filter(visible).map((m) => [m.teamId, m]));
+    return new Map(
+      ms.filter(visible).flatMap((row) => {
+        const m = confined(row);
+        return m ? [[row.teamId, m] as [string, MembershipAccess]] : [];
+      }),
+    );
   }
 
   /**

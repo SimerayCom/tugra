@@ -14,6 +14,7 @@ import { SkeletonTable } from "../../../components/skeleton";
 import { statusLabel } from "../../../lib/status";
 import { HelpLink } from "../../../components/help-link";
 import { ErrorState } from "../../../components/error-state";
+import { CheckDomainLink } from "../../../components/domain-check";
 
 function sslColor(state: DomainView["ssl"]["state"], https = true): string {
   if (!https || state === "none") return "var(--c-tx3)";
@@ -73,6 +74,7 @@ export default function DomainsPage() {
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontSize: 12, color: sslColor(ssl.state, d.https), fontWeight: 600 }}>{sslText}</div>
                   {ssl.issuer && <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{ssl.issuer}</div>}
+                  <CheckDomainLink appId={d.appId} hostname={d.domain} />
                 </div>
               </ListRow>
             );

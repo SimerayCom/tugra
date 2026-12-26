@@ -107,6 +107,9 @@ export function probeHttpAt(ip: string, host: string, o: { tls: boolean; path?: 
       res.setEncoding("utf8");
       const status = res.statusCode ?? null;
       const location = typeof res.headers.location === "string" ? res.headers.location : null;
+      // the request's timeout only sees a quiet socket: a page that streams forever would keep this open
+      const longEnough = setTimeout(() => res.destroy(), opts.timeout as number);
+      res.on("close", () => clearTimeout(longEnough));
       res.on("data", (chunk: string) => {
         bytes += chunk.length;
         if (body.length < MAX_BODY) body += chunk;
@@ -126,6 +129,16 @@ export function probeHttpAt(ip: string, host: string, o: { tls: boolean; path?: 
     req.on("error", (e: NodeJS.ErrnoException) => finish({ status: null, traefik404: false, location: null, reason: e.code ?? "error" }));
     req.end();
   });
+}
+
+/** Will a probe connect to this address at all? */
+export function canProbeIp(ip: string): boolean {
+  try {
+    assertProbeIp(ip);
+    return !isHostedHub() || isStrictlyPublicIp(ip);
+  } catch {
+    return false;
+  }
 }
 
 /** The IP a probe may connect to: a DB-sourced public address, never a request input, never an internal one. */

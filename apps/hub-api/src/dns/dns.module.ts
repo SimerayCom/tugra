@@ -20,6 +20,6 @@ import { MailDnsController } from "./mail-dns.controller";
   imports: [CryptoModule, ClustersModule],
   controllers: [DnsCredentialsController, MailDnsController],
   providers: [DnsCredentialsService, DnsAutomationService, DnsLookupService, MailDnsService, CloudflareApiClient],
-  exports: [DnsCredentialsService, DnsAutomationService, MailDnsService, CloudflareApiClient],
+  exports: [DnsCredentialsService, DnsAutomationService, DnsLookupService, MailDnsService, CloudflareApiClient],
 })
 export class DnsModule {}

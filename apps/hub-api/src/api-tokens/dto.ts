@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PROJECT_TOKEN_SCOPES } from "./project-token";
 import { SCOPES } from "./scopes";
 
 export const CreateApiTokenSchema = z.object({
@@ -7,6 +8,12 @@ export const CreateApiTokenSchema = z.object({
   // scopes keep working, just read-only). The UI presents the full picker.
   scopes: z.array(z.enum(SCOPES)).nonempty().default(["read"]),
   expiresInDays: z.number().int().min(1).max(3650).optional(),
+  // Limit the token to one project: it can then only read that project, and its logs with read:logs.
+  projectId: z.string().min(1).max(64).optional(),
+}).superRefine((d, ctx) => {
+  if (!d.projectId) return;
+  const extra = d.scopes.filter((s) => !(PROJECT_TOKEN_SCOPES as readonly string[]).includes(s));
+  if (extra.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["scopes"], message: `not available for a token limited to one project: ${extra.join(", ")}` });
 });
 export type CreateApiTokenInput = z.infer<typeof CreateApiTokenSchema>;
 

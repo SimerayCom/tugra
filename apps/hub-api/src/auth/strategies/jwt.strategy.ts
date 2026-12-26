@@ -18,6 +18,8 @@ export interface AuthUser {
   tokenId?: string;
   /** Present only for an MCP OAuth token: the one team the owner granted it to (see common/team-confinement). */
   oauthTeamId?: string;
+  /** Present only for a token limited to one project (see api-tokens/project-token). */
+  project?: { id: string; teamId: string; logs: boolean };
 }
 
 /** Minimal request shape we read — avoids a hard @types/express dependency. */

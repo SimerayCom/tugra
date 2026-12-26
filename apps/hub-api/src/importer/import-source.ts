@@ -13,7 +13,7 @@ export interface ImportSourceCapabilities {
   volumeRead: boolean; // can read app volume data from the source
 }
 
-export type ImportSourceKind = "coolify" | "dokploy" | "caprover" | "dokku" | "local-docker" | "compose-file";
+export type ImportSourceKind = "coolify" | "dokploy" | "caprover" | "portainer" | "dokku" | "local-docker" | "compose-file";
 
 export type DumpFormat = "pg_custom" | "sql" | "rdb" | "mongo_archive" | "clickhouse_zip";
 /** A handle to a source DB dump stream, for the DB-data mover. */
