@@ -264,7 +264,7 @@ describe("BackupRunnerService — persisted run outcome", () => {
 describe("BackupRunnerService.prune — what a restore still needs", () => {
   const T0 = Date.parse("2026-12-01T00:00:00Z");
   const at = (h: number) => new Date(T0 + h * 3_600_000);
-  type Row = { status: string; kind: string; backupId: string | null; createdAt: Date };
+  type Row = { status: string; kind: string; backupId: string | null; createdAt: Date; into?: string };
   /** Backups taken at the given hours, newest first, and the restores the database remembers. */
   function setup(hours: number[], restores: Row[], reading: () => string[] = () => []) {
     const rows = hours.map((h) => ({ id: `b${h}`, filename: `f${h}`, destinationId: null, sizeBytes: 1n, createdAt: at(h), completedAt: at(h) }));
@@ -272,9 +272,9 @@ describe("BackupRunnerService.prune — what a restore still needs", () => {
     const prisma = {
       backup: { findMany: jest.fn().mockResolvedValue(rows), delete: jest.fn(async ({ where }: { where: { id: string } }) => void removed.push(where.id)) },
       restore: {
-        findFirst: jest.fn(async ({ where }: { where: { kind: { in: string[] } } }) => restores.filter((r) => r.status === "SUCCESS" && where.kind.in.includes(r.kind)).sort((a, b) => +b.createdAt - +a.createdAt)[0] ?? null),
-        findMany: jest.fn(async ({ where }: { where: { kind: { in: string[] }; createdAt?: { gt: Date } } }) =>
-          restores.filter((r) => r.status !== "SUCCESS" && where.kind.in.includes(r.kind) && (!where.createdAt || r.createdAt > where.createdAt.gt)).sort((a, b) => +a.createdAt - +b.createdAt)),
+        findFirst: jest.fn(async ({ where }: { where: { databaseId: string; kind: { in: string[] }; createdAt?: { gt: Date } } }) => restores.filter((r) => (r.into ?? "db1") === where.databaseId && r.status === "SUCCESS" && where.kind.in.includes(r.kind) && (!where.createdAt || r.createdAt > where.createdAt.gt)).sort((a, b) => +b.createdAt - +a.createdAt)[0] ?? null),
+        findMany: jest.fn(async ({ where }: { where: { sourceDatabaseId?: string; kind: { in: string[] }; createdAt?: { gt: Date } } }) =>
+          where.sourceDatabaseId ? restores.filter((r) => r.into && r.status !== "SUCCESS").map((r) => ({ ...r, databaseId: r.into })) : restores.filter((r) => !r.into && r.status !== "SUCCESS" && where.kind.in.includes(r.kind) && (!where.createdAt || r.createdAt > where.createdAt.gt)).sort((a, b) => +a.createdAt - +b.createdAt)),
         count: jest.fn(async ({ where }: { where: { backupId: string } }) => reading().filter((id) => id === where.backupId).length),
       },
     } as unknown as PrismaService;
@@ -301,6 +301,13 @@ describe("BackupRunnerService.prune — what a restore still needs", () => {
 
   it("a second try that failed too does not make a backup from in between the good one", async () => {
     expect(await setup([5, 4, 3, 2], [restore(3.5, "FAILED", "b3"), restore(4.5, "FAILED", "b3")]).prune()).toEqual(["b2", "b4"]);
+  });
+
+  it("a backup that failed to restore into another database stays until a restore into THAT one succeeds", async () => {
+    const to = (h: number, status: string, into: string): Row => ({ ...restore(h, status, "b3", "RESTORE_TO"), into });
+    expect(await setup([5, 4, 3], [to(3.5, "FAILED", "db2")]).prune()).toEqual(["b4"]);
+    expect(await setup([5, 4, 3], [to(3.5, "FAILED", "db2"), to(4.5, "SUCCESS", "db3")]).prune()).toEqual(["b4"]);
+    expect(await setup([5, 4, 3], [to(3.5, "FAILED", "db2"), to(4.5, "SUCCESS", "db2")]).prune()).toEqual(["b3", "b4"]);
   });
 
   it("once a restore succeeds the limit counts again", async () => {

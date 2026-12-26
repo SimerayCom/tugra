@@ -470,7 +470,7 @@ export class BackupRunnerService {
     for (const { id } of plan.remove) {
       const b = byId.get(id)!;
       // asked again before every delete: a restore can start while the ones before are being removed
-      if (held.has(id) || (await this.isBeingRead(id))) {
+      if (held.has(id) || (await this.isBeingRead(id, RESTORE_TIMEOUT_MS))) {
         this.logger.log(`backup ${id} is past the retention limit and stays: a restore needs it`);
         continue;
       }
@@ -490,15 +490,19 @@ export class BackupRunnerService {
     }
   }
 
-  /** Whether a restore or a restore test is reading this backup right now. A row older than any run can be is a leftover and does not count. */
-  async isBeingRead(backupId: string): Promise<boolean> {
-    const since = new Date(Date.now() - ORPHAN_MS.pitr);
+  /**
+   * Whether a restore or a restore test is reading this backup right now. A row older than `maxAgeMs` is a leftover and does not count: the clean-up
+   * waits as long as a restore may take, an owner who deletes a backup is not held up that long by a row a crash left behind.
+   */
+  async isBeingRead(backupId: string, maxAgeMs: number = ORPHAN_MS.pitr): Promise<boolean> {
+    const since = new Date(Date.now() - maxAgeMs);
     return (await this.prisma.restore.count({ where: { backupId, status: RestoreStatus.RUNNING, createdAt: { gt: since } } })) > 0;
   }
 
   /**
    * A restore INTO this database that is running, was cut off or failed leaves it half filled, and a backup taken since then holds just that. Until
-   * a restore succeeds, the backups those restores used stay, and so does the newest one from before the first of them.
+   * a restore succeeds, the backups those restores used stay, and so does the newest one from before the first of them. So does a backup of this
+   * database that failed to restore into ANOTHER one, until a restore into that one succeeds.
    */
   private async heldForRestore(databaseId: string, rowsNewestFirst: Pick<Backup, "id" | "createdAt" | "completedAt">[]): Promise<Set<string>> {
     const into = { databaseId, kind: { in: [RestoreKind.RESTORE, RestoreKind.RESTORE_TO, RestoreKind.IMPORT_URL] } };
@@ -511,6 +515,15 @@ export class BackupRunnerService {
     const held = new Set(open.flatMap((r) => (r.backupId ? [r.backupId] : [])));
     const before = open.length ? rowsNewestFirst.find((b) => (b.completedAt ?? b.createdAt).getTime() <= open[0].createdAt.getTime()) : undefined;
     if (before) held.add(before.id);
+    const others = await this.prisma.restore.findMany({
+      where: { sourceDatabaseId: databaseId, databaseId: { not: databaseId }, kind: RestoreKind.RESTORE_TO, status: { not: RestoreStatus.SUCCESS } },
+      select: { backupId: true, databaseId: true, createdAt: true },
+    });
+    for (const r of others) {
+      if (!r.backupId || held.has(r.backupId)) continue;
+      const since = { databaseId: r.databaseId, kind: into.kind, status: RestoreStatus.SUCCESS, createdAt: { gt: r.createdAt } };
+      if (!(await this.prisma.restore.findFirst({ where: since, select: { id: true } }))) held.add(r.backupId);
+    }
     return held;
   }
 }
