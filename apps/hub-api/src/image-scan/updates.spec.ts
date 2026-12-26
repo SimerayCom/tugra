@@ -9,6 +9,12 @@ describe("updatesOf", () => {
     expect(u).toEqual([{ kind: "npm", pkg: "a", from: "1.2.0", to: "1.10.0", fixes: 3, critical: 1, high: 1, major: false, root: "/app", tool: false }]);
   });
 
+  it("goes on when the version it would name has an issue of its own that is fixed", () => {
+    const at: Record<string, string | null> = { "2.0.0": "2.1.0", "2.1.0": null };
+    const u = updatesOf([finding({ version: "1.4.0", fixed: "1.5.0" }), finding({ id: "CVE-2025-2", version: "1.4.0", fixed: "2.0.0" })], (_k, _p, v) => (v in at ? [finding({ version: v, fixed: at[v]! })] : []));
+    expect(u).toMatchObject([{ from: "1.4.0", to: "2.1.0", fixes: 2, major: true }]);
+  });
+
   it("says when the step may break something: the first number that is not zero", () => {
     const major = (version: string, fixed: string) => updatesOf([finding({ version, fixed })])[0]!.major;
     expect([major("1.2.0", "2.0.0"), major("0.2.1", "0.3.0"), major("0.2.1", "0.2.9"), major("4.1.0", "4.17.21")]).toEqual([true, true, false, false]);

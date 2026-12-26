@@ -3900,6 +3900,7 @@ model ImageScan {
   libCount       Int       @default(0)
   libCounts      Json      @default("{}") // SeverityCounts of all of them
   libFindings    Json      @default("[]") // LibraryFinding[], worst first, capped
+  libUpdates     Json      @default("[]") // LibraryUpdate[], from all findings
 
   @@unique([applicationId, container])
   @@index([serverId])

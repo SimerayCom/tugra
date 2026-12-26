@@ -77,10 +77,10 @@ function ImageRow({ row, named, onRebuild }: { row: ImageScanRow; named: boolean
   const counts = countsOf(row);
   const total = totalOf(counts);
   // an image without system packages is judged by its libraries alone, and one of an uncovered system still shows what they have
-  const judged = (row.status === "ok" || (row.status === "empty" && libs.status === "ok")) && libs.status !== "pending" && libs.status !== "failed";
+  const judged = (row.status === "ok" || (row.status === "empty" && libs.status === "ok")) && (libs.status === "ok" || libs.status === "empty");
   const known = judged || total > 0;
   const findings: Array<ImageFinding & Partial<LibraryFinding>> = [...row.findings, ...libs.findings].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || Number(a.fixed === null) - Number(b.fixed === null));
-  const headline = row.status === "ok" || row.status === "empty" ? (libs.status === "failed" || libs.status === "pending" ? libs.status : row.status) : row.status;
+  const headline = row.status === "ok" || row.status === "empty" ? (libs.status === "too_many" ? "failed" : libs.status === "failed" || libs.status === "pending" ? libs.status : row.status) : row.status;
   const Icon = !known ? ShieldQuestion : total === 0 ? ShieldCheck : ShieldAlert;
   const tone = !known ? "var(--c-tx3)" : total === 0 ? "var(--c-g)" : counts.critical > 0 ? "var(--c-r)" : counts.high > 0 ? "var(--c-am)" : "var(--c-tx2)";
   return (
@@ -95,7 +95,7 @@ function ImageRow({ row, named, onRebuild }: { row: ImageScanRow; named: boolean
       {total > 0 && <p style={note}>{counts.fixable > 0 ? t("imageScan.fixable", { n: counts.fixable, total }) : t("imageScan.noneFixable")}</p>}
       {row.status === "uncovered" && <p style={note}>{t("imageScan.uncoveredNote", { distro: row.distro ? `${distroName(row.distro)} ${row.release}`.trim() : t("imageScan.uncoveredOther") })}</p>}
       {(row.status === "pending" || row.status === "failed" || (row.status === "empty" && libs.status === "empty")) && <p style={note}>{t(`imageScan.${row.status}Note`)}</p>}
-      {row.status !== "pending" && row.status !== "failed" && (libs.status === "pending" || libs.status === "failed") && <p style={note}>{t(`imageScan.libraries_${libs.status}`)}</p>}
+      {row.status !== "pending" && row.status !== "failed" && (libs.status === "pending" || libs.status === "failed" || libs.status === "too_many") && <p style={note}>{t(`imageScan.libraries_${libs.status}`)}</p>}
       {row.supportEnded && (
         <p role="note" style={{ ...note, color: "var(--c-am)" }}>{t("imageScan.supportEnded", { distro: distroName(row.distro), release: row.release, date: row.supportEnded })}{row.newerRelease && ` ${t("imageScan.supportNext", { distro: distroName(row.distro), release: row.newerRelease })}`}</p>
       )}

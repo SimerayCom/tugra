@@ -11,14 +11,14 @@ import { PrismaService } from "../prisma/prisma.service";
 import type { AppImageScanView, ImageScanSettingsView, ImageScanSummaryView, ScanStatus } from "./dto";
 import { newerRelease, supportEnded } from "./eol";
 import { VulnFeedService } from "./feed.service";
-import { buildLibraryListScript, parseLibraryList, type Library, type LibraryKind } from "./libraries";
+import { TOO_MANY_LIBRARIES, buildLibraryListScript, parseLibraryList, type Library, type LibraryKind } from "./libraries";
 import { FEEDS, LIBRARY_FEED, OS_FEEDS, countFindings, ecosystemOf, matchPackages, sortFindings, type Feed, type Finding, type SeverityCounts } from "./osv";
 import { buildPackageListScript, parsePackageList, type OsPackage } from "./packages";
-import { updatesOf, type LibraryFinding } from "./updates";
+import { updatesOf, type LibraryFinding, type LibraryUpdate } from "./updates";
 
 const LIST_TIMEOUT_MS = 4 * 60_000;
 /** Reading the libraries streams the container's whole filesystem on its server. */
-const LIBRARIES_TIMEOUT_MS = 6 * 60_000;
+const LIBRARIES_TIMEOUT_MS = 11 * 60_000; // the script may read the container's files twice, 5 minutes each
 /** The packages of a container do not change; one that installs something at run time is read again after this. */
 const REREAD_MS = 7 * 24 * 3_600_000;
 const RETRY_FAILED_MS = 6 * 3_600_000;
@@ -156,7 +156,8 @@ export class ImageScanService {
       const n = { critical: 0, high: 0, medium: 0, low: 0, unknown: 0, fixable: 0 };
       for (const k of COUNTED) n[k] = r[k] + libs[k];
       const os = statusOf(r);
-      const lib = libStatusOf(r);
+      const read = libStatusOf(r);
+      const lib = read === "too_many" ? "failed" : read;
       const status = (lib === "failed" || lib === "pending") && rank[lib] > rank[os] ? lib : os === "empty" && lib === "ok" ? "ok" : os;
       const e = out.get(app.id);
       if (!e) {
@@ -351,9 +352,11 @@ export class ImageScanService {
     const row = await this.prisma.imageScan.findUnique({ where: { applicationId_container: { applicationId: t.appId, container: t.container } }, select: { packages: true } });
     if (!row) return;
     let list: Library[] | null = null;
+    let tooMany = false;
     try {
       const r = await this.agentWs.sendCommand(t.serverId, buildLibraryListScript(t.container), "bulk", LIBRARIES_TIMEOUT_MS);
       if (r.exitCode === 0) list = parseLibraryList(r.output, new Set((row.packages as unknown as OsPackage[]).map((p) => p.name)));
+      tooMany = r.exitCode === TOO_MANY_LIBRARIES;
     } catch (e) {
       if (e instanceof HttpException && !(e instanceof AgentCommandTimeoutException)) return;
       this.logger.warn(`library list failed on server ${t.serverId}: ${e instanceof Error ? e.constructor.name : "error"}`);
@@ -362,7 +365,7 @@ export class ImageScanService {
     await this.prisma.imageScan.updateMany({
       where: { applicationId: t.appId, container: t.container, containerId: t.containerId },
       data: {
-        libStatus: !list ? "failed" : list.length ? "ok" : "empty",
+        libStatus: tooMany ? "too_many" : !list ? "failed" : list.length ? "ok" : "empty",
         libContainerId: t.containerId,
         libReadAt: new Date(),
         libMatchedAt: null,
@@ -370,6 +373,7 @@ export class ImageScanService {
         libCount: list?.length ?? 0,
         libCounts: { ...NO_COUNTS },
         libFindings: [],
+        libUpdates: [],
       },
     });
   }
@@ -403,21 +407,26 @@ export class ImageScanService {
       const kinds = LIBRARY_KINDS.filter((k) => libs.some((l) => l.kind === k));
       if (!kinds.every((k) => cover.get(k)?.known)) continue;
       const found: LibraryFinding[] = [];
+      const open = new Map<LibraryKind, Awaited<ReturnType<VulnFeedService["lookup"]>>>();
       for (const kind of kinds) {
         const mine = libs.filter((l) => l.kind === kind);
         const at = new Map(mine.map((l) => [`${l.name} ${l.version}`, l]));
         const advisories = await this.feeds.lookup(LIBRARY_FEED[kind], mine.map((l) => l.name));
+        open.set(kind, advisories);
         for (const f of matchPackages(kind, mine.map((l) => ({ name: l.name, version: l.version, source: l.name, sourceVersion: l.version })), advisories)) {
           const l = at.get(`${f.pkg} ${f.version}`);
           found.push({ ...f, kind, root: l?.root ?? "", tool: l?.tool ?? false });
         }
       }
       sortFindings(found);
+      // from all of them, before the list below is cut
+      const updates = updatesOf(found, (kind, name, version) => matchPackages(kind, [{ name, version, source: name, sourceVersion: version }], open.get(kind)!));
       await this.prisma.imageScan.updateMany({
         where: { id, libReadAt: row.libReadAt },
         data: {
           libCounts: { ...countFindings(found) },
           libFindings: found.slice(0, MAX_FINDINGS) as unknown as Prisma.InputJsonValue,
+          libUpdates: updates.slice(0, MAX_UPDATES) as unknown as Prisma.InputJsonValue,
           libMatchedAt: new Date(Math.min(...kinds.map((k) => cover.get(k)!.at.getTime()))),
         },
       });
@@ -475,9 +484,9 @@ const COUNTED = ["critical", "high", "medium", "low", "unknown", "fixable"] as c
 type LibState = Pick<ImageScan, "containerId" | "libContainerId" | "libStatus" | "libMatchedAt" | "libCounts">;
 
 /** What is stored may be of the container before this one: until its own libraries are read, nothing is known about them. */
-function libStatusOf(r: Omit<LibState, "libCounts">): "ok" | "pending" | "empty" | "failed" {
+function libStatusOf(r: Omit<LibState, "libCounts">): "ok" | "pending" | "empty" | "failed" | "too_many" {
   if (!r.libStatus || r.libContainerId !== r.containerId || (r.libStatus === "ok" && !r.libMatchedAt)) return "pending";
-  return r.libStatus as "ok" | "empty" | "failed";
+  return r.libStatus as "ok" | "empty" | "failed" | "too_many";
 }
 
 function libCountsOf(r: LibState): SeverityCounts {
@@ -487,7 +496,7 @@ function libCountsOf(r: LibState): SeverityCounts {
 function librariesView(r: ImageScan): AppImageScanView["images"][number]["libraries"] {
   const status = libStatusOf(r);
   const findings = status === "ok" ? (r.libFindings as unknown as LibraryFinding[]) : [];
-  return { status, count: status === "pending" ? 0 : r.libCount, ...libCountsOf(r), findings, updates: updatesOf(findings).slice(0, MAX_UPDATES) };
+  return { status, count: status === "pending" ? 0 : r.libCount, ...libCountsOf(r), findings, updates: status === "ok" ? (r.libUpdates as unknown as LibraryUpdate[]) : [] };
 }
 
 function newerOf(r: Pick<ImageScan, "distro" | "release">): string | null {

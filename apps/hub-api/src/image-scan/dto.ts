@@ -31,7 +31,7 @@ export const LibraryUpdateSchema = z.object({
   kind: LibraryKindSchema,
   pkg: z.string(),
   from: z.string(),
-  /** The lowest version in which every fixed issue of `from` is fixed. */
+  /** A version in which every fixed issue of `from` is fixed, and which has no other issue with a known fix. */
   to: z.string(),
   fixes: z.number().int(),
   critical: z.number().int(),
@@ -44,7 +44,8 @@ export const LibraryUpdateSchema = z.object({
 
 /** The npm and Python packages of the image, judged on their own. */
 export const ImageLibrariesSchema = z.object({
-  status: z.enum(["ok", "pending", "empty", "failed"]),
+  /** `too_many`: more packages than one answer of the server holds, so none of them was judged. */
+  status: z.enum(["ok", "pending", "empty", "failed", "too_many"]),
   count: z.number().int(),
   ...counts,
   findings: z.array(ImageFindingSchema.extend({ kind: LibraryKindSchema, root: z.string(), tool: z.boolean() })),

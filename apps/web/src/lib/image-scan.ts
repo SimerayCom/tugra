@@ -37,7 +37,7 @@ export interface LibraryUpdate {
 }
 
 export interface ImageLibraries extends SeverityCounts {
-  status: "ok" | "pending" | "empty" | "failed";
+  status: "ok" | "pending" | "empty" | "failed" | "too_many";
   count: number;
   findings: LibraryFinding[];
   updates: LibraryUpdate[];

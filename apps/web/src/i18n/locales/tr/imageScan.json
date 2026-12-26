@@ -61,6 +61,7 @@
   "supportNext": "En yenisi {distro} {release}.",
   "libraries_pending": "npm ve Python paketleri denetleniyor. Bu birkaç dakika sürebilir.",
   "libraries_failed": "npm ve Python paketleri sunucuda okunamadı. Tugra daha sonra yeniden dener.",
+  "libraries_too_many": "Bu imajdaki npm ve Python paketleri tek seferde okunamayacak kadar çok; bu yüzden denetlenmedi.",
   "kind_npm": "npm",
   "kind_pypi": "Python",
   "harmful": "Zararlı paket: kaldırın",

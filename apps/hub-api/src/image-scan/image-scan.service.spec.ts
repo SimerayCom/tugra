@@ -42,7 +42,7 @@ function world(opts: { enabled?: boolean; output?: string; libs?: string; known?
         const k = where.applicationId_container;
         const r = scans.find((x) => x.applicationId === k.applicationId && x.container === k.container);
         if (r) Object.assign(r, update);
-        else scans.push({ id: `scan${scans.length + 1}`, libStatus: null, libContainerId: null, libReadAt: null, libMatchedAt: null, libPackages: [], libCount: 0, libCounts: {}, libFindings: [], ...create });
+        else scans.push({ id: `scan${scans.length + 1}`, libStatus: null, libContainerId: null, libReadAt: null, libMatchedAt: null, libPackages: [], libCount: 0, libCounts: {}, libFindings: [], libUpdates: [], ...create });
       },
       updateMany: async ({ where, data }: any) => scans.filter((r) => matches(r, where)).forEach((r) => Object.assign(r, data)),
       deleteMany: async ({ where }: any) => {
@@ -54,7 +54,7 @@ function world(opts: { enabled?: boolean; output?: string; libs?: string; known?
   const answer = opts.send ?? (async () => ({ exitCode: 0, output: opts.output ?? DEBIAN }));
   const agentWs = {
     isOnline: () => true,
-    sendCommand: jest.fn(async (_server: string, script: string) => (isLibs(script) ? { exitCode: opts.libs === "failed" ? 8 : 0, output: opts.libs ?? libs() } : answer())),
+    sendCommand: jest.fn(async (_server: string, script: string) => (isLibs(script) ? { exitCode: opts.libs === "failed" ? 8 : opts.libs === "too many" ? 10 : 0, output: opts.libs ?? libs() } : answer())),
   };
   /** How often the system packages (or the libraries) of a container were read. */
   const reads = (kind: "os" | "libs") => agentWs.sendCommand.mock.calls.filter((c) => isLibs(c[1]) === (kind === "libs")).length;
@@ -185,6 +185,16 @@ describe("ImageScanService", () => {
     await broken.svc.runPass();
     expect((await broken.svc.appView("u", "app1")).images[0]!.libraries.status).toBe("failed");
     expect((await broken.svc.summary("u")).apps[0]!.status).toBe("failed");
+  });
+
+  it("says so when an image has more packages than it can read, and does not read its files again every few hours", async () => {
+    const w = world({ libs: "too many" });
+    await w.svc.runPass();
+    expect((await w.svc.appView("u1", "app1")).images[0]!.libraries.status).toBe("too_many");
+    expect((await w.svc.summary("u1")).apps[0]!.status).toBe("failed");
+    w.scans[0]!.libReadAt = new Date(Date.now() - 24 * 3_600_000);
+    await w.svc.runPass();
+    expect(w.reads("libs")).toBe(1);
   });
 
   it("waits for a language's advisories instead of calling its packages clean", async () => {

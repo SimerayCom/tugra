@@ -61,6 +61,7 @@
   "supportNext": "The newest one is {distro} {release}.",
   "libraries_pending": "The npm and Python packages are being checked. This can take a few minutes.",
   "libraries_failed": "The npm and Python packages could not be read on the server. Tugra tries again later.",
+  "libraries_too_many": "This image has more npm and Python packages than Tugra can read at once, so they were not checked.",
   "kind_npm": "npm",
   "kind_pypi": "Python",
   "harmful": "Harmful package: remove it",

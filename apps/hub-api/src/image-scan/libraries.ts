@@ -22,8 +22,11 @@ export const LIBS_BEGIN = "TUGRA_LIBS v1";
 export const LIBS_END = "TUGRA_LIBS_END";
 const MAX_TEXT = 4 * 1024 * 1024;
 const MAX_LIBRARIES = 20_000;
-/** An agent's output is cut at 64 KB, and a cut list must not pass for a whole one. About 5,000 packages fit. */
+/** An agent's output is cut at 64 KB, and a cut list must not pass for a whole one. A few thousand different packages fit. */
 const MAX_PACKED = 60_000;
+
+/** The script's exit code for a list that is longer than that. */
+export const TOO_MANY_LIBRARIES = 10;
 
 const CONTAINER_REF = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 
@@ -31,11 +34,29 @@ const CONTAINER_REF = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
  * One run per manifest (tar --to-command), the path in TAR_FILENAME. package.json: the text is cut at its quotes, so every second record is
  * a string and the rest counts brackets; only `name` and `version` of the outermost object are taken. Python: the headers of METADATA /
  * PKG-INFO up to the first empty line. The input is always read to its end, because tar takes a closed pipe for an error.
+ * TUGRA_LINKS: the file is only the content of manifests that are hard links to it, and the list names them (see LINKS_AWK).
  */
 const MANIFEST_AWK = [
+  "function out(f,   at, root, rest, tool) {",
+  "  if (py) {",
+  '    match(f, /[^\\/]*\\/[^\\/]*$/); root = substr(f, 1, RSTART - 1)',
+  '    tool = tolower(nm) ~ /^(pip|setuptools|wheel)$/',
+  "  } else {",
+  // only what a package manager put there: every step between two node_modules is one package (or a store directory), so a package's own test
+  // fixtures are not taken for installed packages
+  '    at = index(f, "node_modules/"); root = substr(f, 1, at - 1); rest = substr(f, at + 13)',
+  "    if (rest !~ /^((([.][^\\/]+\\/[^\\/]+)|(@[^\\/]+\\/)?[^\\/]+)\\/node_modules\\/)*(@[^\\/]+\\/)?[^\\/]+\\/package[.]json$/) return",
+  // npm where Node.js puts it (…/lib/node_modules); an app can also have npm among its own dependencies
+  "    tool = rest ~ /^(npm|corepack)\\// && root ~ /(^|\\/)lib\\/$/",
+  "  }",
+  '  sub(/\\/$/, "", root)',
+  '  print (py ? "pypi" : "npm") "\\t" nm "\\t" v "\\t" substr("/" root, 1, 160) "\\t" (tool ? "T" : "A")',
+  "}",
   "BEGIN {",
-  '  f = ENVIRON["TAR_FILENAME"]; sub(/^[.]?\\//, "", f)',
-  '  py = f !~ /\\/package[.]json$/; RS = py ? "\\n" : "\\""',
+  '  f = ENVIRON["TAR_FILENAME"]; sub(/^[.]?\\//, "", f); links = ENVIRON["TUGRA_LINKS"]',
+  '  if (links == "") p[np = 1] = f',
+  '  else while ((getline line < links) > 0) { at = index(line, "\\t"); if (substr(line, 1, at - 1) == f) p[++np] = substr(line, at + 1) }',
+  '  py = p[1] !~ /\\/package[.]json$/; RS = py ? "\\n" : "\\""',
   "}",
   "py {",
   '  if (done) next',
@@ -62,19 +83,23 @@ const MANIFEST_AWK = [
   '  for (i = 1; i <= length(t); i++) { c = substr(t, i, 1); if (c == "{" || c == "[") d++; else if (c == "}" || c == "]") d-- }',
   "}",
   "END {",
-  '  if (nm == "" || v == "") exit',
-  "  if (py) {",
-  '    match(f, /[^\\/]*\\/[^\\/]*$/); root = substr(f, 1, RSTART - 1)',
-  '    tool = tolower(nm) ~ /^(pip|setuptools|wheel)$/',
-  "  } else {",
-  // only what a package manager put there: every step between two node_modules is one package (or a store directory), so a package's own test
-  // fixtures are not taken for installed packages
-  '    at = index(f, "node_modules/"); root = substr(f, 1, at - 1); rest = substr(f, at + 13)',
-  "    if (rest !~ /^((([.][^\\/]+\\/[^\\/]+)|(@[^\\/]+\\/)?[^\\/]+)\\/node_modules\\/)*(@[^\\/]+\\/)?[^\\/]+\\/package[.]json$/) exit",
-  "    tool = rest ~ /^(npm|corepack)\\//",
-  "  }",
-  '  sub(/\\/$/, "", root)',
-  '  print (py ? "pypi" : "npm") "\\t" nm "\\t" v "\\t" substr("/" root, 1, 160) "\\t" (tool ? "T" : "A")',
+  '  if (nm != "" && v != "") for (i = 1; i <= np; i++) out(p[i])',
+  "}",
+].join("\n");
+
+/**
+ * pnpm and uv keep one copy of a file and hard-link it into every place it is used. In the export only the first path has the content; tar
+ * passes over the others without a word. From tar's own listing this makes the names to read in a second pass, and which manifest each one
+ * is. tar reads those names from a file, where a line that starts with "-" would be an option: a name with anything unusual in it ends the
+ * read as a failure, because a list without it would pass for a whole one.
+ */
+const LINKS_AWK = [
+  "/^h/ {",
+  '  t = $0; sub(/^h[^ ]* +[^ ]+ +[0-9]+ +[^ ]+ +[^ ]+ /, "", t); i = index(t, " link to ")',
+  "  from = substr(t, 1, i - 1); to = substr(t, i + 9)",
+  "  if (!i || from ~ /\\t/ || to !~ /^[A-Za-z0-9._@][A-Za-z0-9._@+()~,=% \\/-]*$/) exit 1",
+  "  if (!(to in seen)) { seen[to] = 1; print to > names }",
+  '  sub(/^[.]\\//, "", from); sub(/^[.]\\//, "", to); print to "\\t" from > links',
   "}",
 ].join("\n");
 
@@ -91,13 +116,22 @@ export function buildLibraryListScript(container: string): string {
     `cat > "$T/one.awk" <<'TUGRA_AWK'`,
     MANIFEST_AWK,
     "TUGRA_AWK",
-    'timeout 300 docker export "$C" 2> "$T/err" | nice -n 10 tar -xf - --wildcards --no-wildcards-match-slash --no-anchored --to-command="exec awk -f $T/one.awk" ' +
-      `'node_modules/*/package.json' 'node_modules/@*/*/package.json' '*.dist-info/METADATA' '*.egg-info/PKG-INFO' > "$T/raw" 2> "$T/terr"; st=("\${PIPESTATUS[@]}")`,
-    '[ "${st[0]}" = 0 ] || { echo "docker export failed" >&2; exit 7; }',
+    `cat > "$T/links.awk" <<'TUGRA_AWK'`,
+    LINKS_AWK,
+    "TUGRA_AWK",
+    'unreadable() { echo "could not read the filesystem" >&2; exit 8; }',
     // tar ends with 2 when one of the patterns matched nothing, which is the normal case; any other complaint is a list that may be short
-    `if [ "\${st[1]}" != 0 ]; then ! grep -vE ': Not found in archive$|Exiting with failure status|Removing leading' "$T/terr" | grep -q . || { echo "could not read the filesystem" >&2; exit 8; }; fi`,
-    'sort -u "$T/raw" | gzip -9 | base64 | tr -d "\\n" > "$T/list" || exit 6',
-    `[ "$(wc -c < "$T/list")" -le ${MAX_PACKED} ] || { echo "too many libraries" >&2; exit 10; }`,
+    `whole() { [ "$1" = 0 ] || { echo "docker export failed" >&2; exit 7; }; [ "$2" = 0 ] || ! grep -vE ': Not found in archive$|Exiting with failure status|Removing leading' "$T/terr" | grep -q . || unreadable; }`,
+    'unset TUGRA_LINKS; : > "$T/idx"; : > "$T/names"; : > "$T/links"',
+    'timeout 300 docker export "$C" 2> "$T/err" | nice -n 10 tar -xvvf - --numeric-owner --index-file="$T/idx" --wildcards --no-wildcards-match-slash --no-anchored --to-command="exec awk -f $T/one.awk" ' +
+      `'node_modules/*/package.json' 'node_modules/@*/*/package.json' '*.dist-info/METADATA' '*.egg-info/PKG-INFO' > "$T/raw" 2> "$T/terr"; whole "\${PIPESTATUS[@]}"`,
+    'awk -v names="$T/names" -v links="$T/links" -f "$T/links.awk" "$T/idx" || unreadable',
+    'if [ -s "$T/names" ]; then',
+    '  timeout 300 docker export "$C" 2> "$T/err" | TUGRA_LINKS="$T/links" nice -n 10 tar -xf - --no-wildcards -T "$T/names" --to-command="exec awk -f $T/one.awk" >> "$T/raw" 2> "$T/terr"; whole "${PIPESTATUS[@]}"',
+    "fi",
+    // an npm package in many places of one image is one line: only where a Python package lies decides who fixes it (parseLibraryList)
+    'sort -u "$T/raw" | awk -F "\\t" \'$1 != "npm" || !seen[$2 "\\t" $3 "\\t" $5]++\' | gzip -9 | base64 | tr -d "\\n" > "$T/list" || exit 6',
+    `[ "$(wc -c < "$T/list")" -le ${MAX_PACKED} ] || { echo "too many libraries" >&2; exit ${TOO_MANY_LIBRARIES}; }`,
     `echo "${LIBS_BEGIN}"`,
     'echo "list $(cat "$T/list")"',
     `echo "${LIBS_END}"`,

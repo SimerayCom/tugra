@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -62,6 +62,38 @@ describe("library list script", () => {
     put("usr/local/lib/python3.12/site-packages/Foo_Bar-1.0.dist-info/METADATA", "Metadata-Version: 2.1\nName: Foo_Bar\nVersion: 1.0\n\nName: not-me\n");
     put("usr/local/lib/python3.12/site-packages/pip-23.0.dist-info/METADATA", "Name: pip\r\nVersion: 23.0\r\n\r\n");
     expect(run().list?.map((l) => [l.name, l.version, l.tool])).toEqual([["foo-bar", "1.0", false], ["pip", "23.0", true]]);
+  });
+
+  it("reads a manifest that is only a hard link to the package manager's store, wherever it is linked", () => {
+    docker(`exec tar --sort=name -cf - -C "${dir}/root" .`);
+    const link = (from: string, to: string) => {
+      mkdirSync(dirname(join(dir, "root", to)), { recursive: true });
+      linkSync(join(dir, "root", from), join(dir, "root", to));
+    };
+    put("root/store/ab/cdef", '{"name":"lodash","version":"4.17.20"}');
+    link("root/store/ab/cdef", "usr/src/app/node_modules/lodash/package.json");
+    link("root/store/ab/cdef", "usr/src/web/node_modules/@x/lodash/package.json");
+    put("root/store/ab/meta", "Name: Flask\nVersion: 2.0\n\n");
+    link("root/store/ab/meta", "usr/src/venv/site-packages/flask-2.0.dist-info/METADATA");
+    put("usr/src/app/node_modules/plain/package.json", '{"name":"plain","version":"1.0.0"}');
+    const { code, list } = run();
+    expect(code).toBe(0);
+    expect(list?.map((l) => `${l.kind} ${l.name} ${l.version}`).sort()).toEqual(["npm lodash 4.17.20", "npm plain 1.0.0", "pypi flask 2.0"]);
+  });
+
+  it("takes no option for tar from the name of a file in the image", () => {
+    docker(`exec tar --sort=name -cf - -C "${dir}/root" -- "--to-command=touch ${dir.replaceAll("/", "_")}" app`);
+    const odd = join(dir, "root", `--to-command=touch ${dir.replaceAll("/", "_")}`);
+    writeFileSync(odd, '{"name":"a","version":"1.0.0"}');
+    mkdirSync(join(dir, "root", "app/node_modules/a"), { recursive: true });
+    linkSync(odd, join(dir, "root", "app/node_modules/a/package.json"));
+    expect(run()).toEqual({ code: 8, list: null });
+  });
+
+  it("npm as a dependency of the app is the app's to update", () => {
+    put("app/node_modules/npm/package.json", '{"name":"npm","version":"9.0.0"}');
+    put("usr/local/lib/node_modules/npm/package.json", '{"name":"npm","version":"10.0.0"}');
+    expect(run().list?.map((l) => [l.version, l.tool]).sort()).toEqual([["10.0.0", true], ["9.0.0", false]]);
   });
 
   it("an image without libraries is an empty list; an export that broke off is none", () => {

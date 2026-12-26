@@ -81,6 +81,13 @@ describe("AppImageScanCard", () => {
     expect(screen.queryByText("No known issues")).toBeNull();
   });
 
+  it("says that an image has too many packages to be checked, not that it is clean", async () => {
+    vi.spyOn(api, "getAppImageScan").mockResolvedValue(view([row({ libraries: libraries({ status: "too_many" }) })]));
+    wrap(<AppImageScanCard id="a" />);
+    expect(await screen.findByText(/more npm and Python packages than Tugra can read/)).toBeTruthy();
+    expect(screen.queryByText("No known issues")).toBeNull();
+  });
+
   it("offers no rebuild to who may not deploy", async () => {
     vi.spyOn(api, "getAppImageScan").mockResolvedValue(view([row({ high: 1, fixable: 1 })]));
     wrap(<AppImageScanCard id="a" />);
