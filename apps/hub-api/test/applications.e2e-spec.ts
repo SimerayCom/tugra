@@ -8,19 +8,7 @@ import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { CLOUDFLARE_RANGES_TAG } from "@tugra/shared";
 import { OriginLockRefreshService } from "../src/applications/origin-lock-refresh.service";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-// Poll the shared mock-agent command buffer until `needle` appears. A deploy is fire-and-forget (the HTTP
-// call returns before the async claim→execute→sendCommand chain runs), so a fixed sleep raced it on a slow
-// CI runner. Use this for a positive "the command was sent" assertion instead of a fixed sleep.
-const waitForCommand = async (commands: string[], needle: string, timeoutMs = 8000): Promise<void> => {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (commands.join("\n").includes(needle)) return;
-    await sleep(25);
-  }
-  throw new Error(`timed out after ${timeoutMs}ms waiting for a command containing ${JSON.stringify(needle)}`);
-};
+import { deploysEnded, until, waitForCommand } from "./helpers/waits";
 
 describe("Applications / deploy (e2e)", () => {
   let app: INestApplication;
@@ -133,7 +121,7 @@ describe("Applications / deploy (e2e)", () => {
       .post(`/apps/${appId}/deploy`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, appId);
 
     const deployments = await request(app.getHttpServer())
       .get(`/apps/${appId}/deployments`)
@@ -188,7 +176,7 @@ describe("Applications / deploy (e2e)", () => {
     // Restart is a lifecycle action (no rebuild): docker restart + RUNNING.
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${appId}/restart`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(60);
+    await waitForCommand(commands, `docker restart tugra_${appId}`);
     expect(commands.join("\n")).toContain(`docker restart tugra_${appId}`);
     const after = await request(app.getHttpServer()).get(`/apps/${appId}`).set("Authorization", `Bearer ${token}`).expect(200);
     expect(after.body.status).toBe("RUNNING");
@@ -213,7 +201,7 @@ describe("Applications / deploy (e2e)", () => {
       .post(`/apps/${appRes.body.id}/deploy`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    await sleep(300);
+    await deploysEnded(prisma, appRes.body.id);
 
     // proxy setup + run-with-labels were sent to the agent
     expect(commands.some((c) => c.includes("traefik:v3."))).toBe(true);
@@ -228,7 +216,8 @@ describe("Applications / deploy (e2e)", () => {
       .send({ name: "monsite", serverId, image: "nginx:alpine", domain: "mon.example.com" })
       .expect(201);
     const appId = appRes.body.id;
-    await sleep(150);
+    const monitors = async () => (await request(app.getHttpServer()).get("/monitors").set("Authorization", `Bearer ${token}`).expect(200)).body as { id: string; appId?: string }[];
+    await until("the app's own monitor", async () => (await monitors()).some((m) => m.appId === appId));
 
     const list = await request(app.getHttpServer()).get("/monitors").set("Authorization", `Bearer ${token}`).expect(200);
     const auto = list.body.find((m: { appId?: string }) => m.appId === appId);
@@ -248,9 +237,7 @@ describe("Applications / deploy (e2e)", () => {
 
     // removed when the app is deleted
     await request(app.getHttpServer()).delete(`/apps/${appId}`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(150);
-    const after = await request(app.getHttpServer()).get("/monitors").set("Authorization", `Bearer ${token}`).expect(200);
-    expect(after.body.some((m: { id: string }) => m.id === auto.id)).toBe(false);
+    await until("the monitor of the deleted app to go", async () => !(await monitors()).some((m) => m.id === auto.id));
   });
 
   it("deploys a GIT app → clone + nixpacks build", async () => {
@@ -386,7 +373,7 @@ describe("Applications / deploy (e2e)", () => {
 
     const deployOnce = async () => {
       await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-      await sleep(120);
+      await deploysEnded(prisma, appId);
     };
     await deployOnce(); // dep1
     await deployOnce(); // dep2 (current)
@@ -405,7 +392,7 @@ describe("Applications / deploy (e2e)", () => {
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
     expect(rb.body.status).toBe("SUCCESS");
-    await sleep(120);
+    await deploysEnded(prisma, appId);
 
     const sent = commands.join("\n");
     expect(sent).toContain(`tugra_${appId}:${target.id}`);
@@ -442,7 +429,7 @@ describe("Applications / deploy (e2e)", () => {
       .expect(200);
     expect(dep.body.status).toBe("SUCCESS");
     expect(dep.body.imageTag).toBeNull(); // compose → no single rollback image
-    await sleep(150);
+    await deploysEnded(prisma, appId);
 
     const sent = commands.join("\n");
     expect(sent).toContain(`docker compose -p tugra_${appId}`);
@@ -454,7 +441,7 @@ describe("Applications / deploy (e2e)", () => {
       .post(`/apps/${appId}/stop`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    await sleep(80);
+    await waitForCommand(commands, `docker compose -p tugra_${appId}`);
     expect(commands.join("\n")).toContain(`docker compose -p tugra_${appId}`);
   });
 
@@ -479,7 +466,7 @@ describe("Applications / deploy (e2e)", () => {
     commands.length = 0;
     const ok = await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
     expect(ok.body.status).toBe("SUCCESS");
-    await sleep(150);
+    await deploysEnded(prisma, appId);
     expect(commands.join("\n")).toContain("up -d --pull never --remove-orphans");
   });
 
@@ -515,7 +502,7 @@ describe("Applications / deploy (e2e)", () => {
 
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(150);
+    await deploysEnded(prisma, appId);
     const sent = commands.join("\n");
     expect(sent).toContain("--memory 256m");
     expect(sent).toContain("--cpus 0.5");
@@ -674,7 +661,7 @@ describe("Applications / deploy (e2e)", () => {
 
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${rid}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, rid);
     const sent = commands.join("\n");
     expect(sent).toContain(`docker push 'reg.example.com/org/tugra_${rid}:`);
     // stdin login (token never inlined into the script)
@@ -703,7 +690,7 @@ describe("Applications / deploy (e2e)", () => {
     // deploy → records the portable registry image on the deployment
     nextExit = 0;
     await request(app.getHttpServer()).post(`/apps/${rid}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, rid);
     const dep = await prisma.deployment.findFirst({ where: { appId: rid, status: "SUCCESS" }, orderBy: { createdAt: "desc" } });
     expect(dep!.registryImage).toBe(`reg.example.com/org/tugra_${rid}:${dep!.id}`);
 
@@ -713,7 +700,7 @@ describe("Applications / deploy (e2e)", () => {
     // rollback must now PULL the registry image (not rely on the pruned local tag)
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${rid}/rollback/${dep!.id}`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, rid);
     const sent = commands.join("\n");
     expect(sent).toContain(`docker pull 'reg.example.com/org/tugra_${rid}:${dep!.id}'`);
     expect(sent).toContain(`docker tag 'reg.example.com/org/tugra_${rid}:${dep!.id}' tugra_${rid}:${dep!.id}`);
@@ -879,7 +866,7 @@ describe("Applications / deploy (e2e)", () => {
     expect(sent).toContain(`docker network inspect -f '{{index .Labels "tugra.managed"}}' 'e2e-own'`);
     expect(sent).toContain("docker network rm 'e2e-own'");
     // The build-cache prune is dispatched DETACHED after the delete returns, so it reaches the agent a moment later.
-    for (let i = 0; i < 50 && !commands.some((c) => c.includes("docker builder prune -f")); i++) await new Promise((r) => setTimeout(r, 40));
+    await waitForCommand(commands, "docker builder prune -f");
     expect(commands.join("\n")).toContain("docker builder prune -f");
   });
 
@@ -1093,7 +1080,7 @@ describe("Applications / deploy (e2e)", () => {
 
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${id}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(150);
+    await deploysEnded(prisma, id);
     const sent = commands.join("\n");
     expect(sent).toContain("--password-stdin");
     expect(sent).not.toContain("supersecret");
@@ -1122,7 +1109,7 @@ describe("Applications / deploy (e2e)", () => {
 
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${id}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(150);
+    await deploysEnded(prisma, id);
     const sent = commands.join("\n");
     expect(sent).toContain("GIT_ASKPASS");
     expect(sent).toContain("x-access-token@github.com");
@@ -1151,7 +1138,7 @@ describe("Applications / deploy (e2e)", () => {
 
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(150);
+    await deploysEnded(prisma, appId);
     expect(commands.join("\n")).toContain(`-v tugra_appv_${appId}_data:/app/data`);
   });
 
@@ -1202,7 +1189,7 @@ describe("Applications / deploy (e2e)", () => {
 
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, appId);
     const sent = commands.join("\n");
     // the labels name the proxy's file middlewares (this app's own allowlist: it also admits an operator address); the ranges and the
     // header removal are in the files the proxy reconcile wrote before the deploy
@@ -1234,7 +1221,7 @@ describe("Applications / deploy (e2e)", () => {
     await request(app.getHttpServer()).put(`/apps/${appId}/host-port`).set("Authorization", `Bearer ${token}`).send({ bind: "0.0.0.0" }).expect(400);
     await request(app.getHttpServer()).put(`/apps/${appId}/host-port`).set("Authorization", `Bearer ${token}`).send({ bind: "public" }).expect(200);
     expect((await request(app.getHttpServer()).get(`/apps/${appId}`).set("Authorization", `Bearer ${token}`).expect(200)).body.hostPortBind).toBe("public");
-    for (let i = 0; i < 80 && (await prisma.deployment.count({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } } })) > 0; i++) await sleep(100);
+    await deploysEnded(prisma, appId);
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
     await waitForCommand(commands, "18181:80");
@@ -1270,13 +1257,11 @@ describe("Applications / deploy (e2e)", () => {
     const get = async () => (await request(app.getHttpServer()).get(`/apps/${appId}`).set("Authorization", `Bearer ${token}`).expect(200)).body;
     const deployed = async () => {
       await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-      for (let i = 0; i < 80; i++) {
+      await until("the deploy to serve", async () => {
         const row = await prisma.application.findUnique({ where: { id: appId }, select: { servingDeploymentId: true, status: true } });
         const d = row?.servingDeploymentId ? await prisma.deployment.findUnique({ where: { id: row.servingDeploymentId }, select: { status: true } }) : null;
-        if (d?.status === "SUCCESS" && (await prisma.deployment.count({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } } })) === 0) return;
-        await sleep(100);
-      }
-      throw new Error("deploy did not finish");
+        return d?.status === "SUCCESS" && (await prisma.deployment.count({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } } })) === 0;
+      });
     };
     await deployed();
     expect((await get()).originLockOutdated).toBe(false);
@@ -1303,14 +1288,11 @@ describe("Applications / deploy (e2e)", () => {
       .expect(201);
     const appId = appRes.body.id as string;
     const get = async () => (await request(app.getHttpServer()).get(`/apps/${appId}`).set("Authorization", `Bearer ${token}`).expect(200)).body;
-    const settle = async () => {
-      for (let i = 0; i < 100; i++) {
+    const settle = () =>
+      until("the deploy to serve", async () => {
         const row = await prisma.application.findUnique({ where: { id: appId }, select: { servingDeploymentId: true } });
-        if (row?.servingDeploymentId && (await prisma.deployment.count({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } } })) === 0) return;
-        await sleep(100);
-      }
-      throw new Error("deploy did not finish");
-    };
+        return Boolean(row?.servingDeploymentId) && (await prisma.deployment.count({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } } })) === 0;
+      }, 10_000);
     await request(app.getHttpServer()).put(`/apps/${appId}/domain-options`).set("Authorization", `Bearer ${token}`).send({ ipAllowlist: ["cloudflare"] }).expect(200);
     await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
     await settle();
@@ -1417,7 +1399,7 @@ describe("Applications / deploy (e2e)", () => {
 
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, appId);
     const sent = commands.join("\n");
     expect(sent).toContain("redirectregex");
     expect(sent).toContain("Host(`www.dom.example.com`)");
@@ -1814,7 +1796,7 @@ describe("Applications / deploy (e2e)", () => {
     commands.length = 0;
     nextExit = 0;
     await request(app.getHttpServer()).post(`/apps/${rid}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, rid);
     const sent = commands.join("\n");
     expect(sent).toContain(`docker run -d --name tugra_${rid}__rollout`);
     expect(sent).toContain("TUGRA_ROLLOUT"); // the health gate / cutover logic is present
@@ -1823,7 +1805,7 @@ describe("Applications / deploy (e2e)", () => {
     // failed health gate (exit 3) → previous version kept: app stays RUNNING, deployment AUTO_ROLLBACK
     nextExit = 3;
     await request(app.getHttpServer()).post(`/apps/${rid}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, rid);
     nextExit = 0; // reset for any later tests
     const appAfter = await request(app.getHttpServer()).get(`/apps/${rid}`).set("Authorization", `Bearer ${token}`).expect(200);
     expect(appAfter.body.status).toBe("RUNNING");
@@ -1839,7 +1821,7 @@ describe("Applications / deploy (e2e)", () => {
     commands.length = 0;
     nextExit = 0;
     await request(app.getHttpServer()).post(`/apps/${id}/deploy`).set(auth).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, id);
     const runLine = () => commands.join("\n").split("\n").find((l) => l.includes(`docker run -d --name tugra_${id}`)) ?? "";
     expect(runLine()).toContain("--cap-drop NET_RAW");
     // a member (a token) cannot take it back by asking for the capability
@@ -1851,7 +1833,7 @@ describe("Applications / deploy (e2e)", () => {
     await request(app.getHttpServer()).put(`/apps/${id}/docker-options`).set(auth).send({ dockerOptions: "--cap-add NET_RAW" }).expect(200);
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${id}/deploy`).set(auth).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, id);
     expect(runLine()).not.toContain("--cap-drop NET_RAW");
     expect(runLine()).toContain("--cap-add");
   });
@@ -1877,7 +1859,7 @@ describe("Applications / deploy (e2e)", () => {
     commands.length = 0;
     nextExit = 0;
     await request(app.getHttpServer()).post(`/apps/${id}/deploy`).set(auth).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, id);
     const runLine = commands.join("\n").split("\n").find((l) => l.includes(`docker run -d --name tugra_${id}`)) ?? "";
     expect(runLine).toContain("traefik.http.routers.extra.rule");
   });
@@ -1895,7 +1877,7 @@ describe("Applications / deploy (e2e)", () => {
     commands.length = 0;
     nextExit = 0;
     await request(app.getHttpServer()).post(`/apps/${rid}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, rid);
     const sent = commands.join("\n");
     expect(sent).toContain(`docker run -d --name tugra_${rid}`);
     expect(sent).not.toContain("__rollout"); // host-port → recreate, not rolling
@@ -1904,7 +1886,7 @@ describe("Applications / deploy (e2e)", () => {
     // failed health gate (exit 3) with a previous version → auto-rollback, app stays RUNNING
     nextExit = 3;
     await request(app.getHttpServer()).post(`/apps/${rid}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, rid);
     nextExit = 0; // reset for any later tests
     const appAfter = await request(app.getHttpServer()).get(`/apps/${rid}`).set("Authorization", `Bearer ${token}`).expect(200);
     expect(appAfter.body.status).toBe("RUNNING");
@@ -1972,7 +1954,7 @@ describe("Applications / deploy (e2e)", () => {
       .expect(201);
     nextExit = 0;
     await request(app.getHttpServer()).post(`/apps/${created.body.id}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(200);
+    await deploysEnded(prisma, created.body.id);
     const deps = await request(app.getHttpServer()).get(`/apps/${created.body.id}/deployments`).set("Authorization", `Bearer ${token}`).expect(200);
     expect(deps.body[0].status).toBe("FAILED");
     expect((deps.body[0].logs ?? "").toLowerCase()).toContain("capability");
