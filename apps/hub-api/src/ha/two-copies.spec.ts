@@ -190,6 +190,32 @@ describe("two hub copies on one database", () => {
     expect(b.start).toHaveBeenCalledTimes(1);
   });
 
+  it("a stop during the start lets the app come up and closes it before another copy may start", async () => {
+    const w = world();
+    const a = w.copy("a");
+    let up!: () => void;
+    const started = new Promise<void>((r) => (up = r));
+    const real = a.start.getMockImplementation()!;
+    a.start.mockImplementationOnce(async () => {
+      const hub = await real();
+      await started;
+      return hub;
+    });
+    void a.hub.run();
+    await flush();
+    const stopped = a.hub.stop();
+    const b = w.copy("b");
+    void b.hub.run();
+    await pass(12_000);
+    expect(b.start).not.toHaveBeenCalled(); // a still writes
+    up();
+    await flush();
+    await stopped;
+    await pass(T.renewMs + 1_000);
+    expect(w.events).toEqual(["a:start", "a:close", "a:exit:0", "b:start", "b:listen"]);
+    expectOneAtATime(w.sent);
+  });
+
   it("a waiting copy stops without starting anything", async () => {
     const w = world();
     const a = w.copy("a");

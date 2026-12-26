@@ -15,10 +15,14 @@ import {
 import { applyTransferTimeouts } from "./common/http-timeouts";
 import { securityHeadersMiddleware } from "./common/security-headers";
 import { largeJsonBody } from "./common/large-json";
+import { Connections } from "./ha/drain";
 import { haConfig } from "./ha/ha-config";
 import { PgLeaseStore } from "./ha/hub-lease.store";
 import { leaderFence } from "./ha/leader-fence";
 import { HubCopy } from "./ha/run-hub";
+
+/** How long requests may still run when one of several copies stops (docker gives a container 10 s in all). */
+const STOP_GRACE_MS = 5_000;
 
 /** Build the app and everything around it. `solo` = the hub runs alone; otherwise HubCopy decides when it starts and stops. */
 async function createHub(solo: boolean) {
@@ -28,8 +32,7 @@ async function createHub(solo: boolean) {
   if (solo) app.enableShutdownHooks();
   else
     app.use((_req: unknown, _res: unknown, next: () => void) => {
-      leaderFence.check(); // a paused copy that wakes up must not answer: another one may run the hub
-      next();
+      if (leaderFence.open()) next(); // a paused copy that wakes up must not answer: another one may run the hub
     });
   // nosniff / no framing / no referrer on every hub response (also reachable on the raw hub port).
   app.use(securityHeadersMiddleware);
@@ -97,10 +100,11 @@ async function bootstrap() {
     store: PgLeaseStore.connect(),
     start: async () => {
       const app = await createHub(false);
+      const connections = new Connections(app.getHttpServer());
       await app.init();
       return {
         listen: (p) => app.listen(p),
-        close: () => app.close(),
+        close: async () => void (await Promise.all([app.close(), connections.end(STOP_GRACE_MS)])),
         take: (socket) => void app.getHttpServer().emit("connection", socket),
       };
     },

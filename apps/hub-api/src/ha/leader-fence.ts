@@ -1,18 +1,14 @@
 /**
- * The last check before work leaves this process: is this copy still the leader?
+ * The last question before work leaves this process: is this copy still the leader?
  *
- * Without HUB_HA nothing arms the fence and check() does nothing. With it, a copy whose lease ran out (the process was paused, the
+ * Without HUB_HA nothing arms the fence and the answer is always yes. With it, a copy whose lease ran out (the process was paused, the
  * database was out of reach) must not send another command: a second copy may already run the app. A timer ends such a process, but
  * after a pause other callbacks can run before that timer does, so the places where work leaves (agent frames, queue jobs, requests)
  * ask here first. The answer comes from the local clock and never waits.
+ *
+ * After a "no" the caller does nothing at all. It must not throw: the process is about to end, and an error would be written down as the
+ * failure of a deploy or a backup that the next copy is already looking after.
  */
-export class NotLeaderError extends Error {
-  constructor() {
-    super("this hub copy is no longer the leader");
-    this.name = "NotLeaderError";
-  }
-}
-
 export class LeaderFence {
   private isValid: (() => boolean) | null = null;
   private onLost: (() => void) | null = null;
@@ -35,10 +31,10 @@ export class LeaderFence {
     this.onLost = null;
   }
 
-  check(): void {
-    if (this.isValid === null || this.isValid()) return;
+  open(): boolean {
+    if (this.isValid === null || this.isValid()) return true;
     this.onLost?.();
-    throw new NotLeaderError();
+    return false;
   }
 }
 

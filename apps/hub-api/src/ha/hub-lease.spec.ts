@@ -112,6 +112,22 @@ describe("HubLease", () => {
     expect(a.isValid()).toBe(false);
   });
 
+  it("gives back a lease that it won while it was already stopping", async () => {
+    const shared = new MemoryLeaseStore();
+    const slow: LeaseStore = {
+      claim: (...a) => new Promise((r) => setTimeout(() => r(shared.claim(...a)), 1_000)),
+      renew: (...a) => shared.renew(...a),
+      release: (...a) => shared.release(...a),
+    };
+    const a = new HubLease(slow, T, "a:1");
+    const got = a.waitForTurn();
+    const released = a.release();
+    await jest.advanceTimersByTimeAsync(1_000);
+    await released;
+    await expect(got).resolves.toBeNull();
+    await expect(shared.claim({ holder: "b", address: "b:1" }, 1_000)).resolves.toEqual({ won: true, epoch: 2 });
+  });
+
   it("stop() ends the waiting", async () => {
     const shared = new MemoryLeaseStore();
     await shared.claim({ holder: "x", address: "x:1" }, 3_600_000);

@@ -120,7 +120,11 @@ describe("QueueHubService", () => {
     const lost = jest.fn();
     leaderFence.arm(() => false, lost);
     try {
-      await expect(processors[0]({ id: "2" })).rejects.toThrow(/no longer the leader/);
+      // neither done nor failed: the queue hands it to the copy that took over
+      const settled = jest.fn();
+      void processors[0]({ id: "2" }).then(settled, settled);
+      await new Promise((r) => setImmediate(r));
+      expect(settled).not.toHaveBeenCalled();
     } finally {
       leaderFence.disarm();
     }

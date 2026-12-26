@@ -41,6 +41,7 @@ export class HubCopy {
   private readonly lease: HubLease;
   private readonly fence: LeaderFence;
   private hub: RunningHub | null = null;
+  private comingUp: Promise<void> | null = null;
   private ending = false;
   private stopping = false;
   private seen = "";
@@ -61,7 +62,7 @@ export class HubCopy {
       if (now !== this.seen) this.logger.log(now);
       this.seen = now;
     });
-    if (epoch === null) return; // stopped while waiting
+    if (epoch === null || this.stopping) return; // stopped while waiting
     this.door.setLeader(null); // 503 until the app is up
     this.logger.log(`this copy runs the hub now (epoch ${epoch})`);
     this.fence.arm(
@@ -69,12 +70,19 @@ export class HubCopy {
       () => this.lease.lose("the lease ran out while the process was paused"),
     );
     this.lease.keep((why) => this.lost(why));
+    this.comingUp = this.bringUp(epoch);
+    await this.comingUp;
+  }
+
+  private async bringUp(epoch: number): Promise<void> {
     try {
       const hub = await this.o.start();
       if (this.ending) return;
       this.hub = hub;
+      if (this.stopping) return; // stop() closes it
       await this.door.close();
       await hub.listen(this.o.hubPort);
+      if (this.ending || this.stopping) return;
       const take = (socket: Socket) => hub.take(socket);
       this.copies = this.o.copies?.(epoch, take) ?? new CopyListener(this.o.ha.key, epoch, take);
       await this.copies.listen(this.o.ha.port);
@@ -97,9 +105,11 @@ export class HubCopy {
   async stop(): Promise<void> {
     if (this.ending || this.stopping) return; // a second signal must not cut the first one short
     this.stopping = true;
-    if (this.hub) {
-      const hub = this.hub;
-      this.hub = null;
+    // A half-started app cannot be closed, and its boot cleanup may still write: let it come up first, then close it like any other.
+    await this.comingUp;
+    if (this.ending) return;
+    const hub = this.hub;
+    if (hub) {
       this.copies?.refuseNew();
       await hub.close().catch((e) => this.logger.warn(`shutdown: ${e instanceof Error ? e.message : String(e)}`));
       if (this.ending) return; // the lease was lost meanwhile
@@ -108,6 +118,7 @@ export class HubCopy {
   }
 
   private async leave(code: number): Promise<void> {
+    if (this.ending) return;
     this.ending = true;
     this.fence.shut(); // nothing may leave once another copy can start
     this.copies?.close();

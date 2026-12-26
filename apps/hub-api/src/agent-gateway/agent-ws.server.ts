@@ -1510,7 +1510,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private send(socket: WebSocket, msg: object): void {
-    leaderFence.check(); // a hub copy that lost its lease sends nothing more: another copy may already run the hub
+    if (!leaderFence.open()) return; // a hub copy that lost its lease sends nothing more: another copy may already run the hub
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
   }
 

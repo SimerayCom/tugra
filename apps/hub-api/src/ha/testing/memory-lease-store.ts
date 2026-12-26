@@ -8,7 +8,8 @@ export class MemoryLeaseStore implements LeaseStore {
     if (this.row && this.row.expiresAt > Date.now() && this.row.holder !== me.holder) {
       return { won: false, leader: { holder: this.row.holder, address: this.row.address, epoch: this.row.epoch } };
     }
-    this.row = { ...me, epoch: (this.row?.epoch ?? 0) + 1, expiresAt: Date.now() + ttlMs };
+    const again = this.row !== null && this.row.holder === me.holder && this.row.expiresAt > Date.now();
+    this.row = { ...me, epoch: (this.row?.epoch ?? 0) + (again ? 0 : 1), expiresAt: Date.now() + ttlMs };
     return { won: true, epoch: this.row.epoch };
   }
 

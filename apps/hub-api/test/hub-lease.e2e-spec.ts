@@ -47,8 +47,11 @@ describe("hub lease on Postgres (e2e)", () => {
     await expect(b.claim(B, 60_000)).resolves.toEqual({ won: true, epoch: 2 });
   });
 
-  it("the same process may ask again (its first answer was lost on the way)", async () => {
+  it("the same process may ask again (its first answer was lost on the way) and keeps its turn", async () => {
     await a.claim(A, 60_000);
+    await expect(a.claim(A, 60_000)).resolves.toEqual({ won: true, epoch: 1 });
+    await expect(a.renew({ holder: A.holder, epoch: 1 }, 60_000)).resolves.toBe(true);
+    await a.release({ holder: A.holder, epoch: 1 });
     await expect(a.claim(A, 60_000)).resolves.toEqual({ won: true, epoch: 2 });
   });
 });

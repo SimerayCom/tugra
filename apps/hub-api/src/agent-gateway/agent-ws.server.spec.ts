@@ -75,8 +75,11 @@ describe("AgentWsServer command streaming", () => {
     const lost = jest.fn();
     leaderFence.arm(() => false, lost);
     try {
-      await expect(server.sendCommand("s1", "echo hi", "deploy", 5000)).rejects.toThrow(/no longer the leader/);
-      expect(() => server.sendToAgent("s1", { type: "log_drains", drains: [] })).toThrow(/no longer the leader/);
+      const settled = jest.fn(); // no failure either: a deploy marked as failed here may be running fine under the next copy
+      void server.sendCommand("s1", "echo hi", "deploy", 5000).then(settled, settled);
+      server.sendToAgent("s1", { type: "capabilities", capabilities: [] });
+      await flush();
+      expect(settled).not.toHaveBeenCalled();
     } finally {
       leaderFence.disarm();
     }

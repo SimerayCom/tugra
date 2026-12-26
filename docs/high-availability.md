@@ -12,10 +12,12 @@ This is off by default. Without `HUB_HA=1` nothing described here happens.
   belongs to that copy.
 - **The other copies pass connections on.** Any copy can take a browser, an API call, a webhook or an agent. It hands the connection to the
   copy that runs the hub, with the client's address.
-- **When the running copy stops, another one takes over.** After a clean stop this starts within about 6 seconds. When the server
-  disappears, it starts once the lease has run out (30 seconds). The new copy then starts up like a restarted hub and picks up open work
+- **When the running copy stops, another one takes over.** After a clean stop this starts within seconds: running requests get up
+  to 5 seconds to finish, and the next copy asks for the lease every 6. When the server disappears, it starts once the lease has run out
+  (30 seconds). The new copy then starts up like a restarted hub and picks up open work
   the same way. Until it is ready, every copy answers `503`.
-- **No work is started twice.** A copy that cannot renew its lease stops sending commands and ends before another copy may take the lease.
+- **Two copies never run the hub at the same time.** A copy that cannot renew its lease ends before another copy may take it. A copy that
+  was paused for longer than that sends no command to a server and starts no queued job when it wakes up; it ends and waits its turn.
 
 The copies do not share the load. One copy does all the work, so a second copy does not make the hub faster.
 
@@ -38,9 +40,23 @@ HUB_HA="1"
 HUB_HA_ADDRESS="10.0.0.5:3009"   # this server's own private address
 ```
 
-`DATABASE_URL` and `REDIS_URL` must name the shared services on every server. The address must reach port 3009 of the hub container, so
-publish it on the private address only. A copy on a second server needs just the hub and, if you want the panel there too, the web
-container:
+`DATABASE_URL` and `REDIS_URL` must name the shared services on every server. The address must reach port 3009 of the hub container. The
+shipped compose file does not publish that port, so add it on the first server with a second file, for example `deploy/ha.yml`:
+
+```yaml
+services:
+  hub-api:
+    ports:
+      - "10.0.0.5:3009:3009"
+```
+
+```sh
+docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/ha.yml up -d hub-api
+```
+
+`scripts/update.sh` and `scripts/install.sh` use the shipped file only: run this command again after each of them.
+
+A copy on a second server needs just the hub and, if you want the panel there too, the web container:
 
 ```yaml
 services:
@@ -77,7 +93,7 @@ their connection is lost.
 The in-app update replaces the containers of one server only. With several copies:
 
 1. Stop every copy that does not run the hub.
-2. Update the one that runs it, as in [upgrade.md](upgrade.md).
+2. Update the one that runs it, as in [upgrade.md](upgrade.md), and publish port 3009 again with the command above.
 3. Start the others with the same version.
 
 ## Limits

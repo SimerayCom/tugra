@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { haConfig, parseHostPort } from "./ha-config";
-import { LeaderFence, NotLeaderError } from "./leader-fence";
+import { LeaderFence } from "./leader-fence";
 
 describe("haConfig", () => {
   it("is off unless HUB_HA is 1: a hub that runs alone starts as before", () => {
@@ -46,17 +46,17 @@ describe("parseHostPort", () => {
 
 describe("LeaderFence", () => {
   it("lets everything through in a hub that runs alone", () => {
-    expect(() => new LeaderFence().check()).not.toThrow();
+    expect(new LeaderFence().open()).toBe(true);
   });
   it("refuses once the lease is over and reports it", () => {
     const f = new LeaderFence();
     let valid = true;
     const lost = jest.fn();
     f.arm(() => valid, lost);
-    f.check();
+    expect(f.open()).toBe(true);
     expect(lost).not.toHaveBeenCalled();
     valid = false;
-    expect(() => f.check()).toThrow(NotLeaderError);
+    expect(f.open()).toBe(false);
     expect(lost).toHaveBeenCalledTimes(1);
   });
   it("shut() refuses even while the lease is valid and does not report a loss", () => {
@@ -64,7 +64,7 @@ describe("LeaderFence", () => {
     const lost = jest.fn();
     f.arm(() => true, lost);
     f.shut();
-    expect(() => f.check()).toThrow(NotLeaderError);
+    expect(f.open()).toBe(false);
     expect(lost).not.toHaveBeenCalled();
   });
 });

@@ -12,7 +12,7 @@ export type ClaimResult = { won: true; epoch: number } | { won: false; leader: L
 
 /** Where the lease lives. Every time comparison is done by the store with ITS clock. */
 export interface LeaseStore {
-  /** Take the lease when nobody holds it, it ran out, or this holder already has it. `leader` is null when it ran out in between. */
+  /** Take the lease when nobody holds it, it ran out, or this holder already has it (then the epoch stays). `leader` is null when it ran out in between. */
   claim(me: { holder: string; address: string }, ttlMs: number): Promise<ClaimResult>;
   /** Extend the lease. False = it is no longer ours (it ran out or another copy has it). */
   renew(me: { holder: string; epoch: number }, ttlMs: number): Promise<boolean>;
@@ -69,6 +69,7 @@ export class HubLease {
   private deadline: NodeJS.Timeout | null = null;
   private wake: (() => void) | null = null;
   private stopped = false;
+  private asked: Promise<ClaimResult> | null = null;
   private onLost: ((why: string) => void) | null = null;
 
   constructor(
@@ -100,7 +101,8 @@ export class HubLease {
     while (!this.stopped) {
       const at = stamp();
       try {
-        const r = await within(this.store.claim({ holder: this.holder, address: this.address }, this.timing.ttlMs), this.timing.renewMs);
+        this.asked = this.store.claim({ holder: this.holder, address: this.address }, this.timing.ttlMs);
+        const r = await within(this.asked, this.timing.renewMs);
         if (down) this.logger.log("the database answers again");
         down = false;
         if (r.won) {
@@ -190,8 +192,10 @@ export class HubLease {
   async release(): Promise<void> {
     this.stop();
     this.since = null;
-    if (this.epochHeld === null) return;
-    const epoch = this.epochHeld;
+    // The last question may still be on its way: when it wins after all, that lease has to go back too.
+    const last = this.asked && (await within(this.asked, 2_000).catch(() => null));
+    const epoch = this.epochHeld ?? (last?.won ? last.epoch : null);
+    if (epoch === null) return;
     this.epochHeld = null;
     await within(this.store.release({ holder: this.holder, epoch }), 2_000).catch((e) =>
       this.logger.warn(`the lease was not given back, it runs out by itself: ${e instanceof Error ? e.message : String(e)}`),

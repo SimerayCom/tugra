@@ -63,11 +63,9 @@ export class QueueHubService implements OnModuleDestroy {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- job payloads are typed by each caller, like BullMQ's own default
   worker<T = any>(name: string, processor: Processor<T>, opts: Omit<WorkerOptions, "connection"> = {}): Worker<T> {
-    // A job must not start in a hub copy that lost its lease (nothing to check when the hub runs alone).
-    const guarded: Processor<T> = async (...args) => {
-      leaderFence.check();
-      return processor(...args);
-    };
+    // A job must not start in a hub copy that lost its lease (always open when the hub runs alone). It stays unanswered, not failed: the
+    // process ends, and the queue gives the job to the copy that took over.
+    const guarded: Processor<T> = (...args) => (leaderFence.open() ? processor(...args) : new Promise(() => undefined));
     const w = new Worker<T>(name, guarded, { ...opts, connection: this.bull() });
     w.on("error", (err) => this.logError(name, err));
     this.workers.add(w as Worker);

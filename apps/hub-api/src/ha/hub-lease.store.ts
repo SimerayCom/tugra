@@ -4,13 +4,22 @@ import type { ClaimResult, LeaderInfo, LeaseStore } from "./hub-lease";
 
 const ROW = "leader";
 
+export function leaseUrl(url: string): string {
+  const pooled = withPoolParams(url, { connectionLimit: 2, poolTimeout: 5 });
+  if (/[?&]socket_timeout=/i.test(pooled) || !pooled.includes("?")) return pooled;
+  return pooled.replace("?", "?socket_timeout=5&");
+}
+
 /** The lease as one Postgres row. now() is the database's clock, so the copies do not have to agree on the time. */
 export class PgLeaseStore implements LeaseStore {
   constructor(private readonly db: Pick<PrismaClient, "$queryRaw" | "$executeRaw" | "$disconnect">) {}
 
-  /** Its own small pool: a renewal must not wait behind the app's queries. */
+  /**
+   * Its own small pool: a renewal must not wait behind the app's queries. A question without an answer gives its connection up, so that a
+   * database that moved to another machine is found again within seconds, not when TCP gives up.
+   */
   static connect(url = process.env.DATABASE_URL): PgLeaseStore {
-    return new PgLeaseStore(new PrismaClient(url ? { datasourceUrl: withPoolParams(url, { connectionLimit: 2, poolTimeout: 5 }) } : undefined));
+    return new PgLeaseStore(new PrismaClient(url ? { datasourceUrl: leaseUrl(url) } : undefined));
   }
 
   async claim(me: { holder: string; address: string }, ttlMs: number): Promise<ClaimResult> {
@@ -19,7 +28,9 @@ export class PgLeaseStore implements LeaseStore {
       INSERT INTO "HubLeader" ("id", "holder", "address", "epoch", "expiresAt", "claimedAt")
       VALUES (${ROW}, ${me.holder}, ${me.address}, 1, now() + ${ttlMs}::int * interval '1 millisecond', now())
       ON CONFLICT ("id") DO UPDATE SET
-        "holder" = EXCLUDED."holder", "address" = EXCLUDED."address", "epoch" = "HubLeader"."epoch" + 1,
+        "holder" = EXCLUDED."holder", "address" = EXCLUDED."address",
+        -- The same holder asks again only when an answer got lost: still the same turn, so a late duplicate changes nothing.
+        "epoch" = "HubLeader"."epoch" + CASE WHEN "HubLeader"."holder" = EXCLUDED."holder" AND "HubLeader"."expiresAt" > now() THEN 0 ELSE 1 END,
         "expiresAt" = EXCLUDED."expiresAt", "claimedAt" = EXCLUDED."claimedAt"
       WHERE "HubLeader"."expiresAt" <= now() OR "HubLeader"."holder" = EXCLUDED."holder"
       RETURNING "epoch"`;

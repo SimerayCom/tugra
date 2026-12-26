@@ -122,7 +122,7 @@ export class CopyListener {
     });
   }
 
-  /** Take no new connections; the ones that are open go on (the hub is closing and lets its requests finish). */
+  /** Take no new connections. The open ones stay until the hub has ended its requests (drain.ts). */
   refuseNew(): void {
     this.server.close(() => undefined);
   }
@@ -157,8 +157,8 @@ export async function openTunnel(to: LeaderTarget, peer: string, key: Buffer): P
   }
 }
 
-/** Connect two sockets until both are done. What one side already sent still reaches the other when the first one closes properly. */
-export function join(a: Socket, b: Socket): void {
+/** Connect a client to its tunnel until both are done. What one side already sent still reaches the other when the first one closes properly. */
+export function join(client: Socket, tunnel: Socket): void {
   const follow = (from: Socket, to: Socket) => {
     from.pipe(to);
     from.once("close", (hadError: boolean) => {
@@ -167,6 +167,9 @@ export function join(a: Socket, b: Socket): void {
       to.setTimeout(KEEPALIVE_MS, () => to.destroy()); // the last bytes, not a client that never leaves
     });
   };
-  follow(a, b);
-  follow(b, a);
+  follow(client, tunnel);
+  follow(tunnel, client);
+  // The hub has said its last word: a client that then neither reads nor hangs up must not hold both connections. (The other way round is
+  // normal: a client may close its sending side and wait long for the answer.)
+  tunnel.once("end", () => client.setTimeout(KEEPALIVE_MS, () => client.destroy()));
 }
