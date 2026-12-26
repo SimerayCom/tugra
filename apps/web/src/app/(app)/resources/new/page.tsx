@@ -20,6 +20,7 @@ import { TeamPicker } from "../../../../components/team-picker";
 import { soleOnlineServerId, createdHref, readDeployPref, writeDeployPref } from "../../../../lib/resource-create";
 import { useToast } from "../../../../components/toast";
 import { useT } from "../../../../i18n/provider";
+import { useIsPro } from "../../../../hooks/useIsPro";
 import { BackLink, Btn, Card, Spinner, StatusPill } from "../../../../components/ui";
 import { Field, Select, TextInput } from "../../../../components/form";
 import { NEW_APP_HOST_PORT_LOCAL, newAppHostPortBind } from "./host-port-default";
@@ -30,6 +31,8 @@ const serverColor = (s: ServerStatus) =>
   s === "ONLINE" ? "var(--c-g)" : s === "PENDING" ? "var(--c-am)" : "var(--c-r)";
 
 const ENGINES: DbEngine[] = ["POSTGRES", "MYSQL", "MARIADB", "REDIS", "KEYDB", "DRAGONFLY", "MONGO", "CLICKHOUSE", "LIBSQL"];
+
+const GENERATED = "generated";
 
 type Sel =
   | { group: "app"; source: "IMAGE" }
@@ -156,6 +159,9 @@ function Wizard() {
   const [containerPort, setContainerPort] = useState("");
   const [domain, setDomain] = useState("");
   const [version, setVersion] = useState("");
+  // a new database's password: generated, or the secret store it is read from
+  const [passwordStore, setPasswordStore] = useState(GENERATED);
+  const [passwordKey, setPasswordKey] = useState("");
   const [gitSourceId, setGitSourceId] = useState("");
 
   const { data: sourceRepos = [] } = useQuery({
@@ -171,6 +177,14 @@ function Wizard() {
     queryFn: () => api.listSourceBranches(gitSourceId, pickedRepo!.fullName),
     enabled: !!gitSourceId && !!pickedRepo,
   });
+
+  // Stores the hub would accept: of the server's team, with the right to use them. Offered only where there is one.
+  const { isPro } = useIsPro();
+  const { data: secretProviders = [] } = useQuery({ queryKey: ["secretProviders"], queryFn: () => api.listSecretProviders(), enabled: isPro && sel?.group === "db" });
+  const passwordStores =
+    isPro && sel?.group === "db" && sel.engine !== "LIBSQL" ? secretProviders.filter((p) => p.canWrite && p.teamId === pinnedServer?.teamId) : [];
+  const passwordFrom = passwordStores.find((p) => p.id === passwordStore);
+  const passwordKeyOk = passwordKey.includes("/") && /#[^#]+$/.test(passwordKey.trim()); // the hub decides
 
   const noServer = servers.length === 0;
   const dockerfileBlocked = sel?.group === "app" && sel.source === "DOCKERFILE" && inlineDockerfileProblem(dockerfileText) !== null;
@@ -217,7 +231,7 @@ function Wizard() {
         return done("app", a.id, deploy);
       }
       if (sel?.group === "db") {
-        const d = await api.createDatabase({ name, serverId, engine: sel.engine, version: version || undefined, hostPort: hostPort ? Number(hostPort) : undefined, environmentId });
+        const d = await api.createDatabase({ name, serverId, engine: sel.engine, version: version || undefined, hostPort: hostPort ? Number(hostPort) : undefined, environmentId, passwordFrom: passwordFrom ? { providerId: passwordFrom.id, remoteKey: passwordKey.trim() } : undefined });
         let provisioning = false;
         if (deploy) {
           try {
@@ -618,6 +632,30 @@ function Wizard() {
                         <Field label={t("databases.hostPort")} hint={t("databases.hostPortHint")}>
                           <TextInput type="number" value={hostPort} onChange={(e) => setHostPort(e.target.value)} />
                         </Field>
+                        {passwordStores.length > 0 && (
+                          <Field label={t("databases.passwordSource")} hint={passwordFrom ? t("databases.passwordSourceHint") : undefined}>
+                            <Select
+                              value={passwordFrom?.id ?? GENERATED}
+                              onChange={(v) => { setPasswordStore(v); setPasswordKey(""); }}
+                              options={[{ value: GENERATED, label: t("databases.passwordGenerated") }, ...passwordStores.map((p) => ({ value: p.id, label: `${p.name} · ${p.kind}` }))]}
+                            />
+                          </Field>
+                        )}
+                        {passwordFrom && (
+                          <Field
+                            label={t("apps.secretRefsLocator")}
+                            hint={t(passwordFrom.kind === "infisical" ? "apps.secretRefsLocatorHintInfisical" : "apps.secretRefsLocatorHint")}
+                            error={passwordKey.trim() && !passwordKeyOk ? t("databases.passwordKeyInvalid") : undefined}
+                          >
+                            <TextInput
+                              value={passwordKey}
+                              onChange={(e) => setPasswordKey(e.target.value)}
+                              placeholder={t(passwordFrom.kind === "infisical" ? "apps.secretRefsLocatorPlaceholderInfisical" : "apps.secretRefsLocatorPlaceholder")}
+                              autoComplete="off"
+                              spellCheck={false}
+                            />
+                          </Field>
+                        )}
                       </>
                     );
                   })()}
@@ -657,7 +695,7 @@ function Wizard() {
                     </div>
                   ) : (
                     <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-                      <Btn type="submit" disabled={create.isPending || !name || !serverId || !projectId || dockerfileBlocked}>{create.isPending ? (
+                      <Btn type="submit" disabled={create.isPending || !name || !serverId || !projectId || dockerfileBlocked || (!!passwordFrom && !passwordKeyOk)}>{create.isPending ? (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                             <Spinner /> {deployNow ? t("resources.deployingLabel") : t("resources.creatingLabel")}
                           </span>

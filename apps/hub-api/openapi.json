@@ -48624,6 +48624,26 @@
                   "environmentId": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "passwordFrom": {
+                    "type": "object",
+                    "properties": {
+                      "providerId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "remoteKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      }
+                    },
+                    "required": [
+                      "providerId",
+                      "remoteKey"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [

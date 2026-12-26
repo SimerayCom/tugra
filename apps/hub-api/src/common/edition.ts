@@ -36,6 +36,11 @@ export function currentEdition(): Edition {
   return env;
 }
 
+/** Refuse with 403 below `min`: for a part of a request that needs an edition its route does not. */
+export function assertEdition(min: Edition): void {
+  if (!editionAtLeast(currentEdition(), min)) throw new ForbiddenException(`this feature requires the ${min} edition`);
+}
+
 export const REQUIRE_EDITION = "require_edition";
 
 /**
@@ -54,9 +59,7 @@ export class RequireEditionGuard implements CanActivate {
     if (ctx.getType() !== "http") return true;
     const required = this.reflector.getAllAndOverride<Edition>(REQUIRE_EDITION, [ctx.getHandler(), ctx.getClass()]);
     if (!required) return true; // no gate marked → allowed
-    if (!editionAtLeast(currentEdition(), required)) {
-      throw new ForbiddenException(`this feature requires the ${required} edition`);
-    }
+    assertEdition(required);
     return true;
   }
 }

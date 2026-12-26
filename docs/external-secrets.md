@@ -1,8 +1,8 @@
 # External secrets
 
 Tugra can read secrets from HashiCorp Vault (KV secrets engine v2) or Infisical (cloud or self-hosted) at each
-deploy and pass them to an app as environment variables. Only the location is stored in Tugra; values are never saved, shown or written to the
-audit log. Adding a binding is a Pro feature; bindings that exist keep working without a license.
+deploy and pass them to an app as environment variables. Only the location is stored in Tugra; these values are never saved, shown or written to the
+audit log. A new database can also [take its password from a store](#a-new-databases-password). Adding a binding is a Pro feature; bindings that exist keep working without a license.
 
 ## Connect a store
 
@@ -32,6 +32,16 @@ overrides are ignored.
 
 Redeploy to apply a change, in Tugra or in the store. Preview deployments get no external secrets. An app with a
 binding is never skipped as unchanged.
+
+## A new database's password
+
+When you create a database (*New resource*, or `passwordFrom` on `POST /databases`), its password can come from a store instead of being
+generated: choose the store under **Password** and enter the location of one secret, written as for one variable. It needs Pro, the
+permission to create databases and the `integrations` permission on the team.
+
+Unlike an app's variable, the password is read once, when the database is created, and kept encrypted in Tugra like a generated one. A later
+change in the store does not change the database. The secret must not be empty, longer than 256 characters or contain a line break; if it
+cannot be read, no database is created. libSQL has no password.
 
 ## Which value wins
 

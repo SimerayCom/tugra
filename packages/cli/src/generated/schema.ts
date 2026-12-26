@@ -36203,6 +36203,10 @@ export interface operations {
                     version?: string;
                     hostPort?: number;
                     environmentId?: string;
+                    passwordFrom?: {
+                        providerId: string;
+                        remoteKey: string;
+                    };
                 };
             };
         };

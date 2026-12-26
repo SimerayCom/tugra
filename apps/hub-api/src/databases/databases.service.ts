@@ -56,6 +56,7 @@ import { normalizeSince, normalizeSearch, clampTail } from "../common/log-filter
 import { LOG_TAIL_ALL, logFileName } from "../common/log-download";
 import { normalizeTags } from "../common/tags";
 import type { CreateDatabaseInput, SetDatabaseLimitsInput } from "./dto";
+import { SecretProvidersService } from "../secret-providers/secret-providers.service";
 import { confinedToProject } from "../common/project-confinement";
 import { teamHiddenByConfinement } from "../common/team-confinement";
 import { IMPORT_TASK_ACTIVE, ORPHAN_MS, PROJECT_MOVE_ACTIVE, RUN_ACTIVE, VOLUME_TRANSFER_ACTIVE } from "../in-flight/in-flight.service";
@@ -206,6 +207,7 @@ export class DatabasesService {
     private readonly containerMetricsSvc: ContainerMetricsService,
     private readonly crypto: CryptoService,
     private readonly teamDefaults: TeamDefaultsService,
+    private readonly secretStores: SecretProvidersService,
   ) {}
 
   async create(userId: string, dto: CreateDatabaseInput): Promise<DatabaseView> {
@@ -256,9 +258,13 @@ export class DatabasesService {
 
     const engine = dto.engine as DbEngine;
     const version = dto.version ?? defaultVersion(engine);
+    if (dto.passwordFrom && engine === "LIBSQL") throw new BadRequestException("this engine has no password");
+    // read before anything is created: a store that cannot be read leaves no database behind
+    const stored = dto.passwordFrom ? await this.secretStores.readOnce(userId, server.teamId, dto.passwordFrom) : null;
+    if (stored && stored.value.length > 256) throw new BadRequestException("the secret is too long for a database password (at most 256 characters)");
     const creds: DbCredentials = {
       username: "tugra",
-      password: randomBytes(24).toString("base64url"),
+      password: stored?.value ?? randomBytes(24).toString("base64url"),
       database: opts?.database ?? slug(dto.name),
     };
     const view = await this.persistDatabase(userId, server, {
@@ -270,7 +276,8 @@ export class DatabasesService {
       environmentId,
       creds,
     }, opts?.tags ? { tags: normalizeTags(opts.tags) } : {});
-    await this.audit.log({ actor: userId, action: "database.create", target: view.id });
+    // which store, never the location or the value
+    await this.audit.log({ actor: userId, action: "database.create", target: view.id, ...(stored ? { meta: { passwordProviderId: stored.provider.id, kind: stored.provider.kind } } : {}) });
     return view;
   }
 

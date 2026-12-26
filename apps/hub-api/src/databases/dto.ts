@@ -47,6 +47,9 @@ export const CreateDatabaseSchema = z.object({
   version: z.string().min(1).optional(),
   hostPort: z.number().int().min(1).max(65535).optional(),
   environmentId: z.string().min(1).optional(),
+  // Take the password from a connected secret store instead of generating one. It is read once, now, and kept encrypted like a generated one;
+  // `remoteKey` names one secret as in an app's binding (Vault "<mount>/<path>#<field>", Infisical "<project id>/<environment>/<folder>#<name>").
+  passwordFrom: z.object({ providerId: z.string().min(1).max(64), remoteKey: z.string().trim().min(1).max(512) }).optional(),
 });
 export type CreateDatabaseInput = z.infer<typeof CreateDatabaseSchema>;
 

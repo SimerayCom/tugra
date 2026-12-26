@@ -20,6 +20,7 @@ import { RedactSecretsInterceptor } from "../api-tokens/redact-secrets.intercept
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { DatabasesService, DatabaseViewSchema, CloneDatabaseResponseSchema } from "./databases.service";
 import { DatabaseLogStreamGuard } from "./log-stream.guard";
+import { assertEdition } from "../common/edition";
 import {
   CloneDatabaseInput,
   CloneDatabaseSchema,
@@ -74,6 +75,7 @@ export class DatabasesController {
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(CreateDatabaseSchema)) body: CreateDatabaseInput,
   ) {
+    if (body.passwordFrom) assertEdition("pro"); // using a secret store is Pro, as for an app's binding
     return this.databases.create(user.userId, body);
   }
 

@@ -2835,6 +2835,7 @@ export const api = {
     version?: string;
     hostPort?: number;
     environmentId?: string;
+    passwordFrom?: { providerId: string; remoteKey: string };
   }) {
     return apiFetch<Database>("/databases", {
       method: "POST",

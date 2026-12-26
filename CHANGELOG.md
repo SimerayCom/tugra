@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Object migration: compare every object.** After the final pass you can now have every object of the copied buckets read on both sides and compared by content, in the background, from the panel or with `tugra objects verify-content`. *Verify* still compares keys, sizes and a random sample.
 - **Volume backups: a consistent copy with a shorter stop.** Next to *Stop the app while a volume is copied* there is now *Start it again before the upload*: the volume is copied on the server's disk, the app starts again, and the backup is uploaded from the copy. It needs free space for that copy and says so before it stops anything.
 - **More of the agent's work runs from its own catalog.** For volumes, container health, package lists, the cleanup preview and the everyday swarm calls the hub now sends the name of an operation instead of a script, when the agent is of the same version; older agents work as before. A server can also be told to refuse signed scripts for cleanup. See [Security](docs/security.md).
+- **A new database can take its password from a secret store** (Vault or Infisical, Pro): choose the store and the location in *New resource*, or send `passwordFrom` to `POST /databases`. The value is read once and kept encrypted. See [External secrets](docs/external-secrets.md).
 - **CLI:** `tugra` starts again. Every command, `--help` included, ended with "cannot add alias 'server'".
 
 ## [0.1.0-beta.105] - 2026-12-25

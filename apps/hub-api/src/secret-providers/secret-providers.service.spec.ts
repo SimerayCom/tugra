@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { SecretProvidersService } from "./secret-providers.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -7,6 +7,7 @@ import { CryptoService } from "../crypto/crypto.service";
 import { VaultApiClient } from "./vault-api.client";
 import { InfisicalApiClient } from "./infisical-api.client";
 import { SecretStoresService } from "./secret-stores.service";
+import { SecretStoreError } from "./store-request";
 
 const row = {
   id: "sp1",
@@ -193,5 +194,56 @@ describe("SecretProvidersService: Infisical", () => {
     const m = withStored();
     await m.svc.test("u1", "sp1");
     expect(m.infisicalVerify).toHaveBeenCalledWith(address, "cid", "OLD");
+  });
+});
+
+describe("SecretProvidersService.readOnce", () => {
+  const setup = (fetched: string | Error, opts: { provider?: object | null; denied?: boolean } = {}) => {
+    const fetchSecret = fetched instanceof Error ? jest.fn().mockRejectedValue(fetched) : jest.fn().mockResolvedValue(fetched);
+    const findFirst = jest.fn().mockResolvedValue(opts.provider === undefined ? row : opts.provider);
+    const requirePermission = opts.denied ? jest.fn().mockRejectedValue(new ForbiddenException("no")) : jest.fn().mockResolvedValue(undefined);
+    const audit = { log: jest.fn() } as unknown as AuditService;
+    const crypto = { decrypt: (s: string) => s.replace(/^enc\(|\)$/g, "") } as unknown as CryptoService;
+    const svc = new SecretProvidersService(
+      { secretProvider: { findFirst } } as unknown as PrismaService,
+      { requirePermission } as unknown as TeamAccessService,
+      audit,
+      crypto,
+      new SecretStoresService({ fetchSecret } as unknown as VaultApiClient, {} as unknown as InfisicalApiClient),
+    );
+    return { svc, fetchSecret, findFirst, requirePermission };
+  };
+  const from = { providerId: "sp1", remoteKey: "secret/orders#DB_PASSWORD" };
+
+  it("reads one secret with the stored token, for someone who may use the team's stores", async () => {
+    const m = setup("s3cret value");
+    await expect(m.svc.readOnce("u1", "t1", from)).resolves.toEqual({ value: "s3cret value", provider: { id: "sp1", kind: "vault" } });
+    expect(m.findFirst).toHaveBeenCalledWith({ where: { id: "sp1", teamId: "t1" } });
+    expect(m.requirePermission).toHaveBeenCalledWith("u1", "t1", "integrations");
+    expect(m.fetchSecret).toHaveBeenCalledWith("https://vault.example.com", "TOKENVAL", "secret/orders#DB_PASSWORD");
+  });
+
+  it("a store of another team is not found, and without the permission the store is not asked", async () => {
+    const other = setup("x", { provider: null });
+    await expect(other.svc.readOnce("u1", "t2", from)).rejects.toBeInstanceOf(NotFoundException);
+    const denied = setup("x", { denied: true });
+    await expect(denied.svc.readOnce("u1", "t1", from)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(other.fetchSecret).not.toHaveBeenCalled();
+    expect(denied.fetchSecret).not.toHaveBeenCalled();
+  });
+
+  it("refuses a malformed location, an empty value and one with a line break, and never repeats the value", async () => {
+    await expect(setup("x").svc.readOnce("u1", "t1", { ...from, remoteKey: "secret/orders" })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(setup("").svc.readOnce("u1", "t1", from)).rejects.toThrow(/is empty/);
+    const e = await setup("SENTINEL\nX=1").svc.readOnce("u1", "t1", from).catch((err: Error) => err);
+    expect(e).toBeInstanceOf(BadRequestException);
+    expect((e as Error).message).not.toContain("SENTINEL");
+  });
+
+  it("passes on what the store said, and nothing of an unexpected error", async () => {
+    await expect(setup(new SecretStoreError("Vault secret not found at \"secret/orders\"", 404)).svc.readOnce("u1", "t1", from)).rejects.toThrow(/could not read the secret from "vault": Vault secret not found/);
+    const e = (await setup(new Error("TOKENVAL leaked")).svc.readOnce("u1", "t1", from).catch((err: Error) => err)) as Error;
+    expect(e).toBeInstanceOf(BadRequestException);
+    expect(e.message).not.toContain("TOKENVAL");
   });
 });
