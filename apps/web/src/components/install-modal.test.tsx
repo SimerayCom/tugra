@@ -152,6 +152,16 @@ describe("InstallModal", () => {
     expect(open.getAttribute("href")).toBe("https://ghost.example.com");
   });
 
+  it("shows a moving bar with the app's name while the install runs", async () => {
+    vi.spyOn(api, "createFromTemplate").mockResolvedValue({ id: "app1", status: "NEW", url: null } as never);
+    vi.spyOn(api, "getApp").mockResolvedValue({ id: "app1", status: "NEW", url: null } as never);
+    wrap(<InstallModal template={TEMPLATE} onClose={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText("Password *"), { target: { value: "hunter2" } });
+    fireEvent.click(await screen.findByText("Create & deploy"));
+    const bar = await screen.findByRole("progressbar", { name: "Installing Ghost…" });
+    expect(bar.getAttribute("aria-valuenow")).toBeNull();
+  });
+
   it("after a FAILED install shows a Retry (and fetches a log tail)", async () => {
     vi.spyOn(api, "createFromTemplate").mockResolvedValue({ id: "app1", status: "FAILED", url: null } as never);
     vi.spyOn(api, "getApp").mockResolvedValue({ id: "app1", status: "FAILED", url: null } as never);
