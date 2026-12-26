@@ -1262,7 +1262,7 @@ export interface TokenPair {
   refreshToken: string;
 }
 
-export type MonitorType = "HTTP" | "TCP" | "METRIC" | "KEYWORD" | "PING" | "DNS";
+export type MonitorType = "HTTP" | "TCP" | "METRIC" | "KEYWORD" | "PING" | "DNS" | "HEARTBEAT";
 export type MonitorStatus = "UP" | "DOWN" | "PENDING";
 
 export interface Monitor {
@@ -1301,6 +1301,17 @@ export interface Monitor {
   role: Role;
   canWrite: boolean;
   createdAt: string;
+  /** HEARTBEAT only: when the scheduled job is expected to ping, and what its pings say now. */
+  job?: {
+    everySec: number | null;
+    cron: string | null;
+    timezone: string | null;
+    graceSec: number;
+    lastPingAt: string | null;
+    nextExpectedAt: string | null;
+    state: "waiting" | "up" | "late" | "down";
+    failed: boolean;
+  } | null;
 }
 
 export interface Heartbeat {
@@ -4184,7 +4195,7 @@ export interface SnapshotView {
 
 // ── Public status page ──────────────────────────────────────────────────────────────────────────────
 export type StatusOverall = "operational" | "partial" | "outage" | "maintenance" | "unknown";
-export type StatusMonitorState = "up" | "down" | "checking" | "paused";
+export type StatusMonitorState = "up" | "down" | "checking" | "waiting" | "paused";
 export type MaintenanceState = "scheduled" | "active" | "completed";
 
 export interface StatusMaintenanceView {

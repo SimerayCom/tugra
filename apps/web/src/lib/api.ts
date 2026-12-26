@@ -1708,6 +1708,10 @@ export const api = {
     metric?: "DISK" | "CPU" | "MEM" | "LOAD1" | "LOAD5" | "LOAD15" | "TEMP" | "NET";
     thresholdPct?: number;
     thresholdValue?: number;
+    everySec?: number;
+    cron?: string;
+    timezone?: string;
+    graceSec?: number;
     teamId: string;
     channelIds?: string[];
     intervalSec?: number;
@@ -1732,6 +1736,10 @@ export const api = {
       resendEvery?: number;
       thresholdPct?: number;
       thresholdValue?: number;
+      everySec?: number;
+      cron?: string;
+      timezone?: string;
+      graceSec?: number;
       enabled?: boolean;
       channelIds?: string[];
     },
@@ -1740,6 +1748,16 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(input),
     });
+  },
+  /** The address a scheduled job pings. A password for the job's state: fetched only where it is shown. */
+  getMonitorPingUrl(id: string) {
+    return apiFetch<{ url: string }>(`/monitors/${id}/ping-url`);
+  },
+  replaceMonitorPingUrl(id: string) {
+    return apiFetch<{ url: string }>(`/monitors/${id}/ping-url`, { method: "POST" });
+  },
+  deleteMonitor(id: string) {
+    return apiFetch<{ ok: true }>(`/monitors/${id}`, { method: "DELETE" });
   },
   checkMonitor(id: string) {
     return apiFetch<{ status: string; ms: number; msg: string; cause?: string | null }>(

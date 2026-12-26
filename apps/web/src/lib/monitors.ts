@@ -42,7 +42,7 @@ export function cloudflareReasonKey(cause: string | null | undefined): string | 
 }
 
 /** The monitor kinds a user can create by hand, in picker order. */
-export const MANUAL_MONITOR_TYPES = ["HTTP", "KEYWORD", "TCP", "PING", "DNS", "METRIC"] as const;
+export const MANUAL_MONITOR_TYPES = ["HTTP", "KEYWORD", "TCP", "PING", "DNS", "METRIC", "HEARTBEAT"] as const;
 
 /** Which refs a fresh Kuma preview selects by default: every monitor that would be created. */
 export function defaultMonitorSelection(plan: KumaPlan): Set<string> {

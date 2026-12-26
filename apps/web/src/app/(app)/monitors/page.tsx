@@ -10,10 +10,14 @@ import { scopeByTeam } from "../../../lib/team-scope";
 import { writableIds } from "../../../lib/fleet";
 import { MANUAL_MONITOR_TYPES, clampRecoveryChecks, METRIC_KINDS, METRIC_NAME_KEY, isPctMetric, limitFields, metricUnit, monitorColor, monitorLimit, unitSuffix, type MetricKind } from "../../../lib/monitors";
 import type { MonitorType } from "../../../lib/types";
+import { relativeTime } from "../../../lib/fleet";
+import { jobColor, jobStatus } from "../../../lib/job-ping";
 import { useT } from "../../../i18n/provider";
 import { Btn, Card, EmptyState } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { Field, Select, TextInput } from "../../../components/form";
+import { JobPingFields, jobDraft, jobInput } from "../../../components/job-ping-fields";
+import { JobPingStatus } from "../../../components/job-ping-status";
 import { RecoveryChecksField } from "../../../components/recovery-checks-field";
 import { TeamPicker } from "../../../components/team-picker";
 import { MonitorFavicon } from "../../../components/monitor-favicon";
@@ -30,6 +34,7 @@ function typeLabel(t: ReturnType<typeof useT>, v: (typeof MANUAL_MONITOR_TYPES)[
     case "TCP": return t("monitors.typeTcp");
     case "PING": return t("monitors.typePing");
     case "DNS": return t("monitors.typeDns");
+    case "HEARTBEAT": return t("monitors.typeJob");
     default: return t("monitors.metric");
   }
 }
@@ -85,6 +90,8 @@ export default function MonitorsPage() {
   const [retries, setRetries] = useState("1");
   const [recoveryChecks, setRecoveryChecks] = useState("2");
   const [timeoutMs, setTimeoutMs] = useState("10000");
+  const [job, setJob] = useState(() => jobDraft());
+  const isJob = type === "HEARTBEAT";
 
   const tuning = {
     intervalSec: Math.max(10, Number(intervalSec) || 30),
@@ -104,7 +111,9 @@ export default function MonitorsPage() {
   const create = useMutation({
     mutationFn: () =>
       api.createMonitor(
-        type === "METRIC"
+        isJob
+          ? { name, type, teamId, channelIds, ...jobInput(job) }
+          : type === "METRIC"
           ? {
               name,
               type,
@@ -126,7 +135,9 @@ export default function MonitorsPage() {
               ...tuning,
             },
       ),
-    onSuccess: () => {
+    onSuccess: (m) => {
+      // the job's address is on its own page, and it is the next thing needed
+      if (m.type === "HEARTBEAT") push(`/monitors/${m.id}`);
       setName("");
       setTarget("");
       setKeyword("");
@@ -170,7 +181,7 @@ export default function MonitorsPage() {
                 options={MANUAL_MONITOR_TYPES.map((v) => ({ value: v, label: typeLabel(t, v) }))}
               />
             </Field>
-            {type === "METRIC" ? (
+            {isJob ? null : type === "METRIC" ? (
               <>
                 <Field label={t("monitors.server")}>
                   <Select value={serverId} onChange={setServerId} required placeholder={t("monitors.server")}
@@ -206,6 +217,7 @@ export default function MonitorsPage() {
             <Field label={t("common.team")}>
               <TeamPicker value={teamId} onChange={setTeamId} autoSelectFirst required teams={teams} />
             </Field>
+            {!isJob && <>
             <Field label={t("monitors.intervalSec")} hint={t("monitors.intervalHint")}>
               <TextInput type="number" min={10} value={intervalSec} onChange={(e) => setIntervalSec(e.target.value)} />
             </Field>
@@ -216,7 +228,14 @@ export default function MonitorsPage() {
             <Field label={t("monitors.timeoutMs")}>
               <TextInput type="number" min={1000} value={timeoutMs} onChange={(e) => setTimeoutMs(e.target.value)} />
             </Field>
+            </>}
           </div>
+          {isJob && (
+            <div style={{ marginTop: 14 }}>
+              <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--c-tx2)" }}>{t("monitors.job.intro")}</p>
+              <JobPingFields value={job} onChange={setJob} />
+            </div>
+          )}
           <div style={{ marginTop: 12 }}>
             <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6 }}>{t("monitors.channels")}</div>
             {teamChannels.length > 0 ? (
@@ -266,7 +285,7 @@ export default function MonitorsPage() {
                 style={{ flexShrink: 0 }}
               />
               <Link href={`/monitors/${m.id}`} style={{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0, textDecoration: "none", color: "var(--c-tx)" }}>
-                <span style={{ width: 9, height: 9, borderRadius: "50%", background: monitorColor(m.status), flexShrink: 0 }} />
+                <span style={{ width: 9, height: 9, borderRadius: "50%", background: m.job ? jobColor(jobStatus(m)) : monitorColor(m.status), flexShrink: 0 }} />
                 <MonitorFavicon type={m.type} target={m.target} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 14, display: "flex", alignItems: "center", gap: 8 }}>
@@ -274,11 +293,12 @@ export default function MonitorsPage() {
                     {m.auto && <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", border: "1px solid var(--c-bd)", borderRadius: 4, padding: "0 5px" }}>{t("monitors.autoBadge")}</span>}
                   </div>
                   <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>
-                    {m.type} · {m.target}
-                    {limitText(m)}
+                    {m.job
+                      ? `${t("monitors.typeJob")} · ${m.job.lastPingAt ? t("monitors.job.lastPingAgo", { when: relativeTime(m.job.lastPingAt, t) }) : t("monitors.job.noPingYet")}`
+                      : `${m.type} · ${m.target}${limitText(m)}`}
                   </div>
                 </div>
-                <span style={{ fontSize: 12, color: monitorColor(m.status), fontWeight: 600 }}>{statusLabel(t, m.status)}</span>
+                {m.job ? <JobPingStatus status={jobStatus(m)} /> : <span style={{ fontSize: 12, color: monitorColor(m.status), fontWeight: 600 }}>{statusLabel(t, m.status)}</span>}
               </Link>
             </ListRow>
           ))}

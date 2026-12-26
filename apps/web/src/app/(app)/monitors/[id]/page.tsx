@@ -15,6 +15,7 @@ import { PageHeader } from "../../../../components/page-header";
 import { Field, TextInput } from "../../../../components/form";
 import { RecoveryChecksField } from "../../../../components/recovery-checks-field";
 import { useToast } from "../../../../components/toast";
+import { JobMonitorDetail } from "../../../../components/job-monitor";
 import { MonitorFavicon } from "../../../../components/monitor-favicon";
 
 export default function MonitorDetailPage() {
@@ -27,11 +28,12 @@ export default function MonitorDetailPage() {
     queryFn: () => api.getMonitor(id),
     refetchInterval: 5000,
   });
-  const { data: beats = [] } = useQuery({
+  const { data: readBeats, isError: beatsFailed, refetch: refetchBeats } = useQuery({
     queryKey: ["heartbeats", id],
     queryFn: () => api.getHeartbeats(id, 60),
     refetchInterval: 5000,
   });
+  const beats = readBeats ?? [];
   const { data: uptime } = useQuery({
     queryKey: ["uptime", id],
     queryFn: () => api.getUptime(id),
@@ -54,6 +56,7 @@ export default function MonitorDetailPage() {
 
   if (isError && !m) return <div style={{ padding: "var(--page-pad)" }}><ErrorState onRetry={() => refetch()} /></div>;
   if (isLoading || !m) return <div style={{ padding: "var(--page-pad)" }}><Spinner /></div>;
+  if (m.job) return <JobMonitorDetail monitor={m} beats={readBeats} retryBeats={beatsFailed ? () => refetchBeats() : undefined} />;
 
   return (
     <div style={{ padding: "var(--page-pad)" }}>

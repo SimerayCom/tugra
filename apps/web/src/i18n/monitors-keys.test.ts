@@ -9,7 +9,7 @@ const SRC = path.resolve(__dirname, "..");
 
 describe("monitors i18n coverage (uptime + Uptime Kuma import)", () => {
   it("every literal monitors.* key used by the pages and the import flow exists", () => {
-    const files = ["components/kuma-import.tsx", "app/(app)/monitors/page.tsx", "app/(app)/monitors/[id]/page.tsx", "app/(app)/monitors/import/page.tsx"];
+    const files = ["components/kuma-import.tsx", "app/(app)/monitors/page.tsx", "app/(app)/monitors/[id]/page.tsx", "app/(app)/monitors/import/page.tsx", "lib/job-ping.ts", "components/job-ping-fields.tsx", "components/job-ping-status.tsx", "components/job-monitor.tsx", "components/channel-checks.tsx"];
     const used = new Set<string>();
     for (const f of files) for (const m of readFileSync(path.join(SRC, f), "utf8").matchAll(/["'`](monitors\.[A-Za-z0-9_.]+)["'`]/g)) used.add(m[1]);
     expect(used.size).toBeGreaterThan(30);
@@ -27,6 +27,9 @@ describe("monitors i18n coverage (uptime + Uptime Kuma import)", () => {
     expectKeys("kuma.error", [
       "not_json", "not_kuma", "empty", "no_docker", "gone", "no_data", "no_sqlite", "copy_failed", "sql_error", "unreadable", "too_large", "pick_container", "not_found", "generic",
     ]);
+    expectKeys("job", ["minutes", "hours", "days"].flatMap((u) => [`unit_${u}`, `one_${u}`, `many_${u}`, `grace_one_${u}`]));
+    expectKeys("job", ["waiting", "up", "late", "down", "failed", "paused"].flatMap((s) => [`status_${s}`, `say_${s}`]));
+    expectKeys("job", ["crontab", "shell", "curl"].flatMap((k) => [`tab_${k}`, `hint_${k}`]));
     expectKeys("cf.reason", ["unknown_response", "origin_down", "connect_timeout", "unreachable", "timeout", "ssl_handshake", "ssl_invalid"]);
   });
 

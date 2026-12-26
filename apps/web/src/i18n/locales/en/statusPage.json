@@ -17,6 +17,7 @@
     "up": "Operational",
     "down": "Down",
     "checking": "Checking",
+    "waiting": "No data yet",
     "paused": "Paused"
   },
   "uptime30": "{pct}% uptime, last 30 days",
