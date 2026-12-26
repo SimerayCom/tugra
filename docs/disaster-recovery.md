@@ -196,10 +196,17 @@ unless you pass `?discardBackups=true`. The "server disk" default (no destinatio
   running volume** (not point-in-time snapshots); for a database prefer its per-database backup, which is
   transaction-consistent. Where a consistent copy matters more than the app staying up during it, tick **Stop the app
   while a volume is copied**: the containers that use the volume are stopped for its copy and started again right
-  after, even when the copy fails (API `quiesce: "stop"`; database dumps are not affected). A compose app's named volumes are backed up the same way (never an `external: true`
+  after, even when the copy fails (API `quiesce: "stop"`; database dumps are not affected). An app in a cluster is always
+  copied while it runs, because Swarm replaces a stopped task at once. A compose app's named volumes are backed up the same way (never an `external: true`
   volume). For a database inside a compose stack, add a **database dump** on the app's volume backups card: a
   dump command run in the service's container (templates for PostgreSQL, MySQL, MariaDB and MongoDB read the
   credentials from the container's own environment) and a restore command that reads the dump on its standard
   input. Dumps are stored, encrypted, kept and restored like the volume backups.
+- Volume backups and restores of an app in a cluster run on the server that holds its data. When that server is not
+  recorded yet, deploy the app once. A restore over a volume that the app is running on in a cluster is refused (`409`,
+  `volume_in_use`): stop the app first.
+- A volume backup fails instead of saving nothing when the server does not have the volume, or when the volume is empty
+  although earlier backups of it have files. The earlier backups of that volume are then kept, whatever the retention
+  says, until a backup of it works again. If the volume is meant to be empty, delete those earlier backups.
 - A managed-Postgres deployment (external `DATABASE_URL`) shifts hub DR to your database provider's backups;
   the `.env` caveat still applies, and the volume-move path does not apply (there is no local `tugra_pg`).

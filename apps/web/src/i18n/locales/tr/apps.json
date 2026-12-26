@@ -1,4 +1,5 @@
 {
+  "volRestoreConfirmCluster": "Bu yedek geri yüklensin mi? Birimin şu anki içeriğinin üzerine yazılır. Önce uygulamayı durdurun: kümede çalışırken geri yükleme reddedilir ve hiçbir şey değişmez. Bitince uygulamayı yeniden başlatın.",
   "clusterStatefulHint": "Bu uygulamanın kalıcı verisi var (adlandırılmış birimler). Kümede, verisinin bulunduğu sunucuda tek kopya olarak çalışır; henüz verisi yoksa yönetici sunucuda başlar.",
   "clusterDataTitle": "Bu uygulama boş birimlerle başlayacak",
   "clusterDataOn": "Verisi {server} sunucusunda. Tugra burada birimleri sunucular arasında kopyalamaz; bu yüzden hiçbir şey değiştirilmedi.",

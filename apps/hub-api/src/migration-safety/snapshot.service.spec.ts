@@ -46,6 +46,23 @@ function make(o: { snap?: Partial<Snap> | null; dest?: unknown; send?: jest.Mock
   return { svc, prisma, state, send, audit, dbBackups, volBackups, runs, backups };
 }
 
+describe("SnapshotService: a clustered app's volume", () => {
+  it("is copied on the server that holds its data; an unknown one is a failed item and nobody is asked", async () => {
+    const app = { id: "a1", name: "api", serverId: "s1", clusterId: "c1", constraintServerId: "s2", volumes: [{ name: "uploads", path: "/data" }] };
+    const t = make({ snap: { status: "PLANNED", destinationId: "d1" } });
+    t.prisma.application.findMany.mockResolvedValue([app]);
+    await t.svc.capture("snap1");
+    const sent = () => t.send.mock.calls.filter((c: unknown[]) => String(c[1]).includes("tugra_appv_a1_uploads"));
+    expect(sent().length).toBeGreaterThan(0);
+    expect(sent().every((c: unknown[]) => c[0] === "s2")).toBe(true);
+    const u = make({ snap: { status: "PLANNED", destinationId: "d1" } });
+    u.prisma.application.findMany.mockResolvedValue([{ ...app, constraintServerId: null }]);
+    await u.svc.capture("snap1");
+    expect(u.send.mock.calls.some((c: unknown[]) => String(c[1]).includes("tugra_appv_a1_uploads"))).toBe(false);
+    expect(u.state.snap).toMatchObject({ status: "PARTIAL" });
+  });
+});
+
 describe("SnapshotService.plan", () => {
   it("records the chosen destination (team-checked) and lets the choice change until the copy starts", async () => {
     const t = make({ snap: null });

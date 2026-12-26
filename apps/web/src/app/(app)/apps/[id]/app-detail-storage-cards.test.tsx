@@ -12,12 +12,12 @@ const cfg = (over: Partial<VolumeBackupConfig> = {}): VolumeBackupConfig => ({
   enabled: true, intervalHours: 12, cron: null, retention: 7, retentionDays: null, maxSizeGb: null, destinationId: null,
   destinationEncrypted: null, policies: [], usage: [{ pool: "app", usedBytes: "1048576", backupCount: 1, unknownSizeCount: 0, budgetGb: null, overBudget: false }], nextRun: null, ...over,
 });
-const show = () =>
+const show = (clustered?: boolean) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
       <I18nProvider>
         <ConfirmProvider>
-          <VolumeBackupsCard id="a1" volumes={[{ name: "data", path: "/data" }]} />
+          <VolumeBackupsCard id="a1" clustered={clustered} volumes={[{ name: "data", path: "/data" }]} />
         </ConfirmProvider>
       </I18nProvider>
     </QueryClientProvider>,
@@ -68,6 +68,14 @@ describe("VolumeBackupsCard (rebuilt on the shared policy components)", () => {
     (api.getVolumeBackupConfig as ReturnType<typeof vi.fn>).mockResolvedValue(cfg({ quiesce: "stop" }));
     show();
     await waitFor(() => expect((screen.getByLabelText("Stop the app while a volume is copied") as HTMLInputElement).checked).toBe(true));
+  });
+
+  it("a clustered app is not offered a stop for the copy, and a restore says to stop it first", async () => {
+    vi.spyOn(api, "listVolumeBackups").mockResolvedValue([{ id: "b1", volumeName: "data", status: "SUCCESS", filename: "f.tar", sizeBytes: "10", destinationId: null, destinationType: null, createdBy: "u", createdAt: "2026-11-15T00:00:00Z", completedAt: null, exitCode: 0, durationMs: 1, errorTail: null }] as never);
+    show(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+    expect(await screen.findByText(/Stop the app first/)).toBeTruthy();
+    expect(screen.queryByLabelText("Stop the app while a volume is copied")).toBeNull();
   });
 
   it("a config refetch (e.g. after a per-volume policy save) does NOT overwrite unsaved app-wide edits", async () => {

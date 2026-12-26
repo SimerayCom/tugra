@@ -119,7 +119,7 @@ export function HostMountsCard({ id, hostMounts }: { id: string; hostMounts: Hos
   );
 }
 
-export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id: string; volumes: PolicyVolume[]; teamId?: string; /** Set for a compose app: its services, for its database dumps. */ composeServices?: string[] }) {
+export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServices }: { id: string; volumes: PolicyVolume[]; teamId?: string; /** Runs in a Swarm cluster: its volume is copied while it runs, and restored only while it is stopped. */ clustered?: boolean; /** Set for a compose app: its services, for its database dumps. */ composeServices?: string[] }) {
   const t = useT();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -170,7 +170,7 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
   const restoreBackup = async (bid: string, filename: string) => {
     if (restore.isPending) return;
     const dump = isDumpBackupFile(filename);
-    const body = dump ? t("apps.dumpRestoreConfirm") : t("apps.volRestoreConfirm");
+    const body = dump ? t("apps.dumpRestoreConfirm") : t(clustered ? "apps.volRestoreConfirmCluster" : "apps.volRestoreConfirm");
     if (!(await confirm({ body, danger: true }))) return;
     if (restore.isPending) return; // a second confirm may have resolved while the first restore was already running
     restore.mutate({ bid, dump });
@@ -289,13 +289,13 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
         saving={save.isPending}
         error={save.isError ? (save.error as Error).message : null}
       >
-        <div style={{ display: "grid", gap: 2 }}>
+        {!clustered && <div style={{ display: "grid", gap: 2 }}>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", minHeight: 32 }}>
             <input type="checkbox" checked={quiesce} onChange={(e) => setQuiesce(e.target.checked)} />
             {t("apps.volBackupQuiesce")}
           </label>
           <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("apps.volBackupQuiesceDesc")}</span>
-        </div>
+        </div>}
         <VolumePolicyTable appId={id} volumes={volumes} policies={cfg?.policies ?? []} />
       </BackupPolicyCard>
 

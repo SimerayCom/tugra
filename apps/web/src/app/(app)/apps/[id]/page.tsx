@@ -371,6 +371,7 @@ export default function AppDetailPage() {
         id={id}
         volumes={backupVolumes(appData)}
         teamId={appData.teamId}
+        clustered={!!appData.clusterId}
         composeServices={appData.source === "COMPOSE" ? [...new Set(appData.composeVolumes.flatMap((v) => v.mounts.map((m) => m.service)))] : undefined}
       />
     ),

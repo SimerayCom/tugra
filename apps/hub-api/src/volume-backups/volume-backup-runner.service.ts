@@ -8,7 +8,7 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
 import { backupVolumesOf, composeOptInOf, type BackupVolume } from "./backup-volumes";
 import { composeProject } from "../deploy/compose-script";
-import { LOCAL_DEST, objectKey, type DestinationSpec } from "../backups/destination";
+import { LOCAL_DEST, isOffServerType, objectKey, type DestinationSpec } from "../backups/destination";
 import { resolveDestinationSpec } from "../backups/destination-resolver";
 import { gpgMissingTail, scrubRunOutput } from "../backups/backup-script";
 import { newSizeNonce, resolveRunSize, type ResolvedSize } from "../backups/backup-size";
@@ -18,13 +18,17 @@ import { BackupAlertsService } from "../backups/backup-alerts.service";
 import { sweepVolumeParts } from "../backups/sftp-parts";
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { AppMoveInProgressException, findActiveMove } from "../common/app-move-guard";
+import { NO_DATA_SERVER, backupHostOf, backupHostStamp, dataServerOf, heldFiles, requireDataServer } from "./data-server";
 import {
+  DATA_GONE_EXITS,
   buildComposeDumpScript,
   buildQuiesceRecoverScript,
   buildVolumeBackupScript,
   buildVolumeDeleteScript,
   dumpBackupFilename,
   VOLUME_BUSY_EXIT,
+  VOLUME_MISSING_EXIT,
+  parseVolumeEmpty,
   VOL_BACKUP_DIR,
   volumeBackupFilename,
   volumeBackupPath,
@@ -41,6 +45,8 @@ export const VOLUME_BUSY_BACKUP = "a restore or import is running on this volume
 export function overwriteTarget(appId: string, v: { name: string; dockerName: string; dump?: unknown }): string {
   return v.dump ? `dump:${appId}:${v.name}` : v.dockerName;
 }
+
+class NoDataServerError extends Error {}
 
 @Injectable()
 export class VolumeBackupRunnerService {
@@ -62,8 +68,8 @@ export class VolumeBackupRunnerService {
     }
   }
 
-  private isOverwriting(app: Pick<Application, "id" | "serverId">, v: BackupVolume): boolean {
-    return this.overwriting.has(`${app.serverId}:${overwriteTarget(app.id, v)}`);
+  private isOverwriting(app: Pick<Application, "id" | "serverId" | "clusterId" | "constraintServerId">, v: BackupVolume): boolean {
+    return this.overwriting.has(`${dataServerOf(app)}:${overwriteTarget(app.id, v)}`);
   }
 
   constructor(
@@ -128,6 +134,11 @@ export class VolumeBackupRunnerService {
     const busy = vols.filter((v) => this.isOverwriting(app, v));
     if (busy.length && actor !== "scheduler") throw new ConflictException({ statusCode: 409, message: `a restore is running on ${busy.map((v) => v.name).join(", ")}: back up again when it has finished`, code: "volume_restore_running" });
     vols = vols.filter((v) => !busy.includes(v));
+    // The volumes are on the disk of one server. A clustered app without a recorded one is not guessed at: a manual run is told, a scheduled one fails.
+    if (vols.length && actor !== "scheduler") requireDataServer(app);
+    const home = dataServerOf(app);
+    // Swarm replaces a stopped task at once, and the old container started again afterwards would write next to the new one.
+    const stopApp = app.volumeBackupQuiesce === "stop" && !app.clusterId;
     // A per-volume run keys its alert state on app+volume so two jobs of one app can never flap a shared key.
     const alertId = opts?.only && opts.only.length === 1 ? policyAlertId(app.id, opts.only[0]) : app.id;
     // A destination that cannot be resolved (encryption key missing/unreadable) fails closed. A manual run is told
@@ -167,19 +178,22 @@ export class VolumeBackupRunnerService {
           destinationId: app.volumeBackupDestinationId,
           objectKey: key,
           createdBy: actor,
+          ...backupHostStamp(isOffServerType(dest.type), home ?? app.serverId, app),
         },
       });
       const startedAt = Date.now();
       const sizeNonce = newSizeNonce();
       try {
         if (destError) throw new Error(destError);
+        if (!home) throw new NoDataServerError(NO_DATA_SERVER);
         // a restore that started while an earlier volume of this run was copied
         if (this.isOverwriting(app, v)) throw new Error(VOLUME_BUSY_BACKUP);
+        const expectFiles = !v.dump && (await this.hadFiles(app.id, v.name));
         const r = await this.agentWs.sendCommand(
-          app.serverId,
+          home,
           v.dump
             ? buildComposeDumpScript(app.id, v.name, composeProject(app), v.dump, filename, dest, sizeNonce)
-            : buildVolumeBackupScript(app.id, v.name, v.dockerName, filename, dest, sizeNonce, app.volumeBackupQuiesce === "stop" ? "stop" : "none"),
+            : buildVolumeBackupScript(app.id, v.name, v.dockerName, filename, dest, sizeNonce, stopApp ? "stop" : "none", expectFiles),
           "backup",
           BACKUP_TIMEOUT_MS,
         );
@@ -193,7 +207,7 @@ export class VolumeBackupRunnerService {
               nonce: sizeNonce,
               cluster: false,
               localRoot: VOL_BACKUP_DIR,
-              run: (script) => this.agentWs.sendCommand(app.serverId, script, "backup", 120_000),
+              run: (script) => this.agentWs.sendCommand(home, script, "backup", 120_000),
             })
           : { sizeBytes: null, sizeNote: null };
         const sz = size.sizeBytes;
@@ -211,6 +225,7 @@ export class VolumeBackupRunnerService {
             status: ok ? "SUCCESS" : "FAILED",
             sizeBytes: sz,
             sizeNote: size.sizeNote,
+            ...(ok && !v.dump ? { emptyVolume: parseVolumeEmpty(r.output) } : {}),
             exitCode: r.exitCode,
             errorTail: ok ? null : r.exitCode === VOLUME_BUSY_EXIT ? VOLUME_BUSY_BACKUP : gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets),
             durationMs: completedAt.getTime() - startedAt,
@@ -226,6 +241,7 @@ export class VolumeBackupRunnerService {
           where: { id: row.id },
           data: {
             status: "FAILED",
+            ...(e instanceof NoDataServerError ? { exitCode: VOLUME_MISSING_EXIT } : {}),
             errorTail: scrubRunOutput(e instanceof Error ? e.message : String(e), secrets),
             durationMs: completedAt.getTime() - startedAt,
             completedAt,
@@ -237,7 +253,7 @@ export class VolumeBackupRunnerService {
 
     await this.prune(app);
     // maxRunMs: a safety copy's rows are swept here too, and its runs last longer than BACKUP_TIMEOUT_MS
-    void sweepVolumeParts(this.prisma, { agentWs: this.agentWs, serverId: app.serverId, spec: (id) => this.destinationSpecById(id), maxRunMs: 6 * BACKUP_TIMEOUT_MS }, app.id);
+    void sweepVolumeParts(this.prisma, { agentWs: this.agentWs, serverId: home ?? app.serverId, spec: (id) => this.destinationSpecById(id), maxRunMs: 6 * BACKUP_TIMEOUT_MS }, app.id);
     await this.audit.log({ actor, action: "app.volume_backup", target: app.id });
     if (vols.length) {
       const ctx = {
@@ -277,8 +293,22 @@ export class VolumeBackupRunnerService {
    * be reached now is handled by the next run, which recovers before it stops anything.
    */
   private async recoverQuiesce(app: Application, v: { dump?: unknown; dockerName: string }, runId: string): Promise<void> {
-    if (app.volumeBackupQuiesce !== "stop" || v.dump) return;
-    await this.agentWs.sendCommand(app.serverId, buildQuiesceRecoverScript(v.dockerName, runId), "backup", 120_000).catch(() => undefined);
+    const home = dataServerOf(app);
+    if (app.volumeBackupQuiesce !== "stop" || v.dump || !home) return;
+    await this.agentWs.sendCommand(home, buildQuiesceRecoverScript(v.dockerName, runId), "backup", 120_000).catch(() => undefined);
+  }
+
+  /** Does an earlier backup of this volume hold files? */
+  private async hadFiles(appId: string, volumeName: string): Promise<boolean> {
+    return (await this.prisma.volumeBackup.findMany({ where: { appId, volumeName, status: "SUCCESS" }, select: { emptyVolume: true, sizeBytes: true, filename: true } })).some(heldFiles);
+  }
+
+  /** The volumes whose data was not there at their last backup: their earlier backups may be the only copy left. */
+  private async lostData(appId: string, rows: Pick<VolumeBackup, "volumeName" | "createdAt">[]): Promise<Set<string>> {
+    const gone = await this.prisma.volumeBackup.findMany({ where: { appId, status: "FAILED", exitCode: { in: [...DATA_GONE_EXITS] } }, select: { volumeName: true, createdAt: true, exitCode: true } });
+    const newest = new Map<string, Date>();
+    for (const b of rows) if (!newest.has(b.volumeName)) newest.set(b.volumeName, b.createdAt); // newest first
+    return new Set(gone.filter((g) => DATA_GONE_EXITS.includes(g.exitCode ?? 0) && newest.has(g.volumeName) && g.createdAt > newest.get(g.volumeName)!).map((g) => g.volumeName));
   }
 
   async prune(app: Application): Promise<void> {
@@ -294,6 +324,7 @@ export class VolumeBackupRunnerService {
       pools.set(k, [...(pools.get(k) ?? []), b]);
     }
     const byId = new Map(rows.map((b) => [b.id, b]));
+    const lost = await this.lostData(app.id, rows);
     for (const [pool, poolRows] of pools) {
       const gb = poolBudgetGb(pool, app.volumeBackupMaxSizeGb, policies);
       const plan = planRetention(
@@ -308,6 +339,7 @@ export class VolumeBackupRunnerService {
       if (plan.overBudget) this.logger.warn(`volume backups of app ${app.id} (${pool === SHARED_POOL ? "app" : `volume ${pool}`}) exceed the ${gb} GiB budget with only protected backups left`);
       for (const { id } of plan.remove) {
         const b = byId.get(id)!;
+        if (lost.has(b.volumeName)) continue;
         // Each stale backup may live in its own destination — delete from it. A destination that cannot be
         // resolved (e.g. its key is gone) leaves the row + object alone rather than orphaning silently.
         let spec: DestinationSpec;
@@ -318,7 +350,7 @@ export class VolumeBackupRunnerService {
           continue;
         }
         await this.agentWs
-          .sendCommand(app.serverId, buildVolumeDeleteScript(app.id, b.volumeName, b.filename, spec), "backup")
+          .sendCommand(backupHostOf(b, app), buildVolumeDeleteScript(app.id, b.volumeName, b.filename, spec), "backup")
           .catch(() => undefined);
         await this.prisma.volumeBackup.delete({ where: { id: b.id } });
       }

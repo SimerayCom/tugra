@@ -1706,8 +1706,11 @@ model VolumeBackup {
   exitCode      Int?
   errorTail     String?
   durationMs    Int?
-  // Server whose disk holds a LOCAL backup file; NULL = "the app's current server" (every legacy row). Stamped by an app move's cutover.
+  // Server whose disk holds a LOCAL backup file; NULL = "the app's current server" (every legacy row). Stamped by an app move's cutover, and
+  // written with the backup of a clustered app whose data is on another server than its own.
   hostServerId  String?
+  // The volume had no files when it was copied; null: not known (older rows, database dumps).
+  emptyVolume   Boolean?
 
   @@index([appId])
 }

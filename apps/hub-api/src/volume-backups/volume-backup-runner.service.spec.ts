@@ -375,6 +375,95 @@ describe("VolumeBackupRunnerService: a compose app's named volumes are backed up
   });
 });
 
+describe("VolumeBackupRunnerService: the backup runs where the data is, and lost data never costs the earlier backups", () => {
+  const base = { id: "app1", name: "blog", teamId: "t1", serverId: "s1", volumes: [{ name: "data" }], volumeBackupDestinationId: null, volumeBackupRetention: 1 };
+  type Row = Record<string, unknown>;
+  function make(app: Row, send: jest.Mock, rows: Row[] = []) {
+    const matches = (b: Row, w: Row) => (!w.status || b.status === w.status) && (!w.volumeName || b.volumeName === w.volumeName);
+    const volumeBackup = {
+      create: jest.fn().mockResolvedValue({ id: "vb" }),
+      update: jest.fn().mockResolvedValue({}),
+      findUnique: jest.fn().mockResolvedValue({ id: "vb" }),
+      findMany: jest.fn(async (q: { where: Row }) => rows.filter((b) => matches(b, q.where))),
+      delete: jest.fn().mockResolvedValue({}),
+    };
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue(app) },
+      appMove: { findFirst: jest.fn().mockResolvedValue(null) },
+      volumeBackup,
+      volumeBackupPolicy: { findMany: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+    const svc = new VolumeBackupRunnerService(prisma, { log: jest.fn() } as unknown as AuditService, {} as unknown as CryptoService, { sendCommand: send } as unknown as AgentWsServer, { fireForEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService, noAlerts());
+    return { svc, volumeBackup };
+  }
+  const row = (id: string, day: number, over: Row = {}): Row => ({ id, volumeName: "data", filename: `${id}.tar.gz`, status: "SUCCESS", sizeBytes: 5000n, emptyVolume: null, destinationId: null, hostServerId: null, exitCode: 0, createdAt: new Date(2026, 0, day), ...over });
+  const clustered = { ...base, clusterId: "c1", constraintServerId: "s2" };
+
+  it("a clustered app's volume is copied on the server it is kept on, and its row says where the file is", async () => {
+    const send = jest.fn(sized(1000, "TUGRA_VOLUME_CONTENT=files\n"));
+    const t = make(clustered, send);
+    await t.svc.runBackup("app1", "u1");
+    expect(send.mock.calls.length).toBeGreaterThan(0);
+    expect(send.mock.calls.every((c) => c[0] === "s2")).toBe(true);
+    expect(t.volumeBackup.create.mock.calls[0][0].data.hostServerId).toBe("s2");
+    expect(t.volumeBackup.update.mock.calls[0][0].data).toMatchObject({ status: "SUCCESS", emptyVolume: false });
+    const plain = make(base, jest.fn(sized(1000)));
+    await plain.svc.runBackup("app1", "u1");
+    expect(plain.volumeBackup.create.mock.calls[0][0].data).not.toHaveProperty("hostServerId");
+  });
+
+  it("no recorded server: a manual run is told, a scheduled one is a failed backup; no server is asked", async () => {
+    const send = jest.fn(sized(1000));
+    const t = make({ ...clustered, constraintServerId: null }, send);
+    await expect(t.svc.runBackup("app1", "u1")).rejects.toMatchObject({ response: { code: "data_server_unknown" } });
+    expect(t.volumeBackup.create).not.toHaveBeenCalled();
+    await t.svc.runBackup("app1", "scheduler");
+    expect(send).not.toHaveBeenCalled();
+    expect(t.volumeBackup.update.mock.calls[0][0].data).toMatchObject({ status: "FAILED", exitCode: 77 });
+  });
+
+  it("a clustered app is not stopped for the copy (swarm would start a second one on the same volume)", async () => {
+    const send = jest.fn(sized(1000));
+    await make({ ...clustered, volumeBackupQuiesce: "stop" }, send).svc.runBackup("app1", "u1");
+    expect(send.mock.calls.some((c) => String(c[1]).includes("docker stop"))).toBe(false);
+  });
+
+  it("an empty volume is an error only when an earlier backup of it has files", async () => {
+    const script = async (rows: Row[]) => {
+      const send = jest.fn(sized(1000));
+      await make(base, send, rows).svc.runBackup("app1", "u1");
+      return String(send.mock.calls[0][1]);
+    };
+    expect(await script([row("a", 1)])).toContain("TUGRA_VOLUME_EMPTY");
+    expect(await script([row("a", 1, { emptyVolume: false, sizeBytes: 90n })])).toContain("TUGRA_VOLUME_EMPTY");
+    expect(await script([])).not.toContain("TUGRA_VOLUME_EMPTY");
+    expect(await script([row("a", 1, { emptyVolume: true })])).not.toContain("TUGRA_VOLUME_EMPTY");
+    expect(await script([row("a", 1, { sizeBytes: 94n })])).not.toContain("TUGRA_VOLUME_EMPTY"); // an older row, the size of an empty archive
+  });
+
+  it("after a run that found no data, nothing of that volume is pruned; a newer good backup ends that", async () => {
+    const good = [row("b", 3), row("a", 2)];
+    for (const exitCode of [77, 79]) {
+      const t = make(base, jest.fn(), [...good, row("f", 4, { status: "FAILED", exitCode })]);
+      await t.svc.prune(base as never);
+      expect(t.volumeBackup.delete).not.toHaveBeenCalled();
+    }
+    const other = make(base, jest.fn().mockResolvedValue({ exitCode: 0, output: "" }), [...good, row("f", 4, { status: "FAILED", exitCode: 1 })]);
+    await other.svc.prune(base as never);
+    expect(other.volumeBackup.delete).toHaveBeenCalledWith({ where: { id: "a" } });
+    const again = make(base, jest.fn().mockResolvedValue({ exitCode: 0, output: "" }), [row("c", 5), ...good, row("f", 4, { status: "FAILED", exitCode: 77 })]);
+    await again.svc.prune(base as never);
+    expect(again.volumeBackup.delete).toHaveBeenCalledTimes(2);
+  });
+
+  it("an old backup's file is removed on the server that has it", async () => {
+    const send = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+    const t = make(clustered, send, [row("c", 5, { hostServerId: "s2" }), row("b", 3, { hostServerId: "s2" }), row("a", 2)]);
+    await t.svc.prune(clustered as never);
+    expect(send.mock.calls.map((c) => c[0])).toEqual(["s2", "s1"]);
+  });
+});
+
 describe("the backup time limit and the stale-marker age", () => {
   it("a run is always killed long before its marker could be taken for a stale one (with the agent's own slack on top)", () => {
     const { BACKUP_TIMEOUT_MS } = jest.requireActual("./volume-backup-runner.service") as typeof import("./volume-backup-runner.service");

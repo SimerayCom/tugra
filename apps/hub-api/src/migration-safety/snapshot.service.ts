@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { destinationSecrets } from "../backups/destination";
-import type { Prisma } from "@prisma/client";
+import type { Application, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
@@ -8,10 +8,11 @@ import { BackupRunnerService, parseSize } from "../backups/backup-runner.service
 import { BackupsService } from "../backups/backups.service";
 import { VolumeBackupsService } from "../volume-backups/volume-backups.service";
 import { backupFilename, backupPath, buildBackupScript, buildDeleteBackupScript, gpgMissingTail, scrubRunOutput } from "../backups/backup-script";
-import { objectKey, type DestinationSpec } from "../backups/destination";
+import { isOffServerType, objectKey, type DestinationSpec } from "../backups/destination";
 import { MIGRATION_SNAPSHOT_PREFIX } from "../backups/retention";
 import { sweepDatabaseParts, sweepVolumeParts, type SweepContext } from "../backups/sftp-parts";
-import { buildVolumeBackupScript, buildVolumeDeleteScript, volumeBackupFilename, volumeBackupPath } from "../volume-backups/volume-backup-script";
+import { backupHostOf, backupHostStamp, dataServerOf, requireDataServer } from "../volume-backups/data-server";
+import { buildVolumeBackupScript, buildVolumeDeleteScript, parseVolumeEmpty, volumeBackupFilename, volumeBackupPath } from "../volume-backups/volume-backup-script";
 import { appVolumeName, type AppVolume } from "../deploy/deploy-script";
 import { supportsBackup, type DbEngine } from "../databases/database-script";
 import { MIGRATION_RUNS_FACADE, type MigrationRunsFacade, type RunActor } from "../migration-runs/core/run-contract";
@@ -216,25 +217,25 @@ export class SnapshotService {
     }
   }
 
-  private async copyVolume(app: { id: string; name: string; serverId: string } & Record<string, unknown>, volume: string, dest: DestinationSpec, snap: { runId: string; destinationId: string | null }): Promise<SnapshotItem> {
+  private async copyVolume(app: Application, volume: string, dest: DestinationSpec, snap: { runId: string; destinationId: string | null }): Promise<SnapshotItem> {
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
     const filename = volumeBackupFilename(ts, dest);
     const key = dest.type === "S3" && dest.s3 ? objectKey(dest.s3, `${app.id}/${volume}`, filename) : null;
-    const row = await this.prisma.volumeBackup.create({ data: { appId: app.id, volumeName: volume, status: "RUNNING", filename, path: volumeBackupPath(app.id, volume, filename), destinationId: snap.destinationId, objectKey: key, createdBy: CREATED_BY(snap.runId) } });
+    const row = await this.prisma.volumeBackup.create({ data: { appId: app.id, volumeName: volume, status: "RUNNING", filename, path: volumeBackupPath(app.id, volume, filename), destinationId: snap.destinationId, objectKey: key, createdBy: CREATED_BY(snap.runId), ...backupHostStamp(isOffServerType(dest.type), dataServerOf(app) ?? app.serverId, app) } });
     const secrets = destinationSecrets(dest);
     const base = { kind: "volume" as const, ref: app.id, volume, name: app.name, rowId: row.id };
     try {
-      const r = await this.agentWs.sendCommand(app.serverId, buildVolumeBackupScript(app.id, volume, appVolumeName(app as never, volume), filename, dest), "backup", VOLUME_TIMEOUT_MS);
+      const r = await this.agentWs.sendCommand(requireDataServer(app), buildVolumeBackupScript(app.id, volume, appVolumeName(app, volume), filename, dest), "backup", VOLUME_TIMEOUT_MS);
       const ok = r.exitCode === 0;
       const size = ok ? parseSize(r.output) : null;
       const error = ok ? null : (gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets)).slice(-300);
-      await this.prisma.volumeBackup.update({ where: { id: row.id }, data: { status: ok ? "SUCCESS" : "FAILED", sizeBytes: size, exitCode: r.exitCode, errorTail: error, completedAt: new Date() } });
-      if (!ok) void sweepVolumeParts(this.prisma, this.sweepContext(app.serverId, VOLUME_TIMEOUT_MS), app.id);
+      await this.prisma.volumeBackup.update({ where: { id: row.id }, data: { status: ok ? "SUCCESS" : "FAILED", ...(ok ? { emptyVolume: parseVolumeEmpty(r.output) } : {}), sizeBytes: size, exitCode: r.exitCode, errorTail: error, completedAt: new Date() } });
+      if (!ok) void sweepVolumeParts(this.prisma, this.sweepContext(dataServerOf(app) ?? app.serverId, VOLUME_TIMEOUT_MS), app.id);
       return { ...base, status: ok ? "SUCCESS" : "FAILED", sizeBytes: size != null ? size.toString() : null, error };
     } catch (e) {
       const error = scrubRunOutput(e instanceof Error ? e.message : String(e), secrets).slice(0, 300);
       await this.prisma.volumeBackup.update({ where: { id: row.id }, data: { status: "FAILED", errorTail: error, completedAt: new Date() } });
-      void sweepVolumeParts(this.prisma, this.sweepContext(app.serverId, VOLUME_TIMEOUT_MS), app.id);
+      void sweepVolumeParts(this.prisma, this.sweepContext(dataServerOf(app) ?? app.serverId, VOLUME_TIMEOUT_MS), app.id);
       return { ...base, status: "FAILED", sizeBytes: null, error };
     }
   }
@@ -299,7 +300,7 @@ export class SnapshotService {
           } else {
             const b = await this.prisma.volumeBackup.findUnique({ where: { id: i.rowId }, include: { app: { select: { serverId: true } } } });
             if (b) {
-              await this.agentWs.sendCommand(b.app.serverId, buildVolumeDeleteScript(b.appId, b.volumeName, b.filename, dest), "backup");
+              await this.agentWs.sendCommand(backupHostOf(b, b.app), buildVolumeDeleteScript(b.appId, b.volumeName, b.filename, dest), "backup");
               await this.prisma.volumeBackup.delete({ where: { id: b.id } });
             }
           }
