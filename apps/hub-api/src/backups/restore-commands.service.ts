@@ -51,7 +51,9 @@ export class RestoreCommandsService implements OnApplicationBootstrap, OnModuleD
     private readonly agentWs: AgentWsServer,
     private readonly registry: InFlightRegistry,
     private readonly audit: AuditService,
-  ) {}
+  ) {
+    registry.agentOnline = (serverId) => this.agentWs.isOnline(serverId);
+  }
 
   onApplicationBootstrap(): void {
     if (process.env.NODE_ENV === "test") return;
@@ -77,12 +79,14 @@ export class RestoreCommandsService implements OnApplicationBootstrap, OnModuleD
     const reqId = `rst-${randomUUID()}`;
     const kept: KeptWork = { ...work, reqId, since: new Date().toISOString(), until: Date.now() + timeoutMs };
     let over = true;
+    let written = false;
     this.waiting.add(reqId);
     try {
-      return await this.agentWs.sendCommand(serverId, command, "backup", timeoutMs, undefined, undefined, { reqId, durable: true, sensitive, beforeSend: () => this.registry.keep(kept) });
+      return await this.agentWs.sendCommand(serverId, command, "backup", timeoutMs, undefined, undefined, { reqId, durable: true, sensitive, beforeSend: async () => void (written = await this.registry.keep(kept)) });
     } catch (e) {
       if (!(e instanceof AgentDisconnectedException || e instanceof AgentCommandTimeoutException)) throw e;
       const end = await this.follow(kept);
+      if (end === "away" && !written) throw e; // nobody could ask about it later: it is reported as lost now
       if (end === "away") {
         over = false; // it stays written down, and is asked about when the agent is back
         throw new RestoreStillOutException();

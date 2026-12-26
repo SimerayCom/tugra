@@ -541,6 +541,8 @@ describe("InFlightService: wider sources (the hub is idle only when none of thes
         expect(await svc.restoresWithoutDb()).toEqual([{ kind: "restore", ...kept.item, since: kept.since }]);
         registry.setAway(kept, true); // an agent that is gone for long can not be cut by an update
         expect(await svc.list()).toEqual([]);
+        registry.agentOnline = () => true; // back, and not asked yet
+        expect(await svc.list()).toHaveLength(1);
       }
     });
     it("nothing starts to overwrite data on a server whose agent is about to be replaced", async () => {
@@ -554,6 +556,13 @@ describe("InFlightService: wider sources (the hub is idle only when none of thes
       expect(await start([sent], "0.2.0")).toBe("ran"); // it is back
       expect(await start([sent, { ...sent, id: "a2", action: "agent.update.failed", createdAt: new Date(T1.getTime() + 1000) }], "0.1.0")).toBe("ran");
       expect(await start([], "0.1.0")).toBe("ran");
+      // while the agent is being told, before there is a row; other servers are not concerned
+      const { registry } = make({});
+      await registry.replacingAgent("s1", async () => {
+        await expect(registry.overwriting(spec, async () => "ran")).rejects.toMatchObject({ status: 409 });
+        expect(await registry.overwriting({ ...spec, serverIds: ["s2"] }, async () => "ran")).toBe("ran");
+      });
+      expect(await registry.overwriting(spec, async () => "ran")).toBe("ran");
     });
     it("a registered call that throws is removed too", async () => {
       const { svc, registry } = make({});

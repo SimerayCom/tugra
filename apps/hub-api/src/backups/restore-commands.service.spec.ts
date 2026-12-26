@@ -74,6 +74,14 @@ describe("a script that overwrites data", () => {
     const t = hub(redisHash(), { send: async () => Promise.reject(new AgentCommandTimeoutException()) });
     expect(await t.svc.run(work, "cmd", HOUR)).toEqual({ exitCode: 0, output: "ok" });
   });
+  it("it could not be written down and its agent stays away: lost, not still to come, because nobody would ask later", async () => {
+    const redis = redisHash();
+    redis.client.hset = async () => Promise.reject(new Error("redis down"));
+    const t = hub(redis, { online: () => false, send: async () => Promise.reject(new AgentDisconnectedException()) });
+    const e = await t.svc.run(work, "cmd", 100 * HOUR).catch((x) => x);
+    expect(e).toBeInstanceOf(AgentDisconnectedException);
+    expect(e).not.toBeInstanceOf(RestoreStillOutException);
+  });
   it("never sent (the agent was offline): thrown as it is, nothing is asked", async () => {
     const redis = redisHash();
     const t = hub(redis, { send: async () => Promise.reject(new AgentOfflineException()) });

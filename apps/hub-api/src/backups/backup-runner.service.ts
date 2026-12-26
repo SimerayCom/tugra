@@ -124,7 +124,7 @@ export class BackupRunnerService {
           ? await this.commands.run({ serverId: db.serverId, item: this.asWork(db), restoreId: rec.id, audit: { actor: createdBy, action: auditAction, target: db.id, meta: auditMeta ?? {} } }, command, timeoutMs, true)
           : await this.agentWs.sendCommand(db.serverId, command, "backup", timeoutMs, undefined, undefined, { sensitive: true });
     } catch (e) {
-      // it may still be writing: the row stays RUNNING, so that neither the data nor the backup it reads is removed, until settleLate closes it
+      // it may still be writing: the row stays RUNNING, which keeps the data and the backup it reads (as long as any running restore does), and settleLate closes it
       if (e instanceof RestoreStillOutException) throw e;
       await this.failRestore(rec.id, db, null, e instanceof Error ? e.message : String(e), told("", null));
       await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "FAILED" } });

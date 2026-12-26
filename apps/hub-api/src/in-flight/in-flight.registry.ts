@@ -29,7 +29,11 @@ export const KEPT_WORK_KEY = "inflight:restores";
 export class InFlightRegistry {
   private readonly active = new Map<string, InFlightItem>();
   /** Kept work whose agent has been gone for long: nothing an update does can reach it. */
-  private readonly away = new Map<string, string | undefined>();
+  private readonly away = new Map<string, Pick<KeptWork, "restoreId" | "serverId">>();
+  /** Is the agent of this server connected? Set by RestoreCommandsService. */
+  agentOnline?: (serverId: string) => boolean;
+  /** Servers whose agent is being told to update right now; once told, the audit row says so. */
+  private readonly replacing = new Set<string>();
   /** Is an agent update on its way to one of these servers? Set by InFlightService, which can read it. */
   agentUpdating?: (serverIds: readonly string[]) => Promise<boolean>;
 
@@ -58,10 +62,23 @@ export class InFlightRegistry {
     });
   }
 
+  /**
+   * The other side of `overwriting`, for one agent: from here on nothing new starts on this server, so `fn` first looks for a restore that
+   * already did, and writes down that the update was sent before it returns.
+   */
+  async replacingAgent<T>(serverId: string, fn: () => Promise<T>): Promise<T> {
+    this.replacing.add(serverId);
+    try {
+      return await fn();
+    } finally {
+      this.replacing.delete(serverId);
+    }
+  }
+
   /** For work that registers itself in another way (a row): ask AFTER that, for the same reason. */
   async refuseDuringUpdate(serverIds: readonly string[]): Promise<void> {
     if (await this.updating()) throw new ConflictException("an update is running: nothing was changed, start this again when it is finished");
-    if (await this.agentUpdating?.(serverIds)) throw new ConflictException("the agent of this server is being updated: nothing was changed, start this again in a few minutes");
+    if (serverIds.some((id) => this.replacing.has(id)) || (await this.agentUpdating?.(serverIds))) throw new ConflictException("the agent of this server is being updated: nothing was changed, start this again in a few minutes");
   }
 
   private async updating(): Promise<boolean> {
@@ -81,9 +98,13 @@ export class InFlightRegistry {
     return [...this.active.values()];
   }
 
-  /** Best effort: a restore is worth more than its place on the list. */
-  async keep(w: KeptWork): Promise<void> {
-    await this.redis?.client.hset(KEPT_WORK_KEY, w.reqId, JSON.stringify(w)).catch(() => undefined);
+  /** Best effort: a restore is worth more than its place on the list. False = it is not written down, so nobody asks about it later. */
+  async keep(w: KeptWork): Promise<boolean> {
+    if (!this.redis) return false;
+    return this.redis.client.hset(KEPT_WORK_KEY, w.reqId, JSON.stringify(w)).then(
+      () => true,
+      () => false,
+    );
   }
 
   async forget(reqId: string): Promise<void> {
@@ -106,13 +127,13 @@ export class InFlightRegistry {
     }
   }
 
-  setAway(w: Pick<KeptWork, "reqId" | "restoreId">, away: boolean): void {
-    if (away) this.away.set(w.reqId, w.restoreId);
+  setAway(w: Pick<KeptWork, "reqId" | "restoreId" | "serverId">, away: boolean): void {
+    if (away) this.away.set(w.reqId, { restoreId: w.restoreId, serverId: w.serverId });
     else this.away.delete(w.reqId);
   }
   /** The Restore rows that are still open only because their agent is gone. */
   awayRestores(): Set<string> {
-    return new Set([...this.away.values()].filter((id): id is string => !!id));
+    return new Set([...this.away.values()].flatMap((w) => (w.restoreId && !this.agentOnline?.(w.serverId) ? [w.restoreId] : [])));
   }
   isAway(reqId: string): boolean {
     return this.away.has(reqId);
@@ -120,6 +141,6 @@ export class InFlightRegistry {
 
   /** The kept work as list items: also what a hub before this one started and an agent still does. */
   async unfinished(): Promise<InFlightItem[]> {
-    return (await this.kept()).filter((w) => !this.away.has(w.reqId)).map((w) => ({ kind: "restore", ...w.item, since: w.since }));
+    return (await this.kept()).filter((w) => !this.away.has(w.reqId) || this.agentOnline?.(w.serverId)).map((w) => ({ kind: "restore", ...w.item, since: w.since }));
   }
 }
