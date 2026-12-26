@@ -1044,6 +1044,8 @@ export const SetVolumesSchema = z.object({
     .refine((vs) => new Set(vs.map((v) => v.name)).size === vs.length, {
       message: "volume names must be unique",
     }),
+  /** Go on although volumes of these names are, or may be, on another server than the one the clustered app will run on. */
+  acknowledgeDataLeftBehind: z.boolean().optional(),
 });
 export type SetVolumesInput = z.infer<typeof SetVolumesSchema>;
 

@@ -3,10 +3,10 @@ import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "../../../../i18n/provider";
 import { ConfirmProvider } from "../../../../components/confirm";
-import { api } from "../../../../lib/api";
+import { api, ApiError } from "../../../../lib/api";
 import { subscribeToast, type ToastInput } from "../../../../lib/toast-bus";
 import type { VolumeBackupConfig } from "../../../../lib/types";
-import { VolumeBackupsCard } from "./app-detail-storage-cards";
+import { VolumeBackupsCard, VolumesCard } from "./app-detail-storage-cards";
 
 const cfg = (over: Partial<VolumeBackupConfig> = {}): VolumeBackupConfig => ({
   enabled: true, intervalHours: 12, cron: null, retention: 7, retentionDays: null, maxSizeGb: null, destinationId: null,
@@ -170,5 +170,23 @@ describe("VolumeBackupsCard (rebuilt on the shared policy components)", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Backup now" }));
       await waitFor(() => expect(toasts.map((x) => x.message)).toContain("Volume backup completed"));
     });
+  });
+});
+
+describe("VolumesCard", () => {
+  it("says when a volume of that name may be on another server, and saves only after a second press", async () => {
+    const save = vi.spyOn(api, "setAppVolumes").mockRejectedValueOnce(new ApiError(409, "raw", "data_left_behind", { server: "old-box" })).mockResolvedValue({ ok: true });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+        <I18nProvider>
+          <VolumesCard id="a1" volumes={[{ name: "data", path: "/data" }]} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/empty volumes.*old-box/);
+    expect(save).toHaveBeenLastCalledWith("a1", [{ name: "data", path: "/data" }], undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith("a1", [{ name: "data", path: "/data" }], { acknowledgeDataLeftBehind: true }));
   });
 });

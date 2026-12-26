@@ -2725,10 +2725,10 @@ export const api = {
   importDatabaseFromUrl(id: string, body: { url: string; gzip: boolean; encrypted: boolean; encryptionKey?: string }) {
     return apiFetch<{ ok: true }>(`/databases/${id}/backups/import-from-url`, { method: "POST", body: JSON.stringify(body) });
   },
-  setAppVolumes(id: string, volumes: AppVolume[]) {
+  setAppVolumes(id: string, volumes: AppVolume[], accepted?: { acknowledgeDataLeftBehind: true }) {
     return apiFetch<{ ok: true }>(`/apps/${id}/volumes`, {
       method: "PUT",
-      body: JSON.stringify({ volumes }),
+      body: JSON.stringify({ volumes, ...accepted }),
     });
   },
   setAppHostMounts(id: string, hostMounts: HostMount[]) {

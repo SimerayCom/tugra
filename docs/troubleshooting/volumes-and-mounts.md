@@ -100,7 +100,9 @@ A named volume is on one server's disk, and Swarm does not move it. An app that 
   the deployment log says so, because older data can still be there.
 - Adding a volume to a clustered app with `replicas > 1` is rejected: lower replicas to 1 first. Removing a volume
   from the app takes it off the service at the next deploy; the volume stays on its server. Removing all volumes
-  does not automatically unpin the app.
+  does not automatically unpin the app. When a volume of the same name is added again, Tugra asks the servers of the cluster
+  which one has it and keeps the app there. If a server outside the cluster has it, if several have it, or if a server does
+  not answer, the change is refused (`409`, `data_left_behind`) until you accept it.
 - Folders of the server (host mounts, `-v` or `--mount` in the Docker options) are not mounted in a cluster. An app
   that uses them cannot be added to one; move that data to a volume first.
 

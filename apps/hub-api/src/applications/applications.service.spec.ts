@@ -6504,9 +6504,61 @@ describe("ApplicationsService stateful auto-pin", () => {
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue({ ...app, clusterId: "c1", replicas: 1 }), update },
       cluster: { findUnique: jest.fn().mockResolvedValue({ swarmManagerId: "mgr1" }) },
+      server: { findMany: jest.fn().mockResolvedValue([{ id: "mgr1", name: "manager" }]), findUnique: jest.fn().mockResolvedValue(null) },
     } as unknown as PrismaService;
     await make(prisma, access, {} as AgentWsServer).setVolumes("u1", "app1", [{ name: "data", path: "/data" }]);
     expect(update.mock.calls[0][0].data.constraintServerId).toBe("mgr1");
+  });
+
+  describe("a volume that was removed from a clustered app and is added again", () => {
+    type Has = boolean | "silent";
+    const setup = (has: Record<string, Has>, over: Record<string, unknown> = {}) => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...app, serverId: "own", status: "RUNNING", clusterId: "c1", replicas: 1, volumes: [], constraintServerId: null, ...over }), update },
+        cluster: { findUnique: jest.fn().mockResolvedValue({ swarmManagerId: "mgr1" }) },
+        server: { findMany: jest.fn().mockResolvedValue([{ id: "mgr1", name: "manager" }, { id: "w1", name: "worker-1" }]), findUnique: jest.fn().mockResolvedValue({ id: "own", name: "old-box" }) },
+        deployment: { findFirst: jest.fn().mockResolvedValue(null) },
+      } as unknown as PrismaService;
+      const svc = make(prisma, access, {} as AgentWsServer);
+      const ask = (svc as unknown as { swarmDeploy: { hasVolumesOn: jest.Mock } }).swarmDeploy.hasVolumesOn;
+      ask.mockImplementation(async (_app: unknown, server: string) => {
+        if (has[server] === "silent") throw new Error("offline");
+        return has[server] ?? false;
+      });
+      const save = (accept?: boolean) => svc.setVolumes("u1", "app1", [{ name: "data", path: "/data" }], { acknowledgeDataLeftBehind: accept });
+      return { update, ask, save, pinned: () => update.mock.calls[0]?.[0].data.constraintServerId };
+    };
+
+    it("the app is kept on the node that still has it, not on the manager", async () => {
+      const t = setup({ w1: true });
+      await t.save();
+      expect(t.pinned()).toBe("w1");
+      expect(t.ask.mock.calls[0][0].volumes).toEqual([{ name: "data", path: "/data" }]); // the new list, not the app's empty one
+      const none = setup({});
+      await none.save();
+      expect(none.pinned()).toBe("mgr1");
+    });
+
+    it.each([
+      ["a server outside the cluster has it", { own: true }, "old-box"],
+      ["two servers have it", { mgr1: true, w1: true }, null],
+      ["a server does not answer", { w1: "silent" }, null],
+      ["one has it and another does not answer", { mgr1: "silent", w1: true }, null],
+    ] as Array<[string, Record<string, Has>, string | null]>)("%s: refused until it is accepted", async (_n, has, server) => {
+      const t = setup(has);
+      const e = await t.save().catch((x: unknown) => x);
+      expect((e as { getResponse: () => object }).getResponse()).toMatchObject({ statusCode: 409, code: "data_left_behind", server });
+      expect(t.update).not.toHaveBeenCalled();
+      await t.save(true);
+      expect(t.pinned()).toBe(has.mgr1 === "silent" ? "w1" : "mgr1");
+    });
+
+    it("an app that never ran is not held up by a server that does not answer", async () => {
+      const t = setup({ w1: "silent" }, { status: "NEW" });
+      await t.save();
+      expect(t.pinned()).toBe("mgr1");
+    });
   });
 
   it("setVolumes rejects adding storage when the clustered app has replicas>1", async () => {

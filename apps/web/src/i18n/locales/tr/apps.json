@@ -1,6 +1,12 @@
 {
   "volRestoreConfirmCluster": "Bu yedek geri yüklensin mi? Birimin şu anki içeriğinin üzerine yazılır. Önce uygulamayı durdurun: kümede çalışırken geri yükleme reddedilir ve hiçbir şey değişmez. Bitince uygulamayı yeniden başlatın.",
   "clusterStatefulHint": "Bu uygulamanın kalıcı verisi var (adlandırılmış birimler). Kümede, verisinin bulunduğu sunucuda tek kopya olarak çalışır; henüz verisi yoksa yönetici sunucuda başlar.",
+  "volumesDataTitle": "Bu uygulama boş birimlerle başlayabilir",
+  "volumesDataOn": "Bu adlardaki birimler zaten {server} sunucusunda ve o sunucu uygulamanın kümesinde değil. Hiçbir şey değiştirilmedi.",
+  "volumesDataUnsure": "Bu adlardaki birimler başka bir sunucuda olabilir: birden fazla sunucuda var ya da her sunucu yanıt vermedi. Hiçbir şey değiştirilmedi.",
+  "volumesDataHow": "Veriyi kullanmak için önce o sunucuyu kümeye ekleyin, sonra yeniden kaydedin. Devam ederseniz veri yerinde kalır ama uygulama onu görmez.",
+  "volumesDataUnsureHow": "Veriyi kullanmak için kümedeki her sunucunun çevrimiçi olduğunu ve birimlerin yalnız birinde bulunduğunu denetleyin, sonra yeniden kaydedin. Devam ederseniz hiçbir veri silinmez.",
+  "volumesDataGoOn": "Yine de kaydet",
   "clusterDataTitle": "Bu uygulama boş birimlerle başlayacak",
   "clusterDataOn": "Verisi {server} sunucusunda. Tugra burada birimleri sunucular arasında kopyalamaz; bu yüzden hiçbir şey değiştirilmedi.",
   "clusterDataElsewhere": "Verisi başka bir sunucuda. Tugra burada birimleri sunucular arasında kopyalamaz; bu yüzden hiçbir şey değiştirilmedi.",

@@ -16,7 +16,7 @@ import { retentionFromFields, retentionToFields, type RetentionValue } from "../
 import { CopyRow } from "../../../../components/copy-row";
 import { ActivitySpinner, Btn, SectionCard } from "../../../../components/ui";
 import { useT } from "../../../../i18n/provider";
-import { api } from "../../../../lib/api";
+import { api, ApiError } from "../../../../lib/api";
 import { backupColor, formatSize, lastErrorLine } from "../../../../lib/backups";
 import { type AppVolume, type HostMount } from "../../../../lib/types";
 import { envField, volField } from "./app-detail-shared";
@@ -32,14 +32,18 @@ export function VolumesCard({ id, volumes }: { id: string; volumes: AppVolume[] 
   const qc = useQueryClient();
   const [rows, setRows] = useState<AppVolume[]>(volumes.length ? volumes : []);
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (accepted?: { acknowledgeDataLeftBehind: true }) =>
       api.setAppVolumes(
         id,
         rows.filter((r) => r.name.trim() && r.path.trim()),
+        accepted,
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["app", id] }),
     meta: { successMessage: t("apps.saved") },
   });
+  // The hub refuses volumes a clustered app may have left on another server; going on takes a second, explicit press.
+  const leftBehind = save.error instanceof ApiError && save.error.code === "data_left_behind" ? save.error : null;
+  const dataServer = typeof leftBehind?.data?.server === "string" ? leftBehind.data.server : null;
   const setRow = (i: number, patch: Partial<AppVolume>) =>
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
@@ -62,9 +66,17 @@ export function VolumesCard({ id, volumes }: { id: string; volumes: AppVolume[] 
         <div style={{ display: "flex", gap: 8 }}>
           <Btn variant="ghost" onClick={() => setRows((rs) => [...rs, { name: "", path: "" }])}>{t("apps.addVolume")}</Btn>
           <div style={{ flex: 1 }} />
-          <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("apps.save")}</Btn>
+          <Btn onClick={() => save.mutate(undefined)} disabled={save.isPending}>{t("apps.save")}</Btn>
         </div>
       </div>
+      {leftBehind && (
+        <div role="alert" style={{ marginTop: 10, padding: 10, border: "1px solid var(--c-am)", borderRadius: "var(--r1)", fontSize: 12, color: "var(--c-tx)" }}>
+          <strong>{t("apps.volumesDataTitle")}</strong>
+          <p style={{ margin: "4px 0" }}>{dataServer ? t("apps.volumesDataOn", { server: dataServer }) : t("apps.volumesDataUnsure")}</p>
+          <p style={{ margin: "4px 0 8px", color: "var(--c-tx3)" }}>{t(dataServer ? "apps.volumesDataHow" : "apps.volumesDataUnsureHow")}</p>
+          <Btn variant="danger" onClick={() => save.mutate({ acknowledgeDataLeftBehind: true })} disabled={save.isPending}>{t("apps.volumesDataGoOn")}</Btn>
+        </div>
+      )}
       {save.isSuccess && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.envRedeploy")}</div>}
     </SectionCard>
   );

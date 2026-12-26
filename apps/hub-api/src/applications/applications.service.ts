@@ -6514,7 +6514,7 @@ export class ApplicationsService {
     await this.audit.log({ actor: userId, action: "app.host_mounts.update", target: id, meta: { count: clean.length } });
   }
 
-  async setVolumes(userId: string, id: string, volumes: AppVolume[]): Promise<void> {
+  async setVolumes(userId: string, id: string, volumes: AppVolume[], opts: { acknowledgeDataLeftBehind?: boolean } = {}): Promise<void> {
     const app = await this.requireMutate(userId, id);
     const data: Prisma.ApplicationUncheckedUpdateInput = { volumes: volumes as unknown as Prisma.InputJsonValue };
     // Adding persistent storage to an app ALREADY on a cluster hard-pins it to one node (a stateful
@@ -6528,7 +6528,7 @@ export class ApplicationsService {
       if (!app.constraintServerId && this.appVolumes(app).length === 0) {
         const cluster = await this.prisma.cluster.findUnique({ where: { id: app.clusterId }, select: { swarmManagerId: true } });
         if (!cluster?.swarmManagerId) throw new BadRequestException("cluster has no swarm manager to pin this stateful app to");
-        data.constraintServerId = cluster.swarmManagerId;
+        data.constraintServerId = await this.serverOfVolumes({ ...app, volumes: volumes as unknown as Prisma.JsonValue }, app.clusterId, cluster.swarmManagerId, opts.acknowledgeDataLeftBehind === true);
       }
       data.placement = Prisma.JsonNull; // hard pin overrides any user placement rules (can't contradict the pin)
     }
@@ -6706,6 +6706,34 @@ export class ApplicationsService {
       });
     }
     return clusterId ? managerId : null;
+  }
+
+  /**
+   * Where a clustered app that gets volumes (again) is kept. Removing a volume from an app leaves it on its server, so one of the same name comes
+   * back with its data: the node that has it wins, the manager when none has. Refused until the caller accepts it when that is not certain.
+   */
+  private async serverOfVolumes(app: Application, clusterId: string, managerId: string, accepted: boolean): Promise<string> {
+    const nodes = await this.prisma.server.findMany({ where: { clusterId, swarmRole: { not: null } }, select: { id: true, name: true } });
+    const own = nodes.some((n) => n.id === app.serverId) ? null : await this.prisma.server.findUnique({ where: { id: app.serverId }, select: { id: true, name: true } });
+    const servers = own ? [...nodes, own] : nodes;
+    const has = await Promise.all(servers.map((s) => this.swarmDeploy.hasVolumesOn(app, s.id).catch(() => null)));
+    const holders = servers.filter((_, i) => has[i] === true);
+    const silent = servers.filter((_, i) => has[i] === null);
+    const only = holders.length === 1 && holders[0] !== own ? holders[0]! : null;
+    if (only && (accepted || !silent.length)) return only.id;
+    // an app that never ran has left nothing on a server that does not answer
+    const unsure = holders.length > 0 || (silent.length > 0 && (await this.everDeployed(app)));
+    if (!accepted && unsure) {
+      const names = (list: { name: string }[]) => list.map((s) => s.name).join(", ");
+      const where = holders.length ? `volumes of these names are already on ${names(holders)}` : "this app may have volumes of these names already";
+      throw new ConflictException({
+        statusCode: 409,
+        code: "data_left_behind",
+        message: `${where}${silent.length ? `, and ${names(silent)} did not answer` : ""}: the app could start with empty volumes. Send acknowledgeDataLeftBehind to go on; the data stays where it is`,
+        server: holders.length === 1 && !silent.length ? holders[0]!.name : null,
+      });
+    }
+    return managerId;
   }
 
   /** Deploy this app as a Docker Swarm service across a cluster, or clear it back to classic

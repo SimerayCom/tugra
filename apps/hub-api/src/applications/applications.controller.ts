@@ -1057,7 +1057,7 @@ export class ApplicationsController {
     @Param("id") id: string,
     @Body(new ZodValidationPipe(SetVolumesSchema)) body: SetVolumesInput,
   ) {
-    await this.apps.setVolumes(user.userId, id, body.volumes);
+    await this.apps.setVolumes(user.userId, id, body.volumes, { acknowledgeDataLeftBehind: body.acknowledgeDataLeftBehind });
     return { ok: true };
   }
 
