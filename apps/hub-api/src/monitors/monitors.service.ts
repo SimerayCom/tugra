@@ -15,6 +15,7 @@ import { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService, canAccessResource } from "../common/team-access.service";
 import { loadProjectCtx, loadProjectCtxMany } from "../common/resource-project";
 import { ConfigService } from "@nestjs/config";
+import { scopeSatisfies } from "../api-tokens/scopes";
 import { DEFAULT_GRACE_SEC, JOB_PING_METRIC, isJobPing, jobState, nextExpected } from "./job-ping";
 import { JobPingService } from "./job-ping.service";
 import { MonitorRunnerService } from "./runner.service";
@@ -669,10 +670,12 @@ export class MonitorsService implements OnApplicationBootstrap {
     await this.audit.log({ actor: userId, action: "monitor.delete", target: id });
   }
 
-  async heartbeats(userId: string, id: string, limit: number) {
+  /** `scopes`: those of the caller's token, `*` in a session. */
+  async heartbeats(userId: string, id: string, limit: number, scopes: readonly string[]) {
     const mon = await this.require(userId, id);
     // A customer-portal (Client) account sees states and timings, never the checker's error text (it can carry hosts / IPs).
     const portal = await this.access.isPortalMember(userId, mon.teamId);
+    const withText = !portal && (!isJobPing(mon) || (await this.readsJobOutput(userId, mon, scopes)));
     const rows = await this.prisma.heartbeat.findMany({
       where: { monitorId: id },
       orderBy: { ts: "desc" },
@@ -682,7 +685,7 @@ export class MonitorsService implements OnApplicationBootstrap {
       ts: h.ts.getTime(),
       status: h.status,
       ms: h.ms,
-      msg: portal ? null : h.msg,
+      msg: withText ? h.msg : null,
       cause: h.cause ?? null,
       important: h.important,
     }));
@@ -702,6 +705,13 @@ export class MonitorsService implements OnApplicationBootstrap {
 
   check(userId: string, id: string) {
     return this.require(userId, id).then(() => this.runner.runCheck(id, { manual: true }));
+  }
+
+  /** What a job printed is a log: for whoever sets up monitors or apps there, and for a token that reads logs. The others see when it ran and how it ended. */
+  private async readsJobOutput(userId: string, m: Monitor, scopes: readonly string[]): Promise<boolean> {
+    if (!scopeSatisfies(scopes, "read:logs")) return false;
+    const perms = await this.access.membershipPermissions(userId, m.teamId, { resourceId: m.appId ?? m.id, resolveProjectId: () => this.monitorProjectId(m.appId) });
+    return !!perms && (perms.has("monitors") || perms.has("apps:config"));
   }
 
   private async require(userId: string, id: string): Promise<Monitor & { jobPing?: JobPing | null }> {

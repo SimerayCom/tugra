@@ -564,7 +564,7 @@ describe("MonitorsService portal redaction", () => {
     const view = await svc.get("u1", "m1");
     expect(view.target).toBe("");
     expect(view.dnsServer).toBeNull();
-    const beats = await svc.heartbeats("u1", "m1", 10);
+    const beats = await svc.heartbeats("u1", "m1", 10, ["*"]);
     expect(beats[0].msg).toBeNull();
   });
   it("keeps them for a regular member", async () => {
@@ -579,6 +579,54 @@ describe("MonitorsService portal redaction", () => {
       isPortalMember: jest.fn().mockResolvedValue(false),
     } as unknown as TeamAccessService;
     expect((await make(prisma, access, {}).get("u1", "m1")).target).toBe(row.target);
+  });
+});
+
+describe("MonitorsService.heartbeats: the text of a check", () => {
+  const beat = { ts: new Date(), status: "DOWN", ms: 1200, msg: "last lines of the job", cause: "job_failed", important: true };
+  function reader(perms: string[], over: Record<string, unknown> = {}) {
+    const prisma = {
+      monitor: { findUnique: jest.fn().mockResolvedValue({ ...monitor, id: "m1", appId: "a1", type: "METRIC", metric: "HEARTBEAT", ...over }) },
+      heartbeat: { findMany: jest.fn().mockResolvedValue([beat]) },
+      application: { findUnique: jest.fn().mockResolvedValue({ environmentId: "e1" }) },
+      environment: { findUnique: jest.fn().mockResolvedValue({ name: "production", project: { id: "p1", name: "Shop" } }) },
+    } as unknown as PrismaService;
+    const membershipPermissions = jest.fn().mockResolvedValue(new Set(perms));
+    const access = {
+      teamRole: jest.fn().mockResolvedValue(Role.VIEWER),
+      requireResourceAccess: jest.fn().mockResolvedValue(undefined),
+      isPortalMember: jest.fn().mockResolvedValue(false),
+      membershipPermissions,
+    } as unknown as TeamAccessService;
+    return { svc: make(prisma, access, {}), membershipPermissions };
+  }
+
+  it("a job's output goes to whoever sets up monitors or apps, everything else about the run to every reader", async () => {
+    for (const perm of ["monitors", "apps:config"]) {
+      expect((await reader([perm]).svc.heartbeats("u1", "m1", 10, ["*"]))[0].msg).toBe(beat.msg);
+    }
+    const [row] = await reader(["apps:deploy"]).svc.heartbeats("u1", "m1", 10, ["*"]);
+    expect(row).toEqual({ ts: beat.ts.getTime(), status: "DOWN", ms: 1200, msg: null, cause: "job_failed", important: true });
+  });
+
+  it("asks for the permission at the monitor's own app, so a role limited to projects counts there", async () => {
+    const { svc, membershipPermissions } = reader(["monitors"]);
+    await svc.heartbeats("u1", "m1", 10, ["*"]);
+    const [user, team, scope] = membershipPermissions.mock.calls[0];
+    expect([user, team, scope.resourceId]).toEqual(["u1", monitor.teamId, "a1"]);
+    await expect(scope.resolveProjectId()).resolves.toBe("p1");
+  });
+
+  it("a token needs the log scope for it", async () => {
+    const { svc } = reader(["monitors", "apps:config"]);
+    for (const scopes of [["read"], ["write", "deploy"], []]) expect((await svc.heartbeats("u1", "m1", 10, scopes))[0].msg).toBeNull();
+    for (const scopes of [["read:logs"], ["read:secrets"], ["admin"]]) expect((await svc.heartbeats("u1", "m1", 10, scopes))[0].msg).toBe(beat.msg);
+  });
+
+  it("what the hub's own check says stays readable", async () => {
+    const { svc, membershipPermissions } = reader([], { type: "HTTP", metric: null });
+    expect((await svc.heartbeats("u1", "m1", 10, ["read"]))[0].msg).toBe(beat.msg);
+    expect(membershipPermissions).not.toHaveBeenCalled();
   });
 });
 

@@ -88,7 +88,7 @@ export class MonitorsController {
     @Param("id") id: string,
     @Query("limit") limit?: string,
   ) {
-    return this.monitors.heartbeats(user.userId, id, limit ? Number(limit) : 60);
+    return this.monitors.heartbeats(user.userId, id, limit ? Number(limit) : 60, user.scopes ?? []);
   }
 
   @Get(":id/uptime")
