@@ -3,11 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { generateKeyPairSync } from "node:crypto";
-import { HOST_FILES_HEADER, buildHostFilesManifest, hostFilesDigest, sha256Hex } from "./host-files";
-import { derivePublicKeyB64, seedToPrivateKey, signDetached } from "./manifest-merge";
-import { buildReleaseRecord, canonicalizeReleaseRecord } from "./release-record";
-import { UPDATER_DIGEST, entryForJob, publishVersions } from "./testing/signed-release-stand-in";
-import type { ChannelEntry } from "./update-manifest";
+import { HOST_FILES_HEADER, buildHostFilesManifest, hostFilesDigest, sha256Hex } from "../host-files";
+import { derivePublicKeyB64, seedToPrivateKey, signDetached } from "../manifest-merge";
+import { buildReleaseRecord, canonicalizeReleaseRecord } from "../release-record";
+import { UPDATER_DIGEST, entryForJob, publishVersions } from "./signed-release-stand-in";
+import type { ChannelEntry } from "../update-manifest";
 
 /**
  * Drives the REAL scripts/update.sh + scripts/lib/hostfiles.sh end to end (non-dry, PATH shims for docker,
@@ -16,7 +16,7 @@ import type { ChannelEntry } from "./update-manifest";
  * and the path rule are verified across both implementations.
  */
 
-const SCRIPTS = join(__dirname, "..", "..", "..", "..", "scripts");
+const SCRIPTS = join(__dirname, "..", "..", "..", "..", "..", "scripts");
 const REAL_UPDATE = readFileSync(join(SCRIPTS, "update.sh"), "utf8");
 const REAL_SNAPSHOT = readFileSync(join(SCRIPTS, "lib", "snapshot.sh"), "utf8");
 const REAL_HOSTFILES = readFileSync(join(SCRIPTS, "lib", "hostfiles.sh"), "utf8");

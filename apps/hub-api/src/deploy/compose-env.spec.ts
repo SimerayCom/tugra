@@ -241,7 +241,7 @@ describe("no compose invocation escapes the wrapper", () => {
         const p = join(dir, name);
         if (statSync(p).isDirectory()) {
           if (name !== "node_modules") walk(p);
-        } else if (p.endsWith(".ts") && !p.endsWith(".spec.ts") && !p.endsWith("compose-env.ts")) {
+        } else if (p.endsWith(".ts") && !p.endsWith(".spec.ts") && !p.endsWith(".cases.ts") && !p.endsWith("compose-env.ts")) {
           readFileSync(p, "utf8")
             .split("\n")
             .forEach((raw, i) => {

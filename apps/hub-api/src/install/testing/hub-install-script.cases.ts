@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 // Repo-root artifacts (jest rootDir is src/, but __dirname resolves to the real source dir).
-const REPO_ROOT = join(__dirname, "..", "..", "..", "..");
+const REPO_ROOT = join(__dirname, "..", "..", "..", "..", "..");
 const INSTALL_SH = join(REPO_ROOT, "scripts", "install.sh");
 const COMPOSE = join(REPO_ROOT, "deploy", "docker-compose.yml");
 const HTTP_URLS = ["--hub-url", "http://10.0.0.5:3000", "--web-url", "http://10.0.0.5:3001"];
@@ -1547,7 +1547,7 @@ exec ${REAL_CP} "$@"
         expect(r.code).toBe(0);
         expect(calls()).toContain("pg_dump");
         expect(readdirSync(bk("dryenv")).some((f) => f.endsWith(".dump"))).toBe(true);
-        expect(readFileSync(join(__dirname, "..", "..", "..", "..", "scripts", "lib", "snapshot.sh"), "utf8")).not.toMatch(/\$\{DRY:-/);
+        expect(readFileSync(join(__dirname, "..", "..", "..", "..", "..", "scripts", "lib", "snapshot.sh"), "utf8")).not.toMatch(/\$\{DRY:-/);
       });
 
       it("a hand-quoted HUB_PORT=\"3500\" / WEB_PORT with CRLF in .env does not trip the numeric guard on a re-run", () => {
