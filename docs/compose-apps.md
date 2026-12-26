@@ -39,8 +39,8 @@ read it. An image anybody can download is open to every project.
 ## Profiles
 
 A service with `profiles:` runs only when one of its profiles is on. Set the app's environment variable `COMPOSE_PROFILES` to the names,
-separated by commas (`mail,metrics`, or `*` for all), and deploy. Take a name away and the next deploy removes that service's container; its
-volumes stay. Stopping or deleting the app reaches every service, whatever the variable says by then.
+separated by commas (`mail,metrics`, or `*` for all), and deploy. Take a name away and the next deploy stops that service and, once it
+succeeded, removes its container; its volumes stay. When that deploy fails, the service runs again. Stopping or deleting the app reaches every service, whatever the variable says by then.
 
 A name has letters, digits, `_`, `.` and `-`; a deploy with any other name stops before anything changes. The services a profile turns on go
 through the same checks as the rest. Other `COMPOSE_*` variables are not passed to Docker Compose. A stack adopted in place is

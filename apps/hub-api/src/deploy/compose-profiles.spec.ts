@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { trustedDotenv } from "./compose-env";
@@ -107,7 +107,7 @@ describe("profiles that are off", () => {
 
   it("add nothing to the deploy of a stack without profiles", () => {
     const plain = YAML.replace(/ {4}profiles:.*\n/g, "");
-    expect(profileSteps({ project: "tugra_abc", dir: "/d", compose: plain, profiles: ["jobs"] })).toEqual({ first: [], before: [], publish: [] });
+    expect(profileSteps({ project: "tugra_abc", dir: "/d", compose: plain, profiles: ["jobs"] })).toEqual({ first: [], before: [], publish: [], done: [] });
     expect(buildComposeUpScript(app({ composeFile: plain }))).not.toContain(".profile");
   });
 
@@ -116,59 +116,152 @@ describe("profiles that are off", () => {
     beforeEach(() => {
       dir = mkdtempSync(join(tmpdir(), "tugra-prof-"));
       mkdirSync(join(dir, "bin"));
-      // `ps` lists the containers in the file `running` (their id is the service), `inspect` names the service, `rm` takes one off
-      writeFileSync(join(dir, "bin", "docker"), `#!/bin/bash\ncase "$1" in ps) while read -r s; do echo "$s tugra_abc-$s-1"; done < "${dir}/running";; inspect) [ ! -e "${dir}/stuck" ] || [ "$2" = -f ] || exit 0; [ "$2" = -f ] && echo "\${@: -1}" || exit 1;; rm) echo "$*" >> "${dir}/log"; [ ! -e "${dir}/stuck" ];; *) echo "$*" >> "${dir}/log";; esac\n`);
+      mkdirSync(join(dir, "c"));
+      // One folder per container, its id is the service: `name` and `running` say the rest. With `stuck` nothing can be stopped or removed.
+      writeFileSync(
+        join(dir, "bin", "docker"),
+        [
+          "#!/bin/bash",
+          `C="${dir}/c"; L="${dir}/log"; last="\${@: -1}"`,
+          '[ "$1" = ps ] || [ "$1" = inspect ] || echo "$*" >> "$L"',
+          'case "$1" in',
+          '  ps) for d in "$C"/*/; do [ -d "$d" ] && echo "$(basename "$d") $(cat "$d/name")"; done; exit 0;;',
+          '  inspect) [ -d "$C/$last" ] || exit 1; case "$3" in *Name*) echo "/$(cat "$C/$last/name")";; *Running*) cat "$C/$last/running";; *) echo "$last";; esac;;',
+          `  stop) [ ! -e "${dir}/stuck" ] && [ -d "$C/$2" ] && echo false > "$C/$2/running";;`,
+          '  start) [ -d "$C/$2" ] && echo true > "$C/$2/running";;',
+          '  rename) [ -d "$C/$2" ] && ! grep -Fxq -- "$3" "$C"/*/name && echo "$3" > "$C/$2/name";;',
+          `  rm) [ ! -e "${dir}/stuck" ] && rm -r "$C/$last";;`,
+          "esac",
+          "",
+        ].join("\n"),
+      );
       chmodSync(join(dir, "bin", "docker"), 0o755);
     });
     afterEach(() => rmSync(dir, { recursive: true, force: true }));
-    const deploy = (profiles: string[], running: string[], upFails = false) => {
-      writeFileSync(join(dir, "running"), running.map((r) => `${r}\n`).join(""));
+    const put = (id: string, name = `tugra_abc-${id}-1`, running = true) => {
+      mkdirSync(join(dir, "c", id), { recursive: true });
+      writeFileSync(join(dir, "c", id, "name"), `${name}\n`);
+      writeFileSync(join(dir, "c", id, "running"), `${running}\n`);
+    };
+    const read = (id: string, f: string) => readFileSync(join(dir, "c", id, f), "utf8").trim();
+    /** Every container there is: its name, and whether it runs. */
+    const now = () => Object.fromEntries(readdirSync(join(dir, "c")).sort().map((id) => [id, `${read(id, "name")} ${read(id, "running") === "true" ? "up" : "down"}`]));
+    const up = (...ids: string[]) => Object.fromEntries([...ids].sort().map((id) => [id, `tugra_abc-${id}-1 up`]));
+    /** `during`: shell lines that stand for `up` and what follows it. */
+    const deploy = (profiles: string[], during = ":") => {
       rmSync(join(dir, "log"), { force: true });
       const s = profileSteps({ project: "tugra_abc", dir, compose: YAML, profiles });
-      const r = spawnSync("/bin/bash", ["-c", ["set -e", ...s.first, ...s.before, `echo up >> ${dir}/log`, ...(upFails ? ["false"] : []), ...s.publish, "echo END"].join("\n")], { env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin` }, encoding: "utf8" });
-      return { ok: r.stdout.trimEnd().endsWith("END"), out: r.stdout, log: existsSync(join(dir, "log")) ? readFileSync(join(dir, "log"), "utf8").trim().split("\n") : [] };
+      const r = spawnSync("/bin/sh", ["-c", ["set -e", ...s.first, ...s.before, `echo up >> ${dir}/log`, during, ...s.publish, ...s.done, "echo END"].join("\n")], { env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin` }, encoding: "utf8" });
+      return { ok: r.status === 0 && r.stdout.trimEnd().endsWith("END"), out: `${r.stdout}${r.stderr}`, log: existsSync(join(dir, "log")) ? readFileSync(join(dir, "log"), "utf8").trim().split("\n") : [] };
     };
     const note = () => (existsSync(join(dir, ".profiled")) ? readFileSync(join(dir, ".profiled"), "utf8").trim().split("\n") : null);
-
     const published = () => readFileSync(join(dir, ".profiles"), "utf8").trim();
 
-    it("stops and removes what an earlier deploy turned on, once its profile is off, before the new ones start", () => {
-      expect(deploy(["jobs", "debug"], ["web", "worker", "tools"])).toMatchObject({ ok: true, log: ["up"] });
+    it("takes what an earlier deploy turned on out of the way once its profile is off, and removes it after the new ones run", () => {
+      for (const id of ["web", "worker", "tools"]) put(id);
+      expect(deploy(["jobs", "debug"])).toMatchObject({ ok: true, log: ["up"] });
       expect(note()).toEqual(["worker", "tools"]);
-      const r = deploy(["jobs"], ["web", "worker", "tools"]);
-      expect(r).toMatchObject({ ok: true, log: ["stop tools", "rm -f tools", "up"] });
+      const r = deploy(["jobs"]);
+      expect(r).toMatchObject({ ok: true, log: ["stop tools", "rename tools tugra_abc-tools-1.tugra-off", "up", "rm -f tools"] });
       expect(r.out).toContain("the profile of service tools is off now");
-      expect(deploy([], ["web", "worker"]).log).toEqual(["stop worker", "rm -f worker", "up"]);
+      expect(now()).toEqual(up("web", "worker"));
+      expect(deploy([]).ok).toBe(true);
+      expect(now()).toEqual(up("web"));
       expect(note()).toBeNull();
     });
 
+    it("frees the name for a replacement that has the same one", () => {
+      put("worker", "same");
+      deploy(["jobs"]);
+      expect(deploy(["debug"], `if grep -Fxq same ${dir}/c/*/name; then exit 1; fi`)).toMatchObject({ ok: true });
+      expect(now()).toEqual({});
+    });
+
     it("never touches a container no deploy turned on by profile", () => {
-      expect(deploy([], ["web", "worker", "tools"])).toMatchObject({ ok: true, log: ["up"] });
-      expect(deploy(["jobs"], ["web", "worker", "tools"])).toMatchObject({ ok: true, log: ["up"] });
+      for (const id of ["web", "worker", "tools"]) put(id);
+      expect(deploy([])).toMatchObject({ ok: true, log: ["up"] });
+      expect(deploy(["jobs"])).toMatchObject({ ok: true, log: ["up"] });
+      expect(now()).toEqual(up("web", "worker", "tools"));
+    });
+
+    it.each([["the start of the new ones", "false"], ["a step that ends the script itself", "exit 3"]])("gives the containers back as they were when %s fails", (_, during) => {
+      put("web");
+      put("worker");
+      put("tools", undefined, false);
+      deploy(["jobs", "debug"]);
+      const r = deploy([], during);
+      expect(r.ok).toBe(false);
+      expect(now()).toEqual({ ...up("web", "worker"), tools: "tugra_abc-tools-1 down" }); // it did not run before either
+      expect(r.log.filter((l) => l.startsWith("rm"))).toEqual([]);
+      expect(note()).toEqual(["worker", "tools"]);
+      expect(published()).toBe("COMPOSE_PROFILES=jobs,debug");
     });
 
     it("remembers what a deploy that failed half way may have started", () => {
-      deploy(["jobs"], ["web", "worker"]);
-      expect(deploy(["debug"], ["web", "worker", "tools"], true)).toMatchObject({ ok: false, log: ["stop worker", "rm -f worker", "up"] });
-      expect(deploy([], ["web", "worker", "tools"]).log).toEqual(["stop worker", "rm -f worker", "stop tools", "rm -f tools", "up"]);
+      put("worker");
+      deploy(["jobs"]);
+      expect(deploy(["debug"], "false").ok).toBe(false);
+      put("tools"); // the failed deploy had started it
+      expect(deploy([]).ok).toBe(true);
+      expect(now()).toEqual({});
+    });
+
+    it("finishes what a deploy that was killed left aside", () => {
+      for (const id of ["worker", "tools"]) put(id);
+      deploy(["jobs", "debug"]);
+      for (const id of ["worker", "tools"]) put(id, `tugra_abc-${id}-1.tugra-off`, false);
+      const r = deploy(["jobs"]);
+      expect(r).toMatchObject({ ok: true });
+      expect(now()).toEqual({ worker: "tugra_abc-worker-1 down" }); // back under its name, `up` starts it; the other one is gone
     });
 
     it("publishes the profiles of a deploy that succeeded, never those of one that failed", () => {
-      deploy(["debug"], ["web"], true);
+      deploy(["debug"], "false");
       expect(published()).toBe("COMPOSE_PROFILES=");
-      deploy(["jobs", "debug"], ["web"]);
+      deploy(["jobs", "debug"]);
       expect(published()).toBe("COMPOSE_PROFILES=jobs,debug");
-      deploy([], ["web", "worker", "tools"], true);
+      deploy([], "false");
       expect(published()).toBe("COMPOSE_PROFILES=jobs,debug");
     });
 
-    it("stops the deploy, and says so, when a container cannot be removed", () => {
-      deploy(["jobs"], ["web", "worker"]);
+    it("stops the deploy, and says so, when a container cannot be stopped", () => {
+      put("worker");
+      deploy(["jobs"]);
       writeFileSync(join(dir, "stuck"), "");
-      const r = deploy([], ["web", "worker"]);
-      expect(r).toMatchObject({ ok: false, log: ["stop worker", "rm -f worker"] });
-      expect(r.out).toContain("the container of service worker could not be removed");
+      const r = deploy([]);
+      expect(r.ok).toBe(false);
+      expect(r.log).not.toContain("up");
+      expect(r.out).toContain("the container of service worker could not be stopped");
+      expect(now()).toEqual(up("worker"));
       expect(note()).toEqual(["worker"]);
     });
+
+    it("tries again at the next deploy when the old container could not be removed", () => {
+      put("worker");
+      deploy(["jobs"]);
+      const r = deploy([], `touch ${dir}/stuck`);
+      expect(r).toMatchObject({ ok: true });
+      expect(r.out).toContain("the next deploy tries again");
+      expect(note()).toEqual(["worker"]);
+      rmSync(join(dir, "stuck"));
+      expect(deploy([]).ok).toBe(true);
+      expect(now()).toEqual({});
+      expect(note()).toBeNull();
+    });
   });
+
+  it("leave the removal for the very end of the deploy, after the new file is in place", () => {
+    const s = buildComposeUpScript(app({ env: { COMPOSE_PROFILES: "jobs" } }));
+    expect(s.indexOf("TUGRA_GONE=$TUGRA_ASIDE")).toBeGreaterThan(s.indexOf("mv -f '/etc/tugra/compose/abc/docker-compose.next.yml'"));
+    expect(s.indexOf("up -d --pull never")).toBeGreaterThan(s.indexOf("tugra_profiles_back()"));
+  });
+});
+
+it("a repository's stack that cannot be rendered says so instead of ending without a word", () => {
+  for (const s of [buildComposeGitRenderScript(git()), buildComposeGitUpScript(git(), "a".repeat(64))]) {
+    const line = s.split("\n").find((l) => l.includes("TUGRA_RENDERED=$("))!;
+    const r = spawnSync("/bin/sh", ["-c", ["set -e", "docker() { return 125; }", line.replace(/env -i.*?docker run/s, "docker run"), s.split("\n").find((l) => l.startsWith('[ -n "$TUGRA_RENDERED" ]')) ?? ":"].join("\n")], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("docker compose could not render");
+  }
 });

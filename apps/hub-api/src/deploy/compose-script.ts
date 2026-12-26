@@ -562,7 +562,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   );
   lines.push(...composeDbNetworkSteps(app, proj));
   if (hooks) lines.push(...composeHookPostSteps(app, hooks, hookOpts));
-  lines.push(...profiles.publish, ...publishArtifactSteps(art.next, art.file, art.marker));
+  lines.push(...profiles.publish, ...publishArtifactSteps(art.next, art.file, art.marker), ...profiles.done);
   const script = lines.join("\n");
   if (plan.shell.length > 0 || hooks) assertScriptFits(script);
   return script;

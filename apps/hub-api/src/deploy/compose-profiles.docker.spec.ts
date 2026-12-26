@@ -49,7 +49,11 @@ d("COMPOSE_PROFILES (real Docker)", () => {
     ({ id, source: "COMPOSE", composeFile: STACK, env: profiles === null ? {} : { COMPOSE_PROFILES: profiles }, hostPort: null, containerPort: null, ...over }) as AppSpec;
   const git = (profiles: string | null) => spec(repo, profiles, { composeFile: null, gitUrl: "https://example.com/stack.git", gitBranch: "main", composePath: "stack.yml" } as Partial<AppSpec>);
   const deployGit = (profiles: string | null) => {
-    const rendered = parseRenderedCompose(ok(buildComposeGitRenderScript(git(profiles))))!;
+    const script = buildComposeGitRenderScript(git(profiles));
+    const r = run(script);
+    // the script keeps the errors of the render to itself: run it once more with them, so a failure here says why
+    if (r.code !== 0) throw new Error(`${r.out}\n${run(script.replaceAll(" config 2>/dev/null", " config")).out}`);
+    const rendered = parseRenderedCompose(r.out)!;
     ok(buildComposeGitUpScript(git(profiles), rendered.sha, false, null, rendered.compose));
     return rendered.compose;
   };
@@ -61,6 +65,12 @@ d("COMPOSE_PROFILES (real Docker)", () => {
     writeFileSync(join(work, "stack", "stack.yml"), STACK);
     writeFileSync(join(work, "bin", "git"), `#!/bin/sh\n[ "$1" = clone ] || exit 0\nfor dest; do :; done\ncp -R '${join(work, "stack")}' "$dest"\n`);
     chmodSync(join(work, "bin", "git"), 0o755);
+    // The stack is rendered in a container without any capability, from this folder. A daemon on another machine, or one that maps root to another
+    // user, cannot read it: say that instead of failing later without a reason.
+    chmodSync(work, 0o755);
+    writeFileSync(join(work, "readable"), "yes", { mode: 0o600 });
+    const seen = docker("run", "--rm", "--pull", "never", "--network", "none", "--cap-drop", "ALL", "-v", `${work}:${work}:ro`, "--entrypoint", "cat", IMAGE, join(work, "readable"));
+    if (seen.stdout !== "yes") throw new Error(`the Docker daemon cannot read this test's folder ${work} (set TMPDIR to one it can): ${seen.stderr}`);
   });
   afterAll(() => {
     for (const id of [pasted, repo]) {
@@ -104,8 +114,20 @@ d("COMPOSE_PROFILES (real Docker)", () => {
     // the new variable is already in the env file when the image that does not exist stops the deploy
     const broken = run(buildComposeUpScript(spec(pasted, "mail", { composeFile: STACK.replace("mail:\n    image: docker:29-cli", "mail:\n    image: tugra-no-such-image:1") })));
     expect(broken.code).not.toBe(0);
+    expect(services(pasted).tools).toBeDefined();
     ok(buildComposeStartScript(spec(pasted, "mail")));
     expect(services(pasted)).toEqual({ web: "running", tools: "running" });
+  }, 180_000);
+
+  it("a pasted stack: a deploy that fails at the start of its services leaves the ones of the deploy before it running", () => {
+    ok(buildComposeUpScript(spec(pasted, "tools")));
+    const id = () => docker("ps", "-aq", "--no-trunc", "--filter", `label=com.docker.compose.project=tugra_${pasted}`, "--filter", "label=com.docker.compose.service=tools", "--filter", `name=tugra_${pasted}-tools-1$`).stdout.trim();
+    const before = id();
+    expect(before).not.toBe("");
+    const broken = run(buildComposeUpScript(spec(pasted, "mail", { composeFile: STACK.replace('mail:\n    image: docker:29-cli\n    pull_policy: never\n    entrypoint: ["sleep", "3600"]', 'mail:\n    image: docker:29-cli\n    pull_policy: never\n    entrypoint: ["/no-such-program"]') })));
+    expect(broken.code).not.toBe(0);
+    expect(services(pasted)).toMatchObject({ web: "running", tools: "running" });
+    expect(id()).toBe(before); // the same container, under its own name
   }, 180_000);
 
   it("a pasted stack: one variant takes the place of another that has the same container name", () => {
