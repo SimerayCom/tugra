@@ -405,7 +405,7 @@ describe("server detail feedback", () => {
     stubs.fns.checkUpdates = async () => pkgInfo({ count: 0, packages: [] });
     mount();
     const line = await screen.findByTestId("patch-last-check");
-    expect(line.textContent).toMatch(/Last checked .*: 4 updates available, 1 of them security updates\. A reboot is pending\./);
+    expect(line.textContent).toMatch(/Last checked .*: 4 updates available, 1 of them for security\. A reboot is pending\./);
     await clickCheck();
     await waitFor(() => expect(screen.queryByTestId("patch-last-check")).toBeNull());
   });

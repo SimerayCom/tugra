@@ -18,7 +18,7 @@
   },
   "lastCheckNone": "Last checked {when}: up to date.",
   "lastCheckCount": { "one": "Last checked {when}: {count} update available.", "other": "Last checked {when}: {count} updates available." },
-  "lastCheckSecurity": { "one": "Last checked {when}: {count} update available, {security} of them a security update.", "other": "Last checked {when}: {count} updates available, {security} of them security updates." },
+  "lastCheckSecurity": { "one": "Last checked {when}: {count} update available, {security} for security.", "other": "Last checked {when}: {count} updates available, {security} of them for security." },
   "lastCheckFailed": "Last check {when} could not tell: {reason}",
   "lastCheckReboot": "A reboot is pending.",
   "lastCheckError": {

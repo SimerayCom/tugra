@@ -18,10 +18,11 @@ function pluralForm(lang: string, n: number): Intl.LDMLPluralRule {
   return r.select(n);
 }
 
-/** What decides the plural form: `n` or `count`. A number already written for display ("1,234") counts as many. */
+/** What decides the plural form: `n` or `count`. A number already written for display ("1,234", or "1.234" in other languages) counts as many. */
 function amount(vars: Vars | undefined): number {
-  const v = Number(vars?.n ?? vars?.count);
-  return Number.isFinite(v) ? v : NaN;
+  const v = vars?.n ?? vars?.count;
+  if (typeof v === "string") return /^\d+$/.test(v) ? Number(v) : NaN;
+  return v !== undefined && Number.isFinite(v) ? v : NaN;
 }
 
 function lookup(dict: Messages, key: string, vars: Vars | undefined, lang: string): string | null {

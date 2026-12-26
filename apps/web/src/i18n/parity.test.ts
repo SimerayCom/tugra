@@ -19,7 +19,9 @@ describe("the languages of the panel", () => {
     expect(Object.keys(await load()).sort()).toEqual(namespaces(join(ROOT, id)));
   });
 
-  it("no English text is empty, and one with plural forms has those English needs", () => {
+  it("no English text is empty by accident, and one with plural forms has those English needs", () => {
+    // These two say that there is nothing to say.
+    expect([...en].filter(([, text]) => text === "").map(([k]) => k)).toEqual(["servers.pm2Move.nodeSource.none", "servers.pm2Move.code.ok"]);
     expect([...en].filter(([, text]) => problem(text, text, "en") !== null).map(([k]) => k)).toEqual([]);
   });
 });
@@ -49,6 +51,8 @@ describe("the comparison", () => {
     expect(problem("Moved {n} apps", "{n} uygulama taşındı", "tr")).toBeNull();
     expect(problem("Moved {n} apps", "Uygulamalar taşındı", "tr")).toMatch(/values differ/);
     expect(problem("Save", "  ", "tr")).toBe("empty");
+    expect(problem("", "", "tr")).toBeNull();
+    expect(problem("", "Metin", "tr")).toMatch(/on purpose/);
     expect(problem(forms, { one: "Bir uygulama", other: "{n} uygulama" }, "tr")).toBeNull();
     expect(problem(forms, { one: "{m} uygulama", other: "{n} uygulama" }, "tr")).toMatch(/unknown value/);
     expect(problem(forms, { other: "{n} uygulama" }, "tr")).toBe("plural form missing: one");

@@ -53,6 +53,7 @@ export function pluralForms(lang) {
  * @returns {string | null}
  */
 export function problem(source, text, lang, keep = []) {
+  if (source === "") return text === "" ? null : "the English text is empty on purpose";
   if (sentences(text).some((s) => !s.trim())) return "empty";
   if (typeof source === "string" && typeof text !== "string") return "plural forms, but the English text has none";
   if (typeof source !== "string" && typeof text === "string") return "one sentence, but the English text has plural forms";
@@ -89,7 +90,10 @@ export function compare(en, texts, lang, { keep = [], sources = {} } = {}) {
   const orphans = [...texts.keys()].filter((k) => !en.has(k));
   for (const [key, source] of en) {
     const text = texts.get(key);
-    if (text === undefined) { missing.push(key); continue; }
+    if (text === undefined) {
+      if (source !== "") missing.push(key); // nothing to translate
+      continue;
+    }
     const bad = problem(source, text, lang, keep);
     if (bad) problems.push(`${key}: ${bad}`);
     if (sources[key] && sources[key] !== fingerprint(source)) stale.push(key);

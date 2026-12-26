@@ -122,7 +122,7 @@ describe("CutoverPanel", () => {
     expect(within(table).getByText("A CAA record blocks Let's Encrypt")).toBeTruthy();
     expect(within(table).getByText("Tunnel")).toBeTruthy();
     expect(within(table).getAllByText("300s → 60s").length).toBe(3);
-    expect(screen.getByText(/need a redeploy/)).toBeTruthy();
+    expect(screen.getByText(/1 app needs a redeploy/)).toBeTruthy();
     // the printed source-stop steps appear once a host has been flipped
     expect(screen.getByText("Stop the source app")).toBeTruthy();
     expect(screen.getByText(/stale DNS|still resolve the old DNS/i)).toBeTruthy();

@@ -514,7 +514,7 @@
     "checklist": {
       "title": "Next steps for {name}",
       "deploy-after-data": "Nothing was deployed. Copy the data first, then deploy {name} yourself.",
-      "data-step": "Copy the data of {volumes} into the new volumes before the first deploy.",
+      "data-step": "Copy the data of the old volumes into the new ones before the first deploy: {volumes}.",
       "quiesce": "Stop the source ({members}) while you copy: a live copy of an embedded database is not crash-consistent.",
       "dns": "Point {hosts} at the target server{ip}.",
       "tunnel": "Stop the source connector and repoint the Cloudflare public-hostname origins by hand before you start {name}. Running both splits live traffic.",

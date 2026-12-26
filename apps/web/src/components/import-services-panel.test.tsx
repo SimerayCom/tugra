@@ -434,7 +434,7 @@ describe("ImportChecklist", () => {
       { kind: "reach", severity: "info", params: { manual: 1 } },
     ];
     wrap(<ImportChecklist name="cf" items={items} />);
-    expect(screen.getByText("Copy the data of a, b into the new volumes before the first deploy.")).toBeTruthy();
+    expect(screen.getByText("Copy the data of the old volumes into the new ones before the first deploy: a, b.")).toBeTruthy();
     expect(screen.getByText("Point x.example.test, y.example.test at the target server (203.0.113.9).")).toBeTruthy();
     expect(screen.getByText(/Stop the source connector and repoint the Cloudflare public-hostname origins by hand/)).toBeTruthy();
     expect(screen.getByText("cf is private. No network was attached: add one in the app's network settings.")).toBeTruthy();

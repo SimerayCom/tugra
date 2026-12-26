@@ -34,6 +34,8 @@ describe("i18n translate", () => {
     const dict = { k: { one: "{n} server", other: "{n} servers" }, c: { one: "one of {count}", other: "{count} of them" } };
     expect([0, 1, 2].map((n) => translate(dict, "k", { n }))).toEqual(["0 servers", "1 server", "2 servers"]);
     expect(translate(dict, "k", { n: "1,234" })).toBe("1,234 servers"); // already written for display
+    expect(translate(dict, "k", { n: "1.000" })).toBe("1.000 servers"); // a thousand, in a language that writes it so
+    expect(translate(dict, "k", { n: "1" })).toBe("1 server");
     expect(translate(dict, "c", { count: 1 })).toBe("one of 1");
     expect(translate(dict, "k")).toBe("{n} servers");
     // the forms are the language's own: Polish has three, Japanese one
