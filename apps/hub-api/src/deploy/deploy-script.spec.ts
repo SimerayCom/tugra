@@ -1684,6 +1684,14 @@ describe("deploy-script", () => {
       expect(made[1]).toBeLessThan(s.indexOf('"$sd/bs_NPM_TOKEN"'));
     });
 
+    it.each(["DOCKERFILE", "STATIC", "RAILPACK", "HEROKU", "NIXPACKS"] as const)("%s: a preview is built without the login, and the log says so", (buildType) => {
+      const s = buildRunScript({ ...git, buildType, registryAuth, preview: true }, "v1");
+      expect(s).toContain("a preview is built without the app");
+      expect(s).not.toMatch(/TUGRA_LOGIN|TUGRA_DOCKER_HOME/);
+      expect(s).not.toContain(Buffer.from("secret123").toString("base64"));
+      expect(buildRunScript({ ...git, buildType, preview: true }, "v1")).toBe(buildRunScript({ ...git, buildType }, "v1"));
+    });
+
     it("without a login the script says nothing of one", () => {
       for (const buildType of ["DOCKERFILE", "STATIC", "RAILPACK", "HEROKU", "NIXPACKS"] as const) {
         expect(buildRunScript({ ...git, buildType }, "v1")).not.toMatch(/DOCKER_CONFIG|TUGRA_LOGIN|TUGRA_DOCKER_HOME/);

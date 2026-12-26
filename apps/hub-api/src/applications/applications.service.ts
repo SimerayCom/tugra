@@ -6522,7 +6522,8 @@ export class ApplicationsService {
       data.imageCheckFailures = 0;
     }
     await this.prisma.application.update({ where: { id }, data });
-    await this.audit.log({ actor: userId, action: "app.credentials.update", target: id });
+    const registryId = creds.registry && "registryId" in creds.registry ? creds.registry.registryId : null;
+    await this.audit.log({ actor: userId, action: "app.credentials.update", target: id, ...(registryId ? { meta: { registryId } } : {}) });
   }
 
   /** The login of one of the team's registries, to be stored encrypted with an app; it is never returned to a caller or logged. */
@@ -7885,6 +7886,7 @@ export class ApplicationsService {
       gitToken: this.appGitToken(app) ?? (app.gitUrl ? stripHttpsUserinfo(app.gitUrl).secret : null),
       gitSshKey: this.appGitSshKey(app),
       registryAuth: this.appRegistryAuth(app),
+      ...(app.isPreview ? { preview: true } : {}),
       env: this.appEnv(app),
       hostPort: app.hostPort,
       ...(app.hostPortLoopback && app.hostPort != null ? { hostPortLoopback: true } : {}),

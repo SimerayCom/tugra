@@ -4885,13 +4885,15 @@ describe("ApplicationsService", () => {
     expect(data.registryAuthEnc).toBe('enc({"url":"reg.io","user":"u","token":"p"})');
   });
 
-  it.each([["GIT", null], ["COMPOSE", "compose.yml"], ["COMPOSE", null], ["IMAGE", null]] as const)("a %s app (compose path %s) takes the login of one of its team's registries", async (source, composePath) => {
+  it.each([["GIT", null], ["COMPOSE", "compose.yml"], ["COMPOSE", null], ["IMAGE", null]] as const)("a %s app (compose path %s) takes the login of one of its team's registries, and the audit names the registry only", async (source, composePath) => {
     const update = jest.fn().mockResolvedValue({});
     const findFirst = jest.fn().mockResolvedValue({ id: "r1", teamId: "t1", url: null, username: "bot", passwordEnc: "s3cr3t-pw" }); // the crypto stub's decrypt is identity
     const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...app, source, composePath }), update }, registry: { findFirst } } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const svc = make(prisma, access, {} as AgentWsServer);
+    const log = (audit.log as jest.Mock).mockClear();
     expect(await svc.setCredentials("u1", "app1", { registry: { registryId: "r1" } })).toBeUndefined();
+    expect(log.mock.calls).toEqual([[{ actor: "u1", action: "app.credentials.update", target: "app1", meta: { registryId: "r1" } }]]);
     expect(findFirst).toHaveBeenCalledWith({ where: { id: "r1", teamId: app.teamId } }); // never another team's
     expect(update.mock.calls[0][0].data.registryAuthEnc).toBe('enc({"user":"bot","token":"s3cr3t-pw"})');
     findFirst.mockResolvedValueOnce(null);
@@ -9092,6 +9094,13 @@ describe("ApplicationsService — git/build settings", () => {
     expect(line).toContain("$$_PASSWORD");
     expect(line).not.toContain("touch /x");
     expect(sent.slice(0, sent.indexOf("entrypoint:"))).toContain("touch /x"); // the value is in the environment
+  });
+
+  it("toSpec says of a preview that it is one, and nothing of any other app", () => {
+    const svc = make({} as PrismaService, {} as TeamAccessService, {} as AgentWsServer);
+    const toSpec = (a: unknown) => (svc as unknown as { toSpec: (a: unknown) => AppSpec }).toSpec(a);
+    expect(toSpec({ ...gitApp, isPreview: true }).preview).toBe(true);
+    expect(toSpec({ ...gitApp, isPreview: false })).not.toHaveProperty("preview");
   });
 
   it("toSpec maps the settings for GIT apps only; inject is DOCKERFILE-gated", () => {

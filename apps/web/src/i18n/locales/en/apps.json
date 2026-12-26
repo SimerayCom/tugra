@@ -1021,7 +1021,7 @@
   "deployKeyRemoveConfirm": "Remove the deploy key? The app can no longer clone this repository until you generate and add a new one.",
   "regLogin": {
     "title": "Registry login",
-    "hint_build": "Needed when the build starts from a private base image. The login is used only while the image is built.",
+    "hint_build": "Needed when the build starts from a private base image. The login is used only while the image is built. Pull request previews are built without it.",
     "hint_compose": "Needed when the compose file uses a private image, or builds from one.",
     "hint_image": "Needed when the app runs a private image.",
     "current": "Images are pulled from {host} as {user}.",

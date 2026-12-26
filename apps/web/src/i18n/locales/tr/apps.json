@@ -1,7 +1,7 @@
 {
   "regLogin": {
     "title": "Kayıt deposu girişi",
-    "hint_build": "Derleme özel bir temel imajla başlıyorsa gerekir. Giriş yalnız imaj derlenirken kullanılır.",
+    "hint_build": "Derleme özel bir temel imajla başlıyorsa gerekir. Giriş yalnız imaj derlenirken kullanılır. Pull request önizlemeleri bu giriş olmadan derlenir.",
     "hint_compose": "Compose dosyası özel bir imaj kullanıyorsa ya da ondan derleniyorsa gerekir.",
     "hint_image": "Uygulama özel bir imajı çalıştırıyorsa gerekir.",
     "current": "İmajlar {host} üzerinden {user} adıyla çekiliyor.",

@@ -178,6 +178,8 @@ export interface AppSpec {
   /** OpenSSH private deploy key for an ssh:// or git@ repo URL (decrypted); clones via GIT_SSH_COMMAND. */
   gitSshKey?: string | null;
   registryAuth?: RegistryAuth | null;
+  /** A pull request's preview: its Dockerfile is the pull request's own, so the build is not signed in to the app's registry (buildLoginSteps). */
+  preview?: boolean;
   env: Record<string, string>;
   /** Per-variable flags (sparse); undefined = none, scripts byte-identical to a flag-free app. */
   envMeta?: EnvMeta;
@@ -1743,11 +1745,12 @@ export function registryLogoutSteps(auth?: RegistryAuth | null): string[] {
  * folder of its own, so the build's `$sd` stays free for its secrets, and the Docker CLI still finds the plugins and the settings (a proxy,
  * another registry) of the usual folder. Settings that name a credential helper stay out: the login would be written to the server's own store.
  * A refused login does not stop the build: it may need no private image, and says so itself when it does. `close` gives the environment back
- * before anything else pulls or pushes. Nothing without a login: such a script stays as it was.
+ * before anything else pulls or pushes. Nothing without a login: such a script stays as it was. A preview builds without it, and says so.
  */
-export function buildLoginSteps(app: Pick<AppSpec, "registryAuth">): { open: string[]; close: string[] } {
+export function buildLoginSteps(app: Pick<AppSpec, "registryAuth" | "preview">): { open: string[]; close: string[] } {
   const auth = app.registryAuth;
   if (!auth) return { open: [], close: [] };
+  if (app.preview) return { open: [`echo ${shq("TUGRA: a preview is built without the app's registry login")}`], close: [] };
   const prelude = registryLoginPrelude(auth, 60);
   const signIn = prelude.pop()!;
   return {

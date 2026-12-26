@@ -29,7 +29,7 @@ Put what you need into that file, or use `extends`.
 
 When a service uses a private image, or is built from one, give the app a login under *Configuration > Build > Source credentials > Registry login*:
 one of the team's registries, or a user name and password for this app alone. The password is stored encrypted and is never shown again. A Git
-app has the same setting for a private base image.
+app has the same setting for a private base image. The preview of a pull request is built without it.
 
 ## Checks
 
