@@ -63,13 +63,43 @@ export function buildVolumeBackupScript(
   // "stop": the containers that mount the volume are stopped for the copy (a consistent copy, at the cost of the app's downtime for it);
   // "snapshot": they are stopped only while the volume is copied on the server, and the upload reads that copy
   quiesce: VolumeBackupQuiesce = "none",
+  // earlier backups of this volume have files: an empty one now is a volume that lost its data, not a backup worth keeping
+  expectFiles = false,
 ): string {
+  const runId = sizeNonce ?? "run";
+  // first what an earlier, killed run left stopped is started: the checks after it may end this run
+  const pre = [...volumeLockLines(dockerVolume, "shared"), ...localCopySweepLines(), ...quiesceRecoverLines(dockerVolume), ...volumeCheckLines(dockerVolume, expectFiles)];
   if (quiesce === "snapshot") {
-    const runId = sizeNonce ?? "run";
-    const pre = [...volumeLockLines(dockerVolume, "shared"), ...localCopySweepLines(), ...localCopyLines(dockerVolume, runId, dest.type === "LOCAL")];
+    pre.push(...localCopyLines(dockerVolume, runId, dest.type === "LOCAL"));
     return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${localCopyVolume(runId)}:/copy:ro ${BACKUP_HELPER_IMAGE} cat /copy/volume.tar`, pre, sizeNonce);
   }
-  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, [...volumeLockLines(dockerVolume, "shared"), ...localCopySweepLines(), ...(quiesce === "stop" ? quiesceLines(dockerVolume, sizeNonce ?? "run") : quiesceRecoverLines(dockerVolume))], sizeNonce);
+  if (quiesce === "stop") pre.push(...quiesceStopLines(dockerVolume, runId));
+  return streamToDestination(appId, volumeName, filename, dest, `docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, pre, sizeNonce);
+}
+
+/** The volume is not on this server. `docker run -v` would make an empty one and the backup of it would look like any other. */
+export const VOLUME_MISSING_EXIT = 77;
+/** The volume has no files although an earlier backup of it does. */
+export const VOLUME_EMPTY_EXIT = 79;
+/** The runs that say the data is gone: until a backup works again, the earlier ones are all there is and none of them is pruned. */
+export const DATA_GONE_EXITS: readonly number[] = [VOLUME_MISSING_EXIT, VOLUME_EMPTY_EXIT];
+
+function volumeCheckLines(dockerVolume: string, expectFiles: boolean): string[] {
+  const v = shq(dockerVolume);
+  return [
+    // a docker that does not answer is not a missing volume
+    `TUGRA_V=$(docker volume inspect ${v} 2>&1 >/dev/null) || case "$TUGRA_V" in *"o such volume"*) echo "TUGRA_VOLUME_MISSING: this server has no such volume; nothing was backed up" >&2; exit ${VOLUME_MISSING_EXIT} ;; *) echo "$TUGRA_V" >&2; exit 1 ;; esac`,
+    `TUGRA_V=$(docker run --rm -v ${v}:/data:ro ${BACKUP_HELPER_IMAGE} sh -c 'find /data -mindepth 1 ! -type d | head -n 1 | wc -l' | tr -d ' ')`,
+    expectFiles
+      ? `if [ "$TUGRA_V" = 0 ]; then echo "TUGRA_VOLUME_EMPTY: the volume has no files, but earlier backups of it do; nothing was backed up and the earlier backups are kept. If it is meant to be empty, delete those backups" >&2; exit ${VOLUME_EMPTY_EXIT}; fi; echo TUGRA_VOLUME_CONTENT=files`
+      : `if [ "$TUGRA_V" = 0 ]; then echo TUGRA_VOLUME_CONTENT=empty; else echo TUGRA_VOLUME_CONTENT=files; fi`,
+  ];
+}
+
+/** Was the volume empty when it was copied? null: the run did not say. */
+export function parseVolumeEmpty(output: string): boolean | null {
+  const m = /^TUGRA_VOLUME_CONTENT=(empty|files)\s*$/m.exec(output);
+  return m ? m[1] === "empty" : null;
 }
 
 /** Exit code of a script that found its volume (or dump) in use by another backup or restore: it stopped before touching anything. */
@@ -116,9 +146,12 @@ export const volumeQuiesceOf = (v: string | null | undefined): VolumeBackupQuies
  * to a run still copying (two backups of one volume can overlap). A marker is removed once every container in it started again.
  */
 export function quiesceLines(dockerVolume: string, runId: string): string[] {
+  return [...quiesceRecoverLines(dockerVolume), ...quiesceStopLines(dockerVolume, runId)];
+}
+
+function quiesceStopLines(dockerVolume: string, runId: string): string[] {
   const marker = quiesceMarker(dockerVolume, runId);
   return [
-    ...quiesceRecoverLines(dockerVolume),
     `TUGRA_Q=$(docker ps -q --filter volume=${shq(dockerVolume)} | tr '\\n' ' ')`,
     `tugra_quiesce_back() { n=0; for c in $TUGRA_Q; do docker start "$c" >/dev/null 2>&1 && n=$((n+1)); done; echo "TUGRA_QUIESCE started=$n"; if [ "$n" -eq "$(echo $TUGRA_Q | wc -w)" ]; then rm -f ${marker}; else echo "TUGRA: a container stopped for the backup did not start again"; exit 75; fi; }`,
     "trap tugra_quiesce_back EXIT",
@@ -142,7 +175,7 @@ const localCopyVolume = (runId: string): string => `tugra_volcopy_${safe(runId)}
  * The room for the copy is measured first, with the app still running: file sizes as tar writes them (a sparse file counts in full) plus a
  * reserve, and twice that when the backup itself stays on this server (`keptHere`: copy and archive exist side by side, and an archive of
  * compressed files is as large as they are). Without it the run ends with VOLUME_NO_SPACE_EXIT and nothing was stopped: a full disk would
- * hurt every app on the server. What an earlier, killed run left stopped is started before that check, which may end the run.
+ * hurt every app on the server. The caller has started what an earlier, killed run left stopped before that check, which may end the run.
  *
  * One EXIT trap for the whole run: it starts what is still stopped (as quiesceLines does, marker included) and removes the copy. Once the
  * containers were started again it leaves them alone, so an app someone stops during the upload stays stopped.
@@ -153,13 +186,11 @@ function localCopyLines(dockerVolume: string, runId: string, keptHere: boolean):
   const measure =
     `find /data -type f -exec stat -c %s {} + 2>/dev/null | awk '{ s += $1; n++ } END { printf "%.0f ", (s + n * 1536) / 1024 }'; ` +
     `df -Pk /copy | tail -n 1 | awk '{ print $4 }'`;
-  const recover = quiesceRecoverLines(dockerVolume);
-  const q = quiesceLines(dockerVolume, runId).slice(recover.length);
+  const q = quiesceStopLines(dockerVolume, runId);
   const at = q.indexOf("trap tugra_quiesce_back EXIT");
   if (at < 0) throw new Error("quiesce lines without their trap");
   q[at] = 'TUGRA_COPY_UP=""'; // from here on containers may be stopped: the trap below starts them again
   return [
-    ...recover,
     "TUGRA_COPY_UP=1",
     `tugra_copy_exit() { r=0; [ -n "$TUGRA_COPY_UP" ] || ( tugra_quiesce_back ) || r=75; docker volume rm ${copy} >/dev/null 2>&1 || true; [ "$r" -eq 0 ] || exit "$r"; }`,
     "trap tugra_copy_exit EXIT",
@@ -390,6 +421,16 @@ export function safeWipeExtract(dockerVolume: string, restoreId: string, tarFlag
   ];
 }
 
+/** A clustered app runs on the volume that a restore would overwrite: nothing was touched. */
+export const VOLUME_IN_USE_EXIT = 78;
+
+function volumeUnusedLines(dockerVolume: string): string[] {
+  return [
+    `TUGRA_V=$(docker ps -q --filter volume=${shq(dockerVolume)})`, // a docker that does not answer ends the run here (set -e)
+    `if [ -n "$TUGRA_V" ]; then echo "TUGRA_VOLUME_IN_USE: a container is running on it" >&2; exit ${VOLUME_IN_USE_EXIT}; fi`,
+  ];
+}
+
 export function buildVolumeRestoreScript(
   appId: string,
   volumeName: string,
@@ -403,10 +444,10 @@ export function buildVolumeRestoreScript(
   // running; only then are the containers that mount the volume stopped for the overwrite, and started again whatever happens (as
   // stop-copy-start does for a backup): an app writing into the volume while it is replaced leaves neither its data nor the backup's.
   // A container that does not start again ends the run with 75 (the data is restored; the app needs starting). A clustered app's
-  // containers are not stopped (swarm would replace a stopped task at once): `stopContainers: false`.
+  // containers are not stopped (swarm would replace a stopped task at once): `stopContainers: false` refuses while one runs on the volume.
   // the volume is held from after the download: a backup still running on it refuses the restore before anything is stopped or touched
   const stage = [...stageBackup(appId, volumeName, filename, dest), ...volumeLockLines(dockerVolume, "exclusive")];
-  if (opts.stopContainers === false) return [...stage, ...safeWipeExtract(dockerVolume, restoreId, "")].join("\n");
+  if (opts.stopContainers === false) return [...stage, ...volumeUnusedLines(dockerVolume), ...safeWipeExtract(dockerVolume, restoreId, "")].join("\n");
   const marker = quiesceMarker(dockerVolume, restoreId);
   // one EXIT trap, set before anything is stopped: the staged archive is removed and what was stopped is started again whatever fails;
   // the restore's own exit code is kept (75 only when the restore itself succeeded and a container did not start again)
@@ -536,7 +577,7 @@ export function buildVolumeImportScript(
   dockerVolume: string,
   url: string,
   restoreId: string,
-  opts: { encrypted: boolean; key: string; gzip: boolean; maxDecodedBytes?: number },
+  opts: { encrypted: boolean; key: string; gzip: boolean; maxDecodedBytes?: number; refuseInUse?: boolean },
 ): string {
   const dest: DestinationSpec = { type: "LOCAL", encryption: { enabled: opts.encrypted, key: opts.key } };
   const decode = [`curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 ${shq(url)}`]; // http(s) only: never file://, gopher:// or a redirect to them
@@ -563,7 +604,7 @@ export function buildVolumeImportScript(
     `${decode.join(" | ")} > "$TMP"`,
   ];
   if (cap) lines.push(`if [ "$(wc -c < "$TMP")" -gt ${cap} ]; then echo "decoded volume exceeds the ${cap}-byte cap" >&2; exit 1; fi`);
-  lines.push(...volumeLockLines(dockerVolume, "exclusive"), ...safeWipeExtract(dockerVolume, restoreId, "--no-same-owner "));
+  lines.push(...volumeLockLines(dockerVolume, "exclusive"), ...(opts.refuseInUse ? volumeUnusedLines(dockerVolume) : []), ...safeWipeExtract(dockerVolume, restoreId, "--no-same-owner "));
   return lines.join("\n");
 }
 

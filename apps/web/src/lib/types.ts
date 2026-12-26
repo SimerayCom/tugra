@@ -171,6 +171,23 @@ export interface SwarmNodeView {
   swarmCapable: boolean;
   swarmNodeId: string | null;
 }
+/** What draining a node does to one service on it. */
+export type NodeDrainEffect = "moves" | "waits" | "starts_empty" | "stops" | "global";
+
+export interface NodeDrainPreview {
+  serverId: string;
+  name: string;
+  role: string;
+  availability: string;
+  services: { id: string; name: string; app: { id: string; name: string } | null; ingress: boolean; tasks: number; effect: NodeDrainEffect }[];
+  /** Apps whose volumes are on this server: they cannot start in the cluster once it leaves. */
+  dataApps: { id: string; name: string }[];
+  blocked: boolean;
+  needsAcknowledgement: { drain: boolean; remove: boolean };
+  /** Sent back to go on; it belongs to this very list. */
+  confirm: string;
+}
+
 export interface SwarmLiveNode {
   id: string;
   hostname: string;
@@ -2825,11 +2842,18 @@ export interface Deployment {
   createdAt: string;
   startedAt?: string | null; // QUEUED → RUNNING moment; null while queued
   buildFinishedAt?: string | null; // the image build was over; null when nothing was built or it is not known
+  stageTimings?: DeploymentStageTimings | null; // how long each stage took; null when it was not measured (or an older hub)
   noCache?: boolean;
   /** QUEUED only: why the build waits (null = it does not, or an older hub). */
   waitReason?: BuildWait | null;
   /** Peak memory of this deploy's image build, bytes (null = not measured). */
   buildPeakBytes?: number | null;
+  /** Unpacked size of the built image, bytes; without an imageEngine its meaning depended on the server's Docker. */
+  imageBytes?: number | null;
+  /** Packed (compressed) size of that image, bytes; null = not measured, or the server does not keep it. */
+  imageContentBytes?: number | null;
+  /** Docker version and image store that held it, e.g. `29.1.3/containerd`. */
+  imageEngine?: string | null;
   /** Why a FAILED deploy failed, when the hub knows (a DeploymentFailure code). */
   failureReason?: string | null;
   /** What points at why it failed without proving it (`oom_kill` or a DeploymentFailure code). */
@@ -2838,6 +2862,16 @@ export interface Deployment {
   rollout?: string | null;
   /** The row has a persisted log (a slim list row carries logs: null even when true). */
   hasLogs?: boolean;
+}
+
+/** The stages of a deployment, in the order they run. */
+export const DEPLOYMENT_STAGES = ["source", "pull", "build", "push", "hook", "start", "health", "cutover", "soak"] as const;
+export type DeploymentStage = (typeof DEPLOYMENT_STAGES)[number];
+export interface DeploymentStageTimings {
+  v: 1;
+  ms: Partial<Record<DeploymentStage, number>>;
+  /** What BuildKit said about the build: Dockerfile steps, how many came from the cache, time in installing packages and in writing the image. */
+  build: { steps: number; cached: number; installMs: number | null; exportMs: number | null } | null;
 }
 
 /** A deployment the log search names. */
@@ -2892,6 +2926,8 @@ export interface DeploymentDetail extends Deployment {
   finishedAt: string | null;
   actor: { kind: DeploymentActorKind; name: string | null };
   note: DeploymentNote | null;
+  /** The measured image of the nearest older deployment (absent from an older hub). */
+  imageBefore?: { imageBytes: number; imageEngine: string | null } | null;
 }
 
 export type DbEngine =

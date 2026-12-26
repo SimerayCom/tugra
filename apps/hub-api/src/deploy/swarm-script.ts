@@ -105,14 +105,14 @@ export const NODE_DRAIN_TIMEOUT_SEC = 90;
 /** Drain a node (mark unschedulable, evict its tasks for rescheduling) then poll `docker node ps` until no
  *  RUNNING task remains on it, or timeoutSec elapses. MUST run on a MANAGER — `docker node update`/`node ps`
  *  are Raft-store operations, so this works even if the draining node's own agent is offline/unreachable.
- *  Exits 0 once clean, 2 on timeout (still drained; remaining tasks are likely Pending because there is
+ *  Exits 1 when the node could not be marked (nothing changed), 0 once clean, 2 on timeout (still drained; remaining tasks are likely Pending because there is
  *  nowhere left to schedule — the caller treats this as a soft warning, not a failure). */
 export function buildNodeDrainScript(nodeId: string, timeoutSec = NODE_DRAIN_TIMEOUT_SEC): string {
   const id = shq(nodeId);
   const intervalSec = 3;
   const maxIter = Math.max(1, Math.ceil(timeoutSec / intervalSec));
   return [
-    `docker node update --availability drain ${id} >/dev/null`,
+    `docker node update --availability drain ${id} >/dev/null || exit 1`,
     `TUGRA_I=0`,
     `while [ "$TUGRA_I" -lt ${maxIter} ]; do`,
     // Capture `node ps`'s OWN exit status separately from the row count, so a transient query failure isn't
@@ -125,6 +125,11 @@ export function buildNodeDrainScript(nodeId: string, timeoutSec = NODE_DRAIN_TIM
     `done`,
     `echo "TUGRA_DRAIN: timeout"; exit 2`,
   ].join("\n");
+}
+
+/** Let a drained node take tasks again, run on a MANAGER. Tasks kept to this node start by themselves; the others stay where they are. */
+export function buildNodeActivateScript(nodeId: string): string {
+  return `docker node update --availability active ${shq(nodeId)} >/dev/null`;
 }
 
 /** Remove a node from the swarm's member list, run on a MANAGER. --force covers every departure shape: a

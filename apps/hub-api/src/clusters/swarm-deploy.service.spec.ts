@@ -37,7 +37,7 @@ function make(opts: { swarmStatus?: string; swarmManagerId?: string | null; mana
   const prisma = {
     cluster: { findUnique: jest.fn().mockResolvedValue(cluster) },
     server: {
-      findUnique: jest.fn().mockResolvedValue({ status: opts.managerStatus ?? "ONLINE" }),
+      findUnique: jest.fn().mockResolvedValue({ status: opts.managerStatus ?? "ONLINE", clusterId: "c1" }),
       // the primary being offline (or having no live socket) triggers a search for any other MANAGER.
       findMany: jest.fn().mockResolvedValue(opts.backupManagerId ? [{ id: opts.backupManagerId, status: opts.backupStatus ?? "ONLINE" }] : []),
     },
@@ -47,7 +47,7 @@ function make(opts: { swarmStatus?: string; swarmManagerId?: string | null; mana
     jest.fn(async (_serverId: string, _cmd: string, _cap: string) => ({ exitCode: 0, output: "TUGRA_ROLLOUT: converged\nTUGRA_SVC_DIGEST=ghcr.io/org/app@sha256:dd" }));
   const agent = { sendCommand: send, supportsOp: () => false, agentSupports: jest.fn().mockReturnValue(opts.journal ?? false), isOnline: jest.fn().mockImplementation(opts.online ?? (() => true)) } as unknown as AgentWsServer;
   const swarmProxy = { ensure: jest.fn().mockResolvedValue(undefined) } as unknown as import("./swarm-proxy.service").SwarmProxyService;
-  return { svc: new SwarmDeployService(prisma, agent, swarmProxy), send, prisma, swarmProxy };
+  return { svc: new SwarmDeployService(prisma, agent, swarmProxy), send, prisma, swarmProxy, agent };
 }
 
 describe("SwarmDeployService.resolveManager", () => {
@@ -118,7 +118,7 @@ describe("SwarmDeployService.deploy", () => {
   });
 
   describe("an app that keeps data on one node, whose swarm node id was never recorded", () => {
-    const pinned = app({ constraintServerId: "mgr" });
+    const pinned = app({ constraintServerId: "mgr", replicas: 1 });
     const stateful = spec({ volumes: [{ name: "data", path: "/data" }] });
     const setup = (info: { exitCode: number; output: string }) => {
       const sendImpl = jest.fn(async (_s: string, cmd: string) => (cmd === buildSwarmInfoScript() ? info : { exitCode: 0, output: "TUGRA_ROLLOUT: converged\n" }));
@@ -157,11 +157,234 @@ describe("SwarmDeployService.deploy", () => {
 
     it("the recorded id is used without asking the server", async () => {
       const h = setup({ exitCode: 0, output: '{"NodeID":"other","LocalNodeState":"active"}' });
-      (h.prisma.server.findUnique as unknown as jest.Mock).mockResolvedValue({ status: "ONLINE", swarmNodeId: "n1" });
+      (h.prisma.server.findUnique as unknown as jest.Mock).mockResolvedValue({ status: "ONLINE", swarmNodeId: "n1", clusterId: "c1" });
       await h.svc.deploy(pinned, stateful, "dep1", { timeoutMs: 300_000 });
       expect(h.services()[0]).toContain("node.id==n1");
       expect(h.update).not.toHaveBeenCalled();
     });
+  });
+
+  describe("an app that keeps data on a server's disk", () => {
+    const VOLS = [{ name: "data", path: "/data" }];
+    const stateful = spec({ volumes: VOLS } as Partial<AppSpec>);
+    const row = (over: Partial<Application> = {}) => app({ replicas: 1, volumes: VOLS as never, serverId: "s1", constraintServerId: "w1", ...over });
+    const setup = (o: { nodes?: string; down?: string; downExit?: number; exit?: number; upExit?: number; members?: object[]; pinned?: object | null } = {}) => {
+      const order: string[] = [];
+      const sendImpl = jest.fn(async (s: string, cmd: string) => {
+        const kind = cmd.includes("docker service create") ? "service" : cmd.includes("TUGRA_TASK_NODE") ? "nodes" : cmd.includes("docker stop") ? "down" : cmd.includes("docker start") ? "up" : cmd.includes("docker rm ") ? "rm" : "other";
+        order.push(`${kind}@${s}`);
+        if (kind === "service") return { exitCode: o.exit ?? 0, output: o.exit ? "TUGRA_ROLLOUT: failed" : "TUGRA_ROLLOUT: converged" };
+        if (kind === "nodes") return { exitCode: o.nodes === undefined ? 1 : 0, output: o.nodes ?? "" };
+        if (kind === "down") return { exitCode: o.downExit ?? 0, output: o.down ?? "" };
+        if (kind === "up") return { exitCode: o.upExit ?? 0, output: "" };
+        return { exitCode: 0, output: "" };
+      });
+      const h = make({ sendImpl });
+      const appUpdate = jest.fn().mockResolvedValue({});
+      Object.assign(h.prisma, { application: { update: appUpdate } });
+      (h.prisma.server.findUnique as unknown as jest.Mock).mockImplementation(async (q: { where: { id: string } }) =>
+        q.where.id === "mgr" ? { status: "ONLINE", swarmNodeId: "nmgr", clusterId: "c1" } : o.pinned === undefined ? { status: "ONLINE", swarmNodeId: `n${q.where.id}`, clusterId: "c1" } : o.pinned);
+      (h.prisma.server.findMany as unknown as jest.Mock).mockResolvedValue(o.members ?? [{ id: "mgr", swarmNodeId: "nmgr" }, { id: "w1", swarmNodeId: "nw1" }, { id: "s1", swarmNodeId: "ns1" }]);
+      const script = () => String(sendImpl.mock.calls.find((c) => String(c[1]).includes("docker service create"))?.[1] ?? "");
+      return { ...h, order, appUpdate, script };
+    };
+    const run = (h: ReturnType<typeof setup>, a = row()) => h.svc.deploy(a, stateful, "dep1", { timeoutMs: 300_000 });
+
+    it("frees the volumes on its server before the service starts, and removes the old container after", async () => {
+      const h = setup({ down: "TUGRA_STOOD_DOWN" });
+      await run(h);
+      expect(h.order).toEqual(["down@w1", "service@mgr", "rm@w1"]);
+      expect(h.script()).toContain("node.id==nw1");
+      expect(h.script()).toMatch(/docker service create --detach [^\n]*--update-order stop-first/);
+      expect(h.script()).toMatch(/docker service update --detach [^\n]*--update-order stop-first/);
+      expect(h.script()).not.toContain("start-first");
+    });
+
+    it("the volumes could not be freed: no service", async () => {
+      const h = setup({ downExit: 1 });
+      await expect(run(h)).rejects.toThrow(/could not free this app's volumes/);
+      expect(h.order).toEqual(["down@w1"]);
+    });
+
+    it("the service never came up: the container that was stopped for it runs again, and the log says so", async () => {
+      const h = setup({ down: "TUGRA_STOOD_DOWN", exit: 1, nodes: "TUGRA_NO_SERVICE" });
+      const r = await run(h);
+      expect(h.order).toEqual(["down@w1", "service@mgr", "nodes@mgr", "up@w1"]);
+      expect(r).toMatchObject({ exitCode: 1, output: expect.stringContaining("previous container runs again") });
+      const stuck = setup({ down: "TUGRA_STOOD_DOWN", exit: 1, upExit: 1, nodes: "TUGRA_NO_SERVICE" });
+      expect((await run(stuck)).output).toContain("its data is untouched");
+      // a service that is still there may start a task on the same volumes; a manager that does not answer may have one
+      for (const nodes of ["TUGRA_TASK_NODE nw1 failed", undefined]) {
+        const there = setup({ down: "TUGRA_STOOD_DOWN", exit: 1, nodes });
+        expect((await run(there)).output).toContain("its data is untouched");
+        expect(there.order).toEqual(["down@w1", "service@mgr", "nodes@mgr"]);
+      }
+    });
+
+    it("a deploy queued again after a hub restart finds the container stopped already, and still starts it when the service fails", async () => {
+      const h = setup({ exit: 1, nodes: "TUGRA_NO_SERVICE" });
+      expect((await run(h, row({ status: "RUNNING" as never }))).output).toContain("previous container runs again");
+      const later = setup({ exit: 1, nodes: "TUGRA_TASK_NODE nw1 failed" }); // an ordinary failed update
+      expect((await run(later, row({ status: "RUNNING" as never }))).output).toBe("TUGRA_ROLLOUT: failed");
+      expect(later.order).not.toContain("up@w1");
+    });
+
+    it("nothing was stopped, or the service went back to its previous version: no container is started", async () => {
+      const none = setup({ exit: 1 });
+      await run(none);
+      expect(none.order).toEqual(["down@w1", "service@mgr"]);
+      const back = setup({ down: "TUGRA_STOOD_DOWN", exit: 3 });
+      await run(back);
+      expect(back.order).toEqual(["down@w1", "service@mgr"]);
+    });
+
+    it("without a recorded server: kept where its service runs, which is recorded", async () => {
+      const h = setup({ nodes: "TUGRA_TASK_NODE nmgr shutdown\nTUGRA_TASK_NODE nw1 running" });
+      await run(h, row({ constraintServerId: null }));
+      expect(h.appUpdate).toHaveBeenCalledWith({ where: { id: "abc" }, data: { constraintServerId: "w1" } });
+      expect(h.script()).toContain("node.id==nw1");
+    });
+
+    it("the live log says when such an app ran on another node before", async () => {
+      const said = async (nodes: string) => {
+        const onChunk = jest.fn();
+        const r = await setup({ nodes }).svc.deploy(row({ constraintServerId: null }), stateful, "dep1", { timeoutMs: 300_000, onChunk });
+        expect(r.output.includes("more than one node")).toBe(onChunk.mock.calls.some((c) => String(c[0]).includes("more than one node"))); // kept too
+        return onChunk.mock.calls.map((c) => String(c[0])).join("");
+      };
+      expect(await said("TUGRA_TASK_NODE nmgr shutdown\nTUGRA_TASK_NODE nw1 running")).toContain("ran on more than one node before");
+      expect(await said("TUGRA_TASK_NODE nw1 shutdown\nTUGRA_TASK_NODE nw1 running")).not.toContain("more than one node");
+    });
+
+    it("a manager that is not connected is known before the app's own container is stopped", async () => {
+      const h = setup({ down: "TUGRA_STOOD_DOWN" });
+      (h.agent.isOnline as jest.Mock).mockReturnValue(false);
+      await expect(run(h)).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(h.order).toEqual([]);
+    });
+
+    it("a deploy that lost its lease before the service was asked for starts the stopped container again; a call that was cut off does not", async () => {
+      const lost = setup({ down: "TUGRA_STOOD_DOWN", nodes: "TUGRA_NO_SERVICE" });
+      const plain = lost.send.getMockImplementation()!;
+      (lost.agent.agentSupports as jest.Mock).mockReturnValue(true);
+      lost.send.mockImplementation((async (s: string, cmd: string, cap: string, _t: number, _c: unknown, _o: unknown, opts?: { reqId: string; beforeSend?: (r: string) => Promise<void> }) => {
+        await opts?.beforeSend?.(opts.reqId);
+        return plain(s, cmd, cap);
+      }) as never);
+      const durable = { prepare: jest.fn().mockResolvedValue(undefined), beforeDispatch: jest.fn().mockRejectedValue(new Error("deploy lease lost before dispatch")) };
+      await expect(lost.svc.deploy(row(), stateful, "dep1", { timeoutMs: 300_000, durable })).rejects.toThrow("lease lost");
+      expect(lost.order).toEqual(["down@w1", "nodes@mgr", "up@w1"]);
+
+      const cut = setup({ down: "TUGRA_STOOD_DOWN" });
+      const rest = cut.send.getMockImplementation()!;
+      cut.send.mockImplementation((async (s: string, cmd: string, cap: string) => {
+        if (cmd.includes("docker service create")) throw new Error("command timed out");
+        return rest(s, cmd, cap);
+      }) as never);
+      await expect(run(cut)).rejects.toThrow("timed out");
+      expect(cut.order).toEqual(["down@w1"]); // the service may still start
+    });
+
+    it.each([
+      [0, true, ["rm@w1"]],
+      [1, true, ["nodes@mgr", "up@w1"]],
+      [1, false, []], // it was stopped before the deploy
+      [3, true, []], // the service runs its previous version
+    ])("an outcome read after a hub restart (exit %s, ran before: %s) is settled the same way", async (exit, ran, order) => {
+      const h = setup({ nodes: "TUGRA_NO_SERVICE" });
+      await h.svc.settleOwnContainer(row(), "mgr", exit as number, ran as boolean);
+      expect(h.order).toEqual(order);
+      await h.svc.settleOwnContainer(app({ constraintServerId: "w1" }), "mgr", exit as number, ran as boolean); // no volumes: nothing was stopped
+      expect(h.order).toEqual(order);
+    });
+
+    it("asks a server for the app's volumes, and whether its own container runs", async () => {
+      const h = setup();
+      h.send.mockResolvedValue({ exitCode: 0, output: "TUGRA_HAS_VOLUME\n" });
+      expect(await h.svc.hasVolumesOn(row(), "s1")).toBe(true);
+      expect(h.send.mock.calls[0]).toEqual(["s1", expect.stringContaining("'tugra_appv_abc_data'"), "deploy", 30_000]);
+      h.send.mockResolvedValue({ exitCode: 1, output: "" });
+      await expect(h.svc.hasVolumesOn(row(), "s1")).rejects.toBeInstanceOf(ServiceUnavailableException);
+      h.send.mockResolvedValue({ exitCode: 0, output: "true\n" });
+      expect(await h.svc.ownContainerRuns(row())).toBe(true);
+      h.send.mockRejectedValue(new Error("agent offline"));
+      expect(await h.svc.ownContainerRuns(row())).toBe(false);
+    });
+
+    it.each([
+      ["it ran on two nodes", "TUGRA_TASK_NODE nmgr shutdown\nTUGRA_TASK_NODE nw1 shutdown"],
+      ["it runs on a node Tugra does not know", "TUGRA_TASK_NODE nzz running"],
+      ["the swarm lists no task", ""],
+    ])("without a recorded server, and %s: not deployed", async (_n, nodes) => {
+      const h = setup({ nodes });
+      await expect(run(h, row({ constraintServerId: null }))).rejects.toThrow(/where its data is is not certain/);
+      expect(h.appUpdate).not.toHaveBeenCalled();
+      expect(h.script()).toBe("");
+    });
+
+    it("the swarm does not answer: not deployed", async () => {
+      const h = setup();
+      await expect(run(h, row({ constraintServerId: null }))).rejects.toThrow(/could not ask the swarm/);
+      expect(h.script()).toBe("");
+    });
+
+    it("a service that does not exist yet starts on the app's own server when that is a node, else on the manager", async () => {
+      const own = setup({ nodes: "TUGRA_NO_SERVICE" });
+      await run(own, row({ constraintServerId: null }));
+      expect(own.appUpdate.mock.calls[0][0].data).toEqual({ constraintServerId: "s1" });
+      const other = setup({ nodes: "TUGRA_NO_SERVICE", members: [{ id: "mgr", swarmNodeId: "nmgr" }] });
+      await run(other, row({ constraintServerId: null }));
+      expect(other.appUpdate.mock.calls[0][0].data).toEqual({ constraintServerId: "mgr" });
+    });
+
+    it.each([[{ swarmNodeId: "nx", clusterId: "c2" }], [{ swarmNodeId: null, clusterId: null }], [null]])("the server with the data left the cluster (%j): not deployed", async (pinned) => {
+      const h = setup({ pinned });
+      await expect(run(h)).rejects.toThrow(/not in the app's cluster any more/);
+      expect(h.script()).toBe("");
+    });
+
+    it("more than one replica on the same volume is refused", async () => {
+      const h = setup();
+      await expect(run(h, row({ replicas: 2 }))).rejects.toThrow(/one replica/);
+      expect(h.order).toEqual([]);
+    });
+
+    it("start and restart wait for a deploy to find the data; stop always works; a restart ends the old task first", async () => {
+      const h = setup();
+      const lost = row({ constraintServerId: null });
+      await expect(h.svc.scale(lost, 1)).rejects.toThrow(/deploy the app instead/);
+      await expect(h.svc.restart(lost)).rejects.toThrow(/deploy the app instead/);
+      expect(h.order).toEqual([]);
+      await h.svc.scale(lost, 0);
+      await h.svc.restart(row());
+      expect(String(h.send.mock.calls[1][1])).toContain("docker service update --detach --force --update-order stop-first 'tugra_abc'");
+      await h.svc.restart(app());
+      expect(String(h.send.mock.calls[2][1])).not.toContain("--update-order");
+    });
+
+    it("retire takes the service away, waits for its last task, and throws when it may still be there", async () => {
+      const h = setup();
+      await h.svc.retire(row());
+      expect(String(h.send.mock.calls[0][1])).toContain("docker service rm 'tugra_abc'");
+      expect([h.send.mock.calls[0][0], h.send.mock.calls[1][0]]).toEqual(["mgr", "w1"]);
+      h.send.mockResolvedValue({ exitCode: 1, output: "" });
+      await expect(h.svc.retire(row())).rejects.toBeInstanceOf(ServiceUnavailableException);
+      // the service is gone but its last task still writes, or its server does not say
+      h.send.mockImplementation((async (s: string) => ({ exitCode: s === "w1" ? 1 : 0, output: "" })) as never);
+      await expect(h.svc.retire(row())).rejects.toThrow(/last task/);
+      h.send.mockImplementation((async (s: string) => { if (s === "w1") throw new Error("agent offline"); return { exitCode: 0, output: "" }; }) as never);
+      await expect(h.svc.retire(row())).rejects.toThrow(/last task/);
+    });
+  });
+
+  it("the live log says that folders of the server are not mounted in a cluster", async () => {
+    const { svc } = make();
+    const onChunk = jest.fn();
+    await svc.deploy(app({ hostMounts: [{ hostPath: "/srv", containerPath: "/srv" }] as never }), spec(), "dep1", { timeoutMs: 1000, onChunk });
+    expect(onChunk).toHaveBeenCalledWith(expect.stringContaining("are not mounted in a cluster"));
+    const quiet = jest.fn();
+    await svc.deploy(app({ dockerOptions: "--init --volume-driver local" }), spec(), "dep2", { timeoutMs: 1000, onChunk: quiet });
+    expect(quiet).not.toHaveBeenCalled();
   });
 
   it("raw sockets: the service the manager is told to create AND update drops NET_RAW, unless the app's owner opted in", async () => {
@@ -233,9 +456,12 @@ describe("SwarmDeployService.deploy", () => {
   });
 
   it("mounts named volumes for a stateful app, sourced from spec.volumes", async () => {
-    const { svc, send } = make();
-    await svc.deploy(app(), spec({ volumes: [{ name: "data", path: "/var/lib/data" }] }), "dep1", { timeoutMs: 1000 });
-    const script = send.mock.calls[0][1] as string;
+    const h = make();
+    const { svc, send } = h;
+    const { prisma } = h;
+    (prisma.server.findUnique as unknown as jest.Mock).mockResolvedValue({ status: "ONLINE", swarmNodeId: "n1", clusterId: "c1" });
+    await svc.deploy(app({ replicas: 1, constraintServerId: "mgr" }), spec({ volumes: [{ name: "data", path: "/var/lib/data" }] }), "dep1", { timeoutMs: 1000 });
+    const script = String(send.mock.calls.find((c) => String(c[1]).includes("docker service create"))?.[1]);
     expect(script).toContain("--mount 'type=volume,source=");
     expect(script).toContain("destination=/var/lib/data'");
   });

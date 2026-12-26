@@ -230,7 +230,7 @@ and Alpine images) and compares it on the hub with the public OSV data; no packa
 | Endpoint | Scope | Notes |
 | --- | --- | --- |
 | `GET /image-scan/apps?teamId=` | `read` | Every scanned app you can see, with its counts by severity. |
-| `GET /image-scan/apps/:id` | `read` | One app's containers with their advisories. `status` is `ok`, `pending`, `uncovered` (no data for that distribution), `empty` (no system packages) or `failed`; only `ok` with no advisory means none is known. |
+| `GET /image-scan/apps/:id` | `read` | One app's containers with their advisories. `listStale: true` means the list of advisories is older than three days, `matchedAt` is its date. `status` is `ok`, `pending`, `uncovered` (no data for that distribution), `empty` (no system packages) or `failed`; only `ok` with no advisory and `listStale: false` means none is known. `libraries` has the npm and Python packages with a `status` of their own. |
 | `POST /image-scan/apps/:id/scan` | `deploy` | Read the app's containers now; `409` while the scan is off. |
 
 ## DNS auto-setup (custom domains)
@@ -289,7 +289,7 @@ Tugra also runs an [MCP](https://modelcontextprotocol.io) (Model Context Protoco
 plain HTTP (Streamable-HTTP transport, protocol version `2025-06-18`) — no SSE or stdio; `GET /api/v1/mcp`
 returns `405` with `Allow: POST`.
 
-- **Status:** read **and** write. 100 tools total — 56 read + 44 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
+- **Status:** read **and** write. 103 tools total — 57 read + 46 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
   guided-migration tools: dry-run by default, and a human approves the point of no return, see
   [guided migration](runbooks/guided-migration.md)). The server also
   exposes **guided prompts** (`prompts/list` + `prompts/get`: diagnose a failing deploy, fleet rollout, fleet
@@ -334,21 +334,21 @@ returns `405` with `Allow: POST`.
 - **Methods:** `initialize`, `ping`, `notifications/initialized`, `notifications/cancelled`, `tools/list`,
   `tools/call`, `prompts/list`, `prompts/get`. Requests may be batched (a JSON array, capped at 20 messages; each message is charged against
   the burst limit); notifications (no `id`) return no body (`202`).
-- **Read tools (26):** across applications, servers, clusters/swarm, databases, monitors, fleet rollups and files — e.g.
+- **Read tools (27):** across applications, servers, clusters/swarm, databases, monitors, fleet rollups and files — e.g.
   `list_applications`, `get_application`, `list_deployments`, `get_app_logs`, `search_app_logs`, `get_deployment_log`, `list_containers`,
   `get_app_env_keys`, `list_servers`, `get_server`, `get_server_capabilities`, `list_clusters`,
-  `get_cluster`, `get_cluster_status`, `list_databases`, `get_database`, `list_backups`, `list_monitors`,
+  `get_cluster`, `get_cluster_status`, `preview_swarm_node_drain`, `list_databases`, `get_database`, `list_backups`, `list_monitors`,
   `get_monitor`, `fleet_status`, `fleet_list_apps`, `fleet_health_rollup`, `list_files`, `get_license_status`,
   plus `verify_app_domain` (live public-DNS check for an app's custom domain). Most need only `read`;
   `get_app_logs`, `search_app_logs` and `get_deployment_log` need `read:logs` (the app's secret values masked, those of its recent deploys included, unless the token
   also has `read:secrets`), and `list_files` needs `read:secrets` (listings can expose sensitive data).
   `list_app_service_domains` lists a compose app's per-service hostnames; `get_app_labels` shows an app's
   container labels and needs `read:secrets` (custom values can be secrets).
-- **Mutate/ops tools (21):** each is a thin wrapper over the same service method + team-permission check +
+- **Mutate/ops tools (23):** each is a thin wrapper over the same service method + team-permission check +
   domain audit the REST API uses, so no new authorization path is introduced. **`deploy` scope:** app
   lifecycle (`deploy_application`, `restart_application`, `stop_application`, `start_application`,
   `rollback_application`, `scale_application` — live scaling), swarm ops (`form_swarm`, `join_swarm_node`,
-  `add_swarm_manager`, `set_ingress_replicas`), one-click custom-domain DNS (`setup_app_domain`, with a
+  `add_swarm_manager`, `set_ingress_replicas`, `drain_swarm_node` and `activate_swarm_node` for the maintenance of one node), one-click custom-domain DNS (`setup_app_domain`, with a
   `dryRun` preview), and the fleet wedge `fleet_app_action` (fan a reversible lifecycle action across a whole
   cluster's apps, preview-then-confirm, 25-app cap), and `restore_backup` (replaces a database's data with one of its
   backups; requires echoing the database's exact name). **`write` scope:**
@@ -356,7 +356,8 @@ returns `405` with `Allow: POST`.
   database up now), `set_app_extra_domains`, `set_app_service_domains`, `set_app_labels` (each changes only the
   entries you name and keeps the rest; there is no tool that uploads a certificate or key). **`admin` scope:**
   the irreversible `dissolve_swarm`, `remove_application` (each requires echoing the resource's exact name to
-  confirm), and `remove_swarm_manager`, `leave_swarm_node`. `tools/list` returns only the tools the token's
+  confirm), and `remove_swarm_manager`, `leave_swarm_node`. `drain_swarm_node` and `leave_swarm_node` take the `confirm`
+  value of `preview_swarm_node_drain`, which says what stops. `tools/list` returns only the tools the token's
   scopes satisfy; `tools/call` re-checks the scope server-side regardless — a `read`-only token sees and can
   call none of the mutate tools.
 - **Test run tools (7):** `list_test_profiles`, `plan_test_run`, `list_test_runs`, `get_test_run` (`read`), `get_test_run_results`

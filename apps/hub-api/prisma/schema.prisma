@@ -1710,8 +1710,11 @@ model VolumeBackup {
   exitCode      Int?
   errorTail     String?
   durationMs    Int?
-  // Server whose disk holds a LOCAL backup file; NULL = "the app's current server" (every legacy row). Stamped by an app move's cutover.
+  // Server whose disk holds a LOCAL backup file; NULL = "the app's current server" (every legacy row). Stamped by an app move's cutover, and
+  // written with the backup of a clustered app whose data is on another server than its own.
   hostServerId  String?
+  // The volume had no files when it was copied; null: not known (older rows, database dumps).
+  emptyVolume   Boolean?
 
   @@index([appId])
 }
@@ -2032,6 +2035,7 @@ model Application {
   logDrains                    LogDrain[]
   createdAt                    DateTime             @default(now())
   imageScans ImageScan[]
+  observe    AppObserve?
 
   @@unique([serverId, containerAlias])
   @@unique([registryId, pushImageName])
@@ -2271,7 +2275,10 @@ model Deployment {
   heartbeatAt    DateTime? // last owner heartbeat (10s) — multi-hub expiry signal (not used for decisions on a single hub)
   phase          String? // "CLAIMED" (pre-dispatch) | "PREPARING" (swarm only: build/inspect running, nothing live touched yet — a hub restart safely re-queues it) | "DISPATCHED" (main deploy command on the agent) | "RECOVERING" (owner lost; adopt on reconnect)
   buildPeakBytes Float?  // peak memory of this deploy's image build (its own cgroup's memory.peak); sizes the next build of the app
-  imageBytes     Float?  // size of the image this deploy built; sizes the disk the next build needs
+  imageBytes     Float?  // unpacked size of the image this deploy built; sizes the disk the next build needs (rows without imageEngine: docker's own .Size, which means packed or unpacked by image store)
+  imageContentBytes Float? // packed (compressed) size of that image; null = not measured, or the server does not keep it
+  imageEngine    String? // Docker version and image store that held it (deploy/build-cap.ts imageMeasureSteps), e.g. "29.1.3/containerd"
+  stageTimings   Json?   // how long each stage of this deploy took (deploy/stage-timings.ts StageTimings); null = not measured
   failureReason  String? // machine-readable why a FAILED deploy failed (deploy/build-cap.ts FAILURE_REASONS, e.g. "build_oom"); null = not known
   failureEvidence String? // what the host saw during a FAILED build without proving it is why it failed (deploy/build-cap.ts FAILURE_EVIDENCE, e.g. "oom_kill"); null = nothing
   inputFingerprint String? // SHA-256 of everything a deploy was built and run from but the git tree (deploy/input-fingerprint.ts); null = unknown (older rows, rollbacks, moves): a push never skips against it
@@ -3875,6 +3882,13 @@ model VulnAdvisory {
   @@id([ecosystem, name])
 }
 
+// Every package name a language's file has a harmful-package record for. The records are kept only for names in use, so this tells a name
+// that is not in the file from one whose record is not here yet.
+model VulnHarmfulNames {
+  feed  String @id // "npm" | "PyPI"
+  names Bytes // gzip, one name per line
+}
+
 // The packages of one container's image and the advisories open for them. The package list is kept, so a new advisory file is matched
 // without asking the server again.
 model ImageScan {
@@ -3899,6 +3913,16 @@ model ImageScan {
   findings      Json        @default("[]") // Finding[], worst first, capped
   readAt        DateTime // when the packages were read (or the attempt failed)
   matchedAt     DateTime? // the advisory file's time the findings are from
+  // the npm and Python packages, read by a command of their own; what is here is this container's only while libContainerId is its id
+  libStatus      String? // ok | empty | failed; null: not read yet
+  libContainerId String?
+  libReadAt      DateTime? // null: read them on the next pass
+  libMatchedAt   DateTime?
+  libPackages    Json      @default("[]") // Library[]
+  libCount       Int       @default(0)
+  libCounts      Json      @default("{}") // SeverityCounts of all of them
+  libFindings    Json      @default("[]") // LibraryFinding[], worst first, capped
+  libUpdates     Json      @default("[]") // LibraryUpdate[], from all findings
 
   @@unique([applicationId, container])
   @@index([serverId])
@@ -4051,4 +4075,46 @@ model UpdateRun {
 
   @@index([startedAt])
   @@index([status])
+}
+
+// Observe: an app may send its OpenTelemetry data (traces, logs, metrics) to this hub, which keeps it as files in an S3 destination.
+model AppObserve {
+  id            String      @id @default(cuid()) // the key rotation pages by it
+  appId         String      @unique
+  app           Application @relation(fields: [appId], references: [id], onDelete: Cascade)
+  enabled       Boolean     @default(true)
+  destinationId String // a BackupDestination of type S3 (loose: without it collecting stops, nothing else changes)
+  tokenHash     String      @unique // SHA-256 of the app's sending token
+  tokenEnc      String // the token itself, encrypted: goes into the app's environment at a deploy
+  retentionDays Int         @default(7)
+  maxMb         Int         @default(500)
+  lastAt        DateTime? // when data last arrived
+  error         String? // why the last file could not be stored
+  createdAt     DateTime    @default(now())
+}
+
+// One stored file of one app and signal. No relation to the app on purpose: the files of a deleted app are still to be removed.
+model ObserveChunk {
+  id            String   @id
+  appId         String
+  signal        String // traces | logs | metrics
+  destinationId String
+  key           String // the object key in the bucket
+  fromAt        DateTime
+  toAt          DateTime
+  items         Int
+  bytes         Int // as stored
+  createdAt     DateTime @default(now())
+
+  @@index([appId, signal, toAt])
+}
+
+// The hub copy that runs the app when several share this database (HUB_HA=1): one row, renewed by its holder. Unused without HUB_HA.
+model HubLeader {
+  id        String   @id
+  holder    String // one process, a new value on every start
+  address   String // host:port where the other copies reach it
+  epoch     Int // goes up with every change of leader
+  expiresAt DateTime @db.Timestamptz(3)
+  claimedAt DateTime @db.Timestamptz(3)
 }

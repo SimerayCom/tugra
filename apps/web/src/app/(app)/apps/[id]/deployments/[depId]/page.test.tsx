@@ -117,6 +117,37 @@ describe("DeploymentDetailPage", () => {
     expect(fact("Starting and switching")).toBe("2s");
   });
 
+  it("a deploy nothing was asked of is shown as not verified, with the way to a health check", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ rollout: "unverified" }));
+    wrap();
+    expect(await screen.findByText("Not verified")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Set up a health check" }).getAttribute("href")).toContain("?section=health-resources");
+  });
+
+  it("shows the size of the image, packed and unpacked, and why an earlier one cannot be compared", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ imageBytes: 1024 ** 3, imageContentBytes: 256 * 1024 ** 2, imageEngine: "29.1.3/containerd", imageBefore: { imageBytes: 206e6, imageEngine: null } }));
+    wrap();
+    expect(await screen.findByText("1.0 GB unpacked")).toBeTruthy();
+    expect(screen.getByText("256 MB compressed, 1.3 GB on the server's disk")).toBeTruthy();
+    expect(screen.getByText(/Do not compare it with earlier deployments/)).toBeTruthy();
+  });
+
+  it("shows where the time went, and nothing for a deployment that was not measured", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ stageTimings: { v: 1, ms: { build: 62000, soak: 30000 }, build: { steps: 5, cached: 3, installMs: 40000, exportMs: null } } }));
+    const { unmount } = wrap();
+    const list = await screen.findByRole("list", { name: "Time per stage" });
+    expect(list.textContent).toContain("Building the image1m 2s");
+    expect(list.textContent).toContain("3 of 5 steps from the cache · packages 40s");
+    expect(list.textContent).toContain("Watching the new version30s");
+    expect(list.textContent).not.toContain("Pulling images");
+    unmount();
+    qc.clear();
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep());
+    wrap();
+    expect(await screen.findByText("fix checkout")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Time per stage" })).toBeNull();
+  });
+
   it("renders env flag changes with a readable label and token chips, and a build-env change with the secret placeholder", async () => {
     vi.spyOn(api, "getDeployment").mockResolvedValue(
       dep({

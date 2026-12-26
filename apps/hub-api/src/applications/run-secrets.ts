@@ -1,6 +1,6 @@
 import { LOG_STORE_RETAIN_DAYS } from "@tugra/shared";
 import type { PrismaService } from "../prisma/prisma.service";
-import { maskableValues } from "./log-mask";
+import { maskableValues, urlPasswords } from "./log-mask";
 
 /**
  * The secret values an app was started with, remembered (encrypted, one row per app) so masked logs keep hiding a value after it was
@@ -39,6 +39,12 @@ export function mergeRunSecrets(known: RunSecret[], current: string[], serving: 
 export async function readRunSecrets(db: Db, crypto: Cipher, appId: string): Promise<RunSecret[]> {
   const row = await db.appRunSecrets.findUnique({ where: { appId }, select: { valuesEnc: true } });
   return row ? (JSON.parse(crypto.decrypt(row.valuesEnc)) as RunSecret[]) : [];
+}
+
+/** The remembered values as a mask takes them. Only what was worth hiding is kept there, so a short or all-digit one is a secret for certain. */
+export function rememberedValues(secrets: readonly RunSecret[]): string[] {
+  const values = secrets.map((s) => s.value);
+  return maskableValues([], [...values, ...urlPasswords(values)]);
 }
 
 /** Remember the values of a run that is about to be dispatched; `certain` are secrets whatever they look like (knownSecrets in log-mask.ts). */

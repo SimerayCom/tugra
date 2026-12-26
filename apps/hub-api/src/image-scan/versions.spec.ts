@@ -1,4 +1,4 @@
-import { compareApk, compareDpkg } from "./versions";
+import { compareApk, compareDpkg, comparePep440, compareSemver } from "./versions";
 
 describe("dpkg version order", () => {
   it.each([
@@ -49,4 +49,42 @@ describe("apk version order", () => {
     expect(compareApk("latest", "1.0")).toBeNull();
     expect(compareApk("1.0", "1.0; rm -rf /")).toBeNull();
   });
+});
+
+describe("semver order", () => {
+  it.each([
+    ["1.2.3", "1.2.3", 0],
+    ["1.2.3+build.5", "1.2.3", 0],
+    ["0", "0.0.0", 0],
+    ["1.10.0", "1.9.9", 1],
+    ["1.0.0-alpha", "1.0.0-alpha.1", -1],
+    ["1.0.0-alpha.1", "1.0.0-alpha.beta", -1],
+    ["1.0.0-beta.2", "1.0.0-beta.11", -1],
+    ["1.0.0-rc.1", "1.0.0", -1],
+  ])("%s against %s is %i", (a, b, want) => {
+    expect(compareSemver(a, b)).toBe(want);
+    expect(compareSemver(b, a)).toBe(want === 0 ? 0 : -want);
+  });
+  it("does not guess at something else", () => expect(compareSemver("latest", "1.0.0")).toBeNull());
+});
+
+describe("PEP 440 order", () => {
+  it.each([
+    ["1.0", "1.0.0", 0],
+    ["2.0.1+cu118", "2.0.1", 0],
+    ["1.0-1", "1.0.post1", 0],
+    ["1.0RC1", "1.0rc1", 0],
+    ["1!0.1", "9.9", 1],
+    ["1.0.dev1", "1.0a1", -1],
+    ["1.0a2", "1.0b1", -1],
+    ["1.0a1.dev1", "1.0a1", -1],
+    ["1.0rc1", "1.0", -1],
+    ["1.0", "1.0.post1", -1],
+    ["1.0.post1.dev1", "1.0.post1", -1],
+    ["2.10", "2.9", 1],
+  ])("%s against %s is %i", (a, b, want) => {
+    expect(comparePep440(a, b)).toBe(want);
+    expect(comparePep440(b, a)).toBe(want === 0 ? 0 : -want);
+  });
+  it("does not guess at something else", () => expect(comparePep440("unknown", "1.0")).toBeNull());
 });

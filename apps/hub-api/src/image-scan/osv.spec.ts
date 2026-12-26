@@ -150,3 +150,39 @@ describe("ecosystemOf", () => {
     expect(ecosystemOf({ kind: "dpkg", distro: "debian", release: "" })).toBeNull();
   });
 });
+
+describe("library advisories", () => {
+  const V3 = [{ type: "CVSS_V3", score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" }];
+  const lib = (over: Record<string, unknown>, affected: Record<string, unknown>) => ({ id: "GHSA-aaaa-bbbb-cccc", aliases: ["CVE-2025-2000"], affected: [affected], ...over });
+  const npm = (events: unknown[]) => ({ package: { name: "@scope/a", ecosystem: "npm" }, ranges: [{ type: "SEMVER", events }] });
+  const wanted = new Set(["npm", "PyPI"]);
+  const as = (name: string, version: string): OsPackage => ({ name, version, source: name, sourceVersion: version });
+
+  it("reads npm's ranges, also one that ends with the last affected version, under the CVE's name", () => {
+    const [[eco, name, a]] = advisoriesOf(lib({ severity: V3 }, npm([{ introduced: "1.0.0" }, { last_affected: "1.4.0" }])), wanted) as [[string, string, Advisory]];
+    expect([eco, name, a.id, a.severity]).toEqual(["npm", "@scope/a", "CVE-2025-2000", "critical"]);
+    const open = (v: string) => matchPackages("npm", [as("@scope/a", v)], new Map([["@scope/a", [a]]])).length;
+    expect([open("0.9.0"), open("1.0.0"), open("1.4.0"), open("1.4.1")]).toEqual([0, 1, 1, 0]);
+  });
+
+  it("takes GitHub's own level for a record without a vector, and calls a harmful package critical, only in the versions named", () => {
+    expect(advisoriesOf(lib({ database_specific: { severity: "MODERATE" } }, npm([{ introduced: "0" }])), wanted)[0]![2].severity).toBe("medium");
+    const mal = advisoriesOf(lib({ id: "MAL-2025-1" }, { package: { name: "debug", ecosystem: "npm" }, versions: ["4.4.2"] }), wanted)[0]![2];
+    expect(mal).toMatchObject({ id: "MAL-2025-1", severity: "critical" });
+    const db = new Map([["debug", [mal]]]);
+    expect(matchPackages("npm", [as("debug", "4.4.2"), as("debug", "4.4.3")], db).map((f) => f.version)).toEqual(["4.4.2"]);
+  });
+
+  it("lists a flaw that two databases describe once, with the rating of the one that has it", () => {
+    const py = (id: string, severity?: unknown) => lib({ id, severity }, { package: { name: "Foo_Bar", ecosystem: "PyPI" }, ranges: [{ type: "GIT", events: [{ introduced: "0" }] }, { type: "ECOSYSTEM", events: [{ introduced: "0" }, { fixed: "2.0" }] }] });
+    const rows = [...advisoriesOf(py("PYSEC-2025-1"), wanted), ...advisoriesOf(py("GHSA-aaaa-bbbb-cccc", V3), wanted)];
+    expect(rows.map((r) => r[1])).toEqual(["foo-bar", "foo-bar"]);
+    const hits = matchPackages("pypi", [as("foo-bar", "1.9")], new Map([["foo-bar", rows.map((r) => r[2])]]));
+    expect(hits).toMatchObject([{ id: "CVE-2025-2000", severity: "critical", fixed: "2.0" }]);
+  });
+
+  it("keeps every version of a library that is in the image", () => {
+    const a = advisoriesOf(lib({}, npm([{ introduced: "0" }, { fixed: "3.0.0" }])), wanted)[0]![2];
+    expect(matchPackages("npm", [as("@scope/a", "1.0.0"), as("@scope/a", "2.0.0")], new Map([["@scope/a", [a]]]))).toHaveLength(2);
+  });
+});

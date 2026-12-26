@@ -16,7 +16,7 @@ import { retentionFromFields, retentionToFields, type RetentionValue } from "../
 import { CopyRow } from "../../../../components/copy-row";
 import { ActivitySpinner, Btn, SectionCard } from "../../../../components/ui";
 import { useT } from "../../../../i18n/provider";
-import { api } from "../../../../lib/api";
+import { api, ApiError } from "../../../../lib/api";
 import { backupColor, formatSize, lastErrorLine } from "../../../../lib/backups";
 import { type AppVolume, type HostMount } from "../../../../lib/types";
 import { envField, volField } from "./app-detail-shared";
@@ -32,14 +32,18 @@ export function VolumesCard({ id, volumes }: { id: string; volumes: AppVolume[] 
   const qc = useQueryClient();
   const [rows, setRows] = useState<AppVolume[]>(volumes.length ? volumes : []);
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (accepted?: { acknowledgeDataLeftBehind: true }) =>
       api.setAppVolumes(
         id,
         rows.filter((r) => r.name.trim() && r.path.trim()),
+        accepted,
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["app", id] }),
     meta: { successMessage: t("apps.saved") },
   });
+  // The hub refuses volumes a clustered app may have left on another server; going on takes a second, explicit press.
+  const leftBehind = save.error instanceof ApiError && save.error.code === "data_left_behind" ? save.error : null;
+  const dataServer = typeof leftBehind?.data?.server === "string" ? leftBehind.data.server : null;
   const setRow = (i: number, patch: Partial<AppVolume>) =>
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
@@ -62,9 +66,17 @@ export function VolumesCard({ id, volumes }: { id: string; volumes: AppVolume[] 
         <div style={{ display: "flex", gap: 8 }}>
           <Btn variant="ghost" onClick={() => setRows((rs) => [...rs, { name: "", path: "" }])}>{t("apps.addVolume")}</Btn>
           <div style={{ flex: 1 }} />
-          <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("apps.save")}</Btn>
+          <Btn onClick={() => save.mutate(undefined)} disabled={save.isPending}>{t("apps.save")}</Btn>
         </div>
       </div>
+      {leftBehind && (
+        <div role="alert" style={{ marginTop: 10, padding: 10, border: "1px solid var(--c-am)", borderRadius: "var(--r1)", fontSize: 12, color: "var(--c-tx)" }}>
+          <strong>{t("apps.volumesDataTitle")}</strong>
+          <p style={{ margin: "4px 0" }}>{dataServer ? t("apps.volumesDataOn", { server: dataServer }) : t("apps.volumesDataUnsure")}</p>
+          <p style={{ margin: "4px 0 8px", color: "var(--c-tx3)" }}>{t(dataServer ? "apps.volumesDataHow" : "apps.volumesDataUnsureHow")}</p>
+          <Btn variant="danger" onClick={() => save.mutate({ acknowledgeDataLeftBehind: true })} disabled={save.isPending}>{t("apps.volumesDataGoOn")}</Btn>
+        </div>
+      )}
       {save.isSuccess && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.envRedeploy")}</div>}
     </SectionCard>
   );
@@ -119,7 +131,7 @@ export function HostMountsCard({ id, hostMounts }: { id: string; hostMounts: Hos
   );
 }
 
-export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id: string; volumes: PolicyVolume[]; teamId?: string; /** Set for a compose app: its services, for its database dumps. */ composeServices?: string[] }) {
+export function VolumeBackupsCard({ id, volumes, teamId, clustered, composeServices }: { id: string; volumes: PolicyVolume[]; teamId?: string; /** Runs in a Swarm cluster: its volume is copied while it runs, and restored only while it is stopped. */ clustered?: boolean; /** Set for a compose app: its services, for its database dumps. */ composeServices?: string[] }) {
   const t = useT();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -173,7 +185,7 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
   const restoreBackup = async (bid: string, filename: string) => {
     if (restore.isPending) return;
     const dump = isDumpBackupFile(filename);
-    const body = dump ? t("apps.dumpRestoreConfirm") : t("apps.volRestoreConfirm");
+    const body = dump ? t("apps.dumpRestoreConfirm") : t(clustered ? "apps.volRestoreConfirmCluster" : "apps.volRestoreConfirm");
     if (!(await confirm({ body, danger: true }))) return;
     if (restore.isPending) return; // a second confirm may have resolved while the first restore was already running
     restore.mutate({ bid, dump });
@@ -292,7 +304,7 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
         saving={save.isPending}
         error={save.isError ? (save.error as Error).message : null}
       >
-        <div style={{ display: "grid", gap: 2 }}>
+        {!clustered && <div style={{ display: "grid", gap: 2 }}>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", minHeight: 32 }}>
             <input type="checkbox" checked={quiesce} onChange={(e) => setQuiesce(e.target.checked)} />
             {t("apps.volBackupQuiesce")}
@@ -307,7 +319,7 @@ export function VolumeBackupsCard({ id, volumes, teamId, composeServices }: { id
               <span style={{ fontSize: 11, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("apps.volBackupLocalCopyDesc")}</span>
             </>
           )}
-        </div>
+        </div>}
         <VolumePolicyTable appId={id} volumes={volumes} policies={cfg?.policies ?? []} />
       </BackupPolicyCard>
 

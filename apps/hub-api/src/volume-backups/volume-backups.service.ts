@@ -14,7 +14,8 @@ import { appVolumeName } from "../deploy/deploy-script";
 import { backupVolumesOf } from "./backup-volumes";
 import { ComposeDumpSchema, ComposeDumpsSchema, composeDumpsProblem, parseComposeDumps, type ComposeDump } from "./compose-dumps";
 import { composeProject } from "../deploy/compose-script";
-import { QUIESCE_STALE_MIN, VOLUME_BACKUP_QUIESCE, VOLUME_BUSY_EXIT, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl, volumeQuiesceOf } from "./volume-backup-script";
+import { backupHostOf, dataServerOf, heldFiles, requireDataServer } from "./data-server";
+import { QUIESCE_STALE_MIN, VOLUME_BACKUP_QUIESCE, VOLUME_BUSY_EXIT, VOLUME_IN_USE_EXIT, buildComposeDumpRestoreScript, buildQuiesceStaleRecoverScript, buildVolumeDeleteScript, buildVolumeExportUrlScript, buildVolumeImportScript, buildVolumeRestoreScript, parseShareUrl, volumeQuiesceOf } from "./volume-backup-script";
 import { VolumeBackupRunnerService, overwriteTarget } from "./volume-backup-runner.service";
 import { VolumeBackupSchedulerService } from "./volume-backups.scheduler.service";
 import { RestoreCommandsService, RestoreStillOutException } from "../backups/restore-commands.service";
@@ -33,7 +34,7 @@ export const VolumeBackupViewSchema = z.object({
   sizeNote: z.string().nullable(), // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: z.string().nullable(), // which destination stored it (null = local disk)
   destinationType: z.string().nullable(), // "S3" | "SFTP" | "LOCAL" | null — only an S3 one can export a migration URL
-  hostServerId: z.string().nullable(), // LOCAL backups: the server whose disk holds the file; null = the app's current server
+  hostServerId: z.string().nullable(), // LOCAL backups: the server whose disk holds the file; null = the app's own server
   onOtherServer: z.boolean(), // a LOCAL backup stranded on a previous server after an app move: it cannot be restored here
   createdBy: z.string(),
   createdAt: z.date(),
@@ -89,14 +90,19 @@ export const VolumeBackupConfigViewSchema = z.object({
 });
 export type VolumeBackupConfigView = z.infer<typeof VolumeBackupConfigViewSchema>;
 
-/** A LOCAL backup file stranded on a previous server (stamped by an app move's cutover; NULL = the current server). */
-function onOtherServer(b: { hostServerId?: string | null }, currentServerId: string): boolean {
-  return b.hostServerId != null && b.hostServerId !== currentServerId;
+/** A LOCAL backup file on another server than the app's data: left behind by an app move, or taken before the app's data was elsewhere. */
+function onOtherServer(b: { hostServerId?: string | null }, app: Application): boolean {
+  return backupHostOf(b, app) !== (dataServerOf(app) ?? app.serverId);
 }
 
 /** The host's lock was held: nothing was stopped or overwritten. */
 function volumeBusy(): ConflictException {
   return new ConflictException({ statusCode: 409, message: "a backup, restore or import is running on this volume: nothing was changed; try again when it has finished", code: "volume_busy" });
+}
+
+/** Swarm starts a stopped task again at once, so the owner stops a clustered app before its volume is overwritten. */
+function volumeInUse(): ConflictException {
+  return new ConflictException({ statusCode: 409, message: "the app is running on this volume in the cluster: nothing was changed. Stop the app, do it again, then start the app", code: "volume_in_use" });
 }
 
 @Injectable()
@@ -113,16 +119,16 @@ export class VolumeBackupsService {
   ) {}
 
   /** Send a script that overwrites `target`; it stays on the "in flight" list until the agent has said how it ended, across a restart of the hub too. */
-  private overwrite(app: Application, target: string, audit: { actor: string; action: string; meta: Record<string, unknown> }, command: string, timeoutMs: number) {
-    if (!this.commands) return this.agentWs.sendCommand(app.serverId, command, "backup", timeoutMs);
-    const item = { id: target, label: `${app.name}:${target}`, serverIds: [app.serverId], teamId: app.teamId };
-    return this.commands.run({ serverId: app.serverId, item, audit: { ...audit, failed: `${audit.action}_failed`, target: app.id } }, command, timeoutMs);
+  private overwrite(app: Application, serverId: string, target: string, audit: { actor: string; action: string; meta: Record<string, unknown> }, command: string, timeoutMs: number) {
+    if (!this.commands) return this.agentWs.sendCommand(serverId, command, "backup", timeoutMs);
+    const item = { id: target, label: `${app.name}:${target}`, serverIds: [serverId], teamId: app.teamId };
+    return this.commands.run({ serverId, item, audit: { ...audit, failed: `${audit.action}_failed`, target: app.id } }, command, timeoutMs);
   }
 
   async backupNow(userId: string, appId: string): Promise<VolumeBackupView[]> {
     const app = await this.requireWrite(userId, appId);
     const rows = await this.runner.runBackup(appId, userId);
-    return this.toViews(rows, true, app.serverId); // requireWrite above → the caller is a writer
+    return this.toViews(rows, true, app); // requireWrite above → the caller is a writer
   }
 
   async list(userId: string, appId: string): Promise<VolumeBackupView[]> {
@@ -134,18 +140,18 @@ export class VolumeBackupsService {
     });
     // errorTail is command output → writers only (same gate as requireWrite).
     const perms = await this.access.membershipPermissions(userId, app.teamId);
-    return this.toViews(rows, perms?.has("backups") ?? false, app.serverId);
+    return this.toViews(rows, perms?.has("backups") ?? false, app);
   }
 
   /** Project rows to views, resolving each backup's destination TYPE (so the UI can offer export
    *  only for S3-stored backups) with a single batched lookup (no per-row query, no cred decrypt). */
-  private async toViews(rows: VolumeBackup[], canWrite: boolean, currentServerId: string): Promise<VolumeBackupView[]> {
+  private async toViews(rows: VolumeBackup[], canWrite: boolean, app: Application): Promise<VolumeBackupView[]> {
     const ids = [...new Set(rows.map((r) => r.destinationId).filter((x): x is string => !!x))];
     const dests = ids.length
       ? await this.prisma.backupDestination.findMany({ where: { id: { in: ids } }, select: { id: true, type: true } })
       : [];
     const typeById = new Map(dests.map((d) => [d.id, d.type]));
-    return rows.map((b) => this.view(b, b.destinationId ? typeById.get(b.destinationId) ?? null : null, canWrite, currentServerId));
+    return rows.map((b) => this.view(b, b.destinationId ? typeById.get(b.destinationId) ?? null : null, canWrite, app));
   }
 
   async restore(userId: string, appId: string, backupId: string): Promise<void> {
@@ -158,14 +164,19 @@ export class VolumeBackupsService {
     const item = backupVolumesOf(app, { composeOptIn: "all" }).find((v) => v.name === backup.volumeName);
     const target = item?.dockerName || (app.source === "COMPOSE" ? null : appVolumeName(app, backup.volumeName));
     if (!target && !item?.dump) throw new NotFoundException("this backup's volume is not one of the app's volumes any more");
+    const home = requireDataServer(app); // another server has no such volume, or an old copy of it
     // One restore or import per volume at a time (two concurrent wipe+extracts corrupt each other), and no backup of it meanwhile.
-    await this.runner.whileOverwriting(app.serverId, overwriteTarget(appId, item ?? { name: backup.volumeName, dockerName: target as string }), app, async () => {
+    await this.runner.whileOverwriting(home, overwriteTarget(appId, item ?? { name: backup.volumeName, dockerName: target as string }), app, async () => {
       // Read from the backup's OWN destination, not the app's current one.
       const dest = await this.runner.destinationSpecById(backup.destinationId);
       // A LOCAL file lives on the disk of the server that ran the backup; after an app move that is no longer this
       // app's server, so the file cannot be read here (an S3 or SFTP backup is unaffected).
-      if (!isOffServerType(dest.type) && onOtherServer(backup, app.serverId)) {
-        throw new ConflictException({ statusCode: 409, message: `this local backup was made on another server (${backup.hostServerId}) and is not on this app's current server`, code: "backup_on_other_server" });
+      if (!isOffServerType(dest.type) && onOtherServer(backup, app)) {
+        throw new ConflictException({ statusCode: 409, message: `this local backup was made on another server (${backupHostOf(backup, app)}) and is not on the server that holds this app's data`, code: "backup_on_other_server" });
+      }
+      // Backups of a clustered app used to be made on the app's own server, where the volume could be empty: such a copy would wipe the data.
+      if (app.clusterId && !item?.dump && backup.emptyVolume == null && !heldFiles(backup)) {
+        throw new ConflictException({ statusCode: 409, message: "this backup holds no files: it was made before Tugra looked for the server that holds this app's data. Nothing was changed; choose another backup", code: "backup_empty" });
       }
       const restoreId = randomUUID().replace(/-/g, "");
       const rbVolume = `tugra_restore_rb_${restoreId}`;
@@ -177,6 +188,7 @@ export class VolumeBackupsService {
       try {
         r = await this.overwrite(
           app,
+          home,
           overwriteTarget(appId, item ?? { name: backup.volumeName, dockerName: target as string }),
           { actor: userId, action: "app.volume_restore", meta: { backupId, restoreId, rbVolume } },
           item?.dump
@@ -195,7 +207,7 @@ export class VolumeBackupsService {
         // timeout, a dropped connection), and it keeps its marker fresh while it does. One scan after the stale age, best-effort; every
         // later backup or restore of the volume runs it too.
         if (!item?.dump && target && !app.clusterId) {
-          const later = setTimeout(() => void this.agentWs.sendCommand(app.serverId, buildQuiesceStaleRecoverScript(target), "backup", 120_000).catch(() => undefined), (QUIESCE_STALE_MIN + 5) * 60_000);
+          const later = setTimeout(() => void this.agentWs.sendCommand(home, buildQuiesceStaleRecoverScript(target), "backup", 120_000).catch(() => undefined), (QUIESCE_STALE_MIN + 5) * 60_000);
           later.unref?.();
         }
         throw e;
@@ -206,6 +218,7 @@ export class VolumeBackupsService {
       if (r.exitCode !== 0) {
         await this.audit.log({ actor: userId, action: "app.volume_restore_failed", target: appId, meta: { backupId, restoreId, rbVolume, exitCode: r.exitCode } });
         if (r.exitCode === VOLUME_BUSY_EXIT) throw volumeBusy();
+        if (r.exitCode === VOLUME_IN_USE_EXIT) throw volumeInUse();
         // 75 = restored, but a container stopped for it did not start again (its id stays recorded for the next run to retry)
         if (r.exitCode === 75) throw new BadGatewayException("the volume was restored, but a container of the app that was stopped for it did not start again; start or redeploy the app");
         // 5 + marker = the gpg preflight stopped it before anything was touched (no snapshot volume exists).
@@ -265,6 +278,7 @@ export class VolumeBackupsService {
   async importFromUrl(userId: string, appId: string, input: VolumeImportFromUrlInput, opts: { timeoutMs?: number; maxDecodedBytes?: number } = {}): Promise<void> {
     const res = await this.importFromUrlDetailed(userId, appId, input, opts);
     if (res.exitCode === VOLUME_BUSY_EXIT) throw volumeBusy();
+    if (res.exitCode === VOLUME_IN_USE_EXIT) throw volumeInUse();
     if (!res.ok) throw new BadGatewayException("volume import failed");
   }
 
@@ -285,14 +299,17 @@ export class VolumeBackupsService {
     // only one of the app's own volumes (a compose app's named volumes included, never an external one): no arbitrary-volume write
     const target = backupVolumesOf(app, { composeOptIn: "all" }).find((v) => v.name === input.volumeName && !v.dump);
     if (!target) throw new BadRequestException("unknown volume for this app");
-    const r = await this.runner.whileOverwriting(app.serverId, target.dockerName, app, () => this.overwrite(
+    const home = requireDataServer(app);
+    const r = await this.runner.whileOverwriting(home, target.dockerName, app, () => this.overwrite(
       app,
+      home,
       target.dockerName,
       { actor: userId, action: "app.volume_import", meta: { volumeName: input.volumeName } },
       buildVolumeImportScript(target.dockerName, input.url, randomUUID().replace(/-/g, ""), {
         encrypted: input.encrypted,
         key: input.encryptionKey ?? "",
         gzip: input.gzip,
+        refuseInUse: !!app.clusterId,
         maxDecodedBytes: opts.maxDecodedBytes, // untrusted-tarball decoded cap (migration ingest only)
       }),
       opts.timeoutMs ?? 300_000,
@@ -315,7 +332,7 @@ export class VolumeBackupsService {
     // Delete from the backup's OWN destination, not the app's current one.
     const dest = await this.runner.destinationSpecById(backup.destinationId);
     await this.agentWs
-      .sendCommand(app.serverId, buildVolumeDeleteScript(app.id, backup.volumeName, backup.filename, dest), "backup")
+      .sendCommand(backupHostOf(backup, app), buildVolumeDeleteScript(app.id, backup.volumeName, backup.filename, dest), "backup")
       .catch(() => undefined);
     await this.prisma.volumeBackup.delete({ where: { id: backup.id } });
     await this.audit.log({ actor: userId, action: "app.volume_backup.remove", target: appId });
@@ -478,7 +495,8 @@ export class VolumeBackupsService {
     };
   }
 
-  private view(b: VolumeBackup, destinationType: string | null, canWrite: boolean, currentServerId: string): VolumeBackupView {
+  private view(b: VolumeBackup, destinationType: string | null, canWrite: boolean, app: Application): VolumeBackupView {
+    const elsewhere = !isOffServerType(destinationType) && onOtherServer(b, app);
     return {
       id: b.id,
       volumeName: b.volumeName,
@@ -488,8 +506,8 @@ export class VolumeBackupsService {
       sizeNote: b.sizeNote,
       destinationId: b.destinationId,
       destinationType,
-      hostServerId: b.hostServerId ?? null,
-      onOtherServer: !isOffServerType(destinationType) && onOtherServer(b, currentServerId),
+      hostServerId: b.hostServerId ?? (elsewhere ? app.serverId : null),
+      onOtherServer: elsewhere,
       createdBy: b.createdBy,
       createdAt: b.createdAt,
       completedAt: b.completedAt,

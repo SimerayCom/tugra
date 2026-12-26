@@ -1,5 +1,5 @@
 import { FeedDownloadError, withFeedFile } from "./feed-download";
-import { FEED_REFRESH_MS, VulnFeedService } from "./feed.service";
+import { FEED_REFRESH_MS, VulnFeedService, unjudged } from "./feed.service";
 import * as osv from "./osv";
 
 jest.mock("./feed-download", () => ({ ...jest.requireActual("./feed-download"), withFeedFile: jest.fn() }));
@@ -10,6 +10,7 @@ const record = (n: number) =>
 
 function world(records: number) {
   const feeds = new Map<string, any>();
+  const harmful = new Map<string, Uint8Array>();
   let advisories: any[] = [{ ecosystem: "Debian:12", name: "old", advisories: [] }];
   const db: any = {
     vulnFeed: {
@@ -17,7 +18,11 @@ function world(records: number) {
       upsert: async ({ where, create, update }: any) => void feeds.set(where.id, feeds.has(where.id) ? { ...feeds.get(where.id), ...update } : { ecosystems: [], etag: null, fetchedAt: null, error: null, ...create }),
       update: async ({ where, data }: any) => void feeds.set(where.id, { ...feeds.get(where.id), ...data }),
     },
-    vulnAdvisory: { deleteMany: async () => void (advisories = []), createMany: async ({ data }: any) => void advisories.push(...data) },
+    vulnHarmfulNames: {
+      findUnique: async ({ where }: any) => (harmful.has(where.feed) ? { feed: where.feed, names: harmful.get(where.feed) } : null),
+      upsert: async ({ where, update }: any) => void harmful.set(where.feed, update.names),
+    },
+    vulnAdvisory: { findMany: async ({ where }: any) => advisories.filter((a) => a.ecosystem === where.ecosystem && where.name.in.includes(a.name)), deleteMany: async () => void (advisories = []), createMany: async ({ data }: any) => void advisories.push(...data) },
     $transaction: async (fn: any) => fn(db),
   };
   jest.spyOn(osv, "zipEntries").mockImplementation(async function* () {
@@ -40,7 +45,7 @@ describe("VulnFeedService", () => {
     expect(await w.svc.refresh("Debian", ["Debian:12"], new Date(t0.getTime() + 1000))).toBe(false);
     expect(file).toHaveBeenCalledTimes(1);
     file.mockResolvedValueOnce(null); // not changed
-    expect(await w.svc.refresh("Debian", ["Debian:12"], new Date(t0.getTime() + FEED_REFRESH_MS + 1))).toBe(false);
+    expect(await w.svc.refresh("Debian", ["Debian:12"], new Date(t0.getTime() + FEED_REFRESH_MS + 1))).toBe(true); // confirmed as the current one: what was matched with it is as of now
     expect(file).toHaveBeenLastCalledWith(expect.any(String), '"v1"', expect.any(Function));
   });
 
@@ -49,6 +54,48 @@ describe("VulnFeedService", () => {
     await w.svc.refresh("Debian", ["Debian:12"]);
     await w.svc.refresh("Debian", ["Debian:12", "Debian:13"]);
     expect(file).toHaveBeenLastCalledWith(expect.any(String), null, expect.any(Function));
+  });
+
+  it("keeps harmful packages only of the names in use", async () => {
+    const w = world(1200);
+    const npm = (id: string, name: string) => Buffer.from(JSON.stringify({ id, affected: [{ package: { name, ecosystem: "npm" }, ranges: [{ type: "SEMVER", events: [{ introduced: "0" }] }] }] }));
+    jest.spyOn(osv, "zipEntries").mockImplementation(async function* () {
+      for (let i = 0; i < 1000; i++) yield { name: `MAL-2025-${i}.json`, data: npm(`MAL-2025-${i}`, `spam-${i}`) };
+      yield { name: "GHSA-aaaa-bbbb-cccc.json", data: npm("GHSA-aaaa-bbbb-cccc", "lodash") };
+    });
+    expect(await w.svc.refresh("npm", ["npm"], new Date(), new Set(["spam-7"]))).toBe(true);
+    expect(w.kept().map((r) => r.name).sort()).toEqual(["lodash", "spam-7"]);
+  });
+
+  it("fetches the file again at once for a new package that has a harmful-package record, and only for such a one", async () => {
+    const w = world(1200);
+    const npm = (id: string, name: string) => Buffer.from(JSON.stringify({ id, affected: [{ package: { name, ecosystem: "npm" }, ranges: [{ type: "SEMVER", events: [{ introduced: "0" }] }] }] }));
+    jest.spyOn(osv, "zipEntries").mockImplementation(async function* () {
+      for (let i = 0; i < 1000; i++) yield { name: `MAL-2025-${i}.json`, data: npm(`MAL-2025-${i}`, `spam-${i}`) };
+      yield { name: "GHSA-aaaa-bbbb-cccc.json", data: npm("GHSA-aaaa-bbbb-cccc", "lodash") };
+    });
+    const t0 = new Date("2026-12-24T00:00:00Z");
+    const later = new Date(t0.getTime() + 60_000);
+    await w.svc.refresh("npm", ["npm"], t0, new Set(["lodash"]));
+    expect(await w.svc.harmfulNames("npm")).toHaveProperty("size", 1000);
+    expect(await w.svc.refresh("npm", ["npm"], later, new Set(["lodash", "left-pad"]))).toBe(false);
+    expect(file).toHaveBeenCalledTimes(1);
+    expect(await w.svc.refresh("npm", ["npm"], later, new Set(["lodash", "spam-7"]))).toBe(true);
+    expect(file).toHaveBeenCalledTimes(2);
+    expect(file).toHaveBeenLastCalledWith(expect.any(String), null, expect.any(Function)); // the whole file, also when it did not change
+    expect(w.kept().map((r) => r.name).sort()).toEqual(["lodash", "spam-7"]);
+    expect(await w.svc.refresh("npm", ["npm"], later, new Set(["lodash", "spam-7"]))).toBe(false); // its record is here now
+    expect(file).toHaveBeenCalledTimes(2);
+  });
+
+  it("a package is not judged while its harmful-package record is missing, or while the names are not known", () => {
+    const kept = (id: string) => new Map([["spam", [{ id, severity: "critical", score: null, estimated: false, ranges: [] } as osv.Advisory]]]);
+    const names = new Set(["spam"]);
+    expect(unjudged(["spam"], names, new Map())).toBe(true);
+    expect(unjudged(["spam"], names, kept("GHSA-aaaa-bbbb-cccc"))).toBe(true);
+    expect(unjudged(["spam"], names, kept("MAL-2025-7"))).toBe(false);
+    expect(unjudged(["lodash"], names, new Map())).toBe(false);
+    expect(unjudged(["lodash"], null, new Map())).toBe(true);
   });
 
   it("keeps the old advisories when a file is broken, too short or cannot be fetched, and says why", async () => {

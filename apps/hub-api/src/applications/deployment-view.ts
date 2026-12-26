@@ -2,6 +2,7 @@ import { z } from "zod";
 import { asBuildWait } from "./build-slots";
 import type { Deployment } from "@prisma/client";
 import { diffSnapshots, type ConfigSnapshot } from "../deploy/config-snapshot";
+import { asStageTimings } from "../deploy/stage-timings";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
 
 /**
@@ -14,7 +15,7 @@ const ROLLOUT_MARKER = /^TUGRA_ROLLOUT:\s*(\S+)/;
 /** Every state the deploy scripts emit (deploy-script.ts / swarm). The log is user build output, so anything else
  *  after the marker is ignored — a build cannot inject an arbitrary token into API rows (or the MCP tool result). */
 export const ROLLOUT_STATES: ReadonlySet<string> = new Set([
-  "healthy", "converged", "paused", "failed", "rolled_back", "rollback_failed", "reverted", "revert_failed",
+  "healthy", "unverified", "converged", "paused", "failed", "rolled_back", "rollback_failed", "reverted", "revert_failed",
   "soak_failed_no_prev", "relabel_failed", "rename_failed", "create_failed",
 ]);
 
@@ -112,7 +113,7 @@ export function rollbackSourceKind(
  */
 export const PUBLIC_DEPLOYMENT_FIELDS = [
   "id", "appId", "status", "kind", "logs", "exitCode", "imageTag", "registryImage", "imageDigest", "durationMs", "runServerId", "trigger", "noCache",
-  "requestedBy", "startedAt", "commitSha", "commitMessage", "treeSha", "idempotencyKey", "buildPeakBytes", "imageBytes", "failureReason", "failureEvidence", "createdAt", "buildFinishedAt",
+  "requestedBy", "startedAt", "commitSha", "commitMessage", "treeSha", "idempotencyKey", "buildPeakBytes", "imageBytes", "imageContentBytes", "imageEngine", "failureReason", "failureEvidence", "createdAt", "buildFinishedAt", "stageTimings",
 ] as const;
 
 /** A deployment row reduced to {@link PUBLIC_DEPLOYMENT_FIELDS}: what every endpoint that returns a deployment row (deploy, an idempotent replay,
@@ -148,7 +149,10 @@ export function toDeploymentRow(d: Deployment, opts: DeploymentRowOpts) {
     // the build guard's measurements stay as columns; why a queued build waits is shown only while it is queued
     buildPeakBytes: d.buildPeakBytes ?? null,
     imageBytes: d.imageBytes ?? null,
+    imageContentBytes: d.imageContentBytes ?? null,
+    imageEngine: d.imageEngine ?? null,
     buildFinishedAt: d.buildFinishedAt ?? null,
+    stageTimings: asStageTimings(d.stageTimings),
     failureReason: d.failureReason ?? null,
     failureEvidence: d.failureEvidence ?? null,
     waitReason: d.status === "QUEUED" ? asBuildWait((d as { waitReason?: unknown }).waitReason) : null,
@@ -185,6 +189,25 @@ export const DeploymentRowSchema = z.object({
   startedAt: z.string().datetime().nullable(),
   /** When the image build was over and the switch to the new version began; null = nothing was built, the build did not finish, or it is not known. */
   buildFinishedAt: z.string().datetime().nullable(),
+  /** How long each stage took, in milliseconds (a stage that did not run, or whose end is not known, is absent); null = not measured. */
+  stageTimings: z
+    .object({
+      v: z.literal(1),
+      ms: z.object({
+        source: z.number().optional(),
+        pull: z.number().optional(),
+        build: z.number().optional(),
+        push: z.number().optional(),
+        hook: z.number().optional(),
+        start: z.number().optional(),
+        health: z.number().optional(),
+        cutover: z.number().optional(),
+        soak: z.number().optional(),
+      }),
+      /** What BuildKit said: Dockerfile steps, how many came from the cache, time in installing packages and in writing the image. */
+      build: z.object({ steps: z.number().int(), cached: z.number().int(), installMs: z.number().nullable(), exportMs: z.number().nullable() }).nullable(),
+    })
+    .nullable(),
   commitSha: z.string().nullable(),
   commitMessage: z.string().nullable(),
   idempotencyKey: z.string().nullable(),
@@ -199,8 +222,12 @@ export const DeploymentRowSchema = z.object({
   hasLogs: z.boolean(),
   /** Peak memory of this deploy's image build, bytes (null = not measured). */
   buildPeakBytes: z.number().nullable(),
-  /** Size of the image this deploy built, bytes (null = not measured). */
+  /** Unpacked size of the image this deploy built, bytes (null = not measured). Without an `imageEngine` it was read in an older way, whose meaning depended on the server's Docker. */
   imageBytes: z.number().nullable(),
+  /** Packed (compressed) size of that image, bytes; null = not measured, or the server does not keep it. */
+  imageContentBytes: z.number().nullable(),
+  /** Docker version and image store of the server that built it, e.g. `29.1.3/containerd`. */
+  imageEngine: z.string().nullable(),
   /** Machine-readable why a FAILED deploy failed (`build_oom`: the build was killed for memory); null = not known. */
   failureReason: z.string().nullable(),
   /** What the host saw during a FAILED build without proving it is why it failed (`oom_kill`: a process was killed for memory); null = nothing. */
@@ -214,6 +241,8 @@ export const DeploymentRowSchema = z.object({
 export const DeploymentDetailSchema = DeploymentRowSchema.extend({
   /** The row whose snapshot `configChanges` is diffed against (null = no older snapshot exists). */
   diffBase: z.object({ id: z.string(), createdAt: z.string().datetime() }).nullable(),
+  /** The measured image of the nearest older deployment; null = none, or this deployment has no measurement. */
+  imageBefore: z.object({ imageBytes: z.number(), imageEngine: z.string().nullable() }).nullable(),
   /** This deploy is the app's current version (latest SUCCESS). */
   isCurrent: z.boolean(),
   cancellable: z.boolean(),

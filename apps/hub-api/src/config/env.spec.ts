@@ -414,3 +414,24 @@ describe("validateEnv — IMPORT_EGRESS_IP", () => {
     }
   });
 });
+
+describe("validateEnv — several hub copies (HUB_HA)", () => {
+  const dev = { ...base, NODE_ENV: "development" as const };
+  it("stays off when unset or blank", () => {
+    expect(validateEnv({ ...dev }).HUB_HA).toBeUndefined();
+    expect(validateEnv({ ...dev, HUB_HA: "", HUB_HA_PORT: "", HUB_HA_ADDRESS: "", HUB_HA_LEASE_SEC: "" }).HUB_HA).toBeUndefined();
+  });
+  it("accepts the settings of a copy", () => {
+    expect(() => validateEnv({ ...dev, HUB_HA: "1", HUB_HA_PORT: "4100", HUB_HA_ADDRESS: "10.0.0.5:4100", HUB_HA_LEASE_SEC: "20" })).not.toThrow();
+  });
+  it("refuses a value that would only fail when a copy takes over", () => {
+    expect(() => validateEnv({ ...dev, HUB_HA: "yes" })).toThrow(/HUB_HA/);
+    expect(() => validateEnv({ ...dev, HUB_HA: "1", HUB_HA_ADDRESS: "10.0.0.5" })).toThrow(/HUB_HA_ADDRESS/);
+    for (const v of ["ws://a.example.com/agent", "wss://a.example.com", "wss://203.0.113.7/agent", "a.example.com"]) {
+      expect(() => validateEnv({ ...dev, HUB_HA: "1", HUB_HA_AGENT_URLS: v })).toThrow(/HUB_HA_AGENT_URLS/);
+    }
+    expect(() => validateEnv({ ...dev, HUB_HA: "1", HUB_HA_AGENT_URLS: "wss://a.example.com/agent, wss://b.example.com/agent" })).not.toThrow();
+    expect(() => validateEnv({ ...dev, HUB_HA: "1", HUB_HA_LEASE_SEC: "2" })).toThrow(/HUB_HA_LEASE_SEC/);
+    expect(() => validateEnv({ ...dev, HUB_HA: "1", HUB_PORT: "3009" })).toThrow(/HUB_HA_PORT must differ/);
+  });
+});

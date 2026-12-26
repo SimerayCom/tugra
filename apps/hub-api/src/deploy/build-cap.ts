@@ -259,14 +259,28 @@ export function buildGuardSteps(version: string, diskNeedBytes: number = DEFAULT
 }
 
 /**
- * The deploy-script lines AFTER a successful `docker build` of `tag`: print the build's peak memory and the image size as markers, then
+ * Print how big the image `tag` is. `docker image inspect .Size` does not mean the same on every server: the unpacked layers with Docker's classic
+ * image store, the packed (compressed) content with the containerd one, so it jumps when a server changes store. The unpacked size is read from
+ * the layers of the image's history, which both stores answer alike; the packed one is printed only where the server keeps it.
+ */
+export function imageMeasureSteps(tag: string): string[] {
+  return [
+    `TUGRA_IB=$(docker history --human=false --format '{{.Size}}' ${tag} 2>/dev/null | awk '/^[0-9]+$/ { n += $1 } END { printf "%.0f", n }') || true; case "$TUGRA_IB" in ''|0|*[!0-9]*) ;; *) echo "TUGRA_IMAGE_BYTES=$TUGRA_IB" ;; esac`,
+    `TUGRA_IE=$(docker info --format '{{.ServerVersion}} {{json .DriverStatus}}' 2>/dev/null) || true`,
+    `case "$TUGRA_IE" in *io.containerd.snapshotter*) TUGRA_IS=containerd; TUGRA_IC=$(docker image inspect -f '{{.Size}}' ${tag} 2>/dev/null) || true; case "$TUGRA_IC" in ''|*[!0-9]*) ;; *) echo "TUGRA_IMAGE_CONTENT_BYTES=$TUGRA_IC" ;; esac ;; *) TUGRA_IS=classic ;; esac`,
+    `if [ -n "$TUGRA_IE" ]; then echo "TUGRA_IMAGE_ENGINE=\${TUGRA_IE%% *}/$TUGRA_IS"; fi`,
+  ];
+}
+
+/**
+ * The deploy-script lines AFTER a successful build of `tag`: print the build's peak memory and the image size as markers, then
  * (with the deploy's nonce, which build output cannot know) that the build is over, so the hub frees the host's build slot while the deploy
  * goes on to cut over, soak and check health.
  */
 export function buildMeasureSteps(tag: string, nonce?: string): string[] {
   return [
     `if [ -n "$TUGRA_CGP" ]; then TUGRA_PK=$(printf %s '${helperB64(buildPeakHostScript(null))}' | base64 -d | bash 2>&1 | sed -n 's/^TUGRA_PEAK \\([0-9]*\\)$/\\1/p' | head -n 1) || true; [ -z "$TUGRA_PK" ] || echo "TUGRA_BUILD_PEAK=$TUGRA_PK"; fi`,
-    `TUGRA_IB=$(docker image inspect -f '{{.Size}}' ${tag} 2>/dev/null || true); case "$TUGRA_IB" in ''|*[!0-9]*) ;; *) echo "TUGRA_IMAGE_BYTES=$TUGRA_IB" ;; esac`,
+    ...imageMeasureSteps(tag),
     "exec 8>&-", // the app's slot is free for its next build: the rest of the deploy builds nothing
     ...(isMarkNonce(nonce) ? [`echo "TUGRA_BUILD_DONE=${nonce}"`] : []),
   ];
@@ -287,9 +301,34 @@ export function parseBuildPeak(output: string): number | null {
   return lastNumber(/^TUGRA_BUILD_PEAK=(\d{1,15})\s*$/, output ?? "");
 }
 
-/** The built image's size from a deploy's output (the LAST marker). */
+/** The built image's unpacked size from a deploy's output (the LAST marker). */
 export function parseImageBytes(output: string): number | null {
   return lastNumber(/^TUGRA_IMAGE_BYTES=(\d{1,15})\s*$/, output ?? "");
+}
+
+/** The Docker version and image store that held the image, e.g. `29.1.3/containerd`. */
+export const IMAGE_ENGINE_RE = /^TUGRA_IMAGE_ENGINE=([0-9A-Za-z][0-9A-Za-z.+~_-]{0,39}\/(?:containerd|classic))\s*$/;
+
+/** The size columns of a deployment row (each null = not measured). */
+export interface ImageMeasure {
+  /** The image's unpacked layers: means the same with every Docker version and image store. */
+  imageBytes: number | null;
+  /** Its packed (compressed) content, where the server keeps it next to the unpacked layers. */
+  imageContentBytes: number | null;
+  imageEngine: string | null;
+}
+
+/** What a deploy measured. A packed size that is not smaller than the unpacked one is another kind of number: left out. */
+export function imageMeasureOf(m: Partial<ImageMeasure>): ImageMeasure {
+  const imageBytes = m.imageBytes ?? null;
+  const packed = m.imageContentBytes ?? null;
+  return { imageBytes, imageContentBytes: imageBytes !== null && packed !== null && packed < imageBytes ? packed : null, imageEngine: imageBytes !== null ? (m.imageEngine ?? null) : null };
+}
+
+/** The image measurements in a deploy's output (the LAST marker of each kind). */
+export function parseImageMeasure(output: string): ImageMeasure {
+  const engine = (output ?? "").split("\n").reduce<string | null>((last, l) => IMAGE_ENGINE_RE.exec(l)?.[1] ?? last, null);
+  return imageMeasureOf({ imageBytes: parseImageBytes(output), imageContentBytes: lastNumber(/^TUGRA_IMAGE_CONTENT_BYTES=(\d{1,15})\s*$/, output ?? ""), imageEngine: engine });
 }
 
 const MARK_LINE = (kind: string) => new RegExp(`^TUGRA_${kind}=([a-z_]{1,32}):([0-9a-f]{16,64})\\s*$`, "gm");

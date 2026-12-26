@@ -31,6 +31,7 @@ import type {
 } from "@tugra/shared";
 import { AGENT_RETURN_WINDOW_MS } from "../scheduler/agent-return";
 import { sensitiveByDefault } from "./sensitive-command";
+import { leaderFence } from "../ha/leader-fence";
 import { PROTOCOL_VERSION, checkAgentCompat, canonicalCommand, canonicalCommandSensitive, canonicalOp, opArgsJson, AGENT_FEATURE_OP_CATALOG, agentOpFeature, agentCatalogOnlyFeature, AGENT_FEATURE_CMD_SENSITIVE, canonicalCommandCancel, canonicalCommandStatus, canonicalTermStart, canonicalLogStart, canonicalAgentUpdate, canonicalFs, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, AGENT_FEATURE_FS2, AGENT_FEATURE_CTR_PROJECT, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySecrets, AGENT_FEATURE_COOLIFY_SECRETS, COOLIFY_SECRETS_REFUSAL_CODES, COOLIFY_SECRETS_MAX_REFS_PER_FRAME, COOLIFY_FRAME_MAX_EXP_SEC, canonicalCoolifySsh, AGENT_FEATURE_COOLIFY_SSH } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
 import { HubSigningService } from "./hub-signing.service";
@@ -1511,6 +1512,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private send(socket: WebSocket, msg: object): void {
+    if (!leaderFence.open()) return; // a hub copy that lost its lease sends nothing more: another copy may already run the hub
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
   }
 

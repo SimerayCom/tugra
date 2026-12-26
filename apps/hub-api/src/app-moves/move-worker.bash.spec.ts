@@ -73,7 +73,7 @@ d("a worker app with no port (row 59)", () => {
   it("target: a worker whose process stays up passes the move's deploy gate, with no HTTP probe, no published port and no router", () => {
     const r = run(buildRecreateDeployScript(worker, "mv1", { build: false, probe: resolveHealthProbe(worker), prevVersion: null, ...gate }), { WORKER_BEHAVIOUR: "up" });
     expect(r.code).toBe(0);
-    expect(r.out).toContain("TUGRA_ROLLOUT: healthy");
+    expect(r.out).toContain("TUGRA_ROLLOUT: unverified");
     expect(readFileSync(join(state, NAME), "utf8").trim()).toBe("running");
     expect(r.calls.some((c) => /^run --rm .*(curl|-w)/.test(c) || c.includes("%{http_code}"))).toBe(false); // nothing was asked over HTTP
     const started = r.calls.find((c) => c.startsWith("run -d") || c.startsWith("run ") && c.includes("--name"))!;

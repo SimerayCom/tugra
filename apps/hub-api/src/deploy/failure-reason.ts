@@ -3,7 +3,7 @@ import { FAILURE_EVIDENCE, FAILURE_REASONS, isMarkNonce, type FailureEvidence, t
 /**
  * Why a deploy failed, read from the step it stopped in.
  *
- * The deploy script says which step it is in with `TUGRA_STEP=<step>:<nonce>`. The nonce is the deploy's own, so nothing a build or an app
+ * The deploy script says which step it is in with `TUGRA_STEP=<step>:<nonce>:<time>`. The nonce is the deploy's own, so nothing a build or an app
  * prints can move the step. What counts as proof depends on who writes in that step:
  *  - in `source`, `pull`, `push` and `start` only git, Docker and Tugra's own checks write: their error line IS the cause;
  *  - in `build` the output of the build's commands is mixed in. BuildKit starts each line of theirs with `#<step>`, and prints its own
@@ -23,10 +23,14 @@ export const TASK_LINE = "task | ";
 
 /** The script line that names the step which begins now. Nothing without a nonce: such a script stays as it was. */
 export function stepMark(nonce: string | null | undefined, step: DeployStep): string[] {
-  return isMarkNonce(nonce) ? [`echo "TUGRA_STEP=${step}:${nonce}"`] : [];
+  return isMarkNonce(nonce) ? [`echo "TUGRA_STEP=${step}:${nonce}:${HOST_TIME}"`] : [];
 }
 
-const STEP_LINE = /^TUGRA_STEP=([a-z]{1,16}):([0-9a-f]{16,64})\s*$/;
+/** The server's clock at that line, in seconds: to the microsecond with bash 5, whole seconds with an older shell. */
+export const HOST_TIME = "${EPOCHREALTIME:-$(date +%s)}";
+
+/** Step, nonce and the server's time (absent in the output of an older script). */
+export const STEP_LINE = /^TUGRA_STEP=([a-z]{1,16}):([0-9a-f]{16,64})(?::(\d{9,11}(?:[.,]\d{1,9})?)?)?\s*$/;
 
 /** The step a line opens, when it is this deploy's own marker. */
 export function parseStepLine(line: string, nonce: string | null | undefined): DeployStep | null {

@@ -1023,7 +1023,9 @@ export class ApplicationsController {
     return { ok: true };
   }
 
+  // deploy tier: leaving a cluster takes the app's service down.
   @Put(":id/cluster-config")
+  @RequireScopes("deploy")
   @HttpCode(200)
   @ApiZodBody(SetClusterConfigSchema)
   async setClusterConfig(
@@ -1055,7 +1057,7 @@ export class ApplicationsController {
     @Param("id") id: string,
     @Body(new ZodValidationPipe(SetVolumesSchema)) body: SetVolumesInput,
   ) {
-    await this.apps.setVolumes(user.userId, id, body.volumes);
+    await this.apps.setVolumes(user.userId, id, body.volumes, { acknowledgeDataLeftBehind: body.acknowledgeDataLeftBehind });
     return { ok: true };
   }
 

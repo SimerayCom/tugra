@@ -22,6 +22,9 @@ function make() {
     dissolve: jest.fn().mockResolvedValue({ clusterId: "c1" }),
     joinNode: jest.fn().mockResolvedValue({ clusterId: "c1" }),
     leaveNode: jest.fn().mockResolvedValue({ clusterId: "c1" }),
+    drainPreview: jest.fn().mockResolvedValue({ confirm: "c" }),
+    drainNode: jest.fn().mockResolvedValue({ clean: true }),
+    activateNode: jest.fn().mockResolvedValue({ availability: "active" }),
     setNodeLabels: jest.fn().mockResolvedValue({ clusterId: "c1" }),
     addManager: jest.fn().mockResolvedValue({ clusterId: "c1" }),
     removeManager: jest.fn().mockResolvedValue({ clusterId: "c1" }),
@@ -68,7 +71,15 @@ describe("ClustersController", () => {
     await ctrl.joinSwarmNode(USER, "c1", { serverId: "s2" });
     expect(swarm.joinNode).toHaveBeenCalledWith("u1", "c1", { serverId: "s2" });
     await ctrl.leaveSwarmNode(USER, "c1", "s2");
-    expect(swarm.leaveNode).toHaveBeenCalledWith("u1", "c1", "s2");
+    expect(swarm.leaveNode).toHaveBeenCalledWith("u1", "c1", "s2", { confirm: undefined, acknowledgeImpact: false });
+    await ctrl.leaveSwarmNode(USER, "c1", "s2", "abc", "true");
+    expect(swarm.leaveNode).toHaveBeenLastCalledWith("u1", "c1", "s2", { confirm: "abc", acknowledgeImpact: true });
+    await ctrl.drainPreview(USER, "c1", "s2");
+    expect(swarm.drainPreview).toHaveBeenCalledWith("u1", "c1", "s2");
+    await ctrl.drainNode(USER, "c1", "s2", { confirm: "abc" });
+    expect(swarm.drainNode).toHaveBeenCalledWith("u1", "c1", "s2", { confirm: "abc" });
+    await ctrl.activateNode(USER, "c1", "s2");
+    expect(swarm.activateNode).toHaveBeenCalledWith("u1", "c1", "s2");
     await ctrl.setNodeLabels(USER, "c1", "node_x", { add: { zone: "east" }, remove: [] });
     expect(swarm.setNodeLabels).toHaveBeenCalledWith("u1", "c1", "node_x", { add: { zone: "east" }, remove: [] });
   });
@@ -83,6 +94,12 @@ describe("ClustersController", () => {
 
   it("POST swarm/nodes (add node) requires the elevated 'deploy' scope", () => {
     expect(Reflect.getMetadata(REQUIRE_SCOPES, ClustersController.prototype.joinSwarmNode)).toEqual(["deploy"]);
+  });
+
+  it("draining a node and returning it to service require the elevated 'deploy' scope; the preview is a read", () => {
+    expect(Reflect.getMetadata(REQUIRE_SCOPES, ClustersController.prototype.drainNode)).toEqual(["deploy"]);
+    expect(Reflect.getMetadata(REQUIRE_SCOPES, ClustersController.prototype.activateNode)).toEqual(["deploy"]);
+    expect(Reflect.getMetadata(REQUIRE_SCOPES, ClustersController.prototype.drainPreview)).toBeUndefined();
   });
 
   it("DELETE swarm inherits the platform admin default (no scope override on the destructive dissolve)", () => {

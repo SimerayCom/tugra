@@ -169,9 +169,35 @@ describe("VolumeBackupsService.restore", () => {
   });
 
   it("a clustered app's restore does not stop its containers (swarm would replace a stopped task at once)", async () => {
-    const t = setup({ app: { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", clusterId: "c1", volumes: [{ name: "data", path: "/data" }] } });
+    const t = setup({ app: { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", clusterId: "c1", constraintServerId: "s2", volumes: [{ name: "data", path: "/data" }] }, backup: { id: "vb1", appId: "a1", volumeName: "data", filename: "20260101.tar.gz", destinationId: null, hostServerId: "s2" } });
     await t.service.restore("u1", "a1", "vb1");
+    expect((t.agentWs.sendCommand as jest.Mock).mock.calls[0][0]).toBe("s2"); // where its data is, not the app's own server
     expect(String((t.agentWs.sendCommand as jest.Mock).mock.calls[0][1])).not.toContain("docker stop");
+  });
+
+  it("a clustered app: refused while it runs on the volume, when its data's server is not known, and for a file left on another server", async () => {
+    const app = { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", clusterId: "c1", constraintServerId: "s2", volumes: [{ name: "data", path: "/data" }] };
+    const backup = { id: "vb1", appId: "a1", volumeName: "data", filename: "20260101.tar.gz", destinationId: null, hostServerId: "s2" };
+    await expect(setup({ app, backup, send: { exitCode: 78, output: "TUGRA_VOLUME_IN_USE" } }).service.restore("u1", "a1", "vb1")).rejects.toMatchObject({ response: { code: "volume_in_use" } });
+    const unknown = setup({ app: { ...app, constraintServerId: null }, backup });
+    await expect(unknown.service.restore("u1", "a1", "vb1")).rejects.toMatchObject({ response: { code: "data_server_unknown" } });
+    expect(unknown.agentWs.sendCommand).not.toHaveBeenCalled();
+    const elsewhere = setup({ app, backup: { ...backup, hostServerId: null } }); // taken on the app's own server
+    await expect(elsewhere.service.restore("u1", "a1", "vb1")).rejects.toMatchObject({ response: { code: "backup_on_other_server" } });
+    expect(elsewhere.agentWs.sendCommand).not.toHaveBeenCalled();
+  });
+
+  it("a clustered app: an old copy of an empty volume is not put over its data, a newer one that says it was empty is", async () => {
+    const app = { id: "a1", teamId: "t1", serverId: "s1", environmentId: "e1", clusterId: "c1", constraintServerId: "s2", volumes: [{ name: "data", path: "/data" }] };
+    const backup = { id: "vb1", appId: "a1", volumeName: "data", filename: "20260101.tar.gz", destinationId: null, hostServerId: "s2", sizeBytes: 104n, emptyVolume: null as boolean | null };
+    const old = setup({ app, backup });
+    await expect(old.service.restore("u1", "a1", "vb1")).rejects.toMatchObject({ response: { code: "backup_empty" } });
+    expect(old.agentWs.sendCommand).not.toHaveBeenCalled();
+    for (const b of [{ ...backup, emptyVolume: true }, { ...backup, sizeBytes: 90_000n }]) {
+      const ok = setup({ app, backup: b });
+      await ok.service.restore("u1", "a1", "vb1");
+      expect(ok.agentWs.sendCommand).toHaveBeenCalled();
+    }
   });
 
   it("a compose app's backup goes back into the stack's own volume (its real docker name), never a plain app's name", async () => {

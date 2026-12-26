@@ -1,6 +1,7 @@
 "use client";
 
 import { BuildWaitNote } from "../../../../components/build-wait-note";
+import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowDown, ExternalLink, Lock } from "lucide-react";
 import { useToast } from "../../../../components/toast";
@@ -10,12 +11,14 @@ import { useT } from "../../../../i18n/provider";
 import { useChartTimes } from "../../../../lib/appearance";
 import { formatClock, formatDateTime } from "../../../../lib/format-time";
 import { deploymentColor, shortDigest } from "../../../../lib/apps";
-import { buildTimeline } from "../../../../lib/deployment-timeline";
+import { buildTimeline, imageSizeOf } from "../../../../lib/deployment-timeline";
+import { formatSize } from "../../../../lib/backups";
 import { relativeTime } from "../../../../lib/fleet";
 import { gitWebUrls } from "../../../../lib/git-web-url";
 import { collapseCarriageReturns, summarizeDeployLog } from "../../../../lib/log-lines";
 import { TERMINAL_PRE_STYLE } from "../../../../lib/terminal-theme";
 import type { Application, DeploymentDetail } from "../../../../lib/types";
+import { StageTimings } from "./stage-timings";
 import { ROLLOUT_KNOWN, TRIGGER_KNOWN, formatDuration, rolloutColor } from "./app-detail-shared";
 import { formatFixed } from "../../../../lib/format";
 import { statusLabel } from "../../../../lib/status";
@@ -53,6 +56,7 @@ export function DeploymentDetailView({
   const chartTimes = useChartTimes();
   const toast = useToast();
   const timeline = buildTimeline(d);
+  const image = imageSizeOf(d);
   const links = gitWebUrls(app.gitUrl, d.commitSha);
   const isLive = d.status === "RUNNING" && !!live && !live.done && !live.ended;
   // RUNNING on the hub, but nothing to follow here: the command runs on the agent and the hub (restarted / recovering)
@@ -140,6 +144,22 @@ export function DeploymentDetailView({
     ...(d.exitCode != null ? [{ label: t("apps.exitLabel"), node: <span className="mono">{d.exitCode}</span> }] : []),
     ...(d.noCache ? [{ label: t("apps.noCacheLabel"), node: t("apps.noCacheOff") }] : []),
     ...(d.buildPeakBytes ? [{ label: t("apps.depBuildPeak"), node: <span className="mono">{t("apps.depBuildPeakValue", { gb: formatFixed(d.buildPeakBytes / 1024 ** 3, 1) })}</span> }] : []),
+    ...(image
+      ? [{
+          label: t("apps.depImage.title"),
+          node: (
+            <>
+              <div>{t("apps.depImage.unpacked", { size: formatSize(String(image.unpacked)) })}</div>
+              {image.packed != null && <div style={{ fontSize: 12, color: "var(--c-tx2)" }}>{t("apps.depImage.packed", { size: formatSize(String(image.packed)), disk: formatSize(String(image.onDisk)) })}</div>}
+              {image.note && (
+                <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 3 }}>
+                  {image.note.key === "dockerChanged" ? t("apps.depImage.dockerChanged", { from: image.note.from, to: image.note.to }) : t("apps.depImage.olderMeasure")}
+                </div>
+              )}
+            </>
+          ),
+        }]
+      : []),
   ];
 
   const stepLabel = (k: string) => t(`apps.dep${k.charAt(0).toUpperCase()}${k.slice(1)}`);
@@ -174,6 +194,13 @@ export function DeploymentDetailView({
         </div>
       )}
 
+      {d.rollout === "unverified" && d.status === "SUCCESS" && (
+        <div role="status" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-el)", fontSize: 12, color: "var(--c-tx2)" }}>
+          {t("apps.depUnverified.text")}{" "}
+          {app.canWrite && <Link href={`/apps/${app.id}?section=health-resources`} style={{ color: "var(--c-lapis)" }}>{t("apps.depUnverified.action")}</Link>}
+        </div>
+      )}
+
       {/* Timeline strip */}
       <div style={{ marginBottom: 14 }}>
         <div style={label}>{t("apps.depTimeline")}</div>
@@ -195,6 +222,8 @@ export function DeploymentDetailView({
           })}
         </ol>
       </div>
+
+      <StageTimings timings={d.stageTimings} heading={label} />
 
       {/* Facts grid */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 190px), 1fr))", gap: 14, paddingBottom: 14, marginBottom: 14, borderBottom: "1px solid var(--c-bd)" }}>

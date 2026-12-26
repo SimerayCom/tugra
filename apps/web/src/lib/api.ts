@@ -1,4 +1,5 @@
 import type { AppImageScan, ImageScanSettings, ImageScanSummary } from "./image-scan";
+import type { ObserveInput, ObserveLogs, ObserveMetrics, ObserveSettings, TraceDetail, TraceList } from "./observe";
 import type { BackupFixResult, BackupHealth } from "./backup-health";
 import type { RestoreTestDetail, RestoreTestRun, RestoreTestSetting, TeamRestoreTests } from "./restore-tests";
 import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView, RetireView } from "@tugra/shared";
@@ -58,6 +59,7 @@ import type {
   Cluster,
   ClusterDetail,
   AppClusterStatus,
+  NodeDrainPreview,
   SwarmView,
   IngressView,
   SavedView,
@@ -840,6 +842,34 @@ export const api = {
     return apiFetch<InstanceVersionSummary>("/instance/version");
   },
   // Known vulnerabilities in app images (off until the owner turns the scan on).
+  // ── OpenTelemetry data of an app ──
+  getObserve(id: string) {
+    return apiFetch<ObserveSettings>(`/apps/${id}/observe`);
+  },
+  setObserve(id: string, input: ObserveInput) {
+    return apiFetch<ObserveSettings>(`/apps/${id}/observe`, { method: "PUT", body: JSON.stringify(input) });
+  },
+  getObserveEnv(id: string) {
+    return apiFetch<{ env: Record<string, string> }>(`/apps/${id}/observe/env`);
+  },
+  rotateObserveToken(id: string) {
+    return apiFetch<ObserveSettings>(`/apps/${id}/observe/rotate-token`, { method: "POST" });
+  },
+  getObserveTraces(id: string, f: { from: number; to: number; q?: string; errors?: boolean }) {
+    const p = new URLSearchParams({ from: String(f.from), to: String(f.to), ...(f.q ? { q: f.q } : {}), ...(f.errors ? { errors: "1" } : {}) });
+    return apiFetch<TraceList>(`/apps/${id}/observe/traces?${p}`);
+  },
+  getObserveTrace(id: string, trace: string, at: number) {
+    return apiFetch<TraceDetail>(`/apps/${id}/observe/traces/${encodeURIComponent(trace)}?at=${at}`);
+  },
+  getObserveLogs(id: string, f: { from: number; to: number; q?: string; levels?: readonly string[]; trace?: string | null }) {
+    const p = new URLSearchParams({ from: String(f.from), to: String(f.to), ...(f.q ? { q: f.q } : {}), ...(f.levels?.length ? { level: f.levels.join(",") } : {}), ...(f.trace ? { trace: f.trace } : {}) });
+    return apiFetch<ObserveLogs>(`/apps/${id}/observe/logs?${p}`);
+  },
+  getObserveMetrics(id: string, f: { from: number; to: number; name?: string }) {
+    const p = new URLSearchParams({ from: String(f.from), to: String(f.to), ...(f.name ? { name: f.name } : {}) });
+    return apiFetch<ObserveMetrics>(`/apps/${id}/observe/metrics?${p}`);
+  },
   getAppImageScan(id: string) {
     return apiFetch<AppImageScan>(`/image-scan/apps/${id}`);
   },
@@ -1180,8 +1210,19 @@ export const api = {
   dissolveSwarm(id: string) {
     return apiFetch<SwarmView>(`/clusters/${id}/swarm`, { method: "DELETE" });
   },
-  leaveSwarmNode(clusterId: string, serverId: string) {
-    return apiFetch<SwarmView>(`/clusters/${clusterId}/swarm/nodes/${serverId}`, { method: "DELETE" });
+  leaveSwarmNode(clusterId: string, serverId: string, answer: { confirm: string; acknowledgeImpact?: boolean }) {
+    const q = new URLSearchParams({ confirm: answer.confirm, ...(answer.acknowledgeImpact ? { acknowledgeImpact: "true" } : {}) });
+    return apiFetch<SwarmView>(`/clusters/${clusterId}/swarm/nodes/${serverId}?${q}`, { method: "DELETE" });
+  },
+  /** What draining or removing the node does to each service on it. Changes nothing. */
+  previewNodeDrain(clusterId: string, serverId: string) {
+    return apiFetch<NodeDrainPreview>(`/clusters/${clusterId}/swarm/nodes/${serverId}/drain`);
+  },
+  drainNode(clusterId: string, serverId: string, answer: { confirm: string; acknowledgeImpact?: boolean }) {
+    return apiFetch<{ serverId: string; availability: "drain"; clean: boolean }>(`/clusters/${clusterId}/swarm/nodes/${serverId}/drain`, { method: "POST", body: JSON.stringify(answer) });
+  },
+  activateNode(clusterId: string, serverId: string) {
+    return apiFetch<{ serverId: string; availability: "active" }>(`/clusters/${clusterId}/swarm/nodes/${serverId}/activate`, { method: "POST" });
   },
   setNodeLabels(clusterId: string, nodeId: string, body: { add: Record<string, string>; remove: string[] }) {
     return apiFetch<SwarmView>(`/clusters/${clusterId}/swarm/nodes/${encodeURIComponent(nodeId)}/labels`, { method: "PUT", body: JSON.stringify(body) });
@@ -2134,7 +2175,7 @@ export const api = {
   setAppDeploySettings(id: string, cfg: { deployStrategy?: "ROLLING" | "RECREATE"; rollbackOnFailure?: boolean; imagesToKeep?: number | null; postCutoverSoakSec?: number; stopGracePeriodSec?: number | null; drainSec?: number | null }) {
     return apiFetch<{ ok: true }>(`/apps/${id}/deploy-settings`, { method: "PUT", body: JSON.stringify(cfg) });
   },
-  setAppClusterConfig(id: string, cfg: { clusterId?: string | null; replicas?: number | null }) {
+  setAppClusterConfig(id: string, cfg: { clusterId?: string | null; replicas?: number | null; acknowledgeDataLeftBehind?: boolean; acknowledgeServiceMayRun?: boolean }) {
     return apiFetch<{ ok: true }>(`/apps/${id}/cluster-config`, { method: "PUT", body: JSON.stringify(cfg) });
   },
   setAppCert(id: string, cert: string, key: string) {
@@ -2704,10 +2745,10 @@ export const api = {
   importDatabaseFromUrl(id: string, body: { url: string; gzip: boolean; encrypted: boolean; encryptionKey?: string }) {
     return apiFetch<{ ok: true }>(`/databases/${id}/backups/import-from-url`, { method: "POST", body: JSON.stringify(body) });
   },
-  setAppVolumes(id: string, volumes: AppVolume[]) {
+  setAppVolumes(id: string, volumes: AppVolume[], accepted?: { acknowledgeDataLeftBehind: true }) {
     return apiFetch<{ ok: true }>(`/apps/${id}/volumes`, {
       method: "PUT",
-      body: JSON.stringify({ volumes }),
+      body: JSON.stringify({ volumes, ...accepted }),
     });
   },
   setAppHostMounts(id: string, hostMounts: HostMount[]) {

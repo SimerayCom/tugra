@@ -14,7 +14,7 @@ const LIFECYCLE_TOOLS = ["deploy_application", "cancel_deployment", "restart_app
 const MIGRATION_READ_TOOLS = ["migration_run_list", "migration_run_status", "migration_run_events", "migration_run_report"];
 const MIGRATION_DEPLOY_TOOLS = ["migration_run_create", "migration_run_start", "migration_run_set_inputs", "migration_run_approve", "migration_run_retry", "migration_run_pause", "migration_run_resume", "migration_run_abort"];
 const MIGRATION_ADMIN_TOOLS = ["migration_run_cleanup", "migration_run_reverse"];
-const DEPLOY_TOOLS = [...LIFECYCLE_TOOLS, "form_swarm", "join_swarm_node", "add_swarm_manager", "set_ingress_replicas", "fleet_app_action", "setup_app_domain", "import_apply", "import_mapping_put", "reboot_server", "cancel_server_reboot", "server_power", "disable_server_rescue", "restore_backup", ...MIGRATION_DEPLOY_TOOLS];
+const DEPLOY_TOOLS = [...LIFECYCLE_TOOLS, "form_swarm", "join_swarm_node", "add_swarm_manager", "set_ingress_replicas", "drain_swarm_node", "activate_swarm_node", "fleet_app_action", "setup_app_domain", "import_apply", "import_mapping_put", "reboot_server", "cancel_server_reboot", "server_power", "disable_server_rescue", "restore_backup", ...MIGRATION_DEPLOY_TOOLS];
 const WRITE_TOOLS = ["set_env_var", "delete_env_var", "import_connect", "create_backup", "set_app_extra_domains", "set_app_service_domains", "set_app_labels"];
 const TEST_TOOLS = ["submit_test_run", "cancel_test_run"];
 const ADMIN_TOOLS = ["dissolve_swarm", "remove_application", "remove_swarm_manager", "leave_swarm_node", "import_rollback", ...MIGRATION_ADMIN_TOOLS];
@@ -32,7 +32,7 @@ describe("MCP_TOOLS catalog", () => {
   it("has the expected tool count — keep docs (README/api.md) in sync when this changes", () => {
     // A drift guard: the MCP tool count is referenced in prose in README.md + docs/api.md. When you add or
     // remove a tool, bump this number AND those docs in the same commit.
-    expect(MCP_TOOLS).toHaveLength(100);
+    expect(MCP_TOOLS).toHaveLength(103);
     // Names are unique.
     expect(new Set(MCP_TOOLS.map((t) => t.name)).size).toBe(MCP_TOOLS.length);
   });
@@ -494,11 +494,24 @@ describe("MCP_TOOLS catalog", () => {
       await tool("remove_swarm_manager").execute(deps, "u1", { clusterId: "c1", serverId: "s2", acknowledgeEvenQuorum: true });
       expect(removeManager).toHaveBeenCalledWith("u1", "c1", { serverId: "s2", acknowledgeEvenQuorum: true });
     });
-    it("leave_swarm_node delegates to swarm.leaveNode(userId, clusterId, serverId)", async () => {
+    it("the preview is a read; drain and activate need deploy, and a drain needs the preview's word", async () => {
+      const swarm = { drainPreview: jest.fn().mockResolvedValue({ confirm: "abc" }), drainNode: jest.fn().mockResolvedValue({ clean: true }), activateNode: jest.fn().mockResolvedValue({ availability: "active" }) };
+      const deps = { swarm } as unknown as McpDeps;
+      const ids = { clusterId: "c1", serverId: "s2" };
+      expect(["preview_swarm_node_drain", "drain_swarm_node", "activate_swarm_node"].map((n) => tool(n).scope)).toEqual(["read", "deploy", "deploy"]);
+      expect(await tool("preview_swarm_node_drain").execute(deps, "u1", ids)).toEqual({ confirm: "abc" });
+      await expect(tool("drain_swarm_node").execute(deps, "u1", ids)).rejects.toThrow(/confirm/);
+      expect(swarm.drainNode).not.toHaveBeenCalled();
+      await tool("drain_swarm_node").execute(deps, "u1", { ...ids, confirm: "abc" });
+      expect(swarm.drainNode).toHaveBeenCalledWith("u1", "c1", "s2", { confirm: "abc", acknowledgeImpact: false });
+      await tool("activate_swarm_node").execute(deps, "u1", ids);
+      expect(swarm.activateNode).toHaveBeenCalledWith("u1", "c1", "s2");
+    });
+    it("leave_swarm_node delegates to swarm.leaveNode with the preview's word", async () => {
       const leaveNode = jest.fn().mockResolvedValue({ swarmStatus: "ACTIVE" });
       const deps = { swarm: { leaveNode } } as unknown as McpDeps;
-      const res = (await tool("leave_swarm_node").execute(deps, "u1", { clusterId: "c1", serverId: "s2" })) as Record<string, unknown>;
-      expect(leaveNode).toHaveBeenCalledWith("u1", "c1", "s2");
+      const res = (await tool("leave_swarm_node").execute(deps, "u1", { clusterId: "c1", serverId: "s2", confirm: "abc", acknowledgeImpact: true })) as Record<string, unknown>;
+      expect(leaveNode).toHaveBeenCalledWith("u1", "c1", "s2", { confirm: "abc", acknowledgeImpact: true });
       expect(res).toMatchObject({ ok: true, action: "leave_swarm_node" });
     });
   });

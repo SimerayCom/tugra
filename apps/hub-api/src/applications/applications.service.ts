@@ -59,6 +59,7 @@ import { ProxyService } from "./proxy.service";
 import { ProxyConfigService } from "../proxy-config/proxy-config.service";
 import { SwarmDeployService } from "../clusters/swarm-deploy.service";
 import { SwarmService } from "../clusters/swarm.service";
+import { SERVER_FOLDERS_REFUSAL, usesServerFolders } from "../clusters/data-placement";
 import { DnsAutomationService } from "../dns/dns-automation.service";
 import type { PlacementConstraint } from "../deploy/deploy-script";
 import type { PushAlias } from "../deploy/push-ref";
@@ -193,8 +194,10 @@ import { COMPOSE_PROFILES } from "../deploy/compose-profiles";
 import { COMPOSE_FILE_MARKER, composeFileNote, isAutoComposePath, parseComposeFileChoice } from "../deploy/compose-files";
 import { RenderedComposeReader } from "../deploy/compose-render";
 import { knownSecrets, maskLogText, maskableValues, urlPasswords } from "./log-mask";
+import { observeEnv, secretValuesOf } from "../observe/observe-env";
 import { healthAnswerRecord, parseHealthAnswer } from "../deploy/health-answer";
-import { readRunSecrets, recordRunSecrets } from "./run-secrets";
+import { readRunSecrets, recordRunSecrets, rememberedValues } from "./run-secrets";
+import { storedDeploymentText } from "./deployment-log-mask";
 import { PortAllocatorService } from "./port-allocator.service";
 import { domainSsl, probeSsl } from "./ssl-probe";
 import { AiService } from "./ai.service";
@@ -216,8 +219,9 @@ import { cleanGitUrl, sameGitRepo, stripHttpsUserinfo } from "../deploy/git-url"
 import { isSkipUnchangedPushAvailable } from "./skip-unchanged-push";
 import { loadForeignRepos, rememberUsedImage, usedImageReader, type UsedImage } from "../deploy/private-images";
 import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
-import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
+import { imageMeasureOf, isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageMeasure, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
+import { stageTimingsOf, type StageTimings } from "../deploy/stage-timings";
 import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../deploy/failure-reason";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, loadBuildMemoryLimit, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
@@ -2919,9 +2923,9 @@ export class ApplicationsService {
   /** The disk the next build of an app needs (build-slots.ts buildDiskNeedBytes from its last measured image). */
   private async buildDiskNeed(appId: string): Promise<number> {
     const last = await this.prisma.deployment
-      .findFirst({ where: { appId, imageBytes: { not: null } }, orderBy: { createdAt: "desc" }, select: { imageBytes: true } })
+      .findFirst({ where: { appId, imageBytes: { not: null } }, orderBy: { createdAt: "desc" }, select: { imageBytes: true, imageContentBytes: true } })
       .catch(() => null);
-    return buildDiskNeedBytes(last?.imageBytes ?? null);
+    return buildDiskNeedBytes(last?.imageBytes ? last.imageBytes + (last.imageContentBytes ?? 0) : null); // a containerd store keeps both forms
   }
 
   /** Settle a cancelled zero-downtime deploy to ONE serving container (buildRollingCancelSettleScript); returns the log line saying how. */
@@ -2979,12 +2983,18 @@ export class ApplicationsService {
     return healthAnswerRecord(this.deployLogs.marks?.(app.id)?.healthAnswer ?? parseHealthAnswer(output, nonce), !!app.healthSilentAt);
   }
 
+  /** How long each stage of this deploy took, as row data: from the live stream, or what `known` says. */
+  private stageData(appId: string, known?: StageTimings | null): { stageTimings?: Prisma.InputJsonValue } {
+    const t = known === undefined ? this.deployLogs.stages?.(appId) : known;
+    return t ? { stageTimings: t as unknown as Prisma.InputJsonValue } : {};
+  }
+
   /** The build guard's measurements of this deploy as row data: from the live stream, else from the (head of the) output. */
-  private buildMarksData(appId: string, output: string): { buildPeakBytes?: number; imageBytes?: number } {
+  private buildMarksData(appId: string, output: string): { buildPeakBytes?: number; imageBytes?: number; imageContentBytes?: number | null; imageEngine?: string | null } {
     const live = this.deployLogs.marks?.(appId) ?? { buildPeakBytes: null, imageBytes: null };
     const peak = live.buildPeakBytes ?? parseBuildPeak(output);
-    const img = live.imageBytes ?? parseImageBytes(output);
-    return { ...(peak ? { buildPeakBytes: peak } : {}), ...(img ? { imageBytes: img } : {}) };
+    const img = live.imageBytes ? imageMeasureOf(live) : parseImageMeasure(output);
+    return { ...(peak ? { buildPeakBytes: peak } : {}), ...(img.imageBytes ? (img as { imageBytes: number }) : {}) };
   }
 
   /**
@@ -3396,13 +3406,14 @@ export class ApplicationsService {
         const swarmFailure = this.failureOf(app.id, ok, sd.output, markNonce, sd.exitCode);
         // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
         // change together, so nothing that holds the lock ever sees one without the other.
+        const stored = await this.logForStorage(app.id);
         await this.underAppLock(app.id, async (tx) => {
         await tx.deployment.update({
           where: { id: dep.id },
           data: {
             status: ok ? "SUCCESS" : "FAILED",
             kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-            logs: withFailureNote(this.failedLog(app.id, ok, sd.output), swarmFailure, markNonce),
+            logs: stored(withFailureNote(this.failedLog(app.id, ok, sd.output), swarmFailure, markNonce)),
             exitCode: sd.exitCode,
             failureReason: swarmFailure.reason,
             failureEvidence: swarmFailure.evidence,
@@ -3414,6 +3425,7 @@ export class ApplicationsService {
             treeSha: sc ? parseTree(sd.output, markNonce) : null,
             inputFingerprint: ok ? inputFingerprint : null,
             ...(ok ? { liveAt: new Date() } : {}),
+            ...this.stageData(app.id),
             ...this.finishStamp(dep),
           },
         });
@@ -3613,8 +3625,9 @@ export class ApplicationsService {
           where: { id: dep.id },
           data: {
             status: "CANCELLED",
-            logs: `${(buildLog ? `${buildLog}\n${r.output}` : r.output)}\nCancelled by user${settled}`.slice(0, 65536),
+            logs: (await this.logForStorage(app.id))(`${(buildLog ? `${buildLog}\n${r.output}` : r.output)}\nCancelled by user${settled}`.slice(0, 65536)),
             exitCode: r.exitCode,
+            ...this.stageData(app.id),
             ...this.finishStamp(dep),
           },
         });
@@ -3653,6 +3666,7 @@ export class ApplicationsService {
       // pasted-IMAGE/COMPOSE build (or a hook) can't forge a marker — no real one is emitted there.
       const cc = isGitSourced(app) ? parseCommit(combinedOutput) : null;
       const failure = this.failureOf(app.id, ok, combinedOutput, markNonce, code);
+      const stored = await this.logForStorage(app.id);
       // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
       // change together, so nothing that holds the lock ever sees one without the other.
       await this.underAppLock(app.id, async (tx) => {
@@ -3662,7 +3676,7 @@ export class ApplicationsService {
           status: ok ? "SUCCESS" : "FAILED",
           kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
           // Prepend the build-server phase output so the persisted record has the full log.
-          logs: withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, combinedOutput), failure, markNonce), keptUnhealthy),
+          logs: stored(withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, combinedOutput), failure, markNonce), keptUnhealthy)),
           exitCode: code,
           failureReason: failure.reason,
           failureEvidence: failure.evidence,
@@ -3682,6 +3696,7 @@ export class ApplicationsService {
           ...(ok ? { liveAt: new Date() } : {}),
           // what the build guard measured (live stream: the agent's own result keeps only the head of a long build): sizes the next build
           ...this.buildMarksData(app.id, combinedOutput),
+          ...this.stageData(app.id),
           ...this.finishStamp(dep),
         },
       });
@@ -3704,7 +3719,7 @@ export class ApplicationsService {
         // is post-success, so it never changes the SUCCESS status or triggers a rollback).
         if (pr?.output) {
           await this.prisma.deployment
-            .update({ where: { id: dep.id }, data: { logs: appendHookOutput(combinedOutput, pr.output) } })
+            .update({ where: { id: dep.id }, data: { logs: stored(appendHookOutput(combinedOutput, pr.output)) } })
             .catch(() => undefined);
         }
       }
@@ -3761,7 +3776,8 @@ export class ApplicationsService {
           where: { id: dep.id },
           data: {
             status: "CANCELLED",
-            logs: `${e instanceof Error ? e.message : "cancelled"}\nCancelled by user`.slice(0, 65536),
+            logs: (await this.logForStorage(app.id))(`${e instanceof Error ? e.message : "cancelled"}\nCancelled by user`.slice(0, 65536)),
+            ...this.stageData(app.id),
             commitSha: cc?.sha ?? null,
             commitMessage: cc?.message ?? null,
             ...this.finishStamp(dep),
@@ -3776,10 +3792,11 @@ export class ApplicationsService {
           where: { id: dep.id },
           data: {
             status: "FAILED",
-            logs: withFailureNote(e instanceof BuildFailedError ? this.failedLog(app.id, false, thrown) : thrown, failure, markNonce),
+            logs: (await this.logForStorage(app.id))(withFailureNote(e instanceof BuildFailedError ? this.failedLog(app.id, false, thrown) : thrown, failure, markNonce)),
             failureReason: failure.reason,
             failureEvidence: failure.evidence,
             ...(e instanceof BuildFailedError ? { exitCode: e.exitCode } : {}),
+            ...this.stageData(app.id),
             commitSha: cc?.sha ?? null,
             commitMessage: cc?.message ?? null,
             ...this.finishStamp(dep),
@@ -3844,7 +3861,7 @@ export class ApplicationsService {
       const settled = plan.rolling ? await this.settleCancelledRolling(app) : "";
       const { count } = await this.prisma.deployment.updateMany({
         where: ownerGuard,
-        data: { status: "CANCELLED", logs: `${output}\nCancelled by user${settled}`.slice(0, 65536), exitCode: result.exitCode, ...this.finishStamp(dep), ...clear },
+        data: { status: "CANCELLED", logs: (await this.logForStorage(app.id))(`${output}\nCancelled by user${settled}`.slice(0, 65536)), exitCode: result.exitCode, ...this.finishStamp(dep), ...clear },
       });
       if (count !== 1) return;
       this.deployLogs.finish(app.id, { status: "FAILED", exitCode: result.exitCode, deploymentId: dep.id });
@@ -3856,6 +3873,7 @@ export class ApplicationsService {
     const { ok, rolledBack, keptUnhealthy } = decideDeployOutcome(result.exitCode, plan, this.rolloutStateOf(app.id, result.output));
     const cc = plan.gitSourced ? parseCommit(output) : null;
     const failure = this.failureOf(app.id, ok, fullOutput, plan.markNonce, result.exitCode); // read from the whole output, before it is cut for display
+    const stored = await this.logForStorage(app.id);
     // One transaction under the app's lock: the CAS on the row, the app's status and the serving pointer change together.
     const settled = await this.underAppLock(app.id, async (tx) => {
       const { count } = await tx.deployment.updateMany({
@@ -3863,7 +3881,7 @@ export class ApplicationsService {
       data: {
         status: ok ? "SUCCESS" : "FAILED",
         kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-        logs: withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, fullOutput), failure, plan.markNonce), keptUnhealthy),
+        logs: stored(withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, fullOutput), failure, plan.markNonce), keptUnhealthy)),
         exitCode: result.exitCode,
         failureReason: failure.reason,
         failureEvidence: failure.evidence,
@@ -3875,6 +3893,8 @@ export class ApplicationsService {
         treeSha: cc ? parseTree(fullOutput, plan.markNonce) : null,
         inputFingerprint: ok ? plan.inputFingerprint ?? null : null,
         ...(ok ? { liveAt: new Date() } : {}),
+        ...this.buildMarksData(app.id, fullOutput),
+        ...this.stageData(app.id, stageTimingsOf([plan.buildLogHead, result.output], plan.markNonce)), // the hub was away: the servers' own clocks say
         ...this.finishStamp(dep),
         ...clear,
       },
@@ -3888,13 +3908,14 @@ export class ApplicationsService {
       return true;
     });
     if (!settled) return;
+    if (plan.swarm) await this.swarmDeploy.settleOwnContainer(app, dep.agentServerId, result.exitCode, plan.wasRunning);
     // Post-deploy hook (classic path): the live path runs it after the status write; an adopted SUCCESS must too, or
     // e.g. migrations silently never run. Best-effort, never changes the verdict; output appended like the live path.
     if (ok && !plan.isCompose && plan.postDeploy && app.postDeployCommand?.trim()) {
       const pr = await this.agentWs
         .sendCommand(app.serverId, buildPostDeployScript(this.toSpec(app)), "deploy", this.deployTimeoutMs(app), (chunk) => this.deployLogs.push(app.id, chunk))
         .catch((e) => ({ output: e instanceof Error ? e.message : "post-deploy hook failed to run", exitCode: -1 }));
-      if (pr?.output) await this.prisma.deployment.update({ where: { id: dep.id }, data: { logs: appendHookOutput(output, pr.output) } }).catch(() => undefined);
+      if (pr?.output) await this.prisma.deployment.update({ where: { id: dep.id }, data: { logs: stored(appendHookOutput(output, pr.output)) } }).catch(() => undefined);
     }
     this.deployLogs.finish(app.id, { status: ok ? "SUCCESS" : "FAILED", exitCode: result.exitCode, deploymentId: dep.id });
     this.notifyDeploy(app, dep, ok ? "deploy_success" : rolledBack ? "deploy_rolled_back" : "deploy_failed").catch(() => {});
@@ -4116,6 +4137,7 @@ export class ApplicationsService {
       if (ok && isCompose) {
         await this.prisma.application.update({ where: { id: app.id }, data: { composeFile: composeFile! } });
       }
+      const stored = await this.logForStorage(app.id);
       // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
       // change together, so nothing that holds the lock ever sees one without the other.
       await this.underAppLock(app.id, async (tx) => {
@@ -4123,7 +4145,7 @@ export class ApplicationsService {
         where: { id: dep.id },
         data: {
           status: ok ? "SUCCESS" : "FAILED",
-          logs: `${refusedImageGone ? "Not applied: the target's image is no longer on the server, so nothing changed and the running version kept serving.\n" : ""}rolled back to ${target.id}\n${r.output.slice(0, 65000)}`,
+          logs: `${refusedImageGone ? "Not applied: the target's image is no longer on the server, so nothing changed and the running version kept serving.\n" : ""}rolled back to ${target.id}\n${stored(r.output.slice(0, 65000))}`,
           exitCode: r.exitCode,
           // Compose has no single rollback tag; record a snapshot so the rollback is itself a future
           // rollback target (mirrors the imageTag an IMAGE rollback records).
@@ -4218,13 +4240,14 @@ export class ApplicationsService {
         onChunk: (chunk) => this.deployLogs.push(app.id, chunk),
       });
       const ok = sd.exitCode === 0;
+      const stored = await this.logForStorage(app.id);
       // One transaction under the app's lock: the deployment row and the serving pointer change together.
       await this.underAppLock(app.id, async (tx) => {
       await tx.deployment.update({
         where: { id: dep.id },
         data: {
           status: ok ? "SUCCESS" : "FAILED",
-          logs: `rolled back to ${target.id}\n${sd.output.slice(0, 65000)}`,
+          logs: `rolled back to ${target.id}\n${stored(sd.output.slice(0, 65000))}`,
           exitCode: sd.exitCode,
           imageTag: null,
           registryImage: ok ? ref : null,
@@ -4656,8 +4679,17 @@ export class ApplicationsService {
       d.status === "QUEUED" ||
       (d.status === "RUNNING" && !isSwarmDispatch(d) && (this.activeDeployCommands.has(d.id) || (!!d.agentReqId && !!d.agentServerId && (d.phase === "DISPATCHED" || d.phase === "RECOVERING"))));
     const finishedAt = finishedAtOf(d);
+    // the measured image before this one: the page says when the two were not measured by the same Docker
+    const imageBefore = d.imageBytes
+      ? await this.prisma.deployment.findFirst({
+          where: { appId: id, createdAt: { lt: d.createdAt }, imageBytes: { not: null } },
+          orderBy: { createdAt: "desc" },
+          select: { imageBytes: true, imageEngine: true },
+        })
+      : null;
     return {
       ...row,
+      imageBefore: imageBefore?.imageBytes ? { imageBytes: imageBefore.imageBytes, imageEngine: imageBefore.imageEngine ?? null } : null,
       // The base is meaningful only when THIS row has a snapshot to diff (a QUEUED/legacy row without one shows no diff).
       diffBase: base && d.configSnapshot ? { id: base.id, createdAt: base.createdAt } : null,
       isCurrent: latestSuccess?.id === d.id,
@@ -5468,6 +5500,7 @@ export class ApplicationsService {
     // Shell-injection itself is neutralized at deploy time by dockerOptionsArgs.
     assertSafeDockerOptions(dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
     assertNoProxyNetworkAddress(app, dockerOptions);
+    if (app.clusterId && usesServerFolders({ dockerOptions }) && !usesServerFolders({ dockerOptions: app.dockerOptions })) throw new BadRequestException(SERVER_FOLDERS_REFUSAL);
     // A DB-network-linked app manages its own --network; a conflicting one here would be ambiguous.
     if (app.dbNetwork && hasNetworkOpt(dockerOptions)) {
       throw new BadRequestException("this app is linked to the managed-DB network — remove --network here, or unlink the DB network first");
@@ -6490,13 +6523,15 @@ export class ApplicationsService {
    *  denylist (clear 400, not a broken deploy later) — the exact bar the free-form dockerOptions `-v` path
    *  already enforces. Applies on the next deploy. */
   async setHostMounts(userId: string, id: string, mounts: HostMount[]): Promise<void> {
-    this.assertNotAdopted(await this.requireMutate(userId, id), "host mounts");
+    const app = await this.requireMutate(userId, id);
+    this.assertNotAdopted(app, "host mounts");
     const clean = validateHostMounts(mounts);
+    if (app.clusterId && clean.length > 0) throw new BadRequestException(SERVER_FOLDERS_REFUSAL);
     await this.prisma.application.update({ where: { id }, data: { hostMounts: clean as unknown as Prisma.InputJsonValue } });
     await this.audit.log({ actor: userId, action: "app.host_mounts.update", target: id, meta: { count: clean.length } });
   }
 
-  async setVolumes(userId: string, id: string, volumes: AppVolume[]): Promise<void> {
+  async setVolumes(userId: string, id: string, volumes: AppVolume[], opts: { acknowledgeDataLeftBehind?: boolean } = {}): Promise<void> {
     const app = await this.requireMutate(userId, id);
     const data: Prisma.ApplicationUncheckedUpdateInput = { volumes: volumes as unknown as Prisma.InputJsonValue };
     // Adding persistent storage to an app ALREADY on a cluster hard-pins it to one node (a stateful
@@ -6506,9 +6541,12 @@ export class ApplicationsService {
       if ((app.replicas ?? 1) > 1) {
         throw new BadRequestException("lower replicas to 1 before adding persistent storage — a stateful app pinned to a single node can't run more than one replica");
       }
-      const cluster = await this.prisma.cluster.findUnique({ where: { id: app.clusterId }, select: { swarmManagerId: true } });
-      if (!cluster?.swarmManagerId) throw new BadRequestException("cluster has no swarm manager to pin this stateful app to");
-      data.constraintServerId = cluster.swarmManagerId;
+      // The data the app already has decides: a recorded server stays, and an app that had volumes without one is found by its next deploy.
+      if (!app.constraintServerId && this.appVolumes(app).length === 0) {
+        const cluster = await this.prisma.cluster.findUnique({ where: { id: app.clusterId }, select: { swarmManagerId: true } });
+        if (!cluster?.swarmManagerId) throw new BadRequestException("cluster has no swarm manager to pin this stateful app to");
+        data.constraintServerId = await this.serverOfVolumes({ ...app, volumes: volumes as unknown as Prisma.JsonValue }, app.clusterId, cluster.swarmManagerId, opts.acknowledgeDataLeftBehind === true);
+      }
       data.placement = Prisma.JsonNull; // hard pin overrides any user placement rules (can't contradict the pin)
     }
     await this.prisma.application.update({ where: { id }, data });
@@ -6645,16 +6683,89 @@ export class ApplicationsService {
     });
   }
 
+  /** Did a deploy of the app ever start? Its status alone does not say: a first deploy leaves it at NEW until it ends. */
+  private async everDeployed(app: Application): Promise<boolean> {
+    if (app.status !== AppStatus.NEW) return true;
+    return !!(await this.prisma.deployment.findFirst({ where: { appId: app.id, status: { in: ["RUNNING", "SUCCESS", "FAILED", "CANCELLED"] } }, select: { id: true } }));
+  }
+
+  /** May the app's volumes hold something? One that never ran can still have volumes on `home`: a migration or a restore fills them first. A server
+   *  that does not answer may have them. */
+  private async mayHoldData(app: Application, home: string | null): Promise<boolean> {
+    if (await this.everDeployed(app)) return true;
+    return home ? this.swarmDeploy.hasVolumesOn(app, home).catch(() => true) : false;
+  }
+
+  /**
+   * The server a stateful app is kept on in cluster `clusterId`: the one its volumes are on, when that is a node of the swarm; the manager for an app
+   * that has no data yet. Tugra does not copy volumes between servers here, so a choice that would start the app without its data is refused until the
+   * caller accepts it. null: no server is recorded (a single-server deploy, or an app whose next deploy finds the server).
+   */
+  private async dataServerFor(app: Application, clusterId: string | null, managerId: string | null, accepted: boolean): Promise<string | null> {
+    const home = app.clusterId ? app.constraintServerId : app.serverId;
+    if (clusterId) {
+      if (home) {
+        const node = await this.prisma.server.findUnique({ where: { id: home }, select: { clusterId: true, swarmRole: true } });
+        if (node?.clusterId === clusterId && node.swarmRole) return home;
+      } else if (app.clusterId === clusterId && !accepted && (await this.mayHoldData(app, home))) {
+        return null;
+      }
+    } else if (home === app.serverId) {
+      return null;
+    }
+    if (!accepted && (await this.mayHoldData(app, home))) {
+      const name = home ? (await this.prisma.server.findUnique({ where: { id: home }, select: { name: true } }))?.name : null;
+      throw new ConflictException({
+        statusCode: 409,
+        code: "data_left_behind",
+        message: `the data of this app is on ${name ? `the server ${name}` : "another server"} and is not copied: the app would start with empty volumes. Send acknowledgeDataLeftBehind to go on; the data stays where it is`,
+        server: name ?? null,
+      });
+    }
+    return clusterId ? managerId : null;
+  }
+
+  /**
+   * Where a clustered app that gets volumes (again) is kept. Removing a volume from an app leaves it on its server, so one of the same name comes
+   * back with its data: the node that has it wins, the manager when none has. Refused until the caller accepts it when that is not certain.
+   */
+  private async serverOfVolumes(app: Application, clusterId: string, managerId: string, accepted: boolean): Promise<string> {
+    const nodes = await this.prisma.server.findMany({ where: { clusterId, swarmRole: { not: null } }, select: { id: true, name: true } });
+    const own = nodes.some((n) => n.id === app.serverId) ? null : await this.prisma.server.findUnique({ where: { id: app.serverId }, select: { id: true, name: true } });
+    const servers = own ? [...nodes, own] : nodes;
+    const has = await Promise.all(servers.map((s) => this.swarmDeploy.hasVolumesOn(app, s.id).catch(() => null)));
+    const holders = servers.filter((_, i) => has[i] === true);
+    const silent = servers.filter((_, i) => has[i] === null);
+    const only = holders.length === 1 && holders[0] !== own ? holders[0]! : null;
+    if (only && (accepted || !silent.length)) return only.id;
+    // an app that never ran has left nothing on a server that does not answer
+    const unsure = holders.length > 0 || (silent.length > 0 && (await this.everDeployed(app)));
+    if (!accepted && unsure) {
+      const names = (list: { name: string }[]) => list.map((s) => s.name).join(", ");
+      const where = holders.length ? `volumes of these names are already on ${names(holders)}` : "this app may have volumes of these names already";
+      throw new ConflictException({
+        statusCode: 409,
+        code: "data_left_behind",
+        message: `${where}${silent.length ? `, and ${names(silent)} did not answer` : ""}: the app could start with empty volumes. Send acknowledgeDataLeftBehind to go on; the data stays where it is`,
+        server: holders.length === 1 && !silent.length ? holders[0]!.name : null,
+      });
+    }
+    return managerId;
+  }
+
   /** Deploy this app as a Docker Swarm service across a cluster, or clear it back to classic
    *  single-server deploy. Swarm mode requires a stateless single-service app on a formed swarm; a GIT app
    *  additionally needs a registry (its image must be pullable by every node). */
   async setClusterConfig(
     userId: string,
     id: string,
-    cfg: { clusterId?: string | null; replicas?: number | null },
+    cfg: { clusterId?: string | null; replicas?: number | null; acknowledgeDataLeftBehind?: boolean; acknowledgeServiceMayRun?: boolean },
   ): Promise<void> {
     const app = await this.requireMutate(userId, id, "apps:deploy");
     const data: Prisma.ApplicationUncheckedUpdateInput = {};
+    const stateful = this.appVolumes(app).length > 0;
+    // The service of the cluster the app leaves would go on writing to volumes its next container uses: it goes with this change.
+    const leaves = stateful && !!app.clusterId && cfg.clusterId !== undefined && cfg.clusterId !== app.clusterId;
     if (cfg.clusterId !== undefined) {
       let managerId: string | null = null;
       if (cfg.clusterId) {
@@ -6666,6 +6777,8 @@ export class ApplicationsService {
         if (app.hostPortLoopback && app.hostPort != null) throw new BadRequestException("this app's host port is published on the loopback address only; a swarm service publishes it on every node. Publish it on every interface first");
         // Its extra ports would be dropped without a word: a swarm service publishes only the host port.
         if (Array.isArray(app.extraPorts) && app.extraPorts.length > 0) throw new BadRequestException(`${SWARM_EXTRA_PORTS_REFUSAL}. Remove them first`);
+        // Folders of the server are not mounted by a swarm service. An app that is already on this cluster keeps its settings editable.
+        if (cfg.clusterId !== app.clusterId && usesServerFolders(app)) throw new BadRequestException(SERVER_FOLDERS_REFUSAL);
         // A DB-network link is a node-local bridge (tugra-net) — meaningless on a multi-node overlay. Unlink
         // first so the operator explicitly re-decides DB connectivity for the swarm topology.
         if (app.dbNetwork) throw new BadRequestException("this app is linked to the node-local DB network (tugra-net) — unlink it (dbNetwork off) before deploying to a swarm");
@@ -6688,11 +6801,11 @@ export class ApplicationsService {
         }
         managerId = cluster.swarmManagerId;
         // A stateful app's named volume is node-local — a replica rescheduled elsewhere would start
-        // with empty/diverged data. Instead of refusing, hard-pin it to one node (the manager — deterministic,
-        // always resolvable, same anchor magic-domain re-home already uses) so its single replica lands on its data.
-        if (this.appVolumes(app).length > 0) {
+        // with empty/diverged data. Instead of refusing, hard-pin it to one node: the one its data is on (dataServerFor),
+        // the manager for an app that has none yet, so its single replica lands on its data.
+        if (stateful) {
           if (!managerId) throw new BadRequestException("cluster has no swarm manager to pin this stateful app to");
-          data.constraintServerId = managerId;
+          data.constraintServerId = await this.dataServerFor(app, cfg.clusterId, managerId, cfg.acknowledgeDataLeftBehind === true);
           // A hard node-pin is authoritative over user placement rules (which are meaningless on a single-node
           // app and can directly contradict the pin) — clear them so the deploy can't emit a contradictory set.
           data.placement = Prisma.JsonNull;
@@ -6701,6 +6814,7 @@ export class ApplicationsService {
           data.constraintServerId = null;
         }
       } else {
+        if (stateful && app.clusterId) await this.dataServerFor(app, null, null, cfg.acknowledgeDataLeftBehind === true); // refuses when its data is elsewhere
         data.constraintServerId = null; // leaving a cluster drops the node pin (meaningless on classic deploy)
       }
       // Placement references a SPECIFIC cluster's live nodes — stale on ANY clusterId change (including
@@ -6755,13 +6869,31 @@ export class ApplicationsService {
     // Per-app log drains follow the app's target servers (cluster members vs its own server): resolve the old
     // targets before the update, the new ones after, and re-push to both so a server that no longer ships the
     // app's logs stops and the new member set starts.
+    if (leaves) await this.ensureNoActiveDeploy(app.id); // one that runs now would still create the service
+    const retires = leaves && (await this.everDeployed(app));
+    if (retires) {
+      try {
+        await this.swarmDeploy.retire(app);
+      } catch (e) {
+        // It may still run. A lost manager must not keep the app in the cluster for ever, so the caller can accept it; until then nothing is saved.
+        if (!cfg.acknowledgeServiceMayRun) {
+          throw new ConflictException({
+            statusCode: 409,
+            code: "service_not_removed",
+            message: `the app's service could not be taken away completely (${e instanceof Error ? e.message : "unknown error"}); the app stays in its cluster. If it still runs, two copies would write to the same volumes. Try again when the cluster's manager is online, or send acknowledgeServiceMayRun`,
+          });
+        }
+      }
+      // An app that joined the cluster and was never deployed to it still runs in its own container.
+      if (!(await this.swarmDeploy.ownContainerRuns(app))) data.status = AppStatus.STOPPED;
+    }
     const drainTargetsBefore = cfg.clusterId !== undefined ? await this.logDrainPush.targetServerIds(app).catch(() => [] as string[]) : [];
     await this.prisma.application.update({ where: { id }, data });
     if (cfg.clusterId !== undefined && cfg.clusterId !== app.clusterId) {
       const drainTargetsAfter = await this.logDrainPush.targetServerIds({ id: app.id, serverId: app.serverId, clusterId: cfg.clusterId }).catch(() => [] as string[]);
       void this.logDrainPush.pushForServers([...drainTargetsBefore, ...drainTargetsAfter]).catch(() => undefined);
     }
-    await this.audit.log({ actor: userId, action: "app.clusterconfig.update", target: id });
+    await this.audit.log({ actor: userId, action: "app.clusterconfig.update", target: id, ...(retires || cfg.acknowledgeDataLeftBehind ? { meta: { serviceRemoved: retires, dataLeftBehind: cfg.acknowledgeDataLeftBehind === true, serviceMayRun: cfg.acknowledgeServiceMayRun === true } } : {}) });
   }
 
   /** LIVE scale a cluster-deployed app to `replicas` NOW (persist the count AND apply it to the running swarm
@@ -7591,7 +7723,10 @@ export class ApplicationsService {
     // External secret-store refs are fetched fresh and take the HIGHEST precedence: a managed secret wins
     // over a possibly-stale literal left in the app's plain env. A ref that can't be fetched fails the deploy.
     const secrets = await this.secretRefs.resolveSecretEnv(app);
-    return { merged: { ...merged, ...linked, ...appEnv, ...secrets }, appEnv, secretRefKeys: new Set(Object.keys(secrets)) }; // team < project < environment < linked DB < app-env < external secret
+    const own = { ...merged, ...linked, ...appEnv, ...secrets };
+    // Where to send OpenTelemetry data, when the app's data is collected and nothing else was set.
+    const observe = await observeEnv(this.prisma, this.crypto, app.id, own);
+    return { merged: { ...observe, ...own }, appEnv, secretRefKeys: new Set(Object.keys(secrets)) }; // team < project < environment < linked DB < app-env < external secret
   }
 
   /**
@@ -7657,11 +7792,18 @@ export class ApplicationsService {
 
   /** Remember the secret values a container is about to be started with, for the log mask (run-secrets.ts). A failure never stops the run. */
   private async rememberRunSecrets(app: Application, spec: AppSpec): Promise<void> {
-    const values = [...Object.values(spec.env ?? {}), ...Object.values(spec.buildArgs ?? {}), ...Object.values(spec.buildSecrets ?? {}), spec.gitToken, spec.registryAuth?.token];
+    const values = [...secretValuesOf(spec.env ?? {}), ...Object.values(spec.buildArgs ?? {}), ...Object.values(spec.buildSecrets ?? {}), spec.gitToken, spec.registryAuth?.token, spec.registryPush?.auth.token];
     const stored = Object.fromEntries(Object.entries(spec.env ?? {}).filter(([k]) => storeKeys.get(spec)?.has(k)));
     await recordRunSecrets(this.prisma, this.crypto, app, values, [...knownSecrets(stored), ...urlPasswords(values)]).catch((e: unknown) =>
       this.logger.warn(`app ${app.id}: the values to hide in its logs could not be recorded (${e instanceof Error ? e.name : "error"})`),
     );
+  }
+
+  /** What a deployment log of the app goes through before it is stored: the values its runs were started with are hidden. Never throws. */
+  private async logForStorage(appId: string): Promise<(text: string) => string> {
+    const known = await readRunSecrets(this.prisma, this.crypto, appId).catch(() => null);
+    const values = known && rememberedValues(known);
+    return (text) => storedDeploymentText(text, values);
   }
 
   /** One deploy-log line per value that was delivered as multiline without the flag (legacy data). Key names only. */

@@ -15,6 +15,7 @@ import { netRawFlags } from "./net-raw";
 import { SECRETS_ID_ARG, SECRET_ARG_FLAGS, isSecretBuildVar, secretMountSteps, secretsCacheId } from "./build-secret-args";
 import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce, stableCgroupName } from "./build-cap";
 import { stepMark } from "./failure-reason";
+import { stageMark } from "./stage-timings";
 import { healthAnswerLines, steadyTest } from "./health-answer";
 import { diagnoseCall, diagnoseFunction } from "./health-diagnosis";
 import { adoptedRecheck, networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
@@ -1642,6 +1643,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...builderToolCheck("railpack"),
         ...stepMark(app.markNonce, "build"),
         `railpack build ${baseW} --name ${tag}${buildEnvFlagsC}`,
+        ...buildMeasureSteps(tag, app.markNonce ?? undefined),
       );
     } else if (app.buildType === "HEROKU") {
       // Heroku / Cloud Native Buildpacks via the pack CLI.
@@ -1653,6 +1655,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...stepMark(app.markNonce, "build"),
         ...buildpackImageSteps(pathWord(`${base}/project.toml`), app.foreignImageRepos, registryLoginPrelude(own.registryAuth), own),
         `pack build ${tag} --path ${baseW} --builder heroku/builder:24 --pull-policy if-not-present${noCache ? " --clear-cache" : ""}${buildEnvFlagsC}`,
+        ...buildMeasureSteps(tag, app.markNonce ?? undefined),
       );
     } else {
       // Nixpacks: materialise the build plan first so we can (a) inject curl/wget into the
@@ -1697,6 +1700,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
           used: own,
         }),
         `rm -f ${plan} ${plan}.tmp`,
+        ...buildMeasureSteps(tag, app.markNonce ?? undefined),
       );
     }
     steps.push(...login.close);
@@ -2700,6 +2704,9 @@ function lbDecisionLines(rollout: string, probe: HealthProbe): string[] {
   ];
 }
 
+/** What a deploy that went live says of itself: nothing was asked of the app when all the gate could see is a container that keeps running. */
+const passedState = (probe: HealthProbe): "healthy" | "unverified" => (probe.kind === "stableWait" ? "unverified" : "healthy");
+
 export function buildRollingDeployScript(
   app: AppSpec,
   version: string,
@@ -2773,13 +2780,14 @@ export function buildRollingDeployScript(
       ...head,
       `if [ "$healthy" = 1 ]; then`,
       ...aliasAttachLines(app, rollout, `docker rm -f ${rollout} 2>/dev/null || true; echo "TUGRA_ROLLOUT: alias_failed"; exit 3`),
+      ...stageMark(app.markNonce, "cutover").map((l) => `  ${l}`),
       ...drainLines("  "),
       ...(graceN ? [`  docker stop -t ${graceN} ${canonical} 2>/dev/null || true`] : []),
       `  docker rm -f ${canonical} 2>/dev/null || true`,
       ...relabel,
       // Gate success on the rename actually landing — otherwise the live container keeps
       // the temp name and every lifecycle command (stop/start/logs) would miss it.
-      `  if docker rename ${rollout} ${canonical}; then echo "TUGRA_ROLLOUT: healthy"; exit 0; else echo "TUGRA_ROLLOUT: rename_failed"; exit 1; fi`,
+      `  if docker rename ${rollout} ${canonical}; then echo "TUGRA_ROLLOUT: ${passedState(opts.probe)}"; exit 0; else echo "TUGRA_ROLLOUT: rename_failed"; exit 1; fi`,
       ...gateFailBranch,
     ].join("\n"));
   }
@@ -2805,6 +2813,7 @@ export function buildRollingDeployScript(
     ...head,
     `if [ "$healthy" = 1 ]; then`,
     ...aliasAttachLines(app, rollout, `docker rm -f ${rollout} 2>/dev/null || true; echo "TUGRA_ROLLOUT: alias_failed"; exit 3`),
+    ...stageMark(app.markNonce, "cutover").map((l) => `  ${l}`),
     ...drainLines("  "),
     // RETENTION: keep the OLD container (renamed __prev, stopped) through the soak window instead of
     // destroying it, so an instant auto-revert is possible if the new version breaks after cutover.
@@ -2817,6 +2826,7 @@ export function buildRollingDeployScript(
     ...cutover,
     // POST-CUTOVER SOAK: re-probe the now-live canonical container; a SUSTAINED failure reverts to __prev.
     `  if [ "$had_prev" = 1 ]; then`,
+    ...stageMark(app.markNonce, "soak").map((l) => `    ${l}`),
     soakRetries(soak) >= SOAK_FAIL_THRESHOLD
       ? `    echo "TUGRA: post-cutover soak: watching the new version for ${soak.windowSec}s; reverting automatically after ${SOAK_FAIL_THRESHOLD} consecutive failed checks"`
       : `    echo "TUGRA: post-cutover soak: watching the new version for ${soak.windowSec}s; this window is too short to trigger a revert"`,
@@ -2824,7 +2834,7 @@ export function buildRollingDeployScript(
     `  else soak_ok=1; fi`,
     `  if [ "$soak_ok" = 1 ]; then`,
     `    docker rm -f ${prev} 2>/dev/null || true`, // survived the window → drop the retained old generation
-    `    echo "TUGRA_ROLLOUT: healthy"; exit 0`,
+    `    echo "TUGRA_ROLLOUT: ${passedState(opts.probe)}"; exit 0`,
     `  else`,
     // AUTO-REVERT — only when we actually have a __prev to go back to. Remove the broken new FIRST (so Traefik
     // never round-robins to it), then bring __prev back; a docker start event re-registers it with the proxy's
@@ -2900,7 +2910,7 @@ export function buildRecreateDeployScript(
     "  healthy=0", // new container failed to even start → treat as unhealthy
     "fi",
     `if [ "$healthy" = 1 ]; then`,
-    `  echo "TUGRA_ROLLOUT: healthy"; exit 0`,
+    `  echo "TUGRA_ROLLOUT: ${passedState(opts.probe)}"; exit 0`,
     "else",
     ...diagnoseCall(app.markNonce, canonical).map((l) => `  ${l}`),
     `  docker rm -f ${canonical} 2>/dev/null || true`, // drop the unhealthy/failed new container

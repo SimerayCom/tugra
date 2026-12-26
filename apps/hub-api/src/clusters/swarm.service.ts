@@ -16,7 +16,10 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { SwarmProxyService } from "./swarm-proxy.service";
 import { sendFixed } from "../server-ops/fixed-ops";
 import { isPrivateV4, normalizeIp } from "../common/observed-ip";
+import { buildNodeServicesScript, parseNodeServices } from "../deploy/node-services-script";
+import { planDrain, type DrainPreview } from "./drain-plan";
 import {
+  buildNodeActivateScript,
   buildNodeDemoteScript,
   buildNodeDrainScript,
   buildNodeInspectAllScript,
@@ -127,6 +130,15 @@ function classifyJoinError(exitCode: number): string {
   }
   return `join failed (exit ${exitCode})`;
 }
+
+/** What a caller sends back after the preview. */
+export interface DrainAnswer {
+  confirm?: string;
+  acknowledgeImpact?: boolean;
+}
+
+/** 409 with the current preview in its body. */
+class DrainRefusal extends ConflictException {}
 
 /** Our own error messages are safe to persist; still bound the length. Raw command output is never routed here. */
 function safeMessage(e: unknown): string {
@@ -417,6 +429,86 @@ export class SwarmService {
     }
   }
 
+  /** What emptying this node would do, service by service, and the word to send back to do it. Changes nothing. */
+  async drainPreview(userId: string, id: string, serverId: string): Promise<DrainPreview> {
+    const cluster = await this.requireWrite(userId, id);
+    const { node, manager } = await this.joinedNode(cluster, serverId);
+    return (await this.plan(id, node, manager)).preview;
+  }
+
+  /** Empty a node for maintenance: its tasks go to the other nodes and no new one comes. Reversible with activateNode. Managers too: a drained manager
+   *  keeps its vote. `clean: false` = some tasks had not ended within the wait; the node stays marked. */
+  async drainNode(userId: string, id: string, serverId: string, dto: DrainAnswer): Promise<{ serverId: string; availability: "drain"; clean: boolean }> {
+    return this.tracked(id, [serverId], async () => {
+      const cluster = await this.requireWrite(userId, id);
+      const { node, manager } = await this.joinedNode(cluster, serverId);
+      const { preview } = await this.plan(id, node, manager);
+      this.requireAnswer(preview, "drain", dto);
+      const r = await this.run(manager.id, buildNodeDrainScript(node.swarmNodeId), NODE_DRAIN_TIMEOUT_SEC * 1000 + 10_000);
+      if (r.exitCode !== 0 && r.exitCode !== 2) throw new ServiceUnavailableException("the node could not be drained; nothing was changed");
+      await this.audit.log({
+        actor: userId, action: "cluster.swarm.drain_node", target: id,
+        meta: { serverId, clean: r.exitCode === 0, services: preview.services.length, stopped: preview.services.filter((s) => s.effect !== "moves" && s.effect !== "global").map((s) => s.name) },
+      });
+      return { serverId, availability: "drain" as const, clean: r.exitCode === 0 };
+    });
+  }
+
+  /** The end of a maintenance: the node takes tasks again. What waited for its data here starts by itself. */
+  async activateNode(userId: string, id: string, serverId: string): Promise<{ serverId: string; availability: "active" }> {
+    return this.tracked(id, [serverId], async () => {
+      const cluster = await this.requireWrite(userId, id);
+      const { node, manager } = await this.joinedNode(cluster, serverId);
+      const r = await this.run(manager.id, buildNodeActivateScript(node.swarmNodeId));
+      if (r.exitCode !== 0) throw new ServiceUnavailableException("the node could not be returned to service");
+      await this.audit.log({ actor: userId, action: "cluster.swarm.activate_node", target: id, meta: { serverId } });
+      return { serverId, availability: "active" as const };
+    });
+  }
+
+  /** A joined node of an active swarm, and the manager to ask: the primary when it is online, else another one. */
+  private async joinedNode(cluster: { id: string; swarmStatus: SwarmStatus; swarmManagerId: string | null }, serverId: string): Promise<{ node: MemberRow & { swarmNodeId: string }; manager: MemberRow }> {
+    if (cluster.swarmStatus !== "ACTIVE" && cluster.swarmStatus !== "DEGRADED") {
+      throw new ConflictException(`cluster swarm is ${cluster.swarmStatus} — a node can only be drained in an ACTIVE or DEGRADED swarm`);
+    }
+    const members = await this.members(cluster.id);
+    const node = members.find((m) => m.id === serverId);
+    if (!node) throw new NotFoundException("server not found in this cluster");
+    if (!node.swarmRole) throw new BadRequestException("this server has not joined the cluster's swarm");
+    if (!node.swarmNodeId) throw new ConflictException("this node's swarm identity is unknown — reconcile via Dissolve/Form");
+    const ready = members.filter((m) => m.swarmRole === "MANAGER" && m.status === "ONLINE" && m.capabilities.includes("swarm"));
+    const manager = ready.find((m) => m.id === cluster.swarmManagerId) ?? ready[0];
+    if (!manager) throw new ServiceUnavailableException("no online manager to ask about this node");
+    return { node: { ...node, swarmNodeId: node.swarmNodeId }, manager };
+  }
+
+  /** Ask the swarm what is on the node and work out what happens to it. Any answer that is not complete ends here: nobody confirms a guess. */
+  private async plan(id: string, node: MemberRow & { swarmNodeId: string }, manager: MemberRow): Promise<{ preview: DrainPreview; hostname: string }> {
+    const inspected = await this.run(manager.id, buildNodeInspectAllScript());
+    const live = inspected.exitCode === 0 ? parseNodeInspect(inspected.output) : [];
+    const self = live.find((n) => n.id === node.swarmNodeId);
+    if (!self) throw new ServiceUnavailableException("the swarm did not describe this node; nothing was changed. Try again");
+    const asked = await this.run(manager.id, buildNodeServicesScript(node.swarmNodeId));
+    const services = asked.exitCode === 0 ? parseNodeServices(asked.output) : null;
+    if (!services) throw new ServiceUnavailableException("the swarm did not list what runs on this node; nothing was changed. Try again");
+    const apps = await this.prisma.application.findMany({ where: { clusterId: id }, select: { id: true, name: true, volumes: true, constraintServerId: true } });
+    return { preview: planDrain({ serverId: node.id, name: node.name, node: self, live, services, apps }), hostname: self.hostname };
+  }
+
+  /** The caller has seen this very list, and has said yes to what it interrupts. Every refusal carries the list. */
+  private requireAnswer(preview: DrainPreview, what: "drain" | "remove", dto: DrainAnswer): void {
+    const refuse = (code: string, message: string) => new DrainRefusal({ statusCode: 409, code, message, preview });
+    if (preview.blocked) {
+      const names = preview.services.filter((s) => s.app && s.effect === "starts_empty").map((s) => s.app!.name);
+      throw refuse("data_not_pinned", `${names.join(", ")} would start on another node without its data. Deploy it again first: that keeps it on the server that has its data`);
+    }
+    if (!dto.confirm) throw refuse("confirmation_required", "look at what this does to the services on the node, then send the preview's confirm value");
+    if (dto.confirm !== preview.confirm) throw refuse("preview_changed", "what runs on the node changed since the preview; look again");
+    if (preview.needsAcknowledgement[what] && !dto.acknowledgeImpact) {
+      throw refuse("impact_not_acknowledged", "this stops services or leaves their data on this server; send acknowledgeImpact to go on");
+    }
+  }
+
   /** Remove ONE node from a live swarm (drain → leave → rm) WITHOUT dissolving the rest of the cluster. Only a
    *  WORKER can be removed here — a MANAGER must be demoted to a worker first (the Demote / removeManager),
    *  which keeps the Raft quorum honest and protects the ingress-pinned primary, then removed. The node's cluster
@@ -424,7 +516,7 @@ export class SwarmService {
    *  swarmStatus is reused as a transitional busy-marker (CAS to "FORMING", restored to the prior ACTIVE/
    *  DEGRADED value on both success and failure) to avoid a schema migration; swarmLastError carries
    *  the advisory replica-risk warning (already doubles as a "last note", as dissolve()'s abandon note does). */
-  async leaveNode(userId: string, id: string, serverId: string): Promise<SwarmView> {
+  async leaveNode(userId: string, id: string, serverId: string, dto: DrainAnswer = {}): Promise<SwarmView> {
     const cluster = await this.requireWrite(userId, id);
     if (cluster.swarmStatus !== "ACTIVE" && cluster.swarmStatus !== "DEGRADED") {
       throw new ConflictException(`cluster swarm is ${cluster.swarmStatus} — a node can only be removed from an ACTIVE or DEGRADED swarm`);
@@ -450,11 +542,13 @@ export class SwarmService {
     if (cas.count !== 1) throw new ConflictException("a swarm operation is already in progress");
 
     try {
-      const warning = await this.replicaRiskWarning(id, node);
       // The node's live docker hostname (captured before removal) so we can also strip apps pinned to it BY
       // hostname — not just by swarm node id — and never leave one permanently unschedulable.
-      const departingHostname = (await this.statusInternal(id).catch(() => null))?.live?.find((n) => n.id === node.swarmNodeId)?.hostname ?? null;
+      const { preview, hostname: departingHostname } = await this.plan(id, { ...node, swarmNodeId: node.swarmNodeId }, manager);
+      this.requireAnswer(preview, "remove", dto);
+      const warning = await this.replicaRiskWarning(id, node);
       const drain = await this.run(manager.id, buildNodeDrainScript(node.swarmNodeId), NODE_DRAIN_TIMEOUT_SEC * 1000 + 10_000);
+      if (drain.exitCode !== 0 && drain.exitCode !== 2) throw new ServiceUnavailableException("the node could not be drained; it was not removed");
       const drainNote = drain.exitCode === 2 ? "some tasks did not vacate within the drain window — they may be left Pending" : null;
 
       // Local `swarm leave` is only attempted when the node is reachable AND still holds the swarm capability
@@ -487,12 +581,13 @@ export class SwarmService {
       });
       await this.audit.log({
         actor: userId, action: "cluster.swarm.leave_node", target: id,
-        meta: { serverId: node.id, drainTimedOut: drain.exitCode === 2, localLeaveSkipped, warned: !!warning },
+        meta: { serverId: node.id, drainTimedOut: drain.exitCode === 2, localLeaveSkipped, warned: !!warning, dataLeftFor: preview.dataApps.map((a) => a.id) },
       });
       return this.view(id);
     } catch (e) {
+      // a question back to the caller is not an error of the swarm: its last note stays
       await this.prisma.cluster
-        .updateMany({ where: { id, swarmStatus: "FORMING" }, data: { swarmStatus: restoreStatus, swarmLastError: safeMessage(e) } })
+        .updateMany({ where: { id, swarmStatus: "FORMING" }, data: { swarmStatus: restoreStatus, ...(e instanceof DrainRefusal ? {} : { swarmLastError: safeMessage(e) }) } })
         .catch(() => undefined);
       throw e;
     }

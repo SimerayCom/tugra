@@ -17,6 +17,10 @@ import {
   dumpBackupFilename,
   volumeLockLines,
   VOLUME_BUSY_EXIT,
+  VOLUME_EMPTY_EXIT,
+  VOLUME_IN_USE_EXIT,
+  VOLUME_MISSING_EXIT,
+  parseVolumeEmpty,
 } from "./volume-backup-script";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { installFlockStandIn } from "../update/flock-stand-in";
@@ -924,5 +928,78 @@ describe("a backup and a restore of one volume never run at the same time (the h
     fs.rmSync(path.join(dir, "flock"), { force: true });
     const r = spawnSync("/bin/bash", ["-c", ["set -e", ...volumeLockLines("shop_data", "exclusive"), "echo ran"].join("\n")], { env: only, encoding: "utf8" });
     expect(r.stdout.trim()).toBe("ran");
+  });
+});
+
+describe("a volume that is not there, or lost its files, is not backed up (in real bash)", () => {
+  const fs = jest.requireActual("node:fs") as typeof import("node:fs");
+  const os = jest.requireActual("node:os") as typeof import("node:os");
+  const path = jest.requireActual("node:path") as typeof import("node:path");
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "vbgone-"));
+    installFlockStandIn(dir);
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  /** `inspect`: what docker says when the volume is asked for ("" = it exists); `files`: how many files the check finds; `running`: containers on the volume. */
+  const run = (script: string, o: { inspect?: string; files?: number; running?: string }) => {
+    fs.writeFileSync(
+      path.join(dir, "docker"),
+      `#!/bin/sh\necho "$*" >> "${dir}/log"\ncase "$*" in\n"volume inspect"*) [ -z "${o.inspect ?? ""}" ] || { echo "${o.inspect ?? ""}" >&2; exit 1; } ;;\n*"find /data"*) echo "  ${o.files ?? 0}" ;;\n"ps -q"*) printf '%s' "${o.running ?? ""}" ;;\n*"tar -tf"*) printf './a' ;;\n*"-cf"*) printf data ;;\nesac\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    const r = spawnSync("bash", ["-c", script.replaceAll("/etc/tugra/volume-backups/a1", `${dir}/out`)], {
+      env: { PATH: `${dir}:${process.env.PATH}`, TUGRA_QUIESCE_DIR: path.join(dir, "q"), TUGRA_VOL_LOCK_DIR: path.join(dir, "locks") },
+      encoding: "utf8",
+    });
+    return { code: r.status, out: r.stdout, err: r.stderr, log: fs.readFileSync(path.join(dir, "log"), "utf8") };
+  };
+  const backup = (expectFiles: boolean) => buildVolumeBackupScript("a1", "data", "shop_data", "t.tar.gz", LOCAL, "0123456789abcdef", "stop", expectFiles);
+  const file = () => path.join(dir, "out", "data", "t.tar.gz");
+
+  it("a volume this server does not have: its own exit code, and docker is never asked to run on it (which would create it)", () => {
+    const r = run(backup(false), { inspect: "Error response from daemon: get shop_data: no such volume" });
+    expect(r.code).toBe(VOLUME_MISSING_EXIT);
+    expect(r.err).toContain("TUGRA_VOLUME_MISSING");
+    expect(r.log).not.toMatch(/^run /m);
+    expect(r.log).not.toMatch(/^stop /m);
+    expect(fs.existsSync(file())).toBe(false);
+  });
+
+  it("a docker that cannot be asked is a failed run, not a missing volume", () => {
+    const r = run(backup(false), { inspect: "Cannot connect to the Docker daemon" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("Cannot connect");
+    expect(r.log).not.toMatch(/^run /m);
+  });
+
+  it("an empty volume whose earlier backups have files: refused before the app is stopped and before anything is written", () => {
+    const r = run(backup(true), { files: 0, running: "c1\n" });
+    expect(r.code).toBe(VOLUME_EMPTY_EXIT);
+    expect(r.err).toContain("TUGRA_VOLUME_EMPTY");
+    expect(r.log).not.toMatch(/^stop /m);
+    expect(fs.existsSync(file())).toBe(false);
+  });
+
+  it("a volume that was always empty is backed up, and the run says so; one with files too", () => {
+    const empty = run(backup(false), { files: 0 });
+    expect(empty.code).toBe(0);
+    expect(parseVolumeEmpty(empty.out)).toBe(true);
+    const full = run(backup(true), { files: 1 });
+    expect(full.code).toBe(0);
+    expect(parseVolumeEmpty(full.out)).toBe(false);
+    expect(fs.existsSync(file())).toBe(true);
+    expect(parseVolumeEmpty("")).toBeNull();
+  });
+
+  it("a clustered app's restore and import are refused while a container runs on the volume, and nothing is overwritten", () => {
+    const restore = buildVolumeRestoreScript("a1", "data", "shop_data", "t.tar.gz", LOCAL, "r1", { stopContainers: false }).replace(/^cat \S+ \| gunzip > "\$TMP"$/m, 'printf archive > "$TMP"');
+    const imported = buildVolumeImportScript("shop_data", "https://x.example/d.tgz", "r2", { encrypted: false, key: "", gzip: true, refuseInUse: true }).replace(/^curl .*$/m, 'printf archive > "$TMP"');
+    for (const s of [restore, imported]) {
+      const r = run(s, { running: "c1\n" });
+      expect(r.code).toBe(VOLUME_IN_USE_EXIT);
+      expect(r.log).not.toMatch(/^(run|stop|volume create) /m);
+    }
+    expect(run(restore, { running: "" }).code).toBe(0);
   });
 });

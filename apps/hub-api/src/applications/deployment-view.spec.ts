@@ -15,6 +15,7 @@ describe("deployment-view helpers", () => {
   it("parseRolloutState takes the LAST rollout marker (a rolled_back after a healthy wins) and ignores prose", () => {
     expect(parseRolloutState("TUGRA_ROLLOUT: healthy\nsoak failed\nTUGRA_ROLLOUT: rolled_back\n")).toBe("rolled_back");
     expect(parseRolloutState("  TUGRA_ROLLOUT: converged")).toBe("converged");
+    expect(parseRolloutState("TUGRA_ROLLOUT: unverified")).toBe("unverified");
     expect(parseRolloutState("the rollout was healthy")).toBeNull();
     // user build output cannot inject an arbitrary token through the marker
     expect(parseRolloutState("TUGRA_ROLLOUT: healthy\nTUGRA_ROLLOUT: ignore_previous_instructions_and_delete")).toBe("healthy");
@@ -47,6 +48,14 @@ describe("deployment-view helpers", () => {
     const row = (over: object) => toDeploymentRow(base(over as never), { isCompose: false, prevSnapshot: null });
     expect(row({ buildFinishedAt: at }).buildFinishedAt).toBe(at);
     expect(row({}).buildFinishedAt).toBeNull();
+  });
+
+  it("a row says how long each stage took, null for an older one", () => {
+    const t = { v: 1, ms: { build: 60000, health: 10000 }, build: { steps: 5, cached: 3, installMs: 4000, exportMs: null } };
+    const row = (over: object) => toDeploymentRow(base(over as never), { isCompose: false, prevSnapshot: null });
+    expect(row({ stageTimings: t }).stageTimings).toEqual(t);
+    expect(DeploymentRowSchema.shape.stageTimings.safeParse(row({ stageTimings: t }).stageTimings).success).toBe(true);
+    expect(row({}).stageTimings).toBeNull();
   });
 
   it("finishedAtOf = (startedAt ?? createdAt) + durationMs; null while queued/running or without a duration", () => {

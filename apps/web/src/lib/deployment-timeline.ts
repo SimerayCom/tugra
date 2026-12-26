@@ -1,4 +1,4 @@
-import type { Deployment, DeploymentDetail } from "./types";
+import { DEPLOYMENT_STAGES, type Deployment, type DeploymentDetail, type DeploymentStage, type DeploymentStageTimings } from "./types";
 
 export type TimelineStepKey = "queued" | "started" | "built" | "finished";
 export type TimelineStepState = "done" | "active" | "pending" | "skipped";
@@ -22,6 +22,36 @@ export interface DeploymentTimeline {
   rolloutMs: number | null;
   /** From the moment it was asked for to the end (queue wait + run); null until both are known. */
   totalMs: number | null;
+}
+
+/** What the page says about the size of the built image; null = it was not measured, or in the older way whose meaning nobody knows afterwards. */
+export function imageSizeOf(d: Pick<Deployment, "imageBytes" | "imageContentBytes" | "imageEngine"> & Partial<Pick<DeploymentDetail, "imageBefore">>): {
+  unpacked: number;
+  /** Compressed, as a registry keeps it; null = not known. */
+  packed: number | null;
+  /** What it takes up on the server: a containerd store keeps the packed form next to the unpacked one. */
+  onDisk: number;
+  /** Why the size of the deployment before cannot simply be put next to this one. */
+  note: { key: "olderMeasure" } | { key: "dockerChanged"; from: string; to: string } | null;
+} | null {
+  if (!d.imageBytes || !d.imageEngine) return null;
+  const packed = d.imageContentBytes ?? null;
+  const before = d.imageBefore;
+  const note = !before || before.imageEngine === d.imageEngine ? null : before.imageEngine ? ({ key: "dockerChanged", from: engineName(before.imageEngine), to: engineName(d.imageEngine) } as const) : ({ key: "olderMeasure" } as const);
+  return { unpacked: d.imageBytes, packed, onDisk: d.imageBytes + (packed ?? 0), note };
+}
+
+/** `29.1.3/containerd` → `29.1.3 (containerd)`. */
+const engineName = (e: string): string => e.replace(/^(.*)\/(\w+)$/, "$1 ($2)");
+
+/** The measured stages in the order they run, each with its share of the longest one (at least 1, so a short stage still shows). */
+export function stageRows(t: DeploymentStageTimings | null | undefined): { stage: DeploymentStage; ms: number; percent: number }[] {
+  const rows = DEPLOYMENT_STAGES.flatMap((stage) => {
+    const ms = t?.ms?.[stage];
+    return typeof ms === "number" ? [{ stage, ms }] : [];
+  });
+  const longest = Math.max(1, ...rows.map((r) => r.ms));
+  return rows.map((r) => ({ ...r, percent: Math.max(1, Math.round((r.ms / longest) * 100)) }));
 }
 
 const TERMINAL = new Set(["SUCCESS", "FAILED", "CANCELLED"]);

@@ -3,21 +3,21 @@ import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "../../../../i18n/provider";
 import { ConfirmProvider } from "../../../../components/confirm";
-import { api } from "../../../../lib/api";
+import { api, ApiError } from "../../../../lib/api";
 import { subscribeToast, type ToastInput } from "../../../../lib/toast-bus";
 import type { VolumeBackupConfig } from "../../../../lib/types";
-import { VolumeBackupsCard } from "./app-detail-storage-cards";
+import { VolumeBackupsCard, VolumesCard } from "./app-detail-storage-cards";
 
 const cfg = (over: Partial<VolumeBackupConfig> = {}): VolumeBackupConfig => ({
   enabled: true, intervalHours: 12, cron: null, retention: 7, retentionDays: null, maxSizeGb: null, destinationId: null,
   destinationEncrypted: null, policies: [], usage: [{ pool: "app", usedBytes: "1048576", backupCount: 1, unknownSizeCount: 0, budgetGb: null, overBudget: false }], nextRun: null, ...over,
 });
-const show = () =>
+const show = (clustered?: boolean) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
       <I18nProvider>
         <ConfirmProvider>
-          <VolumeBackupsCard id="a1" volumes={[{ name: "data", path: "/data" }]} />
+          <VolumeBackupsCard id="a1" clustered={clustered} volumes={[{ name: "data", path: "/data" }]} />
         </ConfirmProvider>
       </I18nProvider>
     </QueryClientProvider>,
@@ -84,6 +84,14 @@ describe("VolumeBackupsCard (rebuilt on the shared policy components)", () => {
     (api.getVolumeBackupConfig as ReturnType<typeof vi.fn>).mockResolvedValue(cfg({ quiesce: "stop" }));
     show();
     await waitFor(() => expect((screen.getByLabelText("Stop the app while a volume is copied") as HTMLInputElement).checked).toBe(true));
+  });
+
+  it("a clustered app is not offered a stop for the copy, and a restore says to stop it first", async () => {
+    vi.spyOn(api, "listVolumeBackups").mockResolvedValue([{ id: "b1", volumeName: "data", status: "SUCCESS", filename: "f.tar", sizeBytes: "10", destinationId: null, destinationType: null, createdBy: "u", createdAt: "2026-11-15T00:00:00Z", completedAt: null, exitCode: 0, durationMs: 1, errorTail: null }] as never);
+    show(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+    expect(await screen.findByText(/Stop the app first/)).toBeTruthy();
+    expect(screen.queryByLabelText("Stop the app while a volume is copied")).toBeNull();
   });
 
   it("a config refetch (e.g. after a per-volume policy save) does NOT overwrite unsaved app-wide edits", async () => {
@@ -178,5 +186,23 @@ describe("VolumeBackupsCard (rebuilt on the shared policy components)", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Backup now" }));
       await waitFor(() => expect(toasts.map((x) => x.message)).toContain("Volume backup completed"));
     });
+  });
+});
+
+describe("VolumesCard", () => {
+  it("says when a volume of that name may be on another server, and saves only after a second press", async () => {
+    const save = vi.spyOn(api, "setAppVolumes").mockRejectedValueOnce(new ApiError(409, "raw", "data_left_behind", { server: "old-box" })).mockResolvedValue({ ok: true });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+        <I18nProvider>
+          <VolumesCard id="a1" volumes={[{ name: "data", path: "/data" }]} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/empty volumes.*old-box/);
+    expect(save).toHaveBeenLastCalledWith("a1", [{ name: "data", path: "/data" }], undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith("a1", [{ name: "data", path: "/data" }], { acknowledgeDataLeftBehind: true }));
   });
 });

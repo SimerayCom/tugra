@@ -1195,6 +1195,19 @@ describe("deploy-script", () => {
       expect(retries).toBeLessThan(SOAK_FAIL_THRESHOLD); // 1 < 3 → watch-only
     });
 
+    it("an app nothing was asked of is live but unverified, never healthy: rolling, with a soak, and recreate", () => {
+      const probe = { kind: "stableWait" } as const;
+      const scripts = [
+        buildRollingDeployScript(domained, "v2", { probe, ...gate }),
+        buildRollingDeployScript(domained, "v2", { probe, soak: { windowSec: 60, intervalSec: 5 }, ...gate }),
+        buildRecreateDeployScript(domained, "v2", { probe, ...gate }),
+      ];
+      for (const s of scripts) {
+        expect(s).toContain('echo "TUGRA_ROLLOUT: unverified"; exit 0');
+        expect(s).not.toContain("TUGRA_ROLLOUT: healthy");
+      }
+    });
+
     it("soak OFF (default) emits the BYTE-IDENTICAL pre-soak success block — no __prev / revert / exit 4", () => {
       const noSoak = buildRollingDeployScript(domained, "v2", { probe: httpProbe, ...gate });
       const explicitZero = buildRollingDeployScript(domained, "v2", { probe: httpProbe, soak: { windowSec: 0, intervalSec: 3 }, ...gate });
@@ -1365,7 +1378,7 @@ describe("deploy-script", () => {
     });
 
     it("on health-pass just keeps the new container (exit 0)", () => {
-      const s = buildRecreateDeployScript(hostPortApp, "v2", { prevVersion: "v1", probe: { kind: "stableWait" }, ...gate });
+      const s = buildRecreateDeployScript(hostPortApp, "v2", { prevVersion: "v1", probe: { kind: "native" }, ...gate });
       expect(s).toContain('if [ "$healthy" = 1 ]; then');
       expect(s).toContain('echo "TUGRA_ROLLOUT: healthy"; exit 0');
       // the gate runs under set +e so a failed probe doesn't abort the rollback logic
@@ -1676,6 +1689,14 @@ describe("deploy-script", () => {
       expect(order).not.toContain(-1);
       expect(order).toEqual([...order].sort((a, b) => a - b));
       expect(s).not.toContain("secret123");
+    });
+
+    it.each(["DOCKERFILE", "STATIC", "RAILPACK", "HEROKU", "NIXPACKS"] as const)("%s: the image is measured and the build said to be over once, before the push", (buildType) => {
+      const s = buildRunScript({ ...git, buildType, markNonce: nonce, registryPush: { tag: "push.io/a:v1", auth: { url: "push.io", user: "p", token: "other" } } } as AppSpec, "v1");
+      expect(s.split(`TUGRA_BUILD_DONE=${nonce}`)).toHaveLength(2);
+      const order = [`TUGRA_STEP=build:${nonce}`, "docker history --human=false", `TUGRA_BUILD_DONE=${nonce}`, `TUGRA_STEP=push:${nonce}`].map((x) => s.indexOf(x));
+      expect(order).not.toContain(-1);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
     });
 
     it("the build's own secrets do not share the login's folder", () => {

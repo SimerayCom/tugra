@@ -168,6 +168,13 @@ describe("DeployLogHub", () => {
     expect(hub.marks("nope")).toEqual({ buildPeakBytes: null, imageBytes: null });
   });
 
+  it("reads both sizes of the image and the Docker that measured them", () => {
+    const hub = new DeployLogHub();
+    hub.begin("a");
+    hub.push("a", "TUGRA_IMAGE_BYTES=1116000000\nTUGRA_IMAGE_CONTENT_BYTES=216000000\nTUGRA_IMAGE_ENGINE=29.1.3/containerd\nTUGRA_IMAGE_ENGINE=29 <b>/other\n");
+    expect(hub.marks("a")).toEqual({ buildPeakBytes: null, imageBytes: 1116000000, imageContentBytes: 216000000, imageEngine: "29.1.3/containerd" });
+  });
+
   it("ignores a marker that is only part of a longer line", () => {
     const hub = new DeployLogHub();
     hub.begin("a");
@@ -241,6 +248,27 @@ describe("DeployLogHub", () => {
     hub.begin("b"); // a stream with no nonce never says so
     hub.push("b", `TUGRA_USED_IMAGE=${NONCE}:private:acme/base\n`);
     expect(seen).toHaveLength(100);
+  });
+
+  it("measures the stages of a deploy however long its log gets", () => {
+    const NONCE = "0123456789abcdef0123456789abcdef";
+    const clock = jest.spyOn(Date, "now");
+    const hub = new DeployLogHub();
+    const at = (s: number, chunk: string) => {
+      clock.mockReturnValue(1_766_780_000_000 + s * 1000);
+      hub.push("a", chunk);
+    };
+    hub.begin("a", NONCE);
+    expect(hub.stages("a")).toBeNull();
+    at(0, `TUGRA_STEP=source:${NONCE}\nTUGRA_STEP=bui`);
+    at(3, `ld:${NONCE}:1766780003.5\n#4 [1/2] RUN npm ci\n`);
+    at(4, "#4 0.1 noise\n".repeat(20000)); // far beyond the 64 KiB that are kept
+    at(40, "#4 DONE 36.0s\n");
+    at(41, `TUGRA_STEP=start:${NONCE}\n`);
+    clock.mockReturnValue(1_766_780_050_000);
+    expect(hub.stages("a")).toEqual({ v: 1, ms: { source: 3000, build: 38000, start: 9000 }, build: { steps: 1, cached: 0, installMs: 36000, exportMs: null } });
+    expect(hub.stages("b")).toBeNull();
+    clock.mockRestore();
   });
 
   describe("the end of the stream", () => {

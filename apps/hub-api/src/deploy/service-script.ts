@@ -258,6 +258,19 @@ function placementUpdateBuild(svc: string, constraints: string[], placementPrefs
   ];
 }
 
+/** An update only adds mounts: a volume the app does not have any more leaves the service here, or the service would keep it without the pin to
+ *  the server that has it. The volume itself stays on its server. */
+function staleMountsUpdateBuild(q: string, mounts: { target: string }[]): string[] {
+  const keep = ['""', ...mounts.map((m) => shq(m.target))].join("|");
+  return [
+    `TUGRA_CUR_M=$(docker service inspect ${q} --format '{{range .Spec.TaskTemplate.ContainerSpec.Mounts}}{{.Target}}{{println}}{{end}}' 2>/dev/null || true)`,
+    `TUGRA_M_OLDIFS=$IFS`,
+    `IFS='\n'`,
+    `for TUGRA_X in $TUGRA_CUR_M; do case "$TUGRA_X" in ${keep}) ;; *) set -- "$@" --mount-rm "$TUGRA_X";; esac; done`,
+    `IFS=$TUGRA_M_OLDIFS`,
+  ];
+}
+
 /** The ingress of a cluster reads the SERVICE's labels. A proxy that also runs on the node reads the task's container, which has the labels of its
  *  image: this one keeps it away from whatever routes the image names. */
 const NO_IMAGE_ROUTES = (flag: string): string => `${flag} traefik.enable=false`;
@@ -314,7 +327,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
     `--restart-delay 5s`,
     `--restart-window 30s`,
     `--update-parallelism 1`,
-    `--update-order start-first`,
+    `--update-order ${mounts.length > 0 ? "stop-first" : "start-first"}`, // two tasks must never write to the same volume
     ...health,
     ...constraints.map((c) => `--constraint ${shq(c)}`),
     ...placementPrefs.map((p) => `--placement-pref ${shq(p)}`),
@@ -347,6 +360,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
     NO_IMAGE_ROUTES("--container-label-add"),
     ...customContainerLabelFlags(o.customLabels, "--container-label-add"),
     ...publish.map((p) => `--publish-add ${shq(p)}`),
+    ...(mounts.length > 0 ? [`--update-order stop-first`] : []),
     ...mounts.map((m) => `--mount-add ${shq(`type=volume,source=${m.source},destination=${m.target}`)}`),
     `"$@"`, // accumulated below: plaintext --env-add (classic), OR --env-rm scrub + --secret-* (secret), + placement
     ...(es
@@ -388,6 +402,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
         `  TUGRA_MODE=update`,
         ...secretUpdateBuild.map((s) => `  ${s}`),
         ...customLabelsUpdateBuild(o, q).map((s) => `  ${s}`),
+        ...staleMountsUpdateBuild(q, mounts).map((s) => `  ${s}`),
         ...placementUpdateBuild(o.serviceName, constraints, placementPrefs).map((s) => `  ${s}`),
         `  docker service update --detach ${updateFlags}`,
         `  TUGRA_RC=$?`,
@@ -407,6 +422,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
           `    TUGRA_MODE=update`,
           ...env!.updateBuild.map((s) => `    ${s}`),
           ...customLabelsUpdateBuild(o, q).map((s) => `    ${s}`),
+          ...staleMountsUpdateBuild(q, mounts).map((s) => `    ${s}`),
           ...placementUpdateBuild(o.serviceName, constraints, placementPrefs).map((s) => `    ${s}`),
           `    docker service update --detach ${updateFlags}`,
           `    TUGRA_RC=$?`,
@@ -416,6 +432,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
           `  TUGRA_MODE=update`,
           ...env!.updateBuild.map((s) => `  ${s}`),
           ...customLabelsUpdateBuild(o, q).map((s) => `  ${s}`),
+          ...staleMountsUpdateBuild(q, mounts).map((s) => `  ${s}`),
           ...placementUpdateBuild(o.serviceName, constraints, placementPrefs).map((s) => `  ${s}`),
           `  docker service update --detach ${updateFlags}`,
           `  TUGRA_RC=$?`,
@@ -467,9 +484,9 @@ export function buildServiceScaleScript(name: string, replicas: number, pollSec:
 }
 
 /** Force a rolling recreation of all tasks (restart) — async, so callers poll for convergence. */
-export function buildServiceRestartScript(name: string, replicas: number, pollSec: number): string {
+export function buildServiceRestartScript(name: string, replicas: number, pollSec: number, keepsData = false): string {
   // A --force update is an UPDATE rollout → the poll must use the UpdateStatus branch (TUGRA_MODE=update).
-  return ["set +e", "TUGRA_MODE=update", `docker service update --detach --force ${shq(name)}`, pollFragment(name, replicas, pollSec)].join("\n");
+  return ["set +e", "TUGRA_MODE=update", `docker service update --detach --force${keepsData ? " --update-order stop-first" : ""} ${shq(name)}`, pollFragment(name, replicas, pollSec)].join("\n");
 }
 
 /** Remove the service cluster-wide (Swarm tears down every task immediately) AND prune every version of its

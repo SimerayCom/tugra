@@ -1,5 +1,6 @@
 import { INestApplication, RequestMethod } from "@nestjs/common";
 import { jobPingBody } from "./monitors/job-ping-body";
+import { otlpBody } from "./observe/otlp-body";
 
 /**
  * Apply the runtime routing config shared by the real bootstrap (main.ts) AND route-level tests.
@@ -18,6 +19,7 @@ import { jobPingBody } from "./monitors/job-ping-body";
  */
 export function configureApp(app: INestApplication): void {
   app.use(jobPingBody); // a job may send its whole output with a ping: keep the end of it, never refuse it for its size
+  app.use(otlpBody); // OpenTelemetry data: the route checks the sender before it reads the body
   app.setGlobalPrefix("api/v1", {
     exclude: [
       { path: "health", method: RequestMethod.GET },
@@ -31,6 +33,7 @@ export function configureApp(app: INestApplication): void {
       { path: "webhooks/heartbeat/:token", method: RequestMethod.POST },
       { path: "webhooks/heartbeat/:token/fail", method: RequestMethod.GET },
       { path: "webhooks/heartbeat/:token/fail", method: RequestMethod.POST },
+      { path: "webhooks/otlp/v1/:signal", method: RequestMethod.POST }, // OpenTelemetry data of the apps
       { path: "auth/oauth/github", method: RequestMethod.GET }, // OAuth start
       { path: "auth/oauth/github/callback", method: RequestMethod.GET },
       { path: "auth/oidc", method: RequestMethod.GET }, // OIDC sign-in start

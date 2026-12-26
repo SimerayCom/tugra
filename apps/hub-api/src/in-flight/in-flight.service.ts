@@ -5,6 +5,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TERMINAL_RUN_STATUSES } from "../migration-runs/core/run-contract";
 import { isRestore, type InFlightItem } from "./in-flight.dto";
 import { InFlightRegistry } from "./in-flight.registry";
+import { dataServerOf } from "../volume-backups/data-server";
 import { hasOpenCertOrder, isSourceGone, isUnreadStale } from "../coolify-inplace/source-note";
 
 /** Takeover states in which the hub or the agent is acting on the box, or Tugra's proxy owns the ports but Coolify's certificates are not replaced yet. PLANNED (nothing started), VERIFIED (settled) and the ended ones are not in flight. */
@@ -160,7 +161,7 @@ export class InFlightService {
       }),
       p.backup.findMany({ where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, databaseId: true, createdAt: true, database: { select: { name: true, serverId: true, teamId: true } } } }),
       p.baseBackup.findMany({ where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, createdAt: true, database: { select: { name: true, serverId: true, teamId: true } } } }),
-      p.volumeBackup.findMany({ where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, createdAt: true, volumeName: true, app: { select: { name: true, serverId: true, teamId: true } } } }),
+      p.volumeBackup.findMany({ where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, createdAt: true, volumeName: true, app: { select: { name: true, serverId: true, clusterId: true, constraintServerId: true, teamId: true } } } }),
       p.hubBackup.findMany({ where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.runner) } }, select: { id: true, createdAt: true } }),
       p.restore.findMany({
         where: { status: { in: [...RUN_ACTIVE] }, createdAt: { gt: ago(now, ORPHAN_MS.pitr) } },
@@ -299,7 +300,7 @@ export class InFlightService {
       items.push({ kind: "backup", id: b.id, label: b.database.name, serverIds: [b.database.serverId], teamId: b.database.teamId, since: iso(null, b.createdAt) });
     }
     for (const b of volBackups) {
-      items.push({ kind: "backup", id: b.id, label: `${b.app.name}:${b.volumeName}`, serverIds: [b.app.serverId], teamId: b.app.teamId, since: iso(null, b.createdAt) });
+      items.push({ kind: "backup", id: b.id, label: `${b.app.name}:${b.volumeName}`, serverIds: [dataServerOf(b.app) ?? b.app.serverId], teamId: b.app.teamId, since: iso(null, b.createdAt) });
     }
     for (const b of hubBackups) {
       items.push({ kind: "backup", id: b.id, label: "hub", serverIds: [], teamId: null, since: iso(null, b.createdAt) });

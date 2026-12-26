@@ -16,6 +16,7 @@ import { TextInput } from "../../../../components/form";
 import { useConfirm } from "../../../../components/confirm";
 import { useToast } from "../../../../components/toast";
 import { BulkRunModal } from "../../../../components/bulk-run-modal";
+import { NodeDrainPanel } from "../../../../components/node-drain-panel";
 import { NodeLabelsEditor } from "../../../../components/node-labels-editor";
 import type { ClusterDetail, SwarmStatus, SwarmView } from "../../../../lib/types";
 import { statusLabel } from "../../../../lib/status";
@@ -73,16 +74,15 @@ export default function ClusterDetailPage() {
     onError: (e) => toast(e instanceof Error ? e.message : t("clusters.swarmActionFailed"), "error"),
   });
 
-  // Per-node in-flight set (not a single id) so removing node B doesn't visually re-enable node A's button.
-  const [removingIds, setRemovingIds] = useState<Set<string>>(new Set());
-  const leaveNode = useMutation({
-    mutationFn: (sid: string) => api.leaveSwarmNode(id, sid),
-    onSuccess: (_r, sid) => { invalidateSwarm(); toast(t("clusters.removeNodeDone", { name: swarm?.nodes.find((x) => x.serverId === sid)?.name ?? "" }), "success"); },
-    onError: (e) => toast(e instanceof Error ? e.message : t("clusters.removeNodeFailed"), "error"),
+  // One node at a time shows what draining or removing it does; the panel holds the button that does it.
+  const [emptying, setEmptying] = useState<{ serverId: string; action: "drain" | "remove" } | null>(null);
+  const activate = useMutation({
+    mutationFn: (n: { serverId: string; name: string }) => api.activateNode(id, n.serverId),
+    onSuccess: (_r, n) => { invalidateSwarm(); toast(t("clusters.activateDone", { name: n.name }), "success"); },
+    onError: (e) => toast(e instanceof Error ? e.message : t("clusters.activateFailed"), "error"),
   });
 
-  // Per-manager in-flight set for demote — kept separate from removingIds (worker removal) since a manager row
-  // and a worker row can be acted on independently.
+  // Per-manager in-flight set for demote — two manager rows can be acted on independently.
   const [demotingIds, setDemotingIds] = useState<Set<string>>(new Set());
   const demote = useMutation({
     mutationFn: (v: { serverId: string; ack?: boolean }) =>
@@ -304,25 +304,51 @@ export default function ClusterDetailPage() {
                       {demotingIds.has(n.serverId) ? t("clusters.demotingManager") : t("clusters.demoteManager")}
                     </Btn>
                   )}
+                  {liveNode?.availability === "drain" && (
+                    <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-am)", border: "1px solid var(--c-am)", borderRadius: 999, padding: "1px 7px" }}>{t("clusters.drained")}</span>
+                  )}
+                  {cluster.canWrite && n.swarmRole && liveNode && (liveNode.availability === "drain" ? (
+                    <Btn
+                      variant="ghost"
+                      style={{ fontSize: 11, padding: "4px 8px" }}
+                      loading={activate.isPending && activate.variables?.serverId === n.serverId}
+                      disabled={activate.isPending}
+                      onClick={() => activate.mutate({ serverId: n.serverId, name: n.name })}
+                    >
+                      {t("clusters.activateNode")}
+                    </Btn>
+                  ) : (
+                    <Btn
+                      variant="ghost"
+                      style={{ fontSize: 11, padding: "4px 8px" }}
+                      disabled={emptying?.serverId === n.serverId}
+                      onClick={() => setEmptying({ serverId: n.serverId, action: "drain" })}
+                    >
+                      {t("clusters.drainOpen")}
+                    </Btn>
+                  ))}
                   {cluster.canWrite && n.swarmRole === "WORKER" && (
                     <Btn
-                      variant="danger"
+                      variant="dangerGhost"
                       style={{ fontSize: 11, padding: "4px 8px" }}
-                      disabled={removingIds.has(n.serverId)}
-                      loading={removingIds.has(n.serverId)}
-                      onClick={async () => {
-                        if (await confirm({ body: t("clusters.removeNodeConfirm", { name: n.name }), danger: true })) {
-                          setRemovingIds((prev) => new Set(prev).add(n.serverId));
-                          leaveNode.mutate(n.serverId, {
-                            onSettled: () => setRemovingIds((prev) => { const next = new Set(prev); next.delete(n.serverId); return next; }),
-                          });
-                        }
-                      }}
+                      disabled={emptying?.serverId === n.serverId}
+                      onClick={() => setEmptying({ serverId: n.serverId, action: "remove" })}
                     >
-                      {removingIds.has(n.serverId) ? t("clusters.removingNode") : t("clusters.removeNode")}
+                      {t("clusters.removeOpen")}
                     </Btn>
                   )}
                   {cluster.canWrite && liveNode && <NodeLabelsEditor clusterId={id} nodeId={liveNode.id} labels={liveNode.labels} />}
+                  {cluster.canWrite && emptying?.serverId === n.serverId && (
+                    <NodeDrainPanel
+                      key={emptying.action}
+                      clusterId={id}
+                      serverId={n.serverId}
+                      name={n.name}
+                      action={emptying.action}
+                      onClose={() => setEmptying(null)}
+                      onDone={() => { setEmptying(null); invalidateSwarm(); }}
+                    />
+                  )}
                 </div>
                 );
               })}

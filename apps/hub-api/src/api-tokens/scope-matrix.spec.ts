@@ -11,6 +11,8 @@ import { ServersController } from "../servers/servers.controller";
 import { TestProfilesController, TestRunsController, TestWorkersController } from "../test-runs/test-runs.controller";
 import { ApplicationsController } from "../applications/applications.controller";
 import { DomainDiagnosisController } from "../dns/domain-diagnosis.controller";
+import { ClustersController } from "../clusters/clusters.controller";
+import { ObserveController } from "../observe/observe.controller";
 
 /**
  * The token-scope matrix of the routes that run code on a host, destroy data, spend money or hand out a secret. A personal access token
@@ -38,8 +40,17 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["compose file", ApplicationsController, "setComposeFile", ["deploy"]],
   ["build source", ApplicationsController, "setSource", ["deploy"]],
   ["host bind mounts", ApplicationsController, "setHostMounts", ["deploy"]],
+  ["cluster and replicas (leaving a cluster takes the service down)", ApplicationsController, "setClusterConfig", ["deploy"]],
+  ["empty a swarm node", ClustersController, "drainNode", ["deploy"]],
   ["read-only root file system (how the container runs)", ApplicationsController, "setReadOnlyRootfs", ["deploy"]],
   ["TUGRA_PROXY_CIDR (the container's environment at the next deploy)", ApplicationsController, "setProxyCidrEnv", ["deploy"]],
+  ["collect OpenTelemetry data (the container's environment at the next deploy)", ObserveController, "update", ["deploy"]],
+  ["a new sending token for OpenTelemetry data", ObserveController, "rotate", ["deploy"]],
+  ["the sending token for OpenTelemetry data", ObserveController, "env", ["read:secrets"]],
+  ["traces of an app (masked when stored)", ObserveController, "traces", ["read:logs"]],
+  ["one trace of an app (masked when stored)", ObserveController, "trace", ["read:logs"]],
+  ["OpenTelemetry logs of an app (masked when stored)", ObserveController, "logs", ["read:logs"]],
+  ["metrics of an app", ObserveController, "metrics", ["read:logs"]],
   ["stored logs (masked unless the token reads secrets)", ApplicationsController, "appLogHistory", ["read:logs"]],
   ["container logs (masked unless the token reads secrets)", ApplicationsController, "appLogs", ["read:logs"]],
   ["deployment list with its logs (masked unless the token reads secrets)", ApplicationsController, "deployments", ["read:logs"]],

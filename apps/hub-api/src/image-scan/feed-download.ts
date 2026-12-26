@@ -15,7 +15,7 @@ export class FeedDownloadError extends Error {
   }
 }
 
-/** Debian's file is about 95 MB (December 2026). */
+/** npm's file is about 226 MB, Debian's 95 MB (December 2026). */
 const MAX_BYTES = 512 * 1024 * 1024;
 const DEADLINE_MS = 15 * 60_000;
 const IDLE_MS = 60_000;

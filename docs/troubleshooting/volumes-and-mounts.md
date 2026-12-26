@@ -83,10 +83,55 @@ to them at runtime, those writes are lost on the next deploy unless that path is
 
 ### Clusters (Swarm)
 
-A named volume is node-local. When an app that has volumes is put on a cluster, Tugra **hard-pins it to the
-cluster's swarm manager** and requires `replicas = 1`, so the single replica always lands on its data
-(`setClusterConfig` / `setVolumes`, `applications.service.ts`). Adding a volume to a clustered app with
-`replicas > 1` is rejected: lower replicas to 1 first. Removing all volumes does not automatically unpin it.
+A named volume is on one server's disk, and Swarm does not move it. An app that has volumes therefore runs as
+**one replica on the server that has its data**:
+
+- Put on a cluster, it stays on the server it runs on now, when that server is a node of the swarm. An app that
+  has no volumes there yet starts on the manager. Its own container stops before the service starts, so the two never write
+  to the same volume; if the service does not come up, that container runs again.
+- When its data is on a server outside the cluster, the change is refused (`409`, `data_left_behind`) instead of
+  starting on an empty volume. Add that server to the cluster first, or accept it: the panel asks, the API takes
+  `acknowledgeDataLeftBehind: true`. The data stays where it is. The same check runs when an app leaves a cluster.
+- Leaving a cluster removes the app's service first. The app is then stopped until you deploy it again. When the
+  service or its last task cannot be confirmed gone, the app stays in the cluster (`409`, `service_not_removed`); a cluster that is lost for good can be left
+  with `acknowledgeServiceMayRun: true`.
+- A deploy fails with the reason when the server that has the data is not in the cluster any more, or cannot be told
+  apart. An app from before Tugra recorded that server stays on the node it runs on now; when it ran on others before,
+  the deployment log says so, because older data can still be there.
+- Adding a volume to a clustered app with `replicas > 1` is rejected: lower replicas to 1 first. Removing a volume
+  from the app takes it off the service at the next deploy; the volume stays on its server. Removing all volumes
+  does not automatically unpin the app. When a volume of the same name is added again, Tugra asks the servers of the cluster
+  which one has it and keeps the app there. If a server outside the cluster has it, if several have it, or if a server does
+  not answer, the change is refused (`409`, `data_left_behind`) until you accept it.
+- Folders of the server (host mounts, `-v` or `--mount` in the Docker options) are not mounted in a cluster. An app
+  that uses them cannot be added to one; move that data to a volume first.
+
+### Taking a node out for maintenance
+
+*Drain* on the cluster page empties one node: its services start on the other nodes, and no new one comes until you
+return it to service. Before anything happens Tugra lists every service on the node and what happens to it:
+
+| Shown as | What happens |
+|---|---|
+| moves | Starts on another node. It keeps nothing on this one. |
+| waits | Its data is on this server. It stops, and starts again by itself when the node is back. |
+| starts without its data | Its volume or writable host folder is here, but nothing is known to keep it here. For an app of Tugra the drain is refused: deploy the app again first, which keeps it on this server. For a service Tugra did not create, you have to accept it. |
+| stops | No other node is known to fit its placement rules, or there is no other node. |
+| runs on every node | Its task on this node stops, the others go on. |
+
+A service whose volume uses another driver or driver options (a network share) counts as keeping nothing here. A volume
+that was created by hand as a network share cannot be told from a local one, and is listed as data on this server.
+
+Removing a node from the cluster shows the same list, and the apps whose data is on that server: they cannot start in
+the cluster until the server is back in it. Their volumes are not deleted.
+
+Over the API: `GET /clusters/{id}/swarm/nodes/{serverId}/drain` gives the list and a `confirm` value. Send it with
+`POST …/drain`, or as a query parameter with `DELETE …/nodes/{serverId}`; add `acknowledgeImpact` when
+`needsAcknowledgement` says so. A list that changed in the meantime is refused with `409` and the new list.
+`POST …/activate` returns the node to service.
+
+Volumes are not copied between the nodes of a cluster. To move an app with its data to another server, take it out of
+the cluster (its data must be on the app's own server) and use *Move to another server*.
 
 ## Compose apps
 
@@ -139,5 +184,5 @@ If you hit one of these, convert the mount to a named volume.
 1. Is the path the app writes to listed under the app's volumes? If not, add it.
 2. Did you redeploy after changing volumes? The list applies on the next deploy.
 3. Is it a Compose app? Use named volumes; know that deleting the app deletes them.
-4. On a cluster? Expect a single replica pinned to the manager.
+4. On a cluster? Expect a single replica on the server that has its data.
 5. Before deleting an app or migrating, run a volume backup (stop the app first if it holds a database or SQLite file — a volume backup of a running app is not guaranteed consistent).

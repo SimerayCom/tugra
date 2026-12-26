@@ -71,7 +71,7 @@ describe("summarizeDeployLog", () => {
 
   it("strips the step, cause and measurement markers, and leaves a build's own words alone", () => {
     const n = "0123456789abcdef0123456789abcdef";
-    const raw = [`TUGRA_STEP=build:${n}`, "compiling", `TUGRA_BUILD_PEAK=${n}:123`, `TUGRA_FAILURE=port_problem:${n}`, `TUGRA_EVIDENCE=missing_env:${n}`, `TUGRA_USED_IMAGE=${n}:private:ghcr.io/acme/base`, "see TUGRA_STEP=build in the docs"].join("\n");
+    const raw = [`TUGRA_STEP=build:${n}:1766780000.123456`, `TUGRA_STAGE=soak:${n}:1766780000`, "compiling", "TUGRA_IMAGE_BYTES=5", "TUGRA_IMAGE_CONTENT_BYTES=3", "TUGRA_IMAGE_ENGINE=29.1.3/containerd", `TUGRA_BUILD_PEAK=${n}:123`, `TUGRA_FAILURE=port_problem:${n}`, `TUGRA_EVIDENCE=missing_env:${n}`, `TUGRA_USED_IMAGE=${n}:private:ghcr.io/acme/base`, "see TUGRA_STEP=build in the docs"].join("\n");
     expect(summarizeDeployLog(raw).body).toBe("compiling\nsee TUGRA_STEP=build in the docs");
   });
 

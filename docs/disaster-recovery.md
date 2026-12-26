@@ -4,6 +4,8 @@ Tugra backs up your **apps and databases** (scheduled backups, offsite S3, volum
 about the **control plane itself** — the Tugra hub's own state: how to move it to a new host, and how to
 keep a recovery copy if the host running the hub dies.
 
+To keep the panel up when that host fails, see [several hub copies](high-availability.md).
+
 ## What's at risk
 
 The hub stores everything in one Docker volume plus the repo-root `.env`:
@@ -197,10 +199,17 @@ unless you pass `?discardBackups=true`. The "server disk" default (no destinatio
   after, even when the copy fails (API `quiesce: "stop"`; database dumps are not affected). With **Start it again before the
   upload** as well (API `quiesce: "snapshot"`) the volume is copied on the server's own disk first and the backup is uploaded from
   that copy, so the app is down for a local copy only. It needs free space for one more copy of the volume and 1 GB beside it (for two when the backup is kept on this server); without
-  it the backup fails before the app is stopped. A compose app's named volumes are backed up the same way (never an `external: true`
+  it the backup fails before the app is stopped. An app in a cluster is always copied while it runs, because Swarm replaces a stopped
+  task at once. A compose app's named volumes are backed up the same way (never an `external: true`
   volume). For a database inside a compose stack, add a **database dump** on the app's volume backups card: a
   dump command run in the service's container (templates for PostgreSQL, MySQL, MariaDB and MongoDB read the
   credentials from the container's own environment) and a restore command that reads the dump on its standard
   input. Dumps are stored, encrypted, kept and restored like the volume backups.
+- Volume backups and restores of an app in a cluster run on the server that holds its data. When that server is not
+  recorded yet, deploy the app once. A restore over a volume that the app is running on in a cluster is refused (`409`,
+  `volume_in_use`): stop the app first.
+- A volume backup fails instead of saving nothing when the server does not have the volume, or when the volume is empty
+  although earlier backups of it have files. The earlier backups of that volume are then kept, whatever the retention
+  says, until a backup of it works again. If the volume is meant to be empty, delete those earlier backups.
 - A managed-Postgres deployment (external `DATABASE_URL`) shifts hub DR to your database provider's backups;
   the `.env` caveat still applies, and the volume-move path does not apply (there is no local `tugra_pg`).

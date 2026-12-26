@@ -4,6 +4,7 @@ import Redis from "ioredis";
 import { Queue, Worker, type ConnectionOptions, type Processor, type WorkerOptions } from "bullmq";
 import { redisConnectionOptions } from "../common/redis-connection";
 import { DEFAULT_JOB_OPTIONS } from "../common/queue-options";
+import { leaderFence } from "../ha/leader-fence";
 
 /** Don't repeat the same connection error more than once per this many ms per queue (a Redis outage would otherwise
  *  log once per socket per second). */
@@ -62,7 +63,10 @@ export class QueueHubService implements OnModuleDestroy {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- job payloads are typed by each caller, like BullMQ's own default
   worker<T = any>(name: string, processor: Processor<T>, opts: Omit<WorkerOptions, "connection"> = {}): Worker<T> {
-    const w = new Worker<T>(name, processor, { ...opts, connection: this.bull() });
+    // A job must not start in a hub copy that lost its lease (always open when the hub runs alone). It stays unanswered, not failed: the
+    // process ends, and the queue gives the job to the copy that took over.
+    const guarded: Processor<T> = (...args) => (leaderFence.open() ? processor(...args) : new Promise(() => undefined));
+    const w = new Worker<T>(name, guarded, { ...opts, connection: this.bull() });
     w.on("error", (err) => this.logError(name, err));
     this.workers.add(w as Worker);
     return w;

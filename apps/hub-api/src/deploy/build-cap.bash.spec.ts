@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILD_SLICE, buildCgroupName, stableCgroupName, buildFailedTail, buildGuardHostScript, buildGuardSteps, buildMeasureSteps, buildMemoryHostScript, buildPeakHostScript, parseBuildPeak, parseFailureEvidence, parseFailureInfo, parseFailureReason, parseImageBytes, withFailureNote } from "./build-cap";
+import { BUILD_SLICE, buildCgroupName, stableCgroupName, buildFailedTail, buildGuardHostScript, buildGuardSteps, buildMeasureSteps, buildMemoryHostScript, buildPeakHostScript, parseBuildPeak, parseFailureEvidence, parseFailureInfo, parseFailureReason, parseImageBytes, parseImageMeasure, withFailureNote } from "./build-cap";
 import { buildRunScript, type AppSpec } from "./deploy-script";
 
 const bashAvailable = spawnSync("bash", ["-c", "echo ok"]).stdout?.toString().trim() === "ok";
@@ -26,6 +26,8 @@ d("build guard (real bash + stub docker)", () => {
         'if [ "$1" = builder ] || [ "$1" = image ] && [ "$2" = prune ]; then echo "$*" >> "$LOG"; exit 0; fi',
         'if [ "$1" = builder ]; then echo "$*" >> "$LOG"; exit 0; fi',
         'if [ "$1" = image ] && [ "$2" = inspect ]; then echo "${IMGSIZE:-}"; exit 0; fi',
+        'if [ "$1" = history ]; then [ -n "$LAYERS" ] || exit 1; echo "$LAYERS" | tr " " "\\n"; exit 0; fi',
+        'if [ "$1" = info ]; then [ -n "$ENGINE" ] || exit 1; echo "$ENGINE"; exit 0; fi',
         "exit 0",
       ].join("\n"),
     );
@@ -84,10 +86,25 @@ d("build guard (real bash + stub docker)", () => {
   });
 
   it("prints the build's peak memory and the image size after the build", () => {
-    const r = run({ DRUNS: `${ok(50 * GIB)};TUGRA_PEAK 2147483648`, IMGSIZE: "734003200" }, 5 * GIB, buildMeasureSteps("tugra_a:v1"));
+    const r = run({ DRUNS: `${ok(50 * GIB)};TUGRA_PEAK 2147483648`, LAYERS: "700000000 0 34003200" }, 5 * GIB, buildMeasureSteps("tugra_a:v1"));
     expect(r.code).toBe(0);
     expect(parseBuildPeak(r.out)).toBe(2147483648);
     expect(parseImageBytes(r.out)).toBe(734003200);
+  });
+
+  it("the same image has the same size in both image stores, though docker's own .Size differs", () => {
+    const measure = (env: Record<string, string>) => {
+      const r = run({ DRUNS: ok(50 * GIB), ...env }, 5 * GIB, buildMeasureSteps("tugra_a:v1"));
+      expect(r.code).toBe(0);
+      return parseImageMeasure(r.out);
+    };
+    const layers = { LAYERS: "1000000000 0 116000000" };
+    expect(measure({ ...layers, IMGSIZE: "1116000000", ENGINE: '28.5.2 [["Backing Filesystem","extfs"]]' })).toEqual({ imageBytes: 1116000000, imageContentBytes: null, imageEngine: "28.5.2/classic" });
+    expect(measure({ ...layers, IMGSIZE: "216000000", ENGINE: '29.1.3 [["driver-type","io.containerd.snapshotter.v1"]]' })).toEqual({ imageBytes: 1116000000, imageContentBytes: 216000000, imageEngine: "29.1.3/containerd" });
+    // a "packed" size that is not smaller is not one
+    expect(measure({ ...layers, IMGSIZE: "1332000000", ENGINE: '29.1.3 [["driver-type","io.containerd.snapshotter.v1"]]' }).imageContentBytes).toBeNull();
+    // docker does not answer: nothing is measured and the deploy goes on
+    expect(measure({})).toEqual({ imageBytes: null, imageContentBytes: null, imageEngine: null });
   });
 
   it("says the build is over, with the deploy's nonce, once the image is built (and not without a nonce)", () => {
