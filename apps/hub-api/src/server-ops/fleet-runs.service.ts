@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { planTargets } from "../bulk/bulk.service";
+import { maskSecretAssignments } from "../applications/deployment-log-mask";
 import { CleanupService } from "./cleanup.service";
 import { FleetJobsService, type FleetJob } from "./fleet-jobs.service";
 import { ServerScanService } from "./server-scan.service";
@@ -46,7 +47,7 @@ export class FleetRunsService {
       limit: 1,
       run: async (_id, line): Promise<{ reclaimed: string; error?: string }> => {
         const r = await run(line.log);
-        return { reclaimed: r.reclaimed, ...(r.ok ? {} : { error: r.output.slice(-500) || "the cleanup failed" }) };
+        return { reclaimed: r.reclaimed, ...(r.ok ? {} : { error: maskSecretAssignments(r.output).slice(-500) || "the cleanup failed" }) };
       },
       failed: (r) => !!r.error,
     });
