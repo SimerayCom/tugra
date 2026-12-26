@@ -1,6 +1,9 @@
 import { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { AppModule } from "../src/app.module";
+import { AppMovesService } from "../src/app-moves/app-moves.service";
+import { ApplicationsService } from "../src/applications/applications.service";
+import { DatabasesService } from "../src/databases/databases.service";
 import { AgentOfflineException } from "../src/agent-gateway/agent-offline.exception";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { ServersService } from "../src/servers/servers.service";
@@ -76,7 +79,7 @@ describe("test runs (e2e)", () => {
     const user = await prisma.user.create({ data: { email: `${name}-${tag}@tugra.test`, password: "x", name } });
     const team = await prisma.team.create({ data: { name: `${name}-${tag}`, memberships: { create: { userId: user.id, role: "OWNER" } } } });
     const server = await prisma.server.create({ data: { name: `${name}-${tag}`, teamId: team.id, enrollToken: `${name}-${tag}`, capabilities: ["deploy", "tests"] } });
-    await tests.saveWorker(user.id, server.id, { enabled: true, cpuMilli: 4000, memMb: 4096, maxRuns: 2 });
+    await tests.saveWorker(user.id, server.id, { enabled: true, cpuMilli: 4000, memMb: 4096, maxRuns: 2, besideApps: false });
     const profile = await tests.createProfile(user.id, { teamId: team.id, projectId: null, name: "unit", image: "ghcr.io/acme/tests", os: "linux", arch: null, command: ["npm", "test"], cpuMilli: 1000, memMb: 512, scratchMb: 64, pids: 128, timeoutSec: 600, priority: "gate" });
     return { user: user.id, team: team.id, server: server.id, profile: profile.id };
   };
@@ -100,7 +103,7 @@ describe("test runs (e2e)", () => {
   });
   beforeEach(async () => {
     await prisma.testRun.deleteMany({ where: { teamId: { in: [ann.team, bob.team] } } });
-    await prisma.testWorker.updateMany({ where: { serverId: { in: [ann.server, bob.server] } }, data: { quarantinedAt: null, quarantineReason: null, maxRuns: 2, cpuMilli: 4000, memMb: 4096 } });
+    await prisma.testWorker.updateMany({ where: { serverId: { in: [ann.server, bob.server] } }, data: { quarantinedAt: null, quarantineReason: null, maxRuns: 2, cpuMilli: 4000, memMb: 4096, enabled: true, besideApps: false } });
     await tests.setEnabled(ann.user, true);
     engine["since"] = 0; // this hub has been up all along; restarted() has not
     Object.assign(worker, { containers: new Map(), started: [], down: false, stuck: false, refuse: null, busy: null, most: new Map() });
@@ -327,7 +330,7 @@ describe("test runs (e2e)", () => {
       };
       const holder = await as("arm64");
       await engine.tick();
-      await tests.saveWorker(ann.user, extra.id, { enabled: true, cpuMilli: 4000, memMb: 4096, maxRuns: 2 });
+      await tests.saveWorker(ann.user, extra.id, { enabled: true, cpuMilli: 4000, memMb: 4096, maxRuns: 2, besideApps: false });
       const old = await as("arm64");
       await prisma.testRun.update({ where: { id: old }, data: { createdAt: long(11 * 60_000) } });
       const [amd, any, arm] = [await as("amd64"), await as(null), await as("arm64")];
@@ -525,7 +528,7 @@ describe("test runs (e2e)", () => {
     it("a server deleted in the middle of a run ends the run", async () => {
       const extra = await prisma.server.create({ data: { name: `gone-${tag}`, teamId: ann.team, enrollToken: `gone-${tag}`, capabilities: ["tests"] } });
       await prisma.testWorker.update({ where: { serverId: ann.server }, data: { enabled: false } });
-      await tests.saveWorker(ann.user, extra.id, { enabled: true, cpuMilli: 4000, memMb: 4096, maxRuns: 1 });
+      await tests.saveWorker(ann.user, extra.id, { enabled: true, cpuMilli: 4000, memMb: 4096, maxRuns: 1, besideApps: false });
       const r = await submit(ann);
       await engine.tick();
       expect((await row(r.id)).leases[0].serverId).toBe(extra.id);
@@ -597,7 +600,7 @@ describe("test runs (e2e)", () => {
       await expect(tests.submit(bob.user, input(ann))).rejects.toMatchObject(gone);
       await expect(tests.plan(bob.user, input(ann))).rejects.toMatchObject(gone);
       await expect(tests.deleteProfile(bob.user, ann.profile)).rejects.toMatchObject(gone);
-      await expect(tests.saveWorker(bob.user, ann.server, { enabled: true, cpuMilli: 1000, memMb: 512, maxRuns: 1 })).rejects.toMatchObject(gone);
+      await expect(tests.saveWorker(bob.user, ann.server, { enabled: true, cpuMilli: 1000, memMb: 512, maxRuns: 1, besideApps: false })).rejects.toMatchObject(gone);
       await expect(tests.list(bob.user, { teamId: ann.team, limit: 30 })).rejects.toMatchObject({ status: 403 });
       expect((await tests.list(bob.user, { limit: 30 })).runs).toEqual([]);
       expect((await tests.workers(bob.user)).map((w) => w.serverId)).toEqual([bob.server]);
@@ -664,6 +667,77 @@ describe("test runs (e2e)", () => {
       await prisma.testRun.update({ where: { id: r.id }, data: { projectId: project.id } });
       expect((await tests.list(user.id, { limit: 30 })).runs.map((x) => x.id)).toEqual([r.id]);
       await prisma.user.delete({ where: { id: user.id } });
+    });
+  });
+
+  describe("a server opened to tests is for tests only", () => {
+    const open = { enabled: true, cpuMilli: 4000, memMb: 4096, maxRuns: 2, besideApps: false };
+    let environmentId: string;
+    beforeAll(async () => {
+      environmentId = (await prisma.project.create({ data: { name: `role-${tag}`, teamId: ann.team, environments: { create: { name: "production" } } }, include: { environments: true } })).environments[0].id;
+    });
+    const appOn = (serverId: string) => prisma.application.create({ data: { name: `shop-${++n}`, source: "IMAGE", image: "nginx", teamId: ann.team, serverId, environmentId, env: {}, volumes: [] } });
+    const container = (s: Side, containerName: string, status = "running") => prisma.containerState.create({ data: { serverId: s.server, containerName, containerId: containerName, status } });
+    const clear = async () => {
+      await prisma.application.deleteMany({ where: { serverId: ann.server } });
+      await prisma.database.deleteMany({ where: { serverId: ann.server } });
+      await prisma.containerState.deleteMany({ where: { serverId: ann.server } });
+      await prisma.server.update({ where: { id: ann.server }, data: { swarmRole: null } });
+    };
+    afterEach(clear);
+
+    it("it is not opened while anything else lives there, unless a person allows it; closing it is always possible", async () => {
+      const refused = { response: { code: "TEST_WORKER_HOSTS_APPS" } };
+      const things: (() => Promise<unknown>)[] = [
+        () => appOn(ann.server),
+        () => prisma.database.create({ data: { name: `db-${tag}`, engine: "POSTGRES", version: "16", image: "postgres:16", port: 5432, credentials: "x", teamId: ann.team, serverId: ann.server, environmentId } }),
+        () => container(ann, "coolify"),
+        () => container(ann, "tugra-hub-api-1"),
+        () => prisma.server.update({ where: { id: ann.server }, data: { swarmRole: "WORKER" } }),
+      ];
+      for (const put of things) {
+        await put();
+        await expect(tests.saveWorker(ann.user, ann.server, open)).rejects.toMatchObject(refused);
+        expect(await tests.saveWorker(ann.user, ann.server, { ...open, besideApps: true })).toMatchObject({ besideApps: true, wait: null });
+        expect(await tests.saveWorker(ann.user, ann.server, { ...open, enabled: false })).toMatchObject({ enabled: false });
+        await clear();
+      }
+      // what Tugra itself puts on a server, and what does not run, is no reason
+      for (const name of ["tugra-agent", "tugra-proxy", "tugra-updater"]) await container(ann, name);
+      await container(ann, "old-shop", "exited");
+      expect(await tests.saveWorker(ann.user, ann.server, open)).toMatchObject({ enabled: true, besideApps: false, wait: null });
+    });
+
+    it("something that got there anyway keeps new runs away, also at the moment a room is taken", async () => {
+      const shop = await appOn(ann.server);
+      const r = await submit(ann);
+      await engine.tick();
+      expect(await tests.get(ann.user, r.id)).toMatchObject({ state: "QUEUED", reason: "hosts_apps" });
+      expect(await engine.reserve(await row(r.id), ann.server)).toBe("full");
+      expect(worker.started).toEqual([]);
+      await prisma.application.delete({ where: { id: shop.id } });
+      await engine.tick();
+      expect((await row(r.id)).state).toBe("RUNNING");
+    });
+
+    it("no app or database is put there; one closed to tests, or open to both, takes them", async () => {
+      const refused = { response: { code: "SERVER_TESTS_ONLY" } };
+      const other = await prisma.server.create({ data: { name: `other-${tag}`, teamId: ann.team, enrollToken: `other-${tag}`, capabilities: ["deploy"] } });
+      const src = await appOn(other.id);
+      const apps = app.get(ApplicationsService);
+      const dbs = app.get(DatabasesService);
+      const make = () => apps.create(ann.user, { name: `web-${++n}`, source: "IMAGE", image: "nginx", serverId: ann.server } as never);
+      const makeDb = () => dbs.create(ann.user, { name: `pg-${++n}`, engine: "POSTGRES", serverId: ann.server } as never);
+      await expect(make()).rejects.toMatchObject(refused);
+      await expect(makeDb()).rejects.toMatchObject(refused);
+      await expect(apps.clone(ann.user, src.id, { serverId: ann.server } as never)).rejects.toMatchObject(refused);
+      await expect(app.get(AppMovesService).requireTarget(src, ann.server)).rejects.toMatchObject(refused);
+      expect(await prisma.application.count({ where: { serverId: ann.server } })).toBe(0);
+      await tests.saveWorker(ann.user, ann.server, { ...open, enabled: false });
+      await make();
+      await tests.saveWorker(ann.user, ann.server, { ...open, besideApps: true });
+      await makeDb();
+      await prisma.server.delete({ where: { id: other.id } });
     });
   });
 });

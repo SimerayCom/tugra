@@ -21,6 +21,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { overlayDomains } from "./project-move-report";
 import { downtimeOf } from "./project-move-downtime";
 import { parseReport } from "../app-moves/move-domain-plan";
+import { assertTakesApps } from "../test-runs/test-worker-role";
 import type { AnnotateProjectMoveInput, PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMoveInput } from "./dto";
 
 const NON_TERMINAL = ["QUEUED", "PRECHECK", "MOVING", "VERIFYING", "CUTOVER", "ROLLING_BACK"];
@@ -108,8 +109,9 @@ export class ProjectMovesService {
 
   private async compute(userId: string, project: { id: string; name: string; teamId: string }, input: PreviewProjectMoveInput, fresh: boolean): Promise<ProjectMovePreview> {
     // A target in another team is "not found": no oracle for other teams' servers.
-    const target = await this.prisma.server.findUnique({ where: { id: input.targetServerId } });
+    const target = await this.prisma.server.findUnique({ where: { id: input.targetServerId }, include: { testWorker: true } });
     if (!target || target.teamId !== project.teamId) throw new NotFoundException("server not found");
+    assertTakesApps(target);
 
     const envs = await this.prisma.environment.findMany({ where: { projectId: project.id }, select: { id: true } });
     const envIds = envs.map((e) => e.id);

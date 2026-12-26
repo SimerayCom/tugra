@@ -6,6 +6,7 @@ import { AuditService } from "../audit/audit.service";
 import { mapLimit } from "../importer/sources/map-limit";
 import { PrismaService } from "../prisma/prisma.service";
 import type { EndReason, RunResult, TestArch, WaitReason } from "./dto";
+import { isFree, livesOn } from "./test-worker-role";
 import { TEST_CAPABILITY, TEST_EXECUTOR, type AttemptRef, type TestExecutor } from "./test-executor";
 
 const BUSY_TICK_MS = 5_000;
@@ -363,6 +364,11 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
           if (need.os !== worker.os || (need.arch && need.arch !== archOf(worker.server.arch))) return { worker, wait: "wrong_platform" as const };
           if (need.cpuMilli > worker.cpuMilli || need.memMb > worker.memMb) return { worker, wait: "too_large" as const };
           if (worker.quarantinedAt) return { worker, wait: "quarantined" as const };
+          if (!worker.besideApps) {
+            const role = `${worker.serverId} role`;
+            if (!seen.has(role)) seen.set(role, livesOn(this.prisma, worker.serverId).then((l) => (isFree(l) ? null : "hosts_apps")));
+            if (await seen.get(role)!) return { worker, wait: "hosts_apps" as const };
+          }
           const key = `${worker.serverId} ${need.memMb}`;
           if (!seen.has(key)) seen.set(key, this.executor.unavailable(worker.serverId, need.memMb));
           return { worker, wait: await seen.get(key)! };
@@ -374,7 +380,7 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
   static reasonOf(waits: { wait: WaitReason | null }[]): WaitReason | null {
     if (waits.length === 0) return "no_worker";
     if (waits.some((w) => w.wait === null)) return null;
-    const order: WaitReason[] = ["no_room", "server_busy", "quarantined", "offline", "agent_outdated", "not_granted", "too_large", "wrong_platform"];
+    const order: WaitReason[] = ["no_room", "server_busy", "quarantined", "offline", "agent_outdated", "not_granted", "hosts_apps", "too_large", "wrong_platform"];
     return order.find((o) => waits.some((w) => w.wait === o)) ?? "no_worker";
   }
 
@@ -420,11 +426,12 @@ export class TestEngineService implements OnApplicationBootstrap, OnModuleDestro
    */
   async reserve(run: Pick<TestRun, "id" | "attempt" | "cpuMilli" | "memMb"> & Waited, serverId: string): Promise<"taken" | "full" | "gone"> {
     return this.prisma.$transaction(async (tx) => {
-      const [w] = await tx.$queryRaw<{ cpuMilli: number; memMb: number; maxRuns: number }[]>`
-        SELECT w."cpuMilli", w."memMb", w."maxRuns" FROM "TestWorker" w JOIN "Server" s ON s."id" = w."serverId" AND s."teamId" = w."teamId"
+      const [w] = await tx.$queryRaw<{ cpuMilli: number; memMb: number; maxRuns: number; besideApps: boolean }[]>`
+        SELECT w."cpuMilli", w."memMb", w."maxRuns", w."besideApps" FROM "TestWorker" w JOIN "Server" s ON s."id" = w."serverId" AND s."teamId" = w."teamId"
         WHERE w."serverId" = ${serverId} AND w."enabled" AND w."quarantinedAt" IS NULL AND ${TEST_CAPABILITY} = ANY(s."capabilities")
         FOR UPDATE OF w FOR SHARE OF s`;
       if (!w) return "full";
+      if (!w.besideApps && !isFree(await livesOn(tx, serverId))) return "full"; // something moved in since it was asked
       const held = await tx.testLease.aggregate({ where: { serverId, releasedAt: null }, _sum: { cpuMilli: true, memMb: true }, _count: true });
       if (held._count >= w.maxRuns || (held._sum.cpuMilli ?? 0) + run.cpuMilli > w.cpuMilli || (held._sum.memMb ?? 0) + run.memMb > w.memMb) return "full";
       const claimed = await tx.testRun.updateMany({ where: { id: run.id, state: "QUEUED", attempt: run.attempt }, data: { state: "STARTING", attempt: run.attempt + 1, reason: null, reasonAt: null, waitedMs: waitedUntil(run, new Date()) } });

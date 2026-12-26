@@ -36,6 +36,7 @@
     "offline": "The server's agent is offline.",
     "agent_outdated": "The server's agent is too old to run tests. Update it.",
     "not_granted": "The server does not have the Test runs capability.",
+    "hosts_apps": "The server is for tests only, but something else runs on it now.",
     "server_busy": "The server has too little free memory or disk now, or has not reported lately.",
     "no_room": "Other runs hold the room. It starts when one ends.",
     "waiting_turn": "An older run goes first.",
@@ -61,6 +62,7 @@
     "offline": "The server's agent to come back",
     "agent_outdated": "An agent update",
     "not_granted": "The Test runs capability",
+    "hosts_apps": "A server with nothing else on it",
     "server_busy": "Free memory or disk on the server",
     "no_room": "Other runs to end",
     "waiting_turn": "An older run to go first"

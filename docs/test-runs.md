@@ -11,7 +11,7 @@ It is **off by default**. The instance owner turns it on under *Settings*.
 2. Grant the `tests` capability to a server (server page, *Capabilities*). Its agent must be recent enough to know the
    test operations; an older agent is reported as `agent_outdated` and is never sent one.
 3. Open the server to test runs and say how much of it they may take together: CPU, memory and how many runs at once
-   (`PUT /api/v1/test-workers/{serverId}`, `admin` scope).
+   (`PUT /api/v1/test-workers/{serverId}`, `admin` scope). It is then a server for tests only, see below.
 4. Create a **profile**: an image repository, the command, and the CPU, memory, scratch space, process and time limits
    (`POST /api/v1/test-profiles`, `deploy` scope). Set `arch` to `amd64` or `arm64` when the image is built for one processor
    only. Workers run Linux containers; `os` is there for later kinds of worker.
@@ -19,7 +19,17 @@ It is **off by default**. The instance owner turns it on under *Settings*.
 A profile is a setting, not code: adding a project needs no Tugra update.
 
 A run picks a profile, an image digest and a commit. It cannot change the command or a limit, so a coding agent with only
-the `tests` scope can start what a person set up and nothing else.
+the `tests` scope can start what a person set up, and cannot start anything else.
+Like every token it can also read what `read` allows, which does not include secrets or logs.
+
+## A server for tests only
+
+A server opened to test runs is for tests only unless you say otherwise. It is refused (`409`) while it holds an app, a database, a
+swarm node or any other running container, and while it takes tests no app or database can be created, cloned or moved there. If
+something gets there another way, new runs wait with `hosts_apps` until it is gone. Tugra's own agent and proxy do not count.
+
+To run tests beside apps anyway, send `besideApps: true` when you open the server. The limits of the worker and of each run still
+hold, but disk and network of the server are shared. Leaving the field out means `false`, so an old script never opens such a server by accident.
 
 ## Start a run
 
@@ -52,6 +62,7 @@ build a program there and run it. Tests that need a database or a network are no
 | `waiting_turn` | An older run has waited long for every server this one could go to, so it is not overtaken there. |
 | `server_busy` | The server has too little free memory or disk now, or has not reported lately. |
 | `offline`, `agent_outdated`, `not_granted` | The server's agent is away, too old, or was not granted `tests`. |
+| `hosts_apps` | The server is for tests only, and something else runs on it now. |
 | `quarantined` | A former run was not proven to be cleaned up there. |
 | `engine_off` | Test runs were turned off. What was running is still finished and cleaned up. |
 

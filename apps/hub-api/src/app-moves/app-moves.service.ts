@@ -7,6 +7,7 @@ import { TeamAccessService } from "../common/team-access.service";
 import { loadProjectCtx } from "../common/resource-project";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
+import { assertTakesApps } from "../test-runs/test-worker-role";
 import { MovePreflightService } from "./move-preflight.service";
 import { AppMoveRunnerService } from "./app-move-runner.service";
 import { hasKeptSnapshots, priorArchivesHeld, purgeMoveSource, releasePriorArchives, retryTargetCleanup, type PurgeOutcome } from "./app-move-archive";
@@ -60,8 +61,9 @@ export class AppMovesService {
 
   /** The target server must exist AND be in the app's team — a uniform 404 otherwise (no cross-team existence oracle). */
   async requireTarget(app: Application, targetServerId: string): Promise<Server> {
-    const target = await this.prisma.server.findUnique({ where: { id: targetServerId } });
+    const target = await this.prisma.server.findUnique({ where: { id: targetServerId }, include: { testWorker: true } });
     if (!target || target.teamId !== app.teamId) throw new NotFoundException("server not found");
+    assertTakesApps(target);
     return target;
   }
 

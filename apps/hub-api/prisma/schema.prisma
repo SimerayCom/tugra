@@ -3829,6 +3829,7 @@ model TestWorker {
   memMb            Int
   maxRuns          Int         @default(1)
   os               String      @default("linux") // what it can run; the processor is what the server reports
+  besideApps       Boolean     @default(false) // false: the server is for tests only (test-runs/test-worker-role.ts)
   // Set while what a run left behind could not be proven gone: the worker takes no new run until it is.
   quarantinedAt    DateTime?
   quarantineReason String?

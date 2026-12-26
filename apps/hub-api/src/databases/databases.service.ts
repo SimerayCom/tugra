@@ -59,6 +59,7 @@ import type { CreateDatabaseInput, SetDatabaseLimitsInput } from "./dto";
 import { teamHiddenByConfinement } from "../common/team-confinement";
 import { IMPORT_TASK_ACTIVE, ORPHAN_MS, PROJECT_MOVE_ACTIVE, RUN_ACTIVE, VOLUME_TRANSFER_ACTIVE } from "../in-flight/in-flight.service";
 import { TERMINAL_RUN_STATUSES } from "../migration-runs/core/run-contract";
+import { assertTakesApps } from "../test-runs/test-worker-role";
 
 const PROVISION_TIMEOUT_MS = 300_000; // image pull can be slow
 
@@ -242,9 +243,10 @@ export class DatabasesService {
   }
 
   private async createCore(userId: string, dto: CreateDatabaseInput, opts?: { database?: string; tags?: string[] }): Promise<DatabaseView> {
-    const server = await this.prisma.server.findUnique({ where: { id: dto.serverId } });
+    const server = await this.prisma.server.findUnique({ where: { id: dto.serverId }, include: { testWorker: true } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "databases");
+    assertTakesApps(server);
     if (dto.environmentId) await this.assertEnvInTeam(dto.environmentId, server.teamId);
     // Never orphan: fall back to the team's default environment when none is chosen.
     const environmentId =
@@ -296,9 +298,10 @@ export class DatabasesService {
       appendOnly?: boolean;
     },
   ): Promise<DatabaseView> {
-    const server = await this.prisma.server.findUnique({ where: { id: input.serverId } });
+    const server = await this.prisma.server.findUnique({ where: { id: input.serverId }, include: { testWorker: true } });
     if (!server) throw new NotFoundException("server not found");
     await this.access.requirePermission(userId, server.teamId, "databases");
+    assertTakesApps(server);
     // A custom image runs arbitrary code on the host (like an IMAGE-source app), so require the same
     // app-image privilege rather than letting plain `databases` permission reach it.
     if (input.image) await this.access.requirePermission(userId, server.teamId, "apps:config");
@@ -435,8 +438,9 @@ export class DatabasesService {
     actor: string,
     fn: (ephDb: Database) => Promise<T>,
   ): Promise<T> {
-    const server = await this.prisma.server.findUnique({ where: { id: input.serverId } });
+    const server = await this.prisma.server.findUnique({ where: { id: input.serverId }, include: { testWorker: true } });
     if (!server) throw new NotFoundException("server not found");
+    assertTakesApps(server);
     if (!DB_IDENT_RE.test(input.username)) throw new BadRequestException("invalid database username");
     if (!DB_IDENT_RE.test(input.database)) throw new BadRequestException("invalid database name");
     if (!input.password || input.password.length > 256) throw new BadRequestException("invalid database password");
@@ -921,9 +925,10 @@ export class DatabasesService {
   async moveToServer(userId: string, id: string, serverId: string): Promise<void> {
     const db = await this.requireWrite(userId, id);
     if (serverId === db.serverId) return;
-    const server = await this.prisma.server.findUnique({ where: { id: serverId } });
+    const server = await this.prisma.server.findUnique({ where: { id: serverId }, include: { testWorker: true } });
     if (!server) throw new NotFoundException("server not found");
     if (server.teamId !== db.teamId) throw new ForbiddenException("target server is in another team");
+    assertTakesApps(server);
     if (db.status !== DbStatus.NEW) {
       throw new BadRequestException(
         "only a database that hasn't been deployed yet can be moved between servers — back this one up and restore it to a new database on the target server",
