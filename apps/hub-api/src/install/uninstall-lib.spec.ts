@@ -102,6 +102,21 @@ describe("scripts/lib/uninstall.sh: install.sh --uninstall", () => {
     }
   });
 
+  it("on a server made from an image: an unfinished first start does not install Tugra again", () => {
+    const h = host();
+    try {
+      const state = join(h.root, "var/lib/tugra");
+      mkdirSync(state, { recursive: true });
+      h.lib("0 0", { ASSUME_YES: "1" });
+      expect(existsSync(join(state, "first-boot.done"))).toBe(false);
+      writeFileSync(join(state, "first-boot.started"), "");
+      expect(h.lib("0 0", { ASSUME_YES: "1" }).code).toBe(0);
+      expect(existsSync(join(state, "first-boot.done"))).toBe(true);
+    } finally {
+      h.cleanup();
+    }
+  });
+
   it("with --delete-data --yes: the stack's volumes and .env go too, never another volume", () => {
     const h = host();
     try {

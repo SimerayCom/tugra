@@ -80,7 +80,8 @@ StartLimitIntervalSec=1d
 StartLimitBurst=5
 
 [Service]
-Type=oneshot
+# Not oneshot: multi-user.target would wait for the whole installation, and cloud-init's last stage (the owner's own scripts) with it.
+Type=exec
 Environment=HOME=/root
 WorkingDirectory=$IM_REPO
 ExecStart=/usr/bin/env bash "$IM_REPO/scripts/lib/image.sh" first-boot
@@ -104,7 +105,11 @@ image_prepare() {
   printf '%s\n' "$version" | grep -Eq "$IM_VERSION_RE" || die "an image is made from a release: set TUGRA_VERSION (the one-line installer does it)"
   case "$IM_REPO" in *[!A-Za-z0-9/._-]*) die "this checkout's path has a space or a special character: use a plain path such as /opt/tugra" ;; esac
   [ ! -e "$IM_ENV" ] || die "$IM_ENV exists, so Tugra was installed here. Its secrets would be in every server made from the image: use a new build server."
-  [ -z "$(im_docker_leftovers)" ] || die "Docker already has containers or volumes here: use a new build server."
+  [ ! -e "$IM_ROOT/etc/tugra/host-facts.json" ] || die "Tugra or its agent was installed on this server: use a new build server."
+  # Asked from Docker too, whose data may be in another directory.
+  if [ -n "$(im_docker_leftovers)" ] || [ -n "$({ docker ps -aq; docker volume ls -q; } 2>/dev/null || true)" ]; then
+    die "Docker already has containers or volumes here: use a new build server."
+  fi
   command -v cloud-init >/dev/null 2>&1 || die "cloud-init is needed: it gives each new server its own SSH keys and access"
   # shellcheck source=docker.sh
   . "$IM_DIR/docker.sh"
@@ -166,7 +171,7 @@ im_check_operator() {
 # What seal removes.
 im_check_sealed() {
   local f h
-  for f in "$IM_ROOT/var/lib/docker/engine-id" "$IM_ROOT/etc/docker/key.json" \
+  for f in "$IM_ROOT/var/lib/docker/engine-id" "$IM_ROOT/etc/docker/key.json" "$IM_ROOT/var/lib/systemd/random-seed" \
            "$IM_ROOT/var/lib/systemd/credential.secret" "$IM_ROOT"/etc/ssh/ssh_host_*; do
     [ ! -e "$f" ] || im_bad "${f#"$IM_ROOT"} is the build server's own"
   done
@@ -205,7 +210,9 @@ image_seal() {
   fi
   # Docker writes its engine id when it starts, so it stays off from here on; its images are what the image is for.
   systemctl stop docker.socket docker.service >/dev/null 2>&1 || true
-  rm -f "$IM_ROOT/var/lib/docker/engine-id" "$IM_ROOT/etc/docker/key.json" "$IM_ROOT/var/lib/systemd/credential.secret"
+  # The random seed is written when its service stops, at power-off too: stopped here, it does not come back.
+  systemctl stop systemd-random-seed.service >/dev/null 2>&1 || true
+  rm -f "$IM_ROOT/var/lib/docker/engine-id" "$IM_ROOT/etc/docker/key.json" "$IM_ROOT/var/lib/systemd/credential.secret" "$IM_ROOT/var/lib/systemd/random-seed"
   rm -f "$IM_ROOT"/etc/ssh/ssh_host_*
   while IFS= read -r h; do rm -f "$h/.ssh/authorized_keys" "$h/.bash_history" "$h/.zsh_history"; done < <(im_homes)
   # An empty file (not a missing one) makes systemd write a new id at the next start.
@@ -220,33 +227,50 @@ image_seal() {
   find "$IM_ROOT/var/log" -type f -exec sh -c 'for f; do : > "$f"; done' _ {} + 2>/dev/null || true
   image_check || return 1
   say "Power the server off now and take the snapshot. Do not start it again: it would install Tugra on itself."
-  printf '    unset HISTFILE; poweroff\n'
+  say "A shell writes its history when it closes, so type the first command in every shell that is open here:"
+  printf '    unset HISTFILE\n    poweroff\n'
 }
 
 # --- first boot ------------------------------------------------------------------------------------------------------
-im_first_ip() { { hostname -I 2>/dev/null || true; } | tr ' ' '\n' | grep -E '^[0-9]+([.][0-9]+){3}$' | head -n 1 || true; }
+# A default route, not just any address: Docker's own bridge has one before the network is up.
+im_network_up() { [ -n "$(ip -4 route show default 2>/dev/null || true)" ]; }
+# The service's output goes to the journal; the login message sends the owner to the log, so the reason is there too.
+im_boot_die() { printf 'error: %s\n' "$*" >> "$IM_LOG"; die "$@"; }
+# A run that did not finish left an .env. Its secrets stay. The address it wrote for the plain http://<ip>/ setup goes, so that the
+# installer decides it again as on a first run: with the address this server has now, and with its fallback when port 80 does not come up.
+im_forget_address() {
+  local tmp
+  [ "$(im_env PANEL_IP_ROUTE)" = "1" ] || return 0
+  case "$(im_env HUB_PUBLIC_URL)" in http://*) ;; *) return 0 ;; esac
+  tmp="$(umask 077; mktemp "$IM_ENV.XXXXXX")" || return 1
+  if grep -vE '^(HUB|WEB)_PUBLIC_URL=' "$IM_ENV" > "$tmp" && mv "$tmp" "$IM_ENV"; then return 0; fi
+  rm -f "$tmp"; return 1
+}
 image_first_boot() {
   local version code rc=0 n=0
   im_need_root
   if [ -e "$IM_DONE" ]; then say "Tugra is already installed here."; return 0; fi
+  mkdir -p "$IM_STATE" "$IM_ROOT/var/log"
+  # Only root can read it: the installer prints the setup code. The code is taken out again afterwards.
+  (umask 077; : >> "$IM_LOG"); chmod 0600 "$IM_LOG"
   if [ -e "$IM_ENV" ] && [ ! -e "$IM_STARTED" ]; then
-    die "$IM_ENV was already in the image, so its secrets are not this server's own. Nothing was started. Delete that file, then run: systemctl start $IM_UNIT"
+    im_boot_die "$IM_ENV was already in the image, so its secrets are not this server's own. Nothing was started. Delete that file, then run: systemctl start $IM_UNIT"
   fi
   version="$(tr -d '[:space:]' < "$IM_VERSION_FILE" 2>/dev/null || true)"
-  printf '%s\n' "$version" | grep -Eq "$IM_VERSION_RE" || die "$IM_VERSION_FILE does not name a release"
+  # A second run keeps the release the first one wrote: the owner may have finished it by hand and updated since, and a hub never goes back.
+  if [ -e "$IM_ENV" ] && [ -n "$(im_env TUGRA_VERSION)" ]; then version="$(im_env TUGRA_VERSION)"; fi
+  printf '%s\n' "$version" | grep -Eq "$IM_VERSION_RE" || im_boot_die "$IM_VERSION_FILE does not name a release"
   # The address goes into the panel's configuration, so wait for one instead of installing with "localhost".
-  while [ -z "$(im_first_ip)" ]; do
-    n=$((n + 1)); [ "$n" -lt "${TUGRA_IMAGE_IP_TRIES:-60}" ] || die "this server has no IPv4 address yet"
+  until im_network_up; do
+    n=$((n + 1)); [ "$n" -lt "${TUGRA_IMAGE_IP_TRIES:-60}" ] || im_boot_die "this server has no IPv4 route yet"
     sleep 1
   done
-  mkdir -p "$IM_STATE" "$IM_ROOT/var/log"
+  if [ -e "$IM_ENV" ]; then im_forget_address || im_boot_die "could not write $IM_ENV"; fi
   : > "$IM_STARTED"
-  # The installer prints the setup code: its output goes to a file only root can read, and the code is taken out of it afterwards.
-  (umask 077; : >> "$IM_LOG"); chmod 0600 "$IM_LOG"
   say "Installing Tugra $version (log: $IM_LOG)"
   TUGRA_VERSION="$version" "$IM_REPO/scripts/install.sh" >>"$IM_LOG" 2>&1 </dev/null || rc=$?
   code="$(im_env SETUP_CODE)"
-  case "$code" in ""|*[!0-9A-Za-z]*) ;; *) sed -i.tmp "s/$code/(run: image.sh info)/g" "$IM_LOG" && rm -f "$IM_LOG.tmp" ;; esac
+  case "$code" in ""|*[!0-9A-Za-z]*) ;; *) sed -i.tmp -f <(printf 's/%s/(run: image.sh info)/g\n' "$code") "$IM_LOG" && rm -f "$IM_LOG.tmp" ;; esac
   chmod 0600 "$IM_LOG"
   [ "$rc" = "0" ] || die "the installation did not finish (code $rc, log: $IM_LOG)"
   : > "$IM_DONE"

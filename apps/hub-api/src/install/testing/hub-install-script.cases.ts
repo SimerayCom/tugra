@@ -1028,6 +1028,23 @@ exec ${REAL_CP} "$@"
       });
     });
 
+    describe("a server made from an image whose first start did not finish", () => {
+      it("a run by hand that succeeds finishes the first start, a failed one does not, and any other server gets no such file", () => {
+        const root = join(work, "image-root");
+        const done = join(root, "var/lib/tugra/first-boot.done");
+        const p = join(work, "image-first-boot.env");
+        const run = (env: Record<string, string> = {}) => { reset(); return install(p, HTTP, { env: { TUGRA_IMAGE_ROOT: root, ...env } }).code; };
+        mkdirSync(join(root, "var/lib/tugra"), { recursive: true });
+        expect(run()).toBe(0);
+        expect(existsSync(done)).toBe(false);
+        writeFileSync(join(root, "var/lib/tugra/first-boot.started"), "");
+        expect(run({ SHIM_CURL_RC: "7", TUGRA_HEALTH_TRIES: "1", TUGRA_HEALTH_INTERVAL: "0" })).toBe(1);
+        expect(existsSync(done)).toBe(false);
+        expect(run()).toBe(0);
+        expect(existsSync(done)).toBe(true);
+      });
+    });
+
     describe("the setup code after the owner exists", () => {
       it("a re-run on a hub whose owner is claimed blanks the code in .env, and never prints it", () => {
         const p = join(work, "claimed.env"); reset();

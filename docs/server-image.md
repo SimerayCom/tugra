@@ -25,7 +25,7 @@ A server image (a snapshot) that installs Tugra by itself the first time a serve
    bash /opt/tugra/scripts/lib/image.sh seal
    ```
 
-   This deletes the SSH keys that let you in, the server's own SSH host keys, its machine id, cloud-init data, logs and shell history. You cannot sign in again after this session. It then checks the image and lists what is still there. A password, a private key or a registry sign-in stops it before it deletes anything.
+   This deletes the SSH keys that let you in, the server's own SSH host keys, its machine id, cloud-init data, logs and shell history. A shell writes its history again when it closes, so type `unset HISTFILE` in every shell that is open. You cannot sign in again after this session. It then checks the image and lists what is still there. A password, a private key or a registry sign-in stops it before it deletes anything.
 
 4. Power the server off and take the snapshot. Do not start it again before that: it would install Tugra on itself.
 
@@ -33,7 +33,7 @@ A server image (a snapshot) that installs Tugra by itself the first time a serve
 
 ## What a new server does
 
-- On its first start it makes its own passwords, keys and setup code and starts Tugra. This takes a few minutes. When the network or a registry is not ready it tries again, up to five times a day.
+- On its first start it makes its own passwords, keys and setup code and starts Tugra. This takes a few minutes. When the network or a registry is not ready it tries again, up to five times, and once more each time the server starts.
 - There is no default account and no default password. Sign in over SSH: the login message shows the panel's address and the command that prints the setup code. Enter the code in the panel to create the owner account.
 - The panel opens on `http://<server-ip>/`. Set a domain under **Settings → Instance → Panel domain** to get HTTPS.
 - It installs the release the image was made from. Later releases are offered under **Settings → Updates**.

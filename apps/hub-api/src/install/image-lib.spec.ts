@@ -33,7 +33,9 @@ function host() {
     `#!/bin/bash
 echo "install.sh version=$TUGRA_VERSION args=$*" >> "${calls}"
 E="$(cd "$(dirname "$0")/.." && pwd)/.env"
-[ -f "$E" ] || (umask 077; printf 'WEB_PUBLIC_URL=http://203.0.113.7\\nSETUP_CODE=%s\\n' "$(openssl rand -hex 16)" > "$E")
+echo "install.sh sees $(grep -cE '^(HUB|WEB)_PUBLIC_URL=' "$E" 2>/dev/null || true) addresses" >> "${calls}"
+[ -f "$E" ] || (umask 077; printf 'PANEL_IP_ROUTE=1\\nTUGRA_VERSION=%s\\nSETUP_CODE=%s\\n' "$TUGRA_VERSION" "$(openssl rand -hex 16)" > "$E")
+grep -q '^HUB_PUBLIC_URL=' "$E" || printf 'HUB_PUBLIC_URL=http://203.0.113.7\\nWEB_PUBLIC_URL=http://203.0.113.7\\n' >> "$E"
 echo "SAVE THIS: $(grep '^SETUP_CODE=' "$E" | cut -d= -f2)"
 exit "\${SHIM_INSTALL_RC:-0}"
 `,
@@ -57,12 +59,13 @@ exit "\${SHIM_INSTALL_RC:-0}"
   shim("ufw", "exit 0");
   shim("sshd", 'echo "port ${SHIM_SSH_PORT:-22}"');
   shim("systemctl", 'case "$1" in is-failed) exit "${SHIM_IS_FAILED:-1}" ;; esac; exit 0');
-  shim("hostname", 'echo "${SHIM_IPS-203.0.113.7 10.0.0.4}"');
+  shim("ip", 'echo "${SHIM_ROUTE-default via 203.0.113.1 dev eth0}"');
   shim("sleep", "exit 0");
   shim("curl", 'printf "%s" "${SHIM_STATUS:-}"; [ -n "${SHIM_STATUS:-}" ]');
   shim(
     "docker",
     `case "$*" in
+  "ps -aq") printf '%s' "\${SHIM_CONTAINERS:-}" ;;
   *"config --images"*) printf 'postgres:16-alpine\\nghcr.io/simeraycom/tugra-hub:%s\\n' "$TUGRA_VERSION" ;;
   run*print-proxy-setup*) printf 'docker run -d --name tugra-proxy ${PROXY}\\n' ;;
   pull*) [ "$2" != "\${SHIM_PULL_FAIL:-}" ] ;;
@@ -98,6 +101,7 @@ function used(h: Host): void {
   h.put(h.at("home/ubuntu/.ssh/authorized_keys"), "ssh-ed25519 AAAA operator");
   h.put(h.at("root/.bash_history"), "export TOKEN=abc\n");
   h.put(h.at("var/lib/docker/engine-id"), "11111111-2222");
+  h.put(h.at("var/lib/systemd/random-seed"), "seed");
   h.put(h.at("var/lib/cloud/instances/i-1/user-data.txt"), "password: x");
   h.put(h.at("var/lib/cloud/scripts/per-instance/010-provider"), "#!/bin/sh\n", 0o755);
   h.put(h.at("var/log/auth.log"), "sign in from 198.51.100.9\n");
@@ -127,6 +131,7 @@ describe("scripts/lib/image.sh: a server image with Tugra on it", () => {
       expect(readFileSync(h.at("var/lib/tugra/image-version"), "utf8")).toBe(`${VERSION}\n`);
       const unit = readFileSync(h.at("etc/systemd/system/tugra-first-boot.service"), "utf8");
       expect(unit).toContain(`ExecStart=/usr/bin/env bash "${h.repo}/scripts/lib/image.sh" first-boot`);
+      expect(unit).toContain("Type=exec\n"); // oneshot would hold back multi-user.target, and cloud-init's last stage with it
       expect(unit).toContain("ConditionPathExists=!/var/lib/tugra/first-boot.done");
       expect(statSync(h.at("etc/update-motd.d/99-tugra")).mode & 0o777).toBe(0o755);
     });
@@ -145,6 +150,10 @@ describe("scripts/lib/image.sh: a server image with Tugra on it", () => {
       mkdirSync(h.at("var/lib/docker/volumes/tugra_tugra_pg"), { recursive: true });
       expect(h.prepare().out).toContain("already has containers or volumes");
       rmSync(h.at("var/lib/docker"), { recursive: true });
+      expect(h.run("prepare", { TUGRA_VERSION: VERSION, SHIM_CONTAINERS: "f00d" }).out).toContain("already has containers or volumes");
+      h.put(h.at("etc/tugra/host-facts.json"), "{}");
+      expect(h.prepare().out).toContain("was installed on this server");
+      rmSync(h.at("etc/tugra"), { recursive: true });
       h.put(h.at("etc/os-release"), 'ID=fedora\nVERSION_ID="41"\n');
       expect(h.prepare().code).toBe(1);
       expect(h.calls()).not.toMatch(/apt-get|docker pull|ufw|systemctl/);
@@ -166,7 +175,7 @@ describe("scripts/lib/image.sh: a server image with Tugra on it", () => {
       expect(r.out).toContain("Nothing of the build server is left in the image.");
       expect(r.code).toBe(0);
       expect(readdirSync(h.at("etc/ssh"))).toEqual([]);
-      for (const gone of ["root/.ssh/authorized_keys", "home/ubuntu/.ssh/authorized_keys", "root/.bash_history", "var/lib/docker/engine-id", "var/lib/cloud/instances/i-1", "var/log/auth.log.1", "tmp/notes"]) {
+      for (const gone of ["root/.ssh/authorized_keys", "home/ubuntu/.ssh/authorized_keys", "root/.bash_history", "var/lib/docker/engine-id", "var/lib/systemd/random-seed", "var/lib/cloud/instances/i-1", "var/log/auth.log.1", "tmp/notes"]) {
         expect({ gone, there: existsSync(h.at(gone)) }).toEqual({ gone, there: false });
       }
       expect(readFileSync(h.at("etc/machine-id"), "utf8")).toBe("");
@@ -229,7 +238,7 @@ describe("scripts/lib/image.sh: a server image with Tugra on it", () => {
       h.run("seal --yes");
     });
 
-    it("installs the release of the image once, and two servers get different setup codes", () => {
+    it("installs the release of the image once, and leaves the secrets to the installer of each server", () => {
       expect(h.run("first-boot").code).toBe(0);
       expect(h.calls()).toContain(`install.sh version=${VERSION} args=\n`);
       expect(h.run("first-boot").out).toContain("already installed");
@@ -253,18 +262,31 @@ describe("scripts/lib/image.sh: a server image with Tugra on it", () => {
       expect(h.calls()).not.toContain("install.sh");
     });
 
-    it("a failed run is tried again with the same secrets", () => {
+    it("a failed run is tried again: the secrets stay, the plain address is decided again", () => {
       expect(h.run("first-boot", { SHIM_INSTALL_RC: "1" }).code).toBe(1);
       expect(existsSync(h.at("var/lib/tugra/first-boot.done"))).toBe(false);
-      const before = h.env();
+      const secret = /SETUP_CODE=\w+/.exec(h.env())![0];
+      h.put(join(h.repo, ".env"), h.env().replace(/203\.0\.113\.7/g, "172.17.0.1"), 0o600);
       expect(h.run("first-boot").code).toBe(0);
-      expect(h.env()).toBe(before);
+      expect(h.calls().match(/install\.sh sees \S* addresses/g)).toEqual(["install.sh sees  addresses", "install.sh sees 0 addresses"]);
+      expect(h.env()).toContain(secret);
+      expect(h.env()).toContain("HUB_PUBLIC_URL=http://203.0.113.7\n");
+      expect(statSync(join(h.repo, ".env")).mode & 0o777).toBe(0o600);
     });
 
-    it("waits for an address instead of installing without one", () => {
-      const r = h.run("first-boot", { SHIM_IPS: "" });
+    it("a second run keeps a domain set by hand and never goes back to the image's release", () => {
+      h.run("first-boot", { SHIM_INSTALL_RC: "1" });
+      h.put(join(h.repo, ".env"), "PANEL_IP_ROUTE=0\nHUB_PUBLIC_URL=https://panel.example.com\nWEB_PUBLIC_URL=https://panel.example.com\nTUGRA_VERSION=0.3.1\nSETUP_CODE=abc\n");
+      expect(h.run("first-boot").code).toBe(0);
+      expect(h.calls()).toContain("install.sh version=0.3.1 args=\n");
+      expect(h.calls()).toContain("install.sh sees 2 addresses");
+      expect(h.env()).toContain("HUB_PUBLIC_URL=https://panel.example.com\n");
+    });
+
+    it("waits for the network instead of installing with the address of Docker's bridge, and says so in the log", () => {
+      const r = h.run("first-boot", { SHIM_ROUTE: "" });
       expect(r.code).toBe(1);
-      expect(r.out).toContain("no IPv4 address");
+      expect(readFileSync(h.at("var/log/tugra-first-boot.log"), "utf8")).toContain("no IPv4 route yet");
       expect(h.calls()).not.toContain("install.sh");
     });
 

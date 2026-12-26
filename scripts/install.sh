@@ -1549,5 +1549,7 @@ fi
 
 # Exit non-zero if the hub never became healthy, so `curl … | sh` and CI can detect a failed install.
 [ "$HEALTHY" = "0" ] && exit 1
+# On a server made from an image whose first start did not finish (lib/image.sh): it is finished now, by whoever ran this.
+if [ -e "${TUGRA_IMAGE_ROOT:-}/var/lib/tugra/first-boot.started" ]; then : > "${TUGRA_IMAGE_ROOT:-}/var/lib/tugra/first-boot.done" || true; fi
 [ "$CHANNEL_FAILED" = "1" ] && exit 1
 exit 0
