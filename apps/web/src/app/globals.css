@@ -342,6 +342,38 @@ body {
   }
 }
 
+/* The next step of a card: as wide as the screen on a phone. */
+@media (max-width: 640px) {
+  .phone-wide {
+    width: 100%;
+    min-height: 44px !important;
+    justify-content: center;
+  }
+}
+
+/* The last pings of a scheduled job: on a phone fewer of them, large enough to tell apart. */
+.job-bars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 14px;
+}
+.job-bars > span {
+  width: 6px;
+  height: 32px;
+  border-radius: 2px;
+  opacity: 0.85;
+}
+@media (max-width: 640px) {
+  .job-bars > span {
+    width: 10px;
+    height: 36px;
+  }
+  .job-bars > span:nth-last-child(n + 25) {
+    display: none;
+  }
+}
+
 /* The log search: one row per line (time, text, the button that opens the lines around it) under a heading per deployment. On a phone the
    time stands above the text. */
 .log-divider {

@@ -16,6 +16,7 @@ import type { DeploymentStatus, LogSearchDeployment } from "../lib/types";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useT } from "../i18n/provider";
 import { Field, Select, TextInput, useFieldId } from "./form";
+import { RetryNote } from "./retry-note";
 import { ActivitySpinner, Btn, SectionCard } from "./ui";
 
 // dark in both themes, so the status of a deployment takes the dark theme's colors here
@@ -44,7 +45,7 @@ export function LogHistoryCard({ id, appName = "", quiet = false }: { id: string
     setDraft(f);
     setAsked((a) => ({ n: a.n + 1, f, params: logSearchParams(f, LOG_SEARCH_LIMIT, Date.now()) }));
   };
-  const { data: r, isFetching, isError, error } = useQuery({
+  const { data: r, isFetching, isError, error, refetch } = useQuery({
     queryKey: ["log-search", id, asked.n],
     queryFn: () => api.searchAppLogs(id, asked.params),
     placeholderData: keepPreviousData,
@@ -53,7 +54,9 @@ export function LogHistoryCard({ id, appName = "", quiet = false }: { id: string
     retry: false,
     refetchOnWindowFocus: false,
   });
-  const { data: deployments = [] } = useQuery({ queryKey: ["deployments", id], queryFn: () => api.getDeployments(id, { slim: true }) });
+  const list = useQuery({ queryKey: ["deployments", id], queryFn: () => api.getDeployments(id, { slim: true }) });
+  const deployments = list.data ?? [];
+  const noDeploys = list.isSuccess && deployments.length === 0;
 
   const searched = asked.n > 0;
   const sections = r ? logSections(r) : [];
@@ -90,7 +93,7 @@ export function LogHistoryCard({ id, appName = "", quiet = false }: { id: string
               {filters ? t("apps.logFinder.filtersN", { n: filters }) : t("apps.logFinder.filters")}
             </Btn>
           )}
-          <Btn type="submit" icon={Search} variant={quiet ? "ghost" : "primary"} loading={searched && isFetching}>
+          <Btn type="submit" className="phone-wide" icon={Search} variant={quiet ? "ghost" : "primary"} loading={searched && isFetching}>
             {t("apps.logFinder.search")}
           </Btn>
         </div>
@@ -124,15 +127,24 @@ export function LogHistoryCard({ id, appName = "", quiet = false }: { id: string
               </Field>
             )}
           </div>
+          {list.isError && !list.data && <div style={{ marginTop: 10 }}><RetryNote text={t("apps.logFinder.deploymentsFailed")} busy={list.isFetching} onRetry={() => void list.refetch()} /></div>}
         </div>
       </form>
 
-      {offline && note(t("apps.logFinder.offline"), "var(--c-am)")}
-      {isError && !offline && note(t("apps.logFinder.failed", { error: error instanceof Error ? error.message : "" }), "var(--c-r)")}
+      {(offline || isError) && (
+        <div style={{ marginTop: 12 }}>
+          <RetryNote
+            text={offline ? t("apps.logFinder.offline") : t("apps.logFinder.failed", { error: error instanceof Error ? error.message : "" })}
+            tone={offline ? "var(--c-am)" : undefined}
+            busy={isFetching}
+            onRetry={() => void refetch()}
+          />
+        </div>
+      )}
       {!r && isFetching && note(<span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><ActivitySpinner size={12} /> {t("apps.logFinder.loading")}</span>)}
       {r && !isError && (
         <div style={{ opacity: isFetching ? 0.6 : 1 }} aria-busy={isFetching}>
-          {!offline && !r.stored && asked.f.run && note(t("apps.logFinder.none"))}
+          {!offline && !r.stored && asked.f.run && note(t(noDeploys ? "apps.logFinder.noDeploys" : "apps.logFinder.none"))}
           {count === 0 && r.more && note(t("apps.logFinder.partial"))}
           {count === 0 && !offline && (r.stored || (asked.f.build && asked.f.q.trim() !== "")) && (
             <>

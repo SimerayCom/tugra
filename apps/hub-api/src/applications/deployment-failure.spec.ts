@@ -71,6 +71,7 @@ describe("servingNow", () => {
     polledSince: true,
     newer: false,
     earlier: true,
+    online: true,
     ...over,
   });
   const now = at(4).getTime();
@@ -91,7 +92,13 @@ describe("servingNow", () => {
     expect(servingNow(facts({ containers: [], earlier: false }), now)).toBe("none");
     expect(servingNow(facts({ containers: [], polledSince: false }), now)).toBe("unknown");
     expect(servingNow(facts({ containers: [{ status: "running", startedAt: at(-60), updatedAt: at(1) }] }), now)).toBe("unknown");
-    expect(servingNow(facts(), at(60).getTime())).toBe("unknown"); // the agent has been offline since
+    expect(servingNow(facts(), at(60).getTime())).toBe("unknown");
+  });
+  it("says that the server is offline only when nothing else is known", () => {
+    expect(servingNow(facts({ online: false }), at(60).getTime())).toBe("offline");
+    expect(servingNow(facts({ online: false, containers: [], polledSince: false }), now)).toBe("offline");
+    expect(servingNow(facts({ online: false }), now)).toBe("previous"); // looked at a minute ago
+    expect(servingNow(facts({ online: false, containers: [] }, { kind: "AUTO_ROLLBACK" }), at(60).getTime())).toBe("down"); // looked at since the deploy
   });
 });
 

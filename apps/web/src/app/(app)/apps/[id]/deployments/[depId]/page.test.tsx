@@ -186,6 +186,17 @@ describe("DeploymentDetailPage", () => {
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/apps/app1/deployments/d10"));
   });
 
+  it("while the cause is looked for that is said, and an offline server is named as the reason nobody can look", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ status: "FAILED", exitCode: 1, isCurrent: false, rollbackable: false }));
+    let answer: (f: DeploymentFailure) => void = () => undefined;
+    vi.spyOn(api, "getDeploymentFailure").mockReturnValue(new Promise((r) => { answer = r; }));
+    wrap();
+    expect(await screen.findByText("Looking for the cause…")).toBeTruthy();
+    answer(failure({ serving: "offline", noRollback: "no_earlier" }));
+    expect(await screen.findByText("The server is offline, so we cannot check. This is updated when it is back.")).toBeTruthy();
+    expect(screen.queryByText("Looking for the cause…")).toBeNull();
+  });
+
   it("a cause that could not be loaded is not called unknown: it can be asked for again", async () => {
     vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ status: "FAILED", exitCode: 1, isCurrent: false, rollbackable: false }));
     const get = vi.spyOn(api, "getDeploymentFailure").mockRejectedValue(new ApiError(500, "x"));

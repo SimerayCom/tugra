@@ -4676,6 +4676,7 @@ export class ApplicationsService {
         polledSince: !!polled && !app.clusterId, // a cluster's tasks can be on any node, so nothing here is not proof that nothing runs
         newer: !!newer,
         earlier: earlier.length > 0,
+        online: !!app.clusterId || this.agentWs.isOnline(app.serverId),
       },
       Date.now(),
     );

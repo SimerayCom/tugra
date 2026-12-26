@@ -22,7 +22,7 @@ describe("the failure box", () => {
         const fix = failureFix(code, app);
         if (fix) expect(strings[fix.labelKey.replace("apps.", "")], fix.labelKey).toBeTruthy();
       }
-    for (const s of ["previous", "newer", "this", "running", "down", "none", "unknown"]) expect(strings[`depServing_${s}`]).toBeTruthy();
+    for (const s of ["previous", "newer", "this", "running", "down", "none", "offline", "unknown"]) expect(strings[`depServing_${s}`]).toBeTruthy();
     for (const s of ["no_earlier", "other_server", "image_gone"]) expect(strings[`depNoRollback_${s}`]).toBeTruthy();
   });
 

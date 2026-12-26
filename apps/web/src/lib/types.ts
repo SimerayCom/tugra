@@ -2707,7 +2707,7 @@ export interface DeploymentFailure {
   detail: string | null;
   variable: string | null;
   excerpt: { line: number | null; text: string }[];
-  serving: "previous" | "newer" | "this" | "running" | "down" | "none" | "unknown";
+  serving: "previous" | "newer" | "this" | "running" | "down" | "none" | "offline" | "unknown";
   rollback: { id: string; commitSha: string | null; createdAt: string } | null;
   noRollback: "serving" | "no_earlier" | "other_server" | "image_gone" | null;
 }

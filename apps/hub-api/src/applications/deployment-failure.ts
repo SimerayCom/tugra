@@ -16,7 +16,7 @@ import { SOAK_FAILED_NO_PREV } from "./deploy-outcome";
 const EXCERPT_LINES = 3;
 const EXCERPT_CHARS = 300;
 const DETAILS = ["repository", "branch", "commit", "folder", "dockerfile", "file", "image", "port_taken", "port_local", "port_other", "rate_limit"] as const satisfies readonly FailureDetail[];
-export const SERVING = ["previous", "newer", "this", "running", "down", "none", "unknown"] as const;
+export const SERVING = ["previous", "newer", "this", "running", "down", "none", "offline", "unknown"] as const;
 export type Serving = (typeof SERVING)[number];
 export const NO_ROLLBACK = ["serving", "no_earlier", "other_server", "image_gone"] as const;
 export type NoRollback = (typeof NO_ROLLBACK)[number];
@@ -33,7 +33,7 @@ export const DeploymentFailureSchema = z.object({
   /** Up to three lines of the log, secrets always hidden; `line` counts from 1 in the stored log (null when it cannot be told). */
   excerpt: z.array(z.object({ line: z.number().int().nullable(), text: z.string() })),
   /** What serves now: `previous` the version before this deploy, `newer` a later one, `this` the failed one itself, `running` containers run
-   *  but which version is not certain, `down` nothing runs, `none` the app never had a running version, `unknown` not checked since. */
+   *  but which version is not certain, `down` nothing runs, `none` the app never had a running version, `offline` its server is not connected, so nobody can look, `unknown` not checked since. */
   serving: z.enum(SERVING),
   /** The earlier deployment that can be put back; null with the reason in `noRollback`. */
   rollback: z.object({ id: z.string(), commitSha: z.string().nullable(), createdAt: z.string().datetime() }).nullable(),
@@ -119,6 +119,8 @@ export interface ServingFacts {
   newer: boolean;
   /** One succeeded before it. */
   earlier: boolean;
+  /** The app's server is connected (always true for a cluster, whose tasks can be on any node). */
+  online: boolean;
 }
 
 /** Which version serves now. Says a version only when something proves it; otherwise `running` or `unknown`. */
@@ -138,7 +140,8 @@ export function servingNow(f: ServingFacts, now: number): Serving {
   // every container the poll saw since is stopped, or it found none (a row goes away with its container)
   if (seen.length ? seen.length === fresh.length : f.polledSince && f.containers.length === 0) return f.earlier || f.newer ? "down" : "none";
   // not looked at since: only the script's own word is left (it put the previous version back, or never took it away)
-  return f.deploy.kind === "AUTO_ROLLBACK" && f.earlier && !f.newer && !fresh.some((c) => c.status !== "running") ? "previous" : "unknown";
+  if (f.deploy.kind === "AUTO_ROLLBACK" && f.earlier && !f.newer && !fresh.some((c) => c.status !== "running")) return "previous";
+  return f.online ? "unknown" : "offline";
 }
 
 export type RollbackRow = Pick<Deployment, "id" | "status" | "commitSha" | "createdAt" | "imageTag" | "registryImage" | "imageDigest" | "runServerId" | "configSnapshot">;

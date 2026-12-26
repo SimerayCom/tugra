@@ -101,14 +101,38 @@ describe("the page of a scheduled job's monitor", () => {
     expect(status()).toHaveTextContent("Up");
     expect(screen.getByText("Ping received")).toBeInTheDocument();
     expect(screen.getByText("Your role can view this but not change it. Ask a team owner.")).toBeInTheDocument();
+    expect(screen.getByText("The ping address is hidden. Ask a team member with write access.")).toBeInTheDocument();
     expect(screen.queryAllByRole("button")).toEqual([]);
     expect(getUrl).not.toHaveBeenCalled();
   });
 
-  it("has one main button: Save", async () => {
+  it("has one main button: Save, the address while no ping came yet, the missed pings while they do not come", async () => {
+    const gold = () => screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)").map((b) => b.textContent);
     show(mon());
     await screen.findByText(OLD);
-    expect(screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)").map((b) => b.textContent)).toEqual(["Save"]);
+    expect(gold()).toEqual(["Save"]);
+    cleanup();
+    show(mon({ job: job({ state: "waiting", lastPingAt: null, nextExpectedAt: null }) }));
+    await screen.findByText(OLD);
+    expect(gold()).toEqual(["Copy address"]);
+    cleanup();
+    show(mon({ job: job({ state: "down" }) }), [beat({ status: "DOWN" })]);
+    await screen.findByText(OLD);
+    expect(gold()).toEqual(["View missed pings"]);
+    const to = vi.fn();
+    document.getElementById("job-history")!.scrollIntoView = to;
+    fireEvent.click(screen.getByRole("button", { name: "View missed pings" }));
+    expect(to).toHaveBeenCalled();
+  });
+
+  it("channels that could not be read are not called missing, and can be asked for again", async () => {
+    const list = vi.spyOn(api, "listChannels").mockRejectedValue(new Error("x"));
+    show(mon());
+    expect(await screen.findByText("The channels could not be loaded.")).toBeInTheDocument();
+    expect(screen.queryByText(/^No notification channels/)).toBeNull();
+    list.mockResolvedValue([{ id: "c1", name: "Ops mail", teamId: "t1" }] as never);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("Ops mail")).toBeInTheDocument();
   });
 
   it("a crontab line that cannot keep the interval says so, and a cron monitor names its time zone", async () => {

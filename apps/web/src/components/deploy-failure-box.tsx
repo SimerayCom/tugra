@@ -8,6 +8,7 @@ import { useT } from "../i18n/provider";
 import { api } from "../lib/api";
 import { failureFix, failureTextKey, type FailureAppFacts } from "../lib/deploy-failure";
 import type { DeploymentFailure } from "../lib/types";
+import { Skeleton } from "./skeleton";
 import { Btn } from "./ui";
 
 const sub: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "var(--c-tx2)", margin: "0 0 4px" };
@@ -47,8 +48,8 @@ export function DeployFailureBox({
   const q = useQuery({
     queryKey: ["deployment-failure", app.id, depId],
     queryFn: () => api.getDeploymentFailure(app.id, depId),
-    // what serves is only known once the server was looked at after the deploy ended: about a minute
-    refetchInterval: (x) => (x.state.data?.serving === "unknown" && x.state.dataUpdateCount < 12 ? 20_000 : false),
+    // what serves is only known once the server was looked at after the deploy ended: about a minute, or when the server is back
+    refetchInterval: (x) => (x.state.data?.serving === "offline" ? 60_000 : x.state.data?.serving === "unknown" && x.state.dataUpdateCount < 12 ? 20_000 : false),
     retry: 1,
   });
   const analyze = useMutation({ mutationFn: () => api.analyzeDeployment(app.id, depId) });
@@ -56,7 +57,10 @@ export function DeployFailureBox({
   if (q.isPending) {
     return (
       <section aria-busy="true" data-testid="deploy-failure" style={frame("var(--c-bd)")}>
-        <p style={{ ...body, color: "var(--c-tx3)" }}>{t("apps.depFailLoading")}</p>
+        <span role="status" className="sr-only">{t("apps.depFailLoading")}</span>
+        <Skeleton width="min(280px, 80%)" height={18} />
+        <Skeleton height={56} />
+        <Skeleton width="min(180px, 60%)" height={36} />
       </section>
     );
   }

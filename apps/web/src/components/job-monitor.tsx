@@ -22,9 +22,14 @@ import { PageHeader } from "./page-header";
 import { Tabs } from "./tabs-nav";
 import { Btn, SectionCard, Spinner } from "./ui";
 
+const HISTORY = "job-history";
+
 const dim: React.CSSProperties = { fontSize: 13, lineHeight: 1.5, color: "var(--c-tx2)", margin: 0 };
 
-/** The page of a monitor that waits for a scheduled job to ping it. */
+/**
+ * The page of a monitor that waits for a scheduled job to ping it. One gold button: copy the address while the job has not pinged yet, look
+ * at the missed pings while they do not come, else Save.
+ */
 export function JobMonitorDetail({ monitor: m, beats, retryBeats }: { monitor: Monitor; /** Undefined until they are read. */ beats?: Heartbeat[]; /** Set when they could not be read. */ retryBeats?: () => void }) {
   const t = useT();
   const job = m.job!;
@@ -35,7 +40,7 @@ export function JobMonitorDetail({ monitor: m, beats, retryBeats }: { monitor: M
         <p style={dim}>{scheduleSentence(job, t)}</p>
       </PageHeader>
       <Now monitor={m} last={beats?.at(-1)} />
-      {m.canWrite ? <PingAddress monitor={m} /> : null}
+      {m.canWrite ? <PingAddress monitor={m} next={status === "waiting"} /> : <SectionCard title={t("monitors.job.address")}><p style={dim}>{t("monitors.job.addressHidden")}</p></SectionCard>}
       <History beats={beats} retry={retryBeats} />
       {m.canWrite ? (
         <>
@@ -75,6 +80,11 @@ function Now({ monitor: m, last }: { monitor: Monitor; last?: Heartbeat }) {
           <Code text={last.msg} />
         </>
       )}
+      {status === "down" && (
+        <div style={{ marginTop: 14 }}>
+          <Btn className="phone-wide" onClick={() => document.getElementById(HISTORY)?.scrollIntoView?.({ behavior: "smooth", block: "start" })}>{t("monitors.job.viewMissed")}</Btn>
+        </div>
+      )}
     </SectionCard>
   );
 }
@@ -87,17 +97,17 @@ function Code({ text }: { text: string }) {
   );
 }
 
-function CopyBox({ text, label }: { text: string; label: string }) {
+function CopyBox({ text, label, primary }: { text: string; label: string; primary?: boolean }) {
   return (
     <div style={{ display: "grid", gap: 8 }}>
       <Code text={text} />
-      <div><CopyBtn text={text} label={label} /></div>
+      <div><CopyBtn text={text} label={label} primary={primary} className={primary ? "phone-wide" : undefined} /></div>
     </div>
   );
 }
 
 /** The address and the lines that use it. It is fetched for this card only: the list and the monitor itself never carry it. */
-function PingAddress({ monitor: m }: { monitor: Monitor }) {
+function PingAddress({ monitor: m, next }: { monitor: Monitor; /** Adding the address to the job is the next thing to do. */ next: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -123,7 +133,7 @@ function PingAddress({ monitor: m }: { monitor: Monitor }) {
     >
       {isError ? <ErrorState onRetry={() => refetch()} /> : !url || !snippets ? <Spinner /> : (
         <div style={{ display: "grid", gap: 18 }}>
-          <CopyBox text={url} label={t("monitors.job.copyAddress")} />
+          <CopyBox text={url} label={t("monitors.job.copyAddress")} primary={next} />
           <div>
             <Tabs label={t("monitors.job.snippets")} idPrefix="job-snippet" active={tab} onChange={setTab} tabs={(["crontab", "shell", "curl"] as const).map((k) => ({ key: k, label: t(`monitors.job.tab_${k}`) }))} />
             <div role="tabpanel" id={`job-snippet-panel-${tab}`} aria-label={t(`monitors.job.tab_${tab}`)} style={{ display: "grid", gap: 10 }}>
@@ -150,12 +160,12 @@ function beatText(b: Heartbeat, t: ReturnType<typeof useT>): string {
 function History({ beats, retry }: { beats?: Heartbeat[]; retry?: () => void }) {
   const t = useT();
   return (
-    <SectionCard title={t("monitors.job.history")}>
+    <SectionCard id={HISTORY} title={t("monitors.job.history")} style={{ scrollMarginTop: 72 }}>
       {!beats ? (retry ? <ErrorState onRetry={retry} /> : <Spinner />) : beats.length === 0 ? <p style={dim}>{t("monitors.job.noPings")}</p> : (
         <>
-          <div role="img" aria-label={t("monitors.job.historyAria", heartbeatSummary(beats))} style={{ display: "flex", flexWrap: "wrap", gap: 3, marginBottom: 14 }}>
+          <div role="img" aria-label={t("monitors.job.historyAria", heartbeatSummary(beats))} className="job-bars">
             {beats.map((b, i) => (
-              <span key={i} aria-hidden title={`${beatText(b, t)} · ${formatDateTime(new Date(b.ts).toISOString())}`} style={{ width: 6, height: 32, borderRadius: 2, background: monitorColor(b.status), opacity: 0.85 }} />
+              <span key={i} aria-hidden title={`${beatText(b, t)} · ${formatDateTime(new Date(b.ts).toISOString())}`} style={{ background: monitorColor(b.status) }} />
             ))}
           </div>
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6, fontSize: 13 }}>
@@ -176,7 +186,8 @@ function History({ beats, retry }: { beats?: Heartbeat[]; retry?: () => void }) 
 function JobSettings({ monitor: m }: { monitor: Monitor }) {
   const t = useT();
   const qc = useQueryClient();
-  const { data: channels = [] } = useQuery({ queryKey: ["channels"], queryFn: () => api.listChannels() });
+  const channels = useQuery({ queryKey: ["channels"], queryFn: () => api.listChannels() });
+  const status = jobStatus(m);
   const [name, setName] = useState(m.name);
   const [draft, setDraft] = useState(() => jobDraft(m.job));
   const [channelIds, setChannelIds] = useState(m.channelIds);
@@ -196,9 +207,9 @@ function JobSettings({ monitor: m }: { monitor: Monitor }) {
           <TextInput id="job-name" value={name} onChange={(e) => setName(e.target.value)} required />
         </Field>
         <JobPingFields value={draft} onChange={setDraft} />
-        <ChannelChecks channels={scopeByTeam(channels, m.teamId)} value={channelIds} onChange={setChannelIds} />
+        <ChannelChecks channels={channels.data && scopeByTeam(channels.data, m.teamId)} retry={channels.isError ? () => void channels.refetch() : undefined} value={channelIds} onChange={setChannelIds} />
         <Checkbox checked={enabled} onChange={setEnabled} label={t("monitors.enabled")} />
-        <div><Btn type="submit" loading={save.isPending}>{t("monitors.save")}</Btn></div>
+        <div><Btn type="submit" className="phone-wide" variant={status === "waiting" || status === "down" ? "ghost" : "primary"} loading={save.isPending}>{t("monitors.save")}</Btn></div>
         {save.isError && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12 }}>{(save.error as Error).message}</div>}
       </form>
     </SectionCard>

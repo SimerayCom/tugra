@@ -151,6 +151,42 @@ describe("LogHistoryCard", () => {
     await waitFor(() => expect(screen.getByText("The logs could not be read. the server could not read the stored logs")).toBeTruthy());
   });
 
+  it("an offline server or a failed read can be asked again with the same search", async () => {
+    const get = vi.spyOn(api, "searchAppLogs").mockResolvedValue(answer());
+    show();
+    await screen.findByRole("button", { name: "Download results" });
+    get.mockRejectedValue(new ApiError(503, "x", "agent_offline"));
+    search("ERROR");
+    await waitFor(() => expect(screen.getByText("Logs live on the server, which is offline.")).toBeTruthy());
+    get.mockRejectedValue(new ApiError(500, "no answer"));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByText("The logs could not be read. no answer")).toBeTruthy());
+    get.mockResolvedValue(answer());
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByText("Lines found: 2, newest at the bottom")).toBeTruthy());
+    expect(get.mock.calls.at(-1)![1]).toMatchObject({ q: "ERROR" });
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("an app that was never deployed is not told to update its agent", async () => {
+    vi.spyOn(api, "searchAppLogs").mockResolvedValue({ ...EMPTY, stored: false });
+    vi.spyOn(api, "getDeployments").mockResolvedValue([]);
+    show();
+    await waitFor(() => expect(screen.getByText(/^No deployment and no running lines are on record/)).toBeTruthy());
+    expect(screen.queryByText(/agent is updated/)).toBeNull();
+  });
+
+  it("a deployment list that could not be loaded is said next to the filter, and the search still works", async () => {
+    vi.spyOn(api, "searchAppLogs").mockResolvedValue(answer());
+    const list = vi.spyOn(api, "getDeployments").mockRejectedValue(new ApiError(500, "x"));
+    show();
+    await waitFor(() => expect(screen.getByText("The list of deployments could not be loaded.")).toBeTruthy());
+    expect(await screen.findByRole("button", { name: "Download results" })).toBeTruthy();
+    list.mockResolvedValue([{ ...bad, createdAt: bad.at }] as never);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(within(screen.getByLabelText("Deployment")).getAllByRole("option")).toHaveLength(2));
+  });
+
   it("searches one deployment over all of its time, one source, one container", async () => {
     const get = vi.spyOn(api, "searchAppLogs").mockResolvedValue(answer({ containers: ["web-1", "worker-1"] }));
     show();

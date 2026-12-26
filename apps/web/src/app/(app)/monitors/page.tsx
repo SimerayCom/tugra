@@ -14,6 +14,7 @@ import { relativeTime } from "../../../lib/fleet";
 import { jobColor, jobStatus } from "../../../lib/job-ping";
 import { useT } from "../../../i18n/provider";
 import { Btn, Card, EmptyState } from "../../../components/ui";
+import { ChannelChecks } from "../../../components/channel-checks";
 import { ErrorState } from "../../../components/error-state";
 import { Field, Select, TextInput } from "../../../components/form";
 import { JobPingFields, jobDraft, jobInput } from "../../../components/job-ping-fields";
@@ -70,7 +71,7 @@ export default function MonitorsPage() {
       return next;
     });
   const { data: servers = [] } = useQuery({ queryKey: ["servers"], queryFn: () => api.listServers() });
-  const { data: channels = [] } = useQuery({ queryKey: ["channels"], queryFn: () => api.listChannels() });
+  const channels = useQuery({ queryKey: ["channels"], queryFn: () => api.listChannels() });
 
   const [name, setName] = useState("");
   const [type, setType] = useState<MonitorType>("HTTP");
@@ -82,10 +83,7 @@ export default function MonitorsPage() {
   const [limit, setLimit] = useState("80");
   const [teamId, setTeamId] = useState("");
   const [channelIds, setChannelIds] = useState<string[]>([]);
-  const teamChannels = scopeByTeam(channels, teamId);
   useEffect(() => { setChannelIds([]); }, [teamId]); // channels are team-scoped
-  const toggleChannel = (cid: string) =>
-    setChannelIds((cur) => (cur.includes(cid) ? cur.filter((x) => x !== cid) : [...cur, cid]));
   const [intervalSec, setIntervalSec] = useState("30");
   const [retries, setRetries] = useState("1");
   const [recoveryChecks, setRecoveryChecks] = useState("2");
@@ -237,21 +235,7 @@ export default function MonitorsPage() {
             </div>
           )}
           <div style={{ marginTop: 12 }}>
-            <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6 }}>{t("monitors.channels")}</div>
-            {teamChannels.length > 0 ? (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-                {teamChannels.map((c) => (
-                  <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
-                    <input type="checkbox" checked={channelIds.includes(c.id)} onChange={() => toggleChannel(c.id)} />
-                    {c.name}
-                  </label>
-                ))}
-              </div>
-            ) : (
-              <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>
-                {t("monitors.channelsEmpty")} <Link href="/notifications" style={{ color: "var(--c-a)" }}>{t("monitors.createChannel")}</Link>
-              </div>
-            )}
+            <ChannelChecks channels={channels.data && scopeByTeam(channels.data, teamId)} retry={channels.isError ? () => void channels.refetch() : undefined} value={channelIds} onChange={setChannelIds} />
           </div>
           <div style={{ marginTop: 14 }}>
             <Btn type="submit" disabled={create.isPending || noServer}>

@@ -52,6 +52,7 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
     qc.invalidateQueries({ queryKey: ["server", id] });
     qc.invalidateQueries({ queryKey: ["server-disk-usage", id] });
     qc.invalidateQueries({ queryKey: ["metrics", id] });
+    qc.invalidateQueries({ queryKey: ["server-events", id] });
   };
   const run = useMutation({
     mutationFn: (approve: string | null) => (approve ? api.approveCleanup(id, approve) : api.cleanupServer(id)),
@@ -80,6 +81,7 @@ export function CleanupNow({ server, primary = true, onPanel }: { server: Server
   return (
     <div style={{ margin: "0 0 12px" }}>
       <Btn
+        className="phone-wide"
         variant={primary && !panelOpen ? "primary" : "ghost"}
         onClick={() => {
           run.reset();

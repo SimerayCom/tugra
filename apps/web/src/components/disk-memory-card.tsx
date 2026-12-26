@@ -20,6 +20,7 @@ import { CleanupNow } from "./cleanup-now";
 import { ErrorState } from "./error-state";
 import { Field, NumberInput, Select } from "./form";
 import { MeterBar } from "./meter-bar";
+import { RetryNote } from "./retry-note";
 import { Skeleton } from "./skeleton";
 import { Btn, SectionCard } from "./ui";
 
@@ -61,7 +62,7 @@ function EventRow({ e }: { e: ServerEvent }) {
       <Icon size={15} color={bad ? "var(--c-r)" : "var(--c-g)"} aria-hidden style={{ flexShrink: 0, marginTop: 2 }} />
       <span style={{ minWidth: 0 }}>
         {e.kind === "cleanup" ? (
-          t(e.ok ? (e.reclaimed && e.reclaimed !== "0B" ? "servers.room.eventCleaned" : "servers.room.eventCleanedNothing") : "servers.room.eventCleanFailed", { size: e.reclaimed })
+          t(cleanupResultKey(e), { size: e.reclaimed })
         ) : (
           <Link href={`/apps/${e.appId}/deployments/${e.deploymentId}`} style={{ color: "var(--c-lapis)" }}>
             {t(`servers.room.event_${e.shortage}${e.proven ? "" : "_maybe"}`, { app: e.appName })}
@@ -72,6 +73,26 @@ function EventRow({ e }: { e: ServerEvent }) {
     </li>
   );
 }
+
+/** Whether the server cleans itself, when, and what the last cleanup did. Only the events know of one that failed: without them nothing is called "never". */
+function CleanupState({ server, events }: { server: ServerView; events?: ServerEvent[] }) {
+  const t = useT();
+  const last = events?.find((e) => e.kind === "cleanup");
+  const plan = server.cleanupCron ? t("servers.cleanupRunsCron", { cron: server.cleanupCron }) : server.cleanupIntervalHours ? t("servers.cleanupRunsEvery", { hours: server.cleanupIntervalHours }) : t("servers.cleanupRunsDaily");
+  const at = last?.at ?? server.lastCleanupAt;
+  return (
+    <div style={{ display: "grid", gap: 2, fontSize: 13, color: "var(--c-tx2)" }}>
+      <p style={{ margin: 0 }}>{server.bulkProtected ? t("servers.room.cleanupProtected") : server.cleanupEnabled ? `${t("servers.cleanupStateOn")} · ${plan}` : t("servers.cleanupStateOff")}</p>
+      <p style={{ margin: 0 }}>
+        {at ? t("servers.room.lastCleanup", { time: formatDateTime(at) }) : events && t("servers.room.neverCleaned")}
+        {last && ` · ${t(cleanupResultKey(last), { size: last.reclaimed })}`}
+      </p>
+    </div>
+  );
+}
+
+const cleanupResultKey = (e: Extract<ServerEvent, { kind: "cleanup" }>) =>
+  e.ok ? (e.reclaimed && e.reclaimed !== "0B" ? "servers.room.eventCleaned" : "servers.room.eventCleanedNothing") : "servers.room.eventCleanFailed";
 
 /**
  * How much room a server has left, disk and memory, and what to do before it runs out: the levels that send an alert, who gets it, the
@@ -87,6 +108,7 @@ export function DiskMemoryCard({ server, nowMs }: { server: ServerView; nowMs: n
   const insights = useQuery({ queryKey: ["dashboardInsights", server.teamId], queryFn: () => api.getDashboardInsights(server.teamId), staleTime: 60_000, retry: false });
   const monitors = useQuery({ queryKey: ["monitors"], queryFn: () => api.listMonitors() });
   const channels = useQuery({ queryKey: ["channels"], queryFn: () => api.listChannels() });
+  const noChannels = channels.isError && !channels.data; // said outside the fieldset: a button in a disabled one cannot be used
   const events = useQuery({ queryKey: ["server-events", id], queryFn: () => api.getServerEvents(id), retry: false });
 
   const monitor = diskMonitorOf(monitors.data ?? [], id);
@@ -157,7 +179,8 @@ export function DiskMemoryCard({ server, nowMs }: { server: ServerView; nowMs: n
                 </div>
               </>
             ) : <p style={note}>{t("servers.room.notMeasured")}</p>}
-            {online && (
+            {online && usage.isError && <RetryNote text={t("servers.room.usageFailed")} busy={usage.isFetching} onRetry={() => void usage.refetch()} />}
+            {online && (usage.data || !usage.isError) && (
               <Facts
                 rows={[
                   [t("servers.diskImages"), size(usage.data?.images.size)],
@@ -171,11 +194,15 @@ export function DiskMemoryCard({ server, nowMs }: { server: ServerView; nowMs: n
           </Block>
         )}
 
-        {server.canWrite && server.canOps && (
-          <Block title={t("servers.room.cleanup")}>
-            <CleanupNow server={server} primary={urgent} onPanel={setPanelOpen} />
-          </Block>
-        )}
+        <Block title={t("servers.room.cleanup")}>
+          <CleanupState server={server} events={events.data} />
+          {server.canWrite && server.canOps && (
+            <>
+              {!online && <p style={note}>{t("servers.cleanOffline")}</p>}
+              <CleanupNow server={server} primary={urgent} onPanel={setPanelOpen} />
+            </>
+          )}
+        </Block>
 
         {sample && (
           <Block title={t("servers.room.memory")}>
@@ -196,9 +223,10 @@ export function DiskMemoryCard({ server, nowMs }: { server: ServerView; nowMs: n
           }}
           style={{ display: "grid", gap: 14 }}
         >
+          {monitors.isError && <RetryNote text={t("servers.room.alertsFailed")} busy={monitors.isFetching} onRetry={() => void monitors.refetch()} />}
+          {noChannels && <RetryNote text={t("monitors.channelsFailed")} busy={channels.isFetching} onRetry={() => void channels.refetch()} />}
           <fieldset disabled={!canAlert || !monitors.isSuccess} style={{ border: 0, margin: 0, padding: 0, display: "grid", gap: 14, minWidth: 0 }}>
             <legend style={{ fontSize: 13, fontWeight: 600, color: "var(--c-tx)", padding: 0, marginBottom: 10 }}>{t("servers.room.alerts")}</legend>
-            {monitors.isError && <p role="alert" style={{ ...note, color: "var(--c-r)" }}>{t("servers.room.alertsFailed")}</p>}
             {monitors.isSuccess && !monitor && <p style={note}>{t("servers.room.noAlert")}</p>}
             {monitor && !monitor.enabled && <p style={note}>{t("servers.room.paused")} <Link href={`/monitors/${monitor.id}`} style={{ color: "var(--c-lapis)" }}>{t("servers.room.openMonitor")}</Link></p>}
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12 }}>
@@ -209,7 +237,7 @@ export function DiskMemoryCard({ server, nowMs }: { server: ServerView; nowMs: n
                 <NumberInput min={1} max={100} value={draft.critical} onChange={(e) => set({ critical: e.target.value })} />
               </Field>
             </div>
-            <ChannelChecks channels={scopeByTeam(channels.data ?? [], server.teamId)} value={draft.channelIds} onChange={(channelIds) => set({ channelIds })} />
+            {!noChannels && <ChannelChecks channels={channels.data && scopeByTeam(channels.data, server.teamId)} value={draft.channelIds} onChange={(channelIds) => set({ channelIds })} />}
             {monitors.isSuccess && nobody && <p data-testid="nobody-told" style={{ ...note, color: "var(--c-tx2)" }}>{t("servers.room.nobody")}</p>}
           </fieldset>
 
@@ -234,21 +262,19 @@ export function DiskMemoryCard({ server, nowMs }: { server: ServerView; nowMs: n
 
           {canEdit ? (
             <div>
-              <Btn type="submit" variant={urgent || panelOpen ? "ghost" : "primary"} loading={save.isPending} disabled={!!problem || !(alertDirty || buildDirty)}>{t("servers.save")}</Btn>
+              <Btn type="submit" className="phone-wide" variant={urgent || panelOpen ? "ghost" : "primary"} loading={save.isPending} disabled={!!problem || !(alertDirty || buildDirty)}>{t("servers.save")}</Btn>
             </div>
           ) : <p style={note}>{t("servers.room.readOnly")}</p>}
           {save.isError && <p role="alert" style={{ ...note, color: "var(--c-r)" }}>{(save.error as Error).message}</p>}
         </form>
 
-        {events.data && (
-          <Block title={t("servers.room.events")}>
-            {events.data.length === 0 ? <p style={note}>{t("servers.room.noEvents")}</p> : (
-              <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 8 }}>
-                {events.data.map((e, i) => <EventRow key={i} e={e} />)}
-              </ul>
-            )}
-          </Block>
-        )}
+        <Block title={t("servers.room.events")}>
+          {events.isPending ? <Skeleton height={18} /> : !events.data ? <RetryNote text={t("servers.room.eventsFailed")} busy={events.isFetching} onRetry={() => void events.refetch()} /> : events.data.length === 0 ? <p style={note}>{t("servers.room.noEvents")}</p> : (
+            <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 8 }}>
+              {events.data.map((e, i) => <EventRow key={i} e={e} />)}
+            </ul>
+          )}
+        </Block>
       </div>
     </SectionCard>
   );

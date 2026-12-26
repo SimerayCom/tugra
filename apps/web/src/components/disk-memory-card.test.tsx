@@ -155,6 +155,75 @@ describe("DiskMemoryCard", () => {
     expect(screen.getByLabelText("Build memory limit")).toBeDisabled();
   });
 
+  it("a part that could not be read says so and can be asked for again, the rest stays", async () => {
+    const fail = async () => { throw new Error("x"); };
+    const saved = { ...stubs.fns };
+    Object.assign(stubs.fns, { diskUsage: fail, getServerEvents: fail, listChannels: fail, listMonitors: fail });
+    mount();
+    expect(await screen.findByText("What takes up the disk could not be read.")).toBeInTheDocument();
+    expect(await screen.findByText("The recent events could not be loaded.")).toBeInTheDocument();
+    expect(await screen.findByText("The alert settings could not be loaded.")).toBeInTheDocument();
+    expect(await screen.findByText("The channels could not be loaded.")).toBeInTheDocument();
+    // not measured, no events and no channels are other things than not read
+    for (const s of ["Not measured", "Nothing ran out of disk or memory in the last 30 days.", /^No notification channels/]) expect(screen.queryByText(s)).toBeNull();
+    expect(screen.getByText("50.0 GB used, 50.0 GB free")).toBeInTheDocument();
+    Object.assign(stubs.fns, saved);
+    const again = (text: string) => fireEvent.click(within(screen.getByText(text).parentElement!).getByRole("button", { name: "Try again" }));
+    again("What takes up the disk could not be read.");
+    expect(await screen.findByText("3.0 GB")).toBeInTheDocument();
+    // before the alert settings are back, while their fields are still off
+    again("The channels could not be loaded.");
+    expect(await screen.findByLabelText("Ops mail")).toBeInTheDocument();
+    again("The recent events could not be loaded.");
+    expect(await screen.findByText("Nothing ran out of disk or memory in the last 30 days.")).toBeInTheDocument();
+    again("The alert settings could not be loaded.");
+    await waitFor(() => expect(screen.getByLabelText("Warn me at (%)")).toBeEnabled());
+  });
+
+  it("says whether the server cleans itself, when, and what the last cleanup did, also to someone who may only look", async () => {
+    stubs.fns.getServerEvents = async () => [{ kind: "cleanup", at: new Date(NOW).toISOString(), ok: true, reclaimed: "2.1GB" }];
+    mount({ canWrite: false, canOps: false, cleanupIntervalHours: 6 });
+    const block = await screen.findByRole("region", { name: "Cleanup" });
+    expect(block).toHaveTextContent("Automatic cleanup is on · Runs every 6 h");
+    await waitFor(() => expect(block).toHaveTextContent(/Last cleanup .* · Cleanup freed 2\.1GB/));
+    cleanup();
+    stubs.fns.getServerEvents = async () => [];
+    mount({ cleanupEnabled: false, lastCleanupAt: null });
+    expect(await screen.findByText("Automatic cleanup is off")).toBeInTheDocument();
+    expect(screen.getByText("No cleanup has run yet")).toBeInTheDocument();
+    cleanup();
+    mount({ bulkProtected: true });
+    expect(await screen.findByText("Automatic cleanup leaves this server alone, because it is protected.")).toBeInTheDocument();
+  });
+
+  it("does not say that no cleanup has run when the events that would tell were not read", async () => {
+    stubs.fns.getServerEvents = async () => { throw new Error("x"); };
+    mount({ lastCleanupAt: null });
+    expect(await screen.findByText("The recent events could not be loaded.")).toBeInTheDocument();
+    expect(screen.queryByText("No cleanup has run yet")).toBeNull();
+  });
+
+  it("a cleanup that just ran is the last one, also when the one before failed", async () => {
+    const event = (o: object) => [{ kind: "cleanup", at: new Date(NOW).toISOString(), ok: false, reclaimed: "", ...o }];
+    stubs.fns.getServerEvents = async () => event({});
+    stubs.fns.cleanupPreview = async () => ({ items: [{ kind: "buildCache", count: null, bytes: GB }], totalBytes: GB, cacheKeepGb: 10, journalKeepMb: 500, preparedAt: new Date(NOW).toISOString() });
+    stubs.fns.cleanupServer = async () => {
+      stubs.fns.getServerEvents = async () => event({ ok: true, reclaimed: "2.1GB" });
+      return { ok: true, reclaimed: "2.1GB", output: "" };
+    };
+    mount();
+    const block = await screen.findByRole("region", { name: "Cleanup" });
+    await waitFor(() => expect(block).toHaveTextContent(/Last cleanup .* · Cleanup failed/));
+    fireEvent.click(screen.getByRole("button", { name: "Clean up now" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove and free space" }));
+    await waitFor(() => expect(block).toHaveTextContent(/Last cleanup .* · Cleanup freed 2\.1GB/));
+  });
+
+  it("why a cleanup cannot start on an offline server is written, not only a tooltip", async () => {
+    mount({ status: "OFFLINE" });
+    expect(await screen.findByText("The server's agent is offline: a cleanup can run once it is back.")).toBeInTheDocument();
+  });
+
   it("lists what ran out, with a link to the deploy, and says when the cause is only likely", async () => {
     stubs.fns.getServerEvents = async () => [
       { kind: "deploy", at: new Date(NOW).toISOString(), appId: "a1", appName: "Shop", deploymentId: "d1", shortage: "memory", proven: true },
