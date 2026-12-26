@@ -6,8 +6,7 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+import { waitForCommand } from "./helpers/waits";
 
 describe("Server ops / docker cleanup (e2e)", () => {
   let app: INestApplication;
@@ -81,7 +80,7 @@ describe("Server ops / docker cleanup (e2e)", () => {
     expect(res.body.output).toContain("reclaimed");
     expect(res.body.ok).toBe(true);
     expect(typeof res.body.reclaimed).toBe("string");
-    await sleep(60);
+    await waitForCommand(commands, "docker builder prune");
     const cmds = commands.join("\n");
     expect(cmds).toContain("docker image prune -f");
     expect(cmds).toContain("docker builder prune -af --filter until=168h");
@@ -110,7 +109,7 @@ describe("Server ops / docker cleanup (e2e)", () => {
       .post(`/servers/${serverId}/cleanup`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    await sleep(60);
+    await waitForCommand(commands, "docker volume prune");
     expect(commands.join("\n")).toContain("docker volume prune -f"); // volumes opt-in adds the volume prune step
   });
 
@@ -139,7 +138,7 @@ describe("Server ops / docker cleanup (e2e)", () => {
       .get(`/servers/${serverId}/proxy/logs?tail=50`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    await sleep(60);
+    await waitForCommand(commands, "docker logs --tail 50 tugra-proxy");
     const joined = commands.join("\n");
     expect(joined).toContain("docker inspect -f '{{.State.Status}}' tugra-proxy");
     expect(joined).toContain("docker restart tugra-proxy");
@@ -164,7 +163,7 @@ describe("Server ops / docker cleanup (e2e)", () => {
 
     commands.length = 0;
     await request(app.getHttpServer()).post(`/servers/${serverId}/proxy/start`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(60);
+    await waitForCommand(commands, "--certificatesresolvers.le-dns");
     const joined = commands.join("\n");
     expect(joined).toContain("--certificatesresolvers.le-dns.acme.dnschallenge.provider='cloudflare'");
     expect(joined).toContain("--env-file /etc/tugra/proxy/dns.env");

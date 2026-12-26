@@ -6,8 +6,7 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+import { waitForCommand } from "./helpers/waits";
 
 describe("Database backups (e2e)", () => {
   let app: INestApplication;
@@ -88,7 +87,7 @@ describe("Database backups (e2e)", () => {
     expect(res.body.status).toBe("SUCCESS");
     expect(res.body.sizeBytes).toBe("20480");
     expect(res.body.filename).toMatch(/\.dump\.gz$/);
-    await sleep(50);
+    await waitForCommand(commands, "stat -c %s");
 
     const sent = commands.join("\n");
     expect(sent).toContain("pg_dump");
@@ -113,7 +112,7 @@ describe("Database backups (e2e)", () => {
       .post(`/databases/${dbId}/backups/${backupId}/restore`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    await sleep(50);
+    await waitForCommand(commands, "pg_restore");
     expect(commands.join("\n")).toContain("pg_restore --no-owner --clean --if-exists --single-transaction");
   });
 
@@ -133,7 +132,7 @@ describe("Database backups (e2e)", () => {
       .set("Authorization", `Bearer ${token}`)
       .send({ url: "https://example.com/dump.sql.gz", gzip: true })
       .expect(200);
-    await sleep(50);
+    await waitForCommand(commands, "https://example.com/dump.sql.gz");
     const sent = commands.join("\n");
     expect(sent).toContain("curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://example.com/dump.sql.gz'");
     expect(sent).toContain("psql");

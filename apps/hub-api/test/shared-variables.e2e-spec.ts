@@ -8,8 +8,7 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+import { deploysEnded, until } from "./helpers/waits";
 
 describe("Shared variables (e2e)", () => {
   let app: INestApplication;
@@ -86,7 +85,7 @@ describe("Shared variables (e2e)", () => {
 
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(150);
+    await deploysEnded(prisma, appId);
 
     const m = commands.join("\n").match(/printf %s '([A-Za-z0-9+/=]+)'/);
     expect(m).toBeTruthy();
@@ -126,7 +125,7 @@ describe("Shared variables (e2e)", () => {
       commands.length = 0;
       await auth(request(srv).post(`/apps/${created.body.id}/deploy`)).expect(200);
       const find = () => commands.join("\n").match(/printf %s '([A-Za-z0-9+/=]+)'/);
-      for (let i = 0; i < 100 && !find(); i++) await sleep(50);
+      await until("the env file of the deploy", () => find() !== null);
       return Buffer.from(find()![1], "base64").toString();
     };
     const inside = await envOf("sv-in", 8124, environmentId);

@@ -6,8 +6,7 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+import { waitForCommand } from "./helpers/waits";
 
 describe("Databases (e2e)", () => {
   let app: INestApplication;
@@ -87,7 +86,7 @@ describe("Databases (e2e)", () => {
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
     expect(prov.body.status).toBe("RUNNING");
-    await sleep(100);
+    await waitForCommand(commands, "docker run");
 
     const sent = commands.join("\n");
     expect(sent).toContain("docker run");
@@ -143,7 +142,7 @@ describe("Databases (e2e)", () => {
       .post(`/databases/${dbId}/provision`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    await sleep(100);
+    await waitForCommand(commands, "--memory 512m");
     const sent = commands.join("\n");
     expect(sent).toContain("--memory 512m");
     expect(sent).toContain("--cpus 0.5");
@@ -186,7 +185,7 @@ describe("Databases (e2e)", () => {
 
     commands.length = 0;
     await request(app.getHttpServer()).post(`/databases/${dbId}/provision`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(100);
+    await waitForCommand(commands, "-p 15432:");
     expect(commands.join("\n")).toContain("-p 15432:");
 
     // remove public access → no -p flag on next provision
@@ -197,7 +196,7 @@ describe("Databases (e2e)", () => {
       .expect(200);
     commands.length = 0;
     await request(app.getHttpServer()).post(`/databases/${dbId}/provision`).set("Authorization", `Bearer ${token}`).expect(200);
-    await sleep(100);
+    await waitForCommand(commands, "docker run");
     expect(commands.join("\n")).not.toContain("-p 15432:");
 
     // no host port → no external URI, even though the server still has a public IP
@@ -244,7 +243,7 @@ describe("Databases (e2e)", () => {
       .post(`/databases/${res.body.id}/provision`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    await sleep(80);
+    await waitForCommand(commands, "mariadb:11");
     expect(commands.join("\n")).toContain("mariadb:11");
   });
 
