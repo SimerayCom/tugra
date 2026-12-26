@@ -11,6 +11,7 @@ import { requestClientIp } from "../common/observed-ip";
 import { ipMatchesAllowlist } from "../common/ip-allowlist";
 import { ApiTokensService } from "./api-tokens.service";
 import { isApiToken } from "./api-token.util";
+import { PROJECT_TOKEN_ACCESS, type ProjectTokenAccess } from "./project-token";
 import { describeApiUse } from "./api-token-usage";
 import { hubBaseUrl, publicUrlFrom } from "../common/hub-url";
 import { normalizeApiPath } from "../common/portal-surface";
@@ -79,11 +80,15 @@ export class ApiAuthGuard extends JwtAuthGuard {
       return true;
     }
     if (isApiToken(raw)) {
-      const user = await this.tokens.validate(raw);
+      const user = await this.tokens.validate(raw, { projectTokens: true });
       if (!user) throw new UnauthorizedException("invalid or expired api token");
       // PAT-only gating: a killed API or an off-allowlist source blocks the token, never the web session
       // (which takes the branch below). get() is read-only in steady state, so this is per-request safe.
       const ip = await this.gateApi(req);
+      // A token limited to one project opens only the routes marked for it: a route nobody decided about is closed.
+      if (user.project && !openToProjectToken(ctx, user.project.logs)) {
+        throw new ForbiddenException({ statusCode: 403, error: "Forbidden", message: "this token is limited to one project and cannot be used here", code: "project_token_not_allowed" });
+      }
       req.user = user;
       // Recent-use history (ip / agent / tool). Best-effort and off the request path: it must never fail or
       // slow an authorised call.
@@ -97,6 +102,11 @@ export class ApiAuthGuard extends JwtAuthGuard {
     }
     return (await super.canActivate(ctx)) as boolean;
   }
+}
+
+function openToProjectToken(ctx: ExecutionContext, logs: boolean): boolean {
+  const access = Reflect.getMetadata(PROJECT_TOKEN_ACCESS, ctx.getHandler()) as ProjectTokenAccess | undefined;
+  return !!access && (!access.logs || logs);
 }
 
 function isMcpRoute(req: { originalUrl?: string; url?: string }): boolean {

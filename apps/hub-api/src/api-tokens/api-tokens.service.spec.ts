@@ -1,10 +1,17 @@
+import { ForbiddenException } from "@nestjs/common";
 import { ApiTokensService } from "./api-tokens.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
-import { hashToken } from "./api-token.util";
+import { TeamAccessService } from "../common/team-access.service";
+import { hashProjectToken, hashToken } from "./api-token.util";
 import { onTerminalAccessChange } from "../agent-gateway/terminal.gateway.access";
 
 const audit = { log: jest.fn() } as unknown as AuditService;
+const access = {
+  requireProjectAccess: jest.fn().mockResolvedValue(undefined),
+  requirePermission: jest.fn().mockResolvedValue(undefined),
+  accessByTeam: jest.fn().mockResolvedValue(new Map([["team1", { role: "OWNER", teamRoleId: null, restrictedAccess: false, accessedProjects: [], accessedResources: [] }]])),
+} as unknown as TeamAccessService;
 
 describe("ApiTokensService", () => {
   it("returns the raw token once and stores only its hash", async () => {
@@ -17,7 +24,7 @@ describe("ApiTokensService", () => {
         }),
       },
     } as unknown as PrismaService;
-    const svc = new ApiTokensService(prisma, audit);
+    const svc = new ApiTokensService(prisma, audit, access);
     const res = await svc.create("u1", { name: "ci", scopes: ["read", "deploy"] });
     expect(res.token).toMatch(/^tugra_pat_/);
     expect(saved.tokenHash).toBe(hashToken(res.token));
@@ -34,7 +41,7 @@ describe("ApiTokensService", () => {
         update: jest.fn().mockResolvedValue({}),
       },
     } as unknown as PrismaService;
-    const user = await new ApiTokensService(prisma, audit).validate("tugra_pat_abc");
+    const user = await new ApiTokensService(prisma, audit, access).validate("tugra_pat_abc");
     expect(user).toEqual({ userId: "u9", scopes: ["read", "write"], tokenId: "t1" });
   });
 
@@ -48,7 +55,7 @@ describe("ApiTokensService", () => {
         update: jest.fn(),
       },
     } as unknown as PrismaService;
-    const svc = new ApiTokensService(prisma, audit);
+    const svc = new ApiTokensService(prisma, audit, access);
     expect(await svc.validate("tugra_pat_expired")).toBeNull();
     expect(await svc.validate("tugra_pat_unknown")).toBeNull();
     expect(await svc.validate("not-a-pat")).toBeNull(); // never hits DB
@@ -60,14 +67,14 @@ describe("ApiTokensService", () => {
       .mockResolvedValue({ id: "t1", name: "ci", prefix: "p", scopes: ["read"], expiresAt: null, lastUsedAt: null, createdAt: new Date() });
     const deleteUses = jest.fn().mockResolvedValue({});
     const prisma = { apiToken: { findFirst: jest.fn().mockResolvedValue(token), update }, apiTokenUse: { deleteMany: deleteUses } } as unknown as PrismaService;
-    return { svc: new ApiTokensService(prisma, audit), update, deleteUses };
+    return { svc: new ApiTokensService(prisma, audit, access), update, deleteUses };
   }
 
   it("asks for terminals opened with a token to be checked again when it is revoked", async () => {
     const seen = jest.fn();
     const off = onTerminalAccessChange(seen);
     const prisma = { apiToken: { findFirst: jest.fn().mockResolvedValue({ id: "t1" }), delete: jest.fn().mockResolvedValue({}) } } as unknown as PrismaService;
-    await new ApiTokensService(prisma, audit).revoke("u1", "t1");
+    await new ApiTokensService(prisma, audit, access).revoke("u1", "t1");
     expect(seen).toHaveBeenCalledWith({ tokenId: "t1" });
     off();
   });
@@ -134,7 +141,7 @@ describe("ApiTokensService — usage history", () => {
     };
     const apiToken = { findFirst: jest.fn().mockResolvedValue({ id: "t1" }) };
     const prisma = { apiToken, apiTokenUse: use } as unknown as PrismaService;
-    return { svc: new ApiTokensService(prisma, audit), use, apiToken };
+    return { svc: new ApiTokensService(prisma, audit, access), use, apiToken };
   }
 
   it("creates a new row for a first use and prunes nothing when under the cap", async () => {
@@ -181,5 +188,80 @@ describe("ApiTokensService — usage history", () => {
     apiToken.findFirst.mockResolvedValue(null);
     await expect(svc.listUses("u2", "t1")).rejects.toThrow(/not found/);
     expect(use.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("ApiTokensService: a token limited to one project", () => {
+  const project = { id: "p1", name: "Shop", teamId: "team1" };
+  function mk(row: Record<string, unknown> | null, found: typeof project | null = project) {
+    const stored = row && { id: "t1", userId: "u1", name: "x", prefix: "p", scopes: [], projectId: "p1", projectScopes: ["read", "read:logs"], expiresAt: null, lastUsedAt: null, createdAt: new Date(), ...row };
+    const findUnique = jest.fn(({ where }: { where: { tokenHash: string } }) => Promise.resolve(where.tokenHash === hashProjectToken("tugra_pat_x") ? stored : null));
+    const update = jest.fn(({ data }) => Promise.resolve({ ...stored, ...data }));
+    const create = jest.fn(({ data }) => Promise.resolve({ id: "t1", createdAt: new Date(), lastUsedAt: null, ...data }));
+    const prisma = {
+      apiToken: { findUnique, findFirst: jest.fn().mockResolvedValue(stored), update, create },
+      apiTokenUse: { deleteMany: jest.fn().mockResolvedValue({}) },
+      project: { findUnique: jest.fn().mockResolvedValue(found), findMany: jest.fn().mockResolvedValue(found ? [found] : []) },
+    } as unknown as PrismaService;
+    return { svc: new ApiTokensService(prisma, audit, access), create, update };
+  }
+
+  it("keeps its grants and its hash where an earlier version does not find them", async () => {
+    const { svc, create } = mk(null);
+    const res = await svc.create("u1", { name: "x", scopes: ["read", "read:logs"], projectId: "p1" });
+    expect(access.requireProjectAccess).toHaveBeenCalledWith("u1", "team1", "p1");
+    expect(create.mock.calls[0][0].data).toMatchObject({ scopes: [], projectId: "p1", projectScopes: ["read", "read:logs"], tokenHash: hashProjectToken(res.token) });
+    expect(hashProjectToken(res.token)).not.toBe(hashToken(res.token));
+    expect(res.view).toMatchObject({ scopes: ["read", "read:logs"], project: { id: "p1", name: "Shop" } });
+  });
+
+  it("is known only to a caller that confines it", async () => {
+    const { svc } = mk({});
+    expect(await svc.validate("tugra_pat_x")).toBeNull();
+    expect(await svc.validate("tugra_pat_x", { projectTokens: true })).toEqual({ userId: "u1", tokenId: "t1", scopes: ["read", "read:logs"], project: { id: "p1", teamId: "team1", logs: true } });
+  });
+
+  it("the row decides: one found by its plain hash is still limited", async () => {
+    const row = { id: "t1", userId: "u1", scopes: ["admin"], projectId: "p1", projectScopes: ["read"], expiresAt: null };
+    const prisma = { apiToken: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue({}) }, project: { findUnique: jest.fn().mockResolvedValue(project) } } as unknown as PrismaService;
+    const svc = new ApiTokensService(prisma, audit, access);
+    expect(await svc.validate("tugra_pat_x")).toBeNull();
+    expect(await svc.validate("tugra_pat_x", { projectTokens: true })).toMatchObject({ scopes: ["read"], project: { id: "p1", logs: false } });
+  });
+
+  it("cannot hold log reading its owner does not have", async () => {
+    const { svc, create } = mk(null);
+    (access.requirePermission as jest.Mock).mockRejectedValueOnce(new ForbiddenException("insufficient permission"));
+    await expect(svc.create("u1", { name: "x", scopes: ["read", "read:logs"], projectId: "p1" })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(create).not.toHaveBeenCalled();
+    await svc.create("u1", { name: "x", scopes: ["read"], projectId: "p1" });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not name a project its owner can no longer open", async () => {
+    const { svc } = mk({});
+    (access.accessByTeam as jest.Mock).mockResolvedValueOnce(new Map());
+    expect((await svc.update("u1", "t1", { name: "y" })).project).toEqual({ id: "p1", name: null });
+  });
+
+  it("opens nothing when its project is gone, and says so in the list", async () => {
+    const { svc } = mk({}, null);
+    expect(await svc.validate("tugra_pat_x", { projectTokens: true })).toBeNull();
+    expect((await svc.update("u1", "t1", { name: "y" })).project).toEqual({ id: "p1", name: null });
+  });
+
+  it("a stored grant it may not hold is ignored, and it cannot be widened", async () => {
+    const { svc, update } = mk({ projectScopes: ["read", "admin", "write"] });
+    expect(await svc.validate("tugra_pat_x", { projectTokens: true })).toMatchObject({ scopes: ["read"] });
+    await expect(svc.update("u1", "t1", { scopes: ["read", "admin"] })).rejects.toThrow(/widen/);
+    await svc.update("u1", "t1", { scopes: ["read"] });
+    expect(update.mock.calls.at(-1)![0].data).toEqual({ projectScopes: ["read"] });
+  });
+
+  it("a new secret keeps the limit", async () => {
+    const { svc, update } = mk({});
+    const res = await svc.rotate("u1", "t1");
+    expect(update.mock.calls.at(-1)![0].data.tokenHash).toBe(hashProjectToken(res.token));
+    expect(res.view.project).toEqual({ id: "p1", name: "Shop" });
   });
 });

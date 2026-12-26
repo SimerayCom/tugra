@@ -56,6 +56,7 @@ import { normalizeSince, normalizeSearch, clampTail } from "../common/log-filter
 import { LOG_TAIL_ALL, logFileName } from "../common/log-download";
 import { normalizeTags } from "../common/tags";
 import type { CreateDatabaseInput, SetDatabaseLimitsInput } from "./dto";
+import { confinedToProject } from "../common/project-confinement";
 import { teamHiddenByConfinement } from "../common/team-confinement";
 import { IMPORT_TASK_ACTIVE, ORPHAN_MS, PROJECT_MOVE_ACTIVE, RUN_ACTIVE, VOLUME_TRANSFER_ACTIVE } from "../in-flight/in-flight.service";
 import { TERMINAL_RUN_STATUSES } from "../migration-runs/core/run-contract";
@@ -1349,7 +1350,7 @@ export class DatabasesService {
 
   /** Effective 'databases' write permission for a member in one team (single membership read). */
   private async canWriteDatabases(userId: string, teamId: string): Promise<boolean> {
-    if (teamHiddenByConfinement(teamId)) return false;
+    if (teamHiddenByConfinement(teamId) || confinedToProject()) return false;
     const m = await this.prisma.membership.findUnique({
       where: { userId_teamId: { userId, teamId } },
       select: { role: true, teamRole: { select: { permissions: true } } },

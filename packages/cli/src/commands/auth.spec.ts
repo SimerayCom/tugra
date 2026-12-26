@@ -31,6 +31,23 @@ describe("doLogin", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it("signs in with a token limited to one project, which may list apps but not servers", async () => {
+    const save = jest.fn();
+    const refused = new Response(JSON.stringify({ message: "limited", code: "project_token_not_allowed" }), { status: 403, headers: { "content-type": "application/json" } });
+    const stub = jest.fn(async (url: string | URL | Request) => (String(url).endsWith("/servers") ? refused : ok()));
+    await doLogin({ hub: "https://h", token: "tugra_pat_x", profile: "p" }, { makeClient: (o) => new TugraClient(o, stub as typeof fetch), save });
+    expect(stub.mock.calls.map(([u]) => String(u))).toEqual(["https://h/api/v1/servers", "https://h/api/v1/apps"]);
+    expect(save).toHaveBeenCalledWith("p", { hub: "https://h", token: "tugra_pat_x" });
+  });
+
+  it("does not try anything else after another refusal", async () => {
+    const save = jest.fn();
+    const stub = jest.fn(async () => fail(403, "insufficient token scope"));
+    await expect(doLogin({ hub: "https://h", token: "tugra_pat_x", profile: "p" }, { makeClient: (o) => new TugraClient(o, stub), save })).rejects.toMatchObject({ status: 403 });
+    expect(stub).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("rejects a token that isn't a tugra PAT before touching the network", async () => {
     const stub = jest.fn();
     await expect(

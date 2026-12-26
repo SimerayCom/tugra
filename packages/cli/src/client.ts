@@ -213,10 +213,17 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The hub's machine-readable reason, when it gives one. */
+    readonly code?: string,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+function errorCode(body: unknown): string | undefined {
+  const code = body && typeof body === "object" ? (body as { code?: unknown }).code : undefined;
+  return typeof code === "string" ? code : undefined;
 }
 
 function joinMessage(body: unknown, fallback: string): string {
@@ -265,7 +272,7 @@ export class TugraClient {
     }
     const text = await res.text();
     const parsed = text ? safeJson(text) : undefined;
-    if (!res.ok) throw new ApiError(res.status, joinMessage(parsed, res.statusText || `HTTP ${res.status}`));
+    if (!res.ok) throw new ApiError(res.status, joinMessage(parsed, res.statusText || `HTTP ${res.status}`), errorCode(parsed));
     return parsed as T;
   }
 

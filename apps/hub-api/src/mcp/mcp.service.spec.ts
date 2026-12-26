@@ -51,6 +51,22 @@ describe("McpService.handle", () => {
     expect(names).toEqual(["read_tool"]); // deploy_tool hidden from a read-only token
   });
 
+  it("a token limited to one project has only the tools opened to it, and the log ones only with read:logs", async () => {
+    const { svc } = make();
+    const run = jest.fn(async () => [{ id: "a", name: "x", gitUrl: "https://u:p@example.com" }]);
+    svc.tools = [{ ...toolStub("opened", "read", run), projectToken: { view: "application" } }, { ...toolStub("logs", "read:logs", run), projectToken: { logs: true } }, toolStub("closed", "read", run)];
+    const as = (...scopes: string[]): McpAuthCtx => ({ ...ctx(scopes), projectToken: true });
+    const names = async (c: McpAuthCtx) => ((await svc.handle(c, rpc("tools/list"))) as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name);
+    expect(await names(as("read"))).toEqual(["opened"]);
+    expect(await names(as("read", "read:logs"))).toEqual(["opened", "logs"]);
+    expect(await names(ctx(["read", "read:logs"]))).toEqual(["opened", "logs", "closed"]);
+    expect(await svc.handle(as("read", "read:logs"), rpc("tools/call", { name: "closed", arguments: {} }))).toMatchObject({ error: { code: -32602, message: "Unknown tool: closed" } });
+    expect(run).not.toHaveBeenCalled();
+    const answer = JSON.stringify(await svc.handle(as("read"), rpc("tools/call", { name: "opened", arguments: {} })));
+    expect(answer).toContain("name");
+    expect(answer).not.toContain("gitUrl");
+  });
+
   it("prompts/list returns the prompt catalog (name/description/arguments)", async () => {
     const { svc } = make();
     const res = (await svc.handle(ctx(["read"]), rpc("prompts/list"))) as { result: { prompts: { name: string; arguments: unknown[] }[] } };

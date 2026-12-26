@@ -12,6 +12,7 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { parseDate, str } from "../audit/audit.controller";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { assertScopes, ScopesGuard } from "../api-tokens/scopes.guard";
+import { ProjectTokenAccess } from "../api-tokens/project-token";
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { canReadSecrets } from "../api-tokens/scopes";
 import { RedactSecretsInterceptor } from "../api-tokens/redact-secrets.interceptor";
@@ -161,6 +162,7 @@ export class ApplicationsController {
   }
 
   @Get()
+  @ProjectTokenAccess({ view: "application" })
   @ApiZodResponse(AppViewSchema, { isArray: true })
   @Paginated()
   list(@CurrentUser() user: AuthUser, @Query("q") q?: string) {
@@ -218,12 +220,14 @@ export class ApplicationsController {
   }
 
   @Get(":id")
+  @ProjectTokenAccess({ view: "application" })
   @ApiZodResponse(AppViewSchema)
   get(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.apps.get(user.userId, id);
   }
 
   @Get(":id/deployments")
+  @ProjectTokenAccess({ logs: true, view: "deployment" })
   @RequireScopes("read:logs") // build/deploy logs: raw with read:secrets, secrets masked with read:logs alone
   @ApiZodResponse(DeploymentRowSchema, { isArray: true })
   @ApiQuery({ name: "slim", required: false, schema: { type: "string", enum: ["0", "1", "true", "false"] }, description: "1/true omits each row's logs (the panel's list view)." })
@@ -285,6 +289,7 @@ export class ApplicationsController {
   }
 
   @Get(":id/logs")
+  @ProjectTokenAccess({ logs: true })
   @RequireScopes("read:logs") // container logs: raw with read:secrets, the app's secret values masked with read:logs alone
   appLogs(
     @CurrentUser() user: AuthUser,
@@ -296,6 +301,7 @@ export class ApplicationsController {
 
   /** The app's stored logs across deploys and restarts (kept 7 days on its server): a time window, a literal text, the newest N lines. */
   @Get(":id/logs/history")
+  @ProjectTokenAccess({ logs: true })
   @RequireScopes("read:logs") // stored logs: raw with read:secrets, the app's secret values masked with read:logs alone
   appLogHistory(
     @CurrentUser() user: AuthUser,
@@ -346,6 +352,7 @@ export class ApplicationsController {
   /** One deployment with its full log, diff and derived facts (detail page). Declared AFTER the SSE route
    *  above on purpose: an earlier `:depId` would capture "stream" and silently break live logs. */
   @Get(":id/deployments/:depId")
+  @ProjectTokenAccess({ logs: true, view: "deployment" })
   @RequireScopes("read:logs") // the full build/deploy log: raw with read:secrets, secrets masked with read:logs alone
   @ApiZodResponse(DeploymentDetailSchema)
   deploymentDetail(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("depId") depId: string) {

@@ -69,6 +69,23 @@ secret-bearing reads such as team invite tokens need `read:secrets`, and privile
 role and member-access changes — need `admin`). Personal-access-token *management* itself stays session-only
 (a PAT cannot mint, list or revoke tokens).
 
+## Tokens limited to one project
+
+**Settings → API tokens → Create token → Read-only, one project** makes a token that reads a single project. It holds `read`, and `read:logs`
+if you allow it; no other scope can be added. It works on these routes only, and every other route answers `403` with the code
+`project_token_not_allowed`:
+
+| Scope | Routes |
+|---|---|
+| `read` | `GET /projects`, `GET /projects/{id}`, `GET /apps`, `GET /apps/{id}`, `GET /databases`, `GET /databases/{id}`, `POST /mcp` |
+| `read:logs` | `GET /apps/{id}/deployments`, `GET /apps/{id}/deployments/{depId}`, `GET /apps/{id}/logs`, `GET /apps/{id}/logs/history` |
+
+Over MCP it has `list_applications`, `get_application`, `list_databases` and `get_database`, and with `read:logs` also `list_deployments`,
+`get_deployment_log`, `get_app_logs` and `search_app_logs`. In the CLI it can run `tugra apps ls`, `tugra apps logs` and `tugra db ls`.
+
+Answers carry a fixed set of fields: connection details, commands, mounts, webhook and registry settings are left out. The token never sees
+more than its owner does, and it stops working when the project is deleted. To change its project, create a new one.
+
 ## Instance gating
 
 The instance owner can restrict API (PAT) access without affecting the web app:
@@ -308,8 +325,8 @@ returns `405` with `Allow: POST`.
   - **Behind a proxy:** the discovery documents are served at the origin root, so a reverse proxy in front of the hub must
     forward `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/api/v1/mcp` and
     `/.well-known/oauth-authorization-server` along with `/api/v1`. The panel's own proxy already does.
-- **Connect Claude Code:** in the panel, Settings, API Tokens, "Token for MCP" creates a read-only token and shows the
-  ready command: `claude mcp add --transport http tugra https://<your-hub>/api/v1/mcp --header "Authorization: Bearer <token>"`.
+- **Connect Claude Code:** in the panel, Settings, API Tokens, "Create token", "Token for MCP" creates a read-only token and
+  shows the ready command: `claude mcp add --transport http tugra https://<your-hub>/api/v1/mcp --header "Authorization: Bearer <token>"`.
   Each token keeps a bounded history of its last 50 calls (time, IP, user agent, tool) at `GET /api/v1/api-tokens/:id/usage`
   (session only); the token itself is never stored.
 - **Methods:** `initialize`, `ping`, `notifications/initialized`, `notifications/cancelled`, `tools/list`,

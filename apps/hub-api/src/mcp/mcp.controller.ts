@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Post, Res, UseGuards } from "@nestjs/common";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
+import { ProjectTokenAccess } from "../api-tokens/project-token";
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { AuthUser } from "../auth/strategies/jwt.strategy";
@@ -37,9 +38,10 @@ export class McpController {
   ) {}
 
   @Post()
+  @ProjectTokenAccess() // which tools: McpTool.projectToken
   @HttpCode(200)
   async handle(@CurrentUser() user: AuthUser, @Body() body: unknown, @Res({ passthrough: true }) res: McpHttpResponse) {
-    const ctx = { userId: user.userId, scopes: user.scopes, tokenId: user.tokenId };
+    const ctx = { userId: user.userId, scopes: user.scopes, tokenId: user.tokenId, projectToken: !!user.project };
     // An OAuth grant is bound to the one team picked on the consent screen: every membership read below sees only
     // that team. PATs and sessions carry no team and run unconfined, exactly as before.
     if (user.oauthTeamId) return teamConfinement.run({ teamId: user.oauthTeamId }, () => this.dispatch(ctx, user, body, res));
@@ -47,7 +49,7 @@ export class McpController {
   }
 
   private async dispatch(
-    ctx: { userId: string; scopes: string[]; tokenId?: string },
+    ctx: { userId: string; scopes: string[]; tokenId?: string; projectToken?: boolean },
     user: AuthUser,
     body: unknown,
     res: McpHttpResponse,

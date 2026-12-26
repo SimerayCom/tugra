@@ -6,6 +6,7 @@ import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
+import { ProjectTokenAccess } from "../api-tokens/project-token";
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
@@ -42,6 +43,7 @@ export class ProjectsController {
   constructor(private readonly projects: ProjectsService) {}
 
   @Get()
+  @ProjectTokenAccess({ view: "project" })
   @ApiZodResponse(ProjectViewSchema, { isArray: true })
   @Paginated()
   list(@CurrentUser() user: AuthUser, @Query("q") q?: string) {
@@ -98,6 +100,7 @@ export class ProjectsController {
   }
 
   @Get(":id")
+  @ProjectTokenAccess({ view: "project" })
   @ApiZodResponse(ProjectViewSchema)
   get(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.projects.get(user.userId, id);

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { normalizeTags } from "../common/tags";
 import { ENV_KEY_RE, ENV_KEY_DENY } from "../common/env-key";
+import type { ProjectTokenAccess } from "../api-tokens/project-token";
 import { canReadSecrets, type Scope } from "../api-tokens/scopes";
 import type { ApplicationsService } from "../applications/applications.service";
 import { SetCustomLabelsSchema, SetExtraDomainsSchema, SetServiceDomainsSchema } from "../applications/dto";
@@ -91,6 +92,8 @@ export interface McpTool {
   /** Argument names whose VALUES are secret and must be redacted from the audit-log `meta.args` (e.g. an env
    *  var value the caller is setting). The MCP server nulls these before persisting the audit entry. */
   sensitiveArgs?: string[];
+  /** Set: a token limited to one project may call it. Without it the tool does not exist for such a token. */
+  projectToken?: ProjectTokenAccess;
   execute: (deps: McpDeps, userId: string, args: Record<string, unknown>, ctx?: McpCallCtx) => Promise<unknown>;
 }
 
@@ -255,6 +258,7 @@ export const MCP_TOOLS: McpTool[] = [
   // ── applications ──
   {
     name: "list_applications",
+    projectToken: { view: "application" },
     description: "List all applications across the teams the caller belongs to (id, name, status, server, domain).",
     scope: "read",
     inputSchema: noArgs,
@@ -262,6 +266,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "get_application",
+    projectToken: { view: "application" },
     description: "Get one application's full configuration + status by id.",
     scope: "read",
     inputSchema: idSchema,
@@ -269,6 +274,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "list_deployments",
+    projectToken: { logs: true, view: "deployment" },
     description: "List the deployment history (status, image, timestamps, config changes) of an application.",
     scope: "read",
     inputSchema: idSchema,
@@ -288,6 +294,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "get_deployment_log",
+    projectToken: { logs: true },
     description:
       "The newest lines of one deployment's build/deploy log (`tail`, default 200, max 1000), with the deployment's status and exit code. Take deploymentId from list_deployments. Requires write access + read:logs; without read:secrets the app's known secret values, URL credentials and values assigned to secret-looking names are shown as ••••.",
     scope: "read:logs",
@@ -297,6 +304,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "get_app_logs",
+    projectToken: { logs: true },
     description:
       "Tail the running application's aggregated container logs. Requires write access + read:logs; without read:secrets the app's known secret values (env, shared variables, linked database URLs, build and registry credentials) and URL credentials are shown as ••••.",
     scope: "read:logs",
@@ -305,6 +313,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "search_app_logs",
+    projectToken: { logs: true },
     description:
       "Search an application's stored logs across deploys, restarts and moves (kept 7 days on its server): lines between `since` and `until` (ISO 8601 UTC, e.g. 2026-12-02T18:00:00Z; default the last 7 days) that contain the literal text `q`, newest last (`limit`, default 500, max 5000). `stored: false` means the server keeps nothing for this app yet. Requires write access + read:logs; without read:secrets the app's known secret values are shown as ••••.",
     scope: "read:logs",
@@ -458,6 +467,7 @@ export const MCP_TOOLS: McpTool[] = [
   // ── databases ──
   {
     name: "list_databases",
+    projectToken: { view: "database" },
     description: "List managed databases across the caller's teams (engine, status, server).",
     scope: "read",
     inputSchema: noArgs,
@@ -465,6 +475,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "get_database",
+    projectToken: { view: "database" },
     description: "Get one managed database's details by id (secret connection values are never returned).",
     scope: "read",
     inputSchema: idSchema,
