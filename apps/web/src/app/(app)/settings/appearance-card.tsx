@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { useT } from "../../../i18n/provider";
+import { LanguageSelect } from "../../../components/language-select";
 import { Card } from "../../../components/ui";
 import { TimeZoneSelect } from "../../../components/time-zone-select";
 import { api } from "../../../lib/api";
@@ -145,6 +146,8 @@ export function AppearanceCard() {
     <Card style={{ padding: 18 }}>
       <div style={{ fontWeight: 600 }}>{t("settings.appearance")}</div>
       <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 12 }}>{t("settings.appearanceDesc")}</div>
+
+      <LanguageSelect id="ap-language" label={t("common.language.title")} hint={t("common.language.hint")} style={{ padding: "14px 0", borderTop: "1px solid var(--c-bd)" }} />
 
       <OptionGroup<ThemeChoice>
         id="theme"
