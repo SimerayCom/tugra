@@ -198,6 +198,7 @@ describe("ObserveService: keeping data", () => {
     await d.svc.ingest(d.sender, "traces", true, spans(1), NOW);
     d.put.mockRejectedValue(new S3Error(403, "AccessDenied"));
     await d.svc.update("u1", "app1", { enabled: false, retentionDays: 7, maxMb: 500 });
+    while (!d.put.mock.calls.length) await settle(); // packed in another thread first
     await settle();
     expect((await d.svc.traces("u1", "app1", WINDOW, {})).count).toBe(0);
   });
