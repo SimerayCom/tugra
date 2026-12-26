@@ -464,6 +464,13 @@ export const MCP_TOOLS: McpTool[] = [
     inputSchema: idSchema,
     execute: (d, userId, a) => d.swarm.status(userId, reqStr(a, "id")),
   },
+  {
+    name: "preview_swarm_node_drain",
+    description: "What emptying one swarm node would do, changing nothing: each service on it moves, waits for its data on this server, starts elsewhere without its data, or stops; plus the apps whose data is on the server and the confirm value for drain_swarm_node or leave_swarm_node.",
+    scope: "read",
+    inputSchema: { type: "object", properties: { clusterId: { type: "string" }, serverId: { type: "string" } }, required: ["clusterId", "serverId"] },
+    execute: (d, userId, a) => d.swarm.drainPreview(userId, reqStr(a, "clusterId"), reqStr(a, "serverId")),
+  },
   // ── databases ──
   {
     name: "list_databases",
@@ -908,10 +915,24 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "leave_swarm_node",
-    description: "Remove a WORKER node from a cluster's swarm (drains its tasks, then it leaves the swarm and the cluster). A MANAGER must be demoted first. Reversible by re-joining.",
+    description: "Remove a WORKER node from a cluster's swarm (drains its tasks, then it leaves the swarm and the cluster). A MANAGER must be demoted first. Call preview_swarm_node_drain first and send its confirm value; apps whose data is on the server cannot start in the cluster afterwards, which needs acknowledgeImpact=true and the user's word. Reversible by re-joining.",
     scope: "admin",
+    inputSchema: { type: "object", properties: { clusterId: { type: "string" }, serverId: { type: "string" }, confirm: { type: "string" }, acknowledgeImpact: { type: "boolean" } }, required: ["clusterId", "serverId", "confirm"] },
+    execute: async (d, userId, a) => ({ ok: true, action: "leave_swarm_node", swarm: await d.swarm.leaveNode(userId, reqStr(a, "clusterId"), reqStr(a, "serverId"), { confirm: reqStr(a, "confirm"), acknowledgeImpact: optBool(a, "acknowledgeImpact") }) }),
+  },
+  {
+    name: "drain_swarm_node",
+    description: "Empty one swarm node for maintenance: its services move to other nodes and no new one starts there. Call preview_swarm_node_drain first, show the user what stops, and send its confirm value; acknowledgeImpact=true is needed when a service stops or leaves its data. Undo with activate_swarm_node.",
+    scope: "deploy",
+    inputSchema: { type: "object", properties: { clusterId: { type: "string" }, serverId: { type: "string" }, confirm: { type: "string" }, acknowledgeImpact: { type: "boolean" } }, required: ["clusterId", "serverId", "confirm"] },
+    execute: async (d, userId, a) => ({ ok: true, action: "drain_swarm_node", node: await d.swarm.drainNode(userId, reqStr(a, "clusterId"), reqStr(a, "serverId"), { confirm: reqStr(a, "confirm"), acknowledgeImpact: optBool(a, "acknowledgeImpact") }) }),
+  },
+  {
+    name: "activate_swarm_node",
+    description: "Return a drained swarm node to service. Services that waited for their data on it start again by themselves; those that moved away stay where they are.",
+    scope: "deploy",
     inputSchema: { type: "object", properties: { clusterId: { type: "string" }, serverId: { type: "string" } }, required: ["clusterId", "serverId"] },
-    execute: async (d, userId, a) => ({ ok: true, action: "leave_swarm_node", swarm: await d.swarm.leaveNode(userId, reqStr(a, "clusterId"), reqStr(a, "serverId")) }),
+    execute: async (d, userId, a) => ({ ok: true, action: "activate_swarm_node", node: await d.swarm.activateNode(userId, reqStr(a, "clusterId"), reqStr(a, "serverId")) }),
   },
 
   // ── mutate: fleet ──────────────────────────────────────────────────────────────────────

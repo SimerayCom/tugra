@@ -102,6 +102,30 @@ A named volume is on one server's disk, and Swarm does not move it. An app that 
 - Folders of the server (host mounts, `-v` or `--mount` in the Docker options) are not mounted in a cluster. An app
   that uses them cannot be added to one; move that data to a volume first.
 
+### Taking a node out for maintenance
+
+*Drain* on the cluster page empties one node: its services start on the other nodes, and no new one comes until you
+return it to service. Before anything happens Tugra lists every service on the node and what happens to it:
+
+| Shown as | What happens |
+|---|---|
+| moves | Starts on another node. It keeps nothing on this one. |
+| waits | Its data is on this server. It stops, and starts again by itself when the node is back. |
+| starts without its data | Its volume or writable host folder is here, but nothing keeps it here. For an app of Tugra the drain is refused: deploy the app again first, which keeps it on this server. For a service Tugra did not create, you have to accept it. |
+| stops | No other node is known to fit its placement rules, or there is no other node. |
+| runs on every node | Its task on this node stops, the others go on. |
+
+A service whose volume uses another driver or driver options (a network share) counts as keeping nothing here. A volume
+that was created by hand as a network share cannot be told from a local one, and is listed as data on this server.
+
+Removing a node from the cluster shows the same list, and the apps whose data is on that server: they cannot start in
+the cluster until the server is back in it. Their volumes are not deleted.
+
+Over the API: `GET /clusters/{id}/swarm/nodes/{serverId}/drain` gives the list and a `confirm` value. Send it with
+`POST …/drain`, or as a query parameter with `DELETE …/nodes/{serverId}`; add `acknowledgeImpact` when
+`needsAcknowledgement` says so. A list that changed in the meantime is refused with `409` and the new list.
+`POST …/activate` returns the node to service.
+
 Volumes are not copied between the nodes of a cluster. To move an app with its data to another server, take it out of
 the cluster (its data must be on the app's own server) and use *Move to another server*.
 

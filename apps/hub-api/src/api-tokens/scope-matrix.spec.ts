@@ -11,6 +11,7 @@ import { ServersController } from "../servers/servers.controller";
 import { TestProfilesController, TestRunsController, TestWorkersController } from "../test-runs/test-runs.controller";
 import { ApplicationsController } from "../applications/applications.controller";
 import { DomainDiagnosisController } from "../dns/domain-diagnosis.controller";
+import { ClustersController } from "../clusters/clusters.controller";
 import { ObserveController } from "../observe/observe.controller";
 
 /**
@@ -39,6 +40,8 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["compose file", ApplicationsController, "setComposeFile", ["deploy"]],
   ["build source", ApplicationsController, "setSource", ["deploy"]],
   ["host bind mounts", ApplicationsController, "setHostMounts", ["deploy"]],
+  ["cluster and replicas (leaving a cluster takes the service down)", ApplicationsController, "setClusterConfig", ["deploy"]],
+  ["empty a swarm node", ClustersController, "drainNode", ["deploy"]],
   ["read-only root file system (how the container runs)", ApplicationsController, "setReadOnlyRootfs", ["deploy"]],
   ["TUGRA_PROXY_CIDR (the container's environment at the next deploy)", ApplicationsController, "setProxyCidrEnv", ["deploy"]],
   ["collect OpenTelemetry data (the container's environment at the next deploy)", ObserveController, "update", ["deploy"]],

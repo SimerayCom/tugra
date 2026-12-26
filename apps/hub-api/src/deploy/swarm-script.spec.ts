@@ -6,6 +6,7 @@ import {
   buildSwarmLeaveScript,
   buildNodeLsScript,
   buildSwarmTokenRotateScript,
+  buildNodeActivateScript,
   buildNodeDrainScript,
   buildNodeRemoveScript,
   buildNodeInspectAllScript,
@@ -82,6 +83,14 @@ describe("swarm-script builders", () => {
     expect(s).toContain('echo "TUGRA_DRAIN: clean"; exit 0');
     expect(s).toContain('echo "TUGRA_DRAIN: timeout"; exit 2');
     expect(s).toContain("sleep 3"); // 9s / 3s interval = a bounded 3-iteration loop
+  });
+
+  it("a node that could not be marked is not waited for: nothing was drained", () => {
+    expect(buildNodeDrainScript("node_x", 9).split("\n")[0]).toMatch(/ \|\| exit 1$/);
+  });
+
+  it("node activate undoes a drain, quoted", () => {
+    expect(buildNodeActivateScript("a'b")).toBe("docker node update --availability active 'a'\\''b' >/dev/null");
   });
 
   it("node drain shq-quotes an id containing a quote", () => {

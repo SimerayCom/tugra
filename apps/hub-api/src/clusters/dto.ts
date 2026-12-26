@@ -38,6 +38,38 @@ export const JoinNodeSchema = z.object({
 });
 export type JoinNodeInput = z.infer<typeof JoinNodeSchema>;
 
+/** Empty a node: `confirm` is the value of the preview (GET on the same path), `acknowledgeImpact` says yes to services that stop. */
+export const DrainNodeSchema = z
+  .object({
+    confirm: z.string().min(1).max(64).optional(),
+    acknowledgeImpact: z.boolean().optional(),
+  })
+  .strict();
+export type DrainNodeInput = z.infer<typeof DrainNodeSchema>;
+
+export const DrainPreviewSchema = z.object({
+  serverId: z.string(),
+  name: z.string(),
+  role: z.string(),
+  availability: z.string(),
+  services: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      app: z.object({ id: z.string(), name: z.string() }).nullable(),
+      ingress: z.boolean(),
+      tasks: z.number().int(),
+      effect: z.enum(["moves", "waits", "starts_empty", "stops", "global"]),
+    }),
+  ),
+  dataApps: z.array(z.object({ id: z.string(), name: z.string() })),
+  blocked: z.boolean(),
+  needsAcknowledgement: z.object({ drain: z.boolean(), remove: z.boolean() }),
+  confirm: z.string(),
+});
+export const NodeDrainedSchema = z.object({ serverId: z.string(), availability: z.literal("drain"), clean: z.boolean() });
+export const NodeActiveSchema = z.object({ serverId: z.string(), availability: z.literal("active") });
+
 /** Add ONE more MANAGER to an already-formed swarm: promote an existing worker or have a fresh
  *  member join directly as a manager. `acknowledgeEvenQuorum` bypasses the guardrail that refuses a promote
  *  which would leave an even total manager count (buys no extra Raft fault-tolerance, raises split-vote risk). */

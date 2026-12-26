@@ -15,11 +15,16 @@ import {
   AddManagerSchema,
   CreateClusterInput,
   CreateClusterSchema,
+  DrainNodeInput,
+  DrainNodeSchema,
+  DrainPreviewSchema,
   FormSwarmInput,
   FormSwarmSchema,
   IngressViewSchema,
   JoinNodeInput,
   JoinNodeSchema,
+  NodeActiveSchema,
+  NodeDrainedSchema,
   SetIngressReplicasInput,
   SetIngressReplicasSchema,
   SetNodeLabelsInput,
@@ -132,8 +137,39 @@ export class ClustersController {
   // inherits the platform DELETE⇒admin default, same rationale as dissolveSwarm (dispatches signed docker
   // commands to mutate a live swarm). The service enforces servers:manage.
   @Delete(":id/swarm/nodes/:serverId")
-  leaveSwarmNode(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("serverId") serverId: string) {
-    return this.swarm.leaveNode(user.userId, id, serverId);
+  leaveSwarmNode(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Param("serverId") serverId: string,
+    @Query("confirm") confirm?: string,
+    @Query("acknowledgeImpact") acknowledgeImpact?: string,
+  ) {
+    return this.swarm.leaveNode(user.userId, id, serverId, { confirm, acknowledgeImpact: queryFlag(acknowledgeImpact) });
+  }
+
+  // What emptying the node does, before it is done. The service asks for servers:manage: the list names every service of the node.
+  @Get(":id/swarm/nodes/:serverId/drain")
+  @ApiZodResponse(DrainPreviewSchema)
+  drainPreview(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("serverId") serverId: string) {
+    return this.swarm.drainPreview(user.userId, id, serverId);
+  }
+
+  // Maintenance of one node: empty it, and take it back. Same tier as Form Swarm; refused without the preview's confirm value.
+  @Post(":id/swarm/nodes/:serverId/drain")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodBody(DrainNodeSchema)
+  @ApiZodResponse(NodeDrainedSchema)
+  drainNode(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("serverId") serverId: string, @Body(new ZodValidationPipe(DrainNodeSchema)) body: DrainNodeInput) {
+    return this.swarm.drainNode(user.userId, id, serverId, body);
+  }
+
+  @Post(":id/swarm/nodes/:serverId/activate")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodResponse(NodeActiveSchema)
+  activateNode(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("serverId") serverId: string) {
+    return this.swarm.activateNode(user.userId, id, serverId);
   }
 
   // Add/remove docker node labels (feeds the placement picker). deploy scope + servers:manage, same tier as

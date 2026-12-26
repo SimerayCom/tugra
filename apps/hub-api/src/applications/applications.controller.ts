@@ -1023,7 +1023,9 @@ export class ApplicationsController {
     return { ok: true };
   }
 
+  // deploy tier: leaving a cluster takes the app's service down.
   @Put(":id/cluster-config")
+  @RequireScopes("deploy")
   @HttpCode(200)
   @ApiZodBody(SetClusterConfigSchema)
   async setClusterConfig(

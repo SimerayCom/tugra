@@ -37,8 +37,11 @@ function agentMock(opts: {
   nodeRmExit?: number; // `docker node rm` exit
   nodeInspectOut?: string; // `docker node inspect` output (for status() live parsing)
   labelExit?: number; // `docker node update --label-*` exit
+  servicesOut?: string; // what runs on a node (default: nothing)
+  servicesExit?: number;
 } = {}) {
   const sendCommand = jest.fn(async (serverId: string, command: string) => {
+    if (command.includes("TUGRA_NODE_DONE")) return { exitCode: opts.servicesExit ?? 0, output: opts.servicesOut ?? "TUGRA_NODE_DONE" };
     if (command.includes("docker info")) {
       const state = opts.infoState?.[serverId] ?? "inactive";
       return { exitCode: 0, output: JSON.stringify({ LocalNodeState: state, NodeID: `node_${serverId}` }) };
@@ -124,6 +127,13 @@ function make(opts: {
   const svc = new SwarmService(prisma, access, audit, agent, swarmProxy, new InFlightRegistry());
   return { svc, prisma, access, audit, agent, swarmProxy, clusterUpdate, clusterUpdateMany, serverUpdate, serverUpdateMany, appUpdate };
 }
+
+const liveNode = (id: string, hostname: string, role: string) => JSON.stringify({ ID: id, Description: { Hostname: hostname }, Spec: { Role: role, Availability: "active", Labels: {} }, Status: { State: "ready" } });
+/** A manager and one worker, as `docker node inspect` prints them. */
+const LIVE = [liveNode("node_mgr", "host-mgr", "manager"), liveNode("node_w1", "host-w1", "worker")].join("\n");
+const DATA_APP = { id: "app1", name: "shop", replicas: 1, volumes: [{ name: "data", path: "/data" }], constraintServerId: "w1" };
+/** The JSON body of a refusal. */
+const refusal = async (p: Promise<unknown>) => ((await p.catch((e: unknown) => e)) as { getResponse: () => object }).getResponse();
 
 /** Every arg passed to a jest.fn, flattened to a string — for leak assertions. */
 function allArgs(fn: jest.Mock): string {
@@ -440,6 +450,8 @@ describe("SwarmService.leaveNode", () => {
   const mgr = () => member({ id: "mgr", swarmRole: "MANAGER", swarmNodeId: "node_mgr" });
   const worker = (over = {}) => member({ id: "w1", swarmRole: "WORKER", swarmNodeId: "node_w1", ...over });
   const sc = (agent: AgentWsServer) => (agent as unknown as { sendCommand: jest.Mock }).sendCommand;
+  const agentFor = (o: Parameters<typeof agentMock>[0] = {}) => agentMock({ nodeInspectOut: LIVE, ...o });
+  const leave = async (svc: SwarmService) => svc.leaveNode("u1", "c1", "w1", { confirm: (await svc.drainPreview("u1", "c1", "w1")).confirm, acknowledgeImpact: true });
 
   it("refuses when the swarm is not ACTIVE/DEGRADED (no agent contact)", async () => {
     const { svc, agent } = make({ swarmStatus: "NONE", members: [mgr(), worker()] });
@@ -480,9 +492,9 @@ describe("SwarmService.leaveNode", () => {
   const restoreCall = (cum: jest.Mock) => cum.mock.calls.find((c) => c[0].where?.swarmStatus === "FORMING" && c[0].data?.swarmStatus === "ACTIVE");
 
   it("happy path (ONLINE worker): drain → local leave → node rm, clears role+cluster, restores ACTIVE", async () => {
-    const agent = agentMock();
+    const agent = agentFor();
     const { svc, serverUpdate, clusterUpdateMany, audit } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [mgr(), worker()], agent });
-    await svc.leaveNode("u1", "c1", "w1");
+    await leave(svc);
     const calls = sc(agent).mock.calls;
     expect(calls.some((c) => c[0] === "mgr" && (c[1] as string).includes("node update --availability drain"))).toBe(true);
     expect(calls.some((c) => c[0] === "w1" && (c[1] as string).includes("swarm leave"))).toBe(true);
@@ -493,9 +505,9 @@ describe("SwarmService.leaveNode", () => {
   });
 
   it("OFFLINE worker: never dispatches to the dead node, still drains+removes, notes it", async () => {
-    const agent = agentMock();
+    const agent = agentFor();
     const { svc, serverUpdate } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [mgr(), worker({ status: "OFFLINE" })], agent });
-    await svc.leaveNode("u1", "c1", "w1");
+    await leave(svc);
     const calls = sc(agent).mock.calls;
     expect(calls.some((c) => c[0] === "w1")).toBe(false); // never talk to the offline node
     expect(calls.some((c) => c[0] === "mgr" && (c[1] as string).includes("node rm --force"))).toBe(true);
@@ -505,9 +517,9 @@ describe("SwarmService.leaveNode", () => {
   });
 
   it("ONLINE worker whose swarm capability was revoked: skips local leave with a note, still removes", async () => {
-    const agent = agentMock();
+    const agent = agentFor();
     const { svc, serverUpdate } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [mgr(), worker({ capabilities: ["deploy"] })], agent });
-    await svc.leaveNode("u1", "c1", "w1");
+    await leave(svc);
     const calls = sc(agent).mock.calls;
     expect(calls.some((c) => c[0] === "w1")).toBe(false); // no local leave attempted
     expect(calls.some((c) => c[0] === "mgr" && (c[1] as string).includes("node rm --force"))).toBe(true);
@@ -516,16 +528,16 @@ describe("SwarmService.leaveNode", () => {
   });
 
   it("drain timeout still proceeds and notes possible Pending tasks", async () => {
-    const agent = agentMock({ drainExit: 2 });
+    const agent = agentFor({ drainExit: 2 });
     const { svc, clusterUpdateMany } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [mgr(), worker()], agent });
-    await svc.leaveNode("u1", "c1", "w1");
+    await leave(svc);
     expect(restoreCall(clusterUpdateMany as unknown as jest.Mock)?.[0].data.swarmLastError).toMatch(/Pending|vacate/i);
   });
 
   it("replica-risk is advisory: warns in swarmLastError but never blocks", async () => {
-    const agent = agentMock();
+    const agent = agentFor();
     const { svc, clusterUpdateMany } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [mgr(), worker()], apps: [{ name: "api", replicas: 3 }], otherOnline: 1, agent });
-    await svc.leaveNode("u1", "c1", "w1");
+    await leave(svc);
     expect(sc(agent).mock.calls.some((c) => (c[1] as string).includes("node rm --force"))).toBe(true); // executed anyway
     const data = restoreCall(clusterUpdateMany as unknown as jest.Mock)?.[0].data;
     expect(data.swarmLastError).toMatch(/api/);
@@ -533,24 +545,24 @@ describe("SwarmService.leaveNode", () => {
   });
 
   it("no warning + clean removal → swarmLastError null", async () => {
-    const agent = agentMock();
+    const agent = agentFor();
     const { svc, clusterUpdateMany } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [mgr(), worker()], apps: [], agent });
-    await svc.leaveNode("u1", "c1", "w1");
+    await leave(svc);
     expect(restoreCall(clusterUpdateMany as unknown as jest.Mock)?.[0].data.swarmLastError).toBeNull();
   });
 
   it("node-rm failure throws and CAS-restores the prior status with a sanitized error", async () => {
-    const agent = agentMock({ nodeRmExit: 1 });
+    const agent = agentFor({ nodeRmExit: 1 });
     const { svc, clusterUpdateMany } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [mgr(), worker()], agent });
-    await expect(svc.leaveNode("u1", "c1", "w1")).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(leave(svc)).rejects.toBeInstanceOf(ServiceUnavailableException);
     const revert = (clusterUpdateMany as unknown as jest.Mock).mock.calls.find((c) => c[0].where?.swarmStatus === "FORMING" && c[0].data?.swarmStatus === "ACTIVE");
     expect(revert?.[0].data).toEqual(expect.objectContaining({ swarmStatus: "ACTIVE", swarmLastError: expect.any(String) }));
   });
 
   it("never persists raw docker output", async () => {
-    const agent = agentMock({ drainExit: 2 });
+    const agent = agentFor({ drainExit: 2 });
     const { svc, serverUpdate, clusterUpdate, clusterUpdateMany, audit } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [mgr(), worker()], agent });
-    await svc.leaveNode("u1", "c1", "w1");
+    await leave(svc);
     for (const fn of [serverUpdate, clusterUpdate, clusterUpdateMany, audit.log]) {
       expect(allArgs(fn as unknown as jest.Mock)).not.toContain("TUGRA_DRAIN");
     }
@@ -558,7 +570,7 @@ describe("SwarmService.leaveNode", () => {
 
   it("strips app placement pinned to the removed node (by hostname or node id) so it can't go unschedulable", async () => {
     const inspect = JSON.stringify({ ID: "node_w1", Description: { Hostname: "worker-3" }, Spec: { Role: "worker", Availability: "active", Labels: {} }, Status: { State: "ready" } });
-    const agent = agentMock({ nodeInspectOut: inspect });
+    const agent = agentFor({ nodeInspectOut: inspect });
     const { svc, appUpdate } = make({
       swarmStatus: "ACTIVE", swarmManagerId: "mgr",
       members: [mgr(), worker()],
@@ -566,9 +578,115 @@ describe("SwarmService.leaveNode", () => {
       otherOnline: 5,
       agent,
     });
-    await svc.leaveNode("u1", "c1", "w1");
+    await leave(svc);
     // the worker-3 hostname pin is stripped; the unrelated role rule survives
     expect(appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { placement: { constraints: [{ type: "role", op: "eq", value: "worker" }], spreadLabelKey: null } } });
+  });
+
+  it("is refused without the preview's word, with the list in the answer, and nothing happens to the node", async () => {
+    const agent = agentFor({ servicesOut: `TUGRA_NODE_TASK s1\nTUGRA_NODE_SVC s1 replicated m= c=null n="web"\nTUGRA_NODE_DONE` });
+    const { svc, serverUpdate, clusterUpdateMany } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [mgr(), worker()], agent });
+    const asked = await refusal(svc.leaveNode("u1", "c1", "w1"));
+    expect(asked).toMatchObject({ statusCode: 409, code: "confirmation_required", preview: { services: [{ name: "web", effect: "moves" }] } });
+    expect(await refusal(svc.leaveNode("u1", "c1", "w1", { confirm: "0123456789abcdef" }))).toMatchObject({ code: "preview_changed" });
+    expect(sc(agent).mock.calls.some((c) => /availability drain|swarm leave|node rm/.test(c[1] as string))).toBe(false);
+    expect(serverUpdate).not.toHaveBeenCalled();
+    // the busy marker is given back, and the question is not written down as an error of the swarm
+    const back = (clusterUpdateMany as unknown as jest.Mock).mock.calls.filter((c) => c[0].where?.swarmStatus === "FORMING");
+    expect(back.map((c) => c[0].data)).toEqual([{ swarmStatus: "ACTIVE" }, { swarmStatus: "ACTIVE" }]);
+  });
+
+  it("an app whose data is on the server has to be accepted, and keeps its record of the server", async () => {
+    const agent = agentFor();
+    const { svc, appUpdate } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [mgr(), worker()], apps: [DATA_APP], agent });
+    const { confirm } = await svc.drainPreview("u1", "c1", "w1");
+    expect(await refusal(svc.leaveNode("u1", "c1", "w1", { confirm }))).toMatchObject({ code: "impact_not_acknowledged", preview: { dataApps: [{ id: "app1", name: "shop" }] } });
+    await svc.leaveNode("u1", "c1", "w1", { confirm, acknowledgeImpact: true });
+    expect(sc(agent).mock.calls.some((c) => (c[1] as string).includes("node rm --force"))).toBe(true);
+    expect(allArgs(appUpdate as unknown as jest.Mock)).not.toContain("constraintServerId");
+  });
+
+  it("a node that could not be drained is not removed", async () => {
+    const agent = agentFor({ drainExit: 1 });
+    const { svc } = make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: [mgr(), worker()], agent });
+    await expect(leave(svc)).rejects.toThrow(/not removed/);
+    expect(sc(agent).mock.calls.some((c) => (c[1] as string).includes("node rm --force"))).toBe(false);
+  });
+});
+
+describe("SwarmService: maintenance of one node", () => {
+  const members = () => [member({ id: "mgr", swarmRole: "MANAGER", swarmNodeId: "node_mgr" }), member({ id: "w1", name: "worker-1", swarmRole: "WORKER", swarmNodeId: "node_w1" })];
+  const sent = (agent: AgentWsServer) => (agent as unknown as { sendCommand: jest.Mock }).sendCommand.mock.calls.map((c) => `${c[0]}: ${c[1]}`);
+  const up = (o: Parameters<typeof agentMock>[0] = {}, more: Parameters<typeof make>[0] = {}) => {
+    const agent = agentMock({ nodeInspectOut: LIVE, ...o });
+    return { ...make({ swarmStatus: "ACTIVE", swarmManagerId: "mgr", members: members(), agent, ...more }), agent };
+  };
+  const line = (id: string, name: string, m = "", c = "null") => `TUGRA_NODE_TASK ${id}\nTUGRA_NODE_SVC ${id} replicated m=${m} c=${c} n="${name}"\n`;
+
+  it("previews without changing anything, and only for who manages servers", async () => {
+    const { svc, agent, access } = up({ servicesOut: `${line("s1", "tugra_app1", "volume,", '["node.id==node_w1"]')}${line("s2", "web")}TUGRA_NODE_DONE` }, { apps: [DATA_APP] });
+    const p = await svc.drainPreview("u1", "c1", "w1");
+    expect(p).toMatchObject({ serverId: "w1", name: "worker-1", role: "worker", availability: "active", blocked: false, needsAcknowledgement: { drain: true, remove: true } });
+    expect(p.services.map((s) => [s.name, s.app?.name ?? null, s.effect])).toEqual([["tugra_app1", "shop", "waits"], ["web", null, "moves"]]);
+    expect(sent(agent).some((c) => /node update|node rm|swarm leave/.test(c))).toBe(false);
+    (access.requirePermission as unknown as jest.Mock).mockRejectedValue(new Error("forbidden"));
+    for (const call of [svc.drainPreview("u1", "c1", "w1"), svc.drainNode("u1", "c1", "w1", { confirm: p.confirm }), svc.activateNode("u1", "c1", "w1")]) await expect(call).rejects.toThrow("forbidden");
+  });
+
+  it("drains after the preview's word, and after a yes when something stops", async () => {
+    const { svc, agent, audit } = up({ servicesOut: `${line("s1", "tugra_app1", "volume,", '["node.id==node_w1"]')}TUGRA_NODE_DONE` }, { apps: [DATA_APP] });
+    const { confirm } = await svc.drainPreview("u1", "c1", "w1");
+    expect(await refusal(svc.drainNode("u1", "c1", "w1", {}))).toMatchObject({ code: "confirmation_required" });
+    expect(await refusal(svc.drainNode("u1", "c1", "w1", { confirm: "x", acknowledgeImpact: true }))).toMatchObject({ code: "preview_changed" });
+    expect(await refusal(svc.drainNode("u1", "c1", "w1", { confirm }))).toMatchObject({ code: "impact_not_acknowledged" });
+    expect(sent(agent).some((c) => c.includes("availability drain"))).toBe(false);
+    expect(await svc.drainNode("u1", "c1", "w1", { confirm, acknowledgeImpact: true })).toEqual({ serverId: "w1", availability: "drain", clean: true });
+    expect(sent(agent).find((c) => c.includes("availability drain"))).toMatch(/^mgr: .*'node_w1'/);
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "cluster.swarm.drain_node", meta: expect.objectContaining({ serverId: "w1", stopped: ["tugra_app1"] }) }));
+  });
+
+  it("never drains an app away from its data, whatever is accepted", async () => {
+    const { svc, agent } = up({ servicesOut: `${line("s1", "tugra_app1", "volume,")}TUGRA_NODE_DONE` }, { apps: [{ ...DATA_APP, constraintServerId: null }] });
+    const { confirm, blocked } = await svc.drainPreview("u1", "c1", "w1");
+    expect(blocked).toBe(true);
+    for (const go of [svc.drainNode("u1", "c1", "w1", { confirm, acknowledgeImpact: true }), svc.leaveNode("u1", "c1", "w1", { confirm, acknowledgeImpact: true })]) {
+      expect(await refusal(go)).toMatchObject({ code: "data_not_pinned", message: expect.stringContaining("shop") });
+    }
+    expect(sent(agent).some((c) => c.includes("availability drain"))).toBe(false);
+  });
+
+  it.each([
+    ["does not list the services", { servicesOut: "" }],
+    ["fails to list them", { servicesExit: 1 }],
+    ["does not describe the node", { nodeInspectOut: "" }],
+  ])("a swarm that %s gives no preview and no drain", async (_n, o) => {
+    const { svc, agent } = up(o);
+    await expect(svc.drainPreview("u1", "c1", "w1")).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(svc.drainNode("u1", "c1", "w1", { confirm: "x" })).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(sent(agent).some((c) => c.includes("availability drain"))).toBe(false);
+  });
+
+  it("says when some tasks did not end in time, and fails when the node was not marked", async () => {
+    const slow = up({ drainExit: 2 });
+    const go = async (svc: SwarmService) => svc.drainNode("u1", "c1", "w1", { confirm: (await svc.drainPreview("u1", "c1", "w1")).confirm });
+    expect(await go(slow.svc)).toMatchObject({ clean: false });
+    const none = up({ drainExit: 1 });
+    await expect(go(none.svc)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(none.audit.log).not.toHaveBeenCalled();
+  });
+
+  it("returns a node to service, asking another manager when the primary is offline", async () => {
+    const two = [member({ id: "mgr", swarmRole: "MANAGER", swarmNodeId: "node_mgr", status: "OFFLINE" }), member({ id: "m2", swarmRole: "MANAGER", swarmNodeId: "node_m2" }), members()[1]];
+    const { svc, agent, audit } = up({}, { members: two });
+    expect(await svc.activateNode("u1", "c1", "w1")).toEqual({ serverId: "w1", availability: "active" });
+    expect(sent(agent)).toEqual(["m2: docker node update --availability active 'node_w1' >/dev/null"]);
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "cluster.swarm.activate_node" }));
+  });
+
+  it("asks for a joined node of an active swarm", async () => {
+    await expect(up({}, { swarmStatus: "NONE" }).svc.drainPreview("u1", "c1", "w1")).rejects.toBeInstanceOf(ConflictException);
+    await expect(up().svc.drainPreview("u1", "c1", "other-team-server")).rejects.toBeInstanceOf(NotFoundException);
+    await expect(up({}, { members: [members()[0], member({ id: "w1" })] }).svc.drainPreview("u1", "c1", "w1")).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 
