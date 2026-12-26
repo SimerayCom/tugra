@@ -20,9 +20,9 @@
   "registryUser": "Kayıt deposu kullanıcı adı",
   "registryToken": "Kayıt deposu belirteci ya da parolası",
   "healthSilent": {
-    "title": "Çalışan sürüm sağlık denetiminden geçmedi",
-    "body": "{date} tarihinde yine de yayına alındı, çünkü bu uygulama sıkı denetimden eski. Uygulamanın yanıt verdiği yolu ve portu yazın ya da denetimi kapatın. Bir sürüm denetimden geçtikten sonra, yanıt vermeyen sürüm geri alınır.",
-    "open": "Sağlık denetimini aç"
+    "title": "Çalışan sürüm sağlık kontrolünden geçmedi",
+    "body": "{date} tarihinde yine de yayına alındı, çünkü bu uygulama sıkı kontrolden eski. Uygulamanın yanıt verdiği yolu ve portu yazın ya da kontrolü kapatın. Bir sürüm kontrolden geçtikten sonra, yanıt vermeyen sürüm geri alınır.",
+    "open": "Sağlık kontrolünü aç"
   },
   "redeploy": "Yeniden dağıt",
   "analyzeAi": "Yapay zekâ ile incele",
@@ -180,6 +180,6 @@
     "aroundGone": "Bu satır artık saklanmıyor.",
     "download": "Sonuçları indir",
     "retention": "Günlükler sunucuda {days} gün, uygulama başına en çok {mb} MB saklanır.",
-    "noPermission": "Rolünüz bu uygulamanın günlüklerini okuyamaz. Bir takım sahibine sorun."
+    "noPermission": "Rolünüz bu uygulamanın günlüklerini okuyamaz. Bir ekip sahibine sorun."
   }
 }

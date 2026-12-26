@@ -79,7 +79,7 @@
     "buildFixed": "Sabit",
     "buildGb": "Sınır (GB)",
     "buildWhy": "Veritabanlarının ve çalışan uygulamaların belleği korunsun diye derlemeler sınırlanır. Kendi imajını derleyen Compose yığınları sınırlanmaz.",
-    "readOnly": "Rolünüz bunu görebilir ama değiştiremez. Bir takım sahibine sorun.",
+    "readOnly": "Rolünüz bunu görebilir ama değiştiremez. Bir ekip sahibine sorun.",
     "noEvents": "Son 30 günde disk ya da bellek yetersizliği olmadı.",
     "eventCleaned": "Temizlik {size} yer açtı",
     "eventCleanedNothing": "Temizlik silinecek bir şey bulmadı",
@@ -92,5 +92,6 @@
     "err_warnBelow": "Uyarı eşiği kritik eşikten küçük olmalı.",
     "err_criticalRange": "1 ile 100 arasında bir tam sayı girin.",
     "err_buildMin": "1 GB ya da daha fazlasını girin."
-  }
+  },
+  "cleanupStateOffHint": "Siz “Şimdi temizle” düğmesine basmadıkça bu sunucuda hiçbir şey silinmez. Yeniden açmak için “Zamanlanmış” kutusunu işaretleyip kaydedin."
 }

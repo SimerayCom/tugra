@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
 import enApps from "./locales/en/apps.json";
+import enCommon from "./locales/en/common.json";
+import enDatabases from "./locales/en/databases.json";
+import enDomains from "./locales/en/domains.json";
+import enImport from "./locales/en/import.json";
 import enMonitors from "./locales/en/monitors.json";
 import enServers from "./locales/en/servers.json";
+import enSettings from "./locales/en/settings.json";
+import enStatusPage from "./locales/en/statusPage.json";
 import trApps from "./locales/tr/apps.json";
+import trCommon from "./locales/tr/common.json";
+import trDatabases from "./locales/tr/databases.json";
+import trDomains from "./locales/tr/domains.json";
+import trImport from "./locales/tr/import.json";
 import trMonitors from "./locales/tr/monitors.json";
 import trServers from "./locales/tr/servers.json";
+import trSettings from "./locales/tr/settings.json";
+import trStatusPage from "./locales/tr/statusPage.json";
 
 type Tree = { [key: string]: string | Tree };
 const flat = (tree: Tree, prefix = ""): Record<string, string> =>
@@ -16,6 +28,12 @@ const FILES = [
   { name: "apps", en: enApps, tr: trApps, whole: /^(dep(Fail|Serving_|NoRollback_|Fix_|Why_|Do_)|logFinder\.|healthSilent\.|regLogin\.|registry(Url|User|Token)$)/ },
   { name: "servers", en: enServers, tr: trServers, whole: /^(room\.|cleanupKind_)/ },
   { name: "monitors", en: enMonitors, tr: trMonitors, whole: /^(job\.|channels|kuma\.(push\.|(reason|warning)\.push_))/ },
+  { name: "common", en: enCommon, tr: trCommon, whole: /^(severity\.|help\.guide\.move-from-portainer$)/ },
+  { name: "databases", en: enDatabases, tr: trDatabases, whole: /^notStarted$/ },
+  { name: "domains", en: enDomains, tr: trDomains, whole: /^/ },
+  { name: "import", en: enImport, tr: trImport, whole: /(Portainer(Option|Hint)?$|^reason_portainer_|^stacks\.|^migrateStack)/ },
+  { name: "settings", en: enSettings, tr: trSettings, whole: /^(token(Kind|Project|Limit|Allow|NoLogs|NoProjects|Can|ReadOnly|Orphan|Cli|CopyCli|Done)|updaterReason_restore_running$)/ },
+  { name: "statusPage", en: enStatusPage, tr: trStatusPage, whole: /^state\.waiting$/ },
 ];
 
 describe("Turkish texts", () => {

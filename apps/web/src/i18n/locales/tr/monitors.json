@@ -7,7 +7,7 @@
   "saved": "İzleme ayarları kaydedildi",
   "channels": "Bildirim kanalları",
   "channelsFailed": "Kanallar yüklenemedi.",
-  "channelsEmpty": "Bu takımda henüz bildirim kanalı yok.",
+  "channelsEmpty": "Bu ekipte henüz bildirim kanalı yok.",
   "createChannel": "Bir kanal oluştur →",
   "emptyTitle": "Henüz izleme yok",
   "empty": "Çalışma süresini izlemek için bir web sitesi, port, DNS, sunucu ya da zamanlanmış iş kontrolü ekleyin.",
@@ -73,7 +73,7 @@
     "output": "İşin çıktısının sonu, gizli değerler saklandı",
     "address": "Ping adresi",
     "addressHint": "İş her bittiğinde bu adresi çağırır. Adresi bilen herkes bu iş adına bildirim gönderebilir, gizli tutun.",
-    "addressHidden": "Ping adresi gizli. Yazma yetkisi olan bir takım üyesine sorun.",
+    "addressHidden": "Ping adresi gizli. Yazma yetkisi olan bir ekip üyesine sorun.",
     "viewMissed": "Gelmeyen pingleri gör",
     "copyAddress": "Adresi kopyala",
     "copySnippet": "Kopyala",
@@ -101,11 +101,12 @@
     "beat_failed": "Hata bildirildi",
     "beat_missed": "Ping yok",
     "took": "{sec} sn sürdü",
-    "readOnly": "Rolünüz bunu görebilir ama değiştiremez. Bir takım sahibine sorun.",
+    "readOnly": "Rolünüz bunu görebilir ama değiştiremez. Bir ekip sahibine sorun.",
     "lastPingAgo": "son ping {when}",
     "noPingYet": "henüz ping yok",
     "delete": "İzlemeyi sil",
     "deleteTitle": "İzlemeyi sil",
     "deleteBody": "İzleme ve geçmişi silinir. Ping adresi çalışmaz olur."
-  }
+  },
+  "subtitle": "Siteler, portlar, DNS, sunucular ve zamanlanmış işler için çalışma kontrolleri. Kesinti olduğunda uyarı alırsınız."
 }

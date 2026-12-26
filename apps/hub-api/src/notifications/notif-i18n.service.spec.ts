@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import en from "./locales/en.json";
+import tr from "./locales/tr.json";
 import { NotifI18nService } from "./notif-i18n.service";
 
 describe("NotifI18nService", () => {
@@ -36,6 +38,15 @@ describe("NotifI18nService", () => {
     expect(t("backup.failed.title", { db: "db$&prod" })).toBe("Backup failed — db$&prod");
     expect(t("deploy.succeeded.summary", { app: "a$$b" })).toBe("a$$b deployed successfully.");
     expect(t("server.offline.summary", { server: "n$`x" })).toBe("Server n$`x stopped responding.");
+  });
+
+  // The Turkish texts are written as the English ones arrive; the language is offered once all of them are there.
+  it("keeps every Turkish text next to an English one, with the same values in it", () => {
+    const flat = (o: object, at = ""): [string, string][] => Object.entries(o).flatMap(([k, v]) => (typeof v === "string" ? [[at + k, v] as [string, string]] : flat(v as object, `${at}${k}.`)));
+    const holes = (s: string) => [...new Set(s.match(/\{\w+\}/g) ?? [])].sort().join();
+    const english = new Map(flat(en));
+    expect(flat(tr).filter(([k, v]) => !v.trim() || holes(v) !== holes(english.get(k) ?? "{missing}"))).toEqual([]);
+    for (const part of ["warning", "job"] as const) expect(Object.keys(tr.monitor[part]).sort()).toEqual(Object.keys(en.monitor[part]).sort());
   });
 
   it("extraction guard: no template still holds a hardcoded user-facing string (all via env.t)", () => {

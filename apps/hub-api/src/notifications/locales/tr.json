@@ -1,0 +1,20 @@
+{
+  "monitor": {
+    "warning": {
+      "name_DISK": "disk",
+      "name_CPU": "işlemci",
+      "name_MEM": "bellek",
+      "overTitle": "Uyarı: {monitor} {metric} kullanımı",
+      "over": "{monitor}, {metric} kapasitesinin %{used} kadarını kullanıyor. %{pct} olunca uyarılmak istemiştiniz.",
+      "clearedTitle": "Normale döndü: {monitor} {metric} kullanımı",
+      "cleared": "{monitor}, {metric} kapasitesinin %{used} kadarını kullanıyor. Bu, uyarılmak istediğiniz %{pct} sınırının altında.",
+      "criticalAt": "Kritik eşik"
+    },
+    "job": {
+      "up": "{monitor} yeniden ping gönderdi.",
+      "failed": "{monitor} hata bildirdi.",
+      "missed": "{monitor} zamanında ping göndermedi.",
+      "lastPing": "Son ping"
+    }
+  }
+}

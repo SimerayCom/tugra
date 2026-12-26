@@ -1,0 +1,15 @@
+{
+  "severity": {
+    "danger": "Sorun",
+    "warn": "Uyarı",
+    "info": "Bilginize",
+    "unknown": "Kontrol edilemedi",
+    "run": "Sürüyor",
+    "ok": "Sorun yok"
+  },
+  "help": {
+    "guide": {
+      "move-from-portainer": "Kılavuz: Portainer'dan taşınma"
+    }
+  }
+}
