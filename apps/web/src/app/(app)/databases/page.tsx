@@ -21,6 +21,7 @@ import { TeamBadge, useTeamContext, useTeamScope } from "../../../components/tea
 import { TeamGroups } from "../../../components/team-groups";
 import { ProjectDot } from "../../../components/project-dot";
 import { writableIds } from "../../../lib/fleet";
+import { RestoreTestNotice } from "../../../components/backups/restore-test-notice";
 import { BackupBulkModal } from "../../../components/backup-bulk-modal";
 
 export default function DatabasesPage() {
@@ -69,6 +70,8 @@ export default function DatabasesPage() {
           {t("databases.newDatabase")}
         </Link>
       </div>
+
+      <RestoreTestNotice />
 
       {isError && databases.length === 0 ? (
         <ErrorState onRetry={() => refetch()} />

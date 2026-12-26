@@ -33,6 +33,7 @@ export interface DrillRoom {
   dataBytes: number | null;
   /** Memory the source database's container uses now. */
   memUse: number | null;
+  sourceRunning: boolean;
 }
 
 /** Read-only, on the database's host. Every reading is a marker of its own, and a missing one stays unknown. */
@@ -54,7 +55,9 @@ export function buildDrillRoomScript(db: { id: string }): string {
     `s=0; ok=1; while IFS= read -r m; do`,
     // a name that is not there is not mounted: docker would create it
     `  k=; case "$m" in /*) ;; *) docker volume inspect "$m" >/dev/null 2>&1 || { ok=0; continue; } ;; esac`,
-    `  [ -n "$HI" ] && k=$(docker run --rm --pull=never --network none -v "$m":/d:ro --entrypoint timeout "$HI" ${DU_TIMEOUT_SEC} du -sk /d 2>/dev/null </dev/null | ${kb})`,
+    // a host folder is bound with --mount, which refuses one that is gone; -v would create it
+    `  case "$m" in /*) b="type=bind,src=$m,dst=/d,readonly" ;; *) b="type=volume,src=$m,dst=/d,readonly" ;; esac`,
+    `  [ -n "$HI" ] && k=$(docker run --rm --pull=never --network none --mount "$b" --entrypoint timeout "$HI" ${DU_TIMEOUT_SEC} du -sk /d 2>/dev/null </dev/null | ${kb})`,
     `  case "$k" in ''|*[!0-9]*) ok=0 ;; *) s=$((s + k)) ;; esac`,
     'done <<TUGRA_MOUNTS',
     "$M",
@@ -62,12 +65,13 @@ export function buildDrillRoomScript(db: { id: string }): string {
     `[ "$ok" = 1 ] && [ "$s" -gt 0 ] || s=-; echo "TUGRA_ROOM_DATA $s"`,
     `awk '/^MemAvailable:/{a=$2} /^MemTotal:/{t=$2} END{if(a>0&&t>0)printf "TUGRA_ROOM_MEM %.0f %.0f\\n",a,t}' /proc/meminfo 2>/dev/null`,
     `u=$(docker stats --no-stream --format '{{.MemUsage}}' ${c} 2>/dev/null | awk '{print $1}'); echo "TUGRA_ROOM_USE \${u:--}"`,
+    `r=$(docker inspect -f '{{.State.Running}}' ${c} 2>/dev/null); echo "TUGRA_ROOM_SOURCE \${r:--}"`,
     "echo TUGRA_ROOM_END",
   ].join("\n");
 }
 
 export function parseDrillRoom(output: string): DrillRoom {
-  const none: DrillRoom = { diskFree: null, memFree: null, memTotal: null, dataBytes: null, memUse: null };
+  const none: DrillRoom = { diskFree: null, memFree: null, memTotal: null, dataBytes: null, memUse: null, sourceRunning: false };
   if (!/^TUGRA_ROOM_END$/m.test(output)) return none;
   const kb = (re: RegExp, g = 1): number | null => {
     const m = re.exec(output);
@@ -81,6 +85,7 @@ export function parseDrillRoom(output: string): DrillRoom {
     memFree: kb(mem),
     memTotal: kb(mem, 2),
     memUse: use ? parseDockerSize(use[1]) : null,
+    sourceRunning: /^TUGRA_ROOM_SOURCE true$/m.test(output),
   };
 }
 

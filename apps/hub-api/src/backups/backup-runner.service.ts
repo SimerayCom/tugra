@@ -147,8 +147,9 @@ export class BackupRunnerService {
    * BackupsService. User-facing privilege checks ('backups'/'databases'/'apps:config') are the CALLER's job
    * (BackupsService.verifyBackupNow); `createdBy` is only an audit/actor label, never an authz input. Whether the
    * test may start at all (room on the server, one test per server) is DrillService's: nothing else calls this.
+   * `compare` false: the live database is not running, so there is nothing to hold the copy against.
    */
-  async verifyBackup(src: Database, backup: Backup, createdBy: string, onRecord?: () => void): Promise<Restore> {
+  async verifyBackup(src: Database, backup: Backup, createdBy: string, onRecord?: () => void, compare = true): Promise<Restore> {
     // Read from the backup's OWN destination — the source's current destination may have changed since.
     const dest = await this.destinationSpecById(backup.destinationId);
     // Faithful throwaway: only forward the image when it is NON-standard (a standard image is left for the
@@ -181,7 +182,7 @@ export class BackupRunnerService {
             // throwaway container, while the restore pipeline targets the throwaway's own spec.
             db: src,
             // the drill also compares the copy with the source cluster, so an empty dump cannot pass (see pg-cluster.ts)
-            command: buildRestoreScript(this.toSpec(ephDb), backup.filename, dest, backup.databaseId, { verifyAgainst: this.toSpec(src), format: backup.format }),
+            command: buildRestoreScript(this.toSpec(ephDb), backup.filename, dest, backup.databaseId, { drill: true, ...(compare ? { verifyAgainst: this.toSpec(src) } : {}), format: backup.format }),
             kind: RestoreKind.VERIFY,
             createdBy,
             backupId: backup.id,

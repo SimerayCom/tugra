@@ -32,6 +32,7 @@ function mockApi(o: { latest?: unknown[]; trend?: unknown[]; servers?: unknown[]
   vi.spyOn(api, "listApps").mockResolvedValue((o.apps ?? []) as never);
   vi.spyOn(api, "listDatabases").mockResolvedValue((o.databases ?? []) as never);
   vi.spyOn(api, "listMonitors").mockResolvedValue([]);
+  vi.spyOn(api, "listRestoreTests").mockResolvedValue([]);
   vi.spyOn(api, "listDomains").mockResolvedValue((o.domains ?? []) as never);
   vi.spyOn(api, "listTeams").mockResolvedValue((o.teams ?? []) as never);
   vi.spyOn(api, "getDashboardInsights").mockResolvedValue((o.insights ?? emptyInsights) as never);

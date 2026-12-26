@@ -933,8 +933,10 @@ export class ProjectMoveRunnerService {
           destinationId: src.backupDestinationId ?? null,
         });
       }
-      if (src.verifyCron || src.verifyIntervalHours) {
-        await this.backups.setVerifySchedule(row.actorId, copyId, { enabled: true, ...(src.verifyCron ? { cron: src.verifyCron } : { intervalHours: src.verifyIntervalHours! }) });
+      // its own choice about restore tests; without one the copy follows the team, as the source did
+      if (src.restoreTestMode === "off") await this.backups.setVerifySchedule(row.actorId, copyId, { enabled: false });
+      else if (src.restoreTestMode === "on" || src.verifyEnabled) {
+        await this.backups.setVerifySchedule(row.actorId, copyId, { enabled: true, ...(src.verifyCron ? { cron: src.verifyCron } : src.verifyIntervalHours ? { intervalHours: src.verifyIntervalHours } : {}) });
       }
     } catch (e) {
       await this.audit.log({ actor: "system", action: "project.move.backup-schedule-not-carried", target: row.id, meta: { database: copyId, error: e instanceof Error ? e.message.slice(0, 200) : "unknown" } }).catch(() => undefined);

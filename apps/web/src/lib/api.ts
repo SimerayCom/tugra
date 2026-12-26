@@ -1,4 +1,5 @@
 import type { AppImageScan, ImageScanSettings, ImageScanSummary } from "./image-scan";
+import type { RestoreTestRun, RestoreTestSetting, TeamRestoreTests } from "./restore-tests";
 import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView, RetireView } from "@tugra/shared";
 import type { SettingsApplyBody, SettingsApplyResult, SettingsPreview } from "./import-settings";
 import type { BulkTransferResponse, TransferPlan } from "./server-transfer";
@@ -2824,11 +2825,27 @@ export const api = {
     });
   },
   // Arm/disarm the scheduled restore-verify drill (prove the latest backup restores, on a cron/interval).
-  setVerifyConfig(dbId: string, cfg: { enabled: boolean; intervalHours?: number; cron?: string | null }) {
+  // `mode` wins over `enabled`: "default" follows the team.
+  setVerifyConfig(dbId: string, cfg: { enabled: boolean; mode?: "default" | "on" | "off"; intervalHours?: number; cron?: string | null }) {
     return apiFetch<{ ok: true }>(`/databases/${dbId}/verify-config`, {
       method: "PUT",
       body: JSON.stringify(cfg),
     });
+  },
+  getRestoreTest(dbId: string) {
+    return apiFetch<RestoreTestSetting>(`/databases/${dbId}/restore-test`);
+  },
+  listRestoreTestRuns(dbId: string) {
+    return apiFetch<RestoreTestRun[]>(`/databases/${dbId}/restore-tests`);
+  },
+  listRestoreTests() {
+    return apiFetch<TeamRestoreTests[]>("/backup-health/restore-tests");
+  },
+  setTeamRestoreTests(cfg: { teamId: string; enabled: boolean; cron?: string | null }) {
+    return apiFetch<TeamRestoreTests>("/backup-health/restore-tests", { method: "PUT", body: JSON.stringify(cfg) });
+  },
+  dismissRestoreTestNotice(teamId: string) {
+    return apiFetch<{ ok: true }>("/backup-health/restore-tests/dismiss-notice", { method: "POST", body: JSON.stringify({ teamId }) });
   },
   // Scheduled physical base backups (the PITR anchors). Postgres-only; at most once every 6 hours.
   setBaseBackupConfig(dbId: string, cfg: { enabled: boolean; intervalHours?: number; cron?: string | null }) {

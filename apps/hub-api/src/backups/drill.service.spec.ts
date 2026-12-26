@@ -4,15 +4,16 @@ import { FakeTicks } from "../scheduler/testing/fake-ticks";
 import { BackupSchedulerService, DRILL_WAIT_MAX_MS } from "./backups.scheduler.service";
 import { DrillService, DrillSkippedException, DRILL_SKIPS_KEPT } from "./drill.service";
 
-const src = { id: "db1", name: "shop", teamId: "t1", serverId: "s1", engine: "POSTGRES", version: "16", image: "postgres:16", verifyEnabled: true, lastVerifiedAt: null };
+const src = { id: "db1", name: "shop", teamId: "t1", serverId: "s1", engine: "POSTGRES", version: "16", image: "postgres:16", restoreTestMode: null, verifyEnabled: true, verifyIntervalHours: null, verifyCron: null, lastVerifiedAt: null };
 const backup = { id: "bk", databaseId: "db1", status: "SUCCESS", filename: "t.dump.gz", destinationId: null, sizeBytes: 1000n };
-const ROOM = (diskKb: number, memKb = 8_000_000) => `TUGRA_ROOM_DISK ${diskKb}\nTUGRA_ROOM_DATA 1000000\nTUGRA_ROOM_MEM ${memKb} 16000000\nTUGRA_ROOM_USE 64MiB\nTUGRA_ROOM_END\n`;
+const ROOM = (diskKb: number, memKb = 8_000_000) => `TUGRA_ROOM_DISK ${diskKb}\nTUGRA_ROOM_DATA 1000000\nTUGRA_ROOM_MEM ${memKb} 16000000\nTUGRA_ROOM_USE 64MiB\nTUGRA_ROOM_SOURCE true\nTUGRA_ROOM_END\n`;
 
-function make(o: { room?: string | Error; online?: boolean; db?: object | null; backup?: object | null; busy?: unknown[]; verify?: jest.Mock; dest?: Error } = {}) {
+function make(o: { room?: string | Error; online?: boolean; db?: object | null; backup?: object | null; busy?: unknown[]; verify?: jest.Mock; dest?: Error; teamOn?: boolean } = {}) {
   const skips: Array<{ id: string; reason: string; detail?: unknown }> = [];
   const dbUpdate = jest.fn();
   const prisma = {
     database: { findUnique: jest.fn().mockResolvedValue("db" in o ? o.db : src), update: dbUpdate },
+    team: { findUnique: async () => ({ restoreTestEnabled: o.teamOn ?? false, restoreTestCron: null }) },
     backup: { findFirst: jest.fn().mockResolvedValue("backup" in o ? o.backup : backup) },
     restoreSkip: {
       create: jest.fn(async ({ data }) => void skips.unshift({ id: `k${skips.length}`, ...data })),
@@ -89,7 +90,15 @@ describe("a scheduled restore test", () => {
   it("tests the newest successful backup as the scheduler", async () => {
     const m = make();
     expect(await m.svc.verifyScheduled("db1")).toBe("done");
-    expect(m.verifyBackup).toHaveBeenCalledWith(expect.objectContaining({ id: "db1" }), expect.objectContaining({ id: "bk" }), "scheduler", expect.any(Function));
+    expect(m.verifyBackup).toHaveBeenCalledWith(expect.objectContaining({ id: "db1" }), expect.objectContaining({ id: "bk" }), "scheduler", expect.any(Function), true);
+  });
+  it("a database nobody set up is tested because its team has the tests on, and not when the database says off", async () => {
+    const on = make({ teamOn: true, db: { ...src, verifyEnabled: false } });
+    await on.svc.verifyScheduled("db1");
+    expect(on.verifyBackup).toHaveBeenCalledTimes(1);
+    const off = make({ teamOn: true, db: { ...src, verifyEnabled: false, restoreTestMode: "off" } });
+    await off.svc.verifyScheduled("db1");
+    expect(off.verifyBackup).not.toHaveBeenCalled();
   });
   it("does nothing, and records nothing, when it was switched off or there is no backup yet", async () => {
     for (const m of [make({ db: { ...src, verifyEnabled: false } }), make({ db: null }), make({ backup: null }), make({ db: { ...src, engine: "LIBSQL" } })]) {
@@ -120,13 +129,21 @@ describe("a scheduled restore test", () => {
   });
 });
 
+describe("a restore test the hub was running when it stopped", () => {
+  it("is closed as failed without an exit code or an end: neither a verdict on the backup nor work on the server", async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    await new DrillService({ restore: { updateMany } } as never, {} as never, {} as never, {} as never, {} as never).closeInterrupted();
+    expect(updateMany).toHaveBeenCalledWith({ where: { kind: "VERIFY", status: "RUNNING" }, data: { status: "FAILED" } });
+  });
+});
+
 describe("the restore test queue", () => {
   const boot = async (verifyScheduled: jest.Mock) => {
     const prev = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
     const hub = new FakeHub();
     const prisma = { database: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue({ serverId: "s1" }) } };
-    const svc = new BackupSchedulerService(hub.asService(), new FakeTicks().asService(), prisma as never, {} as never, {} as never, {} as never, { isReturning: () => false } as never, { verifyScheduled } as never);
+    const svc = new BackupSchedulerService(hub.asService(), new FakeTicks().asService(), prisma as never, {} as never, {} as never, {} as never, { isReturning: () => false } as never, { verifyScheduled, closeInterrupted: jest.fn().mockResolvedValue(undefined) } as never, {} as never);
     const old = hub.queue("backups");
     old.repeatables = [{ name: "verify:db1", key: "old-verify" }, { name: "backup:db1", key: "old-backup" }];
     hub.queue = ((name: string) => (name === "backups" ? old : FakeHub.prototype.queue.call(hub, name))) as never;
@@ -155,5 +172,25 @@ describe("the restore test queue", () => {
     expect(next.opts.jobId).not.toContain(":");
     await svc.handleDrillJob({ name: "verify:db1", data: { databaseId: "db1", dueAt: Date.now() - DRILL_WAIT_MAX_MS - 1 } });
     expect(tick).toHaveBeenLastCalledWith("db1", true);
+  });
+
+  it("holds exactly the tests that should run: adds the missing, leaves the right ones alone, drops the rest", async () => {
+    const { svc, hub } = await boot(jest.fn());
+    const q = hub.queues.get("restore-tests")! as unknown as { repeatables: unknown[]; removedKeys: string[]; added: Array<{ name: string; opts: { repeat: unknown } }> };
+    const row = (id: string, o: object = {}) => ({ id, engine: "POSTGRES", restoreTestMode: null, verifyEnabled: false, verifyIntervalHours: null, verifyCron: null, team: { restoreTestEnabled: true, restoreTestCron: "0 3 * * 1" }, ...o });
+    (svc as unknown as { prisma: { database: { findMany: jest.Mock } } }).prisma.database.findMany.mockResolvedValue([
+      row("new"), row("right"), row("moved", { verifyCron: "0 5 * * 2" }), row("off", { restoreTestMode: "off" }), row("hours", { restoreTestMode: "on", verifyIntervalHours: 24 }),
+    ]);
+    q.repeatables = [
+      { name: "verify:right", key: "k-right", pattern: "0 3 * * 1", every: null },
+      { name: "verify:moved", key: "k-moved", pattern: "0 3 * * 1", every: null },
+      { name: "verify:off", key: "k-off", pattern: "0 3 * * 1", every: null },
+      { name: "verify:hours", key: "k-hours", pattern: null, every: String(24 * 3_600_000) },
+      { name: "verify:gone", key: "k-gone", pattern: "0 3 * * 1", every: null },
+    ];
+    q.added.length = 0;
+    expect(await svc.syncRestoreTests()).toEqual({ armed: 2, removed: 3 });
+    expect(q.removedKeys).toEqual(["k-moved", "k-off", "k-gone"]);
+    expect(q.added.map((a) => [a.name, a.opts.repeat])).toEqual([["verify:new", { pattern: "0 3 * * 1" }], ["verify:moved", { pattern: "0 5 * * 2" }]]);
   });
 });

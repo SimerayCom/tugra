@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { backupColor, formatDuration, formatSize, lastErrorLine, restoreColor } from "./backups";
+import { backupColor, cutOff, formatDuration, formatSize, lastErrorLine, restoreColor } from "./backups";
 
 describe("backup helpers", () => {
   it("maps backup status to a color", () => {
@@ -10,6 +10,12 @@ describe("backup helpers", () => {
     expect(restoreColor("SUCCESS")).toContain("--c-g");
     expect(restoreColor("FAILED")).toContain("--c-r");
     expect(restoreColor("RUNNING")).toContain("--c-run");
+  });
+
+  it("a test restore without a verdict is no failure; one that failed, or a restore, is", () => {
+    expect(cutOff({ kind: "VERIFY", status: "FAILED", exitCode: null })).toBe(true);
+    expect(cutOff({ kind: "VERIFY", status: "FAILED", exitCode: 1 })).toBe(false);
+    expect(cutOff({ kind: "RESTORE", status: "FAILED", exitCode: null })).toBe(false);
   });
 
   it("formats byte sizes", () => {

@@ -109,6 +109,7 @@ describe("BackupSchedulerService — base family is a no-op without a queue (tes
       {} as BaseBackupRunnerService,
       {} as never,
       {} as never,
+      {} as never,
     );
     await expect(svc.scheduleBase("db1", 3600)).resolves.toBeUndefined();
     await expect(svc.scheduleBaseCron("db1", "0 2 * * *")).resolves.toBeUndefined();
@@ -125,11 +126,11 @@ describe("BackupSchedulerService — dispatch + boot enrolment of the base famil
       },
     } as unknown as PrismaService;
     const runner = { runBackup: jest.fn().mockResolvedValue(undefined) };
-    const drills = { verifyScheduled: jest.fn().mockResolvedValue("done") };
+    const drills = { verifyScheduled: jest.fn().mockResolvedValue("done"), closeInterrupted: jest.fn().mockResolvedValue(undefined) };
     const baseRunner = { runBaseBackupScheduled: jest.fn().mockResolvedValue(undefined) } as unknown as BaseBackupRunnerService;
     const alerts = { checkDatabases: jest.fn(), checkVerifyLiveness: jest.fn() } as unknown as BackupAlertsService;
     const ticks = new FakeTicks();
-    const svc = new BackupSchedulerService(new FakeHub().asService(), ticks.asService(), prisma, runner as never, alerts, baseRunner, { isOnline: () => true, isReturning: () => false } as unknown as AgentWsServer, drills as never);
+    const svc = new BackupSchedulerService(new FakeHub().asService(), ticks.asService(), prisma, runner as never, alerts, baseRunner, { isOnline: () => true, isReturning: () => false } as unknown as AgentWsServer, drills as never, { reapThrowaways: jest.fn().mockResolvedValue(0) } as never);
     const spies = {
       unschedule: jest.spyOn(svc, "unschedule").mockResolvedValue(undefined),
       unscheduleVerify: jest.spyOn(svc, "unscheduleVerify").mockResolvedValue(undefined),
@@ -194,7 +195,9 @@ describe("BackupSchedulerService — the watchdog is a shared-scheduler tick", (
       const ticks = new FakeTicks();
       const hub = new FakeHub();
       const alerts = { checkDatabases: jest.fn().mockResolvedValue(undefined), checkVerifyLiveness: jest.fn().mockResolvedValue(undefined) } as unknown as BackupAlertsService;
-      const svc = new BackupSchedulerService(hub.asService(), ticks.asService(), prisma, {} as never, alerts, {} as BaseBackupRunnerService, {} as never, {} as never);
+      const drills = { closeInterrupted: jest.fn().mockResolvedValue(undefined) };
+      const databases = { reapThrowaways: jest.fn().mockResolvedValue(0) };
+      const svc = new BackupSchedulerService(hub.asService(), ticks.asService(), prisma, {} as never, alerts, {} as BaseBackupRunnerService, {} as never, drills as never, databases as never);
       await svc.onApplicationBootstrap();
       expect(ticks.spec("backup-watchdog").every).toBe(3_600_000);
       expect(hub.queues.get("backups")!.added).toEqual([]);
@@ -202,6 +205,10 @@ describe("BackupSchedulerService — the watchdog is a shared-scheduler tick", (
       await ticks.run("backup-watchdog");
       expect(alerts.checkDatabases).toHaveBeenCalledTimes(1);
       expect(alerts.checkVerifyLiveness).toHaveBeenCalledTimes(1);
+      // what a hub that stopped mid-test left behind: the row is closed at boot, the temporary database goes once its server is back
+      expect(drills.closeInterrupted).toHaveBeenCalledTimes(1);
+      expect(databases.reapThrowaways).toHaveBeenCalledTimes(1);
+      databases.reapThrowaways.mockRejectedValue(new Error("db"));
       await svc.handleJob({ name: "watchdog", data: {} });
       expect(alerts.checkDatabases).toHaveBeenCalledTimes(2);
     } finally {

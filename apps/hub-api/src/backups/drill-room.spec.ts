@@ -34,14 +34,14 @@ describe("the reading itself (the script, run by a real shell)", () => {
   let dir: string;
   beforeEach(() => (dir = mkdtempSync(join(tmpdir(), "drill-room-"))));
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
-  const run = (o: { mounts?: string; volumes?: string[]; du?: string; image?: boolean }) => {
+  const run = (o: { mounts?: string; volumes?: string[]; du?: string; image?: boolean; running?: string }) => {
     const docker = [
       "#!/bin/bash",
       `echo "$*" >> ${dir}/calls`,
       'case "$1 $2" in',
       '"info --format") echo /var/lib/docker;;',
       `"image inspect") ${o.image === false ? "exit 1" : "exit 0"};;`,
-      `"inspect -f") printf '%b' '${o.mounts ?? "tugra_db_x1_data\\n\\n"}';;`,
+      `"inspect -f") case "$3" in *State*) echo ${o.running ?? "true"}; exit 0;; esac; printf '%b' '${o.mounts ?? "tugra_db_x1_data\\n\\n"}';;`,
       `"volume inspect") case " ${(o.volumes ?? ["tugra_db_x1_data"]).join(" ")} " in *" $3 "*) exit 0;; *) exit 1;; esac;;`,
       `"run --rm") case "$*" in *"--entrypoint df"*) printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/sda 9 9 5000000 9%% /x\\n';; *) ${o.du ?? "printf '2000\\t/d\\n'"};; esac;;`,
       '"stats --no-stream") echo "64MiB / 2GiB";;',
@@ -62,12 +62,24 @@ describe("the reading itself (the script, run by a real shell)", () => {
   });
   it("a size it could not read leaves the whole size unknown, and a missing volume is not created", () => {
     expect(run({ du: "exit 1" }).room.dataBytes).toBeNull();
+    rmSync(join(dir, "calls"));
     const r = run({ volumes: [] });
     expect(r.room.dataBytes).toBeNull();
     const calls = spawnSync("cat", [join(dir, "calls")], { encoding: "utf8" }).stdout;
-    expect(calls).not.toMatch(/-v tugra_db_x1_data:/);
+    expect(calls).not.toMatch(/src=tugra_db_x1_data/);
+  });
+  it("binds a host folder so that one that is gone is refused, never created", () => {
+    run({ mounts: "/data/pg\\n\\n" });
+    const calls = spawnSync("cat", [join(dir, "calls")], { encoding: "utf8" }).stdout;
+    expect(calls).toContain("--mount type=bind,src=/data/pg,dst=/d,readonly");
+    expect(calls).not.toContain("-v /data/pg");
+  });
+  it("tells whether the live database runs, and takes no answer as no", () => {
+    expect(run({}).room.sourceRunning).toBe(true);
+    expect(run({ running: "false" }).room.sourceRunning).toBe(false);
+    expect(run({ running: "" }).room.sourceRunning).toBe(false);
   });
   it("output that was cut before its end says nothing", () => {
-    expect(parseDrillRoom("TUGRA_ROOM_DISK 5000000\n")).toEqual({ diskFree: null, dataBytes: null, memFree: null, memTotal: null, memUse: null });
+    expect(parseDrillRoom("TUGRA_ROOM_DISK 5000000\n")).toEqual({ diskFree: null, dataBytes: null, memFree: null, memTotal: null, memUse: null, sourceRunning: false });
   });
 });

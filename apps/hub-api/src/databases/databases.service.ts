@@ -193,6 +193,9 @@ const DB_VERSION_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
 @Injectable()
 export class DatabasesService {
+  /** Throwaways this process is using right now ({@link withSystemThrowaway}); any other one was left behind. */
+  private readonly throwaways = new Set<string>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: TeamAccessService,
@@ -361,7 +364,7 @@ export class DatabasesService {
       creds: DbCredentials;
     },
     // Optional carried config (PITR replay target copies the source's). Absent for every existing caller.
-    extra: Pick<Prisma.DatabaseUncheckedCreateInput, "status" | "backupDestinationId" | "healthCmd" | "memoryMb" | "cpus" | "tags" | "envEnc" | "configFileEnc" | "volumes" | "ssl" | "appendOnly"> = {},
+    extra: Pick<Prisma.DatabaseUncheckedCreateInput, "status" | "temporary" | "backupDestinationId" | "healthCmd" | "memoryMb" | "cpus" | "tags" | "envEnc" | "configFileEnc" | "volumes" | "ssl" | "appendOnly"> = {},
   ): Promise<Database> {
     return this.prisma.database.create({
       data: {
@@ -455,7 +458,8 @@ export class DatabasesService {
       hostPort: null, // internal reach only (tugra-net) — a throwaway must never grab a host port
       environmentId,
       creds: { username: input.username, password: input.password, database: input.database },
-    });
+    }, { temporary: true });
+    this.throwaways.add(db.id);
     try {
       const provisioned = await this.provisionRow(db, actor);
       if (provisioned.status !== DbStatus.RUNNING) {
@@ -466,10 +470,27 @@ export class DatabasesService {
       if (!live) throw new ServiceUnavailableException("verification target vanished");
       return await fn(live);
     } finally {
-      // Always reap (no app links a throwaway, so removeRow proceeds even if the agent teardown fails).
-      const reaped = await this.removeRow(db, { keepVolume: false }, actor).catch(() => false);
+      // Always reap. Not confirmed by the server: the hidden row stays, and reapThrowaways() tries again.
+      const reaped = await this.removeRow(db, { keepVolume: false, proven: true }, actor).catch(() => false);
+      this.throwaways.delete(db.id);
       onReaped?.(reaped);
     }
+  }
+
+  /**
+   * Remove the throwaways that were left behind: the hub stopped mid-run, or the server did not confirm the removal. They are in no list, so
+   * nobody else would. A row goes only when its container and volume are shown to be gone: it is the only thing that still names them.
+   */
+  async reapThrowaways(): Promise<number> {
+    const left = await this.prisma.database.findMany({ where: { temporary: true, createdAt: { lt: new Date(Date.now() - 60_000) } } });
+    let n = 0;
+    for (const db of left) {
+      if (this.throwaways.has(db.id) || !this.agentWs.isOnline(db.serverId)) continue;
+      const gone = await this.removeRow(db, { keepVolume: false, proven: true }, "system").catch(() => false);
+      if (gone) n++;
+      else this.logger.warn(`could not remove the leftover test database ${db.id} yet`);
+    }
+    return n;
   }
 
   async list(userId: string, q?: string): Promise<DatabaseView[]> {
@@ -478,7 +499,7 @@ export class DatabasesService {
     const ids = [...access.keys()];
     if (!ids.length) return [];
     const dbs = await this.prisma.database.findMany({
-      where: { teamId: { in: ids } },
+      where: { teamId: { in: ids }, temporary: false },
       orderBy: { createdAt: "desc" },
     });
     const ctxByEnv = await loadProjectCtxMany(this.prisma, dbs.map((d) => d.environmentId));
@@ -823,8 +844,9 @@ export class DatabasesService {
   }
 
   /** Removal core (no RBAC): refuse while apps link it, tear the container/volumes down, delete the row, audit.
-   *  Shared by {@link remove} and {@link withSystemThrowaway}'s reap. True when the server confirmed the teardown. */
-  private async removeRow(db: Database, opts: { keepVolume?: boolean; walRestore?: boolean }, actor: string): Promise<boolean> {
+   *  Shared by {@link remove} and {@link withSystemThrowaway}'s reap. True when the server confirmed the teardown.
+   *  `proven`: the row is deleted only when Docker lists neither the container nor the data volume any more (the script itself hides errors). */
+  private async removeRow(db: Database, { proven = false, ...opts }: { keepVolume?: boolean; walRestore?: boolean; proven?: boolean }, actor: string): Promise<boolean> {
     // Refuse while apps still link this database — deleting it would break their injected connection
     // URIs. Name the apps so the user knows what to unlink first (the DB-level FK is NO ACTION as a
     // backstop, but this gives a friendly 409 instead of a raw constraint error).
@@ -840,10 +862,14 @@ export class DatabasesService {
     const torn = await this.agentWs
       .sendCommand(
         db.serverId,
-        buildDbRemoveScript({ id: db.id, volumes: this.dbVolumes(db) }, { ...opts, walSpool: db.pitrEnabled, walRestore: opts.walRestore ?? db.engine === "POSTGRES", ssl: db.ssl, legacyAnon: pgDataLayout(db) === "legacy-anon", configFile: supportsConfigFile(db.engine as DbEngine) }),
+        [
+          buildDbRemoveScript({ id: db.id, volumes: this.dbVolumes(db) }, { ...opts, walSpool: db.pitrEnabled, walRestore: opts.walRestore ?? db.engine === "POSTGRES", ssl: db.ssl, legacyAnon: pgDataLayout(db) === "legacy-anon", configFile: supportsConfigFile(db.engine as DbEngine) }),
+          ...(proven ? [`C=$(docker ps -aq --filter 'name=^/?${dbContainerName(db)}$') && V=$(docker volume ls -q --filter 'name=^${dbVolumeName(db)}$') && [ -z "$C$V" ]`] : []),
+        ].join("\n"),
         "database",
       )
       .catch(() => undefined);
+    if (proven && torn?.exitCode !== 0) return false;
     await this.prisma.database.delete({ where: { id: db.id } });
     await this.audit.log({ actor, action: "database.remove", target: db.id, meta: { keepVolume: !!opts.keepVolume } });
     return torn?.exitCode === 0;

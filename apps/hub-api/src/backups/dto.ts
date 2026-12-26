@@ -37,12 +37,23 @@ export const VerifyConfigSchema = z
     enabled: z.boolean(),
     intervalHours: z.number().int().min(VERIFY_MIN_HOURS).max(24 * 30).optional(),
     cron: CRON.nullable().optional(),
+    // Wins over `enabled` when given: "default" clears the database's own choice and schedule, and the team's switch decides.
+    mode: z.enum(["default", "on", "off"]).optional(),
   })
   .refine((c) => !c.cron || (minCronGapMs(c.cron) ?? 0) >= VERIFY_MIN_HOURS * 3_600_000, {
     message: `the verify cron may run at most once every ${VERIFY_MIN_HOURS} hours (each run provisions a real database)`,
     path: ["cron"],
   });
 export type VerifyConfigInput = z.infer<typeof VerifyConfigSchema>;
+
+/** The team's switch for scheduled restore tests. `cron` null = once a week, each database at its own moment. */
+export const TeamRestoreTestsSchema = z
+  .object({ teamId: z.string().min(1).max(64), enabled: z.boolean(), cron: CRON.nullable().optional() })
+  .refine((c) => !c.cron || (minCronGapMs(c.cron) ?? 0) >= VERIFY_MIN_HOURS * 3_600_000, {
+    message: `restore tests may run at most once every ${VERIFY_MIN_HOURS} hours (each one restores a real database)`,
+    path: ["cron"],
+  });
+export type TeamRestoreTestsInput = z.infer<typeof TeamRestoreTestsSchema>;
 
 // Minimum interval between scheduled physical base backups: a base is a full-cluster copy (checkpoint + IO +
 // upload), so it is floored well above the logical minimum. The cron is floored to the same bound.

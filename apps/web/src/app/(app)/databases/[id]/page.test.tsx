@@ -47,6 +47,8 @@ beforeEach(() => {
   vi.spyOn(api, "getBackupUsage").mockResolvedValue({ pools: [] } as never);
   vi.spyOn(api, "listDestinations").mockResolvedValue([]);
   vi.spyOn(api, "listRestores").mockResolvedValue([]);
+  vi.spyOn(api, "listRestoreTestRuns").mockResolvedValue([]);
+  vi.spyOn(api, "getRestoreTest").mockResolvedValue({ databaseId: "d1", name: "main-db", engine: "POSTGRES", mode: "default", active: false, cron: null, intervalHours: null, scheduleFrom: "default", nextRun: null, teamEnabled: false });
   vi.spyOn(api, "listDatabases").mockResolvedValue([]);
   vi.spyOn(api, "previewSchedule").mockResolvedValue({ valid: true, timezone: "UTC", nextRuns: [], minGapSeconds: 86400 });
 });

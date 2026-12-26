@@ -4,11 +4,13 @@ import { QueueHubService } from "../scheduler/queue-hub.service";
 import { TickSchedulerService } from "../scheduler/tick-scheduler.service";
 import { putOffUntilAgent } from "../scheduler/agent-return";
 import { reapIfGone } from "../common/orphan-reap";
+import { DatabasesService } from "../databases/databases.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { BackupRunnerService } from "./backup-runner.service";
 import { DrillService } from "./drill.service";
 import { BaseBackupRunnerService } from "./base-backup-runner.service";
 import { BackupAlertsService } from "./backup-alerts.service";
+import { RESTORE_TEST_SELECT, restoreTestOn, restoreTestSchedule, type RestoreTestSchedule } from "./restore-test-plan";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { MAINTENANCE_MAX_WAITS, MAINTENANCE_WAIT_MIN, maintenanceHold, retryDelayMin, retryState, type MaintenanceHold, type RetryState } from "./backup-retry";
 
@@ -31,6 +33,8 @@ const WATCHDOG_JOB = "watchdog";
 const WATCHDOG_TICK = "backup-watchdog";
 const WATCHDOG_EVERY_MS = 3_600_000; // hourly
 
+const LEFTOVERS_AFTER_MS = 2 * 60_000;
+
 type RepeatJob = { name: string; data: { databaseId?: string; attempt?: number; waits?: number; dueAt?: number } };
 
 /** Mirrors MonitorSchedulerService: BullMQ repeatable jobs, disabled in tests. */
@@ -50,6 +54,7 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     private readonly baseRunner: BaseBackupRunnerService,
     private readonly agentWs: AgentWsServer,
     private readonly drills: DrillService,
+    private readonly databases: DatabasesService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -86,28 +91,24 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     }
     this.logger.log(`scheduled ${ok}/${dbs.length} database backup(s)`);
 
+    await this.drills.closeInterrupted().catch((e) => this.logger.warn(`could not close the restore tests that were cut off: ${e instanceof Error ? e.message : e}`));
+    // its temporary database may still run; agents are not connected yet at this point, and the hourly look alone could leave it there for an hour
+    setTimeout(() => void this.reapThrowaways(), LEFTOVERS_AFTER_MS).unref();
     // an older hub kept the restore tests on the backups queue: they would run twice, and there they hold the backups back
     await this.dropRepeatables(this.queue, (name) => name.startsWith("verify:")).catch((e) => this.logger.warn(`could not clear the old restore test schedules: ${e instanceof Error ? e.message : e}`));
-    // Enroll the verify schedules the same way (own per-db try/catch so a stale bad verifyCron can't crash boot).
-    const verifyDbs = await this.prisma.database.findMany({
-      where: { verifyEnabled: true, OR: [{ verifyIntervalHours: { not: null } }, { verifyCron: { not: null } }] },
-    });
-    let vok = 0;
-    for (const d of verifyDbs) {
-      try {
-        if (d.verifyCron) await this.scheduleVerifyCron(d.id, d.verifyCron);
-        else await this.scheduleVerify(d.id, (d.verifyIntervalHours ?? 24) * 3600);
-        vok++;
-      } catch (e) {
-        this.logger.warn(`skipped verify schedule for database ${d.id} (bad cron "${d.verifyCron}"): ${e instanceof Error ? e.message : e}`);
-      }
-    }
-    this.logger.log(`scheduled ${vok}/${verifyDbs.length} database verify drill(s)`);
+    await this.syncRestoreTests().catch((e) => this.logger.warn(`could not bring the restore test schedules up to date: ${e instanceof Error ? e.message : e}`));
 
     await this.enrolBaseSchedules();
   }
 
+  private async reapThrowaways(): Promise<void> {
+    await this.databases.reapThrowaways().catch((e) => this.logger.warn(`could not remove leftover test databases: ${e instanceof Error ? e.message : e}`));
+  }
+
   async runWatchdog(): Promise<void> {
+    // a database made since the last look follows its team without anyone setting it up
+    await this.syncRestoreTests().catch((e) => this.logger.warn(`could not bring the restore test schedules up to date: ${e instanceof Error ? e.message : e}`));
+    await this.reapThrowaways();
     await this.alerts.checkDatabases();
     await this.alerts.checkVerifyLiveness();
   }
@@ -253,19 +254,53 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     }
   }
 
-  // ── restore-verify drill: a SECOND repeatable family, keyed `verify:<id>`, on its OWN queue (see DRILL_QUEUE). ──
+  // ── restore tests: a SECOND repeatable family, keyed `verify:<id>`, on its OWN queue (see DRILL_QUEUE). ──
 
-  async scheduleVerify(databaseId: string, intervalSec: number): Promise<void> {
-    if (!this.drillQueue) return;
-    await this.unscheduleVerify(databaseId);
-    await this.drillQueue.add(`verify:${databaseId}`, { databaseId }, { repeat: { every: intervalSec * 1000 } });
+  /**
+   * Make the queue hold exactly the restore tests that should run: of every database, or of the ones given. What is right already is left alone, so
+   * this can run any time: at boot, after a change of settings, and every hour for databases made in between. One bad row never stops the others.
+   */
+  syncRestoreTests(only?: string[]): Promise<{ armed: number; removed: number }> {
+    // one at a time: two that overlap would each act on what the other is changing
+    const turn = this.syncing.then(() => this.syncRestoreTestsNow(only));
+    this.syncing = turn.catch(() => undefined);
+    return turn;
   }
+  private syncing: Promise<unknown> = Promise.resolve();
 
-  /** Schedule the verify drill on a cron pattern (e.g. "0 4 * * 0" — 04:00 every Sunday). */
-  async scheduleVerifyCron(databaseId: string, cron: string): Promise<void> {
-    if (!this.drillQueue) return;
-    await this.unscheduleVerify(databaseId);
-    await this.drillQueue.add(`verify:${databaseId}`, { databaseId }, { repeat: { pattern: cron } });
+  private async syncRestoreTestsNow(only?: string[]): Promise<{ armed: number; removed: number }> {
+    if (!this.drillQueue) return { armed: 0, removed: 0 };
+    const rows = await this.prisma.database.findMany({ where: only ? { id: { in: only } } : {}, select: RESTORE_TEST_SELECT });
+    const want = new Map<string, RestoreTestSchedule>();
+    for (const d of rows) if (restoreTestOn(d, d.team)) want.set(`verify:${d.id}`, restoreTestSchedule(d, d.team).schedule);
+    const mine = only && new Set(only.map((id) => `verify:${id}`));
+    const held = new Set<string>();
+    let removed = 0;
+    for (const r of await this.drillQueue.getRepeatableJobs()) {
+      if (!r.name.startsWith("verify:") || (mine && !mine.has(r.name))) continue;
+      const w = want.get(r.name);
+      const right = w && !held.has(r.name) && ("cron" in w ? r.pattern === w.cron : Number(r.every) === w.intervalHours * 3_600_000);
+      if (right) held.add(r.name);
+      else {
+        await this.drillQueue.removeRepeatableByKey(r.key);
+        removed++;
+      }
+    }
+    let armed = 0;
+    let failed: unknown;
+    for (const [name, w] of want) {
+      if (held.has(name)) continue;
+      try {
+        await this.drillQueue.add(name, { databaseId: name.slice("verify:".length) }, { repeat: "cron" in w ? { pattern: w.cron } : { every: w.intervalHours * 3_600_000 } });
+        armed++;
+      } catch (e) {
+        failed ??= e; // one schedule the queue refuses does not keep the others from being added
+        this.logger.warn(`skipped the restore test schedule ${name} (${JSON.stringify(w)}): ${e instanceof Error ? e.message : e}`);
+      }
+    }
+    if (armed || removed) this.logger.log(`restore tests: ${want.size} scheduled, ${armed} added, ${removed} removed`);
+    if (only && failed) throw failed; // the person who saved this schedule is told
+    return { armed, removed };
   }
 
   async unscheduleVerify(databaseId: string): Promise<void> {

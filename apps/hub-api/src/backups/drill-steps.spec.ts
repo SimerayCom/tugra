@@ -9,6 +9,11 @@ describe("the steps of a restore test", () => {
   it("an engine without a comparison says so instead of showing a check that passed", () => {
     expect(state([R, E].join("\n"), 0)).toEqual({ start: "done", restore: "done", check: "none", remove: "running" });
   });
+  it("a copy that was not held against the live database is not shown as checked", () => {
+    const list = "TUGRA_VERIFY source:\nshop 2 9\nTUGRA_VERIFY copy:\nshop 2 9";
+    expect(state([R, C, list, E].join("\n"), 0).check).toBe("done");
+    expect(state([R, C, "TUGRA_VERIFY the live database could not be read", E].join("\n"), 0).check).toBe("none");
+  });
   it("a run whose output was cut does not claim the check", () => {
     expect(state(R, 0).check).toBe("unknown");
     expect(finishedSteps(R, 0, 100).find((s) => s.key === "restore")!.ms).toBeNull();

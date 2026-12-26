@@ -289,6 +289,11 @@ model Team {
   testWorkers        TestWorker[]
   testProfiles       TestProfile[]
   testRuns           TestRun[]
+  // Scheduled restore tests of the databases that make no choice of their own (Database.restoreTestMode null). On for a new team; the teams that
+  // existed when this came were written as off, with one notice (restoreTestNotice) that offers to turn it on. restoreTestCron null = weekly, spread.
+  restoreTestEnabled Boolean               @default(true)
+  restoreTestCron    String?
+  restoreTestNotice  Boolean               @default(false)
   createdAt          DateTime              @default(now())
 }
 
@@ -2281,6 +2286,10 @@ model Database {
   verifyIntervalHours     Int?
   // Optional 5-field cron; when set it drives the verify schedule and overrides verifyIntervalHours.
   verifyCron              String?
+  // The database's own choice about scheduled restore tests: "on" | "off"; null follows the team (see backups/restore-test-plan.ts).
+  restoreTestMode         String?
+  // A database a restore test started for itself and will remove: never tested, counted or offered as someone's data.
+  temporary               Boolean           @default(false)
   // Last time a scheduled OR on-demand verify SUCCEEDED — powers the UI "last verified" line and the
   // verify-liveness watchdog's reference point.
   lastVerifiedAt          DateTime?

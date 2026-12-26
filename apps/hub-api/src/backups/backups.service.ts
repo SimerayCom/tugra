@@ -385,17 +385,19 @@ export class BackupsService {
   async setVerifySchedule(userId: string, dbId: string, cfg: VerifyConfigInput): Promise<Database> {
     const existing = await this.requireWrite(userId, dbId);
     await this.access.requirePermission(userId, existing.teamId, "databases");
+    const mode = cfg.mode ?? (cfg.enabled ? "on" : "off");
     // Mirror the on-demand drill's bar exactly: arming a recurring drill on a NON-standard image means the
     // scheduler will reproduce that image every tick, so require the same 'apps:config' privilege the
     // on-demand drill (verifyBackupNow) demands. Only when enabling — disarming never provisions.
-    if (cfg.enabled && !isStandardDbImage(existing.engine as DbEngine, existing.version, existing.image)) {
+    const turnsOn = mode === "on" || (mode === "default" && !!(await this.prisma.team.findUnique({ where: { id: existing.teamId }, select: { restoreTestEnabled: true } }))?.restoreTestEnabled);
+    if (turnsOn && !isStandardDbImage(existing.engine as DbEngine, existing.version, existing.image)) {
       await this.access.requirePermission(userId, existing.teamId, "apps:config");
     }
-    if (cfg.enabled && !supportsBackup(existing.engine as DbEngine)) {
+    if (mode === "on" && !supportsBackup(existing.engine as DbEngine)) {
       throw new BadRequestException(`scheduled verify is not supported for ${existing.engine} yet`);
     }
-    const db = await this.applyVerify(dbId, cfg);
-    await this.audit.log({ actor: userId, action: "database.verify.schedule", target: dbId });
+    const db = await this.applyVerify(dbId, mode, cfg);
+    await this.audit.log({ actor: userId, action: "database.verify.schedule", target: dbId, meta: { mode } });
     return db;
   }
 
@@ -477,23 +479,17 @@ export class BackupsService {
   }
 
   /** Persist the verify schedule + (re)schedule its repeatable. Caller handles authz + engine-support. */
-  private async applyVerify(dbId: string, cfg: VerifyConfigInput): Promise<Database> {
+  private async applyVerify(dbId: string, mode: "default" | "on" | "off", cfg: VerifyConfigInput): Promise<Database> {
     const db = await this.prisma.database.update({
       where: { id: dbId },
       data: {
-        verifyEnabled: cfg.enabled,
+        restoreTestMode: mode === "default" ? null : mode,
+        verifyEnabled: mode === "on",
         verifyIntervalHours: cfg.intervalHours ?? null,
-        ...(cfg.cron !== undefined ? { verifyCron: cfg.cron } : {}),
+        ...(cfg.cron !== undefined ? { verifyCron: cfg.cron } : mode === "default" ? { verifyCron: null } : {}),
       },
     });
-    // A cron expression wins over the plain interval when both are set.
-    if (db.verifyEnabled && db.verifyCron) {
-      await this.scheduler.scheduleVerifyCron(dbId, db.verifyCron);
-    } else if (db.verifyEnabled && db.verifyIntervalHours) {
-      await this.scheduler.scheduleVerify(dbId, db.verifyIntervalHours * 3600);
-    } else {
-      await this.scheduler.unscheduleVerify(dbId);
-    }
+    await this.scheduler.syncRestoreTests([dbId]);
     // Re-arm the verify-liveness watchdog from now + clear stale alerts.
     await this.alerts.onScheduleChanged("verify", dbId);
     return db;

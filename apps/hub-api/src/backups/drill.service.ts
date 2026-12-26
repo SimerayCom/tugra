@@ -2,10 +2,11 @@ import { ConflictException, Injectable, Logger, NotFoundException } from "@nestj
 import { Backup, Database, Prisma, Restore } from "@prisma/client";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AuditService } from "../audit/audit.service";
-import { supportsBackup, type DbEngine } from "../databases/database-script";
+import { type DbEngine } from "../databases/database-script";
 import { InFlightService } from "../in-flight/in-flight.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { BackupRunnerService } from "./backup-runner.service";
+import { restoreTestOn } from "./restore-test-plan";
 import { buildDrillRoomScript, judgeRoom, parseDrillRoom, ROOM_TIMEOUT_MS, type RoomReason } from "./drill-room";
 
 /** Why a restore test did not start. A skipped test proved nothing: it is neither a pass nor a failure of the backup. */
@@ -71,11 +72,11 @@ export class DrillService {
         this.logger.warn(`restore test of database ${src.id} cannot open its backup's storage: ${e instanceof Error ? e.message : e}`);
         return await this.skip(src, "destination_unusable", actor, backup.id);
       }
-      const short = await this.lacksRoom(src, backup);
-      if (short) return await this.skip(src, short.reason, actor, backup.id, short.detail);
+      const room = await this.lacksRoom(src, backup);
+      if (room.reason) return await this.skip(src, room.reason, actor, backup.id, room.detail);
       let recorded = false;
       try {
-        return await this.runner.verifyBackup(src, backup, actor, () => (recorded = true));
+        return await this.runner.verifyBackup(src, backup, actor, () => (recorded = true), room.sourceRunning);
       } catch (e) {
         // the test never reached the backup: the temporary database did not come up. Once a Restore row exists, that row tells what happened.
         if (recorded || e instanceof NotFoundException) throw e;
@@ -93,7 +94,8 @@ export class DrillService {
    */
   async verifyScheduled(databaseId: string, lastTry = true): Promise<DrillTick> {
     const src = await this.prisma.database.findUnique({ where: { id: databaseId } });
-    if (!src || !src.verifyEnabled || !supportsBackup(src.engine as DbEngine)) return "done";
+    const team = src && (await this.prisma.team.findUnique({ where: { id: src.teamId }, select: { restoreTestEnabled: true, restoreTestCron: true } }));
+    if (!src || !team || !restoreTestOn(src, team)) return "done";
     const backup = await this.prisma.backup.findFirst({ where: { databaseId, status: "SUCCESS" }, orderBy: { createdAt: "desc" } });
     if (!backup) return "done";
     try {
@@ -116,6 +118,20 @@ export class DrillService {
     return "done";
   }
 
+  /**
+   * At start: a test the last hub process was running is over, whatever its row says. Without an exit code and an end time it reads as "did not
+   * finish", which says nothing about the backup, and the row no longer counts as work on that server.
+   */
+  async closeInterrupted(): Promise<void> {
+    const { count } = await this.prisma.restore.updateMany({ where: { kind: "VERIFY", status: "RUNNING" }, data: { status: "FAILED" } });
+    if (count) this.logger.warn(`${count} restore test(s) were cut off when the hub stopped`);
+  }
+
+  /** Whether a restore test is under way on this server. */
+  isTesting(serverId: string): boolean {
+    return this.testing.has(serverId);
+  }
+
   /** What keeps a scheduled test from starting on this server right now. */
   private async holds(serverId: string): Promise<"server_offline" | "server_busy" | null> {
     if (!this.agentWs.isOnline(serverId)) return "server_offline";
@@ -123,15 +139,16 @@ export class DrillService {
     return (await this.inFlight.listForServers([serverId])).length > 0 ? "server_busy" : null;
   }
 
-  private async lacksRoom(src: Database, backup: Backup): Promise<{ reason: RoomReason | "server_offline"; detail?: Prisma.InputJsonObject } | null> {
+  private async lacksRoom(src: Database, backup: Backup): Promise<{ reason: RoomReason | "server_offline" | null; detail?: Prisma.InputJsonObject; sourceRunning?: boolean }> {
     let output: string;
     try {
       output = (await this.agentWs.sendCommand(src.serverId, buildDrillRoomScript(src), "backup", ROOM_TIMEOUT_MS)).output;
     } catch {
       return { reason: this.agentWs.isOnline(src.serverId) ? "room_unknown" : "server_offline" };
     }
-    const v = judgeRoom(src.engine as DbEngine, parseDrillRoom(output), backup.sizeBytes === null ? null : Number(backup.sizeBytes));
-    if (!v.reason) return null;
+    const room = parseDrillRoom(output);
+    const v = judgeRoom(src.engine as DbEngine, room, backup.sizeBytes === null ? null : Number(backup.sizeBytes));
+    if (!v.reason) return { reason: null, sourceRunning: room.sourceRunning };
     return { reason: v.reason, detail: { needBytes: v.needBytes, freeBytes: v.freeBytes } };
   }
 

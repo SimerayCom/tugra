@@ -19,6 +19,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.spyOn(api, "listDatabases").mockResolvedValue([db("1", "zeta", "RUNNING", "2026-03-01T00:00:00Z"), db("2", "alpha", "FAILED", "2026-01-01T00:00:00Z")]);
   vi.spyOn(api, "listTeams").mockResolvedValue([]);
+  vi.spyOn(api, "listRestoreTests").mockResolvedValue([]);
 });
 afterEach(() => {
   cleanup();

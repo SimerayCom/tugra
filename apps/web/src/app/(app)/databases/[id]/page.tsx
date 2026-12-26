@@ -12,9 +12,10 @@ import { ICON_ACCEPT, svgErrorKey } from "../../../../lib/svg-icon";
 import { Menu } from "../../../../components/menu";
 import { dbColor, engineLabel, fromDatetimeLocal, isDbTransitional, pitrAvailable, pitrPickerBounds, pitrState, toDatetimeLocal } from "../../../../lib/databases";
 import type { Database, DestType, PitrState } from "../../../../lib/types";
-import { backupColor, formatSize, lastErrorLine, restoreColor } from "../../../../lib/backups";
+import { backupColor, cutOff, formatSize, lastErrorLine, restoreColor } from "../../../../lib/backups";
 import { BackupRunModal } from "../../../../components/backup-run-modal";
 import { BackupPolicyCard } from "../../../../components/backups/backup-policy-card";
+import { RestoreTestSettingRow } from "../../../../components/backups/restore-test-setting-row";
 import { scheduleFromFields, scheduleToFields, type ScheduleValue } from "../../../../components/backups/schedule-field";
 import { retentionFromFields, retentionToFields, type RetentionValue } from "../../../../components/backups/retention-fields";
 import { ErrorState } from "../../../../components/error-state";
@@ -200,18 +201,12 @@ export default function DatabaseDetailPage() {
     onSettled: invalidateRestores,
   });
   const [destinationId, setDestinationId] = useState("");
-  const [verifyEnabled, setVerifyEnabled] = useState(false);
-  const [verifyInterval, setVerifyInterval] = useState("24");
-  const [verifyCron, setVerifyCron] = useState("");
   useEffect(() => {
     if (db) {
       setSchedEnabled(db.backupEnabled);
       setSchedule(scheduleFromFields(db.backupIntervalHours, db.backupCron));
       setRetention(retentionFromFields(db.backupRetention, db.backupRetentionDays, db.backupMaxSizeGb));
       setDestinationId(db.backupDestinationId ?? "");
-      setVerifyEnabled(db.verifyEnabled);
-      setVerifyInterval(String(db.verifyIntervalHours ?? 24));
-      setVerifyCron(db.verifyCron ?? "");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [db?.id]);
@@ -232,16 +227,6 @@ export default function DatabaseDetailPage() {
     },
     onSuccess: invalidate,
     meta: { successMessage: t("databases.backupPolicySaved") },
-  });
-  const saveVerify = useMutation({
-    mutationFn: () =>
-      api.setVerifyConfig(id, {
-        enabled: verifyEnabled,
-        intervalHours: Number(verifyInterval) || 24,
-        cron: verifyCron.trim() || null,
-      }),
-    onSuccess: () => { toast(t("databases.verifyScheduleSaved"), "success"); invalidate(); },
-    onError: () => toast(t("databases.verifyScheduleFailed"), "error"),
   });
 
   const tabDefs = [
@@ -511,24 +496,7 @@ export default function DatabaseDetailPage() {
             error={saveSchedule.isError ? (saveSchedule.error as Error).message : null}
           />
 
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 14, paddingBottom: 14, borderBottom: "1px solid var(--c-bd)" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }} title={t("databases.verifyScheduleHint")}>
-              <input type="checkbox" checked={verifyEnabled} onChange={(e) => setVerifyEnabled(e.target.checked)} />
-              {t("databases.verifySchedule")}
-            </label>
-            <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", alignItems: "center", gap: 6 }}>
-              {t("databases.every")}
-              <input style={fieldSm} type="number" min={12} value={verifyInterval} onChange={(e) => setVerifyInterval(e.target.value)} disabled={!!verifyCron.trim()} />
-            </label>
-            <label style={{ fontSize: 12, color: "var(--c-tx3)", display: "flex", alignItems: "center", gap: 6 }} title={t("databases.verifyCronHint")}>
-              {t("databases.backupCron")}
-              <input style={{ ...fieldSm, width: 120 }} value={verifyCron} onChange={(e) => setVerifyCron(e.target.value)} placeholder="0 4 * * 0" />
-            </label>
-            <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>
-              {t("databases.lastVerified")}: {db.lastVerifiedAt ? formatDateTime(db.lastVerifiedAt) : t("databases.neverVerified")}
-            </span>
-            <Btn variant="ghost" onClick={() => saveVerify.mutate()} disabled={saveVerify.isPending}>{t("databases.save")}</Btn>
-          </div>
+          <RestoreTestSettingRow databaseId={id} lastVerified={db.lastVerifiedAt ? formatDateTime(db.lastVerifiedAt) : t("databases.neverVerified")} />
 
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {backups.map((b) => (
@@ -594,19 +562,24 @@ export default function DatabaseDetailPage() {
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {restores.map((r) => (
                   <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}>
-                    <span style={{ fontSize: 11, fontWeight: 700, color: restoreColor(r.status) }}>{r.status}</span>
+                    {cutOff(r)
+                      ? <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)" }}>{t("restoreTests.resultWord.interrupted")}</span>
+                      : <span style={{ fontSize: 11, fontWeight: 700, color: restoreColor(r.status) }}>{r.status}</span>}
                     <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t(`databases.restoreKind_${r.kind}`)}</span>
                     {r.kind === "PITR" && r.targetTime && (
                       <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("databases.pitrRestoredAt", { time: formatDateTime(r.targetTime) })}</span>
                     )}
                     <span style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{formatDateTime(r.createdAt)}</span>
+                    {r.kind === "VERIFY" && r.databaseId === id && (
+                      <Link href={`/databases/${id}/restore-tests/${r.id}`} className="tg-link" style={{ fontSize: 11 }}>{t("restoreTests.details")}</Link>
+                    )}
                     {r.kind === "PITR" && r.status === "SUCCESS" && r.targetDatabaseId && r.targetDatabaseId !== id && (
                       <a href={`/databases/${r.targetDatabaseId}`} style={{ fontSize: 11, color: "var(--c-a)" }}>{t("databases.pitrOpenRestored")}</a>
                     )}
                     {r.status === "SUCCESS" && r.note?.startsWith("legacy_unverified:") && (
                       <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("databases.restoreLegacyNote", { count: r.note.split(":")[1] })}</span>
                     )}
-                    {r.status === "FAILED" && r.errorTail && (
+                    {r.status === "FAILED" && r.errorTail && !cutOff(r) && (
                       <span className="mono" title={r.errorTail} style={{ fontSize: 11, color: "var(--c-r)", maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {r.errorTail.trim().split("\n").pop()}
                       </span>

@@ -10,6 +10,7 @@ import { aggregateFleetTrend, busiestServers, DISK_PRESSURE_PCT, finiteOnly, fle
 import { buildFleetRows, metricTone } from "../../../lib/fleet-view";
 import { useFleetTrend } from "../../../hooks/useFleetTrend";
 import { useHubHealth } from "../../../hooks/useHubHealth";
+import { RestoreTestNotice } from "../../../components/backups/restore-test-notice";
 import { HubHealthAttention } from "../../../components/dashboard/hub-health-attention";
 import { scopeByTeam, scopeTeamName } from "../../../lib/team-scope";
 import { LIST_LIMIT, limitRows } from "../../../lib/dashboard-lists";
@@ -397,6 +398,7 @@ export default function DashboardPage() {
       </div>
 
       {customizing && <CustomizePanel layout={layout} onChange={setLayout} onReset={resetLayout} onClose={() => setCustomizing(false)} />}
+      <RestoreTestNotice />
       {shown.length === 0 && <Card style={{ padding: 16, fontSize: 13, color: "var(--c-tx3)" }}>{t("dashboard.allCardsHidden")}</Card>}
       {shown.map((id) => <div key={id}>{cards[id]}</div>)}
     </div>

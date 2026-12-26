@@ -172,7 +172,7 @@ export class DigestService {
         where: { app: { teamId }, createdAt: { gte: since }, status: { in: ["SUCCESS", "FAILED"] } },
         _count: { _all: true },
       }),
-      this.prisma.database.count({ where: { teamId, status: "RUNNING", backups: { none: { status: "SUCCESS", createdAt: { gte: since } } } } }),
+      this.prisma.database.count({ where: { teamId, temporary: false, status: "RUNNING", backups: { none: { status: "SUCCESS", createdAt: { gte: since } } } } }),
       this.prisma.heartbeat.count({ where: { monitor: { teamId }, status: "DOWN", important: true, ts: { gte: since } } }),
       this.prisma.server.findMany({ where: { teamId }, select: { id: true, name: true } }),
     ]);

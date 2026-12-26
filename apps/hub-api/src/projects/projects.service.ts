@@ -125,7 +125,7 @@ export class ProjectsService {
         select: { id: true, environmentId: true, status: true, isPreview: true },
       }),
       this.prisma.database.findMany({
-        where: { teamId: { in: teamIds } },
+        where: { teamId: { in: teamIds }, temporary: false },
         select: { id: true, environmentId: true, status: true },
       }),
     ]);
@@ -178,7 +178,7 @@ export class ProjectsService {
         select: { id: true, name: true, status: true, environmentId: true, source: true, domain: true, https: true, hostPort: true, hostPortLoopback: true, tags: true, serverId: true, iconUpdatedAt: true, iconKey: true, image: true, templateSlug: true },
       }),
       this.prisma.database.findMany({
-        where: { environmentId: { in: envIds } },
+        where: { environmentId: { in: envIds }, temporary: false },
         select: { id: true, name: true, status: true, environmentId: true, engine: true, tags: true, serverId: true, iconUpdatedAt: true, iconKey: true, image: true },
       }),
     ]);
@@ -430,7 +430,7 @@ export class ProjectsService {
     const [apps, dbs] = envIds.length
       ? await Promise.all([
           this.prisma.application.findMany({ where: { environmentId: { in: envIds } }, select: { environmentId: true } }),
-          this.prisma.database.findMany({ where: { environmentId: { in: envIds } }, select: { environmentId: true } }),
+          this.prisma.database.findMany({ where: { environmentId: { in: envIds }, temporary: false }, select: { environmentId: true } }),
         ])
       : [[], []];
     const used = new Set([...apps, ...dbs].map((r) => r.environmentId));
@@ -499,7 +499,7 @@ export class ProjectsService {
     const teamId = env.project.teamId;
     const [apps, dbs] = await Promise.all([
       this.prisma.application.findMany({ where: { environmentId: envId, isPreview: false }, select: { id: true, name: true } }),
-      this.prisma.database.findMany({ where: { environmentId: envId }, select: { id: true, name: true } }),
+      this.prisma.database.findMany({ where: { environmentId: envId, temporary: false }, select: { id: true, name: true } }),
     ]);
     // Gate the resource-type permissions up front (clone would enforce them per call, but that leaves a
     // half-cloned environment on the first denial).

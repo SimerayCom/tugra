@@ -878,7 +878,7 @@ describe("DatabasesService - custom icon", () => {
 describe("DatabasesService.withSystemThrowaway (ungated system seam)", () => {
   const input = { name: "verify_db1_1", serverId: "s1", engine: "POSTGRES" as const, version: "16", username: "tugra", password: "pw", database: "verifydb" };
 
-  function setup(opts: { provisionExit?: number } = {}) {
+  function setup() {
     let row: Record<string, unknown> | null = null;
     const create = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => { row = { id: "eph1", ...data }; return Promise.resolve(row); });
     const update = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => { row = { ...row, ...data }; return Promise.resolve(row); });
@@ -890,7 +890,7 @@ describe("DatabasesService.withSystemThrowaway (ungated system seam)", () => {
       database: { create, update, findUnique, delete: del },
       appDatabaseLink: { findMany: linkFindMany },
     } as unknown as PrismaService;
-    const sendCommand = jest.fn().mockResolvedValue({ exitCode: opts.provisionExit ?? 0, output: "" });
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
     const grantResourceAccess = jest.fn().mockResolvedValue(undefined);
     const svc = make(prisma, { grantResourceAccess }, { sendCommand });
     return { svc, create, update, del, sendCommand, grantResourceAccess };
@@ -909,7 +909,8 @@ describe("DatabasesService.withSystemThrowaway (ungated system seam)", () => {
   });
 
   it("throws 503 and does NOT run fn when the throwaway never reaches RUNNING, but still reaps", async () => {
-    const { svc, del } = setup({ provisionExit: 1 });
+    const { svc, del, sendCommand } = setup();
+    sendCommand.mockImplementation(async (_s: string, script: string) => ({ exitCode: script.includes("docker ps -aq --filter") ? 0 : 1, output: "" }));
     const fn = jest.fn();
     await expect(svc.withSystemThrowaway(input, "actor1", fn)).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(fn).not.toHaveBeenCalled();
@@ -931,6 +932,47 @@ describe("DatabasesService.withSystemThrowaway (ungated system seam)", () => {
     const { svc, del } = setup();
     await expect(svc.withSystemThrowaway(input, "actor1", async () => { throw new Error("boom"); })).rejects.toThrow("boom");
     expect(del).toHaveBeenCalledWith({ where: { id: "eph1" } });
+  });
+
+  it("removes what a stopped hub left behind, not what is in use, and waits for a server that is away", async () => {
+    const rows = [{ id: "old", serverId: "s1" }, { id: "away", serverId: "s2" }].map((r) => ({ ...r, engine: "POSTGRES", version: "16", volumes: null, pitrEnabled: false, ssl: false }));
+    const findMany = jest.fn().mockResolvedValue(rows);
+    const del = jest.fn().mockResolvedValue({});
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+    const prisma = { database: { findMany, delete: del }, appDatabaseLink: { findMany: jest.fn().mockResolvedValue([]) } } as unknown as PrismaService;
+    const svc = make(prisma, {}, { sendCommand, isOnline: (id: string) => id === "s1" });
+    expect(await svc.reapThrowaways()).toBe(1);
+    expect(findMany.mock.calls[0][0].where).toMatchObject({ temporary: true, createdAt: { lt: expect.any(Date) } });
+    expect(del.mock.calls).toEqual([[{ where: { id: "old" } }]]);
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+    expect(sendCommand.mock.calls[0][1]).toMatch(/docker ps -aq --filter 'name=\^\/\?tugra_db_old\$'.*docker volume ls -q --filter 'name=\^tugra_dbv_old\$'.*\[ -z "\$C\$V" \]$/);
+  });
+
+  it("keeps the row of a throwaway until the server shows that its container and volume are gone", async () => {
+    const { svc, del, sendCommand } = setup();
+    const inner = svc as unknown as { prisma: { database: { findMany: unknown } }; agentWs: { isOnline: unknown } };
+    const seen: boolean[] = [];
+    await svc.withSystemThrowaway(input, "actor1", async () => void sendCommand.mockRejectedValue(new Error("agent offline")), (ok) => seen.push(ok));
+    expect(seen).toEqual([false]);
+    expect(del).not.toHaveBeenCalled();
+    inner.prisma.database.findMany = jest.fn().mockResolvedValue([{ id: "eph1", serverId: "s1", engine: "POSTGRES", version: "16", volumes: null }]);
+    inner.agentWs.isOnline = () => true;
+    sendCommand.mockResolvedValue({ exitCode: 1, output: "" });
+    expect(await svc.reapThrowaways()).toBe(0);
+    expect(del).not.toHaveBeenCalled();
+    sendCommand.mockResolvedValue({ exitCode: 0, output: "" });
+    expect(await svc.reapThrowaways()).toBe(1);
+    expect(del).toHaveBeenCalledWith({ where: { id: "eph1" } });
+  });
+
+  it("leaves a throwaway alone while its own run uses it", async () => {
+    const { svc, del } = setup();
+    (svc as unknown as { prisma: { database: { findMany: unknown } } }).prisma.database.findMany = jest.fn().mockResolvedValue([{ id: "eph1", serverId: "s1", engine: "POSTGRES" }]);
+    (svc as unknown as { agentWs: { isOnline: unknown } }).agentWs.isOnline = () => true;
+    await svc.withSystemThrowaway(input, "actor1", async () => {
+      expect(await svc.reapThrowaways()).toBe(0);
+      expect(del).not.toHaveBeenCalled();
+    });
   });
 
   it("re-asserts the identifier invariants and never creates a row for a bad database name", async () => {

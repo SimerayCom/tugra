@@ -342,6 +342,9 @@ function countLines(db: DbSpec, analyze: boolean, rename: { from: string; to: st
   return `for __d in $(${inCtr(db, `psql -X -At -U ${user} -d ${shq(db.credentials.database)} -c ${shq("select datname from pg_database where not datistemplate order by 1")}`)}); do ${name}${each}; done`;
 }
 
+/** Said instead of a comparison when the live server could not be read: that is no word about the backup, so the drill goes on without one. */
+const COMPARE_UNREAD = "TUGRA_VERIFY the live database could not be read";
+
 /**
  * Lines that compare a restored copy with its source cluster (both on this host) and fail with `TUGRA_VERIFY_MISMATCH` when the copy
  * lacks what the source holds: a database with tables that is missing, fewer than 90% of its tables, or under half of its rows (counted
@@ -350,9 +353,11 @@ function countLines(db: DbSpec, analyze: boolean, rename: { from: string; to: st
 export function pgClusterCompareLines(source: DbSpec, copy: DbSpec): string[] {
   return [
     `__src=$(${countLines(source, false, null)})`,
+    `if [ -z "$__src" ]; then echo ${shq(COMPARE_UNREAD)}; else`,
     `__dst=$(${countLines(copy, true, { from: copy.credentials.database, to: source.credentials.database })})`,
     `echo "TUGRA_VERIFY source:"; echo "$__src"; echo "TUGRA_VERIFY copy:"; echo "$__dst"`,
     `printf '%s\\n' "$__dst" | TUGRA_SRC="$__src" awk 'BEGIN { n = split(ENVIRON["TUGRA_SRC"], L, "\\n"); for (i = 1; i <= n; i++) { split(L[i], f, " "); if (f[1] != "") { st[f[1]] = f[2]; sr[f[1]] = f[3] } } } { dt[$1] = $2; dr[$1] = $3 } END { bad = 0; for (d in st) { t = dt[d] + 0; r = dr[d] + 0; if (st[d] > 0 && (t * 10 < st[d] * 9 || (sr[d] >= 1000 && r * 2 < sr[d]))) { print "TUGRA_VERIFY_MISMATCH " d ": source " st[d] " tables / " sr[d] " rows, copy " t " / " r > "/dev/stderr"; bad = 1 } } exit bad }'`,
+    `fi`,
   ];
 }
 
@@ -368,10 +373,11 @@ export function mysqlCompareLines(source: DbSpec, copy: DbSpec): string[] {
     `docker exec ${dbContainerName(db)} sh -c ${shq(`C=$(command -v mariadb || command -v mysql); P="\${MARIADB_ROOT_PASSWORD:-\${MYSQL_ROOT_PASSWORD:-}}"; MYSQL_PWD="$P" $C -uroot -N -e ${shq(sql)}`)}`;
   const main = sqlLit(source.credentials.database);
   return [
-    `__src=$(${run(source, q("")).replaceAll("\n", " ")} | tr '\\t' ' ')`,
+    `if ! __src=$(${run(source, q("")).replaceAll("\n", " ")} | tr '\\t' ' '); then echo ${shq(COMPARE_UNREAD)}; else`,
     `__dst=$(${run(copy, q(` and table_schema = ${sqlLit(copy.credentials.database)}`))} | tr '\\t' ' ' | awk -v m=${shq(source.credentials.database)} '{ $1 = m; print }')`,
     `echo "TUGRA_VERIFY source:"; echo "$__src"; echo "TUGRA_VERIFY copy:"; echo "$__dst"`,
     `printf '%s\\n' "$__dst" | TUGRA_SRC="$__src" awk -v main=${shq(source.credentials.database)} 'BEGIN { n = split(ENVIRON["TUGRA_SRC"], L, "\\n"); for (i = 1; i <= n; i++) { split(L[i], f, " "); if (f[1] != "") { st[f[1]] = f[2]; sr[f[1]] = f[3] } } } { dt[$1] = $2; dr[$1] = $3 } END { bad = 0; for (d in st) { if (d != main) { if (st[d] > 0) { print "TUGRA_VERIFY_MISMATCH " d ": " st[d] " tables on the server are not in the backup" > "/dev/stderr"; bad = 1 } continue } t = dt[d] + 0; r = dr[d] + 0; if (st[d] > 0 && (t * 10 < st[d] * 9 || (sr[d] >= 1000 && r * 2 < sr[d]))) { print "TUGRA_VERIFY_MISMATCH " d ": source " st[d] " tables / " sr[d] " rows, copy " t " / " r > "/dev/stderr"; bad = 1 } } exit bad }'`,
+    `fi`,
   ].filter(() => main.length > 0);
 }
 

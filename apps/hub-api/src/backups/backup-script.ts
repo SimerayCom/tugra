@@ -552,6 +552,8 @@ export function buildRestoreScript(
   //   rules and the hub's outer ceiling apply
   opts: {
     verifyAgainst?: DbSpec;
+    /** a restore test without a comparison (the live server is not running): it prints its step marks all the same */
+    drill?: boolean;
     deadlineSec?: number;
     format?: number | null;
     /** a project move's restore: the accounts and grants travel with the data (see mysql-move.ts) */
@@ -617,7 +619,7 @@ export function buildRestoreScript(
     ...(tagged ? { restore: { probe, cancel } } : {}),
   });
   const marks = { start: xferMark(watch, "start"), end: xferMark(watch, "end") };
-  const drill = opts.verifyAgainst !== undefined;
+  const drill = opts.drill || opts.verifyAgainst !== undefined;
   return [
     `__run="tugra-restore-$$-$(date +%s)"`,
     CONTROL_TIMEOUT_LINE,

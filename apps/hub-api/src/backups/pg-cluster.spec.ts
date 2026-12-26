@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildBackupScript, buildDeleteBackupScript, buildRestoreScript } from "./backup-script";
 import { parseSize } from "./backup-runner.service";
+import { checkSummary } from "./drill-steps";
 import { clusterDir, mysqlCompareLines, pgClusterCompareLines } from "./pg-cluster";
 import { LOCAL_DEST, type DestinationSpec } from "./destination";
 import type { DbSpec } from "../databases/database-script";
@@ -123,6 +124,13 @@ describe("the restore-verify drill compares the copy with the source cluster", (
     expect(r.stderr).toContain("TUGRA_VERIFY_MISMATCH sytrase: source 83 tables / 182676 rows, copy 0 / 0");
   });
 
+  it("a live server that cannot be read is no word about the backup: nothing is compared, and nothing is claimed", () => {
+    writeFileSync(join(dir, "docker"), '#!/bin/bash\ncase "$*" in *tugra_db_src*) echo "is not running" >&2; exit 1;; esac\necho "verifydb 1 1"');
+    const r = drill("", "");
+    expect(r.status).toBe(0);
+    expect(checkSummary(r.stdout).compared).toBe(false);
+  });
+
   it("fails when under half of a large database's rows came back, but not on a small database's churn", () => {
     expect(drill("app 10 100000\n", "verifydb 0 0\napp 10 40000\n").status).not.toBe(0);
     expect(drill("postgres 3 500\n", "verifydb 3 100\n").status).toBe(0);
@@ -148,6 +156,15 @@ describe("the MySQL / MariaDB drill flags a schema the backup does not carry", (
 
   it("passes when the server has only the backed-up schema and the copy holds it", () => {
     expect(drill("app\t55\t3311\n", "verifydb\t55\t3300\n").status).toBe(0);
+  });
+
+  it("a live server that cannot be read is no word about the backup", () => {
+    const script = ["set -e", "set -o pipefail", ...mysqlCompareLines(my("gone", "app"), my("eph", "verifydb")), "echo after"].join("\n");
+    writeFileSync(join(dir, "tugra_db_eph"), "verifydb\t55\t3300\n");
+    const r = spawnSync("bash", ["-s"], { input: script, encoding: "utf8", env: { PATH: `${dir}:/usr/bin:/bin`, FAKE: dir } });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("after");
+    expect(checkSummary(r.stdout).compared).toBe(false);
   });
 
   it("fails when another schema with tables lives on the server", () => {

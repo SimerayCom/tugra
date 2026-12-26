@@ -3,7 +3,7 @@
  * for each would be made up. The script prints a marker with the host's clock where a step begins, and the hub reads the durations from them.
  */
 export type DrillStepKey = "start" | "restore" | "check" | "remove";
-/** `unknown`: the run ended without telling (its output was cut, or the server went away). `none`: this engine has no such step. */
+/** `unknown`: the run ended without telling (its output was cut, or the server went away). `none`: there was no such step (nothing to compare with). */
 export type DrillStepState = "done" | "failed" | "running" | "pending" | "unknown" | "none";
 export interface DrillStep {
   key: DrillStepKey;
@@ -39,12 +39,14 @@ export function finishedSteps(output: string, exitCode: number | null, startMs: 
   const [restore, check, end] = [at("restore"), at("check"), at("end")];
   const span = (a: number | null, b: number | null): number | null => (a !== null && b !== null && b >= a ? (b - a) * 1000 : null);
   const ok = exitCode === 0;
+  // the check mark comes before the live server is read; a live server that could not be read leaves the copy uncompared
   const compares = check !== null;
+  const compared = checkSummary(output).compared;
   const steps: DrillStep[] = [{ key: "start", state: "done", ms: startMs }];
   if (ok) {
     steps.push({ key: "restore", state: "done", ms: span(restore, check ?? end) });
-    // the marker is missing on an engine without a comparison, and on a run whose output was cut before it: only the end marker tells them apart
-    steps.push({ key: "check", state: compares ? "done" : end !== null ? "none" : "unknown", ms: compares ? span(check, end) : null });
+    // the comparison is missing on an engine without one, on a live server that is not running or could not be read, and on a run whose output was cut before it: only the end marker tells them apart
+    steps.push({ key: "check", state: compared ? "done" : end !== null ? "none" : "unknown", ms: compared ? span(check, end) : null });
   } else if (exitCode === null) {
     steps.push({ key: "restore", state: "unknown", ms: null }, { key: "check", state: "unknown", ms: null });
   } else {

@@ -60,7 +60,7 @@ export class DashboardService {
   private async visibleResources(accessByTeam: Awaited<ReturnType<TeamAccessService["accessByTeam"]>>, teamIds: string[]) {
     const [apps, dbs] = await Promise.all([
       this.prisma.application.findMany({ where: { teamId: { in: teamIds }, isPreview: false }, select: { id: true, name: true, teamId: true, environmentId: true } }),
-      this.prisma.database.findMany({ where: { teamId: { in: teamIds } }, select: { id: true, name: true, teamId: true, environmentId: true } }),
+      this.prisma.database.findMany({ where: { teamId: { in: teamIds }, temporary: false }, select: { id: true, name: true, teamId: true, environmentId: true } }),
     ]);
     const ctx = await loadProjectCtxMany(this.prisma, [...apps, ...dbs].map((r) => r.environmentId));
     const ok = <T extends { id: string; teamId: string; environmentId: string }>(r: T) =>

@@ -43,7 +43,7 @@ describe("BackupSchedulerService — a scheduled backup waits out maintenance an
     const baseRunner = { runBaseBackupScheduled: jest.fn().mockResolvedValue({ id: "bb1", status: o.status ?? "SUCCESS" }) } as unknown as BaseBackupRunnerService;
     const agentWs = { isOnline: () => o.online ?? true } as unknown as AgentWsServer;
     const hub = new FakeHub();
-    const svc = new BackupSchedulerService(hub.asService(), new FakeTicks().asService(), prisma, runner, {} as BackupAlertsService, baseRunner, agentWs, {} as never);
+    const svc = new BackupSchedulerService(hub.asService(), new FakeTicks().asService(), prisma, runner, {} as BackupAlertsService, baseRunner, agentWs, { closeInterrupted: jest.fn().mockResolvedValue(undefined) } as never, {} as never);
     try {
       await svc.onApplicationBootstrap();
     } finally {
