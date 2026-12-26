@@ -264,8 +264,16 @@ func (r *Registry) Len() int {
 	return len(r.entries)
 }
 
-// pruneLocked drops finished/interrupted entries beyond maxEntries (oldest first) or older than maxAge. Running
-// entries are never evicted.
+// ended is when an entry stopped counting as running: a command may run for days, and its result is kept from its end on.
+func (e *Entry) ended() int64 {
+	if e.FinishedAt != 0 {
+		return e.FinishedAt
+	}
+	return e.StartedAt
+}
+
+// pruneLocked drops finished/interrupted entries beyond maxEntries (longest ended first) or ended longer than maxAge ago.
+// Running entries are never evicted.
 func (r *Registry) pruneLocked() {
 	cut := r.now().Add(-maxAge).UnixMilli()
 	var finished []*Entry
@@ -275,13 +283,13 @@ func (r *Registry) pruneLocked() {
 		}
 		finished = append(finished, e)
 	}
-	sort.Slice(finished, func(i, j int) bool { return finished[i].StartedAt < finished[j].StartedAt })
+	sort.Slice(finished, func(i, j int) bool { return finished[i].ended() < finished[j].ended() })
 	drop := 0
 	if len(finished) > maxEntries {
 		drop = len(finished) - maxEntries
 	}
 	for i, e := range finished {
-		if i < drop || e.StartedAt < cut {
+		if i < drop || e.ended() < cut {
 			delete(r.entries, e.ReqID)
 			if r.dir != "" {
 				_ = os.Remove(r.path(e.ReqID))
