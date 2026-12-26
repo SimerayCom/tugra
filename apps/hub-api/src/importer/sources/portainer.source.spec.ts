@@ -97,6 +97,14 @@ describe("PortainerSource.discover", () => {
     expect(notMoved!.every((n) => n.reason.length > 0)).toBe(true);
   });
 
+  it("lists a container of a stack that is not in the stack's file, and leaves it out of the members", async () => {
+    const all = ANSWERS["/endpoints/1/docker/containers/json?all=1"] as object[];
+    const run = container("shop", "web", { Id: "run", Names: ["/shop-web-run-1"], Labels: { "com.docker.compose.project": "shop", "com.docker.compose.service": "web", "com.docker.compose.oneoff": "True" } });
+    const fleet = await make({ "/endpoints/1/docker/containers/json?all=1": [...all, container("shop", "old"), run] }).source.discover();
+    expect(fleet.notMoved!.filter((n) => n.reasonCode === "portainer_container_left").map((n) => n.name)).toEqual(["shop-old-1", "shop-web-run-1"]);
+    expect(fleet.services[0].members!.map((m) => m.name)).toEqual(["db", "web"]);
+  });
+
   it("carries no variable value anywhere in the fleet, the plan or the preflight", async () => {
     const fleet = await make().source.discover();
     const plan = planImport(fleet, { sourceKind: "portainer" });
@@ -142,6 +150,29 @@ describe("PortainerSource.fetchServiceBundle", () => {
     const { source, asked } = make({}, () => tar("nginx.conf", "#!/bin/sh", "0", "0000755"), pathStat(0o755));
     expect((await source.fetchServiceBundle("stack-4"))!.files).toEqual([{ path: "./files/1-nginx.conf", content: "#!/bin/sh", mode: "0755" }]);
     expect(asked.filter((a) => a.startsWith("HEAD"))).toEqual(["HEAD /endpoints/1/docker/containers/id-shop-web/archive?path=%2Fetc%2Fnginx%2Fnginx.conf"]);
+  });
+
+  it("gives the value of a variable compose cannot refer to under the name the compose uses", async () => {
+    const stack = { Id: 4, Name: "Shop", Type: 2, EndpointId: 1, Env: [{ name: "discovery.type", value: "single-node" }] };
+    const b = await make({ "/stacks/4": stack, "/stacks/4/file": { StackFileContent: "services:\n  web:\n    image: x:1\n    env_file: stack.env\n" } }).source.fetchServiceBundle("stack-4");
+    expect({ ...b!.values }).toMatchObject({ DISCOVERY_TYPE: "single-node" });
+  });
+
+  it("does not read a file that is too large", async () => {
+    const { source, asked } = make({}, undefined, pathStat(0o644, 10_000_000));
+    expect((await source.fetchServiceBundle("stack-4"))!.files).toEqual([]);
+    expect(asked.some((a) => a.startsWith("/endpoints/1/docker/containers/id-"))).toBe(false);
+  });
+
+  it("looks at as many paths of one stack as it does when it reads them all", async () => {
+    const mounts = Array.from({ length: 150 }, (_, i) => ({ Type: "bind", Source: `/data/x${i}`, Destination: `/x${i}` }));
+    const over = { "/endpoints/1/docker/containers/json?all=1": [container("many", "web", { Mounts: mounts }), container("shop", "web", { Mounts: mounts })] };
+    const heads = (asked: string[]) => asked.filter((a) => a.startsWith("HEAD") && a.includes("id-shop-")).sort();
+    const [all, one] = [make(over), make(over)];
+    await all.source.discover();
+    await one.source.fetchServiceBundle("stack-4");
+    expect(heads(all.asked)).toHaveLength(100);
+    expect(heads(all.asked)).toEqual(heads(one.asked));
   });
 
   it("a folder is not read as a file, whatever its name", async () => {

@@ -92,20 +92,22 @@ export const projectOf = (stack: PortainerStack): string => (stack.Name ?? "").t
 export const stackEnv = (stack: PortainerStack): Map<string, string> =>
   new Map((stack.Env ?? []).filter((p): p is { name: string; value?: string } => typeof p?.name === "string" && p.name !== "").map((p) => [p.name, typeof p.value === "string" ? p.value : ""]));
 
-/** The service containers of one stack: not the leftovers of `docker compose run`; a scaled service's first container comes first. */
-function ownContainers(stack: PortainerStack, containers: readonly PortainerContainer[]): PortainerContainer[] {
+/** A leftover of `docker compose run`: it carries the service's labels and is not the service. */
+const isOneOff = (c: PortainerContainer): boolean => c.Labels?.["com.docker.compose.oneoff"]?.toLowerCase() === "true";
+
+/** The container that stands for each service of a compose project, by service name: the first one of a scaled service. */
+export function serviceContainers(project: string, containers: readonly PortainerContainer[]): Map<string, PortainerContainer> {
   const number = (c: PortainerContainer): number => Number(c.Labels?.["com.docker.compose.container-number"]) || 1;
-  return containers
-    .filter((c) => c.Labels?.[PROJECT_LABEL] === projectOf(stack) && c.Labels[SERVICE_LABEL] && c.Labels["com.docker.compose.oneoff"]?.toLowerCase() !== "true")
-    .sort((a, b) => number(a) - number(b));
+  const own = containers.filter((c) => c.Labels?.[PROJECT_LABEL] === project && c.Labels[SERVICE_LABEL] && !isOneOff(c)).sort((a, b) => number(a) - number(b));
+  const out = new Map<string, PortainerContainer>();
+  for (const c of own) if (!out.has(c.Labels![SERVICE_LABEL])) out.set(c.Labels![SERVICE_LABEL], c);
+  return out;
 }
 
-/** The running (or stopped) containers of one stack, by compose service. A scaled service keeps its first container. */
+/** The running (or stopped) containers of one stack, by compose service. */
 export function membersOf(stack: PortainerStack, containers: readonly PortainerContainer[]): Map<string, SourceMember> {
   const out = new Map<string, SourceMember>();
-  for (const c of ownContainers(stack, containers)) {
-    const service = c.Labels![SERVICE_LABEL];
-    if (out.has(service)) continue;
+  for (const [service, c] of serviceContainers(projectOf(stack), containers)) {
     const mounts: SourceMount[] = (c.Mounts ?? []).flatMap((m) => (typeof m.Destination === "string" ? [{ type: m.Type ?? "", name: m.Name, source: m.Source, destination: m.Destination, ...(m.Stat ? { stat: m.Stat } : {}) }] : []));
     out.set(service, { containerId: c.Id, mounts });
   }
@@ -149,6 +151,7 @@ export function buildPortainerFleet(read: PortainerRead): ForeignFleet {
   const servers: ForeignServer[] = [];
   const services: ForeignService[] = [];
   const notMoved: NotMoved[] = [];
+  const inFile = new Map<string, Set<string>>(); // environment and project of a stack that moves -> the services of its file
   const byId = new Map(read.environments.map((e) => [e.endpoint.Id, e]));
   const stacks = [...read.stacks].sort((a, b) => a.stack.Id - b.stack.Id);
 
@@ -167,7 +170,10 @@ export function buildPortainerFleet(read: PortainerRead): ForeignFleet {
       if ("refused" in prepared) {
         const { field: _field, ...reason } = prepared.refused;
         skip(reason);
-      } else services.push(toService(stack, name, serverRef!, env, prepared));
+      } else {
+        services.push(toService(stack, name, serverRef!, env, prepared));
+        if (prepared.services) inFile.set(`${env.endpoint.Id}:${projectOf(stack)}`, new Set(prepared.services));
+      }
     }
   }
 
@@ -189,7 +195,11 @@ export function buildPortainerFleet(read: PortainerRead): ForeignFleet {
     for (const c of docker.containers) {
       for (const m of c.Mounts ?? []) if (m.Type === "volume" && m.Name) mounted.add(m.Name);
       const project = c.Labels?.[PROJECT_LABEL];
-      if (project && known.has(project)) continue;
+      if (project && known.has(project)) {
+        const moved = inFile.get(`${endpoint.Id}:${project}`);
+        if (moved && (isOneOff(c) || !moved.has(c.Labels?.[SERVICE_LABEL] ?? ""))) notMoved.push({ kind: "container", name: containerName(c), serverRef: ref, ...why("portainer_container_left") });
+        continue;
+      }
       if (c.Labels?.["com.docker.swarm.service.name"]) continue; // a member of a Swarm stack, which is listed itself
       if (PORTAINER_IMAGE_RE.test(c.Image ?? "")) notMoved.push({ kind: "container", name: containerName(c), serverRef: ref, ...why("portainer_itself") });
       else if (project) projects.add(project);
@@ -218,16 +228,12 @@ export function buildPortainerFleet(read: PortainerRead): ForeignFleet {
 function toService(stack: PortainerStack, name: string, serverRef: string, env: PortainerEnvironmentRead, prepared: StackCompose): ForeignService {
   const docker = env.docker!;
   const project = projectOf(stack);
-  const own = ownContainers(stack, docker.containers);
-  const seen = new Set<string>();
+  const own = [...serviceContainers(project, docker.containers)].filter(([service]) => !prepared.services || prepared.services.includes(service));
   const members: ForeignServiceMember[] = [];
   const pulled = new Set(docker.images.filter((i) => i.RepoDigests?.length).flatMap((i) => i.RepoTags ?? []));
   const local = new Set(docker.images.filter((i) => !i.RepoDigests?.length).flatMap((i) => i.RepoTags ?? []));
   const notes = [...prepared.notes];
-  for (const c of own) {
-    const service = c.Labels![SERVICE_LABEL];
-    if (seen.has(service)) continue;
-    seen.add(service);
+  for (const [service, c] of own) {
     members.push({ name: service, kind: "app", ref: `${stackRef(stack.Id)}-${service}`, image: c.Image, domains: traefikDomains(c.Labels, service) });
     const tag = c.Image && !/:[^/]*$/.test(c.Image) ? `${c.Image}:latest` : c.Image;
     if (tag && local.has(tag) && !pulled.has(tag)) notes.push({ field: `${service}.image`, level: "warn", ...why("portainer_local_image", { image: tag }) });
@@ -248,7 +254,7 @@ function toService(stack: PortainerStack, name: string, serverRef: string, env: 
     serverName: env.endpoint.Name,
     members: members.sort((a, b) => (a.name < b.name ? -1 : 1)),
     keepPorts: true,
-    envNames: [...stackEnv(stack).keys()].sort(),
+    envNames: [...new Set([...stackEnv(stack).keys(), ...prepared.refs])].sort(),
     composeSource: { project, ...(docker.daemonId ? { daemonId: docker.daemonId } : {}) },
     notes,
   };

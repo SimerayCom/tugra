@@ -4,7 +4,7 @@ import type { ForeignFleet, ServiceBundle } from "../foreign-fleet";
 import type { FetchedSecrets, ImportSource, ImportSourceCapabilities, SourceProbe } from "../import-source";
 import { MAX_CONFIG_FILE_BYTES } from "../import-service-map";
 import type { PathStat } from "./portainer-compose";
-import { buildPortainerFleet, projectOf, PROJECT_LABEL, stackCompose, stackEnv, stackIdOf, type PortainerContainer, type PortainerEndpoint, type PortainerEnvironmentRead, type PortainerImage, type PortainerStack, type PortainerVolume } from "./portainer-map";
+import { buildPortainerFleet, projectOf, serviceContainers, stackCompose, stackEnv, stackIdOf, type PortainerContainer, type PortainerEndpoint, type PortainerEnvironmentRead, type PortainerImage, type PortainerStack, type PortainerVolume } from "./portainer-map";
 
 /** A minimal authenticated GET client for one Portainer instance (see PortainerHttpClient); a fake in unit tests. */
 export interface PortainerClient {
@@ -16,8 +16,8 @@ export interface PortainerClient {
 const DOCKER_TYPES = new Set([1, 2, 4]);
 const docker = (endpointId: number, path: string): string => `/endpoints/${endpointId}/docker/${path}`;
 const archive = (endpointId: number, containerId: string, path: string): string => docker(endpointId, `containers/${encodeURIComponent(containerId)}/archive?path=${encodeURIComponent(path)}`);
-/** Paths looked at in one environment; the rest is judged by name. */
-const MAX_BINDS = 200;
+/** Paths looked at in one stack; the rest is judged by name. Per stack, so that the plan and the import look at the same ones. */
+const MAX_BINDS = 100;
 const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
 const DIR_BIT = 0x80000000; // Go's os.ModeDir
@@ -90,10 +90,12 @@ export class PortainerSource implements ImportSource {
   /** The containers of an environment. A path the stacks in `projects` mount from the server is marked as a file or a folder: only the container can tell. */
   private async containers(endpointId: number, projects: ReadonlySet<string>): Promise<PortainerContainer[]> {
     const all = list<PortainerContainer>(await this.client.get<unknown>(docker(endpointId, "containers/json?all=1")));
-    const binds = all
-      .filter((c) => projects.has(c.Labels?.[PROJECT_LABEL] ?? ""))
-      .flatMap((c) => (c.Mounts ?? []).filter((m) => m.Type === "bind" && m.Destination && !m.Destination.endsWith(".sock")).map((mount) => ({ id: c.Id, mount })))
-      .slice(0, MAX_BINDS);
+    const binds = [...projects].flatMap((project) =>
+      [...serviceContainers(project, all)]
+        .flatMap(([service, c]) => (c.Mounts ?? []).filter((m) => m.Type === "bind" && m.Destination && !m.Destination.endsWith(".sock")).map((mount) => ({ id: c.Id, mount, at: `${service} ${mount.Destination}` })))
+        .sort((a, b) => (a.at < b.at ? -1 : 1))
+        .slice(0, MAX_BINDS),
+    );
     await mapLimit(binds, 6, async ({ id, mount }) => {
       // without an answer the path's name decides (see portainer-compose)
       mount.Stat = parsePathStat(await this.client.header(archive(endpointId, id, mount.Destination!), "X-Docker-Container-Path-Stat").catch(() => undefined));
@@ -152,8 +154,11 @@ export class PortainerSource implements ImportSource {
     if ("refused" in prepared) return undefined;
     const values: Record<string, string> = Object.create(null);
     for (const name of prepared.emptyVars) values[name] = "";
-    for (const [k, v] of stackEnv(stack)) values[k] = v;
+    const env = stackEnv(stack);
+    for (const [k, v] of env) values[k] = v;
+    for (const [alias, name] of Object.entries(prepared.aliases)) values[alias] = env.get(name) ?? "";
     const files = await mapLimit(prepared.files, 4, async (f) => {
+      if (f.tooLarge) return null;
       try {
         const file = firstTarFile(await this.client.getBytes(archive(endpointId, f.containerId, f.target)));
         if (!file || file.body.length > MAX_CONFIG_FILE_BYTES || !isUtf8(file.body) || file.body.includes(0)) return null;

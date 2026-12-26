@@ -32,7 +32,7 @@ A database in a stack (for example PostgreSQL or MySQL) is copied the same way, 
 
 If a volume is used by more than one container, stop all of them.
 
-A folder mounted from the server, such as `./data` or `/opt/shop/data`, becomes a volume of the app. Its files are copied only when you turn on **Include host bind mounts** before you copy the command. System folders are always refused.
+A folder mounted from the server, such as `./data` or `/opt/shop/data`, becomes a volume of the app. Its files are copied only when you turn on **Include host bind mounts** before you copy the command. System folders are always refused. A folder and a folder inside it become two separate volumes; the preview warns you when a stack mounts both.
 
 ## What is mapped
 
@@ -44,7 +44,7 @@ A folder mounted from the server, such as `./data` or `/opt/shop/data`, becomes 
 | Published ports | The same ports |
 | Volumes without a name | Named volumes of the app, with their data after the copy |
 | A folder mounted from the server | A volume of the app. See [Copy the data](#copy-the-data) |
-| A single text file mounted from the server, up to 64 KB | A config file of the app, read from the container |
+| A single text file mounted from the server, up to 64 KB | A config file of the app, read from the container. The app can read it, not change it |
 | `container_name` | A name the other containers of the stack still reach it under |
 | Containers of a stack that are built elsewhere | The image name they run from |
 
@@ -58,7 +58,8 @@ The preview lists each of these with its reason:
 - The link of a stack to its git repository. The app starts from the compose file as it is now.
 - Registry logins. Add the registry in Tugra before you deploy a private image.
 - Ports 80 and 443: Tugra's own proxy uses them. Add a domain to the service instead.
-- Files mounted from the server that are larger than 64 KB. Add them to the app before you deploy.
+- Containers of a stack that are not in its compose file, such as those of a service you removed from it.
+- Single files mounted from the server that are larger than 64 KB, or are not text. They stop the import of their stack: mount the folder instead of the file, then read the stacks again.
 - System folders and the Docker socket mounted from the server.
 - Volumes no container uses, and images that exist only on the source server.
 
