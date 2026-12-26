@@ -1,6 +1,7 @@
 import { keepsNetRaw } from "../deploy/net-raw";
 import { isForeignPrivate } from "../deploy/private-images";
 import { BuildFailedError } from "../deploy/build-failed.error";
+import { loadBuildMemoryLimit } from "../applications/build-slots";
 import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import type { Application } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -148,9 +149,10 @@ export class SwarmDeployService {
       // Build + push on the dedicated build server if set, else on the manager itself. The image MUST land
       // on a registry every node can pull from (a swarm task can be scheduled onto any node).
       const buildTarget = app.buildServerId ?? managerId;
+      const buildSpec = { ...spec, buildMemoryLimitMb: await loadBuildMemoryLimit(this.prisma, buildTarget) };
       const br = await this.agentWs.sendCommand(
         buildTarget,
-        buildBuildOnlyScript(spec, deploymentId, opts.noCache ?? false),
+        buildBuildOnlyScript(buildSpec, deploymentId, opts.noCache ?? false),
         "deploy",
         opts.timeoutMs,
         opts.onChunk,
@@ -296,6 +298,7 @@ export class SwarmDeployService {
     const script = [
       buildOverlayEnsureScript(SWARM_OVERLAY),
       buildServiceDeployScript({
+        markNonce: spec.markNonce ?? null,
         keepNetRaw: keepsNetRaw(spec),
         serviceName: serviceName(app),
         ref,

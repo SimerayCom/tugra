@@ -23,6 +23,7 @@ import { ExposeModal } from "../../../../components/expose-modal";
 import { resourceBreadcrumb } from "../../../../lib/breadcrumb";
 import { useTabState } from "../../../../hooks/useTabState";
 import { useIsMobile } from "../../../../hooks/useIsMobile";
+import { DeployFailureBox } from "../../../../components/deploy-failure-box";
 import { AppQuickActions } from "../../../../components/app-quick-actions";
 import { useLeaveGuard } from "../../../../hooks/useUnsavedChanges";
 import { CopyRow } from "../../../../components/copy-row";
@@ -65,7 +66,7 @@ import { ImageUpdateBadge, ImageUpdateCard } from "./image-update-card";
 import { AppImageScanCard } from "../../../../components/image-scan-card";
 import { PendingChangesBadge } from "../../../../components/pending-changes-badge";
 import { DeployChecks } from "../../../../components/deploy-checks";
-import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, ComposeOpenPortsNotice, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
+import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, ComposeOpenPortsNotice, HealthSilentNotice, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
 import { ArchivedDeployments, DeploymentsTab, MetricsTab, LogsTab, FilesTab } from "./app-detail-tabs";
 
 export default function AppDetailPage() {
@@ -434,6 +435,21 @@ export default function AppDetailPage() {
   };
 
   const rollbackTarget = quickRollbackTarget(deployments);
+  // The last deploy failed: its explanation leads the Logs tab, with the page's one primary button in it.
+  const failedDep = tab === "logs" && appData.canWrite && !streamActive && deployments[0]?.status === "FAILED" ? deployments[0] : null;
+  const failureBox = failedDep ? (
+    <DeployFailureBox
+      app={appData}
+      depId={failedDep.id}
+      locked={moveLocked}
+      lockTitle={lockTitle}
+      redeploying={deploy.isPending}
+      rollingBack={quickRollback.isPending}
+      onRedeploy={() => onDeploy()}
+      onRollback={async (target) => { if (await confirm({ body: t("apps.rollbackConfirm"), danger: true })) quickRollback.mutate(target); }}
+      logHref={`/apps/${id}/deployments/${failedDep.id}`}
+    />
+  ) : null;
   // Room under the content for the fixed phone action bar (3 x 44px buttons + padding), so nothing hides behind it.
   const quickBar = isMobile && (appData.canWrite || tab !== "logs");
   return (
@@ -452,8 +468,8 @@ export default function AppDetailPage() {
               <div role="group" aria-label={t("apps.actionsDeploy")} style={actionGroup}>
                 <Btn
                   icon={appData.status === "NEW" ? Rocket : CloudUpload}
-                  variant={primary === "deploy" ? "primary" : "ghost"}
-                  iconTone={primary === "deploy" ? undefined : "success"}
+                  variant={primary === "deploy" && !failedDep ? "primary" : "ghost"}
+                  iconTone={primary === "deploy" && !failedDep ? undefined : "success"}
                   loading={deploy.isPending}
                   disabled={moveLocked}
                   title={moveLocked ? lockTitle : appData.status === "NEW" ? undefined : t("apps.redeployHint")}
@@ -464,10 +480,10 @@ export default function AppDetailPage() {
               </div>
               <div role="group" aria-label={t("apps.actionsLifecycle")} style={actionGroupSep}>
                 {primary === "restart" && (
-                  <Btn icon={RotateCw} iconTone="warn" loading={restart.isPending} disabled={moveLocked} title={moveLocked ? lockTitle : t("apps.restartHint")} onClick={() => restart.mutate()}>{restart.isPending ? t("apps.restarting") : t("apps.restart")}</Btn>
+                  <Btn icon={RotateCw} variant={failedDep ? "ghost" : "primary"} iconTone="warn" loading={restart.isPending} disabled={moveLocked} title={moveLocked ? lockTitle : t("apps.restartHint")} onClick={() => restart.mutate()}>{restart.isPending ? t("apps.restarting") : t("apps.restart")}</Btn>
                 )}
                 {primary === "start" && (
-                  <Btn icon={Play} iconTone="success" loading={start.isPending} disabled={moveLocked} title={lockTitle} onClick={() => start.mutate()}>{start.isPending ? t("apps.starting") : t("apps.start")}</Btn>
+                  <Btn icon={Play} variant={failedDep ? "ghost" : "primary"} iconTone="success" loading={start.isPending} disabled={moveLocked} title={lockTitle} onClick={() => start.mutate()}>{start.isPending ? t("apps.starting") : t("apps.start")}</Btn>
                 )}
                 <Btn icon={Square} variant="dangerGhost" loading={stop.isPending} disabled={!isRunning || moveLocked} title={lockTitle} onClick={async () => { if (await confirm({ body: t("apps.stopConfirm"), danger: true })) stop.mutate(); }}>{t("apps.stop")}</Btn>
               </div>
@@ -580,7 +596,7 @@ export default function AppDetailPage() {
             <Btn variant="ghost" icon={Settings2} onClick={() => goToSection("general")}>{t("apps.tabConfiguration")}</Btn>
           )}
           {appData.canWrite && (
-            <Btn onClick={() => onDeploy()} disabled={deploy.isPending || moveLocked} title={lockTitle}>{t("apps.deploy")}</Btn>
+            <Btn variant={failedDep ? "ghost" : "primary"} onClick={() => onDeploy()} disabled={deploy.isPending || moveLocked} title={lockTitle}>{t("apps.deploy")}</Btn>
           )}
         </div>
       )}
@@ -602,6 +618,7 @@ export default function AppDetailPage() {
             <GitComposeSourceCard app={appData} />
           ) : (
             <>
+              <HealthSilentNotice at={appData.healthSilentAt} onOpen={appData.canWrite ? () => goToSection("health-resources") : undefined} />
               <AppOverview app={appData} deployments={deployments} />
               {appData.composeAdopt && <AdoptedStackCard adopt={appData.composeAdopt} appId={id} canWrite={appData.canWrite} />}
               {appData.source === "COMPOSE" && appData.composePath && appData.canWrite && <ComposePreviewPanel id={id} />}
@@ -652,7 +669,7 @@ export default function AppDetailPage() {
       {tab === "analytics" && <AnalyticsTab app={appData} />}
 
       {tab === "logs" && (
-        <LogsTab id={id} canWrite={appData.canWrite} isCompose={appData.source === "COMPOSE"} clustered={!!appData.clusterId} neverDeployed={appData.status === "NEW"} appName={appData.name} services={logServices} streamActive={streamActive} liveLines={live.lines} lastDeployLog={lastDep?.logs} />
+        <LogsTab id={id} canWrite={appData.canWrite} isCompose={appData.source === "COMPOSE"} clustered={!!appData.clusterId} neverDeployed={appData.status === "NEW"} appName={appData.name} services={logServices} streamActive={streamActive} liveLines={live.lines} lastDeployLog={lastDep?.logs} failure={failureBox} />
       )}
 
       {tab === "files" && appData.canWrite && <FilesTab id={id} app={appData} />}

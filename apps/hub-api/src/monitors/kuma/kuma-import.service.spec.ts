@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { KumaImportService } from "./kuma-import.service";
-import { BACKUP } from "./kuma-fixture";
+import { BACKUP, PUSH_MONITORS } from "./kuma-fixture";
 
 type Body = { name: string; channelIds: string[]; teamId: string };
 const bodiesOf = (fn: jest.Mock): Body[] => fn.mock.calls.map((c) => c[1] as Body);
@@ -78,6 +78,16 @@ describe("KumaImportService.apply", () => {
     expect(website.channelIds).toHaveLength(2); // telegram + webhook; the PagerDuty link has no Tugra channel
     const pg = bodiesOf(monitors.create).find((b) => b.name === "Postgres")!;
     expect(pg.channelIds).toEqual([]); // smtp not confirmed -> imported without that link
+  });
+
+  it("a push monitor is created as a job with its alerts; Kuma's address is not taken over", async () => {
+    const { svc, prisma, monitors } = make();
+    const json = JSON.stringify({ ...BACKUP, monitorList: PUSH_MONITORS });
+    const res = await svc.apply("u1", { teamId: "t1", source: { kind: "backup", json }, createChannelRefs: ["1"] });
+    expect(res.totals.monitorsCreated).toBe(2);
+    expect(res.monitors[0]).toEqual({ ref: "30", name: "Nightly backup", status: "created", id: "mon1" });
+    expect(monitors.create).toHaveBeenNthCalledWith(1, "u1", { name: "Nightly backup", type: "HEARTBEAT", everySec: 86400, graceSec: 3600, enabled: true, teamId: "t1", channelIds: ["chan1"] });
+    expect(prisma.monitor.findMany).toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ metric: true }) }));
   });
 
   it("creates no channel when none were confirmed", async () => {

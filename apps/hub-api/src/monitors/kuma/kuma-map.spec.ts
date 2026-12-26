@@ -1,6 +1,6 @@
-import { BACKUP } from "./kuma-fixture";
+import { BACKUP, PUSH_MONITORS } from "./kuma-fixture";
 import { mapKumaMonitor, mapKumaNotification } from "./kuma-map";
-import { parseKumaBackup } from "./kuma-model";
+import { parseKumaBackup, toMonitor } from "./kuma-model";
 
 const dump = parseKumaBackup(JSON.stringify(BACKUP));
 const mon = (id: string) => mapKumaMonitor(dump.monitors.find((m) => m.id === id)!);
@@ -83,6 +83,47 @@ describe("mapKumaMonitor", () => {
       if (!m.ok) continue;
       const parsed = CreateMonitorSchema.safeParse({ ...m.draft, teamId: "t1", channelIds: [] });
       expect(parsed.success).toBe(true);
+    }
+  });
+});
+
+describe("mapKumaMonitor: a push monitor becomes a job monitor", () => {
+  const push = (i: number, over: Record<string, unknown> = {}) => mapKumaMonitor(toMonitor({ ...PUSH_MONITORS[i], ...over })!);
+
+  it("keeps the name, the time between pings, the retries as grace time, the alerts and the pause", () => {
+    expect(push(0)).toEqual({
+      ok: true,
+      ref: "30",
+      draft: { name: "Nightly backup", type: "HEARTBEAT", everySec: 86400, graceSec: 3600, enabled: true },
+      warnings: [{ code: "push_address" }, { code: "push_schedule", params: { every: 86400, grace: 3600 } }, { code: "push_message" }],
+      channelRefs: ["1"],
+    });
+    expect(push(1)).toMatchObject({ ok: true, draft: { everySec: 60, graceSec: 60, enabled: false } });
+  });
+
+  it("says what is different, and never carries Kuma's address", () => {
+    const m = push(1);
+    if (!m.ok) throw new Error("expected ok");
+    expect(m.warnings).toEqual([
+      { code: "push_address" },
+      { code: "push_every", params: { seconds: 20, used: 60 } },
+      { code: "push_schedule", params: { every: 60, grace: 60 } },
+      { code: "push_message" },
+      { code: "push_resend" },
+    ]);
+    expect(JSON.stringify(PUSH_MONITORS.map((_, i) => push(i)))).not.toContain("kumaPush");
+  });
+
+  it("does not import one that alerts when a ping comes", () => {
+    expect(push(2)).toEqual({ ok: false, ref: "32", reason: "push_inverted", kumaType: "push" });
+  });
+
+  it("the draft always passes the create schema, whatever Kuma held", async () => {
+    const { CreateMonitorSchema } = await import("../dto");
+    for (const over of [{}, { interval: 0 }, { interval: 1e12, retryInterval: 1e12, maxretries: 1e6 }, { maxretries: -3 }, { retryInterval: null, maxretries: 2 }, { interval: 90.4 }]) {
+      const m = push(0, over);
+      if (!m.ok) throw new Error("expected ok");
+      expect(CreateMonitorSchema.safeParse({ ...m.draft, teamId: "t1", channelIds: [] }).success).toBe(true);
     }
   });
 });

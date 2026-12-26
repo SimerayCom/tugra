@@ -28,7 +28,7 @@ describe("status page + customer portal i18n", () => {
   it("covers every value the hub can send for the dynamic keys", () => {
     const has = (k: string) => translate(en as never, k) !== k;
     for (const o of ["operational", "partial", "outage", "maintenance", "unknown"]) expect(has(`statusPage.overall.${o}`), o).toBe(true);
-    for (const s of ["up", "down", "checking", "paused"]) expect(has(`statusPage.state.${s}`), s).toBe(true);
+    for (const s of ["up", "down", "checking", "waiting", "paused"]) expect(has(`statusPage.state.${s}`), s).toBe(true);
     for (const k of ["maintScheduled", "maintActive", "maintCompleted"]) expect(has(`statusPage.${k}`), k).toBe(true);
   });
 

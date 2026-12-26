@@ -114,6 +114,62 @@ describe("KumaImport — backup file", () => {
   });
 });
 
+describe("KumaImport: push monitors", () => {
+  const job = (ref: string, name: string) => ({
+    ref, name, kumaType: "push", type: "HEARTBEAT", target: null, action: "create" as const, channelRefs: [],
+    warnings: [{ code: "push_address" }, { code: "push_schedule", params: { every: 86400, grace: 3600 } }, { code: "push_message" }],
+  });
+  const PUSH: KumaPlan = {
+    monitors: [
+      job("30", "Nightly backup"),
+      job("31", "Queue worker"),
+      { ref: "32", name: "Must stay silent", kumaType: "push", type: null, target: null, action: "unsupported", reason: "push_inverted", warnings: [], channelRefs: [] },
+    ],
+    channels: [],
+    totals: { monitors: 3, create: 2, exists: 0, unsupported: 1, channelsToCreate: 0 },
+  };
+
+  it("says before the import that the jobs need a new address, and what is not carried over", async () => {
+    vi.spyOn(api, "kumaPreview").mockResolvedValue(PUSH);
+    const apply = vi.spyOn(api, "kumaApply").mockResolvedValue(RESULT);
+    await uploadAndPreview();
+    expect(await screen.findByRole("heading", { name: "2 scheduled jobs need a new ping address" })).toBeTruthy();
+    expect(screen.getByText(/keep Kuma running until then/)).toBeTruthy();
+    expect(screen.getAllByText("Expects a ping every day. Alerts when one is more than 1 hour late.")).toHaveLength(2);
+    expect(screen.getAllByText("Scheduled job")).toHaveLength(2);
+    expect(screen.getByText("It alerts when a ping comes. Tugra alerts when one is missing.")).toBeTruthy();
+    expect(screen.queryByText(/monitors\.kuma/)).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Queue worker" }));
+    expect(screen.getByRole("heading", { name: "1 scheduled job needs a new ping address" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Nightly backup" }));
+    expect(screen.queryByRole("heading", { name: /new ping address/ })).toBeNull();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("ends with a link to each new job, where its address is", async () => {
+    vi.spyOn(api, "kumaPreview").mockResolvedValue(PUSH);
+    vi.spyOn(api, "kumaApply").mockResolvedValue({
+      channels: [],
+      monitors: [{ ref: "30", name: "Nightly backup", status: "created", id: "m30" }, { ref: "31", name: "Queue worker", status: "failed", error: "boom" }],
+      totals: { monitorsCreated: 1, monitorsFailed: 1, channelsCreated: 0, channelsFailed: 0 },
+    });
+    await uploadAndPreview();
+    fireEvent.click(await screen.findByRole("button", { name: "Import 2" }));
+    expect(await screen.findByRole("heading", { name: "Now give these jobs their new address" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Nightly backup" }).getAttribute("href")).toBe("/monitors/m30");
+    expect(screen.queryByRole("link", { name: "Queue worker" })).toBeNull();
+  });
+
+  it("an import without push monitors says nothing about addresses", async () => {
+    vi.spyOn(api, "kumaPreview").mockResolvedValue(PLAN);
+    vi.spyOn(api, "kumaApply").mockResolvedValue(RESULT);
+    await uploadAndPreview();
+    fireEvent.click(await screen.findByRole("button", { name: "Import 2" }));
+    await screen.findByText("Imported 1 monitors and 1 alerts.");
+    expect(screen.queryByText(/new address/)).toBeNull();
+  });
+});
+
 describe("KumaImport — read from a server", () => {
   it("finds Kuma, then previews from that container", async () => {
     vi.spyOn(api, "kumaDetect").mockResolvedValue({ containers: [{ container: "uptime-kuma", image: "louislam/uptime-kuma:1", state: "running", hasData: true }] });

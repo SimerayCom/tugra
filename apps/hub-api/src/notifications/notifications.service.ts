@@ -343,7 +343,7 @@ export class NotificationsService {
 
   /**
    * Fire all enabled channels attached to a monitor (called by the runner). Recipients come from the
-   * MonitorChannel link table (not the eventTypes filter); the event id (monitor_up/down) is derived
+   * MonitorChannel link table (not the eventTypes filter); the event id (monitor_up/down/warning) is derived
    * from ctx.status purely to select the template. Each channel is enqueued for durable delivery.
    */
   async fireForMonitor(monitorId: string, ctx: Record<string, unknown> = {}): Promise<void> {
@@ -369,7 +369,8 @@ export class NotificationsService {
     });
     const enabled = links.filter((l) => l.channel.enabled && (!opts.only || opts.only.includes(l.channelId)) && !opts.except?.includes(l.channelId));
     if (!enabled.length) return [];
-    const type = String(ctx.status).toUpperCase() === "UP" ? "monitor_up" : "monitor_down";
+    const status = String(ctx.status).toUpperCase();
+    const type = status === "UP" ? "monitor_up" : status === "WARNING" ? "monitor_warning" : "monitor_down";
     const teamId = String(ctx.teamId ?? "");
     // The link is the recipient list; the channel's routing rule can still narrow it (uptime category,
     // minimum severity). A legacy channel (no rule) passes everything, as before.

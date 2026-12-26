@@ -44,6 +44,106 @@ const metricMonitor = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+describe("MonitorRunnerService: the warning level of a disk monitor", () => {
+  /** One stored row that the runner reads and writes, and what was sent. */
+  function world(over: Record<string, unknown> = {}) {
+    const row: Record<string, unknown> = { ...metricMonitor({ thresholdPct: 90, warnPct: 80, warnedAt: null, enabled: true }), channels: [{ channelId: "c1" }], ...over };
+    const fire = jest.fn().mockImplementation(async (_id: string, _ctx: object, opts?: { only?: string[] }, track?: { onHanded?: (c: string) => Promise<void> }) => {
+      for (const c of opts?.only ?? (row.channels as { channelId: string }[]).map((x) => x.channelId)) await track?.onHanded?.(c);
+      return [];
+    });
+    const sent = () => fire.mock.calls.map((c) => (c[1] as { status: string }).status);
+    const matches = (where: Record<string, unknown>) => ["warnPct", "warnedAt"].every((k) => !(k in where) || where[k] === row[k]);
+    const metric = { findFirst: jest.fn() };
+    const prisma = withTx({
+      monitor: {
+        findUnique: jest.fn().mockImplementation(async () => ({ ...row })),
+        update: jest.fn().mockImplementation(async ({ data }) => Object.assign(row, data)),
+        updateMany: jest.fn().mockImplementation(async ({ where, data }) => (matches(where) ? (Object.assign(row, data), { count: 1 }) : { count: 0 })),
+      },
+      metric,
+      heartbeat: { create: jest.fn().mockResolvedValue({}) },
+    }) as unknown as PrismaService;
+    const svc = new MonitorRunnerService(prisma, { fireForMonitor: fire, fireForMonitorAccepted: fire } as never, { decrypt: (v: string) => v } as never);
+    const at = async (diskUsed: number, ageMs = 0) => {
+      metric.findFirst.mockResolvedValue({ cpu: 10, memUsed: 1, memTotal: 10, diskUsed, diskTotal: 100, ts: new Date(Date.now() - ageMs) });
+      return svc.runCheck("m1");
+    };
+    return { row, fire, sent, at };
+  }
+
+  it("warns once when usage reaches it, stays UP, and says once that usage is back under it", async () => {
+    const w = world();
+    expect((await w.at(79))?.status).toBe("UP");
+    expect((await w.at(81))?.status).toBe("UP");
+    await w.at(83);
+    await w.at(79); // one point under the line is not "back to normal"
+    await w.at(82);
+    expect(w.sent()).toEqual(["WARNING"]);
+    expect(w.fire.mock.calls[0][1]).toMatchObject({ warnPct: 80, thresholdPct: 90, usedPct: 81 });
+    await w.at(70);
+    await w.at(70);
+    expect(w.sent()).toEqual(["WARNING", "UP"]);
+    await w.at(85);
+    expect(w.sent()).toEqual(["WARNING", "UP", "WARNING"]);
+  });
+
+  it("a jump over both levels sends the outage alert alone", async () => {
+    const w = world();
+    expect((await w.at(95))?.status).toBe("DOWN");
+    expect(w.sent()).toEqual(["DOWN"]);
+    await w.at(85); // recovered from the limit, still past the warning that the outage already covered
+    expect(w.sent()).toEqual(["DOWN", "UP"]);
+  });
+
+  it("a warning that nobody took is sent again; one that some channel missed goes to that channel only", async () => {
+    const w = world();
+    w.fire.mockRejectedValueOnce(new Error("redis is away"));
+    await w.at(85);
+    expect(w.row.warnedAt).toBeNull();
+    w.fire.mockResolvedValueOnce(["c2"]);
+    await w.at(85);
+    expect(w.fire).toHaveBeenCalledTimes(3);
+    expect(w.fire.mock.calls[2][2]).toEqual({ only: ["c2"] });
+    expect(w.row.warnedAt).not.toBeNull();
+  });
+
+  it("a warning or its end that no channel could be handed, twice, is not lost: the next check says it", async () => {
+    const w = world();
+    w.fire.mockResolvedValueOnce(["c1"]).mockResolvedValueOnce(["c1"]);
+    await w.at(85);
+    expect(w.row.warnedAt).toBeNull();
+    await w.at(85);
+    expect(w.row.warnedAt).not.toBeNull();
+    w.fire.mockResolvedValueOnce(["c1"]).mockResolvedValueOnce(["c1"]);
+    await w.at(70);
+    expect(w.row.warnedAt).not.toBeNull();
+    await w.at(70);
+    expect(w.row.warnedAt).toBeNull();
+    expect(w.sent()).toEqual(["WARNING", "WARNING", "WARNING", "UP", "UP", "UP"]);
+  });
+
+  it("with no channel to tell it waits: the first one that is added, however that is done, hears of a disk already past the level", async () => {
+    const w = world({ channels: [] });
+    await w.at(85);
+    expect([w.sent(), w.row.warnedAt]).toEqual([[], null]);
+    w.row.channels = [{ channelId: "c1" }];
+    await w.at(85);
+    await w.at(85);
+    expect(w.sent()).toEqual(["WARNING"]);
+  });
+
+  it("an old sample, a monitor without the level and a paused one never warn", async () => {
+    const old = world({ retries: 5 });
+    await old.at(85, 10 * 60_000);
+    const none = world({ warnPct: null });
+    await none.at(85);
+    const paused = world({ enabled: false });
+    await paused.at(85);
+    expect([old.sent(), none.sent(), paused.sent()]).toEqual([[], [], []]);
+  });
+});
+
 describe("MonitorRunnerService — METRIC", () => {
   it("goes DOWN and notifies when disk usage exceeds the threshold", async () => {
     const { svc, fire } = make(metricMonitor(), {

@@ -43,6 +43,8 @@ const DIGEST_MARKER = /^TUGRA_DIGEST=/;
 const ROLLOUT_MARKER = /^TUGRA_ROLLOUT:\s*(\S+)/;
 const COMMIT_MARKER = /^TUGRA_COMMIT=/;
 const COMMIT_MSG_MARKER = /^TUGRA_COMMIT_MSG_B64=/;
+/** The deploy script's signed step and cause markers, and its measurements. */
+const INTERNAL_MARKER = /^TUGRA_(?:STEP|TREE|BUILD_DONE|FAILURE|EVIDENCE|BUILD_PEAK|IMAGE_BYTES)=/;
 const BARE_ID = /^[0-9a-f]{64}$/;
 
 export type DeployLogSummary = {
@@ -77,6 +79,7 @@ export function summarizeDeployLog(raw: string): DeployLogSummary {
       DIGEST_MARKER.test(trimmed) ||
       COMMIT_MARKER.test(trimmed) ||
       COMMIT_MSG_MARKER.test(trimmed) ||
+      INTERNAL_MARKER.test(trimmed) ||
       BARE_ID.test(trimmed)
     ) {
       stripped = true;

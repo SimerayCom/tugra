@@ -11,7 +11,7 @@ import {
 
 describe("event → category map", () => {
   it("covers every subscribable event and monitor up/down, with valid categories", () => {
-    for (const e of [...EVENT_TYPES, "monitor_up", "monitor_down"]) {
+    for (const e of [...EVENT_TYPES, "monitor_up", "monitor_down", "monitor_warning"]) {
       expect(NOTIFICATION_CATEGORIES).toContain(EVENT_CATEGORY[e as keyof typeof EVENT_CATEGORY]);
     }
   });

@@ -69,6 +69,12 @@ describe("summarizeDeployLog", () => {
     expect(s.body).not.toMatch(/TUGRA_|[0-9a-f]{64}/);
   });
 
+  it("strips the step, cause and measurement markers, and leaves a build's own words alone", () => {
+    const n = "0123456789abcdef0123456789abcdef";
+    const raw = [`TUGRA_STEP=build:${n}`, "compiling", `TUGRA_BUILD_PEAK=${n}:123`, `TUGRA_FAILURE=port_problem:${n}`, `TUGRA_EVIDENCE=missing_env:${n}`, "see TUGRA_STEP=build in the docs"].join("\n");
+    expect(summarizeDeployLog(raw).body).toBe("compiling\nsee TUGRA_STEP=build in the docs");
+  });
+
   it("keeps real build output and reports no rollout when there is no marker", () => {
     const raw = "Step 1/3 : FROM node:20\nStep 2/3 : RUN npm ci\nSuccessfully built myapp";
     const s = summarizeDeployLog(raw);

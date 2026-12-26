@@ -1,6 +1,8 @@
 import { Injectable } from "@nestjs/common";
 import { Observable, Subject } from "rxjs";
 import { FAILURE_EVIDENCE, FAILURE_REASONS, isMarkNonce, type FailureEvidence, type FailureReason } from "../deploy/build-cap";
+import { AGENT_CUT_MARK, parseStepLine, type DeployStep } from "../deploy/failure-reason";
+import { HEALTH_ANSWER_RE, type HealthAnswer } from "../deploy/health-answer";
 
 /** A live build-log event for a deployment. */
 export type DeployLogEvent =
@@ -29,6 +31,10 @@ interface DeployStream {
   /** The build guard's measurements (build-cap.ts), from the LAST marker line seen in the live stream: the agent's own result keeps
    *  only the head of a long build's output, the stream has all of it. */
   marks: DeployBuildMarks;
+  /** The step the deploy is in (`TUGRA_STEP=<step>:<nonce>`) and the last whole lines of the stream, newest last. */
+  step: DeployStep | null;
+  last: { step: DeployStep | null; text: string }[];
+  lastChars: number;
   /** This deploy's marker nonce: a `TUGRA_FAILURE=` line counts only with it (build output cannot know it). */
   nonce: string | null;
 }
@@ -45,16 +51,25 @@ export interface DeployBuildMarks {
   buildDone?: boolean;
   /** The LAST `TUGRA_ROLLOUT: <state>` line of the live stream (the agent's own result keeps only the head of a long output). */
   rolloutState?: string | null;
+  /** What the health check of an older app got (`TUGRA_HEALTH=`, same nonce rule). */
+  healthAnswer?: HealthAnswer | null;
 }
 
-const TRUNCATED_NOTE = "\n…(truncated)";
+const TRUNCATED_NOTE = `\n${AGENT_CUT_MARK}`;
+/** A line that is too long ends at a space: a secret has none, so a cut never leaves the first half of one that masking then cannot know. */
+const shortLine = (l: string): string => (l.length <= LAST_LINE_MAX ? l : `${l.slice(0, Math.max(0, l.lastIndexOf(" ", LAST_LINE_MAX)))} …`);
 const isHighSurrogate = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
 
 const ROLLOUT_RE = /^TUGRA_ROLLOUT:\s*([a-z_]{1,32})\s*$/;
 const MARK_RE = /^TUGRA_(BUILD_PEAK|IMAGE_BYTES)=(\d{1,15})\s*$/;
 const BUILD_DONE_RE = /^TUGRA_BUILD_DONE=([0-9a-f]{16,64})\s*$/;
 const FAILURE_RE = /^TUGRA_(FAILURE|EVIDENCE)=([a-z_]{1,32}):([0-9a-f]{16,64})\s*$/;
-const TAIL_MAX = 256;
+/** An unfinished line keeps this much of its beginning: enough for a marker and for the start of any error line. */
+const TAIL_MAX = 4096;
+/** The end of the stream that is kept for a failed deploy: this many lines, this many characters, a longer line cut. */
+const LAST_LINES = 200;
+const LAST_CHARS = 16 * 1024;
+const LAST_LINE_MAX = 2000;
 
 /**
  * In-memory pub/sub for live deployment logs, keyed by appId (one active deploy
@@ -85,6 +100,9 @@ export class DeployLogHub {
       done: false,
       tail: "",
       marks: { buildPeakBytes: null, imageBytes: null },
+      step: null,
+      last: [],
+      lastChars: 0,
       nonce: isMarkNonce(nonce) ? nonce : null,
     });
   }
@@ -95,12 +113,34 @@ export class DeployLogHub {
     return s ? { ...s.marks } : { buildPeakBytes: null, imageBytes: null };
   }
 
+  /**
+   * The end of an app's live deploy stream: the step it is in, the lines of that step and the last lines of all. The agent's own result keeps
+   * only the head of a long output, and a failure is at its end. null when no stream was started for the app.
+   */
+  tail(appId: string): { step: DeployStep | null; lines: string[]; last: string[] } | null {
+    const s = this.streams.get(appId);
+    if (!s) return null;
+    const last = s.tail ? [...s.last, { step: s.step, text: shortLine(s.tail) }] : s.last;
+    let from = last.length;
+    while (from > 0 && last[from - 1].step === s.step) from -= 1;
+    return { step: s.step, lines: last.slice(from).map((l) => l.text), last: last.map((l) => l.text) };
+  }
+
+  private keep(s: DeployStream, line: string): void {
+    const text = shortLine(line);
+    s.last.push({ step: s.step, text });
+    s.lastChars += text.length + 1;
+    while (s.last.length > 1 && (s.last.length > LAST_LINES || s.lastChars > LAST_CHARS)) s.lastChars -= s.last.shift()!.text.length + 1;
+  }
+
   private tap(s: DeployStream, chunk: string): void {
     const lines = (s.tail + chunk).split("\n");
     const rest = lines.pop() ?? "";
-    s.tail = rest.length > TAIL_MAX ? "" : rest; // a marker line is short; anything longer is build output
+    s.tail = rest.slice(0, TAIL_MAX); // the beginning is kept, so the end of an overlong line is never read as a line of its own
     for (const line of lines) {
       const clean = line.replace(/\r$/, "");
+      s.step = parseStepLine(clean, s.nonce) ?? s.step;
+      this.keep(s, clean);
       const f = FAILURE_RE.exec(clean);
       if (f) {
         if (s.nonce !== null && f[3] === s.nonce) {
@@ -121,6 +161,11 @@ export class DeployLogHub {
             }
           }
         }
+        continue;
+      }
+      const ha = HEALTH_ANSWER_RE.exec(clean);
+      if (ha) {
+        if (s.nonce !== null && ha[2] === s.nonce) s.marks.healthAnswer = ha[1] as HealthAnswer;
         continue;
       }
       const ro = ROLLOUT_RE.exec(clean);

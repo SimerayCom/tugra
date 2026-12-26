@@ -1,4 +1,4 @@
-import { DEPLOY_LOG_MAX, KEPT_UNHEALTHY_NOTE, appendHookOutput, decideDeployOutcome, isDispatchPlan, isSwarmDispatch, withKeptUnhealthyNote } from "./deploy-outcome";
+import { DEPLOY_LOG_MAX, KEPT_UNHEALTHY_NOTE, appendHookOutput, decideDeployOutcome, isDispatchPlan, isSwarmDispatch, withKeptUnhealthyNote, withStreamEnd } from "./deploy-outcome";
 
 describe("decideDeployOutcome — the one exit-code contract (live path + adoption)", () => {
   const base = { rolling: false, recreate: false, isCompose: false, hadPrev: false };
@@ -88,3 +88,25 @@ describe("soak_failed_no_prev (R25/P27): kept running, but not a success", () =>
   });
 });
 
+describe("withStreamEnd (the log of a failed deploy)", () => {
+  it("an output that fits is stored as it is", () => {
+    expect(withStreamEnd("a\nb\n", ["z"])).toBe("a\nb\n");
+  });
+  it("an output the agent cut gets the end the live stream saw, whole lines only, within the limit", () => {
+    const head = "head line\n".repeat(20);
+    const out = withStreamEnd(`${head}half a li\n…(truncated)`, ["#9 last step", "ERROR: failed to solve: x"], 120);
+    expect(out.length).toBeLessThanOrEqual(120);
+    expect(out.endsWith("head line\n…(truncated)\n#9 last step\nERROR: failed to solve: x")).toBe(true);
+    expect(out).not.toContain("half a li");
+  });
+  it("without a live stream the cut output stays as it was", () => {
+    const cut = "a\n…(truncated)";
+    expect(withStreamEnd(cut, null)).toBe(cut);
+  });
+  it("a whole output that is too long keeps its own end", () => {
+    const out = withStreamEnd(`${"noise\n".repeat(200)}the error`, null, 300);
+    expect(out.length).toBeLessThanOrEqual(300);
+    expect(out.endsWith("the error")).toBe(true);
+    expect(out.startsWith("noise\n")).toBe(true);
+  });
+});

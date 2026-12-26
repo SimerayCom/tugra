@@ -21,7 +21,10 @@ vi.mock("../../../../components/live-logs-card", () => ({
   },
 }));
 
-import { LiveContainerLogsCard } from "./app-detail-tabs";
+vi.mock("../../../../hooks/useIsMobile", () => ({ useIsMobile: () => false }));
+vi.mock("../../../../components/log-drains/log-drain-card", () => ({ LogDrainCard: ({ quiet }: { quiet?: boolean }) => <div data-testid="drain">{quiet ? "quiet" : "gold"}</div> }));
+
+import { LiveContainerLogsCard, LogsTab } from "./app-detail-tabs";
 
 afterEach(cleanup);
 afterEach(() => vi.restoreAllMocks());
@@ -123,5 +126,37 @@ describe("LiveContainerLogsCard — the container list stays fresh", () => {
     await waitFor(() => expect(screen.getByTestId("state").textContent).toBe("streaming:tugra_ck1abc-api-1"));
     await vi.advanceTimersByTimeAsync(CONTAINER_LIST_SLOW_MS + 100);
     expect(screen.getByTestId("state").textContent).toBe("streaming:tugra_ck1abc-api-1");
+  });
+});
+
+describe("LogsTab", () => {
+  const props = { id: "a1", canWrite: true, isCompose: false, neverDeployed: false, streamActive: false, liveLines: "", lastDeployLog: null };
+  const gold = () => screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)").map((b) => b.textContent);
+  beforeEach(() => {
+    vi.spyOn(api, "getDeployments").mockResolvedValue([]);
+  });
+
+  it("the search has the one gold button, and gives it up to the box that explains a failed deploy", async () => {
+    const search = vi.spyOn(api, "searchAppLogs").mockResolvedValue({ output: "", stored: true, more: false, offline: false, containers: [], keptFrom: null, sections: [], deployments: [] });
+    const { unmount } = show(<LogsTab {...props} />);
+    await waitFor(() => expect(search).toHaveBeenCalled());
+    expect(gold()).toEqual(["Search"]);
+    unmount();
+    show(<LogsTab {...props} failure={<div data-testid="why">why</div>} />);
+    expect(gold()).toEqual([]);
+    // the explanation stands above every log
+    expect(screen.getByTestId("why").compareDocumentPosition(screen.getByTestId("state")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("asks for no log for a role that may not read them, and says whom to ask", () => {
+    const search = vi.spyOn(api, "searchAppLogs");
+    show(<LogsTab {...props} canWrite={false} />);
+    expect(screen.getByText("Your role cannot read this app's logs. Ask a team owner.")).toBeTruthy();
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it("a swarm app has no search: its replicas' logs are not kept on one server", () => {
+    show(<LogsTab {...props} clustered />);
+    expect(screen.queryByText("Search logs")).toBeNull();
   });
 });

@@ -13,6 +13,7 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { RedisService } from "../redis/redis.service";
+import { incidentKey } from "./entity-key";
 import { safeSend } from "./safe-url";
 
 const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
@@ -295,6 +296,27 @@ describe("NotificationsService", () => {
     const body = JSON.parse(mockSend.mock.calls[0][1]);
     expect(body.event).toBe("monitor_down");
     expect(body.level).toBe("failure");
+  });
+
+  it("a disk past its warning level is a warning, not an outage, and its end closes it", async () => {
+    const svc = make(
+      {
+        monitorChannel: { findMany: jest.fn().mockResolvedValue([{ channelId: "c1", channel: { enabled: true, type: "webhook", configEnc: `enc(${JSON.stringify({ url: "https://hook" })})` } }]) },
+        notificationChannel: { findUnique: jest.fn().mockResolvedValue(webhookChannel) },
+        notificationDelivery: deliveryStub(),
+      } as unknown as PrismaService,
+      {},
+    );
+    const ctx = { monitorId: "m1", monitorName: "web-1", target: "DISK", metric: "DISK", teamId: "t1", warnPct: 80, thresholdPct: 90 };
+    await svc.fireForMonitor("m1", { ...ctx, status: "WARNING", usedPct: 83 });
+    await svc.fireForMonitor("m1", { ...ctx, status: "UP", usedPct: 61 });
+    const [over, cleared] = mockSend.mock.calls.map((c) => JSON.parse(c[1]));
+    expect(over).toMatchObject({ event: "monitor_warning", level: "warning", title: "Warning: disk usage on web-1", summary: "web-1 uses 83% of its disk. You asked to be warned at 80%." });
+    expect(cleared).toMatchObject({ event: "monitor_up", level: "success", title: "Back to normal: disk usage on web-1" });
+    // an incident tool must not fold the outage that follows into a warning someone has already acknowledged
+    expect(incidentKey("monitor_warning", ctx)).toBe("monitor_warning:m1");
+    expect(incidentKey("monitor_up", ctx)).toBe("monitor_warning:m1");
+    expect([incidentKey("monitor_down", { monitorId: "m1" }), incidentKey("monitor_up", { monitorId: "m1" })]).toEqual(["monitor:m1", "monitor:m1"]);
   });
 
   it("fireForMonitorAccepted names the channels the alert could not be handed to, and honours only/except", async () => {

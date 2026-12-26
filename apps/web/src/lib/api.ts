@@ -214,6 +214,7 @@ import type {
   DiskUsage,
   CleanupPreview,
   GpuReport,
+  ServerEvent,
   ScanView,
   Pm2MoveChoice,
   Pm2MoveJob,
@@ -228,6 +229,8 @@ import type {
   RolloutPlan,
   SecretsKeyStatus,
   DeploymentDetail,
+  DeploymentFailure,
+  LogSearch,
   MigrationRunView,
   MigrationRunSummary,
   MigrationRunStatus,
@@ -1310,6 +1313,9 @@ export const api = {
   diskUsage(id: string) {
     return apiFetch<DiskUsage>(`/servers/${id}/disk-usage`);
   },
+  getServerEvents(id: string) {
+    return apiFetch<ServerEvent[]>(`/servers/${id}/events`);
+  },
   getServerGpus(id: string) {
     return apiFetch<GpuReport>(`/servers/${id}/gpus`);
   },
@@ -1731,7 +1737,12 @@ export const api = {
     serverId?: string;
     metric?: "DISK" | "CPU" | "MEM" | "LOAD1" | "LOAD5" | "LOAD15" | "TEMP" | "NET";
     thresholdPct?: number;
+    warnPct?: number | null;
     thresholdValue?: number;
+    everySec?: number;
+    cron?: string;
+    timezone?: string;
+    graceSec?: number;
     teamId: string;
     channelIds?: string[];
     intervalSec?: number;
@@ -1755,7 +1766,12 @@ export const api = {
       timeoutMs?: number;
       resendEvery?: number;
       thresholdPct?: number;
+      warnPct?: number | null;
       thresholdValue?: number;
+      everySec?: number;
+      cron?: string;
+      timezone?: string;
+      graceSec?: number;
       enabled?: boolean;
       channelIds?: string[];
     },
@@ -1764,6 +1780,16 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(input),
     });
+  },
+  /** The address a scheduled job pings. A password for the job's state: fetched only where it is shown. */
+  getMonitorPingUrl(id: string) {
+    return apiFetch<{ url: string }>(`/monitors/${id}/ping-url`);
+  },
+  replaceMonitorPingUrl(id: string) {
+    return apiFetch<{ url: string }>(`/monitors/${id}/ping-url`, { method: "POST" });
+  },
+  deleteMonitor(id: string) {
+    return apiFetch<{ ok: true }>(`/monitors/${id}`, { method: "DELETE" });
   },
   checkMonitor(id: string) {
     return apiFetch<{ status: string; ms: number; msg: string; cause?: string | null }>(
@@ -2348,13 +2374,20 @@ export const api = {
   rollbackApp(id: string, deploymentId: string) {
     return apiFetch<Deployment>(`/apps/${id}/rollback/${deploymentId}`, { method: "POST" });
   },
+  getDeploymentFailure(id: string, deploymentId: string) {
+    return apiFetch<DeploymentFailure>(`/apps/${id}/deployments/${deploymentId}/failure`);
+  },
   analyzeDeployment(id: string, deploymentId: string) {
     return apiFetch<{ analysis: string }>(`/apps/${id}/deployments/${deploymentId}/analyze`, { method: "POST" });
   },
-  getAppLogHistory(id: string, q: { since?: string; until?: string; q?: string; limit?: number }) {
+  searchAppLogs(id: string, q: { since?: string; until?: string; q?: string; limit?: number; source?: string; deployment?: string; container?: string; mask?: number }) {
     const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
-    const query = qs.toString();
-    return apiFetch<{ output: string; stored: boolean }>(`/apps/${id}/logs/history${query ? `?${query}` : ""}`);
+    return apiFetch<LogSearch>(`/apps/${id}/logs/history?${qs.toString()}`);
+  },
+  /** The lines around one a log search found: a stored line by its time, a build line by its deployment and place. */
+  getAppLogContext(id: string, q: { at?: string; container?: string; deployment?: string; line?: number; mask?: number }) {
+    const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
+    return apiFetch<{ lines: string[]; match: number | null }>(`/apps/${id}/logs/history/context?${qs.toString()}`);
   },
   getAppLogs(id: string, tail?: number) {
     return apiFetch<{ output: string }>(`/apps/${id}/logs${tail ? `?tail=${tail}` : ""}`);
@@ -2626,6 +2659,9 @@ export const api = {
   },
   setServerBuildSlots(id: string, maxConcurrentBuilds: number | null) {
     return apiFetch<{ ok: true }>(`/servers/${id}/builds`, { method: "PUT", body: JSON.stringify({ maxConcurrentBuilds }) });
+  },
+  setServerBuildMemory(id: string, buildMemoryLimitMb: number | null) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/builds`, { method: "PUT", body: JSON.stringify({ buildMemoryLimitMb }) });
   },
   // Move a server to another team. The teams it may go to, a dry run (blockers + links that get dropped), the move
   // itself (409 `server_transfer_blocked` when resources of the old team are still on it) and the bulk form (one

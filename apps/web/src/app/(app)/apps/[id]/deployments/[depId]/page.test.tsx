@@ -5,7 +5,7 @@ import React from "react";
 import { I18nProvider } from "../../../../../../i18n/provider";
 import { ConfirmProvider } from "../../../../../../components/confirm";
 import { ApiError, api } from "../../../../../../lib/api";
-import type { Application, DeploymentDetail } from "../../../../../../lib/types";
+import type { Application, DeploymentDetail, DeploymentFailure } from "../../../../../../lib/types";
 import DeploymentDetailPage from "./page";
 
 vi.mock("next/link", () => ({
@@ -59,6 +59,8 @@ const dep = (over: Partial<DeploymentDetail> = {}): DeploymentDetail => ({
   ...over,
 });
 
+const failure = (over: Partial<DeploymentFailure> = {}): DeploymentFailure => ({ code: null, certain: false, detail: null, variable: null, excerpt: [], serving: "previous", rollback: null, noRollback: "serving", ...over });
+
 describe("DeploymentDetailPage", () => {
   beforeEach(() => {
     qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -68,6 +70,8 @@ describe("DeploymentDetailPage", () => {
     vi.spyOn(api, "rollbackApp").mockResolvedValue({ id: "d9", status: "RUNNING" } as never);
     nav.push.mockClear();
     vi.spyOn(api, "analyzeDeployment").mockResolvedValue({ analysis: "the build ran out of memory" });
+    vi.spyOn(api, "getDeploymentFailure").mockResolvedValue(failure());
+    vi.spyOn(api, "deployApp").mockResolvedValue({ id: "d10" } as never);
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -143,6 +147,76 @@ describe("DeploymentDetailPage", () => {
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/apps/app1/deployments/d9"));
   });
 
+  it("a FAILED deploy is explained above its log: the cause, its line, one primary button that fixes it, and a jump to the line", async () => {
+    const logs = ["Cloning", "TUGRA: nothing in the new version listens on port 3000; it listens on: 8080", "bye"].join("\n");
+    vi.spyOn(api, "getApp").mockResolvedValue({ ...app, serverId: "s1", isPreview: false } as unknown as Application);
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ status: "FAILED", exitCode: 1, isCurrent: false, rollbackable: false, logs }));
+    vi.spyOn(api, "getDeploymentFailure").mockResolvedValue(
+      failure({ code: "port_problem", certain: true, detail: "port_other", excerpt: [{ line: 2, text: logs.split("\n")[1] }], serving: "down", rollback: { id: "d0", commitSha: "0123456789", createdAt: "2026-11-13T09:00:00.000Z" }, noRollback: null }),
+    );
+    wrap();
+    const box = await screen.findByRole("region", { name: "Why this deployment failed" });
+    expect(box.textContent).toContain("The app listens on another port than the one set here.");
+    expect(box.textContent).toContain("The app is down.");
+    const log = screen.getByRole("region", { name: "Build log" });
+    expect(box.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // one primary button in the whole page
+    const primary = screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)");
+    expect(primary.map((b) => b.textContent)).toEqual(["Change port"]);
+    fireEvent.click(primary[0]);
+    expect(nav.push).toHaveBeenCalledWith("/apps/app1?section=domains");
+    // the raw log is unchanged and the line is pointed out in it
+    fireEvent.click(screen.getByRole("button", { name: "Jump to line 2" }));
+    await waitFor(() => expect((log.children[1] as HTMLElement).style.background).not.toBe(""));
+    expect(log.textContent).toBe(logs);
+    fireEvent.click(screen.getByRole("button", { name: "Roll back to 0123456" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(api.rollbackApp).toHaveBeenCalledWith("app1", "d0"));
+  });
+
+  it("an unknown cause is said to be unknown, Redeploy is the primary button, and why there is no rollback is written", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ status: "FAILED", exitCode: 1, isCurrent: false, rollbackable: false }));
+    vi.spyOn(api, "getDeploymentFailure").mockResolvedValue(failure({ serving: "down", noRollback: "image_gone" }));
+    wrap();
+    expect(await screen.findByText("We could not tell why this failed")).toBeTruthy();
+    expect(screen.getByText(/image is no longer kept/)).toBeTruthy();
+    const primary = screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)");
+    expect(primary.map((b) => b.textContent)).toEqual(["Redeploy"]);
+    fireEvent.click(primary[0]);
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/apps/app1/deployments/d10"));
+  });
+
+  it("while the cause is looked for that is said, and an offline server is named as the reason nobody can look", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ status: "FAILED", exitCode: 1, isCurrent: false, rollbackable: false }));
+    let answer: (f: DeploymentFailure) => void = () => undefined;
+    vi.spyOn(api, "getDeploymentFailure").mockReturnValue(new Promise((r) => { answer = r; }));
+    wrap();
+    expect(await screen.findByText("Looking for the cause…")).toBeTruthy();
+    answer(failure({ serving: "offline", noRollback: "no_earlier" }));
+    expect(await screen.findByText("The server is offline, so we cannot check. This is updated when it is back.")).toBeTruthy();
+    expect(screen.queryByText("Looking for the cause…")).toBeNull();
+  });
+
+  it("a cause that could not be loaded is not called unknown: it can be asked for again", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ status: "FAILED", exitCode: 1, isCurrent: false, rollbackable: false }));
+    const get = vi.spyOn(api, "getDeploymentFailure").mockRejectedValue(new ApiError(500, "x"));
+    wrap();
+    expect(await screen.findByText("The cause could not be loaded.", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByText("We could not tell why this failed")).toBeNull();
+    expect(screen.getAllByRole("button").filter((b) => b.style.background === "var(--c-a)").map((b) => b.textContent)).toEqual(["Redeploy"]);
+    get.mockResolvedValue(failure({ code: "missing_env", certain: false, variable: "SESSION_SECRET" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Probably: The variable SESSION_SECRET is not set.")).toBeTruthy();
+  });
+
+  it("a cause the log only points at is called probable", async () => {
+    vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ status: "FAILED", exitCode: 1, isCurrent: false, rollbackable: false }));
+    vi.spyOn(api, "getDeploymentFailure").mockResolvedValue(failure({ code: "missing_env", certain: false, variable: "SESSION_SECRET" }));
+    wrap();
+    expect(await screen.findByText("Probably: The variable SESSION_SECRET is not set.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit variables" })).toBeTruthy();
+  });
+
   it("a pre-move deploy that only has a local tag on the app's previous server shows Roll back DISABLED with the reason", async () => {
     vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ isCurrent: false, rollbackable: false, rollbackPredatesMove: true, runServerId: "s0" }));
     wrap();
@@ -191,6 +265,7 @@ describe("DeploymentDetailPage", () => {
 
   it("an interrupted deploy shows the honest note and never offers a rollback to it", async () => {
     vi.spyOn(api, "getDeployment").mockResolvedValue(dep({ status: "FAILED", exitCode: -1, rollbackable: false, isCurrent: false, note: "interrupted", rollout: null, logs: "Deployment interrupted: the hub restarted…" }));
+    vi.spyOn(api, "getDeploymentFailure").mockResolvedValue(failure({ code: "interrupted", certain: true }));
     wrap();
     expect(await screen.findByText(/hub restarted while this deploy was in progress/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Roll back to this version" })).toBeNull();

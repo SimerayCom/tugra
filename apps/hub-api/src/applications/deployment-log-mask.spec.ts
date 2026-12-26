@@ -35,6 +35,8 @@ describe("a deployment log", () => {
     const out = maskDeploymentText(`${head}\nkey is ${value.slice(0, 14)}`, [value]);
     expect(out.endsWith(`\nkey is ${MASK}`)).toBe(true);
     expect(out).not.toContain("sk_live_");
+    const drawn = maskDeploymentText(`${head}\nkey is ${value.slice(0, 5)}\u001b[1m${value.slice(5, 14)}\u001b[3`, [value]);
+    expect(drawn.endsWith(`\nkey is ${MASK}`)).toBe(true);
   });
 
   it("drops the half line before the agent's truncation mark", () => {

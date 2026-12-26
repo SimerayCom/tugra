@@ -130,6 +130,15 @@ describe("DeployLogHub", () => {
     expect(hub.marks("a").rolloutState).toBe("soak_failed_no_prev");
   });
 
+  it("remembers what the health check got, from this deploy's own line only", () => {
+    const hub = new DeployLogHub();
+    hub.begin("a", "ab".repeat(16));
+    hub.push("a", `TUGRA_HEALTH=answered:${"cd".repeat(16)}\nTUGRA_HEALTH=answered\n`);
+    expect(hub.marks("a").healthAnswer).toBeUndefined();
+    hub.push("a", `TUGRA_HEALTH=silent:${"ab".repeat(16)}\n`);
+    expect(hub.marks("a").healthAnswer).toBe("silent");
+  });
+
   it("cleans up the stream entry a while after finish", () => {
     jest.useFakeTimers();
     const hub = new DeployLogHub();
@@ -213,5 +222,41 @@ describe("DeployLogHub", () => {
     hub.begin("b"); // a stream with no nonce never says so
     hub.push("b", `TUGRA_BUILD_DONE=${NONCE}\n`);
     expect(seen).toEqual(["a"]);
+  });
+
+  describe("the end of the stream", () => {
+    const N = "0123456789abcdef0123456789abcdef";
+    it("keeps the last lines and the step they belong to, however the chunks are cut", () => {
+      const hub = new DeployLogHub();
+      hub.begin("a", N);
+      hub.push("a", `TUGRA_STEP=sou`);
+      hub.push("a", `rce:${N}\ncloned\nTUGRA_STEP=pull:${"f".repeat(32)}\nTUGRA_STEP=pull:${N}\nmanifest `);
+      hub.push("a", "unknown");
+      const t = hub.tail("a")!;
+      expect(t.step).toBe("pull");
+      expect(t.lines).toEqual([`TUGRA_STEP=pull:${N}`, "manifest unknown"]);
+      expect(t.last).toContain("cloned");
+      expect(hub.tail("b")).toBeNull();
+    });
+
+    it("is bounded, and a long line ends at a space, never inside a word", () => {
+      const hub = new DeployLogHub();
+      hub.begin("a", N);
+      hub.push("a", "x\n".repeat(5000));
+      hub.push("a", `start ${"s".repeat(3000)}\n`);
+      const last = hub.tail("a")!.last;
+      expect(last).toHaveLength(200);
+      expect(last[last.length - 1]).toBe("start …");
+      hub.push("a", `${"word ".repeat(300)}\n`.repeat(100));
+      expect(hub.tail("a")!.last.join("\n").length).toBeLessThanOrEqual(16 * 1024);
+    });
+
+    it("the end of an overlong line is never read as a marker of its own", () => {
+      const hub = new DeployLogHub();
+      hub.begin("a", N);
+      hub.push("a", "y".repeat(5000));
+      hub.push("a", "TUGRA_BUILD_PEAK=5\n");
+      expect(hub.marks("a").buildPeakBytes).toBeNull();
+    });
   });
 });

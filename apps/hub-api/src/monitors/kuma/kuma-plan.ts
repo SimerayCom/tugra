@@ -1,3 +1,4 @@
+import { isJobPing } from "../job-ping";
 import type { KumaDump } from "./kuma-model";
 import {
   mapKumaMonitor,
@@ -12,6 +13,7 @@ export interface ExistingMonitor {
   name: string;
   type: string;
   target: string;
+  metric?: string | null;
 }
 export interface ExistingChannel {
   id: string;
@@ -32,7 +34,7 @@ export interface PlanMonitorView {
   /** The URL / host to check (shown without any user:password@ part). */
   target: string | null;
   action: MonitorAction;
-  /** Why it cannot be imported (type | target | keyword | dns_type | group | duplicate_id). */
+  /** Why it cannot be imported (type | target | keyword | dns_type | push_inverted | group | duplicate_id). */
   reason?: string;
   warnings: KumaWarning[];
   channelRefs: string[];
@@ -81,11 +83,12 @@ export function redactTarget(target: string): string {
 const key = (name: string, type: string, target: string) => `${name.trim().toLowerCase()}\u0000${type}\u0000${target.trim().toLowerCase()}`;
 
 export function buildPlan(dump: KumaDump, existingMonitors: ExistingMonitor[], existingChannels: ExistingChannel[]): InternalPlan {
-  const seen = new Set(existingMonitors.map((m) => key(m.name, m.type, m.target)));
+  const seen = new Set(existingMonitors.map((m) => key(m.name, isJobPing({ type: m.type, metric: m.metric }) ? "HEARTBEAT" : m.type, m.target)));
   const drafts: InternalPlan["drafts"] = new Map();
   const monitors: PlanMonitorView[] = [];
 
   const refs = new Set<string>();
+  const jobNames = new Set<string>();
   for (const k of dump.monitors) {
     // One Kuma id is one monitor (K05): a second row with the same id (1 and "1" are the same id once read) would share the first
     // one's draft slot and be created twice in its place. The later row is shown and never imported.
@@ -110,6 +113,13 @@ export function buildPlan(dump: KumaDump, existingMonitors: ExistingMonitor[], e
       continue;
     }
     const d = mapped.draft;
+    // Two jobs of one name are two jobs (a push monitor has no target that tells them apart): the later one carries its Kuma id, the same
+    // in every import, so none is dropped and a second import still finds both.
+    if (d.type === "HEARTBEAT") {
+      const plain = d.name.trim().toLowerCase();
+      if (jobNames.has(plain)) d.name = `${d.name.slice(0, 180)} (${k.id.slice(0, 16)})`;
+      jobNames.add(plain);
+    }
     const k2 = key(d.name, d.type, d.target ?? "");
     const exists = seen.has(k2);
     seen.add(k2);

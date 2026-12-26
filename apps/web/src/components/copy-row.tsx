@@ -11,13 +11,14 @@ import { Btn } from "./ui";
 /** Copy-to-clipboard button with visible feedback (toast). Reports the TRUE result — on an insecure
  *  http origin (the bare-IP quick-start) the async Clipboard API is unavailable, so it falls back and
  *  only toasts success when the copy actually happened. */
-export function CopyBtn({ text, label }: { text: string; label?: string }) {
+export function CopyBtn({ text, label, primary = false, className }: { text: string; label?: string; /** Copying is the next thing to do on the page. */ primary?: boolean; className?: string }) {
   const t = useT();
   const toast = useToast();
   const text_ = label ?? t("common.copy");
   return (
     <Btn
-      variant="ghost"
+      variant={primary ? "primary" : "ghost"}
+      className={className}
       aria-label={text_}
       onClick={async () => {
         const ok = await copyText(text);

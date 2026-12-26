@@ -95,9 +95,9 @@ export class ApiExceptionFilter implements ExceptionFilter {
 
     // Unknown/unexpected → log the real error server-side (stack only, never request body/headers) and
     // return a constant, leak-free 500. The path is logged WITHOUT its query string, which can carry
-    // one-time secrets (e.g. an OAuth `code`/`state` on a callback).
+    // one-time secrets (e.g. an OAuth `code`/`state` on a callback), and without the token of a ping address.
     const detail = exception instanceof Error ? exception.stack : String(exception);
-    const path = (req?.url ?? "?").split("?")[0];
+    const path = (req?.url ?? "?").split("?")[0].replace(/(\/webhooks\/heartbeat\/)[^/]+/, "$1***");
     this.logger.error(`${req?.method ?? "?"} ${path} -> 500`, detail);
     return { status: 500, body: { statusCode: 500, error: reason(500), message: "Internal server error" } };
   }

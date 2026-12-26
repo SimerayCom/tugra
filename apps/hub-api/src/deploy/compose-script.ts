@@ -7,6 +7,7 @@
 
 import { composeMembersCmd } from "../common/compose-members";
 import { composeImagesSteps } from "./image-label-guard";
+import { stepMark } from "./failure-reason";
 import { composeNetRawDropServices, NET_RAW } from "./net-raw";
 import { composeDbNetworkSteps } from "./compose-db-network";
 import { parseComposeYaml } from "./compose-yaml";
@@ -525,7 +526,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   // on the way, and the real path stays inside the folder (the hub's own check is lexical and cannot see a symlink).
   lines.push(...bindGuardSteps(dir, guardPathsOf(composeText, dir)));
   // Private registry: log in (isolated config) before pulling, log out after.
-  lines.push(...registryLoginPrelude(app.registryAuth));
+  lines.push(...stepMark(app.markNonce, "pull"), ...registryLoginPrelude(app.registryAuth));
   const envArg = `--env-file ${envPath} `;
   const overrideArg = writeOverride ? `-f ${overridePath} ` : "";
   // Pre/post-deploy hooks (null -> nothing emitted, byte-identical). Throws BadRequestException (a pre-swap failure)
@@ -544,7 +545,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   lines.push(...composeImagesSteps(stem, { forced: noCache, build: null, proxyLabels: app.allowProxyLabels, foreign: { project: proj, repos: app.foreignImageRepos }, hook: hooks?.pre ? hooks : null }));
   const pre = hooks ? composeHookPreSteps(app, hooks, hookOpts) : [];
   if (pre.length) lines.push(...pre.slice(0, -1), ...recheck, pre[pre.length - 1]);
-  lines.push(...recheck);
+  lines.push(...stepMark(app.markNonce, "start"), ...recheck);
   const upCmd = `${stem("--progress plain ")}up -d --pull never --remove-orphans`;
   lines.push(
     // `--progress plain`: emit clean, append-only pull/build status (no TTY `\r`-animated "Downloading

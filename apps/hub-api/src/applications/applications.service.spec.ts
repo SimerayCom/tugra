@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Prisma, Role } from "@prisma/client";
-import { AppBusyException, ApplicationsService } from "./applications.service";
+import { AppBusyException, ApplicationsService, MASKED_SEARCH_PAGES } from "./applications.service";
 import { SetEnvironmentSchema } from "./dto";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -1121,6 +1121,10 @@ describe("ApplicationsService", () => {
       expect(data.inputFingerprint ?? null).toBeNull();
       expect(queryRaw).toHaveBeenCalled();
       expect(appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { servingDeploymentId: "roll1" } });
+      // no check judges a rollback: a warning about the version it replaced is over
+      (prisma.application.findUnique as jest.Mock).mockResolvedValue({ ...app, status: "RUNNING", healthSilentAllowed: true, healthSilentAt: new Date() });
+      await make(prisma, access, agentWs).rollback("u1", "app1", "target");
+      expect(appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { servingDeploymentId: "roll1", healthSilentAt: null } });
     });
   });
 
@@ -2611,7 +2615,7 @@ describe("ApplicationsService", () => {
       const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
       // "a" is in "gateway" (visible) and in "password" (hidden, newer): limit=1 must still give the visible line
       expect((await svc.appLogHistory("u1", id, { q: "a", limit: 1 }, { mask: true })).output).toBe("2026-12-01T00:00:00Z stdout bad gateway\n");
-      expect(sendCommand.mock.calls[0][1]).toContain(`tail -n ${5000}`);
+      expect(sendCommand.mock.calls[0][1]).toContain(`tail -n ${5000 + 1}`);
     });
 
     it("a masked read without a search never shows the half line the agent cut (a secret cut there could not be masked)", async () => {
@@ -2641,6 +2645,56 @@ describe("ApplicationsService", () => {
       const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
       expect((await svc.appLogHistory("u1", id, { q: "match" }, { mask: true })).output).toBe("2026-12-01T00:00:00Z stdout ok match\n");
       expect((await svc.appLogHistory("u1", id, { q: "trunc" }, { mask: true })).output).toBe("");
+    });
+
+    it("reads past matches that are only in hidden values, and says that there is more of visible matches only", async () => {
+      const id = "cmxabcdefghijklmnopqrst";
+      const head = "TUGRA_LOGSTORE_CONTAINERS=_ web-1\nTUGRA_LOGSTORE_OLDEST=2026-12-01\n";
+      const at = (n: number) => `2026-12-01T00:00:${String(n).padStart(2, "0")}Z`;
+      const all = (match: (n: number) => string) => Array.from({ length: 40 }, (_, n) => `${at(n)} stdout ${match(n)}`);
+      let stored = all((n) => (n < 5 ? `visible pass ${n}` : "connected with s3cr3t-password"));
+      // the agent side: the text, the page before an answer, and answers of at most 10 lines (the byte cap)
+      const sendCommand = jest.fn().mockImplementation((_h: string, cmd: string) => {
+        const q = /grep -F -- '([^']*)'/.exec(cmd)?.[1];
+        const before = /\$1 < "([^"]+)"/.exec(cmd)?.[1];
+        const found = stored.filter((l) => (q === undefined || l.includes(q)) && (!before || l.split(" ")[0] < before));
+        return Promise.resolve({ exitCode: 0, output: `${head}TUGRA_LOGSTORE_MORE=${found.length > 10 ? 1 : 0}\n${found.slice(-10).map((l) => `${l}\n`).join("")}` });
+      });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...secretApp, id }) },
+        projectVariable: NO_ROWS, environmentVariable: NO_ROWS, sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const svc = make(prisma, access, { sendCommand } as unknown as AgentWsServer);
+      expect(await svc.storedLogs("u1", id, { q: "s3cr3t-pa" }, { mask: true })).toMatchObject({ output: "", more: false });
+      // "pass" is in 5 visible lines and in 35 newer hidden values: the visible ones are found, and nothing tells about the others
+      expect(await svc.storedLogs("u1", id, { q: "pass" }, { mask: true })).toMatchObject({ output: `${stored.slice(0, 5).join("\n")}\n`, more: false, containers: ["_", "web-1"], oldestDay: "2026-12-01" });
+      expect(await svc.storedLogs("u1", id, { q: "pass", limit: 3 }, { mask: true })).toMatchObject({ output: `${stored.slice(2, 5).join("\n")}\n`, more: true });
+      const connected = await svc.storedLogs("u1", id, { q: "connected", limit: 12 }, { mask: true });
+      expect(connected).toMatchObject({ more: true });
+      expect(connected.output.trimEnd().split("\n")).toEqual(Array.from({ length: 12 }, (_, i) => `${at(28 + i)} stdout connected with ••••`));
+      // a text copied off the screen, with a hidden value's dots in it
+      expect((await svc.storedLogs("u1", id, { q: "with ••••", limit: 1 }, { mask: true })).output).toBe(`${at(39)} stdout connected with ••••\n`);
+      // what does not fit in one answer is left out as whole lines, and said
+      stored = all((n) => `visible ${n} ${"x".repeat(10_000)}`);
+      const wide = await svc.storedLogs("u1", id, { q: "visible" }, { mask: true });
+      expect(wide.more).toBe(true);
+      expect(wide.output).toBe(stored.slice(-26).map((l) => `${l}\n`).join(""));
+      // the reading ends, however many hidden matches there are
+      sendCommand.mockClear();
+      stored = Array.from({ length: 600 }, (_, n) => `2026-12-01T00:${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}Z stdout connected with s3cr3t-password`);
+      expect(await svc.storedLogs("u1", id, { q: "s3cr3t-pa" }, { mask: true })).toMatchObject({ output: "", more: false });
+      expect(sendCommand).toHaveBeenCalledTimes(MASKED_SEARCH_PAGES);
+      // an older visible match is still reached past a long run of hidden ones
+      stored = [`${at(0)} stdout visible pass`, ...stored.slice(300)];
+      expect(await svc.storedLogs("u1", id, { q: "pass" }, { mask: true })).toMatchObject({ output: `${at(0)} stdout visible pass\n`, more: false });
+      // the control lines never reach the older callers either
+      stored = [`${at(1)} stdout connected with s3cr3t-password`];
+      expect(await svc.appLogHistory("u1", id, {}, { mask: true })).toEqual({ output: "2026-12-01T00:00:01Z stdout connected with ••••\n", stored: true });
+      await expect(svc.storedLogs("u1", id, { container: "a b" })).rejects.toThrow(/container name/);
+      // the lines around a match hide the same values
+      sendCommand.mockResolvedValue({ exitCode: 0, output: "TUGRA_LOGSTORE_CONTAINERS=_\nTUGRA_LOGSTORE_OLDEST=2026-12-01\nTUGRA_LOGSTORE_AT=1\n2026-12-01T00:00:00Z stdout pw s3cr3t-password\n2026-12-01T00:00:01Z stdout hit\n" });
+      expect(await svc.storedLogContext("u1", id, "2026-12-01T00:00:01Z", undefined, { mask: true })).toEqual({ lines: ["2026-12-01T00:00:00Z stdout pw ••••", "2026-12-01T00:00:01Z stdout hit"], match: 1 });
     });
   });
 
@@ -3898,6 +3952,24 @@ describe("ApplicationsService", () => {
     expect("healthCheckType" in data).toBe(false);
     expect("healthCheckPath" in data).toBe(false);
     expect("healthCheckPort" in data).toBe(false);
+  });
+
+  it("an HTTP check turned on now is strict from the start; editing the one an older app has is not", async () => {
+    const save = async (row: object, hc: object) => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...app, ...row }), update } } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      await make(prisma, access, {} as AgentWsServer).setHealthCheck("u1", "app1", hc);
+      return update.mock.calls[0][0].data;
+    };
+    const old = { healthSilentAllowed: true, healthSilentAt: new Date() };
+    expect(await save({ ...old, healthCheckType: "NONE" }, { type: "HTTP", path: "/up" })).toMatchObject({ healthSilentAllowed: false });
+    expect(await save({ ...old, domain: "x.com" }, { type: "HTTP", port: 3000 })).not.toHaveProperty("healthSilentAllowed");
+    expect(await save({ ...old, domain: "x.com" }, { type: "NONE" })).toMatchObject({ healthSilentAt: null });
+    // Automatic is an HTTP check for an app with a domain, and none for one without
+    expect(await save({ ...old, domain: "x.com", healthCheckType: "NONE" }, { type: null })).toMatchObject({ healthSilentAllowed: false });
+    expect(await save({ ...old, domain: "x.com", healthCheckType: "HTTP" }, { type: null })).not.toHaveProperty("healthSilentAllowed");
+    expect(await save({ ...old, domain: null, healthCheckType: "HTTP" }, { type: null })).toMatchObject({ healthSilentAt: null });
   });
 
   it("persists swarm resource reservations", async () => {
@@ -5420,11 +5492,12 @@ describe("ApplicationsService", () => {
       }),
     } as unknown as AgentWsServer;
     const svc = make(prisma, {} as TeamAccessService, agentWs);
-    await svc.upsertPreview({ ...parentApp, gitSourceId: "gs1", nixpacksBuildCmd: "npm run build" } as never, 5, "feature-x");
+    await svc.upsertPreview({ ...parentApp, gitSourceId: "gs1", nixpacksBuildCmd: "npm run build", healthSilentAllowed: true } as never, 5, "feature-x");
 
     const data = create.mock.calls[0][0].data;
     expect(data.isPreview).toBe(true);
     expect(data.nixpacksBuildCmd).toBe("npm run build"); // a preview builds the same way as its parent
+    expect(data.healthSilentAllowed).toBe(true); // and its health check is judged the same way
     expect(data.parentAppId).toBe("parent1");
     expect(data.prNumber).toBe(5);
     expect(data.gitBranch).toBe("feature-x");
@@ -6893,6 +6966,15 @@ describe("ApplicationsService.clone", () => {
     } as unknown as PrismaService;
     return { prisma, create };
   };
+
+  it("a copy of an app older than the strict health check deploys as its source does", async () => {
+    for (const allowed of [true, false]) {
+      const { prisma, create } = clonePrisma();
+      (prisma.application.findUnique as jest.Mock).mockResolvedValue({ ...src, healthSilentAllowed: allowed });
+      await make(prisma, {}, {} as AgentWsServer).clone("u1", "src1", {});
+      expect(create.mock.calls[0][0].data.healthSilentAllowed).toBe(allowed);
+    }
+  });
 
   it("copies the volume-backup cron/retention/size and per-volume policies, but the clone stays disabled", async () => {
     const createMany = jest.fn();
@@ -8393,6 +8475,23 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
     }
     const guard = { id: "d1", status: "RUNNING", ownerId: TEST_BOOT_ID };
 
+    it("an older app: a version without an answer leaves a warning, the first answer makes the check strict", async () => {
+      const nonce = "ab".repeat(16);
+      const after = async (output: string, exitCode = 0, over: Record<string, unknown> = {}) => {
+        const f = fx();
+        (f.svc as unknown as { prisma: { application: { findUnique: jest.Mock } } }).prisma.application.findUnique.mockResolvedValue({ ...app, healthSilentAllowed: true, ...over });
+        await f.svc.finalizeAdopted(row({ dispatchPlan: { ...plan, markNonce: nonce } }), { exitCode, output, killed: false });
+        return Object.assign({}, ...f.appUpdate.mock.calls.map((c: [{ data: object }]) => c[0].data)) as Record<string, unknown>;
+      };
+      const silent = await after(`x\nTUGRA_HEALTH=silent:${nonce}\nTUGRA_ROLLOUT: healthy`);
+      expect(silent).toMatchObject({ servingDeploymentId: "d1", healthSilentAt: expect.any(Date) });
+      expect(silent).not.toHaveProperty("healthSilentAllowed");
+      expect(await after(`TUGRA_HEALTH=answered:${nonce}`)).toMatchObject({ healthSilentAllowed: false, healthSilentAt: null });
+      expect(await after(`TUGRA_HEALTH=answered:${"cd".repeat(16)}`)).not.toHaveProperty("healthSilentAllowed"); // a line of the build's own
+      expect(await after(`TUGRA_HEALTH=answered:${nonce}`, 1)).not.toHaveProperty("healthSilentAllowed"); // it did not go live
+      expect(await after("ok", 0, { healthSilentAt: new Date() })).toMatchObject({ healthSilentAt: null }); // judged by another check since
+    });
+
     it("exit 0 → SUCCESS with the plan's tag, digest/commit parsed from the journaled output, app RUNNING, log finished, lease cleared", async () => {
       const f = fx();
       await f.svc.finalizeAdopted(row(), { exitCode: 0, output: "TUGRA_COMMIT=abc1234\nTUGRA_DIGEST=nginx@sha256:aaaa\nok", killed: false });
@@ -8425,6 +8524,22 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       expect(String(data.logs)).toContain(`TUGRA_FAILURE=build_oom:${NONCE}`); // the stored log carries it too, though the head was cut
     });
 
+    it("reads why it failed from the step the output stopped in, and names nothing when the script did not end by itself", async () => {
+      const NONCE = "0123456789abcdef0123456789abcdef";
+      const output = `TUGRA_STEP=source:${NONCE}\nfatal: Remote branch nope not found in upstream origin\n`;
+      const data = async (exitCode: number, out = output) => {
+        const f = fx();
+        await f.svc.finalizeAdopted(row({ dispatchPlan: { ...plan, markNonce: NONCE } }), { exitCode, output: out, killed: false });
+        return (f.updateMany.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+      };
+      expect(await data(128)).toMatchObject({ failureReason: "source_not_found", failureEvidence: null });
+      expect(await data(-1)).toMatchObject({ failureReason: null, failureEvidence: null });
+      expect(await data(1, `TUGRA_STEP=health:${NONCE}\napp | Error: API_KEY is not set\nTUGRA_FAILURE=app_exited:${NONCE}\n`)).toMatchObject({ failureReason: "app_exited", failureEvidence: "missing_env" });
+      // the agent cut the output and no live stream says how far it got: no guess
+      expect(await data(1, `TUGRA_STEP=build:${NONCE}\nx\n…(truncated)`)).toMatchObject({ failureReason: null, failureEvidence: null });
+      expect(await data(0)).toMatchObject({ status: "SUCCESS", failureReason: null });
+    });
+
     it("an adopted output with the markers of another deploy (no nonce in the plan, or another one) records neither", async () => {
       const f = fx();
       await f.svc.finalizeAdopted(row(), { exitCode: 137, output: `TUGRA_FAILURE=build_oom:${"a".repeat(32)}\n`, killed: false });
@@ -8455,7 +8570,7 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       expect(f.deployLogs.finish).not.toHaveBeenCalled();
       const g = fx();
       await g.svc.finalizeAdopted(row({ dispatchPlan: { nope: true } }), { exitCode: 0, output: "", killed: false });
-      expect(g.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", exitCode: -1, logs: expect.stringContaining("Deployment interrupted") }) }));
+      expect(g.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", exitCode: -1, failureReason: "interrupted", logs: expect.stringContaining("Deployment interrupted") }) }));
       expect(g.appUpdate).not.toHaveBeenCalled();
       const h = fx();
       (h.svc as unknown as { prisma: { application: { findUnique: jest.Mock } } }).prisma.application.findUnique.mockResolvedValue(null);
@@ -8477,7 +8592,7 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
     it("settleInterrupted writes the legacy boot-reap shape (FAILED, -1, note + detail), clears the lease, never touches the app, and drains", async () => {
       const f = fx();
       await expect(f.svc.settleInterrupted({ id: "d1", appId: "app1" }, "the agent restarted", { ownerId: TEST_BOOT_ID, agentReqId: "dep-d1" })).resolves.toBe(true);
-      expect(f.updateMany).toHaveBeenCalledWith({ where: { id: "d1", status: "RUNNING", ownerId: TEST_BOOT_ID, agentReqId: "dep-d1" }, data: { status: "FAILED", exitCode: -1, logs: expect.stringMatching(/^Deployment interrupted:.*\nthe agent restarted$/s), ownerId: null, phase: null } });
+      expect(f.updateMany).toHaveBeenCalledWith({ where: { id: "d1", status: "RUNNING", ownerId: TEST_BOOT_ID, agentReqId: "dep-d1" }, data: { status: "FAILED", exitCode: -1, logs: expect.stringMatching(/^Deployment interrupted:.*\nthe agent restarted$/s), failureReason: "interrupted", ownerId: null, phase: null } });
       expect(f.appUpdate).not.toHaveBeenCalled();
       expect(f.deployLogs.finish).toHaveBeenCalledWith("app1", { status: "FAILED", exitCode: -1, deploymentId: "d1" });
     });

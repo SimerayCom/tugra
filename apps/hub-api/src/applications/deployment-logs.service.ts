@@ -1,17 +1,30 @@
-import { Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import type { Application } from "@prisma/client";
+import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
 import { CryptoService } from "../crypto/crypto.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { allVariableRows, loadVariableLayers } from "../shared-variables/variable-layers";
 import { AppDatabaseLinksService } from "./app-database-links.service";
 import { AppSecretRefsService } from "./app-secret-refs.service";
 import { ApplicationsService } from "./applications.service";
+import { explainFailure, lineNumbers, visible, type DeploymentFailure } from "./deployment-failure";
 import { maskDeploymentRow, maskDeploymentText } from "./deployment-log-mask";
+import { isLogTime, normaliseLogHistory, type LogHistoryAnswer, type LogHistoryQuery } from "./log-history";
 import { maskableValues } from "./log-mask";
+import { buildContext, keptFrom, logSections, searchBuilds, searchedDeployments, type LogContext, type LogSearch, type LogSource } from "./log-search";
+import { deploymentEnd, logSegments } from "./log-segments";
 import { readRunSecrets } from "./run-secrets";
 
 /** How much of a log {@link DeploymentLogsService.tail} returns at most. */
 export const DEPLOYMENT_TAIL_MAX_CHARS = 64 * 1024;
+
+/** Builds one search reads at most, the newest ones. */
+const MAX_BUILDS = 50;
+const NOTHING: LogHistoryAnswer = { output: "", stored: true, more: false, containers: [], oldestDay: null, at: null };
+const CUT_LINE = "\n…(truncated)";
+
+/** Colour codes and progress frames out, before any masking: a value with one inside it would not be recognised, and is whole again after. */
+const readable = (log: string): string => log.split("\n").map(visible).join("\n");
 
 const URL_PASSWORD = /^[a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]*:([^\s@/]+)@/i;
 
@@ -41,6 +54,19 @@ export class DeploymentLogsService {
   }
 
   /**
+   * Why a deployment failed, for the panel's failure box. Its log lines are masked whatever the caller may read: the box is what people put
+   * in a screenshot. Values that cannot be loaded leave the lines out, never the cause.
+   */
+  async failure(userId: string, id: string, depId: string): Promise<DeploymentFailure> {
+    const { row, serving, rollback, noRollback } = await this.apps.deploymentFailureFacts(userId, id, depId);
+    const values = await this.secretValues(id).catch(() => null);
+    // colour codes first: a value or a KEY=value with one inside it would not be recognised, and is whole again once they are taken out
+    const raw = readable(row.logs ?? "");
+    const log = values ? maskDeploymentText(raw, values) : "";
+    return { ...explainFailure(row, log, lineNumbers(raw, log)), serving, rollback, noRollback };
+  }
+
+  /**
    * The deployment row a deploy, rollback or cancel answers with. The action is done by then, so values that cannot be loaded do not make it
    * an error: the free text is left out instead.
    */
@@ -67,6 +93,75 @@ export class DeploymentLogsService {
     while (size > DEPLOYMENT_TAIL_MAX_CHARS && kept.length > 1) size -= kept.shift()!.length + 1;
     // lines, not one string: an MCP result cuts a long string from its end, which is where a failure shows
     return { deploymentId: row.id, status: row.status, exitCode: row.exitCode, lines: kept };
+  }
+
+  /**
+   * Search what the app's containers wrote and what its builds wrote (`sources`), every line under the deployment it belongs to. With
+   * `deployment`, only that one's lines. `mask` hides secret values, and the text is then looked for in what the caller sees.
+   */
+  async search(userId: string, id: string, query: LogHistoryQuery & { sources: readonly LogSource[]; deployment?: string }, opts: { mask: boolean }): Promise<LogSearch> {
+    const now = new Date();
+    const { rows, builds } = await this.apps.logSearchFacts(userId, id);
+    const segments = logSegments(rows, builds, now);
+    const one = query.deployment ? rows.find((d) => d.id === query.deployment) : undefined;
+    if (query.deployment && !one) throw new NotFoundException("deployment not found");
+    const ranges = one ? segments.filter((s) => s.deploymentId === one.id) : null;
+    // one deployment without a window: all of its own time
+    const wanted = normaliseLogHistory({ ...query, since: query.since ?? ranges?.[0]?.from, until: query.until ?? ranges?.at(-1)?.to }, now);
+    const window = { ...query, since: wanted.since, until: wanted.until };
+
+    let offline = false;
+    let run = NOTHING;
+    if (query.sources.includes("run") && (!ranges || ranges.length)) {
+      try {
+        run = await this.apps.storedLogs(userId, id, { ...window, ranges }, opts);
+      } catch (e) {
+        // offline, gone in the middle of it, or too busy to answer: the build logs are here either way
+        if (!(e instanceof AgentOfflineException || e instanceof AgentDisconnectedException || e instanceof AgentCommandTimeoutException)) throw e;
+        if (!query.sources.includes("build")) throw new ServiceUnavailableException({ statusCode: 503, message: "The logs are on the app's server, which is offline.", code: "agent_offline" });
+        offline = true;
+      }
+    }
+    // the agent cut its answer: the half line before its mark goes with the mark
+    const cut = run.output.lastIndexOf(CUT_LINE);
+    const output = cut < 0 ? run.output : run.output.slice(0, run.output.lastIndexOf("\n", cut - 1) + 1);
+    const lines = output ? output.replace(/\n$/, "").split("\n") : [];
+
+    const values = opts.mask ? await this.secretValues(id) : null;
+    const text = (t: string) => (values ? maskDeploymentText(t, values) : t);
+    let build: ReturnType<typeof searchBuilds> = { found: new Map(), more: false };
+    if (query.sources.includes("build")) {
+      const [since, until] = [Date.parse(wanted.since), Date.parse(wanted.until)];
+      const inWindow = one ? [one] : rows.filter((d) => (d.startedAt ?? d.createdAt).getTime() <= until && deploymentEnd(d, now) >= since);
+      const logs = await this.apps.deploymentLogTexts(userId, id, inWindow.slice(0, MAX_BUILDS).map((d) => d.id));
+      build = searchBuilds(inWindow.slice(0, MAX_BUILDS).map((d) => ({ id: d.id, log: text(readable(logs.get(d.id) ?? "")) })), wanted.text, wanted.limit);
+      if (inWindow.length > MAX_BUILDS) build.more = true;
+    }
+
+    const sections = logSections(lines, build.found, rows, segments, now);
+    return {
+      output,
+      stored: run.stored,
+      more: run.more || cut >= 0 || build.more,
+      offline,
+      containers: run.containers,
+      keptFrom: query.sources.includes("run") && !offline && run.stored && (!ranges || ranges.length) ? keptFrom(wanted.since, run.oldestDay, rows, now) : null,
+      sections,
+      deployments: searchedDeployments(sections, rows, now).map((d) => ({ ...d, commitMessage: d.commitMessage && text(d.commitMessage) })),
+    };
+  }
+
+  /** The lines around one a search found: a stored line by its time, or a build line by its deployment and place. */
+  async context(userId: string, id: string, q: { at?: string; container?: string; deployment?: string; line?: number }, opts: { mask: boolean }): Promise<LogContext> {
+    if (q.at !== undefined) {
+      if (!isLogTime(q.at)) throw new BadRequestException("bad time");
+      return this.apps.storedLogContext(userId, id, q.at, q.container, opts);
+    }
+    if (!q.deployment || !q.line) throw new BadRequestException("name a time, or a deployment and a line");
+    const stored = (await this.apps.deploymentLogTexts(userId, id, [q.deployment])).get(q.deployment);
+    if (stored === undefined) throw new NotFoundException("deployment not found");
+    const log = readable(stored);
+    return buildContext(opts.mask ? maskDeploymentText(log, await this.secretValues(id)) : log, q.line);
   }
 
   /**

@@ -86,6 +86,7 @@ import {
   type AppSpec,
 } from "./deploy-script";
 import { createHash } from "node:crypto";
+import { parseHealthAnswer } from "./health-answer";
 
 const base: AppSpec = {
   id: "abc",
@@ -1007,9 +1008,87 @@ describe("deploy-script", () => {
     it("responseText ANDs a body-grep onto the status check (grep -qF, single-quoted, status capture unchanged)", () => {
       const joined = buildHealthGateFragment("tugra_abc", { kind: "httpExternal", port: 80, path: "/", responseText: "OK healthy" }, gate).join("\n");
       // status line still byte-for-byte the status-only form (the body check is a second curl)
-      expect(joined).toContain(`code=$(docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -s -o /dev/null -w '%{http_code}' --max-time 5 'http://tugra_abc:80/' 2>/dev/null || echo 000)`);
+      expect(joined).toContain(`code=$(docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -s -o /dev/null -w '%{http_code}' --max-time 5 'http://tugra_abc:80/' 2>/dev/null) || code=000`);
       // second curl fetches the body and greps for the literal needle, ANDed onto the status pass
       expect(joined).toContain(`&& body=$(docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -s --max-time 5 'http://tugra_abc:80/' 2>/dev/null) && printf '%s' "$body" | grep -qF -- 'OK healthy'`);
+    });
+
+    describe("run with a curl that behaves like the real one", () => {
+      /** A `docker` that prints what curl's -w prints and exits like it: "000" and 7 when nothing listens. */
+      const run = (answers: [string, number][], probe: object = {}, watch = false, state = "true false") => {
+        const dir = mkdtempSync(join(tmpdir(), "gate-"));
+        writeFileSync(join(dir, "docker"), `#!/bin/bash\nif [ "$1" = inspect ]; then echo '${state}'; exit 0; fi\nn=$(cat ${dir}/n 2>/dev/null || echo 0); echo $((n+1)) > ${dir}/n\ncase $n in\n${answers.map(([out, rc], i) => `${i === answers.length - 1 ? "*" : i}) printf %s '${out}'; exit ${rc};;`).join("\n")}\nesac\n`, { mode: 0o755 });
+        const p = { kind: "httpExternal", port: 80, path: "/", ...probe } as Parameters<typeof buildHealthGateFragment>[1];
+        const lines = watch ? buildSoakWatchFragment("tugra_abc", p, { windowSec: 6, intervalSec: 1 }) : buildHealthGateFragment("tugra_abc", p, { retries: 3, intervalSec: 0, startPeriodSec: 0 }, "ab".repeat(16));
+        const r = spawnSync("bash", ["-c", [...lines, `echo "${watch ? "$soak_ok" : "$healthy"} $code"`].join("\n").replaceAll("sleep 1", ":")], { env: { PATH: `${dir}:${process.env.PATH}` }, encoding: "utf8" });
+        rmSync(dir, { recursive: true, force: true });
+        return r.stdout.trim();
+      };
+      const verdict = (...a: Parameters<typeof run>) => run(...a).split("\n").pop();
+      it("an app that nothing answers for never passes", () => {
+        expect(verdict([["000", 7]])).toBe("0 000");
+        expect(verdict([["000", 28]])).toBe("0 000");
+        expect(verdict([["", 125]])).toBe("0 000"); // docker itself failed
+        expect(verdict([["200", 18]])).toBe("0 000"); // the answer broke off
+        expect(verdict([["000", 7]], {}, true)).toBe("0 000"); // and after the cutover it is a failed check too
+      });
+      it("one that starts answering passes, whatever it answers below 500", () => {
+        expect(verdict([["000", 7], ["200", 0]])).toBe("1 200");
+        expect(verdict([["404", 0]])).toBe("1 404");
+        expect(verdict([["502", 0]])).toBe("0 502");
+        expect(verdict([["200", 0]], {}, true)).toBe("1 200");
+      });
+
+      describe("an app older than the strict check", () => {
+        const old = { silentAllowed: true };
+        it("still goes live without an answer, with a warning, while a new app does not", () => {
+          const out = run([["000", 7]], old);
+          expect(out).toMatch(/^TUGRA: warning: .*last answer: 000/);
+          expect(parseHealthAnswer(out, "ab".repeat(16))).toBe("silent");
+          expect(out.split("\n").pop()).toBe("1 000");
+          expect(verdict([["000", 7]])).toBe("0 000");
+        });
+        it("one that starts slowly and then answers an error went live before, so it still does", () => {
+          expect(verdict([["000", 7], ["503", 0]], old)).toBe("1 503");
+        });
+        it("an answer is named, so that the next version is judged like a new app's", () => {
+          const out = run([["000", 7], ["200", 0]], old);
+          expect(out).not.toContain("warning");
+          expect(parseHealthAnswer(out, "ab".repeat(16))).toBe("answered");
+          expect(out.split("\n").pop()).toBe("1 200");
+        });
+        it("a version that always answers an error, or that does not keep running, fails as any other", () => {
+          expect(verdict([["502", 0]], old)).toBe("0 502");
+          expect(verdict([["000", 7]], old, false, "false false")).toBe("0 000");
+          expect(verdict([["000", 7]], old, false, "true true")).toBe("0 000");
+        });
+        it("with an exact status silence fails, and a pass is named all the same", () => {
+          const pinned = { silentAllowed: false, expectedStatus: 200 };
+          expect(run([["000", 7]], pinned)).toBe("0 000");
+          const out = run([["200", 0]], pinned);
+          expect(parseHealthAnswer(out, "ab".repeat(16))).toBe("answered");
+          expect(out.split("\n").pop()).toBe("1 200");
+        });
+        it("the watch after the cutover does not revert for silence alone, but does for errors and a stopped container", () => {
+          expect(verdict([["000", 7]], old, true)).toBe("1 000");
+          expect(verdict([["500", 0]], old, true)).toBe("0 500");
+          expect(verdict([["000", 7]], old, true, "false false")).toBe("0 000");
+        });
+        it("only a plain HTTP check has it: an exact status or a text was never met by silence; a new app's script is as it was", () => {
+          const app = { id: "abc", source: "IMAGE", image: "nginx", containerPort: 80, domain: "app.example.com" } as unknown as AppSpec;
+          expect(resolveHealthProbe({ ...app, healthSilentAllowed: true })).toMatchObject({ silentAllowed: true });
+          for (const over of [{}, { healthSilentAllowed: false }]) expect(resolveHealthProbe({ ...app, ...over })).not.toHaveProperty("silentAllowed");
+          for (const over of [{ healthExpectedStatus: 200 }, { healthCheckResponseText: "OK" }]) {
+            expect(resolveHealthProbe({ ...app, healthSilentAllowed: true, ...over })).toMatchObject({ silentAllowed: false });
+          }
+          expect(buildRollingDeployScript(app, "v1", { probe: resolveHealthProbe(app), ...gate })).not.toMatch(/silent=|TUGRA_HEALTH/);
+          for (const build of [buildRollingDeployScript, buildRecreateDeployScript]) {
+            const sh = build({ ...app, healthSilentAllowed: true, markNonce: "ab".repeat(16) }, "v1", { probe: resolveHealthProbe({ ...app, healthSilentAllowed: true }), ...gate });
+            expect(sh).toContain(`TUGRA_HEALTH=silent:${"ab".repeat(16)}`);
+            expect(spawnSync("bash", ["-n"], { input: sh, encoding: "utf8" })).toMatchObject({ status: 0, stderr: "" });
+          }
+        });
+      });
     });
 
     it("no responseText → no body-grep second curl (status-only, unchanged)", () => {
@@ -3674,6 +3753,15 @@ describe("soak default + first-deploy guard (real bash, stub docker)", () => {
     expect(defaultSoakFor("IMAGE")).toBe(30);
     expect(defaultSoakFor("GIT")).toBe(30);
     expect(defaultSoakFor("COMPOSE")).toBe(0);
+  });
+
+  it("apps that exist at the update may stay silent, apps made after it may not", () => {
+    const schema = readFileSync(join(__dirname, "../../prisma/schema.prisma"), "utf8");
+    expect(schema).toMatch(/healthSilentAllowed\s+Boolean\s+@default\(false\)/);
+    const sql = readFileSync(join(__dirname, "../../prisma/migrations/20261226004000_app_health_silent/migration.sql"), "utf8");
+    const add = sql.indexOf('ADD COLUMN "healthSilentAllowed" BOOLEAN NOT NULL DEFAULT true');
+    expect(add).toBeGreaterThan(0);
+    expect(sql.indexOf('ALTER COLUMN "healthSilentAllowed" SET DEFAULT false')).toBeGreaterThan(add);
   });
 
   it("schema.prisma and the migration agree with DEFAULT_POST_CUTOVER_SOAK_SEC", () => {

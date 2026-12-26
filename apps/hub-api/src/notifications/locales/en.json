@@ -283,6 +283,22 @@
       "ssl_invalid": "Your server's certificate was rejected by Cloudflare's Full (strict) mode."
     },
     "value": { "ms": "{ms} ms" },
+    "warning": {
+      "name_DISK": "disk",
+      "name_CPU": "CPU",
+      "name_MEM": "memory",
+      "overTitle": "Warning: {metric} usage on {monitor}",
+      "over": "{monitor} uses {used}% of its {metric}. You asked to be warned at {pct}%.",
+      "clearedTitle": "Back to normal: {metric} usage on {monitor}",
+      "cleared": "{monitor} uses {used}% of its {metric}, below the {pct}% you asked to be warned at.",
+      "criticalAt": "Critical at"
+    },
+    "job": {
+      "up": "{monitor} pinged again.",
+      "failed": "{monitor} reported a failure.",
+      "missed": "{monitor} did not ping in time.",
+      "lastPing": "Last ping"
+    },
     "link": { "viewMonitor": "View monitor" }
   },
   "summary": {

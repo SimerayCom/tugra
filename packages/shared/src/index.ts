@@ -85,7 +85,7 @@ export type EventType = (typeof EVENT_TYPES)[number];
 
 /**
  * Notification routing vocabulary. Every event maps to ONE category; a channel rule selects categories
- * plus a minimum severity. Monitor up/down are not in EVENT_TYPES (they fire through the monitor↔channel
+ * plus a minimum severity. Monitor up/down/warning are not in EVENT_TYPES (they fire through the monitor↔channel
  * link) but still belong to the "uptime" category, so they are keyed here too.
  */
 export const NOTIFICATION_CATEGORIES = ["uptime", "deploy", "backup", "server", "security", "updates"] as const;
@@ -95,9 +95,10 @@ export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 export const NOTIFICATION_SEVERITIES = ["info", "warning", "critical"] as const;
 export type NotificationSeverity = (typeof NOTIFICATION_SEVERITIES)[number];
 
-export const EVENT_CATEGORY: Record<EventType | "monitor_up" | "monitor_down", NotificationCategory> = {
+export const EVENT_CATEGORY: Record<EventType | "monitor_up" | "monitor_down" | "monitor_warning", NotificationCategory> = {
   monitor_up: "uptime",
   monitor_down: "uptime",
+  monitor_warning: "uptime",
   deploy_success: "deploy",
   deploy_failed: "deploy",
   deploy_rolled_back: "deploy",

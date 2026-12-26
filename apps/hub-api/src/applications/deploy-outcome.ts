@@ -14,6 +14,8 @@
  * Swarm service deploys (plan.swarm) use their own contract: 0 converged, 3 = Swarm auto-rolled-back to the previous
  * spec (the app is still serving), anything else failed.
  */
+import { AGENT_CUT_MARK } from "../deploy/failure-reason";
+
 export interface DeployOutcomePlan {
   rolling: boolean;
   recreate: boolean;
@@ -108,6 +110,26 @@ export function appendHookOutput(log: string, hook: string, max = DEPLOY_LOG_MAX
   const last = head.charCodeAt(head.length - 1);
   if (last >= 0xd800 && last <= 0xdbff) head = head.slice(0, -1); // never half a character
   return `${head}${LOG_CUT_NOTE}${tail}`.slice(0, max);
+}
+
+/** How much of the end of a failed deploy's output is always kept. */
+const END_KEEP = 16 * 1024;
+
+/**
+ * The log of a FAILED deploy, with its end. The agent keeps only the head of a long output, and what went wrong is at the end: when the
+ * output was cut there, the last lines the live stream saw (`last`) take the place of the part of the head that does not fit with them.
+ * An output that is whole but too long to store keeps its own end the same way.
+ */
+export function withStreamEnd(output: string, last: readonly string[] | null | undefined, max = DEPLOY_LOG_MAX): string {
+  const text = output.trimEnd();
+  const agentCut = text.endsWith(`\n${AGENT_CUT_MARK}`);
+  if (!agentCut && output.length <= max) return output;
+  const body = agentCut ? text.slice(0, -AGENT_CUT_MARK.length - 1) : text;
+  const own = body.slice(-Math.min(END_KEEP, Math.floor(max / 2)));
+  const end = agentCut ? (last ?? []).join("\n") : own.slice(own.indexOf("\n") + 1);
+  if (!end) return output.slice(0, max);
+  const head = body.slice(0, Math.max(0, max - end.length - AGENT_CUT_MARK.length - 2));
+  return `${head.slice(0, head.lastIndexOf("\n") + 1)}${AGENT_CUT_MARK}\n${end}`; // whole lines only on both sides of the cut
 }
 
 /** The log line a deploy kept running after a failed watch carries, so the record says why it is FAILED while still serving. */

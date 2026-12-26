@@ -14,6 +14,9 @@ import { hostBindGuardSteps } from "./host-bind-guard";
 import { netRawFlags } from "./net-raw";
 import { SECRETS_ID_ARG, SECRET_ARG_FLAGS, isSecretBuildVar, secretMountSteps, secretsCacheId } from "./build-secret-args";
 import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce, stableCgroupName } from "./build-cap";
+import { stepMark } from "./failure-reason";
+import { healthAnswerLines, steadyTest } from "./health-answer";
+import { diagnoseCall, diagnoseFunction } from "./health-diagnosis";
 import { adoptedRecheck, networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
 import type { ComposeCarry } from "./compose-carry";
 import type { ComposePolicyStance } from "./compose-policy-rules";
@@ -99,6 +102,8 @@ export interface AppSpec {
   markNonce?: string | null;
   /** The disk a build of this app needs (twice its last image, at least 5 GiB; build-cap.ts). Unset → the default. Never persisted. */
   buildDiskNeedBytes?: number | null;
+  /** The operator's memory limit (MiB) for builds on the server this one runs on (build-cap.ts). Unset → automatic. Never persisted. */
+  buildMemoryLimitMb?: number | null;
   /** Init + update git submodules after clone/pin. undefined/false -> none (byte-identical). */
   gitSubmodules?: boolean;
   /** true -> install-check + `git lfs pull`; false -> GIT_LFS_SKIP_SMUDGE=1 (deterministic); undefined -> untouched. */
@@ -134,6 +139,8 @@ export interface AppSpec {
   healthRetries?: number | null;
   healthStartPeriod?: number | null;
   healthExpectedStatus?: number | null;
+  /** An app older than the strict check: a version that gives it no answer goes live with a warning (health-answer.ts). */
+  healthSilentAllowed?: boolean;
   /** ROLLING path only: seconds to keep the PREVIOUS container (stopped, renamed <name>__prev) after the
    *  gate passes and traffic switches, re-probing the NEW container; a sustained failure in that window
    *  auto-reverts to the previous version (exit 4). 0/null = off (byte-identical to no soak). */
@@ -1422,7 +1429,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       `echo "TUGRA_COMMIT_MSG_B64=${Buffer.from(prebuilt.message ?? "", "utf8").toString("base64")}"`,
       `docker tag ${pre} ${tag}`,
       `docker rmi ${pre} >/dev/null 2>&1 || true`,
-      ...(app.registryPush ? buildRegistryPushSteps(tag, app.registryPush.tag, app.registryPush.auth, app.registryPush.alias) : []),
+      ...(app.registryPush ? [...stepMark(app.markNonce, "push"), ...buildRegistryPushSteps(tag, app.registryPush.tag, app.registryPush.auth, app.registryPush.alias)] : []),
       "else",
       `echo "TUGRA: the image built before the move is gone; building the pinned commit now"`,
       ...prepSteps(plain, version, noCache),
@@ -1435,6 +1442,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
   // script, so return early (never appends the registryPush steps below).
   if (app.registryPull) {
     return [
+      ...stepMark(app.markNonce, "pull"),
       ...registryLoginPrelude(app.registryPull.auth),
       ...pullOrLocalSteps(app.registryPull.ref),
       // a move's pull by the recorded digest (IMAGE app) keeps the digest on the new deployment row: the next move and a rollback need it
@@ -1498,7 +1506,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     const noRepo = isDockerfileApp(app);
     const base = app.baseDirectory && !noRepo ? `${bd}/${app.baseDirectory}` : bd;
     const baseW = pathWord(base);
-    const steps = [...(bid !== app.id ? buildDirLockSteps(app.id, bid) : []), ...(noRepo ? [`rm -rf ${bd} && mkdir -p ${bd}`] : gitCloneSteps(app, bd))];
+    const steps = [...stepMark(app.markNonce, "source"), ...(bid !== app.id ? buildDirLockSteps(app.id, bid) : []), ...(noRepo ? [`rm -rf ${bd} && mkdir -p ${bd}`] : gitCloneSteps(app, bd))];
     if (app.baseDirectory && !noRepo) {
       // The clone is untrusted: a `baseDirectory` like `apps/api` could be a symlink to `/` or `/etc`, which
       // docker/nixpacks would then use as the build context and `COPY . .` would bake host files into the
@@ -1574,7 +1582,8 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...(ip ? [] : dockerfileInCloneSteps(srcDf, bd)),
         ...argWrite,
         ...ignoreWrite,
-        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id), undefined, app.buildMemoryLimitMb),
+        ...stepMark(app.markNonce, "build"),
         privateImageBuild(`docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}${hasHidden ? SECRET_ARG_FLAGS : ""}${cacheNs}-t ${tag} -f ${dfFlag} ${baseW}`, {
           appId: app.id,
           policy,
@@ -1609,7 +1618,8 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir, [...argKeysOf(flags), ...(commitBuild ? ["SOURCE_COMMIT"] : [])])))} | base64 -d > ${genDockerfile}`,
         `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${genNginx}`,
         ...(mounted ? [...secretsDirPrelude(), ...secretMountSteps(`${base}/Dockerfile.tugra`, mounted, [], hidden, { firstStageOnly: true })] : []),
-        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id), undefined, app.buildMemoryLimitMb),
+        ...stepMark(app.markNonce, "build"),
         `docker build $TUGRA_CGP${nc}${flags}${app.buildCommand ? commitArg : ""}${mounted ? SECRET_ARG_FLAGS : ""}${cacheNs}-t ${tag} -f ${mounted ? shq(mounted) : genDockerfile} ${baseW}${buildFailedTail(mounted ? `rm -f ${shq(mounted)}` : "")}`,
         ...(mounted ? [`rm -f ${shq(mounted)}`, 'rm -f "$sd"/ba_*'] : []),
         ...buildMeasureSteps(tag, app.markNonce ?? undefined),
@@ -1620,6 +1630,8 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       steps.push(
         ...BUILDER_TOOLS_PATH,
         `command -v railpack >/dev/null 2>&1 || curl -sSL https://railpack.com/install.sh | RAILPACK_BIN_DIR=${BUILDER_TOOLS_DIR} sh -s -- --bin-dir ${BUILDER_TOOLS_DIR} --yes`,
+        ...builderToolCheck("railpack"),
+        ...stepMark(app.markNonce, "build"),
         `railpack build ${baseW} --name ${tag}${buildEnvFlagsC}`,
       );
     } else if (app.buildType === "HEROKU") {
@@ -1628,6 +1640,8 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       steps.push(
         ...BUILDER_TOOLS_PATH,
         `command -v pack >/dev/null 2>&1 || { curl -sSL https://github.com/buildpacks/pack/releases/download/v0.36.0/pack-v0.36.0-linux.tgz | tar -C ${BUILDER_TOOLS_DIR} -xz pack; }`,
+        ...builderToolCheck("pack"),
+        ...stepMark(app.markNonce, "build"),
         ...buildpackImageSteps(pathWord(`${base}/project.toml`), app.foreignImageRepos, registryLoginPrelude(app.registryAuth)),
         `pack build ${tag} --path ${baseW} --builder heroku/builder:24 --pull-policy if-not-present${noCache ? " --clear-cache" : ""}${buildEnvFlagsC}`,
       );
@@ -1658,6 +1672,8 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       steps.push(
         ...BUILDER_TOOLS_PATH,
         `command -v nixpacks >/dev/null 2>&1 || curl -sSL https://nixpacks.com/install.sh | NIXPACKS_BIN_DIR=${BUILDER_TOOLS_DIR} bash -s -- --bin-dir ${BUILDER_TOOLS_DIR} --yes`,
+        ...builderToolCheck("nixpacks"),
+        ...stepMark(app.markNonce, "build"),
         `nixpacks plan -f json${nixEnv} ${baseW} > ${plan}`,
         "if command -v jq >/dev/null 2>&1; then",
         `  jq '.phases.setup.aptPkgs = ((.phases.setup.aptPkgs // []) + ["curl","wget"] | unique)' ${plan} > ${plan}.tmp && mv ${plan}.tmp ${plan}`,
@@ -1674,7 +1690,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       );
     }
     // Push the freshly-built image to the team registry when requested.
-    if (app.registryPush) steps.push(...buildRegistryPushSteps(tag, app.registryPush.tag, app.registryPush.auth, app.registryPush.alias));
+    if (app.registryPush) steps.push(...stepMark(app.markNonce, "push"), ...buildRegistryPushSteps(tag, app.registryPush.tag, app.registryPush.auth, app.registryPush.alias));
     // The image is built (and pushed); the clone is dead weight now. Reclaim the working tree + .git so a
     // build dir doesn't linger per GIT app between deploys (the next deploy re-clones anyway) or after an app
     // is deleted. Runs only on success — set -e aborts earlier on a build failure, leaving the tree to debug.
@@ -1683,6 +1699,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
   }
   // IMAGE: pull upstream (optionally authenticating), then snapshot to the tag.
   const imgSteps = [
+    ...stepMark(app.markNonce, "pull"),
     ...registryLoginPrelude(app.registryAuth),
     // `-q` keeps the pull output to a single line so the TUGRA_DIGEST marker below can never be pushed
     // past the agent's 64KB head-capped output buffer by a large multi-layer image's progress noise.
@@ -1694,7 +1711,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     `docker tag ${shq(imageRef(app))} ${tag}`,
     ...registryLogoutSteps(app.registryAuth),
   ];
-  if (app.registryPush) imgSteps.push(...buildRegistryPushSteps(tag, app.registryPush.tag, app.registryPush.auth, app.registryPush.alias));
+  if (app.registryPush) imgSteps.push(...stepMark(app.markNonce, "push"), ...buildRegistryPushSteps(tag, app.registryPush.tag, app.registryPush.auth, app.registryPush.alias));
   return imgSteps;
 }
 
@@ -2259,11 +2276,13 @@ function preDeploySteps(app: AppSpec, version: string): string[] {
   const recheck = hookNet && app.networkGrants?.[hookNet]?.members ? `${adoptedRecheck(hookNet)} || exit 1` : null;
   const name = `${containerName(app)}__hook`;
   return [
+    ...stepMark(app.markNonce, "hook"),
     `echo "TUGRA_PREDEPLOY: running"`,
     // a hook container left by an agent that died mid-hook (the run is --rm)
     `docker container rm -f ${name} >/dev/null 2>&1 || true`,
     ...(recheck ? [recheck] : []),
     `if ${envRunFlags(app).prefix}docker run --rm ${args ? args + " " : ""}--name ${name} --entrypoint sh ${shq(ref)} -c ${shq(cmd)}; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
+    ...stepMark(app.markNonce, "start"),
   ];
 }
 
@@ -2287,6 +2306,8 @@ export function buildPostDeployScript(app: AppSpec): string {
  */
 export const BUILDER_TOOLS_DIR = "/etc/tugra/bin";
 const BUILDER_TOOLS_PATH = [`mkdir -p ${BUILDER_TOOLS_DIR}`, `export PATH="${BUILDER_TOOLS_DIR}:$PATH"`];
+/** Before the build step: a tool that could not be downloaded is the server's network, not the app's build. */
+const builderToolCheck = (tool: string): string[] => [`command -v ${tool} >/dev/null 2>&1 || { echo "TUGRA: ${tool} could not be installed on this server"; exit 1; }`];
 
 /**
  * Hard-cutover deploy: `docker rm -f` the old container, then run the new one under
@@ -2299,6 +2320,7 @@ export function buildRunScript(app: AppSpec, version: string, build = true, noCa
   return fitIfFlagged(app, [
     "set -e",
     ...(build ? prepSteps(app, version, noCache) : []),
+    ...stepMark(app.markNonce, "start"),
     ...envPreludeFor(app),
     ...dbNetPreludeFor(app),
     ...certPreludeFor(app),
@@ -2345,7 +2367,7 @@ function gracefulStopLines(app: AppSpec, name: string): string[] {
 /** How to health-check a container before treating a deploy as live. */
 export type HealthProbe =
   | { kind: "native" } // the container has a --health-cmd; poll docker's health status
-  | { kind: "httpExternal"; port: number; path: string; onHost?: boolean; expectedStatus?: number | null; timeoutSec?: number; method?: string | null; scheme?: string | null; responseText?: string | null } // pinned probe container; onHost → host network + localhost (host-port apps), else tugra-proxy + container name
+  | { kind: "httpExternal"; port: number; path: string; onHost?: boolean; expectedStatus?: number | null; timeoutSec?: number; method?: string | null; scheme?: string | null; responseText?: string | null; silentAllowed?: boolean } // pinned probe container; onHost → host network + localhost (host-port apps), else tugra-proxy + container name
   | { kind: "stableWait" }; // no port/health-cmd → require it to stay Running
 
 /** Timing knobs for the health gate. */
@@ -2426,16 +2448,25 @@ export function resolveHealthProbe(app: AppSpec): HealthProbe {
   if (type === "CMD") return { kind: "native" };
   if (type === "HTTP") {
     const path = app.healthCheckPath || "/";
+    // an exact status or a text in the answer was never met by silence, so there is nothing to keep for those
+    const silent = app.healthSilentAllowed ? { silentAllowed: !app.healthExpectedStatus && !app.healthCheckResponseText } : {};
     // Routed app: probe its own container on the proxy network (a custom port still only
     // reaches this app's container). Host-port app: probe localhost over the host network —
     // pinned to the app's OWN published port, never an arbitrary one, so it can't be turned
     // into a host-wide localhost port scanner.
-    const extra = { expectedStatus: app.healthExpectedStatus ?? null, timeoutSec: app.healthTimeout ?? 5, method: app.healthCheckMethod ?? null, scheme: app.healthCheckScheme ?? null, responseText: app.healthCheckResponseText ?? null };
+    const extra = { expectedStatus: app.healthExpectedStatus ?? null, timeoutSec: app.healthTimeout ?? 5, method: app.healthCheckMethod ?? null, scheme: app.healthCheckScheme ?? null, responseText: app.healthCheckResponseText ?? null, ...silent };
     if (app.domain) return { kind: "httpExternal", port: app.healthCheckPort ?? app.containerPort ?? 80, path, ...extra };
     if (app.hostPort) return { kind: "httpExternal", port: app.hostPort, path, onHost: true, ...extra };
     return { kind: "stableWait" }; // HTTP configured but no reachable endpoint
   }
   return { kind: "stableWait" }; // NONE
+}
+
+/** The port INSIDE the container a failed health check asked, when there is one to look for: null for a container on the host's own network. */
+function diagnosedPort(app: AppSpec, probe: HealthProbe): number | null {
+  if (probe.kind !== "httpExternal") return null;
+  if (!probe.onHost) return probe.port;
+  return hasNetworkOpt(app.dockerOptions) ? null : (app.containerPort ?? 80);
 }
 
 /** One probe attempt against `target`, decomposed so the deploy GATE (break-on-first-success) and the
@@ -2497,8 +2528,10 @@ function buildProbeStep(target: string, probe: HealthProbe): ProbeStep {
     const bodyMatch = probe.responseText
       ? ` && body=$(docker run --rm --network ${net} ${HEALTH_PROBE_IMAGE} ${insecure}-s --max-time ${maxTime} ${url} 2>/dev/null) && printf '%s' "$body" | grep -qF -- ${shq(probe.responseText)}`
       : "";
+    // curl prints "000" itself when it gets no answer: the fallback replaces what it printed, it is never added to it ("000000" is a number
+    // below 500, and an app that answers nothing would pass).
     return {
-      capture: [`code=$(docker run --rm --network ${net} ${HEALTH_PROBE_IMAGE} ${methodArg}${insecure}-s -o /dev/null -w '%{http_code}' --max-time ${maxTime} ${url} 2>/dev/null || echo 000)`],
+      capture: [`code=$(docker run --rm --network ${net} ${HEALTH_PROBE_IMAGE} ${methodArg}${insecure}-s -o /dev/null -w '%{http_code}' --max-time ${maxTime} ${url} 2>/dev/null) || code=000`],
       pass: `${pass}${bodyMatch}`,
     };
   }
@@ -2509,13 +2542,15 @@ function buildProbeStep(target: string, probe: HealthProbe): ProbeStep {
   };
 }
 
+const silentAllowed = (p: HealthProbe): boolean => p.kind === "httpExternal" && p.silentAllowed === true;
+
 /**
  * Shell fragment (runs under `set +e`) that sets `healthy=1` iff the target container
  * passes its probe within the bounded window, else leaves it 0. Guards every probe
  * with `if` so a failed check never aborts the surrounding script.
  */
-export function buildHealthGateFragment(target: string, probe: HealthProbe, t: HealthGate): string[] {
-  const lines = ["healthy=0", `sleep ${t.startPeriodSec}`];
+export function buildHealthGateFragment(target: string, probe: HealthProbe, t: HealthGate, nonce?: string | null): string[] {
+  const lines = ["healthy=0", ...(silentAllowed(probe) ? ["silent=0"] : []), `sleep ${t.startPeriodSec}`];
   const step = buildProbeStep(target, probe);
   if (probe.kind === "stableWait") {
     // already slept the start period; require the container still Running (no retry loop).
@@ -2526,7 +2561,9 @@ export function buildHealthGateFragment(target: string, probe: HealthProbe, t: H
   for (const c of step.capture) lines.push(`  ${c}`);
   lines.push(`  if ${step.pass}; then healthy=1; break; fi`);
   if (step.failFast) lines.push(`  if ${step.failFast}; then break; fi`); // native: fail fast on unhealthy
+  if (silentAllowed(probe)) lines.push('  if [ "$code" = 000 ]; then silent=1; fi');
   lines.push(`  sleep ${t.intervalSec}`, "done");
+  if (probe.kind === "httpExternal" && probe.silentAllowed !== undefined) lines.push(...healthAnswerLines(target, nonce, probe.silentAllowed)); // an older app, until its first pass
   return lines;
 }
 
@@ -2543,6 +2580,8 @@ export function buildSoakWatchFragment(target: string, probe: HealthProbe, soak:
   const lines = ["soak_ok=1", "fails=0", `for i in $(seq 1 ${retries}); do`, `  sleep ${soak.intervalSec}`];
   for (const c of step.capture) lines.push(`  ${c}`);
   lines.push(`  if ${step.pass}; then probe_ok=1; else probe_ok=0; fi`);
+  // the same rule as the gate: silence alone never takes such an app back to its previous version
+  if (silentAllowed(probe)) lines.push(`  if [ "$code" = 000 ] && ${steadyTest(target)}; then probe_ok=1; fi`);
   lines.push(
     `  if [ "$probe_ok" = 1 ]; then fails=0; else fails=$((fails+1)); if [ "$fails" -ge ${SOAK_FAIL_THRESHOLD} ]; then soak_ok=0; break; fi; fi`,
     "done",
@@ -2631,6 +2670,7 @@ export function buildRollingDeployScript(
   const head = [
     "set -e",
     ...(build ? prepSteps(app, version, opts.noCache ?? false) : []),
+    ...stepMark(app.markNonce, "start"),
     ...envPreludeFor(app),
     ...dbNetPreludeFor(app),
     ...certPreludeFor(app),
@@ -2644,11 +2684,14 @@ export function buildRollingDeployScript(
       ? [`echo "TUGRA: post-cutover soak skipped: ${opts.soak.skippedSec}s is shorter than ${SOAK_FAIL_THRESHOLD} health intervals of ${opts.soak.intervalSec}s, so it could never revert; widen the soak window or shorten the health interval"`]
       : []),
     "set +e", // the health gate must not abort the script on a failed probe
-    ...buildHealthGateFragment(rollout, opts.probe, opts),
+    ...diagnoseFunction(app.markNonce, { port: diagnosedPort(app, opts.probe), probeImage: HEALTH_PROBE_IMAGE }),
+    ...stepMark(app.markNonce, "health"),
+    ...buildHealthGateFragment(rollout, opts.probe, opts, app.markNonce),
   ];
   // Gate FAILED (pre-cutover): the old container was never touched → drop the new, keep the old, exit 3.
   const gateFailBranch = [
     "else",
+    ...diagnoseCall(app.markNonce, rollout).map((l) => `  ${l}`),
     `  docker rm -f ${rollout} 2>/dev/null || true`, // old container stays; zero downtime
     `  echo "TUGRA_ROLLOUT: rolled_back"; exit 3`,
     "fi",
@@ -2732,6 +2775,7 @@ export function buildRollingDeployScript(
     // never round-robins to it), then bring __prev back; a docker start event re-registers it with the proxy's
     // docker provider (its preserved Traefik labels).
     `    if docker inspect ${prev} >/dev/null 2>&1; then`,
+    ...diagnoseCall(app.markNonce, canonical).map((l) => `      ${l}`),
     `      docker stop ${canonical} 2>/dev/null || true`,
     `      docker rm -f ${canonical} 2>/dev/null || true`,
     `      if docker rename ${prev} ${canonical} && docker start ${canonical}; then echo "TUGRA_ROLLOUT: reverted"; exit 4; else echo "TUGRA_ROLLOUT: revert_failed"; exit 1; fi`,
@@ -2740,6 +2784,7 @@ export function buildRollingDeployScript(
     // cutover and is the only thing we have, so KEEP it running rather than take the app fully down — exactly
     // today's no-soak outcome (a gate-passed version that later degrades is a monitoring concern). The marker
     // records that the soak tripped but could not revert.
+    ...diagnoseCall(app.markNonce, canonical).map((l) => `      ${l}`),
     `      echo "TUGRA_ROLLOUT: soak_failed_no_prev"; exit 0`,
     `    fi`,
     `  fi`,
@@ -2779,6 +2824,7 @@ export function buildRecreateDeployScript(
   return fitIfFlagged(app, [
     "set -e",
     ...(build ? prepSteps(app, version, opts.noCache ?? false) : []),
+    ...stepMark(app.markNonce, "start"),
     ...envPreludeFor(app),
     ...dbNetPreludeFor(app),
     ...certPreludeFor(app),
@@ -2788,18 +2834,20 @@ export function buildRecreateDeployScript(
     ...gracefulStopLines(app, canonical),
     `docker rm -f ${canonical} 2>/dev/null || true`, // stop old (brief downtime begins)
     "set +e", // from here a start/health failure must reach the rollback branch, not abort
+    ...diagnoseFunction(app.markNonce, { port: diagnosedPort(app, opts.probe), probeImage: HEALTH_PROBE_IMAGE }),
     // Guard the start itself: a `docker run` rejected by the daemon (port clash, bad mount,
     // invalid flag, memory below Docker's minimum) must fall through to rollback — under a
     // bare `set -e` it would abort the script and leave the app down with the old container
     // already removed and the previous image never restored.
     `if ${runContainerArgs(app, version, canonical)}; then`,
-    ...buildHealthGateFragment(canonical, opts.probe, opts).map((l) => "  " + l),
+    ...[...stepMark(app.markNonce, "health"), ...buildHealthGateFragment(canonical, opts.probe, opts, app.markNonce)].map((l) => "  " + l),
     "else",
     "  healthy=0", // new container failed to even start → treat as unhealthy
     "fi",
     `if [ "$healthy" = 1 ]; then`,
     `  echo "TUGRA_ROLLOUT: healthy"; exit 0`,
     "else",
+    ...diagnoseCall(app.markNonce, canonical).map((l) => `  ${l}`),
     `  docker rm -f ${canonical} 2>/dev/null || true`, // drop the unhealthy/failed new container
     rollback,
     "fi",

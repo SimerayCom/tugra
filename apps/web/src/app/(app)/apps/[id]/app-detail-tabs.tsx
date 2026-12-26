@@ -2,7 +2,7 @@
 
 import { buildTimeline } from "../../../../lib/deployment-timeline";
 import { BuildWaitNote } from "../../../../components/build-wait-note";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { ArrowDown, ChevronRight, CloudUpload, Lock } from "lucide-react";
@@ -184,22 +184,23 @@ export function FilesTab({ id, app }: { id: string; app: Pick<Application, "sour
   );
 }
 
-export function LogsTab({ id, canWrite, isCompose, clustered = false, neverDeployed, streamActive, liveLines, lastDeployLog, appName, services }: { id: string; canWrite: boolean; isCompose: boolean; clustered?: boolean; appName?: string; services?: readonly string[]; neverDeployed: boolean; streamActive: boolean; liveLines: string; lastDeployLog: string | null | undefined }) {
+export function LogsTab({ id, canWrite, isCompose, clustered = false, neverDeployed, streamActive, liveLines, lastDeployLog, appName, services, failure }: { /** The box that explains the last deploy when it failed: it stands first and holds the one primary button. */ failure?: ReactNode; id: string; canWrite: boolean; isCompose: boolean; clustered?: boolean; appName?: string; services?: readonly string[]; neverDeployed: boolean; streamActive: boolean; liveLines: string; lastDeployLog: string | null | undefined }) {
   const t = useT();
   return (
     <>
+      {failure}
       {/* During a deploy the BUILD log belongs up top; runtime container logs sit below it. */}
       {streamActive && <LiveLogCard lines={liveLines} />}
       {canWrite && <LiveContainerLogsCard id={id} isCompose={isCompose} neverDeployed={neverDeployed} clustered={clustered} appName={appName} services={services} />}
-      {canWrite && !clustered && <LogHistoryCard id={id} />}
-      {canWrite && <LogDrainCard scope={{ kind: "app", id, isCompose, clustered }} />}
+      {canWrite && !clustered && <LogHistoryCard id={id} appName={appName} quiet={!!failure} />}
+      {canWrite && <LogDrainCard quiet={!clustered || !!failure} scope={{ kind: "app", id, isCompose, clustered }} />}
       {!streamActive &&
         (lastDeployLog ? (
           <SectionCard title={t("apps.lastDeployLog")} style={{ marginBottom: 0 }}>
             <pre className="mono" style={{ ...TERMINAL_PRE_STYLE, maxHeight: 420 }}><LevelLog text={collapseCarriageReturns(lastDeployLog)} /></pre>
           </SectionCard>
         ) : (
-          !canWrite && <Card style={{ padding: 16 }}><EmptyState>{t("apps.noLogs")}</EmptyState></Card>
+          !canWrite && <Card style={{ padding: 16 }}><EmptyState>{t("apps.logFinder.noPermission")}</EmptyState></Card>
         ))}
     </>
   );

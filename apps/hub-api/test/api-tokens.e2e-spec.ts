@@ -155,7 +155,7 @@ describe("API tokens (e2e)", () => {
     const logs = await mintPat(["read:logs"]);
     const secrets = await mintPat(["read:secrets"]);
 
-    for (const path of ["/apps/bogus/logs", "/apps/bogus/logs/history"]) {
+    for (const path of ["/apps/bogus/logs", "/apps/bogus/logs/history", "/apps/bogus/logs/history/context?at=2026-12-01T00:00:00Z"]) {
       const denied = await request(app.getHttpServer()).get(path).set(auth(read));
       expect(denied.status).toBe(403);
       expect(denied.body).toMatchObject({ message: SCOPE_DENIED, requiredScopes: ["read:logs"], missingScopes: ["read:logs"] });

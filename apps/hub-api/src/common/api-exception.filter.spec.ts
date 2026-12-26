@@ -70,6 +70,15 @@ describe("ApiExceptionFilter", () => {
     spy.mockRestore();
   });
 
+  it("logs no token of a ping address", () => {
+    const spy = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const { host } = makeFilter();
+    const res = freshRes();
+    host.catch(new Error("database is down"), httpHost(res, { method: "GET", url: "/webhooks/heartbeat/the-token/fail?ms=3" }));
+    expect(String(spy.mock.calls[0][0])).toBe("GET /webhooks/heartbeat/***/fail -> 500");
+    spy.mockRestore();
+  });
+
   it("preserves an exposable 4xx http-errors status (body-parser malformed JSON → 400, not 500)", () => {
     const { host, reply } = makeFilter();
     const res = freshRes();

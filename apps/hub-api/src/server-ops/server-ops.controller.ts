@@ -31,6 +31,8 @@ import { CleanupPreviewSchema, CleanupStateSchema } from "./cleanup-preview";
 import { GpuInventoryService } from "./gpu-inventory.service";
 import { GpuReportSchema } from "./gpu-inventory";
 import { ServerScanService } from "./server-scan.service";
+import { ServerEventSchema, ServerEventsService } from "./server-events.service";
+import { z } from "zod";
 import { ScanViewSchema } from "./server-scan";
 import { PatchService } from "./patch.service";
 import { RebootService } from "./reboot.service";
@@ -89,6 +91,7 @@ export class ServerOpsController {
     private readonly volumeOps: VolumeOpsService,
     private readonly scans: ServerScanService,
     private readonly coalescer: ReadCoalescer,
+    private readonly serverEvents: ServerEventsService,
   ) {}
 
   /**
@@ -441,6 +444,13 @@ export class ServerOpsController {
   @Get("disk-usage")
   diskUsage(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.cleanup.diskUsage(user.userId, id);
+  }
+
+  /** Recent disk and memory events, newest first: deploys that ran out of either on this server, and its cleanups. */
+  @Get("events")
+  @ApiZodResponse(z.array(ServerEventSchema))
+  events(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.serverEvents.list(user.userId, id);
   }
 
   // Persisted GPU detection snapshot (membership only, no agent traffic) — like disk-usage. NULL inventory = unknown.

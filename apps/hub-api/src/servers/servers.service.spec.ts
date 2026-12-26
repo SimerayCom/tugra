@@ -1685,6 +1685,23 @@ describe("ServersService.recordAgentUpdateFailure (the agent said its update fai
   });
 });
 
+describe("ServersService.setBuildLimits", () => {
+  it("needs servers:manage and stores only the limit that was sent", async () => {
+    const log = jest.fn().mockResolvedValue(undefined);
+    (audit as unknown as { log: jest.Mock }).log = log;
+    const update = jest.fn().mockResolvedValue({});
+    const requirePermission = jest.fn().mockResolvedValue(undefined);
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }), update } } as unknown as PrismaService;
+    await new ServersService(prisma, audit, notifications, moduleRef, crypto, { requirePermission } as unknown as TeamAccessService).setBuildLimits("u1", "s1", { buildMemoryLimitMb: 2048 });
+    expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "servers:manage");
+    expect(update).toHaveBeenCalledWith({ where: { id: "s1" }, data: { buildMemoryLimitMb: 2048 } });
+    expect(log).toHaveBeenCalledWith({ actor: "u1", action: "server.builds.update", target: "s1", meta: { buildMemoryLimitMb: 2048 } });
+    const denied = { requirePermission: jest.fn().mockRejectedValue(new Error("forbidden")) } as unknown as TeamAccessService;
+    await expect(new ServersService(prisma, audit, notifications, moduleRef, crypto, denied).setBuildLimits("u1", "s1", { maxConcurrentBuilds: 1 })).rejects.toThrow(/forbidden/);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("ServersService.setBulkProtected (protect a server from fleet-wide operations)", () => {
   it("needs servers:manage, stores the flag and audits the change", async () => {
     const log = jest.fn().mockResolvedValue(undefined);

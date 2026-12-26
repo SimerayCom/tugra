@@ -580,7 +580,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     await this.flushLog(run);
     let build: { script: string; timeoutMs: number; nonce?: string };
     try {
-      build = await this.apps.moveBuildScript(app, moveId, pin, version);
+      build = await this.apps.moveBuildScript(app, moveId, pin, version, buildServerId);
     } catch (e) {
       throw new MoveAbort("prebuild_failed", "PRECHECK", e instanceof Error ? scrubMoveOutput(e.message) : undefined);
     }

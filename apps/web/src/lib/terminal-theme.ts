@@ -12,6 +12,8 @@ export const TERM_MUTE = "#8089a0"; // placeholder / empty text on the terminal 
 export const TERM_SEL = "#33343b";
 export const TERM_ERR = "#ff4d4f"; // error lines on the terminal surface (--c-r of the dark theme)
 export const TERM_WARN = "#ff8a3d"; // warning lines on the terminal surface (--c-am of the dark theme)
+export const TERM_OK = "#34c759"; // a success on the terminal surface (--c-g of the dark theme)
+export const TERM_RUN = "#7aa5ff"; // work in progress on the terminal surface (--c-run of the dark theme)
 
 /**
  * Full 16-colour ANSI theme for the interactive xterm shell so `ls --color`, prompts and TUIs render

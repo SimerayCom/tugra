@@ -8,12 +8,15 @@ import {
   type OnApplicationBootstrap,
 } from "@nestjs/common";
 import { z } from "zod";
-import { Monitor, MonitorStatus, MonitorType, Role } from "@prisma/client";
+import { type JobPing, Monitor, MonitorStatus, MonitorType, Role } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { TeamAccessService, canAccessResource } from "../common/team-access.service";
 import { loadProjectCtx, loadProjectCtxMany } from "../common/resource-project";
+import { ConfigService } from "@nestjs/config";
+import { DEFAULT_GRACE_SEC, JOB_PING_METRIC, isJobPing, jobState, nextExpected } from "./job-ping";
+import { JobPingService } from "./job-ping.service";
 import { MonitorRunnerService } from "./runner.service";
 import { MonitorSchedulerService } from "./scheduler.service";
 import { uptimePercent } from "./transition";
@@ -24,15 +27,25 @@ import type { CreateMonitorInput, UpdateMonitorInput } from "./dto";
 
 /** Default alarm threshold for the auto disk monitor created on server enroll (usage ≥ this % → DOWN). */
 const DEFAULT_DISK_THRESHOLD_PCT = 90;
+/** The auto disk monitor warns this early (its warnPct). */
+const DEFAULT_DISK_WARN_PCT = 80;
+
+/** A warning only makes sense on a percent metric and below the limit. */
+function assertWarning(metric: string | null | undefined, warnPct: number | null | undefined, thresholdPct: number | null | undefined): void {
+  if (warnPct == null) return;
+  if (!isPctMetric(metric)) throw new BadRequestException("only a disk, CPU or memory monitor has a warning level");
+  if (thresholdPct != null && warnPct >= thresholdPct) throw new BadRequestException("the warning level must be below the critical level");
+}
 
 export const MonitorViewSchema = z.object({
   id: z.string(),
   name: z.string(),
-  type: z.nativeEnum(MonitorType),
+  type: z.enum(["HTTP", "TCP", "METRIC", "KEYWORD", "PING", "DNS", "HEARTBEAT"]),
   target: z.string(),
   serverId: z.string().nullable(),
   metric: z.string().nullable(),
   thresholdPct: z.number().nullable(),
+  warnPct: z.number().nullable(), // DISK/CPU/MEM: usage from which a warning is sent; the monitor stays UP until thresholdPct
   thresholdValue: z.number().nullable(),
   status: z.nativeEnum(MonitorStatus),
   intervalSec: z.number(),
@@ -59,7 +72,23 @@ export const MonitorViewSchema = z.object({
   role: z.nativeEnum(Role),
   canWrite: z.boolean(),
   createdAt: z.date(),
+  /** HEARTBEAT only: when the job is expected to ping, and what its pings say now. */
+  job: z
+    .object({
+      everySec: z.number().nullable(),
+      cron: z.string().nullable(),
+      timezone: z.string().nullable(),
+      graceSec: z.number(),
+      lastPingAt: z.date().nullable(),
+      nextExpectedAt: z.date().nullable(),
+      /** waiting = no ping yet; late = the ping is overdue but still within the grace time. */
+      state: z.enum(["waiting", "up", "late", "down"]),
+      /** Down because the job itself reported a failure, not because it was silent. */
+      failed: z.boolean(),
+    })
+    .nullable(),
 });
+export const PingUrlSchema = z.object({ url: z.string() });
 export type MonitorView = z.infer<typeof MonitorViewSchema>;
 
 @Injectable()
@@ -73,6 +102,8 @@ export class MonitorsService implements OnApplicationBootstrap {
     private readonly runner: MonitorRunnerService,
     private readonly scheduler: MonitorSchedulerService,
     private readonly crypto: CryptoService,
+    private readonly jobs: JobPingService,
+    private readonly config: ConfigService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -134,7 +165,9 @@ export class MonitorsService implements OnApplicationBootstrap {
 
   async create(userId: string, dto: CreateMonitorInput): Promise<MonitorView> {
     await this.access.requirePermission(userId, dto.teamId, 'monitors');
+    if (dto.type === "HEARTBEAT") return this.createJob(userId, dto);
     await this.assertTeamOwnsTargets(dto.teamId, dto.serverId, dto.channelIds);
+    assertWarning(dto.metric, dto.warnPct, dto.thresholdPct);
     const m = await this.prisma.monitor.create({
       data: {
         name: dto.name,
@@ -143,6 +176,7 @@ export class MonitorsService implements OnApplicationBootstrap {
         serverId: dto.serverId ?? null,
         metric: dto.metric ?? null,
         thresholdPct: dto.thresholdPct ?? null,
+        warnPct: dto.warnPct ?? null,
         thresholdValue: dto.thresholdValue ?? null,
         teamId: dto.teamId,
         intervalSec: dto.intervalSec ?? 30,
@@ -173,6 +207,61 @@ export class MonitorsService implements OnApplicationBootstrap {
     }
     await this.audit.log({ actor: userId, action: "monitor.create", target: m.id });
     return this.view(m, Role.OWNER, true);
+  }
+
+  /**
+   * A monitor that waits for a scheduled job. The previous version of the hub reads its row as a metric monitor of no server: `retries`
+   * keeps that version from ever calling it down, since it cannot take pings.
+   */
+  private async createJob(userId: string, dto: CreateMonitorInput): Promise<MonitorView> {
+    await this.assertTeamOwnsTargets(dto.teamId, undefined, dto.channelIds);
+    const { tokenHash, tokenEnc } = this.jobs.mint();
+    const m = await this.prisma.monitor.create({
+      data: {
+        name: dto.name,
+        type: MonitorType.METRIC,
+        metric: JOB_PING_METRIC,
+        target: "",
+        teamId: dto.teamId,
+        intervalSec: 60,
+        retries: 2_000_000_000,
+        enabled: dto.enabled ?? true,
+        channels: { create: [...new Set(dto.channelIds ?? [])].map((channelId) => ({ channelId })) },
+        jobPing: {
+          create: { tokenHash, tokenEnc, everySec: dto.everySec ?? null, cron: dto.cron ?? null, timezone: dto.cron ? (dto.timezone ?? "UTC") : null, graceSec: dto.graceSec ?? DEFAULT_GRACE_SEC },
+        },
+      },
+      include: { jobPing: true },
+    });
+    await this.audit.log({ actor: userId, action: "monitor.create", target: m.id });
+    return this.view(m, Role.OWNER, true, dto.channelIds);
+  }
+
+  /** The address the job pings. It is a password for the job's state, so only who may change the monitor sees it. */
+  async pingUrl(userId: string, id: string): Promise<{ url: string }> {
+    const job = await this.writableJob(userId, id);
+    return { url: this.urlOf(this.crypto.decrypt(job.tokenEnc)) };
+  }
+
+  /** A new address; the old one stops working at once. */
+  async replacePingUrl(userId: string, id: string): Promise<{ url: string }> {
+    await this.writableJob(userId, id);
+    const { token, tokenHash, tokenEnc } = this.jobs.mint();
+    await this.prisma.jobPing.update({ where: { monitorId: id }, data: { tokenHash, tokenEnc } });
+    await this.audit.log({ actor: userId, action: "monitor.ping_url.replace", target: id });
+    return { url: this.urlOf(token) };
+  }
+
+  private urlOf(token: string): string {
+    const base = this.config.get<string>("HUB_PUBLIC_URL") || this.config.get<string>("WEB_PUBLIC_URL") || "http://localhost:3000";
+    return `${base.replace(/\/+$/, "")}/webhooks/heartbeat/${token}`;
+  }
+
+  private async writableJob(userId: string, id: string): Promise<JobPing> {
+    const m = await this.require(userId, id);
+    await this.access.requirePermission(userId, m.teamId, "monitors");
+    if (!m.jobPing) throw new BadRequestException("this monitor does not wait for pings");
+    return m.jobPing;
   }
 
   /** The columns for the check options in a create/update body. Request headers, basic auth and the body are
@@ -233,13 +322,14 @@ export class MonitorsService implements OnApplicationBootstrap {
     const rows = await this.prisma.monitor.findMany({
       where: { teamId: { in: ids } },
       orderBy: { createdAt: "desc" },
+      include: { jobPing: true, channels: { select: { channelId: true } } },
     });
     // Per-resource scoping: a monitor's project is its app's project. A restricted member only sees
     // monitors for apps in their granted projects; standalone monitors (no app) are hidden from them.
     const projectByApp = await this.projectIdsForApps(rows.map((m) => m.appId));
     const views = rows
       .filter((m) => canAccessResource(access.get(m.teamId), m.appId ?? m.id, m.appId ? projectByApp.get(m.appId) ?? null : null))
-      .map((m) => this.view(m, access.get(m.teamId)!.role, perms.get(m.teamId)?.has('monitors') ?? false, [], !!access.get(m.teamId)!.teamRole?.portal));
+      .map((m) => this.view(m, access.get(m.teamId)!.role, perms.get(m.teamId)?.has('monitors') ?? false, m.channels.map((c) => c.channelId), !!access.get(m.teamId)!.teamRole?.portal));
     return filterByQuery(views, q, (m) => [m.name, m.type]);
   }
 
@@ -273,16 +363,26 @@ export class MonitorsService implements OnApplicationBootstrap {
 
   /** Edit an existing monitor; re-schedules when the cadence/enabled changes. */
   async update(userId: string, id: string, dto: UpdateMonitorInput): Promise<MonitorView> {
-    const m = await this.prisma.monitor.findUnique({ where: { id } });
-    if (!m) throw new NotFoundException("monitor not found");
+    const m = await this.require(userId, id);
     await this.access.requirePermission(userId, m.teamId, 'monitors');
     await this.assertTeamOwnsTargets(m.teamId, undefined, dto.channelIds);
+    if (m.jobPing) return this.updateJob(userId, m, m.jobPing, dto);
+    if (dto.everySec !== undefined || dto.cron !== undefined || dto.graceSec !== undefined || dto.timezone !== undefined) {
+      throw new BadRequestException("only a monitor that waits for pings has a schedule");
+    }
     // The limit is the one that fits the monitor's own metric; anything else is a mistake worth saying out loud.
     if (dto.thresholdPct !== undefined || dto.thresholdValue !== undefined) {
       if (m.type !== "METRIC") throw new BadRequestException("only metric monitors have a limit");
       if (dto.thresholdPct !== undefined && !isPctMetric(m.metric)) throw new BadRequestException("this metric uses thresholdValue");
       if (dto.thresholdValue !== undefined && isPctMetric(m.metric)) throw new BadRequestException("this metric uses thresholdPct");
     }
+    const thresholdPct = dto.thresholdPct ?? m.thresholdPct;
+    assertWarning(m.metric, dto.warnPct, thresholdPct);
+    // a limit moved to or below the warning by someone who did not speak of the warning leaves no room for it
+    const kept = m.warnPct != null && thresholdPct != null && m.warnPct >= thresholdPct ? null : m.warnPct;
+    const warnPct = dto.warnPct === undefined ? kept : dto.warnPct;
+    // A new level starts over: a disk that is already past it is said at the next check.
+    const warnAgain = (warnPct ?? null) !== (m.warnPct ?? null);
     if (dto.target !== undefined) {
       if (m.type === "METRIC") throw new BadRequestException("a metric monitor has no address; it watches its server");
       if (m.auto && m.appId) {
@@ -301,6 +401,8 @@ export class MonitorsService implements OnApplicationBootstrap {
         timeoutMs: dto.timeoutMs ?? undefined,
         resendEvery: dto.resendEvery ?? undefined,
         thresholdPct: dto.thresholdPct ?? undefined,
+        warnPct,
+        ...(warnAgain ? { warnedAt: null } : {}),
         thresholdValue: dto.thresholdValue ?? undefined,
         enabled: dto.enabled ?? undefined,
         ...this.optionColumns(dto, m.httpOptionsEnc),
@@ -325,9 +427,37 @@ export class MonitorsService implements OnApplicationBootstrap {
     return this.view(updated, role, true, dto.channelIds);
   }
 
+  /** Edit a job monitor. A new schedule, like a pause that ended, starts a new window from now: the old one was never announced to the job. */
+  private async updateJob(userId: string, m: Monitor, job: JobPing, dto: UpdateMonitorInput): Promise<MonitorView> {
+    if (dto.everySec !== undefined && dto.cron !== undefined) throw new BadRequestException("use everySec or cron, not both");
+    const byCron = dto.cron !== undefined || (dto.everySec === undefined && job.cron !== null);
+    const next = {
+      everySec: byCron ? null : (dto.everySec ?? job.everySec),
+      cron: byCron ? (dto.cron ?? job.cron) : null,
+      timezone: byCron ? (dto.timezone ?? job.timezone ?? "UTC") : null,
+      graceSec: dto.graceSec ?? job.graceSec,
+    };
+    const moved = next.everySec !== job.everySec || next.cron !== job.cron || next.timezone !== job.timezone;
+    const resumed = dto.enabled === true && !m.enabled;
+    const now = new Date();
+    const updated = await this.prisma.monitor.update({
+      where: { id: m.id },
+      data: {
+        name: dto.name ?? undefined,
+        enabled: dto.enabled ?? undefined,
+        ...(dto.channelIds === undefined ? {} : { channels: { deleteMany: {}, create: [...new Set(dto.channelIds)].map((channelId) => ({ channelId })) } }),
+        jobPing: { update: { ...next, ...((moved || resumed) && job.nextExpectedAt ? { nextExpectedAt: nextExpected(next, now), watchedAt: now } : {}) } },
+      },
+      include: { jobPing: true },
+    });
+    await this.audit.log({ actor: userId, action: "monitor.update", target: m.id });
+    const role = (await this.access.teamRole(userId, m.teamId))!;
+    return this.view(updated, role, true, dto.channelIds);
+  }
+
   /**
    * Set the same notification channels on many monitors (fleet alert op). Each
-   * monitor is role-gated; channels are team-scoped, so a monitor only receives
+   * monitor is gated by role and by the member's own scope; channels are team-scoped, so a monitor only receives
    * the picked channels that belong to ITS team. A writable monitor with no
    * matching-team channel is SKIPPED (its existing channels are left intact).
    */
@@ -338,14 +468,17 @@ export class MonitorsService implements OnApplicationBootstrap {
   ): Promise<{ applied: string[]; skipped: string[] }> {
     const monitors = await this.prisma.monitor.findMany({
       where: { id: { in: monitorIds } },
-      select: { id: true, teamId: true },
+      select: { id: true, teamId: true, appId: true },
     });
     const channels = await this.prisma.notificationChannel.findMany({
       where: { id: { in: channelIds } },
       select: { id: true, teamId: true },
     });
     const permsByTeam = await this.access.permissionsByTeam(userId);
-    const plan = planTargets(monitorIds, monitors, permsByTeam, "monitors");
+    const access = await this.access.accessByTeam(userId);
+    const projectByApp = await this.projectIdsForApps(monitors.map((m) => m.appId));
+    const reachable = monitors.filter((m) => canAccessResource(access.get(m.teamId), m.appId ?? m.id, m.appId ? projectByApp.get(m.appId) ?? null : null));
+    const plan = planTargets(monitorIds, reachable, permsByTeam, "monitors");
 
     const applied: string[] = [];
     const skipped: string[] = [];
@@ -504,6 +637,7 @@ export class MonitorsService implements OnApplicationBootstrap {
         serverId: server.id,
         metric: "DISK",
         thresholdPct: DEFAULT_DISK_THRESHOLD_PCT,
+        warnPct: DEFAULT_DISK_WARN_PCT,
         teamId: server.teamId,
         auto: true,
       },
@@ -528,11 +662,11 @@ export class MonitorsService implements OnApplicationBootstrap {
   }
 
   async remove(userId: string, id: string): Promise<void> {
-    const m = await this.prisma.monitor.findUnique({ where: { id } });
-    if (!m) throw new NotFoundException("monitor not found");
+    const m = await this.require(userId, id);
     await this.access.requirePermission(userId, m.teamId, 'monitors');
     await this.scheduler.unschedule(id);
     await this.prisma.monitor.delete({ where: { id } });
+    await this.audit.log({ actor: userId, action: "monitor.delete", target: id });
   }
 
   async heartbeats(userId: string, id: string, limit: number) {
@@ -570,8 +704,8 @@ export class MonitorsService implements OnApplicationBootstrap {
     return this.require(userId, id).then(() => this.runner.runCheck(id, { manual: true }));
   }
 
-  private async require(userId: string, id: string): Promise<Monitor> {
-    const m = await this.prisma.monitor.findUnique({ where: { id } });
+  private async require(userId: string, id: string): Promise<Monitor & { jobPing?: JobPing | null }> {
+    const m = await this.prisma.monitor.findUnique({ where: { id }, include: { jobPing: true } });
     if (!m) throw new NotFoundException("monitor not found");
     if (!(await this.access.teamRole(userId, m.teamId))) {
       throw new ForbiddenException("not a member of this team");
@@ -584,21 +718,23 @@ export class MonitorsService implements OnApplicationBootstrap {
     return m;
   }
 
-  private view(m: Monitor, role: Role, canWrite: boolean, channelIds: string[] = [], portal = false): MonitorView {
+  private view(m: Monitor & { jobPing?: JobPing | null }, role: Role, canWrite: boolean, channelIds: string[] = [], portal = false): MonitorView {
+    const j = m.jobPing ?? null;
     return {
       id: m.id,
       name: m.name,
-      type: m.type,
+      type: isJobPing(m) ? "HEARTBEAT" : m.type,
       // A customer-portal (Client) account never sees the raw target (internal URL / host / IP) or DNS server.
       target: portal ? "" : m.target,
       serverId: m.serverId,
-      metric: m.metric,
+      metric: isJobPing(m) ? null : m.metric,
       thresholdPct: m.thresholdPct,
+      warnPct: m.warnPct ?? null,
       thresholdValue: m.thresholdValue,
       status: m.status,
       intervalSec: m.intervalSec,
-      retries: m.retries,
-      recoveryChecks: m.recoveryChecks,
+      retries: j ? 0 : m.retries,
+      recoveryChecks: j ? 1 : m.recoveryChecks,
       timeoutMs: m.timeoutMs,
       resendEvery: m.resendEvery,
       enabled: m.enabled,
@@ -620,6 +756,16 @@ export class MonitorsService implements OnApplicationBootstrap {
       role,
       canWrite,
       createdAt: m.createdAt,
+      job: j && {
+        everySec: j.everySec,
+        cron: j.cron,
+        timezone: j.timezone,
+        graceSec: j.graceSec,
+        lastPingAt: j.lastPingAt,
+        nextExpectedAt: j.nextExpectedAt,
+        state: jobState(m.status, j.nextExpectedAt, new Date()),
+        failed: m.status === "DOWN" && j.lastFailed,
+      },
     };
   }
 }

@@ -4,7 +4,7 @@
  * the hub no longer knows, so whatever is assigned to a secret-looking name (`KEY=…`, `password: …`, `--build-arg X_TOKEN=…`) is hidden
  * too, as are private key blocks and a token used as the user of a URL.
  */
-import { MASK, MIN_MASKED_LENGTH, maskLogText } from "./log-mask";
+import { MASK, MIN_MASKED_LENGTH, maskLogText, plainLogText } from "./log-mask";
 
 /** A stored deployment log is cut at 65,000 or 65,536 characters (a few lines of its own text may stand before the cut). */
 const CUT_FROM = 65_000;
@@ -64,7 +64,7 @@ function maskCuts(text: string, values: readonly string[]): string {
   if (mark >= 0) out = out.slice(0, out.lastIndexOf("\n", mark - 1) + 1) + out.slice(mark + 1);
   if (out.length < CUT_FROM) return out;
   const start = out.lastIndexOf("\n", CUT_FROM) + 1;
-  return out.slice(0, start) + out.slice(start).split("\n").map((line) => maskCutValue(line, values)).join("\n");
+  return out.slice(0, start) + plainLogText(out.slice(start)).split("\n").map((line) => maskCutValue(line, values)).join("\n");
 }
 
 /** A deployment log, or any other free text of a deployment, as a caller without `read:secrets` may see it. */

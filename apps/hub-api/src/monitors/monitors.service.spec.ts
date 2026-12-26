@@ -6,6 +6,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
+import type { ConfigService } from "@nestjs/config";
+import type { JobPingService } from "./job-ping.service";
 import { MonitorRunnerService } from "./runner.service";
 import { MonitorSchedulerService } from "./scheduler.service";
 
@@ -17,14 +19,19 @@ const ALL_PERMS = new Set<string>([
   "servers:ops", "terminal", "bulk", "monitors", "projects", "integrations", "variables",
 ]);
 
+/** A member who reaches everything in the team. */
+const FULL = { role: Role.OWNER, teamRoleId: null as string | null, teamRole: null as { portal: boolean } | null, restrictedAccess: false, accessedProjects: [] as string[], accessedResources: [] as string[] };
+
 function make(prisma: Partial<PrismaService>, access: Partial<TeamAccessService>, scheduler: Partial<MonitorSchedulerService>) {
   return new MonitorsService(
     prisma as PrismaService,
-    access as TeamAccessService,
+    { teamRole: jest.fn().mockResolvedValue(Role.OWNER), requireResourceAccess: jest.fn().mockResolvedValue(undefined), ...access } as TeamAccessService,
     audit,
     {} as MonitorRunnerService,
     scheduler as MonitorSchedulerService,
     { encrypt: (v: string) => `enc:${v}`, decrypt: (v: string) => v.replace(/^enc:/, "") } as unknown as CryptoService,
+    { mint: () => ({ token: "tok", tokenHash: "hash", tokenEnc: "enc:tok" }) } as unknown as JobPingService,
+    { get: () => "https://hub.example.com/" } as unknown as ConfigService,
   );
 }
 
@@ -52,7 +59,7 @@ const monitor = {
 describe("MonitorsService.list scoping", () => {
   it("hides monitors for apps outside a restricted member's granted projects (standalone hidden too)", async () => {
     const rows = [
-      { ...monitor, id: "m-ok", appId: "a-ok" },
+      { ...monitor, id: "m-ok", appId: "a-ok", channels: [] },
       { ...monitor, id: "m-hidden", appId: "a-hidden" },
       { ...monitor, id: "m-standalone", appId: null }, // no app → not in any granted project
     ];
@@ -76,7 +83,7 @@ describe("MonitorsService.list scoping", () => {
   });
 
   it("shows every monitor to an unrestricted member (owner bypass, no project lookup needed)", async () => {
-    const rows = [{ ...monitor, id: "m1", appId: null }, { ...monitor, id: "m2", appId: "a1" }];
+    const rows = [{ ...monitor, id: "m1", appId: null, channels: [{ channelId: "c1" }] }, { ...monitor, id: "m2", appId: "a1", channels: [] }];
     const appFindMany = jest.fn().mockResolvedValue([{ id: "a1", environmentId: "e1" }]);
     const prisma = {
       monitor: { findMany: jest.fn().mockResolvedValue(rows) },
@@ -88,7 +95,35 @@ describe("MonitorsService.list scoping", () => {
       permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(ALL_PERMS)]])),
     } as unknown as TeamAccessService;
     const out = await make(prisma, access, {}).list("u1");
-    expect(out.map((m) => m.id).sort()).toEqual(["m1", "m2"]);
+    expect(out.map((m) => [m.id, m.channelIds])).toEqual([["m1", ["c1"]], ["m2", []]]); // who is told is part of the list: a form that saves it back must not empty it
+  });
+});
+
+describe("MonitorsService.update: the warning level", () => {
+  const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue(Role.OWNER) };
+  const disk = (over: object = {}) => ({ ...monitor, type: "METRIC", metric: "DISK", serverId: "s1", thresholdPct: 90, warnPct: 80, warnedAt: new Date(), jobPing: null, ...over });
+  const change = async (row: object, dto: object) => {
+    const update = jest.fn().mockImplementation(async ({ data }) => ({ ...row, ...data }));
+    const prisma = {
+      monitor: { findUnique: jest.fn().mockResolvedValue(row), update },
+      notificationChannel: { findMany: jest.fn().mockResolvedValue([{ id: "c1", teamId: "t1" }]), count: jest.fn().mockResolvedValue(1) },
+      monitorChannel: { deleteMany: jest.fn(), createMany: jest.fn() },
+    } as unknown as PrismaService;
+    await make(prisma, access, { schedule: jest.fn(), unschedule: jest.fn() }).update("u1", "m1", dto);
+    return update.mock.calls[0][0].data;
+  };
+  it("must be below the limit, and only a percent metric has one", async () => {
+    await expect(change(disk(), { warnPct: 90 })).rejects.toThrow(/below the critical level/);
+    await expect(change(disk(), { warnPct: 85, thresholdPct: 85 })).rejects.toThrow(/below the critical level/);
+    await expect(change(disk({ metric: "LOAD5", thresholdPct: null, warnPct: null }), { warnPct: 50 })).rejects.toThrow(/warning level/);
+  });
+  it("starts over when it changes, and stays as it was when it does not", async () => {
+    expect(await change(disk(), { warnPct: 70 })).toMatchObject({ warnPct: 70, warnedAt: null });
+    expect(await change(disk(), { warnPct: null })).toMatchObject({ warnPct: null, warnedAt: null });
+    expect(await change(disk(), { name: "x" })).not.toHaveProperty("warnedAt");
+  });
+  it("goes when someone who does not know of it moves the limit below it", async () => {
+    expect(await change(disk(), { thresholdPct: 75 })).toMatchObject({ thresholdPct: 75, warnPct: null });
   });
 });
 
@@ -235,6 +270,7 @@ describe("MonitorsService.setChannelsBulk (fleet alert)", () => {
         ["t2", new Set<string>()],
         ["t3", new Set(ALL_PERMS)],
       ])),
+      accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", FULL], ["t2", FULL], ["t3", FULL]])),
     } as unknown as TeamAccessService;
 
     const res = await make(prisma, access, {}).setChannelsBulk("u1", ["m1", "m2", "m3"], ["c1"]);
@@ -253,11 +289,65 @@ describe("MonitorsService.setChannelsBulk (fleet alert)", () => {
       monitorChannel: { deleteMany: jest.fn(), createMany: jest.fn() },
       $transaction,
     } as unknown as PrismaService;
-    const access = { permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t2", new Set<string>()]])) } as unknown as TeamAccessService;
+    const access = { permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t2", new Set<string>()]])), accessByTeam: jest.fn().mockResolvedValue(new Map([["t2", FULL]])) } as unknown as TeamAccessService;
     const res = await make(prisma, access, {}).setChannelsBulk("u1", ["m2"], ["c2"]);
     expect(res.applied).toEqual([]);
     expect(res.skipped).toEqual(["m2"]);
     expect($transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("MonitorsService writes stay inside a member's own scope", () => {
+  const appMonitor = { ...monitor, appId: "a1" };
+  const scoped = { ...FULL, role: Role.VIEWER, teamRoleId: "r1", teamRole: { portal: true }, restrictedAccess: true, accessedProjects: ["p-mine"] };
+  const setup = (over: Partial<TeamAccessService> = {}) => {
+    const monitorDb = {
+      findUnique: jest.fn().mockResolvedValue(appMonitor),
+      findMany: jest.fn().mockResolvedValue([{ id: "m1", teamId: "t1", appId: "a1" }, { id: "m2", teamId: "t1", appId: "a2" }, { id: "m3", teamId: "t1", appId: null }]),
+      update: jest.fn().mockResolvedValue(appMonitor),
+      delete: jest.fn().mockResolvedValue(appMonitor),
+    };
+    const prisma = {
+      monitor: monitorDb,
+      application: { findMany: jest.fn().mockResolvedValue([{ id: "a1", environmentId: "e1" }, { id: "a2", environmentId: "e2" }]) },
+      environment: { findMany: jest.fn().mockResolvedValue([
+        { id: "e1", name: "prod", project: { id: "p-other", name: "Other" } },
+        { id: "e2", name: "prod", project: { id: "p-mine", name: "Mine" } },
+      ]) },
+      notificationChannel: { findMany: jest.fn().mockResolvedValue([{ id: "c1", teamId: "t1" }]) },
+      monitorChannel: { deleteMany: jest.fn().mockReturnValue({}), createMany: jest.fn().mockReturnValue({}) },
+      $transaction: jest.fn().mockResolvedValue([]),
+    };
+    const access = {
+      requirePermission: jest.fn().mockResolvedValue(undefined),
+      requireResourceAccess: jest.fn().mockRejectedValue(new ForbiddenException("no access to this resource")),
+      permissionsByTeam: jest.fn().mockResolvedValue(new Map([["t1", new Set(ALL_PERMS)]])),
+      accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", scoped]])),
+      ...over,
+    } as unknown as TeamAccessService;
+    const unschedule = jest.fn();
+    return { svc: make(prisma as unknown as PrismaService, access, { schedule: jest.fn(), unschedule }), db: monitorDb, unschedule };
+  };
+
+  it("a monitor out of reach is neither changed nor deleted", async () => {
+    const { svc, db, unschedule } = setup();
+    await expect(svc.update("u1", "m1", { enabled: false })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(svc.remove("u1", "m1")).rejects.toBeInstanceOf(ForbiddenException);
+    expect(db.update).not.toHaveBeenCalled();
+    expect(db.delete).not.toHaveBeenCalled();
+    expect(unschedule).not.toHaveBeenCalled();
+  });
+
+  it("the channels of many monitors change only for those in reach", async () => {
+    const { svc } = setup();
+    expect(await svc.setChannelsBulk("u1", ["m1", "m2", "m3"], ["c1"])).toEqual({ applied: ["m2"], skipped: ["m1", "m3"] });
+  });
+
+  it("a deleted monitor is in the audit log", async () => {
+    const { svc, db } = setup({ requireResourceAccess: jest.fn().mockResolvedValue(undefined) });
+    await svc.remove("u1", "m1");
+    expect(db.delete).toHaveBeenCalledWith({ where: { id: "m1" } });
+    expect(audit.log).toHaveBeenCalledWith({ actor: "u1", action: "monitor.delete", target: "m1" });
   });
 });
 
@@ -333,7 +423,7 @@ describe("MonitorsService.createForServer / removeForServer", () => {
     const prisma = { monitor: { findFirst, create } } as unknown as PrismaService;
     await make(prisma, {} as TeamAccessService, { schedule }).createForServer(server);
     const data = create.mock.calls[0][0].data;
-    expect(data).toMatchObject({ type: "METRIC", metric: "DISK", thresholdPct: 90, serverId: "s1", teamId: "t1", auto: true });
+    expect(data).toMatchObject({ type: "METRIC", metric: "DISK", thresholdPct: 90, warnPct: 80, serverId: "s1", teamId: "t1", auto: true });
     expect(schedule).toHaveBeenCalledWith("auto-s1", 30);
   });
 

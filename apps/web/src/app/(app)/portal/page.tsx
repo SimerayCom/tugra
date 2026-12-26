@@ -4,6 +4,8 @@ import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { api } from "../../../lib/api";
 import { clientTeams } from "../../../lib/portal";
+import { jobColor, jobStatus } from "../../../lib/job-ping";
+import { JobPingStatus } from "../../../components/job-ping-status";
 import { statusLabel } from "../../../lib/status";
 import { monitorColor } from "../../../lib/monitors";
 import type { Application, Backup, Database, Monitor, Team } from "../../../lib/types";
@@ -117,9 +119,9 @@ function MonitorRow({ monitor, first }: { monitor: Monitor; first: boolean }) {
   const { data } = useQuery({ queryKey: ["monitorUptime", monitor.id], queryFn: () => api.getUptime(monitor.id), refetchInterval: 60_000 });
   return (
     <li style={{ ...row, borderTop: first ? "none" : "1px solid var(--c-bd)" }}>
-      <span aria-hidden style={{ width: 9, height: 9, borderRadius: "50%", background: monitorColor(monitor.status), flexShrink: 0 }} />
+      <span aria-hidden style={{ width: 9, height: 9, borderRadius: "50%", background: monitor.job ? jobColor(jobStatus(monitor)) : monitorColor(monitor.status), flexShrink: 0 }} />
       <span style={{ flex: "1 1 160px", minWidth: 0, fontWeight: 600, fontSize: 14, overflowWrap: "anywhere" }}>{monitor.name}</span>
-      <Badge tone={monitor.status === "UP" ? "ok" : monitor.status === "DOWN" ? "danger" : "run"}>{statusLabel(t, monitor.status)}</Badge>
+      {monitor.job ? <JobPingStatus status={jobStatus(monitor)} /> : <Badge tone={monitor.status === "UP" ? "ok" : monitor.status === "DOWN" ? "danger" : "run"}>{statusLabel(t, monitor.status)}</Badge>}
       <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{data && data.total > 0 ? t("portal.uptime24", { pct: data.percent }) : t("portal.noUptime")}</span>
     </li>
   );

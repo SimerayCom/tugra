@@ -635,6 +635,8 @@ export interface ServerView {
   cleanupCron: string | null;
   cleanupThresholdPct: number | null;
   maxConcurrentBuilds: number | null;
+  /** The most memory (MiB) the server's builds may use together; null = automatic. */
+  buildMemoryLimitMb?: number | null;
   /** Fleet-wide operations (bulk commands, fleet OS updates, automatic cleanup, agent rollouts) leave this server alone. */
   bulkProtected?: boolean;
   /** The last OS update check the hub keeps (manual, fleet or the daily scheduled one); null when never checked. */
@@ -1364,7 +1366,7 @@ export interface TokenPair {
   refreshToken: string;
 }
 
-export type MonitorType = "HTTP" | "TCP" | "METRIC" | "KEYWORD" | "PING" | "DNS";
+export type MonitorType = "HTTP" | "TCP" | "METRIC" | "KEYWORD" | "PING" | "DNS" | "HEARTBEAT";
 export type MonitorStatus = "UP" | "DOWN" | "PENDING";
 
 export interface Monitor {
@@ -1375,6 +1377,8 @@ export interface Monitor {
   serverId: string | null;
   metric: string | null;
   thresholdPct: number | null;
+  /** DISK/CPU/MEM: usage from which a warning is sent; the monitor stays up until thresholdPct. */
+  warnPct?: number | null;
   thresholdValue?: number | null; // load average, °C or MB/s limit for LOAD*, TEMP and NET metric monitors
   status: MonitorStatus;
   intervalSec: number;
@@ -1403,6 +1407,17 @@ export interface Monitor {
   role: Role;
   canWrite: boolean;
   createdAt: string;
+  /** HEARTBEAT only: when the scheduled job is expected to ping, and what its pings say now. */
+  job?: {
+    everySec: number | null;
+    cron: string | null;
+    timezone: string | null;
+    graceSec: number;
+    lastPingAt: string | null;
+    nextExpectedAt: string | null;
+    state: "waiting" | "up" | "late" | "down";
+    failed: boolean;
+  } | null;
 }
 
 export interface Heartbeat {
@@ -2516,6 +2531,8 @@ export interface Application {
   healthRetries: number | null;
   healthStartPeriod: number | null;
   healthExpectedStatus: number | null;
+  /** When the running version went live although it did not pass the health check (only an app older than the strict check). */
+  healthSilentAt?: string | null;
   memoryMb: number | null;
   cpus: number | null;
   reserveMemoryMb: number | null;
@@ -2749,14 +2766,54 @@ export interface Deployment {
   waitReason?: BuildWait | null;
   /** Peak memory of this deploy's image build, bytes (null = not measured). */
   buildPeakBytes?: number | null;
-  /** Why a FAILED deploy failed, when the hub knows (`build_oom`: the build was killed for memory). */
+  /** Why a FAILED deploy failed, when the hub knows (a DeploymentFailure code). */
   failureReason?: string | null;
-  /** What the host saw during a FAILED build without proving it is why it failed (`oom_kill`). */
+  /** What points at why it failed without proving it (`oom_kill` or a DeploymentFailure code). */
   failureEvidence?: string | null;
   /** Rollout state the deploy script reported (healthy | converged | rolled_back | rollback_failed | failed), hub-parsed. */
   rollout?: string | null;
   /** The row has a persisted log (a slim list row carries logs: null even when true). */
   hasLogs?: boolean;
+}
+
+/** A deployment the log search names. */
+export interface LogSearchDeployment {
+  id: string;
+  status: DeploymentStatus;
+  kind: string;
+  commitSha: string | null;
+  commitMessage: string | null;
+  /** When it ended (ISO). */
+  at: string;
+}
+
+/** What a log search answers: the running lines as one text, and by deployment how the build and running lines follow each other in time. */
+export interface LogSearch {
+  output: string;
+  /** The server keeps lines of this app. */
+  stored: boolean;
+  /** More lines matched than were returned. */
+  more: boolean;
+  /** The server could not be asked: only build lines are here. */
+  offline: boolean;
+  containers: string[];
+  /** Set when the search reaches back further than what is kept; `removed` = older lines are known to be gone. */
+  keptFrom: { at: string; removed: boolean } | null;
+  sections: { deploymentId: string | null; build: { line: number; text: string }[]; run: number }[];
+  deployments: LogSearchDeployment[];
+}
+
+/** GET /apps/:id/deployments/:depId/failure: why a FAILED deployment failed, for the box above its log. */
+export interface DeploymentFailure {
+  code: "build_oom" | "build_failed" | "app_exited" | "source_not_found" | "registry_login" | "health_check" | "port_problem" | "missing_env" | "disk_full" | "interrupted" | null;
+  /** false = the log points at the cause but does not prove it. */
+  certain: boolean;
+  detail: string | null;
+  variable: string | null;
+  excerpt: { line: number | null; text: string }[];
+  serving: "previous" | "newer" | "this" | "running" | "down" | "none" | "offline" | "unknown";
+  rollback: { id: string; commitSha: string | null; createdAt: string } | null;
+  noRollback: "serving" | "no_earlier" | "other_server" | "image_gone" | null;
 }
 
 export type DeploymentNote = "interrupted" | "recovering" | "auto_rollback" | "cancelled";
@@ -3091,7 +3148,14 @@ export interface DiskUsage {
   containers: DiskUsageRow;
   volumes: DiskUsageRow;
   buildCache: DiskUsageRow;
+  /** null = could not be measured (absent from an older hub). */
+  logsBytes?: number | null;
 }
+
+/** GET /servers/:id/events: what ran out of disk or memory on a server, and its cleanups, newest first. */
+export type ServerEvent =
+  | { kind: "deploy"; at: string; appId: string; appName: string; deploymentId: string; shortage: "memory" | "disk"; proven: boolean }
+  | { kind: "cleanup"; at: string; ok: boolean; reclaimed: string };
 
 /** Persisted GPU detection snapshot (GET /servers/:id/gpus). `inventory: null` + readiness "unknown" = never probed — NOT "no GPU". */
 export interface GpuDevice {
@@ -4273,7 +4337,7 @@ export interface SnapshotView {
 
 // ── Public status page ──────────────────────────────────────────────────────────────────────────────
 export type StatusOverall = "operational" | "partial" | "outage" | "maintenance" | "unknown";
-export type StatusMonitorState = "up" | "down" | "checking" | "paused";
+export type StatusMonitorState = "up" | "down" | "checking" | "waiting" | "paused";
 export type MaintenanceState = "scheduled" | "active" | "completed";
 
 export interface StatusMaintenanceView {

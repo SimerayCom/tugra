@@ -15,6 +15,8 @@
  *  - Swarm resolves+pins every task to a digest; we capture it via `service inspect` for byte-exact rollback.
  */
 import { PROBE_NAME } from "../common/compose-members";
+import { isMarkNonce } from "./build-cap";
+import { stepMark, TASK_LINE } from "./failure-reason";
 import { DROP_NET_RAW_FLAG } from "./net-raw";
 import { pullOrLocalSteps } from "./image-fallback";
 import { IMAGE_NOT_YOURS_FMT, registryPull } from "./private-images";
@@ -127,6 +129,8 @@ export interface ServiceDeployOpts {
   // previously env-secret-WRAPPED, `docker service update` can't reset its entrypoint — so recreate instead.
   // Only meaningful when envSecret is null; keeps no-env/classic apps' scripts byte-identical to before.
   envFallbackNoShell?: boolean;
+  /** The deploy's marker nonce: the script then names its steps and, when the service does not converge, copies what Swarm says about its tasks. */
+  markNonce?: string | null;
   /** Operator custom labels, applied as CONTAINER labels (`--container-label`), never service labels (those stay
    *  Tugra/Traefik territory). null/{} → nothing emitted → byte-identical scripts. */
   customLabels?: Record<string, string> | null;
@@ -188,7 +192,7 @@ function envHelpers(o: ServiceDeployOpts): {
  *  `.UpdateStatus`. Echoes a TUGRA_ROLLOUT marker and exits 0 (converged) / 3 (auto-rolled-back) / 1
  *  (failed). `failCleanup` (a shell snippet) runs just before the failure exit — the deploy path passes a
  *  create-only `docker service rm` there so a never-converged first-create leaves no orphan service. */
-function pollFragment(svc: string, replicas: number, pollSec: number, failCleanup = ""): string {
+function pollFragment(svc: string, replicas: number, pollSec: number, failCleanup = "", tasks = ""): string {
   const intervalSec = 3;
   const maxIter = Math.max(2, Math.ceil(pollSec / intervalSec));
   const q = shq(svc);
@@ -203,7 +207,7 @@ function pollFragment(svc: string, replicas: number, pollSec: number, failCleanu
     // "count Running tasks" would hit the replica target (all-old) and falsely converge within seconds.
     `    TUGRA_ST=$(docker service inspect ${q} --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}' 2>/dev/null || true)`,
     `    if [ "$TUGRA_ST" = "completed" ]; then ${digestEcho}; echo "TUGRA_ROLLOUT: converged"; exit 0; fi`,
-    `    if [ "$TUGRA_ST" = "rollback_completed" ]; then echo "TUGRA_ROLLOUT: rolled_back"; exit 3; fi`,
+    `    if [ "$TUGRA_ST" = "rollback_completed" ]; then ${tasks}echo "TUGRA_ROLLOUT: rolled_back"; exit 3; fi`,
     `    if [ "$TUGRA_ST" = "paused" ] || [ "$TUGRA_ST" = "rollback_paused" ]; then echo "TUGRA_ROLLOUT: paused"; break; fi`,
     `  else`,
     // FIRST CREATE: no UpdateStatus, and every task is new — counting Running tasks is accurate here.
@@ -215,7 +219,7 @@ function pollFragment(svc: string, replicas: number, pollSec: number, failCleanu
     `  fi`,
     `  TUGRA_I=$((TUGRA_I+1)); sleep ${intervalSec}`,
     `done`,
-    `${failCleanup}echo "TUGRA_ROLLOUT: failed"; exit 1`,
+    `${tasks}${failCleanup}echo "TUGRA_ROLLOUT: failed"; exit 1`,
   ].join("\n");
 }
 
@@ -417,8 +421,14 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
           `  TUGRA_RC=$?`,
         ];
 
+  // Only the tasks this deploy made: Swarm keeps the ended tasks of earlier deploys, and their error is not this one's. Newest last.
+  const tasks = isMarkNonce(o.markNonce)
+    ? `docker service ps ${q} -q --no-trunc 2>/dev/null | xargs -r docker inspect --type task --format '{{.CreatedAt}}|{{.Status.State}}: {{.Status.Err}}' 2>/dev/null | awk -v t="$TUGRA_T0" '{ c = substr($0, 1, 19); sub("T", " ", c); e = substr($0, index($0, "|") + 1) } c >= t && e !~ /: $/ { print c "|" e }' | sort | tail -n 5 | cut -d'|' -f2- | sed 's/^/${TASK_LINE}/'; `
+    : "";
   return [
     "set +e",
+    ...(isMarkNonce(o.markNonce) ? ["TUGRA_T0=$(date -u '+%Y-%m-%d %H:%M:%S')"] : []),
+    ...stepMark(o.markNonce, "start"),
     ...registryLoginPrelude(o.registryAuth),
     // Secret path: mint the immutable hash-named secret if absent (same idempotent pattern as swarm-proxy's DNS
     // creds). Classic path: write the 0600 env file. Only one runs.
@@ -437,10 +447,11 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
     // exists" means a LIVE service is running that must not be deleted. The poll-fail cleanup below handles
     // the only case that needs teardown: a create that succeeded but never converged.
     `if [ "$TUGRA_RC" -ne 0 ]; then echo "TUGRA_ROLLOUT: create_failed"; exit 1; fi`,
+    ...stepMark(o.markNonce, "health"),
     // Poll to convergence. On first-create failure, tear down the never-converged service so Docker and DB
     // stay in lockstep (and the existence-driven branch above stays correct on retry); on update, leave the
     // old tasks running.
-    pollFragment(o.serviceName, o.replicas, o.pollSec, `[ "$TUGRA_MODE" = create ] && docker service rm ${q} >/dev/null 2>&1 || true; `),
+    pollFragment(o.serviceName, o.replicas, o.pollSec, `[ "$TUGRA_MODE" = create ] && docker service rm ${q} >/dev/null 2>&1 || true; `, tasks),
   ].join("\n");
 }
 

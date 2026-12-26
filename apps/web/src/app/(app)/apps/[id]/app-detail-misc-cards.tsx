@@ -3,7 +3,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { TruncatedValue } from "../../../../components/truncated-value";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CloudUpload, ExternalLink, History, Pencil, Play, Trash2, X } from "lucide-react";
+import { CloudUpload, ExternalLink, History, Pencil, Play, Trash2, TriangleAlert, X } from "lucide-react";
 import { AppLogo } from "../../../../components/app-logo";
 import { appLogoProps } from "../../../../lib/app-icon";
 import { useConfirm } from "../../../../components/confirm";
@@ -389,6 +389,22 @@ export function ComposeOpenPortsNotice({ ports }: { ports: readonly { service: s
   return (
     <div role="status" style={{ fontSize: 12, lineHeight: 1.5, color: "var(--c-tx2)", border: "1px solid var(--c-am)", borderRadius: "var(--r1)", padding: "8px 10px", marginBottom: 12 }}>
       {t("apps.composeOpenPortsWarning", { ports: formatComposeOpenPorts(ports, t("apps.composeOpenPortAny")) })}
+    </div>
+  );
+}
+
+/** An app older than the strict health check whose running version never passed it: its deploys go on, but nothing guards them. */
+export function HealthSilentNotice({ at, onOpen }: { at: string | null | undefined; onOpen?: () => void }) {
+  const t = useT();
+  if (!at) return null;
+  return (
+    <div role="status" style={{ display: "flex", gap: 10, alignItems: "flex-start", flexWrap: "wrap", border: "1px solid var(--c-am)", borderRadius: "var(--r1)", padding: "10px 12px", marginBottom: 12 }}>
+      <TriangleAlert size={16} aria-hidden style={{ color: "var(--c-am)", flexShrink: 0, marginTop: 2 }} />
+      <div style={{ flex: "1 1 240px", minWidth: 0, fontSize: 13, lineHeight: 1.5 }}>
+        <strong style={{ display: "block" }}>{t("apps.healthSilent.title")}</strong>
+        <span style={{ color: "var(--c-tx2)" }}>{t("apps.healthSilent.body", { date: formatDateTime(at) })}</span>
+      </div>
+      {onOpen && <Btn variant="ghost" onClick={onOpen}>{t("apps.healthSilent.open")}</Btn>}
     </div>
   );
 }

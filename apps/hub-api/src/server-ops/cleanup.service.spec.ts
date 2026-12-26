@@ -205,6 +205,18 @@ describe("CleanupService", () => {
       expect(agentWs.sendCommand).toHaveBeenCalledWith("s1", "docker system df --format '{{json .}}'", "cleanup", 60_000);
     });
 
+    it("adds what the logs take, or null when the server could not say", async () => {
+      const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) } } as unknown as PrismaService;
+      const access = { teamRole: jest.fn().mockResolvedValue("VIEWER") } as unknown as TeamAccessService;
+      const logs = async (r: object) => {
+        const sendCommand = jest.fn().mockResolvedValueOnce({ exitCode: 0, output: dfOut }).mockResolvedValueOnce(r);
+        return (await make(prisma, access, {}, {}, { sendCommand }).diskUsage("u1", "s1")).logsBytes;
+      };
+      expect(await logs({ exitCode: 0, output: "TUGRA_LOGS kb=2048\n" })).toBe(2 * 1024 * 1024);
+      expect(await logs({ exitCode: 0, output: "" })).toBeNull();
+      expect(await logs({ exitCode: 1, output: "TUGRA_HOST_UNAVAILABLE reason=userns" })).toBeNull();
+    });
+
     it("forbids a non-member", async () => {
       const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server) } } as unknown as PrismaService;
       const access = { teamRole: jest.fn().mockResolvedValue(null) } as unknown as TeamAccessService;
@@ -225,10 +237,11 @@ describe("CleanupService.diskUsage through the agent's operation catalog (protoc
     const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", cleanupVolumes: false }) } } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue("VIEWER") } as unknown as TeamAccessService;
     const sendOp = jest.fn().mockResolvedValue({ exitCode: 0, output: '{"Type":"Images","TotalCount":"3","Active":"1","Size":"1GB","Reclaimable":"500MB (50%)"}' });
-    const sendCommand = jest.fn();
+    const sendCommand = jest.fn().mockRejectedValue(new Error("agent went away"));
     const r = await make(prisma, access, {}, {}, { sendOp, sendCommand, supportsOp: (_s: string, op: string) => op === "docker.disk-usage" } as never).diskUsage("u1", "s1");
     expect(sendOp).toHaveBeenCalledWith("s1", "docker.disk-usage", {}, "cleanup", 60_000);
-    expect(sendCommand).not.toHaveBeenCalled();
+    expect(sendCommand.mock.calls.map((c) => c[1]).join()).not.toContain("docker system df"); // only the size of the logs has no catalog operation
+    expect(r.logsBytes).toBeNull(); // could not be measured: never "0"
     expect(r.images).toMatchObject({ totalCount: 3, reclaimable: "500MB" });
   });
 });

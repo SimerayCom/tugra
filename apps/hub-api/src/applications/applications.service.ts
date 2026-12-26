@@ -29,7 +29,8 @@ import { APP_MOVE_TERMINAL, assertNoActiveMove, findActiveMove } from "../common
 import { AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
 import { DeployLeaseService } from "./deploy-lease.service";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
-import { appendHookOutput, decideDeployOutcome, isDispatchPlan, isSwarmDispatch, withKeptUnhealthyNote, type DispatchPlan } from "./deploy-outcome";
+import { appendHookOutput, decideDeployOutcome, isDispatchPlan, isSwarmDispatch, withKeptUnhealthyNote, withStreamEnd, type DispatchPlan } from "./deploy-outcome";
+import { rollbackChoice, servingNow } from "./deployment-failure";
 import { classifyActor, classifyNote, finishedAtOf, parseRolloutState, predatesMove, rollbackSourceKind, toDeploymentRow, type ArchivedDeploymentRow } from "./deployment-view";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
@@ -62,7 +63,7 @@ import { DnsAutomationService } from "../dns/dns-automation.service";
 import type { PlacementConstraint } from "../deploy/deploy-script";
 import type { PushAlias } from "../deploy/push-ref";
 import { injectableBuildArgs } from "../deploy/build-args";
-import { buildLogHistoryScript, LOG_HISTORY_MAX_LINES, normaliseLogHistory, type LogHistoryQuery } from "./log-history";
+import { buildLogContextScript, buildLogHistoryScript, isLogTime, isStoredContainer, LOG_HISTORY_MAX_LINES, normaliseLogHistory, parseLogHistory, type LogHistoryAnswer, type LogHistoryQuery } from "./log-history";
 import { MOVE_SHA_RE, isGitSourced, moveForwardKeyId, movePrebuildEligible, movePrebuildVersion, type MoveBuildPlan, type MovePin } from "./move-build";
 import { NO_REPOSITORY, assertDockerfileAppBuild, isDockerfileApp } from "./dockerfile-app";
 import { moveImagePull } from "./move-image-pin";
@@ -190,6 +191,7 @@ import {
 import { COMPOSE_FILE_MARKER, composeFileNote, isAutoComposePath, parseComposeFileChoice } from "../deploy/compose-files";
 import { RenderedComposeReader } from "../deploy/compose-render";
 import { maskLogText, maskableValues } from "./log-mask";
+import { healthAnswerRecord, parseHealthAnswer } from "../deploy/health-answer";
 import { readRunSecrets, recordRunSecrets } from "./run-secrets";
 import { PortAllocatorService } from "./port-allocator.service";
 import { domainSsl, probeSsl } from "./ssl-probe";
@@ -213,7 +215,8 @@ import { loadForeignRepos } from "../deploy/private-images";
 import { dispatchedSpecHash, fingerprintColumnsMatch, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
 import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
-import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
+import { classifyFailure, failureOfError, lastStepOf, mergeFailure } from "../deploy/failure-reason";
+import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, loadBuildMemoryLimit, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
 import { MOVE_TIMEOUTS } from "../app-moves/app-move-scripts";
@@ -314,6 +317,7 @@ export const AppViewSchema = z.object({
   healthRetries: z.number().nullable(),
   healthStartPeriod: z.number().nullable(),
   healthExpectedStatus: z.number().nullable(),
+  healthSilentAt: z.date().nullable(), // the running version went live although it gave the health check no answer (apps older than the strict check)
   memoryMb: z.number().nullable(),
   cpus: z.number().nullable(),
   reserveMemoryMb: z.number().nullable(),
@@ -591,6 +595,11 @@ export class AppBusyException extends ConflictException {
  *  settles as interrupted. Generous — the agent itself kills the command at ITS timeout, long before. */
 export const DISPATCH_DEADLINE_SLACK_MS = 120_000;
 /** Build-server phase output kept in the dispatch plan (head: the commit marker is printed right after the clone). */
+/** Answers one masked log search reads at most, each up to 60 KB of matching lines, and for how long it starts another one. */
+export const MASKED_SEARCH_PAGES = 40;
+const MASKED_SEARCH_MS = 45_000;
+/** Characters one masked log search returns at most. */
+const MASKED_SEARCH_CHARS = 262_144;
 const BUILD_LOG_HEAD_BYTES = 16 * 1024;
 
 /** What the cancel of a zero-downtime deploy left serving (buildRollingCancelSettleScript), for the deploy log. */
@@ -1151,6 +1160,7 @@ export class ApplicationsService {
           healthRetries: src.healthRetries,
           healthStartPeriod: src.healthStartPeriod,
           healthExpectedStatus: src.healthExpectedStatus,
+          healthSilentAllowed: src.healthSilentAllowed, // the same settings keep the same outcome
           memoryMb: src.memoryMb,
           cpus: src.cpus,
           reserveMemoryMb: src.reserveMemoryMb,
@@ -1578,6 +1588,7 @@ export class ApplicationsService {
     this.assertStoredCustomLabels(app);
     const spec = this.toSpec(app);
     spec.markNonce = randomBytes(16).toString("hex"); // its own build cgroup: two early builds never share the `prebuild` version's
+    spec.buildMemoryLimitMb = await loadBuildMemoryLimit(this.prisma, app.serverId);
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);
     spec.buildCacheSalt = this.buildCacheSalt(app.id);
@@ -1675,6 +1686,8 @@ export class ApplicationsService {
     if (o.markNonce) spec.markNonce = o.markNonce;
     // The disk the build guard asks for: twice this app's last image (build-cap.ts). Read here, not in toSpec (one query per deploy).
     if (o.dispatch && !isCompose && app.source === "GIT") spec.buildDiskNeedBytes = await this.buildDiskNeed(app.id);
+    const buildHost = o.dispatch && !isCompose ? buildHostOf(app) : null; // a swarm app's is known at deploy time only (swarm-deploy.service.ts)
+    if (buildHost) spec.buildMemoryLimitMb = await loadBuildMemoryLimit(this.prisma, buildHost);
     // App move: build the commit the app ran before the move, never the branch head (per-deploy; the app row is untouched).
     if (o.moveBuild) {
       spec.gitCommit = o.moveBuild.sha;
@@ -1994,6 +2007,7 @@ export class ApplicationsService {
           healthCheckMethod: parent.healthCheckMethod,
           healthCheckScheme: parent.healthCheckScheme,
           healthCheckResponseText: parent.healthCheckResponseText,
+          healthSilentAllowed: parent.healthSilentAllowed, // a parent that deploys keeps having previews that deploy
           memoryMb: parent.memoryMb,
           cpus: parent.cpus,
           reserveMemoryMb: parent.reserveMemoryMb,
@@ -2592,13 +2606,14 @@ export class ApplicationsService {
     return { git: true, pin, prebuild: !!pin && movePrebuildEligible(app) };
   }
 
-  /** The command that builds the app's image on the TARGET without starting it (run before the source is stopped; the
+  /** The command that builds the app's image on the TARGET (`hostId`) without starting it (run before the source is stopped; the
    *  app row still names the source). Same spec as a real deploy's build (env, build args and secrets, git credentials) at
    *  the pinned commit, tagged `tugra_<id>:mv<moveId>`, never pushed. The later move deploy retags it. */
-  async moveBuildScript(app: Application, moveId: string, pin: MovePin, version: string = movePrebuildVersion(moveId)): Promise<{ script: string; timeoutMs: number; nonce: string }> {
+  async moveBuildScript(app: Application, moveId: string, pin: MovePin, version: string = movePrebuildVersion(moveId), hostId?: string): Promise<{ script: string; timeoutMs: number; nonce: string }> {
     if (!movePrebuildEligible(app)) throw new BadRequestException("this app is not built on its deploy server");
     const spec = this.toSpec(app);
     spec.markNonce = randomBytes(16).toString("hex"); // every build invocation, a retry of a move's prebuild included, has its own markers and cgroup
+    if (hostId) spec.buildMemoryLimitMb = await loadBuildMemoryLimit(this.prisma, hostId);
     spec.gitCommit = pin.sha;
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);
@@ -2907,14 +2922,24 @@ export class ApplicationsService {
   }
 
   /**
-   * Why a deploy failed, when its output says so (`TUGRA_FAILURE=`): from the live stream (the agent's own result keeps only the head of
-   * a long build's output), else from the output. null for a deploy that did not fail.
+   * Why a deploy failed: the reason its script signed (`TUGRA_FAILURE=`), else what the step it stopped in says (failure-reason.ts). Read
+   * from the live stream where the agent's own result, which keeps only the head of a long output, was cut. null for a deploy that did not
+   * fail. `exitCode`: a script that did not end by itself (a timeout, a lost agent) stopped in a step without that step being why.
    */
-  private failureOf(appId: string, ok: boolean, output: string, nonce: string | null | undefined): FailureInfo {
+  private failureOf(appId: string, ok: boolean, output: string, nonce: string | null | undefined, exitCode: number | null): FailureInfo {
     if (ok || !isMarkNonce(nonce)) return { reason: null, evidence: null };
     const live = this.deployLogs.marks?.(appId);
     const parsed = parseFailureInfo(output, nonce);
-    return { reason: live?.failureReason ?? parsed.reason, evidence: live?.failureEvidence ?? parsed.evidence };
+    const signed = { reason: live?.failureReason ?? parsed.reason, evidence: live?.failureEvidence ?? parsed.evidence };
+    if (exitCode === null || exitCode < 0) return mergeFailure(signed, { reason: null, evidence: null });
+    const own = lastStepOf(output, nonce);
+    const at = own.cut ? this.deployLogs.tail?.(appId) : own; // a cut output does not say how far the deploy got
+    return mergeFailure(signed, at?.step ? classifyFailure(at) : { reason: null, evidence: null });
+  }
+
+  /** The log to store for a deploy: a failed one keeps the end of its output, where the error is (withStreamEnd). */
+  private failedLog(appId: string, ok: boolean, output: string): string {
+    return ok ? output.slice(0, 65536) : withStreamEnd(output, this.deployLogs.tail?.(appId)?.last);
   }
 
   /**
@@ -2935,6 +2960,11 @@ export class ApplicationsService {
   /** The deploy script's last `TUGRA_ROLLOUT:` state: from the live stream (it has the end of a long output), else from the output. */
   private rolloutStateOf(appId: string, output: string): string | null {
     return this.deployLogs.marks?.(appId)?.rolloutState ?? parseRolloutState(output);
+  }
+
+  /** What a deploy that went live says about an older app's health check, as app row data (health-answer.ts). */
+  private healthAnswerData(app: Application, output: string, nonce: string | null | undefined) {
+    return healthAnswerRecord(this.deployLogs.marks?.(app.id)?.healthAnswer ?? parseHealthAnswer(output, nonce), !!app.healthSilentAt);
   }
 
   /** The build guard's measurements of this deploy as row data: from the live stream, else from the (head of the) output. */
@@ -3346,7 +3376,7 @@ export class ApplicationsService {
         const ok = sd.exitCode === 0;
         const rolledBack = sd.exitCode === 3; // Swarm's native --update-failure-action rollback restored the previous live spec
         const sc = app.source === "GIT" && !isDockerfileApp(app) ? parseCommit(sd.output) : null; // only GIT emits a real marker; gating blocks forged ones
-        const swarmFailure = this.failureOf(app.id, ok, sd.output, markNonce);
+        const swarmFailure = this.failureOf(app.id, ok, sd.output, markNonce, sd.exitCode);
         // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
         // change together, so nothing that holds the lock ever sees one without the other.
         await this.underAppLock(app.id, async (tx) => {
@@ -3355,10 +3385,10 @@ export class ApplicationsService {
           data: {
             status: ok ? "SUCCESS" : "FAILED",
             kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-            logs: withFailureNote(sd.output.slice(0, 65536), swarmFailure, markNonce),
+            logs: withFailureNote(this.failedLog(app.id, ok, sd.output), swarmFailure, markNonce),
             exitCode: sd.exitCode,
             failureReason: swarmFailure.reason,
-            failureEvidence: swarmFailure.reason ? null : swarmFailure.evidence,
+            failureEvidence: swarmFailure.evidence,
             imageTag: null, // no local retag on a swarm — the registry ref is the artifact
             registryImage: ok ? sd.registryRef : null,
             imageDigest: ok ? sd.digest : null,
@@ -3374,7 +3404,7 @@ export class ApplicationsService {
           where: { id: app.id },
           data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED },
         });
-          if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // serving from now on
+          if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...healthAnswerRecord(null, !!app.healthSilentAt) } }); // serving from now on
           else if (rolledBack) await this.clearServingFingerprint(tx, app.id); // the previous version runs again, with today's settings: no recorded spec describes it
         });
         this.deployLogs.finish(app.id, { status: ok ? "SUCCESS" : "FAILED", exitCode: sd.exitCode, deploymentId: dep.id });
@@ -3439,7 +3469,7 @@ export class ApplicationsService {
           sensitive: true, // clones with the app's git credential
         });
         const chosen = isAutoComposePath(spec.composePath) ? "" : ` (compose file path: ${spec.composePath})`;
-        if (rr.exitCode !== 0) throw new Error(`could not clone/render the compose from the repository${chosen}\n${stripRenderedMarkers(rr.output)}`);
+        if (rr.exitCode !== 0) throw new BuildFailedError(rr.exitCode, stripRenderedMarkers(rr.output), `could not clone/render the compose from the repository${chosen}`);
         const rendered = reader.read(rr.output);
         if (rendered.problem !== undefined) throw new Error(`could not read the rendered compose from the repository: ${rendered.problem}`);
         // Throws BadRequestException (→ FAILED) if the rendered stack would escape the host; the clone dir is
@@ -3501,7 +3531,7 @@ export class ApplicationsService {
       // watch mid-soak → ambiguous state (new live, __prev stopped, no revert decision). Zero for every other
       // path, so their timeout is unchanged.
       // The drain sleep and graceful stops (stopGracePeriodSec) also run inside this one command → budget them too.
-      const mainTimeoutMs = this.deployTimeoutMs(app) + (rolling ? this.soakBudgetMs(spec) : 0) + this.opsBudgetMs(spec, rolling);
+      const mainTimeoutMs = this.deployTimeoutMs(app) + (rolling ? this.soakBudgetMs(spec) : 0) + this.opsBudgetMs(spec, rolling) + (rolling || recreate ? this.silentGateBudgetMs(spec) : 0);
       // DURABLE dispatch (hub-crash recovery): when the agent journals commands (cmd_journal_v1), persist the
       // command's reqId + a frozen outcome plan on the row with a compare-and-set BEFORE the frame goes out, so a
       // hub that dies mid-deploy can re-adopt this exact command (DeployRecoveryService) instead of failing it
@@ -3604,7 +3634,7 @@ export class ApplicationsService {
       // GIT (and git-compose) deploys echo the deployed commit right after the clone; gate on those so a
       // pasted-IMAGE/COMPOSE build (or a hook) can't forge a marker — no real one is emitted there.
       const cc = isGitSourced(app) ? parseCommit(combinedOutput) : null;
-      const failure = this.failureOf(app.id, ok, combinedOutput, markNonce);
+      const failure = this.failureOf(app.id, ok, combinedOutput, markNonce, code);
       // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
       // change together, so nothing that holds the lock ever sees one without the other.
       await this.underAppLock(app.id, async (tx) => {
@@ -3614,10 +3644,10 @@ export class ApplicationsService {
           status: ok ? "SUCCESS" : "FAILED",
           kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
           // Prepend the build-server phase output so the persisted record has the full log.
-          logs: withKeptUnhealthyNote(withFailureNote(combinedOutput.slice(0, 65536), failure, markNonce), keptUnhealthy),
+          logs: withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, combinedOutput), failure, markNonce), keptUnhealthy),
           exitCode: code,
           failureReason: failure.reason,
-          failureEvidence: failure.reason ? null : failure.evidence,
+          failureEvidence: failure.evidence,
           // Compose stacks are multi-image → no single rollback tag; a rolled-back
           // deploy's image never went live → no rollback tag either.
           imageTag: ok && !isCompose ? runTag(app, dep.id) : null,
@@ -3643,7 +3673,7 @@ export class ApplicationsService {
         // A version kept running after a failed watch (keptUnhealthy) is still what serves: the app stays RUNNING, no recorded spec describes it.
         data: { status: ok || rolledBack || keptUnhealthy ? AppStatus.RUNNING : AppStatus.FAILED, ...(ok ? { ...this.carryRecordAfter(app, dep, spec), ...originLockRecordAfter(app, spec) } : {}) },
       });
-        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // serving from now on
+        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...this.healthAnswerData(app, combinedOutput, markNonce) } }); // serving from now on
           else if (rolledBack || keptUnhealthy) await this.clearServingFingerprint(tx, app.id, recreate || keptUnhealthy ? { originPull: originPullTag(originPullOf(spec)) } : undefined); // the previous version runs again, with today's settings: no recorded spec describes it
       });
       // Post-deploy hook (classic path only): run the user command inside the now-live container. Issued as a
@@ -3722,14 +3752,15 @@ export class ApplicationsService {
         this.deployLogs.finish(app.id, { status: "FAILED", exitCode: -1, deploymentId: dep.id });
         await this.audit.log({ actor, action: "app.deploy.cancel", target: app.id });
       } else {
-        const failure = this.failureOf(app.id, false, e instanceof Error ? e.message : "", markNonce);
+        const thrown = e instanceof Error ? e.message : "failed";
+        const failure = mergeFailure(failureOfError(e), this.failureOf(app.id, false, thrown, markNonce, e instanceof BuildFailedError ? e.exitCode : null));
         await this.prisma.deployment.update({
           where: { id: dep.id },
           data: {
             status: "FAILED",
-            logs: withFailureNote(e instanceof Error ? e.message : "failed", failure, markNonce),
+            logs: withFailureNote(e instanceof BuildFailedError ? this.failedLog(app.id, false, thrown) : thrown, failure, markNonce),
             failureReason: failure.reason,
-            failureEvidence: failure.reason ? null : failure.evidence,
+            failureEvidence: failure.evidence,
             ...(e instanceof BuildFailedError ? { exitCode: e.exitCode } : {}),
             commitSha: cc?.sha ?? null,
             commitMessage: cc?.message ?? null,
@@ -3806,7 +3837,7 @@ export class ApplicationsService {
     }
     const { ok, rolledBack, keptUnhealthy } = decideDeployOutcome(result.exitCode, plan, this.rolloutStateOf(app.id, result.output));
     const cc = plan.gitSourced ? parseCommit(output) : null;
-    const failure = this.failureOf(app.id, ok, fullOutput, plan.markNonce); // read from the whole output, before it is cut for display
+    const failure = this.failureOf(app.id, ok, fullOutput, plan.markNonce, result.exitCode); // read from the whole output, before it is cut for display
     // One transaction under the app's lock: the CAS on the row, the app's status and the serving pointer change together.
     const settled = await this.underAppLock(app.id, async (tx) => {
       const { count } = await tx.deployment.updateMany({
@@ -3814,10 +3845,10 @@ export class ApplicationsService {
       data: {
         status: ok ? "SUCCESS" : "FAILED",
         kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-        logs: withKeptUnhealthyNote(withFailureNote(output, failure, plan.markNonce), keptUnhealthy),
+        logs: withKeptUnhealthyNote(withFailureNote(this.failedLog(app.id, ok, fullOutput), failure, plan.markNonce), keptUnhealthy),
         exitCode: result.exitCode,
         failureReason: failure.reason,
-        failureEvidence: failure.reason ? null : failure.evidence,
+        failureEvidence: failure.evidence,
         imageTag: ok && !plan.isCompose ? plan.runTag : null,
         registryImage: ok ? plan.registryRef : null,
         imageDigest: ok && !plan.isCompose ? (plan.swarm ? parseServiceImageDigest(output) : parseImageDigest(output)) : null,
@@ -3834,7 +3865,7 @@ export class ApplicationsService {
     // The main command always ran on the live server (swapAttempted), so — exactly like the live path — the app
     // reflects the verdict: ok or rolled back → RUNNING, else FAILED.
       await tx.application.update({ where: { id: app.id }, data: { status: ok || rolledBack || keptUnhealthy ? AppStatus.RUNNING : AppStatus.FAILED } });
-      if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...(plan.originLockRanges !== undefined ? { originLockRanges: plan.originLockRanges } : {}) } });
+      if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...(plan.originLockRanges !== undefined ? { originLockRanges: plan.originLockRanges } : {}), ...this.healthAnswerData(app, fullOutput, plan.markNonce) } });
       else if (rolledBack || keptUnhealthy) await this.clearServingFingerprint(tx, app.id, plan.recreate || keptUnhealthy ? { originPull: plan.originPull } : undefined);
       return true;
     });
@@ -3875,7 +3906,7 @@ export class ApplicationsService {
         ...(seen.phase !== undefined ? { phase: seen.phase } : {}),
         ...(seen.heartbeatAt !== undefined ? { heartbeatAt: seen.heartbeatAt } : {}),
       },
-      data: { status: "FAILED", exitCode: -1, logs: `${INTERRUPTED_DEPLOY_NOTE}\n${detail}`, ownerId: null, phase: null },
+      data: { status: "FAILED", exitCode: -1, failureReason: "interrupted", logs: `${INTERRUPTED_DEPLOY_NOTE}\n${detail}`, ownerId: null, phase: null },
     });
     if (count !== 1) return false;
     this.cancelRequested.delete(dep.id);
@@ -4096,7 +4127,7 @@ export class ApplicationsService {
         where: { id: app.id },
         data: { status: ok ? AppStatus.RUNNING : refusedImageGone ? app.status : AppStatus.FAILED, ...(ok ? { ...this.carryRecordAfter(app, dep, spec), ...originLockRecordAfter(app, spec) } : {}) },
       });
-        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // a rollback is serving from its end
+        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...healthAnswerRecord(null, !!app.healthSilentAt) } }); // a rollback is serving from its end
       });
       this.deployLogs.finish(app.id, {
         status: ok ? "SUCCESS" : "FAILED",
@@ -4189,7 +4220,7 @@ export class ApplicationsService {
         },
       });
       await tx.application.update({ where: { id: app.id }, data: { status: ok ? AppStatus.RUNNING : AppStatus.FAILED } });
-        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } });
+        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...healthAnswerRecord(null, !!app.healthSilentAt) } });
       });
       this.deployLogs.finish(app.id, { status: ok ? "SUCCESS" : "FAILED", exitCode: sd.exitCode, deploymentId: dep.id });
       this.notifyDeploy(app, dep, ok ? "deploy_success" : "deploy_failed").catch(() => {});
@@ -4619,6 +4650,38 @@ export class ApplicationsService {
     };
   }
 
+  /** What the failure box needs about a FAILED deployment besides its log: which version serves now and what can be put back (deployment-failure.ts). */
+  async deploymentFailureFacts(userId: string, id: string, depId: string) {
+    const app = await this.requireWrite(userId, id);
+    const d = await this.prisma.deployment.findFirst({ where: { id: depId, appId: id } });
+    if (!d) throw new NotFoundException("deployment not found");
+    if (d.status !== "FAILED") throw new ConflictException("this deployment did not fail");
+    const finishedAt = finishedAtOf(d);
+    const [containers, polled, newer, earlier] = await Promise.all([
+      this.liveContainers(app),
+      this.prisma.containerState.findFirst({ where: { serverId: app.serverId, updatedAt: { gt: finishedAt ?? d.startedAt ?? d.createdAt } }, select: { containerName: true } }),
+      this.prisma.deployment.findFirst({ where: { appId: id, status: "SUCCESS", createdAt: { gt: d.createdAt } }, select: { id: true } }),
+      this.prisma.deployment.findMany({
+        where: { appId: id, status: "SUCCESS", createdAt: { lt: d.createdAt } },
+        orderBy: { createdAt: "desc" },
+        take: 20,
+        select: { id: true, status: true, commitSha: true, createdAt: true, imageTag: true, registryImage: true, imageDigest: true, runServerId: true, configSnapshot: true },
+      }),
+    ]);
+    const serving = servingNow(
+      {
+        deploy: { kind: d.kind, exitCode: d.exitCode, startedAt: d.startedAt, createdAt: d.createdAt, finishedAt, rollout: parseRolloutState(d.logs) },
+        containers,
+        polledSince: !!polled && !app.clusterId, // a cluster's tasks can be on any node, so nothing here is not proof that nothing runs
+        newer: !!newer,
+        earlier: earlier.length > 0,
+        online: !!app.clusterId || this.agentWs.isOnline(app.serverId),
+      },
+      Date.now(),
+    );
+    return { row: d, serving, ...rollbackChoice(earlier, serving, { isCompose: app.source === "COMPOSE", serverId: app.serverId, hasRegistry: !!app.registryId }) };
+  }
+
   /** AI-powered diagnosis of a deployment's logs (opt-in; writer-only). */
   async analyzeDeployment(userId: string, appId: string, depId: string): Promise<{ analysis: string }> {
     const app = await this.requireWrite(userId, appId, "apps:deploy");
@@ -4721,7 +4784,14 @@ export class ApplicationsService {
    * from before the store, or an app with no output since).
    */
   async appLogHistory(userId: string, id: string, query: LogHistoryQuery, opts: { mask?: boolean } = {}): Promise<{ output: string; stored: boolean }> {
+    const { output, stored } = await this.storedLogs(userId, id, query, opts);
+    return { output, stored };
+  }
+
+  /** {@link appLogHistory} with what else the server said: the containers it keeps lines of, its oldest day, whether more lines matched. */
+  async storedLogs(userId: string, id: string, query: LogHistoryQuery, opts: { mask?: boolean } = {}): Promise<LogHistoryAnswer> {
     const app = await this.requireWrite(userId, id);
+    if (query.container && !isStoredContainer(query.container)) throw new BadRequestException("bad container name");
     const hide = opts.mask ? await this.logSecretValues(app) : null;
     if (app.clusterId) throw new BadRequestException("stored logs are kept per server; a swarm app's replicas are not collected yet");
     // A masked caller's text filter must see what the caller sees. The agent still narrows the window by `q` on the RAW lines (so the
@@ -4733,18 +4803,73 @@ export class ApplicationsService {
     // The agent always returns its full quota of raw matches here, not the caller's `limit`: lines that match only inside a secret must not
     // take the places of visible matches (with `limit=1` an empty answer would say the guess is in the secret). The caller's limit is applied
     // below, after masking.
-    const asked = filterAfterMask ? { ...query, limit: LOG_HISTORY_MAX_LINES } : query;
-    const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, asked), "deploy", 60_000);
+    // A text copied off the screen may have a hidden value's dots in it; the server's lines have the value there, so its longest other part
+    // is sent.
+    const narrow = wanted.text.split(/•+/).reduce((a, b) => (b.length > a.length ? b : a));
+    const asked = filterAfterMask ? { ...query, q: narrow, limit: LOG_HISTORY_MAX_LINES } : query;
+    const read = async (page: LogHistoryQuery) => {
+      const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, page), "deploy", 60_000);
+      if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
+      return parseLogHistory(r.output);
+    };
+    const answer = await read(asked);
+    if (!answer.stored) return { ...answer, output: "" };
+    if (!filterAfterMask) return { ...answer, output: masked(answer.output, hide).slice(-262144) };
+    // Lines that match only inside a secret fill the server's answer too. The older ones are read until there are enough visible matches or
+    // no lines left, so they never take the place of a visible match, and never show in `more`. After that many answers full of them the
+    // rest is left unread. The answer does not say so (it would tell that the text is in a hidden value); the API's description says it for
+    // every masked search alike.
+    const lines: string[] = [];
+    const deadline = Date.now() + MASKED_SEARCH_MS;
+    let before: string | null = null;
+    for (let page = answer, n = 1; ; n++) {
+      // an output the agent cut: its marker and the half line before it are dropped (a cut secret cannot be masked, and the marker says
+      // nothing the caller may know)
+      const cut = page.output.lastIndexOf("\n…(truncated)");
+      const whole = cut >= 0 ? page.output.slice(0, page.output.lastIndexOf("\n", cut - 1) + 1) : page.output;
+      lines.unshift(...masked(whole, hide).split("\n").filter((l) => l.includes(wanted.text)));
+      const oldest = whole.slice(0, Math.max(0, whole.indexOf(" ")));
+      if (!page.more || lines.length > wanted.limit || !isLogTime(oldest) || (before !== null && oldest >= before) || n >= MASKED_SEARCH_PAGES || Date.now() > deadline) break;
+      before = oldest;
+      page = await read({ ...asked, before });
+    }
+    // the newest whole lines that fit
+    let from = lines.length;
+    for (let size = 0; from > 0 && lines.length - from < wanted.limit; from--) if ((size += lines[from - 1].length + 1) > MASKED_SEARCH_CHARS) break;
+    return { ...answer, more: from > 0, output: lines.slice(from).map((l) => `${l}\n`).join("") };
+  }
+
+  /** The stored lines around the one written at `at` (a time exactly as a stored line has it), and that line's place among them. */
+  async storedLogContext(userId: string, id: string, at: string, container: string | undefined, opts: { mask?: boolean } = {}): Promise<{ lines: string[]; match: number | null }> {
+    const app = await this.requireWrite(userId, id);
+    if (container && !isStoredContainer(container)) throw new BadRequestException("bad container name");
+    const hide = opts.mask ? await this.logSecretValues(app) : null;
+    if (app.clusterId) throw new BadRequestException("stored logs are kept per server; a swarm app's replicas are not collected yet");
+    const r = await this.agentWs.sendCommand(app.serverId, buildLogContextScript(app.id, at, container), "deploy", 60_000);
     if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
-    if (r.output.includes("TUGRA_LOGSTORE_EMPTY")) return { output: "", stored: false };
-    if (!filterAfterMask) return { output: masked(r.output, hide).slice(-262144), stored: true };
-    // an output the agent cut: its marker and the half line before it are dropped (a cut secret cannot be masked, and the marker says
-    // nothing the caller may know)
-    const cut = r.output.lastIndexOf("\n…(truncated)");
-    const whole = cut >= 0 ? r.output.slice(0, r.output.lastIndexOf("\n", cut - 1) + 1) : r.output;
-    const lines = masked(whole, hide).split("\n").filter((l) => l.includes(wanted.text));
-    const kept = lines.slice(-wanted.limit);
-    return { output: (kept.length ? `${kept.join("\n")}\n` : "").slice(-262144), stored: true };
+    const answer = parseLogHistory(r.output);
+    const text = masked(answer.output, hide).replace(/\n$/, "");
+    const lines = text ? text.split("\n") : [];
+    return { lines, match: answer.at !== null && answer.at < lines.length ? answer.at : null };
+  }
+
+  /** What a log search needs to know of the app's deployments (writer-only, like the logs): newest first, without their logs. */
+  async logSearchFacts(userId: string, id: string) {
+    const app = await this.requireWrite(userId, id);
+    const rows = await this.prisma.deployment.findMany({
+      where: { appId: id },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+      select: { id: true, status: true, kind: true, createdAt: true, startedAt: true, buildFinishedAt: true, liveAt: true, durationMs: true, failureReason: true, commitSha: true, commitMessage: true },
+    });
+    return { rows, builds: app.source === "GIT" };
+  }
+
+  /** The build and deploy logs of these deployments of the app. */
+  async deploymentLogTexts(userId: string, id: string, depIds: readonly string[]): Promise<Map<string, string>> {
+    await this.requireWrite(userId, id);
+    const rows = await this.prisma.deployment.findMany({ where: { appId: id, id: { in: [...depIds] } }, select: { id: true, logs: true } });
+    return new Map(rows.map((r) => [r.id, r.logs ?? ""]));
   }
 
   /**
@@ -6231,6 +6356,15 @@ export class ApplicationsService {
     return (soakRetries(soak) * (soak.intervalSec + probeSec) + 30) * 1000;
   }
 
+  /** An app that may go live without an answer used to pass at the first attempt; it now waits for the whole gate, which must not cost it
+   *  the deploy timeout its owner chose. 0 for every other app. */
+  private silentGateBudgetMs(spec: AppSpec): number {
+    const probe = resolveHealthProbe(spec);
+    if (probe.kind !== "httpExternal" || !probe.silentAllowed) return 0;
+    const gate = resolveHealthGate(spec);
+    return (gate.startPeriodSec + gate.retries * (gate.intervalSec + (probe.timeoutSec ?? 5) + 1)) * 1000;
+  }
+
   async setLimits(userId: string, id: string, limits: SetLimitsInput): Promise<void> {
     const app = await this.requireMutate(userId, id);
     const cpuset = limits.cpusetCpus === undefined ? undefined : limits.cpusetCpus || null; // "" (cleared) → null
@@ -6290,10 +6424,17 @@ export class ApplicationsService {
       interval?: number | null; timeout?: number | null; retries?: number | null; startPeriod?: number | null; expectedStatus?: number | null;
     },
   ): Promise<void> {
-    await this.requireMutate(userId, id);
+    const app = await this.requireMutate(userId, id);
+    // An HTTP check that is turned on now is a new check, so it is strict; a check that is no longer HTTP has nothing to warn about.
+    const next = hc.type === undefined ? resolveHealthCheckType(app) : resolveHealthCheckType({ ...app, healthCheckType: hc.type, healthCmd: hc.type === null ? null : app.healthCmd });
+    const silent = {
+      ...(app.healthSilentAllowed && next === "HTTP" && resolveHealthCheckType(app) !== "HTTP" ? { healthSilentAllowed: false } : {}),
+      ...(app.healthSilentAt && next !== "HTTP" ? { healthSilentAt: null } : {}),
+    };
     await this.prisma.application.update({
       where: { id },
       data: {
+        ...silent,
         // Every field is undefined-means-keep (null clears to auto/default), so an API/MCP caller that
         // sends only e.g. {interval} no longer silently wipes the type/path/port. The web card always
         // sends the full object, so its behaviour is unchanged.
@@ -7701,6 +7842,7 @@ export class ApplicationsService {
       healthRetries: app.healthRetries,
       healthStartPeriod: app.healthStartPeriod,
       healthExpectedStatus: app.healthExpectedStatus,
+      ...(app.healthSilentAllowed ? { healthSilentAllowed: true } : {}),
       memoryMb: app.memoryMb,
       cpus: app.cpus,
       reserveMemoryMb: app.reserveMemoryMb,
@@ -7948,18 +8090,23 @@ export class ApplicationsService {
   private async loadHealth(app: Application): Promise<AppContainerHealth> {
     const checkType = resolveHealthCheckType(app);
     try {
-      const serverIds = app.clusterId
-        ? (await this.prisma.server.findMany({ where: { clusterId: app.clusterId }, select: { id: true } })).map((s) => s.id)
-        : [app.serverId];
-      const project = app.source === "COMPOSE" ? composeProject(app) : undefined;
-      const rows = await this.prisma.containerState.findMany({
-        where: { serverId: { in: serverIds }, OR: this.containerNameFilter(app, { withRollout: false }) },
-        select: { status: true, health: true, updatedAt: true, ...(project ? { containerName: true, composeProject: true } : {}) },
-      });
-      return reduceHealth(project ? rows.filter((r) => memberOf(app.id, !!app.clusterId, r.containerName, r.composeProject, project)) : rows, checkType, Date.now());
+      return reduceHealth(await this.liveContainers(app), checkType, Date.now());
     } catch {
       return UNKNOWN_HEALTH(checkType);
     }
+  }
+
+  /** The app's live containers (never a rollout's or a kept previous one) as the health poll last saw them. */
+  private async liveContainers(app: Application) {
+    const serverIds = app.clusterId
+      ? (await this.prisma.server.findMany({ where: { clusterId: app.clusterId }, select: { id: true } })).map((s) => s.id)
+      : [app.serverId];
+    const project = app.source === "COMPOSE" ? composeProject(app) : undefined;
+    const rows = await this.prisma.containerState.findMany({
+      where: { serverId: { in: serverIds }, OR: this.containerNameFilter(app, { withRollout: false }) },
+      select: { status: true, health: true, updatedAt: true, startedAt: true, ...(project ? { containerName: true, composeProject: true } : {}) },
+    });
+    return project ? rows.filter((r) => memberOf(app.id, !!app.clusterId, r.containerName, r.composeProject, project)) : rows;
   }
 
   /** Batched health for list views: one ContainerState query for every app (no N+1) plus one server lookup only
@@ -8126,6 +8273,7 @@ export class ApplicationsService {
       healthRetries: app.healthRetries,
       healthStartPeriod: app.healthStartPeriod,
       healthExpectedStatus: app.healthExpectedStatus,
+      healthSilentAt: app.healthSilentAt ?? null,
       memoryMb: app.memoryMb,
       cpus: app.cpus,
       reserveMemoryMb: app.reserveMemoryMb,

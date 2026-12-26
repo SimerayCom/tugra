@@ -49,10 +49,9 @@ const view = (d: DeploymentDetail, live: { lines: string; done: boolean } | null
         app={{ canWrite: false, gitUrl: null, move: null } as unknown as Parameters<typeof DeploymentDetailView>[0]["app"]}
         d={d}
         live={live}
-        pending={{ cancel: false, rollback: false, analyze: false }}
+        pending={{ cancel: false, rollback: false }}
         onCancel={vi.fn()}
         onRollback={vi.fn()}
-        onAnalyze={vi.fn()}
       />
     </I18nProvider>,
   );

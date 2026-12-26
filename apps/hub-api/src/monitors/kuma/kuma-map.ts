@@ -6,6 +6,7 @@ import {
   type CreateMonitorInput,
 } from "../dto";
 import { PING_HOST_RE } from "../checkers";
+import { MAX_JOB_SECONDS, MIN_EVERY_SEC, MIN_GRACE_SEC } from "../job-ping";
 import type { KumaMonitorRow, KumaNotificationRow } from "./kuma-model";
 
 /** A note about something that did not carry over exactly. The web app localizes it from `code`. */
@@ -15,6 +16,11 @@ export interface KumaWarning {
     | "cert_expiry" // certificate-expiry alerts are not imported
     | "auth_method" // an auth scheme other than basic (params.method)
     | "headers_dropped" // some headers were invalid or reserved (params.count)
+    | "push_address" // a push monitor gets a new ping address; the jobs still call Kuma's
+    | "push_every" // Kuma expected pings more often than Tugra can (params.seconds, params.used)
+    | "push_schedule" // when a ping is expected and how late it may be (params.every, params.grace, in seconds)
+    | "push_message" // the text sent with a ping is not kept
+    | "push_resend" // Kuma repeated the alert while the job was down
     | "webhook_format" // Tugra sends its own JSON payload, not Kuma's custom body
     | "ntfy_auth"; // ntfy username/password: only an access token is carried
   params?: Record<string, string | number>;
@@ -42,11 +48,13 @@ export type MonitorDraft = Pick<
   | "upsideDown"
   | "dnsRecordType"
   | "dnsServer"
+  | "everySec"
+  | "graceSec"
 >;
 
 export type MonitorMapping =
   | { ok: true; ref: string; draft: MonitorDraft; warnings: KumaWarning[]; channelRefs: string[] }
-  | { ok: false; ref: string; reason: "group" | "type" | "target" | "keyword" | "dns_type"; kumaType: string };
+  | { ok: false; ref: string; reason: "group" | "type" | "target" | "keyword" | "dns_type" | "push_inverted"; kumaType: string };
 
 const TYPE_MAP: Record<string, MonitorDraft["type"]> = {
   http: "HTTP",
@@ -90,8 +98,26 @@ function mapHeaders(raw: string | null): { headers: Record<string, string> | und
   return { headers: Object.keys(out).length ? out : undefined, dropped };
 }
 
+/**
+ * A Kuma "push" monitor waits for a job to call it, as a HEARTBEAT monitor does. Kuma calls it down when nothing came for one interval and
+ * then for each retry; that extra time is the grace time here. Its push token is not read: the import makes a new address.
+ */
+function mapPush(k: KumaMonitorRow): MonitorMapping {
+  // upside down, Kuma alerts when a ping DOES come: imported as a job it would alert for the opposite
+  if (k.upsideDown) return { ok: false, ref: k.id, reason: "push_inverted", kumaType: k.type };
+  const clamp = (sec: number, min: number) => Math.min(MAX_JOB_SECONDS, Math.max(min, Math.round(sec)));
+  const everySec = clamp(k.intervalSec, MIN_EVERY_SEC);
+  const graceSec = clamp(Math.max(0, k.maxRetries) * (k.retryIntervalSec ?? k.intervalSec), MIN_GRACE_SEC);
+  const warnings: KumaWarning[] = [{ code: "push_address" }];
+  if (everySec !== Math.round(k.intervalSec)) warnings.push({ code: "push_every", params: { seconds: Math.round(k.intervalSec), used: everySec } });
+  warnings.push({ code: "push_schedule", params: { every: everySec, grace: graceSec } }, { code: "push_message" });
+  if (k.resendInterval > 0) warnings.push({ code: "push_resend" });
+  return { ok: true, ref: k.id, draft: { name: k.name.slice(0, 200), type: "HEARTBEAT", everySec, graceSec, enabled: k.active }, warnings, channelRefs: k.notificationIds };
+}
+
 export function mapKumaMonitor(k: KumaMonitorRow): MonitorMapping {
   if (k.type === "group") return { ok: false, ref: k.id, reason: "group", kumaType: k.type };
+  if (k.type === "push") return mapPush(k);
   const type = TYPE_MAP[k.type];
   if (!type) return { ok: false, ref: k.id, reason: "type", kumaType: k.type };
 
