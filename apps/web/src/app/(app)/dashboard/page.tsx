@@ -30,6 +30,7 @@ import { CustomizePanel } from "../../../components/dashboard/customize-panel";
 import { ProjectsCard } from "../../../components/dashboard/projects-card";
 import { ServersCard } from "../../../components/dashboard/servers-card";
 import { BackupsCard, CertsCard, DeploysCard, DiskForecastCard, MigrationsCard, UpdatesCard, UptimeCard } from "../../../components/dashboard/insight-cards";
+import { useCan } from "../../../hooks/useCan";
 /** Window of the fleet trend (the shared useFleetTrend hook asks /fleet/metrics/trend for 30 minutes). */
 const TREND_MINUTES = 30;
 const EMPTY_METRICS: FleetLatestRow[] = []; // stable identity → keeps the memos below from re-running every render
@@ -64,6 +65,7 @@ function SlotPlaceholder({ height, text }: { height: number; text: string }) {
 export default function DashboardPage() {
   const t = useT();
   const { teamId } = useTeamScope();
+  const canAdd = useCan("apps:config");
   const { data: allServers = [], isLoading, isError: serversError, refetch: refetchServers } = useQuery({ queryKey: ["servers"], queryFn: () => api.listServers() });
   const { data: allProjects = [] } = useQuery({ queryKey: ["projects"], queryFn: () => api.listProjects() });
   const { data: allApps = [], isSuccess: appsLoaded } = useQuery({ queryKey: ["apps"], queryFn: () => api.listApps() });
@@ -319,7 +321,7 @@ export default function DashboardPage() {
           {resource("/databases", Database, t("dashboard.databases"), databases.length)}
           {resource("/servers", Server, t("dashboard.totalServers"), isLoading ? "…" : serversDown ? "—" : servers.length)}
         </div>
-        {noResources && (
+        {noResources && canAdd && (
           <Card style={{ marginTop: 14, padding: 16, display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
             <div style={{ flex: "1 1 220px", minWidth: 0 }}>
               <div style={{ fontSize: 14, fontWeight: 600 }}>{t("dashboard.ctaTitle")}</div>

@@ -13,6 +13,7 @@ import { ErrorState } from "../error-state";
 import { HostIcons } from "../host-icons";
 import { ListCard, ListRow } from "../list";
 import { DashCard, SeeAll } from "./dash-card";
+import { useCan } from "../../hooks/useCan";
 
 const serverColor = (s: ServerStatus) => (s === "ONLINE" ? "var(--c-g)" : s === "PENDING" ? "var(--c-am)" : "var(--c-r)");
 const logoBox: CSSProperties = {
@@ -24,6 +25,7 @@ const logoBox: CSSProperties = {
  *  name (never a leftover container id). */
 export function ServersCard({ rows, down, onRetry }: { rows: FleetRow[]; down: boolean; onRetry: () => void }) {
   const t = useT();
+  const canAdd = useCan("servers:manage");
   const sorted = sortServersProblemsFirst(rows);
   const { shown, total } = limitRows(sorted);
   return (
@@ -50,8 +52,8 @@ export function ServersCard({ rows, down, onRetry }: { rows: FleetRow[]; down: b
         {down ? (
           <ErrorState onRetry={onRetry} />
         ) : rows.length === 0 && (
-          <EmptyState icon={Server} title={t("dashboard.noServersTitle")} action={<Link href="/servers/new"><Btn>{t("dashboard.addServer")}</Btn></Link>}>
-            {t("dashboard.noServers")}
+          <EmptyState icon={Server} title={t("dashboard.noServersTitle")} action={canAdd && <Link href="/servers/new"><Btn>{t("dashboard.addServer")}</Btn></Link>}>
+            {canAdd ? t("dashboard.noServers") : t("screenStates.readOnly")}
           </EmptyState>
         )}
       </ListCard>

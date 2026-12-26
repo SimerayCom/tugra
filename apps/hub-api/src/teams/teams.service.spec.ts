@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { Role } from "@prisma/client";
 import { ConfigService } from "@nestjs/config";
+import { TEAM_PERMISSIONS } from "@tugra/shared";
 import { TeamsService } from "./teams.service";
 import { onTerminalAccessChange } from "../agent-gateway/terminal.gateway.access";
 import { PrismaService } from "../prisma/prisma.service";
@@ -181,7 +182,7 @@ describe("TeamsService.get", () => {
     const prisma = { team: { findUnique: jest.fn().mockResolvedValue(teamRow) }, membership: { findUnique: jest.fn().mockResolvedValue({ teamRole: null }) } } as unknown as PrismaService;
     const access = { teamRole: jest.fn().mockResolvedValue(Role.ADMIN) } as unknown as TeamAccessService;
     const view = await make(prisma, access).get("u1", "t1");
-    expect(view).toEqual({ id: "t1", name: "Shop", role: Role.ADMIN, memberCount: 3, iconUpdatedAt: null, color: null, clientAccess: null });
+    expect(view).toEqual({ id: "t1", name: "Shop", role: Role.ADMIN, memberCount: 3, iconUpdatedAt: null, color: null, clientAccess: null, permissions: [...TEAM_PERMISSIONS] });
   });
 
   it("tells a Client what the portal role grants", async () => {
@@ -190,7 +191,9 @@ describe("TeamsService.get", () => {
       membership: { findUnique: jest.fn().mockResolvedValue({ teamRole: { portal: true, permissions: ["apps:deploy"] } }) },
     } as unknown as PrismaService;
     const access = { teamRole: jest.fn().mockResolvedValue(Role.VIEWER) } as unknown as TeamAccessService;
-    expect((await make(prisma, access).get("u1", "t1")).clientAccess).toBe("deploy");
+    const view = await make(prisma, access).get("u1", "t1");
+    expect(view.clientAccess).toBe("deploy");
+    expect(view.permissions).toEqual(["apps:deploy"]);
   });
 
   it("throws NotFound when the team does not exist", async () => {

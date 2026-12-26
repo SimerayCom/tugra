@@ -29,6 +29,7 @@ const SAMPLE: BackupHealth = {
   volumes: [vol("data"), vol("files", { state: "problem", problems: ["no_schedule"] }), vol("cache", { state: "excluded" })],
 };
 let client: QueryClient;
+const tick = () => new Promise((r) => setTimeout(r, 5)); // the query library tells the page about a change in a timer
 const show = (data: BackupHealth | Error, ui: React.ReactNode = <BackupHealthPage />) => {
   const read = vi.spyOn(api, "getBackupHealth").mockImplementation(async () => { if (data instanceof Error) throw data; return data; });
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -125,12 +126,33 @@ describe("backup health", () => {
     const details = screen.getByText("502 from the hub").closest("details")!;
     expect(details.open).toBe(false);
     details.open = true;
-    await act(() => client.refetchQueries({ queryKey: ["backupHealth"] })); // the page asks again by itself
-    expect(screen.getByText("502 from the hub").closest("details")).toBe(details); // the same one, not drawn anew
-    read.mockResolvedValue(SAMPLE);
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    // the page asks again by itself: while the answer is on its way the message stays, the same one and not drawn anew
+    let answer!: { ok: (d: BackupHealth) => void; fail: (e: Error) => void };
+    const ask = () => read.mockImplementationOnce(() => new Promise<BackupHealth>((ok, fail) => { answer = { ok, fail }; }));
+    ask();
+    await act(async () => { void client.refetchQueries({ queryKey: ["backupHealth"] }); await tick(); });
+    expect(client.isFetching()).toBe(1);
+    expect(screen.getByText("502 from the hub").closest("details")).toBe(details);
+    await act(async () => { answer.fail(new Error("502 from the hub")); await tick(); });
+    expect(screen.getByText("502 from the hub").closest("details")).toBe(details);
+    // the person asks again: that shows as work, and a second failure is said again
+    ask();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); await tick(); });
+    expect(screen.queryByText("The backups could not be read.")).toBeNull();
+    await act(async () => { answer.fail(new Error("503 from the hub")); await tick(); });
+    expect(screen.getByText("503 from the hub")).toBeInTheDocument();
+    ask();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); await tick(); });
+    await act(async () => { answer.ok(SAMPLE); await tick(); });
     await list();
     expect(screen.queryByText(/could not be refreshed/)).toBeNull();
+  });
+
+  it("who may not add a database is not offered one", async () => {
+    vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "t1", name: "Core", role: "VIEWER", permissions: ["backups"] }]);
+    show({ databases: [], volumes: [] });
+    expect(await screen.findByText("No databases yet.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("link", { name: /New database/i })).toBeNull());
   });
 
   it("a database with only a base backup is not sent to a test that would be refused", async () => {

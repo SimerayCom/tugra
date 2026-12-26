@@ -260,6 +260,70 @@ describe("BackupRunnerService — persisted run outcome", () => {
   });
 });
 
+describe("BackupRunnerService.prune — what a restore still needs", () => {
+  const T0 = Date.parse("2026-12-01T00:00:00Z");
+  const at = (h: number) => new Date(T0 + h * 3_600_000);
+  type Row = { status: string; kind: string; backupId: string | null; createdAt: Date };
+  /** Backups taken at the given hours, newest first, and the restores the database remembers. */
+  function setup(hours: number[], restores: Row[], reading: () => string[] = () => []) {
+    const rows = hours.map((h) => ({ id: `b${h}`, filename: `f${h}`, destinationId: null, sizeBytes: 1n, createdAt: at(h), completedAt: at(h) }));
+    const removed: string[] = [];
+    const prisma = {
+      backup: { findMany: jest.fn().mockResolvedValue(rows), delete: jest.fn(async ({ where }: { where: { id: string } }) => void removed.push(where.id)) },
+      restore: {
+        findFirst: jest.fn(async ({ where }: { where: { kind: { in: string[] } } }) => restores.filter((r) => r.status === "SUCCESS" && where.kind.in.includes(r.kind)).sort((a, b) => +b.createdAt - +a.createdAt)[0] ?? null),
+        findMany: jest.fn(async ({ where }: { where: { kind: { in: string[] }; createdAt?: { gt: Date } } }) =>
+          restores.filter((r) => r.status !== "SUCCESS" && where.kind.in.includes(r.kind) && (!where.createdAt || r.createdAt > where.createdAt.gt)).sort((a, b) => +a.createdAt - +b.createdAt)),
+        count: jest.fn(async ({ where }: { where: { backupId: string } }) => reading().filter((id) => id === where.backupId).length),
+      },
+    } as unknown as PrismaService;
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+    const svc = new BackupRunnerService(prisma, { log: jest.fn() } as unknown as AuditService, {} as unknown as CryptoService, { sendCommand } as unknown as AgentWsServer, {} as unknown as NotificationsService, noAlerts(), noDbs());
+    const prune = async (keep = 1) => {
+      await svc.prune({ id: "db1", serverId: "s1", backupRetention: keep } as never);
+      return removed.splice(0).sort();
+    };
+    return { prune, sendCommand, svc };
+  }
+  const restore = (h: number, status: string, backupId: string | null = null, kind = "RESTORE"): Row => ({ status, kind, backupId, createdAt: at(h) });
+
+  it.each(["RUNNING", "FAILED"])("a restore that is %s: the backup it uses and the newest one from before it stay, whatever was backed up since", async (status) => {
+    // b4 and b5 were taken from a database that is half filled
+    const { prune, sendCommand } = setup([5, 4, 3, 2, 1], [restore(3.5, status, "b1")]);
+    expect(await prune()).toEqual(["b2", "b4"]);
+    expect(sendCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it("an import that failed names no backup: the newest one from before it stays", async () => {
+    expect(await setup([5, 4, 3], [restore(3.5, "FAILED", null, "IMPORT_URL")]).prune()).toEqual(["b4"]);
+  });
+
+  it("a second try that failed too does not make a backup from in between the good one", async () => {
+    expect(await setup([5, 4, 3, 2], [restore(3.5, "FAILED", "b3"), restore(4.5, "FAILED", "b3")]).prune()).toEqual(["b2", "b4"]);
+  });
+
+  it("once a restore succeeds the limit counts again", async () => {
+    expect(await setup([5, 4, 3], [restore(3.5, "FAILED", "b3"), restore(4.5, "SUCCESS", "b3")]).prune()).toEqual(["b3", "b4"]);
+  });
+
+  it("a restore test that failed changed nothing in the database and holds nothing", async () => {
+    expect(await setup([5, 4, 3], [restore(3.5, "FAILED", "b3", "VERIFY")]).prune()).toEqual(["b3", "b4"]);
+  });
+
+  it("a backup another restore or a test is reading stays, also when that begins while the others are being removed", async () => {
+    let reading: string[] = [];
+    const { prune, sendCommand } = setup([5, 4, 3], [], () => reading);
+    sendCommand.mockImplementation(async () => {
+      reading = ["b3"];
+      return { exitCode: 0, output: "" };
+    });
+    expect(await prune()).toEqual(["b4"]);
+  });
+});
+
+/** No restore ran into this database, and none reads one of its backups. */
+const noRestores = () => ({ findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) });
+
 describe("BackupRunnerService.prune — per-backup destination", () => {
   it("deletes each stale backup from its OWN destination", async () => {
     const rows = [
@@ -270,6 +334,7 @@ describe("BackupRunnerService.prune — per-backup destination", () => {
     const del = jest.fn().mockResolvedValue({});
     const prisma = {
       backup: { findMany: jest.fn().mockResolvedValue(rows), delete: del },
+      restore: noRestores(),
       backupDestination: { findUnique: jest.fn().mockResolvedValue(null) }, // → LOCAL
     } as unknown as PrismaService;
     const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
@@ -310,6 +375,7 @@ describe("BackupRunnerService.prune — per-backup destination", () => {
     const del = jest.fn().mockResolvedValue({});
     const prisma = {
       backup: { findMany: jest.fn().mockResolvedValue(rows), delete: del },
+      restore: noRestores(),
       backupDestination: { findUnique: jest.fn().mockResolvedValue(null) },
     } as unknown as PrismaService;
     const svc = new BackupRunnerService(
@@ -341,6 +407,7 @@ describe("BackupRunnerService.prune — per-backup destination", () => {
     const del = jest.fn().mockResolvedValue({});
     const prisma = {
       backup: { findMany: jest.fn().mockResolvedValue(rows), delete: del },
+      restore: noRestores(),
       backupDestination: { findUnique: jest.fn().mockResolvedValue(null) },
     } as unknown as PrismaService;
     const svc = new BackupRunnerService(

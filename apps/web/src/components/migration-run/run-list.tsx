@@ -21,6 +21,7 @@ import { MeterBar } from "../meter-bar";
 import { SkeletonTable } from "../skeleton";
 import type { MigrationRunSummary } from "../../lib/types";
 import { ModeBadges, RunStatusPill } from "./badges";
+import { useCan } from "../../hooks/useCan";
 
 function RunRow({ r, index, onOpen }: { r: MigrationRunSummary; index: number; onOpen: () => void }) {
   const t = useT();
@@ -53,6 +54,7 @@ function RunRow({ r, index, onOpen }: { r: MigrationRunSummary; index: number; o
  *  finished and cancelled moves are one tab away (with their count), so a list of old attempts never buries the one that matters. */
 export function RunList() {
   const t = useT();
+  const canAdd = useCan("apps:config");
   const router = useRouter();
   const { teamId } = useTeamScope();
   const teamsQ = useQuery({ queryKey: ["teams"], queryFn: () => api.listTeams(), retry: false });
@@ -104,8 +106,8 @@ export function RunList() {
       {data && (
         <ListCard>
           {shownRuns.length === 0 ? (
-            <EmptyState icon={Route} title={t(scoped.length === 0 ? "migrationRun.list.emptyTitle" : "migrationRun.list.emptyFilterTitle")} action={scoped.length === 0 ? <LinkBtn href="/import">{t("migrationRun.new")}</LinkBtn> : undefined}>
-              {t(scoped.length === 0 ? "migrationRun.list.empty" : "migrationRun.list.emptyFilter")}
+            <EmptyState icon={Route} title={t(scoped.length === 0 ? "migrationRun.list.emptyTitle" : "migrationRun.list.emptyFilterTitle")} action={scoped.length === 0 && canAdd ? <LinkBtn href="/import">{t("migrationRun.new")}</LinkBtn> : undefined}>
+              {t(scoped.length > 0 ? "migrationRun.list.emptyFilter" : canAdd ? "migrationRun.list.empty" : "screenStates.readOnly")}
             </EmptyState>
           ) : (
             shownRuns.map((r, i) => <RunRow key={r.id} r={r} index={i} onOpen={() => router.push(`/import/runs/${r.id}`)} />)

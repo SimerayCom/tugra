@@ -10,7 +10,7 @@
     "down": "{n} çalışmıyor",
     "failed": "{n} başarısız",
     "at_risk": "{n} risk altında",
-    "heads_up": "{n} bilginize"
+    "heads_up": "{n} bilgilendirme"
   },
   "allGood": "Dikkat gerektiren bir şey yok.",
   "allGoodElse": "Dikkat gerektiren başka bir şey yok.",

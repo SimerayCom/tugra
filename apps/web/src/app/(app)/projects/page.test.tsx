@@ -71,6 +71,15 @@ describe("projects page: team context and first run", () => {
     await vi.waitFor(() => expect(create).toHaveBeenCalledWith("t1", "Acme"));
   });
 
+  it("who may only look is offered no project to create and no import", async () => {
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "t1", name: "Acme", role: "VIEWER", permissions: [] }]);
+    renderPage();
+    expect(await screen.findByText(/Your role can view this but not change it/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Import" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Create/ })).toBeNull();
+  });
+
   it("an empty team that is scoped on a multi-team account gets the first-project call, not a dead end", async () => {
     localStorage.setItem("tugra.teamScope", "t2");
     vi.spyOn(api, "listProjects").mockResolvedValue([proj("p1", "Shop", "2026-01-01T00:00:00Z", 1)]);

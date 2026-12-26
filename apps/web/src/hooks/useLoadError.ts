@@ -12,7 +12,8 @@ export function useLoadError(q: Query): { error: unknown; retry: () => void } {
   const [kept, setKept] = useState<{ error: unknown; at: number } | null>(null);
   const [askedAfter, setAskedAfter] = useState(0);
   if (q.error && kept?.at !== q.errorUpdatedAt) setKept({ error: q.error, at: q.errorUpdatedAt });
-  const failed = q.data === undefined && q.errorUpdatedAt !== askedAfter;
+  // never failed = nothing to say, also when the page moved on to another question that has no answer yet
+  const failed = q.data === undefined && q.errorUpdatedAt > 0 && q.errorUpdatedAt !== askedAfter;
   return {
     error: failed ? (q.error ?? kept?.error ?? null) : null,
     retry: () => {

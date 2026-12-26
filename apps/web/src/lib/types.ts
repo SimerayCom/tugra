@@ -23,6 +23,8 @@ export interface Team {
   color?: string | null;
   /** Set when the caller is a Client of this team (customer portal): view only, or view + deploy. */
   clientAccess?: ClientAccess | null;
+  /** What the caller may do with this team's resources (a custom role grants more or less than `role` says). Absent from an older hub. */
+  permissions?: TeamPermission[];
 }
 
 /** Customer-portal access level of a Client member. */

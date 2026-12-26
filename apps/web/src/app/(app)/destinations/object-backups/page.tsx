@@ -10,9 +10,11 @@ import { PageHeader } from "../../../../components/page-header";
 import { PolicyCard } from "../../../../components/object-backups/policy-card";
 import { isRunning } from "../../../../lib/object-backup";
 import type { ObkPolicyView } from "../../../../lib/types";
+import { useCan } from "../../../../hooks/useCan";
 
 export default function ObjectBackupsPage() {
   const t = useT();
+  const canAdd = useCan("backups");
   const { data = [], isLoading, isError, refetch } = useQuery({
     queryKey: ["object-backups"],
     queryFn: () => api.listObjectBackups(),
@@ -20,7 +22,7 @@ export default function ObjectBackupsPage() {
   });
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 980 }}>
-      <PageHeader breadcrumb={[{ label: t("destinations.title"), href: "/destinations" }, { label: t("objectBackups.title") }]} title={t("objectBackups.title")} actions={<LinkBtn href="/destinations/object-backups/new">{t("objectBackups.new")}</LinkBtn>} />
+      <PageHeader breadcrumb={[{ label: t("destinations.title"), href: "/destinations" }, { label: t("objectBackups.title") }]} title={t("objectBackups.title")} actions={canAdd && <LinkBtn href="/destinations/object-backups/new">{t("objectBackups.new")}</LinkBtn>} />
       <p style={{ fontSize: 13, color: "var(--c-tx3)", margin: "-8px 0 18px", maxWidth: 720, lineHeight: 1.5 }}>{t("objectBackups.subtitle")}</p>
       {isError && data.length === 0 ? (
         <ErrorState onRetry={() => refetch()} />
@@ -28,8 +30,8 @@ export default function ObjectBackupsPage() {
         <Spinner />
       ) : data.length === 0 ? (
         <Card>
-          <EmptyState icon={HardDriveUpload} title={t("objectBackups.title")} action={<LinkBtn href="/destinations/object-backups/new">{t("objectBackups.new")}</LinkBtn>}>
-            {t("objectBackups.list.empty")}
+          <EmptyState icon={HardDriveUpload} title={t("objectBackups.title")} action={canAdd && <LinkBtn href="/destinations/object-backups/new">{t("objectBackups.new")}</LinkBtn>}>
+            {canAdd ? t("objectBackups.list.empty") : t("screenStates.readOnly")}
           </EmptyState>
         </Card>
       ) : (

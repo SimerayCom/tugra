@@ -23,6 +23,7 @@ import type { ServerView } from "../../../lib/types";
 import { HelpLink } from "../../../components/help-link";
 import { useOptionalConfirm } from "../../../components/confirm";
 import { heldFromError, heldSummary, inFlightLines } from "../../../lib/in-flight";
+import { useCan } from "../../../hooks/useCan";
 
 export default function ServersPage() {
   // useSearchParams needs a Suspense boundary for the static prerender.
@@ -37,6 +38,7 @@ function ServersPageInner() {
   const t = useT();
   const sp = useSearchParams();
   const { teamId } = useTeamScope();
+  const canAdd = useCan("servers:manage");
   const { data: servers, isLoading, isError, refetch } = useQuery({
     queryKey: ["servers"],
     queryFn: () => api.listServers(),
@@ -100,9 +102,7 @@ function ServersPageInner() {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }}>
         <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>{t("servers.title")}</h1>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Link href="/servers/new">
-            <Btn>{t("servers.add")}</Btn>
-          </Link>
+          {canAdd && <Link href="/servers/new"><Btn>{t("servers.add")}</Btn></Link>}
           <HelpLink guide="add-a-server" />
         </div>
       </div>
@@ -114,6 +114,7 @@ function ServersPageInner() {
           <SavedViewsBar status={status} tags={selectedTags} onApply={(v) => { setStatus(v.status); setSelectedTags(v.tags); }} />
           <TagFilter all={allTags} selected={selectedTags} onChange={setSelectedTags} />
           <ServerTable
+            canAdd={canAdd}
             servers={visible}
             teams={teams}
             scope={scopeName ? { teamName: scopeName, allCount: servers.length } : null}

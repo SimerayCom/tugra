@@ -47,6 +47,17 @@ describe("databases list", () => {
     expect(order()).toEqual(["/databases/2", "/databases/1"]);
   });
 
+  it("offers a new database only to who may add one", async () => {
+    vi.spyOn(api, "listDatabases").mockResolvedValue([]);
+    open();
+    expect(await screen.findAllByRole("link", { name: "+ New Database" })).toHaveLength(2);
+    cleanup();
+    vi.spyOn(api, "listTeams").mockResolvedValue([{ id: "t1", name: "Core", role: "VIEWER", permissions: [] }]);
+    open();
+    expect(await screen.findByText(/Your role can view this but not change it/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "+ New Database" })).toBeNull();
+  });
+
   it("names the status in words, like the applications list", async () => {
     open();
     await screen.findByText("zeta");
