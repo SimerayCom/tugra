@@ -273,24 +273,24 @@ exec ${REAL_DF} "$@"
       expect(log).toContain('"phase":"done"');
     });
 
-    it("keeps only the newest 5 snapshot sets (PRE_UPDATE_KEEP), oldest pruned first", () => {
+    it.each([[2020, "in the past"], [2090, "dated ahead: the server's clock was put back"]])("keeps only the newest 5 snapshot sets (PRE_UPDATE_KEEP), oldest pruned first, never the one just taken (%i, %s)", (year) => {
       n += 1;
-      const backups = join(repo, `backups-keep`);
+      const backups = join(repo, `backups-keep-${year}`);
       execFileSync("mkdir", ["-p", backups]);
       for (let i = 1; i <= 6; i++) {
         const base = join(backups, `pre-update-0.0.${i}-to-0.0.${i + 1}-2020010${i}T000000Z`);
         writeFileSync(`${base}.dump`, "PGDMP-old");
         writeFileSync(`${base}.env`, "A=1\n");
-        const t = new Date(`2020-01-0${i}T00:00:00Z`);
+        const t = new Date(`${year}-01-0${i}T00:00:00Z`);
         utimesSync(`${base}.dump`, t, t);
         utimesSync(`${base}.env`, t, t);
       }
-      const envFile = join(dir, ".env-keep");
+      const envFile = join(dir, `.env-keep-${year}`);
       writeFileSync(envFile, "TUGRA_VERSION=0.1.0\n");
       writeFileSync(LOG, "");
       spawnSync(BASH, [SH, "--watch"], {
         encoding: "utf8",
-        env: { PATH: `${bin}:${process.env.PATH}`, ENV_FILE: envFile, TUGRA_BACKUP_DIR: backups, SHIM_LOG: LOG, SHIM_STATE: join(dir, "state-keep"), ...serveSignedRelease(join(dir, "releases"), bin, { targetVersion: "0.2.0" }) } as NodeJS.ProcessEnv,
+        env: { PATH: `${bin}:${process.env.PATH}`, ENV_FILE: envFile, TUGRA_BACKUP_DIR: backups, SHIM_LOG: LOG, SHIM_STATE: join(dir, `state-keep-${year}`), ...serveSignedRelease(join(dir, "releases"), bin, { targetVersion: "0.2.0" }) } as NodeJS.ProcessEnv,
       });
       const dumps = readdirSync(backups).filter((f) => f.endsWith(".dump"));
       expect(dumps.length).toBe(5);
