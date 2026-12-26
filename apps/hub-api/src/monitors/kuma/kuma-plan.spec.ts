@@ -69,6 +69,21 @@ describe("buildPlan", () => {
     expect(again.monitors.map((m) => m.action)).toEqual(["exists", "exists", "exists"]);
   });
 
+  it("a name made for a second push monitor is never one that another already has", () => {
+    const named = (names: string[]) => parseKumaBackup(JSON.stringify({ ...BACKUP, monitorList: names.map((name, i) => ({ ...PUSH_MONITORS[0], id: 30 + i, name })) }));
+    for (const [names, want] of [
+      [["Backup (32)", "Backup", "Backup"], ["Backup (32)", "Backup", "Backup (32-2)"]],
+      [["Backup", "Backup", "Backup (31)"], ["Backup", "Backup (31)", "Backup (31) (32)"]],
+    ]) {
+      const { view } = buildPlan(named(names!), [], []);
+      expect(view.monitors.map((m) => [m.name, m.action])).toEqual(want!.map((n) => [n, "create"]));
+    }
+    const long = "b".repeat(200);
+    const names = buildPlan(named([long, long, long]), [], []).view.monitors.map((m) => m.name);
+    expect(new Set(names).size).toBe(3);
+    expect(Math.max(...names.map((n) => n.length))).toBeLessThanOrEqual(200);
+  });
+
   it("never puts a secret in the preview", () => {
     const text = JSON.stringify(buildPlan(dump(), [], []).view);
     for (const secret of ["s3cr3t", "123:abc", "hooks.example.com", "svc", "pw", "smtp.example.com", "Bearer"]) {

@@ -19,12 +19,12 @@ ${JSON.stringify({ v: 1, markers: ["nginx"], pm2: [], sites: [], services: [], p
 TUGRA_SCAN_HOST_END
 `;
 
-function setup(over: { server?: Record<string, unknown> | null; send?: jest.Mock; perm?: jest.Mock; role?: string | null } = {}) {
+function setup(over: { server?: Record<string, unknown> | null; send?: jest.Mock; perm?: jest.Mock; role?: string | null; scoped?: boolean } = {}) {
   const server = over.server === undefined ? { id: "s1", teamId: "t1", scanReport: null, scannedAt: null } : over.server;
   const update = jest.fn().mockResolvedValue({});
   const prisma = { server: { findUnique: jest.fn().mockResolvedValue(server), update } } as unknown as PrismaService;
   const access = {
-    teamRole: jest.fn().mockResolvedValue(over.role === undefined ? "ADMIN" : over.role),
+    membershipAccess: jest.fn().mockResolvedValue(over.role === null ? null : { role: over.role ?? "ADMIN", teamRoleId: null, restrictedAccess: !!over.scoped, accessedProjects: ["p1"], accessedResources: [] }),
     requirePermission: over.perm ?? jest.fn().mockResolvedValue(undefined),
   } as unknown as TeamAccessService;
   const audit = { log: jest.fn() } as unknown as AuditService;
@@ -36,6 +36,12 @@ function setup(over: { server?: Record<string, unknown> | null; send?: jest.Mock
 }
 
 describe("ServerScanService.getView", () => {
+  it("is not for a member of some projects only: the report names everything on the host", async () => {
+    await expect(setup({ role: "VIEWER", scoped: true }).svc.getView("u1", "s1")).rejects.toBeInstanceOf(ForbiddenException);
+    expect(await setup({ role: "VIEWER" }).svc.getView("u1", "s1")).toEqual({ report: null });
+    expect(await setup({ role: "OWNER", scoped: true }).svc.getView("u1", "s1")).toEqual({ report: null }); // an owner is never limited
+  });
+
   it("never talks to the agent; null when never scanned", async () => {
     const { svc, sendCommand } = setup();
     expect(await svc.getView("u1", "s1")).toEqual({ report: null });

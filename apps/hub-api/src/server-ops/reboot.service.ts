@@ -3,7 +3,7 @@ import { sendFixed } from "./fixed-ops";
 import { Prisma, type ServerReboot } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
-import { TeamAccessService } from "../common/team-access.service";
+import { TeamAccessService, isScoped } from "../common/team-access.service";
 import { InFlightService } from "../in-flight/in-flight.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentDisconnectedException, AgentCommandTimeoutException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
@@ -98,16 +98,22 @@ export class RebootService implements OnApplicationBootstrap {
 
   // ───────────────────────────── API ─────────────────────────────
 
-  /** The live reboot (if any) and the last finished one, for any member of the server's team. */
+  /** The live reboot (if any) and the last finished one, for any member of the server's team. A member who may reach only some projects sees
+   *  the counts of its report, not the names of the containers and domains (they are of every project on the server). */
   async status(userId: string, serverId: string): Promise<{ active: RebootView | null; last: RebootView | null }> {
     const server = await this.prisma.server.findUnique({ where: { id: serverId }, select: { id: true, teamId: true } });
     if (!server) throw new NotFoundException("server not found");
-    if (!(await this.access.teamRole(userId, server.teamId))) throw new ForbiddenException("not a member of this team");
+    const member = await this.access.membershipAccess(userId, server.teamId);
+    if (!member) throw new ForbiddenException("not a member of this team");
+    const view = (row: ServerReboot): RebootView => {
+      const v = toView(row);
+      return v.report && isScoped(member) ? { ...v, report: { ...v.report, containers: [], domains: [] } } : v;
+    };
     const [active, last] = await Promise.all([
       this.prisma.serverReboot.findFirst({ where: { serverId, state: { not: "DONE" } }, orderBy: { createdAt: "desc" } }),
       this.prisma.serverReboot.findFirst({ where: { serverId, state: "DONE", result: { not: "cancelled" } }, orderBy: { createdAt: "desc" } }),
     ]);
-    return { active: active ? toView(active) : null, last: last ? toView(last) : null };
+    return { active: active ? view(active) : null, last: last ? view(last) : null };
   }
 
   /** What a reboot would take down, for the confirmation dialog. DB + the metrics inventory only: no agent traffic. */

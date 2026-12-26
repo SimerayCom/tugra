@@ -6,7 +6,7 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
-import { TeamAccessService } from "../common/team-access.service";
+import { TeamAccessService, isScoped } from "../common/team-access.service";
 import { parse as parseYaml } from "yaml";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { ProxyConfigService } from "../proxy-config/proxy-config.service";
@@ -214,7 +214,9 @@ export class ProxyOpsService {
   // owner already controls the whole box, so this is NOT the per-app label-hijack surface (that stays blocked).
 
   async listDynamicConfigs(userId: string, serverId: string): Promise<{ configs: { name: string; content: string; updatedAt: Date }[] }> {
-    await this.requireRead(userId, serverId);
+    const teamId = await this.requireRead(userId, serverId);
+    // the files may hold the routes and logins of any project on the server
+    if (isScoped(await this.access.membershipAccess(userId, teamId))) throw new ForbiddenException("your access is limited to some projects of this team");
     const configs = await this.prisma.proxyDynamicConfig.findMany({
       where: { serverId },
       orderBy: { name: "asc" },
@@ -277,12 +279,13 @@ export class ProxyOpsService {
     return { status: parseStatus(r.output) };
   }
 
-  private async requireRead(userId: string, serverId: string): Promise<void> {
+  private async requireRead(userId: string, serverId: string): Promise<string> {
     const server = await this.prisma.server.findUnique({ where: { id: serverId } });
     if (!server) throw new NotFoundException("server not found");
     if (!(await this.access.teamRole(userId, server.teamId))) {
       throw new ForbiddenException("not a member of this team");
     }
+    return server.teamId;
   }
 
   /**

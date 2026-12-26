@@ -12,7 +12,7 @@
  * - A depth guard prevents a pathological/circular structure from blowing the stack.
  */
 
-import { maskLogText } from "../applications/log-mask";
+import { maskLogText, plainLogText } from "../applications/log-mask";
 
 // Targeted secret / credential-bearing field names (NOT generic ones like `value`/`key`/`token`, which
 // would over-redact legitimate metric/label fields). Aligned with the fields the REST layer redacts via
@@ -74,7 +74,10 @@ export interface SanitizeOptions {
 function sanitizeString(s: string, opts: SanitizeOptions): string {
   // Turn ``` into ''' so a tool result can't open a markdown/instruction fence in the model's context.
   let out = s.split("```").join("'''");
-  if (opts.maskCredentials !== false) out = maskLogText(out, []); // before the cut, so a half-cut URL is not missed
+  if (opts.maskCredentials !== false) {
+    const masked = maskLogText(out, []); // before the cut, so a half-cut URL is not missed
+    if (masked !== plainLogText(out)) out = masked; // nothing to hide: a script or a command keeps its colour codes
+  }
   if (out.length > MAX_STRING_LEN) out = out.slice(0, MAX_STRING_LEN) + "…";
   return out;
 }

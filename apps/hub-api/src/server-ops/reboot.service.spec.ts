@@ -132,7 +132,7 @@ function setup(over: { world?: Partial<World>; deployRunning?: boolean; apps?: u
     },
     deployment: { count: jest.fn().mockImplementation(async () => (state.deployRunning ? 1 : 0)) },
   };
-  const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue("OWNER") };
+  const access = { requirePermission: jest.fn().mockResolvedValue(undefined), membershipAccess: jest.fn().mockResolvedValue({ role: "OWNER", teamRoleId: null, restrictedAccess: false, accessedProjects: [], accessedResources: [] }) };
   const order: string[] = [];
   const audit = { log: jest.fn().mockImplementation(async (e: { action: string }) => { order.push(`audit:${e.action}`); }) };
   const sent: { cap: string; kind: string }[] = [];
@@ -842,8 +842,20 @@ describe("status and preview", () => {
 
   it("status needs team membership only; a non-member is refused", async () => {
     const t = setup();
-    t.access.teamRole.mockResolvedValueOnce(null);
+    t.access.membershipAccess.mockResolvedValueOnce(null);
     await expect(t.svc.status("u9", "s1")).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it("a member of some projects only gets the counts of the report, not the names on the server", async () => {
+    const t = setup();
+    const summary = { containersOk: 1, containersExpected: 2, domainsOk: 0, domainsExpected: 1 };
+    const report = { version: 1, containers: [{ name: "other-project-web", verdict: "missing" }], domains: [{ host: "other.example.com", verdict: "down" }], summary };
+    t.table.rows.push({ id: "old", serverId: "s1", state: "DONE", mode: "now", result: "degraded", requestedBy: "u1", createdAt: new Date(NOW - 1000), report, snapshot: null });
+    t.access.membershipAccess.mockResolvedValueOnce({ role: "VIEWER", teamRoleId: null, restrictedAccess: true, accessedProjects: ["p1"], accessedResources: [] });
+    const limited = await t.svc.status("u2", "s1");
+    expect(limited.last).toMatchObject({ result: "degraded", report: { containers: [], domains: [], summary } });
+    expect(JSON.stringify(limited)).not.toContain("other");
+    expect((await t.svc.status("u1", "s1")).last!.report).toMatchObject({ containers: [{ name: "other-project-web" }], domains: [{ host: "other.example.com" }] });
   });
 
   it("preview counts running containers and routed domains and says whether the hub lives there", async () => {

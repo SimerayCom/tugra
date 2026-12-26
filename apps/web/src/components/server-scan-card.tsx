@@ -199,6 +199,8 @@ export function ServerScanCard({
     run.mutate();
   }, [report, canOps, online, run, serverId]);
 
+  if (q.error instanceof ApiError && q.error.status === 403) return null; // a member of some projects only: the report is about the whole server
+
   const disabledReason = !canOps ? t("servers.serverScan.needsOps") : !online ? t("servers.serverScan.offline") : undefined;
 
   const right = (

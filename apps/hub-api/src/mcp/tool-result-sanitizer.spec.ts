@@ -109,6 +109,12 @@ describe("sanitizeToolResult", () => {
     expect(out).not.toContain("longpass");
   });
 
+  it("leaves a text without a credential as it is, its colour codes included", () => {
+    const script = "printf '\\033[31mERR\\033[0m' && echo \u001b[1mok";
+    expect(sanitizeToolResult({ script })).toEqual({ script });
+    expect(sanitizeToolResult(`redis://:pw\u001b[1m-1234567@cache ${script}`)).not.toContain("1234567");
+  });
+
   it("keeps string values raw only when masking is turned off; named fields stay null either way", () => {
     const out = sanitizeToolResult({ output: "redis://:pw-1234567@cache:6379", publicUri: "postgres://a:b@c/d" }, { maskCredentials: false });
     expect(out).toEqual({ output: "redis://:pw-1234567@cache:6379", publicUri: null });

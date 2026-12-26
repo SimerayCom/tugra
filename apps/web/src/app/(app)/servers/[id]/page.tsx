@@ -1710,6 +1710,7 @@ function ProxyDynamicCard({ id, canWrite, online = true }: { id: string; canWrit
     onSuccess: () => { setNewName(""); setNewContent(""); refresh(); },
   });
   const configs = list.data?.configs ?? [];
+  if ((list.error as { status?: number } | null)?.status === 403) return null; // a member of some projects only: "no files" would be untrue
   return (
     <SectionCard title={t("servers.proxyDynamic")} desc={t("servers.proxyDynamicDesc")} style={{ marginTop: 20 }}>
       {configs.length === 0 && <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("servers.proxyDynamicEmpty")}</div>}

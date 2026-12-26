@@ -60,12 +60,34 @@ describe("masking text that a terminal would draw", () => {
     expect(maskLogText(`hunter2xyz${E}[0m-ABCDEFGH`, maskableValues(["hunter2xyz", "hunter2xyz-ABCDEFGH"]))).toBe(MASK);
   });
 
+  it.each([
+    ["a cut colour", `x ${E}[3s3cr3t-password end`],
+    ["a cut code", `x ${E}s3cr3t-password end`],
+    ["a cut 8-bit code", "x \u009b3s3cr3t-password end"],
+    ["a cut colour written out", "x \\u001b[3s3cr3t-password end"],
+  ])("a value right after %s is hidden from its first character", (_name, text) => {
+    const out = maskLogText(text, values);
+    expect(out).toContain(`${MASK} end`);
+    expect(out).not.toContain("cr3t");
+  });
+
+  it("a bearer token right after a cut code is hidden too", () => {
+    expect(maskLogText(`${E}[3Bearer eyJhbGciOiJIUzI1NiJ9`, [])).toBe(`Bearer ${MASK}`);
+  });
+
+  it("a code that nothing ends takes only itself, and text in the wrong encoding is not a code", () => {
+    expect(plainLogText(`a ${E}]0;title and the rest`)).toBe("a 0;title and the rest");
+    expect(plainLogText(`a ${E}]0;title${E}[0m rest`)).toBe("a  rest");
+    expect(plainLogText("x \u009d rest of message")).toBe("x  rest of message");
+    expect(plainLogText("ba\u00c5\u009far\u00c4\u00b1l\u00c4\u00b1 \u00c3\u009c rest")).toBe("ba\u00c5ar\u00c4\u00b1l\u00c4\u00b1 \u00c3 rest");
+  });
+
   it("the rest reads as on a screen: tabs, line ends and other languages stay", () => {
     expect(plainLogText(`${E}[32mok${E}[0m\tçalıştı ✓\r\nnext`)).toBe("ok\tçalıştı ✓\r\nnext");
     expect(plainLogText("C:\\new\\x [31m \\e")).toBe("C:\\new\\x [31m \\e");
   });
 
-  it.each([`${E}]`.repeat(131072), `${E}[`.repeat(131072), `${E}]${"a".repeat(262144)}`, `${E}[${"1".repeat(262144)}`, "\\u001b[".repeat(43691)].map((t, i) => [i, t] as const))("256 KiB of codes (#%i) are read in well under a second", (_i, text) => {
+  it.each([`${E}]`.repeat(131072), `${E}[`.repeat(131072), `${E}]${"a".repeat(262144)}`, `${E}[${"1".repeat(262144)}`, "\\u001b[".repeat(43691), "\u009d".repeat(262144), "\u009da".repeat(131072), `\u009d${"a".repeat(262144)}`].map((t, i) => [i, t] as const))("256 KiB of codes (#%i) are read in well under a second", (_i, text) => {
     const t0 = performance.now();
     maskLogText(text, values);
     expect(performance.now() - t0).toBeLessThan(500);

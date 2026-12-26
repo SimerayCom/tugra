@@ -116,9 +116,10 @@ export function buildPlan(dump: KumaDump, existingMonitors: ExistingMonitor[], e
     // Two jobs of one name are two jobs (a push monitor has no target that tells them apart): the later one carries its Kuma id, the same
     // in every import, so none is dropped and a second import still finds both.
     if (d.type === "HEARTBEAT") {
-      const plain = d.name.trim().toLowerCase();
-      if (jobNames.has(plain)) d.name = `${d.name.slice(0, 180)} (${k.id.slice(0, 16)})`;
-      jobNames.add(plain);
+      const taken = () => jobNames.has(d.name.trim().toLowerCase());
+      const plain = d.name.slice(0, 175);
+      for (let n = 1; taken(); n++) d.name = `${plain} (${k.id.slice(0, 16)}${n > 1 ? `-${n}` : ""})`;
+      jobNames.add(d.name.trim().toLowerCase());
     }
     const k2 = key(d.name, d.type, d.target ?? "");
     const exists = seen.has(k2);

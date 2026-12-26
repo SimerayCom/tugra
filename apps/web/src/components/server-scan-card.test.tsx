@@ -73,6 +73,14 @@ describe("ServerScanCard", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("is not shown to a member who may not read the report", async () => {
+    const read = vi.spyOn(api, "getServerScan").mockRejectedValue(new ApiError(403, "your access is limited to some projects of this team"));
+    show();
+    expect(screen.getByText("What runs on this server")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("What runs on this server")).toBeNull());
+    expect(read).toHaveBeenCalled();
+  });
+
   it("shows progress while a scan runs", async () => {
     vi.spyOn(api, "getServerScan").mockResolvedValue({ report: null });
     vi.spyOn(api, "runServerScan").mockReturnValue(new Promise(() => undefined));
