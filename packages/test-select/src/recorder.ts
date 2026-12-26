@@ -18,6 +18,27 @@ export type Kind = "m" | "r" | "e" | "l" | "t" | "v" | "x" | "c";
 
 const raw = { existsSync: fs.existsSync, statSync: fs.statSync, realpathSync: fs.realpathSync };
 const WHOLE = /^(?:git|npm|npx|pnpm|yarn|make|go|docker|turbo)$/;
+/** The first words of a command line that are neither an option nor the value of one of `valued`. */
+const verbs = (args: readonly string[], valued: RegExp): string[] => args.filter((a, i) => !a.startsWith("-") && !valued.test(args[i - 1] ?? ""));
+const values = (args: readonly string[], option: RegExp): string[] => args.flatMap((a, i) => (option.test(a) && args[i + 1] !== undefined ? [args[i + 1]] : []));
+
+/** The folder a program looks through on its own, without a file of it being named; null when it only touches what it is given. */
+export function searched(program: string, args: readonly string[], cwd: string): string | null {
+  if (program === "git") {
+    const at = values(args, /^-C$/).reduce((d, a) => resolve(d, a), cwd);
+    return /^(?:init|clone|version)$/.test(verbs(args, /^-[cC]$/)[0] ?? "version") ? null : at;
+  }
+  if (program === "docker") {
+    const [verb, ...rest] = verbs(args, /^(?:-[fpHcl]|--(?:file|project-name|project-directory|env-file|profile|host|context|config|log-level|format|progress|ansi))$/);
+    if (/^(?:build|buildx|builder|bake|image)$/.test(verb ?? "")) return verb === "image" && rest[0] !== "build" ? null : cwd;
+    if (verb !== "compose") return null;
+    // a compose file can lead to a folder to build from; the commands that only look at the file need no more than its own folder
+    return rest[0] === "version" || (values(args, /^(?:-f|--file)$/).length && !/^(?:up|build|create|run|watch|publish)$/.test(rest[0] ?? "up")) ? null : cwd;
+  }
+  if (WHOLE.test(program)) return cwd;
+  const dot = args.findIndex((a) => a === "." || a === "./");
+  return dot < 0 ? null : values(args.slice(0, dot), /^(?:-C|--directory)$/).reduce((d, a) => resolve(d, a), cwd);
+}
 // add-ons that are known to open no file of the project; any other one could, without a trace
 const QUIET = /bcrypt|argon2|query_engine|schema_engine|fsevents|swc|esbuild|resolver|cpufeatures|sshcrypto|bufferutil|validation|msgpackr|parcel/i;
 /** The test tool's own reads (loading, printing a stack trace) say nothing about the test. Compiling happens while the notes are paused. */
@@ -100,10 +121,11 @@ export class Recorder {
   /** Every project path that a text names: a command line, a script, a variable. */
   private named(text: string, cwd: string): string[] {
     const out: string[] = [];
-    for (const word of new Set(text.split(/[\s"'`;|&<>()=,]+/))) {
+    for (const word of new Set(text.split(/[\s"'`;|&<>()=,:]+/))) {
       if (!word || word.length > 1024 || word === "." || word === ".." || word === "/") continue;
       const abs = isAbsolute(word) ? normalize(word) : this.inside(cwd) ? resolve(cwd, word) : null;
-      if (!abs || abs === this.root || !this.inside(abs)) continue;
+      // `./` in a script means the folder it has gone to, which is hardly ever the one it was started in
+      if (!abs || abs === this.root || abs === cwd || !this.inside(abs)) continue;
       let st: fs.Stats | undefined;
       try {
         st = raw.statSync(abs, { throwIfNoEntry: false });
@@ -122,8 +144,10 @@ export class Recorder {
     const texts = [String(args[0]), ...list];
     if (typeof opt.input === "string" || Buffer.isBuffer(opt.input)) texts.push(opt.input.toString());
     for (const v of Object.values(opt.env ?? {})) if (v?.includes(this.root)) texts.push(v);
-    const program = basename(String(args[0]).trim().split(/\s+/)[0]);
-    if (this.inside(cwd) && (WHOLE.test(program) || list.includes("."))) this.current.add("t" + relative(this.root, WHOLE.test(program) ? this.root : cwd));
+    const [first, ...more] = Array.isArray(args[1]) ? [String(args[0])] : String(args[0]).trim().split(/\s+/);
+    const program = basename(first);
+    const folder = searched(program, [...more, ...list], cwd);
+    if (folder && this.inside(folder)) this.current.add("t" + relative(this.root, WHOLE.test(program) ? this.root : folder));
     if (opt.cwd && this.inside(cwd) && cwd !== this.root) this.current.add("t" + relative(this.root, cwd));
     for (const t of texts) for (const p of this.named(t, cwd)) if (!p.includes("/node_modules/")) this.current.add("c" + relative(this.root, p));
   }
