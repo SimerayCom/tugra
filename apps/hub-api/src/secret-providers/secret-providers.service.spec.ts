@@ -2,6 +2,8 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import { SecretProvidersService } from "./secret-providers.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TeamAccessService } from "../common/team-access.service";
+import { projectConfinement } from "../common/project-confinement";
+import { clientPermissions } from "../teams/client-role";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { VaultApiClient } from "./vault-api.client";
@@ -230,6 +232,27 @@ describe("SecretProvidersService.readOnce", () => {
     await expect(denied.svc.readOnce("u1", "t1", from)).rejects.toBeInstanceOf(ForbiddenException);
     expect(other.fetchSecret).not.toHaveBeenCalled();
     expect(denied.fetchSecret).not.toHaveBeenCalled();
+  });
+
+  it("someone limited to projects never gets there: neither a restricted viewer, nor a client, nor a token of one project", async () => {
+    const all = ["databases", "integrations"];
+    const as = (m: object) => new TeamAccessService({ membership: { findUnique: jest.fn().mockResolvedValue(m) } } as unknown as PrismaService);
+    const ask = (access: TeamAccessService) => {
+      const fetchSecret = jest.fn().mockResolvedValue("value");
+      const stores = new SecretStoresService({ fetchSecret } as unknown as VaultApiClient, {} as unknown as InfisicalApiClient);
+      const crypto = { decrypt: (s: string) => s } as unknown as CryptoService;
+      const svc = new SecretProvidersService({ secretProvider: { findFirst: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService, access, { log: jest.fn() } as unknown as AuditService, crypto, stores);
+      return { read: () => svc.readOnce("u1", "t1", from), fetchSecret };
+    };
+    const viewer = ask(as({ role: "VIEWER", restrictedAccess: true, accessedProjects: ["p1"], teamRole: null }));
+    await expect(viewer.read()).rejects.toBeInstanceOf(ForbiddenException);
+    // what a client role can carry at most
+    const client = ask(as({ role: "VIEWER", restrictedAccess: true, accessedProjects: ["p1"], teamRole: { portal: true, permissions: clientPermissions(all) } }));
+    await expect(client.read()).rejects.toBeInstanceOf(ForbiddenException);
+    const owner = ask(as({ role: "OWNER", teamRole: null }));
+    await expect(projectConfinement.run({ projectId: "p1", logs: true }, owner.read)).rejects.toBeInstanceOf(ForbiddenException);
+    for (const t of [viewer, client, owner]) expect(t.fetchSecret).not.toHaveBeenCalled();
+    await expect(owner.read()).resolves.toMatchObject({ value: "value" });
   });
 
   it("refuses a malformed location, an empty value and one with a line break, and never repeats the value", async () => {

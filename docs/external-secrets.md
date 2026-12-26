@@ -41,7 +41,7 @@ permission to create databases and the `integrations` permission on the team.
 
 Unlike an app's variable, the password is read once, when the database is created, and kept encrypted in Tugra like a generated one. It is
 then shown like one too: whoever may change the team's databases sees it in the connection details, also without the `integrations`
-permission. A later change in the store does not change the database. The secret must not be empty, longer than 256 characters or contain a line break; if it
+permission. A later change in the store does not change the database. The secret must have 8 to 256 characters and no line break; if it
 cannot be read, no database is created. libSQL has no password.
 
 ## Which value wins

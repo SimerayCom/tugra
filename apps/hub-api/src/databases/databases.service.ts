@@ -261,6 +261,7 @@ export class DatabasesService {
     if (dto.passwordFrom && engine === "LIBSQL") throw new BadRequestException("this engine has no password");
     // read before anything is created: a store that cannot be read leaves no database behind
     const stored = dto.passwordFrom ? await this.secretStores.readOnce(userId, server.teamId, dto.passwordFrom) : null;
+    if (stored && stored.value.length < 8) throw new BadRequestException("the secret is too short for a database password (at least 8 characters)");
     if (stored && stored.value.length > 256) throw new BadRequestException("the secret is too long for a database password (at most 256 characters)");
     const creds: DbCredentials = {
       username: "tugra",

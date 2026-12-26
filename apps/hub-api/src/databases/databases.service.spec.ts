@@ -1046,16 +1046,18 @@ describe("DatabasesService: a new database's password from a secret store", () =
     expect(stored(create).password).toMatch(/^[A-Za-z0-9_-]{32}$/);
   });
 
-  it("creates nothing when the store cannot be read, the value is too long, or the engine has no password", async () => {
+  it("creates nothing when the store cannot be read, the value is too long or too short, or the engine has no password", async () => {
     const failed = setup(jest.fn().mockRejectedValue(new BadRequestException("could not read the secret")));
     await expect(failed.svc.create("u1", { name: "o", serverId: "s1", engine: "MYSQL", passwordFrom: from })).rejects.toThrow("could not read the secret");
     const long = setup(jest.fn().mockResolvedValue({ value: "x".repeat(257), provider: { id: "sp1", kind: "vault" } }));
     await expect(long.svc.create("u1", { name: "o", serverId: "s1", engine: "REDIS", passwordFrom: from })).rejects.toThrow(/at most 256/);
+    const short = setup(jest.fn().mockResolvedValue({ value: "hunter2", provider: { id: "sp1", kind: "vault" } }));
+    await expect(short.svc.create("u1", { name: "o", serverId: "s1", engine: "REDIS", passwordFrom: from })).rejects.toThrow(/at least 8/);
     const asked = jest.fn();
     const none = setup(asked);
     await expect(none.svc.create("u1", { name: "o", serverId: "s1", engine: "LIBSQL", passwordFrom: from })).rejects.toThrow(/no password/);
     expect(asked).not.toHaveBeenCalled();
-    for (const s of [failed, long, none]) expect(s.create).not.toHaveBeenCalled();
+    for (const s of [failed, long, short, none]) expect(s.create).not.toHaveBeenCalled();
   });
 
   it("someone who may not create databases there never reaches the store", async () => {
