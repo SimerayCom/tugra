@@ -102,4 +102,9 @@ describe("objectMigrationProgress", () => {
     expect(checked).toMatchObject({ done: 1, failed: 1, over: true });
     expect(checked?.startedAt).toBeUndefined();
   });
+  it("a full content check after the final copy does not make the copy look unfinished", () => {
+    const running = m({ status: "FINAL", phase: "final" }, [sel("a", "FINAL", { contentStatus: "RUNNING", startedAt: "2026-12-26T10:00:00Z", finishedAt: "2026-12-26T10:04:00Z" })]);
+    expect(isLive(running)).toBe(true); // still asked for, still locks the buttons
+    expect(objectMigrationProgress(running)).toMatchObject({ done: 1, over: true, finishedAt: "2026-12-26T10:04:00Z" });
+  });
 });

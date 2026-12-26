@@ -9,8 +9,12 @@ export const LIVE_BUCKET_STATUSES: ReadonlySet<string> = new Set(["QUEUED", "SEE
 /** The full content check of this bucket is waiting or running. */
 export const isChecking = (b: ObjectBucketView): boolean => b.contentStatus === "QUEUED" || b.contentStatus === "RUNNING";
 
+/** A copy or the check that ends it is under way; the full content check, which moves nothing, does not count. */
+const inPass = (m: ObjectMigrationView): boolean =>
+  m.status === "SEEDING" || m.status === "FINALIZING" || m.status === "VERIFYING" || m.buckets.some((b) => LIVE_BUCKET_STATUSES.has(b.status));
+
 export function isLive(m: ObjectMigrationView | undefined): boolean {
-  return !!m && (m.status === "SEEDING" || m.status === "FINALIZING" || m.status === "VERIFYING" || m.buckets.some((b) => LIVE_BUCKET_STATUSES.has(b.status) || isChecking(b)));
+  return !!m && (inPass(m) || m.buckets.some(isChecking));
 }
 
 /** Largest first (unknown sizes last), then by name: the bucket table order. Never mutates. */
@@ -45,7 +49,7 @@ export function overallPct(m: ObjectMigrationView): number | null {
 export function objectMigrationProgress(m: ObjectMigrationView): ProgressData | null {
   const sel = m.buckets.filter((b) => b.selected);
   if (sel.length === 0 || m.status === "DRAFT" || m.status === "PREFLIGHTED") return null;
-  const live = isLive(m);
+  const live = inPass(m);
   const checking = m.status === "VERIFYING" || m.status === "DONE";
   const final = checking || m.phase === "final" || m.status === "FINALIZING" || m.status === "FINAL";
   const stateOf = (s: ObjectBucketStatus): ProgressState => {
