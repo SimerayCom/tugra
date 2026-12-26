@@ -342,10 +342,11 @@ describe("BackupsService.restore / removeBackup — use the backup's own destina
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const destinationSpecById = jest.fn().mockResolvedValue({ type: "LOCAL", encryption: { enabled: false, key: "" } });
+    const isBeingRead = jest.fn().mockResolvedValue(false);
     const runRestore = jest.fn().mockResolvedValue(undefined);
-    const runner = { toSpec: jest.fn().mockReturnValue({ engine: "POSTGRES", credentials: { username: "u", password: "p", database: "d" } }), destinationSpecById, runRestore } as unknown as BackupRunnerService;
+    const runner = { toSpec: jest.fn().mockReturnValue({ engine: "POSTGRES", credentials: { username: "u", password: "p", database: "d" } }), destinationSpecById, runRestore, isBeingRead } as unknown as BackupRunnerService;
     const agentWs = { sendCommand: jest.fn().mockResolvedValue({ output: "", exitCode: 0 }) } as unknown as AgentWsServer;
-    return { svc: make(prisma, access, runner, {}, agentWs), destinationSpecById, runRestore, prisma, agentWs };
+    return { svc: make(prisma, access, runner, {}, agentWs), destinationSpecById, runRestore, isBeingRead, prisma, agentWs };
   }
 
   it("restore() hands the backup row's format to the script: a format-1 record is checked against its manifest, a legacy one (null) is restored as found", async () => {
@@ -370,6 +371,15 @@ describe("BackupsService.restore / removeBackup — use the backup's own destina
     const { svc, destinationSpecById } = setup();
     await svc.removeBackup("u1", "db1", "bk");
     expect(destinationSpecById).toHaveBeenCalledWith("oldDest");
+  });
+
+  it("removeBackup() of a backup that is being restored is refused: nothing is sent, nothing is deleted", async () => {
+    const { svc, prisma, agentWs, isBeingRead } = setup();
+    isBeingRead.mockResolvedValue(true);
+    await expect(svc.removeBackup("u1", "db1", "bk")).rejects.toMatchObject({ status: 409 });
+    expect(isBeingRead).toHaveBeenCalledWith("bk");
+    expect(agentWs.sendCommand).not.toHaveBeenCalled();
+    expect(prisma.backup.delete).not.toHaveBeenCalled();
   });
 
   it("removeBackup() on an agent too old to carry the S3 credentials is REFUSED: the refusal propagates and the catalog row stays until the object is really gone", async () => {

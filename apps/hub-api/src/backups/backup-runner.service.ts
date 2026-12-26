@@ -31,6 +31,7 @@ import { LOCAL_DEST, objectKey, type DestinationSpec } from "./destination";
 import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
 import { sweepDatabaseParts } from "./sftp-parts";
+import { ORPHAN_MS } from "../in-flight/in-flight.service";
 import { checkSummary, finishedSteps, startedSteps, withStep, type DrillStep } from "./drill-steps";
 
 // A dump or restore runs while data moves and stops after XFER_STALL_SEC without a byte (see backup-script.ts), whatever the database's size: a
@@ -433,7 +434,8 @@ export class BackupRunnerService {
 
   /** Prune successful backups via the shared planner: delete any beyond the newest `backupRetention` (count),
    *  older than `backupRetentionDays`, or — oldest first — beyond the `backupMaxSizeGb` total. The single newest
-   *  backup is always kept. With no age and no size set this is exactly the original keep-N rule. */
+   *  backup is always kept, and so is what a restore still needs ({@link heldForRestore}). With no age and no size set this is
+   *  exactly the original keep-N rule. */
   async prune(db: Database): Promise<void> {
     const all = await this.prisma.backup.findMany({
       where: { databaseId: db.id, status: "SUCCESS", NOT: { createdBy: { startsWith: MIGRATION_SNAPSHOT_PREFIX } } },
@@ -449,8 +451,14 @@ export class BackupRunnerService {
     );
     if (plan.overBudget) this.logger.warn(`database ${db.id} backups exceed the ${db.backupMaxSizeGb} GiB budget with only the newest backup left`);
     const byId = new Map(all.map((b) => [b.id, b]));
+    const held = plan.remove.length ? await this.heldForRestore(db.id, all) : new Set<string>();
     for (const { id } of plan.remove) {
       const b = byId.get(id)!;
+      // asked again before every delete: a restore can start while the ones before are being removed
+      if (held.has(id) || (await this.isBeingRead(id))) {
+        this.logger.log(`backup ${id} is past the retention limit and stays: a restore needs it`);
+        continue;
+      }
       // Each stale backup may live in a different destination — delete from its own. An unresolvable
       // destination (e.g. its key is gone) leaves the row + object alone instead of orphaning silently.
       let spec: DestinationSpec;
@@ -465,6 +473,30 @@ export class BackupRunnerService {
         .catch(() => undefined);
       await this.prisma.backup.delete({ where: { id: b.id } });
     }
+  }
+
+  /** Whether a restore or a restore test is reading this backup right now. A row older than any run can be is a leftover and does not count. */
+  async isBeingRead(backupId: string): Promise<boolean> {
+    const since = new Date(Date.now() - ORPHAN_MS.pitr);
+    return (await this.prisma.restore.count({ where: { backupId, status: RestoreStatus.RUNNING, createdAt: { gt: since } } })) > 0;
+  }
+
+  /**
+   * A restore INTO this database that is running, was cut off or failed leaves it half filled, and a backup taken since then holds just that. Until
+   * a restore succeeds, the backups those restores used stay, and so does the newest one from before the first of them.
+   */
+  private async heldForRestore(databaseId: string, rowsNewestFirst: Pick<Backup, "id" | "createdAt" | "completedAt">[]): Promise<Set<string>> {
+    const into = { databaseId, kind: { in: [RestoreKind.RESTORE, RestoreKind.RESTORE_TO, RestoreKind.IMPORT_URL] } };
+    const good = await this.prisma.restore.findFirst({ where: { ...into, status: RestoreStatus.SUCCESS }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+    const open = await this.prisma.restore.findMany({
+      where: { ...into, status: { not: RestoreStatus.SUCCESS }, ...(good ? { createdAt: { gt: good.createdAt } } : {}) },
+      orderBy: { createdAt: "asc" },
+      select: { backupId: true, createdAt: true },
+    });
+    const held = new Set(open.flatMap((r) => (r.backupId ? [r.backupId] : [])));
+    const before = open.length ? rowsNewestFirst.find((b) => (b.completedAt ?? b.createdAt).getTime() <= open[0].createdAt.getTime()) : undefined;
+    if (before) held.add(before.id);
+    return held;
   }
 }
 

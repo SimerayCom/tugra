@@ -349,6 +349,7 @@ export class BackupsService {
     const db = await this.requireWrite(userId, dbId);
     const backup = await this.prisma.backup.findFirst({ where: { id: backupId, databaseId: dbId } });
     if (!backup) throw new NotFoundException("backup not found");
+    if (await this.runner.isBeingRead(backup.id)) throw new ConflictException("this backup is being restored or tested right now: delete it when that is done");
     // Delete from the backup's OWN destination, not the DB's current one.
     const dest = await this.runner.destinationSpecById(backup.destinationId);
     // An S3 deletion carries the bucket's keys, so an agent too old to protect them REFUSES it (AgentUpdateRequiredException, nothing sent):
