@@ -1,5 +1,6 @@
 import type { CutoverEntryView, CutoverView } from "./api";
 import { formatDateTime } from "./format-time";
+import type { ProgressData, ProgressItem, ProgressState } from "../components/progress-view";
 
 // Pure view helpers for the SSL/DNS cutover panel. Every user-facing code (state, DNS, certificate, block reason,
 // warning) is addressed through a LITERAL i18n key so the static key-coverage test can see it.
@@ -123,6 +124,34 @@ export const canExclude = (e: CutoverEntryView): boolean => !isExcluded(e) && !F
 export const needsCounterpartFix = (e: CutoverEntryView): boolean => e.blockReason === "counterpart-not-served";
 
 export const isRunning = (v: CutoverView | undefined | null): boolean => v?.run?.status === "running";
+
+/**
+ * The flip run as shared progress data; null when none was made. The hub counts batches, not hosts, so the hosts of this run are read
+ * from the entries it has switched since it started; the rest of its total is waiting, or was not switched when the run is over. A host taken back after the run is no longer switched, which is no failure of it.
+ */
+export function cutoverProgress(v: Pick<CutoverView, "run" | "entries">): ProgressData | null {
+  const run = v.run;
+  if (!run) return null;
+  const live = run.status === "running";
+  const since = Date.parse(run.startedAt);
+  const STATE: Record<string, ProgressState> = { SWITCHING: "running", SWITCHED: "running", VERIFIED: "done", VERIFY_FAILED: "failed", CONFLICT: "failed", REVERTING: live ? "failed" : "halted", ROLLED_BACK: live ? "failed" : "halted" };
+  const items: ProgressItem[] = v.entries.flatMap((e) => {
+    const state = STATE[e.state];
+    const mine = e.state === "SWITCHING" ? live : !!e.flippedAt && Date.parse(e.flippedAt) >= since;
+    if (!state || !mine) return [];
+    return [{ id: e.id, name: e.hostname, state: state === "running" && !live ? ("halted" as const) : state }];
+  });
+  for (let n = items.length; n < run.total; n++) items.push({ id: `rest-${n}`, name: "", state: live ? "pending" : "halted" });
+  return {
+    items,
+    total: Math.max(run.total, items.length),
+    done: items.filter((i) => i.state === "done").length,
+    failed: items.filter((i) => i.state === "failed").length,
+    startedAt: run.startedAt,
+    // the last sign of life is the end the hub tells
+    finishedAt: live ? undefined : run.heartbeatAt,
+  };
+}
 
 /** Poll cadence while a flip run is in flight. */
 export const CUTOVER_POLL_MS = 3000;

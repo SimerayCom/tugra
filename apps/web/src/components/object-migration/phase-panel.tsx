@@ -2,8 +2,9 @@
 
 import { useT } from "../../i18n/provider";
 import { Btn, SectionCard } from "../ui";
+import { ProgressBar, ProgressView } from "../progress-view";
 import { fmtBytes } from "../../lib/fleet";
-import { bucketPct, nextActions, overallPct } from "../../lib/object-migration";
+import { bucketPct, nextActions, objectMigrationProgress, overallPct } from "../../lib/object-migration";
 import type { ObjectBucketStatus, ObjectMigrationView } from "../../lib/types";
 
 /** Literal keys so static key-usage checks keep working. */
@@ -52,6 +53,7 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
   const act = nextActions(m);
   const selected = m.buckets.filter((b) => b.selected);
   const total = overallPct(m);
+  const progress = objectMigrationProgress(m);
   const queued = selected.some((b) => b.status === "QUEUED");
   return (
     <SectionCard title={t("objectMigration.title")} style={{ padding: 16, marginBottom: 0 }}>
@@ -68,11 +70,7 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
         {act.cancel && <Btn variant="ghost" onClick={h.onCancel} disabled={h.busy} loading={h.running === "cancel"}>{t("objectMigration.phase.cancel")}</Btn>}
       </div>
       <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 12px" }}>{t("objectMigration.phase.seedHint")} {t("objectMigration.phase.finalHint")}</p>
-      {total !== null && (
-        <div role="progressbar" aria-valuenow={total} aria-valuemin={0} aria-valuemax={100} style={{ height: 8, background: "var(--c-sur)", borderRadius: 4, overflow: "hidden", marginBottom: 12 }}>
-          <div style={{ width: `${total}%`, height: "100%", background: "var(--c-g)", transition: "width .4s" }} />
-        </div>
-      )}
+      {progress && <ProgressView data={progress} summaryOnly bar={total !== null ? { value: total, max: 100 } : undefined} />}
       {queued && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "0 0 8px" }}>{t("objectMigration.phase.retrying")}</p>}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {selected.map((b) => {
@@ -86,9 +84,7 @@ export function PhasePanel({ m, h }: { m: ObjectMigrationView; h: PhaseHandlers 
                 {b.doneBytes !== null && b.srcBytes !== null && (b.status === "SEEDING" || b.status === "FINALIZING") && <span style={{ color: "var(--c-tx3)" }}>{fmtBytes(b.doneBytes)} / {fmtBytes(b.srcBytes)}</span>}
               </div>
               {pct !== null && (b.status === "SEEDING" || b.status === "FINALIZING") && (
-                <div role="progressbar" aria-label={b.srcBucket} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} style={{ height: 5, background: "var(--c-sur)", borderRadius: 3, overflow: "hidden", marginTop: 4 }}>
-                  <div style={{ width: `${pct}%`, height: "100%", background: "var(--c-run)" }} />
-                </div>
+                <ProgressBar value={pct} max={100} label={b.srcBucket} height={5} track="var(--c-sur)" color="var(--c-run)" style={{ marginTop: 4 }} />
               )}
               {b.lastError && <div role="alert" style={{ fontSize: 11, color: "var(--c-r)", marginTop: 3 }}>{t(ERROR_KEY[b.lastError] ?? "objectMigration.error.mirror-failed")}</div>}
               {b.diffMissing !== null && (

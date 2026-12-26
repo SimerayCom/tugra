@@ -1,4 +1,5 @@
-import type { ObjectBucketView, ObjectMigrationView } from "./types";
+import type { ProgressData, ProgressState } from "../components/progress-view";
+import type { ObjectBucketStatus, ObjectBucketView, ObjectMigrationView } from "./types";
 
 // Pure view helpers for the object-migration screens (no network, no React): the data shaping worth unit-testing.
 
@@ -32,6 +33,37 @@ export function overallPct(m: ObjectMigrationView): number | null {
   const parts = sel.map(bucketPct);
   if (sel.length === 0 || parts.some((p) => p === null)) return null;
   return Math.round(parts.reduce<number>((n, p) => n + (p ?? 0), 0) / sel.length);
+}
+
+/**
+ * The pass the migration is on (first copy, final copy or check) as shared progress data, one line per chosen bucket; null before the
+ * first pass. Between two passes nothing moves, so it reads as finished.
+ */
+export function objectMigrationProgress(m: ObjectMigrationView): ProgressData | null {
+  const sel = m.buckets.filter((b) => b.selected);
+  if (sel.length === 0 || m.status === "DRAFT" || m.status === "PREFLIGHTED") return null;
+  const live = isLive(m);
+  const checking = m.status === "VERIFYING" || m.status === "DONE";
+  const final = checking || m.phase === "final" || m.status === "FINALIZING" || m.status === "FINAL";
+  const stateOf = (s: ObjectBucketStatus): ProgressState => {
+    if (s === "FAILED" || s === "DIFFERS") return "failed";
+    if (s === "SEEDING" || s === "FINALIZING") return "running";
+    const done = s === "VERIFIED" || (s === "FINAL" && !checking) || (s === "SEEDED" && !final);
+    return done ? "done" : live ? "pending" : "halted";
+  };
+  const items = sel.map((b) => ({ id: b.srcBucket, name: b.srcBucket, state: stateOf(b.status), startedAt: b.startedAt ?? undefined, finishedAt: b.finishedAt ?? undefined }));
+  const starts = items.flatMap((i) => i.startedAt ?? []).sort();
+  const ends = items.flatMap((i) => i.finishedAt ?? []).sort();
+  return {
+    items,
+    total: items.length,
+    done: items.filter((i) => i.state === "done").length,
+    failed: items.filter((i) => i.state === "failed").length,
+    // the check keeps no times of its own: the ones of the copy would read as its duration
+    startedAt: checking ? undefined : starts[0],
+    finishedAt: live || checking ? undefined : ends[ends.length - 1],
+    over: !live,
+  };
 }
 
 /** What the operator can do next, from the status (the stepper's single source of truth). */

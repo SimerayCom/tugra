@@ -7,7 +7,8 @@ import { Btn, Card, EmptyState, Spinner } from "./ui";
 import { useToast } from "./toast";
 import { useConfirm } from "./confirm";
 import { ImportVxPreflight } from "./import-vx-preflight";
-import { PHASE_KEY, STATE_KEY, errorKey, formatBytes, formatDuration, transferTone, volumePollMs, volumeProgressPct } from "../lib/import";
+import { ProgressBar, ProgressView } from "./progress-view";
+import { PHASE_KEY, STATE_KEY, errorKey, formatBytes, formatDuration, transferTone, volumePollMs, volumeProgressPct, volumeTransfersProgress } from "../lib/import";
 import type { OpVolumes, VolumeTransferView } from "../lib/types";
 
 const toneColor: Record<ReturnType<typeof transferTone>, string> = {
@@ -67,16 +68,7 @@ function VolumeRow({ opId, v }: { opId: string; v: VolumeTransferView }) {
       </div>
 
       {pct !== null && v.state !== "NONE" && v.state !== "EXCLUDED" && (
-        <div
-          role="progressbar"
-          aria-label={t("import.vx.a11y.progress", { name })}
-          aria-valuenow={pct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          style={{ height: 8, background: "var(--c-sur)", borderRadius: 4, overflow: "hidden", margin: "10px 0 6px" }}
-        >
-          <div style={{ width: `${pct}%`, height: "100%", background: v.state === "FAILED" || v.state === "ABORTED" ? "var(--c-r)" : "var(--c-g)", transition: "width .4s" }} />
-        </div>
+        <ProgressBar value={pct} max={100} label={t("import.vx.a11y.progress", { name })} height={8} track="var(--c-sur)" color={v.state === "FAILED" || v.state === "ABORTED" ? "var(--c-r)" : "var(--c-g)"} style={{ margin: "10px 0 6px" }} />
       )}
 
       {(live || v.state === "DONE" || v.state === "FAILED") && (
@@ -131,6 +123,7 @@ export function ImportVolumeTransfers({ opId }: { opId: string }) {
     );
   }
   if (!data || !data.enabled) return null; // the hub has the streamed copy switched off: nothing to show
+  const progress = volumeTransfersProgress(data.volumes);
   return (
     <Card style={{ padding: 20, maxWidth: 720, marginTop: 16 }}>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 6 }}>
@@ -143,6 +136,7 @@ export function ImportVolumeTransfers({ opId }: { opId: string }) {
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <ImportVxPreflight volumes={data.volumes.filter((v) => v.inventory || v.gates)} />
+          {progress && progress.total > 1 && <ProgressView data={progress} summaryOnly />}
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {data.volumes.map((v) => (
               <VolumeRow key={v.itemRef} opId={opId} v={v} />

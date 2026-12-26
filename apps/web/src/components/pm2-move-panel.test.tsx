@@ -50,6 +50,7 @@ const PLANS: Pm2MovePlan[] = [
 
 let qc: QueryClient;
 beforeEach(() => {
+  window.localStorage.clear();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   vi.restoreAllMocks();
   h.user = { isInstanceOwner: true };
@@ -256,5 +257,41 @@ describe("Pm2MovePanel", () => {
     show();
     fireEvent.click(screen.getByRole("button", { name: "Move to Tugra" }));
     expect(await screen.findByText("No PM2 processes found.")).toBeTruthy();
+  });
+
+  describe("a move left running", () => {
+    const KEY = "tugra.pm2Move.s1";
+    const left: Pm2MoveJob = { id: "j1", serverId: "s1", state: "running", startedAt: "2026-12-26T10:00:00Z", finishedAt: null, items: [
+      { key: "acme/api", user: "acme", name: "api", status: "moved", step: "delete", reason: "ok", appId: "app9", pm2Left: false, logTail: [], errTail: [] },
+      { key: "acme/old", user: "acme", name: "old", status: "running", step: "stop", reason: null, appId: null, pm2Left: false, logTail: [], errTail: [] },
+    ] };
+
+    it("opens by itself when the page is opened again, with its counts", async () => {
+      window.localStorage.setItem(KEY, "j1");
+      const plans = vi.spyOn(api, "planPm2Move");
+      vi.spyOn(api, "getPm2MoveJob").mockResolvedValue(left);
+      show();
+      expect(await screen.findByText("Stopping in PM2")).toBeTruthy();
+      expect(screen.getByText("1 of 2 done")).toBeTruthy();
+      expect(plans).not.toHaveBeenCalled();
+    });
+
+    it("is forgotten when the hub no longer knows it", async () => {
+      window.localStorage.setItem(KEY, "j1");
+      vi.spyOn(api, "getPm2MoveJob").mockRejectedValue(new ApiError(404, "job not found"));
+      show();
+      await waitFor(() => expect(window.localStorage.getItem(KEY)).toBeNull());
+      expect(screen.getByRole("button", { name: "Move to Tugra" })).toBeTruthy();
+    });
+
+    it("an id that cannot be read does not stand in the way of a new preview", async () => {
+      window.localStorage.setItem(KEY, "j1");
+      vi.spyOn(api, "getPm2MoveJob").mockRejectedValue(new ApiError(502, "bad gateway"));
+      vi.spyOn(api, "planPm2Move").mockResolvedValue({ plans: PLANS, truncated: false });
+      show();
+      await openIt();
+      expect(window.localStorage.getItem(KEY)).toBe("j1");
+      expect(screen.getByRole("checkbox", { name: "api" })).toBeTruthy();
+    });
   });
 });

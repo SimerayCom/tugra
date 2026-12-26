@@ -1,6 +1,7 @@
 {
   "progress": "{done} of {total} done",
   "finished": "Finished: {done} of {total}",
+  "step": "Step {n} of {total}",
   "running": "{n} running",
   "failed": "{n} failed",
   "skipped": "{n} skipped (no access)",

@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import apps from "../i18n/locales/en/apps.json";
-import { ackLabelKey, ackPayload, bannerWorthy, canContinue, codeText, detailVars, fmtSeconds, isTerminalPhase, moveSteps, pollInterval, splitBlockers, targetChoices, volumeProgress, warningText } from "./app-move";
+import { appMoveProgress, ackLabelKey, ackPayload, bannerWorthy, canContinue, codeText, detailVars, fmtSeconds, isTerminalPhase, moveSteps, pollInterval, splitBlockers, targetChoices, volumeProgress, warningText } from "./app-move";
 import type { AppMove, MoveAckKey, MovePreflightResult } from "./types";
 
 const pf = (over: Partial<MovePreflightResult> = {}): MovePreflightResult => ({
@@ -184,5 +184,18 @@ describe("every shared move code has an i18n key", () => {
     expect(acks).toHaveLength(7);
     for (const a of acks) expect(typeof A[ackLabelKey(a as MoveAckKey).replace("apps.", "")], ackLabelKey(a as MoveAckKey)).toBe("string");
     for (const k of ["trigger_move", "rollbackPredatesMove", "moveLockedTooltip", "moveStep_target", "moveStep_review", "moveStep_confirm", "moveStep_progress"]) expect(typeof A[k], k).toBe("string");
+  });
+});
+
+describe("appMoveProgress", () => {
+  const at = { createdAt: "2026-12-26T10:00:00Z", finishedAt: null };
+  it("reads the five steps in order", () => {
+    const p = appMoveProgress({ phase: "TRANSFERRING", failurePhase: null, ...at });
+    expect(p.items.map((i) => i.state)).toEqual(["done", "done", "running", "pending", "pending"]);
+    expect(p).toMatchObject({ total: 5, done: 2, failed: 0, over: false });
+  });
+  it("a failed move is over and stops at the step it failed in", () => {
+    const p = appMoveProgress({ phase: "FAILED", failurePhase: "DEPLOYING", ...at });
+    expect(p).toMatchObject({ done: 3, failed: 1, over: true });
   });
 });

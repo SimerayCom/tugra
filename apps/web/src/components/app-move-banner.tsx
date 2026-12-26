@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { api } from "../lib/api";
 import { fmtBytes } from "../lib/fleet";
-import { bannerWorthy, codeText, isTerminalPhase, moveSteps, pollInterval, volumeProgress, warningText } from "../lib/app-move";
+import { appMoveProgress, bannerWorthy, codeText, isTerminalPhase, moveSteps, pollInterval, volumeProgress, warningText } from "../lib/app-move";
 import type { AppMove, AppMovePhase } from "../lib/types";
 import { useT } from "../i18n/provider";
 import { useToast } from "./toast";
@@ -14,8 +14,7 @@ import { useOptionalConfirm } from "./confirm";
 import { Btn, Card } from "./ui";
 import { formatDate } from "../lib/format-time";
 import { MoveRollbackReport } from "./move-rollback-report";
-
-const barTrack = { height: 6, borderRadius: 3, background: "var(--c-el)", overflow: "hidden", flex: 1, minWidth: 80 } as const;
+import { ProgressBar, ProgressView } from "./progress-view";
 
 /**
  * The live face of a move on the app page. While a move is active it polls GET /apps/:id/moves?active=true every 2 s
@@ -149,6 +148,9 @@ export function AppMoveBanner({ appId, teamId, move, canWrite }: { appId: string
 
       {!terminal && (
         <>
+          <div style={{ marginTop: 10 }}>
+            <ProgressView data={appMoveProgress(current)} steps summaryOnly title={current.phase === "ROLLING_BACK" ? t("apps.movePhase_ROLLING_BACK") : undefined} indeterminate={current.phase === "ROLLING_BACK"} />
+          </div>
           <ol aria-label={t("apps.moveStep_progress")} style={{ display: "flex", gap: 14, listStyle: "none", padding: 0, margin: "10px 0 0", flexWrap: "wrap" }}>
             {steps.map((s) => (
               <li key={s.key} data-state={s.state} style={{ fontSize: 12, fontWeight: s.state === "active" ? 700 : 500, color: s.state === "done" ? "var(--c-g)" : s.state === "active" ? "var(--c-tx)" : s.state === "failed" ? "var(--c-r)" : "var(--c-tx3)" }}>
@@ -162,9 +164,7 @@ export function AppMoveBanner({ appId, teamId, move, canWrite }: { appId: string
               {current.volumes.filter((v) => v.state !== "SKIPPED").map((v) => (
                 <div key={v.name} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12 }}>
                   <span className="mono" style={{ minWidth: 90 }}>{v.name}</span>
-                  <div style={barTrack} role="progressbar" aria-label={v.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(volumeProgress(v) * 100)}>
-                    <div style={{ width: `${Math.round(volumeProgress(v) * 100)}%`, height: "100%", background: "var(--c-run)", transition: "width .3s" }} />
-                  </div>
+                  <ProgressBar value={Math.round(volumeProgress(v) * 100)} max={100} label={v.name} color="var(--c-run)" style={{ flex: 1, minWidth: 80 }} />
                   <span style={{ color: "var(--c-tx3)" }}>{v.parts > 0 ? t("apps.moveBannerParts", { done: v.partsDone, total: v.parts }) : "…"}</span>
                 </div>
               ))}
@@ -186,7 +186,7 @@ export function AppMoveBanner({ appId, teamId, move, canWrite }: { appId: string
           </ul>
         </details>
       )}
-      {terminal && current.logTail && (current.phase === "FAILED" || current.phase === "ROLLED_BACK") && (
+      {current.logTail && current.phase !== "COMPLETED" && (
         <details style={{ marginTop: 8, fontSize: 12 }}>
           <summary style={{ cursor: "pointer", color: "var(--c-tx2)" }}>{t("apps.moveLog")}</summary>
           <pre className="mono" style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", wordBreak: "break-word", color: "var(--c-tx3)", maxHeight: 200, overflow: "auto" }}>{current.logTail}</pre>

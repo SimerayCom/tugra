@@ -3,7 +3,8 @@
 import type { CampaignRunPlan, CampaignStatus, CampaignView, PlacementFailureCode, SourcePlacement } from "@tugra/shared";
 import { hostOfItemRef, inPlaceCount, overallPlacement, type ImportScope } from "./import-scope";
 import { formatDateTime } from "./format-time";
-import type { ImportPlanItem, MigrationRunCreateInput, MigrationRunScope } from "./types";
+import type { ProgressData, ProgressState } from "../components/progress-view";
+import type { ImportPlanItem, MigrationRunCreateInput, MigrationRunScope, MigrationRunSummary } from "./types";
 
 /** The first step's choice as placements, in ref order (the same choice always sends the same body). A server with no target yet is left out. */
 export function placementsOf(scope: Pick<ImportScope, "placed" | "placementKind">): SourcePlacement[] {
@@ -352,4 +353,41 @@ export function waveRanks(views: readonly Pick<CampaignView, "plan" | "status">[
   const rankOf = new Map<string, number>();
   for (const [id, w] of waveOf) rankOf.set(id, waves.indexOf(w) + 1);
   return { rankOf, count: waves.length };
+}
+
+/**
+ * A campaign's runs as shared progress data, one line per run; `planned` counts the servers whose run is not made yet too. A run that was given back or stopped is neither done nor failed. The
+ * lines carry no times: a run waits for its owner's approvals, so how long one took says nothing about the next.
+ */
+export function campaignProgress(runs: ReadonlyArray<Pick<MigrationRunSummary, "id" | "status" | "createdAt" | "startedAt" | "finishedAt">>, planned = 0): ProgressData {
+  const stateOf = (s: MigrationRunSummary["status"]): ProgressState => {
+    switch (s) {
+      case "COMPLETED":
+      case "DRY_RUN_DONE":
+        return "done";
+      case "FAILED":
+        return "failed";
+      case "ABORTED":
+      case "ROLLED_BACK":
+      case "REVERSED":
+        return "halted";
+      case "QUEUED":
+        return "pending";
+      default:
+        return "running";
+    }
+  };
+  const items = runs.map((r) => ({ id: r.id, name: r.id, state: stateOf(r.status) }));
+  for (let n = items.length; n < planned; n++) items.push({ id: `unmade-${n}`, name: "", state: "pending" });
+  // a failed run can be retried: the campaign is over only when every run has its end
+  const over = runs.length > 0 && items.length === runs.length && runs.every((r) => !!r.finishedAt);
+  const ends = runs.flatMap((r) => r.finishedAt ?? []).sort();
+  return {
+    items,
+    total: items.length,
+    done: items.filter((i) => i.state === "done").length,
+    failed: items.filter((i) => i.state === "failed").length,
+    startedAt: runs.flatMap((r) => r.startedAt ?? []).sort()[0],
+    finishedAt: over ? ends[ends.length - 1] : undefined,
+  };
 }

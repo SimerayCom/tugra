@@ -1,4 +1,5 @@
 import type { ImportPlan, ImportPlanItem, ImportRisk, ImportRiskLevel, ImportOperation, ImportCoverageApp, ImportAck, ImportServiceChoice, ImportServicePreview, ImportServiceVerdict, VolumeTransferView, VxCommands, VxGate } from "./types";
+import type { ProgressData, ProgressState } from "../components/progress-view";
 
 // Pure view helpers for the import wizard. No network, no React — the data shaping the plan-review and
 // apply-timeline screens render from (and the only part worth unit-testing).
@@ -236,6 +237,26 @@ export function isTransferLive(state: VolumeTransferView["state"]): boolean {
 /** 3 s while any volume is non-terminal, 15 s otherwise (the panel stops entirely on unmount). */
 export function volumePollMs(volumes: ReadonlyArray<Pick<VolumeTransferView, "state">> | undefined): number {
   return volumes?.some((v) => isTransferLive(v.state)) ? 3000 : 15000;
+}
+
+/**
+ * The volume copies as shared progress data; null while nothing was asked to copy. A volume that is not copied at all is left out.
+ * The hub keeps no start time for the set, so there is none here.
+ */
+export function volumeTransfersProgress(volumes: ReadonlyArray<Pick<VolumeTransferView, "itemRef" | "resourceName" | "state">>): ProgressData | null {
+  const STATE: Partial<Record<VolumeTransferView["state"], ProgressState>> = { PENDING: "pending", COPYING: "running", COPIED: "running", APPLYING: "running", DONE: "done", FAILED: "failed", ABORTED: "halted" };
+  const items = volumes.flatMap((v) => {
+    const state = STATE[v.state];
+    return state ? [{ id: v.itemRef, name: v.resourceName ?? v.itemRef, state }] : [];
+  });
+  if (items.length === 0) return null;
+  return {
+    items,
+    total: items.length,
+    done: items.filter((i) => i.state === "done").length,
+    failed: items.filter((i) => i.state === "failed").length,
+    over: items.every((i) => i.state !== "pending" && i.state !== "running"),
+  };
 }
 
 /** UI tone of a transfer state (a color key, never a display string). */

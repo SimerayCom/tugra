@@ -7,7 +7,7 @@ import { ApiError, api, type CutoverEntryView, type CutoverServerView, type Cuto
 import { useT } from "../i18n/provider";
 import {
   BLOCK_KEY, CERT_KEY, CUTOVER_POLL_MS, DNS_KEY, ROLE_KEY, WARN_KEY,
-  canExclude, flippedSourceApps, fmtWhen, isExcluded, isFinalizable, isFlippable, isRevertible, isRunning, needsCounterpartFix, targetHostnames, tCode,
+  canExclude, cutoverProgress, flippedSourceApps, fmtWhen, isExcluded, isFinalizable, isFlippable, isRevertible, isRunning, needsCounterpartFix, targetHostnames, tCode,
 } from "../lib/cutover";
 import { useToast } from "./toast";
 import { useConfirm } from "./confirm";
@@ -17,6 +17,7 @@ import { CutoverFlipDialog } from "./cutover-flip-dialog";
 import { CutoverRevertDialog } from "./cutover-revert-dialog";
 import { CutoverTtlGuidance as TtlGuidance } from "./cutover-ttl-guidance";
 import { CutoverSourceStop } from "./cutover-source-stop";
+import { ProgressView } from "./progress-view";
 
 const BIND_KEY: Record<string, string> = {
   public: "cutover.preflight.bindPublic",
@@ -64,6 +65,7 @@ export function CutoverPanel({ opId }: { opId: string }) {
   const view = q.data;
   const entries = view?.entries ?? [];
   const running = isRunning(view);
+  const progress = view ? cutoverProgress(view) : null;
   const notInitialised = q.error instanceof ApiError && q.error.status === 404;
 
   const init = useMutation({ mutationFn: () => api.cutoverInit(opId, credId ? { dnsCredentialId: credId } : {}), onSuccess: setView });
@@ -173,11 +175,17 @@ export function CutoverPanel({ opId }: { opId: string }) {
           right={running ? <Badge tone="run">{t("cutover.run.running")}</Badge> : undefined}
           style={{ padding: 16, marginBottom: 0 }}
         >
-          {view.run && (
-            <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 10 }}>
-              {t("cutover.run.status", { status: view.run.status, done: view.run.batchesDone })}
-              {view.run.lastError ? <span style={{ color: "var(--c-r)" }}> · {view.run.lastError}</span> : null}
-            </div>
+          {view.run && progress && (
+            <ProgressView
+              data={progress}
+              summaryOnly
+              footer={
+                <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 10 }}>
+                  {t("cutover.run.status", { status: view.run.status, done: view.run.batchesDone })}
+                  {view.run.lastError ? <span style={{ color: "var(--c-r)" }}> · {view.run.lastError}</span> : null}
+                </div>
+              }
+            />
           )}
 
           {/* batch bar */}

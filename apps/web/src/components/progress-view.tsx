@@ -37,6 +37,8 @@ export interface ProgressData {
   finishedAt?: string;
   /** Paused, not ended: the clock stands here until it goes on. */
   pausedAt?: string;
+  /** Ended, for a run that keeps no time of its end: reads as finished, with no duration. */
+  over?: boolean;
   haltedReason?: string;
   staged?: boolean;
 }
@@ -46,8 +48,8 @@ const ORDER: Record<ProgressState, number> = { running: 0, failed: 1, pending: 2
 
 export function seconds(from: string | undefined, to: string | undefined): number | null {
   if (!from) return null;
-  const end = to ? Date.parse(to) : Date.now();
-  return Math.max(0, Math.round((end - Date.parse(from)) / 1000));
+  const s = Math.round(((to ? Date.parse(to) : Date.now()) - Date.parse(from)) / 1000);
+  return Number.isFinite(s) ? Math.max(0, s) : null;
 }
 
 export function fmtDur(s: number | null): string {
@@ -60,7 +62,7 @@ export function fmtDur(s: number | null): string {
  * finished, for a finished run and for a run that stopped early.
  */
 export function estimateLeft(data: ProgressData, now: number = Date.now()): number | null {
-  if (data.finishedAt || data.haltedReason || data.items.some((i) => i.state === "halted")) return null;
+  if (data.finishedAt || data.over || data.pausedAt || data.haltedReason || data.items.some((i) => i.state === "halted")) return null;
   const spans = data.items
     .filter((i) => (i.state === "done" || i.state === "failed") && i.startedAt && i.finishedAt)
     .map((i) => Math.max(0, Date.parse(i.finishedAt!) - Date.parse(i.startedAt!)) / 1000);
@@ -122,11 +124,15 @@ function useTick(active: boolean): void {
  * its own duration, short result and log. When the run ends the same view is the summary. Only the counts are announced to
  * screen readers, never the ticking times.
  */
-export function ProgressView({ data, title, indeterminate, keepOrder, summaryOnly, footer }: {
+export function ProgressView({ data, title, indeterminate, steps, bar, keepOrder, summaryOnly, footer }: {
   data: ProgressData;
   /** Replaces the "X of N" line, for a run with nothing to count. */
   title?: string;
   indeterminate?: boolean;
+  /** The lines are the steps of one operation, done in order: the header says which step it is on. */
+  steps?: boolean;
+  /** A finer measure than the lines done (bytes, per cent) for the bar. */
+  bar?: { value: number; max: number };
   keepOrder?: boolean;
   /** The counts, the bar and the times without the lines, for a page that shows the items in a layout of its own. */
   summaryOnly?: boolean;
@@ -134,31 +140,38 @@ export function ProgressView({ data, title, indeterminate, keepOrder, summaryOnl
 }) {
   const t = useT();
   const stoodAt = data.finishedAt ?? data.pausedAt;
-  useTick(!stoodAt);
+  const ended = !!data.finishedAt || !!data.over;
+  useTick(!stoodAt && !ended);
   const running = data.items.filter((i) => i.state === "running").length;
   const staged = !!data.staged;
   // a staged run reads in its own order (canary, groups, hub last); a flat run puts what is moving on top
   const items = staged
     ? [...data.items].sort((a, b) => (a.stage ?? 0) - (b.stage ?? 0))
-    : keepOrder ? data.items : [...data.items].sort((a, b) => ORDER[a.state] - ORDER[b.state]);
+    : keepOrder || steps ? data.items : [...data.items].sort((a, b) => ORDER[a.state] - ORDER[b.state]);
   const stageLabel = (n: number) => (n === 0 ? t("progressRun.canary") : t("progressRun.stage", { n }));
   const count = { done: data.done, total: data.total };
-  const left = estimateLeft(data);
+  // steps differ too much from each other for one to tell how long the next one takes
+  const left = steps ? null : estimateLeft(data);
+  const stepWord = steps && !ended
+    ? data.done === 0 && data.failed === 0 && running === 0 ? t("progressRun.state_pending") : t("progressRun.step", { n: Math.min(data.done + 1, data.total), total: data.total })
+    : undefined;
+  const headline = title ?? stepWord;
+  const stopped = data.failed > 0 || !!data.haltedReason || data.items.some((i) => i.state === "halted");
   return (
     <div data-testid="progress-run">
       <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", fontSize: 13, marginBottom: 6 }}>
         <div role="status" aria-live="polite" style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", minWidth: 0 }}>
-          <strong>{title ?? (data.finishedAt ? t("progressRun.finished", count) : t("progressRun.progress", count))}</strong>
-          {!title && running > 0 && <span style={{ color: "var(--c-tx3)" }}>{t("progressRun.running", { n: running })}</span>}
+          <strong>{headline ?? (ended ? t("progressRun.finished", count) : t("progressRun.progress", count))}</strong>
+          {!headline && running > 0 && <span style={{ color: "var(--c-tx3)" }}>{t("progressRun.running", { n: running })}</span>}
           {data.failed > 0 && <span style={{ color: "var(--c-r)", fontWeight: 600 }}>{t("progressRun.failed", { n: data.failed })}</span>}
           {!!data.skipped && <span style={{ color: "var(--c-tx3)" }}>{t("progressRun.skipped", { n: data.skipped })}</span>}
         </div>
         <span style={{ marginLeft: "auto", color: "var(--c-tx3)", fontVariantNumeric: "tabular-nums" }}>
           {left != null && <span data-testid="progress-left">{t("progressRun.timeLeft", { time: fmtDur(left) })} · </span>}
-          {fmtDur(seconds(data.startedAt, stoodAt))}
+          {ended && !stoodAt ? "" : fmtDur(seconds(data.startedAt, stoodAt))}
         </span>
       </div>
-      <ProgressBar value={data.done} max={data.total} indeterminate={indeterminate} label={title ?? t("progressRun.progress", count)} color={data.failed > 0 || data.haltedReason ? "var(--c-am-mark)" : data.finishedAt ? "var(--c-g-mark)" : "var(--c-run)"} style={{ marginBottom: 10 }} />
+      <ProgressBar value={bar ? bar.value : data.done} max={bar ? bar.max : data.total} indeterminate={indeterminate} label={headline ?? t("progressRun.progress", count)} color={stopped ? "var(--c-am-mark)" : ended ? "var(--c-g-mark)" : "var(--c-run)"} style={{ marginBottom: 10 }} />
       {data.haltedReason && (
         <div role="alert" data-testid="progress-halted" style={{ fontSize: 12, color: "var(--c-r)", marginBottom: 8 }}>{t("progressRun.halted", { reason: data.haltedReason })}</div>
       )}

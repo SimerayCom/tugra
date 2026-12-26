@@ -5,6 +5,7 @@ import { CheckCircle2, Circle, Clock, Loader2, PauseCircle, ShieldCheck, Undo2, 
 import { useT } from "../../i18n/provider";
 import { SectionCard } from "../ui";
 import { MeterBar } from "../meter-bar";
+import { ProgressBar } from "../progress-view";
 import { formatDuration } from "../../lib/import";
 import { codeText, isTerminalRun, progressPct, progressText } from "../../lib/migration-run";
 import { isSimpleInPlace, stageLine, stepNoteKey, stepTitleKey } from "../../lib/inplace-run";
@@ -51,10 +52,8 @@ export function StateMark({ state, size = 18 }: { state: StepperState; size?: nu
 export function StepperStyles() {
   return (
     <style>{`
-      @keyframes tg-run-slide { 0% { left: -40%; } 100% { left: 100%; } }
       .tg-run-spin { animation: spin 0.9s linear infinite; }
-      .tg-run-bar > span { animation: tg-run-slide 1.4s ease-in-out infinite; }
-      @media (prefers-reduced-motion: reduce) { .tg-run-spin, .tg-run-bar > span { animation-duration: 4s; } }
+      @media (prefers-reduced-motion: reduce) { .tg-run-spin { animation-duration: 4s; } }
     `}</style>
   );
 }
@@ -137,9 +136,7 @@ export function RunStepper({ run }: { run: MigrationRunView }) {
           {runSec !== null && <span data-testid="run-elapsed">{t(settled ? "migrationRun.stepper.took" : "migrationRun.stepper.elapsed", { time: formatDuration(runSec) ?? "0 s" })}</span>}
         </div>
         {model.working && moving && (
-          <div className="tg-run-bar" aria-hidden style={{ position: "relative", height: 4, borderRadius: 2, background: "var(--c-bd)", overflow: "hidden" }}>
-            <span style={{ position: "absolute", top: 0, bottom: 0, width: "40%", borderRadius: 2, background: "var(--c-run)" }} />
-          </div>
+          <ProgressBar indeterminate value={0} max={1} height={4} track="var(--c-bd)" color="var(--c-run)" label={t("migrationRun.stepper.title")} />
         )}
         {simple && inPlace.data && (
           <p data-testid="run-stepper-stage" style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { campaignBody, campaignBucket, campaignCancellable, campaignHref, campaignTitle, isGeneratedLabel, matchesCampaignFilter, newCampaignLabel, rollupBucket, runBucket, campaignGuide, campaignOpenHref, campaignsOf, groupCampaigns, needsCampaign, placementFailureKey, placementsOf, pruneRebuild, rebuildChoicesOf, runsByWave, sourcesOfRun, splitsDatabases } from "./campaign";
+import { campaignBody, campaignBucket, campaignCancellable, campaignHref, campaignProgress, campaignTitle, isGeneratedLabel, matchesCampaignFilter, newCampaignLabel, rollupBucket, runBucket, campaignGuide, campaignOpenHref, campaignsOf, groupCampaigns, needsCampaign, placementFailureKey, placementsOf, pruneRebuild, rebuildChoicesOf, runsByWave, sourcesOfRun, splitsDatabases } from "./campaign";
 import type { CampaignRunPlan } from "@tugra/shared";
 import type { MigrationRunCreateInput } from "./types";
 
@@ -268,5 +268,20 @@ describe("splitsDatabases", () => {
     expect(splitsDatabases([r("a")], items)).toBe(false);
     expect(splitsDatabases([r("a"), r("b", 1)], items.filter((i) => i.kind !== "database"))).toBe(false);
     expect(splitsDatabases([r("a"), r("b", 1)], items, new Set(["database:b:orders", "app:b:admin"]))).toBe(false);
+  });
+});
+
+describe("campaignProgress", () => {
+  const run = (id: string, status: "QUEUED" | "WAITING" | "COMPLETED" | "FAILED" | "REVERSED", finishedAt: string | null = null) => ({ id, status, createdAt: "2026-12-26T09:00:00Z", startedAt: status === "QUEUED" ? null : "2026-12-26T10:00:00Z", finishedAt });
+  it("counts the runs and the servers whose run is not made yet", () => {
+    const p = campaignProgress([run("a", "COMPLETED", "2026-12-26T11:00:00Z"), run("b", "WAITING"), run("c", "QUEUED")], 4);
+    expect(p.items.map((i) => i.state)).toEqual(["done", "running", "pending", "pending"]);
+    expect(p).toMatchObject({ total: 4, done: 1, failed: 0, startedAt: "2026-12-26T10:00:00Z" });
+    expect(p.finishedAt).toBeUndefined();
+  });
+  it("ends with its last run; a run that was given back is neither done nor failed", () => {
+    const p = campaignProgress([run("a", "COMPLETED", "2026-12-26T11:00:00Z"), run("b", "REVERSED", "2026-12-26T12:00:00Z")], 2);
+    expect(p).toMatchObject({ done: 1, failed: 0, finishedAt: "2026-12-26T12:00:00Z" });
+    expect(p.items[1].state).toBe("halted");
   });
 });
