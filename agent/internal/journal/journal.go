@@ -65,6 +65,8 @@ type Entry struct {
 	ExitCode   int    `json:"exitCode"`
 	Killed     bool   `json:"killed,omitempty"` // process group killed by a command_cancel (or agent shutdown)
 	Output     string `json:"output,omitempty"`
+	// InterruptedAt is when an agent first found it cut off (unix ms): its age counts from there.
+	InterruptedAt int64 `json:"interruptedAt,omitempty"`
 	// Interrupted is set at LOAD time for an entry persisted without FinishedAt: the agent process restarted
 	// while it ran, so its outcome is unknown. Never written to disk.
 	Interrupted bool `json:"-"`
@@ -115,6 +117,10 @@ func New(dir string) *Registry {
 				}
 				if e.FinishedAt == 0 {
 					e.Interrupted = true
+					if e.InterruptedAt == 0 {
+						e.InterruptedAt = r.now().UnixMilli()
+						r.persistLocked(&e)
+					}
 				}
 				r.entries[e.ReqID] = &e
 			}
@@ -268,6 +274,9 @@ func (r *Registry) Len() int {
 func (e *Entry) ended() int64 {
 	if e.FinishedAt != 0 {
 		return e.FinishedAt
+	}
+	if e.InterruptedAt != 0 {
+		return e.InterruptedAt
 	}
 	return e.StartedAt
 }

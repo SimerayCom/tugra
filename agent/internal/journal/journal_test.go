@@ -132,6 +132,25 @@ func TestPruneCountsFromTheEnd(t *testing.T) {
 	}
 }
 
+func TestInterruptedLongCommandIsKept(t *testing.T) {
+	dir := t.TempDir()
+	r := New(dir)
+	r.now = func() time.Time { return time.Now().Add(-maxAge - 24*time.Hour) }
+	r.Begin("long", "restore")
+	var at int64
+	for i := 0; i < 2; i++ { // the second restart must not make it younger
+		e, d := New(dir).Status("long")
+		if d != Interrupted {
+			t.Fatalf("a long command that was cut off must be reported as interrupted: %v", d)
+		}
+		if i == 0 {
+			at = e.InterruptedAt
+		} else if e.InterruptedAt != at {
+			t.Fatalf("interruptedAt changed: %d -> %d", at, e.InterruptedAt)
+		}
+	}
+}
+
 func TestPruneCapsFinishedNeverRunning(t *testing.T) {
 	dir := t.TempDir()
 	r := New(dir)
