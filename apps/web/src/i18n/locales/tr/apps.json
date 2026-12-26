@@ -1,4 +1,13 @@
 {
+  "clusterStatefulHint": "Bu uygulamanın kalıcı verisi var (adlandırılmış birimler). Kümede, verisinin bulunduğu sunucuda tek kopya olarak çalışır; henüz verisi yoksa yönetici sunucuda başlar.",
+  "clusterDataTitle": "Bu uygulama boş birimlerle başlayacak",
+  "clusterDataOn": "Verisi {server} sunucusunda. Tugra burada birimleri sunucular arasında kopyalamaz; bu yüzden hiçbir şey değiştirilmedi.",
+  "clusterDataElsewhere": "Verisi başka bir sunucuda. Tugra burada birimleri sunucular arasında kopyalamaz; bu yüzden hiçbir şey değiştirilmedi.",
+  "clusterDataHow": "Veriyi korumak için önce o sunucuyu kümeye ekleyin ya da uygulamayı o sunucuda bırakın. Devam ederseniz veri yerinde kalır ama uygulama onu görmez.",
+  "clusterDataLeave": "Boş birimlerle başlat",
+  "clusterServiceTitle": "Uygulamanın servisi kümeden kaldırılamadı",
+  "clusterServiceHow": "Hiçbir şey değiştirilmedi. Servis orada hâlâ çalışıyorsa uygulamanın iki kopyası aynı birimlere yazar. Kümenin yöneticisi çevrimiçi olunca yeniden deneyin; yalnızca o küme kaybedildiyse devam edin.",
+  "clusterServiceLeave": "Yine de kümeden çık",
   "tabObserve": "Gözlem",
   "depImage": {
     "title": "İmaj boyutu",

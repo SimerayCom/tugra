@@ -8,10 +8,21 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { SwarmProxyService } from "./swarm-proxy.service";
 import { createHash } from "node:crypto";
+import { usesServerFolders } from "./data-placement";
 import { AGENT_FEATURE_CMD_JOURNAL } from "@tugra/shared";
 import { assertScriptFits, planEnv } from "../deploy/env-render";
 import { buildSwarmInfoScript, parseSwarmInfo } from "../deploy/swarm-script";
 import { appVolumeName, buildBuildOnlyScript, constraintExpr, envFileB64, imageRef, shq, spreadPrefExpr, traefikLabels, type AppSpec, type RegistryAuth } from "../deploy/deploy-script";
+import {
+  buildServiceNodesScript,
+  buildServiceRetireScript,
+  buildStandDownScript,
+  buildStandUpScript,
+  buildStoodDownRemoveScript,
+  buildTasksGoneScript,
+  parseServiceNodes,
+  stoodDown,
+} from "../deploy/service-data-script";
 import {
   SWARM_OVERLAY,
   appEnvSecretPrefix,
@@ -50,6 +61,11 @@ export function appEnvConfigHash(env: Record<string, string>, b64Keys?: Readonly
 export function effectivePollSec(replicas: number, healthCmd?: string | null): number {
   const per = updateMonitorSec(healthCmd) + 15; // monitor window + task start/schedule slack
   return Math.min(900, 30 + Math.max(1, replicas) * per);
+}
+
+/** Does the app declare a named volume (data on one server's disk)? */
+function keepsData(app: Pick<Application, "volumes">): boolean {
+  return Array.isArray(app.volumes) && app.volumes.length > 0;
 }
 
 /** What a caller (ApplicationsService.executeDeploy) supplies so a swarm deploy survives a hub restart. Only honoured
@@ -133,6 +149,7 @@ export class SwarmDeployService {
     opts: { noCache?: boolean; timeoutMs: number; onChunk?: (c: string) => void; durable?: SwarmDurableHooks } = { timeoutMs: 300_000 },
   ): Promise<{ exitCode: number; output: string; digest: string | null; registryRef: string | null }> {
     const managerId = await this.resolveManager(app.clusterId!);
+    if (usesServerFolders(app)) opts.onChunk?.("TUGRA: the folders of the server this app mounts are not mounted in a cluster; what it writes there is lost with the next deploy\n");
     // Durable (hub-restart-surviving) mode needs a journaling agent on the manager; an older agent keeps the legacy path.
     const durable = opts.durable && this.agentWs.agentSupports(managerId, AGENT_FEATURE_CMD_JOURNAL) ? opts.durable : null;
     if (durable) await durable.prepare();
@@ -221,6 +238,28 @@ export class SwarmDeployService {
     return info.nodeId;
   }
 
+  /** The server that holds the data of an app nobody recorded a server for: where its service runs (or last ran), else, for a service that does not
+   *  exist yet, the app's own server when it is a node of the swarm, else the primary manager. Recorded, so it is asked once. */
+  private async findDataServer(managerId: string, app: Application): Promise<string> {
+    const r = await this.agentWs.sendCommand(managerId, buildServiceNodesScript(serviceName(app)), "swarm", 60_000);
+    if (r.exitCode !== 0) throw new Error("TUGRA: could not ask the swarm where this app keeps its data; nothing was changed");
+    const found = parseServiceNodes(r.output);
+    const members = await this.prisma.server.findMany({ where: { clusterId: app.clusterId!, swarmRole: { not: null } }, select: { id: true, swarmNodeId: true } });
+    let serverId: string | null = null;
+    if (found.exists) {
+      const nodes = found.running.length > 0 ? found.running : found.seen;
+      serverId = nodes.length === 1 ? (members.find((m) => m.swarmNodeId === nodes[0])?.id ?? null) : null;
+      if (!serverId) {
+        throw new Error("TUGRA: this app keeps data on a server's disk and the swarm does not name the one server it ran on, so where its data is is not certain; nothing was changed. Take the app out of the cluster, check its volumes, then add it again");
+      }
+    } else {
+      const cluster = await this.prisma.cluster.findUnique({ where: { id: app.clusterId! }, select: { swarmManagerId: true } });
+      serverId = members.find((m) => m.id === app.serverId)?.id ?? cluster?.swarmManagerId ?? managerId;
+    }
+    await this.prisma.application.update({ where: { id: app.id }, data: { constraintServerId: serverId } });
+    return serverId;
+  }
+
   /** Assemble the overlay-ensure + service create/update script and dispatch it to the manager. Shared by
    *  deploy() (freshly built/resolved ref) and rollbackTo() (a prior ref, no build). */
   private async dispatchService(
@@ -246,9 +285,14 @@ export class SwarmDeployService {
     // Server's LIVE swarm node id and adds a node.id== constraint alongside any user placement, so the app's
     // single replica always lands on the node holding its data.
     const mounts = (spec.volumes ?? []).map((v) => ({ source: appVolumeName(app, v.name), target: v.path }));
-    if (app.constraintServerId) {
-      const pinned = await this.prisma.server.findUnique({ where: { id: app.constraintServerId }, select: { swarmNodeId: true } });
-      const nodeId = pinned?.swarmNodeId ?? (mounts.length > 0 ? await this.readNodeId(app.constraintServerId) : null);
+    if (mounts.length > 0 && replicas > 1) throw new Error("TUGRA: an app that keeps data on a server's disk runs one replica; set its replicas to 1, then deploy again");
+    const dataServerId = app.constraintServerId ?? (mounts.length > 0 ? await this.findDataServer(managerId, app) : null);
+    if (dataServerId) {
+      const pinned = await this.prisma.server.findUnique({ where: { id: dataServerId }, select: { swarmNodeId: true, clusterId: true } });
+      if (mounts.length > 0 && pinned?.clusterId !== app.clusterId) {
+        throw new Error("TUGRA: the server that holds this app's data is not in the app's cluster any more; nothing was changed. Add the server to the cluster again, or choose the cluster again in the app's settings to start without that data");
+      }
+      const nodeId = pinned?.swarmNodeId ?? (mounts.length > 0 ? await this.readNodeId(dataServerId) : null);
       if (nodeId) {
         // The auto-pin clears user placement when it's set, so `constraints` is normally empty here; dedupe
         // defensively so we never emit the same node.id== flag twice.
@@ -331,6 +375,37 @@ export class SwarmDeployService {
     // multiline values are base64'd into this one `bash -c` argument (twice, via the secret body): fail clearly up front
     if (mlKeys.length > 0) assertScriptFits(script);
     const timeoutMs = (pollSec + 30) * 1000;
+    const send = () => this.sendService(managerId, script, timeoutMs, onChunk, durable);
+    return mounts.length > 0 && dataServerId ? this.withVolumesFree(app, dataServerId, send) : send();
+  }
+
+  /**
+   * One writer per volume: an app that joins a cluster on the server it already runs on still has its own container there, on the same volumes. That
+   * container stops before the service starts, runs again when the service never came up, and is removed once the service runs. When the outcome is
+   * unknown (the call was cut off) it stays stopped: the service may still start.
+   */
+  private async withVolumesFree(app: Application, serverId: string, send: () => Promise<{ exitCode: number; output: string }>): Promise<{ exitCode: number; output: string }> {
+    const name = serviceName(app);
+    const down = await this.agentWs.sendCommand(serverId, buildStandDownScript(name), "swarm", ((app.stopGracePeriodSec ?? 10) + 60) * 1000);
+    if (down.exitCode !== 0) throw new Error("TUGRA: could not free this app's volumes on the server that holds its data; the service was not changed");
+    const r = await send();
+    if (r.exitCode === 0) {
+      await this.agentWs.sendCommand(serverId, buildStoodDownRemoveScript(name), "swarm", 60_000).catch(() => undefined);
+    } else if (r.exitCode !== 3 && stoodDown(down.output)) {
+      const up = await this.agentWs.sendCommand(serverId, buildStandUpScript(name), "swarm", 120_000).catch(() => null);
+      const said = up?.exitCode === 0 ? "the app's previous container runs again" : "the app's previous container is stopped; its data is untouched on its server";
+      return { exitCode: r.exitCode, output: `${r.output}\nTUGRA: ${said}` };
+    }
+    return r;
+  }
+
+  private sendService(
+    managerId: string,
+    script: string,
+    timeoutMs: number,
+    onChunk?: (c: string) => void,
+    durable?: { reqId: string; beforeDispatch: (reqId: string, timeoutMs: number) => Promise<void> },
+  ): Promise<{ exitCode: number; output: string }> {
     if (!durable) return this.agentWs.sendCommand(managerId, script, "swarm", timeoutMs, onChunk, undefined, { sensitive: true });
     // Durable dispatch: the agent journals this exact command (reqId), so a hub restart re-adopts its real outcome
     // (DeployRecoveryService) instead of guessing — the command is NEVER re-sent, so no double-apply.
@@ -348,6 +423,7 @@ export class SwarmDeployService {
    *  restart(), so stop/start actually confirms the tasks reached the target instead of returning the instant
    *  Swarm accepted the request. */
   async scale(app: Application, replicas: number): Promise<{ exitCode: number; output: string }> {
+    if (replicas > 0) this.assertDataPlace(app);
     const managerId = await this.resolveManager(app.clusterId!);
     const pollSec = effectivePollSec(Math.max(1, replicas), app.healthCmd);
     return this.agentWs.sendCommand(
@@ -359,15 +435,32 @@ export class SwarmDeployService {
   }
 
   async restart(app: Application): Promise<{ exitCode: number; output: string }> {
+    this.assertDataPlace(app);
     const managerId = await this.resolveManager(app.clusterId!);
     const replicas = Math.max(1, app.replicas ?? 1);
     const pollSec = effectivePollSec(replicas, app.healthCmd);
     return this.agentWs.sendCommand(
       managerId,
-      buildServiceRestartScript(serviceName(app), replicas, pollSec),
+      buildServiceRestartScript(serviceName(app), replicas, pollSec, keepsData(app)),
       "swarm",
       (pollSec + 30) * 1000,
     );
+  }
+
+  /** A start or restart makes a new task: without a recorded server it could land on a node that does not have the app's data. A deploy finds and records it. */
+  private assertDataPlace(app: Application): void {
+    if (keepsData(app) && !app.constraintServerId) {
+      throw new BadRequestException("the server that holds this app's data is not recorded yet; deploy the app instead, which finds it and keeps the app there");
+    }
+  }
+
+  /** The app leaves this cluster: its service goes, so nothing keeps writing to the volumes its next container will use. Throws unless it is gone. */
+  async retire(app: Application): Promise<void> {
+    const managerId = await this.resolveManager(app.clusterId!);
+    const r = await this.agentWs.sendCommand(managerId, buildServiceRetireScript(serviceName(app)), "swarm", 60_000);
+    if (r.exitCode !== 0) throw new ServiceUnavailableException("the app's service could not be removed from the cluster; nothing was changed");
+    // its last task may take a moment to end; a deploy that follows at once must find the volumes free
+    if (app.constraintServerId) await this.agentWs.sendCommand(app.constraintServerId, buildTasksGoneScript(serviceName(app)), "swarm", 90_000).catch(() => undefined);
   }
 
   async remove(app: Application): Promise<void> {

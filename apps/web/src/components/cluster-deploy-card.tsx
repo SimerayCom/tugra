@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { Btn, SectionCard } from "./ui";
 import { PlacementPicker } from "./placement-picker";
@@ -57,9 +57,23 @@ export function ClusterDeployCard({
   // unsaved dropdown switch would otherwise render the old cluster's node (or a raw id). Mirrors `live` below.
   const pinnedHere = cluster !== "" && cluster === clusterId && !!constraintServerId;
   const save = useMutation({
-    mutationFn: () => api.setAppClusterConfig(id, { clusterId: cluster || null, replicas: cluster ? (hasVolumes ? 1 : clampReplicas(reps)) : null }),
+    mutationFn: (accepted: { acknowledgeDataLeftBehind?: boolean; acknowledgeServiceMayRun?: boolean }) =>
+      api.setAppClusterConfig(id, {
+        clusterId: cluster || null,
+        replicas: cluster ? (hasVolumes ? 1 : clampReplicas(reps)) : null,
+        ...accepted,
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["app", id] }),
   });
+
+  // The hub refuses a choice that would start the app without its data; going on takes a second, explicit press.
+  const leftBehind = save.error instanceof ApiError && save.error.code === "data_left_behind" ? save.error : null;
+  const dataServer = typeof leftBehind?.data?.server === "string" ? leftBehind.data.server : null;
+  const mayRun = save.error instanceof ApiError && save.error.code === "service_not_removed";
+  const pick = (value: string) => {
+    setCluster(value);
+    if (save.isError) save.reset(); // the answer was about the other choice
+  };
 
   // Node health for the SELECTED cluster (DB-cheap) — helps size replicas before saving.
   const { data: detail } = useQuery({ queryKey: ["cluster", cluster], queryFn: () => api.getCluster(cluster), enabled: !!cluster });
@@ -83,7 +97,7 @@ export function ClusterDeployCard({
         <select
           style={{ ...field, flex: "1 1 200px", minWidth: 160, maxWidth: 260 }}
           value={cluster}
-          onChange={(e) => setCluster(e.target.value)}
+          onChange={(e) => pick(e.target.value)}
           aria-label={t("apps.clusterTarget")}
         >
           <option value="">{t("apps.clusterNone")}</option>
@@ -107,7 +121,7 @@ export function ClusterDeployCard({
           </div>
         )}
         {cluster && hasVolumes && <span style={{ ...field, color: "var(--c-tx3)" }}>{t("apps.clusterReplicasPinned")}</span>}
-        <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("apps.save")}</Btn>
+        <Btn onClick={() => save.mutate({})} disabled={save.isPending}>{t("apps.save")}</Btn>
       </div>
 
       {cluster && detail && (
@@ -155,7 +169,22 @@ export function ClusterDeployCard({
       {cluster && <div style={{ fontSize: 11, color: "var(--c-am)", marginTop: 8 }}>{t("apps.clusterDeployNote")}</div>}
       {swarmClusters.length === 0 && <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 8 }}>{t("apps.clusterNoSwarms")}</div>}
       {clusterId && <PlacementPicker appId={id} clusterId={clusterId} initial={placement} canWrite={true} />}
-      {save.isError && <div style={{ fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>{save.error instanceof Error ? save.error.message : t("apps.clusterSaveFailed")}</div>}
+      {leftBehind && (
+        <div role="alert" style={{ marginTop: 10, padding: 10, border: "1px solid var(--c-am)", borderRadius: "var(--r1)", fontSize: 12, color: "var(--c-tx)" }}>
+          <strong>{t("apps.clusterDataTitle")}</strong>
+          <p style={{ margin: "4px 0" }}>{dataServer ? t("apps.clusterDataOn", { server: dataServer }) : t("apps.clusterDataElsewhere")}</p>
+          <p style={{ margin: "4px 0 8px", color: "var(--c-tx3)" }}>{t("apps.clusterDataHow")}</p>
+          <Btn variant="danger" onClick={() => save.mutate({ ...save.variables, acknowledgeDataLeftBehind: true })} disabled={save.isPending}>{t("apps.clusterDataLeave")}</Btn>
+        </div>
+      )}
+      {mayRun && (
+        <div role="alert" style={{ marginTop: 10, padding: 10, border: "1px solid var(--c-am)", borderRadius: "var(--r1)", fontSize: 12, color: "var(--c-tx)" }}>
+          <strong>{t("apps.clusterServiceTitle")}</strong>
+          <p style={{ margin: "4px 0 8px" }}>{t("apps.clusterServiceHow")}</p>
+          <Btn variant="danger" onClick={() => save.mutate({ ...save.variables, acknowledgeServiceMayRun: true })} disabled={save.isPending}>{t("apps.clusterServiceLeave")}</Btn>
+        </div>
+      )}
+      {save.isError && !leftBehind && !mayRun && <div style={{ fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>{save.error instanceof Error ? save.error.message : t("apps.clusterSaveFailed")}</div>}
       {save.isSuccess && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.envRedeploy")}</div>}
     </SectionCard>
   );

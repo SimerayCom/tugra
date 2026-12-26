@@ -2143,7 +2143,7 @@ export const api = {
   setAppDeploySettings(id: string, cfg: { deployStrategy?: "ROLLING" | "RECREATE"; rollbackOnFailure?: boolean; imagesToKeep?: number | null; postCutoverSoakSec?: number; stopGracePeriodSec?: number | null; drainSec?: number | null }) {
     return apiFetch<{ ok: true }>(`/apps/${id}/deploy-settings`, { method: "PUT", body: JSON.stringify(cfg) });
   },
-  setAppClusterConfig(id: string, cfg: { clusterId?: string | null; replicas?: number | null }) {
+  setAppClusterConfig(id: string, cfg: { clusterId?: string | null; replicas?: number | null; acknowledgeDataLeftBehind?: boolean; acknowledgeServiceMayRun?: boolean }) {
     return apiFetch<{ ok: true }>(`/apps/${id}/cluster-config`, { method: "PUT", body: JSON.stringify(cfg) });
   },
   setAppCert(id: string, cert: string, key: string) {

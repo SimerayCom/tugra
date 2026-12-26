@@ -267,6 +267,16 @@ describe("service-script builders", () => {
     expect(s).toContain("--mount-add 'type=volume,source=tugra_appv_app1_data,destination=/var/lib/data'");
   });
 
+  it("two tasks never write to the same volume: the old one stops first, on create, on update and on a restart; without volumes nothing changes", () => {
+    const s = buildServiceDeployScript(opts({ mounts: [{ source: "tugra_appv_app1_data", target: "/data" }] }));
+    expect(s.match(/--update-order stop-first/g)).toHaveLength(2);
+    expect(s).not.toContain("start-first");
+    const plain = buildServiceDeployScript(opts({}));
+    expect(plain.match(/--update-order start-first/g)).toHaveLength(1);
+    expect(plain).not.toContain("stop-first");
+    expect(buildServiceRestartScript("tugra_abc", 1, 60, true)).toContain("docker service update --detach --force --update-order stop-first 'tugra_abc'");
+  });
+
   it("emits no --mount flags for a stateless service (mounts omitted)", () => {
     const s = buildServiceDeployScript(opts({ memoryMb: 128 }));
     expect(s).not.toContain("--mount");

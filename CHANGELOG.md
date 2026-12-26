@@ -14,6 +14,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Deployments** show how long each stage took and what the build took from its cache. The size of an image is shown unpacked and compressed, so two servers can be compared.
 - **Deployments** of an app without a health check are marked *not verified* instead of looking checked. The known secrets of an app are hidden before a deployment log is stored; logs from before the upgrade are hidden when they are read, as until now.
 - **Known vulnerabilities:** the scan now also checks the npm and Python packages in an image, says which package to update to which version, and offers a deploy with a fresh base image. The first scan after the upgrade downloads two more public lists.
+- **Clusters: an app with volumes stays with its data.** Added to a cluster, it runs on the server that has its volumes instead of always on the manager. A change that would start it with empty volumes is refused until you accept it. An update stops the old copy before the new one starts, so the two never write to the same volume. Leaving a cluster removes the app's service and leaves the app stopped until you deploy it.
+- **Clusters: host folders.** An app that mounts folders of its server can no longer be added to a cluster, which never mounted them. An app that is already in one goes on, and its deployment log says so.
 
 ## [0.1.0-beta.105] - 2026-12-25
 

@@ -380,6 +380,10 @@ export const SetClusterConfigSchema = z
   .object({
     clusterId: z.string().min(1).nullable().optional(),
     replicas: z.number().int().min(1).max(100).nullable().optional(),
+    /** The app's volumes are on a server this choice does not run it on: start it with empty volumes there. The data is not copied or deleted. */
+    acknowledgeDataLeftBehind: z.boolean().optional(),
+    /** The cluster's manager does not answer (a lost server): leave the cluster although the app's service there could not be removed. */
+    acknowledgeServiceMayRun: z.boolean().optional(),
   })
   .strict();
 export type SetClusterConfigInput = z.infer<typeof SetClusterConfigSchema>;

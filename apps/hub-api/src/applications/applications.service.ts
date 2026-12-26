@@ -59,6 +59,7 @@ import { ProxyService } from "./proxy.service";
 import { ProxyConfigService } from "../proxy-config/proxy-config.service";
 import { SwarmDeployService } from "../clusters/swarm-deploy.service";
 import { SwarmService } from "../clusters/swarm.service";
+import { SERVER_FOLDERS_REFUSAL, usesServerFolders } from "../clusters/data-placement";
 import { DnsAutomationService } from "../dns/dns-automation.service";
 import type { PlacementConstraint } from "../deploy/deploy-script";
 import type { PushAlias } from "../deploy/push-ref";
@@ -6503,8 +6504,10 @@ export class ApplicationsService {
    *  denylist (clear 400, not a broken deploy later) — the exact bar the free-form dockerOptions `-v` path
    *  already enforces. Applies on the next deploy. */
   async setHostMounts(userId: string, id: string, mounts: HostMount[]): Promise<void> {
-    this.assertNotAdopted(await this.requireMutate(userId, id), "host mounts");
+    const app = await this.requireMutate(userId, id);
+    this.assertNotAdopted(app, "host mounts");
     const clean = validateHostMounts(mounts);
+    if (app.clusterId && clean.length > 0) throw new BadRequestException(SERVER_FOLDERS_REFUSAL);
     await this.prisma.application.update({ where: { id }, data: { hostMounts: clean as unknown as Prisma.InputJsonValue } });
     await this.audit.log({ actor: userId, action: "app.host_mounts.update", target: id, meta: { count: clean.length } });
   }
@@ -6519,9 +6522,12 @@ export class ApplicationsService {
       if ((app.replicas ?? 1) > 1) {
         throw new BadRequestException("lower replicas to 1 before adding persistent storage — a stateful app pinned to a single node can't run more than one replica");
       }
-      const cluster = await this.prisma.cluster.findUnique({ where: { id: app.clusterId }, select: { swarmManagerId: true } });
-      if (!cluster?.swarmManagerId) throw new BadRequestException("cluster has no swarm manager to pin this stateful app to");
-      data.constraintServerId = cluster.swarmManagerId;
+      // The data the app already has decides: a recorded server stays, and an app that had volumes without one is found by its next deploy.
+      if (!app.constraintServerId && this.appVolumes(app).length === 0) {
+        const cluster = await this.prisma.cluster.findUnique({ where: { id: app.clusterId }, select: { swarmManagerId: true } });
+        if (!cluster?.swarmManagerId) throw new BadRequestException("cluster has no swarm manager to pin this stateful app to");
+        data.constraintServerId = cluster.swarmManagerId;
+      }
       data.placement = Prisma.JsonNull; // hard pin overrides any user placement rules (can't contradict the pin)
     }
     await this.prisma.application.update({ where: { id }, data });
@@ -6658,16 +6664,54 @@ export class ApplicationsService {
     });
   }
 
+  /** Has the app run, so that its volumes may hold something? */
+  private async mayHoldData(app: Application): Promise<boolean> {
+    if (app.status !== AppStatus.NEW) return true;
+    return !!(await this.prisma.deployment.findFirst({ where: { appId: app.id, status: { in: ["RUNNING", "SUCCESS", "FAILED"] } }, select: { id: true } }));
+  }
+
+  /**
+   * The server a stateful app is kept on in cluster `clusterId`: the one its volumes are on, when that is a node of the swarm; the manager for an app
+   * that has no data yet. Tugra does not copy volumes between servers here, so a choice that would start the app without its data is refused until the
+   * caller accepts it. null: no server is recorded (a single-server deploy, or an app whose next deploy finds the server).
+   */
+  private async dataServerFor(app: Application, clusterId: string | null, managerId: string | null, accepted: boolean): Promise<string | null> {
+    const home = app.clusterId ? app.constraintServerId : app.serverId;
+    if (clusterId) {
+      if (home) {
+        const node = await this.prisma.server.findUnique({ where: { id: home }, select: { clusterId: true, swarmRole: true } });
+        if (node?.clusterId === clusterId && node.swarmRole) return home;
+      } else if (app.clusterId === clusterId && !accepted && (await this.mayHoldData(app))) {
+        return null;
+      }
+    } else if (home === app.serverId) {
+      return null;
+    }
+    if (!accepted && (await this.mayHoldData(app))) {
+      const name = home ? (await this.prisma.server.findUnique({ where: { id: home }, select: { name: true } }))?.name : null;
+      throw new ConflictException({
+        statusCode: 409,
+        code: "data_left_behind",
+        message: `the data of this app is on ${name ? `the server ${name}` : "another server"} and is not copied: the app would start with empty volumes. Send acknowledgeDataLeftBehind to go on; the data stays where it is`,
+        server: name ?? null,
+      });
+    }
+    return clusterId ? managerId : null;
+  }
+
   /** Deploy this app as a Docker Swarm service across a cluster, or clear it back to classic
    *  single-server deploy. Swarm mode requires a stateless single-service app on a formed swarm; a GIT app
    *  additionally needs a registry (its image must be pullable by every node). */
   async setClusterConfig(
     userId: string,
     id: string,
-    cfg: { clusterId?: string | null; replicas?: number | null },
+    cfg: { clusterId?: string | null; replicas?: number | null; acknowledgeDataLeftBehind?: boolean; acknowledgeServiceMayRun?: boolean },
   ): Promise<void> {
     const app = await this.requireMutate(userId, id, "apps:deploy");
     const data: Prisma.ApplicationUncheckedUpdateInput = {};
+    const stateful = this.appVolumes(app).length > 0;
+    // The service of the cluster the app leaves would go on writing to volumes its next container uses: it goes with this change.
+    const retires = stateful && !!app.clusterId && cfg.clusterId !== undefined && cfg.clusterId !== app.clusterId && app.status !== AppStatus.NEW;
     if (cfg.clusterId !== undefined) {
       let managerId: string | null = null;
       if (cfg.clusterId) {
@@ -6679,6 +6723,8 @@ export class ApplicationsService {
         if (app.hostPortLoopback && app.hostPort != null) throw new BadRequestException("this app's host port is published on the loopback address only; a swarm service publishes it on every node. Publish it on every interface first");
         // Its extra ports would be dropped without a word: a swarm service publishes only the host port.
         if (Array.isArray(app.extraPorts) && app.extraPorts.length > 0) throw new BadRequestException(`${SWARM_EXTRA_PORTS_REFUSAL}. Remove them first`);
+        // Folders of the server are not mounted by a swarm service. An app that is already on this cluster keeps its settings editable.
+        if (cfg.clusterId !== app.clusterId && usesServerFolders(app)) throw new BadRequestException(SERVER_FOLDERS_REFUSAL);
         // A DB-network link is a node-local bridge (tugra-net) — meaningless on a multi-node overlay. Unlink
         // first so the operator explicitly re-decides DB connectivity for the swarm topology.
         if (app.dbNetwork) throw new BadRequestException("this app is linked to the node-local DB network (tugra-net) — unlink it (dbNetwork off) before deploying to a swarm");
@@ -6701,11 +6747,11 @@ export class ApplicationsService {
         }
         managerId = cluster.swarmManagerId;
         // A stateful app's named volume is node-local — a replica rescheduled elsewhere would start
-        // with empty/diverged data. Instead of refusing, hard-pin it to one node (the manager — deterministic,
-        // always resolvable, same anchor magic-domain re-home already uses) so its single replica lands on its data.
-        if (this.appVolumes(app).length > 0) {
+        // with empty/diverged data. Instead of refusing, hard-pin it to one node: the one its data is on (dataServerFor),
+        // the manager for an app that has none yet, so its single replica lands on its data.
+        if (stateful) {
           if (!managerId) throw new BadRequestException("cluster has no swarm manager to pin this stateful app to");
-          data.constraintServerId = managerId;
+          data.constraintServerId = await this.dataServerFor(app, cfg.clusterId, managerId, cfg.acknowledgeDataLeftBehind === true);
           // A hard node-pin is authoritative over user placement rules (which are meaningless on a single-node
           // app and can directly contradict the pin) — clear them so the deploy can't emit a contradictory set.
           data.placement = Prisma.JsonNull;
@@ -6714,6 +6760,7 @@ export class ApplicationsService {
           data.constraintServerId = null;
         }
       } else {
+        if (stateful && app.clusterId) await this.dataServerFor(app, null, null, cfg.acknowledgeDataLeftBehind === true); // refuses when its data is elsewhere
         data.constraintServerId = null; // leaving a cluster drops the node pin (meaningless on classic deploy)
       }
       // Placement references a SPECIFIC cluster's live nodes — stale on ANY clusterId change (including
@@ -6768,13 +6815,29 @@ export class ApplicationsService {
     // Per-app log drains follow the app's target servers (cluster members vs its own server): resolve the old
     // targets before the update, the new ones after, and re-push to both so a server that no longer ships the
     // app's logs stops and the new member set starts.
+    if (retires) {
+      await this.ensureNoActiveDeploy(app.id);
+      try {
+        await this.swarmDeploy.retire(app);
+      } catch (e) {
+        // It may still run. A lost manager must not keep the app in the cluster for ever, so the caller can accept it; until then nothing is saved.
+        if (!cfg.acknowledgeServiceMayRun) {
+          throw new ConflictException({
+            statusCode: 409,
+            code: "service_not_removed",
+            message: `the app's service could not be removed from its cluster (${e instanceof Error ? e.message : "unknown error"}); nothing was changed. If it still runs, two copies would write to the same volumes. Try again when the cluster's manager is online, or send acknowledgeServiceMayRun`,
+          });
+        }
+      }
+      data.status = AppStatus.STOPPED;
+    }
     const drainTargetsBefore = cfg.clusterId !== undefined ? await this.logDrainPush.targetServerIds(app).catch(() => [] as string[]) : [];
     await this.prisma.application.update({ where: { id }, data });
     if (cfg.clusterId !== undefined && cfg.clusterId !== app.clusterId) {
       const drainTargetsAfter = await this.logDrainPush.targetServerIds({ id: app.id, serverId: app.serverId, clusterId: cfg.clusterId }).catch(() => [] as string[]);
       void this.logDrainPush.pushForServers([...drainTargetsBefore, ...drainTargetsAfter]).catch(() => undefined);
     }
-    await this.audit.log({ actor: userId, action: "app.clusterconfig.update", target: id });
+    await this.audit.log({ actor: userId, action: "app.clusterconfig.update", target: id, ...(retires || cfg.acknowledgeDataLeftBehind ? { meta: { serviceRemoved: retires, dataLeftBehind: cfg.acknowledgeDataLeftBehind === true, serviceMayRun: cfg.acknowledgeServiceMayRun === true } } : {}) });
   }
 
   /** LIVE scale a cluster-deployed app to `replicas` NOW (persist the count AND apply it to the running swarm

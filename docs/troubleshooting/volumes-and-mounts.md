@@ -83,10 +83,27 @@ to them at runtime, those writes are lost on the next deploy unless that path is
 
 ### Clusters (Swarm)
 
-A named volume is node-local. When an app that has volumes is put on a cluster, Tugra **hard-pins it to the
-cluster's swarm manager** and requires `replicas = 1`, so the single replica always lands on its data
-(`setClusterConfig` / `setVolumes`, `applications.service.ts`). Adding a volume to a clustered app with
-`replicas > 1` is rejected: lower replicas to 1 first. Removing all volumes does not automatically unpin it.
+A named volume is on one server's disk, and Swarm does not move it. An app that has volumes therefore runs as
+**one replica on the server that has its data**:
+
+- Put on a cluster, it stays on the server it runs on now, when that server is a node of the swarm. An app that
+  has no data yet starts on the manager. Its own container stops before the service starts, so the two never write
+  to the same volume; if the service does not come up, that container runs again.
+- When its data is on a server outside the cluster, the change is refused (`409`, `data_left_behind`) instead of
+  starting on an empty volume. Add that server to the cluster first, or accept it: the panel asks, the API takes
+  `acknowledgeDataLeftBehind: true`. The data stays where it is. The same check runs when an app leaves a cluster.
+- Leaving a cluster removes the app's service first. The app is then stopped until you deploy it again. When the
+  service cannot be removed, nothing changes (`409`, `service_not_removed`); a cluster that is lost for good can be left
+  with `acknowledgeServiceMayRun: true`.
+- A deploy fails with the reason when the server that has the data is not in the cluster any more, or cannot be told
+  apart. It never starts the app somewhere else.
+- Adding a volume to a clustered app with `replicas > 1` is rejected: lower replicas to 1 first. Removing all volumes
+  does not automatically unpin it.
+- Folders of the server (host mounts, `-v` or `--mount` in the Docker options) are not mounted in a cluster. An app
+  that uses them cannot be added to one; move that data to a volume first.
+
+Volumes are not copied between the nodes of a cluster. To move an app with its data to another server, take it out of
+the cluster (its data must be on the app's own server) and use *Move to another server*.
 
 ## Compose apps
 
@@ -139,5 +156,5 @@ If you hit one of these, convert the mount to a named volume.
 1. Is the path the app writes to listed under the app's volumes? If not, add it.
 2. Did you redeploy after changing volumes? The list applies on the next deploy.
 3. Is it a Compose app? Use named volumes; know that deleting the app deletes them.
-4. On a cluster? Expect a single replica pinned to the manager.
+4. On a cluster? Expect a single replica on the server that has its data.
 5. Before deleting an app or migrating, run a volume backup (stop the app first if it holds a database or SQLite file — a volume backup of a running app is not guaranteed consistent).

@@ -314,7 +314,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
     `--restart-delay 5s`,
     `--restart-window 30s`,
     `--update-parallelism 1`,
-    `--update-order start-first`,
+    `--update-order ${mounts.length > 0 ? "stop-first" : "start-first"}`, // two tasks must never write to the same volume
     ...health,
     ...constraints.map((c) => `--constraint ${shq(c)}`),
     ...placementPrefs.map((p) => `--placement-pref ${shq(p)}`),
@@ -347,6 +347,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
     NO_IMAGE_ROUTES("--container-label-add"),
     ...customContainerLabelFlags(o.customLabels, "--container-label-add"),
     ...publish.map((p) => `--publish-add ${shq(p)}`),
+    ...(mounts.length > 0 ? [`--update-order stop-first`] : []),
     ...mounts.map((m) => `--mount-add ${shq(`type=volume,source=${m.source},destination=${m.target}`)}`),
     `"$@"`, // accumulated below: plaintext --env-add (classic), OR --env-rm scrub + --secret-* (secret), + placement
     ...(es
@@ -467,9 +468,9 @@ export function buildServiceScaleScript(name: string, replicas: number, pollSec:
 }
 
 /** Force a rolling recreation of all tasks (restart) — async, so callers poll for convergence. */
-export function buildServiceRestartScript(name: string, replicas: number, pollSec: number): string {
+export function buildServiceRestartScript(name: string, replicas: number, pollSec: number, keepsData = false): string {
   // A --force update is an UPDATE rollout → the poll must use the UpdateStatus branch (TUGRA_MODE=update).
-  return ["set +e", "TUGRA_MODE=update", `docker service update --detach --force ${shq(name)}`, pollFragment(name, replicas, pollSec)].join("\n");
+  return ["set +e", "TUGRA_MODE=update", `docker service update --detach --force${keepsData ? " --update-order stop-first" : ""} ${shq(name)}`, pollFragment(name, replicas, pollSec)].join("\n");
 }
 
 /** Remove the service cluster-wide (Swarm tears down every task immediately) AND prune every version of its

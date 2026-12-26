@@ -228,6 +228,7 @@ function make(
       scale: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }),
       restart: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }),
       remove: jest.fn().mockResolvedValue(undefined),
+      retire: jest.fn().mockResolvedValue(undefined),
       status: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }),
     } as unknown as import("../clusters/swarm-deploy.service").SwarmDeployService,
     { status: swarm.status ?? jest.fn().mockResolvedValue({ live: [] }) } as unknown as import("../clusters/swarm.service").SwarmService,
@@ -6280,15 +6281,123 @@ describe("ApplicationsService stateful auto-pin", () => {
   const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
   const stateful = (over = {}) => ({ ...app, source: "IMAGE", volumes: [{ name: "data", path: "/data" }], ...over });
   const clusterRow = { teamId: "t1", swarmStatus: "ACTIVE", swarmManagerId: "mgr1" };
-  function ccDeps(appRow: object, cluster: object = clusterRow) {
+  function ccDeps(appRow: object, cluster: object = clusterRow, more: { servers?: Record<string, object>; lastDeploy?: object | null } = {}) {
     const update = jest.fn().mockResolvedValue({});
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(appRow), update },
       cluster: { findUnique: jest.fn().mockResolvedValue(cluster) },
-      server: { findUnique: jest.fn().mockResolvedValue(null) },
+      server: { findUnique: jest.fn(async (q: { where: { id: string } }) => more.servers?.[q.where.id] ?? null) },
+      deployment: { findFirst: jest.fn(async (q: { where: { status?: unknown } }) => (q.where.status === "RUNNING" ? null : (more.lastDeploy ?? null))) },
     } as unknown as PrismaService;
     return { prisma, update };
   }
+  const retireOf = (svc: ApplicationsService) => (svc as unknown as { swarmDeploy: { retire: jest.Mock } }).swarmDeploy.retire;
+
+  // ── placement follows the data ──
+  it("keeps a stateful app on the server its data is on when that server is a node of the swarm", async () => {
+    const { prisma, update } = ccDeps(stateful({ status: "RUNNING" }), clusterRow, { servers: { s1: { clusterId: "c1", swarmRole: "WORKER" } } });
+    await make(prisma, access, {} as AgentWsServer).setClusterConfig("u1", "app1", { clusterId: "c1" });
+    expect(update.mock.calls[0][0].data).toMatchObject({ clusterId: "c1", constraintServerId: "s1" });
+  });
+
+  it.each([
+    ["not in the cluster", { clusterId: null, swarmRole: null, name: "old-box" }],
+    ["in the group, not in its swarm", { clusterId: "c1", swarmRole: null, name: "old-box" }],
+  ])("refuses to start a stateful app without its data: its server is %s", async (_n, server) => {
+    const { prisma, update } = ccDeps(stateful({ status: "RUNNING" }), clusterRow, { servers: { s1: server } });
+    const e = await make(prisma, access, {} as AgentWsServer).setClusterConfig("u1", "app1", { clusterId: "c1" }).catch((x: unknown) => x);
+    expect((e as { getStatus: () => number }).getStatus()).toBe(409);
+    expect((e as { getResponse: () => object }).getResponse()).toMatchObject({ code: "data_left_behind", server: "old-box", message: expect.stringMatching(/old-box.*empty volumes/) });
+    expect(update).not.toHaveBeenCalled();
+    // accepted: it starts empty on the manager
+    await make(prisma, access, {} as AgentWsServer).setClusterConfig("u1", "app1", { clusterId: "c1", acknowledgeDataLeftBehind: true });
+    expect(update.mock.calls[0][0].data).toMatchObject({ constraintServerId: "mgr1" });
+  });
+
+  it("an app that says NEW but was deployed may hold data", async () => {
+    const { prisma } = ccDeps(stateful(), clusterRow, { lastDeploy: { id: "d1" } });
+    await expect(make(prisma, access, {} as AgentWsServer).setClusterConfig("u1", "app1", { clusterId: "c1" })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("saving the same cluster again keeps the recorded server, and does not take the service away", async () => {
+    const { prisma, update } = ccDeps(stateful({ status: "RUNNING", clusterId: "c1", constraintServerId: "w1" }), clusterRow, { servers: { w1: { clusterId: "c1", swarmRole: "WORKER" } } });
+    const svc = make(prisma, access, {} as AgentWsServer);
+    await svc.setClusterConfig("u1", "app1", { clusterId: "c1", replicas: 1 });
+    expect(update.mock.calls[0][0].data.constraintServerId).toBe("w1");
+    expect(update.mock.calls[0][0].data.status).toBeUndefined();
+    expect(retireOf(svc)).not.toHaveBeenCalled();
+  });
+
+  it("saving the same cluster for an app without a recorded server leaves the search to its next deploy", async () => {
+    const { prisma, update } = ccDeps(stateful({ status: "RUNNING", clusterId: "c1", constraintServerId: null }));
+    await make(prisma, access, {} as AgentWsServer).setClusterConfig("u1", "app1", { clusterId: "c1" });
+    expect(update.mock.calls[0][0].data.constraintServerId).toBeNull();
+  });
+
+  it("leaving the cluster on the server with the data takes the service away first, then saves", async () => {
+    const { prisma, update } = ccDeps(stateful({ status: "RUNNING", clusterId: "c1", constraintServerId: "s1" }));
+    const svc = make(prisma, access, {} as AgentWsServer);
+    retireOf(svc).mockImplementation(async () => expect(update).not.toHaveBeenCalled());
+    await svc.setClusterConfig("u1", "app1", { clusterId: null });
+    expect(retireOf(svc)).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][0].data).toMatchObject({ clusterId: null, constraintServerId: null, status: "STOPPED" });
+  });
+
+  it("nothing is saved when the service may still run", async () => {
+    const { prisma, update } = ccDeps(stateful({ status: "RUNNING", clusterId: "c1", constraintServerId: "s1" }));
+    const svc = make(prisma, access, {} as AgentWsServer);
+    retireOf(svc).mockRejectedValue(new Error("manager offline"));
+    const e = await svc.setClusterConfig("u1", "app1", { clusterId: null }).catch((x: unknown) => x);
+    expect((e as { getResponse: () => object }).getResponse()).toMatchObject({ statusCode: 409, code: "service_not_removed", message: expect.stringContaining("manager offline") });
+    expect(update).not.toHaveBeenCalled();
+    // a lost cluster can still be left, on an explicit word
+    await svc.setClusterConfig("u1", "app1", { clusterId: null, acknowledgeServiceMayRun: true });
+    expect(update.mock.calls[0][0].data).toMatchObject({ clusterId: null, status: "STOPPED" });
+  });
+
+  it("leaving the cluster is refused when the data is on another server than the app's own", async () => {
+    const { prisma, update } = ccDeps(stateful({ status: "RUNNING", clusterId: "c1", constraintServerId: "w1" }), clusterRow, { servers: { w1: { name: "worker-1", clusterId: "c1", swarmRole: "WORKER" } } });
+    const svc = make(prisma, access, {} as AgentWsServer);
+    await expect(svc.setClusterConfig("u1", "app1", { clusterId: null })).rejects.toThrow(/worker-1/);
+    expect(retireOf(svc)).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("a stateless app changes clusters as before: nothing asked, no service taken away", async () => {
+    const { prisma, update } = ccDeps({ ...app, status: "RUNNING", source: "IMAGE", volumes: [], clusterId: "c1" });
+    const svc = make(prisma, access, {} as AgentWsServer);
+    await svc.setClusterConfig("u1", "app1", { clusterId: null });
+    expect(retireOf(svc)).not.toHaveBeenCalled();
+    expect(update.mock.calls[0][0].data.status).toBeUndefined();
+  });
+
+  it.each([
+    [{ hostMounts: [{ hostPath: "/srv/media", containerPath: "/media" }] }],
+    [{ dockerOptions: "-v /srv/media:/media" }],
+    [{ dockerOptions: "--init --mount type=bind,source=/srv,target=/srv" }],
+  ])("an app that uses folders of its server is not added to a cluster, which would not mount them (%j)", async (over) => {
+    const { prisma, update } = ccDeps({ ...app, source: "IMAGE", ...over });
+    await expect(make(prisma, access, {} as AgentWsServer).setClusterConfig("u1", "app1", { clusterId: "c1" })).rejects.toThrow(/folders of its server/);
+    expect(update).not.toHaveBeenCalled();
+    // one that is already there can still change its settings
+    const there = ccDeps({ ...app, source: "IMAGE", ...over, clusterId: "c1" });
+    await make(there.prisma, access, {} as AgentWsServer).setClusterConfig("u1", "app1", { clusterId: "c1", replicas: 2 });
+    expect(there.update).toHaveBeenCalled();
+  });
+
+  it("host mounts are refused on a clustered app, and can always be removed", async () => {
+    const { prisma, update } = ccDeps({ ...app, source: "IMAGE", clusterId: "c1" });
+    const svc = make(prisma, access, {} as AgentWsServer);
+    await expect(svc.setHostMounts("u1", "app1", [{ hostPath: "/srv/media", containerPath: "/media" }])).rejects.toThrow(/folders of its server/);
+    await svc.setHostMounts("u1", "app1", []);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("changing the volumes of a clustered app keeps the server its data is on", async () => {
+    const { prisma, update } = ccDeps(stateful({ clusterId: "c1", constraintServerId: "w1", replicas: 1 }));
+    await make(prisma, access, {} as AgentWsServer).setVolumes("u1", "app1", [{ name: "data", path: "/data" }, { name: "more", path: "/more" }]);
+    expect(update.mock.calls[0][0].data.constraintServerId).toBeUndefined(); // not touched
+  });
 
   it("auto-pins a stateful app to the cluster manager instead of refusing it", async () => {
     const { prisma, update } = ccDeps(stateful());
