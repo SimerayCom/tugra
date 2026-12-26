@@ -47,6 +47,15 @@ describe(".github/workflows/release.yml", () => {
     expect(publish).toMatch(/git add versions\.json versions\.json\.sig host releases \.nojekyll/);
   });
 
+  it("verifies the four attestations with the updater's own check before the manifest is signed", () => {
+    const steps = doc.jobs["publish-manifest"].steps as Array<{ run?: string }>;
+    const at = steps.findIndex((s) => s.run?.includes("pv_check_image"));
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBeLessThan(steps.findIndex((s) => s.run?.includes("scripts/sign-manifest.mjs")));
+    expect(steps[at].run).toContain("for name in hub web updater agent; do");
+    expect(steps[at].run).toMatch(/set -euo pipefail[\s\S]*exit 1/);
+  });
+
   it("derives the version via the tested script (not inline YAML logic)", () => {
     const steps = doc.jobs["meta"].steps as Array<{ run?: string }>;
     expect(steps.some((s) => s.run?.includes("scripts/release-version.sh"))).toBe(true);

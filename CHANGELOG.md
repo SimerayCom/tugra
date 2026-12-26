@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Test runs (new, off by default):** run a project's tests in an isolated container on a server you choose, from the API, the CLI (`tugra test`) or an AI assistant. The hub queues the runs, says why one waits and keeps for how long, gives each its own CPU and memory, and frees them only when the server confirms that nothing is left. The hub owner turns it on in Settings; the server needs the *Test runs* permission and an updated agent. See [Test runs](docs/test-runs.md).
 - **API tokens and roles:** a new `tests` scope to start and cancel test runs, and a new *Test runs* permission for servers. A token with the `admin` scope can already do what `tests` allows; other existing tokens need the new scope. A token with `tests` can also read, as every token can. No server has the new permission until you grant it.
+- **Updates check who built the images.** For an official release the updater now also verifies each image's public build attestation (Sigstore), so a release key alone is not enough to install an image. It reads the attestation from `ghcr.io`: the updater container needs outbound access to it. `TUGRA_PROVENANCE_CHECK=0` in `.env` turns this off. It applies from the update after this one. See [Upgrade](docs/upgrade.md).
 - **CLI:** `tugra` starts again. Every command, `--help` included, ended with "cannot add alias 'server'".
 
 ## [0.1.0-beta.105] - 2026-12-25

@@ -391,6 +391,20 @@ jobs:
           pattern: image-digest-*
           path: digests
           merge-multiple: true
+      # The check every installed updater makes before it installs these images (scripts/lib/provenance.sh, against its pinned Sigstore
+      # root). An attestation it cannot verify must stop the release here: announced, it would be refused by every server.
+      - name: Verify the attestations as the updater will
+        env:
+          VERSION: ${{ needs.build-push.outputs.version }}
+        run: |
+          set -euo pipefail
+          . scripts/lib/hostfiles.sh
+          . scripts/lib/provenance.sh
+          for name in hub web updater agent; do
+            digest=$(tr -d '[:space:]' < "digests/$name.digest")
+            pv_check_image "$name" "$digest" "$VERSION" || { echo "::error::$PV_ERROR" >&2; exit 1; }
+            echo "$name@sha256:$digest was built by this workflow"
+          done
       - name: Sign the merged manifest
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}

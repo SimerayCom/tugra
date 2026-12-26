@@ -260,7 +260,8 @@ One `POST https://api.tugra.io/v1/hubs/report` per day (the first about a minute
 The one-click / auto self-update runs through a deliberately minimal `tugra-updater` sidecar with a fixed
 command set; the hub verifies the release manifest's ed25519 signature and refuses downgrades/channel-skips
 before queueing anything. The sidecar then checks the signed release metadata again by itself and installs only the image
-digests it finds there, whatever the queued job says. The same verified manifest supplies the per-arch agent image digests, so with checks on
+digests it finds there, whatever the queued job says, and for an official release only images that this repository's release
+workflow built (their Sigstore attestation). The same verified manifest supplies the per-arch agent image digests, so with checks on
 new agent installs are digest-pinned by default. The sidecar's docker-socket surface is documented in
 [SECURITY.md](../SECURITY.md); the publisher/signing side (how the signed manifest is produced) is in
 [Releasing](RELEASING.md).

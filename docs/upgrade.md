@@ -218,6 +218,14 @@ Notes:
   - At start-up the updater replaces its own image only with one the publisher signed for the version in `.env`; when that
     cannot be checked (offline, `latest`, a version the manifest no longer lists) it keeps running as it is until the next
     update or `install.sh`.
+- For an **official release** the sidecar then checks **who built** those images: each one must carry the Sigstore attestation
+  that Tugra's release workflow makes on GitHub (`release.yml`, for the tag of that version). The attestation is read from
+  `ghcr.io` next to the image and verified with `openssl` against Sigstore's pinned root: the certificate, the public Rekor
+  log's timestamp, the signature, the workflow and the image digest. So neither a stolen signing key nor write access to the
+  registry is enough on its own to install an image. The update is refused, with nothing changed, when an attestation is missing, does not
+  verify or cannot be downloaded: the updater container needs outbound access to `ghcr.io`, not only Docker.
+  `TUGRA_PROVENANCE_CHECK=0` in `.env` turns off this second check only. Releases of your own publisher key
+  (`UPDATE_PUBLISHER_KEY`) are not asked for an attestation.
 - The updater image needs `curl` and `openssl` to verify files; it has them from the release that introduced this
   feature. An older updater image refuses a release that changes compose/scripts ("run `git pull && ./scripts/install.sh`
   once to refresh it") instead of applying anything unverified.
@@ -278,6 +286,7 @@ OAuth app to that address, or set `GITHUB_OAUTH_CALLBACK_URL` to the URL you alr
 | `UPDATE_MANIFEST_URL` | URL of the signed `versions.json` (the `.sig` is fetched alongside it). Official builds: `https://simeraycom.github.io/tugra/versions.json`. |
 | `UPDATE_PUBLISHER_KEY` | The publisher's ed25519 public key (base64), used to verify the manifest. Official builds: `MCowBQYDK2VwAyEA4+vvlIQS9SWHEKc0Fo1UD2ZW+DSl0AJA9hOK5NeiXBE=`. |
 | `TUGRA_RELEASE_CHECK` | `0` makes the updater install what the queued job names without checking it against the signed release metadata. Unset or `1` = checked. |
+| `TUGRA_PROVENANCE_CHECK` | `0` makes the updater skip the build attestation of an official release's images (who built them); the signature check stays. Unset or `1` = checked. |
 | `UPDATE_CHECK_INTERVAL_MIN` | Minutes between background version checks (default 60 = hourly). Opening the panel also triggers a check when the last one is stale. |
 | `UPDATE_CHANGELOG_URL` | Optional changelog URL surfaced next to an available update. |
 

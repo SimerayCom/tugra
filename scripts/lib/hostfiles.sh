@@ -197,8 +197,9 @@ _hf_flat_get() {
 }
 
 # Results of hf_signed_release (bare 64-hex, or empty when the signed entry does not name that one).
-HF_REL_HUB=""; HF_REL_WEB=""; HF_REL_UPDATER=""; HF_REL_AGENT_AMD64=""; HF_REL_AGENT_ARM64=""; HF_REL_HOSTFILES=""
+HF_REL_HUB=""; HF_REL_WEB=""; HF_REL_UPDATER=""; HF_REL_AGENT=""; HF_REL_AGENT_AMD64=""; HF_REL_AGENT_ARM64=""; HF_REL_HOSTFILES=""
 HF_REL_ERROR=""
+HF_REL_OFFICIAL=0   # 1 when it is a release of ours (the official key), whose images must also carry our build attestation (lib/provenance.sh)
 
 _hf_hex_or_fail() { local re='^([0-9a-f]{64})?$'; [[ "$1" =~ $re ]]; }
 
@@ -208,13 +209,14 @@ _hf_load_entry() {
   HF_REL_HUB="$(_hf_flat_get "$flat" "$@" imageDigests hub)"
   HF_REL_WEB="$(_hf_flat_get "$flat" "$@" imageDigests web)"
   HF_REL_UPDATER="$(_hf_flat_get "$flat" "$@" imageDigests updater)"
+  HF_REL_AGENT="$(_hf_flat_get "$flat" "$@" imageDigests agent)"
   HF_REL_AGENT_AMD64="$(_hf_flat_get "$flat" "$@" agentSha256 amd64)"
   HF_REL_AGENT_ARM64="$(_hf_flat_get "$flat" "$@" agentSha256 arm64)"
   HF_REL_HOSTFILES="$(_hf_flat_get "$flat" "$@" hostFilesDigest)"
   # The agent's are free text in the manifest schema; one that is not a digest was never usable and is simply not there.
   _hf_hex_or_fail "$HF_REL_AGENT_AMD64" || HF_REL_AGENT_AMD64=""
   _hf_hex_or_fail "$HF_REL_AGENT_ARM64" || HF_REL_AGENT_ARM64=""
-  for v in "$HF_REL_HUB" "$HF_REL_WEB" "$HF_REL_UPDATER" "$HF_REL_HOSTFILES"; do _hf_hex_or_fail "$v" || return 1; done
+  for v in "$HF_REL_HUB" "$HF_REL_WEB" "$HF_REL_UPDATER" "$HF_REL_AGENT" "$HF_REL_HOSTFILES"; do _hf_hex_or_fail "$v" || return 1; done
 }
 
 # _hf_job_agrees <hub> <web> <hostfiles> <amd64> <arm64>: 0 when every digest the job names is the one just loaded.
@@ -246,7 +248,7 @@ _hf_signed_json() {
 hf_signed_release() {
   local version="$1" rc=0 flat line channel seen=0 official=0; shift
   local tab=$'\t'
-  HF_REL_HUB=""; HF_REL_WEB=""; HF_REL_UPDATER=""; HF_REL_AGENT_AMD64=""; HF_REL_AGENT_ARM64=""; HF_REL_HOSTFILES=""; HF_REL_ERROR=""
+  HF_REL_HUB=""; HF_REL_WEB=""; HF_REL_UPDATER=""; HF_REL_AGENT=""; HF_REL_AGENT_AMD64=""; HF_REL_AGENT_ARM64=""; HF_REL_HOSTFILES=""; HF_REL_ERROR=""; HF_REL_OFFICIAL=0
   hf_version_ok "$version" || { HF_REL_ERROR="invalid target version"; return 1; }
   _hf_hex_or_fail "${3:-}" || { HF_REL_ERROR="invalid host files digest"; return 1; }
   hf_resolve_source || rc=$?
@@ -255,7 +257,7 @@ hf_signed_release() {
     2) HF_REL_ERROR="update checks are disabled (TUGRA_UPDATE_CHECKS=0), so the release cannot be checked against its signature (TUGRA_RELEASE_CHECK=0 in .env skips this check)"; return 1 ;;
     *) HF_REL_ERROR="cannot check the release's signature: set UPDATE_MANIFEST_URL (https) together with UPDATE_PUBLISHER_KEY in .env, or neither (TUGRA_RELEASE_CHECK=0 in .env skips this check)"; return 1 ;;
   esac
-  [ "$HF_KEY" != "$HF_OFFICIAL_PUBLISHER_KEY" ] || official=1
+  [ "$HF_KEY" != "$HF_OFFICIAL_PUBLISHER_KEY" ] || { official=1; HF_REL_OFFICIAL=1; }
   command -v openssl >/dev/null 2>&1 || { HF_REL_ERROR="this updater image has no openssl, so it cannot check the release's signature — run git pull && ./scripts/install.sh once to refresh it"; return 1; }
   command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || { HF_REL_ERROR="this updater image has no curl/wget — run git pull && ./scripts/install.sh once to refresh it"; return 1; }
 
