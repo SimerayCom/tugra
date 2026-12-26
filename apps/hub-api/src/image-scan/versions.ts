@@ -1,6 +1,6 @@
 /**
- * Package version order of the two distribution families an image scan covers. Written from the published rules (Debian policy
- * 5.6.12, apk-tools' version format); the examples in versions.spec.ts are the ones those rules decide.
+ * Version order of what an image scan covers. Written from the published rules (Debian policy 5.6.12, apk-tools' version format,
+ * semver 2.0 for npm, PEP 440 for Python); the examples in versions.spec.ts are the ones those rules decide.
  */
 
 const isDigit = (c: string | undefined): boolean => c !== undefined && c >= "0" && c <= "9";
@@ -109,4 +109,74 @@ export function compareApk(a: string, b: string): number | null {
     if (d !== 0) return d;
   }
   return cmpDigits(x.release, y.release);
+}
+
+const SEMVER = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/** npm's order; null when either is not a version. Build metadata does not count. */
+export function compareSemver(a: string, b: string): number | null {
+  const x = SEMVER.exec(a);
+  const y = SEMVER.exec(b);
+  if (!x || !y) return null;
+  for (let i = 1; i <= 3; i++) {
+    const d = cmpDigits(x[i] ?? "0", y[i] ?? "0");
+    if (d !== 0) return d;
+  }
+  const p = x[4]?.split(".");
+  const q = y[4]?.split(".");
+  // a pre-release comes before its release
+  if (!p || !q) return p ? -1 : q ? 1 : 0;
+  for (let i = 0; i < Math.max(p.length, q.length); i++) {
+    const m = p[i];
+    const n = q[i];
+    if (m === undefined) return -1;
+    if (n === undefined) return 1;
+    if (m === n) continue;
+    const mNum = /^\d+$/.test(m);
+    const nNum = /^\d+$/.test(n);
+    if (mNum && nNum) {
+      const d = cmpDigits(m, n);
+      if (d !== 0) return d;
+    } else if (mNum !== nNum) return mNum ? -1 : 1;
+    else return m < n ? -1 : 1;
+  }
+  return 0;
+}
+
+const PEP440 =
+  /^v?(?:(\d+)!)?(\d+(?:\.\d+)*)(?:[-_.]?(alpha|beta|preview|pre|rc|a|b|c)[-_.]?(\d*))?(?:-(\d+)|[-_.]?(post|rev|r)[-_.]?(\d*))?(?:[-_.]?(dev)[-_.]?(\d*))?(?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?$/;
+const PRE: Readonly<Record<string, number>> = { alpha: 1, a: 1, beta: 2, b: 2, rc: 3, c: 3, pre: 3, preview: 3 };
+
+/** PEP 440's order; null when either is not such a version. The local part ("+cu118") is left out: an advisory speaks of the public version. */
+export function comparePep440(a: string, b: string): number | null {
+  const x = PEP440.exec(a.toLowerCase());
+  const y = PEP440.exec(b.toLowerCase());
+  if (!x || !y) return null;
+  const epoch = cmpDigits(x[1] ?? "0", y[1] ?? "0");
+  if (epoch !== 0) return epoch;
+  const p = x[2]!.split(".");
+  const q = y[2]!.split(".");
+  for (let i = 0; i < Math.max(p.length, q.length); i++) {
+    const d = cmpDigits(p[i] ?? "0", q[i] ?? "0");
+    if (d !== 0) return d;
+  }
+  // [rank, number] of each part, in the order PEP 440 weighs them: a dev release of the plain version comes before its pre-releases,
+  // which come before the version, which comes before its post releases
+  const parts = (m: RegExpExecArray): Array<[number, string]> => {
+    const pre = m[3] ? PRE[m[3]]! : 0;
+    const post = m[5] !== undefined || m[6] !== undefined;
+    const dev = m[8] !== undefined;
+    return [
+      pre ? [pre, m[4] || "0"] : [!post && dev ? 0 : 4, "0"],
+      post ? [1, (m[5] ?? m[7]) || "0"] : [0, "0"],
+      dev ? [0, m[9] || "0"] : [1, "0"],
+    ];
+  };
+  const u = parts(x);
+  const w = parts(y);
+  for (let i = 0; i < u.length; i++) {
+    const d = u[i]![0] - w[i]![0] || cmpDigits(u[i]![1], w[i]![1]);
+    if (d !== 0) return d < 0 ? -1 : 1;
+  }
+  return 0;
 }

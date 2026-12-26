@@ -7,7 +7,7 @@ import { ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
 import { useT } from "../i18n/provider";
 import { api } from "../lib/api";
 import { relativeTime } from "../lib/fleet";
-import { SEVERITIES, advisoryUrl, distroName, totalOf, type AppImageScan, type ImageScanRow, type Severity, type SeverityCounts } from "../lib/image-scan";
+import { SEVERITIES, advisoryUrl, countsOf, distroName, isMalware, totalOf, type AppImageScan, type ImageFinding, type ImageScanRow, type LibraryFinding, type LibraryUpdate, type Severity, type SeverityCounts } from "../lib/image-scan";
 import { useToast } from "./toast";
 import { Btn, SectionCard } from "./ui";
 
@@ -30,36 +30,83 @@ export function SeverityBadges({ counts, only }: { counts: SeverityCounts; only?
 const note = { fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 0" } as const;
 const cell = { padding: "6px 10px 6px 0", textAlign: "left", verticalAlign: "top", overflowWrap: "anywhere" } as const;
 
-function ImageRow({ row, named }: { row: ImageScanRow; named: boolean }) {
+const UPDATES = 5;
+
+/** What to do about it: which library to move to which version, and what a newer base image takes care of. */
+function Updates({ row, onRebuild }: { row: ImageScanRow; onRebuild?: () => void }) {
+  const t = useT();
+  const [all, setAll] = useState(false);
+  const own = row.libraries.updates.filter((u) => !u.tool);
+  const tools = row.libraries.updates.length - own.length;
+  const system = row.status === "ok" ? row.fixable : 0;
+  // what has no fix in this release may have one in the next
+  const move = !row.supportEnded && row.newerRelease && row.status === "ok" && row.critical + row.high > 0 && row.fixable < totalOf(row);
+  if (!own.length && !tools && !system && !move) return null;
+  const line = (u: LibraryUpdate) => (
+    <li key={`${u.kind} ${u.pkg} ${u.from}`} style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", padding: "5px 0" }}>
+      <span style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{u.pkg}</span>
+      <span className="mono" style={{ overflowWrap: "anywhere" }}>{t("imageScan.updateStep", { from: u.from, to: u.to })}</span>
+      <span style={{ color: "var(--c-tx3)" }}>
+        {t(u.fixes === 1 ? "imageScan.updateFixesOne" : "imageScan.updateFixes", { n: u.fixes })}
+        {u.major && ` · ${t("imageScan.updateMajor")}`}
+      </span>
+    </li>
+  );
+  return (
+    <div data-testid="image-scan-updates" style={{ marginTop: 10, fontSize: 12 }}>
+      <div style={{ fontWeight: 600 }}>{t("imageScan.updatesTitle")}</div>
+      <ul style={{ listStyle: "none", margin: "4px 0 0", padding: 0 }}>
+        {(all ? own : own.slice(0, UPDATES)).map(line)}
+        {system > 0 && <li style={{ padding: "5px 0" }}>{t(system === 1 ? "imageScan.updateSystemOne" : "imageScan.updateSystem", { n: system })}</li>}
+        {tools > 0 && <li style={{ padding: "5px 0" }}>{t(tools === 1 ? "imageScan.updateToolsOne" : "imageScan.updateTools", { n: tools })}</li>}
+        {move && <li style={{ padding: "5px 0" }}>{t("imageScan.updateRelease", { distro: distroName(row.distro), release: row.newerRelease! })}</li>}
+      </ul>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+        {own.length > UPDATES && !all && <Btn variant="ghost" onClick={() => setAll(true)}>{t("imageScan.updatesAll", { n: own.length })}</Btn>}
+        {onRebuild && system + tools > 0 && <Btn variant="ghost" onClick={onRebuild}>{t("imageScan.rebuild")}</Btn>}
+      </div>
+    </div>
+  );
+}
+
+function ImageRow({ row, named, onRebuild }: { row: ImageScanRow; named: boolean; onRebuild?: () => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const total = totalOf(row);
-  const judged = row.status === "ok";
-  const Icon = !judged ? ShieldQuestion : total === 0 ? ShieldCheck : ShieldAlert;
-  const tone = !judged ? "var(--c-tx3)" : total === 0 ? "var(--c-g)" : row.critical > 0 ? "var(--c-r)" : row.high > 0 ? "var(--c-am)" : "var(--c-tx2)";
+  const libs = row.libraries;
+  const counts = countsOf(row);
+  const total = totalOf(counts);
+  // an image without system packages is judged by its libraries alone, and one of an uncovered system still shows what they have
+  const judged = (row.status === "ok" || (row.status === "empty" && libs.status === "ok")) && libs.status !== "pending" && libs.status !== "failed";
+  const known = judged || total > 0;
+  const findings: Array<ImageFinding & Partial<LibraryFinding>> = [...row.findings, ...libs.findings].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || Number(a.fixed === null) - Number(b.fixed === null));
+  const headline = row.status === "ok" || row.status === "empty" ? (libs.status === "failed" || libs.status === "pending" ? libs.status : row.status) : row.status;
+  const Icon = !known ? ShieldQuestion : total === 0 ? ShieldCheck : ShieldAlert;
+  const tone = !known ? "var(--c-tx3)" : total === 0 ? "var(--c-g)" : counts.critical > 0 ? "var(--c-r)" : counts.high > 0 ? "var(--c-am)" : "var(--c-tx2)";
   return (
     <div data-testid="image-scan-row" style={{ padding: "10px 0", borderTop: named ? "1px solid var(--c-bd)" : undefined }}>
       {named && <div className="mono" style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 6, overflowWrap: "anywhere" }}>{row.container}</div>}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <Icon size={18} color={tone} aria-hidden style={{ flexShrink: 0 }} />
-        {judged && total > 0 ? <SeverityBadges counts={row} /> : <span style={{ fontWeight: 600, fontSize: 14, color: tone }}>{t(judged ? "imageScan.clean" : `imageScan.${row.status}`)}</span>}
+        {total > 0 ? <SeverityBadges counts={counts} /> : <span style={{ fontWeight: 600, fontSize: 14, color: tone }}>{t(judged ? "imageScan.clean" : `imageScan.${headline}`)}</span>}
         {row.distro && <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--c-tx3)" }}>{distroName(row.distro)} {row.release}</span>}
       </div>
-      {judged && total === 0 && <p style={note}>{t("imageScan.cleanNote", { n: row.packageCount })}</p>}
-      {judged && total > 0 && <p style={note}>{row.fixable > 0 ? t("imageScan.fixable", { n: row.fixable, total }) : t("imageScan.noneFixable")}</p>}
+      {judged && total === 0 && <p style={note}>{t("imageScan.cleanNote", { n: row.packageCount + libs.count })}</p>}
+      {total > 0 && <p style={note}>{counts.fixable > 0 ? t("imageScan.fixable", { n: counts.fixable, total }) : t("imageScan.noneFixable")}</p>}
       {row.status === "uncovered" && <p style={note}>{t("imageScan.uncoveredNote", { distro: row.distro ? `${distroName(row.distro)} ${row.release}`.trim() : t("imageScan.uncoveredOther") })}</p>}
-      {(row.status === "pending" || row.status === "empty" || row.status === "failed") && <p style={note}>{t(`imageScan.${row.status}Note`)}</p>}
+      {(row.status === "pending" || row.status === "failed" || (row.status === "empty" && libs.status === "empty")) && <p style={note}>{t(`imageScan.${row.status}Note`)}</p>}
+      {row.status !== "pending" && row.status !== "failed" && (libs.status === "pending" || libs.status === "failed") && <p style={note}>{t(`imageScan.libraries_${libs.status}`)}</p>}
       {row.supportEnded && (
-        <p role="note" style={{ ...note, color: "var(--c-am)" }}>{t("imageScan.supportEnded", { distro: distroName(row.distro), release: row.release, date: row.supportEnded })}</p>
+        <p role="note" style={{ ...note, color: "var(--c-am)" }}>{t("imageScan.supportEnded", { distro: distroName(row.distro), release: row.release, date: row.supportEnded })}{row.newerRelease && ` ${t("imageScan.supportNext", { distro: distroName(row.distro), release: row.newerRelease })}`}</p>
       )}
-      {judged && total > 0 && (
+      <Updates row={row} onRebuild={onRebuild} />
+      {total > 0 && (
         <div style={{ marginTop: 8 }}>
           <Btn variant="ghost" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls={listId}>{open ? t("imageScan.hide") : t("imageScan.showAll", { n: total })}</Btn>
           <div id={listId} hidden={!open}>
             {open && (
               <>
-                {row.findings.length < total && <p style={note}>{t("imageScan.shownOf", { n: row.findings.length, total })}</p>}
+                {findings.length < total && <p style={note}>{t("imageScan.shownOf", { n: findings.length, total })}</p>}
                 <div style={{ overflowX: "auto", maxHeight: 420, overflowY: "auto", marginTop: 8 }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                     <thead>
@@ -68,10 +115,10 @@ function ImageRow({ row, named }: { row: ImageScanRow; named: boolean }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {row.findings.map((f) => {
+                      {findings.map((f) => {
                         const url = advisoryUrl(f.id);
                         return (
-                          <tr key={`${f.id} ${f.pkg}`} style={{ borderTop: "1px solid var(--c-bd)" }}>
+                          <tr key={`${f.kind ?? "os"} ${f.id} ${f.pkg} ${f.version}`} style={{ borderTop: "1px solid var(--c-bd)" }}>
                             <td style={{ ...cell, minWidth: 130 }}>
                               {url ? <a href={url} target="_blank" rel="noopener noreferrer">{f.id}</a> : f.id}
                               <div style={{ color: COLOR[f.severity] }}>
@@ -80,9 +127,12 @@ function ImageRow({ row, named }: { row: ImageScanRow; named: boolean }) {
                                 {f.estimated && ` (${t("imageScan.estimated")})`}
                               </div>
                             </td>
-                            <td style={cell}>{f.pkg}</td>
+                            <td style={cell}>
+                              {f.pkg}
+                              {f.kind && <div style={{ color: "var(--c-tx3)" }}>{t(`imageScan.kind_${f.kind}`)} <span className="mono">{f.root}</span></div>}
+                            </td>
                             <td className="mono" style={cell}>{f.version}</td>
-                            <td className="mono" style={cell}>{f.fixed ?? <span style={{ color: "var(--c-tx3)" }}>{t("imageScan.noFix")}</span>}</td>
+                            <td className="mono" style={cell}>{isMalware(f.id) ? <span style={{ color: "var(--c-r)" }}>{t("imageScan.harmful")}</span> : (f.fixed ?? <span style={{ color: "var(--c-tx3)" }}>{t("imageScan.noFix")}</span>)}</td>
                           </tr>
                         );
                       })}
@@ -98,8 +148,9 @@ function ImageRow({ row, named }: { row: ImageScanRow; named: boolean }) {
   );
 }
 
-/** On an app's overview: what is known about the packages of the images it runs. Nothing while the owner's switch is off. */
-export function AppImageScanCard({ id }: { id: string }) {
+/** On an app's overview: what is known about the packages of the images it runs. Nothing while the owner's switch is off. `onRebuild`: deploy again
+ *  with fresh images, for who may. */
+export function AppImageScanCard({ id, onRebuild }: { id: string; onRebuild?: () => void }) {
   const t = useT();
   const toast = useToast();
   const qc = useQueryClient();
@@ -109,7 +160,7 @@ export function AppImageScanCard({ id }: { id: string }) {
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     // the advisories of a release seen for the first time arrive some minutes later
-    refetchInterval: (query) => ((query.state.data as AppImageScan | undefined)?.images.some((i) => i.status === "pending") ? 15_000 : false),
+    refetchInterval: (query) => ((query.state.data as AppImageScan | undefined)?.images.some((i) => i.status === "pending" || i.libraries.status === "pending") ? 15_000 : false),
   });
   const scan = useMutation({
     mutationFn: () => api.scanAppImages(id),
@@ -122,7 +173,7 @@ export function AppImageScanCard({ id }: { id: string }) {
   return (
     <SectionCard title={t("imageScan.title")} desc={t("imageScan.desc")}>
       {data.images.length === 0 && <p style={{ ...note, margin: 0 }}>{t("imageScan.notYet")}</p>}
-      {data.images.map((row) => <ImageRow key={row.container} row={row} named={data.images.length > 1} />)}
+      {data.images.map((row) => <ImageRow key={row.container} row={row} named={data.images.length > 1} onRebuild={onRebuild} />)}
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 8 }}>
         {data.canScan && <Btn variant="ghost" loading={scan.isPending} onClick={() => scan.mutate()}>{t("imageScan.scanNow")}</Btn>}
         {oldest && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("imageScan.readAt", { when: relativeTime(oldest) })}</span>}

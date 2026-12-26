@@ -51,6 +51,17 @@ describe("VulnFeedService", () => {
     expect(file).toHaveBeenLastCalledWith(expect.any(String), null, expect.any(Function));
   });
 
+  it("keeps harmful packages only of the names in use", async () => {
+    const w = world(1200);
+    const npm = (id: string, name: string) => Buffer.from(JSON.stringify({ id, affected: [{ package: { name, ecosystem: "npm" }, ranges: [{ type: "SEMVER", events: [{ introduced: "0" }] }] }] }));
+    jest.spyOn(osv, "zipEntries").mockImplementation(async function* () {
+      for (let i = 0; i < 1000; i++) yield { name: `MAL-2025-${i}.json`, data: npm(`MAL-2025-${i}`, `spam-${i}`) };
+      yield { name: "GHSA-aaaa-bbbb-cccc.json", data: npm("GHSA-aaaa-bbbb-cccc", "lodash") };
+    });
+    expect(await w.svc.refresh("npm", ["npm"], new Date(), new Set(["spam-7"]))).toBe(true);
+    expect(w.kept().map((r) => r.name).sort()).toEqual(["lodash", "spam-7"]);
+  });
+
   it("keeps the old advisories when a file is broken, too short or cannot be fetched, and says why", async () => {
     const short = world(3);
     expect(await short.svc.refresh("Debian", ["Debian:12"])).toBe(false);

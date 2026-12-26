@@ -1,24 +1,28 @@
 import { inflateRawSync } from "node:zlib";
 import { rate, type Severity } from "./cvss";
-import { compareApk, compareDpkg } from "./versions";
+import { isLibraryName, pypiName, type LibraryKind } from "./libraries";
+import { compareApk, compareDpkg, comparePep440, compareSemver } from "./versions";
 import type { OsPackage, PackageList } from "./packages";
 
 /**
  * Advisories in OSV's format, from its public bulk files (one zip per ecosystem). The hub downloads the whole file and matches at
  * home: no package name, image or app of an install is ever sent anywhere.
  */
-export type Feed = "Alpine" | "Debian";
-export const FEEDS: readonly Feed[] = ["Alpine", "Debian"];
+export type Feed = "Alpine" | "Debian" | "npm" | "PyPI";
+export const FEEDS: readonly Feed[] = ["Alpine", "Debian", "npm", "PyPI"];
+export const OS_FEEDS: readonly Feed[] = ["Alpine", "Debian"];
+/** A language's advisories are one list: the feed is its own ecosystem. */
+export const LIBRARY_FEED: Readonly<Record<LibraryKind, Feed>> = { npm: "npm", pypi: "PyPI" };
 export const feedUrl = (feed: Feed): string => `https://osv-vulnerabilities.storage.googleapis.com/${feed}/all.zip`;
 
-/** One advisory for one package of one distribution release, as the hub keeps it. */
+/** One advisory for one package of one distribution release or language, as the hub keeps it. */
 export interface Advisory {
   id: string;
   severity: Severity;
   score: number | null;
   estimated: boolean;
-  /** [first affected version, first fixed version or null] pairs. */
-  ranges: Array<[string, string | null]>;
+  /** [first affected version, first fixed version or null, last affected version when that is what the record gives]. */
+  ranges: Array<[string, string | null, string?]>;
 }
 
 export interface Finding extends Omit<Advisory, "ranges"> {
@@ -108,26 +112,47 @@ const ADVISORY_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 
 /** Debian files every issue twice: per CVE (DEBIAN-CVE-…, with the severity) and per announcement, which would list the same flaw again, unrated. */
 const DEBIAN_ANNOUNCEMENT = /^(?:DSA|DLA|DTSA)-/;
+const CVE = /^CVE-\d{4}-\d{4,}$/;
+const GHSA = /^GHSA(?:-[a-z0-9]{4}){3}$/;
+/** A package (version) that was published to do harm. */
+export const isMalware = (id: string): boolean => id.startsWith("MAL-");
+/** GitHub's own words for the level, for a record without a CVSS vector. */
+const REVIEWED: Readonly<Record<string, Severity>> = { CRITICAL: "critical", HIGH: "high", MODERATE: "medium", LOW: "low" };
+/** A record that lists affected versions one by one instead of a range names a handful. */
+const MAX_LISTED = 1_000;
+
+/** The one name of a flaw that two databases describe (GitHub's and Python's own): its CVE, else GitHub's id. */
+function libraryId(id: string, aliases: unknown): string {
+  if (isMalware(id)) return id;
+  const names = (Array.isArray(aliases) ? aliases : []).filter((a): a is string => typeof a === "string");
+  const cves = names.filter((a) => CVE.test(a));
+  if (cves.length === 1) return cves[0]!;
+  const ghsa = names.filter((a) => GHSA.test(a));
+  return id.startsWith("PYSEC-") && ghsa.length === 1 ? ghsa[0]! : id;
+}
 
 /** The parts of one OSV record that apply to the wanted releases: [ecosystem, package, advisory]. */
 export function advisoriesOf(record: unknown, wanted: ReadonlySet<string>): Array<[string, string, Advisory]> {
-  const r = record as { id?: unknown; upstream?: unknown; withdrawn?: unknown; severity?: unknown; affected?: unknown };
+  const r = record as { id?: unknown; upstream?: unknown; aliases?: unknown; withdrawn?: unknown; severity?: unknown; database_specific?: { severity?: unknown }; affected?: unknown };
   if (!r || typeof r.id !== "string" || r.withdrawn || DEBIAN_ANNOUNCEMENT.test(r.id) || !Array.isArray(r.affected)) return [];
   const cve = Array.isArray(r.upstream) && r.upstream.length === 1 ? r.upstream[0] : null;
-  const id = typeof cve === "string" && /^CVE-\d{4}-\d{4,}$/.test(cve) ? cve : r.id;
-  if (!ADVISORY_ID.test(id)) return [];
+  const osId = typeof cve === "string" && CVE.test(cve) ? cve : r.id;
+  if (!ADVISORY_ID.test(osId)) return [];
   const out: Array<[string, string, Advisory]> = [];
-  for (const a of r.affected as Array<{ package?: { name?: unknown; ecosystem?: unknown }; ranges?: unknown; severity?: unknown; ecosystem_specific?: { urgency?: unknown } }>) {
+  for (const a of r.affected as Array<{ package?: { name?: unknown; ecosystem?: unknown }; ranges?: unknown; versions?: unknown; severity?: unknown; ecosystem_specific?: { urgency?: unknown } }>) {
     const eco = a?.package?.ecosystem;
-    const name = a?.package?.name;
-    if (typeof eco !== "string" || !wanted.has(eco) || typeof name !== "string" || !PKG_NAME.test(name)) continue;
+    const given = a?.package?.name;
+    if (typeof eco !== "string" || !wanted.has(eco) || typeof given !== "string") continue;
+    const kind: LibraryKind | null = eco === "npm" ? "npm" : eco === "PyPI" ? "pypi" : null;
+    if (!(kind ? isLibraryName(kind, given) : PKG_NAME.test(given))) continue;
+    const name = kind === "pypi" ? pypiName(given) : given;
     // Debian's own judgement that the issue does not matter in its package (a disputed report, not built, documentation only)
     if (a.ecosystem_specific?.urgency === "unimportant") continue;
     const ranges: Advisory["ranges"] = [];
     for (const g of (Array.isArray(a.ranges) ? a.ranges : []) as Array<{ type?: unknown; events?: unknown }>) {
-      if (g?.type !== "ECOSYSTEM" || !Array.isArray(g.events)) continue;
+      if ((g?.type !== "ECOSYSTEM" && !(kind && g?.type === "SEMVER")) || !Array.isArray(g.events)) continue;
       let from: string | null = null;
-      for (const e of g.events as Array<{ introduced?: unknown; fixed?: unknown }>) {
+      for (const e of g.events as Array<{ introduced?: unknown; fixed?: unknown; last_affected?: unknown }>) {
         if (typeof e?.introduced === "string") {
           if (from !== null) ranges.push([from, null]);
           from = e.introduced;
@@ -135,11 +160,19 @@ export function advisoriesOf(record: unknown, wanted: ReadonlySet<string>): Arra
           // several fixes after one start: the first closes the range
           ranges.push([from, e.fixed]);
           from = null;
+        } else if (typeof e?.last_affected === "string" && from !== null) {
+          ranges.push([from, null, e.last_affected]);
+          from = null;
         }
       }
       if (from !== null) ranges.push([from, null]);
     }
-    if (ranges.length) out.push([eco, name, { id, ...rate(Array.isArray(a.severity) && a.severity.length ? a.severity : r.severity), ranges }]);
+    if (kind && !ranges.length) for (const v of (Array.isArray(a.versions) ? a.versions : []).slice(0, MAX_LISTED)) if (typeof v === "string") ranges.push([v, null, v]);
+    if (!ranges.length) continue;
+    const rated = rate(Array.isArray(a.severity) && a.severity.length ? a.severity : r.severity);
+    if (kind && isMalware(r.id)) Object.assign(rated, { severity: "critical", score: null, estimated: false });
+    else if (kind && rated.severity === "unknown") rated.severity = REVIEWED[String(r.database_specific?.severity)] ?? "unknown";
+    out.push([eco, name, { id: kind ? libraryId(r.id, r.aliases) : osId, ...rated, ranges }]);
   }
   return out;
 }
@@ -148,19 +181,29 @@ export function advisoriesOf(record: unknown, wanted: ReadonlySet<string>): Arra
 
 const RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, unknown: 4 };
 
-/** The open advisories of an image's packages, worst first and fixable before not. One line per advisory and source package. */
-export function matchPackages(kind: "dpkg" | "apk", packages: readonly OsPackage[], advisories: ReadonlyMap<string, readonly Advisory[]>): Finding[] {
-  // -1/0/1, or null when a version cannot be ordered
-  const cmp = kind === "dpkg" ? compareDpkg : compareApk;
+export type PackageKind = "dpkg" | "apk" | LibraryKind;
+
+/** -1/0/1 in the order of that kind of package, or null when a version cannot be ordered. */
+export const comparatorOf = (kind: PackageKind): ((a: string, b: string) => number | null) => ({ dpkg: compareDpkg, apk: compareApk, npm: compareSemver, pypi: comparePep440 })[kind];
+
+/**
+ * The open advisories of an image's packages, worst first and fixable before not. One line per advisory and source package; an image may
+ * hold a library in several versions, so there also one per version.
+ */
+export function matchPackages(kind: PackageKind, packages: readonly OsPackage[], advisories: ReadonlyMap<string, readonly Advisory[]>): Finding[] {
+  const cmp = comparatorOf(kind);
+  const library = kind === "npm" || kind === "pypi";
   const found = new Map<string, Finding>();
   for (const p of packages) {
     for (const a of advisories.get(p.source) ?? []) {
-      const key = `${a.id} ${p.source}`;
-      if (found.has(key)) continue;
-      for (const [from, fixed] of a.ranges) {
+      const key = library ? `${a.id} ${p.source} ${p.sourceVersion}` : `${a.id} ${p.source}`;
+      const seen = found.get(key);
+      // the same flaw from two databases, one of which does not rate it
+      if (seen && !(seen.severity === "unknown" && a.severity !== "unknown")) continue;
+      for (const [from, fixed, last] of a.ranges) {
         const started = from === "0" || (cmp(p.sourceVersion, from) ?? 0) >= 0;
         // a version that cannot be compared counts as affected: silence would read as safe
-        const open = fixed === null || (cmp(p.sourceVersion, fixed) ?? -1) < 0;
+        const open = last !== undefined ? (cmp(p.sourceVersion, last) ?? 0) <= 0 : fixed === null || (cmp(p.sourceVersion, fixed) ?? -1) < 0;
         // apk's "0" fix means the package was never affected
         if (!started || !open || fixed === "0") continue;
         found.set(key, { id: a.id, severity: a.severity, score: a.score, estimated: a.estimated, pkg: p.source, version: p.sourceVersion, fixed });
@@ -168,7 +211,12 @@ export function matchPackages(kind: "dpkg" | "apk", packages: readonly OsPackage
       }
     }
   }
-  return [...found.values()].sort(
+  return sortFindings([...found.values()]);
+}
+
+/** Worst first, what can be fixed before what cannot. Sorts in place. */
+export function sortFindings<T extends Finding>(findings: T[]): T[] {
+  return findings.sort(
     (x, y) => RANK[x.severity] - RANK[y.severity] || Number(x.fixed === null) - Number(y.fixed === null) || (y.score ?? 0) - (x.score ?? 0) || x.pkg.localeCompare(y.pkg) || x.id.localeCompare(y.id),
   );
 }

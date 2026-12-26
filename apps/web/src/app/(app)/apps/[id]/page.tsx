@@ -625,7 +625,7 @@ export default function AppDetailPage() {
               {appData.imageUpdate && (
                 <ImageUpdateCard app={appData} canWrite={appData.canWrite} canDeploy={appData.canDeploy} onRedeploy={() => onDeploy({ noCache: true })} />
               )}
-              <AppImageScanCard id={id} />
+              <AppImageScanCard id={id} onRebuild={appData.canDeploy ? () => onDeploy({ noCache: true }) : undefined} />
             </>
           );
         if (!appData.canWrite) return overviewPanel;

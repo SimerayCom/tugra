@@ -25,6 +25,32 @@ export const ImageFindingSchema = z.object({
   fixed: z.string().nullable(),
 });
 
+export const LibraryKindSchema = z.enum(["npm", "pypi"]);
+
+export const LibraryUpdateSchema = z.object({
+  kind: LibraryKindSchema,
+  pkg: z.string(),
+  from: z.string(),
+  /** The lowest version in which every fixed issue of `from` is fixed. */
+  to: z.string(),
+  fixes: z.number().int(),
+  critical: z.number().int(),
+  high: z.number().int(),
+  major: z.boolean(),
+  root: z.string(),
+  /** Belongs to npm, corepack or pip themselves: a newer base image brings it, not the app's own dependencies. */
+  tool: z.boolean(),
+});
+
+/** The npm and Python packages of the image, judged on their own. */
+export const ImageLibrariesSchema = z.object({
+  status: z.enum(["ok", "pending", "empty", "failed"]),
+  count: z.number().int(),
+  ...counts,
+  findings: z.array(ImageFindingSchema.extend({ kind: LibraryKindSchema, root: z.string(), tool: z.boolean() })),
+  updates: z.array(LibraryUpdateSchema),
+});
+
 export const ImageScanRowSchema = z.object({
   container: z.string(),
   distro: z.string(),
@@ -34,9 +60,12 @@ export const ImageScanRowSchema = z.object({
   ...counts,
   /** The day the image's distribution release stopped getting security updates; null while it gets them. */
   supportEnded: z.string().nullable(),
+  /** The newest release of the same distribution when the image is on an older one. */
+  newerRelease: z.string().nullable(),
   readAt: z.string(),
   matchedAt: z.string().nullable(),
   findings: z.array(ImageFindingSchema),
+  libraries: ImageLibrariesSchema,
 });
 
 export const AppImageScanSchema = z.object({
@@ -47,7 +76,7 @@ export const AppImageScanSchema = z.object({
 });
 export type AppImageScanView = z.infer<typeof AppImageScanSchema>;
 
-/** One line per app: the sum over its containers. */
+/** One line per app: the sum over its containers, system packages and libraries together. */
 export const ImageScanSummaryRowSchema = z.object({
   appId: z.string(),
   name: z.string(),
@@ -66,7 +95,7 @@ export const ImageScanSettingsSchema = z.object({
   enabled: z.boolean(),
   feeds: z.array(
     z.object({
-      id: z.enum(["Alpine", "Debian"]),
+      id: z.enum(["Alpine", "Debian", "npm", "PyPI"]),
       records: z.number().int(),
       fetchedAt: z.string().nullable(),
       error: z.string().nullable(),

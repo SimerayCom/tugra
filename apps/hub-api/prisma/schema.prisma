@@ -3890,6 +3890,15 @@ model ImageScan {
   findings      Json        @default("[]") // Finding[], worst first, capped
   readAt        DateTime // when the packages were read (or the attempt failed)
   matchedAt     DateTime? // the advisory file's time the findings are from
+  // the npm and Python packages, read by a command of their own; what is here is this container's only while libContainerId is its id
+  libStatus      String? // ok | empty | failed; null: not read yet
+  libContainerId String?
+  libReadAt      DateTime? // null: read them on the next pass
+  libMatchedAt   DateTime?
+  libPackages    Json      @default("[]") // Library[]
+  libCount       Int       @default(0)
+  libCounts      Json      @default("{}") // SeverityCounts of all of them
+  libFindings    Json      @default("[]") // LibraryFinding[], worst first, capped
 
   @@unique([applicationId, container])
   @@index([serverId])

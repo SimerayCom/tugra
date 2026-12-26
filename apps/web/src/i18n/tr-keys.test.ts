@@ -3,6 +3,7 @@ import enApps from "./locales/en/apps.json";
 import enCommon from "./locales/en/common.json";
 import enDatabases from "./locales/en/databases.json";
 import enDomains from "./locales/en/domains.json";
+import enImageScan from "./locales/en/imageScan.json";
 import enImport from "./locales/en/import.json";
 import enInFlight from "./locales/en/inFlight.json";
 import enInstanceUpdate from "./locales/en/instanceUpdate.json";
@@ -14,6 +15,7 @@ import trApps from "./locales/tr/apps.json";
 import trCommon from "./locales/tr/common.json";
 import trDatabases from "./locales/tr/databases.json";
 import trDomains from "./locales/tr/domains.json";
+import trImageScan from "./locales/tr/imageScan.json";
 import trImport from "./locales/tr/import.json";
 import trInFlight from "./locales/tr/inFlight.json";
 import trInstanceUpdate from "./locales/tr/instanceUpdate.json";
@@ -35,6 +37,7 @@ const FILES = [
   { name: "common", en: enCommon, tr: trCommon, whole: /^(severity\.|help\.guide\.move-from-portainer$)/ },
   { name: "databases", en: enDatabases, tr: trDatabases, whole: /^notStarted$/ },
   { name: "domains", en: enDomains, tr: trDomains, whole: /^/ },
+  { name: "imageScan", en: enImageScan, tr: trImageScan, whole: /^/ },
   { name: "import", en: enImport, tr: trImport, whole: /(Portainer(Option|Hint)?$|^reason_portainer_|^stacks\.|^migrateStack)/ },
   { name: "inFlight", en: enInFlight, tr: trInFlight, whole: /^/ },
   { name: "instanceUpdate", en: enInstanceUpdate, tr: trInstanceUpdate, whole: /^/ },
