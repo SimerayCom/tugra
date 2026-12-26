@@ -1211,6 +1211,36 @@ export interface DashboardDeployRow {
   createdAt: string;
   durationMs: number | null;
 }
+export type AttentionSeverity = "down" | "failed" | "at_risk" | "heads_up";
+export type AttentionKind =
+  | "server_offline" | "monitor_down" | "ping_missed"
+  | "deploy_failed" | "restore_test_failed" | "update_failed" | "certificate_error"
+  | "disk_filling" | "no_backup_schedule" | "backup_overdue" | "exposed_service" | "hub_health"
+  | "certificate_expiring" | "app_stopping";
+export interface AttentionItem {
+  key: string;
+  kind: AttentionKind;
+  id: string;
+  name: string;
+  since: string | null;
+  canAct: boolean;
+  /** The deployment, restore test or app setting it is about. */
+  ref?: string;
+  days?: number;
+  usedPct?: number;
+  count?: number;
+  outcome?: string;
+  warning?: HubHealthWarning;
+  until?: string;
+}
+/** GET /dashboard/attention: worst first; three or more of a kind share a row. */
+export interface Attention {
+  rows: { kind: AttentionKind; severity: AttentionSeverity; total: number; items: AttentionItem[] }[];
+  counts: Record<AttentionSeverity, number>;
+  snoozed: AttentionItem[];
+  /** What could not be read. */
+  unread: ("servers" | "monitors" | "pings" | "deploys" | "backups" | "updates" | "certificates" | "disks" | "hub" | "apps")[];
+}
 export interface DashboardInsights {
   diskForecast: DashboardDiskForecastRow[];
   backups: { windowDays: number; ok: number; failed: number; running: number; recent: DashboardBackupRow[] };

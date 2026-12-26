@@ -182,6 +182,16 @@ export class UpdateRunsService implements OnApplicationBootstrap, OnModuleDestro
     return r && { id: r.id, from: r.fromVersion, to: r.toVersion, status: r.status as UpdateRunBrief["status"], startedAt: r.startedAt.toISOString(), finishedAt: r.finishedAt?.toISOString() ?? null };
   }
 
+  /** The last update when it did not end well and nothing has put that right since. Going back by hand is a choice, not a failure. */
+  async unresolved(): Promise<UpdateRunBrief | null> {
+    const run = await this.latest();
+    if (!run || run.status === "running" || run.status === "succeeded") return null;
+    const { code } = await this.prisma.updateRun.findUniqueOrThrow({ where: { id: run.id }, select: { code: true } });
+    // the release was brought in another way meanwhile (from the server's command line)
+    const arrived = run.status !== "recovery" && !isNewer(run.to, appVersion());
+    return code === "went_back" || arrived ? null : run;
+  }
+
   async view(id: string): Promise<UpdateRunView | null> {
     await this.settle();
     const r = await this.prisma.updateRun.findUnique({ where: { id } });

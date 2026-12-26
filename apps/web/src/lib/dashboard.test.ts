@@ -1,56 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { aggregateFleetTrend, busiestServers, fleetAttention, fleetSnapshot, trendDelta, DISK_PRESSURE_PCT } from "./dashboard";
+import { aggregateFleetTrend, busiestServers, fleetSnapshot, trendDelta, DISK_PRESSURE_PCT } from "./dashboard";
 import { buildFleetRows } from "./fleet-view";
 import { statusFromParam } from "./fleet";
-import type { ServerView, Monitor, DomainView, FleetLatestRow, FleetTrendRow } from "./types";
+import type { ServerView, FleetLatestRow, FleetTrendRow } from "./types";
 
 const srv = (id: string, status: ServerView["status"]): ServerView =>
   ({ id, name: `srv-${id}`, status } as ServerView);
-const mon = (id: string, status: Monitor["status"]): Monitor =>
-  ({ id, name: `mon-${id}`, status } as Monitor);
-const dom = (domain: string, appId: string, state: DomainView["ssl"]["state"]): DomainView =>
-  ({ domain, appId, ssl: { state } } as DomainView);
-
-describe("fleetAttention", () => {
-  it("collects offline servers, down monitors and bad SSL certs, ignoring healthy ones", () => {
-    const servers = [srv("a", "ONLINE"), srv("b", "OFFLINE"), srv("c", "PENDING")];
-    const monitors = [mon("x", "UP"), mon("y", "DOWN"), mon("z", "PENDING")];
-    const domains = [dom("ok.io", "app1", "ok"), dom("exp.io", "app2", "expiring"), dom("bad.io", "app3", "error")];
-    const out = fleetAttention(servers, monitors, domains);
-    expect(out).toEqual([
-      { kind: "server", id: "b", name: "srv-b", status: "OFFLINE" },
-      { kind: "monitor", id: "y", name: "mon-y", status: "DOWN" },
-      { kind: "domain", id: "app2", name: "exp.io", status: "expiring" }, // link → owning app
-      { kind: "domain", id: "app3", name: "bad.io", status: "error" },
-    ]);
-  });
-
-  it("does not report an http-only domain (no TLS by design) as a certificate error", () => {
-    const httpOnly = (domain: string, appId: string, state: DomainView["ssl"]["state"]): DomainView =>
-      ({ domain, appId, https: false, ssl: { state } } as DomainView);
-    const tls = (domain: string, appId: string, state: DomainView["ssl"]["state"]): DomainView =>
-      ({ domain, appId, https: true, ssl: { state } } as DomainView);
-    const out = fleetAttention([], [], [
-      httpOnly("hello.1-2-3-4.sslip.io", "a1", "error"), // older hub: probed 443 and failed
-      httpOnly("immich.1-2-3-4.sslip.io", "a2", "none"),
-      tls("shop.acme.dev", "a3", "none"),
-      tls("blog.acme.dev", "a4", "error"), // should have a cert and lacks one: still reported
-      tls("api.acme.dev", "a5", "expiring"),
-    ]);
-    expect(out.map((i) => i.name)).toEqual(["blog.acme.dev", "api.acme.dev"]);
-  });
-
-  it("lists a server whose last scan found services open to the internet, and ignores clean or never-scanned ones", () => {
-    const withScan = (id: string, exposedServices: number | null): ServerView => ({ ...srv(id, "ONLINE"), exposedServices });
-    const out = fleetAttention([withScan("a", 3), withScan("b", 0), withScan("c", null), srv("d", "ONLINE")], []);
-    expect(out).toEqual([{ kind: "exposed", id: "a", name: "srv-a", status: "exposed", count: 3 }]);
-  });
-
-  it("returns [] when everything is healthy", () => {
-    expect(fleetAttention([srv("a", "ONLINE")], [mon("x", "UP")], [dom("ok.io", "a", "ok")])).toEqual([]);
-    expect(fleetAttention([], [])).toEqual([]);
-  });
-});
 
 const NOW = 1_000_000;
 const latest = (serverId: string, cpu: number, mem = 50, disk = 40, ts = NOW): FleetLatestRow => ({

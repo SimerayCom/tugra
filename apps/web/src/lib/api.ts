@@ -149,7 +149,7 @@ import type {
   InvitationPreview,
   PatchInfo,
   PatchScope,
-  DashboardInsights,
+  Attention, DashboardInsights,
   FleetPatchCheckResult,
   FleetPatchCheckRow,
   FleetPatchApplyRow,
@@ -1255,6 +1255,13 @@ export const api = {
   // Digests behind the Command Center cards (disk-fill forecast, backup digest, recent deploys); team-scoped on the hub.
   getDashboardInsights(teamId?: string) {
     return apiFetch<DashboardInsights>(`/dashboard/insights${teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""}`);
+  },
+  getAttention(teamId?: string) {
+    return apiFetch<Attention>(`/dashboard/attention${teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""}`);
+  },
+  /** Puts lines of "Needs attention" off for the signed-in person alone; 0 days brings them back. */
+  snoozeAttention(body: { keys: string[]; days: 0 | 1 | 7 }) {
+    return apiFetch<{ ok: true }>("/dashboard/attention/snooze", { method: "POST", body: JSON.stringify(body) });
   },
   containerAction(id: string, container: string, action: "start" | "restart" | "stop" | "remove", confirmName?: string) {
     return apiFetch<{ ok: true }>(`/servers/${id}/containers/action`, {

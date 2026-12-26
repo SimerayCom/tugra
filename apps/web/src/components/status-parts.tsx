@@ -7,16 +7,17 @@ import { CopyBtn } from "./copy-row";
 import { ActivitySpinner } from "./ui";
 
 /** How bad it is. `unknown` = could not be checked: never drawn or worded as fine. */
-export type Severity = "danger" | "warn" | "unknown" | "run" | "ok";
+export type Severity = "danger" | "warn" | "info" | "unknown" | "run" | "ok";
 
 const COLOR: Record<Severity, string> = {
   danger: "var(--c-r)",
   warn: "var(--c-am)",
+  info: "var(--c-lapis)",
   unknown: "var(--c-tx2)",
   run: "var(--c-run)",
   ok: "var(--c-g)",
 };
-const ICON: Record<Exclude<Severity, "run">, LucideIcon> = { danger: XCircle, warn: AlertTriangle, unknown: HelpCircle, ok: CheckCircle2 };
+const ICON: Record<Exclude<Severity, "run">, LucideIcon> = { danger: XCircle, warn: AlertTriangle, info: Info, unknown: HelpCircle, ok: CheckCircle2 };
 
 /** Icon + word of a severity: the state is never told by colour alone. `label` replaces the default word. */
 export function SeverityMark({ severity, label }: { severity: Severity; label?: string }) {

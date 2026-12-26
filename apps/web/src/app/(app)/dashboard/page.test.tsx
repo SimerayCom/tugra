@@ -24,9 +24,10 @@ const pts = (cpus: number[]) => cpus.map((cpu, i) => ({ ts: 60_000 * (i + 1), cp
 // Past the loading skeleton: the status tiles (real links) only exist once the servers query resolved.
 const ready = () => waitFor(() => expect(document.querySelector('a[href="/servers?status=ONLINE"]')).toBeTruthy());
 
+const quiet = { rows: [], counts: { down: 0, failed: 0, at_risk: 0, heads_up: 0 }, snoozed: [], unread: [] };
 const emptyInsights = { diskForecast: [], backups: { windowDays: 7, ok: 0, failed: 0, running: 0, recent: [] }, deploys: [] };
 
-function mockApi(o: { latest?: unknown[]; trend?: unknown[]; servers?: unknown[]; projects?: unknown[]; apps?: unknown[]; databases?: unknown[]; teams?: unknown[]; audit?: unknown[]; insights?: unknown; domains?: unknown[] } = {}) {
+function mockApi(o: { latest?: unknown[]; trend?: unknown[]; servers?: unknown[]; projects?: unknown[]; apps?: unknown[]; databases?: unknown[]; teams?: unknown[]; audit?: unknown[]; insights?: unknown; domains?: unknown[]; attention?: unknown } = {}) {
   vi.spyOn(api, "listServers").mockResolvedValue((o.servers ?? [srv("a", "ONLINE"), srv("b", "ONLINE"), srv("c", "OFFLINE"), srv("d", "PENDING")]) as never);
   vi.spyOn(api, "listProjects").mockResolvedValue((o.projects ?? []) as never);
   vi.spyOn(api, "listApps").mockResolvedValue((o.apps ?? []) as never);
@@ -36,6 +37,7 @@ function mockApi(o: { latest?: unknown[]; trend?: unknown[]; servers?: unknown[]
   vi.spyOn(api, "listDomains").mockResolvedValue((o.domains ?? []) as never);
   vi.spyOn(api, "listTeams").mockResolvedValue((o.teams ?? []) as never);
   vi.spyOn(api, "getDashboardInsights").mockResolvedValue((o.insights ?? emptyInsights) as never);
+  vi.spyOn(api, "getAttention").mockResolvedValue((o.attention ?? quiet) as never);
   vi.spyOn(api, "getInstanceVersion").mockResolvedValue({ current: "0.1.0-beta.27", channel: "beta", latest: null, updateAvailable: false } as never);
   vi.spyOn(api, "listMigrationRuns").mockResolvedValue([]);
   vi.spyOn(api, "listAudit").mockResolvedValue({ entries: o.audit ?? [], nextCursor: null } as never);
@@ -52,7 +54,8 @@ describe("DashboardPage fleet cockpit", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("renders Attention before the fleet tiles and the resource blocks", async () => {
-    mockApi();
+    const offline = { key: "server_offline:c:", kind: "server_offline", id: "c", name: "srv-c", since: null, canAct: true };
+    mockApi({ attention: { ...quiet, rows: [{ kind: "server_offline", severity: "down", total: 1, items: [offline] }], counts: { ...quiet.counts, down: 1 } } });
     wrap(<DashboardPage />);
     await ready(); // past the loading skeleton
     const attention = screen.getByText("Needs attention");
@@ -61,7 +64,8 @@ describe("DashboardPage fleet cockpit", () => {
     expect(attention.compareDocumentPosition(fleet) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(fleet.compareDocumentPosition(resources) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // the offline server surfaces in the Attention list
-    expect(screen.getAllByText("srv-c").length).toBeGreaterThan(0);
+    const card = document.querySelector('section[data-card="attention"]') as HTMLElement;
+    expect(await within(card).findByText("srv-c")).toBeTruthy();
   });
 
   it("shows the fleet-wide Hottest containers card next to the cockpit", async () => {

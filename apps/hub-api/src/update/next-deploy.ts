@@ -62,8 +62,9 @@ function openReferences(compose: string, env: Record<string, string>): string[] 
  * The apps whose next deploy THIS release refuses because of what is stored for them, by the functions the deploy itself uses. Reads rows
  * only: nothing is written and no server is asked. What a deploy finds out on the server (a compose file in a repository, an adopted
  * stack's own files, an image's labels, a port already taken) is not known here; the first two are listed as unread, never as fine.
+ * `only`: these apps instead of all.
  */
-export async function nextDeployReport(d: NextDeployDeps): Promise<NextDeployReport> {
+export async function nextDeployReport(d: NextDeployDeps, only?: string[]): Promise<NextDeployReport> {
   const impact = new PolicyImpactService(d.prisma, d.crypto, d.catalog);
   const out: NextDeployReport = { version: appVersion(), total: 0, stopping: [], unread: [], more: 0 };
   const repos = new Map<string, Promise<string[]>>();
@@ -74,7 +75,7 @@ export async function nextDeployReport(d: NextDeployDeps): Promise<NextDeployRep
   };
   let cursor: string | undefined;
   for (;;) {
-    const rows = await d.prisma.application.findMany({ where: { status: { not: "NEW" } }, orderBy: { id: "asc" }, take: 200, ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}) });
+    const rows = await d.prisma.application.findMany({ where: { status: { not: "NEW" }, ...(only ? { id: { in: only } } : {}) }, orderBy: { id: "asc" }, take: 200, ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}) });
     for (const app of rows) {
       out.total++;
       const at = { appId: app.id, name: app.name, serverId: app.serverId };

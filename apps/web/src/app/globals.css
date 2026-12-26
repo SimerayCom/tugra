@@ -1325,3 +1325,50 @@ html[data-ui-style="3d"] .tg-btn:not(:disabled):active {
     transition: none;
   }
 }
+
+/* The dashboard's "Needs attention" list. On a phone the way to act sits under the sentence, across the whole width. */
+.tg-attention {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  /* no overflow: hidden: the overflow menu of a row opens past the edge */
+  border: 1px solid var(--c-bd);
+  border-radius: var(--r2);
+}
+.tg-attention-row {
+  padding: 11px 16px;
+}
+.tg-attention-row + .tg-attention-row {
+  border-top: 1px solid var(--c-bd);
+}
+.tg-attention-main {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+}
+.tg-attention-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.tg-attention-nested {
+  margin-top: 10px;
+}
+@media (max-width: 640px) {
+  .tg-attention-row {
+    padding: 12px;
+  }
+  .tg-attention-main {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .tg-attention-actions {
+    justify-content: flex-end;
+  }
+  .tg-attention-actions > .tg-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 44px;
+  }
+}

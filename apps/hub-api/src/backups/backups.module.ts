@@ -40,6 +40,6 @@ import { PitrClaimsService } from "./pitr-claims.service";
     PitrRestoreService,
     PitrClaimsService,
   ],
-  exports: [BackupsService, BackupRunnerService, BaseBackupRunnerService, BackupAlertsService, WalShipperRunnerService, PitrService, PitrRestoreService],
+  exports: [BackupsService, BackupHealthService, BackupRunnerService, BaseBackupRunnerService, BackupAlertsService, WalShipperRunnerService, PitrService, PitrRestoreService],
 })
 export class BackupsModule {}

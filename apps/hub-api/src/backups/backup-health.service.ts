@@ -42,6 +42,8 @@ export const DatabaseHealthSchema = z.object({
   /** There is a backup a restore test can take; a physical base backup is not one. */
   testable: z.boolean(),
   lastTest: z.object({ id: z.string(), result: RestoreTestResultSchema, at: z.string() }).nullable(),
+  /** The test the backups failed, until a later one passes: newer ones that were skipped or cut off do not answer it. */
+  failedTest: z.object({ id: z.string(), at: z.string() }).nullable(),
   lastPassedAt: z.string().nullable(),
 });
 export type DatabaseHealth = z.infer<typeof DatabaseHealthSchema>;
@@ -165,6 +167,7 @@ export class BackupHealthService {
           testsOn,
           testable: logical.ok.has(d.id),
           lastTest: test?.last ?? null,
+          failedTest: test?.failed ?? null,
           lastPassedAt: test?.pass?.toISOString() ?? null,
         };
       }),
@@ -281,7 +284,7 @@ export class BackupHealthService {
 
   /** Per database: the last passed test, the last verdict on a backup (a test that never came back gives none), and the newest entry of any kind. */
   private async testsOf(ids: string[]) {
-    const out = new Map<string, { pass: Date | null; verdict: "passed" | "failed" | null; last: DatabaseHealth["lastTest"] }>();
+    const out = new Map<string, { pass: Date | null; verdict: "passed" | "failed" | null; last: DatabaseHealth["lastTest"]; failed: DatabaseHealth["failedTest"] }>();
     if (!ids.length) return out;
     const where = { databaseId: { in: ids }, kind: "VERIFY" as const };
     const [pass, fail, cut, skips] = await Promise.all([
@@ -298,17 +301,25 @@ export class BackupHealthService {
     });
     const restores = newest.filter((n) => n.top && n.top[0] !== "skipped").map((n) => ({ databaseId: n.id, createdAt: n.top![1] }));
     const skipped = newest.filter((n) => n.top?.[0] === "skipped").map((n) => ({ databaseId: n.id, createdAt: n.top![1] }));
-    const [rows, skipRows] = await Promise.all([
+    const broken = ids.flatMap((id) => {
+      const [passAt, failAt] = [p.get(id), f.get(id)];
+      return failAt && (!passAt || failAt > passAt) ? [{ databaseId: id, createdAt: failAt }] : [];
+    });
+    const [rows, skipRows, failRows] = await Promise.all([
       restores.length ? this.prisma.restore.findMany({ where: { kind: "VERIFY", OR: restores }, select: { id: true, databaseId: true } }) : [],
       skipped.length ? this.prisma.restoreSkip.findMany({ where: { OR: skipped }, select: { id: true, databaseId: true } }) : [],
+      broken.length ? this.prisma.restore.findMany({ where: { kind: "VERIFY", status: "FAILED", OR: broken }, select: { id: true, databaseId: true, createdAt: true } }) : [],
     ]);
     const idOf = new Map([...rows, ...skipRows].map((r) => [r.databaseId, r.id]));
+    const failedOf = new Map(failRows.map((r) => [r.databaseId, { id: r.id, at: r.createdAt.toISOString() }]));
+    const brokenIds = new Set(broken.map((b) => b.databaseId));
     for (const { id, top } of newest) {
-      const [passAt, failAt] = [p.get(id) ?? null, f.get(id) ?? null];
+      const passAt = p.get(id) ?? null;
       out.set(id, {
         pass: passAt,
-        verdict: failAt && (!passAt || failAt > passAt) ? "failed" : passAt ? "passed" : null,
+        verdict: brokenIds.has(id) ? "failed" : passAt ? "passed" : null,
         last: top && idOf.has(id) ? { id: idOf.get(id)!, result: top[0], at: top[1].toISOString() } : null,
+        failed: failedOf.get(id) ?? null,
       });
     }
     return out;

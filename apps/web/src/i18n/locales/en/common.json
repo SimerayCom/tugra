@@ -61,6 +61,7 @@
   "severity": {
     "danger": "Problem",
     "warn": "Warning",
+    "info": "Heads up",
     "unknown": "Could not check",
     "run": "In progress",
     "ok": "OK"

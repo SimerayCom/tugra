@@ -65,6 +65,7 @@ model User {
   passkeys           Passkey[]
   verificationTokens VerificationToken[]
   pushSubscriptions  PushSubscription[]
+  attentionSnoozes   AttentionSnooze[]
   createdAt          DateTime                @default(now())
   updatedAt          DateTime                @updatedAt
 }
@@ -140,6 +141,18 @@ model Passkey {
 }
 
 // A user's named fleet filter (status + tags) for the servers/fleet table.
+/// A line of the dashboard's "Needs attention" list one person has put off (dashboard/attention.ts).
+model AttentionSnooze {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  key       String // names the problem AND its occurrence: the next failed deploy of the same app is another key
+  until     DateTime
+  createdAt DateTime @default(now())
+
+  @@unique([userId, key])
+}
+
 model SavedView {
   id        String   @id @default(cuid())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)

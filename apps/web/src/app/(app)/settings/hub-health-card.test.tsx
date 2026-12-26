@@ -5,7 +5,6 @@ import React from "react";
 import { I18nProvider } from "../../../i18n/provider";
 import { api } from "../../../lib/api";
 import type { HubHealth, PublicUser } from "../../../lib/types";
-import { HubHealthAttention } from "../../../components/dashboard/hub-health-attention";
 
 const h = vi.hoisted(() => ({ user: { isInstanceOwner: false } as Partial<PublicUser> }));
 vi.mock("../../../lib/auth", () => ({ useAuth: () => ({ user: h.user }) }));
@@ -78,19 +77,5 @@ describe("HubHealthCard", () => {
     wrap(<HubHealthCard />);
     expect(await screen.findAllByText("Not available")).toHaveLength(2);
     expect(screen.getByText("No queues yet.")).toBeTruthy();
-  });
-});
-
-describe("HubHealthAttention", () => {
-  it("renders nothing while healthy", () => {
-    wrap(<HubHealthAttention warnings={[]} />);
-    expect(screen.queryByTestId("hub-health-attention")).toBeNull();
-  });
-  it("links to the card with the first warning and the count", () => {
-    wrap(<HubHealthAttention warnings={[{ code: "restarts", value: 4, limit: 3 }, { code: "loop_lag", value: 300, limit: 250 }]} />);
-    expect(screen.getByText("Hub health")).toBeTruthy();
-    expect(screen.getByText("The hub stopped unexpectedly 4 times in the last 24 hours (a crash or an out-of-memory kill).")).toBeTruthy();
-    expect(screen.getByText("2 to check")).toBeTruthy();
-    expect(document.querySelector("a")?.getAttribute("href")).toBe("/settings?tab=instance&section=general#hub-health");
   });
 });

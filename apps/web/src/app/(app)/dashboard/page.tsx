@@ -6,14 +6,12 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, Box, Database, FolderTree, SlidersHorizontal, Server } from "lucide-react";
 import { api } from "../../../lib/api";
 import { statusCounts } from "../../../lib/fleet";
-import { aggregateFleetTrend, busiestServers, DISK_PRESSURE_PCT, finiteOnly, fleetAttention, fleetSnapshot, trendDelta } from "../../../lib/dashboard";
+import { aggregateFleetTrend, busiestServers, DISK_PRESSURE_PCT, finiteOnly, fleetSnapshot, trendDelta } from "../../../lib/dashboard";
 import { buildFleetRows, metricTone } from "../../../lib/fleet-view";
 import { useFleetTrend } from "../../../hooks/useFleetTrend";
-import { useHubHealth } from "../../../hooks/useHubHealth";
 import { RestoreTestNotice } from "../../../components/backups/restore-test-notice";
-import { HubHealthAttention } from "../../../components/dashboard/hub-health-attention";
+import { AttentionCard } from "../../../components/dashboard/attention-card";
 import { scopeByTeam, scopeTeamName } from "../../../lib/team-scope";
-import { LIST_LIMIT, limitRows } from "../../../lib/dashboard-lists";
 import { useDashboardLayout, visibleCards, type DashboardCardId } from "../../../lib/dashboard-layout";
 import { useAuth } from "../../../lib/auth";
 import { useTeamScope } from "../../../components/team-scope";
@@ -25,9 +23,8 @@ import { ChartCard, MetricChart, Sparkline } from "../../../components/charts";
 import { HostIcons } from "../../../components/host-icons";
 import { TrendCell } from "../../../components/trend-cell";
 import { HottestContainersCard } from "../../../components/hottest-containers-card";
-import { statusLabel } from "../../../lib/status";
 import { Skeleton, SkeletonCard, SkeletonStat, SkeletonTable } from "../../../components/skeleton";
-import { DashCard, SeeAll, sectionTitle } from "../../../components/dashboard/dash-card";
+import { DashCard, sectionTitle } from "../../../components/dashboard/dash-card";
 import { ActivityCard } from "../../../components/dashboard/activity-card";
 import { CustomizePanel } from "../../../components/dashboard/customize-panel";
 import { ProjectsCard } from "../../../components/dashboard/projects-card";
@@ -80,12 +77,8 @@ export default function DashboardPage() {
   const domainsQ = useQuery({ queryKey: ["domains"], queryFn: () => api.listDomains() });
   const allDomains = domainsQ.data ?? [];
   const { user } = useAuth();
-  // Owner only: a compact line in Needs attention when the hub itself is unhealthy (heap near its cap, loop lag, restarts...).
-  const hubHealth = useHubHealth(!!user?.isInstanceOwner).data;
-  const hubWarnings = hubHealth && !hubHealth.healthy ? hubHealth.warnings : [];
   const [layout, setLayout, resetLayout] = useDashboardLayout(user?.id);
   const [customizing, setCustomizing] = useState(false);
-  const [allAttention, setAllAttention] = useState(false);
   // Fleet cockpit data: newest sample per server + the batched 30-min trend (both fleet-wide single calls; no
   // per-server history fan-out). A failure just hides the live tiles — decoration, never a reason to break the page.
   const { data: latest = EMPTY_METRICS } = useQuery({
@@ -108,11 +101,8 @@ export default function DashboardPage() {
   const monitors = scopeByTeam(allMonitors, teamId);
   const domains = scopeByTeam(allDomains, teamId);
   const counts = statusCounts(servers);
-  const attention = fleetAttention(servers, monitors, domains);
-  // Servers is the dashboard's spine (fleet stats, attention, server list all derive
-  // from it). When its fetch fails with nothing cached we can't claim "all normal" or
-  // invite "Add server" — surface the error in the Servers section and neutralize the
-  // counts instead of contradicting ourselves with a green banner next to a red error.
+  // Servers is the dashboard's spine (fleet stats and server list derive from it). When its fetch fails with nothing
+  // cached we can't invite "Add server": surface the error in the Servers section and neutralize the counts.
   const serversDown = serversError && allServers.length === 0;
 
   // Cheap pure derivations (a handful of servers x <=30 minutes) — recomputed per render, no memo needed.
@@ -130,7 +120,7 @@ export default function DashboardPage() {
         <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("dashboard.title")}</h1>
         <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{subtitle}</p>
 
-        <div style={loadingTitle}>{t("dashboard.attention")}</div>
+        <div style={loadingTitle}>{t("attention.title")}</div>
         <div style={{ marginBottom: 28 }}>
           <SkeletonTable rows={2} />
         </div>
@@ -236,48 +226,9 @@ export default function DashboardPage() {
   );
 
   const noResources = appsLoaded && dbsLoaded && apps.length === 0 && databases.length === 0;
-  const attentionShown = allAttention ? attention : attention.slice(0, LIST_LIMIT);
 
   const cards: Record<DashboardCardId, ReactNode> = {
-    attention: (
-      <DashCard
-        id="attention"
-        title={t("dashboard.attention")}
-        right={attention.length > LIST_LIMIT ? (
-          <button type="button" onClick={() => setAllAttention((v) => !v)} aria-expanded={allAttention} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 11, color: "var(--c-lapis)", fontWeight: 500 }}>
-            {allAttention ? t("dashboard.showFewer") : t("dashboard.seeAll", { n: attention.length })}
-          </button>
-        ) : null}
-      >
-        <HubHealthAttention warnings={hubWarnings} spaced={attention.length > 0} />
-        {attention.length === 0 ? (
-          serversDown || hubWarnings.length > 0 ? null : (
-            <Card style={{ padding: 14, fontSize: 13, color: "var(--c-tx2)", display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--c-g)" }} /> {t("dashboard.allGood")}
-            </Card>
-          )
-        ) : (
-          <ListCard>
-            {attentionShown.map((it, i) => {
-              const href = it.kind === "server" || it.kind === "exposed" ? `/servers/${it.id}` : it.kind === "monitor" ? `/monitors/${it.id}` : `/apps/${it.id}`;
-              const amber = it.kind === "domain" && it.status === "expiring";
-              const color = amber ? "var(--c-am)" : "var(--c-r)";
-              const label = it.kind === "exposed" ? t("dashboard.attentionExposed") : it.kind === "server" ? t("dashboard.attentionServer") : it.kind === "monitor" ? t("dashboard.attentionMonitor") : amber ? t("dashboard.attentionSslExpiring") : t("dashboard.attentionSslError");
-              return (
-                <ListRow key={`${it.kind}-${it.id}`} index={i} href={href} style={{ gap: 10, padding: "11px 16px" }}>
-                  <AlertTriangle size={15} color={color} style={{ flexShrink: 0 }} aria-hidden />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: 14 }}>{it.name}</div>
-                    <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{label}</div>
-                  </div>
-                  <span style={{ fontSize: 12, color, fontWeight: 600 }}>{it.kind === "exposed" ? t("dashboard.attentionExposedCount", { n: it.count ?? 0 }) : it.kind === "domain" ? (amber ? t("domains.expiring") : t("domains.noCert")) : statusLabel(t, it.status)}</span>
-                </ListRow>
-              );
-            })}
-          </ListCard>
-        )}
-      </DashCard>
-    ),
+    attention: <AttentionCard teamId={teamId} />,
 
     // Fleet cockpit: clickable status tiles + live health tiles (placeholder-until-loaded) + trend chart + busiest servers
     fleet: (
