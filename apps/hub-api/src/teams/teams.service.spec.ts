@@ -69,6 +69,18 @@ describe("TeamsService", () => {
     await expect(make({} as PrismaService, access).remove("u1", "t1")).rejects.toThrow(/owner/);
   });
 
+  it("members: whoever reaches only some projects reads only those in the others' grants", async () => {
+    const row = (id: string, accessedProjects: string[]) => ({ user: { id, email: `${id}@x.io`, name: id }, role: Role.VIEWER, teamRoleId: null, teamRole: null, restrictedAccess: true, accessedProjects });
+    const prisma = { membership: { findMany: jest.fn().mockResolvedValue([row("u1", ["p1"]), row("u2", ["p1", "p2"]), row("u3", ["p3"])]) } } as unknown as PrismaService;
+    const as = (over: Record<string, unknown>) =>
+      make(prisma, { membershipAccess: jest.fn().mockResolvedValue({ role: Role.VIEWER, teamRoleId: null, restrictedAccess: false, accessedProjects: [], accessedResources: [], teamRole: null, ...over }) } as unknown as TeamAccessService);
+    const granted = async (svc: TeamsService) => (await svc.members("u1", "t1")).map((m) => m.accessedProjects);
+    expect(await granted(as({ restrictedAccess: true, accessedProjects: ["p1"] }))).toEqual([["p1"], ["p1"], []]);
+    expect(await granted(as({ teamRoleId: "r1", accessedProjects: ["p1"], teamRole: { portal: false, projectScoped: true } }))).toEqual([["p1"], ["p1"], []]);
+    expect(await granted(as({ role: Role.ADMIN }))).toEqual([["p1"], ["p1", "p2"], ["p3"]]);
+    await expect(make(prisma, { membershipAccess: jest.fn().mockResolvedValue(null) } as unknown as TeamAccessService).members("u9", "t1")).rejects.toThrow(/not a member/);
+  });
+
   it("refuses to demote the last owner", async () => {
     const prisma = {
       membership: {

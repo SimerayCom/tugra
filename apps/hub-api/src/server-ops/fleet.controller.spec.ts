@@ -15,6 +15,9 @@ const TABLE = [
   row("mine", "web", 20),
   row("mine", "old", 99, 120_000), // stale (outside the 90s live window)
   row("other-team", "secret-db", 90),
+  row("shared", "tugra_app2", 70),
+  row("shared", "nginx", 60),
+  row("shared", "tugra_app1", 10),
 ];
 
 function make(visible: { id: string; name: string }[]) {
@@ -26,11 +29,11 @@ function make(visible: { id: string; name: string }[]) {
   });
   const prisma = {
     $queryRaw: findMany,
-    application: { findMany: jest.fn().mockResolvedValue([]) },
+    application: { findMany: jest.fn().mockResolvedValue([{ id: "app1", name: "shop" }, { id: "app2", name: "blog" }]) },
     database: { findMany: jest.fn().mockResolvedValue([]) },
     containerLabel: { findMany: jest.fn().mockResolvedValue([]) },
   } as any;
-  const servers = { listForUser: jest.fn().mockResolvedValue(visible) } as any;
+  const servers = { listForUser: jest.fn().mockResolvedValue(visible), containerLimit: jest.fn().mockResolvedValue(null) } as any;
   const ctrl = new FleetController({} as any, {} as any, servers, {} as any, new ContainerMetricsService(prisma), new ReadCoalescer(), {} as any, {} as any);
   return { ctrl, servers, findMany };
 }
@@ -75,6 +78,18 @@ describe("FleetController read coalescing", () => {
     expect(a.map((r) => r.containerName)).toEqual(["web"]);
     expect(b.map((r) => r.containerName)).toEqual(["secret-db"]);
     expect(findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("a member who reaches only some projects gets those containers, also right after someone who sees them all", async () => {
+    const { ctrl, servers } = make([{ id: "shared", name: "s" }]);
+    const reach: Record<string, string[]> = { shop: ["app1"], blog: ["app2"] };
+    servers.containerLimit.mockImplementation(async (uid: string) => (reach[uid] ? { servers: new Set(["shared"]), resources: new Set(reach[uid]) } : null));
+    const names = async (userId: string, limit?: string) => (await ctrl.hottestContainers({ userId } as any, limit)).map((r) => r.containerName);
+    expect(await names("owner")).toEqual(["tugra_app2", "nginx", "tugra_app1"]);
+    expect(await names("shop")).toEqual(["tugra_app1"]);
+    expect(await names("blog")).toEqual(["tugra_app2"]);
+    expect(await names("owner")).toHaveLength(3);
+    expect(await names("shop", "1")).toEqual(["tugra_app1"]); // the busier ones of the others take no place in the list
   });
 
   it("two pollers with the same filter cost ONE server-list read and ONE metrics query", async () => {

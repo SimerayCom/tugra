@@ -21,7 +21,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { CryptoService } from "../crypto/crypto.service";
-import { TeamAccessService } from "../common/team-access.service";
+import { TeamAccessService, isScoped } from "../common/team-access.service";
+import type { ContainerLimit } from "../metrics/container-metrics.service";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 // Type-only import (erased at build) + a string DI token resolved lazily via
 // ModuleRef, so there is no static edge servers.service → applications.service.
@@ -497,10 +498,37 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     return this.toView(server, perms.has("servers:manage"), perms.has("servers:ops"));
   }
 
-  /** This server's audit history (every actor). Reuses getForUser's membership check as the view gate. */
+  /**
+   * What the caller may see of the containers on these servers: null when they may see them all. For a member who reaches only some projects
+   * of a team, the apps and databases of those. Ask it on every read: an answer shared between callers has to be filtered with it afterwards.
+   */
+  async containerLimit(userId: string, servers: readonly { id: string; teamId: string }[]): Promise<ContainerLimit | null> {
+    if (!servers.length) return null;
+    const access = await this.access.accessByTeam(userId);
+    // a team that is not in the map any more (the membership ended just now) opens nothing
+    const limited = servers.filter((s) => !access.has(s.teamId) || isScoped(access.get(s.teamId)));
+    if (!limited.length) return null;
+    const reach = [...new Set(limited.map((s) => s.teamId))].flatMap((teamId) => {
+      const m = access.get(teamId);
+      return m ? [{ teamId, OR: [{ environment: { projectId: { in: m.accessedProjects } } }, { id: { in: m.accessedResources } }] }] : [];
+    });
+    const [apps, dbs] = reach.length
+      ? await Promise.all([
+          this.prisma.application.findMany({ where: { OR: reach }, select: { id: true } }),
+          this.prisma.database.findMany({ where: { OR: reach }, select: { id: true } }),
+        ])
+      : [[], []];
+    return { servers: new Set(limited.map((s) => s.id)), resources: new Set([...apps, ...dbs].map((r) => r.id)) };
+  }
+
+  /**
+   * This server's audit history (every actor). Reuses getForUser's membership check as the view gate. The entries name containers, volumes
+   * and files of any project on the server, so a member who reaches only some projects sees what they did themselves.
+   */
   async listAudit(userId: string, id: string, filters?: AuditFilters) {
-    await this.getForUser(userId, id);
-    return this.audit.listForTarget(id, filters);
+    const server = await this.getForUser(userId, id);
+    const scoped = isScoped(await this.access.membershipAccess(userId, server.teamId));
+    return this.audit.listForTarget(id, scoped ? { ...filters, actor: userId } : filters);
   }
 
   async deleteForUser(userId: string, id: string, opts?: { destroyVm?: boolean; gone?: boolean }): Promise<ServerDeleteResult> {

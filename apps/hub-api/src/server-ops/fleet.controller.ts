@@ -77,7 +77,8 @@ export class FleetController {
 
   // Hottest containers across the fleet: the top `limit` (clamped 1-50, default 10) live containers by CPU
   // over every server the caller can see. Same team scoping as metrics/latest (listForUser) — the service
-  // only ever queries that id set, so another team's containers can never appear. Read-level (no scope).
+  // only ever queries that id set, so another team's containers can never appear. A member who reaches only some
+  // projects gets the containers of those, ranked among themselves. Read-level (no scope).
   @Header("Cache-Control", "private, no-cache") // revalidated every poll via the ETag (304 when unchanged); never shared
   @Get("containers/hottest")
   @ApiZodResponse(FleetHottestContainerSchema, { isArray: true })
@@ -90,8 +91,11 @@ export class FleetController {
   ) {
     const servers = await this.visibleServers(user, { teamId, status, q });
     const lim = limit ? Number(limit) : undefined;
-    return this.coalescer.run(ckey("fleet", "hottest", lim ?? "", setKey(servers.flatMap((s) => [s.id, s.name]))), () =>
-      this.containerMetrics.hottest(servers.map((s) => ({ id: s.id, name: s.name })), lim),
+    const only = await this.servers.containerLimit(user.userId, servers);
+    // The key also says what the caller is limited to: two of them share an answer only when they may see the same containers.
+    const reach = only ? `${setKey([...only.servers])}/${setKey([...only.resources])}` : "";
+    return this.coalescer.run(ckey("fleet", "hottest", lim ?? "", setKey(servers.flatMap((s) => [s.id, s.name])), reach), () =>
+      this.containerMetrics.hottest(servers.map((s) => ({ id: s.id, name: s.name })), lim, only),
     );
   }
 

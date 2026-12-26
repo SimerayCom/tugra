@@ -15,6 +15,8 @@ export interface AuditEntry {
 
 /** Filters shared by the team-scoped list and the per-resource list. */
 export interface AuditFilters {
+  /** Only what this user did. */
+  actor?: string;
   action?: string;
   from?: Date;
   to?: Date;
@@ -240,6 +242,7 @@ export class AuditService {
 
   private filterWhere(filters?: Omit<AuditFilters, "cursor">): Prisma.AuditLogWhereInput {
     const where: Prisma.AuditLogWhereInput = {};
+    if (filters?.actor) where.actor = filters.actor;
     if (filters?.action) where.action = filters.action;
     if (filters?.from || filters?.to) {
       where.createdAt = { ...(filters.from ? { gte: filters.from } : {}), ...(filters.to ? { lte: filters.to } : {}) };

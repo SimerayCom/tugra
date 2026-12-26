@@ -36,7 +36,7 @@ import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { MetricsService } from "../metrics/metrics.service";
 import { MetricsLiveService } from "../metrics/metrics-live.service";
-import { ContainerMetricsService } from "../metrics/container-metrics.service";
+import { ContainerMetricsService, withinLimit } from "../metrics/container-metrics.service";
 import { ReadCoalescer, ckey } from "../common/read-coalescer";
 import { ServersService, ServerViewSchema } from "./servers.service";
 import { ServerTeamTransferService } from "./server-team-transfer.service";
@@ -137,17 +137,23 @@ export class ServersController {
     return range ? this.metrics.history(id, range) : this.metrics.recent(id, limit ? Number(limit) : 60);
   }
 
-  /** Live inventory of every container on this host (Tugra + others) with its latest stats. */
+  /** Live inventory of every container on this host (Tugra + others) with its latest stats; a member who reaches only some projects gets the
+   *  containers of those. One they may not see answers like a name nothing ever ran under. */
   @Header("Cache-Control", "private, no-cache") // revalidated every poll via the ETag (304 when unchanged); never shared
   @Get(":id/metrics/containers")
   async serverContainers(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("name") name?: string, @Query("range") range?: string) {
-    await this.servers.getForUser(user.userId, id); // authz: membership check (read-level), never cached
+    const server = await this.servers.getForUser(user.userId, id); // authz: membership check (read-level), never cached
+    const only = await this.servers.containerLimit(user.userId, [server]);
     // `name`: one container's history over `range` (what an outside dashboard charts); a docker name, nothing else is read
     if (name !== undefined) {
       if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name)) throw new BadRequestException("name must be a container name");
+      // By the name alone: one an app brought itself may have been another project's before (the app's own page reads those with their dates).
+      if (!withinLimit(only, id, name)) return { containers: [] };
       return this.containerMetrics.forApp(id, name, range);
     }
-    return this.coalescer.run(ckey("servers", "ctr", id), () => this.containerMetrics.forServer(id));
+    // The answer is shared by everyone who may open the server, so the limit is applied to it here and never inside.
+    const all = await this.coalescer.run(ckey("servers", "ctr", id), () => this.containerMetrics.forServer(id));
+    return only ? { ...all, containers: all.containers.filter((c) => withinLimit(only, id, c.name, c.resourceId)) } : all;
   }
 
   /**

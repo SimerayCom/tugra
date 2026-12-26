@@ -1,4 +1,4 @@
-import { ContainerMetricsService, rangeToMs, sampleEvenly, resolveContainerLabel, clampHottestLimit } from "./container-metrics.service";
+import { ContainerMetricsService, rangeToMs, sampleEvenly, resolveContainerLabel, clampHottestLimit, withinLimit } from "./container-metrics.service";
 import type { ContainerMetricsMsg } from "@tugra/shared";
 
 describe("resolveContainerLabel", () => {
@@ -466,6 +466,20 @@ describe("clampHottestLimit", () => {
   });
 });
 
+describe("withinLimit", () => {
+  const limit = { servers: new Set(["s1"]), resources: new Set(["app1", "db1"]) };
+  it("no limit, or another server, shows everything", () => {
+    expect(withinLimit(null, "s1", "nginx")).toBe(true);
+    expect(withinLimit(limit, "s2", "tugra_app2")).toBe(true);
+  });
+  it("what the container belongs to decides, and its name only when that is not known", () => {
+    expect(withinLimit(limit, "s1", "shop-web-1", "app1")).toBe(true);
+    expect(withinLimit(limit, "s1", "tugra_app1", "app2")).toBe(false);
+    for (const own of ["tugra_app1", "tugra_app1-web-1", "tugra_app1.1.x9", "tugra_db_db1"]) expect(withinLimit(limit, "s1", own)).toBe(true);
+    for (const other of ["tugra_app2", "tugra_app11", "tugra_ap", "tugra_db_app9", "tugra-hub-api-1", "app1", "x-tugra_app1", "nginx"]) expect(withinLimit(limit, "s1", other)).toBe(false);
+  });
+});
+
 describe("ContainerMetricsService.hottest", () => {
   const NOW = 1_700_000_000_000;
   beforeEach(() => jest.spyOn(Date, "now").mockReturnValue(NOW));
@@ -522,6 +536,21 @@ describe("ContainerMetricsService.hottest", () => {
     await svc.hottest(servers);
     await svc.hottest(servers, 9999);
     expect(queryRaw.mock.calls.map((c) => c[0].values[2])).toEqual([1, 10, 50]);
+  });
+
+  it("under a limit ranks everything, keeps what the member may open and cuts then", async () => {
+    const { svc, queryRaw } = make([
+      r({ containerName: "tugra_app2", cpu: 90 }),
+      r({ containerName: "tugra_db_db9", cpu: 80 }),
+      r({ containerName: "nginx", cpu: 70 }),
+      r({ containerName: "tugra_app1-web-1", cpu: 5 }),
+      r({ containerName: "tugra_app1", cpu: 4 }),
+      r({ serverId: "s2", containerName: "nginx", cpu: 3 }),
+    ]);
+    const only = { servers: new Set(["s1"]), resources: new Set(["app1"]) }; // s2 is of a team where they see everything
+    expect((await svc.hottest(servers, 10, only)).map((x) => [x.serverId, x.containerName])).toEqual([["s1", "tugra_app1-web-1"], ["s1", "tugra_app1"], ["s2", "nginx"]]);
+    expect((await svc.hottest(servers, 1, only)).map((x) => x.containerName)).toEqual(["tugra_app1-web-1"]);
+    for (const [q] of queryRaw.mock.calls) expect(q.sql).not.toMatch(/LIMIT/);
   });
 
   it("returns [] without touching the DB when there are no visible servers", async () => {

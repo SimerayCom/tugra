@@ -5,7 +5,7 @@ import { CreateObjectBackupSchema, RestoreObjectBackupSchema } from "./dto";
 const MINIO_APP = { id: "a1", teamId: "t1", environmentId: "e1", serverId: "s1", name: "minio-xcinex", source: "COMPOSE", image: null, composeFile: null, clusterId: null, composeAdopt: { services: [{ name: "minio-xcinex", image: "ghcr.io/coollabsio/minio" }] } };
 const DEST = { type: "S3", s3Bucket: "db-backups", s3Endpoint: "fsn1.your-objectstorage.com", encryptionEnabled: true, encryptionKey: "enc:k", teamId: "t1" };
 
-function make(o: { app?: unknown; dest?: unknown; perms?: Record<string, string[]>; destPerms?: string[] | null; policy?: unknown } = {}) {
+function make(o: { app?: unknown; dest?: unknown; perms?: Record<string, string[]>; destPerms?: string[] | null; policy?: unknown; projects?: string[] } = {}) {
   const perms = new Map<string, Set<string>>(Object.entries(o.perms ?? { t1: ["backups"] }).map(([t, p]) => [t, new Set(p)]));
   const policyRow = o.policy === undefined ? { id: "p1", teamId: "t1", name: "n", serverId: "s1", appId: "a1", sourceService: null, sourcePort: 9000, buckets: ["data"], destinationId: "d1", targetBucket: "objbk", targetPrefix: "t1/srv/", cron: "0 1 * * *", enabled: true, uploadLimitMiBps: 20, lastRunAt: null, lastStatus: null, createdAt: new Date(), updatedAt: new Date() } : o.policy;
   const prisma = {
@@ -22,10 +22,14 @@ function make(o: { app?: unknown; dest?: unknown; perms?: Record<string, string[
       update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...(policyRow as object), ...data })),
       delete: jest.fn(async () => ({})),
     },
+    environment: { findMany: jest.fn(async () => [{ id: "e1", name: "production", project: { id: "pr1", name: "Shop" } }]) },
     objectBackupRun: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []) },
   };
+  // `projects`: a member who reaches only those
+  const member = { role: o.projects ? "VIEWER" : "ADMIN", teamRoleId: null, restrictedAccess: !!o.projects, accessedProjects: o.projects ?? [], accessedResources: [], teamRole: null };
   const access = {
-    teamRole: jest.fn(async (_u: string, t: string) => (perms.has(t) ? "ADMIN" : null)),
+    membershipAccess: jest.fn(async (_u: string, t: string) => (perms.has(t) ? member : null)),
+    accessByTeam: jest.fn(async () => new Map([...perms.keys()].map((t) => [t, member]))),
     membershipPermissions: jest.fn(async (_u: string, t: string) => (t === "t-dest" ? (o.destPerms ? new Set(o.destPerms) : null) : (perms.get(t) ?? null))),
     permissionsByTeam: jest.fn(async () => perms),
     requirePermission: jest.fn(async (_u: string, t: string, p: string) => {
@@ -113,6 +117,19 @@ describe("ObjectBackupsService: reads, updates, runs, restore", () => {
     expect(await t.svc.list("u1")).toHaveLength(1);
     expect((t.prisma.objectBackupPolicy.findMany as jest.Mock).mock.calls[0][0].where).toEqual({ teamId: { in: ["t1"] } });
     await expect(t.svc.list("u1", "other")).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it("a member who reaches only some projects reads the backups of the apps there", async () => {
+    const inside = make({ perms: { t1: [] }, projects: ["pr1"] });
+    expect(await inside.svc.list("u1")).toHaveLength(1);
+    expect((await inside.svc.get("u1", "p1")).id).toBe("p1");
+    const outside = make({ perms: { t1: [] }, projects: ["pr2"] });
+    expect(await outside.svc.list("u1")).toEqual([]);
+    await expect(outside.svc.get("u1", "p1")).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(outside.svc.listRuns("u1", "p1")).rejects.toBeInstanceOf(ForbiddenException);
+    const gone = make({ perms: { t1: [] }, projects: ["pr1"] });
+    gone.prisma.application.findMany.mockResolvedValue([]); // the app was deleted: its backup is the team's now
+    expect(await gone.svc.list("u1")).toEqual([]);
   });
 
   it("update re-checks the destination only when it or the target changes, re-syncs the schedule and re-arms the watchdog", async () => {

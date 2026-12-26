@@ -13,15 +13,19 @@ const body = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function setup(opts: { member?: boolean; write?: boolean } = {}) {
+function setup(opts: { member?: boolean; write?: boolean; limited?: boolean } = {}) {
   const { prisma, store } = makeFakePrisma();
   prisma.server.findUnique.mockImplementation(async ({ where }: any) => (where.id === "srv-1" ? { id: "srv-1", teamId: "team-1" } : where.id === "srv-x" ? { id: "srv-x", teamId: "team-other" } : null));
   const allow = opts.write !== false;
+  const member = opts.limited
+    ? { role: "VIEWER", teamRoleId: "r1", restrictedAccess: true, accessedProjects: ["p1"], accessedResources: [], teamRole: { portal: false, projectScoped: true } }
+    : { role: "OWNER", teamRoleId: null, restrictedAccess: false, accessedProjects: [], accessedResources: [], teamRole: null };
   const access = {
     requirePermission: jest.fn().mockImplementation(async (_u: string, team: string) => {
       if (!allow || team !== "team-1") throw new ForbiddenException("insufficient permission for this team");
     }),
-    teamRole: jest.fn().mockImplementation(async (_u: string, team: string) => (opts.member === false || team !== "team-1" ? null : "OWNER")),
+    membershipAccess: jest.fn().mockImplementation(async (_u: string, team: string) => (opts.member === false || team !== "team-1" ? null : member)),
+    accessByTeam: jest.fn().mockResolvedValue(new Map(opts.member === false ? [] : [["team-1", member]])),
     membershipPermissions: jest.fn().mockResolvedValue(new Set(allow ? ["apps:config"] : [])),
     permissionsByTeam: jest.fn().mockResolvedValue(new Map([["team-1", new Set(allow ? ["apps:config"] : [])]])),
   };
@@ -91,6 +95,14 @@ describe("read access", () => {
     expect(listed).toHaveLength(1);
     await expect(h.svc.list("u1", "team-other")).rejects.toBeInstanceOf(ForbiddenException);
     noSecrets(listed);
+  });
+
+  it("a member who reaches only some projects gets none: a migration is the whole team's", async () => {
+    const h = setup({ limited: true, write: false });
+    const m = await h.prisma.objectMigration.create({ data: { teamId: "team-1", createdById: "u", name: "x", targetServerId: "srv-1", srcEndpoint: "a", dstEndpoint: "b", srcAccessKeyEnc: "e", srcSecretKeyEnc: "e", dstAccessKeyEnc: "e", dstSecretKeyEnc: "e" } });
+    await expect(h.svc.get("u1", m.id)).rejects.toBeInstanceOf(ForbiddenException);
+    await h.svc.list("u1");
+    expect(h.prisma.objectMigration.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { teamId: { in: [] } } }));
   });
 });
 

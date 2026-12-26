@@ -53,6 +53,25 @@ export interface ContainerInventoryRow extends ContainerMetricSample {
   finishedAt?: string | null;
 }
 
+/** What a member who reaches only some projects may see of the containers on some servers. Servers not in `servers` are not limited. */
+export interface ContainerLimit {
+  servers: ReadonlySet<string>;
+  /** The apps and databases they may open. */
+  resources: ReadonlySet<string>;
+}
+
+/** Whether Tugra gave this container its name for one of `resources`: `tugra_<id>` or `tugra_db_<id>`, with the service or the task after it. Pure. */
+function namedFor(name: string, resources: ReadonlySet<string>): boolean {
+  const id = /^tugra_(?:db_)?([a-z0-9]+)(?:[-.].*)?$/i.exec(name)?.[1];
+  return id !== undefined && resources.has(id);
+}
+
+/** Whether a container may be shown under `limit` (null = no limit). One that belongs to nothing the member may open is not, whatever it is. Pure. */
+export function withinLimit(limit: ContainerLimit | null, serverId: string, name: string, resourceId?: string): boolean {
+  if (!limit?.servers.has(serverId)) return true;
+  return resourceId !== undefined ? limit.resources.has(resourceId) : namedFor(name, limit.resources);
+}
+
 /** Resolve a friendly label/kind for a raw container name, given this server's apps + databases.
  *  Patterns: `tugra_db_<id>` (database), `tugra_<appId>[-<service>-<n>]` (managed app / compose
  *  service), `tugra-<name>-<n>` (Tugra's own stack), anything else (other). */
@@ -484,16 +503,18 @@ export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Cross-fleet "hottest containers": the live containers across `servers`, ranked by CPU desc, top
-   * `limit`. The caller MUST pass only servers the requester may see (ServersService.listForUser) —
+   * `limit`. The caller MUST pass only servers the requester may see (ServersService.listForUser), and
+   * as `only` what a member limited to some projects may see there (ServersService.containerLimit) —
    * this method performs no authorization itself and never reads outside that set. ONE query over the
    * live window (no per-server round trips); each (server, container) keeps only its newest sample, so
    * stale/removed containers (no report within LIVE_WINDOW_MS) are excluded.
    */
-  async hottest(servers: { id: string; name: string }[], limit?: number): Promise<HottestContainerRow[]> {
+  async hottest(servers: { id: string; name: string }[], limit?: number, only: ContainerLimit | null = null): Promise<HottestContainerRow[]> {
     if (servers.length === 0) return [];
     const serverIds = servers.map((s) => s.id);
-    // Ranked in SQL: only the top `limit` rows ever reach JS (was: every live sample of every container, sorted here).
-    const rows = await this.latestPerContainer(serverIds, clampHottestLimit(limit));
+    // Ranked in SQL: only the top `limit` rows ever reach JS (was: every live sample of every container, sorted here). Under a limit the
+    // cut comes after the filter below, or the busy containers of others would push the member's own ones out of the list.
+    const rows = await this.latestPerContainer(serverIds, only ? undefined : clampHottestLimit(limit));
     if (rows.length === 0) return [];
     const topServerIds = [...new Set(rows.map((r) => r.serverId))];
     const [apps, dbs, labels, states] = await Promise.all([
@@ -513,7 +534,7 @@ export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
       ...dbs.map((d) => [d.id, { updatedAt: d.iconUpdatedAt?.toISOString() ?? null, key: d.iconKey ?? null, imageKey: iconKeyForImage(d.image), brand: d.engine ?? null, favicon: null }] as const),
     ]);
     const withIcon = <T extends { resourceId?: string }>(l: T): T & { icon?: ResourceIconHint } => (l.resourceId && icons.has(l.resourceId) ? { ...l, icon: icons.get(l.resourceId) } : l);
-    return rows.map((r) => ({
+    const ranked = rows.map((r) => ({
       serverId: r.serverId,
       serverName: nameById.get(r.serverId) ?? r.serverId,
       containerName: r.containerName,
@@ -535,6 +556,7 @@ export class ContainerMetricsService implements OnModuleInit, OnModuleDestroy {
       blkRead: Number(r.blkRead),
       blkWrite: Number(r.blkWrite),
     }));
+    return only ? ranked.filter((r) => withinLimit(only, r.serverId, r.containerName, r.resourceId)).slice(0, clampHottestLimit(limit)) : ranked;
   }
 
   /**

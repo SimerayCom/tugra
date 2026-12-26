@@ -45,7 +45,7 @@ describe("ServersController.streamMetrics", () => {
 
 describe("ServersController: one container's history by name", () => {
   const make = () => {
-    const servers = { getForUser: jest.fn().mockResolvedValue({ id: "s1" }) };
+    const servers = { getForUser: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }), containerLimit: jest.fn().mockResolvedValue(null) };
     const containerMetrics = { forApp: jest.fn().mockResolvedValue({ containers: [{ name: "app-x", samples: [] }] }), forServer: jest.fn().mockResolvedValue({ containers: [] }) };
     const coalescer = { run: jest.fn((_k: string, fn: () => unknown) => fn()) };
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -67,5 +67,25 @@ describe("ServersController: one container's history by name", () => {
     await expect(c.serverContainers(user, "s1", "../x", undefined)).rejects.toThrow(/container name/);
     await c.serverContainers(user, "s1", undefined, undefined);
     expect(containerMetrics.forServer).toHaveBeenCalledWith("s1");
+  });
+
+  it("a member who reaches only some projects gets those containers, from a warm list too, and no history of another", async () => {
+    const all = [{ name: "tugra_app1", resourceId: "app1" }, { name: "shop-web-1", resourceId: "app1" }, { name: "tugra_app2", resourceId: "app2" }, { name: "nginx" }];
+    const servers = {
+      getForUser: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }),
+      containerLimit: jest.fn(async (uid: string) => (uid === "u2" ? { servers: new Set(["s1"]), resources: new Set(["app1"]) } : null)),
+    };
+    const containerMetrics = { forApp: jest.fn().mockResolvedValue({ containers: [{ name: "tugra_app1", samples: [] }] }), forServer: jest.fn().mockResolvedValue({ containers: all }) };
+    const c = new ServersController(servers as never, {} as never, {} as never, {} as never, containerMetrics as never, new ReadCoalescer());
+    const limited = { userId: "u2" } as never;
+    expect(await c.serverContainers(user, "s1")).toEqual({ containers: all });
+    expect(await c.serverContainers(limited, "s1")).toEqual({ containers: all.slice(0, 2) });
+    expect(await c.serverContainers(user, "s1")).toEqual({ containers: all }); // the shared answer was not changed
+    expect(containerMetrics.forServer).toHaveBeenCalledTimes(1);
+
+    expect(await c.serverContainers(limited, "s1", "tugra_app2", "24h")).toEqual({ containers: [] });
+    expect(await c.serverContainers(limited, "s1", "nginx", "24h")).toEqual({ containers: [] });
+    expect(containerMetrics.forApp).not.toHaveBeenCalled();
+    expect((await c.serverContainers(limited, "s1", "tugra_app1", "24h")).containers).toHaveLength(1);
   });
 });

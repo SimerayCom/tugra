@@ -162,6 +162,45 @@ describe("ServersService.getForUser (cluster membership exposed)", () => {
   });
 });
 
+describe("ServersService: a member who reaches only some projects", () => {
+  const limited = { teamId: "teamA", role: Role.VIEWER, teamRoleId: "r1", restrictedAccess: true, accessedProjects: ["p1"], accessedResources: ["app9"], teamRole: { portal: false, projectScoped: true, permissions: [] } };
+  const full = { teamId: "teamB", role: Role.VIEWER, teamRoleId: null, restrictedAccess: false, accessedProjects: [], accessedResources: [], teamRole: null };
+  const servers = [{ id: "s1", teamId: "teamA" }, { id: "s2", teamId: "teamB" }];
+  function make(memberships: unknown[]) {
+    const application = { findMany: jest.fn().mockResolvedValue([{ id: "app1" }, { id: "app9" }]) };
+    const database = { findMany: jest.fn().mockResolvedValue([{ id: "db1" }]) };
+    const membership = { findMany: jest.fn().mockResolvedValue(memberships), findUnique: jest.fn().mockResolvedValue(memberships[0]) };
+    return { svc: svcWith({ membership, application, database, server: { findUnique: jest.fn().mockResolvedValue(row("s1", "teamA")) } } as unknown as PrismaService), application, database };
+  }
+
+  it("containerLimit: the apps and databases they may open, on the servers of that team only", async () => {
+    const { svc, application, database } = make([limited, full]);
+    const only = await svc.containerLimit("u1", servers);
+    expect([...only!.servers]).toEqual(["s1"]);
+    expect([...only!.resources].sort()).toEqual(["app1", "app9", "db1"]);
+    const where = { OR: [{ teamId: "teamA", OR: [{ environment: { projectId: { in: ["p1"] } } }, { id: { in: ["app9"] } }] }] };
+    expect(application.findMany.mock.calls[0][0].where).toEqual(where);
+    expect(database.findMany.mock.calls[0][0].where).toEqual(where);
+  });
+
+  it("containerLimit: none for a member of the whole team, everything closed for a team they left", async () => {
+    const open = make([full]);
+    expect(await open.svc.containerLimit("u1", [servers[1]])).toBeNull();
+    expect(open.application.findMany).not.toHaveBeenCalled();
+    const left = await open.svc.containerLimit("u1", servers);
+    expect([[...left!.servers], [...left!.resources]]).toEqual([["s1"], []]);
+  });
+
+  it("listAudit: only what they did themselves; everyone else reads every actor", async () => {
+    const listForTarget = jest.fn().mockResolvedValue({ entries: [], nextCursor: null });
+    (audit as unknown as { listForTarget: jest.Mock }).listForTarget = listForTarget;
+    await make([limited]).svc.listAudit("u1", "s1", { action: "server.cleanup" });
+    expect(listForTarget).toHaveBeenLastCalledWith("s1", { action: "server.cleanup", actor: "u1" });
+    await make([{ ...full, teamId: "teamA" }]).svc.listAudit("u1", "s1", { action: "server.cleanup" });
+    expect(listForTarget).toHaveBeenLastCalledWith("s1", { action: "server.cleanup" });
+  });
+});
+
 describe("ServersService.createServer (team role enforced)", () => {
   it("forbids a VIEWER from creating a server", async () => {
     const prisma = {

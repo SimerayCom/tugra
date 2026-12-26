@@ -2,8 +2,8 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import type { Application, ObjectBackupPolicy, ObjectBackupRun } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
-import { TeamAccessService } from "../common/team-access.service";
-import { loadProjectCtx } from "../common/resource-project";
+import { TeamAccessService, canAccessResource, isScoped, type MembershipAccess } from "../common/team-access.service";
+import { loadProjectCtx, loadProjectCtxMany } from "../common/resource-project";
 import { assertDestinationUsable } from "../destinations/destination-use";
 import { nextRuns } from "../common/cron";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
@@ -66,9 +66,23 @@ export class ObjectBackupsService {
 
   private async authorizeRead(userId: string, id: string): Promise<{ p: PolicyRow; canWrite: boolean }> {
     const p = await this.loadPolicy(id);
-    if (!(await this.access.teamRole(userId, p.teamId))) throw new ForbiddenException("not a member of this team");
+    const member = await this.access.membershipAccess(userId, p.teamId);
+    if (!member) throw new ForbiddenException("not a member of this team");
+    if (!(await this.reachable([p], new Map([[p.teamId, member]]))).length) throw new ForbiddenException("no access to this resource");
     const perms = await this.access.membershipPermissions(userId, p.teamId);
     return { p, canWrite: !!perms?.has("backups") };
+  }
+
+  /** The policies of the apps the caller may open. One whose app is gone is the team's: a member who reaches only some projects does not see it. */
+  private async reachable(rows: PolicyRow[], access: ReadonlyMap<string, MembershipAccess>): Promise<PolicyRow[]> {
+    if (!rows.some((r) => isScoped(access.get(r.teamId)))) return rows;
+    const apps = await this.prisma.application.findMany({ where: { id: { in: rows.map((r) => r.appId).filter((x): x is string => !!x) } }, select: { id: true, environmentId: true } });
+    const ctx = await loadProjectCtxMany(this.prisma, apps.map((a) => a.environmentId));
+    const projectOf = new Map(apps.map((a) => [a.id, ctx.get(a.environmentId)?.projectId ?? null]));
+    return rows.filter((r) => {
+      const m = access.get(r.teamId);
+      return !isScoped(m) || (!!r.appId && projectOf.has(r.appId) && canAccessResource(m, r.appId, projectOf.get(r.appId) ?? null));
+    });
   }
 
   private async authorizeWrite(userId: string, id: string): Promise<PolicyRow> {
@@ -144,7 +158,7 @@ export class ObjectBackupsService {
     if (teamId && !perms.has(teamId)) throw new ForbiddenException("not a member of this team");
     const teams = teamId ? [teamId] : [...perms.keys()];
     const rows = await this.prisma.objectBackupPolicy.findMany({ where: { teamId: { in: teams } }, orderBy: { createdAt: "desc" } });
-    return this.toViews(rows, (t) => !!perms.get(t)?.has("backups"));
+    return this.toViews(await this.reachable(rows, await this.access.accessByTeam(userId)), (t) => !!perms.get(t)?.has("backups"));
   }
 
   async get(userId: string, id: string): Promise<ObkPolicyView> {

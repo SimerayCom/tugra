@@ -62,6 +62,12 @@ describe("AuditService.listForTarget", () => {
     expect(page.entries[0].meta).toEqual({ via: "pat" }); // resetUrl stripped, actor resolved to email
     expect(page.entries[0].actor).toBe("me@x.io");
   });
+
+  it("narrows to one actor when asked", async () => {
+    const find = jest.fn().mockResolvedValue([]);
+    await make({ auditLog: { findMany: find }, user: { findMany: jest.fn().mockResolvedValue([]) } } as unknown as PrismaService).listForTarget("s1", { actor: "u1" });
+    expect(find.mock.calls[0][0].where).toMatchObject({ target: "s1", actor: "u1" });
+  });
 });
 
 /** The team's resources the admin's view is narrowed to (one server, one app). */

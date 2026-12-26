@@ -14,7 +14,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { MailService } from "../mail/mail.service";
 import { teamInviteEmail } from "../mail/templates";
-import { TeamAccessService, resolvePermissions } from "../common/team-access.service";
+import { TeamAccessService, canAccessProject, resolvePermissions } from "../common/team-access.service";
 import { terminalAccessChanged } from "../agent-gateway/terminal.gateway.access";
 import { webBaseUrl } from "../common/web-url";
 import { filterByQuery } from "../common/query-filter";
@@ -226,7 +226,8 @@ export class TeamsService {
   }
 
   async members(userId: string, id: string): Promise<TeamMemberView[]> {
-    if (!(await this.access.teamRole(userId, id))) throw new ForbiddenException("not a member");
+    const me = await this.access.membershipAccess(userId, id);
+    if (!me) throw new ForbiddenException("not a member");
     const ms = await this.prisma.membership.findMany({
       where: { teamId: id },
       include: { user: { select: { id: true, email: true, name: true } }, teamRole: { select: { name: true, portal: true, permissions: true, projectScoped: true } } },
@@ -242,7 +243,7 @@ export class TeamsService {
       clientAccess: clientAccessOf(m.teamRole),
       projectScoped: !!m.teamRole?.projectScoped,
       restrictedAccess: m.restrictedAccess,
-      accessedProjects: m.accessedProjects,
+      accessedProjects: m.accessedProjects.filter((p) => canAccessProject(me, p)), // a project the caller may not open is not named to them
     }));
   }
 

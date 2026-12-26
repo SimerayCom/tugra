@@ -3,7 +3,7 @@ import type { ObjectMigration, ObjectMigrationBucket } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
-import { TeamAccessService } from "../common/team-access.service";
+import { TeamAccessService, isScoped } from "../common/team-access.service";
 import { ObjMigrationRunnerService, ACTIVE_CONTENT, CONTENT_RESET, LIVE_BUCKET, contentEligible } from "./obj-migration-runner.service";
 import type {
   CreateObjectMigrationInput,
@@ -108,7 +108,10 @@ export class ObjectMigrationsService {
 
   private async authorizeRead(userId: string, id: string): Promise<{ m: Row; canWrite: boolean }> {
     const m = await this.loadRow(id);
-    if (!(await this.access.teamRole(userId, m.teamId))) throw new ForbiddenException("not a member of this team");
+    const member = await this.access.membershipAccess(userId, m.teamId);
+    if (!member) throw new ForbiddenException("not a member of this team");
+    // a migration belongs to no project: it is the team's
+    if (isScoped(member)) throw new ForbiddenException("your access is limited to some projects of this team");
     const perms = await this.access.membershipPermissions(userId, m.teamId);
     return { m, canWrite: !!perms?.has("apps:config") };
   }
@@ -153,7 +156,9 @@ export class ObjectMigrationsService {
     const perms = await this.access.permissionsByTeam(userId);
     const teamIds = teamId ? [teamId].filter((t) => perms.has(t)) : [...perms.keys()];
     if (teamId && teamIds.length === 0) throw new ForbiddenException("not a member of this team");
-    const rows = await this.prisma.objectMigration.findMany({ where: { teamId: { in: teamIds } }, include: { buckets: true }, orderBy: { createdAt: "desc" }, take: 200 });
+    const access = await this.access.accessByTeam(userId);
+    const open = teamIds.filter((t) => access.has(t) && !isScoped(access.get(t)));
+    const rows = await this.prisma.objectMigration.findMany({ where: { teamId: { in: open } }, include: { buckets: true }, orderBy: { createdAt: "desc" }, take: 200 });
     return rows.map((m) => toObjectMigrationView(m, !!perms.get(m.teamId)?.has("apps:config")));
   }
 
