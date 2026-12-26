@@ -240,9 +240,8 @@ describe("a token limited to one project (e2e)", () => {
 
   it("opens nothing once the project is deleted, and the list says so", async () => {
     // as in the hub: a project goes when nothing is left in it
-    await prisma.backup.deleteMany({ where: { databaseId: mine.database } });
+    await prisma.application.deleteMany({ where: { environmentId: mine.environment } }); // first: a linked database cannot go before its app
     await prisma.database.deleteMany({ where: { environmentId: mine.environment } });
-    await prisma.application.deleteMany({ where: { environmentId: mine.environment } });
     await prisma.project.delete({ where: { id: mine.project } });
     for (const route of ["GET /projects", "GET /apps", "GET /servers"]) await call(route, logToken).expect(401);
     const list = await request(http()).get("/api-tokens").set("Authorization", `Bearer ${owner.token}`).expect(200);
