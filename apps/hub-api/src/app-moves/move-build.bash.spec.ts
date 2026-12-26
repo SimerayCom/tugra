@@ -7,7 +7,8 @@
  * of the clone is refused. Row 50: whichever builder the app deploys with (Dockerfile, Nixpacks, Railpack, Heroku buildpacks, static), the
  * move builds with that same builder and the same command as the normal deploy.
  *
- * The script writes under /etc/tugra/builds, so this runs where that is writable (the Linux agent-like container, as root).
+ * The script writes under /etc/tugra, which here is a directory of the test's own (so no root is needed, and a real server's builds are never
+ * touched); what the stubs recorded is read back with the path the script was written with. A CI runner that cannot run this fails, it never skips.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -17,16 +18,20 @@ import { ApplicationsService } from "../applications/applications.service";
 import { buildRunScript } from "../deploy/deploy-script";
 
 const sh = (cmd: string, args: string[], cwd?: string) => spawnSync(cmd, args, { cwd, encoding: "utf8" });
-const canRun = process.platform === "linux" && process.getuid?.() === 0 && sh("git", ["--version"]).status === 0 && sh("bash", ["-c", "true"]).status === 0;
-const d = canRun ? describe : describe.skip;
+const canRun = process.platform === "linux" && sh("git", ["--version"]).status === 0 && sh("bash", ["-c", "true"]).status === 0;
+const d = canRun || process.env.CI ? describe : describe.skip;
+// eslint-disable-next-line no-console
+if (!canRun && !process.env.CI) console.warn("[move-build] needs Linux with git and bash: skipped on this machine (CI runs it)");
 
 d("the move's build, run for real (rows 49, 50)", () => {
   let dir: string;
   let repo: string;
   let sha: string;
+  let escapeSha: string;
   let bin: string;
   let log: string;
-  const BUILDS = "/etc/tugra/builds";
+  const URL = "https://git.example.com/acme/monorepo.git"; // a deploy clones a remote address only; git is told that `repo` answers for it
+  let etc: string; // what /etc/tugra is for the scripts run here
 
   const git = (...a: string[]) => {
     const r = sh("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], repo);
@@ -37,19 +42,28 @@ d("the move's build, run for real (rows 49, 50)", () => {
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "mvbuild-"));
     repo = join(dir, "repo");
+    etc = join(dir, "etc-tugra");
     mkdirSync(join(repo, "apps/api/docker"), { recursive: true });
     mkdirSync(join(repo, "apps/web"), { recursive: true });
     writeFileSync(join(repo, "Dockerfile"), "FROM scratch\n# ROOT\n");
     writeFileSync(join(repo, "apps/api/Dockerfile"), "FROM scratch\n# API\n");
     writeFileSync(join(repo, "apps/api/docker/Dockerfile.prod"), "FROM scratch\n# API-PROD\n");
     writeFileSync(join(repo, "apps/api/package.json"), "{}\n");
+    writeFileSync(join(repo, "apps/web/Dockerfile"), "FROM scratch AS production\n# WEB\n");
     writeFileSync(join(repo, "apps/web/package.json"), "{}\n");
     writeFileSync(join(repo, "package.json"), "{}\n");
-    symlinkSync("/etc", join(repo, "escape"));
     git("init", "-q");
     git("add", "-A");
     git("commit", "-q", "-m", "monorepo");
     sha = git("rev-parse", "HEAD");
+    // on its own branch: Nixpacks, Railpack and pack refuse a whole repository that has such a link, whatever the base directory is
+    git("checkout", "-q", "-b", "escape");
+    symlinkSync("/etc", join(repo, "escape"));
+    git("add", "-A");
+    git("commit", "-q", "-m", "a folder that is a link out of the clone");
+    escapeSha = git("rev-parse", "HEAD");
+    git("checkout", "-q", "main");
+    writeFileSync(join(dir, ".gitconfig"), `[url "file://${repo}"]\n\tinsteadOf = ${URL}\n`); // HOME of the scripts
     bin = join(dir, "bin");
     mkdirSync(bin);
     log = join(dir, "calls.log");
@@ -83,10 +97,11 @@ d("the move's build, run for real (rows 49, 50)", () => {
   const appRow = (over: Record<string, unknown> = {}) => ({
     id: "mvapp1",
     teamId: "t1",
+    environmentId: "e1",
     serverId: "s1",
     name: "api",
     source: "GIT",
-    gitUrl: repo,
+    gitUrl: URL,
     gitBranch: "main",
     gitCommit: null,
     gitSubmodules: false,
@@ -113,9 +128,10 @@ d("the move's build, run for real (rows 49, 50)", () => {
   /** The real ApplicationsService.moveBuildScript / toSpec; only what needs a database or a vault is replaced. */
   const service = () => {
     const svc = Object.create(ApplicationsService.prototype) as unknown as Record<string, unknown>;
-    svc.crypto = { encrypt: (s: string) => s, decrypt: (s: string) => s };
+    svc.crypto = { encrypt: (s: string) => s, decrypt: (s: string) => s, hmac: (s: string) => `hmac of ${s}` };
     svc.gitSources = { cloneToken: async () => null };
-    svc.prisma = { sharedVariable: { findMany: async () => [] } };
+    // no app of another project has a registry login of its own (loadForeignRepos)
+    svc.prisma = { application: { findMany: async () => [] }, sharedVariable: { findMany: async () => [] } };
     svc.attachResolvedEnv = async (_a: unknown, spec: { env?: Record<string, string> }) => {
       spec.env = {};
       return { autoMultiline: [] };
@@ -128,11 +144,12 @@ d("the move's build, run for real (rows 49, 50)", () => {
 
   const run = (script: string) => {
     writeFileSync(log, "");
-    rmSync(BUILDS, { recursive: true, force: true });
-    const r = spawnSync("bash", ["-c", script], { env: { PATH: `${bin}:${process.env.PATH}`, LOG: log, HOME: dir, TUGRA_AGENT_IMAGE: "agent:test" }, encoding: "utf8" });
-    return { code: r.status, out: `${r.stdout}${r.stderr}`, calls: readFileSync(log, "utf8").split("\n").filter(Boolean) };
+    rmSync(etc, { recursive: true, force: true });
+    const asWritten = (s: string) => s.replaceAll(etc, "/etc/tugra");
+    const r = spawnSync("bash", ["-c", script.replaceAll("/etc/tugra", etc)], { env: { PATH: `${bin}:${process.env.PATH}`, LOG: log, HOME: dir, TUGRA_AGENT_IMAGE: "agent:test" }, encoding: "utf8" });
+    return { code: r.status, out: asWritten(`${r.stdout}${r.stderr}`), calls: asWritten(readFileSync(log, "utf8")).split("\n").filter(Boolean) };
   };
-  const moveScript = async (over: Record<string, unknown> = {}) => (await service().moveBuildScript(appRow(over) as never, "mv9", { sha: SHA_(), message: null })).script;
+  const moveScript = async (over: Record<string, unknown> = {}, pin = SHA_()) => (await service().moveBuildScript(appRow(over) as never, "mv9", { sha: pin, message: null })).script;
 
   describe("row 49: a monorepo app keeps its subfolder", () => {
     it("builds from apps/api with the app's Dockerfile inside it, and the repository root is not the context", async () => {
@@ -171,7 +188,7 @@ d("the move's build, run for real (rows 49, 50)", () => {
       expect(missing.code).not.toBe(0);
       expect(missing.out).toContain("base directory not found in the repository");
       expect(missing.calls.some((c) => c.startsWith("docker build"))).toBe(false);
-      const escape = run(await moveScript({ baseDirectory: "escape" }));
+      const escape = run(await moveScript({ baseDirectory: "escape", gitBranch: "escape" }, escapeSha));
       expect(escape.code).not.toBe(0);
       expect(escape.out).toContain("base directory resolves outside the repository");
       expect(escape.calls.some((c) => c.startsWith("docker build"))).toBe(false);
@@ -203,8 +220,10 @@ d("the move's build, run for real (rows 49, 50)", () => {
       }
       if (buildType !== "STATIC" && buildType !== "DOCKERFILE") expect(moved.calls.some((c) => c.startsWith("docker build "))).toBe(false);
       // the same app, deployed normally (the real deploy script, same stubs): the same builder command
-      const spec = (service() as unknown as { toSpec: (a: unknown) => Record<string, unknown> }).toSpec(appRow(over));
+      const svc = service() as unknown as { toSpec: (a: unknown) => Record<string, unknown>; buildCacheSalt: (id: string) => string };
+      const spec = svc.toSpec(appRow(over));
       spec.env = {};
+      spec.buildCacheSalt = svc.buildCacheSalt("mvapp1"); // as every deploy sets it: the two builds share the app's cache mounts
       const normal = run(buildRunScript({ ...spec, gitCommit: sha } as never, "dep1"));
       expect(builder(moved.calls, tool)).toBeTruthy();
       expect(builder(moved.calls, tool)).toBe(builder(normal.calls, tool));
@@ -217,7 +236,7 @@ d("the move's build, run for real (rows 49, 50)", () => {
       expect(r.calls.some((c) => /^docker (run -d|push|rm -f|stop|start)/.test(c))).toBe(false);
       expect(builder(r.calls, "railpack")).toContain("--name <tag>");
       expect(r.calls.find((c) => c.startsWith("railpack build "))).toContain("--name tugra_mvapp1:mvmv9");
-      expect(existsSync(BUILDS)).toBe(true);
+      expect(existsSync(join(etc, "builds"))).toBe(true);
     });
   });
 });
