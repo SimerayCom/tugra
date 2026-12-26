@@ -123,6 +123,9 @@ describe("SshKexService", () => {
   it("keep and undo report what the server says", async () => {
     expect((await make({ reads: [read({ FILE: "kept", NOW: PQ })], keep: "TUGRA_SK_KEEP=kept" }).svc.keep("u1", "s1")).state).toBe("on");
     await expect(make({ keep: "TUGRA_SK_KEEP=gone" }).svc.keep("u1", "s1")).rejects.toThrow(/already ended/);
+    await expect(make({ keep: "TUGRA_SK_KEEP=failed" }).svc.keep("u1", "s1")).rejects.toThrow(/still ends by itself/);
+    await expect(make({ keep: "TUGRA_SK_KEEP=not_loaded" }).svc.keep("u1", "s1")).rejects.toThrow(/is kept, but sshd did not reload/);
+    await expect(make({ keep: "" }).svc.keep("u1", "s1")).rejects.toThrow(/may be kept/);
     expect((await make({ undo: "TUGRA_SK_UNDO=undone" }).svc.undo("u1", "s1")).state).toBe("off");
     await expect(make({ undo: "TUGRA_SK_UNDO=reload_failed" }).svc.undo("u1", "s1")).rejects.toThrow(/sshd -t/);
   });

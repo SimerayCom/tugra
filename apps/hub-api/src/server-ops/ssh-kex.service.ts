@@ -71,7 +71,9 @@ export class SshKexService {
     await this.audit.log({ actor: userId, action: "server.ssh_kex.keep", target: serverId });
     const res = parseSshKexKeep(await this.run(serverId, "ssh.kex-keep"));
     if (res === "gone") throw new ConflictException("the trial has already ended and the server is back to its old setting — start it again");
-    if (res !== "kept") throw new ServiceUnavailableException("the server could not keep the setting — check again");
+    if (res === "failed") throw new ConflictException("the setting was not kept: sshd does not reload with the server's configuration, or the file could not be written. The trial goes on and still ends by itself");
+    if (res === "not_loaded") throw new ConflictException("the setting is kept, but sshd did not reload — run `sshd -t` on the server, correct what it names and check again");
+    if (!res) throw new ServiceUnavailableException("the server did not say how it ended — check again: the setting may be kept");
     return this.view(server);
   }
 

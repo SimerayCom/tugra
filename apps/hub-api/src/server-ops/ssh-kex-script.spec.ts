@@ -34,7 +34,9 @@ esac`,
   systemctl: `echo "systemctl $*" >> "$R/log"
 case "$1 $2" in
 "is-active tugra-ssh-kex-undo.timer") [ -f "$R/timer" ];;
-"is-active ssh") exit 0;;
+"is-active ssh") [ ! -f "$R/not-running" ];;
+"is-active tugra-ssh-kex-undo.service") [ -f "$R/job" ];;
+"stop tugra-ssh-kex-undo.service") rm -f "$R/job";;
 "is-active ssh.socket") [ -f "$R/socket" ];;
 "show ssh.socket") cat "$R/socket";;
 "enable tugra-ssh-kex-boot.service") [ ! -f "$R/no-enable" ];;
@@ -45,7 +47,9 @@ esac`,
   "systemd-run": `echo "systemd-run $*" >> "$R/log"; [ ! -f "$R/no-timer" ] || exit 1; touch "$R/timer"; for a; do :; done; printf '%s' "$a" > "$R/undo"`,
   journalctl: `[ -f "$R/journal" ] && cat "$R/journal"`,
   timeout: `shift; exec "$@"`,
-  sleep: ":",
+  sync: `echo "sync $*" >> "$R/log"; [ -f "$R/etc/ssh/sshd_config.d/00-tugra-kex.conf" ] && touch "$R/sync-late"; exit 0`,
+  // a job that waits for sshd's configuration: it is right again after the first wait
+  sleep: `echo "sleep $*" >> "$R/log"; rm -f "$R/bad-config" "$R/no-reload"`,
 };
 
 describe("post-quantum SSH only: the host scripts", () => {
@@ -130,6 +134,9 @@ describe("post-quantum SSH only: the host scripts", () => {
     expect(timer).toBeGreaterThan(-1);
     expect(l.indexOf("systemctl enable tugra-ssh-kex-boot.service")).toBeGreaterThan(-1);
     expect(l.indexOf("systemctl reload ssh")).toBeGreaterThan(timer);
+    // the unit is on the disk before the setting is
+    expect(l.findIndex((x) => x.startsWith("sync ") && x.includes("tugra-ssh-kex-boot.service"))).toBeGreaterThan(l.indexOf("systemctl enable tugra-ssh-kex-boot.service"));
+    expect(existsSync(at("sync-late"))).toBe(false);
     const r = parseSshKexRead(run(buildSshKexReadScript()));
     expect(r).toMatchObject({ file: "trial", timer: true, now: [PQ_96], want: [PQ_96] });
     expect(r?.trialUntil).toBeGreaterThanOrEqual(from + TRIAL_SEC);
@@ -155,6 +162,45 @@ describe("post-quantum SSH only: the host scripts", () => {
     expect(parseSshKexKeep(run(buildSshKexKeepScript()))).toBe("kept");
     run(undo.split(R).join(""));
     expect(readFileSync(conf(), "utf8")).toContain(`KexAlgorithms ${PQ_96}`);
+  });
+
+  it("the timer's command goes on until sshd reloads, and has nothing to reload when sshd does not run", () => {
+    run(buildSshKexTrialScript());
+    const undo = readFileSync(at("undo"), "utf8").split(R).join("");
+    writeFileSync(at("bad-config"), "");
+    writeFileSync(at("log"), "");
+    run(undo);
+    expect(existsSync(conf())).toBe(false);
+    expect(log()).toEqual(["sshd -t", "sleep 30", "sshd -t", "systemctl reload ssh"]);
+
+    run(buildSshKexTrialScript());
+    writeFileSync(at("no-reload"), "");
+    writeFileSync(at("not-running"), "");
+    writeFileSync(at("log"), "");
+    run(undo);
+    expect(log().filter((l) => l.startsWith("sleep"))).toEqual([]);
+  });
+
+  it("an undo removes the file first and the server's own ways back last: cut off in between, those still finish it", () => {
+    run(buildSshKexTrialScript());
+    const undo = readFileSync(at("undo"), "utf8").split(R).join("");
+    const boot = (/^ExecStart=\/bin\/sh -c '([^']+)'$/m.exec(readFileSync(at("etc/systemd/system/tugra-ssh-kex-boot.service"), "utf8"))?.[1] ?? "").split(R).join("");
+    const script = buildSshKexUndoScript();
+    const cut = script.indexOf("if reload; then disarm");
+    expect(cut).toBeGreaterThan(script.indexOf('rm -f "$F"; R=undone'));
+    run(script.slice(0, cut)); // killed right after the file went
+    expect(existsSync(conf())).toBe(false);
+    expect(existsSync(at("timer"))).toBe(true);
+    expect(readdirSync(at("etc/systemd/system"))).toEqual(["tugra-ssh-kex-boot.service"]);
+    writeFileSync(at("log"), "");
+    run(undo);
+    expect(log()).toEqual(["sshd -t", "systemctl reload ssh"]);
+    expect(readdirSync(at("etc/systemd/system"))).toEqual([]);
+
+    run(buildSshKexTrialScript());
+    run(script.slice(0, cut));
+    run(boot); // or the server restarted: the unit takes itself away
+    expect(readdirSync(at("etc/systemd/system"))).toEqual([]);
   });
 
   it("a server that restarts during a trial ends it at boot, before sshd; a kept setting survives", () => {
@@ -214,10 +260,27 @@ describe("post-quantum SSH only: the host scripts", () => {
     writeFileSync(at("log"), "");
     expect(parseSshKexUndo(run(buildSshKexUndoScript()))).toBe("reload_failed");
     expect(log()).not.toContain("systemctl reload ssh");
+    expect(existsSync(at("timer"))).toBe(true); // it gets sshd to reload at the end of the trial, should nobody come back
     // once the configuration is right again, the next undo gets sshd to reload although the file is already gone
     rmSync(at("bad-config"));
     expect(parseSshKexUndo(run(buildSshKexUndoScript()))).toBe("none");
     expect(log()).toContain("systemctl reload ssh");
+    untouched();
+  });
+
+  it("a keep that finds an sshd that does not reload keeps nothing: the trial goes on and ends by itself", () => {
+    run(buildSshKexTrialScript());
+    writeFileSync(at("bad-config"), "");
+    expect(parseSshKexKeep(run(buildSshKexKeepScript()))).toBe("failed");
+    expect(readFileSync(conf(), "utf8")).toContain("# tugra: trial until ");
+    expect(existsSync(at("timer"))).toBe(true);
+    expect(parseSshKexKeep("TUGRA_SK_KEEP=not_loaded\n")).toBe("not_loaded");
+  });
+
+  it("a new trial first stops an old job that still waits for sshd", () => {
+    writeFileSync(at("job"), "");
+    expect(parseSshKexTrial(run(buildSshKexTrialScript()))).toBe("trial");
+    expect(existsSync(at("job"))).toBe(false);
   });
 
   describe("a trial that cannot work leaves the server as it was", () => {
@@ -229,7 +292,6 @@ describe("post-quantum SSH only: the host scripts", () => {
       ["overridden", () => writeFileSync(at("overridden"), "")],
       ["timer_failed", () => writeFileSync(at("no-timer"), "")],
       ["timer_failed", () => writeFileSync(at("no-enable"), "")],
-      ["check_failed", () => writeFileSync(at("no-reload"), "")],
       ["probe_failed", () => writeFileSync(at("probe-after"), "Unable to negotiate with 127.0.0.1 port 22: no matching key exchange method found.\n")],
     ];
     it.each(cases)("%s", (code, arrange) => {
@@ -237,6 +299,13 @@ describe("post-quantum SSH only: the host scripts", () => {
       expect(parseSshKexTrial(run(buildSshKexTrialScript()))).toBe(code);
       untouched();
     });
+  });
+
+  it("a trial that sshd did not reload for is taken back, and the timer stays to get sshd to the old setting", () => {
+    writeFileSync(at("no-reload"), "");
+    expect(parseSshKexTrial(run(buildSshKexTrialScript()))).toBe("check_failed");
+    expect(existsSync(conf())).toBe(false);
+    expect(existsSync(at("timer"))).toBe(true);
   });
 
   it("an sshd that never answered on the loopback address is not held against the trial", () => {

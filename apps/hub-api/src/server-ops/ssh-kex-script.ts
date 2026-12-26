@@ -28,10 +28,13 @@ const TRIAL_MARK = "# tugra: trial until ";
 const MAX_LOGINS = 20;
 
 const BOOT_FILES = `/etc/systemd/system/${SSH_KEX_BOOT_UNIT}.service /etc/systemd/system/multi-user.target.wants/${SSH_KEX_BOOT_UNIT}.service`;
-/** Neither command has a `$`, `%` or single quote: systemd reads them as one argument. */
-const REMOVE_TRIAL = `if grep -q "^${TRIAL_MARK}" ${SSH_KEX_DROPIN}; then rm -f ${SSH_KEX_DROPIN} ${BOOT_FILES};`;
-/** What the server's own timer runs at the end of a trial. */
-const UNDO_COMMAND = `${REMOVE_TRIAL} [ -d /run/sshd ] || mkdir -m 0755 /run/sshd; if sshd -t; then systemctl reload ssh || systemctl reload sshd; fi; fi`;
+/** Neither command has a `$`, `%` or single quote: systemd reads them as one argument. No file is an undo that was cut off after removing it. */
+const REMOVE_TRIAL = `if [ ! -f ${SSH_KEX_DROPIN} ] || grep -q "^${TRIAL_MARK}" ${SSH_KEX_DROPIN}; then rm -f ${SSH_KEX_DROPIN} ${BOOT_FILES};`;
+/** What the server's own timer runs at the end of a trial. An sshd that cannot reload now (somebody else's line is wrong) is tried again until it
+ *  can, or it would go on with the trial's list; one that does not run has nothing to reload. */
+const UNDO_COMMAND =
+  `${REMOVE_TRIAL} [ -d /run/sshd ] || mkdir -m 0755 /run/sshd; ` +
+  "until sshd -t && { systemctl reload ssh || systemctl reload sshd || ! systemctl is-active ssh sshd; }; do sleep 30; done; fi";
 // Not ordered before ssh.socket (that would be a cycle through basic.target); the service it starts is, and it is what reads the file.
 const BOOT_UNIT = [
   "[Unit]",
@@ -58,7 +61,8 @@ const COMMON = [
   // nothing to reload; one that runs and does not reload is a failure.
   "reload() { sshd -t 2>/dev/null || return 1; systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || " +
     "{ ! systemctl is-active ssh >/dev/null 2>&1 && ! systemctl is-active sshd >/dev/null 2>&1; }; }",
-  'disarm() { systemctl stop "$U.timer" 2>/dev/null; n=0; while systemctl is-active "$U.service" >/dev/null 2>&1 && [ "$n" -lt 10 ]; do sleep 1; n=$((n+1)); done; systemctl reset-failed "$U.service" 2>/dev/null; ' +
+  // the timer's job gets a moment to end; one that still waits for sshd's configuration to be right is stopped
+  'disarm() { systemctl stop "$U.timer" 2>/dev/null; n=0; while systemctl is-active "$U.service" >/dev/null 2>&1 && [ "$n" -lt 10 ]; do sleep 1; n=$((n+1)); done; systemctl stop "$U.service" 2>/dev/null; systemctl reset-failed "$U.service" 2>/dev/null; ' +
     '[ ! -f "/etc/systemd/system/$B" ] || { systemctl disable "$B" >/dev/null 2>&1; rm -f "/etc/systemd/system/$B"; systemctl daemon-reload 2>/dev/null; }; :; }',
 ];
 
@@ -98,12 +102,15 @@ export function buildSshKexReadScript(): string {
 export const SSH_KEX_TRIAL_CODES = ["trial", "already", "no_sshd", "no_systemd", "no_include", "unsupported", "check_failed", "timer_failed", "overridden", "probe_failed"] as const;
 export type SshKexTrialCode = (typeof SSH_KEX_TRIAL_CODES)[number];
 
-/** Start a trial. Prints `TUGRA_SK_TRIAL=<code>`; on every code but `trial` and `already` the server is as it was. */
+/**
+ * Start a trial. Prints `TUGRA_SK_TRIAL=<code>`; on every code but `trial` and `already` the setting is gone again. The timer and the boot unit
+ * go last, and stay when sshd may run with the trial's list and does not reload: they get it back to the old one.
+ */
 export function buildSshKexTrialScript(): string {
   return [
     ...COMMON,
     'say() { echo "TUGRA_SK_TRIAL=$1"; exit 0; }',
-    'back() { rm -f "$F"; disarm; reload; say "$1"; }',
+    'T=; back() { rm -f "$F"; if reload || [ -z "$T" ]; then disarm; fi; say "$1"; }',
     // a key exchange with only our list, no login: "Permission denied" means it got through
     'probe() { P=$(sshd -T 2>/dev/null | awk \'$1=="port"{print $2; exit}\'); ' +
       'o=$(ssh -F /dev/null -o KexAlgorithms="$W" -o BatchMode=yes -o PreferredAuthentications=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 -p "${P:-22}" root@127.0.0.1 true </dev/null 2>&1) && return 0; ' +
@@ -119,40 +126,49 @@ export function buildSshKexTrialScript(): string {
     // both armed before the file exists: from its first moment on the server undoes it by itself, whatever happens to this script or the hub
     `cat > "/etc/systemd/system/$B" <<'TUGRA_UNIT' || back timer_failed\n${BOOT_UNIT}\nTUGRA_UNIT`,
     'systemctl enable "$B" >/dev/null 2>&1 || back timer_failed',
+    // on the disk before the setting is: a power cut must not leave the setting without the unit that ends it
+    'sync "/etc/systemd/system/$B" /etc/systemd/system /etc/systemd/system/multi-user.target.wants 2>/dev/null || sync',
     `systemd-run --unit "$U" --on-active=${TRIAL_SEC}s --collect --quiet --description 'Tugra: end of the SSH key exchange trial' /bin/sh -c '${UNDO_COMMAND}' >/dev/null 2>&1 || back timer_failed`,
     `printf '# Set by Tugra: only post-quantum hybrid key exchanges. Removing this file and reloading sshd undoes it.\\n${TRIAL_MARK}%s\\nKexAlgorithms %s\\n' "$(($(date +%s) + ${TRIAL_SEC}))" "$W" > "$F.new" && mv "$F.new" "$F" || { rm -f "$F.new"; back check_failed; }`,
     "sshd -t 2>/dev/null || back check_failed",
     '[ "$(kexnow)" = "$W" ] || back overridden',
-    "reload || back check_failed",
+    "T=1; reload || back check_failed",
     // only when the same connection worked before (sshd may not listen on the loopback address); a few tries, the reload takes a moment
     'if [ "$L" = 1 ]; then n=0; sleep 1; until probe; do n=$((n+1)); [ "$n" -lt 6 ] || back probe_failed; sleep 2; done; fi',
     "say trial",
   ].join("\n");
 }
 
-/** Keep a trial: `TUGRA_SK_KEEP=kept`, or `gone` when it had already ended. */
+/**
+ * Keep a trial: `TUGRA_SK_KEEP=kept`, `gone` when it had already ended, `failed` when it goes on as a trial (and still ends by itself), or
+ * `not_loaded` when the setting is kept but sshd did not reload.
+ */
 export function buildSshKexKeepScript(): string {
   return [
     ...COMMON,
     '[ -f "$F" ] || { disarm; echo TUGRA_SK_KEEP=gone; exit 0; }',
+    // while it is still a trial: an sshd that cannot reload is found before anything is kept
+    "reload || { echo TUGRA_SK_KEEP=failed; exit 0; }",
     "umask 022",
     // the mark first, the timer after: when the file cannot be written (a full disk), the trial still ends by itself
     `grep -v '^${TRIAL_MARK}' "$F" > "$F.new" && mv "$F.new" "$F" || { rm -f "$F.new"; echo TUGRA_SK_KEEP=failed; exit 0; }`,
     "disarm",
     // the timer may have run in between: what counts is the file that is left, and sshd is made to agree with it
     '[ -f "$F" ] || { reload; echo TUGRA_SK_KEEP=gone; exit 0; }',
-    "if reload; then echo TUGRA_SK_KEEP=kept; else echo TUGRA_SK_KEEP=failed; fi",
+    "if reload; then echo TUGRA_SK_KEEP=kept; else echo TUGRA_SK_KEEP=not_loaded; fi",
   ].join("\n");
 }
 
-/** Back to what sshd offered before: `TUGRA_SK_UNDO=undone|none|reload_failed`. */
+/**
+ * Back to what sshd offered before: `TUGRA_SK_UNDO=undone|none|reload_failed`. The file goes first and the timer and boot unit last: cut off
+ * anywhere, a trial still ends by itself. They also stay when sshd did not reload, which the timer then tries again.
+ */
 export function buildSshKexUndoScript(): string {
   return [
     ...COMMON,
-    "disarm",
     'R=none; [ ! -f "$F" ] || { rm -f "$F"; R=undone; }',
     // also without a file: an undo before this one may have removed it without getting sshd to reload
-    'if reload; then echo "TUGRA_SK_UNDO=$R"; else echo TUGRA_SK_UNDO=reload_failed; fi',
+    'if reload; then disarm; echo "TUGRA_SK_UNDO=$R"; else echo TUGRA_SK_UNDO=reload_failed; fi',
   ].join("\n");
 }
 
@@ -211,5 +227,5 @@ export function parseSshKexTrial(output: string): SshKexTrialCode | null {
   const v = /^TUGRA_SK_TRIAL=([a-z_]+)\r?$/m.exec(output)?.[1];
   return SSH_KEX_TRIAL_CODES.find((c) => c === v) ?? null;
 }
-export const parseSshKexKeep = (output: string): string | null => /^TUGRA_SK_KEEP=(kept|gone|failed)\r?$/m.exec(output)?.[1] ?? null;
+export const parseSshKexKeep = (output: string): string | null => /^TUGRA_SK_KEEP=(kept|gone|failed|not_loaded)\r?$/m.exec(output)?.[1] ?? null;
 export const parseSshKexUndo = (output: string): string | null => /^TUGRA_SK_UNDO=(undone|none|reload_failed)\r?$/m.exec(output)?.[1] ?? null;
