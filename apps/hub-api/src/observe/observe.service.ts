@@ -359,16 +359,17 @@ export class ObserveService implements OnApplicationBootstrap, OnModuleDestroy {
     if (w.bytes >= FILE_BYTES) void this.flush(w);
   }
 
-  /** Gives up what waits for stores that fail, the one that fails longest first. False when that is not enough. */
+  /** Gives up what waits for stores that fail, the one that fails longest first. False, and nothing given up, when that is not enough. */
   private makeRoom(need: number): boolean {
     const failing = [...this.waiting.values()].filter((w) => w.failing !== null && w.bytes + w.sendingBytes > 0).sort((a, b) => a.failing! - b.failing!);
+    if (failing.reduce((n, w) => n + w.bytes + w.sendingBytes, 0) < need) return false;
     let left = need;
     for (const w of failing) {
       if (left <= 0) break;
       left -= w.bytes + w.sendingBytes;
       this.giveUp(w);
     }
-    return left <= 0;
+    return true;
   }
 
   private giveUp(w: Waiting): void {
