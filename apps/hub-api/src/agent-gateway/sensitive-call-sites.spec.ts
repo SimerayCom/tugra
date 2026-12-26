@@ -26,7 +26,7 @@ const MUST_BE_SENSITIVE: Array<[string, string, string]> = [
   ["the S3 destination test (MC_HOST_*)", "destinations/destinations.service.ts", "buildDestinationTestScript("],
   ["the encryption check (the key)", "destinations/destinations.service.ts", "buildEncryptionCheckScript("],
   ["a database restore (storage credentials, key)", "backups/backup-runner.service.ts", '"backup", commandTimeoutMs(RESTORE_TIMEOUT_MS'],
-  ["a database backup", "backups/backup-runner.service.ts", "buildBackupScript(this.toSpec(db), filename, dest, sizeNonce"],
+  ["a database backup, journaled or not", "backups/backup-runner.service.ts", "...(journaled ? { reqId, durable: true }"],
   ["the Cloudflare connector token", "tunnel/tunnel.service.ts", "buildTunnelSetupScript("],
   ["the TLS private keys written to acme.json", "cutover/cutover-cert.service.ts", "buildAcmeWriteScript("],
   ["the registry login test", "registries/registries.service.ts", '"deploy", 30_000'],

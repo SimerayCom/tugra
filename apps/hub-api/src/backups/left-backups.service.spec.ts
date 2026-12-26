@@ -152,6 +152,17 @@ describe("a backup an earlier hub left RUNNING", () => {
     expect(old.left().status).toBe("FAILED");
   });
 
+  it("the server never came back: closed once its agent could not say anything any more", async () => {
+    const t = hub({ online: false, ageMs: BACKUP_TIMEOUT_MS + 6 * DAY });
+    await t.svc.look();
+    expect(t.left().status).toBe("RUNNING");
+    const old = hub({ online: false, ageMs: BACKUP_TIMEOUT_MS + 8 * DAY });
+    await old.svc.look();
+    expect(old.left()).toMatchObject({ status: "FAILED", errorTail: expect.stringContaining("did not come back") });
+    expect(old.sendCommand).not.toHaveBeenCalled();
+    old.nothingLost();
+  });
+
   it("leaves a migration's safety copy to the service that follows it", async () => {
     const t = hub({ createdBy: "migration-snapshot:run1" });
     await t.svc.look();

@@ -128,13 +128,19 @@ describe("BackupRunnerService.runBackup — the connection drops while the dump 
     expect(t.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", errorTail: expect.stringContaining("the agent restarted") }) }));
   });
 
-  it.each([
-    ["an agent without a journal", false, {}],
-    ["a run with a deadline, whose caller cannot wait", true, { deadlineAt: Date.now() + 3_600_000 }],
-  ])("%s: the plain command, failed at once", async (_name, journals, limit) => {
+  it("an agent without a journal gets the plain command, and the row stays RUNNING: its dump may go on", async () => {
+    const send = drop();
+    const t = journaled(send, "away", false);
+    expect(await t.svc.runBackup("db1", "scheduler")).toMatchObject({ status: "RUNNING" });
+    expect(send.mock.calls[0][6]).toEqual({ sensitive: true });
+    expect(t.follow).not.toHaveBeenCalled();
+    expect(t.update).not.toHaveBeenCalled();
+  });
+
+  it.each([[true], [false]])("a run with a deadline, whose caller cannot wait (journal: %s): the plain command, failed at once", async (journals) => {
     const send = drop();
     const t = journaled(send, "away", journals);
-    await t.svc.runBackup("db1", "u1", undefined, limit);
+    await t.svc.runBackup("db1", "u1", undefined, { deadlineAt: Date.now() + 3_600_000 });
     expect(send.mock.calls[0][6]).toEqual({ sensitive: true });
     expect(t.follow).not.toHaveBeenCalled();
     expect(t.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }));

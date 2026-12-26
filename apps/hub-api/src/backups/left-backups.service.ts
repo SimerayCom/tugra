@@ -14,6 +14,8 @@ const TICK_MS = 30_000;
 /** The agent stops a dump at its own limit; the answer gets this long to arrive. */
 const LATE_MS = 60_000;
 const LOOKUP_MS = 10_000;
+/** The agent keeps a result this long after the end: a server that stays away longer has nothing left to say. */
+const KEEP_MS = 7 * 24 * 3_600_000;
 /** A dump leaves its trace on the server only once its database has answered: a younger one without a trace may be about to begin. */
 export const TRACE_GRACE_MS = 30 * 60_000;
 
@@ -97,8 +99,8 @@ export class LeftBackupsService implements OnApplicationBootstrap, OnModuleDestr
   /** How it ended, or null while it runs or nobody can say yet. */
   private async ask(row: LeftBackup): Promise<RestoreEnd | null> {
     const { serverId } = row.database;
-    if (!this.agentWs.isOnline(serverId)) return null;
     const limit = row.createdAt.getTime() + BACKUP_TIMEOUT_MS + LATE_MS;
+    if (!this.agentWs.isOnline(serverId)) return Date.now() > limit + KEEP_MS ? lost("the server did not come back in time to say how it ended") : null;
     if (this.commands.journals(serverId)) {
       const wait = Math.max(LOOKUP_MS, limit - Date.now());
       const db = row.database;

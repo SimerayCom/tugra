@@ -461,18 +461,20 @@ export class BackupRunnerService {
 
   /**
    * Send the dump and wait for its end. The agent goes on with it when the connection drops, so it is asked for the outcome when it is back, and the
-   * dump is not taken for a failed one. A run with a deadline is not waited for: its caller has to go on.
+   * dump is not taken for a failed one; an agent without a journal cannot say, so its server is looked at later (LeftBackupsService). A run with a
+   * deadline is not waited for: its caller has to go on.
    */
   private async dump(serverId: string, backupId: string, script: string, deadlineSec: number | undefined): Promise<{ exitCode: number; output: string }> {
     const timeoutMs = commandTimeoutMs(BACKUP_TIMEOUT_MS, deadlineSec);
-    const sensitive = true; // storage credentials, the database password and the encryption key
-    if (deadlineSec !== undefined || !this.commands?.journals(serverId)) return this.agentWs.sendCommand(serverId, script, "backup", timeoutMs, undefined, undefined, { sensitive });
     const reqId = backupReqId(backupId);
+    const journaled = deadlineSec === undefined && this.commands?.journals(serverId) === true;
     const until = Date.now() + timeoutMs;
     try {
-      return await this.agentWs.sendCommand(serverId, script, "backup", timeoutMs, undefined, undefined, { reqId, durable: true, sensitive });
+      // sensitive: storage credentials, the database password and the encryption key
+      return await this.agentWs.sendCommand(serverId, script, "backup", timeoutMs, undefined, undefined, { sensitive: true, ...(journaled ? { reqId, durable: true } : {}) });
     } catch (e) {
-      if (!(e instanceof AgentDisconnectedException || e instanceof AgentCommandTimeoutException)) throw e;
+      if (deadlineSec !== undefined || !this.commands || !(e instanceof AgentDisconnectedException || e instanceof AgentCommandTimeoutException)) throw e;
+      if (!journaled) throw new BackupStillOutException();
       const end = await this.commands.follow({ reqId, serverId, until });
       if (end === "away") throw new BackupStillOutException();
       if (end.exitCode === null) throw new AgentDisconnectedException(end.output);
