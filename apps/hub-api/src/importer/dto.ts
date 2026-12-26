@@ -11,9 +11,9 @@ import { ImportServerMapSchema } from "./server-map";
  * one list. A new kind is added here AND as an explicit literal entry in the unions below (discriminatedUnion
  * needs literal discriminators) + its adapter in ImportSourceFactory.
  */
-export const REMOTE_SOURCE_KINDS = ["coolify", "dokploy", "caprover"] as const;
+export const REMOTE_SOURCE_KINDS = ["coolify", "dokploy", "caprover", "portainer"] as const;
 export type RemoteSourceKind = (typeof REMOTE_SOURCE_KINDS)[number];
-/** The kinds a guided migration run can be created for (its steps are written for these two; CapRover imports run from the wizard). */
+/** The kinds a guided migration run can be created for (its steps are written for these two; CapRover and Portainer imports run from the wizard). */
 export const RUN_SOURCE_KINDS = ["coolify", "dokploy"] as const;
 export const isRemoteSourceKind = (k: string | undefined | null): k is RemoteSourceKind =>
   !!k && (REMOTE_SOURCE_KINDS as readonly string[]).includes(k);
@@ -84,12 +84,13 @@ export const ImportPlanRequestSchema = z.discriminatedUnion("sourceKind", [
   z.object({ sourceKind: z.literal("coolify"), sessionId: z.string().min(1), dbDataModes: ImportDbDataModesSchema.optional() }),
   z.object({ sourceKind: z.literal("dokploy"), sessionId: z.string().min(1), dbDataModes: ImportDbDataModesSchema.optional() }),
   z.object({ sourceKind: z.literal("caprover"), sessionId: z.string().min(1), dbDataModes: ImportDbDataModesSchema.optional() }),
+  z.object({ sourceKind: z.literal("portainer"), sessionId: z.string().min(1), dbDataModes: ImportDbDataModesSchema.optional() }),
 ]);
 export type ImportPlanRequestInput = z.infer<typeof ImportPlanRequestSchema>;
 
 /** Apply a previously-previewed plan. `planHash` binds the apply to the exact plan the caller reviewed:
  *  the server re-plans and refuses (409) if the source changed since. local-docker adopts in place; a remote
- *  source (coolify/dokploy/caprover) COPIES each app onto `targetServerId` (a fresh Tugra server/cluster). */
+ *  source (coolify/dokploy/caprover/portainer) COPIES each app onto `targetServerId` (a fresh Tugra server/cluster). */
 const planHash = z.string().regex(/^[a-f0-9]{32}$/, "invalid planHash");
 /** Operator acknowledgement of an ACKABLE plan blocker (`app.env.unresolved` / `app.env.key.invalid`): "create the
  *  app WITHOUT those variables". Outside planHash (the apply still re-plans and compares the hash exactly). An
@@ -174,6 +175,7 @@ export const ImportApplySchema = z
     z.object({ sourceKind: z.literal("coolify"), ...remoteApplyFields }),
     z.object({ sourceKind: z.literal("dokploy"), ...remoteApplyFields }),
     z.object({ sourceKind: z.literal("caprover"), ...remoteApplyFields }),
+    z.object({ sourceKind: z.literal("portainer"), ...remoteApplyFields }),
   ])
   .superRefine((v, ctx) => {
     if (v.sourceKind === "local-docker") return;

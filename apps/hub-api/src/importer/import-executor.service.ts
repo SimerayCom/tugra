@@ -548,7 +548,7 @@ export class ImportExecutorService {
         return;
       }
       if (res.missingEnv.length) {
-        await fail(`service secrets unavailable — the Coolify token needs read:sensitive (missing: ${res.missingEnv.slice(0, 10).join(", ")}${res.missingEnv.length > 10 ? ", …" : ""})`);
+        await fail(`service variables unavailable${sourceKind === "coolify" ? " — the Coolify token needs read:sensitive" : ""} (missing: ${res.missingEnv.slice(0, 10).join(", ")}${res.missingEnv.length > 10 ? ", …" : ""})`);
         return;
       }
       if (res.neededFiles.length) {
@@ -573,7 +573,7 @@ export class ImportExecutorService {
       const synthetic: ForeignApp = { sourceRef: svc.sourceRef, name, kind: "compose", buildPack: "dockercompose", composeFile: res.compose, domains: domainRows };
       const mappedFlags = mapSourceEnvFlags(res.env, bundle?.flags, "COMPOSE");
       const tpl = svc.templateSlug && generatedOnlyTemplate(svc.templateSlug) && !generatedOnlyTemplate(svc.templateSlug)!.web ? svc.templateSlug : undefined;
-      const createInput = foreignAppToCreateInput(synthetic, res.env, { serverId: targetServerId, environmentId, sourceTag: "coolify-service", serviceImport: true, templateSlug: tpl }, bundle?.flags, mappedFlags);
+      const createInput = foreignAppToCreateInput(synthetic, res.env, { serverId: targetServerId, environmentId, sourceTag: sourceKind === "coolify" ? "coolify-service" : sourceKind, serviceImport: true, templateSlug: tpl }, bundle?.flags, mappedFlags);
       const created = await this.apps.create(userId, createInput); // re-checks apps:config on the TARGET team and the safety gate
 
       // 4. Best-effort steps, each in its own try/catch (FIXED notes, never the error text).
@@ -641,7 +641,9 @@ export class ImportExecutorService {
         name: created.name,
         appId: created.id,
         members: res.membersKept,
-        dropped: res.dropped.map((d) => ({ field: d.field, reason: d.reason })),
+        dropped: res.dropped.map(({ level: _level, ...d }) => d),
+        // sourceMembers: the services that had a container at the source, so the data step asks for one that can lead it to the volume
+        ...(svc.composeSource ? { composeSource: svc.composeSource, sourceMembers: (svc.members ?? []).map((m) => m.name) } : {}),
         configMounts,
         unresolvedEnv: bundle?.unresolved.length ?? 0,
         serviceDomains: domains,
@@ -3067,7 +3069,7 @@ function readGitResult(v: unknown): { status: string; sourceName?: string; rewri
  *  only strings / numbers / booleans / arrays of them. Undefined for a non-service task. */
 export interface ServiceTaskView {
   members: string[];
-  dropped: Array<{ field: string; reason: string }>;
+  dropped: Unmapped[];
   configMounts: number;
   serviceDomains: { applied: number; unmapped: Array<{ field: string; reason: string }> };
   privateNetwork?: { network: string; alias: string };
@@ -3101,7 +3103,7 @@ function readServiceResult(v: unknown, steps?: unknown): ServiceTaskView | undef
     : [];
   return {
     members: strs(r.members),
-    dropped: reasons(r.dropped),
+    dropped: readApplyReport({ unmapped: r.dropped })?.unmapped ?? [],
     configMounts: typeof r.configMounts === "number" ? r.configMounts : 0,
     serviceDomains: { applied: typeof sd.applied === "number" ? sd.applied : 0, unmapped: reasons(sd.unmapped) },
     ...(pn && typeof pn.network === "string" && typeof pn.alias === "string" ? { privateNetwork: { network: pn.network, alias: pn.alias } } : {}),

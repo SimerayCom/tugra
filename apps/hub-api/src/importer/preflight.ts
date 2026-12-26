@@ -221,13 +221,13 @@ export function buildPreflight(fleet: ForeignFleet, options: ImportOptions, inve
       itemRef: ns("service", s.serverRef, s.sourceRef),
       ...(floating.length ? { floating } : {}),
       ...(images.length ? { images } : {}),
-      members: s.memberApps.length + s.memberDbs.length,
+      members: s.composeSource ? (r?.membersKept.length ?? 0) : s.memberApps.length + s.memberDbs.length,
       note: isMinioService(s) ? MINIO_SERVICE_NOTE : serviceNote(a),
       // Only a MinIO service carries the flag (the key is ABSENT otherwise).
       ...(isMinioService(s) ? { objectStore: true as const } : {}),
       verdict: a.verdict,
       ...(r?.hold ? { hold: true } : {}),
-      ...(r?.volumes.length ? { volumes: r.volumes.map((v) => ({ key: v.key, dataPlane: v.dataPlane, ...(v.origin === "host-bind" ? { origin: "host-bind" as const } : {}) })) } : {}),
+      ...(r?.volumes.length ? { volumes: r.volumes.map((v) => ({ key: v.key, dataPlane: v.dataPlane, ...(v.origin === "host-bind" ? { origin: "host-bind" as const } : {}), ...(s.volumeBytes?.[v.key] !== undefined ? { bytes: s.volumeBytes[v.key] } : {}) })) } : {}),
     };
   });
 

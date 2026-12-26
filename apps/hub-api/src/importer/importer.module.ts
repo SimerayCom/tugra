@@ -29,6 +29,7 @@ import { VxPartRegistry } from "./volume-stream/vx-part-registry";
 import { CoolifyClientFactory } from "./sources/coolify-client.factory";
 import { DokployClientFactory } from "./sources/dokploy-client.factory";
 import { CaproverClientFactory } from "./sources/caprover-client.factory";
+import { PortainerClientFactory } from "./sources/portainer-client.factory";
 import { ImportSourceFactory } from "./sources/import-source.factory";
 import { EgressIpService } from "./egress-ip.service";
 import { ImportSettingsService } from "./settings/import-settings.service";
@@ -51,7 +52,7 @@ import { AgentSecretsAdapter } from "./agent-secrets.adapter";
 @Module({
   imports: [MigratorModule, CryptoModule, ApplicationsModule, DatabasesModule, BackupsModule, VolumeBackupsModule, GitSourcesModule, ProjectsModule, AgentGatewayModule, AppMovesModule, NotificationsModule, DestinationsModule, SharedVariablesModule, ScheduledTasksModule, ServerOpsModule, TeamsModule, CoolifyTakeoverModule],
   controllers: [ImporterController, MigrationIngestController, MigrationArtifactController, MigrationVolumeController],
-  providers: [ImporterService, ImportExecutorService, GitLinkResolverService, ImportGitLinksService, MigrationTokenService, MigrationTokenGuard, MigrationIngestService, EgressIpService, CoolifyClientFactory, DokployClientFactory, CaproverClientFactory, ImportSourceFactory, AgentCoolifyReader, CutoverCertService, ImportMappingService, VxService, VxApplyService, VxRecoveryService, VxPartRegistry, ImportSettingsService, MoveHeldSettingsService, AgentSecretsAdapter],
+  providers: [ImporterService, ImportExecutorService, GitLinkResolverService, ImportGitLinksService, MigrationTokenService, MigrationTokenGuard, MigrationIngestService, EgressIpService, CoolifyClientFactory, DokployClientFactory, CaproverClientFactory, PortainerClientFactory, ImportSourceFactory, AgentCoolifyReader, CutoverCertService, ImportMappingService, VxService, VxApplyService, VxRecoveryService, VxPartRegistry, ImportSettingsService, MoveHeldSettingsService, AgentSecretsAdapter],
   // ImportSettingsService and MoveHeldSettingsService: a guided move carries the settings and switches the held ones on at its switch
   exports: [ImporterService, ImportExecutorService, CutoverCertService, ImportMappingService, ImportSettingsService, MoveHeldSettingsService], // the MCP server wraps these as import_* tools
 })

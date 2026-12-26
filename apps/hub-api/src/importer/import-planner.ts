@@ -83,7 +83,7 @@ export function planImport(fleet: ForeignFleet, options: ImportOptions): ImportP
     ? { ...options, dbDataModes: Object.fromEntries(Object.entries(options.dbDataModes).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) }
     : options;
   const planHash = createHash("sha256").update(JSON.stringify({ items: sorted, options: hashedOptions })).digest("hex").slice(0, 32);
-  return { sourceKind: options.sourceKind, mode: options.mode ?? "copy", items, totals, warnings: fleet.warnings, ...(fleet.scopedWarnings?.length ? { scopedWarnings: fleet.scopedWarnings } : {}), planHash };
+  return { sourceKind: options.sourceKind, mode: options.mode ?? "copy", items, totals, ...(fleet.notMoved?.length ? { notMoved: fleet.notMoved } : {}), warnings: fleet.warnings, ...(fleet.scopedWarnings?.length ? { scopedWarnings: fleet.scopedWarnings } : {}), planHash };
 }
 
 /**
@@ -424,7 +424,7 @@ export function analyzeService(svc: ForeignService): ServiceAnalysis {
     risks.push({ level: "warn", code: "service.volume.hostbind", message: `host folder bind(s) are carried as named volume(s) (${names(hostBinds.map((v) => v.key))}); the host folder itself is not mounted on the target` });
   }
   const copyVols = r.volumes.filter((v) => v.policy === "copy");
-  if (copyVols.length) {
+  if (copyVols.length && !svc.composeSource) {
     risks.push({ level: "warn", code: "service.volume.size-unknown", message: `the size of ${names(copyVols.map((v) => v.key))} is not measured at plan time; a volume over the hub-staging cap is copied by hand` });
   }
   if (r.floating.length) {
@@ -447,7 +447,7 @@ export function analyzeService(svc: ForeignService): ServiceAnalysis {
   if (r.domains.length === 0 && !r.hold) {
     risks.push({ level: "warn", code: "service.reach", message: "no domain is mapped: other apps keep reaching it by its old internal host until they are repointed (the app joins a private network instead of a public domain)" });
   }
-  if (r.dropped.some((d) => d.field.endsWith(".container_name"))) {
+  if (r.dropped.some((d) => d.level === "warn" && d.field.endsWith(".container_name"))) {
     risks.push({ level: "warn", code: "service.container-name", message: "container names are not carried; the compose service key is the DNS name inside the app" });
   }
   if (r.unverifiedKeys.length) {

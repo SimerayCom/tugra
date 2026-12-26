@@ -3,6 +3,7 @@ import { CoolifySource } from "./coolify.source";
 import { DokploySource } from "./dokploy.source";
 import { CaproverSource } from "./caprover.source";
 import { AgentCoolifySource } from "./agent-coolify.source";
+import { PortainerSource } from "./portainer.source";
 
 describe("ImportSourceFactory", () => {
   const makeFactory = () => {
@@ -55,6 +56,17 @@ describe("ImportSourceFactory", () => {
     it("labels the kind", () => {
       expect(build().factory.label("caprover")).toBe("CapRover");
     });
+  });
+
+  it("builds a PortainerSource over a client wired with the baseUrl + access token, and keeps the token as typed", async () => {
+    const create = jest.fn(() => ({ get: jest.fn(), getBytes: jest.fn() }));
+    const factory = new ImportSourceFactory({ create: jest.fn() } as never, { create: jest.fn() } as never, undefined, undefined, undefined, { create } as never);
+    const src = factory.create("portainer", "https://portainer.example.com:9443", "ptr_x");
+    expect(src).toBeInstanceOf(PortainerSource);
+    expect(src.kind).toBe("portainer");
+    expect(create).toHaveBeenCalledWith("https://portainer.example.com:9443", "ptr_x");
+    expect(factory.label("portainer")).toBe("Portainer");
+    await expect(factory.credential("portainer", "https://portainer.example.com", "ptr_x")).resolves.toBe("ptr_x");
   });
 
   it("builds the agent source for an agent session: a CoolifySource over the agent read, no HTTP client, no token", () => {

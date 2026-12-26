@@ -11,11 +11,13 @@ import { DokploySource } from "./dokploy.source";
 import { DokployClientFactory } from "./dokploy-client.factory";
 import { CaproverSource } from "./caprover.source";
 import { CaproverClientFactory } from "./caprover-client.factory";
+import { PortainerSource } from "./portainer.source";
+import { PortainerClientFactory } from "./portainer-client.factory";
 import type { ImportSource } from "../import-source";
 import type { RemoteSourceKind } from "../dto";
 
 /**
- * Builds a remote {@link ImportSource} (Coolify, Dokploy, CapRover) for a given source kind.
+ * Builds a remote {@link ImportSource} (Coolify, Dokploy, CapRover, Portainer) for a given source kind.
  * The ONE place that knows which adapter + HTTP client a remote kind uses, so the importer service and the
  * apply executor stay source-agnostic (they switch on the session's `sourceKind`, never on a concrete class).
  *
@@ -36,6 +38,7 @@ export class ImportSourceFactory {
     @Optional() private readonly agentSecrets?: AgentSecretsAdapter,
     // Last, with a default: the CapRover clients (a spec that builds the factory without them gets the live ones, which no spec calls).
     private readonly caproverClients: CaproverClientFactory = new CaproverClientFactory(),
+    private readonly portainerClients: PortainerClientFactory = new PortainerClientFactory(),
   ) {}
 
   /**
@@ -78,6 +81,8 @@ export class ImportSourceFactory {
         return new DokploySource(this.dokployClients.create(baseUrl, token));
       case "caprover":
         return new CaproverSource(this.caproverClients.create(baseUrl, token));
+      case "portainer":
+        return new PortainerSource(this.portainerClients.create(baseUrl, token));
       default: {
         // Exhaustiveness: when a new RemoteSourceKind is added without a case here, this line fails to
         // compile — the compiler is the reminder to register the adapter.
@@ -96,6 +101,8 @@ export class ImportSourceFactory {
         return "Dokploy";
       case "caprover":
         return "CapRover";
+      case "portainer":
+        return "Portainer";
       default:
         return String(kind);
     }

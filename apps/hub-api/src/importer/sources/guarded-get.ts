@@ -40,11 +40,12 @@ export interface ErrorHintContext {
 export interface RawGetResponse {
   status: number;
   retryAfter?: string | null;
+  headers?: Record<string, string | string[] | undefined>;
   body: Buffer;
 }
-/** `method`/`body` are only set by {@link GuardedHttpGet.postJson} (a source whose login is a POST, e.g. Beszel). */
+/** `method`/`body` are only set by {@link GuardedHttpGet.postJson} (a source whose login is a POST, e.g. Beszel) and {@link GuardedHttpGet.header}. */
 export interface RawRequestInit {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "HEAD";
   body?: string;
 }
 export type RawTransport = (url: URL, headers: Record<string, string>, init?: RawRequestInit) => Promise<RawGetResponse>;
@@ -90,6 +91,17 @@ export class GuardedHttpGet {
     });
   }
 
+  /** The same guarded GET for an endpoint that answers BYTES (a one-file tar archive). The size cap of the transport applies. */
+  getBytes(path: string): Promise<Buffer> {
+    return this.fetchRaw(path, "*/*");
+  }
+
+  /** One response header of a guarded HEAD; undefined when the answer has none. */
+  async header(path: string, name: string): Promise<string | undefined> {
+    const v = (await this.fetchResponse(path, "*/*", { method: "HEAD" })).headers?.[name.toLowerCase()];
+    return typeof v === "string" ? v : undefined;
+  }
+
   /** The values that must never appear in an error: the configured credentials (each header value, minus the Accept header). */
   private secrets(): string[] {
     return Object.entries(this.cfg.headers())
@@ -110,6 +122,14 @@ export class GuardedHttpGet {
   }
 
   private async fetchBody<T>(path: string, accept: string, parse: (body: string) => T, init?: RawRequestInit): Promise<T> {
+    return parse((await this.fetchRaw(path, accept, init)).toString("utf8"));
+  }
+
+  private async fetchRaw(path: string, accept: string, init?: RawRequestInit): Promise<Buffer> {
+    return (await this.fetchResponse(path, accept, init)).body;
+  }
+
+  private async fetchResponse(path: string, accept: string, init?: RawRequestInit): Promise<RawGetResponse> {
     const label = this.cfg.label;
     const url = new URL(`${this.cfg.apiPrefix}${path}`, this.base);
     if (url.origin !== this.base.origin) throw new Error(`path escaped the ${label} base origin`); // defence-in-depth
@@ -132,7 +152,7 @@ export class GuardedHttpGet {
       const hint = this.cfg.errorHint?.(res.status, await this.hintContext(res.status, message)) ?? "";
       throw new Error(`${label} API error ${res.status}${message ? `: "${message}"` : ""}${hint}`);
     }
-    return parse(res.body.toString("utf8"));
+    return res;
   }
 }
 
@@ -176,7 +196,7 @@ function guardedRequest(label: string): RawTransport {
           });
           res.on("aborted", () => done(() => reject(new Error(`${label} response was truncated`))));
           const ra = retryAfterHeader(res.headers);
-          res.on("end", () => done(() => resolve({ status, retryAfter: ra, body: Buffer.concat(chunks) })));
+          res.on("end", () => done(() => resolve({ status, retryAfter: ra, headers: res.headers, body: Buffer.concat(chunks) })));
         },
       );
       // Hard overall deadline — set AFTER req exists so a synchronous throw from doRequest can never leave an

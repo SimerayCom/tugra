@@ -1,4 +1,5 @@
 import { isReservedName } from "../deploy/reserved-names";
+import type { Reasoned } from "./reason";
 import { parse, stringify } from "yaml";
 import { assertSafeCompose, isSensitivePath } from "../deploy/compose-safety";
 import { validateConfigMountTarget } from "../templates/template-manifest";
@@ -74,7 +75,7 @@ export interface ServiceTransformResult {
   configMounts: Array<{ serviceName: string; target: string; content: string; mode?: string }>;
   volumes: ServiceVolume[];
   /** What was not carried as-is. Field names + FIXED reasons only (a field is `<service>.<key>` or `volume:<key>`). */
-  dropped: Array<{ field: string; reason: string; level: "warn" | "info" }>;
+  dropped: Array<{ field: string; level: "warn" | "info" } & Reasoned>;
   /** Services whose proxy labels limit who can open them (a password, an IP list, a login): none of it is carried. */
   gated: string[];
   /** Apply time only: referenced keys with no value in the bundle (names). */
@@ -354,6 +355,7 @@ export function transformServiceCompose(input: ServiceTransformInput): ServiceTr
 
   const dropped: ServiceTransformResult["dropped"] = [];
   const gated: string[] = [];
+  dropped.push(...(svc.notes ?? []));
   const note = (field: string, reason: string, level: "warn" | "info" = "info") => {
     if (!dropped.some((d) => d.field === field && d.reason === reason)) dropped.push({ field, reason, level });
   };
@@ -380,7 +382,7 @@ export function transformServiceCompose(input: ServiceTransformInput): ServiceTr
     const labelGated = def.labels !== undefined && stripLabels(name, def, "labels", middlewares, login, note);
     const deployGated = isObj(def.deploy) && def.deploy.labels !== undefined && stripLabels(name, def.deploy, "deploy.labels", middlewares, login, note);
     if (labelGated || deployGated) gated.push(name);
-    if ("ports" in def) {
+    if ("ports" in def && !svc.keepPorts) {
       delete def.ports;
       note(`${name}.ports`, "published ports are not carried; use service domains", "warn");
     }
@@ -432,7 +434,8 @@ export function transformServiceCompose(input: ServiceTransformInput): ServiceTr
   const env: Record<string, string> = Object.create(null);
   const domainHints: Array<{ service: string; port: number }> = [];
   const hoistConflicts = new Set<string>();
-  for (const name of survivorNames) processEnvironment(name, services[name], env, domainHints, hoistConflicts, note);
+  const reserved = new Set(svc.envNames ?? []);
+  for (const name of survivorNames) processEnvironment(name, services[name], env, reserved, domainHints, hoistConflicts, note);
 
   // Effective routing rows for KEPT members (after hostnameMap, or the operator's own rows).
   const domains = effectiveDomains(svc, new Set(survivorNames), domainHints, choice);
@@ -638,6 +641,7 @@ function processEnvironment(
   service: string,
   def: Record<string, unknown>,
   env: Record<string, string>,
+  reserved: ReadonlySet<string>,
   hints: Array<{ service: string; port: number }>,
   hoistConflicts: Set<string>,
   note: Note,
@@ -653,8 +657,9 @@ function processEnvironment(
     if (typeof value === "string" && value !== "" && !value.includes("$") && SECRET_KEY_RE.test(key) && ENV_NAME_RE.test(key)) {
       // Literal-secret hoist: the secret moves to the app env, the compose keeps only a reference.
       let target = key;
-      if (target in env && env[target] !== value) target = `${service.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${key}`;
-      if (!ENV_NAME_RE.test(target) || (target in env && env[target] !== value)) {
+      const clash = (n: string): boolean => reserved.has(n) || (n in env && env[n] !== value);
+      if (clash(target)) target = `${service.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${key}`;
+      if (!ENV_NAME_RE.test(target) || clash(target)) {
         hoistConflicts.add(key);
         return "keep";
       }

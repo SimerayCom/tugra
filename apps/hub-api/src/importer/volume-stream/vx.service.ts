@@ -350,6 +350,7 @@ export class VxService {
       if (t.excluded) base.reason = t.excluded.reason;
       if (t.destType === "app-volume") {
         base.appItemRef = t.appItemRef;
+        if (t.composeSource) base.composeSource = t.composeSource;
         if (t.containerPrefix) base.containerPrefix = t.containerPrefix; // the migrator finds `<prefix>-<timestamp>` as well as `<uuid>-<timestamp>`
       }
       else Object.assign(base, { databaseItemRef: t.databaseItemRef, engine: t.engine, engineVersion: t.engineVersion, sourceImage: t.sourceImage, ...(t.streamedByMigrator ? { streamedByMigrator: true } : {}) });
