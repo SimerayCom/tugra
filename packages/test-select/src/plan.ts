@@ -1,4 +1,6 @@
-import type { Config, Suite } from "./config";
+import { dirname, posix } from "node:path";
+import * as ts from "typescript";
+import { CONFIG_FILE, isCareful, type Config, type Suite } from "./config";
 import { compare, type Difference } from "./functions";
 import { hasFunctions, type Sources } from "./jest";
 import { Store, type TestRecord } from "./store";
@@ -6,6 +8,50 @@ import type { Tree } from "./tree";
 import { matches, sha } from "./util";
 
 export const RECORD_VERSION = "1";
+
+const LOCKS = ["pnpm-lock.yaml", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "bun.lock", "bun.lockb"];
+const SETTINGS = /^(?:package\.json|tsconfig[^/]*\.json|pnpm-workspace\.yaml|\.npmrc|\.yarnrc(?:\.yml)?|\.pnp\.c?js|\.nvmrc|\.node-version|\.tool-versions|\.swcrc|\.babelrc[^/]*|babel\.config\.[^/]+)$/;
+const foldersOf = (dir: string): string[] => (dir === "." ? [""] : [dir, ...foldersOf(dirname(dir))]);
+const inFolder = (tree: Tree, dir: string): string[] => tree.names(dir).filter((f) => tree.has(f));
+
+/** The folder of a package that is part of the project itself. */
+function packageDir(tree: Tree, name: string): string | null {
+  for (const f of tree.files.keys()) {
+    if (posix.basename(f) !== "package.json") continue;
+    try {
+      if ((JSON.parse(tree.text(f)) as { name?: string }).name === name) return posix.dirname(f);
+    } catch {
+      /* not a manifest */
+    }
+  }
+  return null;
+}
+
+/** Files every test of a suite depends on in any project, whether its settings name them or not. */
+export function basics(suite: Pick<Suite, "dir">, tree: Tree): string[] {
+  const out = new Set<string>();
+  const follow = (f: string, compiler = /(?:^|\/)tsconfig[^/]*\.json$/.test(f)): void => {
+    if (out.has(f) || !tree.has(f)) return;
+    out.add(f);
+    if (!compiler) return;
+    // the settings it builds on can lie in any other folder of the project, or in one of its packages; the lock file speaks for installed ones
+    const base = (ts.parseConfigFileTextToJson(f, tree.text(f)).config as { extends?: string | string[] } | undefined)?.extends;
+    for (const b of [base ?? []].flat()) {
+      const [, name, rest] = /^((?:@[^/]+\/)?[^/]+)\/?(.*)$/.exec(b) ?? [];
+      const dir = /^\./.test(b) ? posix.join(posix.dirname(f), b) : name && packageDir(tree, name) !== null ? posix.join(packageDir(tree, name)!, rest || "tsconfig.json") : null;
+      if (dir !== null) for (const end of ["", ".json"]) follow(dir + end, true);
+    }
+  };
+  for (const d of foldersOf(suite.dir)) for (const f of inFolder(tree, d)) if (SETTINGS.test(posix.basename(f)) || LOCKS.includes(posix.basename(f)) || f === CONFIG_FILE) follow(f);
+  return [...out].sort();
+}
+
+/** Why nothing recorded can speak for any test of the suite; null when there is no such reason. No setting turns this off. */
+export function doubt(suite: Pick<Suite, "dir">, tree: Tree): string | null {
+  if (tree.unseen.length) return `${tree.unseen[0]} is a Git repository of its own, and changes in it are not seen`;
+  if (!foldersOf(suite.dir).some((d) => LOCKS.some((l) => tree.has(d ? `${d}/${l}` : l)))) return "there is no lock file in Git, so a changed package would not be noticed";
+  return null;
+}
 
 /** Values every test of a suite depends on, whatever it loads. A difference in one of them runs the whole suite. */
 export function sharedInputs({ suite, tree, salt, extra = [], env = process.env }: { suite: Suite; tree: Tree; salt: string; extra?: string[]; env?: NodeJS.ProcessEnv }): Record<string, string | null> {
@@ -15,9 +61,10 @@ export function sharedInputs({ suite, tree, salt, extra = [], env = process.env 
     if (!l.length) throw new Error(`"${g}" in "everything" of suite "${suite.id}" matches no file`);
     for (const f of l) out[`file ${f}`] = tree.files.get(f)!;
   }
+  for (const f of basics(suite, tree)) out[`file ${f}`] = tree.files.get(f)!;
   for (const k of extra) out[`file ${k.slice(2)}`] = tree.value(k);
   // a value is never written down, only a salted hash that tells whether it is the same
-  for (const n of suite.env) out[`env ${n}`] = env[n] === undefined ? null : sha(`${salt}\n${env[n]}`);
+  for (const n of [...suite.env, "TZ", "LANG", "LC_ALL"]) out[`env ${n}`] = env[n] === undefined ? null : sha(`${salt}\n${env[n]}`);
   return out;
 }
 
@@ -28,6 +75,14 @@ export interface Decision {
   why: string;
 }
 
+/** The name of a shared input as a person would say it. */
+const said = (k: string): string => {
+  const [kind, ...name] = k.split(" ");
+  if (kind === "file") return `${name.join(" ")} changed, and every test depends on it`;
+  if (kind === "env") return `the variable ${name.join(" ")} has another value`;
+  return { node: "another version of Node.js", platform: "another kind of machine", recorder: "the records are of an earlier version of this tool" }[kind] ?? "the tests are compiled another way";
+};
+
 export interface PlanInput {
   config: Pick<Config, "maxAgeDays">;
   suite: Suite;
@@ -35,11 +90,13 @@ export interface PlanInput {
   sources: Sources;
   store: Pick<Store, "tests" | "sources" | "damaged">;
   shared: Record<string, string | null>;
+  /** A reason to run every test, whatever is recorded. */
+  doubt?: string | null;
   now?: number;
 }
 
 /** Decides for every test file whether a recorded pass still speaks for it. Doubt always means: run. */
-export function plan({ config, suite, tree, sources, store, shared, now = Date.now() }: PlanInput): Decision[] {
+export function plan({ config, suite, tree, sources, store, shared, doubt: why = null, now = Date.now() }: PlanInput): Decision[] {
   const differences = new Map<string, Difference | null>();
   /** How a module differs from its recorded version; null when that can only be said of the whole file. */
   const differenceOf = (path: string, was: string | null): Difference | null => {
@@ -56,7 +113,8 @@ export function plan({ config, suite, tree, sources, store, shared, now = Date.n
     for (const [key, was] of r.inputs) {
       if (tree.value(key) === was) continue;
       const path = key.slice(2);
-      const ran = key.startsWith("m:") && !matches(test, suite.careful) ? r.ran.get(path) : undefined;
+      // without the one type check, ts-jest turns a test red for a type error in a function the test never runs
+      const ran = key.startsWith("m:") && suite.types && !isCareful(test, suite) ? r.ran.get(path) : undefined;
       const d = ran && differenceOf(path, was);
       if (!d) return key.startsWith("y:") ? `the types of ${path} changed` : `${path} changed`;
       if (d.load) return `${path} changed: ${d.load}`;
@@ -65,25 +123,29 @@ export function plan({ config, suite, tree, sources, store, shared, now = Date.n
     }
     return null;
   };
-  const fresh = (date: string): boolean => now - Date.parse(date) < config.maxAgeDays * 864e5;
+  // a date that cannot be read or lies ahead (a clock that was wrong) is doubt as well: a pass is then too old, a failure recent
+  const age = (date: string): number => (now - Date.parse(date)) / 864e5;
+  const fresh = (date: string): boolean => age(date) > -1 && age(date) < config.maxAgeDays;
+  const longAgo = (date: string): boolean => age(date) >= config.maxAgeDays;
   const decide = (test: string): [run: boolean, why: string] => {
-    if (store.damaged) return [true, "the memory is damaged"];
+    if (why) return [true, why];
+    if (store.damaged) return [true, "the memory of earlier runs is damaged"];
     const r = store.tests.get(test);
-    if (!r) return [true, "no record"];
-    if (r.status !== "passed") return [true, `${r.status} last time`];
-    if (r.unstable && fresh(r.unstable)) return [true, "it was unstable lately"];
+    if (!r) return [true, "it has no recorded run yet"];
+    if (r.status !== "passed") return [true, "it failed last time"];
+    if (r.unstable && !longAgo(r.unstable)) return [true, "it failed and passed on the same files lately"];
     if (r.opaque) return [true, r.opaque];
-    if (!fresh(r.at)) return [true, "the record is too old"];
+    if (!fresh(r.at)) return [true, `its last run is more than ${config.maxAgeDays} days old`];
     const other = [...new Set([...Object.keys(r.shared), ...Object.keys(shared)])].find((k) => (r.shared[k] ?? null) !== (shared[k] ?? null));
-    if (other) return [true, `${other} changed`];
-    const why = touches(test, r);
-    return why ? [true, why] : [false, `passed at ${r.commit?.slice(0, 9) ?? r.at}`];
+    if (other) return [true, said(other)];
+    const touched = touches(test, r);
+    return touched ? [true, touched] : [false, `passed at ${r.commit?.slice(0, 9) ?? r.at}`];
   };
   return [...tree.files.keys()]
     .filter((f) => matches(f, suite.tests))
     .sort()
     .map((test) => {
-      const [run, why] = decide(test);
-      return { test, run, why };
+      const [run, reason] = decide(test);
+      return { test, run, why: reason };
     });
 }

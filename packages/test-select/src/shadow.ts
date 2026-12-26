@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config, Suite } from "./config";
 import { cleanEnv, configFiles, hasFunctions, runJest, Sources, type Result } from "./jest";
-import { plan, sharedInputs, type Decision } from "./plan";
+import { doubt, plan, sharedInputs, type Decision } from "./plan";
 import { Store } from "./store";
 import { Tree } from "./tree";
 
@@ -37,6 +37,8 @@ const git = (root: string, ...a: string[]): string | null => {
   }
 };
 
+export const firstLine = (e: unknown): string => String((e as Error)?.message ?? e).split("\n")[0] || "an error without a message";
+
 export interface Prepared {
   tree: Tree;
   sources: Sources;
@@ -44,12 +46,23 @@ export interface Prepared {
   shared: Record<string, string | null>;
   decisions: Decision[];
 }
-export function prepare(root: string, config: Config, suite: Suite, memory: string): Prepared {
-  const tree = Tree.read(root);
+/** Decides for every test of a suite. Whatever keeps it from deciding is a reason to run them all, not an error. */
+export function prepare(root: string, config: Config, suite: Suite, memory: string, tree = Tree.read(root)): Prepared {
   const sources = new Sources(tree);
   const store = Store.open(memory, suite.id);
-  const shared = sharedInputs({ suite, tree, salt: store.salt, extra: configFiles(root, suite, tree) });
-  return { tree, sources, store, shared, decisions: plan({ config, suite, tree, sources, store, shared }) };
+  let shared: Prepared["shared"] = {};
+  let why = doubt(suite, tree);
+  try {
+    shared = sharedInputs({ suite, tree, salt: store.salt, extra: configFiles(root, suite, tree) });
+  } catch (e) {
+    why ??= firstLine(e);
+  }
+  const all = (reason: string): Decision[] => plan({ config, suite, tree, sources, store, shared, doubt: reason });
+  try {
+    return { tree, sources, store, shared, decisions: why === null ? plan({ config, suite, tree, sources, store, shared }) : all(why) };
+  } catch (e) {
+    return { tree, sources, store, shared, decisions: all(`the comparison failed: ${firstLine(e)}`) };
+  }
 }
 
 /** Processor time of the tests, or their elapsed time when not every one of them has it. */

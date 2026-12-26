@@ -14,7 +14,13 @@ export function toInputs(use: Iterable<string>, tree: Tree, config: Pick<Config,
   // a file Git ignores is compared on disk, unless it was made or changed while the tests ran: then nobody knows what the test saw
   const unlisted = (p: string): void => {
     const st = lstatSync(join(root, p), { throwIfNoEntry: false });
-    if (st && Math.max(st.ctimeMs, st.mtimeMs) >= since) opaque ??= `${p} was written during the run`;
+    if (!st) return;
+    if (Math.max(st.ctimeMs, st.mtimeMs) >= since) opaque ??= `${p} was written during the run`;
+    if (/(^|\/)\.env[^/]*$/.test(p)) return;
+    // something built, by a rule nobody told us: it is out of date as soon as anything in its package changes, built again or not
+    let d = around(p);
+    while (d && !tree.has(`${d}/package.json`)) d = around(d);
+    keys.add(`s:${d || (tree.has("package.json") ? "" : p.split("/")[0])}`);
   };
   // a file with the same name and another ending, or a folder's index file, could be found in place of this one
   const shadows = (p: string): void => {

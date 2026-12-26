@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { types } from "node:util";
 import type { Config, Suite } from "./config";
 import { compile, parse, Places, summarize, type Summary } from "./functions";
 import { toInputs } from "./inputs";
@@ -104,25 +105,63 @@ export async function runJest(o: RunOptions): Promise<Map<string, Result>> {
   return out;
 }
 
+const jestBin = (dir: string): string => {
+  try {
+    return join(dirname(createRequire(join(dir, "package.json")).resolve("jest/package.json")), "bin", "jest.js");
+  } catch {
+    throw new Error("Jest is not installed here; install the packages of the project first");
+  }
+};
+
+/** The project's own settings with what the caller changes in them. `rootDir` stays what it is without us: the folder of the settings file. */
+function writeSettings(file: string, root: string, suite: Suite, change: string): void {
+  const at = join(root, suite.dir, suite.config);
+  writeFileSync(
+    file,
+    `const path = require("node:path");
+module.exports = async () => {
+  let c = require(${JSON.stringify(at)});
+  ${basename(at) === "package.json" ? "c = c.jest || {};" : "c = c.default || c;"}
+  if (typeof c === "function") c = await c();
+  if (c.projects || c.runtime) throw new Error("projects and runtime are not supported");
+  c = { ...c, rootDir: path.resolve(${JSON.stringify(dirname(at))}, c.rootDir || ".") };
+  ${change}
+  return c;
+};
+`,
+  );
+}
+
+/** The test files Jest itself finds with the settings of a suite. */
+export function listTests(root: string, suite: Suite): string[] {
+  const dir = join(root, suite.dir);
+  const work = mkdtempSync(join(tmpdir(), "test-select-"));
+  try {
+    const file = join(work, "jest.config.js");
+    writeSettings(file, root, suite, "");
+    const r = spawnSync(process.execPath, [jestBin(dir), "--config", file, "--listTests", "--json"], { cwd: dir, env: cleanEnv(suite), encoding: "utf8", maxBuffer: 1 << 28 });
+    const line = (r.stdout ?? "").split("\n").reverse().find((l) => l.startsWith("["));
+    if (r.status !== 0 || line === undefined) throw new Error(`Jest could not list its tests: ${lastLine(r.stderr || r.error?.message || "")}`);
+    return (JSON.parse(line) as string[]).map((t) => relative(root, t)).filter((t) => !t.startsWith("..")).sort();
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+/** The one line of an error output that says what is wrong. */
+const lastLine = (text: string): string => {
+  const l = text.split("\n").map((x) => x.trim()).filter(Boolean);
+  return l.find((x) => /error/i.test(x)) ?? l[0] ?? "it said nothing";
+};
+
 async function batch({ root, config, suite, tree, sources, tests, workers }: RunOptions, typesOnce: boolean): Promise<Map<string, Result>> {
   const dir = join(root, suite.dir);
   const work = mkdtempSync(join(tmpdir(), "test-select-"));
   try {
     for (const d of ["records", "code"]) mkdirSync(join(work, d));
     const file = join(work, "jest.config.js");
-    writeFileSync(
-      file,
-      `const path = require("node:path");
-module.exports = async () => {
-  let c = require(${JSON.stringify(join(dir, suite.config))});
-  if (typeof c === "function") c = await c();
-  if (c.projects || c.runtime) throw new Error("projects and runtime are not supported");
-  ${typesOnce ? 'c = { ...c, preset: undefined, transform: { "^.+\\\\.tsx?$": ["ts-jest", { isolatedModules: true, diagnostics: false }] } };' : ""}
-  return { ...c, rootDir: path.resolve(${JSON.stringify(dir)}, c.rootDir || "."), runtime: ${JSON.stringify(join(__dirname, "jest-runtime.js"))} };
-};
-`,
-    );
-    const bin = join(dirname(createRequire(join(dir, "package.json")).resolve("jest/package.json")), "bin", "jest.js");
+    const once = 'c = { ...c, preset: undefined, transform: { "^.+\\\\.tsx?$": ["ts-jest", { isolatedModules: true, diagnostics: false }] } };';
+    writeSettings(file, root, suite, `${typesOnce ? once : ""} c.runtime = ${JSON.stringify(join(__dirname, "jest-runtime.js"))};`);
+    const bin = jestBin(dir);
     const json = join(work, "result.json");
     const started = Date.now();
     let log = "";
@@ -186,13 +225,31 @@ module.exports = async () => {
 
 /** Project files the Jest config names besides the tests: they run outside every test, so a change to one concerns all of them. */
 export function configFiles(root: string, suite: Suite, tree: Tree): string[] {
-  const dir = join(root, suite.dir);
-  const c = createRequire(join(dir, "package.json"))(join(dir, suite.config)) as Record<string, unknown>;
-  if (typeof c === "function") return [`f:${relative(root, join(dir, suite.config))}`];
+  const at = join(root, suite.dir, suite.config);
+  const own = relative(root, at);
+  if (!/\.(?:c?js|json)$/.test(at)) throw new Error(`${own} cannot be read; .js, .cjs and .json can`);
+  const load = createRequire(at);
+  const read = load(at) as Record<string, unknown>;
+  if (types.isModuleNamespaceObject(read)) throw new Error(`${own} is an ES module, so the files it builds on are not known`);
+  const c = (basename(at) === "package.json" ? (read.jest ?? {}) : (read.default ?? read)) as Record<string, unknown>;
+  if (typeof c === "function") throw new Error(`${own} works its settings out while it runs, so what they rest on is not known`);
+  for (const k of ["projects", "runtime"]) if (c[k]) throw new Error(`${own} uses "${k}", which is not supported`);
+  const dir = dirname(at);
   const base = join(dir, (c.rootDir as string | undefined) ?? ".");
   const first = (x: unknown): unknown => (Array.isArray(x) ? x[0] : x);
   const named = [c.testEnvironment, c.globalSetup, c.globalTeardown, c.resolver, c.runner, c.testRunner, c.testSequencer, c.snapshotResolver, c.preset, ...Object.values((c.transform as object | undefined) ?? {}).map(first), ...((c.reporters as unknown[] | undefined) ?? []).map(first)];
-  const keys = [`f:${relative(root, join(dir, suite.config))}`];
+  const keys = [`f:${own}`];
+  // the project files it is put together from
+  const from = new Set<string>();
+  const follow = (m: NodeJS.Module | undefined): void => {
+    for (const c of m?.children ?? []) {
+      if (from.has(c.filename) || relative(root, c.filename).startsWith("..") || /[\\/]node_modules[\\/]/.test(c.filename)) continue;
+      from.add(c.filename);
+      keys.push(`f:${relative(root, c.filename)}`);
+      follow(c);
+    }
+  };
+  follow(load.cache[load.resolve(at)]);
   for (const n of named) {
     if (typeof n !== "string" || !/^(?:[./]|<rootDir>)/.test(n)) continue;
     const at = n.replace("<rootDir>", base);

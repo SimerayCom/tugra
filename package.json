@@ -11,6 +11,7 @@
     "build": "turbo run build",
     "lint": "turbo run lint",
     "test": "turbo run test",
+    "test:affected": "pnpm --silent --filter @tugra/test-select build && node packages/test-select/dist/cli.js affected",
     "db:generate": "pnpm --filter @tugra/hub-api exec prisma generate",
     "db:migrate": "pnpm --filter @tugra/hub-api exec prisma migrate dev"
   },

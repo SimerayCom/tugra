@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import { matches } from "./util";
 
 export const CONFIG_FILE = "test-select.json";
 
@@ -10,11 +11,11 @@ export interface Suite {
   /** Jest config, relative to `dir`. */
   config: string;
   tests: string[];
-  /** Tests about security, access and data loss: never narrowed below "a file it used has changed". */
+  /** More tests about security, access and data loss than their names tell (see isCareful). */
   careful: string[];
-  /** A change to one of these files runs the whole suite. */
+  /** A change to one of these files runs the whole suite. Lock files, manifests and compiler settings count without being named. */
   everything: string[];
-  /** The one type check that replaces the check ts-jest makes again for every test file. */
+  /** The one type check that replaces the check ts-jest makes again for every test file. Without it no test is narrowed down to functions. */
   types?: { run: string; dir: string };
   /** Tests that need the compiler's type information, run with the project's own transform. */
   ownTransform: string[];
@@ -29,6 +30,12 @@ export interface Config {
   /** A recorded pass is not trusted for longer than this. */
   maxAgeDays: number;
 }
+
+/** The longest a recorded pass may be trusted. The project can ask for less, never for more. */
+export const MAX_AGE_DAYS = 30;
+const CAREFUL = /safety|tenant|isolation|permission|authz|auth|rbac|scope|secret|fence|security|escape|session|token|guard|access|policy|backup|restore|snapshot|volume|retention|purge|trash|cleanup|prune|freeze|rollback|migrat|data-seed|dump|pitr/i;
+/** Tests about security, access and data loss are never narrowed below "a file it used has changed". The project can add to them, not take away. */
+export const isCareful = (test: string, suite: Pick<Suite, "careful">): boolean => CAREFUL.test(test.slice(test.lastIndexOf("/") + 1)) || matches(test, suite.careful);
 
 const SUITE_KEYS = ["id", "dir", "config", "tests", "careful", "everything", "types", "ownTransform", "env"];
 
@@ -52,7 +59,7 @@ export function parseConfig(text: string): Config {
   });
   const derived = ((raw.derived as { output: string; source: string }[] | undefined) ?? []).map((d) => ({ output: new RegExp(d.output), source: d.source }));
   const maxAgeDays = (raw.maxAgeDays as number | undefined) ?? 14;
-  if (!(maxAgeDays > 0)) bad("maxAgeDays");
+  if (!(maxAgeDays > 0 && maxAgeDays <= MAX_AGE_DAYS)) bad(`maxAgeDays must be above 0 and at most ${MAX_AGE_DAYS}`);
   return { suites: list, derived, maxAgeDays };
 }
 export const loadConfig = (root: string): Config => parseConfig(readFileSync(join(root, CONFIG_FILE), "utf8"));

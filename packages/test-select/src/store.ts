@@ -33,6 +33,12 @@ interface Body {
 
 /** The memory of one suite: one compressed file. A damaged one counts as empty, so everything runs. */
 export class Store {
+  /** When the newest record was made, and on which commit. */
+  get last(): Pick<TestRecord, "at" | "commit"> | null {
+    let l: TestRecord | null = null;
+    for (const r of this.tests.values()) if (!l || r.at > l.at) l = r;
+    return l && { at: l.at, commit: l.commit };
+  }
   readonly tests = new Map<string, TestRecord>();
   /** The recorded versions of source files, by path and content. */
   readonly sources = new Map<string, Summary>();

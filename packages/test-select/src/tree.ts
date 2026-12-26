@@ -10,6 +10,8 @@ const parent = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf("/"))
 export class Tree {
   private readonly children = new Map<string, Set<string>>([["", new Set()]]);
   private readonly memo = new Map<string, string | null>();
+  /** Repositories inside this one: Git lists the folder and nothing in it, so a change there would not be seen. */
+  readonly unseen: string[] = [];
 
   /** `read` gives the text of a listed file. `disk` is the folder that also holds what Git ignores, when there is one. */
   constructor(readonly files: ReadonlyMap<string, string>, private readonly read: (path: string) => string, private readonly disk?: string) {
@@ -27,13 +29,17 @@ export class Tree {
   static read(root: string): Tree {
     const ls = (...a: string[]): string[] => execFileSync("git", ["-C", root, "ls-files", "-z", ...a], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
     const files = new Map<string, string>();
+    const unseen: string[] = [];
     for (const f of new Set([...ls("-c"), ...ls("-o", "--exclude-standard")].sort())) {
       const at = join(root, f);
       const st = lstatSync(at, { throwIfNoEntry: false });
       if (st?.isSymbolicLink()) files.set(f, sha(`link:${readlinkSync(at)}\n${existsSync(at) && statSync(at).isFile() ? sha(readFileSync(at)) : ""}`));
       else if (st?.isFile()) files.set(f, sha(Buffer.concat([Buffer.from(st.mode & 0o111 ? "x:" : "f:"), readFileSync(at)])));
+      else if (st?.isDirectory()) unseen.push(f.replace(/\/$/, ""));
     }
-    return new Tree(files, (p) => readFileSync(join(root, p), "utf8"), root);
+    const tree = new Tree(files, (p) => readFileSync(join(root, p), "utf8"), root);
+    tree.unseen.push(...unseen);
+    return tree;
   }
 
   has(path: string): boolean {
@@ -44,6 +50,10 @@ export class Tree {
   }
   text(path: string): string {
     return this.read(path);
+  }
+  /** Files and folders right in a folder; "" is the project itself. */
+  names(dir: string): string[] {
+    return [...(this.children.get(dir) ?? [])];
   }
   under(dir: string): string[] {
     const out: string[] = [];

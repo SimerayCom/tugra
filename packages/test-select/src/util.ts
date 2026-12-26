@@ -32,4 +32,10 @@ export function toRegExp(glob: string): RegExp {
   globs.set(glob, re);
   return re;
 }
-export const matches = (path: string, list: readonly string[]): boolean => list.some((g) => toRegExp(g).test(path));
+const lists = new WeakMap<readonly string[], { names: Set<string>; globs: RegExp[] }>();
+/** A list can name thousands of files one by one, so plain names are looked up and only real patterns are tried. */
+export function matches(path: string, list: readonly string[]): boolean {
+  let l = lists.get(list);
+  if (!l) lists.set(list, (l = { names: new Set(list), globs: list.filter((g) => /[*?{]/.test(g)).map(toRegExp) }));
+  return l.names.has(path) || l.globs.some((g) => g.test(path));
+}

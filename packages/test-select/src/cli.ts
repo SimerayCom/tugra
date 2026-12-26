@@ -1,67 +1,98 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { loadConfig } from "./config";
-import { costs, prepare, readHistory, shadow, streakOf } from "./shadow";
+import { affected, render } from "./affected";
+import { describeProject } from "./detect";
+import { firstLine, readHistory, shadow, streakOf } from "./shadow";
+import { Tree } from "./tree";
+import { sha } from "./util";
 
-const HELP = `test-select <command> [--suite <id>] [--memory <folder>] [--json]
+const HELP = `test-select <command> [options]
 
-  plan     say which test files a change can affect, and why; runs nothing
-  shadow   run every test, and say what the selection would have run and missed
-  report   sum up the shadow runs so far
+  affected   say which test files your changes can affect, and why; runs no test
+  shadow     run every test, remember what each one used, and say what the selection would have missed
+  report     sum up the shadow runs so far
 
-  --suite    one suite of test-select.json (default: all)
-  --memory   where records are kept (default: node_modules/.cache/test-select)
-  --workers  Jest workers for shadow
-  --json     one JSON line per suite
+  --suite <id>       only this suite
+  --memory <folder>  where the records are kept
+  --workers <n>      Jest workers for shadow
+  --full             list every test file, however many there are
+  --json             the answer for a program
 
-No command leaves a test out.
+Whatever cannot be told for sure counts as affected. There is no option that changes this.
+Nothing leaves this machine. No command leaves a test out: which ones to run is up to you.
 `;
-const percent = (v: number): string => `${(100 * v).toFixed(1)}%`;
+const COMMANDS = ["affected", "shadow", "report"];
+/** An error that is about how the command was called, not about the project. */
+class Usage extends Error {}
+
+function projectRoot(): string {
+  try {
+    return realpathSync(execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim());
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new Error("Git was not found; it is needed to know the files of the project");
+    throw new Error(`${process.cwd()} is not in a Git repository; the files of a project are known from Git`);
+  }
+}
+/** Beside the installed packages, which Git ignores; for a project without them in the user's own cache, never among its files. */
+function defaultMemory(root: string): string {
+  if (existsSync(join(root, "node_modules"))) return join(root, "node_modules/.cache/test-select");
+  return join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "test-select", sha(root));
+}
+
+function options() {
+  try {
+    const { values, positionals } = parseArgs({
+      allowPositionals: true,
+      options: { suite: { type: "string" }, memory: { type: "string" }, workers: { type: "string" }, full: { type: "boolean" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" } },
+    });
+    if (values.help) return null;
+    if (positionals.length !== 1) throw new Usage(positionals.length ? "one command at a time" : "a command is missing");
+    if (!COMMANDS.includes(positionals[0])) throw new Usage(`there is no command "${positionals[0]}"`);
+    const workers = values.workers === undefined ? undefined : Number(values.workers);
+    if (workers !== undefined && !(Number.isInteger(workers) && workers > 0)) throw new Usage("--workers takes a whole number above 0");
+    return { ...values, command: positionals[0], workers };
+  } catch (e) {
+    throw e instanceof Usage ? e : new Usage(firstLine(e));
+  }
+}
+const say = (line: string): void => void process.stdout.write(line + "\n");
 
 async function main(): Promise<number> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { suite: { type: "string" }, memory: { type: "string" }, workers: { type: "string" }, json: { type: "boolean" }, help: { type: "boolean" } } });
-  const [command] = positionals;
-  if (values.help || positionals.length !== 1 || !["plan", "shadow", "report"].includes(command)) {
+  const o = options();
+  if (!o) {
     process.stdout.write(HELP);
-    return values.help ? 0 : 2;
+    return 0;
   }
-  const root = realpathSync(execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim());
-  const config = loadConfig(root);
-  const memory = resolve(values.memory ?? join(root, "node_modules/.cache/test-select"));
-  const suites = config.suites.filter((s) => !values.suite || s.id === values.suite);
-  if (!suites.length) throw new Error(`there is no suite "${values.suite}"`);
-  const workers = values.workers === undefined ? undefined : Number(values.workers);
-  if (workers !== undefined && !(Number.isInteger(workers) && workers > 0)) throw new Error("--workers takes a whole number above 0");
-  const say = (line: string): void => void process.stdout.write(line + "\n");
+  const root = projectRoot();
+  const memory = resolve(o.memory ?? defaultMemory(root));
+  if (o.command === "affected") {
+    const answer = affected(root, memory, o.suite);
+    say(o.json ? JSON.stringify(answer) : render(answer, { full: o.full }));
+    return 0;
+  }
+  const { config, others } = describeProject(root, Tree.read(root));
+  const suites = config.suites.filter((s) => !o.suite || s.id === o.suite);
+  if (!suites.length) throw new Error(o.suite ? `there is no suite "${o.suite}"; there is ${config.suites.map((s) => s.id).join(", ") || "none"}` : `no Jest tests were found${others.length ? `; ${others[0].dir}: ${others[0].why}` : ""}`);
   let exit = 0;
   for (const suite of suites) {
-    if (command === "plan") {
-      const { decisions, store } = prepare(root, config, suite, memory);
-      const run = decisions.filter((d) => d.run);
-      if (values.json) say(JSON.stringify({ suite: suite.id, tests: decisions.length, types: suite.types?.run ?? null, run }));
-      else {
-        for (const d of run) say(`${d.test}  (${d.why})`);
-        const { of } = costs(store.tests);
-        const full = of(store.tests.keys());
-        say(`${suite.id}: ${run.length} of ${decisions.length} test files${full ? `, ${percent(of(run.map((d) => d.test)) / full)} of the last full run` : ""}${suite.types ? `; and always: ${suite.types.run}` : ""}`);
-      }
-    } else if (command === "shadow") {
-      const r = await shadow({ root, config, suite, memory, workers, log: values.json ? undefined : say });
-      if (values.json) say(JSON.stringify(r));
+    if (o.command === "shadow") {
+      const r = await shadow({ root, config, suite, memory, workers: o.workers, log: o.json ? undefined : say });
+      if (o.json) say(JSON.stringify(r));
       else {
         for (const t of r.red) say(`red: ${t}${r.unstable.includes(t) ? " (green when run again)" : ""}`);
         for (const m of r.missed) say(`MISSED: ${m.test} (${m.why})\n  ${m.failures.join("\n  ")}`);
-        say(`${r.suite}: would have run ${r.selected} of ${r.tests} test files, ${percent(r.share)} of the ${r.measure === "cpu" ? "processor time" : "time"}; missed ${r.missed.length}; ${r.neverLeftOut} can never be left out`);
+        say(`${r.suite}: would have run ${r.selected} of ${r.tests} test files, ${(100 * r.share).toFixed(1)}% of the ${r.measure === "cpu" ? "processor time" : "time"}; missed ${r.missed.length}; ${r.neverLeftOut} can never be left out`);
         if (r.types && !r.types.ok) say(`${r.suite}: the type check failed`);
       }
       // a full run answers for its tests, with or without a selection beside it
       if (r.red.length || r.missed.length || r.types?.ok === false) exit = 1;
     } else {
       const s = streakOf(readHistory(memory, suite.id));
-      if (values.json) say(JSON.stringify({ suite: suite.id, ...s }));
+      if (o.json) say(JSON.stringify({ suite: suite.id, ...s }));
       else say(`${suite.id}: ${s.clean} full runs in a row missed nothing, with ${s.leftOut} test files left out in them; ${s.missed} missed in all ${s.runs} runs`);
     }
   }
@@ -72,6 +103,7 @@ main().then(
   (code) => (process.exitCode = code),
   (e: Error) => {
     process.stderr.write(`test-select: ${e.message}\n`);
+    process.stderr.write(e instanceof Usage ? `\n${HELP}` : process.argv.includes("affected") ? "Nothing was compared, so run all your tests.\n" : "");
     process.exitCode = 2;
   },
 );

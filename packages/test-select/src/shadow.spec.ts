@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import type { Answer } from "./affected";
 import type { ShadowReport } from "./shadow";
 
 const CLI = resolve(__dirname, "../dist/cli.js");
@@ -13,12 +14,13 @@ const put = (files: Record<string, string>): void => {
     writeFileSync(join(root, f), text);
   }
 };
-const cli = (...a: string[]) => {
-  const r = spawnSync(process.execPath, [CLI, ...a, "--json", "--memory", join(root, "node_modules/.memory")], { cwd: root, encoding: "utf8" });
+const raw = (...a: string[]) => spawnSync(process.execPath, [CLI, ...a, "--memory", join(root, "node_modules/.memory")], { cwd: root, encoding: "utf8" });
+const cli = <T = ShadowReport & { clean: number }>(...a: string[]) => {
+  const r = raw(...a, "--json");
   if (r.status === 2 || !r.stdout) throw new Error(r.stderr);
-  return { status: r.status, out: JSON.parse(r.stdout) as ShadowReport & { run: { test: string; why: string }[]; clean: number } };
+  return { status: r.status, out: JSON.parse(r.stdout) as T };
 };
-const planned = (): string[] => cli("plan").out.run.map((r) => r.test.replace(/^src\/|\.spec\.ts$/g, "")).sort();
+const planned = (): string[] => cli<Answer>("affected").out.suites[0].run.map((r) => r.test.replace(/^src\/|\.spec\.ts$/g, "")).sort();
 /** What a change selects besides the skipped test, which always runs; the change is taken back. */
 const after = (files: Record<string, string>): string[] => {
   const old = Object.fromEntries(Object.keys(files).map((f) => [f, FILES[f]]));
@@ -33,6 +35,7 @@ const TS = '{ "^.+\\\\.ts$": ["ts-jest", { "diagnostics": false, "tsconfig": { "
 const FILES: Record<string, string> = {
   ".gitignore": "node_modules\n",
   "package.json": "{}",
+  "pnpm-lock.yaml": "",
   "jest.config.js": `module.exports = { testEnvironment: "node", testRegex: "\\\\.spec\\\\.ts$", transform: ${TS} };`,
   "test-select.json": JSON.stringify({ suites: [{ id: "s", tests: ["src/*.spec.ts"], careful: ["**/*safety*"], everything: ["package.json"], types: { run: "true", dir: "." }, ownTransform: ["src/schema.spec.ts"] }] }),
   "src/math.ts": "export function add(a: number, b: number): number { return a + b; }\nexport function sub(a: number, b: number): number { return a - b; }\n",
