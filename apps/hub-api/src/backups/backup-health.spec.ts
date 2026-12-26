@@ -1,0 +1,80 @@
+import { backupPlace, endpointHost, judgeHealth, type HealthInput } from "./backup-health";
+
+const now = new Date("2026-12-20T12:00:00Z");
+const ago = (h: number) => new Date(now.getTime() - h * 3_600_000);
+const day = { cron: null, intervalHours: 24 };
+const base = (o: Partial<HealthInput> = {}): HealthInput => ({
+  schedules: [day],
+  lastOk: { at: ago(2), place: "remote" },
+  lastRun: { at: ago(2), failed: false },
+  firstRunAt: ago(500),
+  waitingSince: null,
+  test: { windowMs: null, lastPassAt: ago(24), lastVerdict: "passed" },
+  ...o,
+});
+const verdict = (o: Partial<HealthInput>) => judgeHealth(base(o), now);
+
+describe("judgeHealth", () => {
+  it("a recent off-server backup with a passed test is healthy, with nothing left unsaid", () => {
+    expect(verdict({})).toEqual({ state: "healthy", problems: [], unknown: null });
+  });
+  it.each<[string, Partial<HealthInput>, string[]]>([
+    ["no schedule", { schedules: [] }, ["no_schedule"]],
+    ["twice the interval passed", { lastOk: { at: ago(49), place: "remote" } }, ["overdue"]],
+    ["a schedule that only ever failed is late from its first try", { lastOk: null, lastRun: { at: ago(1), failed: true }, firstRunAt: ago(72) }, ["overdue", "backup_failed"]],
+    ["the newest run failed after a good one", { lastRun: { at: ago(1), failed: true } }, ["backup_failed"]],
+    ["only on the server's disk", { lastOk: { at: ago(2), place: "local" } }, ["same_server"]],
+    ["storage that runs on the same server", { lastOk: { at: ago(2), place: "same_server" } }, ["same_server"]],
+    ["never tested", { test: { windowMs: null, lastPassAt: null, lastVerdict: null } }, ["test_missing"]],
+    ["tested too long ago", { test: { windowMs: 48 * 3_600_000, lastPassAt: ago(49), lastVerdict: "passed" } }, ["test_missing"]],
+    ["the last test failed", { test: { windowMs: null, lastPassAt: ago(30), lastVerdict: "failed" } }, ["test_failed"]],
+    ["several at once, worst first", { schedules: [], lastOk: { at: ago(2), place: "local" }, test: { windowMs: null, lastPassAt: null, lastVerdict: "failed" } }, ["test_failed", "no_schedule", "same_server"]],
+  ])("%s", (_n, o, problems) => {
+    expect(verdict(o)).toMatchObject({ state: "problem", problems });
+  });
+  it("just inside twice the interval is not late, and the more frequent of two schedules decides", () => {
+    expect(verdict({ lastOk: { at: ago(47), place: "remote" } }).problems).toEqual([]);
+    expect(verdict({ lastOk: { at: ago(47), place: "remote" }, schedules: [day, { cron: null, intervalHours: 6 }] }).problems).toEqual(["overdue"]);
+  });
+  it.each<[string, Partial<HealthInput>, string]>([
+    ["nothing ever ran", { lastOk: null, lastRun: null, firstRunAt: null, waitingSince: ago(1) }, "first_backup_pending"],
+    ["nothing ever ran and nobody has looked", { lastOk: null, lastRun: null, firstRunAt: null }, "first_backup_pending"],
+    ["a schedule nobody can read", { schedules: [{ cron: "nonsense", intervalHours: null }] }, "schedule_unreadable"],
+    ["the storage is gone", { lastOk: { at: ago(2), place: "removed" } }, "destination_removed"],
+  ])("what cannot be told is unknown, never healthy: %s", (_n, o, unknown) => {
+    expect(verdict(o)).toEqual({ state: "unknown", problems: [], unknown });
+  });
+  it("a first backup that never came is late once the window passed", () => {
+    expect(verdict({ lastOk: null, lastRun: null, firstRunAt: null, waitingSince: ago(50) }).problems).toEqual(["overdue"]);
+  });
+  it("a volume has no restore test, so none is missing", () => {
+    expect(verdict({ test: null }).state).toBe("healthy");
+  });
+});
+
+describe("backupPlace", () => {
+  const server = { hostname: "db-1", publicIp: "203.0.113.7", publicIpv6: "2001:db8::7", reportedIps: ["10.0.0.7"] };
+  const s3 = (s3Endpoint: string | null) => ({ type: "S3" as const, s3Endpoint, sftpHost: null });
+  it.each([
+    ["https://s3.example.com", "remote"],
+    [null, "remote"],
+    ["http://203.0.113.7:9000", "same_server"],
+    ["10.0.0.7:9000", "same_server"],
+    ["https://[2001:db8::7]:9000", "same_server"],
+    ["http://localhost:9000", "same_server"],
+    ["http://127.0.0.1:9000", "same_server"],
+    ["http://203.0.113.70:9000", "remote"],
+  ])("storage at %s is %s", (endpoint, place) => expect(backupPlace("d", s3(endpoint), server)).toBe(place));
+  it("no destination and a LOCAL one are the server's own disk; one that is gone is removed", () => {
+    expect(backupPlace(null, null, server)).toBe("local");
+    expect(backupPlace("d", { type: "LOCAL", s3Endpoint: null, sftpHost: null }, server)).toBe("local");
+    expect(backupPlace("d", null, server)).toBe("removed");
+    expect(backupPlace("d", { type: "SFTP", s3Endpoint: null, sftpHost: "DB-1" }, server)).toBe("same_server");
+    expect(backupPlace(null, null, server, true)).toBe("other_server");
+  });
+  it("reads a host the way people type it", () => {
+    expect(endpointHost("s3.example.com")).toBe("s3.example.com");
+    expect(endpointHost("https://S3.example.com/x")).toBe("s3.example.com");
+    expect(endpointHost("http://")).toBeNull();
+  });
+});

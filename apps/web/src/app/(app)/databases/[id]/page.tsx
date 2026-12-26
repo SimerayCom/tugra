@@ -10,7 +10,7 @@ import { api, databaseIconUrl } from "../../../../lib/api";
 import { cropToPngBase64 } from "../../../../lib/icon";
 import { ICON_ACCEPT, svgErrorKey } from "../../../../lib/svg-icon";
 import { Menu } from "../../../../components/menu";
-import { dbColor, engineLabel, fromDatetimeLocal, isDbTransitional, pitrAvailable, pitrPickerBounds, pitrState, toDatetimeLocal } from "../../../../lib/databases";
+import { dbColor, dbStatusLabel, engineLabel, fromDatetimeLocal, isDbTransitional, pitrAvailable, pitrPickerBounds, pitrState, toDatetimeLocal } from "../../../../lib/databases";
 import type { Database, DestType, PitrState } from "../../../../lib/types";
 import { backupColor, cutOff, formatSize, lastErrorLine, restoreColor } from "../../../../lib/backups";
 import { BackupRunModal } from "../../../../components/backup-run-modal";
@@ -247,7 +247,7 @@ export default function DatabaseDetailPage() {
         breadcrumb={resourceBreadcrumb({ projectId: db.projectId, projectName: db.projectName, projectColor, team: teamCrumbFor(db.teamId), environmentId: db.environmentId, environmentName: db.environmentName, name: db.name, projectsLabel: t("nav.projects"), fallbackLabel: t("nav.databases"), fallbackHref: "/databases" })}
         title={db.name}
         badge={<ScopedTeamBadge teamId={db.teamId} />}
-        status={{ label: provision.isPending && db.status === "NEW" ? "PROVISIONING" : db.status, color: dbColor(provision.isPending ? "PROVISIONING" : db.status) }}
+        status={{ label: dbStatusLabel(t, provision.isPending && db.status === "NEW" ? "PROVISIONING" : db.status), color: dbColor(provision.isPending ? "PROVISIONING" : db.status) }}
         actions={
           db.canWrite ? (
             <>

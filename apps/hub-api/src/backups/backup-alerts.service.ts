@@ -362,6 +362,12 @@ export class BackupAlertsService {
     }
   }
 
+  /** Since when the watchdog has been waiting for this resource; null when it has not looked yet or cannot tell. */
+  async watchedSince(kind: BackupKind, id: string): Promise<Date | null> {
+    const v = Number(await this.redis.get(watchKey(kind, id)).catch(() => null));
+    return Number.isFinite(v) && v > 0 ? new Date(v) : null;
+  }
+
   /** Atomically claim the right to fire `backup_missing` (true only the first time until a success clears it). */
   private async claimMissing(kind: BackupKind, id: string): Promise<boolean> {
     return this.redis.firstInWindow(missingKey(kind, id), MISSING_TTL_SEC).catch(() => false);

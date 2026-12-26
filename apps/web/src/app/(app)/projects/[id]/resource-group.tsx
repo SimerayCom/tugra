@@ -6,15 +6,17 @@ import { AppLogo } from "../../../../components/app-logo";
 import { ResourceIcon } from "../../../../components/resource-icon";
 import { StatusPill } from "../../../../components/ui";
 import { TagChips } from "../../../../components/tags";
+import { useT } from "../../../../i18n/provider";
 import { databaseIconUrl } from "../../../../lib/api";
 import { appLogoProps } from "../../../../lib/app-icon";
 import { appColor } from "../../../../lib/apps";
-import { dbColor } from "../../../../lib/databases";
+import { dbColor, dbStatusLabel } from "../../../../lib/databases";
 import { ENGINE_LOGO } from "../../../../lib/template-icons";
 import type { AppSource, AppStatus, DbStatus, ProjectResource } from "../../../../lib/types";
 
 /** One group of a project's resources (apps, services or databases), one icon + status row each. */
 export function ResourceGroup({ title, items, icon: Icon }: { title: string; items: ProjectResource[]; icon: LucideIcon }) {
+  const t = useT();
   if (!items.length) return null;
   return (
     <div style={{ marginBottom: 12 }}>
@@ -54,7 +56,7 @@ export function ResourceGroup({ title, items, icon: Icon }: { title: string; ite
                   {r.serverName ? ` · ${r.serverName}` : ""}
                 </div>
               </div>
-              <StatusPill label={r.status} color={color} />
+              <StatusPill label={r.kind === "database" ? dbStatusLabel(t, r.status) : r.status} color={color} />
             </Link>
           );
         })}

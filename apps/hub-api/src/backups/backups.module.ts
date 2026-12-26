@@ -9,6 +9,8 @@ import { SchedulePreviewController } from "./schedule-preview.controller";
 import { BackupsService } from "./backups.service";
 import { BackupRunnerService } from "./backup-runner.service";
 import { DrillService } from "./drill.service";
+import { BackupHealthController } from "./backup-health.controller";
+import { BackupHealthService } from "./backup-health.service";
 import { RestoreTestsController } from "./restore-tests.controller";
 import { RestoreTestsService } from "./restore-tests.service";
 import { BaseBackupRunnerService } from "./base-backup-runner.service";
@@ -22,12 +24,13 @@ import { PitrClaimsService } from "./pitr-claims.service";
 
 @Module({
   imports: [AgentGatewayModule, CryptoModule, DatabasesModule, NotificationsModule],
-  controllers: [BackupsController, FleetBackupsController, SchedulePreviewController, RestoreTestsController],
+  controllers: [BackupsController, FleetBackupsController, SchedulePreviewController, RestoreTestsController, BackupHealthController],
   providers: [
     BackupsService,
     BackupRunnerService,
     DrillService,
     RestoreTestsService,
+    BackupHealthService,
     BaseBackupRunnerService,
     BackupSchedulerService,
     BackupAlertsService,

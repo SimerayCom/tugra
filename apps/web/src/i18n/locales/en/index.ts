@@ -1,6 +1,7 @@
 import apps from "./apps.json";
 import audit from "./audit.json";
 import auth from "./auth.json";
+import backupHealth from "./backupHealth.json";
 import backups from "./backups.json";
 import beszelImport from "./beszelImport.json";
 import bulk from "./bulk.json";
@@ -69,6 +70,6 @@ import traffic from "./traffic.json";
 
 // Split into namespace files (this JSON gets large); merged here.
 
-const en = { apps, audit, auth, backups, beszelImport, bulk, charts, common, coolifyTakeover, coolifyAgent, coolifyCleanup, coolifyInPlace, inPlaceRun, coolifyInstall, coolifyMove, coolifySecrets, hostMatch, placement, projectMove, costs, cutover, dashboard, databases, logdrains, destinations, domains, errors, feedback, fleet, home, identity, imageScan, inFlight, import: importNs, migrationRun, monitors, nav, notifications, objectMigration, objectBackups, oauth, oob, onboarding, patching, portal, progressRun, statusPage, pickers, projects, pwa, reboot, registries, cloudCredentials, secretProviders, clusters, resources, restoreTests, rollouts, servers, settings, sources, shared, tags, teams, templates, terminal, testRuns, traffic };
+const en = { apps, audit, auth, backupHealth, backups, beszelImport, bulk, charts, common, coolifyTakeover, coolifyAgent, coolifyCleanup, coolifyInPlace, inPlaceRun, coolifyInstall, coolifyMove, coolifySecrets, hostMatch, placement, projectMove, costs, cutover, dashboard, databases, logdrains, destinations, domains, errors, feedback, fleet, home, identity, imageScan, inFlight, import: importNs, migrationRun, monitors, nav, notifications, objectMigration, objectBackups, oauth, oob, onboarding, patching, portal, progressRun, statusPage, pickers, projects, pwa, reboot, registries, cloudCredentials, secretProviders, clusters, resources, restoreTests, rollouts, servers, settings, sources, shared, tags, teams, templates, terminal, testRuns, traffic };
 
 export default en;

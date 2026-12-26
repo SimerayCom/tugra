@@ -40,6 +40,7 @@
   "addServer": "Add a server →",
   "create": "Create",
   "emptyTitle": "No databases yet",
+  "notStarted": "Not started",
   "empty": "Spin up Postgres, MySQL, Redis and more in one click.",
   "provision": "Deploy",
   "provisioning": "Deploying…",

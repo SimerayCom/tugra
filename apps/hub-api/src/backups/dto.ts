@@ -55,6 +55,20 @@ export const TeamRestoreTestsSchema = z
   });
 export type TeamRestoreTestsInput = z.infer<typeof TeamRestoreTestsSchema>;
 
+/** The bulk fix of the backup health page. What is left out stays as each database has it. */
+export const BackupFixSchema = z
+  .object({
+    databaseIds: z.array(z.string().min(1).max(64)).min(1).max(200),
+    schedule: z
+      .object({ cron: CRON.nullable().optional(), intervalHours: z.number().int().min(1).max(24 * 30).optional() })
+      .refine((s) => !!s.cron || !!s.intervalHours, { message: "a schedule needs a cron or an interval" })
+      .optional(),
+    // null = the server's own disk
+    destinationId: z.string().min(1).max(64).nullable().optional(),
+  })
+  .refine((c) => c.schedule !== undefined || c.destinationId !== undefined, { message: "nothing to change" });
+export type BackupFixInput = z.infer<typeof BackupFixSchema>;
+
 // Minimum interval between scheduled physical base backups: a base is a full-cluster copy (checkpoint + IO +
 // upload), so it is floored well above the logical minimum. The cron is floored to the same bound.
 export const BASE_BACKUP_MIN_HOURS = 6;

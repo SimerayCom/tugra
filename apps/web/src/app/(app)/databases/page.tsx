@@ -5,12 +5,11 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Database } from "lucide-react";
 import { api, databaseIconUrl } from "../../../lib/api";
-import { dbColor, engineLabel } from "../../../lib/databases";
+import { dbColor, dbStatusLabel, engineLabel } from "../../../lib/databases";
 import { useT } from "../../../i18n/provider";
 import { Btn, EmptyState, Spinner, StatusPill } from "../../../components/ui";
 import { SortBar } from "../../../components/sort-bar";
 import { sortDatabases, toggleSort, defaultDbSortDir, readListSort, saveListSort, type DbSortKey, type SortState } from "../../../lib/list-sort";
-import { statusLabel } from "../../../lib/status";
 import { ErrorState } from "../../../components/error-state";
 import { TagChips, TagFilter, userTags } from "../../../components/tags";
 import { TextInput } from "../../../components/form";
@@ -21,6 +20,7 @@ import { TeamBadge, useTeamContext, useTeamScope } from "../../../components/tea
 import { TeamGroups } from "../../../components/team-groups";
 import { ProjectDot } from "../../../components/project-dot";
 import { writableIds } from "../../../lib/fleet";
+import { DatabasesTabs } from "../../../components/backups/databases-tabs";
 import { RestoreTestNotice } from "../../../components/backups/restore-test-notice";
 import { BackupBulkModal } from "../../../components/backup-bulk-modal";
 
@@ -71,6 +71,7 @@ export default function DatabasesPage() {
         </Link>
       </div>
 
+      <DatabasesTabs active="list" />
       <RestoreTestNotice />
 
       {isError && databases.length === 0 ? (
@@ -141,7 +142,7 @@ export default function DatabasesPage() {
                             {d.projectName} / {d.environmentName}
                           </span>
                         )}
-                        <StatusPill label={statusLabel(t, d.status)} color={dbColor(d.status)} />
+                        <StatusPill label={dbStatusLabel(t, d.status)} color={dbColor(d.status)} />
                       </Link>
                     </div>
                     );

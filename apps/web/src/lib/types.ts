@@ -2681,7 +2681,7 @@ export type DbEngine =
   | "DRAGONFLY"
   | "CLICKHOUSE"
   | "LIBSQL";
-export type DbStatus = "NEW" | "RUNNING" | "STOPPED" | "FAILED";
+export type DbStatus = "NEW" | "PROVISIONING" | "RUNNING" | "STOPPED" | "FAILED";
 
 /** One app secret-ref as returned by GET /apps/:id/secret-refs — the locator only, never a secret value. */
 /** "Deploy only when the checks pass" of one app, and the push that waits for its checks now. */

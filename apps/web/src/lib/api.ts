@@ -1,4 +1,5 @@
 import type { AppImageScan, ImageScanSettings, ImageScanSummary } from "./image-scan";
+import type { BackupFixResult, BackupHealth } from "./backup-health";
 import type { RestoreTestDetail, RestoreTestRun, RestoreTestSetting, TeamRestoreTests } from "./restore-tests";
 import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView, RetireView } from "@tugra/shared";
 import type { SettingsApplyBody, SettingsApplyResult, SettingsPreview } from "./import-settings";
@@ -2831,6 +2832,13 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(cfg),
     });
+  },
+  getBackupHealth() {
+    return apiFetch<BackupHealth>("/backup-health");
+  },
+  // One answer per database; what is left out stays as each database has it.
+  fixBackups(input: { databaseIds: string[]; schedule?: { cron: string | null; intervalHours?: number }; destinationId?: string }) {
+    return apiFetch<BackupFixResult[]>("/backup-health/bulk", { method: "POST", body: JSON.stringify(input) });
   },
   getRestoreTest(dbId: string) {
     return apiFetch<RestoreTestSetting>(`/databases/${dbId}/restore-test`);
