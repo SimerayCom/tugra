@@ -20,7 +20,8 @@ import (
 // Ops lists the operations this agent knows (advertised as op:<name> features). New ones go at the end: a hub reads a bounded list and drops the rest.
 var Ops = []string{"cleanup.prune", "images.remove", "docker.disk-usage", "host.journal-vacuum", "patch.check", "patch.apply", "proxy.status", "proxy.stop", "proxy.restart", "proxy.logs", "app.start", "app.stop", "app.restart", "builder.prune", "docker.running-count", "scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list", "container.start", "container.stop", "container.restart", "container.remove", "test.start", "test.status", "test.logs", "test.stop", "test.cleanup",
 	"cleanup.preview", "cleanup.preview-volumes", "cleanup.journal-usage", "cleanup.logs-usage", "volume.list", "volume.sizes", "swarm.info", "swarm.proxy-status", "swarm.classic-proxy",
-	"volume.remove", "container.health", "image.packages", "service.ps", "service.scale", "service.restart", "service.remove", "service.logs", "service.task-container"}
+	"volume.remove", "container.health", "image.packages", "service.ps", "service.scale", "service.restart", "service.remove", "service.logs", "service.task-container",
+	"ssh.kex-read", "ssh.kex-trial", "ssh.kex-keep", "ssh.kex-undo"}
 
 // CatalogOnlyCapabilities are the capabilities whose every command has an operation here, so a server can refuse signed scripts under them
 // (config.LoadCatalogOnly). A capability joins the list when its last script did.
@@ -40,7 +41,7 @@ func Build(op, argsJSON string) (string, error) {
 		return s, nil
 	}
 	if slices.Contains(FixedOps, op) {
-		// no arguments: the hub-made script the agent carries (fixed.json); all read-only but reboot.start
+		// no arguments: the hub-made script the agent carries (fixed.json); all read-only but reboot.start and the ssh.kex-* that change Tugra's own sshd drop-in
 		if err := only(args); err != nil {
 			return "", err
 		}

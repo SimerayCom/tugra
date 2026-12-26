@@ -63,8 +63,8 @@ func patchTemplates() (patchApplyTemplates, error) {
 	return patchApplyTpl, patchApplyErr
 }
 
-// fixedJSON holds scripts that take no argument (all read-only but reboot.start, which arms the reboot after a fixed delay), exactly as the hub's builders make them (fixedOpScripts in apps/hub-api
-// src/server-ops/fixed-ops.ts generates this file and checks it): the server scans, the GPU probe, the reboot, the running services, the container list, what a cleanup would remove, the volumes and the swarm's own state.
+// fixedJSON holds scripts that take no argument (all read-only but reboot.start, which arms the reboot after a fixed delay, and the ssh.kex-* that change Tugra's own sshd drop-in), exactly as the hub's builders make them (fixedOpScripts in apps/hub-api
+// src/server-ops/fixed-ops.ts generates this file and checks it): the server scans, the GPU probe, the reboot, the running services, the container list, what a cleanup would remove, the volumes, the swarm's own state and the SSH key exchanges.
 //
 //go:embed scripts/fixed.json
 var fixedJSON []byte
@@ -75,7 +75,7 @@ var (
 )
 
 // FixedOps are the operations of fixed.json, in a stable order.
-var FixedOps = []string{"scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list", "cleanup.preview", "cleanup.preview-volumes", "cleanup.journal-usage", "cleanup.logs-usage", "volume.list", "volume.sizes", "swarm.info", "swarm.proxy-status", "swarm.classic-proxy"}
+var FixedOps = []string{"scan.docker", "scan.host", "gpu.probe", "reboot.boot-id", "reboot.state", "reboot.preflight", "reboot.start", "patch.running-services", "container.list", "cleanup.preview", "cleanup.preview-volumes", "cleanup.journal-usage", "cleanup.logs-usage", "volume.list", "volume.sizes", "swarm.info", "swarm.proxy-status", "swarm.classic-proxy", "ssh.kex-read", "ssh.kex-trial", "ssh.kex-keep", "ssh.kex-undo"}
 
 func fixedScript(op string) (string, bool) {
 	fixedOnce.Do(func() {

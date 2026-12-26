@@ -9,6 +9,7 @@ import { buildGpuProbeScript } from "./gpu-probe-script";
 import { buildRunningServicesScript } from "./patch-script";
 import { buildBootIdScript, buildRebootPreflightCommand, buildRebootStartCommand, buildRebootStateScript } from "./reboot-script";
 import { buildDockerScanScript, buildHostScanScript } from "./server-scan";
+import { buildSshKexKeepCommand, buildSshKexReadCommand, buildSshKexTrialCommand, buildSshKexUndoCommand } from "./ssh-kex-script";
 import { opVersionFeature, shortSha } from "./patch-apply-op";
 import { buildVolumeListScript, buildVolumeSizesScript } from "./volume-script";
 
@@ -18,7 +19,8 @@ export function buildContainerListScript(): string {
 }
 
 /**
- * Scripts that take no argument (all read-only but reboot.start, which arms the reboot after a fixed delay), carried by the agent's operation catalog (protocol v3) as the hub makes them: the agent embeds
+ * Scripts that take no argument (all read-only but reboot.start, which arms the reboot after a fixed delay, and the ssh.kex-* that start, keep
+ * or undo Tugra's own sshd drop-in), carried by the agent's operation catalog (protocol v3) as the hub makes them: the agent embeds
  * them (agent/internal/opcatalog/scripts/fixed.json, generated from these builders) and advertises each one's version (`opv:<op>:<hash>`).
  * The hub asks for one by name only while the agent's copy is exactly what these builders make now; otherwise the signed script goes.
  */
@@ -41,6 +43,10 @@ export const FIXED_OPS = {
   "swarm.info": { capability: "swarm", build: buildSwarmInfoScript },
   "swarm.proxy-status": { capability: "swarm", build: buildSwarmProxyStatusScript },
   "swarm.classic-proxy": { capability: "swarm", build: buildClassicProxyRunningScript },
+  "ssh.kex-read": { capability: "patch", build: buildSshKexReadCommand },
+  "ssh.kex-trial": { capability: "patch", build: buildSshKexTrialCommand },
+  "ssh.kex-keep": { capability: "patch", build: buildSshKexKeepCommand },
+  "ssh.kex-undo": { capability: "patch", build: buildSshKexUndoCommand },
 } as const satisfies Record<string, { capability: AgentCapability; build: () => string }>;
 export type FixedOp = keyof typeof FIXED_OPS;
 

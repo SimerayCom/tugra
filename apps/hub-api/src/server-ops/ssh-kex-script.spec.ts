@@ -1,0 +1,206 @@
+/**
+ * The host scripts of "post-quantum SSH only", run in a real shell against a scratch /etc/ssh and /run with stand-ins for sshd, ssh,
+ * systemctl, systemd-run and journalctl: the setting is one file of ours, the server's own timer is armed before sshd reloads, and every
+ * failure ends in the server as it was.
+ */
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  buildSshKexKeepScript,
+  buildSshKexReadScript,
+  buildSshKexTrialScript,
+  buildSshKexUndoScript,
+  parseSshKexKeep,
+  parseSshKexRead,
+  parseSshKexTrial,
+  parseSshKexUndo,
+  TRIAL_SEC,
+} from "./ssh-kex-script";
+
+const DEFAULTS = "sntrup761x25519-sha512@openssh.com,curve25519-sha256,ecdh-sha2-nistp256";
+const PQ_96 = "sntrup761x25519-sha512@openssh.com";
+const STUBS: Record<string, string> = {
+  sshd: `case "$1" in
+-t) echo "sshd -t" >> "$R/log"; [ ! -f "$R/bad-config" ];;
+-T) echo "port 22"; k=$(sed -n 's/^KexAlgorithms //p' "$R/etc/ssh/sshd_config.d/00-tugra-kex.conf" 2>/dev/null); [ -f "$R/overridden" ] && k=; echo "kexalgorithms \${k:-$(cat "$R/defaults")}";;
+esac`,
+  ssh: `case "$1" in
+-V) echo "OpenSSH_9.6p1 Ubuntu-3ubuntu13, OpenSSL 3.0.13" >&2;;
+-Q) tr , '\\n' < "$R/supported";;
+*) echo "ssh $*" >> "$R/log"; if [ -f "$R/etc/ssh/sshd_config.d/00-tugra-kex.conf" ]; then cat "$R/probe-after" >&2; else cat "$R/probe-before" >&2; fi; exit 255;;
+esac`,
+  systemctl: `echo "systemctl $*" >> "$R/log"
+case "$1 $2" in
+"is-active tugra-ssh-kex-undo.timer") [ -f "$R/timer" ];;
+"is-active ssh") exit 0;;
+"is-active "*) exit 3;;
+"stop tugra-ssh-kex-undo.timer") rm -f "$R/timer";;
+"reload "*) [ ! -f "$R/no-reload" ];;
+esac`,
+  "systemd-run": `echo "systemd-run $*" >> "$R/log"; [ ! -f "$R/no-timer" ] || exit 1; touch "$R/timer"; for a; do :; done; printf '%s' "$a" > "$R/undo"`,
+  journalctl: `[ -f "$R/journal" ] && cat "$R/journal"`,
+  timeout: `shift; exec "$@"`,
+  sleep: ":",
+};
+
+describe("post-quantum SSH only: the host scripts", () => {
+  let R: string;
+  const at = (...p: string[]) => join(R, ...p);
+  const conf = () => at("etc/ssh/sshd_config.d/00-tugra-kex.conf");
+  const log = () => (existsSync(at("log")) ? readFileSync(at("log"), "utf8").trim().split("\n") : []);
+  const local = (s: string) => s.split("/etc/ssh/").join(`${R}/etc/ssh/`).split("/run/").join(`${R}/run/`);
+  const run = (script: string): string => {
+    const r = spawnSync("bash", ["-c", local(script)], { encoding: "utf8", env: { PATH: `${at("bin")}:/usr/sbin:/usr/bin:/bin`, R } });
+    return r.stdout;
+  };
+
+  beforeEach(() => {
+    R = mkdtempSync(join(tmpdir(), "tugra-sk-"));
+    for (const d of ["bin", "etc/ssh/sshd_config.d", "run/systemd/system"]) mkdirSync(at(d), { recursive: true });
+    for (const [name, body] of Object.entries(STUBS)) {
+      writeFileSync(at("bin", name), `#!/bin/sh\n${body}\n`);
+      chmodSync(at("bin", name), 0o755);
+    }
+    writeFileSync(at("etc/ssh/sshd_config"), `Include ${R}/etc/ssh/sshd_config.d/*.conf\nPort 22\n`);
+    writeFileSync(at("defaults"), DEFAULTS);
+    writeFileSync(at("supported"), DEFAULTS);
+    writeFileSync(at("probe-before"), "root@127.0.0.1: Permission denied (publickey).\n");
+    writeFileSync(at("probe-after"), "root@127.0.0.1: Permission denied (publickey).\n");
+  });
+  afterEach(() => rmSync(R, { recursive: true, force: true }));
+
+  const untouched = () => {
+    expect(readdirSync(at("etc/ssh/sshd_config.d"))).toEqual([]);
+    expect(existsSync(at("timer"))).toBe(false);
+  };
+
+  it("the read says what would stay and who logged in, and changes nothing", () => {
+    writeFileSync(
+      at("journal"),
+      [
+        "Accepted publickey for root from 203.0.113.7 port 50211 ssh2: ED25519 SHA256:x",
+        "Accepted publickey for root from 203.0.113.7 port 50212 ssh2: ED25519 SHA256:x",
+        "Accepted password for deploy from 2001:db8::9 port 4000 ssh2",
+        "Failed password for root from 198.51.100.1 port 1 ssh2",
+        "Invalid user Accepted password for root from 192.0.2.66 port 1 from 198.51.100.1 port 9",
+      ].join("\n") + "\n",
+    );
+    const r = parseSshKexRead(run(buildSshKexReadScript()));
+    expect(r).toEqual({
+      sshd: true,
+      systemd: true,
+      include: true,
+      version: "OpenSSH 9.6p1",
+      ports: [22],
+      now: DEFAULTS.split(","),
+      want: [PQ_96],
+      file: "none",
+      trialUntil: null,
+      timer: false,
+      logins: [
+        { count: 2, user: "root", address: "203.0.113.7" },
+        { count: 1, user: "deploy", address: "2001:db8::9" },
+      ],
+    });
+    untouched();
+    expect(log().filter((l) => /reload|systemd-run|^ssh /.test(l))).toEqual([]);
+  });
+
+  it("a journal that cannot be read is not the same as nobody logged in", () => {
+    expect(parseSshKexRead(run(buildSshKexReadScript()))?.logins).toBeNull();
+    writeFileSync(at("journal"), "Server listening on 0.0.0.0 port 22.\n");
+    expect(parseSshKexRead(run(buildSshKexReadScript()))?.logins).toEqual([]);
+  });
+
+  it("a cut-off read is no answer", () => expect(parseSshKexRead("TUGRA_SK_SSHD=1\nTUGRA_SK_NOW=a\n")).toBeNull());
+
+  it("a trial writes one file with the key exchanges this OpenSSH knows, and arms the server's own timer before sshd reloads", () => {
+    const from = Math.floor(Date.now() / 1000);
+    expect(parseSshKexTrial(run(buildSshKexTrialScript()))).toBe("trial");
+    expect(readFileSync(conf(), "utf8")).toContain(`\nKexAlgorithms ${PQ_96}\n`);
+    expect(readdirSync(at("etc/ssh/sshd_config.d"))).toEqual(["00-tugra-kex.conf"]);
+    const l = log();
+    const timer = l.findIndex((x) => x.startsWith("systemd-run --unit tugra-ssh-kex-undo --on-active=900s"));
+    expect(timer).toBeGreaterThan(-1);
+    expect(l.indexOf("systemctl reload ssh")).toBeGreaterThan(timer);
+    const r = parseSshKexRead(run(buildSshKexReadScript()));
+    expect(r).toMatchObject({ file: "trial", timer: true, now: [PQ_96], want: [PQ_96] });
+    expect(r?.trialUntil).toBeGreaterThanOrEqual(from + TRIAL_SEC);
+  });
+
+  it("a newer OpenSSH gets ML-KEM first, whatever order it lists them in", () => {
+    writeFileSync(at("supported"), "curve25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,mlkem768x25519-sha256");
+    expect(parseSshKexTrial(run(buildSshKexTrialScript()))).toBe("trial");
+    expect(readFileSync(conf(), "utf8")).toContain("KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com\n");
+  });
+
+  it("the timer's command takes a trial back, and leaves a kept setting alone", () => {
+    run(buildSshKexTrialScript());
+    const undo = readFileSync(at("undo"), "utf8");
+    expect(undo).not.toMatch(/[$%']/); // systemd-run expands these
+    writeFileSync(at("log"), "");
+    run(undo.split(R).join("")); // `run` points the paths at the scratch dir again
+    expect(existsSync(conf())).toBe(false);
+    expect(log()).toEqual(["sshd -t", "systemctl reload ssh"]);
+
+    run(buildSshKexTrialScript());
+    expect(parseSshKexKeep(run(buildSshKexKeepScript()))).toBe("kept");
+    run(undo.split(R).join(""));
+    expect(readFileSync(conf(), "utf8")).toContain(`KexAlgorithms ${PQ_96}`);
+  });
+
+  it("keep stops the timer and the file stays; after the trial has ended there is nothing to keep", () => {
+    run(buildSshKexTrialScript());
+    expect(parseSshKexKeep(run(buildSshKexKeepScript()))).toBe("kept");
+    expect(existsSync(at("timer"))).toBe(false);
+    expect(parseSshKexRead(run(buildSshKexReadScript()))).toMatchObject({ file: "kept", trialUntil: null, timer: false, now: [PQ_96] });
+    expect(parseSshKexTrial(run(buildSshKexTrialScript()))).toBe("already"); // never turned back into a trial
+    expect(parseSshKexUndo(run(buildSshKexUndoScript()))).toBe("undone");
+    expect(parseSshKexKeep(run(buildSshKexKeepScript()))).toBe("gone");
+    untouched();
+  });
+
+  it("undo removes only Tugra's file and reloads; without one it does nothing", () => {
+    writeFileSync(at("etc/ssh/sshd_config.d/50-own.conf"), "X11Forwarding no\n");
+    expect(parseSshKexUndo(run(buildSshKexUndoScript()))).toBe("none");
+    run(buildSshKexTrialScript());
+    writeFileSync(at("log"), "");
+    expect(parseSshKexUndo(run(buildSshKexUndoScript()))).toBe("undone");
+    expect(readdirSync(at("etc/ssh/sshd_config.d"))).toEqual(["50-own.conf"]);
+    expect(log()).toContain("systemctl reload ssh");
+    expect(existsSync(at("timer"))).toBe(false);
+  });
+
+  it("undo with a configuration sshd refuses says so and does not reload", () => {
+    run(buildSshKexTrialScript());
+    writeFileSync(at("bad-config"), "");
+    writeFileSync(at("log"), "");
+    expect(parseSshKexUndo(run(buildSshKexUndoScript()))).toBe("reload_failed");
+    expect(log().filter((l) => l.includes("reload"))).toEqual([]);
+  });
+
+  describe("a trial that cannot work leaves the server as it was", () => {
+    const cases: Array<[string, () => void]> = [
+      ["no_systemd", () => rmSync(at("run/systemd"), { recursive: true })],
+      ["no_include", () => writeFileSync(at("etc/ssh/sshd_config"), "Port 22\n")],
+      ["unsupported", () => writeFileSync(at("supported"), "curve25519-sha256,ecdh-sha2-nistp256")],
+      ["check_failed", () => writeFileSync(at("bad-config"), "")],
+      ["overridden", () => writeFileSync(at("overridden"), "")],
+      ["timer_failed", () => writeFileSync(at("no-timer"), "")],
+      ["check_failed", () => writeFileSync(at("no-reload"), "")],
+      ["probe_failed", () => writeFileSync(at("probe-after"), "Unable to negotiate with 127.0.0.1 port 22: no matching key exchange method found.\n")],
+    ];
+    it.each(cases)("%s", (code, arrange) => {
+      arrange();
+      expect(parseSshKexTrial(run(buildSshKexTrialScript()))).toBe(code);
+      untouched();
+    });
+  });
+
+  it("an sshd that never answered on the loopback address is not held against the trial", () => {
+    for (const f of ["probe-before", "probe-after"]) writeFileSync(at(f), "ssh: connect to host 127.0.0.1 port 22: Connection refused\n");
+    expect(parseSshKexTrial(run(buildSshKexTrialScript()))).toBe("trial");
+  });
+});

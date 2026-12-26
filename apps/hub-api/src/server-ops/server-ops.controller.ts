@@ -36,6 +36,7 @@ import { z } from "zod";
 import { ScanViewSchema } from "./server-scan";
 import { PatchService } from "./patch.service";
 import { RebootService } from "./reboot.service";
+import { SshKexService } from "./ssh-kex.service";
 import { LogDrainService } from "./log-drain.service";
 import { ProxyOpsService } from "./proxy-ops.service";
 import { ContainerOpsService } from "./container-ops.service";
@@ -56,6 +57,7 @@ import {
   PatchWindowSchema,
   type PatchWindowInput,
   RebootPreviewSchema,
+  SshKexViewSchema,
   RebootRequestInput,
   RebootRequestSchema,
   RebootStatusSchema,
@@ -92,6 +94,7 @@ export class ServerOpsController {
     private readonly scans: ServerScanService,
     private readonly coalescer: ReadCoalescer,
     private readonly serverEvents: ServerEventsService,
+    private readonly sshKex: SshKexService,
   ) {}
 
   /**
@@ -363,6 +366,37 @@ export class ServerOpsController {
       mergeMap((sub) => (sub ? concat(from(sub.replay), sub.live) : EMPTY)),
       map((event) => ({ data: JSON.stringify(event) }) as MessageEvent),
     );
+  }
+
+  // ── Post-quantum SSH only: read what would change, start a trial that the server undoes by itself, keep it, undo it. Same gate as patching.
+  @Get("ssh-kex")
+  @ApiZodResponse(SshKexViewSchema)
+  sshKexRead(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.sshKex.read(user.userId, id);
+  }
+
+  @Post("ssh-kex/trial")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodResponse(SshKexViewSchema)
+  sshKexTrial(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.sshKex.trial(user.userId, id);
+  }
+
+  @Post("ssh-kex/keep")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodResponse(SshKexViewSchema)
+  sshKexKeep(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.sshKex.keep(user.userId, id);
+  }
+
+  @Post("ssh-kex/undo")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodResponse(SshKexViewSchema)
+  sshKexUndo(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.sshKex.undo(user.userId, id);
   }
 
   // ── Reboot server. Needs the server's name typed as confirmation (also to let the nightly window do it). Same gate as patching: team
