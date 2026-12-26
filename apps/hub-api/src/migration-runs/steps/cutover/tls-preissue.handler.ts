@@ -28,7 +28,7 @@ import { HTTP01_GAP_ATTEST, LEFT_OUT_ATTEST, gapAccepted, isLeftOut } from "./cu
 import { degradedAtSourceHosts, excuseDarkVerdicts } from "./baseline-hosts";
 import { buildDarkProbeScript, classifyDarkHost, darkProbeChunks, parseDarkProbe, type DarkHostResult, type DarkVerdict } from "./dark-probe";
 import { appHosts, cutoverInit } from "./dns-prepare.handler";
-import { actionableEntries, capHosts, chk, compDate, compStrings, isDns01Blocked, iso, PRE_FLIP_STATES, trackedEntries, type Entry } from "./run-cutover-logic";
+import { actionableEntries, capHosts, chk, compDate, compStrings, isDns01Blocked, isManualDns, iso, PRE_FLIP_STATES, trackedEntries, type Entry } from "./run-cutover-logic";
 import type { CutoverView } from "../../../cutover/cutover.dto";
 
 /** How long TLS_PREISSUE polls for certificates before it fails (retryable). DNS-01 issuance normally takes a minute or two. */
@@ -324,10 +324,15 @@ export class TlsPreissueHandler extends CutoverStepBase implements StepHandler<T
     return gapAccepted(e, ctx.run.options.acceptHttp01Gap, ctx.step.evidence, ctx.stepState("CUTOVER").evidence);
   }
 
-  /** dns01 for the Cloudflare-covered hosts of a server that can do DNS-01, http01 for the rest (a gap needs its acceptance, per host). */
+  /** dns01 for the provider-covered hosts of a server that can do DNS-01 there, http01 for the rest (a gap needs its acceptance, per host). */
   private async prepareChallenges(ctx: StepContext, opId: string, view: CutoverView, apps: readonly OpApp[]): Promise<void> {
     const userId = ctx.actor.userId;
     const serverOf = this.serverIdOf(ctx, apps);
+    // the server proves a name at one provider: a host whose records are at another one is not proved by it
+    const sameProvider = (e: Entry): boolean => {
+      const at = (view.servers.find((s) => s.serverId === serverOf(e)) ?? view.servers[0])?.dnsProvider ?? null;
+      return e.dnsMode === "cloudflare" ? at !== "digitalocean" : !isManualDns(e) && at === e.dnsMode;
+    };
     const dnsReadyOf = (e: Entry): boolean => (view.servers.find((s) => s.serverId === serverOf(e)) ?? view.servers[0])?.dnsReady === true;
     const open = view.entries.filter((e) => ((PRE_FLIP_STATES as readonly string[]).includes(e.state) || isDns01Blocked(e)) && !this.leftOut(ctx, e.hostname));
     // Record each app's current challenge BEFORE changing it: the abort restores exactly this. First write wins per app: on a
@@ -339,7 +344,7 @@ export class TlsPreissueHandler extends CutoverStepBase implements StepHandler<T
     }
     for (const e of open) if (!prior.has(e.applicationId)) prior.set(e.applicationId, `${e.applicationId}:${e.challenge === "dns01" ? 1 : 0}`);
     await ctx.recordCompensation({ priorDnsChallenge: [...prior.values()] });
-    const dns01 = open.filter((e) => dnsReadyOf(e) && e.dnsMode === "cloudflare" && e.state !== "BLOCKED").map((e) => e.hostname);
+    const dns01 = open.filter((e) => dnsReadyOf(e) && sameProvider(e) && e.state !== "BLOCKED").map((e) => e.hostname);
     // A host blocked only for DNS-01 reasons joins the HTTP-01 list when the owner accepted that gap for it; other blocks are left alone.
     const http01Hosts = open.filter((e) => !dns01.includes(e.hostname) && (e.state !== "BLOCKED" || this.gapOk(ctx, e)));
     const http01 = http01Hosts.map((e) => e.hostname);

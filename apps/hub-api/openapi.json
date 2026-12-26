@@ -47576,7 +47576,8 @@
                   "provider": {
                     "type": "string",
                     "enum": [
-                      "cloudflare"
+                      "cloudflare",
+                      "digitalocean"
                     ]
                   },
                   "apiToken": {

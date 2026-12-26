@@ -15,7 +15,8 @@
   "entries": { "title": "Hostnames" },
   "init": {
     "credential": "DNS credential",
-    "credentialAuto": "Automatic (try the team's Cloudflare credentials)"
+    "credentialAuto": "Automatic (try the team's DNS credentials)",
+    "credentialOption": "{name} ({provider})"
   },
   "preflight": {
     "title": "Server preflight",
@@ -221,6 +222,8 @@
     "proxiedDropped": "Cloudflare proxying is turned off",
     "ttlNotWaited": "The old TTL has not expired yet",
     "gapHttp01": "No certificate yet: HTTPS can fail briefly until HTTP-01 issues it",
+    "manualDns": "This host's DNS is not in a connected account: change its records yourself",
+    "zoneNotDelegated": "A connected DNS account has this domain, but the domain's nameservers point to another provider: change the records there",
     "stateful": "Stateful app: the source and Tugra can diverge until the source is stopped",
     "caa": "A CAA record may restrict certificate issuance",
     "coverageUnverified": "DNS credential coverage of this zone is unverified",

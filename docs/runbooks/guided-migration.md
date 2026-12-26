@@ -58,7 +58,7 @@ and every default is the safe one: a run created without those options behaves a
   (`tugra import run source-session`).
 - A **real ACME contact email** for the target proxy (Let's Encrypt rejects placeholders). Without it, steps up to
   DEPLOY_DARK still run; TLS and the cutover block.
-- For a DNS flip: a team **DNS credential** covering your zones (Cloudflare), or manual DNS (the run prints the records).
+- For a DNS flip: a team **DNS credential** covering your zones (Cloudflare or DigitalOcean), or manual DNS (the run prints the records).
   The same rules as the [cutover runbook](cutover.md) apply, including the Cloudflare SSL mode check.
 - The **source host must be able to reach the hub** over HTTPS; the migrator runs on the source host and pulls from the
   hub (the hub cannot start it unless you enrol an agent there, or use the Coolify-host loop, see the runner option

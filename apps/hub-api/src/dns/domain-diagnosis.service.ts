@@ -85,10 +85,11 @@ export class DomainDiagnosisService {
   async diagnose(userId: string, appId: string, name?: string): Promise<DomainDiagnosisView> {
     const { app, hostname, hostnames } = await this.load(userId, appId, name);
     const now = this.now();
-    const [server, expected, credentials] = await Promise.all([
+    const [server, expected, credentials, allCredentials] = await Promise.all([
       this.prisma.server.findUnique({ where: { id: app.serverId }, select: { isLocal: true, proxyBind: true } }),
       this.dns.targetIpsOf(app),
       this.creds.cloudflareCredentialsForTeam(app.teamId),
+      this.creds.credentialsForTeam(app.teamId),
     ]);
     const { https, path, orders } = this.factsOf(app, hostname);
     const ctx: DiagnosisContext = {
@@ -102,7 +103,7 @@ export class DomainDiagnosisService {
       lockable: !app.clusterId && server?.proxyBind === "public",
       ownServer: server?.isLocal === true,
       httpChallenge: orders,
-      hasDnsToken: credentials.length > 0,
+      hasDnsToken: allCredentials.length > 0,
       provider: await this.provider(userId, credentials.map((c) => c.id), hostname),
       now,
     };

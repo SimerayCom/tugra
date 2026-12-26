@@ -7,7 +7,7 @@ Give the panel and your apps real addresses with HTTPS. This guide covers the pa
 - A domain you control, with access to its DNS (at Cloudflare or anywhere else).
 - The server's **public IP address**. In the panel it is on the server's page.
 - Ports **80 and 443** open to the internet on that server, including any cloud firewall your provider adds in front of it. Let's Encrypt validates on port 80.
-- Optional, for one-click DNS: a Cloudflare API token that can **edit DNS** for the zone.
+- Optional, for one-click DNS: a Cloudflare or DigitalOcean API token that can **edit DNS** for the domain.
 
 ## Steps
 
@@ -28,13 +28,13 @@ Your old address keeps working until the new one is verified.
 
 Without a custom domain, an app gets a **magic domain** such as `web-1a2b3c.203-0-113-10.sslip.io`. It is plain HTTP by design and handy for testing.
 
-### One-click DNS on Cloudflare
+### One-click DNS on Cloudflare or DigitalOcean
 
-1. Open **Domains & SSL** (or the app's domain section) and add a Cloudflare credential for your team: an API token with **Zone, DNS, Edit** on the zone.
+1. Open **Domains & SSL** (or the app's domain section) and add a DNS credential for your team. At Cloudflare that is an API token with **Zone, DNS, Edit** on the zone; at DigitalOcean a personal access token with the **domain** scopes (create, read, update, delete), and the domain has to be in that account already.
 2. Pick the domain. Tugra shows what it would create without writing anything.
-3. Confirm. It creates the A records as **DNS only**, sets the app's domain and wires the `www` redirect. A record that already points elsewhere is reported as a conflict and left alone until you choose to overwrite it.
+3. Confirm. It creates the A records (at Cloudflare as **DNS only**), sets the app's domain and wires the `www` redirect. A record that already points elsewhere is reported as a conflict and left alone until you choose to overwrite it.
 
-If you do not use Cloudflare, the app's domain section shows the exact records to create by hand.
+With any other DNS provider, the app's domain section shows the exact records to create by hand.
 
 ### Cloudflare settings that matter
 

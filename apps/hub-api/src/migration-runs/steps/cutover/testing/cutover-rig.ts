@@ -352,7 +352,7 @@ export function makeRig(o: RigOpts = {}) {
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const creds = {
     resolveToken: jest.fn(async () => ({ token: "TOK", cfAccountId: null, provider: "cloudflare", teamId: "team1" })),
-    cloudflareCredentialsForTeam: jest.fn(async () => [{ id: "cred1", cfAccountId: null }]),
+    credentialsForTeam: jest.fn(async () => [{ id: "cred1", cfAccountId: null, provider: "cloudflare" }]),
   };
   const lookup = {
     resolve4: jest.fn(async (h: string) => zone.records.filter((r) => r.name === h && r.type === "A").map((r) => r.content)),

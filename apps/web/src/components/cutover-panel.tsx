@@ -32,7 +32,7 @@ const COVERAGE_KEY: Record<CutoverServerView["coverage"], string> = {
 
 /**
  * Move the DNS (and so the TLS endpoint) of imported apps from the source PaaS to Tugra, host by host: prepare
- * certificates, precheck, lower the TTL, then flip in rate-limited batches and verify. Cloudflare-managed hosts are
+ * certificates, precheck, lower the TTL, then flip in rate-limited batches and verify. Hosts in a connected DNS account are
  * flipped by the hub; manual-DNS hosts get copy-paste records. The panel polls every 3 s while a flip run is active.
  */
 export function CutoverPanel({ opId }: { opId: string }) {
@@ -142,7 +142,7 @@ export function CutoverPanel({ opId }: { opId: string }) {
             {t("cutover.init.credential")}
             <select value={credId} onChange={(e) => setCredId(e.target.value)} style={field}>
               <option value="">{t("cutover.init.credentialAuto")}</option>
-              {credentials.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {credentials.map((c) => <option key={c.id} value={c.id}>{t("cutover.init.credentialOption", { name: c.name, provider: c.provider })}</option>)}
             </select>
           </label>
           <Btn variant={view && entries.length > 0 ? "ghost" : "primary"} onClick={() => init.mutate()} disabled={busy} loading={init.isPending}>

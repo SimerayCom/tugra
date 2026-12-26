@@ -195,6 +195,14 @@ describe("TLS_PREISSUE (two-box)", () => {
     expect(rig.world.applied).toEqual([]);
   });
 
+  it("a server that proves names at another provider than the host's own uses HTTP-01 for it", async () => {
+    const rig = makeRig({ apps: apps(1), zone: zoneFor(1), options: { acceptHttp01Gap: true } });
+    rig.proxyConfig.resolveFor.mockResolvedValue({ acmeEmail: "ops@realco.io", bind: "public", dnsProvider: "digitalocean", dnsCreds: { DO_AUTH_TOKEN: "x" } } as never);
+    rig.sim.sslOk = false;
+    expect((await rig.driver.drive(rig.handlers.tls)).status).toBe("PASSED");
+    expect(rig.prisma.cutoverDomain.rows[0]).toMatchObject({ dnsMode: "cloudflare", challenge: "http01" });
+  });
+
   it("seed mode waits for the migrator's certificates, then merges them once", async () => {
     const rig = makeRig({ apps: apps(1), zone: zoneFor(1), options: { certs: "seed" } });
     let staged = 0;

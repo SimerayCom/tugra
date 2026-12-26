@@ -8,6 +8,8 @@ import { SwarmProxyService } from "../clusters/swarm-proxy.service";
 import { isAlwaysBlockedIp, isIpv6, isPublicIp } from "../common/observed-ip";
 import { DnsCredentialsService } from "./dns-credentials.service";
 import { DnsLookupService } from "./dns-lookup.service";
+import { DigitalOceanDnsClient } from "./digitalocean-dns.client";
+import { isDnsProvider, type DnsProviderClient, type DnsProviderName } from "./dns-provider";
 import { caaAllowsLetsEncrypt, stepAction, type LedgerRecord, type ProviderRec } from "../cutover/cutover.logic";
 import type { MoveDnsLedger, MoveDnsLedgerStep } from "@tugra/shared";
 
@@ -44,6 +46,7 @@ export interface DomainPlan {
   zoneName: string;
   sslMode: string;
   credentialId: string;
+  provider: DnsProviderName;
   records: PlannedRecord[];
 }
 
@@ -97,9 +100,9 @@ interface PreviewInput {
 const HOSTNAME_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 
 /**
- * One-click custom-domain DNS auto-setup (v1: Cloudflare). Resolves the app's reachable public IP(s) (the
+ * One-click custom-domain DNS auto-setup (Cloudflare or DigitalOcean). Resolves the app's reachable public IP(s) (the
  * single server's, or a cluster's ingress pool — one A record per node for failover), finds the matching
- * Cloudflare zone with a team DNS credential, and creates DNS-only (proxied=false — avoids the Flexible-SSL
+ * zone with a team DNS credential, and creates DNS-only (proxied=false — avoids the Flexible-SSL
  * :80→:443 redirect loop) A/AAAA records for the apex plus an optional www CNAME. It is CONSERVATIVE with a
  * user's existing zone: a pre-existing record that points elsewhere, or a type-incompatible record at the same
  * name, is a "conflict" that apply refuses to touch unless `overwrite` is explicitly set — so the one click
@@ -118,7 +121,21 @@ export class DnsAutomationService {
     private readonly swarmProxy: SwarmProxyService,
     private readonly creds: DnsCredentialsService,
     private readonly lookup: DnsLookupService,
+    private readonly digitalocean: DigitalOceanDnsClient = new DigitalOceanDnsClient(),
   ) {}
+
+  private clientOf(provider: string): DnsProviderClient {
+    if (provider === "cloudflare") return this.cf;
+    if (provider === "digitalocean") return this.digitalocean;
+    throw new BadRequestException("this DNS provider is not supported");
+  }
+
+  /** A credential the caller may use, and the client of the provider it belongs to. */
+  private async open(userId: string, credentialId: string): Promise<{ api: DnsProviderClient; token: string; cfAccountId: string | null; provider: DnsProviderName; teamId: string }> {
+    const c = await this.creds.resolveToken(userId, credentialId);
+    const api = this.clientOf(c.provider);
+    return { ...c, provider: c.provider as DnsProviderName, api };
+  }
 
   async previewRecords(userId: string, appId: string, input: PreviewInput): Promise<DomainPlan> {
     const { plan } = await this.plan(userId, appId, input);
@@ -126,7 +143,7 @@ export class DnsAutomationService {
   }
 
   async applyRecords(userId: string, appId: string, input: PreviewInput): Promise<DomainApplyResult> {
-    const { token, plan } = await this.plan(userId, appId, input);
+    const { api, token, plan } = await this.plan(userId, appId, input);
     const conflicts = plan.records.filter((r) => r.action === "conflict");
     if (conflicts.length) {
       throw new ConflictException(
@@ -142,17 +159,17 @@ export class DnsAutomationService {
         if (r.action === "noop") {
           owned.push({ type: r.type, name: r.name, recordId: r.existingId!, action: "kept" });
         } else if (r.action === "update") {
-          const { recordId } = await this.cf.upsertDnsRecord(token, plan.zoneId, {
+          const { recordId } = await api.upsertDnsRecord(token, plan.zoneId, {
             type: r.type, name: r.name, content: r.content, proxied: r.proxied, existingRecordId: r.existingId,
           });
           owned.push({ type: r.type, name: r.name, recordId, action: "updated" });
         } else if (r.action === "create") {
-          const { recordId } = await this.cf.createDnsRecord(token, plan.zoneId, {
+          const { recordId } = await api.createDnsRecord(token, plan.zoneId, {
             type: r.type, name: r.name, content: r.content, proxied: r.proxied,
           });
           owned.push({ type: r.type, name: r.name, recordId, action: "created" });
         } else if (r.action === "delete") {
-          await this.cf.deleteDnsRecord(token, plan.zoneId, r.existingId!);
+          await api.deleteDnsRecord(token, plan.zoneId, r.existingId!);
           deletedIds.push(r.existingId!);
           owned.push({ type: r.type, name: r.name, recordId: r.existingId!, action: "deleted" });
         }
@@ -204,7 +221,7 @@ export class DnsAutomationService {
 
   /**
    * The DNS records an operator should create by hand at ANY provider (the copy-paste fallback when they do not
-   * use Cloudflare, or want to do it themselves): the apex/host A (+AAAA) records pointing at the app's reachable
+   * use a connected provider, or want to do it themselves): the apex/host A (+AAAA) records pointing at the app's reachable
    * public IP(s) and an optional www CNAME. No provider call, no zone lookup — advisory only (apps:config). www
    * is a suggestion the operator applies only if the hostname is their zone apex.
    */
@@ -223,7 +240,7 @@ export class DnsAutomationService {
   }
 
   /**
-   * Delete the Cloudflare records Tugra created for this app's domain(s) and drop the Domain row(s) — the
+   * Delete the DNS records Tugra created for this app's domain(s) and drop the Domain row(s) — the
    * teardown half of auto-setup, for when a custom domain is removed or an app is deleted. apps:deploy. Each
    * record delete is best-effort (an already-gone record is fine); the row is dropped even if the credential is
    * no longer usable, so a stuck credential can't leave an un-droppable row.
@@ -265,17 +282,12 @@ export class DnsAutomationService {
       }
       let removedHere = 0;
       if (owned.length && d.dnsCredentialId && d.zoneId) {
-        let token: string | null = null;
-        try {
-          token = (await this.creds.resolveToken(userId, d.dnsCredentialId)).token;
-        } catch {
-          token = null; // credential deleted or caller lacks `integrations`
-        }
-        if (token) {
+        const c = await this.open(userId, d.dnsCredentialId).catch(() => null); // credential deleted or caller lacks `integrations`
+        if (c) {
           for (const r of owned) {
             // deleteDnsRecord already tolerates a 404 (already gone) — a throw here is a real failure (429/5xx/timeout).
             try {
-              await this.cf.deleteDnsRecord(token, d.zoneId, r.recordId);
+              await c.api.deleteDnsRecord(c.token, d.zoneId, r.recordId);
               removedHere++;
             } catch {
               leftover.push(r.recordId);
@@ -325,45 +337,44 @@ export class DnsAutomationService {
 
   // ── cutover primitives (SSL/DNS cutover of imported apps; the existing auto-setup above is untouched) ──
 
-  /** Read-only: the Cloudflare zone (and its SSL mode) a hostname lives in under a team credential, or null when
+  /** Read-only: the provider's zone (and its SSL mode) a hostname lives in under a team credential, or null when
    *  the credential cannot see one. Other API errors (bad token, 429) propagate — never reported as "no zone". */
-  async findZoneFor(userId: string, credentialId: string, hostname: string): Promise<{ zoneId: string; zoneName: string; apex: boolean; sslMode: string; status: string; nameServers: string[] } | null> {
-    const c = await this.creds.resolveToken(userId, credentialId);
-    if (c.provider !== "cloudflare") throw new BadRequestException("only the cloudflare provider is supported");
+  async findZoneFor(userId: string, credentialId: string, hostname: string): Promise<{ zoneId: string; zoneName: string; apex: boolean; sslMode: string; status: string; nameServers: string[]; provider: DnsProviderName } | null> {
+    const c = await this.open(userId, credentialId);
     try {
-      const { zoneId, zoneName } = await this.cf.findZoneForHostname(c.token, this.normalizeHostname(hostname), c.cfAccountId);
-      const sslMode = await this.cf.getZoneSslMode(c.token, zoneId).catch(() => "unknown");
+      const { zoneId, zoneName } = await c.api.findZoneForHostname(c.token, this.normalizeHostname(hostname), c.cfAccountId);
+      const sslMode = await c.api.getZoneSslMode(c.token, zoneId).catch(() => "unknown");
       let status = "unknown";
       let nameServers: string[] = [];
       try {
-        const info = await this.cf.getZoneInfo(c.token, zoneId);
+        const info = await c.api.getZoneInfo(c.token, zoneId);
         status = info.status;
         nameServers = info.nameServers;
       } catch {
         status = "unknown";
       }
-      return { zoneId, zoneName, apex: hostname.toLowerCase() === zoneName.toLowerCase(), sslMode, status, nameServers };
+      return { zoneId, zoneName, apex: hostname.toLowerCase() === zoneName.toLowerCase(), sslMode, status, nameServers, provider: c.provider };
     } catch (e) {
       if (e instanceof Error && (e as { status?: number }).status === 404) return null;
       throw e;
     }
   }
 
-  /** The ids of the team's Cloudflare credentials, oldest first (the move tries each for a name it has no row for). */
+  /** The ids of the team's DNS credentials, oldest first (the move tries each for a name it has no row for). */
   async credentialIdsFor(teamId: string): Promise<string[]> {
-    return (await this.creds.cloudflareCredentialsForTeam(teamId)).map((c) => c.id);
+    return (await this.creds.credentialsForTeam(teamId)).map((c) => c.id);
   }
 
   /** The credential must belong to the team the app is in (a name bound to another team's credential is never written through it). */
   async credentialInTeam(userId: string, credentialId: string, teamId: string): Promise<boolean> {
     const c = await this.creds.resolveToken(userId, credentialId);
-    return c.teamId === teamId && c.provider === "cloudflare";
+    return c.teamId === teamId && isDnsProvider(c.provider);
   }
 
-  /** A stored zone binding: its name, status and the nameservers Cloudflare assigned to it (read by id, no suffix guessing). */
+  /** A stored zone binding: its name, status and the nameservers the provider serves it from (read by id, no suffix guessing). */
   async zoneInfo(userId: string, credentialId: string, zoneId: string): Promise<{ name: string; status: string; nameServers: string[] }> {
-    const c = await this.creds.resolveToken(userId, credentialId);
-    return this.cf.getZoneInfo(c.token, zoneId);
+    const c = await this.open(userId, credentialId);
+    return c.api.getZoneInfo(c.token, zoneId);
   }
 
   /**
@@ -375,17 +386,17 @@ export class DnsAutomationService {
    * and nothing is written for the step. Only the content is sent, so the record keeps its own TTL and proxy flag.
    */
   async applyGuarded(userId: string, credentialId: string, zoneId: string, steps: MoveDnsLedgerStep[], onStep?: (steps: MoveDnsLedgerStep[]) => Promise<void>): Promise<MoveDnsLedgerStep[]> {
-    const { token } = await this.creds.resolveToken(userId, credentialId);
+    const { api, token } = await this.open(userId, credentialId);
     const eq = (r: DnsRecord | undefined, v: { content: string; ttl: number; proxied: boolean }) => !!r && r.content === v.content && (r.ttl ?? 1) === v.ttl && (r.proxied === true) === v.proxied;
     // every record must still be as planned BEFORE the first one is written: a name is not left half-changed because the last record drifted
     for (const s of steps) {
       if (s.written || s.intent) continue;
-      const now = (await this.cf.listDnsRecords(token, zoneId, { name: s.name, type: s.type })).find((r) => r.id === s.recordId);
+      const now = (await api.listDnsRecords(token, zoneId, { name: s.name, type: s.type })).find((r) => r.id === s.recordId);
       if (!eq(now, s.old)) throw new RecordChangedError(s.recordId);
     }
     for (const s of steps) {
       if (s.written) continue;
-      const cur = (await this.cf.listDnsRecords(token, zoneId, { name: s.name, type: s.type })).find((r) => r.id === s.recordId);
+      const cur = (await api.listDnsRecords(token, zoneId, { name: s.name, type: s.type })).find((r) => r.id === s.recordId);
       const atOld = eq(cur, s.old);
       const atNew = s.new === null ? !cur : eq(cur, s.new);
       if (s.intent && atNew) {
@@ -395,8 +406,8 @@ export class DnsAutomationService {
       } else {
         s.intent = true;
         if (onStep) await onStep(steps); // stored BEFORE the provider is asked
-        if (s.new === null) await this.cf.deleteDnsRecord(token, zoneId, s.recordId);
-        else await this.cf.patchDnsRecord(token, zoneId, s.recordId, { content: s.new.content });
+        if (s.new === null) await api.deleteDnsRecord(token, zoneId, s.recordId);
+        else await api.patchDnsRecord(token, zoneId, s.recordId, { content: s.new.content });
         s.written = true;
       }
       if (onStep) await onStep(steps);
@@ -411,12 +422,12 @@ export class DnsAutomationService {
    * (planned result: it was committed; old value: it never was; anything else: conflict). Nothing here reads a resolver.
    */
   async restoreGuarded(userId: string, credentialId: string, zoneId: string, ledger: MoveDnsLedger, onStep?: (steps: MoveDnsLedgerStep[]) => Promise<void>): Promise<{ restored: number; conflicts: MoveDnsLedgerStep[] }> {
-    const { token } = await this.creds.resolveToken(userId, credentialId);
+    const { api, token } = await this.open(userId, credentialId);
     const steps = ledger.steps;
     const names = [...new Set(steps.map((s) => s.name))];
     const key = (r: { type: string; content: string; ttl?: number; proxied?: boolean }) => `${r.type}|${r.content}|${r.ttl ?? 1}|${r.proxied === true}`;
     const current: DnsRecord[] = [];
-    for (const n of names) current.push(...(await this.cf.listDnsRecords(token, zoneId, { name: n })).filter((r) => r.type === "A" || r.type === "AAAA" || r.type === "CNAME"));
+    for (const n of names) current.push(...(await api.listDnsRecords(token, zoneId, { name: n })).filter((r) => r.type === "A" || r.type === "AAAA" || r.type === "CNAME"));
     // an intent that never reached the provider is not part of what was written; one that did is
     for (const s of steps) {
       if (!s.intent || s.written || s.restored) continue;
@@ -446,9 +457,9 @@ export class DnsAutomationService {
     let restored = 0;
     for (const s of [...todo].reverse()) {
       if (s.new === null) {
-        await this.cf.createDnsRecord(token, zoneId, { type: s.type, name: s.name, content: s.old.content, proxied: s.old.proxied, ttl: s.old.ttl });
+        await api.createDnsRecord(token, zoneId, { type: s.type, name: s.name, content: s.old.content, proxied: s.old.proxied, ttl: s.old.ttl });
       } else {
-        await this.cf.patchDnsRecord(token, zoneId, s.recordId, { content: s.old.content });
+        await api.patchDnsRecord(token, zoneId, s.recordId, { content: s.old.content });
       }
       s.restored = true;
       restored++;
@@ -459,20 +470,20 @@ export class DnsAutomationService {
 
   /** Read-only: every record at the exact name (all types), normalised for the cutover planner. */
   async listRecordsFor(userId: string, credentialId: string, zoneId: string, hostname: string): Promise<ProviderRec[]> {
-    const { token } = await this.creds.resolveToken(userId, credentialId);
-    const recs = await this.cf.listDnsRecords(token, zoneId, { name: this.normalizeHostname(hostname) });
+    const { api, token } = await this.open(userId, credentialId);
+    const recs = await api.listDnsRecords(token, zoneId, { name: this.normalizeHostname(hostname) });
     return recs.map((r) => ({ id: r.id, type: r.type, name: r.name, content: r.content, ttl: r.ttl ?? 1, proxied: r.proxied === true }));
   }
 
   /** Does a CAA policy at `hostname` (or the closest parent up to the zone apex) forbid Let's Encrypt? CAA applies
    *  at the nearest name that has any CAA record. Read-only; a lookup failure reports false (not blocking). */
   async caaBlocksLetsEncrypt(userId: string, credentialId: string, zoneId: string, zoneName: string, hostname: string): Promise<boolean> {
-    const { token } = await this.creds.resolveToken(userId, credentialId);
+    const { api, token } = await this.open(userId, credentialId);
     const labels = hostname.toLowerCase().split(".");
     const zoneLabels = zoneName.toLowerCase().split(".").length;
     for (let i = 0; labels.length - i >= zoneLabels; i++) {
       const name = labels.slice(i).join(".");
-      const recs = await this.cf.listDnsRecords(token, zoneId, { name, type: "CAA" }).catch(() => [] as DnsRecord[]);
+      const recs = await api.listDnsRecords(token, zoneId, { name, type: "CAA" }).catch(() => [] as DnsRecord[]);
       if (recs.length > 0) return !caaAllowsLetsEncrypt(recs.map((r) => r.content));
     }
     return false;
@@ -480,14 +491,14 @@ export class DnsAutomationService {
 
   /** The zone's SSL mode ("strict" | "full" | "flexible" | "off"), or "unknown" when the token cannot read it. */
   async zoneSslMode(userId: string, credentialId: string, zoneId: string): Promise<string> {
-    const { token } = await this.creds.resolveToken(userId, credentialId);
-    return this.cf.getZoneSslMode(token, zoneId).catch(() => "unknown");
+    const { api, token } = await this.open(userId, credentialId);
+    return api.getZoneSslMode(token, zoneId).catch(() => "unknown");
   }
 
   /** PATCH only the TTL of existing records (ledger-first is the caller's job). Proxied records are skipped. */
   async setRecordTtls(userId: string, credentialId: string, zoneId: string, recs: Array<{ id: string; ttl: number }>): Promise<void> {
-    const { token } = await this.creds.resolveToken(userId, credentialId);
-    for (const r of recs) await this.cf.patchDnsRecord(token, zoneId, r.id, { ttl: r.ttl });
+    const { api, token } = await this.open(userId, credentialId);
+    for (const r of recs) await api.patchDnsRecord(token, zoneId, r.id, { ttl: r.ttl });
   }
 
   /**
@@ -496,17 +507,17 @@ export class DnsAutomationService {
    * Steps already `written` are skipped (resume).
    */
   async applyLedger(userId: string, credentialId: string, zoneId: string, steps: LedgerRecord[], onStep?: (steps: LedgerRecord[]) => Promise<void>): Promise<LedgerRecord[]> {
-    const { token } = await this.creds.resolveToken(userId, credentialId);
+    const { api, token } = await this.open(userId, credentialId);
     for (const s of steps) {
       if (s.written) continue;
       const a = stepAction(s);
       if (a === "create") {
-        const { recordId } = await this.cf.createDnsRecord(token, zoneId, { type: s.type, name: s.name, content: s.new!.content, proxied: s.new!.proxied, ttl: s.new!.ttl });
+        const { recordId } = await api.createDnsRecord(token, zoneId, { type: s.type, name: s.name, content: s.new!.content, proxied: s.new!.proxied, ttl: s.new!.ttl });
         s.recordId = recordId;
       } else if (a === "update") {
-        await this.cf.patchDnsRecord(token, zoneId, s.recordId!, { content: s.new!.content, ttl: s.new!.ttl, proxied: s.new!.proxied });
+        await api.patchDnsRecord(token, zoneId, s.recordId!, { content: s.new!.content, ttl: s.new!.ttl, proxied: s.new!.proxied });
       } else if (a === "delete") {
-        await this.cf.deleteDnsRecord(token, zoneId, s.recordId!);
+        await api.deleteDnsRecord(token, zoneId, s.recordId!);
       }
       s.written = true;
       s.writtenAt = new Date().toISOString();
@@ -522,11 +533,11 @@ export class DnsAutomationService {
    * updated, recreate what we deleted.
    */
   async restoreLedger(userId: string, credentialId: string, zoneId: string, steps: LedgerRecord[], opts: { force: boolean }): Promise<{ restored: number; conflicts: LedgerRecord[] }> {
-    const { token } = await this.creds.resolveToken(userId, credentialId);
+    const { api, token } = await this.open(userId, credentialId);
     const written = steps.filter((s) => s.written && stepAction(s) !== "noop");
     const names = [...new Set(written.map((s) => s.name))];
     const current = new Map<string, DnsRecord>();
-    for (const n of names) for (const r of await this.cf.listDnsRecords(token, zoneId, { name: n })) current.set(r.id, r);
+    for (const n of names) for (const r of await api.listDnsRecords(token, zoneId, { name: n })) current.set(r.id, r);
     const same = (cur: DnsRecord | undefined, v: { content: string; proxied: boolean } | null) =>
       !!cur && !!v && cur.content === v.content && (cur.proxied === true) === v.proxied;
     const conflicts: LedgerRecord[] = [];
@@ -541,15 +552,15 @@ export class DnsAutomationService {
     for (const s of [...written].reverse()) {
       const a = stepAction(s);
       if (a === "create") {
-        if (current.has(s.recordId!)) await this.cf.deleteDnsRecord(token, zoneId, s.recordId!);
+        if (current.has(s.recordId!)) await api.deleteDnsRecord(token, zoneId, s.recordId!);
         restored++;
       } else if (a === "update") {
-        await this.cf.patchDnsRecord(token, zoneId, s.recordId!, { content: s.old!.content, ttl: s.old!.ttl, proxied: s.old!.proxied });
+        await api.patchDnsRecord(token, zoneId, s.recordId!, { content: s.old!.content, ttl: s.old!.ttl, proxied: s.old!.proxied });
         restored++;
       } else if (a === "delete") {
         const already = [...current.values()].some((r) => r.type === s.type && r.name === s.name && r.content === s.old!.content);
         if (!already) {
-          const { recordId } = await this.cf.createDnsRecord(token, zoneId, { type: s.type, name: s.name, content: s.old!.content, proxied: s.old!.proxied, ttl: s.old!.ttl });
+          const { recordId } = await api.createDnsRecord(token, zoneId, { type: s.type, name: s.name, content: s.old!.content, proxied: s.old!.proxied, ttl: s.old!.ttl });
           s.recordId = recordId;
         }
         restored++;
@@ -561,13 +572,13 @@ export class DnsAutomationService {
   /** After a verified flip: put each surviving record's TTL back to what it was (auto stays auto; a record Tugra
    *  created goes to auto). Proxied records and deleted steps are skipped. */
   async restoreTtls(userId: string, credentialId: string, zoneId: string, steps: LedgerRecord[], originalTtl?: number | null): Promise<number> {
-    const { token } = await this.creds.resolveToken(userId, credentialId);
+    const { api, token } = await this.open(userId, credentialId);
     let n = 0;
     for (const s of steps) {
       if (!s.written || !s.new || s.new.proxied || !s.recordId) continue;
       const want = s.old ? (originalTtl ?? s.old.ttl) : 1; // a created record goes to auto; a pre-existing one back to its pre-cutover TTL
       if (want === s.new.ttl) continue;
-      await this.cf.patchDnsRecord(token, zoneId, s.recordId, { ttl: want });
+      await api.patchDnsRecord(token, zoneId, s.recordId, { ttl: want });
       n++;
     }
     return n;
@@ -575,7 +586,7 @@ export class DnsAutomationService {
 
   /** Make the Domain row exist (so the existing verify() works for a flipped host) and record ownership of the
    *  records Tugra CREATED (only those are ever cleaned up). Merges with a row from an earlier auto-setup. */
-  async upsertDomainRow(appId: string, hostname: string, credentialId: string, zoneId: string, steps: LedgerRecord[]): Promise<void> {
+  async upsertDomainRow(appId: string, hostname: string, provider: string, credentialId: string, zoneId: string, steps: LedgerRecord[]): Promise<void> {
     const existing = await this.prisma.domain.findUnique({ where: { applicationId_hostname: { applicationId: appId, hostname } }, select: { recordIds: true } });
     const prior: OwnedRecord[] = Array.isArray(existing?.recordIds) ? (existing!.recordIds as unknown as OwnedRecord[]) : [];
     const byId = new Map(prior.map((r) => [r.recordId, r]));
@@ -584,10 +595,10 @@ export class DnsAutomationService {
       const prev = byId.get(s.recordId);
       byId.set(s.recordId, { type: s.type, name: s.name, recordId: s.recordId, created: (prev?.created ?? false) || s.old === null });
     }
-    const common = { dnsCredentialId: credentialId, zoneId, recordIds: [...byId.values()] as unknown as object, mode: "auto", status: "pending", lastError: null };
+    const common = { provider, dnsCredentialId: credentialId, zoneId, recordIds: [...byId.values()] as unknown as object, mode: "auto", status: "pending", lastError: null };
     await this.prisma.domain.upsert({
       where: { applicationId_hostname: { applicationId: appId, hostname } },
-      create: { applicationId: appId, hostname, apex: false, provider: "cloudflare", ...common },
+      create: { applicationId: appId, hostname, apex: false, ...common },
       update: common,
     });
   }
@@ -596,7 +607,7 @@ export class DnsAutomationService {
 
   /** Resolve the full plan: app + decrypted token + zone + the reconciled record set (reads, never writes). The
    *  token is returned SEPARATELY so it never becomes part of the DomainPlan that previewRecords hands back. */
-  private async plan(userId: string, appId: string, input: PreviewInput): Promise<{ app: AppRow; token: string; plan: DomainPlan }> {
+  private async plan(userId: string, appId: string, input: PreviewInput): Promise<{ app: AppRow; api: DnsProviderClient; token: string; plan: DomainPlan }> {
     const app = await this.resolveApp(userId, appId);
     const hostname = this.normalizeHostname(input.domain);
     const cred = await this.resolveCredential(userId, app, input.credentialId);
@@ -604,9 +615,9 @@ export class DnsAutomationService {
     if (targetIps.v4.length === 0 && targetIps.v6.length === 0) {
       throw new BadRequestException("the app's server/cluster has no public IPv4 or IPv6 address to point DNS at");
     }
-    const { zoneId, zoneName } = await this.cf.findZoneForHostname(cred.token, hostname, cred.cfAccountId);
+    const { zoneId, zoneName } = await cred.api.findZoneForHostname(cred.token, hostname, cred.cfAccountId);
     const apex = hostname === zoneName;
-    const sslMode = await this.cf.getZoneSslMode(cred.token, zoneId).catch(() => "unknown");
+    const sslMode = await cred.api.getZoneSslMode(cred.token, zoneId).catch(() => "unknown");
     const overwrite = input.overwrite ?? false;
 
     // Desired records grouped by NAME (one provider list call per name — a name can hold A + AAAA).
@@ -619,7 +630,7 @@ export class DnsAutomationService {
 
     const records: PlannedRecord[] = [];
     for (const group of byName) {
-      const existingAll = await this.cf.listDnsRecords(cred.token, zoneId, { name: group.name });
+      const existingAll = await cred.api.listDnsRecords(cred.token, zoneId, { name: group.name });
       const desiredTypes = new Set(group.desired.map((d) => d.type));
       const cnameDesired = desiredTypes.has("CNAME");
       for (const d of group.desired) {
@@ -636,7 +647,7 @@ export class DnsAutomationService {
         records.push({ type: e.type, name: group.name, content: e.content, proxied: e.proxied ?? false, action: overwrite ? "delete" : "conflict", existingId: e.id });
       }
     }
-    return { app, token: cred.token, plan: { hostname, apex, zoneId, zoneName, sslMode, credentialId: cred.id, records } };
+    return { app, api: cred.api, token: cred.token, plan: { hostname, apex, zoneId, zoneName, sslMode, credentialId: cred.id, provider: cred.provider, records } };
   }
 
   /** Diff a desired set of record contents (at one type+name) against the provider's same-type records. A
@@ -712,10 +723,10 @@ export class DnsAutomationService {
     }
     const recordIds = [...byId.values()];
 
-    const common = { apex: plan.apex, dnsCredentialId: plan.credentialId, zoneId: plan.zoneId, recordIds: recordIds as unknown as object, mode: "auto", status, lastError };
+    const common = { provider: plan.provider, apex: plan.apex, dnsCredentialId: plan.credentialId, zoneId: plan.zoneId, recordIds: recordIds as unknown as object, mode: "auto", status, lastError };
     await this.prisma.domain.upsert({
       where: { applicationId_hostname: { applicationId: appId, hostname: plan.hostname } },
-      create: { applicationId: appId, hostname: plan.hostname, provider: "cloudflare", ...common },
+      create: { applicationId: appId, hostname: plan.hostname, ...common },
       update: common,
     });
   }
@@ -735,20 +746,20 @@ export class DnsAutomationService {
     return this.resolveTargetIps(app);
   }
 
-  /** The decrypted provider token + its id for the app's team. An explicit credentialId must belong to the app's
-   *  team; otherwise the team's single Cloudflare credential is used (ambiguous when it has more than one). */
-  private async resolveCredential(userId: string, app: AppRow, credentialId?: string): Promise<{ id: string; token: string; cfAccountId: string | null }> {
+  /** The decrypted provider token + its id for the app's team. An explicit credentialId must belong to the app's team; otherwise the team's
+   *  single credential is used, or its single Cloudflare one next to those of other providers (ambiguous when that is not one either). */
+  private async resolveCredential(userId: string, app: AppRow, credentialId?: string): Promise<{ id: string; api: DnsProviderClient; token: string; cfAccountId: string | null; provider: DnsProviderName }> {
     if (credentialId) {
       const c = await this.creds.resolveToken(userId, credentialId);
       if (c.teamId !== app.teamId) throw new ForbiddenException("that DNS credential belongs to another team");
-      if (c.provider !== "cloudflare") throw new BadRequestException("only the cloudflare provider is supported");
-      return { id: credentialId, token: c.token, cfAccountId: c.cfAccountId };
+      return { id: credentialId, api: this.clientOf(c.provider), token: c.token, cfAccountId: c.cfAccountId, provider: c.provider as DnsProviderName };
     }
-    const list = await this.creds.cloudflareCredentialsForTeam(app.teamId);
-    if (list.length === 0) throw new BadRequestException("no Cloudflare DNS credential for this team — connect one first");
-    if (list.length > 1) throw new BadRequestException("multiple Cloudflare credentials for this team — specify credentialId");
-    const c = await this.creds.resolveToken(userId, list[0].id);
-    return { id: list[0].id, token: c.token, cfAccountId: c.cfAccountId };
+    const all = await this.creds.credentialsForTeam(app.teamId);
+    if (all.length === 0) throw new BadRequestException("no DNS credential for this team — connect one first");
+    const cloudflare = all.filter((c) => c.provider === "cloudflare");
+    const only = all.length === 1 ? all[0] : cloudflare.length === 1 ? cloudflare[0] : null;
+    if (!only) throw new BadRequestException("multiple DNS credentials for this team — specify credentialId");
+    return { id: only.id, ...(await this.open(userId, only.id)) };
   }
 
   /** The app's reachable public IPs: a cluster app points at its ingress pool (one A per online node, IPv4 for

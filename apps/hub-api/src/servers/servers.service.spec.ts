@@ -1293,11 +1293,19 @@ describe("ServersService.setNetwork dnsFromCredentialId", () => {
     expect((audit.log as jest.Mock).mock.calls[0][0]).toMatchObject({ action: "server.network.update", meta: { dnsFromCredential: true } });
   });
 
-  it("refuses another team's credential and a non-cloudflare one", async () => {
+  it("refuses another team's credential and one of a provider it cannot use", async () => {
     await expect(svcWith(prismaWith(cred({ teamId: "teamB" })).prisma).setNetwork("u1", "s1", { dnsFromCredentialId: "dc1" })).rejects.toThrow(/does not belong/);
     await expect(svcWith(prismaWith(cred({ provider: "route53" })).prisma).setNetwork("u1", "s1", { dnsFromCredentialId: "dc1" })).rejects.toThrow(/cloudflare/);
     await expect(svcWith(prismaWith(null).prisma).setNetwork("u1", "s1", { dnsFromCredentialId: "dc1" })).rejects.toThrow(/does not belong/);
     expect(ensureProxy).not.toHaveBeenCalled();
+  });
+
+  it("a DigitalOcean credential sets its own provider and variable", async () => {
+    const { prisma, update } = prismaWith(cred({ provider: "digitalocean", apiTokenEnc: crypto.encrypt("DOTOKEN-xyz") }));
+    await svcWith(prisma).setNetwork("u1", "s1", { dnsFromCredentialId: "dc1" });
+    const data = update.mock.calls[0][0].data;
+    expect(data).toMatchObject({ certMode: "le-dns", dnsProvider: "digitalocean", dnsCredential: { connect: { id: "dc1" } } });
+    expect(data.dnsCredsEnc).toBe("enc:" + Buffer.from('{"DO_AUTH_TOKEN":"DOTOKEN-xyz"}').toString("base64"));
   });
 
   it("is mutually exclusive with dnsCreds (service and schema)", async () => {

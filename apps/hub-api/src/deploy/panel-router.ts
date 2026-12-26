@@ -70,7 +70,7 @@ export interface PanelProxyConfig {
 // Traefik's lego DNS-01 providers read their token from a provider-specific env var. Map the ones we offer
 // at install time so a user who pastes a Cloudflare token gets a REAL cert WHILE the record stays proxied
 // (IP hidden) — the HTTP-01 default can't validate through the proxy.
-const DNS_PROVIDER_ENV_KEY: Record<string, string> = { cloudflare: "CF_DNS_API_TOKEN" };
+const DNS_PROVIDER_ENV_KEY: Record<string, string> = { cloudflare: "CF_DNS_API_TOKEN", digitalocean: "DO_AUTH_TOKEN" };
 
 /** Build the Traefik DNS-01 provider creds ({<ENV_KEY>: token}) for a supported provider, or throw. */
 export function dnsProviderEnvCreds(provider: string, token: string): Record<string, string> {

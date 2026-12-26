@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **CLI:** `tugra` starts again. Every command, `--help` included, ended with "cannot add alias 'server'".
 - **Compose profiles:** a compose app's `COMPOSE_PROFILES` variable now turns on the services of the profiles it names. It had no effect before, so an app that already has it starts those services at its next deploy, and a value that is not a list of profile names stops that deploy with the reason.
 - **Domain check:** a name that goes through Cloudflare to an app that is not set to *Only through Cloudflare* now says what that means: the app and its rate limit see Cloudflare's address, and the server also answers direct requests.
+- **DigitalOcean DNS:** a team can now connect a DigitalOcean account next to Cloudflare. One-click domain setup, the DNS switch of imported apps and DNS-01 certificates work with it. A domain is only switched there while its nameservers are DigitalOcean's. Mail records and the proxy options stay with Cloudflare.
 
 ## [0.1.0-beta.105] - 2026-12-25
 

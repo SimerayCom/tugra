@@ -19,6 +19,10 @@ interface Opts {
   httpStatus?: number;
   permissionThrows?: boolean;
   generatedHost?: boolean;
+  /** the team's DNS credentials (default: one at Cloudflare) */
+  creds?: Array<{ id: string; provider: string }>;
+  /** where public DNS delegates example.com */
+  delegatedTo?: string[];
 }
 
 function make(o: Opts = {}) {
@@ -30,11 +34,23 @@ function make(o: Opts = {}) {
   const state = { sslOk: o.sslOk ?? true, httpStatus: o.httpStatus ?? 200, propagated: true, sleeps: [] as number[], applied: [] as string[] };
   const access = { requirePermission: jest.fn(async () => { if (o.permissionThrows) throw new ForbiddenException(); }) };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
+  const teamCreds = o.creds ?? [{ id: "cred1", provider: "cloudflare" }];
+  // the same zone at the other provider, which knows no proxy and is its own id there
+  const digitalocean = {
+    ...cf,
+    findZoneForHostname: jest.fn(async (_t: string, host: string) => {
+      if (host !== "example.com" && !host.endsWith(".example.com")) throw Object.assign(new Error("no domain"), { status: 404 });
+      return { zoneId: "example.com", zoneName: "example.com" };
+    }),
+    getZoneSslMode: jest.fn(async () => "unknown"),
+    getZoneInfo: jest.fn(async () => ({ name: "example.com", status: "active", nameServers: ["ns1.digitalocean.com", "ns2.digitalocean.com"] })),
+  };
   const creds = {
-    resolveToken: jest.fn(async () => ({ token: "TOK", cfAccountId: null, provider: "cloudflare", teamId: "team1" })),
-    cloudflareCredentialsForTeam: jest.fn(async () => [{ id: "cred1", cfAccountId: null }]),
+    resolveToken: jest.fn(async (_u?: string, id?: string) => ({ token: "TOK", cfAccountId: null, provider: teamCreds.find((c) => c.id === id)?.provider ?? "cloudflare", teamId: "team1" })),
+    credentialsForTeam: jest.fn(async () => teamCreds.map((c) => ({ ...c, cfAccountId: null }))),
   };
   const lookup = {
+    delegation: jest.fn(async (host: string) => ({ ok: true as const, apex: host.split(".").slice(-2).join("."), ns: o.delegatedTo ?? ["ns1.digitalocean.com", "ns2.digitalocean.com"] })),
     resolve4: jest.fn(async (h: string) => zone.records.filter((r) => r.name === h && r.type === "A").map((r) => r.content)),
     resolve6: jest.fn(async () => [] as string[]),
     resolveAuthoritative: jest.fn(async (h: string) => ({ addresses: state.propagated ? zone.records.filter((r) => r.name === h && r.type === "A").map((r) => r.content) : [OLD], ttl: 3600, ns: ["ns1"] })),
@@ -58,7 +74,7 @@ function make(o: Opts = {}) {
       tasks: tasks.map((t) => ({ result: { name: `src-${t.resourceId}` }, ...t })),
     })),
   };
-  const dnsAuto = new DnsAutomationService(prisma as never, access as never, audit as never, cf as never, {} as never, creds as never, lookup as never);
+  const dnsAuto = new DnsAutomationService(prisma as never, access as never, audit as never, cf as never, {} as never, creds as never, lookup as never, digitalocean as never);
   const svc = new CutoverService(prisma as never, access as never, audit as never, executor as never, dnsAuto, creds as never, lookup as never, probe as never, proxyConfig as never, agentWs as never, apps as never);
   svc.sleep = async (ms) => { state.sleeps.push(ms); };
   const appTask = (id: string, extra: Record<string, unknown> = {}) => ({ itemRef: `app:_:${id}`, kind: "app", status: "DONE", dependsOn: [], resourceType: "application", resourceId: id, ...extra });
@@ -70,7 +86,7 @@ function make(o: Opts = {}) {
       },
     });
   const row = (host: string) => prisma.cutoverDomain.rows.find((r) => r.hostname === host)!;
-  return { svc, prisma, zone, cf, state, access, audit, creds, lookup, probe, proxyConfig, agentWs, live, apps, dnsAuto, addApp, appTask, seedEntry, row, tasks };
+  return { svc, prisma, zone, cf, digitalocean, state, access, audit, creds, lookup, probe, proxyConfig, agentWs, live, apps, dnsAuto, addApp, appTask, seedEntry, row, tasks };
 }
 
 async function planAndFlip(m: ReturnType<typeof make>, input: Record<string, unknown> = {}) {
@@ -152,6 +168,59 @@ describe("CutoverService.init", () => {
     const v = await m.svc.init(U, OP, {});
     expect(v.entries.find((e) => e.hostname === "foo.other.net")).toMatchObject({ dnsMode: "manual", state: "PLANNED" });
     expect(v.entries.find((e) => e.hostname === "c.example.com")).toMatchObject({ state: "BLOCKED", blockReason: "cluster-app" });
+  });
+});
+
+describe("CutoverService with a second DNS provider", () => {
+  const both = [{ id: "cred1", provider: "cloudflare" }, { id: "do1", provider: "digitalocean" }];
+
+  it("tracks a host at the provider public DNS delegates it to, even when an older copy of the zone is still at Cloudflare", async () => {
+    const m = make({ zone: [rec("r1", H(1))], creds: both });
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    const v = await m.svc.init(U, OP, {});
+    expect(v.entries[0]).toMatchObject({ dnsMode: "digitalocean", state: "PLANNED", dnsObserved: "source" });
+    expect(m.row(H(1))).toMatchObject({ dnsCredentialId: "do1", zoneId: "example.com" });
+  });
+
+  it("leaves a host at Cloudflare when that is where it is delegated to", async () => {
+    const m = make({ zone: [rec("r1", H(1))], creds: both, delegatedTo: ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"] });
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    const v = await m.svc.init(U, OP, {});
+    expect(v.entries[0]).toMatchObject({ dnsMode: "cloudflare" });
+    expect(m.row(H(1)).dnsCredentialId).toBe("cred1");
+  });
+
+  it("does not write to a domain its nameservers have left: the host is switched by hand and says why", async () => {
+    const m = make({ zone: [rec("r1", H(1))], creds: [{ id: "do1", provider: "digitalocean" }], delegatedTo: ["ns1.elsewhere.net"] });
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    const v = await m.svc.init(U, OP, {});
+    expect(v.entries[0]).toMatchObject({ dnsMode: "manual" });
+    expect(v.entries[0].warnings).toContain("zone-not-delegated");
+    // named by the owner it is held to the same
+    expect((await m.svc.init(U, OP, { dnsCredentialId: "do1" })).entries[0].dnsMode).toBe("manual");
+  });
+
+  it("a team with Cloudflare only is not asked where its names are delegated", async () => {
+    const m = make({ zone: [rec("r1", H(1))] });
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    await m.svc.init(U, OP, {});
+    expect(m.lookup.delegation).not.toHaveBeenCalled();
+  });
+
+  it("switches the record at that provider and nowhere else", async () => {
+    const m = make({ zone: [rec("r1", H(1))], creds: both });
+    m.addApp("a1", { domain: H(1) });
+    m.tasks.push(m.appTask("a1"));
+    await m.seedEntry("a1", H(1), { dnsMode: "digitalocean", dnsCredentialId: "do1", zoneId: "example.com", sslMode: "unknown" });
+    await planAndFlip(m);
+    expect(m.row(H(1)).state).toBe("VERIFIED");
+    expect(m.zone.records.filter((r) => r.name === H(1)).map((r) => r.content)).toEqual([IP]);
+    expect(m.creds.resolveToken).not.toHaveBeenCalledWith(U, "cred1");
+    expect(m.digitalocean.findZoneForHostname).not.toHaveBeenCalled(); // the switch goes by the zone recorded with the host
   });
 });
 

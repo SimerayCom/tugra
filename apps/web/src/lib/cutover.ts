@@ -85,6 +85,8 @@ export const WARN_KEY: Record<string, string> = {
   "ttl-not-waited": "cutover.warn.ttlNotWaited",
   "http01-gap": "cutover.warn.gapHttp01",
   stateful: "cutover.warn.stateful",
+  "manual-dns": "cutover.warn.manualDns",
+  "zone-not-delegated": "cutover.warn.zoneNotDelegated",
   caa: "cutover.warn.caa",
   "coverage-unverified": "cutover.warn.coverageUnverified",
   "health-pre-existing": "cutover.warn.healthPreExisting",

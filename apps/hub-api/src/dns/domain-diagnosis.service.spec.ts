@@ -43,7 +43,7 @@ function make(o: { app?: Record<string, unknown> | null; role?: string | null; d
     observe: jest.fn(async (_h: string, t: string) => ({ public: { "1.1.1.1": t === "A" ? at : none }, authoritative: { ...(t === "A" ? at : none), ns: ["ns1"] } })),
   };
   const dns = { targetIpsOf: jest.fn(async () => ({ v4: [IP], v6: [] })), findZoneFor: jest.fn(), listRecordsFor: jest.fn() };
-  const creds = { cloudflareCredentialsForTeam: jest.fn(async () => []) };
+  const creds = { cloudflareCredentialsForTeam: jest.fn(async () => []), credentialsForTeam: jest.fn(async () => []) };
   const probe = {
     httpAt: jest.fn(async () => ({ status: 200, traefik404: false, location: null })),
     sslAt: jest.fn(async () => ({ ok: false, reason: "default-cert", issuer: "x", subjectCN: "TRAEFIK DEFAULT CERT", sans: [], validTo: null, daysRemaining: null })),

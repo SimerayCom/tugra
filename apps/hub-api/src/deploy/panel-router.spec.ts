@@ -294,6 +294,9 @@ describe("panel-router", () => {
       expect(dnsProviderEnvCreds("cloudflare", "  tok123 ")).toEqual({ CF_DNS_API_TOKEN: "tok123" });
       expect(dnsProviderEnvCreds("CLOUDFLARE", "tok123")).toEqual({ CF_DNS_API_TOKEN: "tok123" });
     });
+    it("maps a DigitalOcean token to DO_AUTH_TOKEN", () => {
+      expect(dnsProviderEnvCreds("digitalocean", "tok123")).toEqual({ DO_AUTH_TOKEN: "tok123" });
+    });
     it("throws on an unsupported provider or an empty token", () => {
       expect(() => dnsProviderEnvCreds("route53", "tok")).toThrow(/unsupported/i);
       expect(() => dnsProviderEnvCreds("cloudflare", "")).toThrow(/token/i);

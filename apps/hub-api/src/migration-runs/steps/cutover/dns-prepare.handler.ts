@@ -15,7 +15,7 @@ import {
 } from "../../core/run-contract";
 import { CutoverStepBase } from "./cutover-step-base";
 import { CutoverWorld, type OpApp } from "./cutover-world.service";
-import { capHosts, chk, isDnsPrepared, iso, trackedEntries, ttlWaitUntil, type Entry } from "./run-cutover-logic";
+import { capHosts, chk, isDnsPrepared, isManualDns, iso, trackedEntries, ttlWaitUntil, type Entry } from "./run-cutover-logic";
 
 /** Hosts per manual-DNS guidance event (the web cuts a list at five). */
 const GUIDANCE_CHUNK = 5;
@@ -94,7 +94,7 @@ export class DnsPrepareHandler extends CutoverStepBase implements StepHandler<Dn
     const skip = ctx.run.options.ttlPolicy === "skip-ack";
     const until = skip ? null : ttlWaitUntil(entries);
     await ctx.recordCompensation({ ttlWaitUntil: until ? iso(until) : null, manualHosts: capHosts(t.guidance.map((g) => g.hostname)) });
-    const lowered = entries.filter((e) => e.dnsMode === "cloudflare" && e.ttlWaitUntil !== null).length;
+    const lowered = entries.filter((e) => !isManualDns(e) && e.ttlWaitUntil !== null).length;
     await ctx.emit({ stepKey: "DNS_PREPARE", level: "info", code: "dns-prepare.ttl-lowered", params: { hosts: lowered, tracked: trackedEntries(entries).length } });
     // Customer-owned zones (C10): each host's own TTL guidance (current TTL and the moment to lower it by) so the checklist can be worked per host.
     // The web shows at most five list items per message, so the checklist goes out in events of five hosts: none is cut off.

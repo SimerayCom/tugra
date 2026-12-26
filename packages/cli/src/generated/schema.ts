@@ -35620,7 +35620,7 @@ export interface operations {
                     teamId: string;
                     name: string;
                     /** @enum {string} */
-                    provider: "cloudflare";
+                    provider: "cloudflare" | "digitalocean";
                     apiToken: string;
                     cfAccountId?: string;
                 };

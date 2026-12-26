@@ -6,11 +6,12 @@ import { DnsCredentialsService } from "./dns-credentials.service";
 import { DnsCredentialsController } from "./dns-credentials.controller";
 import { DnsAutomationService } from "./dns-automation.service";
 import { DnsLookupService } from "./dns-lookup.service";
+import { DigitalOceanDnsClient } from "./digitalocean-dns.client";
 import { MailDnsService } from "./mail-dns.service";
 import { MailDnsController } from "./mail-dns.controller";
 
 /**
- * DNS automation (custom-domain one-click auto-setup + mail-deliverability DNS). v1 = Cloudflare.
+ * DNS automation (custom-domain one-click auto-setup + mail-deliverability DNS). Domains: Cloudflare and DigitalOcean; mail: Cloudflare.
  * CloudflareApiClient is a stateless client provided here directly (TunnelModule does not export it);
  * PrismaService, TeamAccessService and AuditService come from @Global modules; CryptoModule supplies token
  * encryption; ClustersModule supplies SwarmProxyService for resolving a cluster app's ingress IPs.
@@ -19,7 +20,7 @@ import { MailDnsController } from "./mail-dns.controller";
 @Module({
   imports: [CryptoModule, ClustersModule],
   controllers: [DnsCredentialsController, MailDnsController],
-  providers: [DnsCredentialsService, DnsAutomationService, DnsLookupService, MailDnsService, CloudflareApiClient],
-  exports: [DnsCredentialsService, DnsAutomationService, DnsLookupService, MailDnsService, CloudflareApiClient],
+  providers: [DnsCredentialsService, DnsAutomationService, DnsLookupService, MailDnsService, CloudflareApiClient, DigitalOceanDnsClient],
+  exports: [DnsCredentialsService, DnsAutomationService, DnsLookupService, MailDnsService, CloudflareApiClient, DigitalOceanDnsClient],
 })
 export class DnsModule {}

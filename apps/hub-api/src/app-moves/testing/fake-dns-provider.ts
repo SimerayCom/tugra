@@ -113,7 +113,7 @@ export class FakeDnsProvider {
     };
     const creds = {
       resolveToken: async (_u: string, id: string) => ({ token: id, cfAccountId: null, provider: "cloudflare", teamId: self.foreignCreds.has(id) ? "other-team" : "t1" }),
-      cloudflareCredentialsForTeam: async () => self.credentials.map((id) => ({ id, cfAccountId: null })),
+      credentialsForTeam: async () => self.credentials.map((id) => ({ id, cfAccountId: null, provider: "cloudflare" })),
     };
     return new DnsAutomationService({} as never, {} as never, {} as never, cf as never, {} as never, creds as never, {} as never) as never;
   }

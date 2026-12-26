@@ -1,5 +1,6 @@
 import type { MoveDnsLedger, MoveDnsLedgerStep, MoveDnsOutcome, MoveDnsReason, MoveDnsRecord, MoveDnsSnapRecord } from "@tugra/shared";
 import { RecordChangedError, type DnsAutomationService } from "../dns/dns-automation.service";
+import { nameServersMatch } from "../dns/dns-provider";
 import { sanitizeText, type ProviderRec } from "../cutover/cutover.logic";
 import { decideRepoint, ownershipVerdict, snapOf, type ServerAddrs } from "./move-domain-plan";
 
@@ -59,11 +60,6 @@ const errText = (e: unknown): string => sanitizeText(e instanceof Error ? e.mess
 
 export type Located = { credentialId: string; zoneId: string } | { problem: "no_provider" | "no_zone" | "zone_ambiguous" | "zone_inactive" | "zone_not_delegated" | "provider_error" | "unverified" | "unreadable"; detail?: string };
 
-const nsMatch = (zoneNs: string[], publicNs: string[]): boolean => {
-  const z = new Set(zoneNs.map((n) => n.toLowerCase().replace(/\.$/, "")));
-  return publicNs.length > 0 && z.size > 0 && publicNs.every((n) => z.has(n.toLowerCase().replace(/\.$/, "")));
-};
-
 /**
  * The zone a name is changed in: the zone PUBLIC DNS delegates the name to. The delegation is read from public DNS (the nearest ancestor with an
  * NS set); the provider's zone must carry exactly that name, be active, and be assigned the very nameservers the public delegation lists. A
@@ -78,7 +74,7 @@ export async function locateZone(dns: MoveDnsApi, lookup: DelegationLookup, inpu
     if (!(await dns.credentialInTeam(input.actorUserId, row.dnsCredentialId, input.teamId).catch(() => false))) return { problem: "unverified" };
     try {
       const info = await dns.zoneInfo(input.actorUserId, row.dnsCredentialId, row.zoneId);
-      if (info.name !== d.apex || !nsMatch(info.nameServers, d.ns)) return { problem: "zone_not_delegated" };
+      if (info.name !== d.apex || !nameServersMatch(info.nameServers, d.ns)) return { problem: "zone_not_delegated" };
       if (info.status !== "active") return { problem: "zone_inactive" };
       return { credentialId: row.dnsCredentialId, zoneId: row.zoneId };
     } catch (e) {
@@ -103,7 +99,7 @@ export async function locateZone(dns: MoveDnsApi, lookup: DelegationLookup, inpu
   if (found.size === 0) return { problem: "no_zone" };
   if (found.size > 1) return { problem: "zone_ambiguous" };
   const z = [...found.values()][0];
-  if (!nsMatch(z.nameServers, d.ns)) return { problem: "zone_not_delegated" };
+  if (!nameServersMatch(z.nameServers, d.ns)) return { problem: "zone_not_delegated" };
   if (z.status !== "active") return { problem: "zone_inactive" };
   return { credentialId: z.credentialId, zoneId: z.zoneId };
 }
@@ -241,7 +237,7 @@ export async function ledgerZoneDelegated(deps: { dns: MoveDnsApi; lookup: Deleg
   try {
     if (!(await deps.dns.credentialInTeam(input.actorUserId, ledger.credentialId, input.teamId))) return false;
     const info = await deps.dns.zoneInfo(input.actorUserId, ledger.credentialId, ledger.zoneId);
-    return info.name === d.apex && nsMatch(info.nameServers, d.ns) && info.status === "active";
+    return info.name === d.apex && nameServersMatch(info.nameServers, d.ns) && info.status === "active";
   } catch {
     return false;
   }

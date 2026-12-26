@@ -177,6 +177,9 @@ export function stepAction(s: Pick<LedgerRecord, "old" | "new">): StepAction {
   return "noop";
 }
 
+/** Are the host's records at a provider Tugra writes to? `dnsMode` names it ("cloudflare", "digitalocean"); "manual" is everything else. */
+export const isProviderDns = (e: { dnsMode: string }): boolean => e.dnsMode !== "manual";
+
 export const CF_AUTO_TTL = 1;
 /** Cloudflare TTL=1 means "auto"; for wait math it is treated as 300 s. */
 export function effectiveTtl(ttl: number | null | undefined): number {
@@ -434,7 +437,7 @@ export function ttlGuidance(oldTtlRaw: number | null | undefined, plannedFlipAt:
   return { oldTtl, lowerBefore: new Date(plannedFlipAt.getTime() - (oldTtl + 600) * 1000), waitSeconds: oldTtl, floor: MIN_TTL };
 }
 
-/** earliestFlipAt for a Cloudflare record whose TTL was lowered at `loweredAt` from `originalTtl`. */
+/** earliestFlipAt for a provider record whose TTL was lowered at `loweredAt` from `originalTtl`. */
 export function earliestFlip(loweredAt: Date, originalTtl: number | null | undefined, proxied: boolean): Date {
   return proxied ? loweredAt : new Date(loweredAt.getTime() + effectiveTtl(originalTtl) * 1000);
 }
