@@ -136,44 +136,42 @@ describe("ServerTable text filter", () => {
   });
 });
 
-describe("ServerTable tag filter", () => {
-  const tagged = [
-    mk({ id: "1", name: "alpha", tags: ["prod", "eu"] }),
-    mk({ id: "2", name: "bravo", tags: ["prod"] }),
-    mk({ id: "3", name: "charlie" }),
-  ];
-  const chip = (row: string, tag: string) =>
-    within([...document.querySelectorAll<HTMLElement>("tbody tr.row-link")].find((r) => r.querySelector("a")?.textContent === row)!).getByRole("button", { name: `Filter by tag ${tag}` });
+describe("ServerTable tags", () => {
+  const tagged = [mk({ id: "1", name: "alpha", tags: ["prod", "eu"] }), mk({ id: "2", name: "bravo", tags: ["prod"] })];
+  const table = (props: Partial<React.ComponentProps<typeof ServerTable>>) => <I18nProvider><ServerTable servers={tagged} teams={teams} {...props} /></I18nProvider>;
 
-  it("a tag on a row narrows the list, a second one narrows it further, and a second click lets go", () => {
-    renderTable(tagged);
-    fireEvent.click(chip("bravo", "prod"));
-    expect(order()).toEqual(["alpha", "bravo"]);
-    expect(chip("alpha", "prod")).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(chip("alpha", "eu"));
-    expect(order()).toEqual(["alpha"]);
-    fireEvent.click(chip("alpha", "eu"));
-    expect(order()).toEqual(["alpha", "bravo"]);
+  it("a click on a tag in a row adds it to the filter of the page, a second one takes it out", () => {
+    const onTagsChange = vi.fn();
+    const { rerender } = render(table({ tags: ["prod"], onTagsChange }));
+    fireEvent.click(screen.getByRole("button", { name: "Filter by tag eu" }));
+    expect(onTagsChange).toHaveBeenLastCalledWith(["prod", "eu"]);
+    rerender(table({ tags: ["prod", "eu"], onTagsChange }));
+    expect(screen.getByRole("button", { name: "Filter by tag eu" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Filter by tag eu" }));
+    expect(onTagsChange).toHaveBeenLastCalledWith(["prod"]);
   });
 
-  it("is cleared with the other filters, and shows no bar when no server has a tag", () => {
-    renderTable(tagged);
-    fireEvent.click(chip("bravo", "prod"));
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "charlie" } });
-    expect(screen.getByText("No results")).toBeInTheDocument();
+  it("are cleared with the other filters, and are plain labels when nobody listens", () => {
+    const onTagsChange = vi.fn();
+    render(table({ tags: ["prod"], onTagsChange }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zulu" } });
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(order()).toEqual(["alpha", "bravo", "charlie"]);
+    expect(onTagsChange).toHaveBeenLastCalledWith([]);
     cleanup();
-    renderTable(fleet);
-    expect(screen.queryByText("Filter by tag:")).toBeNull();
+    render(table({}));
+    expect(screen.queryByRole("button", { name: /Filter by tag/ })).toBeNull();
   });
 
-  it("a tag that left the last server stops filtering", () => {
-    const { rerender } = renderTable(tagged);
-    fireEvent.click(chip("alpha", "eu"));
-    expect(order()).toEqual(["alpha"]);
-    rerender(<I18nProvider><ServerTable servers={tagged.map((x) => ({ ...x, tags: x.tags.filter((tag) => tag !== "eu") }))} teams={teams} /></I18nProvider>);
-    expect(order()).toEqual(["alpha", "bravo", "charlie"]);
+  it("a refresh that brings the same servers in a new list keeps the page the reader is on", () => {
+    const many = Array.from({ length: 27 }, (_, i) => mk({ id: String(i), name: `box-${i}`, tags: ["prod"] }));
+    const { rerender } = render(table({ servers: many, tags: ["prod"], initialPageSize: 25 }));
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    const last = ["box-25", "box-26"];
+    expect(order()).toEqual(last);
+    rerender(table({ servers: [...many], tags: ["prod"], initialPageSize: 25 }));
+    expect(order()).toEqual(last);
+    rerender(table({ servers: many, tags: [], initialPageSize: 25 })); // another filter starts from the first page
+    expect(order()[0]).toBe("box-0");
   });
 });
 

@@ -10,7 +10,7 @@ import { useFleetTrend } from "../../../hooks/useFleetTrend";
 import { ServerTable } from "../../../components/server-table";
 import { SavedViewsBar } from "../../../components/saved-views-bar";
 import { AgentFleetNotice } from "../../../components/agent-fleet-notice";
-import { TagFilter } from "../../../components/tags";
+import { TagFilter, userTags } from "../../../components/tags";
 import { Btn } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { scopeByTeam, scopeTeamName } from "../../../lib/team-scope";
@@ -98,8 +98,10 @@ function ServersPageInner() {
   const [status, setStatus] = useState<ServerStatus | null>(() => statusFromParam(sp.get("status")));
   const scoped = scopeByTeam(servers ?? [], teamId);
   const scopeName = scopeTeamName(teams, teamId);
-  const allTags = [...new Set(scoped.flatMap((s) => s.tags))].sort();
-  const visible = scoped.filter((s) => selectedTags.every((tag) => s.tags.includes(tag)));
+  const allTags = [...new Set(scoped.flatMap((s) => userTags(s.tags)))].sort();
+  // A tag that no server carries any more must not keep hiding rows: its chip is gone, so it could not be switched off.
+  const activeTags = selectedTags.filter((tag) => scoped.some((s) => s.tags.includes(tag)));
+  const visible = scoped.filter((s) => activeTags.every((tag) => s.tags.includes(tag)));
 
   return (
     <div style={{ padding: "var(--page-pad)" }}>
@@ -115,8 +117,8 @@ function ServersPageInner() {
       {isError && !servers && <ErrorState onRetry={() => refetch()} />}
       {servers && (
         <>
-          <SavedViewsBar status={status} tags={selectedTags} onApply={(v) => { setStatus(v.status); setSelectedTags(v.tags); }} />
-          <TagFilter all={allTags} selected={selectedTags} onChange={setSelectedTags} />
+          <SavedViewsBar status={status} tags={activeTags} onApply={(v) => { setStatus(v.status); setSelectedTags(v.tags); }} />
+          <TagFilter all={allTags} selected={activeTags} onChange={setSelectedTags} />
           <ServerTable
             canAdd={canAdd}
             servers={visible}
@@ -124,6 +126,8 @@ function ServersPageInner() {
             scope={scopeName ? { teamName: scopeName, allCount: servers.length } : null}
             status={status}
             onStatusChange={setStatus}
+            tags={activeTags}
+            onTagsChange={setSelectedTags}
             trends={trends}
             agentTarget={agentTarget}
             onUpdateAgent={(s) => updateAgent.mutate(s)}

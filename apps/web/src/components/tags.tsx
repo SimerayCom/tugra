@@ -37,7 +37,7 @@ export const userTags = (tags: string[]): string[] => (tags.includes("imported")
  * that toggles that tag as a list filter (`selected` marks the active ones). Only use the interactive form
  * where the chips are NOT nested inside a link.
  */
-export function TagChips({ tags: all, onSelect, selected = [] }: { tags: string[]; onSelect?: (tag: string) => void; selected?: string[] }) {
+export function TagChips({ tags: all, onSelect, selected = [] }: { tags: string[]; onSelect?: (tag: string) => void; selected?: readonly string[] }) {
   const t = useT();
   const tags = userTags(all);
   if (!tags.length) return null;

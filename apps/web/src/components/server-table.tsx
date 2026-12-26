@@ -17,7 +17,7 @@ import { clickedInteractive } from "../lib/row-nav";
 import { useT } from "../i18n/provider";
 import { Badge, Btn, EmptyState, StatusDot } from "./ui";
 import { Select, TextInput } from "./form";
-import { TagChips, TagFilter, userTags } from "./tags";
+import { TagChips } from "./tags";
 import { BulkRunModal } from "./bulk-run-modal";
 import { CleanupBulkModal } from "./cleanup-bulk-modal";
 import { PatchBulkModal } from "./patch-bulk-modal";
@@ -40,6 +40,8 @@ function latestCpu(row: FleetTrendRow | undefined): number | null {
 
 const ALL_TEAMS = "__all__";
 
+const NO_TAGS: readonly string[] = [];
+
 export function ServerTable({
   servers,
   teams = [],
@@ -52,6 +54,8 @@ export function ServerTable({
   initialPageSize = SERVER_PAGE_SIZE,
   scope = null,
   canAdd = true,
+  tags = NO_TAGS,
+  onTagsChange,
 }: {
   /** The caller may add a server: without it the empty table offers nothing to press. */
   canAdd?: boolean;
@@ -61,6 +65,10 @@ export function ServerTable({
   teams?: { id: string; name: string; iconUpdatedAt?: string | null }[];
   status?: ServerStatus | null;
   onStatusChange?: (s: ServerStatus | null) => void;
+  /** The tags `servers` is already narrowed to. The page owns them (its filter bar and saved views use them too). */
+  tags?: readonly string[];
+  /** A click on a tag in a row. Absent → the tags are plain labels. */
+  onTagsChange?: (tags: string[]) => void;
   /** The agent version the fleet should run (newest release / the hub's own). Absent → no "outdated" hint. */
   agentTarget?: string | null;
   /** Row quick action "Update agent". Absent → the action is not offered. */
@@ -82,7 +90,6 @@ export function ServerTable({
   const [showCaps, setShowCaps] = useState(false);
   const [showTeamMove, setShowTeamMove] = useState(false);
   const [query, setQuery] = useState("");
-  const [pickedTags, setPickedTags] = useState<string[]>([]);
   const [teamFilter, setTeamFilter] = useState<string>(ALL_TEAMS);
   const [groupTeams, setGroupTeams] = useState(false);
   const [collapsedTeams, setCollapsedTeams] = useState<Set<string>>(new Set());
@@ -95,20 +102,16 @@ export function ServerTable({
   // The team column and group headers only earn their space when there is more than one team to tell apart.
   const showTeamCol = teamsInUse.length > 1;
   const activeTeam = teamFilter !== ALL_TEAMS && teamsInUse.some((x) => x.id === teamFilter) ? teamFilter : ALL_TEAMS;
-  const allTags = useMemo(() => [...new Set(servers.flatMap((x) => userTags(x.tags)))].sort(), [servers]);
-  // A tag that no server carries any more must not keep hiding rows: its chip is gone, so it could not be switched off.
-  const activeTags = useMemo(() => pickedTags.filter((tag) => allTags.includes(tag)), [pickedTags, allTags]);
-  const toggleTag = (tag: string) => setPickedTags(activeTags.includes(tag) ? activeTags.filter((x) => x !== tag) : [...activeTags, tag]);
-  // filter (status chip + team + tags + text) → sort → group by team → page. Memoised so a keystroke only re-runs the cheap pure steps.
+  const toggleTag = onTagsChange && ((tag: string) => onTagsChange(tags.includes(tag) ? tags.filter((x) => x !== tag) : [...tags, tag]));
+  // filter (status chip + team + text) → sort → group by team → page. Memoised so a keystroke only re-runs the cheap pure steps.
   const rows = useMemo(() => {
     const byTeam = activeTeam === ALL_TEAMS ? servers : servers.filter((x) => x.teamId === activeTeam);
-    const byTag = activeTags.length ? byTeam.filter((x) => activeTags.every((tag) => userTags(x.tags).includes(tag))) : byTeam;
-    const filtered = filterByText(filterByStatus(byTag, status), query);
+    const filtered = filterByText(filterByStatus(byTeam, status), query);
     const sorted = sort
       ? sortServers(filtered, sort.key, sort.dir, { teams, cpu: (id) => latestCpu(trends?.get(id)) })
       : filtered;
     return groupTeams ? clusterByTeam(sorted, teams) : sorted;
-  }, [servers, status, query, sort, teams, trends, activeTeam, activeTags, groupTeams]);
+  }, [servers, status, query, sort, teams, trends, activeTeam, groupTeams]);
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   const curPage = Math.min(page, pageCount - 1);
   const pageRows = useMemo(
@@ -116,7 +119,8 @@ export function ServerTable({
     [rows, curPage, pageSize],
   );
   // A new filter always starts from the first page.
-  useEffect(() => { setPage(0); }, [status, query, activeTeam, activeTags, groupTeams, pageSize]);
+  const tagKey = tags.join("\n");
+  useEffect(() => { setPage(0); }, [status, query, activeTeam, tagKey, groupTeams, pageSize]);
   const pageWritable = pageRows.filter((r) => r.canWrite);
   const pageSelected = pageWritable.filter((r) => selected.has(r.id)).length;
   const allPageSelected = pageWritable.length > 0 && pageSelected === pageWritable.length;
@@ -197,7 +201,7 @@ export function ServerTable({
     );
   };
   // The clear button unmounts with the no-results state, so hand focus to the search box instead of body.
-  const clearFilters = () => { setQuery(""); setPickedTags([]); onStatusChange?.(null); searchRef.current?.focus(); };
+  const clearFilters = () => { setQuery(""); onStatusChange?.(null); if (tags.length) onTagsChange?.([]); searchRef.current?.focus(); };
   const pagerDisabledStyle: React.CSSProperties = { opacity: 0.5, cursor: "default" };
 
   const cell: React.CSSProperties = { padding: "10px 14px", fontSize: 13 };
@@ -240,8 +244,6 @@ export function ServerTable({
           />
         )}
       </div>
-
-      <TagFilter all={allTags} selected={activeTags} onChange={setPickedTags} />
 
       {/* One vertical scroll area: the page. This wrapper only scrolls sideways (overflow-y hidden, height auto), so it can never become a second vertical scroller. */}
       <div className="tg-tablewrap" role="region" aria-label={t("servers.title")} tabIndex={0} style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r2)" }}>
@@ -318,7 +320,7 @@ export function ServerTable({
                           <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                             <Link href={`/servers/${s.id}`} style={{ color: "var(--c-tx)", textDecoration: "none" }}>{serverDisplayName(s, t)}</Link>
                             <PanelChips panels={s.panels} />
-                            <TagChips tags={s.tags} onSelect={toggleTag} selected={activeTags} />
+                            <TagChips tags={s.tags} onSelect={toggleTag} selected={tags} />
                           </div>
                           <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>
                             <HostIcons server={s} />
