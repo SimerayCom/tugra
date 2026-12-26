@@ -2497,8 +2497,10 @@ function buildProbeStep(target: string, probe: HealthProbe): ProbeStep {
     const bodyMatch = probe.responseText
       ? ` && body=$(docker run --rm --network ${net} ${HEALTH_PROBE_IMAGE} ${insecure}-s --max-time ${maxTime} ${url} 2>/dev/null) && printf '%s' "$body" | grep -qF -- ${shq(probe.responseText)}`
       : "";
+    // curl prints "000" itself when it gets no answer: the fallback replaces what it printed, it is never added to it ("000000" is a number
+    // below 500, and an app that answers nothing would pass).
     return {
-      capture: [`code=$(docker run --rm --network ${net} ${HEALTH_PROBE_IMAGE} ${methodArg}${insecure}-s -o /dev/null -w '%{http_code}' --max-time ${maxTime} ${url} 2>/dev/null || echo 000)`],
+      capture: [`code=$(docker run --rm --network ${net} ${HEALTH_PROBE_IMAGE} ${methodArg}${insecure}-s -o /dev/null -w '%{http_code}' --max-time ${maxTime} ${url} 2>/dev/null) || code=000`],
       pass: `${pass}${bodyMatch}`,
     };
   }

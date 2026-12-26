@@ -1007,9 +1007,35 @@ describe("deploy-script", () => {
     it("responseText ANDs a body-grep onto the status check (grep -qF, single-quoted, status capture unchanged)", () => {
       const joined = buildHealthGateFragment("tugra_abc", { kind: "httpExternal", port: 80, path: "/", responseText: "OK healthy" }, gate).join("\n");
       // status line still byte-for-byte the status-only form (the body check is a second curl)
-      expect(joined).toContain(`code=$(docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -s -o /dev/null -w '%{http_code}' --max-time 5 'http://tugra_abc:80/' 2>/dev/null || echo 000)`);
+      expect(joined).toContain(`code=$(docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -s -o /dev/null -w '%{http_code}' --max-time 5 'http://tugra_abc:80/' 2>/dev/null) || code=000`);
       // second curl fetches the body and greps for the literal needle, ANDed onto the status pass
       expect(joined).toContain(`&& body=$(docker run --rm --network tugra-proxy ${HEALTH_PROBE_IMAGE} -s --max-time 5 'http://tugra_abc:80/' 2>/dev/null) && printf '%s' "$body" | grep -qF -- 'OK healthy'`);
+    });
+
+    describe("run with a curl that behaves like the real one", () => {
+      /** A `docker` that prints what curl's -w prints and exits like it: "000" and 7 when nothing listens. */
+      const verdict = (answers: [string, number][], probe: object = {}, watch = false) => {
+        const dir = mkdtempSync(join(tmpdir(), "gate-"));
+        writeFileSync(join(dir, "docker"), `#!/bin/bash\nn=$(cat ${dir}/n 2>/dev/null || echo 0); echo $((n+1)) > ${dir}/n\ncase $n in\n${answers.map(([out, rc], i) => `${i === answers.length - 1 ? "*" : i}) printf %s '${out}'; exit ${rc};;`).join("\n")}\nesac\n`, { mode: 0o755 });
+        const p = { kind: "httpExternal", port: 80, path: "/", ...probe } as Parameters<typeof buildHealthGateFragment>[1];
+        const lines = watch ? buildSoakWatchFragment("tugra_abc", p, { windowSec: 6, intervalSec: 1 }) : buildHealthGateFragment("tugra_abc", p, { retries: 3, intervalSec: 0, startPeriodSec: 0 });
+        const r = spawnSync("bash", ["-c", [...lines, `echo "${watch ? "$soak_ok" : "$healthy"} $code"`].join("\n").replaceAll("sleep 1", ":")], { env: { PATH: `${dir}:${process.env.PATH}` }, encoding: "utf8" });
+        rmSync(dir, { recursive: true, force: true });
+        return r.stdout.trim();
+      };
+      it("an app that nothing answers for never passes", () => {
+        expect(verdict([["000", 7]])).toBe("0 000");
+        expect(verdict([["000", 28]])).toBe("0 000");
+        expect(verdict([["", 125]])).toBe("0 000"); // docker itself failed
+        expect(verdict([["200", 18]])).toBe("0 000"); // the answer broke off
+        expect(verdict([["000", 7]], {}, true)).toBe("0 000"); // and after the cutover it is a failed check too
+      });
+      it("one that starts answering passes, whatever it answers below 500", () => {
+        expect(verdict([["000", 7], ["200", 0]])).toBe("1 200");
+        expect(verdict([["404", 0]])).toBe("1 404");
+        expect(verdict([["502", 0]])).toBe("0 502");
+        expect(verdict([["200", 0]], {}, true)).toBe("1 200");
+      });
     });
 
     it("no responseText → no body-grep second curl (status-only, unchanged)", () => {
