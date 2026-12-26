@@ -9,6 +9,7 @@ import type { SwarmLiveNode } from "./swarm.service";
  *  - `moves`: starts on another node, and keeps nothing on this one.
  *  - `waits`: its data is on this node and it is kept here, so it stops until the node is back. The data stays.
  *  - `starts_empty`: its data is on this node but nothing keeps it here, so it starts on another node without its data.
+ *    A rule Tugra cannot judge counts as "may start there": it is not promised that the data stays in reach.
  *  - `stops`: no other node is known to fit its placement rules.
  *  - `global`: runs once on every node; the others go on.
  */
@@ -71,8 +72,9 @@ export function planDrain(input: { serverId: string; name: string; node: SwarmLi
       const app = byService.get(s.name) ?? null;
       const ingress = s.name === SWARM_PROXY_NAME;
       const elsewhere = peers.some((p) => s.constraints.every((c) => nodeFits(p, c) === true));
+      const maybeElsewhere = peers.some((p) => s.constraints.every((c) => nodeFits(p, c) !== false));
       const keepsData = s.localData && !ingress; // the ingress keeps its certificates per node and gets them again
-      const effect: DrainEffect = s.global ? "global" : keepsData ? (elsewhere ? "starts_empty" : "waits") : elsewhere ? "moves" : "stops";
+      const effect: DrainEffect = s.global ? "global" : keepsData ? (maybeElsewhere ? "starts_empty" : "waits") : elsewhere ? "moves" : "stops";
       return { id: s.id, name: s.name, app: app ? { id: app.id, name: app.name } : null, ingress, tasks: s.tasks, effect };
     })
     .sort((a, b) => a.name.localeCompare(b.name));

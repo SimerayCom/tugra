@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildServiceNodesScript, buildServiceRetireScript, buildStandDownScript, buildStandUpScript, parseServiceNodes, stoodDown } from "./service-data-script";
+import { buildServiceDeployScript } from "./service-script";
+import { buildOwnContainerScript, buildServiceNodesScript, buildServiceRetireScript, buildStandDownScript, buildStandUpScript, buildVolumesExistScript, hasVolume, parseServiceNodes, stoodDown } from "./service-data-script";
 
 // REAL bash + a fake docker whose answers come from FAKE_* variables. Each script decides whether two writers can meet on one volume, so an
 // unanswered question must fail, never read as "nothing there".
@@ -20,7 +21,8 @@ beforeEach(() => {
       `echo "$@" >> "${tmp}/calls"`,
       `[ "$FAKE_DOWN" = 1 ] && exit 1`,
       `case "$1 $2" in`,
-      `  "service inspect") if [ -f "${tmp}/removed" ]; then exit 1; fi; [ "$FAKE_SERVICE" = 1 ];;`,
+      `  "volume inspect") [ "$3" = "$FAKE_VOLUME" ];;`,
+      `  "service inspect") case "$*" in *Mounts*) printf '%b' "$FAKE_MOUNTS"; exit 0;; esac; if [ -f "${tmp}/removed" ]; then exit 1; fi; [ "$FAKE_SERVICE" = 1 ];;`,
       `  "service ps") printf '%s' "$FAKE_TASKS"; exit "\${FAKE_PS_EXIT:-0}";;`,
       `  "service rm") [ "$FAKE_STUCK" = 1 ] || touch "${tmp}/removed";;`,
       `  "inspect --type") case "$3" in task) printf '%b' "$FAKE_TASK_LINES";; *) [ -n "$FAKE_RUNNING" ] && echo "$FAKE_RUNNING";; esac;;`,
@@ -75,6 +77,34 @@ describe("one writer per volume", () => {
     expect(run(buildStandUpScript("tugra_abc"), { FAKE_LEFT: "c1" }).status).not.toBe(0);
     expect(run(buildStandUpScript("tugra_abc"), { FAKE_LEFT_EXIT: "1" }).status).not.toBe(0);
     expect(calls()).not.toContain("start ");
+  });
+});
+
+describe("what is on a server already", () => {
+  it("finds a volume that a migration filled before the app ever ran", () => {
+    const s = buildVolumesExistScript(["tugra_appv_a_data", "tugra_appv_a_more"]);
+    expect(hasVolume(run(s, { FAKE_VOLUME: "tugra_appv_a_more" }).stdout)).toBe(true);
+    const none = run(s, { FAKE_VOLUME: "someone_else" });
+    expect([none.status, hasVolume(none.stdout)]).toEqual([0, false]);
+    expect(run(s, { FAKE_DOWN: "1" }).status).toBe(1);
+  });
+  it("says whether the app's own container runs", () => {
+    expect(run(buildOwnContainerScript("tugra_abc"), { FAKE_RUNNING: "true" }).stdout.trim()).toBe("true");
+    expect(run(buildOwnContainerScript("tugra_abc")).stdout.trim()).toBe("");
+  });
+});
+
+describe("a volume the app does not have any more", () => {
+  it("leaves the service at the next update; the ones it has stay", () => {
+    const update = (mounts: { source: string; target: string }[]) => {
+      rmSync(join(tmp, "calls"), { force: true });
+      run(buildServiceDeployScript({ serviceName: "tugra_abc", ref: "nginx:1", replicas: 1, network: "net", env: {}, registryAuth: null, pollSec: 3, mounts } as Parameters<typeof buildServiceDeployScript>[0]), { FAKE_SERVICE: "1", FAKE_MOUNTS: "/data\\n/old dir\\n\\n" });
+      return calls().split("\n").find((l) => l.startsWith("service update")) ?? "";
+    };
+    const kept = update([{ source: "v", target: "/data" }]);
+    expect(kept).toContain("--mount-rm /old dir");
+    expect(kept).not.toContain("--mount-rm /data");
+    expect(update([])).toMatch(/--mount-rm \/data .*--mount-rm \/old dir/);
   });
 });
 

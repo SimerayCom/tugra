@@ -3896,6 +3896,7 @@ export class ApplicationsService {
       return true;
     });
     if (!settled) return;
+    if (plan.swarm) await this.swarmDeploy.settleOwnContainer(app, result.exitCode, plan.wasRunning);
     // Post-deploy hook (classic path): the live path runs it after the status write; an adopted SUCCESS must too, or
     // e.g. migrations silently never run. Best-effort, never changes the verdict; output appended like the live path.
     if (ok && !plan.isCompose && plan.postDeploy && app.postDeployCommand?.trim()) {
@@ -5484,6 +5485,7 @@ export class ApplicationsService {
     // Shell-injection itself is neutralized at deploy time by dockerOptionsArgs.
     assertSafeDockerOptions(dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions, allowProxyLabels: app.allowProxyLabels, appId: app.id });
     assertNoProxyNetworkAddress(app, dockerOptions);
+    if (app.clusterId && usesServerFolders({ dockerOptions }) && !usesServerFolders({ dockerOptions: app.dockerOptions })) throw new BadRequestException(SERVER_FOLDERS_REFUSAL);
     // A DB-network-linked app manages its own --network; a conflicting one here would be ambiguous.
     if (app.dbNetwork && hasNetworkOpt(dockerOptions)) {
       throw new BadRequestException("this app is linked to the managed-DB network — remove --network here, or unlink the DB network first");
@@ -6664,10 +6666,17 @@ export class ApplicationsService {
     });
   }
 
-  /** Has the app run, so that its volumes may hold something? */
-  private async mayHoldData(app: Application): Promise<boolean> {
+  /** Did a deploy of the app ever start? Its status alone does not say: a first deploy leaves it at NEW until it ends. */
+  private async everDeployed(app: Application): Promise<boolean> {
     if (app.status !== AppStatus.NEW) return true;
-    return !!(await this.prisma.deployment.findFirst({ where: { appId: app.id, status: { in: ["RUNNING", "SUCCESS", "FAILED"] } }, select: { id: true } }));
+    return !!(await this.prisma.deployment.findFirst({ where: { appId: app.id, status: { in: ["RUNNING", "SUCCESS", "FAILED", "CANCELLED"] } }, select: { id: true } }));
+  }
+
+  /** May the app's volumes hold something? One that never ran can still have volumes on `home`: a migration or a restore fills them first. A server
+   *  that does not answer may have them. */
+  private async mayHoldData(app: Application, home: string | null): Promise<boolean> {
+    if (await this.everDeployed(app)) return true;
+    return home ? this.swarmDeploy.hasVolumesOn(app, home).catch(() => true) : false;
   }
 
   /**
@@ -6681,13 +6690,13 @@ export class ApplicationsService {
       if (home) {
         const node = await this.prisma.server.findUnique({ where: { id: home }, select: { clusterId: true, swarmRole: true } });
         if (node?.clusterId === clusterId && node.swarmRole) return home;
-      } else if (app.clusterId === clusterId && !accepted && (await this.mayHoldData(app))) {
+      } else if (app.clusterId === clusterId && !accepted && (await this.mayHoldData(app, home))) {
         return null;
       }
     } else if (home === app.serverId) {
       return null;
     }
-    if (!accepted && (await this.mayHoldData(app))) {
+    if (!accepted && (await this.mayHoldData(app, home))) {
       const name = home ? (await this.prisma.server.findUnique({ where: { id: home }, select: { name: true } }))?.name : null;
       throw new ConflictException({
         statusCode: 409,
@@ -6711,7 +6720,7 @@ export class ApplicationsService {
     const data: Prisma.ApplicationUncheckedUpdateInput = {};
     const stateful = this.appVolumes(app).length > 0;
     // The service of the cluster the app leaves would go on writing to volumes its next container uses: it goes with this change.
-    const retires = stateful && !!app.clusterId && cfg.clusterId !== undefined && cfg.clusterId !== app.clusterId && app.status !== AppStatus.NEW;
+    const leaves = stateful && !!app.clusterId && cfg.clusterId !== undefined && cfg.clusterId !== app.clusterId;
     if (cfg.clusterId !== undefined) {
       let managerId: string | null = null;
       if (cfg.clusterId) {
@@ -6815,8 +6824,9 @@ export class ApplicationsService {
     // Per-app log drains follow the app's target servers (cluster members vs its own server): resolve the old
     // targets before the update, the new ones after, and re-push to both so a server that no longer ships the
     // app's logs stops and the new member set starts.
+    if (leaves) await this.ensureNoActiveDeploy(app.id); // one that runs now would still create the service
+    const retires = leaves && (await this.everDeployed(app));
     if (retires) {
-      await this.ensureNoActiveDeploy(app.id);
       try {
         await this.swarmDeploy.retire(app);
       } catch (e) {
@@ -6825,11 +6835,12 @@ export class ApplicationsService {
           throw new ConflictException({
             statusCode: 409,
             code: "service_not_removed",
-            message: `the app's service could not be removed from its cluster (${e instanceof Error ? e.message : "unknown error"}); nothing was changed. If it still runs, two copies would write to the same volumes. Try again when the cluster's manager is online, or send acknowledgeServiceMayRun`,
+            message: `the app's service could not be taken away completely (${e instanceof Error ? e.message : "unknown error"}); the app stays in its cluster. If it still runs, two copies would write to the same volumes. Try again when the cluster's manager is online, or send acknowledgeServiceMayRun`,
           });
         }
       }
-      data.status = AppStatus.STOPPED;
+      // An app that joined the cluster and was never deployed to it still runs in its own container.
+      if (!(await this.swarmDeploy.ownContainerRuns(app))) data.status = AppStatus.STOPPED;
     }
     const drainTargetsBefore = cfg.clusterId !== undefined ? await this.logDrainPush.targetServerIds(app).catch(() => [] as string[]) : [];
     await this.prisma.application.update({ where: { id }, data });

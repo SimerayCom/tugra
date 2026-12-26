@@ -279,7 +279,17 @@ describe("service-script builders", () => {
 
   it("emits no --mount flags for a stateless service (mounts omitted)", () => {
     const s = buildServiceDeployScript(opts({ memoryMb: 128 }));
-    expect(s).not.toContain("--mount");
+    expect(s).not.toMatch(/--mount(-add)? /);
+  });
+
+  it("an update takes away every mount the app does not have any more, on each update path", () => {
+    const s = buildServiceDeployScript(opts({ mounts: [{ source: "tugra_appv_app1_data", target: "/data" }] }));
+    expect(s).toContain(`case "$TUGRA_X" in ""|'/data') ;; *) set -- "$@" --mount-rm "$TUGRA_X";; esac`);
+    for (const o of [{}, { env: { A: "1" }, envFallbackNoShell: true }, { env: { A: "1" }, envSecret: es, imageEntrypoint: ["/app"] }]) {
+      const none = buildServiceDeployScript(opts(o));
+      expect(none.match(/--mount-rm/g)).toHaveLength(1);
+      expect(none.indexOf("--mount-rm")).toBeLessThan(none.indexOf("docker service update --detach"));
+    }
   });
 
   // ── env → docker secret ──

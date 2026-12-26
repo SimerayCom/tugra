@@ -59,6 +59,26 @@ export function stoodDown(output: string): boolean {
   return output.split("\n").some((l) => l.trim() === STOOD_DOWN);
 }
 
+/** Does the app's own container (not its service) run on this server? */
+export function buildOwnContainerScript(name: string): string {
+  return `docker inspect --type container --format '{{.State.Running}}' ${shq(name)} 2>/dev/null || true`;
+}
+
+const HAS_VOLUME = "TUGRA_HAS_VOLUME";
+
+/** Is one of these volumes on this server already (a copy or a restore made it before the app ever ran)? Fails when Docker does not answer. */
+export function buildVolumesExistScript(volumes: string[]): string {
+  return [
+    `docker info >/dev/null 2>&1 || exit 1`,
+    `for TUGRA_V in ${volumes.map(shq).join(" ")}; do docker volume inspect "$TUGRA_V" >/dev/null 2>&1 && { echo ${HAS_VOLUME}; break; }; done`,
+    `exit 0`,
+  ].join("\n");
+}
+
+export function hasVolume(output: string): boolean {
+  return output.split("\n").some((l) => l.trim() === HAS_VOLUME);
+}
+
 /** Waits (a minute at most) until no task of the service runs on this server; fails when one still does. */
 export function buildTasksGoneScript(name: string): string {
   const tasks = `docker ps -q --filter label=com.docker.swarm.service.name=${shq(name)}`;

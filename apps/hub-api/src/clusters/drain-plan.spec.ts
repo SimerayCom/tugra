@@ -49,6 +49,11 @@ describe("what happens to a service when its node is emptied", () => {
     expect(effect({ constraints: ["node.labels.a==1", "node.labels.b==1"] }, [node("n2", { labels: { a: "1" } }), node("n3", { labels: { b: "1" } })])).toBe("stops");
   });
 
+  it("a rule Tugra cannot judge never promises that the data stays in reach", () => {
+    expect(effect({ localData: true, constraints: ["node.platform.os==linux"] })).toBe("starts_empty");
+    expect(effect({ localData: true, constraints: ["node.platform.os==linux", "node.id==n1"] })).toBe("waits"); // the other rule settles it
+  });
+
   it("a global service only stops here; the ingress is not data", () => {
     expect(effect({ global: true, localData: true })).toBe("global");
     const p = plan([svc({ name: "tugra-swarm-proxy", localData: true, constraints: ["node.labels.tugra.proxy==true"] })]);

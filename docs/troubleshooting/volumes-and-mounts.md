@@ -87,18 +87,20 @@ A named volume is on one server's disk, and Swarm does not move it. An app that 
 **one replica on the server that has its data**:
 
 - Put on a cluster, it stays on the server it runs on now, when that server is a node of the swarm. An app that
-  has no data yet starts on the manager. Its own container stops before the service starts, so the two never write
+  has no volumes there yet starts on the manager. Its own container stops before the service starts, so the two never write
   to the same volume; if the service does not come up, that container runs again.
 - When its data is on a server outside the cluster, the change is refused (`409`, `data_left_behind`) instead of
   starting on an empty volume. Add that server to the cluster first, or accept it: the panel asks, the API takes
   `acknowledgeDataLeftBehind: true`. The data stays where it is. The same check runs when an app leaves a cluster.
 - Leaving a cluster removes the app's service first. The app is then stopped until you deploy it again. When the
-  service cannot be removed, nothing changes (`409`, `service_not_removed`); a cluster that is lost for good can be left
+  service or its last task cannot be confirmed gone, the app stays in the cluster (`409`, `service_not_removed`); a cluster that is lost for good can be left
   with `acknowledgeServiceMayRun: true`.
 - A deploy fails with the reason when the server that has the data is not in the cluster any more, or cannot be told
-  apart. It never starts the app somewhere else.
-- Adding a volume to a clustered app with `replicas > 1` is rejected: lower replicas to 1 first. Removing all volumes
-  does not automatically unpin it.
+  apart. An app from before Tugra recorded that server stays on the node it runs on now; when it ran on others before,
+  the deployment log says so, because older data can still be there.
+- Adding a volume to a clustered app with `replicas > 1` is rejected: lower replicas to 1 first. Removing a volume
+  from the app takes it off the service at the next deploy; the volume stays on its server. Removing all volumes
+  does not automatically unpin the app.
 - Folders of the server (host mounts, `-v` or `--mount` in the Docker options) are not mounted in a cluster. An app
   that uses them cannot be added to one; move that data to a volume first.
 
@@ -111,7 +113,7 @@ return it to service. Before anything happens Tugra lists every service on the n
 |---|---|
 | moves | Starts on another node. It keeps nothing on this one. |
 | waits | Its data is on this server. It stops, and starts again by itself when the node is back. |
-| starts without its data | Its volume or writable host folder is here, but nothing keeps it here. For an app of Tugra the drain is refused: deploy the app again first, which keeps it on this server. For a service Tugra did not create, you have to accept it. |
+| starts without its data | Its volume or writable host folder is here, but nothing is known to keep it here. For an app of Tugra the drain is refused: deploy the app again first, which keeps it on this server. For a service Tugra did not create, you have to accept it. |
 | stops | No other node is known to fit its placement rules, or there is no other node. |
 | runs on every node | Its task on this node stops, the others go on. |
 

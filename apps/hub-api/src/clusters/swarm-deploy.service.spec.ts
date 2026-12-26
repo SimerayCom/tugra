@@ -47,7 +47,7 @@ function make(opts: { swarmStatus?: string; swarmManagerId?: string | null; mana
     jest.fn(async (_serverId: string, _cmd: string, _cap: string) => ({ exitCode: 0, output: "TUGRA_ROLLOUT: converged\nTUGRA_SVC_DIGEST=ghcr.io/org/app@sha256:dd" }));
   const agent = { sendCommand: send, agentSupports: jest.fn().mockReturnValue(opts.journal ?? false), isOnline: jest.fn().mockImplementation(opts.online ?? (() => true)) } as unknown as AgentWsServer;
   const swarmProxy = { ensure: jest.fn().mockResolvedValue(undefined) } as unknown as import("./swarm-proxy.service").SwarmProxyService;
-  return { svc: new SwarmDeployService(prisma, agent, swarmProxy), send, prisma, swarmProxy };
+  return { svc: new SwarmDeployService(prisma, agent, swarmProxy), send, prisma, swarmProxy, agent };
 }
 
 describe("SwarmDeployService.resolveManager", () => {
@@ -231,6 +231,71 @@ describe("SwarmDeployService.deploy", () => {
       expect(h.script()).toContain("node.id==nw1");
     });
 
+    it("the live log says when such an app ran on another node before", async () => {
+      const said = async (nodes: string) => {
+        const onChunk = jest.fn();
+        await setup({ nodes }).svc.deploy(row({ constraintServerId: null }), stateful, "dep1", { timeoutMs: 300_000, onChunk });
+        return onChunk.mock.calls.map((c) => String(c[0])).join("");
+      };
+      expect(await said("TUGRA_TASK_NODE nmgr shutdown\nTUGRA_TASK_NODE nw1 running")).toContain("ran on more than one node before");
+      expect(await said("TUGRA_TASK_NODE nw1 shutdown\nTUGRA_TASK_NODE nw1 running")).not.toContain("more than one node");
+    });
+
+    it("a manager that is not connected is known before the app's own container is stopped", async () => {
+      const h = setup({ down: "TUGRA_STOOD_DOWN" });
+      (h.agent.isOnline as jest.Mock).mockReturnValue(false);
+      await expect(run(h)).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(h.order).toEqual([]);
+    });
+
+    it("a deploy that lost its lease before the service was asked for starts the stopped container again; a call that was cut off does not", async () => {
+      const lost = setup({ down: "TUGRA_STOOD_DOWN" });
+      const plain = lost.send.getMockImplementation()!;
+      (lost.agent.agentSupports as jest.Mock).mockReturnValue(true);
+      lost.send.mockImplementation((async (s: string, cmd: string, cap: string, _t: number, _c: unknown, _o: unknown, opts?: { reqId: string; beforeSend?: (r: string) => Promise<void> }) => {
+        await opts?.beforeSend?.(opts.reqId);
+        return plain(s, cmd, cap);
+      }) as never);
+      const durable = { prepare: jest.fn().mockResolvedValue(undefined), beforeDispatch: jest.fn().mockRejectedValue(new Error("deploy lease lost before dispatch")) };
+      await expect(lost.svc.deploy(row(), stateful, "dep1", { timeoutMs: 300_000, durable })).rejects.toThrow("lease lost");
+      expect(lost.order).toEqual(["down@w1", "up@w1"]);
+
+      const cut = setup({ down: "TUGRA_STOOD_DOWN" });
+      const rest = cut.send.getMockImplementation()!;
+      cut.send.mockImplementation((async (s: string, cmd: string, cap: string) => {
+        if (cmd.includes("docker service create")) throw new Error("command timed out");
+        return rest(s, cmd, cap);
+      }) as never);
+      await expect(run(cut)).rejects.toThrow("timed out");
+      expect(cut.order).toEqual(["down@w1"]); // the service may still start
+    });
+
+    it.each([
+      [0, true, ["rm@w1"]],
+      [1, true, ["up@w1"]],
+      [1, false, []], // it was stopped before the deploy
+      [3, true, []], // the service runs its previous version
+    ])("an outcome read after a hub restart (exit %s, ran before: %s) is settled the same way", async (exit, ran, order) => {
+      const h = setup();
+      await h.svc.settleOwnContainer(row(), exit as number, ran as boolean);
+      expect(h.order).toEqual(order);
+      await h.svc.settleOwnContainer(app({ constraintServerId: "w1" }), exit as number, ran as boolean); // no volumes: nothing was stopped
+      expect(h.order).toEqual(order);
+    });
+
+    it("asks a server for the app's volumes, and whether its own container runs", async () => {
+      const h = setup();
+      h.send.mockResolvedValue({ exitCode: 0, output: "TUGRA_HAS_VOLUME\n" });
+      expect(await h.svc.hasVolumesOn(row(), "s1")).toBe(true);
+      expect(h.send.mock.calls[0]).toEqual(["s1", expect.stringContaining("'tugra_appv_abc_data'"), "deploy", 30_000]);
+      h.send.mockResolvedValue({ exitCode: 1, output: "" });
+      await expect(h.svc.hasVolumesOn(row(), "s1")).rejects.toBeInstanceOf(ServiceUnavailableException);
+      h.send.mockResolvedValue({ exitCode: 0, output: "true\n" });
+      expect(await h.svc.ownContainerRuns(row())).toBe(true);
+      h.send.mockRejectedValue(new Error("agent offline"));
+      expect(await h.svc.ownContainerRuns(row())).toBe(false);
+    });
+
     it.each([
       ["it ran on two nodes", "TUGRA_TASK_NODE nmgr shutdown\nTUGRA_TASK_NODE nw1 shutdown"],
       ["it runs on a node Tugra does not know", "TUGRA_TASK_NODE nzz running"],
@@ -289,6 +354,11 @@ describe("SwarmDeployService.deploy", () => {
       expect([h.send.mock.calls[0][0], h.send.mock.calls[1][0]]).toEqual(["mgr", "w1"]);
       h.send.mockResolvedValue({ exitCode: 1, output: "" });
       await expect(h.svc.retire(row())).rejects.toBeInstanceOf(ServiceUnavailableException);
+      // the service is gone but its last task still writes, or its server does not say
+      h.send.mockImplementation((async (s: string) => ({ exitCode: s === "w1" ? 1 : 0, output: "" })) as never);
+      await expect(h.svc.retire(row())).rejects.toThrow(/last task/);
+      h.send.mockImplementation((async (s: string) => { if (s === "w1") throw new Error("agent offline"); return { exitCode: 0, output: "" }; }) as never);
+      await expect(h.svc.retire(row())).rejects.toThrow(/last task/);
     });
   });
 

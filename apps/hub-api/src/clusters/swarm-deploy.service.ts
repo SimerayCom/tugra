@@ -14,12 +14,15 @@ import { assertScriptFits, planEnv } from "../deploy/env-render";
 import { buildSwarmInfoScript, parseSwarmInfo } from "../deploy/swarm-script";
 import { appVolumeName, buildBuildOnlyScript, constraintExpr, envFileB64, imageRef, shq, spreadPrefExpr, traefikLabels, type AppSpec, type RegistryAuth } from "../deploy/deploy-script";
 import {
+  buildOwnContainerScript,
   buildServiceNodesScript,
   buildServiceRetireScript,
   buildStandDownScript,
   buildStandUpScript,
   buildStoodDownRemoveScript,
   buildTasksGoneScript,
+  buildVolumesExistScript,
+  hasVolume,
   parseServiceNodes,
   stoodDown,
 } from "../deploy/service-data-script";
@@ -240,7 +243,7 @@ export class SwarmDeployService {
 
   /** The server that holds the data of an app nobody recorded a server for: where its service runs (or last ran), else, for a service that does not
    *  exist yet, the app's own server when it is a node of the swarm, else the primary manager. Recorded, so it is asked once. */
-  private async findDataServer(managerId: string, app: Application): Promise<string> {
+  private async findDataServer(managerId: string, app: Application, onChunk?: (c: string) => void): Promise<string> {
     const r = await this.agentWs.sendCommand(managerId, buildServiceNodesScript(serviceName(app)), "swarm", 60_000);
     if (r.exitCode !== 0) throw new Error("TUGRA: could not ask the swarm where this app keeps its data; nothing was changed");
     const found = parseServiceNodes(r.output);
@@ -252,6 +255,8 @@ export class SwarmDeployService {
       if (!serverId) {
         throw new Error("TUGRA: this app keeps data on a server's disk and the swarm does not name the one server it ran on, so where its data is is not certain; nothing was changed. Take the app out of the cluster, check its volumes, then add it again");
       }
+      // It stays where it runs now, with the data it has now; what an earlier task wrote on another node is not looked at.
+      if (found.seen.length > 1) onChunk?.("TUGRA: this app ran on more than one node before; it stays on the one it runs on now. If data is missing, look at its volumes on the other nodes\n");
     } else {
       const cluster = await this.prisma.cluster.findUnique({ where: { id: app.clusterId! }, select: { swarmManagerId: true } });
       serverId = members.find((m) => m.id === app.serverId)?.id ?? cluster?.swarmManagerId ?? managerId;
@@ -286,7 +291,7 @@ export class SwarmDeployService {
     // single replica always lands on the node holding its data.
     const mounts = (spec.volumes ?? []).map((v) => ({ source: appVolumeName(app, v.name), target: v.path }));
     if (mounts.length > 0 && replicas > 1) throw new Error("TUGRA: an app that keeps data on a server's disk runs one replica; set its replicas to 1, then deploy again");
-    const dataServerId = app.constraintServerId ?? (mounts.length > 0 ? await this.findDataServer(managerId, app) : null);
+    const dataServerId = app.constraintServerId ?? (mounts.length > 0 ? await this.findDataServer(managerId, app, onChunk) : null);
     if (dataServerId) {
       const pinned = await this.prisma.server.findUnique({ where: { id: dataServerId }, select: { swarmNodeId: true, clusterId: true } });
       if (mounts.length > 0 && pinned?.clusterId !== app.clusterId) {
@@ -375,8 +380,19 @@ export class SwarmDeployService {
     // multiline values are base64'd into this one `bash -c` argument (twice, via the secret body): fail clearly up front
     if (mlKeys.length > 0) assertScriptFits(script);
     const timeoutMs = (pollSec + 30) * 1000;
-    const send = () => this.sendService(managerId, script, timeoutMs, onChunk, durable);
-    return mounts.length > 0 && dataServerId ? this.withVolumesFree(app, dataServerId, send) : send();
+    if (mounts.length === 0 || !dataServerId) return this.sendService(managerId, script, timeoutMs, onChunk, durable);
+    // Known before the app's own container is stopped for the service
+    if (!this.agentWs.isOnline(managerId)) throw new ServiceUnavailableException("swarm manager is offline");
+    let notSent = false;
+    const hooks = durable && {
+      reqId: durable.reqId,
+      beforeDispatch: (reqId: string, ms: number) =>
+        durable.beforeDispatch(reqId, ms).catch((e: unknown) => {
+          notSent = true;
+          throw e;
+        }),
+    };
+    return this.withVolumesFree(app, dataServerId, () => this.sendService(managerId, script, timeoutMs, onChunk, hooks), () => notSent);
   }
 
   /**
@@ -384,19 +400,52 @@ export class SwarmDeployService {
    * container stops before the service starts, runs again when the service never came up, and is removed once the service runs. When the outcome is
    * unknown (the call was cut off) it stays stopped: the service may still start.
    */
-  private async withVolumesFree(app: Application, serverId: string, send: () => Promise<{ exitCode: number; output: string }>): Promise<{ exitCode: number; output: string }> {
+  private async withVolumesFree(app: Application, serverId: string, send: () => Promise<{ exitCode: number; output: string }>, notSent: () => boolean): Promise<{ exitCode: number; output: string }> {
     const name = serviceName(app);
     const down = await this.agentWs.sendCommand(serverId, buildStandDownScript(name), "swarm", ((app.stopGracePeriodSec ?? 10) + 60) * 1000);
     if (down.exitCode !== 0) throw new Error("TUGRA: could not free this app's volumes on the server that holds its data; the service was not changed");
-    const r = await send();
+    const wasUp = stoodDown(down.output);
+    let r: { exitCode: number; output: string };
+    try {
+      r = await send();
+    } catch (e) {
+      if (wasUp && notSent()) await this.standUp(serverId, name); // the service was never asked for
+      throw e;
+    }
     if (r.exitCode === 0) {
       await this.agentWs.sendCommand(serverId, buildStoodDownRemoveScript(name), "swarm", 60_000).catch(() => undefined);
-    } else if (r.exitCode !== 3 && stoodDown(down.output)) {
-      const up = await this.agentWs.sendCommand(serverId, buildStandUpScript(name), "swarm", 120_000).catch(() => null);
-      const said = up?.exitCode === 0 ? "the app's previous container runs again" : "the app's previous container is stopped; its data is untouched on its server";
+    } else if (r.exitCode !== 3 && wasUp) {
+      const said = (await this.standUp(serverId, name)) ? "the app's previous container runs again" : "the app's previous container is stopped; its data is untouched on its server";
       return { exitCode: r.exitCode, output: `${r.output}\nTUGRA: ${said}` };
     }
     return r;
+  }
+
+  private async standUp(serverId: string, name: string): Promise<boolean> {
+    return (await this.agentWs.sendCommand(serverId, buildStandUpScript(name), "swarm", 120_000).catch(() => null))?.exitCode === 0;
+  }
+
+  /** The end of a deploy whose outcome was read after the hub came back: what withVolumesFree does when it is there to see it. */
+  async settleOwnContainer(app: Application, exitCode: number, wasRunning: boolean): Promise<void> {
+    if (!keepsData(app) || !app.constraintServerId) return;
+    const name = serviceName(app);
+    if (exitCode === 0) await this.agentWs.sendCommand(app.constraintServerId, buildStoodDownRemoveScript(name), "swarm", 60_000).catch(() => undefined);
+    else if (exitCode !== 3 && wasRunning) await this.standUp(app.constraintServerId, name);
+  }
+
+  /** Is a volume of the app on this server already? Throws when the server does not say. */
+  async hasVolumesOn(app: Application, serverId: string): Promise<boolean> {
+    const names = (Array.isArray(app.volumes) ? (app.volumes as unknown as { name: string }[]) : []).map((v) => appVolumeName(app, v.name));
+    if (names.length === 0) return false;
+    const r = await this.agentWs.sendCommand(serverId, buildVolumesExistScript(names), serverId === app.serverId ? "deploy" : "swarm", 30_000);
+    if (r.exitCode !== 0) throw new ServiceUnavailableException("the server did not say whether it has the app's volumes");
+    return hasVolume(r.output);
+  }
+
+  /** Does the app's own container run on its own server? No answer counts as no. */
+  async ownContainerRuns(app: Application): Promise<boolean> {
+    const r = await this.agentWs.sendCommand(app.serverId, buildOwnContainerScript(serviceName(app)), "deploy", 30_000).catch(() => null);
+    return r?.exitCode === 0 && r.output.trim() === "true";
   }
 
   private sendService(
@@ -454,13 +503,16 @@ export class SwarmDeployService {
     }
   }
 
-  /** The app leaves this cluster: its service goes, so nothing keeps writing to the volumes its next container will use. Throws unless it is gone. */
+  /** The app leaves this cluster: its service goes, so nothing keeps writing to the volumes its next container will use. Throws unless the service and
+   *  its last task are gone. */
   async retire(app: Application): Promise<void> {
     const managerId = await this.resolveManager(app.clusterId!);
     const r = await this.agentWs.sendCommand(managerId, buildServiceRetireScript(serviceName(app)), "swarm", 60_000);
-    if (r.exitCode !== 0) throw new ServiceUnavailableException("the app's service could not be removed from the cluster; nothing was changed");
+    if (r.exitCode !== 0) throw new ServiceUnavailableException("the swarm did not remove it");
     // its last task may take a moment to end; a deploy that follows at once must find the volumes free
-    if (app.constraintServerId) await this.agentWs.sendCommand(app.constraintServerId, buildTasksGoneScript(serviceName(app)), "swarm", 90_000).catch(() => undefined);
+    if (!app.constraintServerId) return;
+    const gone = await this.agentWs.sendCommand(app.constraintServerId, buildTasksGoneScript(serviceName(app)), "swarm", 90_000).catch(() => null);
+    if (gone?.exitCode !== 0) throw new ServiceUnavailableException("its last task may still be ending on the server that holds the data");
   }
 
   async remove(app: Application): Promise<void> {

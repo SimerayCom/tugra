@@ -258,6 +258,19 @@ function placementUpdateBuild(svc: string, constraints: string[], placementPrefs
   ];
 }
 
+/** An update only adds mounts: a volume the app does not have any more leaves the service here, or the service would keep it without the pin to
+ *  the server that has it. The volume itself stays on its server. */
+function staleMountsUpdateBuild(q: string, mounts: { target: string }[]): string[] {
+  const keep = ['""', ...mounts.map((m) => shq(m.target))].join("|");
+  return [
+    `TUGRA_CUR_M=$(docker service inspect ${q} --format '{{range .Spec.TaskTemplate.ContainerSpec.Mounts}}{{.Target}}{{println}}{{end}}' 2>/dev/null || true)`,
+    `TUGRA_M_OLDIFS=$IFS`,
+    `IFS='\n'`,
+    `for TUGRA_X in $TUGRA_CUR_M; do case "$TUGRA_X" in ${keep}) ;; *) set -- "$@" --mount-rm "$TUGRA_X";; esac; done`,
+    `IFS=$TUGRA_M_OLDIFS`,
+  ];
+}
+
 /** The ingress of a cluster reads the SERVICE's labels. A proxy that also runs on the node reads the task's container, which has the labels of its
  *  image: this one keeps it away from whatever routes the image names. */
 const NO_IMAGE_ROUTES = (flag: string): string => `${flag} traefik.enable=false`;
@@ -389,6 +402,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
         `  TUGRA_MODE=update`,
         ...secretUpdateBuild.map((s) => `  ${s}`),
         ...customLabelsUpdateBuild(o, q).map((s) => `  ${s}`),
+        ...staleMountsUpdateBuild(q, mounts).map((s) => `  ${s}`),
         ...placementUpdateBuild(o.serviceName, constraints, placementPrefs).map((s) => `  ${s}`),
         `  docker service update --detach ${updateFlags}`,
         `  TUGRA_RC=$?`,
@@ -408,6 +422,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
           `    TUGRA_MODE=update`,
           ...env!.updateBuild.map((s) => `    ${s}`),
           ...customLabelsUpdateBuild(o, q).map((s) => `    ${s}`),
+          ...staleMountsUpdateBuild(q, mounts).map((s) => `    ${s}`),
           ...placementUpdateBuild(o.serviceName, constraints, placementPrefs).map((s) => `    ${s}`),
           `    docker service update --detach ${updateFlags}`,
           `    TUGRA_RC=$?`,
@@ -417,6 +432,7 @@ export function buildServiceDeployScript(o: ServiceDeployOpts): string {
           `  TUGRA_MODE=update`,
           ...env!.updateBuild.map((s) => `  ${s}`),
           ...customLabelsUpdateBuild(o, q).map((s) => `  ${s}`),
+          ...staleMountsUpdateBuild(q, mounts).map((s) => `  ${s}`),
           ...placementUpdateBuild(o.serviceName, constraints, placementPrefs).map((s) => `  ${s}`),
           `  docker service update --detach ${updateFlags}`,
           `  TUGRA_RC=$?`,

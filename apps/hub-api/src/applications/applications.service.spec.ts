@@ -229,6 +229,9 @@ function make(
       restart: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }),
       remove: jest.fn().mockResolvedValue(undefined),
       retire: jest.fn().mockResolvedValue(undefined),
+      hasVolumesOn: jest.fn().mockResolvedValue(false),
+      ownContainerRuns: jest.fn().mockResolvedValue(false),
+      settleOwnContainer: jest.fn().mockResolvedValue(undefined),
       status: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }),
     } as unknown as import("../clusters/swarm-deploy.service").SwarmDeployService,
     { status: swarm.status ?? jest.fn().mockResolvedValue({ live: [] }) } as unknown as import("../clusters/swarm.service").SwarmService,
@@ -6319,6 +6322,45 @@ describe("ApplicationsService stateful auto-pin", () => {
     await expect(make(prisma, access, {} as AgentWsServer).setClusterConfig("u1", "app1", { clusterId: "c1" })).rejects.toMatchObject({ status: 409 });
   });
 
+  it.each([
+    ["finds volumes there", () => Promise.resolve(true), 409],
+    ["does not answer", () => Promise.reject(new Error("agent offline")), 409],
+    ["finds none", () => Promise.resolve(false), null],
+  ])("an app that never ran, whose server is outside the cluster and %s", async (_n, answer, status) => {
+    const { prisma, update } = ccDeps(stateful());
+    const svc = make(prisma, access, {} as AgentWsServer);
+    (svc as unknown as { swarmDeploy: { hasVolumesOn: jest.Mock } }).swarmDeploy.hasVolumesOn.mockImplementation(answer);
+    const e = await svc.setClusterConfig("u1", "app1", { clusterId: "c1" }).catch((x: unknown) => x);
+    if (status) expect((e as { getStatus: () => number }).getStatus()).toBe(status);
+    else expect(update.mock.calls[0][0].data).toMatchObject({ constraintServerId: "mgr1" });
+  });
+
+  it("an app does not leave its cluster while its first deploy runs: that deploy would still create the service", async () => {
+    const { prisma, update } = ccDeps(stateful({ status: "NEW", clusterId: "c1", constraintServerId: "s1" }));
+    (prisma.deployment.findFirst as unknown as jest.Mock).mockResolvedValue({ id: "d1", status: "RUNNING" });
+    await expect(make(prisma, access, {} as AgentWsServer).setClusterConfig("u1", "app1", { clusterId: null })).rejects.toMatchObject({ status: 409 });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("an app that joined and was never deployed to the cluster goes on running in its own container when it leaves", async () => {
+    const { prisma, update } = ccDeps(stateful({ status: "RUNNING", clusterId: "c1", constraintServerId: "s1" }));
+    const svc = make(prisma, access, {} as AgentWsServer);
+    (svc as unknown as { swarmDeploy: { ownContainerRuns: jest.Mock } }).swarmDeploy.ownContainerRuns.mockResolvedValue(true);
+    await svc.setClusterConfig("u1", "app1", { clusterId: null });
+    expect(update.mock.calls[0][0].data).toMatchObject({ clusterId: null });
+    expect(update.mock.calls[0][0].data.status).toBeUndefined();
+  });
+
+  it("a folder of the server is not added to a clustered app through its Docker options either; one that is there can be edited", async () => {
+    const at = (dockerOptions: string | null) => ccDeps({ ...app, source: "IMAGE", clusterId: "c1", dockerOptions, allowPrivilegedDockerOptions: true });
+    const none = at(null);
+    await expect(make(none.prisma, access, {} as AgentWsServer).setDockerOptions("u1", "app1", "-v shop:/x")).rejects.toThrow(/folders of its server/);
+    expect(none.update).not.toHaveBeenCalled();
+    const there = at("-v shop:/x");
+    await make(there.prisma, access, {} as AgentWsServer).setDockerOptions("u1", "app1", "-v shop:/y");
+    expect(there.update).toHaveBeenCalled();
+  });
+
   it("saving the same cluster again keeps the recorded server, and does not take the service away", async () => {
     const { prisma, update } = ccDeps(stateful({ status: "RUNNING", clusterId: "c1", constraintServerId: "w1" }), clusterRow, { servers: { w1: { clusterId: "c1", swarmRole: "WORKER" } } });
     const svc = make(prisma, access, {} as AgentWsServer);
@@ -8879,6 +8921,9 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "d1", status: "RUNNING", ownerId: TEST_BOOT_ID }, data: expect.objectContaining({ status: "SUCCESS", kind: "DEPLOY", exitCode: 0, imageTag: null, registryImage: "ghcr.io/o/tugra_app1:d1", imageDigest: "ghcr.io/o/a@sha256:dd", commitSha: "abc1234", ownerId: null, phase: null }) }));
       expect(f.appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { status: "RUNNING" } });
       expect(f.sendCommand).not.toHaveBeenCalled();
+      // the container that was stopped for the service is settled too, with what the plan says about the time before
+      const settle = (f.svc as unknown as { swarmDeploy: { settleOwnContainer: jest.Mock } }).swarmDeploy.settleOwnContainer;
+      expect(settle).toHaveBeenCalledWith(expect.objectContaining({ id: "app1" }), 0, true);
     });
 
     it("finalizeAdopted (swarm plan): exit 3 = Swarm's own auto-rollback -> FAILED + AUTO_ROLLBACK with the app still RUNNING (rollback state not lost); other codes -> FAILED, app FAILED; never a local image reap", async () => {
