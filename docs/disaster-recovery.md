@@ -118,12 +118,13 @@ Automate with cron (daily, keep 14 days) and **copy each dump + your `.env` offs
 
 1. Install Tugra normally (`scripts/install.sh`), then **replace the generated `.env` with your backed-up
    `.env`** (so `SECRETS_ENCRYPTION_KEY`, `HUB_SIGNING_KEY`, `POSTGRES_PASSWORD` match the dump).
-2. Bring up only the database, then restore the dump into it:
+2. Stop what uses the database, then restore the dump. It replaces the whole hub database:
 
    ```sh
    docker compose --env-file .env -f deploy/docker-compose.yml up -d postgres
+   docker compose --env-file .env -f deploy/docker-compose.yml stop hub-api web agent
    docker compose --env-file .env -f deploy/docker-compose.yml exec -T postgres \
-     pg_restore -U tugra -d tugra --clean --if-exists < tugra-hub-YYYY-MM-DD.dump
+     pg_restore -U tugra -d postgres --clean --if-exists --create < tugra-hub-YYYY-MM-DD.dump
    ```
 3. Start the rest (`… up -d`). `prisma migrate deploy` runs on boot, so an older-schema dump is migrated
    forward automatically.
@@ -134,27 +135,67 @@ Automate with cron (daily, keep 14 days) and **copy each dump + your `.env` offs
 Every update (the in-app **Update now** and `git pull && ./scripts/install.sh` on a running stack) first writes
 `backups/pre-update-<from>-to-<to>-<UTC>.dump` and a matching `.env` copy (see [Upgrade](upgrade.md)). An update that also replaced
 the compose file or scripts keeps the previous copies in `backups/host-files-<from>-to-<to>-<UTC>/` (restored automatically when
-the update fails). To go back:
+the update fails).
 
-1. Stop the app containers and put the **old `TUGRA_VERSION`** (the `<from>` in the file name) back in `.env`; the
-   `.env` copy next to the dump is the pre-update file if you need its other values.
-2. `docker compose --env-file .env -f deploy/docker-compose.yml stop hub-api web agent`
-3. Restore the database, then start the stack on the old images:
+Everything done in the panel after the update is lost with this, so read [Before you go back](#before-you-go-back-to-an-older-version)
+first. The report of the update in *Settings → Updates* shows the same steps with the names filled in. From the install directory:
+
+1. Choose the snapshot and keep the `.env` you have now:
+
+   ```sh
+   SNAPSHOT=$(ls -t backups/pre-update-<from>-to-<to>-*.dump | head -n 1); echo "$SNAPSHOT"
+   cp -p .env .env.before-going-back
+   ```
+2. Stop the app containers, then put the `.env` from before the update back (it names the old version):
+
+   ```sh
+   docker compose --env-file .env -f deploy/docker-compose.yml stop hub-api web agent
+   cp -p "${SNAPSHOT%.dump}.env" .env
+   ```
+3. Only when the update replaced the compose file or scripts, put the previous copies back:
+
+   ```sh
+   cp -a backups/host-files-<from>-to-<to>-<UTC>/files/. ./
+   ```
+4. Restore the database, turn automatic updates off (otherwise the panel installs the newer release again) and start the old version:
 
    ```sh
    docker compose --env-file .env -f deploy/docker-compose.yml exec -T postgres \
-     pg_restore -U tugra -d tugra --clean --if-exists < backups/pre-update-<from>-to-<to>-<stamp>.dump
+     pg_restore -U tugra -d postgres --clean --if-exists --create < "$SNAPSHOT"
+   docker compose --env-file .env -f deploy/docker-compose.yml exec -T postgres \
+     psql -U tugra -d tugra -c 'UPDATE "InstanceSettings" SET "autoUpdate" = false'
    docker compose --env-file .env -f deploy/docker-compose.yml up -d
    ```
 
-**Restoring an in-app (gpg-encrypted) backup.** The in-app backups are `tugra-hub-<ts>.dump.gz.gpg`. Decrypt
-and decompress them into `pg_restore`, deriving the passphrase from the same `.env`:
+`-d postgres … --create` is needed: it replaces the database as a whole. A restore into the existing `tugra` database leaves the tables
+that the newer version added, and the next update then stops on them.
+
+### Before you go back to an older version
+
+An older version does not know what a newer one added. While the newer version still runs:
+
+- **Members whose role is limited to projects:** remove them from the team, or give them the *Viewer* role with the projects you choose.
+- **Volume backups that start the app again before the upload:** set them to stop the app for the whole backup.
+- **Monitors for scheduled jobs:** pause them.
+- **A DNS switch with DigitalOcean** that is still open: finish it or undo it.
+- **Servers that refuse signed scripts for cleanup:** take `cleanup` out of `/etc/tugra/agent-catalog-only`.
+- Turn automatic updates off, and wait until no backup, restore or deployment runs.
+
+The first two matter most when you put the older version back and keep the database. These settings came after 0.1.0-beta.105, so they
+concern a return to that version or an earlier one.
+
+### Restoring an in-app (gpg-encrypted) backup
+
+The in-app backups are `tugra-hub-<ts>.dump.gz.gpg`. Decrypt
+and decompress them into `pg_restore`, deriving the passphrase from the same `.env`. This replaces the whole hub database, so stop what
+uses it first and start it again afterwards (`… up -d`):
 
 ```sh
+docker compose --env-file .env -f deploy/docker-compose.yml stop hub-api web agent
 PASS=$(printf %s tugra-hub-backup-v1 | openssl dgst -sha256 -hmac "$SECRETS_ENCRYPTION_KEY" | awk '{print $NF}')
 gpg --batch --passphrase "$PASS" -d tugra-hub-<ts>.dump.gz.gpg | gunzip \
   | docker compose --env-file .env -f deploy/docker-compose.yml exec -T postgres \
-      pg_restore -U tugra -d tugra --clean --if-exists
+      pg_restore -U tugra -d postgres --clean --if-exists --create
 ```
 
 ## Recovering destination keys

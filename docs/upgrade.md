@@ -327,7 +327,8 @@ schema changes persist even after the image tag is restored, and the old image m
 migrated schema (this is often why a failed health check ends in `recovery_required`). The automatic
 pre-update snapshot is your restore point: see
 [Restoring a pre-update snapshot](disaster-recovery.md#restoring-a-pre-update-snapshot). Keep an additional
-offsite copy for production instances.
+offsite copy for production instances. A few settings have to be changed by hand before an older version runs again:
+see [Before you go back](disaster-recovery.md#before-you-go-back-to-an-older-version).
 
 **A migration that was cut off** (the update waited too long, the host restarted) does not need the snapshot. Each migration is
 applied whole or not at all, so only its record is left open. The hub closes that record itself, when it stops and when it starts: a
