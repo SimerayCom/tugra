@@ -282,7 +282,7 @@ describe("CutoverPanel", () => {
     await waitFor(() => expect(within(screen.getByRole("table")).getByRole("button", { name: "Exclude" }).getAttribute("aria-busy")).toBe("true"));
     expect(exclude).toHaveBeenCalledWith("op1", { hostnames: ["a.example.com"], excluded: true });
     resolve(view([entry({ hostname: "a.example.com", state: "EXCLUDED" })]));
-    await waitFor(() => expect(toasts).toContain("1 host(s) left out of the move"));
+    await waitFor(() => expect(toasts).toContain("1 host left out of the move"));
     off();
   });
 });

@@ -91,7 +91,7 @@ describe("app page of a stack adopted in place", () => {
     expect(preview).not.toHaveBeenCalled(); // nothing is read until asked
     fireEvent.click(screen.getByRole("button", { name: "Preview the conversion" }));
     expect(await screen.findByText("shop_data")).toBeTruthy();
-    expect(card.textContent).toContain("2 variable(s), 1 env file(s)");
+    expect(card.textContent).toContain("Variables: 2, env files: 1");
     const issues = screen.getByRole("alert", { name: "What stands in the way" });
     expect(issues.textContent).toMatch(/Service worker is built from a directory on the server/);
     expect(issues.textContent).toMatch(/bind of sensitive host path \/srv\/shop\/html/);

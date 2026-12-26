@@ -112,7 +112,7 @@ describe("ProjectMovePanel: before a move", () => {
     await choose();
     fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
     await screen.findByText("This cannot start yet");
-    expect(screen.getByText(/has 2 preview deployment\(s\) \(pull requests 4, 9\)/)).toBeTruthy();
+    expect(screen.getByText(/has 2 preview deployments \(pull requests 4, 9\)/)).toBeTruthy();
     expect(screen.getByText("new-box is missing tools the move needs: gunzip, awk. Install them on that server.")).toBeTruthy();
     expect(screen.getByText("Docker on new-box is 19.3.0; a move needs 20.10.0 or newer.")).toBeTruthy();
     expect(screen.getByText("The target does not have enough free disk for the whole project: it needs 12 GiB and 512 MiB is free.")).toBeTruthy();
@@ -141,7 +141,7 @@ describe("ProjectMovePanel: before a move", () => {
     await choose();
     fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
     await screen.findByText("This cannot start yet");
-    expect(screen.getByText(/does not ship the extension\(s\) it uses: vector, postgis/)).toBeTruthy();
+    expect(screen.getByText(/does not ship every extension it uses: vector, postgis/)).toBeTruthy();
     expect(screen.getByText(/other-db: its extensions could not be checked/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Start the move" }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -194,7 +194,7 @@ describe("ProjectMovePanel: acknowledgements", () => {
     vi.spyOn(api, "projectMovePreview").mockResolvedValue(preview({ blockers: [needsAck("web", ["domain_changes", "host_port_changed"]), needsAck("api", ["domain_changes"])] }));
     show();
     await check();
-    const box = await screen.findByRole("checkbox", { name: "I understand the app's domain(s) change or must be pointed at the new server." });
+    const box = await screen.findByRole("checkbox", { name: "I understand the app's domains change or must be pointed at the new server." });
     expect((box as HTMLInputElement).checked).toBe(false);
     expect(screen.getByRole("checkbox", { name: "I accept that the host port changes to a free one on the new server." })).toBeTruthy();
     expect(screen.getByText("The app's generated domain changes with the server address, or your custom domain must be pointed at the new server.")).toBeTruthy();
@@ -215,10 +215,10 @@ describe("ProjectMovePanel: acknowledgements", () => {
     const start = vi.spyOn(api, "projectMoveStart").mockResolvedValue({ moveId: "m1", phase: "QUEUED" });
     show();
     await check();
-    fireEvent.click(await screen.findByRole("checkbox", { name: "I understand the app's domain(s) change or must be pointed at the new server." }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "I understand the app's domains change or must be pointed at the new server." }));
     await waitFor(() => expect(previewApi).toHaveBeenLastCalledWith({ projectId: "p1", targetServerId: "s2", acknowledge: { domainChanges: true } }));
     // the hub no longer lists the ticked one: the box stays, ticked; the other still holds Start back
-    await waitFor(() => expect((screen.getByRole("checkbox", { name: "I understand the app's domain(s) change or must be pointed at the new server." }) as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "I understand the app's domains change or must be pointed at the new server." }) as HTMLInputElement).checked).toBe(true));
     await waitFor(() => expect((screen.getByRole("checkbox", { name: "I understand that data in host bind mounts is NOT copied." }) as HTMLInputElement).disabled).toBe(false));
     expect(startBtn().disabled).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: "I understand that data in host bind mounts is NOT copied." }));
@@ -478,7 +478,7 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
     show();
     await screen.findByText("Done");
     expect(screen.getByText("3 compared, 7 rows counted one by one Databases: db0: 2, db3: 1, db7: 4.")).toBeTruthy();
-    expect(screen.getByText(/cache: it publishes port 6482 and 3 client connection\(s\) were open/)).toBeTruthy();
+    expect(screen.getByText(/cache: it publishes port 6482 and had open client connections when this was checked: 3\./)).toBeTruthy();
   });
 
   it("a move that stopped because the copy did not match says so in words", async () => {

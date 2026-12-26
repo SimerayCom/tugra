@@ -58,3 +58,19 @@ describe("i18n translate", () => {
     expect(translate(en, "apps.volRestoreConfirm")).not.toMatch(/the current database/i);
   });
 });
+
+describe("English texts that count something", () => {
+  it("no text writes both forms at once (\"server(s)\"): it has plural forms, or a wording that needs none", () => {
+    // The backup, database and monitor screens are moved in their own change.
+    const later = new Set(["backups", "objectBackups", "monitors", "databases", "restoreTests", "backupHealth"]);
+    const bad: string[] = [];
+    const walk = (v: unknown, at: string) => {
+      if (typeof v === "string") {
+        // "Timeout (s)" is a unit (seconds), not a plural.
+        if (/[a-z]\(s\)/i.test(v) && !/https?\(s\)/i.test(v)) bad.push(at);
+      } else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, at ? `${at}.${k}` : k);
+    };
+    for (const [ns, texts] of Object.entries(en)) if (!later.has(ns)) walk(texts, ns);
+    expect(bad).toEqual([]);
+  });
+});

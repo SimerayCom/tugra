@@ -1851,7 +1851,7 @@ describe("ImportWizard — editable mapping", () => {
         vi.spyOn(api, "previewImportServices").mockResolvedValue({ services: [] });
         await toPreview(["Box One", "Box Two"], "srv2");
         const stays = screen.getByTestId("in-place-services");
-        expect(stays.textContent).toContain("2 service stack(s) stay on their own machine");
+        expect(stays.textContent).toContain("2 service stacks stay on their own machine");
         expect(stays.textContent).toContain("shop-search");
         expect(stays.textContent).toContain("shop-storage-minio");
         expect(stays.textContent).toContain("the stack and its data stay where they are");

@@ -219,8 +219,8 @@ describe("dry-run inventory (preflight table)", () => {
     expect(screen.getByText("Run the dry run command on the source host to measure this volume.", { exact: false })).toBeTruthy();
     expect(screen.getByText("Running")).toBeTruthy();
     expect(screen.getByText(/Host bind mount: refused unless the migrator runs with --allow-bind/)).toBeTruthy();
-    expect(screen.getByText("2 socket(s) are not copied")).toBeTruthy();
-    expect(screen.getByText("1 device node(s): the copy is refused")).toBeTruthy();
+    expect(screen.getByText("2 sockets are not copied")).toBeTruthy();
+    expect(screen.getByText("1 device node: the copy is refused")).toBeTruthy();
     expect(screen.getByText(/The target does not have enough free space/)).toBeTruthy();
     expect(screen.getByText(/free space could not be read/)).toBeTruthy();
   });

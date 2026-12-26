@@ -3,12 +3,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import importMessages from "./locales/en/import.json";
 import { GATE_KEY, PHASE_KEY, STATE_KEY } from "../lib/import";
+import { textAt } from "./text-at";
 
 const SRC = path.resolve(__dirname, "..");
 const read = (rel: string) => readFileSync(path.join(SRC, rel), "utf8");
-function lookup(tree: unknown, dotted: string): unknown {
-  return dotted.split(".").reduce<unknown>((n, k) => (n && typeof n === "object" ? (n as Record<string, unknown>)[k] : undefined), tree);
-}
+const lookup = textAt;
 const has = (key: string) => typeof lookup({ import: importMessages }, key) === "string";
 
 const FILES = ["components/import-volume-transfers.tsx", "components/import-vx-preflight.tsx", "components/import-wizard.tsx", "lib/import.ts"];

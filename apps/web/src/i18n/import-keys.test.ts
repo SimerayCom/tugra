@@ -2,10 +2,10 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import importNs from "./locales/en/import.json";
+import { textAt } from "./text-at";
 
 const SRC = path.resolve(__dirname, "..");
-const lookup = (tree: unknown, dotted: string): unknown =>
-  dotted.split(".").reduce<unknown>((n, k) => (n && typeof n === "object" ? (n as Record<string, unknown>)[k] : undefined), tree);
+const lookup = textAt;
 
 describe("import wizard i18n coverage", () => {
   const files = ["components/import-wizard.tsx", ...readdirSync(path.join(SRC, "components/import")).filter((f) => f.endsWith(".tsx") && !f.endsWith(".test.tsx")).map((f) => `components/import/${f}`)];

@@ -116,7 +116,7 @@ export function ClusterDeployCard({
           {detail.servers.length > 0 && <span>{t("apps.clusterMembers", { names: detail.servers.map((s) => s.name).join(", ") })}</span>}
         </div>
       )}
-      {overCapacity && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 6 }}>{t("apps.clusterCapacityWarn", { replicas: clampReplicas(reps), online: onlineNodes })}</div>}
+      {overCapacity && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 6 }}>{t("apps.clusterCapacityWarn", { replicas: clampReplicas(reps), online: onlineNodes, n: onlineNodes })}</div>}
 
       {live && status && (
         <div style={{ marginTop: 12 }}>

@@ -6,7 +6,7 @@
     "empty": "No object migrations yet.",
     "open": "Open",
     "target": "Target server",
-    "buckets": "{n} bucket(s)"
+    "buckets": { "one": "{n} bucket", "other": "{n} buckets" }
   },
   "name": "Name",
   "targetServer": "Target server",
@@ -38,7 +38,7 @@
     "rename": "Destination name",
     "exclude": "Exclude (comma separated globs)",
     "nonePreselected": "Nothing is selected: choose the buckets to copy. A large bucket may just hold backups.",
-    "destExists": "Destination already has {n} object(s)",
+    "destExists": { "one": "Destination already has {n} object", "other": "Destination already has {n} objects" },
     "objectLocked": "Object lock: not carried, cannot be selected",
     "selectAll": "Select all",
     "save": "Save selection",

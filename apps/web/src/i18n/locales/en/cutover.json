@@ -11,7 +11,7 @@
   "selectedNone": "None selected: actions apply to every eligible host",
   "selectRow": "Select {host}",
   "unknownCode": "{code}",
-  "deployNeeded": "{count} app(s) need a redeploy before their domain is served by Tugra. Open each app and deploy it, then run the check again.",
+  "deployNeeded": { "one": "{count} app needs a redeploy before its domain is served by Tugra. Open the app and deploy it, then run the check again.", "other": "{count} apps need a redeploy before their domain is served by Tugra. Open each app and deploy it, then run the check again." },
   "entries": { "title": "Hostnames" },
   "init": {
     "credential": "DNS credential",
@@ -152,28 +152,28 @@
     "running": "Flip running",
     "status": "Flip run {status} · {done} batch(es) done"
   },
-  "prepare": { "blocked": "{count} host(s) could not be prepared" },
+  "prepare": { "blocked": { "one": "{count} host could not be prepared", "other": "{count} hosts could not be prepared" } },
   "done": {
     "prepare": "Certificates prepared: {ready} ready, {blocked} blocked",
     "check": "Check complete: {ready} ready, {blocked} blocked",
-    "ttl": "TTL lowered for {count} host(s)",
-    "finalize": "{count} host(s) finalized",
-    "exclude": "{count} host(s) left out of the move",
-    "include": "{count} host(s) back in the move",
+    "ttl": { "one": "TTL lowered for {count} host", "other": "TTL lowered for {count} hosts" },
+    "finalize": { "one": "{count} host finalized", "other": "{count} hosts finalized" },
+    "exclude": { "one": "{count} host left out of the move", "other": "{count} hosts left out of the move" },
+    "include": { "one": "{count} host back in the move", "other": "{count} hosts back in the move" },
     "fix": "{host} will now also be served on its counterpart name",
     "cancel": "The flip run was asked to stop"
   },
   "seed": {
     "title": "Apply staged certificates",
     "body": "Staged certificates from the migration are applied to the server's proxy, which restarts for a few seconds and briefly drops ingress for every app on that server. Continue?",
-    "done": "{count} certificate(s) applied"
+    "done": { "one": "{count} certificate applied", "other": "{count} certificates applied" }
   },
   "flip": {
     "title": "Plan and flip DNS",
     "honest": "TLS is valid on the first request only for hosts whose certificate is already issued (DNS-01 pre-issue). For other hosts there is a bounded window between the DNS change and certificate issuance, and some clients keep resolving the old address until the TTL expires.",
     "loadingPlan": "Building the flip plan…",
-    "summary": "{count} host(s) will change; estimated {minutes} min at the current batch settings.",
-    "blocked": "{count} host(s) excluded from this flip",
+    "summary": { "one": "{count} host will change; estimated {minutes} min at the current batch settings.", "other": "{count} hosts will change; estimated {minutes} min at the current batch settings." },
+    "blocked": { "one": "{count} host excluded from this flip", "other": "{count} hosts excluded from this flip" },
     "recordCreate": "create",
     "recordUpdate": "update",
     "recordDelete": "delete",
@@ -200,7 +200,7 @@
   },
   "revert": {
     "title": "Revert DNS",
-    "hosts": "DNS will be restored to its pre-flip records for {count} host(s):",
+    "hosts": { "one": "DNS will be restored to its pre-flip records for {count} host:", "other": "DNS will be restored to its pre-flip records for {count} hosts:" },
     "dataLoss": "Revert restores the DNS records exactly, but it cannot restore data written on Tugra after the flip. Anything created there since the flip stays behind.",
     "ackDataLoss": "I understand that data written on Tugra after the flip is not restored.",
     "force": "Force the revert even if the records changed since the flip",

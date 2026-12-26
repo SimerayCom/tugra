@@ -6,6 +6,7 @@ import servers from "./locales/en/servers.json";
 import apps from "./locales/en/apps.json";
 import en from "./locales/en";
 import { STATE_KEY, DNS_KEY, CERT_KEY, BLOCK_KEY, WARN_KEY } from "../lib/cutover";
+import { textAt } from "./text-at";
 
 const SRC = path.resolve(__dirname, "..");
 
@@ -19,9 +20,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 const sources = walk(SRC).map((f) => ({ f, src: readFileSync(f, "utf8") }));
 
-function lookup(tree: unknown, dotted: string): unknown {
-  return dotted.split(".").reduce<unknown>((n, k) => (n && typeof n === "object" ? (n as Record<string, unknown>)[k] : undefined), tree);
-}
+const lookup = textAt;
 function leaves(o: Record<string, unknown>, prefix = ""): Array<[string, unknown]> {
   return Object.entries(o).flatMap(([k, v]) => (v && typeof v === "object" ? leaves(v as Record<string, unknown>, `${prefix}${k}.`) : [[`${prefix}${k}`, v] as [string, unknown]]));
 }
