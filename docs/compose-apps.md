@@ -29,7 +29,8 @@ Put what you need into that file, or use `extends`.
 
 When a service uses a private image, or is built from one, give the app a login under *Configuration > Build > Source credentials > Registry login*:
 one of the team's registries, or a user name and password for this app alone. The password is stored encrypted and is never shown again. A Git
-app has the same setting for a private base image. The preview of a pull request is built without it.
+app has the same setting for a private base image. The preview of a pull request is built without the login when the app is a Git app. The
+preview of a Compose app uses it, because its services need their images.
 
 A private image that an app got with its login stays with the app's project: an app of another project can use it only with a login that can
 read it. An image anybody can download is open to every project.
