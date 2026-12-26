@@ -893,8 +893,8 @@ describe("a stopped or missing service never becomes `current` (item 3)", () => 
 });
 
 describe("a restore on the hub's own server", () => {
-  it("the agent that runs it is not replaced under it: nothing is sent, the lease is given back, and it goes on once the restore is over", async () => {
-    let running = ["restore"];
+  it.each(["restore", "pitr-restore"])("the agent that runs it is not replaced under it: nothing is sent, the lease is given back, and it goes on once it is over (%s)", async (kind) => {
+    let running = [kind];
     const r = rig({ world: newWorld({ agent: { present: true, running: true, version: "0.1.0-beta.17" } }), running: () => running });
     expect(await r.svc.reconcile()).toBe("waiting");
     expect(r.refreshCommands()).toHaveLength(0);

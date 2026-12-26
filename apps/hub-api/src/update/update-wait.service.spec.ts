@@ -69,19 +69,22 @@ describe("update when idle", () => {
     await r.svc.look();
     expect(await r.svc.view()).toBeNull();
   });
-  it("work that started after the wait was taken: the wait goes on, also when it was taken back too late", async () => {
+  it.each([[false], [true]])("work that started after the wait was taken: the wait goes on, unless it was taken back meanwhile (taken back: %s)", async (back) => {
     const r = rig(HELD);
     await r.svc.request("u1");
     const arm = jest.spyOn(r.svc as unknown as { arm: () => void }, "arm");
     r.list.mockResolvedValue([]);
     r.requestUpdate.mockImplementationOnce(async (o: { claim: () => Promise<boolean> }) => {
       await o.claim();
-      expect(await r.svc.cancel()).toBe(false); // this stops the timer
+      if (back) await r.svc.cancel();
       return HELD;
     });
     await r.svc.look();
-    expect(arm).toHaveBeenCalledTimes(1);
-    expect(await r.svc.view()).toMatchObject({ target: "0.2.0", ended: null });
+    expect(arm).toHaveBeenCalledTimes(back ? 0 : 1);
+    if (back) expect(await r.svc.view()).toBeNull();
+    else expect(await r.svc.view()).toMatchObject({ target: "0.2.0", ended: null });
+    await r.svc.look();
+    expect(r.requestUpdate).toHaveBeenCalledTimes(back ? 2 : 3);
   });
   it("taken back too late: the answer is no, because the update has started", async () => {
     const r = rig(HELD);

@@ -25,6 +25,8 @@ export class UpdateWaitService implements OnApplicationBootstrap, OnModuleDestro
   private readonly logger = new Logger(UpdateWaitService.name);
   private timer: NodeJS.Timeout | null = null;
   private looking = false;
+  /** Taken back while a look had the wait in its hands: it is not put back then. */
+  private takenBack = false;
 
   constructor(
     private readonly redis: RedisService,
@@ -70,6 +72,7 @@ export class UpdateWaitService implements OnApplicationBootstrap, OnModuleDestro
   async cancel(): Promise<boolean> {
     const w = await this.read();
     const mine = (await this.redis.client.del(UPDATE_WAIT_KEY)) > 0;
+    if (!mine) this.takenBack = this.looking;
     this.onModuleDestroy();
     return mine && !!w && !w.ended;
   }
@@ -83,6 +86,7 @@ export class UpdateWaitService implements OnApplicationBootstrap, OnModuleDestro
   async look(now = Date.now()): Promise<void> {
     if (this.looking) return;
     this.looking = true;
+    this.takenBack = false;
     let w: Wait | null = null;
     let claimed = false;
     try {
@@ -113,8 +117,9 @@ export class UpdateWaitService implements OnApplicationBootstrap, OnModuleDestro
     }
   }
 
-  /** Put a taken wait back. The timer too: a try to take it back that came too late has stopped it. */
+  /** Put a taken wait back, unless the owner took it back meanwhile: the update did not start, so that still counts. */
   private async goOn(w: Wait): Promise<void> {
+    if (this.takenBack) return;
     await this.redis.set(UPDATE_WAIT_KEY, JSON.stringify(w), KEEP_S);
     this.arm();
   }
