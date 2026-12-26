@@ -773,6 +773,8 @@ describe("ImportWizard", () => {
     expect(screen.getByText("1 of 2 stacks created.")).toBeTruthy();
     expect(screen.getByTestId("report-not-created").textContent).toContain("shop");
     expect(screen.getByTestId("not-moved").textContent).toBe(reviewed);
+    expect(screen.getByText("Copy the volumes")).toBeTruthy(); // its data is in volumes: no word of databases made empty
+    expect(screen.queryByText("Migrate database data")).toBeNull();
   });
 
   it("Portainer: a used port and an offline server are named and stop the start until they are gone", async () => {
