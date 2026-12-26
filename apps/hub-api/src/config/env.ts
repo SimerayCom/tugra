@@ -55,6 +55,8 @@ export const envSchema = z
     .refine(isBase64Seed32, "HUB_SIGNING_KEY must be a base64-encoded 32-byte ed25519 seed")
     .optional(),
   ACME_EMAIL: z.string().email().optional(), // Let's Encrypt account email (deploy SSL)
+  // Key type of NEW Let's Encrypt certificates. Unset = EC384; RSA4096 is the way back for visitors with a client that cannot do ECDSA.
+  ACME_KEY_TYPE: z.enum(["EC384", "RSA4096"]).optional(),
   // Panel-TLS (DİLİM 1): opt-in auto-HTTPS for the control panel. PANEL_TLS="1" + PANEL_DOMAIN (written by
   // install.sh --auto-tls) provision the panel's Traefik file-provider router; both unset = bring-your-own
   // proxy (unchanged). PANEL_TLS=1 + PANEL_DOMAIN take precedence over the DB value and are synced to it at

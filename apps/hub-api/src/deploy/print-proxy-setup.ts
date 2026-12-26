@@ -8,7 +8,7 @@
  *   node dist/deploy/print-proxy-setup.js   (env: PANEL_DOMAIN?, PANEL_IP_ROUTE?, ACME_EMAIL?, PROXY_BIND?; a domain, the
  *   IP route or both). PANEL_IP_ROUTE=1 serves the panel host-less on http://<ip>/ (a plain install).
  */
-import { buildProxySetupScript } from "./deploy-script";
+import { acmeKeyTypeOf, buildProxySetupScript } from "./deploy-script";
 import { validatePanelDomain, optionalAcmeEmail, dnsProviderEnvCreds, type PanelResolver } from "./panel-router";
 
 /** Pure: render the script from an env-like record, or throw on invalid input. Testable without a subprocess. */
@@ -29,6 +29,7 @@ export function renderProxySetupFromEnv(env: NodeJS.ProcessEnv): string {
 
   return buildProxySetupScript({
     acmeEmail: acmeEmail ?? null,
+    acmeKeyType: acmeKeyTypeOf(env.ACME_KEY_TYPE),
     bind: env.PROXY_BIND ?? null,
     dnsProvider: dnsCreds ? dnsProvider : undefined,
     dnsCreds,

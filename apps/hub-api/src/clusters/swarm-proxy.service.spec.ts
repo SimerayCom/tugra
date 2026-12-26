@@ -8,6 +8,7 @@ import { ConfigService } from "@nestjs/config";
 interface OtherMember { id: string; name: string; status: string; swarmNodeId: string | null; publicIp?: string | null; trafficAnalytics?: boolean }
 function make(opts: {
   clientIp?: boolean;
+  acmeKeyType?: string; // the hub's ACME_KEY_TYPE
   swarmStatus?: string;
   swarmManagerId?: string | null;
   managerStatus?: string;
@@ -81,7 +82,7 @@ function make(opts: {
     return { exitCode: 0, output: "" };
   });
   const agent = { sendCommand: send, supportsOp: () => false, agentSupports: () => false } as unknown as AgentWsServer;
-  const config = { get: () => "ops@x.io" } as unknown as ConfigService;
+  const config = { get: (k: string) => (k === "ACME_KEY_TYPE" ? opts.acmeKeyType : "ops@x.io") } as unknown as ConfigService;
   const crypto = {
     decrypt: jest.fn(() => {
       if (opts.decrypt === undefined) throw new Error("decrypt failed");
@@ -270,6 +271,21 @@ describe("SwarmProxyService ingress HA", () => {
     expect(ensureScript(off.send)).toContain("--publish mode=ingress,target=443,published=443");
     const { createHash } = await import("node:crypto");
     expect(confighashFromSend(off.send)).toBe(createHash("sha256").update("ops@x.io|http|1|node_1").digest("hex").slice(0, 12));
+  });
+
+  it("the operator's RSA4096 recreates the ingress with it; unset or EC384 keeps the hash it always had", async () => {
+    const { createHash } = await import("node:crypto");
+    const legacy = createHash("sha256").update("ops@x.io|http|1|node_1").digest("hex").slice(0, 12);
+    const at = async (acmeKeyType?: string) => {
+      const m = make({ certMode: "http", acmeKeyType });
+      await m.svc.ensure("c1");
+      return m.send;
+    };
+    expect(confighashFromSend(await at())).toBe(legacy);
+    expect(confighashFromSend(await at("EC384"))).toBe(legacy);
+    const rsa = await at("RSA4096");
+    expect(confighashFromSend(rsa)).not.toBe(legacy);
+    expect(ensureScript(rsa)).toContain("--certificatesresolvers.le.acme.keytype=RSA4096");
   });
 
   it("Traffic Analytics OFF keeps the pre-existing confighash (no needless ingress recreate on upgrade)", async () => {

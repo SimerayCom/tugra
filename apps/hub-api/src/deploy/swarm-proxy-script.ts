@@ -38,6 +38,8 @@ import {
   PROXY_IMAGE,
   proxyAccessLogFlags,
   proxyAccessLogDirSteps,
+  acmeKeyTypeOf,
+  type AcmeKeyType,
 } from "./deploy-script";
 import { SWARM_OVERLAY, buildOverlayEnsureScript } from "./service-script";
 
@@ -101,8 +103,11 @@ export function buildSwarmProxyEnsureScript(opts: {
    *  (`mode=host`), so Traefik sees the visitor's IP instead of the routing mesh's. Only with a labelled pool; callers MUST fold it into
    *  `confighash` (swarm-proxy.service does, only when on). */
   clientIp?: boolean;
+  /** Key type of new certificates; EC384 when left out. Callers fold RSA4096 (never the default) into `confighash`. */
+  acmeKeyType?: AcmeKeyType | null;
 }): string {
   const email = opts.acmeEmail || "admin@example.com";
+  const keyType = acmeKeyTypeOf(opts.acmeKeyType);
   const ids = opts.nodeIds ?? [];
   const unlabel = opts.unlabelNodeIds ?? [];
   const pinByLabel = ids.length > 0;
@@ -128,14 +133,14 @@ export function buildSwarmProxyEnsureScript(opts: {
     ...(accessLog ? proxyAccessLogFlags() : []),
     `--certificatesresolvers.le.acme.email=${shq(email)}`,
     `--certificatesresolvers.le.acme.storage=/letsencrypt/acme.json`,
-    `--certificatesresolvers.le.acme.keytype=EC384`,
+    `--certificatesresolvers.le.acme.keytype=${keyType}`,
     `--certificatesresolvers.le.acme.httpchallenge=true`,
     `--certificatesresolvers.le.acme.httpchallenge.entrypoint=web`,
     ...(dns
       ? [
           `--certificatesresolvers.le-dns.acme.email=${shq(email)}`,
           `--certificatesresolvers.le-dns.acme.storage=/letsencrypt/acme-dns.json`,
-          `--certificatesresolvers.le-dns.acme.keytype=EC384`,
+          `--certificatesresolvers.le-dns.acme.keytype=${keyType}`,
           `--certificatesresolvers.le-dns.acme.dnschallenge=true`,
           `--certificatesresolvers.le-dns.acme.dnschallenge.provider=${shq(dns.provider)}`,
         ]

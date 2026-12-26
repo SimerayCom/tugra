@@ -17,6 +17,7 @@ import {
   buildProxySetupScript,
   proxyConfigHash,
   proxyConfigPreimage,
+  acmeKeyTypeOf,
   PROXY_CONFIGHASH_LABEL,
   PROXY_SETUP_VERSION,
   buildProxyAccessLogCleanupScript,
@@ -4025,6 +4026,21 @@ describe("certificates use EC384 keys", () => {
     expect(s).toContain("--certificatesresolvers.le.acme.keytype=EC384");
     expect(s).toContain("--certificatesresolvers.le-dns.acme.keytype=EC384");
     expect(proxyConfigPreimage(opts)).not.toContain("EC384");
+    expect(proxyConfigPreimage({ ...opts, acmeKeyType: "EC384" })).toBe(proxyConfigPreimage(opts));
+  });
+
+  it("the operator's RSA4096 reaches both resolvers and is part of the config hash, so the proxy takes it (and its removal) up", () => {
+    const opts = { acmeEmail: "me@x.com", dnsProvider: "cloudflare", dnsCreds: { CF_DNS_API_TOKEN: "t" } };
+    const s = buildProxySetupScript({ ...opts, acmeKeyType: "RSA4096" });
+    expect(s).toContain("--certificatesresolvers.le.acme.keytype=RSA4096");
+    expect(s).toContain("--certificatesresolvers.le-dns.acme.keytype=RSA4096");
+    expect(s).not.toContain("EC384");
+    expect(proxyConfigPreimage({ ...opts, acmeKeyType: "RSA4096" })).toBe(`${proxyConfigPreimage(opts)}|key=RSA4096`);
+  });
+
+  it("anything but RSA4096 is the default", () => {
+    expect(["EC384", "", " ", null, undefined, "rsa4096; id"].map(acmeKeyTypeOf)).toEqual(Array(6).fill("EC384"));
+    expect(acmeKeyTypeOf(" RSA4096 ")).toBe("RSA4096");
   });
 });
 

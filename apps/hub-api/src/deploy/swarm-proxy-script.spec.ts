@@ -171,6 +171,12 @@ describe("swarm proxy certificates", () => {
     expect(s).toContain("--certificatesresolvers.le.acme.keytype=EC384");
     expect(s).toContain("--certificatesresolvers.le-dns.acme.keytype=EC384");
   });
+
+  it("ask for RSA4096 keys when the operator chose them", () => {
+    const s = buildSwarmProxyEnsureScript({ nodeIds: ["n1"], replicas: 1, acmeEmail: "me@x.com", confighash: "abc", secretPrefix: "tugra_dns_", acmeKeyType: "RSA4096" });
+    expect(s).toContain("--certificatesresolvers.le.acme.keytype=RSA4096");
+    expect(s).not.toContain("EC384");
+  });
 });
 
 describe("the swarm proxy that keeps the client's address", () => {

@@ -91,6 +91,7 @@ export class ProxyOpsService {
       serverId,
       buildProxySetupScript({
         acmeEmail: cfg.acmeEmail,
+        acmeKeyType: cfg.acmeKeyType,
         bind: cfg.bind,
         dnsProvider: cfg.dnsProvider,
         dnsCreds: cfg.dnsCreds,

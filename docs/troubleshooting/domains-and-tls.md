@@ -117,6 +117,22 @@ Notes:
 - Swarm ingress with two or more replicas **requires** DNS-01, because an HTTP-01 challenge cannot be routed
   to one specific replica behind the swarm mesh (`swarm-proxy.service.ts`).
 
+### Key type of the certificates
+
+Tugra's proxy asks Let's Encrypt for **EC384** keys (ECDSA P-384), on single servers and on swarm ingress. This is about
+**new** certificates only:
+
+- A proxy that was already running is not restarted for it. It takes the setting up the next time it is recreated.
+- A **renewal keeps the key the certificate already has**, because Traefik reuses it. A certificate issued before this
+  stays RSA 4096, which is fine; a new domain gets EC384.
+- Current browsers, and TLS libraries from the last ten years, accept EC384. A very old client that can only do RSA
+  (Android 4, Java 7 without updates, some embedded devices) cannot open a site with such a certificate.
+
+If you have visitors like that, set `ACME_KEY_TYPE=RSA4096` in the hub's `.env` **before** the domain gets its
+certificate, and recreate the hub container (`docker compose up -d hub-api`). Each server's proxy is then recreated once,
+at the next deploy of an app with a domain or with `POST /servers/<id>/proxy/start`; its ports are closed for a few
+seconds. Remove the line to go back to EC384, in the same way. Certificates that exist keep their key in both cases.
+
 ## Cloudflare one-click DNS
 
 For custom domains on Cloudflare, Tugra can create the records for you. v1 supports **Cloudflare only**

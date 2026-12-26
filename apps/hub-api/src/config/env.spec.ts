@@ -169,6 +169,14 @@ describe("validateEnv — blank values are treated as UNSET", () => {
     expect(env.ACME_EMAIL).toBe("ops@example.com");
   });
 
+  it("ACME_KEY_TYPE takes EC384 or RSA4096, blank is unset, and anything else is refused", () => {
+    const at = (v: string) => validateEnv({ ...base, NODE_ENV: "development", ACME_KEY_TYPE: v });
+    expect(at("RSA4096").ACME_KEY_TYPE).toBe("RSA4096");
+    expect(at("EC384").ACME_KEY_TYPE).toBe("EC384");
+    expect(at("").ACME_KEY_TYPE).toBeUndefined();
+    expect(() => at("EC256")).toThrow();
+  });
+
   it("a blank REQUIRED key still fails closed (blank ≠ a valid value)", () => {
     expect(() => validateEnv({ ...base, NODE_ENV: "development", DATABASE_URL: "" })).toThrow(/DATABASE_URL/);
   });

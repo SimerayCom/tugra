@@ -6,7 +6,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
-import { dnsCredsB64 } from "../deploy/deploy-script";
+import { acmeKeyTypeOf, dnsCredsB64 } from "../deploy/deploy-script";
 import { sendFixed } from "../server-ops/fixed-ops";
 import {
   buildSwarmProxyCertDirScript,
@@ -218,7 +218,9 @@ export class SwarmProxyService {
     const accessLog = pool.some((p) => p.trafficAnalytics);
     // The visitor's address (host-mode ingress): folded in only when on, like the access log, so a cluster without it keeps its hash.
     const clientIp = mgr.ingressClientIp === true;
-    const alKey = (accessLog ? "|accesslog" : "") + (clientIp ? "|clientip" : "");
+    // An operator's RSA4096 (ACME_KEY_TYPE) likewise: the EC384 default keeps the hash.
+    const acmeKeyType = acmeKeyTypeOf(this.config.get<string>("ACME_KEY_TYPE"));
+    const alKey = (accessLog ? "|accesslog" : "") + (clientIp ? "|clientip" : "") + (acmeKeyType === "EC384" ? "" : `|key=${acmeKeyType}`);
     let dns: SwarmProxyDns | null = null;
     let confighash: string;
     if (dnsCfg) {
@@ -243,7 +245,7 @@ export class SwarmProxyService {
     );
     await this.agentWs.sendCommand(
       mgr.id,
-      buildSwarmProxyEnsureScript({ nodeIds, unlabelNodeIds, replicas: pool.length, acmeEmail: email, confighash, secretPrefix, dns, accessLog, clientIp }),
+      buildSwarmProxyEnsureScript({ nodeIds, unlabelNodeIds, replicas: pool.length, acmeEmail: email, confighash, secretPrefix, dns, accessLog, clientIp, acmeKeyType }),
       "swarm",
       60_000,
     );

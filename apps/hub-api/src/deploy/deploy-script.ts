@@ -3055,8 +3055,13 @@ export function buildProxyAccessLogCleanupScript(): string {
   return `rm -f ${PROXY_ACCESSLOG_DIR}/access.json ${PROXY_ACCESSLOG_DIR}/access.json.*`;
 }
 
+/** Key types the proxy may ask Let's Encrypt for. EC384 unless the operator chose RSA4096 (ACME_KEY_TYPE). */
+export type AcmeKeyType = "EC384" | "RSA4096";
+export const acmeKeyTypeOf = (v: string | null | undefined): AcmeKeyType => (v?.trim() === "RSA4096" ? "RSA4096" : "EC384");
+
 export interface ProxySetupOpts {
   acmeEmail?: string | null;
+  acmeKeyType?: AcmeKeyType | null;
   dnsProvider?: string | null;
   dnsCreds?: Record<string, string> | null;
   bind?: string | null;
@@ -3100,7 +3105,8 @@ function resolveProxyRender(opts: ProxySetupOpts) {
   const panelHttpOnly = bind === "none";
   // The resolver buildPanelRouterYaml actually renders: "le-dns" only when explicitly requested, else "le".
   const panelResolver: PanelResolver = opts.panel?.resolver === "le-dns" ? "le-dns" : "le";
-  return { email, dns, bind, accessLog, panelHttpOnly, panelResolver };
+  const keyType = acmeKeyTypeOf(opts.acmeKeyType);
+  return { email, dns, bind, accessLog, panelHttpOnly, panelResolver, keyType };
 }
 
 /** The exact pre-image the proxy confighash is computed over — the normalized proxy-LEVEL values the script
@@ -3132,6 +3138,8 @@ export function proxyConfigPreimage(opts: ProxySetupOpts = {}): string {
     dnsPart,
     panelPart,
     `access=${r.accessLog ? "1" : "0"}`,
+    // Only the operator's own choice is hashed: the EC384 default must not recreate every proxy that was made before it.
+    ...(r.keyType === "EC384" ? [] : [`key=${r.keyType}`]),
   ].join("|");
 }
 
@@ -3155,7 +3163,7 @@ export function proxyConfigHash(opts: ProxySetupOpts = {}): string {
  * recreates (self-heal). `force` omits the gate for an explicit operator recreate (always rm+run).
  */
 export function buildProxySetupScript(opts: ProxySetupOpts = {}): string {
-  const { email, dns, bind, accessLog, panelHttpOnly, panelResolver } = resolveProxyRender(opts);
+  const { email, dns, bind, accessLog, panelHttpOnly, panelResolver, keyType } = resolveProxyRender(opts);
   const hash = proxyConfigHash(opts);
 
   const portPublish =
@@ -3196,9 +3204,9 @@ export function buildProxySetupScript(opts: ProxySetupOpts = {}): string {
     ...(accessLog ? proxyAccessLogFlags() : []),
     ...(email ? [`--certificatesresolvers.le.acme.email=${shq(email)}`] : []),
     "--certificatesresolvers.le.acme.storage=/letsencrypt/acme.json",
-    // EC384 keys for new and renewed certificates. Not in the config hash: a running proxy keeps its RSA keys until it is recreated
-    // for another reason, so an update never restarts every proxy of the fleet at once.
-    "--certificatesresolvers.le.acme.keytype=EC384",
+    // The key type of NEW certificates only: Traefik renews a certificate with the key it already has (RSA 4096 for those issued before
+    // this flag). The EC384 default is not in the config hash, so an update never restarts every proxy of the fleet at once.
+    `--certificatesresolvers.le.acme.keytype=${keyType}`,
     "--certificatesresolvers.le.acme.httpchallenge=true",
     "--certificatesresolvers.le.acme.httpchallenge.entrypoint=web",
     // Wildcard cert via DNS-01 — separate ACME storage from the HTTP-01 resolver.
@@ -3206,7 +3214,7 @@ export function buildProxySetupScript(opts: ProxySetupOpts = {}): string {
       ? [
           ...(email ? [`--certificatesresolvers.le-dns.acme.email=${shq(email)}`] : []),
           "--certificatesresolvers.le-dns.acme.storage=/letsencrypt/acme-dns.json",
-          "--certificatesresolvers.le-dns.acme.keytype=EC384",
+          `--certificatesresolvers.le-dns.acme.keytype=${keyType}`,
           "--certificatesresolvers.le-dns.acme.dnschallenge=true",
           `--certificatesresolvers.le-dns.acme.dnschallenge.provider=${shq(dns.provider)}`,
         ]
