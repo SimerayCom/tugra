@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { I18nProvider } from "../i18n/provider";
-import { bulkOpAsJob, ProgressRun } from "./progress-run";
+import { api } from "../lib/api";
+import { bulkOpAsJob, ProgressRun, useFleetJob } from "./progress-run";
 import type { FleetJob } from "../lib/types";
 
 afterEach(cleanup);
@@ -36,5 +38,47 @@ describe("bulkOpAsJob", () => {
       "2026-01-01T00:00:00.000Z",
     );
     expect(job.finishedAt).toBe("2026-01-01T00:00:09.000Z");
+  });
+});
+
+describe("useFleetJob", () => {
+  const KEY = "tugra.fleetJob.t";
+  const job: FleetJob = { id: "j1", kind: "t", createdAt: new Date().toISOString(), total: 1, done: 0, failed: 0, skipped: [], items: [{ serverId: "a", state: "running" }] };
+  const follow = () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+    return renderHook(() => useFleetJob("t"), { wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider> });
+  };
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.setItem(KEY, "j1");
+  });
+
+  it("keeps a run it cannot read for a while: a hub that restarts is not a run that is gone", async () => {
+    const get = vi.spyOn(api, "getFleetJob").mockRejectedValue(Object.assign(new Error("bad gateway"), { status: 502 }));
+    follow();
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThanOrEqual(3));
+    expect(window.localStorage.getItem(KEY)).toBe("j1");
+  });
+
+  it("forgets a run the hub does not know", async () => {
+    vi.spyOn(api, "getFleetJob").mockRejectedValue(Object.assign(new Error("job not found"), { status: 404 }));
+    follow();
+    await waitFor(() => expect(window.localStorage.getItem(KEY)).toBeNull());
+  });
+
+  it("brings the summary of a finished run back for a day, not longer", async () => {
+    const get = vi.spyOn(api, "getFleetJob").mockResolvedValue({ ...job, finishedAt: new Date(Date.now() - 3600_000).toISOString() } as never);
+    const recent = follow();
+    await waitFor(() => expect(recent.result.current.job?.id).toBe("j1"));
+    recent.unmount();
+    get.mockResolvedValue({ ...job, finishedAt: new Date(Date.now() - 25 * 3600_000).toISOString() } as never);
+    const old = follow();
+    await waitFor(() => expect(window.localStorage.getItem(KEY)).toBeNull());
+    expect(old.result.current.job).toBeNull();
+  });
+
+  it("works without a query client above it", () => {
+    window.localStorage.clear();
+    expect(renderHook(() => useFleetJob("t")).result.current.job).toBeNull();
   });
 });

@@ -986,6 +986,13 @@ export interface FleetJobItem<R = unknown> {
   startedAt?: string;
   finishedAt?: string;
   result?: R;
+  /** The last lines the operation printed, as they come in. */
+  log?: string;
+}
+/** What a finished line of a "cleanup" job carries. */
+export interface CleanupRunResult {
+  reclaimed?: string;
+  error?: string;
 }
 /** A fleet operation running in the hub: the request answers at once, the panel follows the job. */
 export interface FleetJob<R = unknown> {

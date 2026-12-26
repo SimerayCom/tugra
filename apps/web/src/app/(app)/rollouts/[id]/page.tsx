@@ -5,11 +5,12 @@ import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../../../lib/api";
 import { useT } from "../../../../i18n/provider";
-import { canCancel, canHalt, canResume, canRollback, rolloutRefetchInterval, rolloutStatusColor, targetStatusColor, targetsByWave } from "../../../../lib/rollouts";
+import { canCancel, canHalt, canResume, canRollback, rolloutProgress, rolloutRefetchInterval, rolloutStatusColor, targetStatusColor, targetsByWave } from "../../../../lib/rollouts";
 import type { Rollout, RolloutTarget } from "../../../../lib/types";
 import { BackLink, Btn, Card, SectionCard, StatusPill } from "../../../../components/ui";
 import { ErrorState } from "../../../../components/error-state";
 import { PageTitle } from "../../../../components/page-header";
+import { ProgressView, fmtDur, seconds } from "../../../../components/progress-view";
 import { SkeletonCard } from "../../../../components/skeleton";
 import { useConfirm } from "../../../../components/confirm";
 import { useToast } from "../../../../components/toast";
@@ -88,6 +89,9 @@ export default function RolloutDetailPage() {
               </>
             }
           />
+          <Card style={{ padding: 14, marginBottom: 16 }}>
+            <ProgressView data={rolloutProgress(r)} summaryOnly />
+          </Card>
           {r.status === "HALTED" && r.haltReason && (
             <Card style={{ padding: 14, marginBottom: 16, borderColor: "var(--c-am)" }}>
               <div role="status" style={{ color: "var(--c-am)", fontSize: 13 }}>{t(`rollouts.halt_${r.haltReason}`)}</div>
@@ -126,6 +130,9 @@ function WaveCard({ r, index, targets }: { r: Rollout; index: number; targets: R
                 {tg.label}
               </Link>
               <StatusPill label={t(`rollouts.target_${tg.status}`)} color={targetStatusColor(tg.status)} />
+              {tg.dispatchedAt && (tg.finishedAt || tg.status === "DEPLOYING" || tg.status === "REVERTING") && (
+                <span style={{ fontSize: 11, color: "var(--c-tx3)", fontVariantNumeric: "tabular-nums" }}>{fmtDur(seconds(tg.dispatchedAt, tg.finishedAt ?? undefined))}</span>
+              )}
               {tg.attempt > 1 && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("rollouts.attempt", { n: tg.attempt })}</span>}
               {tg.deploymentId && (
                 <Link href={`/apps/${tg.appId}/deployments/${tg.deploymentId}`} className="tg-link" style={{ fontSize: 11 }}>

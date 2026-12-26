@@ -1,3 +1,4 @@
+import type { ProgressData, ProgressState } from "../components/progress-view";
 import type { Rollout, RolloutStatus, RolloutTargetStatus } from "./types";
 
 /** Pure helpers for the rollouts pages (tested in rollouts.test.ts). */
@@ -54,6 +55,34 @@ export function rolloutProgressPct(r: Pick<Rollout, "summary">): number {
   const { total, succeeded, failed, skipped, cancelled } = r.summary;
   if (total === 0) return 0;
   return Math.round(((succeeded + failed + skipped + cancelled) / total) * 100);
+}
+
+const TARGET_STATE: Record<RolloutTargetStatus, ProgressState> = {
+  PENDING: "pending",
+  DEPLOYING: "running",
+  REVERTING: "running",
+  SUCCEEDED: "done",
+  ROLLED_BACK: "done",
+  FAILED: "failed",
+  ROLLBACK_FAILED: "failed",
+  SKIPPED: "halted",
+  CANCELLED: "halted",
+};
+
+/** A rollout as the shared live view reads it. What waits in a rollout that is not running has no time left to tell. */
+export function rolloutProgress(r: Pick<Rollout, "status" | "createdAt" | "finishedAt" | "targets">): ProgressData {
+  const items = r.targets.map((t) => {
+    const state = TARGET_STATE[t.status];
+    return { id: t.id, name: t.label, state: state === "pending" && r.status !== "RUNNING" ? ("halted" as const) : state, startedAt: t.dispatchedAt ?? undefined, finishedAt: t.finishedAt ?? undefined };
+  });
+  return {
+    items,
+    total: items.length,
+    done: items.filter((i) => i.state === "done" || i.state === "failed").length,
+    failed: items.filter((i) => i.state === "failed").length,
+    startedAt: r.createdAt,
+    finishedAt: r.finishedAt ?? undefined,
+  };
 }
 
 /** Group a rollout's targets by wave (index = wave), always `waveCount` long. */

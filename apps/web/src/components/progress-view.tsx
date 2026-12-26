@@ -42,7 +42,7 @@ export interface ProgressData {
 const TONE: Record<NonNullable<RunResult["tone"]>, string> = { ok: "var(--c-g)", warn: "var(--c-am)", bad: "var(--c-r)", muted: "var(--c-tx3)" };
 const ORDER: Record<ProgressState, number> = { running: 0, failed: 1, pending: 2, halted: 3, done: 4 };
 
-function seconds(from: string | undefined, to: string | undefined): number | null {
+export function seconds(from: string | undefined, to: string | undefined): number | null {
   if (!from) return null;
   const end = to ? Date.parse(to) : Date.now();
   return Math.max(0, Math.round((end - Date.parse(from)) / 1000));
@@ -120,12 +120,14 @@ function useTick(active: boolean): void {
  * its own duration, short result and log. When the run ends the same view is the summary. Only the counts are announced to
  * screen readers, never the ticking times.
  */
-export function ProgressView({ data, title, indeterminate, keepOrder, footer }: {
+export function ProgressView({ data, title, indeterminate, keepOrder, summaryOnly, footer }: {
   data: ProgressData;
   /** Replaces the "X of N" line, for a run with nothing to count. */
   title?: string;
   indeterminate?: boolean;
   keepOrder?: boolean;
+  /** The counts, the bar and the times without the lines, for a page that shows the items in a layout of its own. */
+  summaryOnly?: boolean;
   footer?: ReactNode;
 }) {
   const t = useT();
@@ -157,7 +159,7 @@ export function ProgressView({ data, title, indeterminate, keepOrder, footer }: 
       {data.haltedReason && (
         <div role="alert" data-testid="progress-halted" style={{ fontSize: 12, color: "var(--c-r)", marginBottom: 8 }}>{t("progressRun.halted", { reason: data.haltedReason })}</div>
       )}
-      {items.length > 0 && (
+      {!summaryOnly && items.length > 0 && (
         <div style={{ maxHeight: 280, overflowY: "auto" }}>
           {items.map((it) => {
             const r = it.result;

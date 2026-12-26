@@ -374,8 +374,8 @@ describe("server detail feedback", () => {
   it("with the agent offline, a cleanup is not run from the card (and it says why); its schedule settings stay editable", async () => {
     nav.tab = "maintenance";
     stubs.fns.getServer = async () => server({ canWrite: true, status: "OFFLINE", lastSeenAt: new Date(Date.now() - 3_600_000).toISOString() });
-    const clean = vi.fn(async () => ({ ok: true, reclaimed: "0B", output: "" }));
-    stubs.fns.cleanupServer = clean;
+    const clean = vi.fn(async () => ({}));
+    stubs.fns.startCleanup = clean;
     mount();
     const btn = (await screen.findByRole("button", { name: "Clean up now" })) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);

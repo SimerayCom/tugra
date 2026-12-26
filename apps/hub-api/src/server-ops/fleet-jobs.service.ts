@@ -226,7 +226,7 @@ export class FleetJobsService {
   private async settle(job: FleetJob): Promise<FleetJob> {
     const seen = job.beatAt ?? job.createdAt;
     if (job.finishedAt || Date.now() - Date.parse(seen) < JOB_STALE_MS) return job;
-    if (job.items.some((i) => i.state === "pending" || i.state === "running")) job.haltedReason = "the hub restarted while this ran";
+    if (job.items.some((i) => i.state === "pending")) job.haltedReason = "the hub restarted while this ran";
     for (const it of job.items) {
       if (it.state === "pending") it.state = "halted";
       if (it.state !== "running") continue;

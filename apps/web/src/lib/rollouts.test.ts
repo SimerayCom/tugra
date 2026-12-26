@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canCancel, canHalt, canResume, canRollback, isRolloutActive, parseSteps, rolloutProgressPct, rolloutRefetchInterval, targetsByWave } from "./rollouts";
+import { canCancel, canHalt, canResume, canRollback, isRolloutActive, parseSteps, rolloutProgress, rolloutProgressPct, rolloutRefetchInterval, targetsByWave } from "./rollouts";
 import type { Rollout, RolloutTarget } from "./types";
 
 describe("rollouts helpers", () => {
@@ -32,6 +32,18 @@ describe("rollouts helpers", () => {
   it("progress counts every terminal target; empty = 0", () => {
     expect(rolloutProgressPct({ summary: { total: 4, pending: 1, deploying: 1, succeeded: 1, failed: 1, skipped: 0, cancelled: 0 } })).toBe(50);
     expect(rolloutProgressPct({ summary: { total: 0, pending: 0, deploying: 0, succeeded: 0, failed: 0, skipped: 0, cancelled: 0 } })).toBe(0);
+  });
+  it("reads a rollout for the shared live view; what waits in a stopped one is not counted as still to come", () => {
+    const tg = (id: string, status: RolloutTarget["status"], over: Partial<RolloutTarget> = {}) => ({ id, label: `app ${id}`, status, dispatchedAt: null, finishedAt: null, ...over }) as RolloutTarget;
+    const targets = [
+      tg("a", "SUCCEEDED", { dispatchedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:01:00.000Z" }),
+      tg("b", "FAILED"), tg("c", "DEPLOYING"), tg("d", "PENDING"), tg("e", "SKIPPED"),
+    ];
+    const running = rolloutProgress({ status: "RUNNING", createdAt: "2026-01-01T00:00:00.000Z", finishedAt: null, targets });
+    expect(running).toMatchObject({ total: 5, done: 2, failed: 1, startedAt: "2026-01-01T00:00:00.000Z", finishedAt: undefined });
+    expect(running.items.map((i) => i.state)).toEqual(["done", "failed", "running", "pending", "halted"]);
+    expect(running.items[0]).toMatchObject({ name: "app a", finishedAt: "2026-01-01T00:01:00.000Z" });
+    expect(rolloutProgress({ status: "HALTED", createdAt: "2026-01-01T00:00:00.000Z", finishedAt: null, targets }).items[3].state).toBe("halted");
   });
   it("groups targets by wave, always waveCount long", () => {
     const g = targetsByWave([{ wave: 1 }, { wave: 0 }, { wave: 1 }], 3);

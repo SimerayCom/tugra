@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useContext, useEffect, useState, type ReactNode } from "react";
+import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { ProgressView, type RunResult } from "./progress-view";
 import type { BulkOperation, FleetJob, FleetJobItem } from "../lib/types";
@@ -9,12 +9,20 @@ import type { BulkOperation, FleetJob, FleetJobItem } from "../lib/types";
 export type { RunResult } from "./progress-view";
 
 const storeKey = (kind: string) => `tugra.fleetJob.${kind}`;
+/** A finished run is brought back by a later visit for a day; after that it is only in the list of runs. */
+const SUMMARY_MS = 24 * 3600_000;
+
+// The Servers table also renders without a query client (tests, embeds).
+let spare: QueryClient | null = null;
+const spareClient = () => (spare ??= new QueryClient());
 
 /**
  * Follow a background fleet job: the id is kept in localStorage per kind, so closing the window or reloading the page picks the
- * same job up again (the job runs in the hub either way). Polls every 2 s until the job ends; the last state stays readable.
+ * same job up again (the job runs in the hub either way). Polls every 2 s until the job ends, also over a hub restart; the last state
+ * stays readable until it is dismissed.
  */
 export function useFleetJob<R>(kind: string) {
+  const qc = useContext(QueryClientContext) ?? spareClient();
   const [jobId, setJobId] = useState<string | null>(null);
   useEffect(() => {
     try {
@@ -29,13 +37,15 @@ export function useFleetJob<R>(kind: string) {
     enabled: !!jobId,
     refetchInterval: (query) => (query.state.data && (query.state.data as FleetJob<R>).finishedAt ? false : 2000),
     retry: 2,
-  });
+  }, qc);
   const begin = (job: FleetJob<R>) => {
     try {
       window.localStorage.setItem(storeKey(kind), job.id);
     } catch {
       /* ignore */
     }
+    qc.setQueryData(["fleet-job", job.id], job);
+    void qc.invalidateQueries({ queryKey: ["fleet-jobs"] });
     setJobId(job.id);
   };
   const forget = () => {
@@ -46,23 +56,29 @@ export function useFleetJob<R>(kind: string) {
     }
     setJobId(null);
   };
-  // a job that is gone (expired after a day, or started by someone else) is forgotten instead of shown as an error
+  // A job that is gone (expired, or started by someone else) or long finished is forgotten. A hub that does not answer is not a gone job.
+  const gone = q.isError && (q.error as { status?: number }).status === 404;
+  const old = !!q.data?.finishedAt && Date.now() - Date.parse(q.data.finishedAt) > SUMMARY_MS;
   useEffect(() => {
-    if (q.isError) forget();
+    if (gone || old) forget();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q.isError]);
-  return { job: (jobId ? q.data : undefined) ?? null, begin, forget, loading: !!jobId && q.isLoading };
+  }, [gone, old]);
+  return { job: (jobId && !old ? q.data : undefined) ?? null, begin, forget, loading: !!jobId && q.isLoading };
 }
 
 /** A fleet job in the shared live view (ProgressView): one line per server. */
-export function ProgressRun<R>({ job, nameOf, resultOf, footer }: {
+export function ProgressRun<R>({ job, nameOf, resultOf, title, footer }: {
   job: FleetJob<R>;
   nameOf: (id: string) => string;
   resultOf: (item: FleetJobItem<R>) => RunResult | null;
+  /** For a run of one server: what runs, in place of "0 of 1 done", until it ends. */
+  title?: string;
   footer?: ReactNode;
 }) {
   return (
     <ProgressView
+      title={job.finishedAt ? undefined : title}
+      indeterminate={!!title && !job.finishedAt}
       data={{
         items: job.items.map((it) => ({
           id: it.serverId,
@@ -71,6 +87,7 @@ export function ProgressRun<R>({ job, nameOf, resultOf, footer }: {
           stage: it.stage,
           startedAt: it.startedAt,
           finishedAt: it.finishedAt,
+          log: it.log,
           result: it.state === "done" || it.state === "failed" ? resultOf(it) : null,
         })),
         total: job.total,

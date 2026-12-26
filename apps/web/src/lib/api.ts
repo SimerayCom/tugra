@@ -155,6 +155,7 @@ import type {
   FleetPatchCheckResult,
   FleetPatchCheckRow,
   FleetPatchApplyRow,
+  CleanupRunResult,
   FleetJob,
   FleetJobSummary,
   FleetPatchApplyResult,
@@ -1297,17 +1298,11 @@ export const api = {
     return apiFetch<Application>(`/servers/${id}/adopt`, { method: "POST", body: JSON.stringify(input) });
   },
 
-  cleanupServer(id: string) {
-    return apiFetch<{ ok: boolean; reclaimed: string; output: string }>(`/servers/${id}/cleanup`, { method: "POST" });
-  },
   cleanupState(id: string) {
     return apiFetch<{ askFirst: boolean; waiting: CleanupPreview | null }>(`/servers/${id}/cleanup/state`);
   },
   cleanupPreview(id: string) {
     return apiFetch<CleanupPreview>(`/servers/${id}/cleanup/preview`, { method: "POST" });
-  },
-  approveCleanup(id: string, preparedAt: string) {
-    return apiFetch<{ ok: boolean; reclaimed: string; output: string }>(`/servers/${id}/cleanup/approve`, { method: "POST", body: JSON.stringify({ preparedAt }) });
   },
   dismissCleanup(id: string) {
     return apiFetch<{ ok: true }>(`/servers/${id}/cleanup/dismiss`, { method: "POST" });
@@ -1502,6 +1497,13 @@ export const api = {
   },
   startUpgradeAllJob(serverIds: string[], scope: PatchScope = "all") {
     return apiFetch<FleetJob<FleetPatchApplyRow>>(`/fleet/updates/apply/start`, { method: "POST", body: JSON.stringify({ serverIds, scope }) });
+  },
+  startServerScans(serverIds: string[]) {
+    return apiFetch<FleetJob>(`/fleet/scan/start`, { method: "POST", body: JSON.stringify({ serverIds }) });
+  },
+  /** Clean one server up in the background; `preparedAt` approves the preview that waits. */
+  startCleanup(serverId: string, preparedAt?: string) {
+    return apiFetch<FleetJob<CleanupRunResult>>(`/fleet/cleanup/start`, { method: "POST", body: JSON.stringify({ serverId, ...(preparedAt ? { preparedAt } : {}) }) });
   },
   listFleetJobs() {
     return apiFetch<FleetJobSummary[]>("/fleet/jobs");

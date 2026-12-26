@@ -24,13 +24,16 @@
   "backupRunning": "Backup running",
   "restoreRunning": "Restore running",
   "scanned": "Scanned",
-  "scanStaysOpen": "Keep this page open: the scan stops if you leave it.",
-  "runsTitle": "Your fleet runs from the last day",
+  "runsTitle": "Your fleet runs from the last week",
+  "openRuns": "Open",
+  "moreRuns": "and {n} more",
   "show": "Show",
   "hide": "Hide",
   "showRun": "Show run: {name}",
   "hideRun": "Hide run: {name}",
   "runGone": "This run is no longer available.",
   "kind_patch-check": "Check for OS updates",
-  "kind_patch-apply": "Install OS updates"
+  "kind_patch-apply": "Install OS updates",
+  "kind_server-scan": "Scan servers",
+  "kind_cleanup": "Clean up a server"
 }

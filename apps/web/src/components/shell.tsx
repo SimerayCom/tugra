@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { subscribeHubDown } from "../lib/hub-connection";
+import { RunningWork } from "./running-work";
 import type { InstanceUpdateNotice } from "../lib/types";
 import { useAuth } from "../lib/auth";
 import { DOCS_URL, SPONSOR_URL, sourceCodeUrl, whatsNewUrl } from "../lib/help-links";
@@ -861,6 +862,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <TopHeader onMenu={() => setDrawer(true)} showMenu={isMobile} />
         <VerifyBanner />
         <NoticeBanner />
+        {!isHome && <RunningWork />}
         <main className="tg-main" style={{ flex: 1, overflowY: "auto" }}>{children}</main>
       </div>
       {/* In Home mode, ⌘K only offers Home-allowed destinations (a fleet route would just bounce to /home). */}

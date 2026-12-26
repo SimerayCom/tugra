@@ -122,11 +122,14 @@ export function ServerTable({
   const writable = writableIds(servers, selected);
   const skipped = selected.size - writable.length;
   const toast = useToast();
-  const bulkScan = useBulkScan();
+  const bulkScan = useBulkScan((res) => toast(res.failed ? t("servers.scanBulk.partial", { ok: res.ok, failed: res.failed }) : t("servers.scanBulk.done", { n: res.ok }), res.failed ? "info" : "success"));
   const scanTargets = scannable(servers, selected);
   const startBulkScan = async () => {
-    const res = await bulkScan.run(scanTargets);
-    toast(res.failed ? t("servers.scanBulk.partial", { ok: res.ok, failed: res.failed }) : t("servers.scanBulk.done", { n: res.ok }), res.failed ? "info" : "success");
+    try {
+      await bulkScan.run(scanTargets);
+    } catch (e) {
+      toast(e instanceof Error && e.message ? e.message : t("progressRun.hubBusy"), "error");
+    }
   };
 
   const statusChip = (s: ServerStatus | null, label: string, color: string) => {
@@ -411,7 +414,7 @@ export function ServerTable({
         </nav>
       )}
 
-      {bulkScan.report && <ScanProgress report={bulkScan.report} onClose={bulkScan.clear} />}
+      {bulkScan.job && <ScanProgress job={bulkScan.job} nameOf={(id) => servers.find((s) => s.id === id)?.name ?? id} onClose={bulkScan.clear} />}
       {selected.size > 0 && (
         <div style={{ position: "sticky", bottom: 16, marginTop: 16, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, padding: "10px 16px", background: "var(--c-sb)", border: "1px solid var(--c-a)", borderRadius: "var(--r2)", boxShadow: "0 10px 30px rgba(0,0,0,0.4)" }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>
