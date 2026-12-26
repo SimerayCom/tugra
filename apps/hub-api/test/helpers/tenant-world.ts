@@ -77,6 +77,7 @@ export async function seedWorld(prisma: Prisma.TransactionClient, u: Customer, m
   await put("importSession", "importSession", { teamId, actorId: u.id, sourceKind: "coolify", baseUrl: `https://${mark}.example.com`, tokenEnc: secret("import"), expiresAt: soon });
   await put("databaseLink", "appDatabaseLink", { appId: ids.app, databaseId: ids.database, envVar: "DATABASE_URL" });
   await put("volumeBackup", "volumeBackup", { appId: ids.app, volumeName: "data", filename: n("volume.tgz"), path: "x", createdBy: u.id });
+  await put("restoreTest", "restore", { databaseId: ids.database, kind: "VERIFY", status: "SUCCESS", createdBy: u.id });
   await put("baseBackup", "baseBackup", { databaseId: ids.database, filename: n("base.tgz"), path: "x", createdBy: u.id });
   await put("backup", "backup", { databaseId: ids.database, filename: n("dump.gz"), path: "x", createdBy: u.id, status: "SUCCESS" });
   await put("statusPage", "statusPage", { teamId, slug: `${mark}${run}`.toLowerCase(), title: "status" });
@@ -120,7 +121,7 @@ const BY_SEGMENT: Record<string, string> = {
 
 /** The same name means something else after some segments. */
 const BY_BOTH: Record<string, string> = {
-  "deployments depId": "deployment", "run runId": "takeover", "restore-to targetId": "database", "invitations token": "invitationToken",
+  "deployments depId": "deployment", "run runId": "takeover", "restore-tests runId": "restoreTest", "restore-to targetId": "database", "invitations token": "invitationToken",
 };
 /** And under some routes, or in some tools. */
 const BY_ROUTE: [RegExp, Record<string, string>][] = [

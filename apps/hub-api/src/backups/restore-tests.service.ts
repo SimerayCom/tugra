@@ -9,7 +9,8 @@ import { BackupAlertsService } from "./backup-alerts.service";
 import { BackupSchedulerService } from "./backups.scheduler.service";
 import type { TeamRestoreTestsInput } from "./dto";
 import { DrillService } from "./drill.service";
-import { restoreRun, skippedRun, type RestoreTestRun } from "./restore-test-runs";
+import { readSteps } from "./drill-steps";
+import { readChecked, restoreRun, skippedRun, type RestoreTestDetail, type RestoreTestRun } from "./restore-test-runs";
 import { nextRestoreTest, RESTORE_TEST_SELECT, restoreTestOn, restoreTestSchedule, type RestoreTestRow, type RestoreTestTeam } from "./restore-test-plan";
 
 /** How many past runs a database's page lists. */
@@ -125,6 +126,28 @@ export class RestoreTestsService {
     ]);
     const live = this.drills.isTesting(db.serverId);
     return [...rows.map((r) => restoreRun(r, live)), ...skips.map(skippedRun)].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, RUNS_SHOWN);
+  }
+
+  /** One run in full. Its raw output goes only to someone who may run tests: it may hold rows of the database. */
+  async run(userId: string, databaseId: string, runId: string): Promise<RestoreTestDetail> {
+    const db = await this.requireSeen(userId, databaseId);
+    const perms = await this.access.membershipPermissions(userId, db.teamId);
+    const canWrite = !!perms?.has("backups") && !!perms.has("databases");
+    const row = await this.prisma.restore.findFirst({ where: { id: runId, databaseId, kind: "VERIFY" } });
+    const skip = row ? null : await this.prisma.restoreSkip.findFirst({ where: { id: runId, databaseId } });
+    const run = row ? restoreRun(row, this.drills.isTesting(db.serverId)) : skip ? skippedRun(skip) : null;
+    if (!run) throw new NotFoundException("restore test not found");
+    const backup = run.backupId ? await this.prisma.backup.findFirst({ where: { id: run.backupId, databaseId } }) : null;
+    const destination = backup?.destinationId ? await this.prisma.backupDestination.findUnique({ where: { id: backup.destinationId }, select: { name: true, teamId: true, type: true } }) : null;
+    return {
+      ...run,
+      database: { id: db.id, name: db.name, engine: db.engine },
+      backup: backup && { id: backup.id, filename: backup.filename, sizeBytes: backup.sizeBytes?.toString() ?? null, createdAt: backup.createdAt.toISOString(), place: !backup.destinationId || destination?.type === "LOCAL" ? "local" : destination ? "remote" : "removed", destination: destination?.teamId === db.teamId ? destination.name : null },
+      steps: readSteps(row?.steps),
+      checked: readChecked(row?.checkSummary),
+      canWrite,
+      output: canWrite ? (row?.errorTail ?? null) : null,
+    };
   }
 
   private async requireSeen(userId: string, databaseId: string) {

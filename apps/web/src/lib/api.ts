@@ -1,5 +1,5 @@
 import type { AppImageScan, ImageScanSettings, ImageScanSummary } from "./image-scan";
-import type { RestoreTestRun, RestoreTestSetting, TeamRestoreTests } from "./restore-tests";
+import type { RestoreTestDetail, RestoreTestRun, RestoreTestSetting, TeamRestoreTests } from "./restore-tests";
 import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView, RetireView } from "@tugra/shared";
 import type { SettingsApplyBody, SettingsApplyResult, SettingsPreview } from "./import-settings";
 import type { BulkTransferResponse, TransferPlan } from "./server-transfer";
@@ -2837,6 +2837,9 @@ export const api = {
   },
   listRestoreTestRuns(dbId: string) {
     return apiFetch<RestoreTestRun[]>(`/databases/${dbId}/restore-tests`);
+  },
+  getRestoreTestRun(dbId: string, runId: string) {
+    return apiFetch<RestoreTestDetail>(`/databases/${dbId}/restore-tests/${runId}`);
   },
   listRestoreTests() {
     return apiFetch<TeamRestoreTests[]>("/backup-health/restore-tests");

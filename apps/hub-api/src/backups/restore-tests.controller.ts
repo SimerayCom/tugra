@@ -8,7 +8,7 @@ import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
 import { TeamRestoreTestsInput, TeamRestoreTestsSchema } from "./dto";
-import { RestoreTestRunSchema } from "./restore-test-runs";
+import { RestoreTestDetailSchema, RestoreTestRunSchema } from "./restore-test-runs";
 import { RestoreTestsService, RestoreTestViewSchema, TeamRestoreTestsViewSchema } from "./restore-tests.service";
 
 const NoticeSchema = z.object({ teamId: z.string().min(1).max(64) });
@@ -54,4 +54,9 @@ export class RestoreTestsController {
     return this.tests.runs(user.userId, id);
   }
 
+  @Get("databases/:id/restore-tests/:runId")
+  @ApiZodResponse(RestoreTestDetailSchema)
+  run(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("runId") runId: string) {
+    return this.tests.run(user.userId, id, runId);
+  }
 }
