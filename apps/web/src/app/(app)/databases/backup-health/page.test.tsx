@@ -29,6 +29,7 @@ const SAMPLE: BackupHealth = {
   volumes: [vol("data"), vol("files", { state: "problem", problems: ["no_schedule"] }), vol("cache", { state: "excluded" })],
 };
 let client: QueryClient;
+const tick = () => new Promise((r) => setTimeout(r, 5)); // the query library tells the page about a change in a timer
 const show = (data: BackupHealth | Error, ui: React.ReactNode = <BackupHealthPage />) => {
   const read = vi.spyOn(api, "getBackupHealth").mockImplementation(async () => { if (data instanceof Error) throw data; return data; });
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

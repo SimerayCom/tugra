@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../../../../../../lib/api";
+import { getClockSkewMs } from "../../../../../../lib/clock-skew";
 import { useT } from "../../../../../../i18n/provider";
 import { formatDuration, formatSize } from "../../../../../../lib/backups";
 import { formatDateTime } from "../../../../../../lib/format-time";
@@ -22,6 +23,8 @@ import { Btn, EmptyState, LinkBtn, SectionCard } from "../../../../../../compone
 const SEVERITY: Record<RestoreTestRun["result"], Severity> = { running: "run", passed: "ok", failed: "danger", skipped: "warn", interrupted: "unknown" };
 const STEP: Record<RestoreTestStep["state"], Severity> = { done: "ok", failed: "danger", running: "run", pending: "unknown", unknown: "unknown", none: "unknown" };
 
+const isGone = (e: unknown) => e instanceof ApiError && e.status === 404;
+
 export default function RestoreTestRunPage() {
   const t = useT();
   const params = useParams();
@@ -31,9 +34,10 @@ export default function RestoreTestRunPage() {
     queryKey: ["restoreTestRun", id, runId],
     queryFn: () => api.getRestoreTestRun(id, runId),
     // also when the test is over: the buttons follow the server going away and coming back
-    refetchInterval: (q) => (!q.state.data ? false : q.state.data.result === "running" ? 3000 : 15_000),
+    refetchInterval: (q) => (!q.state.data || isGone(q.state.error) ? false : q.state.data.result === "running" ? 3000 : 15_000),
   });
-  const { data: run, error } = query;
+  const { error } = query;
+  const run = isGone(error) ? undefined : query.data; // deleted while the page was open: what is left of it is no longer true
   return (
     <div style={{ padding: "var(--page-pad)", maxWidth: 860 }}>
       <PageHeader
@@ -44,10 +48,10 @@ export default function RestoreTestRunPage() {
         ]}
         title={run ? t(`restoreTests.resultTitle.${run.result}`) : t("restoreTests.result")}
       />
-      <StaleNote query={query} />
+      {run && <StaleNote query={query} />}
       {run ? (
         <Result key={run.id} run={run} />
-      ) : error instanceof ApiError && error.status === 404 ? (
+      ) : isGone(error) ? (
         <EmptyState title={t("restoreTests.notFound")} action={<LinkBtn variant="ghost" href={`/databases/${id}?tab=backups`}>{t("restoreTests.backToBackups")}</LinkBtn>} />
       ) : query.isError ? (
         <ErrorState title={t("restoreTests.resultLoadFailed")} error={error} onRetry={() => query.refetch()} />
@@ -104,7 +108,7 @@ function Result({ run }: { run: RestoreTestDetail }) {
             </div>
           )}
           {run.canWrite && run.result !== "running" && why && <OfflineWhy id={why} />}
-          {(again.isPending || run.result === "running") && <OpProgress title={t("restoreTests.testing")} since={again.isPending ? again.submittedAt : run.startedAt} />}
+          {(again.isPending || run.result === "running") && <OpProgress title={t("restoreTests.testing")} since={again.isPending ? again.submittedAt : Date.parse(run.startedAt) - getClockSkewMs()} />}
           {!run.canWrite && <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("screenStates.readOnly")}</span>}
         </div>
       </SectionCard>

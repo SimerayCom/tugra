@@ -57,7 +57,7 @@
   "result": "Geri yükleme testi sonucu",
   "resultTitle": {
     "running": "Geri yükleme testi sürüyor",
-    "passed": "Bu yedek geri yükleniyor",
+    "passed": "Bu yedek geri yüklenebiliyor",
     "failed": "Bu yedek geri yüklenemedi",
     "skipped": "Bu yedek test edilmedi",
     "interrupted": "Bu test tamamlanmadı"

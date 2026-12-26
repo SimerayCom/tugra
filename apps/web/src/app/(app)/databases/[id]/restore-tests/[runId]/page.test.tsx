@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { I18nProvider } from "../../../../../../i18n/provider";
@@ -28,11 +28,12 @@ const run = (o: Partial<RestoreTestDetail> = {}): RestoreTestDetail => ({
   output: null,
   ...o,
 });
+let client: QueryClient;
 const show = (detail: RestoreTestDetail | Error, runs: RestoreTestRun[] = [base]) => {
   vi.spyOn(api, "getRestoreTestRun").mockImplementation(async () => { if (detail instanceof Error) throw detail; return detail; });
   vi.spyOn(api, "listRestoreTestRuns").mockResolvedValue(runs);
   return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={(client = new QueryClient({ defaultOptions: { queries: { retry: false } } }))}>
       <I18nProvider><RestoreTestRunPage /></I18nProvider>
     </QueryClientProvider>,
   );
@@ -79,8 +80,17 @@ describe("the result of a restore test", () => {
   it("still running: the time so far, and no button to press", async () => {
     show(run({ result: "running", durationMs: null, startedAt: new Date(Date.now() - 65_000).toISOString() }));
     expect(await screen.findByText("Testing the newest backup")).toBeInTheDocument();
-    expect(screen.getByText(/1m \d+s/)).toBeInTheDocument();
+    expect(within(screen.getByTestId("progress-run")).getByText(/1m \d+s/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Test again" })).toBeNull();
+  });
+
+  it("deleted while the page is open: it says so and leaves nothing to press on it", async () => {
+    show(run({ result: "failed", reason: "restore" }));
+    expect(await screen.findByRole("button", { name: "Back up now" })).toBeInTheDocument();
+    vi.spyOn(api, "getRestoreTestRun").mockRejectedValue(new ApiError(404, "not found"));
+    await act(() => client.refetchQueries({ queryKey: ["restoreTestRun"] }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Back up now" })).toBeNull());
+    expect(screen.queryByText(/could not be refreshed/)).toBeNull();
   });
 
   it("while the server is offline neither a backup nor a test can start, and it says why", async () => {

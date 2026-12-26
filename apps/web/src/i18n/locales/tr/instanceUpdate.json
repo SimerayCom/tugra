@@ -207,7 +207,7 @@
     "reloadHint": "Yeniden yükleyene kadar bu sayfa eski sürümü gösterir.",
     "tryAgain": "Yeniden dene",
     "backTo": "Ayarlara dön",
-    "agents": "Henüz güncellenen ajan: {n}",
+    "agents": "Güncellenmesi süren ajan: {n}",
     "agentsNone": "Bütün ajanlar bu sürümde.",
     "openServers": "Sunucuları aç",
     "interrupted": "Bu güncelleme için durdurulan iş",
