@@ -969,6 +969,17 @@ export interface RebootPreview {
   hostsHub: boolean;
   agentOnline: boolean;
 }
+/** Post-quantum SSH only on a server (GET /servers/:id/ssh-kex). `keeps`: the hybrid key exchanges that stay; `drops`: what would no longer be accepted. */
+export interface SshKexView {
+  state: "off" | "native" | "trial" | "on";
+  version: string | null;
+  keeps: string[];
+  drops: string[];
+  trialEndsAt: string | null;
+  blocker: "no_sshd" | "no_systemd" | "no_include" | "unsupported" | "tugra_sftp" | null;
+  logins: Array<{ user: string; address: string; count: number }> | null;
+  sftpDestinations: { names: string[]; others: number };
+}
 export type RebootRequest = { mode: "now"; confirmName: string } | { mode: "scheduled"; at: string; confirmName: string };
 
 // Fleet-wide OS patching across many servers at once (non-writable servers are skipped, not errored).

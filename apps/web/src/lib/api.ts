@@ -20,6 +20,7 @@ import type {
   PasskeyLoginOptions,
   BulkCapabilityResult,
   RebootPreview,
+  SshKexView,
   RebootRequest,
   RebootStatus,
   RebootView,
@@ -1442,6 +1443,19 @@ export const api = {
   /** What a reboot would take down (counts) — for the confirmation dialog. */
   getServerRebootPreview(id: string) {
     return apiFetch<RebootPreview>(`/servers/${id}/reboot/preview`);
+  },
+  /** Post-quantum SSH only: what this server accepts now, what would stay, and who logged in lately. Runs a short read on the server. */
+  getServerSshKex(id: string) {
+    return apiFetch<SshKexView>(`/servers/${id}/ssh-kex`);
+  },
+  startServerSshKexTrial(id: string) {
+    return apiFetch<SshKexView>(`/servers/${id}/ssh-kex/trial`, { method: "POST" });
+  },
+  keepServerSshKex(id: string) {
+    return apiFetch<SshKexView>(`/servers/${id}/ssh-kex/keep`, { method: "POST" });
+  },
+  undoServerSshKex(id: string) {
+    return apiFetch<SshKexView>(`/servers/${id}/ssh-kex/undo`, { method: "POST" });
   },
   requestServerReboot(id: string, body: RebootRequest) {
     return apiFetch<RebootView>(`/servers/${id}/reboot`, { method: "POST", body: JSON.stringify(body) });

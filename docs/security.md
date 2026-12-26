@@ -222,6 +222,33 @@ Upgrading: apps lose `NET_RAW` the next time they are deployed (nothing is resta
 small Tugra override file on its next deploy. If an app really needs raw sockets (a network scanner, a VPN that opens its own raw
 sockets), the owner turns the switch on for that app.
 
+## Post-quantum SSH on your servers
+
+A recorded SSH session can be opened years later if the key exchange that protected it is broken by then. OpenSSH answers this with hybrid
+key exchanges (ML-KEM or NTRU Prime together with X25519), and recent versions already prefer them. *Server → Maintenance → Post-quantum SSH
+only* makes a server's sshd accept nothing else. It is off until you turn it on, and an update of Tugra never changes a server's sshd.
+
+1. **Check this server** reads what sshd offers now, what would stay and go, and who logged in over SSH in the last 30 days, as far as the
+   server's journal goes.
+2. **Start a 15-minute trial** writes one file, `/etc/ssh/sshd_config.d/00-tugra-kex.conf`, and reloads sshd. Before the reload a timer on
+   the server itself is armed that takes the file away again, so losing the connection to the hub does not lock you out. When sshd refuses the
+   file, another line of its configuration wins, or a test connection from the server to itself no longer gets through, the setting is taken
+   back at once.
+3. Connect with every machine and tool that uses the server, then **Keep it** or **Undo**. Undo works at any later time: it removes the file
+   and reloads sshd. By hand, the same is `rm /etc/ssh/sshd_config.d/00-tugra-kex.conf`, then `systemctl reload ssh` (`sshd` on RHEL).
+
+What to know before the trial:
+
+- The server needs OpenSSH 8.9 or newer, systemd, and an `sshd_config` that reads `/etc/ssh/sshd_config.d/*.conf`.
+- OpenSSH 8.9 or newer and PuTTY 0.78 or newer can connect. Older clients cannot, nor can tools whose own SSH library lacks these key
+  exchanges. libssh2 up to 1.11.1 is one of those, and `curl` often uses it for `sftp://`.
+- Tugra's SFTP backups use such a client. The trial is refused while an SFTP backup destination in Tugra points at this server's sshd.
+- If the server restarts during a trial, its timer is gone and the setting stays until you keep or undo it. The card says so.
+- Open sessions stay open. Tugra's agent does not use SSH.
+
+The SSH connections Tugra itself opens (Git over SSH, for example) keep OpenSSH's defaults: they use a hybrid key exchange when the other side
+has one, and still reach an older Git server.
+
 ## Outbound connections
 
 Every connection a Tugra hub can make, with its default state and off-switch. Nothing here carries app

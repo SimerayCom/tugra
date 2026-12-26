@@ -64,6 +64,7 @@ import rollouts from "./rollouts.json";
 import servers from "./servers.json";
 import settings from "./settings.json";
 import sources from "./sources.json";
+import sshKex from "./sshKex.json";
 import shared from "./shared.json";
 import tags from "./tags.json";
 import teams from "./teams.json";
@@ -73,6 +74,6 @@ import traffic from "./traffic.json";
 
 // Split into namespace files (this JSON gets large); merged here.
 
-const en = { apps, attention, audit, auth, backupHealth, backups, beszelImport, bulk, charts, common, coolifyTakeover, coolifyAgent, coolifyCleanup, coolifyInPlace, inPlaceRun, coolifyInstall, coolifyMove, coolifySecrets, hostMatch, placement, projectMove, costs, cutover, dashboard, databases, logdrains, destinations, domains, errors, feedback, fleet, home, identity, imageScan, inFlight, instanceUpdate, import: importNs, migrationRun, monitors, nav, notifications, objectMigration, objectBackups, oauth, oob, onboarding, patching, portal, progressRun, statusPage, pickers, projects, pwa, reboot, registries, cloudCredentials, secretProviders, clusters, resources, restoreTests, rollouts, screenStates, servers, settings, sources, shared, tags, teams, templates, terminal, testRuns, traffic };
+const en = { apps, attention, audit, auth, backupHealth, backups, beszelImport, bulk, charts, common, coolifyTakeover, coolifyAgent, coolifyCleanup, coolifyInPlace, inPlaceRun, coolifyInstall, coolifyMove, coolifySecrets, hostMatch, placement, projectMove, costs, cutover, dashboard, databases, logdrains, destinations, domains, errors, feedback, fleet, home, identity, imageScan, inFlight, instanceUpdate, import: importNs, migrationRun, monitors, nav, notifications, objectMigration, objectBackups, oauth, oob, onboarding, patching, portal, progressRun, statusPage, pickers, projects, pwa, reboot, registries, cloudCredentials, secretProviders, clusters, resources, restoreTests, rollouts, screenStates, servers, settings, sources, sshKex, shared, tags, teams, templates, terminal, testRuns, traffic };
 
 export default en;
