@@ -2647,14 +2647,27 @@ export interface Deployment {
   waitReason?: BuildWait | null;
   /** Peak memory of this deploy's image build, bytes (null = not measured). */
   buildPeakBytes?: number | null;
-  /** Why a FAILED deploy failed, when the hub knows (`build_oom`: the build was killed for memory). */
+  /** Why a FAILED deploy failed, when the hub knows (a DeploymentFailure code). */
   failureReason?: string | null;
-  /** What the host saw during a FAILED build without proving it is why it failed (`oom_kill`). */
+  /** What points at why it failed without proving it (`oom_kill` or a DeploymentFailure code). */
   failureEvidence?: string | null;
   /** Rollout state the deploy script reported (healthy | converged | rolled_back | rollback_failed | failed), hub-parsed. */
   rollout?: string | null;
   /** The row has a persisted log (a slim list row carries logs: null even when true). */
   hasLogs?: boolean;
+}
+
+/** GET /apps/:id/deployments/:depId/failure: why a FAILED deployment failed, for the box above its log. */
+export interface DeploymentFailure {
+  code: "build_oom" | "build_failed" | "app_exited" | "source_not_found" | "registry_login" | "health_check" | "port_problem" | "missing_env" | "disk_full" | "interrupted" | null;
+  /** false = the log points at the cause but does not prove it. */
+  certain: boolean;
+  detail: string | null;
+  variable: string | null;
+  excerpt: { line: number | null; text: string }[];
+  serving: "previous" | "newer" | "this" | "running" | "down" | "none" | "unknown";
+  rollback: { id: string; commitSha: string | null; createdAt: string } | null;
+  noRollback: "serving" | "no_earlier" | "other_server" | "image_gone" | null;
 }
 
 export type DeploymentNote = "interrupted" | "recovering" | "auto_rollback" | "cancelled";

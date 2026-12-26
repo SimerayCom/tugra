@@ -25,28 +25,27 @@ const chip = (color: string): React.CSSProperties => ({ fontSize: 11, fontWeight
  * The deployment DETAIL view (Coolify/Dokploy pattern), presentational: status + notes, the queued → started →
  * finished timeline, who/what/where facts, the config diff against the nearest older snapshot, and the full
  * build log in a dark terminal pane — live-following while the deploy is RUNNING, persisted afterwards.
- * Actions (cancel / rollback / analyze) are callbacks; the page owns the mutations and confirmations.
+ * Actions (cancel / rollback) are callbacks; the page owns the mutations and confirmations.
  */
 export function DeploymentDetailView({
   app,
   d,
   live,
-  aiResult,
   pending,
   onCancel,
   onRollback,
-  onAnalyze,
+  renderFailure,
 }: {
   app: Pick<Application, "canWrite" | "gitUrl" | "move">;
   d: DeploymentDetail;
   /** Live SSE state while the row is RUNNING (lines accumulate; done flips when the deploy settles; ended = the
    *  stream closed with nothing to follow). */
   live: { lines: string; done: boolean; ended?: boolean } | null;
-  aiResult?: string;
-  pending: { cancel: boolean; rollback: boolean; analyze: boolean };
+  pending: { cancel: boolean; rollback: boolean };
   onCancel: () => void;
   onRollback: () => void;
-  onAnalyze: () => void;
+  /** The box that explains a FAILED deploy, above its log; it gets the way to show a line of that log. */
+  renderFailure?: (jumpTo: (line: number) => void) => ReactNode;
 }) {
   const t = useT();
   const chartTimes = useChartTimes();
@@ -77,6 +76,28 @@ export function DeploymentDetailView({
     if (!el) return;
     setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
   };
+
+  const failed = d.status === "FAILED" && !!renderFailure;
+  const [marked, setMarked] = useState<number | null>(null);
+  // Line numbers are those of the raw log, one element per line (LevelLog).
+  const jumpTo = (line: number) => {
+    setCleaned(false);
+    setFollowing(false);
+    setMarked(line - 1);
+  };
+  useEffect(() => {
+    const el = marked === null ? null : pre.current?.children[marked];
+    if (!el || !pre.current) return;
+    pre.current.scrollTop += el.getBoundingClientRect().top - pre.current.getBoundingClientRect().top - 60;
+    pre.current.scrollIntoView?.({ block: "nearest" });
+    pre.current.focus({ preventScroll: true });
+  }, [marked]);
+  // `#L12` (a link from the app page) opens the log on that line.
+  const hasLog = !!d.logs;
+  useEffect(() => {
+    const m = /^#L(\d{1,6})$/.exec(window.location.hash);
+    if (hasLog && m) jumpTo(Number(m[1]));
+  }, [hasLog]);
 
   const copy = async () => {
     try {
@@ -143,24 +164,9 @@ export function DeploymentDetailView({
         {app.canWrite && !d.rollbackable && d.rollbackPredatesMove && !d.isCurrent && (
           <Btn variant="ghost" disabled title={t("apps.rollbackPredatesMove")}>{t("apps.depRollbackHere")}</Btn>
         )}
-        {d.status === "FAILED" && app.canWrite && (
-          <Btn variant="ghost" onClick={onAnalyze} disabled={pending.analyze}>{pending.analyze ? t("apps.analyzing") : t("apps.analyzeAi")}</Btn>
-        )}
       </div>
 
-      {d.status === "FAILED" && d.failureReason === "build_oom" && (
-        <div role="alert" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-el)", fontSize: 12, color: "var(--c-r)" }}>
-          {t("apps.depFail_build_oom")}
-        </div>
-      )}
-
-      {d.status === "FAILED" && d.failureReason !== "build_oom" && d.failureEvidence === "oom_kill" && (
-        <div role="status" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-el)", fontSize: 12, color: "var(--c-am)" }}>
-          {t("apps.depEvidence_oom_kill")}
-        </div>
-      )}
-
-      {d.note && (
+      {d.note && !(failed && d.note === "interrupted") && (
         <div role="status" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-el)", fontSize: 12, color: d.note === "interrupted" ? "var(--c-r)" : d.note === "auto_rollback" ? "var(--c-am)" : "var(--c-tx2)" }}>
           {t(`apps.depNote_${d.note}`)}
         </div>
@@ -220,12 +226,7 @@ export function DeploymentDetailView({
         )}
       </div>
 
-      {aiResult && (
-        <div style={{ marginBottom: 14, padding: "10px 12px", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)" }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--c-a)", marginBottom: 4 }}>{t("apps.aiAnalysis")}</div>
-          <pre className="mono" style={{ margin: 0, fontSize: 11, color: "var(--c-tx2)", whiteSpace: "pre-wrap" }}>{aiResult}</pre>
-        </div>
-      )}
+      {failed && renderFailure!(jumpTo)}
 
       {/* Log pane */}
       <div style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", overflow: "hidden", position: "relative" }}>
@@ -244,8 +245,8 @@ export function DeploymentDetailView({
           )}
           <button type="button" onClick={copy} disabled={!shown} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx2)", font: "inherit", fontSize: 11, padding: "2px 10px", cursor: shown ? "pointer" : "default" }}>{t("apps.copy")}</button>
         </div>
-        <pre ref={pre} onScroll={onScroll} tabIndex={0} role="region" aria-label={t("apps.buildLog")} className="mono" style={{ ...TERMINAL_PRE_STYLE, borderRadius: 0, minHeight: 300, maxHeight: "62vh", overflow: "auto" }}>
-          {shown ? <LevelLog text={shown} /> : <span style={{ color: "var(--c-term-mute)" }}>{isLive || d.status === "QUEUED" ? t("apps.depLogPending") : liveUnavailable ? t("apps.depLiveUnavailable") : t("apps.noBuildOutput")}</span>}
+        <pre ref={pre} onScroll={onScroll} tabIndex={0} role="region" aria-label={t("apps.buildLog")} className="mono dep-log" style={{ ...TERMINAL_PRE_STYLE, borderRadius: 0, overflow: "auto" }}>
+          {shown ? <LevelLog text={shown} marked={cleaned ? null : marked} /> : <span style={{ color: "var(--c-term-mute)" }}>{isLive || d.status === "QUEUED" ? t("apps.depLogPending") : liveUnavailable ? t("apps.depLiveUnavailable") : t("apps.noBuildOutput")}</span>}
         </pre>
         {isLive && !following && (
           <button type="button" onClick={() => { setFollowing(true); if (pre.current) pre.current.scrollTop = pre.current.scrollHeight; }} style={{ position: "absolute", right: 14, bottom: 14, display: "inline-flex", alignItems: "center", gap: 6, background: "var(--c-lapis-fill)", color: "var(--c-on-lapis)", border: "none", borderRadius: "999px", padding: "5px 12px", font: "inherit", fontSize: 11, cursor: "pointer" }}>

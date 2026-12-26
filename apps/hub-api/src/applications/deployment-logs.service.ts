@@ -6,6 +6,7 @@ import { allVariableRows, loadVariableLayers } from "../shared-variables/variabl
 import { AppDatabaseLinksService } from "./app-database-links.service";
 import { AppSecretRefsService } from "./app-secret-refs.service";
 import { ApplicationsService } from "./applications.service";
+import { explainFailure, lineNumbers, visible, type DeploymentFailure } from "./deployment-failure";
 import { maskDeploymentRow, maskDeploymentText } from "./deployment-log-mask";
 import { maskableValues } from "./log-mask";
 import { readRunSecrets } from "./run-secrets";
@@ -38,6 +39,19 @@ export class DeploymentLogsService {
   async deploymentDetail(userId: string, id: string, depId: string) {
     const row = await this.apps.deploymentDetail(userId, id, depId);
     return maskDeploymentRow(row, await this.secretValues(id));
+  }
+
+  /**
+   * Why a deployment failed, for the panel's failure box. Its log lines are masked whatever the caller may read: the box is what people put
+   * in a screenshot. Values that cannot be loaded leave the lines out, never the cause.
+   */
+  async failure(userId: string, id: string, depId: string): Promise<DeploymentFailure> {
+    const { row, serving, rollback, noRollback } = await this.apps.deploymentFailureFacts(userId, id, depId);
+    const values = await this.secretValues(id).catch(() => null);
+    // colour codes first: a value or a KEY=value with one inside it would not be recognised, and is whole again once they are taken out
+    const raw = readable(row.logs ?? "");
+    const log = values ? maskDeploymentText(raw, values) : "";
+    return { ...explainFailure(row, log, lineNumbers(raw, log)), serving, rollback, noRollback };
   }
 
   /**

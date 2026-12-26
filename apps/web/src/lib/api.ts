@@ -224,6 +224,7 @@ import type {
   RolloutPlan,
   SecretsKeyStatus,
   DeploymentDetail,
+  DeploymentFailure,
   MigrationRunView,
   MigrationRunSummary,
   MigrationRunStatus,
@@ -2322,6 +2323,9 @@ export const api = {
   },
   rollbackApp(id: string, deploymentId: string) {
     return apiFetch<Deployment>(`/apps/${id}/rollback/${deploymentId}`, { method: "POST" });
+  },
+  getDeploymentFailure(id: string, deploymentId: string) {
+    return apiFetch<DeploymentFailure>(`/apps/${id}/deployments/${deploymentId}/failure`);
   },
   analyzeDeployment(id: string, deploymentId: string) {
     return apiFetch<{ analysis: string }>(`/apps/${id}/deployments/${deploymentId}/analyze`, { method: "POST" });

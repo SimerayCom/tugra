@@ -8,7 +8,7 @@ import { logLineLevel } from "../lib/log-lines";
  * Lines are inline spans ending in a literal newline so selecting + copying the pane yields the
  * original text unchanged.
  */
-export function LevelLog({ text }: { text: string }) {
+export function LevelLog({ text, marked }: { text: string; /** Index of a line to point out. */ marked?: number | null }) {
   const lines = useMemo(() => text.split("\n"), [text]);
   return (
     <>
@@ -16,13 +16,14 @@ export function LevelLog({ text }: { text: string }) {
         const level = logLineLevel(line);
         const color = level === "error" ? "var(--c-r)" : level === "warn" ? "var(--c-am)" : undefined;
         const nl = i < lines.length - 1 ? "\n" : "";
+        const mark = i === marked ? { background: "color-mix(in srgb, var(--c-lapis) 35%, transparent)" } : undefined;
         return color ? (
-          <span key={i} data-level={level} style={{ color }}>
+          <span key={i} data-level={level} style={{ color, ...mark }}>
             {line}
             {nl}
           </span>
         ) : (
-          <span key={i}>
+          <span key={i} style={mark}>
             {line}
             {nl}
           </span>

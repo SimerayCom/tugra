@@ -31,6 +31,7 @@ import { AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredE
 import { DeployLeaseService } from "./deploy-lease.service";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
 import { appendHookOutput, decideDeployOutcome, isDispatchPlan, isSwarmDispatch, withKeptUnhealthyNote, withStreamEnd, type DispatchPlan } from "./deploy-outcome";
+import { rollbackChoice, servingNow } from "./deployment-failure";
 import { classifyActor, classifyNote, finishedAtOf, parseRolloutState, predatesMove, rollbackSourceKind, toDeploymentRow, type ArchivedDeploymentRow } from "./deployment-view";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
@@ -4642,6 +4643,37 @@ export class ApplicationsService {
     };
   }
 
+  /** What the failure box needs about a FAILED deployment besides its log: which version serves now and what can be put back (deployment-failure.ts). */
+  async deploymentFailureFacts(userId: string, id: string, depId: string) {
+    const app = await this.requireWrite(userId, id);
+    const d = await this.prisma.deployment.findFirst({ where: { id: depId, appId: id } });
+    if (!d) throw new NotFoundException("deployment not found");
+    if (d.status !== "FAILED") throw new ConflictException("this deployment did not fail");
+    const finishedAt = finishedAtOf(d);
+    const [containers, polled, newer, earlier] = await Promise.all([
+      this.liveContainers(app),
+      this.prisma.containerState.findFirst({ where: { serverId: app.serverId, updatedAt: { gt: finishedAt ?? d.startedAt ?? d.createdAt } }, select: { containerName: true } }),
+      this.prisma.deployment.findFirst({ where: { appId: id, status: "SUCCESS", createdAt: { gt: d.createdAt } }, select: { id: true } }),
+      this.prisma.deployment.findMany({
+        where: { appId: id, status: "SUCCESS", createdAt: { lt: d.createdAt } },
+        orderBy: { createdAt: "desc" },
+        take: 20,
+        select: { id: true, status: true, commitSha: true, createdAt: true, imageTag: true, registryImage: true, imageDigest: true, runServerId: true, configSnapshot: true },
+      }),
+    ]);
+    const serving = servingNow(
+      {
+        deploy: { kind: d.kind, exitCode: d.exitCode, startedAt: d.startedAt, createdAt: d.createdAt, finishedAt, rollout: parseRolloutState(d.logs) },
+        containers,
+        polledSince: !!polled && !app.clusterId, // a cluster's tasks can be on any node, so nothing here is not proof that nothing runs
+        newer: !!newer,
+        earlier: earlier.length > 0,
+      },
+      Date.now(),
+    );
+    return { row: d, serving, ...rollbackChoice(earlier, serving, { isCompose: app.source === "COMPOSE", serverId: app.serverId, hasRegistry: !!app.registryId }) };
+  }
+
   /** AI-powered diagnosis of a deployment's logs (opt-in; writer-only). */
   async analyzeDeployment(userId: string, appId: string, depId: string): Promise<{ analysis: string }> {
     const app = await this.requireWrite(userId, appId, "apps:deploy");
@@ -8018,18 +8050,23 @@ export class ApplicationsService {
   private async loadHealth(app: Application): Promise<AppContainerHealth> {
     const checkType = resolveHealthCheckType(app);
     try {
-      const serverIds = app.clusterId
-        ? (await this.prisma.server.findMany({ where: { clusterId: app.clusterId }, select: { id: true } })).map((s) => s.id)
-        : [app.serverId];
-      const project = app.source === "COMPOSE" ? composeProject(app) : undefined;
-      const rows = await this.prisma.containerState.findMany({
-        where: { serverId: { in: serverIds }, OR: this.containerNameFilter(app, { withRollout: false }) },
-        select: { status: true, health: true, updatedAt: true, ...(project ? { containerName: true, composeProject: true } : {}) },
-      });
-      return reduceHealth(project ? rows.filter((r) => memberOf(app.id, !!app.clusterId, r.containerName, r.composeProject, project)) : rows, checkType, Date.now());
+      return reduceHealth(await this.liveContainers(app), checkType, Date.now());
     } catch {
       return UNKNOWN_HEALTH(checkType);
     }
+  }
+
+  /** The app's live containers (never a rollout's or a kept previous one) as the health poll last saw them. */
+  private async liveContainers(app: Application) {
+    const serverIds = app.clusterId
+      ? (await this.prisma.server.findMany({ where: { clusterId: app.clusterId }, select: { id: true } })).map((s) => s.id)
+      : [app.serverId];
+    const project = app.source === "COMPOSE" ? composeProject(app) : undefined;
+    const rows = await this.prisma.containerState.findMany({
+      where: { serverId: { in: serverIds }, OR: this.containerNameFilter(app, { withRollout: false }) },
+      select: { status: true, health: true, updatedAt: true, startedAt: true, ...(project ? { containerName: true, composeProject: true } : {}) },
+    });
+    return project ? rows.filter((r) => memberOf(app.id, !!app.clusterId, r.containerName, r.composeProject, project)) : rows;
   }
 
   /** Batched health for list views: one ContainerState query for every app (no N+1) plus one server lookup only

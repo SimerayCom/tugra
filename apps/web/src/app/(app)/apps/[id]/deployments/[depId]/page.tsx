@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Rocket } from "lucide-react";
 import { useConfirm } from "../../../../../../components/confirm";
+import { DeployFailureBox } from "../../../../../../components/deploy-failure-box";
 import { ErrorState } from "../../../../../../components/error-state";
 import { PageHeader } from "../../../../../../components/page-header";
 import { useToast } from "../../../../../../components/toast";
@@ -24,7 +24,7 @@ function statusOf(e: unknown): number | null {
 /**
  * /apps/[id]/deployments/[depId] — one deployment, lazy-loaded and deep-linkable (notifications, rollouts and the
  * Deployments list point here). Polls while QUEUED/RUNNING, follows the live build log while the ROW itself is
- * RUNNING, and owns the cancel / rollback / analyze mutations.
+ * RUNNING, and owns the cancel / rollback / redeploy mutations.
  */
 export default function DeploymentDetailPage() {
   const t = useT();
@@ -55,19 +55,26 @@ export default function DeploymentDetailPage() {
   const cancel = useMutation({ mutationFn: () => api.cancelDeployment(id, depId), onSuccess: invalidate, onError: (e) => toast(errMsg(e), "error"), meta: { successMessage: t("apps.deployCancelled") } });
   // A rollback creates a NEW deployment row: go to it so the operator watches the rollback itself, not this page.
   const rollback = useMutation({
-    mutationFn: () => api.rollbackApp(id, depId),
+    mutationFn: (target: string) => api.rollbackApp(id, target),
     onSuccess: (r) => {
       invalidate();
       if (r?.id) router.push(`/apps/${id}/deployments/${r.id}`);
     },
     onError: (e) => toast(errMsg(e), "error"),
   });
-  const [aiResult, setAiResult] = useState<string | undefined>(undefined);
-  const analyze = useMutation({
-    mutationFn: () => api.analyzeDeployment(id, depId),
-    onSuccess: (r) => setAiResult(r.analysis),
-    onError: (e) => setAiResult((e as Error).message || t("apps.aiFailed")),
+  // A redeploy is a NEW deployment too: go and watch it.
+  const redeploy = useMutation({
+    mutationFn: () => api.deployApp(id),
+    onSuccess: (r) => {
+      invalidate();
+      if (r?.id) router.push(`/apps/${id}/deployments/${r.id}`);
+    },
+    onError: (e) => toast(errMsg(e), "error"),
   });
+
+  const askRollback = async (target: string) => {
+    if (await confirm({ body: t("apps.rollbackConfirm"), danger: true })) rollback.mutate(target);
+  };
 
   const appName = appQ.data?.name ?? "…";
   const header = (
@@ -108,11 +115,26 @@ export default function DeploymentDetailPage() {
         app={appQ.data}
         d={d}
         live={d.status === "RUNNING" ? live : null}
-        aiResult={aiResult}
-        pending={{ cancel: cancel.isPending, rollback: rollback.isPending, analyze: analyze.isPending }}
+        pending={{ cancel: cancel.isPending, rollback: rollback.isPending }}
         onCancel={() => cancel.mutate()}
-        onRollback={async () => { if (await confirm({ body: t("apps.rollbackConfirm"), danger: true })) rollback.mutate(); }}
-        onAnalyze={() => analyze.mutate()}
+        onRollback={() => void askRollback(depId)}
+        renderFailure={
+          appQ.data.canWrite
+            ? (jumpTo) => (
+                <DeployFailureBox
+                  app={appQ.data}
+                  depId={depId}
+                  locked={!!appQ.data.move}
+                  lockTitle={t("apps.moveLockedTooltip")}
+                  redeploying={redeploy.isPending}
+                  rollingBack={rollback.isPending}
+                  onRedeploy={() => redeploy.mutate()}
+                  onRollback={(target) => void askRollback(target)}
+                  onJump={jumpTo}
+                />
+              )
+            : undefined
+        }
       />
     </div>
   );

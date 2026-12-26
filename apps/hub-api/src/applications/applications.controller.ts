@@ -18,6 +18,7 @@ import { RedactSecretsInterceptor } from "../api-tokens/redact-secrets.intercept
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { SetTagsSchema, type SetTagsInput } from "../common/tags";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
+import { DeploymentFailureSchema } from "./deployment-failure";
 import { ArchivedDeploymentLogSchema, ArchivedDeploymentRowSchema, DeploymentDetailSchema, DeploymentRowSchema, toPublicDeployment } from "./deployment-view";
 import { ApplicationsService, AppViewSchema, CloneAppResultSchema, GitSshKeyResultSchema, DomainViewSchema } from "./applications.service";
 import { ImageUpdateCheckResultSchema } from "./image-update";
@@ -246,6 +247,14 @@ export class ApplicationsController {
   @ApiZodResponse(ArchivedDeploymentLogSchema)
   archivedDeploymentLog(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("depId") depId: string) {
     return canReadSecrets(user.scopes) ? this.apps.archivedDeploymentLog(user.userId, id, depId) : this.deploymentLogs.archivedDeploymentLog(user.userId, id, depId);
+  }
+
+  /** Why a failed deployment failed, in the terms the panel shows: a cause, the lines that say so, what serves now. */
+  @Get(":id/deployments/:depId/failure")
+  @RequireScopes("read:logs") // the quoted lines are always masked, so read:secrets changes nothing here
+  @ApiZodResponse(DeploymentFailureSchema)
+  deploymentFailure(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("depId") depId: string) {
+    return this.deploymentLogs.failure(user.userId, id, depId);
   }
 
   @Post(":id/deployments/:depId/analyze")

@@ -315,6 +315,33 @@ body {
   }
 }
 
+/* A deployment's log: on a phone it leaves room for what stands above and below it. */
+.dep-log {
+  min-height: 300px;
+  max-height: 62vh;
+}
+@media (max-width: 767px) {
+  .dep-log {
+    min-height: 0;
+    max-height: 50vh;
+  }
+}
+/* The buttons of the deploy failure box: in a row where there is room, full width under each other on a phone. */
+.dep-fail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 640px) {
+  .dep-fail-actions {
+    display: grid;
+  }
+  .dep-fail-actions > .tg-btn {
+    min-height: 44px !important;
+    justify-content: center;
+  }
+}
+
 /* Wide tables scroll sideways inside their own frame but never vertically: the page (.tg-main) is the only
    vertical scroll area, so a long list can't leave the page half-scrolled with a second scrollbar inside it. */
 .tg-tablewrap {

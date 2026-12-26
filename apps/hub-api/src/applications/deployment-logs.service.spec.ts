@@ -54,6 +54,23 @@ describe("deployment logs for a token without read:secrets", () => {
     expect((await service.archivedDeploymentLog("u1", "app1", "d0")).log).toBe(MASK);
   });
 
+  it("the failure box quotes masked lines for every caller, and only the cause when the values cannot be read", async () => {
+    const failed = { row: { failureReason: null, failureEvidence: null, logs: `error: bad ${ENV}` }, serving: "down", rollback: null, noRollback: "no_earlier" };
+    const ok = make();
+    Object.assign(ok.apps, { deploymentFailureFacts: jest.fn().mockResolvedValue(failed) });
+    expect((await ok.service.failure("u1", "app1", "d1")).excerpt).toEqual([{ line: 1, text: `error: bad ${MASK}` }]);
+    // a colour code inside a value, or between a name and its value, does not hide it from the mask
+    const coloured = `error: \u001b[1mSTRIPE_SECRET_KEY\u001b[0m=sk_live_0123456789abcdef and ${ENV.slice(0, 4)}\u001b[0m${ENV.slice(4)}`;
+    Object.assign(ok.apps, { deploymentFailureFacts: jest.fn().mockResolvedValue({ ...failed, row: { ...failed.row, logs: coloured } }) });
+    const text = (await ok.service.failure("u1", "app1", "d1")).excerpt[0].text;
+    expect(text).toContain("STRIPE_SECRET_KEY=");
+    expect(text).not.toMatch(/sk_live|\u001b/);
+    expect(text).not.toContain(ENV);
+    const broken = make({ envEnc: "garbled" });
+    Object.assign(broken.apps, { deploymentFailureFacts: jest.fn().mockResolvedValue({ ...failed, row: { ...failed.row, failureReason: "build_failed" } }) });
+    expect(await broken.service.failure("u1", "app1", "d1")).toMatchObject({ code: "build_failed", excerpt: [], serving: "down" });
+  });
+
   it("returns no log text when a value cannot be collected", async () => {
     for (const broken of [{ envEnc: "garbled" }, { buildSecretsEnc: "garbled" }, { gitTokenEnc: "garbled" }]) {
       const { service } = make(broken);
