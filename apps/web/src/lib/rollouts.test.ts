@@ -44,6 +44,10 @@ describe("rollouts helpers", () => {
     expect(running.items.map((i) => i.state)).toEqual(["done", "failed", "running", "pending", "halted"]);
     expect(running.items[0]).toMatchObject({ name: "app a", finishedAt: "2026-01-01T00:01:00.000Z" });
     expect(rolloutProgress({ status: "HALTED", createdAt: "2026-01-01T00:00:00.000Z", finishedAt: null, targets }).items[3].state).toBe("halted");
+    const halted = (list: RolloutTarget[]) => rolloutProgress({ status: "HALTED", createdAt: "2026-01-01T00:00:00.000Z", finishedAt: null, targets: list }).pausedAt;
+    expect(running.pausedAt).toBeUndefined();
+    expect(halted(targets.filter((x) => x.status !== "DEPLOYING"))).toBe("2026-01-01T00:01:00.000Z");
+    expect(halted(targets)).toBeUndefined(); // a deploy is still going
   });
   it("groups targets by wave, always waveCount long", () => {
     const g = targetsByWave([{ wave: 1 }, { wave: 0 }, { wave: 1 }], 3);

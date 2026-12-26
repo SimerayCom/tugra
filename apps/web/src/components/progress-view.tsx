@@ -35,6 +35,8 @@ export interface ProgressData {
   skipped?: number;
   startedAt?: string;
   finishedAt?: string;
+  /** Paused, not ended: the clock stands here until it goes on. */
+  pausedAt?: string;
   haltedReason?: string;
   staged?: boolean;
 }
@@ -131,7 +133,8 @@ export function ProgressView({ data, title, indeterminate, keepOrder, summaryOnl
   footer?: ReactNode;
 }) {
   const t = useT();
-  useTick(!data.finishedAt);
+  const stoodAt = data.finishedAt ?? data.pausedAt;
+  useTick(!stoodAt);
   const running = data.items.filter((i) => i.state === "running").length;
   const staged = !!data.staged;
   // a staged run reads in its own order (canary, groups, hub last); a flat run puts what is moving on top
@@ -152,7 +155,7 @@ export function ProgressView({ data, title, indeterminate, keepOrder, summaryOnl
         </div>
         <span style={{ marginLeft: "auto", color: "var(--c-tx3)", fontVariantNumeric: "tabular-nums" }}>
           {left != null && <span data-testid="progress-left">{t("progressRun.timeLeft", { time: fmtDur(left) })} · </span>}
-          {fmtDur(seconds(data.startedAt, data.finishedAt))}
+          {fmtDur(seconds(data.startedAt, stoodAt))}
         </span>
       </div>
       <ProgressBar value={data.done} max={data.total} indeterminate={indeterminate} label={title ?? t("progressRun.progress", count)} color={data.failed > 0 || data.haltedReason ? "var(--c-am-mark)" : data.finishedAt ? "var(--c-g-mark)" : "var(--c-run)"} style={{ marginBottom: 10 }} />

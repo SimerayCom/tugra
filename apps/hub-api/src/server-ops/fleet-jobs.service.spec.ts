@@ -3,7 +3,11 @@ import { FleetJobsService, JOB_STALE_MS, type FleetJob } from "./fleet-jobs.serv
 
 function memRedis() {
   const m = new Map<string, string>();
-  return { set: async (k: string, v: string) => void m.set(k, v), get: async (k: string) => m.get(k) ?? null };
+  return {
+    set: async (k: string, v: string) => void m.set(k, v),
+    get: async (k: string) => m.get(k) ?? null,
+    compareAndSet: async (k: string, expected: string | null, next: string) => (m.get(k) ?? null) === expected && !!m.set(k, next),
+  };
 }
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -176,6 +180,16 @@ describe("FleetJobsService after a hub restart", () => {
     expect(kept.finishedAt).toBe(beatAt);
   });
 
+  it("is ended and recorded once, also when two readers find it together; what was never touched is not recorded", async () => {
+    const redis = memRedis();
+    await redis.set("fleet:job:j1", JSON.stringify(stored({})));
+    const log = jest.fn().mockResolvedValue(undefined);
+    const svc = new FleetJobsService(redis as never, { log } as never);
+    const [one, two] = await Promise.all([svc.get("u1", "j1"), svc.get("u1", "j1")]);
+    expect(one).toEqual(two);
+    expect(log.mock.calls.map(([e]) => e.target)).toEqual(["a", "b"]);
+  });
+
   it("a job from a hub that wrote no beat is judged by its start", async () => {
     expect((await read(stored({}))).job.finishedAt).toBeDefined();
   });
@@ -200,13 +214,15 @@ describe("FleetJobsService after a hub restart", () => {
 });
 
 describe("FleetJobsService outcome", () => {
-  it("leaves the counts in the audit log, without results or output", async () => {
+  it("leaves one line per server in the audit log, without results or output", async () => {
     const log = jest.fn().mockResolvedValue(undefined);
     const svc = new FleetJobsService(memRedis() as never, { log } as never);
     await svc.start({ kind: "cleanup", userId: "u1", targets: ["a", "b"], skipped: [], limit: 2, run: async (id, line) => { line.log("x\n"); return { ok: id === "a" }; }, failed: (r) => !r.ok });
     await tick();
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(log).toHaveBeenCalledWith({ actor: "u1", action: "fleet.job.finished", target: "a,b", meta: { kind: "cleanup", total: 2, done: 2, failed: 1 } });
+    expect(log.mock.calls.map(([e]) => e)).toEqual([
+      { actor: "u1", action: "fleet.job.finished", target: "a", meta: { job: expect.any(String), kind: "cleanup", ok: true } },
+      { actor: "u1", action: "fleet.job.finished", target: "b", meta: { job: expect.any(String), kind: "cleanup", ok: false } },
+    ]);
   });
 
   it("a run is finished also when the audit log cannot be written", async () => {

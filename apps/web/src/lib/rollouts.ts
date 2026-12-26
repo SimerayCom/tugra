@@ -75,8 +75,12 @@ export function rolloutProgress(r: Pick<Rollout, "status" | "createdAt" | "finis
     const state = TARGET_STATE[t.status];
     return { id: t.id, name: t.label, state: state === "pending" && r.status !== "RUNNING" ? ("halted" as const) : state, startedAt: t.dispatchedAt ?? undefined, finishedAt: t.finishedAt ?? undefined };
   });
+  // a halted rollout waits for a person: its clock stands at the last thing that ended
+  const lastEnd = r.targets.map((t) => t.finishedAt).filter((at): at is string => !!at).sort().at(-1);
+  const pausedAt = r.status === "HALTED" && !items.some((i) => i.state === "running") ? (lastEnd ?? r.createdAt) : undefined;
   return {
     items,
+    pausedAt,
     total: items.length,
     done: items.filter((i) => i.state === "done" || i.state === "failed").length,
     failed: items.filter((i) => i.state === "failed").length,

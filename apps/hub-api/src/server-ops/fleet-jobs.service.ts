@@ -205,17 +205,15 @@ export class FleetJobsService {
     });
   }
 
-  /** The outcome outlives the job itself: counts only, one line in the audit log. */
+  /** The outcome outlives the job itself: one line per server that was worked on, so it is in that server's history and its team's log. */
   private async record(job: FleetJob): Promise<void> {
-    try {
-      await this.audit?.log({
-        actor: job.userId,
-        action: "fleet.job.finished",
-        target: job.items.map((i) => i.serverId).join(","),
-        meta: { kind: job.kind, total: job.total, done: job.done, failed: job.failed, ...(job.haltedReason ? { halted: true } : {}) },
-      });
-    } catch (e) {
-      this.log.warn(`fleet job ${job.id}: could not record its outcome: ${String(e)}`);
+    for (const item of job.items) {
+      if (item.state !== "done" && item.state !== "failed") continue;
+      try {
+        await this.audit?.log({ actor: job.userId, action: "fleet.job.finished", target: item.serverId, meta: { job: job.id, kind: job.kind, ok: item.state === "done" } });
+      } catch (e) {
+        this.log.warn(`fleet job ${job.id}: could not record its outcome: ${String(e)}`);
+      }
     }
   }
 
@@ -223,7 +221,8 @@ export class FleetJobsService {
    * A job nobody drives any more (the hub was restarted or updated while it ran) is ended instead of reading as running for ever. What was
    * running has an unknown outcome and counts as failed; what had not started was never touched.
    */
-  private async settle(job: FleetJob): Promise<FleetJob> {
+  private async settle(raw: string): Promise<FleetJob> {
+    const job = JSON.parse(raw) as FleetJob;
     const seen = job.beatAt ?? job.createdAt;
     if (job.finishedAt || Date.now() - Date.parse(seen) < JOB_STALE_MS) return job;
     if (job.items.some((i) => i.state === "pending")) job.haltedReason = "the hub restarted while this ran";
@@ -237,16 +236,22 @@ export class FleetJobsService {
       job.failed += 1;
     }
     job.finishedAt = seen;
-    await this.save(job).catch((e) => this.log.warn(`fleet job ${job.id}: could not end it: ${String(e)}`));
-    return job;
+    // Only one reader ends it (and records that), and never over what a hub that still drives it has just written.
+    const won = await this.redis.compareAndSet(key(job.id), raw, JSON.stringify(job), JOB_TTL_S);
+    if (won) {
+      await this.record(job);
+      return job;
+    }
+    const now = await this.redis.get(key(job.id));
+    return now ? (JSON.parse(now) as FleetJob) : job;
   }
 
   async get(userId: string, id: string): Promise<FleetJob> {
     const raw = await this.redis.get(key(id));
     const job = raw ? (JSON.parse(raw) as FleetJob) : null;
     // A job is only ever shown to the user who started it (it lists that user's servers and their results).
-    if (!job || job.userId !== userId) throw new NotFoundException("job not found");
-    return this.settle(job);
+    if (!raw || !job || job.userId !== userId) throw new NotFoundException("job not found");
+    return this.settle(raw);
   }
 
   /** The caller's own jobs, newest first: the same rule as get(). Expired ones drop out of the index. */
@@ -261,7 +266,7 @@ export class FleetJobsService {
           return;
         }
         const job = JSON.parse(raw) as FleetJob;
-        if (job.userId === userId) jobs.push(await this.settle(job));
+        if (job.userId === userId) jobs.push(await this.settle(raw));
       }),
     );
     return jobs
